@@ -30,7 +30,7 @@ fn set_show_and_change_a_folder_choice() {
     assert_eq!(decision["choice"], "workspace");
     assert_eq!(
         decision["workspace_root"],
-        json!(fs::canonicalize(&folder).unwrap().join(WORKSPACE_DIR))
+        json!(PathBuf::from(hive_core::workspace::folder_key(&folder)).join(WORKSPACE_DIR))
     );
     // A subfolder inherits the nearest saved answer.
     fs::create_dir_all(folder.join("sub")).unwrap();

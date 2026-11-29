@@ -619,7 +619,12 @@ mod tests {
     #[test]
     fn home_options_require_names_before_confirm() {
         let root = |extra: &[&str]| {
-            let mut arguments = vec!["--user-root".to_owned(), "/home/u".to_owned()];
+            let home = if cfg!(windows) {
+                r"C:\Users\u"
+            } else {
+                "/home/u"
+            };
+            let mut arguments = vec!["--user-root".to_owned(), home.to_owned()];
             arguments.extend(extra.iter().map(|value| (*value).to_owned()));
             arguments
         };
