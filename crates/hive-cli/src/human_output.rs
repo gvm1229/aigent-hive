@@ -122,7 +122,12 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage, family: &str) -
         return declined(value, language);
     }
     if failed {
-        return failure(value, language, &ko, family);
+        return with_roster_notices(
+            failure(value, language, &ko, family),
+            value,
+            language,
+            family,
+        );
     }
     if action == "SetUsageThreshold" {
         if let Some(text) = threshold_message(data, language) {
@@ -154,6 +159,7 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage, family: &str) -
     } else {
         format!("Success. {}", sentence(&message))
     };
+    output = with_roster_notices(output, value, language, family);
     if notice.is_none() && !value["changed_paths"].as_array().is_none_or(Vec::is_empty) {
         output.push_str(&if planned_only(value, data) {
             choose(language, "\n변경 예정 파일:", "\nPlanned file changes:")
@@ -487,6 +493,82 @@ fn failure(value: &Value, language: InterfaceLanguage, ko: &str, family: &str) -
     ));
     output.push_str(&terminal_resume(value, language));
     output
+}
+
+/// Show roster load notices (OV170-038) right after the first line, success or failure.
+///
+/// Dispatch results carry them as `data.roster_notices`; `hive roster` keeps its `notices`.
+fn with_roster_notices(
+    output: String,
+    value: &Value,
+    language: InterfaceLanguage,
+    family: &str,
+) -> String {
+    let key = if family == "roster" {
+        "notices"
+    } else {
+        "roster_notices"
+    };
+    let data = if value.get("action").is_some() {
+        &value["data"]
+    } else {
+        value
+    };
+    let notices: Vec<&str> = data[key]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if notices.is_empty() {
+        return output;
+    }
+    let mut block = choose(language, "\n역할 설정 안내:", "\nRoster notices:");
+    for notice in notices {
+        let text = if language == InterfaceLanguage::Ko {
+            roster_notice_ko(notice)
+        } else {
+            notice.to_owned()
+        };
+        write!(block, "\n- {text}").expect("formatting a String");
+    }
+    match output.split_once('\n') {
+        Some((first, rest)) => format!("{first}{block}\n{rest}"),
+        None => format!("{output}{block}"),
+    }
+}
+
+/// Korean wording for the fixed notice forms of `hive_core::roster`; unknown ones stay English.
+fn roster_notice_ko(notice: &str) -> String {
+    use hive_core::automation_terms::{
+        ANTIGRAVITY_AUTOMATION_REFUSAL, ANTIGRAVITY_AUTOMATION_REFUSAL_KO,
+    };
+    if let Some(name) = notice.strip_prefix("ignored [providers.").and_then(|rest| {
+        rest.strip_suffix(&format!(
+            "] in roster.toml: {ANTIGRAVITY_AUTOMATION_REFUSAL}"
+        ))
+    }) {
+        return format!("roster.toml의 [providers.{name}] 설정은 무시했습니다. {ANTIGRAVITY_AUTOMATION_REFUSAL_KO}");
+    }
+    if let Some((provider, fallback)) = notice
+        .strip_prefix("roster.toml workspace provider ")
+        .and_then(|rest| rest.strip_suffix(" instead"))
+        .and_then(|rest| rest.split_once(" is not used for automated work; using "))
+    {
+        return format!("roster.toml의 기본 제공자 {provider}는 자동 작업에 쓰지 않으므로 {fallback}(으)로 대신 실행합니다.");
+    }
+    if let Some((role, rest)) = notice
+        .strip_prefix("roster.toml role ")
+        .and_then(|rest| rest.strip_suffix(" with its default model"))
+        .and_then(|rest| rest.split_once(" selects "))
+    {
+        if let Some((provider, fallback)) =
+            rest.split_once(", which is not used for automated work; using ")
+        {
+            return format!("roster.toml의 {role} 역할이 지정한 {provider}는 자동 작업에 쓰지 않으므로 {fallback}의 기본 모델로 대신 실행합니다.");
+        }
+    }
+    format!("안내(영문 원문): {}", sentence(notice))
 }
 
 /// A person said no at the final confirmation: not a failure, and the agent path is not theirs.
