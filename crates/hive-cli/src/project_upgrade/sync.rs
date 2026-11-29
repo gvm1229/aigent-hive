@@ -725,6 +725,9 @@ fn needs_review(
         "review with hive project upgrade --target {} --dry-run, then --apply",
         target.display()
     ));
+    if let Some(data) = needs_review.data.as_mut() {
+        data["migration_guide"] = crate::migration::project_pointer("4.6");
+    }
     Some(needs_review)
 }
 
@@ -949,20 +952,21 @@ pub(super) fn sync_as(target: &Path, to_package: &str) -> Result<ProjectResult, 
     if !moved.is_empty() {
         write!(
             message,
-            "; moved {} old settings files into {PROJECT_TOML} and {PROJECT_LOCK}: commit the change",
-            moved.len()
+            "; moved {} old settings files into {PROJECT_TOML} and {PROJECT_LOCK}: commit the change; `{}` section 4.5 explains the move",
+            moved.len(),
+            crate::migration::GUIDE_COMMAND
         )
         .expect("formatting a String");
     }
     if code == "hive.project-synced" {
         message.push_str("; set HIVE_PROJECT_SYNC=off to turn automatic project sync off");
     }
-    let mut synced = result(
-        code,
-        message,
-        changed,
-        data(json!({"lock_recomputed": recomputed, "created": created, "moved_settings": moved})),
-    );
+    let mut extra =
+        json!({"lock_recomputed": recomputed, "created": created, "moved_settings": moved});
+    if !moved.is_empty() {
+        extra["migration_guide"] = crate::migration::project_pointer("4.5");
+    }
+    let mut synced = result(code, message, changed, data(extra));
     synced.evidence.push(ProjectEvidence {
         kind: "file",
         locator: PROJECT_LOCK.to_owned(),
@@ -1044,16 +1048,16 @@ pub(crate) fn hook_notice(result: &ProjectResult) -> (Repeat, String, Option<Str
                 Repeat::Once,
                 format!("{}:moved", result.code),
                 Some(if ko {
-                    "Eileithyia 호출 · 옛 설정 파일을 .hive/project.toml·.hive/project.lock으로 옮김. 프로젝트와 함께 커밋".to_owned()
+                    "Eileithyia 호출 · 옛 설정 파일을 .hive/project.toml·.hive/project.lock으로 옮김. 프로젝트와 함께 커밋. 안내: `hive migration guide` 4.5".to_owned()
                 } else {
-                    "Eileithyia called · moved old settings files into .hive/project.toml and .hive/project.lock; commit the change".to_owned()
+                    "Eileithyia called · moved old settings files into .hive/project.toml and .hive/project.lock; commit the change. Guide: `hive migration guide` section 4.5".to_owned()
                 }),
             )
         }
         "hive.project-sync-needs-review" => once(if ko {
-            format!("Eileithyia 호출 · 프로젝트 Hive {from} → {to}: 겹치는 수정이나 답변·승인 파일 변경이 있어 바꾸지 않음. `hive project upgrade --target . --dry-run`으로 확인")
+            format!("Eileithyia 호출 · 프로젝트 Hive {from} → {to}: 겹치는 수정이나 답변·승인 파일 변경이 있어 바꾸지 않음. `hive project upgrade --target . --dry-run`으로 확인, 승인은 사용자만. 안내: `hive migration guide` 4.6")
         } else {
-            format!("Eileithyia called · project Hive {from} → {to}: overlapping edits or changed answer/approval files, nothing changed. Review with `hive project upgrade --target . --dry-run`")
+            format!("Eileithyia called · project Hive {from} → {to}: overlapping edits or changed answer/approval files, nothing changed. Review with `hive project upgrade --target . --dry-run`; only the user approves. Guide: `hive migration guide` section 4.6")
         }),
         "hive.project-sync-older-hive" => once(if ko {
             format!("Eileithyia 호출 · 전역 Hive {to}가 이 프로젝트의 {from}보다 오래되어 파일을 바꾸지 않음")

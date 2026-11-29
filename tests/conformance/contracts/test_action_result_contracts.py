@@ -124,6 +124,7 @@ EXPECTED_ACTIONS = {
     "UpdateHarness",
     "SyncProjectHarness",
     "RebuildProjectRegistry",
+    "ShowMigrationGuide",
 }
 
 EXPECTED_KNOWLEDGE_ACTIONS = {action for action in EXPECTED_ACTIONS if "Knowledge" in action}

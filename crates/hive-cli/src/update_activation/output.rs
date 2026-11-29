@@ -228,6 +228,10 @@ pub(super) fn guidance(result: &ActionResult) -> Vec<String> {
     if let Some(line) = cleanup_guidance(data, ko) {
         lines.push(line);
     }
+    // OV170-052: agents read this line; the guide itself is English for every language.
+    if data["migration_guide"].is_object() && result.exit_code == 0 {
+        lines.push(crate::migration::pointer_sentence(&data["migration_guide"]));
+    }
     if let Some(core) = data["steps"]["core"].as_str() {
         let state = match (ko, core) {
             (true, "verified") => "교체 검증 완료",
@@ -353,6 +357,24 @@ mod tests {
         );
         assert_eq!(result.exit_code, 5);
         assert_eq!(result.message, "earlier setup failure");
+    }
+
+    #[test]
+    fn a_completed_update_from_an_older_install_names_the_migration_guide() {
+        let pointer = crate::migration::pointer(Some("0.16.1"), Some("codex")).unwrap();
+        let mut result = result("success", "hive.update-complete", 0, "done".into());
+        result.data = Some(json!({"interface_language":"ko","migration_guide":pointer}));
+        let lines = guidance(&result);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("hive migration guide --from 0.16.1")),
+            "{lines:?}"
+        );
+        result.exit_code = 2;
+        assert!(!guidance(&result)
+            .iter()
+            .any(|line| line.contains("migration guide")));
     }
 
     #[test]

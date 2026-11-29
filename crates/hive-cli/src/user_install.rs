@@ -433,6 +433,8 @@ struct UserPlan {
     expected_antigravity_stage: Option<RegularTree>,
     /// Set when this plan adopts an earlier record that no release table authenticates.
     adoption: Option<AdoptionSummary>,
+    /// Product version of the install record this plan replaces, if any (OV170-052).
+    prior_product_version: Option<String>,
 }
 
 /// What an adoption took over from an earlier install record (OV170-026).
@@ -1595,7 +1597,11 @@ fn execute_hosts(
     }
     changed_paths.sort();
     changed_paths.dedup();
-    ActionResult {
+    // One pointer for the whole run: every host shares the same guide (OV170-052).
+    let migration_guide = host_results
+        .iter()
+        .find_map(|result| result["data"].get("migration_guide").cloned());
+    let mut result = ActionResult {
         schema_version: 1,
         action: action_name(operation, command.mode),
         status: "success",
@@ -1616,7 +1622,16 @@ fn execute_hosts(
             "results": host_results,
             "preflight_completed": command.mode == UserMode::Apply
         })),
+    };
+    if let Some(pointer) = migration_guide {
+        if command.mode == UserMode::Apply {
+            result.next_action = Some(crate::migration::pointer_sentence(&pointer));
+        }
+        if let Some(data) = result.data.as_mut() {
+            data["migration_guide"] = pointer;
+        }
     }
+    result
 }
 
 fn host_arguments(
@@ -2867,9 +2882,13 @@ fn execute_preserving_reinstall(
         .iter()
         .map(PathBuf::from)
         .collect();
+    let mut prior_product_version = None;
     for host in [UserHost::Codex, UserHost::Claude, UserHost::Antigravity] {
         let relative = PathBuf::from(format!(".hive/install/{}.json", host.as_str()));
         if let Some(manifest) = read_installed_manifest(&arguments.root_cap, &relative, host)? {
+            if host == arguments.host {
+                prior_product_version = Some(manifest.product_version.clone());
+            }
             affected.extend(
                 manifest
                     .entries
@@ -2921,6 +2940,12 @@ fn execute_preserving_reinstall(
         }
         _ => reinstalled.data = Some(json!({ "preinstall_backup": backup_value })),
     }
+    attach_migration_guide(
+        &mut reinstalled,
+        prior_product_version.as_deref(),
+        arguments.host,
+        true,
+    );
     Ok(reinstalled)
 }
 
@@ -2931,6 +2956,7 @@ fn execute_apply(
     runner: &impl CommandRunner,
     plan: &mut UserPlan,
 ) -> Result<ActionResult, InstallError> {
+    let prior_product_version = plan.prior_product_version.clone();
     let host_executable = qualify_host(arguments, plan, runner)?;
     let host_version = host_executable
         .as_ref()
@@ -3114,6 +3140,12 @@ fn execute_apply(
             });
         }
     }
+    attach_migration_guide(
+        &mut result,
+        prior_product_version.as_deref(),
+        arguments.host,
+        true,
+    );
     if index_rebuild_deferred {
         let path = arguments.user_root.to_string_lossy();
         let quoted = if cfg!(windows) {
@@ -3285,6 +3317,7 @@ fn build_desired_user_files(
                     ownership: "immutable-plugin-package",
                 },
             );
+            insert_migration_guide(&mut files, &plugin_relative);
             files.insert(
                 plugin_relative.join("bin/hive-claude-usage-capture"),
                 PlannedFile {
@@ -3336,6 +3369,7 @@ fn build_desired_user_files(
                     },
                 );
             }
+            insert_migration_guide(&mut files, &plugin_relative);
             files.insert(
                 plugin_relative.join("plugin.json"),
                 PlannedFile {
@@ -3352,6 +3386,19 @@ fn build_desired_user_files(
         guidance_relative,
         marketplace_root,
     })
+}
+
+/// The agent migration guide ships inside each host's plugin package (OV170-052), so it is a
+/// Hive-only file that uninstall removes and later releases authenticate by location.
+fn insert_migration_guide(files: &mut BTreeMap<PathBuf, PlannedFile>, plugin_relative: &Path) {
+    files.insert(
+        plugin_relative.join(crate::migration::PLUGIN_GUIDE_RELATIVE),
+        PlannedFile {
+            bytes: crate::migration::GUIDE.as_bytes().to_vec(),
+            executable: false,
+            ownership: "immutable-plugin-package",
+        },
+    );
 }
 
 fn authenticated_current_inventory(
@@ -3530,6 +3577,7 @@ fn build_plan_with(arguments: &UserArguments, adopt: bool) -> Result<UserPlan, I
         prior_antigravity_activation_source,
         expected_antigravity_stage,
         adoption,
+        prior_product_version: prior_manifest.map(|manifest| manifest.product_version),
     })
 }
 
@@ -4003,6 +4051,16 @@ fn render_user_guidance(
         },
     );
     let scope_rules = setup.map_or_else(String::new, scope_rules);
+    let migration_rules = setup.map_or("", |config| {
+        crate::user_directives::migration_block(match config.interface_language {
+            crate::user_setup::InterfaceLanguage::En => {
+                crate::user_directives::UserDirectiveLanguage::En
+            }
+            crate::user_setup::InterfaceLanguage::Ko => {
+                crate::user_directives::UserDirectiveLanguage::Ko
+            }
+        })
+    });
     let workspace_rules = setup.map_or_else(String::new, |config| {
         crate::user_directives::workspace_block(
             match config.interface_language {
@@ -4029,7 +4087,7 @@ fn render_user_guidance(
         ""
     };
     format!(
-        "<!-- AIGENT-HIVE:USER:START -->\n{heading}\n\n- {adapter_label}: `{}`\n{optional_questions}{body}{explanation_style}{result_clarity}{scope_rules}{workspace_rules}{footer}<!-- AIGENT-HIVE:USER:END -->\n",
+        "<!-- AIGENT-HIVE:USER:START -->\n{heading}\n\n- {adapter_label}: `{}`\n{optional_questions}{body}{explanation_style}{result_clarity}{scope_rules}{migration_rules}{workspace_rules}{footer}<!-- AIGENT-HIVE:USER:END -->\n",
         host.as_str()
     )
     .into_bytes()
@@ -7496,7 +7554,7 @@ fn success_result(
             UserOperation::Update => "UpdateHiveUser",
         },
     };
-    ActionResult {
+    let mut result = ActionResult {
         schema_version: 1,
         action,
         status: "success",
@@ -7526,7 +7584,57 @@ fn success_result(
             "foreign_guidance_preserved": true,
             "provider_credentials_requested": false
         })),
+    };
+    attach_migration_guide(
+        &mut result,
+        plan.prior_product_version.as_deref(),
+        arguments.host,
+        false,
+    );
+    result
+}
+
+/// Points an install or update result at the migration guide when the replaced install record
+/// predates it (OV170-052). An applied change also gets the guide as its next action.
+fn attach_migration_guide(
+    result: &mut ActionResult,
+    prior: Option<&str>,
+    host: UserHost,
+    applied: bool,
+) {
+    let Some(pointer) = crate::migration::pointer(prior, Some(host.as_str())) else {
+        return;
+    };
+    if applied {
+        let next = crate::migration::pointer_sentence(&pointer);
+        result.next_action = Some(match result.next_action.take() {
+            Some(existing) => format!("{existing}; then {next}"),
+            None => next,
+        });
     }
+    match result.data.as_mut() {
+        Some(serde_json::Value::Object(map)) => {
+            map.insert("migration_guide".to_owned(), pointer);
+        }
+        _ => result.data = Some(json!({ "migration_guide": pointer })),
+    }
+}
+
+/// The oldest product version among this user's host install records (OV170-052). Only the
+/// migration guide pointer depends on it, so an unreadable record is skipped.
+pub(crate) fn oldest_installed_product_version(root: &Path) -> Option<String> {
+    let cap = open_user_root(root).ok()?;
+    [UserHost::Codex, UserHost::Claude, UserHost::Antigravity]
+        .iter()
+        .filter_map(|host| {
+            let relative = PathBuf::from(format!(".hive/install/{}.json", host.as_str()));
+            let bytes = read_optional_regular(&cap, &relative, MAX_USER_FILE_BYTES).ok()??;
+            let value = serde_json::from_slice::<serde_json::Value>(&bytes).ok()?;
+            let version = value["product_version"].as_str()?.to_owned();
+            Some((parse_three_part_version(&version).ok()?, version))
+        })
+        .min()
+        .map(|(_, version)| version)
 }
 
 fn failure(action: &'static str, error: &InstallError) -> ActionResult {
@@ -10045,6 +10153,92 @@ mod tests {
                 .any(|bytes| bytes == b"earlier public release bytes\n"),
             "the replaced prior bytes are backed up"
         );
+    }
+
+    #[test]
+    fn update_from_a_release_before_the_guide_installs_it_and_points_to_it() {
+        let temporary = tempdir().expect("tempdir");
+        let runner = installed_codex(temporary.path());
+        let guide = crate::migration::installed_copy("codex");
+        let manifest_path = temporary.path().join(".hive/install/codex.json");
+        let read_manifest = || -> UserOwnershipManifest {
+            serde_json::from_slice(&fs::read(&manifest_path).expect("manifest")).expect("JSON")
+        };
+        // A current install holds the guide as a Hive-owned plugin package file.
+        assert_eq!(
+            fs::read(temporary.path().join(&guide)).expect("guide"),
+            crate::migration::GUIDE.as_bytes()
+        );
+        let entry = read_manifest()
+            .entries
+            .into_iter()
+            .find(|entry| Path::new(&entry.path) == guide)
+            .expect("guide is owned");
+        assert_eq!(entry.ownership, "immutable-plugin-package");
+        assert!(!entry.executable);
+        assert!(hive_exclusive_entry(UserHost::Codex, &entry));
+        let validate = execute(
+            UserOperation::Install,
+            &args(temporary.path(), UserHost::Codex, UserMode::Validate),
+            &runner,
+        )
+        .expect("valid");
+        assert!(validate
+            .data
+            .expect("data")
+            .get("migration_guide")
+            .is_none());
+
+        // A 0.16.1 record never had the guide: drop it, then mark the record as 0.16.1.
+        let mut manifest = read_manifest();
+        manifest
+            .entries
+            .retain(|entry| Path::new(&entry.path) != guide);
+        fs::write(&manifest_path, json_line(&manifest).expect("JSON")).expect("manifest");
+        fs::remove_file(temporary.path().join(&guide)).expect("remove guide");
+        rewrite_as_prior_release(temporary.path(), "0.16.1", None);
+
+        let dry_run = execute(
+            UserOperation::Update,
+            &args(temporary.path(), UserHost::Codex, UserMode::DryRun),
+            &runner,
+        )
+        .expect("dry run");
+        assert_eq!(
+            dry_run.data.as_ref().expect("data")["migration_guide"]["from_version"],
+            "0.16.1"
+        );
+        assert!(!dry_run
+            .next_action
+            .as_deref()
+            .unwrap_or_default()
+            .contains("migration guide"));
+        let applied = execute(
+            UserOperation::Update,
+            &args(temporary.path(), UserHost::Codex, UserMode::Apply),
+            &runner,
+        )
+        .expect("update from 0.16.1");
+        let pointer = &applied.data.as_ref().expect("data")["migration_guide"];
+        assert_eq!(pointer["command"], "hive migration guide --from 0.16.1");
+        assert_eq!(
+            pointer["path"],
+            "~/.hive/marketplaces/codex/plugins/aigent-hive/docs/migrations/0.17.0.md"
+        );
+        assert!(applied
+            .next_action
+            .as_deref()
+            .expect("next action")
+            .contains("hive migration guide --from 0.16.1"));
+        assert!(applied.changed_paths.contains(&portable(&guide)));
+        assert_eq!(
+            fs::read(temporary.path().join(&guide)).expect("guide"),
+            crate::migration::GUIDE.as_bytes()
+        );
+        assert!(read_manifest()
+            .entries
+            .iter()
+            .any(|entry| Path::new(&entry.path) == guide));
     }
 
     #[test]

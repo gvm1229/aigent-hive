@@ -30,6 +30,7 @@ Aigent Hive: AI 코딩 도구에 지침·지식·안전 장치를 더하는 로�
 
 갱신
   update          Hive 갱신 또는 새 버전 확인
+  migration       갱신 뒤 AI 에이전트용 이전 안내
   uninstall       사용자 환경에서 Hive 제거
   release         내려받은 릴리스 묶음 검증
 
@@ -417,6 +418,7 @@ Knowledge
 
 Updates
   update          Update Hive or check for a new version
+  migration       Show the AI agent migration guide
   uninstall       Remove Hive from your user
   release         Verify a downloaded release bundle
 
