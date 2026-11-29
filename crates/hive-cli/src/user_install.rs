@@ -831,6 +831,8 @@ fn execute_uninstall_after_checks(
             removed_hosts.push(host.as_str());
         }
     }
+    // OV170-043: settings entries Hive added to host files go with Hive.
+    let host_settings = crate::user_setup::host_settings_ledger::revert_all(&arguments.user_root);
     for (_, manifest_relative, manifest, _) in installed {
         if let Some(manifest) = manifest {
             for entry in manifest.entries {
@@ -884,6 +886,7 @@ fn execute_uninstall_after_checks(
         ),
         data: Some(json!({
             "removed_hosts": removed_hosts,
+            "host_settings": host_settings,
             "preserved": [
                 ".hive/knowledge",
                 ".hive/config/user-setup.yml",

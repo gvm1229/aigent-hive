@@ -34,6 +34,7 @@ const HIVE_FILES: &[&str] = &[
     ".hive/roster.toml",
     ".hive/state/claude-statusline.json",
     ".hive/state/claude-browser-deny.json",
+    ".hive/state/host-settings.json",
     ".hive/runtime/usage-monitor/config.json",
     ".hive/runtime/usage-monitor/disable.json",
     ".hive/install/codex.json",

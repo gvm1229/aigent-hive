@@ -30,8 +30,16 @@ const ACTION_NAME: &str = "EnforceClaudeBrowserChoice";
 #[serde(deny_unknown_fields)]
 struct DenyRecord {
     schema_version: u32,
-    /// Exact settings bytes before Hive added its entries; `None` when the file was absent.
+    /// Settings bytes before apply, kept only by 0.17.0 test-package records; read, never
+    /// written again (OV170-043).
+    #[serde(default, skip_serializing)]
     original: Option<String>,
+    /// Digest of the settings bytes before Hive added its entries, or `absent`.
+    #[serde(default)]
+    original_digest: Option<String>,
+    /// The edit Hive made, to undo it exactly while nothing else changed.
+    #[serde(default)]
+    splice: Option<super::host_settings_ledger::Splice>,
     /// Digest of the settings bytes that Hive wrote.
     applied_digest: String,
     /// Only the entries Hive added; entries the user already had are never recorded.
@@ -250,14 +258,25 @@ fn read_settings(root: &cap_std::fs::Dir) -> Result<Settings, Failure> {
     Ok(Settings { bytes, text, deny })
 }
 
+const OWNER: &str = "claude-browser-deny";
+
 fn read_record(root: &cap_std::fs::Dir) -> Result<Option<DenyRecord>, Failure> {
-    crate::user_install::read_user_setup_file(root, Path::new(STATE_PATH), MAX_SETTINGS_BYTES * 2)
+    super::host_settings_ledger::read(root, OWNER, STATE_PATH)
         .map_err(|error| conflict(&error))?
-        .map(|bytes| {
-            serde_json::from_slice::<DenyRecord>(&bytes)
+        .map(|value| {
+            serde_json::from_value::<DenyRecord>(value)
                 .map_err(|_| conflict("the Hive browser-enforcement record is damaged"))
         })
         .transpose()
+}
+
+fn write_record(root: &cap_std::fs::Dir, record: Option<&DenyRecord>) -> Result<(), Failure> {
+    let value = record
+        .map(serde_json::to_value)
+        .transpose()
+        .map_err(|error| ("hive.internal", error.to_string()))?;
+    super::host_settings_ledger::write(root, OWNER, STATE_PATH, value.as_ref())
+        .map_err(|error| conflict(&error))
 }
 
 fn optional_digest(bytes: Option<&[u8]>) -> String {
@@ -331,11 +350,15 @@ fn plan_apply(
         .map_err(|message| conflict(&message))?
         .into_bytes();
     let record = DenyRecord {
-        schema_version: 1,
-        original: settings
-            .bytes
-            .as_deref()
-            .map(|bytes| String::from_utf8_lossy(bytes).into_owned()),
+        schema_version: 2,
+        original: None,
+        original_digest: Some(optional_digest(settings.bytes.as_deref())),
+        splice: settings.bytes.as_ref().map(|_| {
+            super::host_settings_ledger::Splice::between(
+                &settings.text,
+                std::str::from_utf8(&after).unwrap_or_default(),
+            )
+        }),
         applied_digest: sha256_digest(&after),
         added: missing.clone(),
     };
@@ -348,12 +371,25 @@ fn plan_apply(
 
 fn plan_revert(settings: &Settings, record: &DenyRecord) -> Result<Plan, Failure> {
     let current = settings.bytes.as_deref();
-    let after = if optional_digest(current) == record.applied_digest {
-        // Nothing else changed since apply: restore the exact original bytes.
+    let unchanged = optional_digest(current) == record.applied_digest;
+    let after = if unchanged && record.original.is_some() {
+        // A test-package record: restore its exact original bytes.
         record
             .original
             .as_ref()
             .map(|text| text.as_bytes().to_vec())
+    } else if unchanged && record.original_digest.as_deref() == Some("absent") {
+        // Hive created the file and nothing else changed since: remove it again.
+        None
+    } else if let Some(original) = record
+        .splice
+        .as_ref()
+        .filter(|_| unchanged)
+        .and_then(|splice| splice.undo(&settings.text))
+        .filter(|text| Some(optional_digest(Some(text.as_bytes()))) == record.original_digest)
+    {
+        // Nothing else changed since apply: undo Hive's one edit exactly.
+        Some(original.into_bytes())
     } else {
         let present = settings.deny.clone().unwrap_or_default();
         let still: Vec<String> = record
@@ -480,23 +516,7 @@ fn execute_with(
     }
     // Keep the revert record before the host file changes, so a failed write stays recoverable.
     if let Some(record) = &plan.record {
-        let bytes = serde_json::to_vec_pretty(record)
-            .map_err(|error| ("hive.internal", error.to_string()))?;
-        root.create_dir_all(".hive/state")
-            .map_err(|error| conflict(&error.to_string()))?;
-        let existing = crate::user_install::read_user_setup_file(
-            root,
-            Path::new(STATE_PATH),
-            MAX_SETTINGS_BYTES * 2,
-        )
-        .map_err(|error| conflict(&error))?;
-        crate::user_install::replace_user_setup_file(
-            root,
-            Path::new(STATE_PATH),
-            existing.as_deref(),
-            Some(&bytes),
-        )
-        .map_err(|error| conflict(&error))?;
+        write_record(root, Some(record))?;
     }
     if plan.after.as_deref() != settings.bytes.as_deref() {
         crate::user_install::replace_user_setup_file(
@@ -508,19 +528,7 @@ fn execute_with(
         .map_err(|error| conflict(&error))?;
     }
     if arguments.action == Action::Revert {
-        let existing = crate::user_install::read_user_setup_file(
-            root,
-            Path::new(STATE_PATH),
-            MAX_SETTINGS_BYTES * 2,
-        )
-        .map_err(|error| conflict(&error))?;
-        crate::user_install::replace_user_setup_file(
-            root,
-            Path::new(STATE_PATH),
-            existing.as_deref(),
-            None,
-        )
-        .map_err(|error| conflict(&error))?;
+        write_record(root, None)?;
     }
     let reverted = arguments.action == Action::Revert;
     let mut result = success(
@@ -536,13 +544,53 @@ fn execute_with(
         },
         data,
     );
-    result.changed_paths = vec![SETTINGS_PATH.to_owned(), STATE_PATH.to_owned()];
+    result.changed_paths = vec![
+        SETTINGS_PATH.to_owned(),
+        super::host_settings_ledger::LEDGER_PATH.to_owned(),
+    ];
     result.evidence = vec![Evidence {
         kind: "file",
         locator: SETTINGS_PATH.to_owned(),
         digest: optional_digest(plan.after.as_deref()),
     }];
     Ok(result)
+}
+
+/// Entries Hive added for an earlier browser choice that still deny tools of the current one.
+fn stale_entries(record: &DenyRecord, desired: &[String], present: &[String]) -> Vec<String> {
+    record
+        .added
+        .iter()
+        .filter(|entry| !desired.contains(entry) && present.contains(entry))
+        .cloned()
+        .collect()
+}
+
+/// Remove Hive's deny entries during `hive uninstall`. `Ok(false)`: nothing Hive owns.
+pub(crate) fn revert_for_uninstall(user_root: &Path) -> Result<bool, String> {
+    let root = crate::user_install::open_user_root_for_setup(user_root)?;
+    if read_record(&root)
+        .map_err(|(_, message)| message)?
+        .is_none()
+        || !root.is_dir(".claude")
+    {
+        return Ok(false);
+    }
+    // A revert reads only Hive's record; the saved choice is shown in the result if present.
+    let browser = load_browser(&root).unwrap_or_default();
+    let mut arguments = Arguments {
+        action: Action::Revert,
+        confirm: None,
+        root: user_root.to_path_buf(),
+    };
+    let preview = execute_with(&arguments, &root, &browser).map_err(|(_, message)| message)?;
+    arguments.confirm = preview
+        .data
+        .as_ref()
+        .and_then(|data| data["approval_digest"].as_str())
+        .map(str::to_owned);
+    execute_with(&arguments, &root, &browser).map_err(|(_, message)| message)?;
+    Ok(true)
 }
 
 /// Add the enforcement offer to a completed tools-section result when Claude is present.
@@ -557,10 +605,34 @@ pub(crate) fn offer(root: &Path, result: &mut ActionResult) {
         return;
     };
     let present = settings.deny.unwrap_or_default();
-    let enforced = deny_entries(&browser)
-        .iter()
-        .all(|entry| present.contains(entry));
+    let desired = deny_entries(&browser);
+    let enforced = desired.iter().all(|entry| present.contains(entry));
     let preview = format!("{COMMAND} preview");
+    // OV170-043: a changed browser choice would leave the guidance and the deny entries in
+    // conflict, so the old entries are named and the fix is shown.
+    let stale = read_record(&dir)
+        .ok()
+        .flatten()
+        .map(|record| stale_entries(&record, &desired, &present))
+        .unwrap_or_default();
+    if !stale.is_empty() {
+        let warning = format!(
+            "the browser choice changed, but Claude settings still deny {}; run `{COMMAND} revert`, then `{preview}`",
+            stale.join(", ")
+        );
+        if let Some(data) = result.data.get_or_insert_with(|| json!({})).as_object_mut() {
+            data.insert(
+                "claude_browser_deny".to_owned(),
+                json!({"enforced": false, "conflict": true, "stale_entries": stale,
+                    "preview_command": preview, "warning": warning}),
+            );
+        }
+        result.next_action = Some(match result.next_action.take() {
+            Some(existing) => format!("{warning}; then {existing}"),
+            None => warning,
+        });
+        return;
+    }
     if let Some(data) = result.data.get_or_insert_with(|| json!({})).as_object_mut() {
         data.insert(
             "claude_browser_deny".to_owned(),
@@ -903,13 +975,103 @@ mod tests {
             written,
             json!({"permissions": {"deny": ["mcp__Claude_Browser__*", "mcp__claude-in-chrome__tabs_create_mcp"]}})
         );
-        assert!(root.path().join(STATE_PATH).exists());
+        let ledger = root
+            .path()
+            .join(super::super::host_settings_ledger::LEDGER_PATH);
+        assert!(ledger.exists());
+        assert!(!root.path().join(STATE_PATH).exists());
 
         let revert = call(root.path(), &browser, "revert", None);
         assert_eq!(revert.code, "hive.claude-browser-deny-preview");
         let reverted = call(root.path(), &browser, "revert", Some(&digest(&revert)));
         assert_eq!(reverted.code, "hive.claude-browser-deny-reverted");
         assert!(!root.path().join(SETTINGS_PATH).exists());
+        assert!(!ledger.exists());
+    }
+
+    /// OV170-043: the record keeps digests and added entries only, never settings values.
+    #[test]
+    fn record_holds_no_settings_values_and_uninstall_reverts_it() {
+        let original = "{\"env\": {\"SECRET_TOKEN\": \"value-that-must-not-be-copied\"}}\n";
+        let root = seeded(Some(original));
+        let browser = preferences(BrowserTarget::DefaultBrowser, false);
+        let preview = call(root.path(), &browser, "preview", None);
+        call(root.path(), &browser, "apply", Some(&digest(&preview)));
+        let ledger = std::fs::read_to_string(
+            root.path()
+                .join(super::super::host_settings_ledger::LEDGER_PATH),
+        )
+        .unwrap();
+        assert!(
+            !ledger.contains("value-that-must-not-be-copied"),
+            "{ledger}"
+        );
+        assert!(!ledger.contains("SECRET_TOKEN"));
+        assert!(ledger.contains("original_digest"));
+
+        let dir = crate::user_install::open_user_root_for_setup(root.path()).unwrap();
+        let record = read_record(&dir).unwrap().unwrap();
+        let settings = read_settings(&dir).unwrap();
+        let plan = plan_revert(&settings, &record).unwrap();
+        assert_eq!(
+            plan.after
+                .as_deref()
+                .map(|bytes| std::str::from_utf8(bytes).unwrap()),
+            Some(original)
+        );
+        // `hive uninstall` restores the settings and clears the record.
+        assert_eq!(revert_for_uninstall(root.path()), Ok(true));
+        assert_eq!(read(root.path()), original);
+        assert!(!root
+            .path()
+            .join(super::super::host_settings_ledger::LEDGER_PATH)
+            .exists());
+        assert_eq!(revert_for_uninstall(root.path()), Ok(false));
+    }
+
+    /// OV170-043: after the browser choice changes, the entries for the old choice are named.
+    #[test]
+    fn a_changed_browser_choice_names_the_conflicting_entries() {
+        let root = seeded(Some("{}\n"));
+        let old = preferences(BrowserTarget::DefaultBrowser, false);
+        let preview = call(root.path(), &old, "preview", None);
+        call(root.path(), &old, "apply", Some(&digest(&preview)));
+        let dir = crate::user_install::open_user_root_for_setup(root.path()).unwrap();
+        let record = read_record(&dir).unwrap().unwrap();
+        let present = read_settings(&dir).unwrap().deny.unwrap();
+        let now = deny_entries(&preferences(BrowserTarget::InApp, false));
+        assert_eq!(stale_entries(&record, &now, &present), [IN_APP_TOOLS]);
+        assert!(stale_entries(&record, &deny_entries(&old), &present).is_empty());
+        // Applying the new choice is refused until the old entries are reverted.
+        let refused = call(
+            root.path(),
+            &preferences(BrowserTarget::InApp, false),
+            "preview",
+            None,
+        );
+        assert_eq!(refused.code, "hive.claude-browser-deny-conflict");
+    }
+
+    /// OV170-043: a test-package record with a settings copy still reverts exactly.
+    #[test]
+    fn earlier_records_with_a_settings_copy_still_revert() {
+        let original = "{\"model\": \"opus\"}\n";
+        let applied =
+            "{\"model\": \"opus\", \"permissions\": {\"deny\": [\"mcp__Claude_Browser__*\"]}}\n";
+        let root = seeded(Some(applied));
+        std::fs::create_dir_all(root.path().join(".hive/state")).unwrap();
+        std::fs::write(
+            root.path().join(STATE_PATH),
+            json!({"schema_version": 1, "original": original,
+                "applied_digest": sha256_digest(applied.as_bytes()),
+                "added": ["mcp__Claude_Browser__*"]})
+            .to_string(),
+        )
+        .unwrap();
+        let browser = preferences(BrowserTarget::DefaultBrowser, false);
+        let revert = call(root.path(), &browser, "revert", None);
+        call(root.path(), &browser, "revert", Some(&digest(&revert)));
+        assert_eq!(read(root.path()), original);
         assert!(!root.path().join(STATE_PATH).exists());
     }
 
