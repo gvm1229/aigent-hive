@@ -1348,7 +1348,7 @@ mod tests {
             )
             .unwrap_err();
         assert!(refused.contains("time budget spent"), "{refused}");
-        assert!(late.iterations.is_empty());
+        assert_eq!(late.iterations.len(), 0);
         assert_eq!(late.time_budget(&input, 9 * 60 * 60), (9 * 60 * 60, true));
         // 4. Usage floor.
         let mut run = LoopRun::start("d", &input, 0).unwrap();

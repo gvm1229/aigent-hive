@@ -613,8 +613,7 @@ pub(crate) fn offer(root: &Path, result: &mut ActionResult) {
     let stale = read_record(&dir)
         .ok()
         .flatten()
-        .map(|record| stale_entries(&record, &desired, &present))
-        .unwrap_or_default();
+        .map_or_default(|record| stale_entries(&record, &desired, &present));
     if !stale.is_empty() {
         let warning = format!(
             "the browser choice changed, but Claude settings still deny {}; run `{COMMAND} revert`, then `{preview}`",
@@ -1041,7 +1040,10 @@ mod tests {
         let present = read_settings(&dir).unwrap().deny.unwrap();
         let now = deny_entries(&preferences(BrowserTarget::InApp, false));
         assert_eq!(stale_entries(&record, &now, &present), [IN_APP_TOOLS]);
-        assert!(stale_entries(&record, &deny_entries(&old), &present).is_empty());
+        assert_eq!(
+            stale_entries(&record, &deny_entries(&old), &present),
+            Vec::<String>::new()
+        );
         // Applying the new choice is refused until the old entries are reverted.
         let refused = call(
             root.path(),

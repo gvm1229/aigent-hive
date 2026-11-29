@@ -5005,7 +5005,7 @@ mod tests {
         commit_all(&root);
         let checked = sync::check(&root).unwrap();
         let files = checked.data.unwrap()["files"].as_array().unwrap().clone();
-        assert!(!files.is_empty());
+        assert_ne!(files.len(), 0);
         assert!(files.iter().all(|file| file["state"] == "base"));
         let ledger = read_base_ledger(&cap, None).unwrap().unwrap();
         let skill = ledger
