@@ -6,6 +6,7 @@
 - 요청에 포함한 유지관리자 원문(2026-11-12): "This code base is yours. What it's for and how it's built are your call, and you'll keep building on it. If you think that editing something big would contribute to the goal, then you are free to point that out and delegate tasks."
 - 판정: REQUEST CHANGES. 차단 2건(F1 승인 경계, F2 0.16.x roster 호환)
 - 수정 계획: [단계 7 검토 수정](../../plans/active/0.17.0-review-fixes.md)
+- 수정 뒤 재검토: [OV170-045](OV170-045.md), REQUEST CHANGES 지적 처리 기록
 
 ## 지적과 처리
 
