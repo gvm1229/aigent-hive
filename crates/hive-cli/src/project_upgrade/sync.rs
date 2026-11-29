@@ -4,10 +4,10 @@
 //! is written by Hive only and records the Hive version, the authenticated project base and
 //! the digest of every Hive-managed file. A project without `.hive/` is never touched.
 use super::{
-    apply, ensure_pinned_consumer_target, failure, is_prior_package, ledger_package,
-    open_target_capability, prepare_with_reviewed_skills, read_base_ledger, read_bounded_optional,
-    read_mergeable, BaseLedger, ProjectEvidence, ProjectResult, BASE_PATH, JOURNAL_PATH,
-    MAX_LEDGER_BYTES, OVERRIDES_PATH,
+    apply, ensure_pinned_consumer_target, failure, ledger_package, open_target_capability,
+    package_relation, prepare_with_reviewed_skills, read_base_ledger, read_bounded_optional,
+    read_mergeable, BaseLedger, PackageRelation, ProjectEvidence, ProjectResult, BASE_PATH,
+    JOURNAL_PATH, MAX_LEDGER_BYTES, OVERRIDES_PATH,
 };
 use cap_std::fs::Dir;
 use hive_core::sha256_digest;
@@ -245,6 +245,11 @@ pub(crate) enum LockIssue {
         recorded: String,
         current: String,
     },
+    /// The project base was written by a later package of this product (OV170-045).
+    NewerPackage {
+        recorded: String,
+        current: String,
+    },
     /// A Hive-managed file differs from the lock and from any recorded local override.
     UnrecordedChange(String),
     /// A Hive-managed file is missing.
@@ -265,6 +270,9 @@ impl LockIssue {
             Self::Stale => format!("{PROJECT_LOCK} does not match the Hive files"),
             Self::PackageMismatch { recorded, current } => format!(
                 "project Hive files were written by {recorded}; this Hive is {current}; run hive project sync"
+            ),
+            Self::NewerPackage { recorded, current } => format!(
+                "project Hive files were written by {recorded}, newer than this Hive {current}; update Hive"
             ),
             Self::UnrecordedChange(path) => format!(
                 "{path} changed outside Hive and is not recorded in {PROJECT_LOCK}; run hive project sync"
@@ -625,11 +633,12 @@ pub(super) fn check(target: &Path) -> Result<ProjectResult, UpdateError> {
         &ledger.ledger_digest,
         |range| expected_lock(&ledger, range),
     );
-    if is_prior_package(&ledger) {
-        issues.push(LockIssue::PackageMismatch {
-            recorded: ledger_package(&ledger).to_owned(),
-            current: env!("HIVE_PACKAGE_VERSION").to_owned(),
-        });
+    let recorded = ledger_package(&ledger).to_owned();
+    let current = env!("HIVE_PACKAGE_VERSION").to_owned();
+    match package_relation(&ledger, &current) {
+        PackageRelation::Prior => issues.push(LockIssue::PackageMismatch { recorded, current }),
+        PackageRelation::Newer => issues.push(LockIssue::NewerPackage { recorded, current }),
+        PackageRelation::Same => {}
     }
     let states = file_states(&dir, &ledger)?;
     for (path, state) in &states {
@@ -690,8 +699,13 @@ pub(super) fn gate_review(
     Some(needs_review)
 }
 
-#[allow(clippy::too_many_lines)]
 pub(super) fn sync(target: &Path) -> Result<ProjectResult, UpdateError> {
+    sync_as(target, env!("HIVE_PACKAGE_VERSION"))
+}
+
+/// `sync` as the given running package; tests use it to act as another package of this product.
+#[allow(clippy::too_many_lines)]
+pub(super) fn sync_as(target: &Path, to_package: &str) -> Result<ProjectResult, UpdateError> {
     let dir = open_target_capability(target)?;
     ensure_pinned_consumer_target(&dir)?;
     if read_bounded_optional(&dir, Path::new(JOURNAL_PATH), MAX_LEDGER_BYTES)?.is_some() {
@@ -737,13 +751,17 @@ pub(super) fn sync(target: &Path) -> Result<ProjectResult, UpdateError> {
     let recorded = lock_version.map_or(ledger_version, |lock| lock.max(ledger_version));
     let recorded_text = format!("{}.{}.{}", recorded.0, recorded.1, recorded.2);
     let from_package = ledger_package(&ledger).to_owned();
-    let to_package = env!("HIVE_PACKAGE_VERSION");
-    // OV170-040: the same product version from another package (test.1 → test.2, or a test
+    // OV170-040: an earlier package of the same product version (test.1 → test.2, or a test
     // package → stable) is not current until a plan shows nothing would change.
-    let package_changed = is_prior_package(&ledger);
+    // OV170-045: a later package (stable read by a test package, any published package read by a
+    // `-dev` build) is never rewritten back to this older render.
+    let relation = package_relation(&ledger, to_package);
+    let package_changed = relation == PackageRelation::Prior;
+    let package_newer = relation == PackageRelation::Newer;
     let settings_missing = settings_text.is_none();
     // Between packages of one product version, show the packages (0.17.0-test.1 → test.2).
-    let (shown_from, shown_to) = if package_changed && recorded == global_version {
+    let (shown_from, shown_to) = if (package_changed || package_newer) && recorded == global_version
+    {
         (from_package.clone(), to_package.to_owned())
     } else {
         (recorded_text.clone(), global.to_owned())
@@ -757,6 +775,14 @@ pub(super) fn sync(target: &Path) -> Result<ProjectResult, UpdateError> {
         }
         value
     };
+    if package_newer {
+        return Ok(result(
+            "hive.project-sync-older-hive",
+            format!("global Hive {to_package} is older than this project's Hive {from_package}; no files changed"),
+            Vec::new(),
+            data(json!({})),
+        ));
+    }
     match gate(range, recorded, global_version) {
         Gate::Older => {
             return Ok(result("hive.project-sync-older-hive", format!(
