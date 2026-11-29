@@ -35,6 +35,10 @@ pub struct Roster {
     /// Load-time notices, such as an ignored Antigravity/Gemini provider table.
     #[serde(skip)]
     pub notices: Vec<String>,
+    /// Roles whose Antigravity/Gemini selection was ignored at load, with that provider name.
+    /// Such a role is kept; it is refused only when it is resolved without a usable model.
+    #[serde(skip)]
+    restricted_selections: BTreeMap<String, String>,
 }
 
 impl Roster {
@@ -48,14 +52,16 @@ impl Roster {
             crate::ensure_no_symlink_ancestors(root, relative).map_err(|e| e.to_string())?;
             match fs::read_to_string(root.join(relative)) {
                 Ok(text) => {
-                    roster.merge(toml::from_str(&text).map_err(|e| format!("roster: {e}"))?);
+                    let mut patch: Self =
+                        toml::from_str(&text).map_err(|e| format!("roster: {e}"))?;
+                    roster.drop_terms_restricted_selections(&mut patch);
+                    roster.merge(patch);
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => return Err(e.to_string()),
             }
         }
         roster.ignore_terms_restricted_providers();
-        roster.fall_back_from_terms_restricted_selections()?;
         roster.validate()?;
         Ok(roster)
     }
@@ -79,41 +85,46 @@ impl Roster {
         }
     }
 
-    /// Read a 0.16.x roster whose workspace or role still selects Antigravity or Gemini.
+    /// Read a 0.16.x roster layer whose workspace or role still selects Antigravity or Gemini.
     ///
-    /// Settings are read leniently and refused only when sending (OV170-038): the selection
-    /// falls back to the default provider with a notice, and the provider-specific model and
-    /// effort of that role are dropped because they named the restricted provider's models.
-    fn fall_back_from_terms_restricted_selections(&mut self) -> Result<(), String> {
+    /// Settings are read leniently and refused only when sending (OV170-038). Only the
+    /// restricted layer's selection is dropped, with a notice, so an earlier layer's provider
+    /// (the user roster under a project roster, or the defaults) stays (OV170-045). The model and
+    /// effort beside a restricted role selection are dropped too: they named that provider's
+    /// models.
+    fn drop_terms_restricted_selections(&mut self, patch: &mut Self) {
         let restricted = |provider: Option<&str>| {
             provider.is_some_and(crate::automation_terms::is_terms_restricted)
         };
-        if restricted(self.workspace.provider.as_deref()) {
-            let default = Self::defaults()?.workspace.provider;
-            self.notices.push(format!(
+        if restricted(patch.workspace.provider.as_deref()) {
+            self.notice(format!(
                 "roster.toml workspace provider {} is not used for automated work; using {} instead",
-                self.workspace.provider.as_deref().unwrap_or_default(),
-                default.as_deref().unwrap_or("the default provider")
+                patch.workspace.provider.as_deref().unwrap_or_default(),
+                self.workspace
+                    .provider
+                    .as_deref()
+                    .unwrap_or("the default provider")
             ));
-            self.workspace.provider = default;
+            patch.workspace.provider = None;
         }
-        let fallback = self
-            .workspace
-            .provider
-            .clone()
-            .unwrap_or_else(|| "the workspace provider".to_owned());
-        for (name, role) in &mut self.roles {
-            if restricted(role.provider.as_deref()) {
-                self.notices.push(format!(
-                    "roster.toml role {name} selects {}, which is not used for automated work; using {fallback} with its default model",
-                    role.provider.as_deref().unwrap_or_default()
+        for (name, role) in &mut patch.roles {
+            if let Some(provider) = role.provider.clone().filter(|p| restricted(Some(p))) {
+                self.notice(format!(
+                    "roster.toml role {name} selects {provider}, which is not used for automated work; its provider, model and effort there are ignored"
                 ));
                 role.provider = None;
                 role.model = None;
                 role.effort = None;
+                self.restricted_selections.insert(name.clone(), provider);
             }
         }
-        Ok(())
+    }
+
+    /// Add a load notice once; the same file read as the user and project roster says it once.
+    fn notice(&mut self, text: String) {
+        if !self.notices.contains(&text) {
+            self.notices.push(text);
+        }
     }
 
     /// Embedded role defaults; legacy role files remain the initial source.
@@ -184,7 +195,13 @@ impl Roster {
             return Err("unknown provider".into());
         }
         for name in self.roles.keys() {
-            self.resolve(name)?;
+            // A role whose restricted selection was dropped stays listed; it is refused with a
+            // clear error only when it is resolved for work (OV170-045).
+            if let Err(error) = self.resolve(name) {
+                if !self.restricted_selections.contains_key(name) {
+                    return Err(error);
+                }
+            }
         }
         for provider in self.providers.values() {
             if provider.roles.values().any(|role| role.provider.is_some()) {
@@ -300,6 +317,11 @@ impl Roster {
         if resolved.model.as_deref().is_none_or(str::is_empty)
             || resolved.effort.as_deref().is_none_or(str::is_empty)
         {
+            if let Some(selected) = self.restricted_selections.get(name) {
+                return Err(format!(
+                    "role {name} selected {selected}, which is not used for automated work, and {provider} has no default model for it; set provider, model and effort under [roles.{name}] in roster.toml"
+                ));
+            }
             return Err("role requires exact model and effort for its provider".into());
         }
         Ok((provider, resolved))
@@ -440,6 +462,77 @@ mod tests {
                 crate::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL
             );
         }
+    }
+
+    /// OV170-045: a custom role that selected Gemini in a 0.16.x roster keeps the roster usable;
+    /// only resolving that role is refused, with a clear way to fix it.
+    #[test]
+    fn custom_gemini_role_is_refused_only_when_resolved() {
+        let user = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        fs::create_dir(project.path().join(".hive")).unwrap();
+        fs::write(
+            project.path().join(".hive/roster.toml"),
+            "[roles.my-reviewer]\nprovider='gemini'\nmodel='gemini-3-pro-preview'\neffort='high'\n",
+        )
+        .unwrap();
+        let roster = Roster::load(user.path(), project.path()).unwrap();
+        assert!(roster.roles.contains_key("my-reviewer"));
+        assert!(roster
+            .notices
+            .iter()
+            .any(|notice| notice.contains("my-reviewer") && notice.contains("gemini")));
+        roster.resolve("hive-routine-implementer").unwrap();
+        roster.worker_profile("hive-routine-implementer").unwrap();
+        let error = roster.resolve("my-reviewer").unwrap_err();
+        assert!(error.contains("my-reviewer"), "{error}");
+        assert!(error.contains("set provider, model and effort"), "{error}");
+        assert!(roster.worker_profile("my-reviewer").is_err());
+        // Choosing a provider and model makes the role usable again.
+        fs::write(
+            project.path().join(".hive/roster.toml"),
+            "[roles.my-reviewer]\nprovider='claude'\nmodel='claude-exact'\neffort='high'\n",
+        )
+        .unwrap();
+        let roster = Roster::load(user.path(), project.path()).unwrap();
+        assert_eq!(roster.resolve("my-reviewer").unwrap().0, "claude");
+        // An incomplete custom role that never selected Gemini still fails the load.
+        fs::write(
+            project.path().join(".hive/roster.toml"),
+            "[roles.my-reviewer]\nprovider='codex'\n",
+        )
+        .unwrap();
+        assert!(Roster::load(user.path(), project.path()).is_err());
+    }
+
+    /// OV170-045: a project roster that selects Gemini drops only its own selection, so the user
+    /// roster's provider stays instead of falling back to the default.
+    #[test]
+    fn restricted_project_selection_keeps_the_user_provider() {
+        let user = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        for root in [user.path(), project.path()] {
+            fs::create_dir(root.join(".hive")).unwrap();
+        }
+        fs::write(
+            user.path().join(".hive/roster.toml"),
+            "[workspace]\nprovider='claude'\n\n[roles.hive-routine-implementer]\nprovider='claude'\n",
+        )
+        .unwrap();
+        fs::write(
+            project.path().join(".hive/roster.toml"),
+            "[workspace]\nprovider='gemini'\n\n[roles.hive-routine-implementer]\nprovider='gemini'\nmodel='gemini-3-pro-preview'\n",
+        )
+        .unwrap();
+        let roster = Roster::load(user.path(), project.path()).unwrap();
+        assert_eq!(roster.workspace.provider.as_deref(), Some("claude"));
+        assert!(roster
+            .notices
+            .iter()
+            .any(|notice| notice.contains("using claude instead")));
+        let (provider, role) = roster.resolve("hive-routine-implementer").unwrap();
+        assert_eq!(provider, "claude");
+        assert_ne!(role.model.as_deref(), Some("gemini-3-pro-preview"));
     }
 
     #[test]

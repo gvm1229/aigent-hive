@@ -494,6 +494,7 @@ fn prepare_candidate(
         .as_ref()
         .filter(|ledger| ledger.product_version == env!("CARGO_PKG_VERSION"))
     {
+        ensure_not_newer_package(ledger)?;
         if is_prior_package(ledger) {
             ensure_prior_package_unedited(target, ledger)?;
         } else {
@@ -900,7 +901,9 @@ fn read_base_ledger(
     }
     validate_base_package_origin(&ledger)?;
     if ledger.product_version == env!("CARGO_PKG_VERSION") {
-        if let Some(incoming) = current_incoming.filter(|_| !is_prior_package(&ledger)) {
+        if let Some(incoming) = current_incoming.filter(|_| {
+            package_relation(&ledger, env!("HIVE_PACKAGE_VERSION")) == PackageRelation::Same
+        }) {
             authenticate_current_base(&ledger, incoming)?;
         }
     } else {
@@ -953,11 +956,70 @@ fn ledger_package(ledger: &BaseLedger) -> &str {
         .unwrap_or(&ledger.product_version)
 }
 
-/// OV170-040: the ledger is for this product version but another package (for example
+/// Order of the packages of one product: `-dev` < `-test` < `-test.N` (ascending) < stable.
+/// `None` for a string that is not a package of `product`.
+fn package_rank(product: &str, package: &str) -> Option<(u8, u64)> {
+    let suffix = package.strip_prefix(product)?;
+    match suffix {
+        "" => Some((3, 0)),
+        "-dev" => Some((0, 0)),
+        "-test" => Some((1, 0)),
+        _ => {
+            let number = suffix.strip_prefix("-test.")?;
+            if number.is_empty()
+                || number.starts_with('0')
+                || !number.bytes().all(|byte| byte.is_ascii_digit())
+            {
+                return None;
+            }
+            Some((2, number.parse().ok()?))
+        }
+    }
+}
+
+/// How the package that wrote a ledger relates to the running package (OV170-040, OV170-045).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PackageRelation {
+    /// Another product version, or the same package: product versions decide.
+    Same,
+    /// An earlier package of this product: sync moves forward to the running package.
+    Prior,
+    /// A later package of this product (or one this build cannot order): never rewritten back.
+    Newer,
+}
+
+fn package_relation(ledger: &BaseLedger, running: &str) -> PackageRelation {
+    let product = env!("CARGO_PKG_VERSION");
+    let recorded = ledger_package(ledger);
+    if ledger.product_version != product || recorded == running {
+        return PackageRelation::Same;
+    }
+    match (
+        package_rank(product, recorded),
+        package_rank(product, running),
+    ) {
+        (Some(recorded), Some(running)) if recorded < running => PackageRelation::Prior,
+        _ => PackageRelation::Newer,
+    }
+}
+
+/// OV170-040: the ledger is for this product version but an earlier package (for example
 /// `0.17.0-test.1` read by `0.17.0-test.2` or by stable `0.17.0`).
 fn is_prior_package(ledger: &BaseLedger) -> bool {
-    ledger.product_version == env!("CARGO_PKG_VERSION")
-        && ledger_package(ledger) != env!("HIVE_PACKAGE_VERSION")
+    package_relation(ledger, env!("HIVE_PACKAGE_VERSION")) == PackageRelation::Prior
+}
+
+/// OV170-045: the ledger was written by a later package of this product (stable read by a test
+/// package, or any published package read by a `-dev` build); this Hive must not write it.
+fn ensure_not_newer_package(ledger: &BaseLedger) -> Result<(), UpdateError> {
+    if package_relation(ledger, env!("HIVE_PACKAGE_VERSION")) == PackageRelation::Newer {
+        return Err(UpdateError::Unsupported(format!(
+            "project Hive files were written by {}, newer than this Hive {}; update Hive instead",
+            ledger_package(ledger),
+            env!("HIVE_PACKAGE_VERSION")
+        )));
+    }
+    Ok(())
 }
 
 /// A prior-package base cannot be authenticated against frozen bytes, so it is used only when
@@ -5294,6 +5356,71 @@ mod tests {
         assert_eq!(snapshot(&root), before);
     }
 
+    /// OV170-045: packages of one product are ordered, so a project written by a later package
+    /// (stable, or a later test package) is never rewritten by an earlier test package or by a
+    /// `-dev` build, and nothing is written.
+    #[test]
+    fn newer_package_projects_are_never_rewritten_by_older_packages() {
+        let product = env!("CARGO_PKG_VERSION");
+        let package = |suffix: &str| format!("{product}{suffix}");
+        let order = ["-dev", "-test", "-test.4", "-test.5", "-test.10", ""];
+        for pair in order.windows(2) {
+            assert!(
+                package_rank(product, &package(pair[0])) < package_rank(product, &package(pair[1])),
+                "{pair:?}"
+            );
+        }
+        assert_eq!(package_rank(product, &package("-test.05")), None);
+        assert_eq!(package_rank(product, "0.0.1"), None);
+
+        let temporary = tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        plugin_project_fixture(&root);
+        let cap = target_dir(&root);
+        let empty = hive_render::skill_delivery::VerifiedPlugins::default();
+        apply(&cap, &prepare_with_plugin(&cap, &empty).unwrap()).unwrap();
+        commit_all(&root);
+        sync::sync(&root).unwrap();
+        for (recorded, running) in [
+            ("", "-test.4"),
+            ("", "-dev"),
+            ("-test.5", "-test.4"),
+            ("-test.5", "-dev"),
+            ("-test", "-dev"),
+        ] {
+            mark_base_from_package(&root, &package(recorded));
+            commit_all(&root);
+            let ledger = read_base_ledger(&cap, None).unwrap().unwrap();
+            assert_eq!(
+                package_relation(&ledger, &package(running)),
+                PackageRelation::Newer
+            );
+            assert_eq!(
+                package_relation(&ledger, &package(recorded)),
+                PackageRelation::Same
+            );
+            let before = snapshot(&root);
+            let refused = sync::sync_as(&root, &package(running)).unwrap();
+            assert_eq!(
+                refused.code, "hive.project-sync-older-hive",
+                "{recorded} under {running}"
+            );
+            assert_eq!(refused.changed_paths, Vec::<String>::new());
+            assert_eq!(refused.data.unwrap()["from_version"], package(recorded));
+            assert_eq!(
+                snapshot(&root),
+                before,
+                "{recorded} under {running}: no writes"
+            );
+        }
+        // The maintainer-approved relaxation stays: an earlier package syncs forward.
+        let ledger = read_base_ledger(&cap, None).unwrap().unwrap();
+        assert_eq!(
+            package_relation(&ledger, &package("-test.6")),
+            PackageRelation::Prior
+        );
+    }
+
     /// OV170-041: `--check` compares the real files, so a commit that changes only a Skill file
     /// fails, and a recorded local override passes.
     #[test]
@@ -5334,6 +5461,53 @@ mod tests {
             .contains("missing"));
         fs::write(&path, &original).unwrap();
         assert!(sync::check(&root).is_ok());
+    }
+
+    /// OV170-045: the remedy `--check` names works. `hive project sync` records a committed local
+    /// Skill edit as a local override through the update gate, and `--check` then passes.
+    #[test]
+    fn sync_records_the_unrecorded_edit_check_reports() {
+        let temporary = tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        plugin_project_fixture(&root);
+        let cap = target_dir(&root);
+        let empty = hive_render::skill_delivery::VerifiedPlugins::default();
+        apply(&cap, &prepare_with_plugin(&cap, &empty).unwrap()).unwrap();
+        commit_all(&root);
+        sync::sync(&root).unwrap();
+        commit_all(&root);
+        let ledger = read_base_ledger(&cap, None).unwrap().unwrap();
+        let skill = ledger
+            .files
+            .iter()
+            .find(|file| file.kind == "skill")
+            .unwrap()
+            .path
+            .clone();
+        let path = root.join(&skill);
+        let mut edited = fs::read(&path).unwrap();
+        edited.extend_from_slice(b"\nOur team's own rule.\n");
+        fs::write(&path, &edited).unwrap();
+        commit_all(&root);
+        let error = sync::check(&root).unwrap_err().to_string();
+        assert!(error.contains("run hive project sync"), "{error}");
+
+        let recorded = sync::sync(&root).unwrap();
+        assert_ne!(recorded.code, "hive.project-sync-current");
+        assert!(
+            recorded.changed_paths.contains(&OVERRIDES_PATH.to_owned()),
+            "{:?}",
+            recorded.changed_paths
+        );
+        assert!(recorded.message.contains(&skill), "{}", recorded.message);
+        assert_eq!(fs::read(&path).unwrap(), edited, "the local edit stays");
+        commit_all(&root);
+        let checked = sync::check(&root).unwrap();
+        let files = checked.data.unwrap()["files"].as_array().unwrap().clone();
+        assert!(files
+            .iter()
+            .any(|file| file["path"] == skill.as_str() && file["state"] == "user-modified"));
+        assert_eq!(sync::sync(&root).unwrap().code, "hive.project-sync-current");
     }
 
     /// OV170-037: Hive's own answer migrations pass; a changed existing answer needs approval.

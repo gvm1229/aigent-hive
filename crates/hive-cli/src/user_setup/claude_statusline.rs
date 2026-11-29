@@ -851,6 +851,48 @@ mod tests {
     }
 
     #[test]
+    fn uninstall_revert_restores_settings_and_leaves_a_user_edited_line() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join(".claude")).unwrap();
+        let original = "{\"model\": \"opus\", \"statusLine\": {\"type\": \"command\", \"command\": \"mine\"}}\n";
+        std::fs::write(root.path().join(SETTINGS_PATH), original).unwrap();
+        let ledger = root
+            .path()
+            .join(super::super::host_settings_ledger::LEDGER_PATH);
+        let connect = |root: &Path| {
+            let preview = call(root, "preview", None).data.unwrap();
+            let applied = call(
+                root,
+                "apply",
+                Some(preview["approval_digest"].as_str().unwrap()),
+            );
+            assert_eq!(applied.code, "hive.claude-statusline-connected");
+        };
+        connect(root.path());
+        assert!(ledger.exists());
+        assert_eq!(revert_for_uninstall(root.path()), Ok(true));
+        assert_eq!(
+            std::fs::read_to_string(root.path().join(SETTINGS_PATH)).unwrap(),
+            original
+        );
+        assert!(!ledger.exists());
+        // Nothing Hive owns any more.
+        assert_eq!(revert_for_uninstall(root.path()), Ok(false));
+
+        // A status line the user replaced after Hive connected it stays, with a reason.
+        connect(root.path());
+        let edited = "{\"model\": \"opus\", \"statusLine\": {\"type\": \"command\", \"command\": \"edited\"}}\n";
+        std::fs::write(root.path().join(SETTINGS_PATH), edited).unwrap();
+        let reason = revert_for_uninstall(root.path()).unwrap_err();
+        assert!(reason.contains("revert it manually"), "{reason}");
+        assert_eq!(
+            std::fs::read_to_string(root.path().join(SETTINGS_PATH)).unwrap(),
+            edited
+        );
+        assert!(ledger.exists());
+    }
+
+    #[test]
     fn missing_claude_folder_and_invalid_json_change_nothing() {
         let root = tempfile::tempdir().unwrap();
         assert_eq!(
