@@ -29,6 +29,23 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     }
 }
 
+/// Add load-time roster notices to a dispatch result as `data.roster_notices` (OV170-038).
+///
+/// A 0.16.x roster that still selects Antigravity/Gemini runs with the default provider; the
+/// person must see that the selection was replaced. JSON results only gain this field.
+pub(crate) fn attach_notices(data: &mut Option<Value>, notices: &[String]) {
+    if notices.is_empty() {
+        return;
+    }
+    match data {
+        Some(Value::Object(fields)) => {
+            fields.insert("roster_notices".to_owned(), json!(notices));
+        }
+        Some(Value::Null) | None => *data = Some(json!({ "roster_notices": notices })),
+        Some(_) => {}
+    }
+}
+
 fn execute(arguments: &[String]) -> Result<Value, String> {
     let check = arguments.first().is_some_and(|s| s == "check");
     let options = parse_options(
