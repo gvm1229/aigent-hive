@@ -70,6 +70,7 @@ pub(crate) fn test_tempdir() -> tempfile::TempDir {
 mod user_directives;
 mod user_install;
 mod user_setup;
+mod workspace;
 
 const USAGE: &str = "\
 Aigent Hive
@@ -346,6 +347,7 @@ fn dispatch(arguments: Vec<String>) -> ExitCode {
         Some("policy") => policy::run(&arguments[1..]),
         Some("usage") => run_usage(&arguments[1..]),
         Some("storage") => storage::run_storage(&arguments[1..]),
+        Some("workspace") => workspace::run(&arguments[1..]),
         Some("prune") => storage::run_prune(&arguments[1..]),
         Some("summon") => summon::run(&arguments[1..]),
         Some("msg") => msg::run(&arguments[1..]),

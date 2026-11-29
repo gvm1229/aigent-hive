@@ -33,6 +33,7 @@ pub mod run;
 pub mod setup;
 pub mod token_accounting;
 pub mod usage_guard;
+pub mod workspace;
 
 /// Validate a JSON value against one embedded Draft 2020-12 schema.
 ///

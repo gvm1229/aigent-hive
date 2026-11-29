@@ -1,0 +1,367 @@
+//! `hive workspace show|set`: session workspace folder rules (0.17.0, OV170-046).
+//!
+//! Rule 1 (home folder session) and rule 2 (ask once per folder) live in
+//! `hive_core::workspace`. This file reads and writes the per-folder choice file and adds the
+//! Git exclude line for a folder that uses a workspace folder.
+
+use crate::{emit_action_result, ActionResult};
+use hive_core::workspace::{
+    decide, is_user_home_session, Decision, FolderChoice, FolderChoices, CHOICES_FILE,
+    MAX_CHOICES_BYTES, WORKSPACE_DIR,
+};
+use serde_json::{json, Value};
+use std::fs;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+
+const PREFIX: &str = "[Hive]";
+
+pub(crate) const WORKSPACE_USAGE: &str = "Usage:\n  hive workspace show --target <dir> [--user-root <path>] [--output json]\n  hive workspace set --target <dir> workspace|direct|project [--user-root <path>] [--output json]\n\nshow tells which workspace rule applies to a folder.\nset saves the answer for a folder in ~/.hive/config/folder-workspaces.toml.\n";
+
+struct Options {
+    target: Option<PathBuf>,
+    user_root: PathBuf,
+    choice: Option<FolderChoice>,
+}
+
+fn parse(arguments: &[String], accept_choice: bool) -> Result<Options, String> {
+    let (mut target, mut user_root, mut choice) = (None, None, None);
+    let mut index = 0;
+    while index < arguments.len() {
+        let argument = arguments[index].as_str();
+        match argument {
+            "--target" | "--user-root" => {
+                index += 1;
+                let value = arguments
+                    .get(index)
+                    .ok_or_else(|| format!("{argument} requires a path"))?;
+                let slot = if argument == "--target" {
+                    &mut target
+                } else {
+                    &mut user_root
+                };
+                if slot.replace(PathBuf::from(value)).is_some() {
+                    return Err(format!("{argument} may be given once"));
+                }
+            }
+            "--output" => {
+                index += 1;
+                if arguments.get(index).map(String::as_str) != Some("json") {
+                    return Err("--output accepts only json".to_owned());
+                }
+            }
+            word if accept_choice && choice.is_none() && FolderChoice::parse(word).is_some() => {
+                choice = FolderChoice::parse(word);
+            }
+            other => return Err(format!("unsupported argument: {other}")),
+        }
+        index += 1;
+    }
+    let user_root = match user_root {
+        Some(root) => root,
+        None => crate::user_install::resolve_user_root_path()?,
+    };
+    if !user_root.is_absolute() {
+        return Err("--user-root must be absolute".to_owned());
+    }
+    Ok(Options {
+        target,
+        user_root,
+        choice,
+    })
+}
+
+fn target_folder(options: &Options) -> Result<PathBuf, String> {
+    let target = options
+        .target
+        .clone()
+        .ok_or("this command requires --target <dir>")?;
+    let target = std::path::absolute(&target).map_err(|error| error.to_string())?;
+    if !target.is_dir() {
+        return Err(format!("--target is not a folder: {}", target.display()));
+    }
+    Ok(target)
+}
+
+fn reject_symlink(path: &Path) -> Result<(), String> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => Err(format!(
+            "refusing a symbolic link in the Hive user root: {}",
+            path.display()
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// Read the choice file; a missing file is an empty list.
+pub(crate) fn read_choices(user_root: &Path) -> Result<FolderChoices, String> {
+    let path = user_root.join(CHOICES_FILE);
+    for checked in [
+        user_root.join(".hive"),
+        user_root.join(".hive/config"),
+        path.clone(),
+    ] {
+        reject_symlink(&checked)?;
+    }
+    match fs::metadata(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(FolderChoices::new()),
+        Err(error) => Err(format!("cannot inspect {}: {error}", path.display())),
+        Ok(metadata) if !metadata.is_file() || metadata.len() > MAX_CHOICES_BYTES => Err(format!(
+            "{} must be a regular file of at most {MAX_CHOICES_BYTES} bytes",
+            path.display()
+        )),
+        Ok(_) => {
+            let text = fs::read_to_string(&path)
+                .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+            FolderChoices::parse(&text)
+        }
+    }
+}
+
+/// Replace `relative` under the user root through a synced temporary file and a rename.
+fn write_user_file(user_root: &Path, relative: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    let path = user_root.join(relative);
+    let parent = path.parent().ok_or("user file has no parent")?;
+    let mut current = user_root.to_path_buf();
+    for component in Path::new(relative)
+        .parent()
+        .into_iter()
+        .flat_map(Path::components)
+    {
+        current.push(component);
+        reject_symlink(&current)?;
+    }
+    reject_symlink(&path)?;
+    fs::create_dir_all(parent)
+        .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+    let mut temporary = tempfile::NamedTempFile::new_in(parent)
+        .map_err(|error| format!("cannot stage {}: {error}", path.display()))?;
+    temporary
+        .write_all(bytes)
+        .and_then(|()| temporary.as_file().sync_all())
+        .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+    temporary
+        .persist(&path)
+        .map_err(|error| format!("cannot replace {}: {}", path.display(), error.error))?;
+    Ok(path)
+}
+
+pub(crate) fn write_choices(user_root: &Path, choices: &FolderChoices) -> Result<PathBuf, String> {
+    write_user_file(user_root, CHOICES_FILE, choices.render()?.as_bytes())
+}
+
+fn git(folder: &Path, arguments: &[&str]) -> Option<String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(folder)
+        .args(arguments)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+/// In a Git repository, add `/<folder>/hive-workspace/` to `.git/info/exclude` once.
+/// The shared `.gitignore` is never edited. Returns the exclude file when it changed.
+pub(crate) fn exclude_workspace_in_git(folder: &Path) -> Result<Option<PathBuf>, String> {
+    let Some(prefix) = git(folder, &["rev-parse", "--show-prefix"]) else {
+        return Ok(None);
+    };
+    let Some(exclude) = git(folder, &["rev-parse", "--git-path", "info/exclude"]) else {
+        return Ok(None);
+    };
+    let exclude = folder.join(exclude);
+    let prefix = prefix.trim_end_matches('/');
+    let line = if prefix.is_empty() {
+        format!("/{WORKSPACE_DIR}/")
+    } else {
+        format!("/{prefix}/{WORKSPACE_DIR}/")
+    };
+    let existing = match fs::read_to_string(&exclude) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(format!("cannot read {}: {error}", exclude.display())),
+    };
+    if existing.lines().any(|current| current.trim() == line) {
+        return Ok(None);
+    }
+    let mut text = existing;
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(&line);
+    text.push('\n');
+    if let Some(parent) = exclude.parent() {
+        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    fs::write(&exclude, text)
+        .map_err(|error| format!("cannot write {}: {error}", exclude.display()))?;
+    Ok(Some(exclude))
+}
+
+fn describe(decision: &Decision, home: &Path) -> Value {
+    let (folder, choice) = match decision {
+        Decision::Recorded { folder, choice } => (Some(folder.clone()), Some(choice.as_str())),
+        Decision::HiveProject { root } => (Some(root.clone()), Some("project")),
+        Decision::Ask { folder } => (Some(folder.clone()), None),
+        Decision::Home => (Some(home.to_path_buf()), Some("workspace")),
+        Decision::InsideWorkspace => (None, Some("direct")),
+    };
+    json!({
+        "rule": decision.rule(),
+        "choice": choice,
+        "folder": folder,
+        "workspace_root": decision.workspace_base(home).map(|base| base.join(WORKSPACE_DIR)),
+    })
+}
+
+fn success(
+    action: &'static str,
+    code: &'static str,
+    message: String,
+    changed: Vec<String>,
+    data: Value,
+) -> ActionResult {
+    ActionResult {
+        schema_version: 1,
+        action,
+        status: "success",
+        exit_code: 0,
+        code,
+        message,
+        changed_paths: changed,
+        evidence: Vec::new(),
+        next_action: None,
+        data: Some(data),
+    }
+}
+
+fn failure(action: &'static str, message: String) -> ExitCode {
+    emit_action_result(&ActionResult {
+        schema_version: 1,
+        action,
+        status: "failed",
+        exit_code: 2,
+        code: "hive.workspace-input-invalid",
+        message,
+        changed_paths: Vec::new(),
+        evidence: Vec::new(),
+        next_action: None,
+        data: None,
+    })
+}
+
+pub(crate) fn show(target: &Path, user_root: &Path) -> Result<ActionResult, String> {
+    let choices = read_choices(user_root)?;
+    let decision = decide(target, user_root, &choices);
+    let message = match &decision {
+        Decision::Home => {
+            format!("{PREFIX} home folder: new work goes to ~/{WORKSPACE_DIR}/ without asking")
+        }
+        Decision::HiveProject { .. } => {
+            format!("{PREFIX} Hive project (.hive/): work in place, never asked")
+        }
+        Decision::InsideWorkspace => {
+            format!("{PREFIX} already inside a {WORKSPACE_DIR} folder: work in place")
+        }
+        Decision::Recorded { choice, .. } => format!("{PREFIX} saved answer: {}", choice.as_str()),
+        Decision::Ask { .. } => {
+            format!("{PREFIX} no answer yet: ask once before the first new file")
+        }
+    };
+    Ok(success(
+        "ShowWorkspace",
+        "hive.workspace-shown",
+        message,
+        Vec::new(),
+        json!({"target": target, "decision": describe(&decision, user_root)}),
+    ))
+}
+
+pub(crate) fn set(
+    target: &Path,
+    user_root: &Path,
+    choice: FolderChoice,
+) -> Result<ActionResult, String> {
+    if is_user_home_session(target, user_root) {
+        return Err(
+            "the home folder always uses ~/hive-workspace/ (rule 1); nothing to save".to_owned(),
+        );
+    }
+    let mut choices = read_choices(user_root)?;
+    let previous = choices.exact(target).map(|(_, choice)| choice);
+    let key = choices.set(target, choice);
+    let mut changed = Vec::new();
+    if previous != Some(choice) {
+        changed.push(
+            write_choices(user_root, &choices)?
+                .to_string_lossy()
+                .into_owned(),
+        );
+    }
+    if choice == FolderChoice::Workspace {
+        if let Some(exclude) = exclude_workspace_in_git(target)? {
+            changed.push(exclude.to_string_lossy().into_owned());
+        }
+    }
+    Ok(success(
+        "SetWorkspace",
+        "hive.workspace-set",
+        format!(
+            "{PREFIX} saved {} for this folder; Hive will not ask again here",
+            choice.as_str()
+        ),
+        changed,
+        json!({"target": target, "folder": key, "choice": choice.as_str(), "previous": previous.map(FolderChoice::as_str)}),
+    ))
+}
+
+pub(crate) fn run(arguments: &[String]) -> ExitCode {
+    if arguments
+        .iter()
+        .any(|argument| matches!(argument.as_str(), "--help" | "-h"))
+    {
+        print!("{WORKSPACE_USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    let Some((action, rest)) = arguments.split_first() else {
+        return failure("ShowWorkspace", "workspace requires show or set".to_owned());
+    };
+    match action.as_str() {
+        "show" => {
+            let outcome = parse(rest, false).and_then(|options| {
+                let target = target_folder(&options)?;
+                show(&target, &options.user_root)
+            });
+            match outcome {
+                Ok(result) => emit_action_result(&result),
+                Err(message) => failure("ShowWorkspace", message),
+            }
+        }
+        "set" => {
+            let outcome = parse(rest, true).and_then(|options| {
+                let target = target_folder(&options)?;
+                let choice = options
+                    .choice
+                    .ok_or("set requires workspace, direct or project")?;
+                set(&target, &options.user_root, choice)
+            });
+            match outcome {
+                Ok(result) => emit_action_result(&result),
+                Err(message) => failure("SetWorkspace", message),
+            }
+        }
+        other => failure(
+            "ShowWorkspace",
+            format!("unsupported workspace action: {other}"),
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests;
