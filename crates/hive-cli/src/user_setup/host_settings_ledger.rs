@@ -139,21 +139,56 @@ pub(crate) fn write(
     Ok(())
 }
 
-/// Revert every host-settings change Hive still owns, for `hive uninstall`. A change the user
-/// edited afterwards is left in place and reported, so uninstall never fails on it.
-pub(crate) fn revert_all(user_root: &Path) -> Value {
+/// Owners that edit host settings, each with the record file an earlier test package used.
+const OWNERS: [(&str, &str); 2] = [
+    (
+        "claude-browser-deny",
+        ".hive/state/claude-browser-deny.json",
+    ),
+    ("claude-statusline", ".hive/state/claude-statusline.json"),
+];
+
+/// What `hive uninstall` reverts: each owner that still has a record, with the record's
+/// digest, so the confirmed inventory binds the exact records it will undo.
+pub(crate) fn uninstall_preview(root: &Dir) -> Result<Value, String> {
+    let mut owners = Vec::new();
+    for (owner, legacy) in OWNERS {
+        if let Some(record) = read(root, owner, legacy)? {
+            let bytes = serde_json::to_vec(&record).map_err(|error| error.to_string())?;
+            owners.push(json!({"owner": owner, "record_digest": hive_core::sha256_digest(&bytes)}));
+        }
+    }
+    Ok(json!({
+        "settings_path": ".claude/settings.json",
+        "ledger": LEDGER_PATH,
+        "owners": owners,
+    }))
+}
+
+/// The owners named in an [`uninstall_preview`] value.
+pub(crate) fn previewed_owners(preview: &Value) -> Vec<String> {
+    preview["owners"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|owner| owner["owner"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// Revert the host-settings changes of `owners`, for `hive uninstall` only. A change the user
+/// edited afterwards is left in place and reported, so uninstall never fails on it. The
+/// preserving reinstall must not call this: it keeps the user's consented settings.
+pub(crate) fn revert_for_uninstall(user_root: &Path, owners: &[String]) -> Value {
     let mut reverted = Vec::new();
     let mut left = Vec::new();
-    for (owner, outcome) in [
-        (
-            "claude-browser-deny",
-            super::claude_browser_deny::revert_for_uninstall(user_root),
-        ),
-        (
-            "claude-statusline",
-            super::claude_statusline::revert_for_uninstall(user_root),
-        ),
-    ] {
+    for (owner, _) in OWNERS {
+        if !owners.iter().any(|name| name == owner) {
+            continue;
+        }
+        let outcome = match owner {
+            "claude-browser-deny" => super::claude_browser_deny::revert_for_uninstall(user_root),
+            _ => super::claude_statusline::revert_for_uninstall(user_root),
+        };
         match outcome {
             Ok(true) => reverted.push(owner),
             Ok(false) => {}
@@ -161,6 +196,29 @@ pub(crate) fn revert_all(user_root: &Path) -> Value {
         }
     }
     json!({"reverted": reverted, "left": left})
+}
+
+/// Claude settings carrying both Hive owners' changes, with their ledger records, as an
+/// earlier `hive setup` leaves them. Returns the settings text.
+#[cfg(test)]
+pub(crate) fn seed_both_owners_for_test(user_root: &Path) -> String {
+    let settings = "{\"model\": \"opus\", \"permissions\": {\"deny\": [\"Bash(rm:*)\", \"mcp__Claude_Browser__*\"]}, \"statusLine\": {\"type\": \"command\", \"command\": \"hive usage statusline --host claude\"}}\n";
+    std::fs::create_dir_all(user_root.join(".claude")).unwrap();
+    std::fs::create_dir_all(user_root.join(".hive/state")).unwrap();
+    std::fs::write(user_root.join(".claude/settings.json"), settings).unwrap();
+    let ledger = json!({"schema_version": 1, "owners": {
+        "claude-browser-deny": {"schema_version": 1, "original_digest": "sha256:unknown",
+            "applied_digest": "sha256:other", "added": ["mcp__Claude_Browser__*"]},
+        "claude-statusline": {"schema_version": 1, "original_digest": "sha256:unknown",
+            "applied_digest": "sha256:other", "previous_status_line": null,
+            "connected_status_line": {"type": "command", "command": "hive usage statusline --host claude"}},
+    }});
+    std::fs::write(
+        user_root.join(LEDGER_PATH),
+        serde_json::to_vec_pretty(&ledger).unwrap(),
+    )
+    .unwrap();
+    settings.to_owned()
 }
 
 #[cfg(test)]
@@ -226,5 +284,35 @@ mod tests {
         )
         .unwrap();
         assert!(!folder.path().join(LEDGER_PATH).exists());
+    }
+
+    #[test]
+    fn uninstall_reverts_only_the_previewed_owners() {
+        let folder = tempfile::tempdir().unwrap();
+        seed_both_owners_for_test(folder.path());
+        let root = crate::user_install::open_user_root_for_setup(folder.path()).unwrap();
+        let preview = uninstall_preview(&root).unwrap();
+        assert_eq!(
+            previewed_owners(&preview),
+            ["claude-browser-deny", "claude-statusline"]
+        );
+        let outcome = revert_for_uninstall(folder.path(), &["claude-statusline".to_owned()]);
+        assert_eq!(
+            outcome,
+            json!({"reverted": ["claude-statusline"], "left": []})
+        );
+        let settings: Value = serde_json::from_slice(
+            &std::fs::read(folder.path().join(".claude/settings.json")).unwrap(),
+        )
+        .unwrap();
+        assert!(settings.get("statusLine").is_none());
+        assert_eq!(
+            settings["permissions"]["deny"],
+            json!(["Bash(rm:*)", "mcp__Claude_Browser__*"])
+        );
+        assert_eq!(
+            previewed_owners(&uninstall_preview(&root).unwrap()),
+            ["claude-browser-deny"]
+        );
     }
 }
