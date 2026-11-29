@@ -23,8 +23,16 @@ const DESKTOP_LIMIT: &str = "Claude desktop app Code tab: status-line execution 
 #[serde(deny_unknown_fields)]
 struct ConnectionRecord {
     schema_version: u32,
-    /// Exact settings bytes before Hive connected the status line; `None` when absent.
+    /// Settings bytes before apply, kept only by earlier records; read, never written again
+    /// (OV170-043).
+    #[serde(default, skip_serializing)]
     original: Option<String>,
+    /// Digest of the settings bytes before Hive connected the status line, or `absent`.
+    #[serde(default)]
+    original_digest: Option<String>,
+    /// The edit Hive made, to undo it exactly while nothing else changed.
+    #[serde(default)]
+    splice: Option<super::host_settings_ledger::Splice>,
     /// Digest of the settings bytes that Hive wrote.
     applied_digest: String,
     previous_status_line: Option<Value>,
@@ -209,14 +217,50 @@ fn read_settings(root: &cap_std::fs::Dir) -> Result<Settings, Failure> {
     Ok(Settings { bytes, status_line })
 }
 
+const OWNER: &str = "claude-statusline";
+
 fn read_record(root: &cap_std::fs::Dir) -> Result<Option<ConnectionRecord>, Failure> {
-    crate::user_install::read_user_setup_file(root, Path::new(STATE_PATH), MAX_SETTINGS_BYTES * 2)
+    super::host_settings_ledger::read(root, OWNER, STATE_PATH)
         .map_err(|error| conflict(&error))?
-        .map(|bytes| {
-            serde_json::from_slice::<ConnectionRecord>(&bytes)
+        .map(|value| {
+            serde_json::from_value::<ConnectionRecord>(value)
                 .map_err(|_| conflict("the Hive status-line record is damaged"))
         })
         .transpose()
+}
+
+fn write_record(root: &cap_std::fs::Dir, record: Option<&ConnectionRecord>) -> Result<(), Failure> {
+    let value = record
+        .map(serde_json::to_value)
+        .transpose()
+        .map_err(|error| ("hive.internal", error.to_string()))?;
+    super::host_settings_ledger::write(root, OWNER, STATE_PATH, value.as_ref())
+        .map_err(|error| conflict(&error))
+}
+
+/// Restore the previous status line during `hive uninstall`. `Ok(false)`: nothing Hive owns.
+pub(crate) fn revert_for_uninstall(user_root: &Path) -> Result<bool, String> {
+    let root = crate::user_install::open_user_root_for_setup(user_root)?;
+    if read_record(&root)
+        .map_err(|(_, message)| message)?
+        .is_none()
+        || !root.is_dir(".claude")
+    {
+        return Ok(false);
+    }
+    let mut arguments = Arguments {
+        action: Action::Revert,
+        confirm: None,
+        root: user_root.to_path_buf(),
+    };
+    let preview = execute(&arguments).map_err(|(_, message)| message)?;
+    arguments.confirm = preview
+        .data
+        .as_ref()
+        .and_then(|data| data["approval_digest"].as_str())
+        .map(str::to_owned);
+    execute(&arguments).map_err(|(_, message)| message)?;
+    Ok(true)
 }
 
 fn optional_digest(bytes: Option<&[u8]>) -> String {
@@ -252,12 +296,25 @@ fn execute(arguments: &Arguments) -> Result<ActionResult, Failure> {
         let record =
             record.ok_or_else(|| conflict("Hive has not connected the Claude status line"))?;
         let current = settings.bytes.as_deref();
-        let after = if optional_digest(current) == record.applied_digest {
-            // Nothing else changed since apply: restore the exact original bytes.
+        let unchanged = optional_digest(current) == record.applied_digest;
+        let after = if unchanged && record.original.is_some() {
+            // An earlier record: restore its exact original bytes.
             record
                 .original
                 .as_ref()
                 .map(|text| text.as_bytes().to_vec())
+        } else if unchanged && record.original_digest.as_deref() == Some("absent") {
+            // Hive created the file and nothing else changed since: remove it again.
+            None
+        } else if let Some(original) = record
+            .splice
+            .as_ref()
+            .filter(|_| unchanged)
+            .and_then(|splice| splice.undo(std::str::from_utf8(current.unwrap_or_default()).ok()?))
+            .filter(|text| Some(optional_digest(Some(text.as_bytes()))) == record.original_digest)
+        {
+            // Nothing else changed since apply: undo Hive's one edit exactly.
+            Some(original.into_bytes())
         } else if settings.status_line.as_ref() == Some(&record.connected_status_line) {
             let text = std::str::from_utf8(current.unwrap_or_default())
                 .map_err(|_| conflict("Claude settings.json is not UTF-8"))?;
@@ -303,11 +360,15 @@ fn execute(arguments: &Arguments) -> Result<ActionResult, Failure> {
             .map_err(|message| conflict(&message))?
             .into_bytes();
         let record = ConnectionRecord {
-            schema_version: 1,
-            original: settings
-                .bytes
-                .as_deref()
-                .map(|bytes| String::from_utf8_lossy(bytes).into_owned()),
+            schema_version: 2,
+            original: None,
+            original_digest: Some(optional_digest(settings.bytes.as_deref())),
+            splice: settings.bytes.as_ref().map(|_| {
+                super::host_settings_ledger::Splice::between(
+                    &text,
+                    std::str::from_utf8(&after).unwrap_or_default(),
+                )
+            }),
             applied_digest: sha256_digest(&after),
             previous_status_line: settings.status_line.clone(),
             connected_status_line: connected.clone(),
@@ -364,25 +425,7 @@ fn execute(arguments: &Arguments) -> Result<ActionResult, Failure> {
     }
     // Keep the revert record before the host file changes, so a failed write stays recoverable.
     if let Some(record) = &record_change {
-        {
-            let bytes = serde_json::to_vec_pretty(record)
-                .map_err(|error| ("hive.internal", error.to_string()))?;
-            root.create_dir_all(".hive/state")
-                .map_err(|error| conflict(&error.to_string()))?;
-            let existing = crate::user_install::read_user_setup_file(
-                &root,
-                Path::new(STATE_PATH),
-                MAX_SETTINGS_BYTES * 2,
-            )
-            .map_err(|error| conflict(&error))?;
-            crate::user_install::replace_user_setup_file(
-                &root,
-                Path::new(STATE_PATH),
-                existing.as_deref(),
-                Some(&bytes),
-            )
-            .map_err(|error| conflict(&error))?;
-        }
+        write_record(&root, Some(record))?;
     }
     crate::user_install::replace_user_setup_file(
         &root,
@@ -392,19 +435,7 @@ fn execute(arguments: &Arguments) -> Result<ActionResult, Failure> {
     )
     .map_err(|error| conflict(&error))?;
     if arguments.action == Action::Revert {
-        let existing = crate::user_install::read_user_setup_file(
-            &root,
-            Path::new(STATE_PATH),
-            MAX_SETTINGS_BYTES * 2,
-        )
-        .map_err(|error| conflict(&error))?;
-        crate::user_install::replace_user_setup_file(
-            &root,
-            Path::new(STATE_PATH),
-            existing.as_deref(),
-            None,
-        )
-        .map_err(|error| conflict(&error))?;
+        write_record(&root, None)?;
     }
     Ok(ActionResult {
         schema_version: 1,
@@ -421,7 +452,10 @@ fn execute(arguments: &Arguments) -> Result<ActionResult, Failure> {
         } else {
             "the Claude status line now records usage for Hive; the first measurement arrives after the next Claude response".to_owned()
         },
-        changed_paths: vec![SETTINGS_PATH.to_owned(), STATE_PATH.to_owned()],
+        changed_paths: vec![
+            SETTINGS_PATH.to_owned(),
+            super::host_settings_ledger::LEDGER_PATH.to_owned(),
+        ],
         evidence: vec![Evidence {
             kind: "file",
             locator: SETTINGS_PATH.to_owned(),
@@ -739,6 +773,10 @@ mod tests {
         assert_eq!(reverted.code, "hive.claude-statusline-reverted");
         assert!(!root.path().join(SETTINGS_PATH).exists());
         assert!(!root.path().join(STATE_PATH).exists());
+        assert!(!root
+            .path()
+            .join(super::super::host_settings_ledger::LEDGER_PATH)
+            .exists());
     }
 
     #[test]

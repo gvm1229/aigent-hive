@@ -5669,7 +5669,7 @@ mod tests {
             .write(true)
             .open(&journal)
             .expect("journal")
-            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(120))
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_mins(2))
             .expect("backdate journal");
         rebuild_shared_index(user.path()).expect("a write that never landed does not block");
         assert!(!user

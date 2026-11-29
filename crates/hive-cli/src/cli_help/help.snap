@@ -370,6 +370,7 @@ hive project upgrade: 프로젝트 Hive 지침 갱신
   --skill-merges <json>        Skill 병합 결과 파일
   --approve-skill-merge <digest>
                                확인한 병합 승인
+  --approve-protected <digest> 답변·승인 파일 변경 승인
   --output json                기계용 JSON 출력
 
 예시
@@ -380,8 +381,8 @@ hive project upgrade: 프로젝트 Hive 지침 갱신
 전체 형식
     hive project upgrade --target <dir>
         (--scan|--dry-run|--apply|--validate|--recover) [--skill-merge-inputs
-        <skill>|--skill-merges <json> --approve-skill-merge <digest>] [--output
-        json]
+        <skill>|--skill-merges <json> --approve-skill-merge <digest>]
+        [--approve-protected <digest>] [--output json]
 
 === hive --help (en)
 Aigent Hive: a local helper that adds rules, knowledge and safety to AI tools
@@ -755,6 +756,7 @@ Optional
   --skill-merges <json>        Skill merge result file
   --approve-skill-merge <digest>
                                Approve the reviewed merge
+  --approve-protected <digest> Approve changes to answer and approval files
   --output json                Machine-readable JSON output
 
 Examples
@@ -765,5 +767,5 @@ Examples
 Full syntax
     hive project upgrade --target <dir>
         (--scan|--dry-run|--apply|--validate|--recover) [--skill-merge-inputs
-        <skill>|--skill-merges <json> --approve-skill-merge <digest>] [--output
-        json]
+        <skill>|--skill-merges <json> --approve-skill-merge <digest>]
+        [--approve-protected <digest>] [--output json]

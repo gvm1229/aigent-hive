@@ -83,6 +83,11 @@ cargo test --workspace --all-targets --all-features --locked
 python -m unittest discover -s tests/conformance -v
 ```
 
+CLI 선택지 등록 시험은 파서 원본의 `"--…"` 문자열을 시험 코드까지 모두 검사. 새 Hive 선택지는
+`cli_help.rs` 명령 목록에, git 같은 다른 프로그램의 인자는 `cli_help/tests.rs`의 `SOURCES`
+무시 목록에 추가. 도움말을 바꾸면 `HIVE_WRITE_HELP_SNAPSHOT=1 cargo test -p hive-cli help_fits_eighty`로
+`help.snap` 재생성.
+
 ## Claude Code 클라우드 세션 권한
 
 [`.claude/settings.json`](../../.claude/settings.json): 이 저장소만 연 Claude Code 세션의 공용 권한 설정.

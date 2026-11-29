@@ -127,6 +127,13 @@ impl StepProfile {
             .map_or_else(|| self.role.clone(), crate::gods::God::display_name)
     }
 
+    /// Refuse sending a step to a provider that is never an automated worker.
+    /// # Errors
+    /// Returns the terms-of-service refusal for Antigravity and Gemini.
+    pub fn refuse_dispatch(&self) -> Result<(), String> {
+        crate::automation_terms::refuse_automated(&self.provider)
+    }
+
     /// Real acceptance exists only for Claude and Codex.
     #[must_use]
     pub fn verified(&self) -> bool {
@@ -135,11 +142,19 @@ impl StepProfile {
 
     fn validate(&self) -> Result<(), String> {
         crate::automation_terms::refuse_automated(&self.provider)?;
+        self.validate_stored()
+    }
+
+    /// A stored step is read leniently (OV170-038): a 0.16.x record may still name Antigravity
+    /// or Gemini. It stays readable and unverified; sending to it is refused by
+    /// [`StepProfile::refuse_dispatch`].
+    fn validate_stored(&self) -> Result<(), String> {
         if [&self.role, &self.provider, &self.model, &self.effort]
             .iter()
             .any(|value| !valid_id(value))
             || self.god.as_deref().is_some_and(|god| !valid_id(god))
-            || !matches!(self.provider.as_str(), "claude" | "codex")
+            || !(matches!(self.provider.as_str(), "claude" | "codex")
+                || crate::automation_terms::is_terms_restricted(&self.provider))
         {
             return Err("invalid flow step profile".into());
         }
@@ -192,6 +207,9 @@ impl FlowRecord {
     /// Rejects an invalid definition.
     pub fn seal(mut self) -> Result<Self, String> {
         self.flow_digest = self.computed_digest()?;
+        for step in &self.steps {
+            step.profile.validate()?;
+        }
         self.validate()?;
         Ok(self)
     }
@@ -227,7 +245,7 @@ impl FlowRecord {
             if step.index as usize != index || step.kind != *kind {
                 return Err("flow steps are out of order".into());
             }
-            step.profile.validate()?;
+            step.profile.validate_stored()?;
         }
         check_cross_provider(
             &self.steps[0].profile,
@@ -822,6 +840,12 @@ mod tests {
             assert!(!refused.verified());
             assert_eq!(
                 refused.validate().unwrap_err(),
+                crate::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL
+            );
+            // OV170-038: a stored record stays readable; sending to it is refused.
+            refused.validate_stored().unwrap();
+            assert_eq!(
+                refused.refuse_dispatch().unwrap_err(),
                 crate::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL
             );
         }

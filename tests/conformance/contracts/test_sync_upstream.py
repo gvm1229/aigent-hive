@@ -111,6 +111,30 @@ class SyncUpstreamContract(unittest.TestCase):
         lock = json.loads((self.root / "harness/upstream/UPSTREAM.lock").read_text(encoding="utf-8"))
         self.assertEqual(lock["sources"][0]["commit"], second)
 
+    def test_only_allowlisted_files_are_vendored_and_instruction_changes_stand_out(self) -> None:
+        """OV170-044: no unlimited import; instruction and script changes are named first."""
+        self.publish("acme/demo", {"LICENSE": b"MIT License\n", "skills/demo/SKILL.md": b"# Demo\n",
+                                   "skills/demo/tool.exe": b"MZ binary", "skills/demo/run.sh": b"echo hi\n",
+                                   "skills/demo/huge.md": b"x" * (sync_upstream.MAX_FILE_BYTES + 1)})
+        self.write_lock(self.source("demo", "acme/demo"))
+        report = sync_upstream.sync(self.root, check=False, today="2026-11-30")
+        entry = report["sources"][0]
+        vendored = self.root / "harness/upstream/demo"
+        self.assertFalse((vendored / "tool.exe").exists())
+        self.assertFalse((vendored / "huge.md").exists())
+        self.assertTrue((vendored / "run.sh").is_file())
+        self.assertEqual({item["path"] for item in entry["blocked"]}, {"tool.exe", "huge.md"})
+        self.assertEqual(entry["instruction_changes"], ["SKILL.md"])
+        self.assertEqual(entry["script_changes"], ["run.sh"])
+        body = sync_upstream.pull_request_body(report)
+        self.assertIn("Instruction change, read before merging:** `SKILL.md`", body)
+        self.assertIn("Script change, read before merging:** `run.sh`", body)
+        self.assertIn("Not vendored: `tool.exe`", body)
+        # A file already reviewed and vendored at that path keeps syncing.
+        (vendored / "tool.exe").write_bytes(b"MZ binary")
+        again = sync_upstream.sync(self.root, check=True)
+        self.assertNotIn("tool.exe", {item["path"] for item in again["sources"][0].get("blocked", [])})
+
     def test_lock_rejects_unsafe_paths_and_missing_licenses(self) -> None:
         for bad in ({"path": "../escape"}, {"license_files": []}, {"license_files": ["/abs"]}, {"used_by": []}):
             source = {**self.source("demo", "acme/demo"), **bad}
