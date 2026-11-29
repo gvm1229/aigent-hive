@@ -83,6 +83,14 @@ cargo test --workspace --all-targets --all-features --locked
 python -m unittest discover -s tests/conformance -v
 ```
 
+## Claude Code 클라우드 세션 권한
+
+[`.claude/settings.json`](../../.claude/settings.json): 이 저장소만 연 Claude Code 세션의 공용 권한 설정.
+`cargo`·`python`·`uv`·`git`·`gh api` 명령은 확인 없이 실행, `git push --force`와 `claude -p`는 거부.
+프로젝트 설정의 `defaultMode: "auto"`는 Claude Code가 무시하므로 미기재. 세션 시작 시 입력창 옆 권한 선택에서 Auto 직접 선택.
+조직 전체 기본값 후보: claude.ai Organization settings > Claude Code > Managed settings의 `permissions.defaultMode`(Team·Enterprise 소유자 전용, 클라우드 세션 적용 여부 미확인).
+개인 설정은 추적하지 않는 `.claude/settings.local.json`에 기록.
+
 ## Local developer binary
 
 공개 npm 시험판 없이 현재 source를 확인할 때:
