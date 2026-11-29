@@ -277,6 +277,7 @@ pub(in crate::user_setup) fn update_with_terminal<R: BufRead, W: Write>(
         .ok()
         .and_then(|cap| user_setup::load_operational_config(&cap).ok().flatten());
     let before = super::update_summary::baseline(root, saved.as_ref());
+    let prior_version = crate::user_install::oldest_installed_product_version(root);
     let mut result = execute(&options, InteractionMode::Terminal, &mut terminal)
         .unwrap_or_else(|failure| super::messages::failure(&failure, terminal.language));
     if result.exit_code == 0 {
@@ -285,7 +286,13 @@ pub(in crate::user_setup) fn update_with_terminal<R: BufRead, W: Write>(
                 .map_err(SetupError::Conflict)?;
             let saved = user_setup::load_operational_config(&cap)?
                 .ok_or_else(|| SetupError::Verification("updated settings are missing".into()))?;
-            super::update_summary::complete(root, before.as_ref(), &saved, &mut result)
+            super::update_summary::complete(
+                root,
+                before.as_ref(),
+                prior_version.as_deref(),
+                &saved,
+                &mut result,
+            )
         })();
         if let Err(error) = summary {
             result = super::messages::failure(&error, terminal.language);

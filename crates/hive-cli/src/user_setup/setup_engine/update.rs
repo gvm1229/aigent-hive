@@ -218,6 +218,7 @@ fn complete_bound<R: BufRead, W: Write>(
         mode,
     );
     let before = super::update_summary::baseline(&root, config.as_ref());
+    let prior_version = crate::user_install::oldest_installed_product_version(&root);
     let application = match selected {
         Route::NeedsInput => Ok(interactive::pending(
             terminal.language,
@@ -254,7 +255,7 @@ fn complete_bound<R: BufRead, W: Write>(
         selected,
         mode,
         terminal,
-        before.as_ref(),
+        (before.as_ref(), prior_version.as_deref()),
         application,
     )
 }
@@ -352,7 +353,7 @@ fn finish_result<R: BufRead, W: Write>(
     selected: Route,
     mode: InteractionMode,
     terminal: &mut Terminal<R, W>,
-    before: Option<&serde_json::Value>,
+    (before, prior_version): (Option<&serde_json::Value>, Option<&str>),
     application: Result<ActionResult, SetupError>,
 ) -> Result<ActionResult, SetupError> {
     let mut result =
@@ -379,7 +380,7 @@ fn finish_result<R: BufRead, W: Write>(
         };
         result.data.get_or_insert_with(|| json!({}))["settings_draft_preserved"] =
             json!(selected == Route::PreserveDraft);
-        super::update_summary::complete(root, before, &saved, &mut result)?;
+        super::update_summary::complete(root, before, prior_version, &saved, &mut result)?;
         result.message = match terminal.language {
             InterfaceLanguage::Ko => if pending.is_empty() {"사용자 설정과 지침 갱신·검증 완료"} else {"사용자 지침 갱신·검증 완료. 기존 보호 선택을 보존했으며 선택 질문은 보류했습니다."},
             InterfaceLanguage::En => if pending.is_empty() {"User settings and guidance updated and verified"} else {"User guidance updated and verified. Existing protection was preserved; optional questions remain."},
