@@ -540,7 +540,7 @@ pub(crate) const COMMANDS: &[Command] = &[
         &["hive run closure --target . --run <run-id>"]),
     command("loop", Group::Advanced, "야간 반복과 작업 그래프 관리", "Run overnight loops and manage loop graphs",
         &["start", "status", "record", "stop", "initialize", "validate", "checkpoint", "steer", "prepare", "recover"],
-        &["--cancel-receipt", "--event", "--goal", "--graph", "--loop", "--receipts", "--request", "--run", "--scorecard", "--target"],
+        &["--cancel-receipt", "--event", "--goal", "--graph", "--loop", "--receipts", "--request", "--run", "--scorecard", "--target", "--user-root"],
         &["hive loop start --goal goal.md --scorecard scorecard.json --target .", "hive loop status --loop <id> --target ."]),
     command("orchestration", Group::Advanced, "여러 작업 배정·조율", "Assign and coordinate work",
         &["status", "plan", "dispatch", "receipt", "cancel", "recover", "authority", "migrate"],

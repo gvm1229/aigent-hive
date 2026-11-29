@@ -502,6 +502,14 @@ impl LoopRun {
                 if dedupe_key != &next.next_dedupe_key() {
                     return Err("continuation key does not belong to the next iteration".into());
                 }
+                // OV170-042: no new iteration after the wall-clock budget.
+                let elapsed = now.saturating_sub(next.started_at);
+                if elapsed >= input.budget.max_wall_seconds {
+                    return Err(format!(
+                        "time budget spent ({elapsed} of {} seconds); stop the loop with hive loop stop",
+                        input.budget.max_wall_seconds
+                    ));
+                }
                 let number = next.next_number();
                 next.iterations.push(Iteration {
                     number,
@@ -710,6 +718,70 @@ pub fn stop_condition(
         }
     }
     None
+}
+
+/// Receipt kind a worker host returns for one iteration.
+pub const WORKER_RECEIPT: &str = "overnight-worker";
+/// Receipt kind a host returns after cancelling in-flight work.
+pub const CANCEL_RECEIPT: &str = "overnight-cancel";
+
+impl Provider {
+    /// Host name as written in receipts.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+        }
+    }
+}
+
+impl LoopRun {
+    /// The in-flight iteration's key and worker host, which alone may receive a receipt.
+    #[must_use]
+    pub fn open_receipt(&self) -> Option<(&str, &'static str)> {
+        self.iterations
+            .last()
+            .filter(|iteration| matches!(iteration.phase, Phase::Continued | Phase::Planned))
+            .map(|iteration| (iteration.dedupe_key.as_str(), iteration.worker.as_str()))
+    }
+
+    /// The fingerprint a host writes into a receipt of `kind` for the in-flight iteration.
+    #[must_use]
+    pub fn receipt_fingerprint(&self, kind: &str) -> Option<String> {
+        self.open_receipt().map(|(key, host)| {
+            crate::host_receipt::fingerprint(kind, &self.loop_id, &self.input_digest, key, host)
+        })
+    }
+
+    /// Check a host receipt of `kind` against this run's records (OV170-042).
+    ///
+    /// # Errors
+    ///
+    /// Returns why the receipt was refused.
+    pub fn validate_receipt(
+        &self,
+        kind: &str,
+        bytes: &[u8],
+    ) -> Result<crate::host_receipt::HostReceipt, String> {
+        let open: Vec<(&str, &str)> = self.open_receipt().into_iter().collect();
+        crate::host_receipt::validate(
+            bytes,
+            &crate::host_receipt::Expected {
+                kind,
+                scope_id: &self.loop_id,
+                record_digest: &self.input_digest,
+                open: &open,
+            },
+        )
+    }
+
+    /// Seconds since start and whether the wall-clock budget is spent.
+    #[must_use]
+    pub fn time_budget(&self, input: &LoopInput, now: u64) -> (u64, bool) {
+        let elapsed = now.saturating_sub(self.started_at);
+        (elapsed, elapsed >= input.budget.max_wall_seconds)
+    }
 }
 
 /// What a restarted host may do with one interrupted loop.
@@ -977,6 +1049,17 @@ mod tests {
         scores: (f64, f64, f64),
         severe: u32,
     ) -> Option<StopReason> {
+        iterate_judged_at(run, input, now, now, scores, severe)
+    }
+
+    fn iterate_judged_at(
+        run: &mut LoopRun,
+        input: &LoopInput,
+        now: u64,
+        judged_at: u64,
+        scores: (f64, f64, f64),
+        severe: u32,
+    ) -> Option<StopReason> {
         let key = run.next_dedupe_key();
         run.apply(
             input,
@@ -1018,7 +1101,7 @@ mod tests {
             },
         )
         .unwrap();
-        run.judge(input, now, Some(80), None).unwrap()
+        run.judge(input, judged_at, Some(80), None).unwrap()
     }
 
     #[test]
@@ -1248,9 +1331,25 @@ mod tests {
         // 3. Time budget.
         let mut run = LoopRun::start("c", &input, 0).unwrap();
         assert_eq!(
-            iterate(&mut run, &input, 9 * 60 * 60, (0.5, 0.5, 0.5), 0),
+            iterate_judged_at(&mut run, &input, 60, 9 * 60 * 60, (0.5, 0.5, 0.5), 0),
             Some(StopReason::TimeBudget)
         );
+        // OV170-042: a continuation after the wall-clock budget is refused unchanged.
+        let mut late = LoopRun::start("c2", &input, 0).unwrap();
+        let key = late.next_dedupe_key();
+        let refused = late
+            .apply(
+                &input,
+                &LoopEvent::Continued {
+                    dedupe_key: key,
+                    worker: Provider::Codex,
+                    now: 9 * 60 * 60,
+                },
+            )
+            .unwrap_err();
+        assert!(refused.contains("time budget spent"), "{refused}");
+        assert!(late.iterations.is_empty());
+        assert_eq!(late.time_budget(&input, 9 * 60 * 60), (9 * 60 * 60, true));
         // 4. Usage floor.
         let mut run = LoopRun::start("d", &input, 0).unwrap();
         let key = run.next_dedupe_key();
