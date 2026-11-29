@@ -422,8 +422,9 @@ fn remove_monitor_payload(
     plan: &Preview,
     changed: &mut Vec<String>,
 ) -> Result<(), InstallError> {
-    // Keep the disabled selection, its stop proof and live lock files. They prevent an old
-    // setup consent from becoming a new activation; the monitor executable and observations go.
+    // Keep the disabled selection, its stop proof and the control locks. They prevent an old
+    // setup consent from becoming a new activation; the monitor executable, observations and
+    // state lock go.
     for (name, entry) in plan
         .entries
         .iter()
@@ -469,10 +470,24 @@ fn remove_monitor_payload(
             }
         }
     }
+    // The state lock is removed only after the monitor stopped. It must still be an empty
+    // regular file; a lock that is held again or carries bytes stays as residue.
+    let path = Path::new(MONITOR_STATE_LOCK);
+    if let Ok(Some(bytes)) = read_optional_regular(&target.root_cap, path, 0) {
+        if let Ok(permissions) = file_permissions(&target.root_cap, path) {
+            if remove_regular_if_exists(&target.root_cap, path, Some(&bytes), Some(permissions))
+                .is_ok()
+            {
+                changed.push(MONITOR_STATE_LOCK.to_owned());
+            }
+        }
+    }
     changed.sort();
     changed.dedup();
     Ok(())
 }
+
+const MONITOR_STATE_LOCK: &str = ".hive/runtime/usage-monitor/state.lock";
 
 fn helper_path(id: &str) -> Result<PathBuf, InstallError> {
     path(id)?;
@@ -707,6 +722,34 @@ mod tests {
             &cap,
             Path::new(".hive/runtime/usage-monitor/program.bin")
         ));
+    }
+
+    #[test]
+    fn stopped_monitor_state_lock_is_removed_by_name_only_while_empty() {
+        let root = tempfile::tempdir().unwrap();
+        let user_root = root.path().canonicalize().unwrap();
+        let monitor = user_root.join(".hive/runtime/usage-monitor");
+        fs::create_dir_all(&monitor).unwrap();
+        fs::write(monitor.join("program.bin"), b"monitor program").unwrap();
+        fs::write(monitor.join("control.lock"), b"").unwrap();
+        fs::write(monitor.join("state.lock"), b"").unwrap();
+        let target = UserUninstallArguments {
+            root_cap: open_user_root(&user_root).unwrap(),
+            user_root,
+        };
+        let plan = preview(&target, &target.user_root.join("no-program")).unwrap();
+        let mut changed = Vec::new();
+        remove_monitor_payload(&target, &plan, &mut changed).unwrap();
+        assert!(!monitor.join("program.bin").exists());
+        assert!(!monitor.join("state.lock").exists());
+        assert!(monitor.join("control.lock").exists());
+        assert!(changed.contains(&MONITOR_STATE_LOCK.to_owned()));
+        // A lock carrying bytes is not a Hive lock file; it stays.
+        fs::write(monitor.join("state.lock"), b"foreign").unwrap();
+        let mut changed = Vec::new();
+        remove_monitor_payload(&target, &plan, &mut changed).unwrap();
+        assert_eq!(fs::read(monitor.join("state.lock")).unwrap(), b"foreign");
+        assert_eq!(changed, Vec::<String>::new());
     }
 
     #[test]

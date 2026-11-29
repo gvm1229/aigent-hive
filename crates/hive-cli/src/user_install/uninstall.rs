@@ -152,17 +152,7 @@ fn entry(
     entries: &mut BTreeMap<String, Entry>,
 ) -> Result<(), InstallError> {
     let name = portable(path);
-    // Live lock bytes are inaccessible on Windows and are never a deletion target.
-    // The tree reader has already rejected links and non-regular entries.
-    if matches!(
-        name.as_str(),
-        ".hive/runtime/usage-monitor/control.lock" | ".hive/runtime/usage-monitor/controller.lock"
-    ) {
-        return Ok(());
-    }
-    // A running monitor rewrites or removes its observations at any time, so they stay out of
-    // the confirmed inventory and its digest; apply removes them by name.
-    if MONITOR_VOLATILE.contains(&name.as_str()) {
+    if !inventoried(&name) {
         return Ok(());
     }
     if entries.len() >= 16_384 {
@@ -204,6 +194,22 @@ fn entry(
         },
     );
     Ok(())
+}
+
+/// Lock files of the usage monitor. The monitor holds a byte-range lock on them while it runs,
+/// and Windows then refuses every read from another process (os error 33). Uninstall previews
+/// while the monitor still runs, so it never reads them; they hold no bytes worth verifying.
+const MONITOR_LOCKS: [&str; 3] = [
+    ".hive/runtime/usage-monitor/control.lock",
+    ".hive/runtime/usage-monitor/controller.lock",
+    ".hive/runtime/usage-monitor/state.lock",
+];
+
+/// Whether an entry's bytes belong in the confirmed inventory and its digest.
+/// Live monitor locks and observations stay out: a running monitor locks, rewrites or removes
+/// them at any time. Apply removes the observations and the state lock by name.
+fn inventoried(name: &str) -> bool {
+    !MONITOR_LOCKS.contains(&name) && !MONITOR_VOLATILE.contains(&name)
 }
 
 /// Monitor observations that the running monitor may replace or remove at any time.
@@ -604,6 +610,55 @@ mod tests {
         let other = tempfile::tempdir().unwrap();
         assert!(verify(&request(other.path(), &[]).target, &absent, &plan).is_err());
         assert_eq!(fs::read(file).unwrap(), b"before");
+    }
+
+    #[test]
+    fn inventory_skips_only_live_monitor_locks_and_observations() {
+        for name in MONITOR_LOCKS.iter().chain(MONITOR_VOLATILE.iter()) {
+            assert!(!inventoried(name), "{name}");
+        }
+        for name in [
+            ".hive/runtime/usage-monitor/program.bin",
+            ".hive/runtime/usage-monitor/config.json",
+            ".hive/runtime/usage-monitor/state.lock.bak",
+            ".hive/runtime/other/state.lock",
+            ".hive/index/hive.sqlite3",
+        ] {
+            assert!(inventoried(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn preview_never_reads_a_monitor_lock_held_by_a_running_monitor() {
+        let root = tempfile::tempdir().unwrap();
+        let monitor = root.path().join(".hive/runtime/usage-monitor");
+        fs::create_dir_all(&monitor).unwrap();
+        fs::write(monitor.join("program.bin"), b"monitor program").unwrap();
+        let mut held = Vec::new();
+        for name in ["state.lock", "control.lock", "controller.lock"] {
+            let file = fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(monitor.join(name))
+                .unwrap();
+            file.try_lock().unwrap();
+            held.push(file);
+        }
+        // Windows refuses reads of a byte-range locked file, as in the CI failure.
+        #[cfg(windows)]
+        assert!(fs::read(monitor.join("state.lock")).is_err());
+        let req = request(root.path(), &["--dry-run"]);
+        let absent = root.path().join("no-program");
+        let plan = preview(&req.target, &absent).unwrap();
+        assert!(plan
+            .entries
+            .contains_key(".hive/runtime/usage-monitor/program.bin"));
+        for lock in MONITOR_LOCKS {
+            assert!(!plan.entries.contains_key(lock), "{lock}");
+        }
+        verify(&req.target, &absent, &plan).unwrap();
+        drop(held);
     }
 
     #[test]
