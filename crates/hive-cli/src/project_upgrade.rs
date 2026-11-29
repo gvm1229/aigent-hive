@@ -301,6 +301,7 @@ fn parse_command_mode(option: &str) -> CommandMode {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn parse(arguments: &[String]) -> Result<UpgradeArguments, UpdateError> {
     if arguments
         .first()

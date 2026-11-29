@@ -470,7 +470,7 @@ fn latest_remaining(user_root: &Path, now: u64) -> Option<u8> {
         })
         .filter_map(|snapshot| snapshot["remaining_percent"].as_f64())
         .filter(|percent| (0.0..=100.0).contains(percent))
-        .map(|percent| percent.floor() as u8)
+        .filter_map(|percent| format!("{:.0}", percent.floor()).parse::<u8>().ok())
         .min()
 }
 
