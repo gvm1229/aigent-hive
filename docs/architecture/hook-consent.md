@@ -172,6 +172,15 @@ Hook 금지 기능:
 - 근거: 전역 Hive만 업데이트하면 프로젝트가 따라오게 하라는 유지관리자 결정([0.17.0 계획](../plans/active/0.17.0-project-sync.md))
 - 계약 시험: `.hive/` 없는 폴더 쓰기 0건, 훅 명령 1개 고정
 
+명시 예외(0.17.0, OV170-048·049): Claude 플러그인 선언의 세션 작업 폴더 훅 4개(`SessionStart`, `PreToolUse`, `Stop`, `SessionEnd`).
+
+- 동작: `hive workspace hook <event>`. 세션 시작에 규칙 1 안내 또는 규칙 2 질문 안내를 `additionalContext`로 전달하고 폴더 바로 아래 이름 목록을 `~/.hive/runtime/workspace-sessions/<세션>.json`에 기록. `Write|Edit|NotebookEdit` 직전에는 사용자 폴더 세션의 사용자 폴더 바로 아래 새 항목만 거부
+- 턴 끝(`Stop`): 시작 목록에 없던 새 항목이 있을 때만 1회 계속시켜 사용자에게 알리고 옮길지 질문하게 함. 같은 항목 재알림 없음, `stop_hook_active`이면 동작 없음. `SessionEnd`는 그 세션 기록만 삭제
+- 금지 유지: 항목 이동·삭제, `direct`·`project`·`.hive/` 프로젝트 폴더의 차단·안내·기록, 요청 분류·문장 변경·Skill 실행·다른 에이전트 CLI 호출
+- 동의: 기본 활성. `HIVE_WORKSPACE_GUARD=off` 또는 플러그인 비활성화로 끄기
+- 근거: 사용자 폴더 아래 작업 결과 누적 문제와 유지관리자 결정([0.17.0 세션 작업 폴더](../plans/active/0.17.0-home-workspace.md))
+- 계약 시험: 훅 명령 4개와 `PreToolUse` 대상 도구 고정, 이동·폴더 삭제 코드 0건
+
 다른 하네스와의 공존: Claude Code는 여러 플러그인의 훅을 함께 실행. Hive는 다른 하네스의 제거를 요구하지 않고, 다른 하네스의 설정·훅 변경 0건.
 
 Wiki-enabled turn의 agent-reviewed memory gate: hook capability가 아닌 final response 전

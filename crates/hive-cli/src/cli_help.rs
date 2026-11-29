@@ -524,7 +524,7 @@ pub(crate) const COMMANDS: &[Command] = &[
         &["backup"], &["--confirm", "--dry-run", "--id", "--path", "--user-root"],
         &["hive storage", "hive storage backup list"]),
     command("workspace", Group::Setup, "세션 작업 폴더 규칙 확인·저장", "Show or save session workspace rules",
-        &["show", "set"], &["--target", "--user-root"],
+        &["show", "set", "hook"], &["--stdin-json", "--target", "--user-root"],
         &["hive workspace show --target .", "hive workspace set --target . workspace"]),
     command("prune", Group::Diagnose, "정리할 파일 미리 보기·삭제", "Preview or remove old files",
         &[], &["--confirm", "--dry-run", "--user-root"], &["hive prune --dry-run"]),

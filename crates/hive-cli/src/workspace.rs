@@ -1,8 +1,11 @@
-//! `hive workspace show|set`: session workspace folder rules (0.17.0, OV170-046).
+//! `hive workspace show|set|hook`: session workspace folder rules (0.17.0, OV170-046–049).
 //!
 //! Rule 1 (home folder session) and rule 2 (ask once per folder) live in
 //! `hive_core::workspace`. This file reads and writes the per-folder choice file and adds the
-//! Git exclude line for a folder that uses a workspace folder.
+//! Git exclude line for a folder that uses a workspace folder. `hooks` answers the Claude Code
+//! plugin hooks.
+
+mod hooks;
 
 use crate::{emit_action_result, ActionResult};
 use hive_core::workspace::{
@@ -17,7 +20,7 @@ use std::process::{Command, ExitCode, Stdio};
 
 const PREFIX: &str = "[Hive]";
 
-pub(crate) const WORKSPACE_USAGE: &str = "Usage:\n  hive workspace show --target <dir> [--user-root <path>] [--output json]\n  hive workspace set --target <dir> workspace|direct|project [--user-root <path>] [--output json]\n\nshow tells which workspace rule applies to a folder.\nset saves the answer for a folder in ~/.hive/config/folder-workspaces.toml.\n";
+pub(crate) const WORKSPACE_USAGE: &str = "Usage:\n  hive workspace show --target <dir> [--user-root <path>] [--output json]\n  hive workspace set --target <dir> workspace|direct|project [--user-root <path>] [--output json]\n  hive workspace hook session-start|pre-tool|stop|session-end --stdin-json [--user-root <path>]\n\nshow tells which workspace rule applies to a folder.\nset saves the answer for a folder in ~/.hive/config/folder-workspaces.toml.\nhook answers the Claude Code plugin hooks.\n";
 
 struct Options {
     target: Option<PathBuf>,
@@ -51,6 +54,7 @@ fn parse(arguments: &[String], accept_choice: bool) -> Result<Options, String> {
                     return Err("--output accepts only json".to_owned());
                 }
             }
+            "--stdin-json" => {}
             word if accept_choice && choice.is_none() && FolderChoice::parse(word).is_some() => {
                 choice = FolderChoice::parse(word);
             }
@@ -330,7 +334,10 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let Some((action, rest)) = arguments.split_first() else {
-        return failure("ShowWorkspace", "workspace requires show or set".to_owned());
+        return failure(
+            "ShowWorkspace",
+            "workspace requires show, set or hook".to_owned(),
+        );
     };
     match action.as_str() {
         "show" => {
@@ -356,6 +363,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
                 Err(message) => failure("SetWorkspace", message),
             }
         }
+        "hook" => hooks::run_hook(rest),
         other => failure(
             "ShowWorkspace",
             format!("unsupported workspace action: {other}"),

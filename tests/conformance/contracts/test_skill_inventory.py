@@ -676,7 +676,7 @@ class V09RuntimeBoundaryContract(unittest.TestCase):
         manifest = REPOSITORY_ROOT / "harness/plugins/aigent-hive/.claude-plugin/plugin.json"
         self.assertEqual(
             list(json.loads(manifest.read_text(encoding="utf-8"))["hooks"]),
-            ["SessionStart", "UserPromptSubmit"],
+            ["SessionStart", "UserPromptSubmit", "PreToolUse", "Stop", "SessionEnd"],
         )
 
     def test_project_sync_hook_is_the_only_session_start_hook(self) -> None:
@@ -684,7 +684,13 @@ class V09RuntimeBoundaryContract(unittest.TestCase):
         manifest = REPOSITORY_ROOT / "harness/plugins/aigent-hive/.claude-plugin/plugin.json"
         hooks = json.loads(manifest.read_text(encoding="utf-8"))["hooks"]["SessionStart"]
         commands = [hook["command"] for entry in hooks for hook in entry["hooks"]]
-        self.assertEqual(commands, ["hive project sync --hook claude --stdin-json 2>/dev/null || true"])
+        self.assertEqual(
+            commands,
+            [
+                "hive project sync --hook claude --stdin-json 2>/dev/null || true",
+                "hive workspace hook session-start --stdin-json 2>/dev/null || true",
+            ],
+        )
         sync = REPOSITORY_ROOT / "crates/hive-cli/src/project_upgrade/sync.rs"
         text = sync.read_text(encoding="utf-8")
         self.assertIn("HIVE_PROJECT_SYNC", text)
@@ -693,6 +699,28 @@ class V09RuntimeBoundaryContract(unittest.TestCase):
                 self.assertNotIn(forbidden, text)
         self.assertEqual(text.count("Command::new("), 1)
         self.assertIn('Command::new("git")', text)
+
+    def test_workspace_hooks_are_bounded_and_move_nothing(self) -> None:
+        # Documented exception (docs/architecture/hook-consent.md, OV170-048/049).
+        manifest = REPOSITORY_ROOT / "harness/plugins/aigent-hive/.claude-plugin/plugin.json"
+        hooks = json.loads(manifest.read_text(encoding="utf-8"))["hooks"]
+        expected = {
+            "PreToolUse": "hive workspace hook pre-tool --stdin-json 2>/dev/null || true",
+            "Stop": "hive workspace hook stop --stdin-json 2>/dev/null || true",
+            "SessionEnd": "hive workspace hook session-end --stdin-json 2>/dev/null || true",
+        }
+        for event, command in expected.items():
+            with self.subTest(event=event):
+                commands = [hook["command"] for entry in hooks[event] for hook in entry["hooks"]]
+                self.assertEqual(commands, [command])
+        self.assertEqual(hooks["PreToolUse"][0]["matcher"], "Write|Edit|NotebookEdit")
+        text = (REPOSITORY_ROOT / "crates/hive-cli/src/workspace/hooks.rs").read_text(encoding="utf-8")
+        self.assertIn("HIVE_WORKSPACE_GUARD", text)
+        self.assertIn('"stop_hook_active"', text)
+        for forbidden in ("fs::rename", "remove_dir", "Command::new(", "updatedInput"):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, text)
+        self.assertEqual(text.count("fs::remove_file("), 1)
 
     def test_scanner_detects_executable_and_activation_dependencies(self) -> None:
         hostile = "\n".join(
