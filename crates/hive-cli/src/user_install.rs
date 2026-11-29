@@ -3031,6 +3031,14 @@ fn execute_apply(
     if let Some(data) = result.data.as_mut() {
         data["user_projection"] = json!({"paths": projection.reports});
         data["recovery_backup"] = json!(recovery_backup.as_deref().map(portable));
+        if operation == UserOperation::Update {
+            // OV170-044: an update also tells how to stop the automatic project sync.
+            data["project_sync"] = json!({
+                "automatic": true,
+                "applies_to": "projects that already have .hive/, at the next session start",
+                "turn_off": "set the environment variable HIVE_PROJECT_SYNC=off"
+            });
+        }
     }
     if index_rebuild_deferred {
         let path = arguments.user_root.to_string_lossy();
