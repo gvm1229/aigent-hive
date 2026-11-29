@@ -7,6 +7,11 @@ replaces `harness/upstream/<name>/` with the exact upstream files (plus the lice
 files named in the lock) and updates the lock. `--check` fetches and compares without writing.
 One unreachable or vanished source is skipped with a reason; the other sources still sync.
 
+Only allowlisted file types are vendored (OV170-044). A file of another type, or one over the size
+limit, is left out and reported, unless the same path is already vendored and so was reviewed
+before. Changes to agent instructions (SKILL.md, AGENTS.md and similar) and to scripts are listed
+separately in the pull request body so a reviewer reads them first.
+
 Hive-owned overrides, conflict rulings and user preferences live outside `harness/upstream/`, so a
 sync never touches them. `scripts/sync-user-plugin.py` copies the vendored trees into the Skills
 that use them.
@@ -32,6 +37,16 @@ REQUIRED = ("name", "repo", "ref", "path", "commit", "license", "license_files",
 NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 CONFLICTS = "harness/skills/design-curate/references/conflicts.md"
+ALLOWED_SUFFIXES = frozenset({
+    ".md", ".mdc", ".txt", ".json", ".yaml", ".yml", ".toml", ".css", ".html", ".htm",
+    ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue", ".svg", ".png", ".jpg", ".jpeg",
+    ".gif", ".webp", ".ico", ".woff", ".woff2", ".sh", ".cmd", ".ps1",
+})
+ALLOWED_NAMES = frozenset({"LICENSE", "NOTICE", "COPYING", "VERSION"})
+MAX_FILE_BYTES = 5 * 1024 * 1024
+INSTRUCTION_NAMES = frozenset({"SKILL.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md"})
+INSTRUCTION_FOLDERS = frozenset({"agents", "commands", "rules", "hooks", "prompts"})
+SCRIPT_SUFFIXES = frozenset({".sh", ".cmd", ".ps1", ".js", ".mjs", ".cjs", ".ts"})
 
 
 class SyncError(ValueError):
@@ -111,6 +126,29 @@ def expected_files(checkout: Path, source: dict) -> dict[str, bytes]:
     return files
 
 
+def allowed(relative: str, payload: bytes, reviewed: dict[str, bytes]) -> str | None:
+    """Return why a file is left out, or None when it may be vendored."""
+    path = PurePosixPath(relative)
+    if relative in reviewed:
+        return None
+    if path.suffix.lower() not in ALLOWED_SUFFIXES and path.name not in ALLOWED_NAMES:
+        return f"file type {path.suffix or 'without extension'} is not on the allowlist"
+    if len(payload) > MAX_FILE_BYTES:
+        return f"larger than {MAX_FILE_BYTES} bytes"
+    return None
+
+
+def is_instruction(relative: str) -> bool:
+    path = PurePosixPath(relative)
+    return (path.name in INSTRUCTION_NAMES or path.suffix == ".mdc"
+            or any(part in INSTRUCTION_FOLDERS for part in path.parts[:-1]))
+
+
+def is_script(relative: str) -> bool:
+    path = PurePosixPath(relative)
+    return path.suffix.lower() in SCRIPT_SUFFIXES or (path.suffix == "" and path.name not in ALLOWED_NAMES)
+
+
 def tree_files(directory: Path) -> dict[str, bytes]:
     if not directory.is_dir():
         return {}
@@ -170,13 +208,22 @@ def sync(root: Path, *, check: bool, only: set[str] | None = None, today: str | 
                 results.append(entry)
                 continue
         destination = root / "harness/upstream" / source["name"]
-        changes = diff_summary(tree_files(destination), files)
+        current = tree_files(destination)
+        blocked = {relative: reason for relative, payload in files.items()
+                   if (reason := allowed(relative, payload, current))}
+        files = {relative: payload for relative, payload in files.items() if relative not in blocked}
+        changes = diff_summary(current, files)
         changed = any(changes.values())
         entry.update(commit=commit, changes=changes,
                      status="changed" if changed else ("unchanged" if commit == source["commit"] else "commit-only"))
+        if blocked:
+            entry["blocked"] = [{"path": relative, "reason": reason} for relative, reason in sorted(blocked.items())]
         if changed:
             changed_any = True
             entry["conflict_topics"] = conflict_topics(root, source["name"])
+            touched = changes["added"] + changes["modified"]
+            entry["instruction_changes"] = [name for name in touched if is_instruction(name)]
+            entry["script_changes"] = [name for name in touched if is_script(name)]
         if not check and (changed or commit != source["commit"]):
             replace_tree(destination, files)
             source["commit"] = commit
@@ -212,6 +259,12 @@ def pull_request_body(report: dict) -> str:
         counts = ", ".join(f"{len(entry['changes'][kind])} {kind}" for kind in ("added", "modified", "removed"))
         lines.append(f"- `{entry['name']}` ({entry['repo']}): `{entry['previous_commit'][:12]}` → "
                      f"`{entry['commit'][:12]}`; {counts}; used by {', '.join(entry['used_by'])}")
+        for name in entry.get("instruction_changes", []):
+            lines.append(f"  - **Instruction change, read before merging:** `{name}`")
+        for name in entry.get("script_changes", []):
+            lines.append(f"  - **Script change, read before merging:** `{name}`")
+        for item in entry.get("blocked", []):
+            lines.append(f"  - Not vendored: `{item['path']}` ({item['reason']})")
         for topic in entry.get("conflict_topics", []):
             lines.append(f"  - Revisit conflict ruling: {topic}")
     lines += ["", "Before merging, reconcile `hive-overrides.md` and `references/conflicts.md` with the changes."]
