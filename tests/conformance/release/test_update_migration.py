@@ -206,6 +206,14 @@ class Phase6StaticContracts(unittest.TestCase):
         platform_commands = "\n".join(step.get("run", "") for step in jobs["platform-smoke"]["steps"])
         for crate in ("hive-core", "hive-render", "hive-update", "hive-cli"):
             self.assertIn(f"-p {crate}", platform_commands)
+        platform_runs = [step.get("run", "") for step in jobs["platform-smoke"]["steps"]]
+        workspace_tests = next(
+            index for index, run in enumerate(platform_runs) if run.endswith("--locked workspace")
+        )
+        monitor_smoke = next(
+            index for index, run in enumerate(platform_runs) if "windows-monitor-ci.py" in run
+        )
+        self.assertLess(workspace_tests, monitor_smoke)
         self.assertEqual(
             jobs["protected-merge-gate"]["needs"],
             ["changes", "documentation", "rust", "conformance", "copier", "platform-smoke", "transfer-consume"],

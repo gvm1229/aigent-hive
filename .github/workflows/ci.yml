@@ -260,6 +260,10 @@ jobs:
         run: python scripts/test-artifacts.py run --purpose 'macOS 첫 갱신 연결의 운영체제 조회 검사' --path target/debug --command cargo test -p hive-cli update_bridge --locked
       - if: runner.os == 'macOS'
         run: cargo clippy -p hive-cli --all-targets --all-features --locked -- -D warnings
+      # Platform-only branches of the folder rules (OV170-046) compile only here. Run them before
+      # the long smoke scripts, so a flaky later step cannot skip them. Same package set as the
+      # final unit test step, so that step reuses this build.
+      - run: python scripts/test-artifacts.py run --purpose '플랫폼 폴더 판별·작업 폴더 단위 시험' --path target/debug --command cargo test -p hive-core -p hive-render -p hive-update -p hive-cli --locked workspace
       - run: python scripts/test-artifacts.py run --purpose '격리 OS 실제 명령 시험용 CLI 빌드' --path target/debug --command cargo build -p hive-cli --locked
       - name: Qualify actual setup terminals and noninteractive entrypoints
         shell: python
