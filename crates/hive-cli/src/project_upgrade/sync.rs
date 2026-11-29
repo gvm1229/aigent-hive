@@ -5,9 +5,9 @@
 //! the digest of every Hive-managed file. A project without `.hive/` is never touched.
 use super::{
     apply, ensure_pinned_consumer_target, failure, ledger_package, open_target_capability,
-    package_relation, prepare_with_reviewed_skills, read_base_ledger, read_bounded_optional,
-    read_mergeable, BaseLedger, PackageRelation, ProjectEvidence, ProjectResult, BASE_PATH,
-    JOURNAL_PATH, MAX_LEDGER_BYTES, OVERRIDES_PATH,
+    package_relation, prepare_with_reviewed_skills, protection::protection_for, read_base_ledger,
+    read_bounded_optional, read_mergeable, BaseLedger, PackageRelation, ProjectEvidence,
+    ProjectResult, BASE_PATH, JOURNAL_PATH, MAX_LEDGER_BYTES, OVERRIDES_PATH,
 };
 use cap_std::fs::Dir;
 use hive_core::sha256_digest;
@@ -672,7 +672,20 @@ pub(super) fn gate_review(
     target: &Path,
     data: impl Fn(Value) -> Value,
 ) -> Option<ProjectResult> {
-    let needs = plan.review_needs();
+    needs_review(
+        &plan.review_needs(),
+        &json!(plan.protection()),
+        target,
+        data,
+    )
+}
+
+fn needs_review(
+    needs: &super::protection::ReviewNeeds,
+    protection_classes: &Value,
+    target: &Path,
+    data: impl Fn(Value) -> Value,
+) -> Option<ProjectResult> {
     if needs.is_empty() {
         return None;
     }
@@ -690,7 +703,7 @@ pub(super) fn gate_review(
         Vec::new(),
         data(json!({"conflicts": needs.overlapping,
             "protected_changes": needs.protected,
-            "protection_classes": plan.protection()})),
+            "protection_classes": protection_classes})),
     );
     needs_review.next_action = Some(format!(
         "review with hive project upgrade --target {} --dry-run, then --apply",
@@ -808,9 +821,35 @@ pub(super) fn sync_as(target: &Path, to_package: &str) -> Result<ProjectResult, 
         }
         Gate::Current | Gate::Upgrade => {}
     }
+    // OV170-045: a committed local edit that `--check` reports as unrecorded is recorded as a
+    // local override by the same plan and gate as an update; a protected path needs review.
+    let unrecorded: Vec<String> = file_states(&dir, &ledger)?
+        .into_iter()
+        .filter(|(_, state)| *state == FileState::UnrecordedChange)
+        .map(|(path, _)| path)
+        .collect();
+    let protected: Vec<String> = unrecorded
+        .iter()
+        .filter(|path| protection_for(path).needs_approval())
+        .cloned()
+        .collect();
+    let classes: std::collections::BTreeMap<&String, _> = protected
+        .iter()
+        .map(|path| (path, protection_for(path)))
+        .collect();
+    let needs = super::protection::ReviewNeeds {
+        protected: protected.clone(),
+        overlapping: Vec::new(),
+    };
+    if let Some(review) = needs_review(&needs, &json!(classes), target, data) {
+        return Ok(review);
+    }
     let mut changed = Vec::new();
     let mut ledger = ledger;
-    if gate(range, recorded, global_version) == Gate::Upgrade || package_changed {
+    if gate(range, recorded, global_version) == Gate::Upgrade
+        || package_changed
+        || !unrecorded.is_empty()
+    {
         let plan = prepare_with_reviewed_skills(
             &dir,
             &hive_render::skill_delivery::VerifiedPlugins::default(),
@@ -854,6 +893,14 @@ pub(super) fn sync_as(target: &Path, to_package: &str) -> Result<ProjectResult, 
         "hive.project-sync-recorded"
     };
     let mut message = format!("project Hive matches global Hive {to_package}");
+    if changed.iter().any(|path| path == OVERRIDES_PATH) && !unrecorded.is_empty() {
+        write!(
+            message,
+            "; recorded local edits to {} in {OVERRIDES_PATH}: commit it with the project",
+            unrecorded.join(", ")
+        )
+        .expect("formatting a String");
+    }
     if !created.is_empty() {
         write!(
             message,

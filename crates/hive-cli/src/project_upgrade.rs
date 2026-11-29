@@ -5163,6 +5163,53 @@ mod tests {
         assert!(sync::check(&root).is_ok());
     }
 
+    /// OV170-045: the remedy `--check` names works. `hive project sync` records a committed local
+    /// Skill edit as a local override through the update gate, and `--check` then passes.
+    #[test]
+    fn sync_records_the_unrecorded_edit_check_reports() {
+        let temporary = tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        plugin_project_fixture(&root);
+        let cap = target_dir(&root);
+        let empty = hive_render::skill_delivery::VerifiedPlugins::default();
+        apply(&cap, &prepare_with_plugin(&cap, &empty).unwrap()).unwrap();
+        commit_all(&root);
+        sync::sync(&root).unwrap();
+        commit_all(&root);
+        let ledger = read_base_ledger(&cap, None).unwrap().unwrap();
+        let skill = ledger
+            .files
+            .iter()
+            .find(|file| file.kind == "skill")
+            .unwrap()
+            .path
+            .clone();
+        let path = root.join(&skill);
+        let mut edited = fs::read(&path).unwrap();
+        edited.extend_from_slice(b"\nOur team's own rule.\n");
+        fs::write(&path, &edited).unwrap();
+        commit_all(&root);
+        let error = sync::check(&root).unwrap_err().to_string();
+        assert!(error.contains("run hive project sync"), "{error}");
+
+        let recorded = sync::sync(&root).unwrap();
+        assert_ne!(recorded.code, "hive.project-sync-current");
+        assert!(
+            recorded.changed_paths.contains(&OVERRIDES_PATH.to_owned()),
+            "{:?}",
+            recorded.changed_paths
+        );
+        assert!(recorded.message.contains(&skill), "{}", recorded.message);
+        assert_eq!(fs::read(&path).unwrap(), edited, "the local edit stays");
+        commit_all(&root);
+        let checked = sync::check(&root).unwrap();
+        let files = checked.data.unwrap()["files"].as_array().unwrap().clone();
+        assert!(files
+            .iter()
+            .any(|file| file["path"] == skill.as_str() && file["state"] == "user-modified"));
+        assert_eq!(sync::sync(&root).unwrap().code, "hive.project-sync-current");
+    }
+
     /// OV170-037: Hive's own answer migrations pass; a changed existing answer needs approval.
     #[test]
     fn answer_file_migrations_pass_and_changed_answers_need_approval() {
