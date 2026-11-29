@@ -557,16 +557,16 @@ fn roster_notice_ko(notice: &str) -> String {
     {
         return format!("roster.toml의 기본 제공자 {provider}는 자동 작업에 쓰지 않으므로 {fallback}(으)로 대신 실행합니다.");
     }
-    if let Some((role, rest)) = notice
+    if let Some((role, provider)) = notice
         .strip_prefix("roster.toml role ")
-        .and_then(|rest| rest.strip_suffix(" with its default model"))
+        .and_then(|rest| {
+            rest.strip_suffix(
+                ", which is not used for automated work; its provider, model and effort there are ignored",
+            )
+        })
         .and_then(|rest| rest.split_once(" selects "))
     {
-        if let Some((provider, fallback)) =
-            rest.split_once(", which is not used for automated work; using ")
-        {
-            return format!("roster.toml의 {role} 역할이 지정한 {provider}는 자동 작업에 쓰지 않으므로 {fallback}의 기본 모델로 대신 실행합니다.");
-        }
+        return format!("roster.toml의 {role} 역할이 지정한 {provider}는 자동 작업에 쓰지 않으므로 그 층의 제공자·모델·노력 수준 설정을 무시합니다.");
     }
     format!("안내(영문 원문): {}", sentence(notice))
 }
