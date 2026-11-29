@@ -5062,12 +5062,17 @@ mod tests {
     }
 
     fn snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+        // Project files only: Git's own folder changes under concurrent housekeeping.
         fn walk(base: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
             for entry in fs::read_dir(dir).unwrap().filter_map(Result::ok) {
                 let path = entry.path();
-                if path.is_dir() {
+                if entry.file_name() == ".git" {
+                    continue;
+                }
+                let kind = entry.file_type().unwrap();
+                if kind.is_dir() {
                     walk(base, &path, out);
-                } else {
+                } else if kind.is_file() {
                     out.insert(
                         path.strip_prefix(base).unwrap().to_path_buf(),
                         fs::read(&path).unwrap(),
