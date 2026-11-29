@@ -462,6 +462,33 @@ impl PinnedTarget {
         })
     }
 
+    /// Exact removal of one file under `owned_root`: removed only while it holds `expected`.
+    pub(crate) fn remove_owned(
+        &self,
+        relative: &Path,
+        owned_root: &Path,
+        expected: &[u8],
+    ) -> Result<bool, AdapterError> {
+        self.verify_current()?;
+        validate_project_relative(relative)
+            .map_err(|error| AdapterError::Safety(error.to_string()))?;
+        if !relative.starts_with(owned_root) {
+            return Err(AdapterError::Safety(format!(
+                "removal escaped owned root {}",
+                owned_root.display()
+            )));
+        }
+        let Some((parent, file_name)) = self.parent_for(relative)? else {
+            return Ok(false);
+        };
+        remove_parent_file(&parent, &file_name, expected).map_err(|error| {
+            AdapterError::Conflict(format!(
+                "artifact changed during exact removal at {}: {error}",
+                relative.display()
+            ))
+        })
+    }
+
     pub(crate) fn restore(
         &self,
         relative: &Path,

@@ -84,6 +84,16 @@ The policy file names the message and, under `policy`, binds the role, provider,
 - Resume with `hive stop clear` (preview and digest), then
   `hive stop clear --confirm <stop-digest>`. Nothing is re-sent after a clear.
 
+## Housekeeping
+
+Every hook call reads every inbox message. When finished work piles up, archive it:
+`hive msg prune preview [--older-than <seconds>]` lists acknowledged results already handed back,
+expired and cancelled messages, and old hook records (default age one day);
+`hive msg prune apply --confirm <approval-digest>` moves exactly that set to
+`.hive/mediation/archive/<archive-id>/`. Nothing is deleted. Quarantined, uncertain, running and
+flow step messages stay. `hive msg prune restore --archive <archive-id>` puts everything back; until
+then a resend with the same key is refused (`hive.msg-archived`).
+
 ## Hooks
 
 - `hive msg hooks preview --host claude|codex --role <r>` shows the exact project-only hook and
