@@ -831,6 +831,8 @@ fn execute_uninstall_after_checks(
             removed_hosts.push(host.as_str());
         }
     }
+    // OV170-043: settings entries Hive added to host files go with Hive.
+    let host_settings = crate::user_setup::host_settings_ledger::revert_all(&arguments.user_root);
     for (_, manifest_relative, manifest, _) in installed {
         if let Some(manifest) = manifest {
             for entry in manifest.entries {
@@ -884,6 +886,7 @@ fn execute_uninstall_after_checks(
         ),
         data: Some(json!({
             "removed_hosts": removed_hosts,
+            "host_settings": host_settings,
             "preserved": [
                 ".hive/knowledge",
                 ".hive/config/user-setup.yml",
@@ -3031,6 +3034,14 @@ fn execute_apply(
     if let Some(data) = result.data.as_mut() {
         data["user_projection"] = json!({"paths": projection.reports});
         data["recovery_backup"] = json!(recovery_backup.as_deref().map(portable));
+        if operation == UserOperation::Update {
+            // OV170-044: an update also tells how to stop the automatic project sync.
+            data["project_sync"] = json!({
+                "automatic": true,
+                "applies_to": "projects that already have .hive/, at the next session start",
+                "turn_off": "set the environment variable HIVE_PROJECT_SYNC=off"
+            });
+        }
     }
     if index_rebuild_deferred {
         let path = arguments.user_root.to_string_lossy();

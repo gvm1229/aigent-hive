@@ -368,6 +368,11 @@ fn create_step(
     stop::gate(context, Some(&record.flow_id), Some(&record.task))?;
     containment::verify_checks(context, &record.flow_id)?;
     let step = &record.steps[index];
+    // OV170-038: a stored 0.16.x step that names Antigravity or Gemini stays readable;
+    // only sending to it is refused.
+    step.profile
+        .refuse_dispatch()
+        .map_err(|reason| MsgError::blocked("hive.msg-flow-provider-refused", reason))?;
     if !profile_current(context, &step.profile) {
         return Err(MsgError::blocked(
             "hive.msg-flow-profile-changed",

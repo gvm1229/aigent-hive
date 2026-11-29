@@ -23,6 +23,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(crate) mod claude_browser_deny;
 pub(crate) mod claude_statusline;
+pub(crate) mod host_settings_ledger;
 mod migration;
 mod progress_store;
 mod projection_journal;

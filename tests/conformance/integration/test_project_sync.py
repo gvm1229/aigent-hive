@@ -227,3 +227,53 @@ class ProjectSyncConformance(Phase1CliTestCase):
         self.assertIn(f"0.16.1 → {PRODUCT_VERSION}", line)
         self.assertEqual(self.git(target, "log", "--format=%s", "-1").strip(), "range 0.17",
                          "sync never commits")
+
+    def hook(self, folder: Path) -> str:
+        process = subprocess.run([str(self.hive_binary), "project", "sync", "--hook", "codex",
+                                  "--target", str(folder)], check=False, text=True,
+                                 capture_output=True, env={**os.environ, "HIVE_PROJECT_SYNC": ""})
+        self.assertEqual(process.returncode, 0, process.stderr)
+        return process.stdout.strip()
+
+    def test_session_start_reports_failures_once_and_finds_the_project_from_a_subfolder(self) -> None:
+        """OV170-039 and OV170-044: failures are no longer silent, and repeats stay quiet."""
+        target = self.predecessor("noticed")
+        missing = self.hook(target)
+        self.assertIn("schema_version = 1", missing)
+        self.assertIn('range = "0.17"', missing)
+        self.assertNotIn("\n", missing)
+        self.assertEqual(self.hook(target), "", "the same version pair is shown once")
+
+        (target / ".hive/project.toml").write_text('[hive]\nrange = "0.17"\n', encoding="utf-8")
+        self.commit(target, "settings without schema_version")
+        invalid = self.hook(target)
+        self.assertIn("schema_version is missing", invalid)
+        self.assertEqual(self.hook(target), "")
+
+        (target / ".hive/project.toml").write_text(
+            'schema_version = 1\n\n[hive]\nrange = "0.17"\n\n[later]\nkey = "kept"\n', encoding="utf-8")
+        self.commit(target, "settings with a later section")
+        journal = target / ".hive/runtime/project-upgrade-journal.json"
+        journal.parent.mkdir(parents=True, exist_ok=True)
+        journal.write_text("{}\n", encoding="utf-8")
+        recovery = self.hook(target)
+        self.assertIn("--recover", recovery)
+        self.assertEqual(self.hook(target), "")
+        journal.unlink()
+
+        subfolder = target / "src" / "deep"
+        subfolder.mkdir(parents=True)
+        line = self.hook(subfolder)
+        self.assertIn("Eileithyia", line)
+        self.assertIn(f"0.16.1 → {PRODUCT_VERSION}", line)
+        self.assertTrue((target / ".hive/project.lock").is_file())
+        self.assertFalse((subfolder / ".hive").exists())
+        code, newer = self.sync(target)
+        self.assertEqual(newer["code"], "hive.project-sync-skipped", "the new lock is not committed yet")
+        self.commit(target, "sync")
+        (target / ".hive/project.toml").write_text(
+            'schema_version = 2\n\n[hive]\nrange = "0.17"\n', encoding="utf-8")
+        self.commit(target, "newer settings")
+        code, newer = self.sync(target)
+        self.assertEqual(code, 2)
+        self.assertIn("newer Hive", newer["message"])

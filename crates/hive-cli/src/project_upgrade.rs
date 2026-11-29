@@ -40,6 +40,7 @@ const LEGACY_DERIVED_INDEX_PATHS: [&str; 4] = [
     ".hive/index/.stale",
 ];
 const MAX_LEDGER_BYTES: u64 = 8 * 1024 * 1024;
+mod protection;
 mod reconfiguration;
 mod skill_merge;
 mod sync;
@@ -61,7 +62,7 @@ enum SkillReview {
     Inputs(String),
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 struct ProjectResult {
     schema_version: u32,
     action: &'static str,
@@ -76,7 +77,7 @@ struct ProjectResult {
     data: Option<Value>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 struct ProjectEvidence {
     kind: &'static str,
     locator: String,
@@ -169,7 +170,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     if arguments.first().is_some_and(|action| action == "sync") {
         return sync::run(&arguments[1..]);
     }
-    let result = parse(arguments).and_then(|(target, mode, user_root, skill_merges, approval)| match mode {
+    let result = parse(arguments).and_then(|(target, mode, user_root, skill_merges, approval, protected_approval)| match mode {
         CommandMode::Recover => {
             ensure_consumer_target(&target)
                 .map_err(|error| UpdateError::Input(error.to_string()))?;
@@ -207,6 +208,17 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
             if mode == CommandMode::Apply {
                 skill_merge::ensure_no_unreviewed_overlaps(&plan.reports)?;
                 skill_merge::ensure_approved(review_digest.as_deref(), approval.as_deref())?;
+                // OV170-037: the same gate as automatic sync. A reviewed Skill approval covers
+                // the exact plan; otherwise protected files need --approve-protected.
+                let needs = plan.review_needs();
+                if !needs.protected.is_empty() {
+                    let digest = skill_merge::approval_digest(&target, &plan)?;
+                    let approved = [approval.as_deref(), protected_approval.as_deref()]
+                        .contains(&Some(digest.as_str()));
+                    if !approved {
+                        return Ok(protected_review_result(&target, &plan, &needs.protected, &digest));
+                    }
+                }
             }
             if mode == CommandMode::Validate && !plan.changed_paths.is_empty() {
                 return Err(UpdateError::Verification(
@@ -227,6 +239,12 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
                 let mut result = plan_result(&plan, mode);
                 if let (Some(digest), Some(data)) = (review_digest, result.data.as_mut()) {
                     data["skill_merge_approval_digest"] = json!(digest);
+                }
+                if !plan.review_needs().protected.is_empty() {
+                    if let Some(data) = result.data.as_mut() {
+                        data["protected_approval_digest"] =
+                            json!(skill_merge::approval_digest(&target, &plan)?);
+                    }
                 }
                 Ok(result)
             }
@@ -269,6 +287,7 @@ type UpgradeArguments = (
     Option<PathBuf>,
     Option<SkillReview>,
     Option<String>,
+    Option<String>,
 );
 
 fn parse_command_mode(option: &str) -> CommandMode {
@@ -282,6 +301,7 @@ fn parse_command_mode(option: &str) -> CommandMode {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn parse(arguments: &[String]) -> Result<UpgradeArguments, UpdateError> {
     if arguments
         .first()
@@ -295,6 +315,7 @@ fn parse(arguments: &[String]) -> Result<UpgradeArguments, UpdateError> {
     let mut user_root = None;
     let mut skill_merges = None;
     let mut approval = None;
+    let mut protected_approval = None;
     let mut mode = None;
     let mut output = None;
     let mut index = 1;
@@ -315,7 +336,8 @@ fn parse(arguments: &[String]) -> Result<UpgradeArguments, UpdateError> {
             | "--user-root"
             | "--skill-merges"
             | "--skill-merge-inputs"
-            | "--approve-skill-merge" => {
+            | "--approve-skill-merge"
+            | "--approve-protected" => {
                 let value = arguments
                     .get(index + 1)
                     .ok_or_else(|| UpdateError::Input(format!("missing value for {option}")))?;
@@ -338,6 +360,12 @@ fn parse(arguments: &[String]) -> Result<UpgradeArguments, UpdateError> {
                     {
                         return Err(UpdateError::Input(
                             "duplicate skill merge request".to_owned(),
+                        ));
+                    }
+                } else if option == "--approve-protected" {
+                    if !valid_digest(value) || protected_approval.replace(value.clone()).is_some() {
+                        return Err(UpdateError::Input(
+                            "invalid or duplicate protected-file approval".to_owned(),
                         ));
                     }
                 } else if option == "--approve-skill-merge" {
@@ -366,6 +394,11 @@ fn parse(arguments: &[String]) -> Result<UpgradeArguments, UpdateError> {
         ));
     }
     validate_skill_merge_options(mode, skill_merges.is_some(), approval.is_some())?;
+    if protected_approval.is_some() && mode != Some(CommandMode::Apply) {
+        return Err(UpdateError::Input(
+            "--approve-protected is used only with --apply".to_owned(),
+        ));
+    }
     Ok((
         target.ok_or_else(|| UpdateError::Input("missing --target".to_owned()))?,
         mode.ok_or_else(|| {
@@ -377,6 +410,7 @@ fn parse(arguments: &[String]) -> Result<UpgradeArguments, UpdateError> {
         user_root,
         skill_merges,
         approval,
+        protected_approval,
     ))
 }
 
@@ -449,7 +483,11 @@ fn prepare_candidate(
         .as_ref()
         .filter(|ledger| ledger.product_version == env!("CARGO_PKG_VERSION"))
     {
-        authenticate_current_base(ledger, &candidate.files)?;
+        if is_prior_package(ledger) {
+            ensure_prior_package_unedited(target, ledger)?;
+        } else {
+            authenticate_current_base(ledger, &candidate.files)?;
+        }
     }
     let candidate = match incoming {
         Some(candidate) => candidate,
@@ -851,7 +889,7 @@ fn read_base_ledger(
     }
     validate_base_package_origin(&ledger)?;
     if ledger.product_version == env!("CARGO_PKG_VERSION") {
-        if let Some(incoming) = current_incoming {
+        if let Some(incoming) = current_incoming.filter(|_| !is_prior_package(&ledger)) {
             authenticate_current_base(&ledger, incoming)?;
         }
     } else {
@@ -885,12 +923,44 @@ fn validate_base_package_origin(ledger: &BaseLedger) -> Result<(), UpdateError> 
     if ledger.product_version == "0.13.2" && package == "0.13.2-test.2" {
         return Ok(());
     }
-    if ledger.product_version != env!("CARGO_PKG_VERSION")
-        || package != env!("HIVE_PACKAGE_VERSION")
-    {
+    // OV170-040: another package of the current product (an earlier test package, or a test
+    // package under the stable binary) is accepted only through the unedited-files path in
+    // `prepare_candidate`; a test package of any other product is never a compatibility target.
+    if ledger.product_version != env!("CARGO_PKG_VERSION") {
         return Err(UpdateError::Unsupported(format!(
             "project base was generated by {package}; test and development packages are not stable backward-compatibility targets"
         )));
+    }
+    Ok(())
+}
+
+/// The exact package that generated a ledger.
+fn ledger_package(ledger: &BaseLedger) -> &str {
+    ledger
+        .package_version
+        .as_deref()
+        .unwrap_or(&ledger.product_version)
+}
+
+/// OV170-040: the ledger is for this product version but another package (for example
+/// `0.17.0-test.1` read by `0.17.0-test.2` or by stable `0.17.0`).
+fn is_prior_package(ledger: &BaseLedger) -> bool {
+    ledger.product_version == env!("CARGO_PKG_VERSION")
+        && ledger_package(ledger) != env!("HIVE_PACKAGE_VERSION")
+}
+
+/// A prior-package base cannot be authenticated against frozen bytes, so it is used only when
+/// every Hive-managed file still equals it: the update then replaces unedited files and no
+/// local edit can be lost.
+fn ensure_prior_package_unedited(target: &Dir, ledger: &BaseLedger) -> Result<(), UpdateError> {
+    for entry in &ledger.files {
+        if read_mergeable(target, &entry.path)?.as_deref() != Some(entry.content.as_bytes()) {
+            return Err(UpdateError::Unsupported(format!(
+                "project Hive files were set up by {} and {} was edited locally; an earlier test package is not a merge base. Undo the local edit or set the project up again with this Hive",
+                ledger_package(ledger),
+                entry.path
+            )));
+        }
     }
     Ok(())
 }
@@ -2938,7 +3008,44 @@ fn plan_result(plan: &UpgradePlan, mode: CommandMode) -> ProjectResult {
             "plan_digest": plan.plan_digest,
             "reports": plan.reports,
             "change_reasons": plan.change_reasons,
-            "omitted_guidance_paths": omitted_guidance_paths
+            "omitted_guidance_paths": omitted_guidance_paths,
+            "protection_classes": plan.protection(),
+            "protected_changes": plan.review_needs().protected,
+            "auto_applicable": plan.auto_applicable()
+        })),
+    }
+}
+
+/// `--apply` of a plan that changes protected files without the exact approval: nothing is
+/// written, and the result names the files and the approval to pass after review.
+fn protected_review_result(
+    target: &Path,
+    plan: &UpgradePlan,
+    protected: &[String],
+    digest: &str,
+) -> ProjectResult {
+    ProjectResult {
+        schema_version: 1,
+        action: "UpdateProjectHarness",
+        status: "blocked",
+        exit_code: 3,
+        code: "hive.project-sync-needs-review",
+        message: format!(
+            "the upgrade changes files that hold your answers or approvals: {}; no files changed",
+            protected.join(", ")
+        ),
+        changed_paths: Vec::new(),
+        evidence: Vec::new(),
+        next_action: Some(format!(
+            "review with hive project upgrade --target {} --dry-run, then rerun --apply --approve-protected {digest}",
+            target.display()
+        )),
+        data: Some(json!({
+            "protected_changes": protected,
+            "protection_classes": plan.protection(),
+            "protected_approval_digest": digest,
+            "plan_digest": plan.plan_digest,
+            "auto_applicable": false
         })),
     }
 }
@@ -4737,6 +4844,245 @@ mod tests {
         .unwrap()
         .files;
         hive_render::skill_delivery::VerifiedPlugins::for_host(host, files)
+    }
+
+    /// OV170-037: a plan that changes a file holding the user's answers or approvals is never
+    /// applied on its own, by sync or by `--apply`, and the user's committed file stays.
+    #[test]
+    fn protected_file_changes_need_review_and_write_nothing() {
+        let temporary = tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        let plugin = plugin_project_fixture(&root);
+        let cap = target_dir(&root);
+        let settled = prepare_with_plugin(&cap, &plugin).unwrap();
+        apply(&cap, &settled).unwrap();
+        let empty = hive_render::skill_delivery::VerifiedPlugins::default();
+        assert!(prepare_with_plugin(&cap, &empty).unwrap().auto_applicable());
+        for path in [
+            ".hive/config/knowledge-scope.yml",
+            ".hive/config/approved-skills.yml",
+        ] {
+            let file = root.join(path);
+            let original = fs::read(&file).unwrap();
+            let mut edited = original.clone();
+            edited.extend_from_slice(b"# reviewed by the team\n");
+            fs::write(&file, &edited).unwrap();
+            let plan = prepare_with_plugin(&cap, &empty).unwrap();
+            assert!(!plan.auto_applicable(), "{path}");
+            let needs = plan.review_needs();
+            assert_eq!(needs.protected, vec![path.to_owned()]);
+            assert!(plan.protection()[path].needs_approval());
+            let before = snapshot(&root);
+            let status = run(&[
+                "upgrade".to_owned(),
+                "--target".to_owned(),
+                root.display().to_string(),
+                "--apply".to_owned(),
+                "--output".to_owned(),
+                "json".to_owned(),
+            ]);
+            assert_eq!(format!("{status:?}"), format!("{:?}", ExitCode::from(3)));
+            assert_eq!(snapshot(&root), before, "{path}: no write without approval");
+            assert_eq!(fs::read(&file).unwrap(), edited);
+            let review = sync::gate_review(&plan, &root, |extra| extra).unwrap();
+            assert_eq!(review.code, "hive.project-sync-needs-review");
+            assert_eq!(review.changed_paths, Vec::<String>::new());
+            // The exact approval from the dry run applies the reviewed plan.
+            let digest = skill_merge::approval_digest(&root, &plan).unwrap();
+            let status = run(&[
+                "upgrade".to_owned(),
+                "--target".to_owned(),
+                root.display().to_string(),
+                "--apply".to_owned(),
+                "--approve-protected".to_owned(),
+                digest,
+                "--output".to_owned(),
+                "json".to_owned(),
+            ]);
+            assert_eq!(format!("{status:?}"), format!("{:?}", ExitCode::SUCCESS));
+            assert_eq!(fs::read(&file).unwrap(), original);
+        }
+    }
+
+    fn commit_all(root: &Path) {
+        for arguments in [
+            &["init", "-q"][..],
+            &["add", "-A"][..],
+            &["commit", "-q", "--allow-empty", "-m", "fixture"][..],
+        ] {
+            let status = std::process::Command::new("git")
+                .arg("-C")
+                .arg(root)
+                .args(arguments)
+                .env("GIT_AUTHOR_NAME", "Fixture")
+                .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
+                .env("GIT_COMMITTER_NAME", "Fixture")
+                .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+    }
+
+    /// Rewrite the project base as if an earlier test package of this product wrote it.
+    fn mark_base_from_package(root: &Path, package: &str) {
+        let path = root.join(BASE_PATH);
+        let mut value: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let object = value.as_object_mut().unwrap();
+        object.remove("ledger_digest");
+        object.insert("package_version".to_owned(), json!(package));
+        let digest = sha256_digest(&serde_json_canonicalizer::to_vec(&value).unwrap());
+        value["ledger_digest"] = json!(digest);
+        let mut bytes = serde_json_canonicalizer::to_vec(&value).unwrap();
+        bytes.push(b'\n');
+        fs::write(path, bytes).unwrap();
+    }
+
+    /// OV170-040: a project set up by an earlier test package of this product is updated by the
+    /// same automatic sync, and `--check` reports the package mismatch until then.
+    #[test]
+    fn earlier_test_package_projects_sync_and_check_reports_the_mismatch() {
+        let temporary = tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        plugin_project_fixture(&root);
+        let cap = target_dir(&root);
+        let empty = hive_render::skill_delivery::VerifiedPlugins::default();
+        apply(&cap, &prepare_with_plugin(&cap, &empty).unwrap()).unwrap();
+        commit_all(&root);
+        assert_eq!(
+            sync::sync(&root).unwrap().code,
+            "hive.project-sync-recorded"
+        );
+        commit_all(&root);
+        assert_eq!(sync::sync(&root).unwrap().code, "hive.project-sync-current");
+        assert!(sync::check(&root).is_ok());
+
+        mark_base_from_package(&root, &format!("{}-test.1", env!("CARGO_PKG_VERSION")));
+        commit_all(&root);
+        let mismatch = sync::check(&root).unwrap_err().to_string();
+        assert!(mismatch.contains("-test.1"), "{mismatch}");
+        let synced = sync::sync(&root).unwrap();
+        assert_eq!(synced.code, "hive.project-synced", "{:?}", synced.message);
+        assert!(synced.changed_paths.contains(&BASE_PATH.to_owned()));
+        let data = synced.data.unwrap();
+        assert_eq!(data["to_version"], env!("HIVE_PACKAGE_VERSION"));
+        commit_all(&root);
+        assert_eq!(sync::sync(&root).unwrap().code, "hive.project-sync-current");
+        assert!(sync::check(&root).is_ok());
+
+        // A local edit cannot be merged against an unauthenticated test-package base.
+        mark_base_from_package(&root, &format!("{}-test.1", env!("CARGO_PKG_VERSION")));
+        let ledger = read_base_ledger(&cap, None).unwrap().unwrap();
+        let skill = root.join(
+            &ledger
+                .files
+                .iter()
+                .find(|file| file.kind == "skill")
+                .unwrap()
+                .path,
+        );
+        let mut text = fs::read(&skill).unwrap();
+        text.extend_from_slice(b"\nlocal team rule\n");
+        fs::write(&skill, text).unwrap();
+        commit_all(&root);
+        let before = snapshot(&root);
+        assert!(sync::sync(&root).is_err());
+        assert_eq!(snapshot(&root), before);
+    }
+
+    /// OV170-041: `--check` compares the real files, so a commit that changes only a Skill file
+    /// fails, and a recorded local override passes.
+    #[test]
+    fn check_reads_the_managed_files() {
+        let temporary = tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        plugin_project_fixture(&root);
+        let cap = target_dir(&root);
+        let empty = hive_render::skill_delivery::VerifiedPlugins::default();
+        apply(&cap, &prepare_with_plugin(&cap, &empty).unwrap()).unwrap();
+        commit_all(&root);
+        sync::sync(&root).unwrap();
+        commit_all(&root);
+        let checked = sync::check(&root).unwrap();
+        let files = checked.data.unwrap()["files"].as_array().unwrap().clone();
+        assert_ne!(files.len(), 0);
+        assert!(files.iter().all(|file| file["state"] == "base"));
+        let ledger = read_base_ledger(&cap, None).unwrap().unwrap();
+        let skill = ledger
+            .files
+            .iter()
+            .find(|file| file.kind == "skill")
+            .unwrap()
+            .path
+            .clone();
+        let path = root.join(&skill);
+        let original = fs::read(&path).unwrap();
+        let mut edited = original.clone();
+        edited.extend_from_slice(b"\nA teammate's copy.\n");
+        fs::write(&path, &edited).unwrap();
+        commit_all(&root);
+        let error = sync::check(&root).unwrap_err().to_string();
+        assert!(error.contains(&skill), "{error}");
+        fs::remove_file(&path).unwrap();
+        assert!(sync::check(&root)
+            .unwrap_err()
+            .to_string()
+            .contains("missing"));
+        fs::write(&path, &original).unwrap();
+        assert!(sync::check(&root).is_ok());
+    }
+
+    /// OV170-037: Hive's own answer migrations pass; a changed existing answer needs approval.
+    #[test]
+    fn answer_file_migrations_pass_and_changed_answers_need_approval() {
+        let path = ".hive/setup-answers.yml";
+        let before = b"schema_version: 1\nproject_kind: general\nprimary_host: codex\n";
+        let added = b"schema_version: 1\nproject_kind: general\nprimary_host: codex\nuser_store_binding: none\n";
+        assert!(one_file_plan(path, Some(before), Some(added)).auto_applicable());
+        let reformatted = b"schema_version: 1\nprimary_host: 'codex'\nproject_kind: general\n";
+        assert!(one_file_plan(path, Some(before), Some(reformatted)).auto_applicable());
+        let changed = b"schema_version: 1\nproject_kind: general\nprimary_host: claude\n";
+        assert_eq!(
+            one_file_plan(path, Some(before), Some(changed))
+                .review_needs()
+                .protected,
+            vec![path.to_owned()]
+        );
+        let kind = b"schema_version: 1\nproject_kind: coding\nprimary_host: codex\n";
+        let mut migrated = one_file_plan(path, Some(before), Some(kind));
+        assert!(!migrated.auto_applicable());
+        migrated.normalized_fields = vec!["project_kind:general->coding".to_owned()];
+        assert!(migrated.auto_applicable());
+        // Approval files are protected for any change.
+        let approvals = ".hive/config/approved-skills.yml";
+        assert!(
+            !one_file_plan(approvals, Some(b"skills: []\n"), Some(b"skills: []\n# x\n"))
+                .auto_applicable()
+        );
+    }
+
+    fn snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+        // Project files only: Git's own folder changes under concurrent housekeeping.
+        fn walk(base: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
+            for entry in fs::read_dir(dir).unwrap().filter_map(Result::ok) {
+                let path = entry.path();
+                if entry.file_name() == ".git" {
+                    continue;
+                }
+                let kind = entry.file_type().unwrap();
+                if kind.is_dir() {
+                    walk(base, &path, out);
+                } else if kind.is_file() {
+                    out.insert(
+                        path.strip_prefix(base).unwrap().to_path_buf(),
+                        fs::read(&path).unwrap(),
+                    );
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        walk(root, root, &mut out);
+        out
     }
 
     #[test]

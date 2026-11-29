@@ -275,6 +275,7 @@ const USAGE_OPTIONS: &[&str] = &[
 ];
 const PROJECT_OPTIONS: &[&str] = &[
     "--apply",
+    "--approve-protected",
     "--approve-skill-merge",
     "--check",
     "--dry-run",
@@ -539,7 +540,7 @@ pub(crate) const COMMANDS: &[Command] = &[
         &["hive run closure --target . --run <run-id>"]),
     command("loop", Group::Advanced, "야간 반복과 작업 그래프 관리", "Run overnight loops and manage loop graphs",
         &["start", "status", "record", "stop", "initialize", "validate", "checkpoint", "steer", "prepare", "recover"],
-        &["--cancel-receipt", "--event", "--goal", "--graph", "--loop", "--receipts", "--request", "--run", "--scorecard", "--target"],
+        &["--cancel-receipt", "--event", "--goal", "--graph", "--loop", "--receipts", "--request", "--run", "--scorecard", "--target", "--user-root"],
         &["hive loop start --goal goal.md --scorecard scorecard.json --target .", "hive loop status --loop <id> --target ."]),
     command("orchestration", Group::Advanced, "여러 작업 배정·조율", "Assign and coordinate work",
         &["status", "plan", "dispatch", "receipt", "cancel", "recover", "authority", "migrate"],
@@ -1176,6 +1177,7 @@ const PROJECT_HELP: Detailed = Detailed {
         ("--skill-merge-inputs <skill>", "Skill 병합 입력 보기", "Show Skill merge inputs"),
         ("--skill-merges <json>", "Skill 병합 결과 파일", "Skill merge result file"),
         ("--approve-skill-merge <digest>", "확인한 병합 승인", "Approve the reviewed merge"),
+        ("--approve-protected <digest>", "답변·승인 파일 변경 승인", "Approve changes to answer and approval files"),
         ("--output json", "기계용 JSON 출력", "Machine-readable JSON output"),
     ],
     examples: &["hive project upgrade --target . --scan",
