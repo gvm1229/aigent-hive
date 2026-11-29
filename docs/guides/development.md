@@ -88,6 +88,13 @@ CLI 선택지 등록 시험은 파서 원본의 `"--…"` 문자열을 시험 �
 무시 목록에 추가. 도움말을 바꾸면 `HIVE_WRITE_HELP_SNAPSHOT=1 cargo test -p hive-cli help_fits_eighty`로
 `help.snap` 재생성.
 
+## Claude Code 클라우드 세션 권한
+
+[`.claude/settings.json`](../../.claude/settings.json): 이 저장소만 연 Claude Code 세션의 공용 권한 설정.
+`cargo`·`python`·`uv`·`git`·`gh api` 명령은 확인 없이 실행, `git push --force`와 `claude -p`는 거부.
+프로젝트 설정의 `defaultMode: "auto"`는 Claude Code가 무시하므로 미기재. 세션 시작 시 입력창 옆 권한 선택에서 Auto 직접 선택.
+개인 설정은 추적하지 않는 `.claude/settings.local.json`에 기록.
+
 ## Local developer binary
 
 공개 npm 시험판 없이 현재 source를 확인할 때:
