@@ -149,6 +149,7 @@ fn words(action: &str) -> Option<&'static Words> {
         | "UpdateHiveUser"
         | "UninstallHiveUser"
         | "RestoreHiveBackup"
+        | "RebuildProjectRegistry"
         | "ManageHiveBackups" => &CHANGE,
         _ => return None,
     })

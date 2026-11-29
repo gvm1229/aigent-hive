@@ -13,7 +13,7 @@ sources:
   - "repo:crates/hive-cli/src/knowledge/remember.rs#sha256:1ebf35ebbd0ef47b43df98cd9d35c55f41bd303f84be92bbaad72f5ce9c97c14"
   - "repo:crates/hive-cli/src/knowledge/retrieve.rs#sha256:4f3d3dbb7d7b4e456dfb827f116e5f68ce113834c28bfcaaec0fcd3e377ea1a3"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:4fd5dd55857ac73d960d702e697b1cd05502f68806844c17c1bd199f8d1f4021"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:0b71c4699c8167f6bc3f31b04bec67328ec9737ac799fd95be9c17d715502a62"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:83c6c99104c59ce24bd4ebd67a88119026492722320cd9e198796f852cf22f86"
   - "repo:docs/archive/facts/usage-guard-before-0.13.2.md#sha256:2932a83938b49c193b67e38ba1400c25d3890070dba480674284dc9e2dee07fa"
   - "repo:docs/archive/plans/releases/0.9.0/v0.9.0-knowledge-autocapture-regression.md#sha256:44fcfa9e2c19c626eb8a7885afcaeb6405b454748e62349c1459958d4180236c"
   - "repo:harness/skills/knowledge-capture/SKILL.md#sha256:cfd7fcf8297830b07b54c687060acef03cbc115c20fd952bb0d93562b8211f33"

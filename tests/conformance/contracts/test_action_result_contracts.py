@@ -123,6 +123,7 @@ EXPECTED_ACTIONS = {
     "RebuildSourceWikiIndex",
     "UpdateHarness",
     "SyncProjectHarness",
+    "RebuildProjectRegistry",
 }
 
 EXPECTED_KNOWLEDGE_ACTIONS = {action for action in EXPECTED_ACTIONS if "Knowledge" in action}
