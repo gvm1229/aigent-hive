@@ -15,6 +15,7 @@
 - [자율 진행·정리 Skill·브라우저](active/0.17.0-skills-browser.md): `autonomous-workflow` 제품 Skill, `ai-slop-cleaner` 복원, 브라우저 선택, 상류 원본 동봉·주간 동기화
 - [전역 업데이트로 프로젝트 맞추기](active/0.17.0-project-sync.md): 전역 Hive만 업데이트하면 `.hive/`가 있는 프로젝트가 따라옴, `.hive/project.toml`·`.hive/project.lock`, Hive 없는 프로젝트는 영원히 수동
 - [신 호출 안내](active/0.17.0-god-notices.md): Hive가 무엇을 바꿨는지 신 이름·대상 목록·결과로 항상 표시
+- [단계 7 검토 수정](active/0.17.0-review-fixes.md): 병합 뒤 Fable 사후 검토 REQUEST CHANGES 반영, test.4 전에 완료
 - 시작 승인: 유지관리자 2026-11-28 "yes, I approve of the version 0.17.0". 행동 기준은 `autonomous-workflow`. 정식·main 통합·게시·PC 설치는 0.17.0에 대한 별도 명시 승인 필요
 - [실행 장소 규칙](overhaul/venue.md): 실제 호스트·PC 설치·자격 증명 단계는 local
 
@@ -28,7 +29,8 @@
 | 자율 진행·정리 Skill·브라우저 | 3 | 1 | 75.0% |
 | 전역 업데이트로 프로젝트 맞추기 | 2 | 4 | 33.3% |
 | 신 호출 안내 | 1 | 1 | 50.0% |
-| **현재 범위 합계** | **20** | **16** | **55.6%** |
+| 단계 7 검토 수정 | 0 | 9 | 0.0% |
+| **현재 범위 합계** | **20** | **25** | **44.4%** |
 <!-- HIVE:PLAN-STATE:END -->
 
 ## Active fragments
@@ -40,6 +42,7 @@
 | [0.17.0-skills-browser.md](active/0.17.0-skills-browser.md) | `OV170-020–023` | 자율 진행·정리 Skill·브라우저 |
 | [0.17.0-project-sync.md](active/0.17.0-project-sync.md) | `OV170-029–033`, `OV170-036` | 전역 업데이트로 프로젝트 맞추기 |
 | [0.17.0-god-notices.md](active/0.17.0-god-notices.md) | `OV170-034–035` | 신 호출 안내 |
+| [0.17.0-review-fixes.md](active/0.17.0-review-fixes.md) | `OV170-037–045` | 단계 7 검토 수정 |
 
 ## 이전 근거
 
