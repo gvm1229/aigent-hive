@@ -3849,6 +3849,19 @@ fn render_user_guidance(
         },
     );
     let scope_rules = setup.map_or_else(String::new, scope_rules);
+    let workspace_rules = setup.map_or_else(String::new, |config| {
+        crate::user_directives::workspace_block(
+            match config.interface_language {
+                crate::user_setup::InterfaceLanguage::En => {
+                    crate::user_directives::UserDirectiveLanguage::En
+                }
+                crate::user_setup::InterfaceLanguage::Ko => {
+                    crate::user_directives::UserDirectiveLanguage::Ko
+                }
+            },
+            host == UserHost::Claude,
+        )
+    });
     let optional_questions = if question_pending && setup.is_some() {
         match setup.map(|config| config.interface_language) {
             Some(crate::user_setup::InterfaceLanguage::Ko) => {
@@ -3862,7 +3875,7 @@ fn render_user_guidance(
         ""
     };
     format!(
-        "<!-- AIGENT-HIVE:USER:START -->\n{heading}\n\n- {adapter_label}: `{}`\n{optional_questions}{body}{explanation_style}{result_clarity}{scope_rules}{footer}<!-- AIGENT-HIVE:USER:END -->\n",
+        "<!-- AIGENT-HIVE:USER:START -->\n{heading}\n\n- {adapter_label}: `{}`\n{optional_questions}{body}{explanation_style}{result_clarity}{scope_rules}{workspace_rules}{footer}<!-- AIGENT-HIVE:USER:END -->\n",
         host.as_str()
     )
     .into_bytes()
@@ -10003,16 +10016,15 @@ mod tests {
         assert_eq!(find_all(&second, USER_MARKER_START).len(), 1);
     }
 
-    #[test]
-    #[allow(clippy::too_many_lines)]
-    fn operational_user_guidance_keeps_the_selected_language_consistent() {
+    fn operational_config(
+        interface_language: crate::user_setup::InterfaceLanguage,
+    ) -> crate::user_setup::UserSetupConfig {
         use crate::user_setup::{
-            CatalogSelection, InterfaceLanguage, JudgeInvocation, SelectedHost, SkillPreferences,
-            SkillSelectionMode, UpdateCheckPreferences, UsageGuardPreferences, UserProfile,
-            UserSetupConfig, WikiBackend, WikiLanguage, WikiPreferences,
+            CatalogSelection, JudgeInvocation, SelectedHost, SkillPreferences, SkillSelectionMode,
+            UpdateCheckPreferences, UsageGuardPreferences, UserProfile, UserSetupConfig,
+            WikiBackend, WikiLanguage, WikiPreferences,
         };
-
-        let config = |interface_language| UserSetupConfig {
+        UserSetupConfig {
             schema_version: 1,
             interface_language,
             wiki: WikiPreferences {
@@ -10051,7 +10063,15 @@ mod tests {
                 host_windows: BTreeMap::new(),
             },
             preference_decisions: BTreeMap::new(),
-        };
+        }
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn operational_user_guidance_keeps_the_selected_language_consistent() {
+        use crate::user_setup::{InterfaceLanguage, SelectedHost};
+
+        let config = operational_config;
 
         let english = String::from_utf8(render_user_guidance(
             UserHost::Codex,
@@ -10213,6 +10233,81 @@ mod tests {
             assert!(!pending.contains("setup-required"));
             assert!(pending.contains("hive setup --scope user"));
             assert!(!pending.contains("Until then only"));
+        }
+    }
+
+    /// The workspace rule section of one rendered user block, up to the fixed footer.
+    fn workspace_section(guidance: &str) -> &str {
+        let start = guidance
+            .find("- Session workspace folder, rule 1")
+            .or_else(|| guidance.find("- 세션 작업 폴더 규칙 1"))
+            .expect("workspace rules");
+        let end = guidance
+            .find("- Preserve foreign guidance bytes")
+            .or_else(|| guidance.find("- 외부 지침 바이트 보존"))
+            .expect("footer");
+        &guidance[start..end]
+    }
+
+    #[test]
+    fn workspace_rules_render_in_all_three_host_blocks() {
+        use crate::user_setup::InterfaceLanguage;
+        use std::fmt::Write as _;
+        let mut snapshot = String::new();
+        for (language, code) in [(InterfaceLanguage::En, "en"), (InterfaceLanguage::Ko, "ko")] {
+            for host in [UserHost::Claude, UserHost::Codex, UserHost::Antigravity] {
+                let guidance = String::from_utf8(render_user_guidance(
+                    host,
+                    Some(&operational_config(language)),
+                    false,
+                ))
+                .expect("guidance");
+                let section = workspace_section(&guidance);
+                assert!(section.contains("hive workspace set --target"));
+                assert!(section.contains("hive-workspace"));
+                assert!(section.contains("`.git/info/exclude`"));
+                assert!(section.contains("autonomous-workflow"));
+                let hooked = section.contains("Claude Code");
+                assert_eq!(hooked, host == UserHost::Claude, "{}", host.as_str());
+                write!(snapshot, "=== {} ({code})\n{section}", host.as_str()).unwrap();
+            }
+        }
+        // No workspace rules before setup completes.
+        let pending =
+            String::from_utf8(render_user_guidance(UserHost::Claude, None, false)).unwrap();
+        assert!(!pending.contains("hive-workspace"));
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("src/user_install/workspace_rules.snap");
+        if std::env::var_os("HIVE_WRITE_WORKSPACE_SNAPSHOT").is_some() {
+            fs::write(&path, &snapshot).expect("write snapshot");
+        }
+        assert_eq!(snapshot, fs::read_to_string(&path).expect("snapshot"));
+    }
+
+    #[test]
+    fn workspace_rules_keep_foreign_guidance_bytes() {
+        use crate::user_setup::InterfaceLanguage;
+        let before = b"# My own notes\r\nKeep this line exactly.\r\n".as_slice();
+        let after = b"\n<!-- other-harness:start -->\nother rules\n<!-- other-harness:end -->\ntail without newline".as_slice();
+        let old_block = render_user_guidance(UserHost::Claude, None, false);
+        let existing = [before, &old_block, after].concat();
+        for language in [InterfaceLanguage::En, InterfaceLanguage::Ko] {
+            let block =
+                render_user_guidance(UserHost::Claude, Some(&operational_config(language)), false);
+            let merged = merge_user_marker(&existing, &block).expect("merge");
+            assert!(merged.starts_with(before));
+            assert!(merged.ends_with(after));
+            assert_eq!(
+                &merged[before.len()..before.len() + block.len()],
+                block.as_slice()
+            );
+            assert_eq!(merged.len(), before.len() + block.len() + after.len());
+            assert_eq!(find_all(&merged, USER_MARKER_START).len(), 1);
+            let text = String::from_utf8(merged).expect("UTF-8");
+            let inside = &text[text.find("<!-- AIGENT-HIVE:USER:START -->").unwrap()
+                ..text.find("<!-- AIGENT-HIVE:USER:END -->").unwrap()];
+            assert!(inside.contains("hive workspace set --target"));
+            assert!(!text[..before.len()].contains("hive-workspace"));
         }
     }
 
