@@ -44,6 +44,7 @@ mod protection;
 mod reconfiguration;
 mod registry;
 mod skill_merge;
+mod store;
 mod sync;
 pub(crate) use reconfiguration::prepare as prepare_reconfiguration;
 use skill_merge::SkillMergeRequest;
@@ -238,7 +239,13 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
                         return Err(UpdateError::Conflict("Codex plugin changed after the project cleanup preview; no project files changed".to_owned()));
                     }
                 }
-                apply(&target_dir, &plan)
+                let mut applied = apply(&target_dir, &plan)?;
+                for path in record_settings(&target_dir)? {
+                    if !applied.changed_paths.contains(&path) {
+                        applied.changed_paths.push(path);
+                    }
+                }
+                Ok(applied)
             } else {
                 let mut result = plan_result(&plan, mode);
                 if let (Some(digest), Some(data)) = (review_digest, result.data.as_mut()) {
@@ -1307,7 +1314,35 @@ fn read_full_optional(target: &Dir, relative: &Path) -> Result<Option<Vec<u8>>, 
     read_bounded_optional(target, relative, u64::MAX)
 }
 
+/// Largest `.hive/project.lock`: it stores the base ledger and the other Hive records (OV170-036).
+const MAX_LOCK_BYTES: u64 = 4 * MAX_LEDGER_BYTES;
+
+/// Read a project file. A setting moved into `.hive/project.toml` or `.hive/project.lock`
+/// (OV170-036) is read from there first, then from its old file if it has not moved yet.
 fn read_bounded_optional(
+    target: &Dir,
+    relative: &Path,
+    limit: u64,
+) -> Result<Option<Vec<u8>>, UpdateError> {
+    let stored = hive_core::project_store::read_stored(
+        relative,
+        |home| read_physical_bounded(target, home, MAX_LOCK_BYTES),
+        UpdateError::Verification,
+    )?;
+    if let Some(bytes) = stored {
+        if bytes.len() as u64 > limit {
+            return Err(UpdateError::Verification(format!(
+                "stored project setting is too large: {}",
+                relative.display()
+            )));
+        }
+        return Ok(Some(bytes));
+    }
+    read_physical_bounded(target, relative, limit)
+}
+
+/// Read one file on disk only, never a stored setting.
+fn read_physical_bounded(
     target: &Dir,
     relative: &Path,
     limit: u64,
@@ -1349,7 +1384,6 @@ fn read_bounded_optional(
     }
 }
 
-#[allow(clippy::too_many_lines)]
 fn apply(target: &Dir, plan: &UpgradePlan) -> Result<ProjectResult, UpdateError> {
     let fail_after = if cfg!(debug_assertions) {
         std::env::var("HIVE_PROJECT_UPGRADE_FAIL_AFTER")
@@ -1358,7 +1392,59 @@ fn apply(target: &Dir, plan: &UpgradePlan) -> Result<ProjectResult, UpdateError>
     } else {
         None
     };
-    apply_with_failure_after(target, plan, fail_after)
+    if plan.changed_paths.is_empty() {
+        return apply_with_failure_after(target, plan, fail_after);
+    }
+    // The journal writes old paths: give each moved setting back its one old file first
+    // (OV170-036). The caller moves them into project.toml/project.lock again afterwards.
+    let unfolded = store::unfold(target)?;
+    let result = apply_with_failure_after(target, plan, fail_after);
+    if let (Err(error), Some(snapshot)) = (&result, unfolded.as_ref()) {
+        // A left journal needs the old files as they are for --recover.
+        if !matches!(error, UpdateError::RecoveryRequired(_)) {
+            store::restore(target, snapshot)?;
+        }
+    }
+    result
+}
+
+/// Give moved settings back their old files before a writer that only knows old paths (project
+/// setup, `hive update --target`). The project stays in the old layout until
+/// [`record_project_settings`] or the next `hive project sync` moves them again (OV170-036).
+pub(crate) fn unfold_project_settings(target: &Path) -> Result<(), UpdateError> {
+    let dir = open_target_capability(target)?;
+    store::unfold(&dir).map(|_| ())
+}
+
+/// Move old settings files into `project.toml`/`project.lock` when the project has
+/// `project.toml`; returns the changed paths.
+pub(crate) fn record_project_settings(target: &Path) -> Result<Vec<String>, UpdateError> {
+    let dir = open_target_capability(target)?;
+    record_settings(&dir)
+}
+
+/// After `project upgrade --apply`, move old settings files into the project's
+/// `project.toml`/`project.lock` when the project already has `project.toml` (OV170-036).
+/// A project without it keeps the old layout until `hive project sync` creates the pair.
+fn record_settings(target: &Dir) -> Result<Vec<String>, UpdateError> {
+    let Some(settings) = read_physical_bounded(
+        target,
+        Path::new(sync::PROJECT_TOML),
+        store::MAX_SETTINGS_BYTES,
+    )?
+    else {
+        return Ok(Vec::new());
+    };
+    let range = sync::parse_settings(&String::from_utf8_lossy(&settings)).map_err(|error| {
+        UpdateError::Input(format!("{} is invalid: {error}", sync::PROJECT_TOML))
+    })?;
+    let recorded = store::record(target, range).map_err(|error| {
+        UpdateError::Conflict(format!(
+            "project upgrade applied, but moving settings into {} failed: {error}",
+            sync::PROJECT_TOML
+        ))
+    })?;
+    Ok(recorded.changed)
 }
 
 #[allow(clippy::too_many_lines)]
@@ -4928,8 +5014,221 @@ mod tests {
         }
     }
 
+    fn upgrade_apply(root: &Path, approval: Option<String>) -> ExitCode {
+        let mut arguments = vec![
+            "upgrade".to_owned(),
+            "--target".to_owned(),
+            root.display().to_string(),
+            "--apply".to_owned(),
+        ];
+        if let Some(digest) = approval {
+            arguments.extend(["--approve-protected".to_owned(), digest]);
+        }
+        arguments.extend(["--output".to_owned(), "json".to_owned()]);
+        run(&arguments)
+    }
+
+    /// OV170-036: sync moves every old settings file but Copier's answers file into
+    /// project.toml/project.lock byte for byte, and readers find them there.
+    #[test]
+    fn sync_moves_old_settings_files_into_project_toml_and_lock() {
+        use hive_core::project_store::{settings_contents, ANSWERS_PATH, STORED};
+        let temporary = tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        plugin_project_fixture(&root);
+        let cap = target_dir(&root);
+        let empty = hive_render::skill_delivery::VerifiedPlugins::default();
+        apply(&cap, &prepare_with_plugin(&cap, &empty).unwrap()).unwrap();
+        commit_all(&root);
+        let originals: Vec<(&str, Vec<u8>)> = STORED
+            .iter()
+            .filter_map(|entry| Some((entry.path, fs::read(root.join(entry.path)).ok()?)))
+            .collect();
+        let names: Vec<&str> = originals.iter().map(|(path, _)| *path).collect();
+        for expected in [
+            BASE_PATH,
+            ".hive/config/approved-skills.yml",
+            ".hive/config/role-seeds.yml",
+        ] {
+            assert!(names.contains(&expected), "{names:?}");
+        }
+        let answers = fs::read(root.join(ANSWERS_PATH)).unwrap();
+
+        let synced = sync::sync(&root).unwrap();
+        assert_eq!(
+            synced.code, "hive.project-sync-recorded",
+            "{}",
+            synced.message
+        );
+        assert_eq!(
+            synced.data.unwrap()["moved_settings"]
+                .as_array()
+                .unwrap()
+                .len(),
+            originals.len()
+        );
+        for (path, bytes) in &originals {
+            assert!(!root.join(path).exists(), "{path} must be deleted");
+            assert_eq!(
+                read_full_optional(&cap, Path::new(path)).unwrap().as_ref(),
+                Some(bytes),
+                "{path} must move byte for byte"
+            );
+        }
+        assert_eq!(fs::read(root.join(ANSWERS_PATH)).unwrap(), answers);
+        let settings = fs::read_to_string(root.join(sync::PROJECT_TOML)).unwrap();
+        let stored = settings_contents(&settings).unwrap();
+        assert!(stored.contains_key(".hive/config/approved-skills.yml"));
+        assert!(
+            !stored.contains_key(BASE_PATH),
+            "the base ledger lives in the lock"
+        );
+        assert!(settings.contains("[sections.skills]\npath = \".hive/config/approved-skills.yml\"\nprotection = \"user-consent-protected\"\ncontent = "));
+        assert!(fs::read_to_string(root.join(sync::PROJECT_LOCK))
+            .unwrap()
+            .contains(&format!("[[stored]]\npath = \"{BASE_PATH}\"")));
+        commit_all(&root);
+        assert_eq!(sync::sync(&root).unwrap().code, "hive.project-sync-current");
+        assert!(sync::check(&root).is_ok());
+        assert!(prepare_with_plugin(&cap, &empty)
+            .unwrap()
+            .changed_paths
+            .is_empty());
+        assert_eq!(
+            format!("{:?}", upgrade_apply(&root, None)),
+            format!("{:?}", ExitCode::SUCCESS)
+        );
+        let after_noop = snapshot(&root);
+        assert!(!after_noop.contains_key(Path::new(BASE_PATH)));
+
+        // A consent-protected section edited in project.toml is still protected: the update
+        // that would change it waits for approval and writes nothing.
+        let approvals = ".hive/config/approved-skills.yml";
+        let original = String::from_utf8(
+            originals
+                .iter()
+                .find(|(path, _)| *path == approvals)
+                .unwrap()
+                .1
+                .clone(),
+        )
+        .unwrap();
+        let edited = settings.replace(
+            &format!("\'\'\'\n{original}\'\'\'"),
+            &format!("\'\'\'\n{original}# reviewed by the team\n\'\'\'"),
+        );
+        assert_ne!(edited, settings);
+        fs::write(root.join(sync::PROJECT_TOML), &edited).unwrap();
+        let plan = prepare_with_plugin(&cap, &empty).unwrap();
+        assert_eq!(plan.review_needs().protected, vec![approvals.to_owned()]);
+        let before = snapshot(&root);
+        assert_eq!(
+            format!("{:?}", upgrade_apply(&root, None)),
+            format!("{:?}", ExitCode::from(3))
+        );
+        assert_eq!(snapshot(&root), before, "no write without approval");
+        commit_all(&root);
+        let review = sync::sync(&root).unwrap();
+        assert_eq!(review.code, "hive.project-sync-current");
+        let digest = skill_merge::approval_digest(&root, &plan).unwrap();
+        assert_eq!(
+            format!("{:?}", upgrade_apply(&root, Some(digest))),
+            format!("{:?}", ExitCode::SUCCESS)
+        );
+        assert!(
+            !root.join(approvals).exists(),
+            "the approved change moves back"
+        );
+        assert_eq!(
+            read_full_optional(&cap, Path::new(approvals)).unwrap(),
+            Some(original.into_bytes())
+        );
+    }
+
+    /// OV170-036: a move that fails restores every byte; two different copies of a setting
+    /// move nothing, because choosing one would change an answer or approval.
+    #[test]
+    fn failed_settings_moves_restore_and_differing_copies_move_nothing() {
+        let temporary = tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        plugin_project_fixture(&root);
+        let cap = target_dir(&root);
+        let empty = hive_render::skill_delivery::VerifiedPlugins::default();
+        apply(&cap, &prepare_with_plugin(&cap, &empty).unwrap()).unwrap();
+        commit_all(&root);
+        let before = snapshot(&root);
+        store::FAIL_BEFORE_DELETE.with(|fail| fail.set(true));
+        let failed = sync::sync(&root);
+        store::FAIL_BEFORE_DELETE.with(|fail| fail.set(false));
+        assert!(failed.is_err());
+        assert_eq!(snapshot(&root), before, "a failed move restores every file");
+
+        sync::sync(&root).unwrap();
+        commit_all(&root);
+        let approvals = ".hive/config/approved-skills.yml";
+        fs::write(
+            root.join(approvals),
+            b"schema_version: 1\nskills: [tampered]\n",
+        )
+        .unwrap();
+        commit_all(&root);
+        let before = snapshot(&root);
+        let error = sync::sync(&root).unwrap_err().to_string();
+        assert!(error.contains("your answers or approvals"), "{error}");
+        assert!(store::unfold(&cap).is_err());
+        assert_eq!(snapshot(&root), before, "differing copies move nothing");
+    }
+
+    /// OV170-036: a conflicted lock that stores the base keeps the newer side; equal versions
+    /// with different records need a person.
+    #[test]
+    fn conflicted_lock_keeps_the_newer_side() {
+        let temporary = tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        fs::create_dir_all(root.join(".hive")).unwrap();
+        let cap = target_dir(&root);
+        let side = |version: &str, state: &str| {
+            sync::render_lock(
+                version,
+                "sha256:base",
+                sync::Range::parse("0.17").unwrap(),
+                &[],
+                &hive_core::project_store::Contents::from([(
+                    ".hive/config/update-state.json",
+                    state.to_owned(),
+                )]),
+            )
+        };
+        let conflicted = |ours: &str, theirs: &str| {
+            format!("<<<<<<< ours\n{ours}=======\n{theirs}>>>>>>> theirs\n")
+        };
+        let lock = root.join(sync::PROJECT_LOCK);
+        fs::write(
+            &lock,
+            conflicted(&side("0.17.1", "a\n"), &side("0.17.2", "b\n")),
+        )
+        .unwrap();
+        assert!(store::resolve_conflicted_lock(&cap).unwrap());
+        assert_eq!(fs::read_to_string(&lock).unwrap(), side("0.17.2", "b\n"));
+        fs::write(
+            &lock,
+            conflicted(&side("0.17.2", "a\n"), &side("0.17.2", "b\n")),
+        )
+        .unwrap();
+        assert!(store::resolve_conflicted_lock(&cap).is_err());
+        fs::write(
+            &lock,
+            conflicted(&side("0.17.2", "a\n"), &side("0.17.2", "a\n")),
+        )
+        .unwrap();
+        assert!(store::resolve_conflicted_lock(&cap).unwrap());
+        assert!(!root.join(".hive/backups/project-store").exists());
+    }
+
     /// Rewrite the project base as if an earlier test package of this product wrote it.
     fn mark_base_from_package(root: &Path, package: &str) {
+        // The base may live in project.lock (OV170-036): give it back its old file first.
+        store::unfold(&target_dir(root)).unwrap();
         let path = root.join(BASE_PATH);
         let mut value: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         let object = value.as_object_mut().unwrap();

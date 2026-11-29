@@ -3873,10 +3873,19 @@ impl TargetRead for Dir {
     }
 }
 
+/// Read an installed project file. A setting that moved into `.hive/project.toml` or
+/// `.hive/project.lock` (0.17.0, OV170-036) is read from there first, then from its old file.
 fn read_target_optional<T: TargetRead + ?Sized>(
     target: &T,
     relative: &Path,
 ) -> Result<Option<Vec<u8>>, RenderError> {
+    if let Some(bytes) = hive_core::project_store::read_stored(
+        relative,
+        |home| target.read_optional(home),
+        RenderError::Verification,
+    )? {
+        return Ok(Some(bytes));
+    }
     target.read_optional(relative)
 }
 
