@@ -1265,13 +1265,7 @@ mod tests {
     }
 
     fn git_init(folder: &Path) {
-        assert!(Command::new("git")
-            .arg("-C")
-            .arg(folder)
-            .args(["init", "-q"])
-            .status()
-            .unwrap()
-            .success());
+        assert!(git(folder, &["init", "-q"]).is_some());
     }
 
     #[test]
