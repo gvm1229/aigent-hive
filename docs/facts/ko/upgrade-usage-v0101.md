@@ -9,7 +9,7 @@ summary: "Historical project state 선인증 migration과 guard disable 없는 �
 tags: [migration, project-upgrade, usage, v0-10-1]
 aliases: ["0.10.1 upgrade repair"]
 sources:
-  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:44292d4c26873627e3dbebec36a882844123df95c983d230475cd4aefc4d028d"
+  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:7c6ce22cf32be12f3a6595aba124b8614772e73e7328615b2e215a39c5861ece"
   - "repo:crates/hive-cli/src/usage_control.rs#sha256:71c3c2800d6d88c3366c125a948923d92066cb12f35db02c0594905976d7ac28"
   - "repo:crates/hive-cli/src/user_install.rs#sha256:d6c0ff9852620f1875a0f0c0c9559cd1a9d54ba3ab215eadab5e7371dd5a9ea9"
   - "repo:crates/hive-projection/src/lib.rs#sha256:e1212932ab857f17e8a07116a4ff98dd83f1e4b18650f2196de2e3c500a376be"
