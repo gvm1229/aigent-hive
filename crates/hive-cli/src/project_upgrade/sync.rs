@@ -26,7 +26,7 @@ const ACTION: &str = "SyncProjectHarness";
 ///
 /// `.hive/setup-answers.yml` stays because `copier.yml` names it as Copier's YAML answers file.
 const SECTIONS: &[(&str, &str, &str)] = &[
-    ("setup", ".hive/setup-answers.yml", "hive-managed-config"),
+    ("setup", ".hive/setup-answers.yml", "user-answer-protected"),
     (
         "roles",
         ".hive/config/role-seeds.yml",
@@ -524,6 +524,40 @@ fn check(target: &Path) -> Result<ProjectResult, UpdateError> {
     Err(UpdateError::Verification(messages.join("; ")))
 }
 
+/// OV170-037: the one gate shared with `project upgrade --apply`. `None` means the plan may
+/// apply on its own; otherwise the needs-review result, and nothing is written.
+pub(super) fn gate_review(
+    plan: &super::UpgradePlan,
+    target: &Path,
+    data: impl Fn(Value) -> Value,
+) -> Option<ProjectResult> {
+    let needs = plan.review_needs();
+    if needs.is_empty() {
+        return None;
+    }
+    let message = if needs.protected.is_empty() {
+        "overlapping user edits need review; no files changed".to_owned()
+    } else {
+        format!(
+            "the update changes files that hold your answers or approvals ({}); no files changed",
+            needs.protected.join(", ")
+        )
+    };
+    let mut needs_review = result(
+        "hive.project-sync-needs-review",
+        message,
+        Vec::new(),
+        data(json!({"conflicts": needs.overlapping,
+            "protected_changes": needs.protected,
+            "protection_classes": plan.protection()})),
+    );
+    needs_review.next_action = Some(format!(
+        "review with hive project upgrade --target {} --dry-run, then --apply",
+        target.display()
+    ));
+    Some(needs_review)
+}
+
 #[allow(clippy::too_many_lines)]
 fn sync(target: &Path) -> Result<ProjectResult, UpdateError> {
     let dir = open_target_capability(target)?;
@@ -599,24 +633,8 @@ fn sync(target: &Path) -> Result<ProjectResult, UpdateError> {
             &hive_render::skill_delivery::VerifiedPlugins::default(),
             None,
         )?;
-        if plan
-            .reports
-            .iter()
-            .any(|report| report.omitted_incoming_hunks > 0)
-        {
-            let mut needs_review = result(
-                "hive.project-sync-needs-review",
-                "overlapping user edits need review; no files changed".to_owned(),
-                Vec::new(),
-                data(json!({"conflicts": plan.reports.iter()
-                    .filter(|report| report.omitted_incoming_hunks > 0)
-                    .map(|report| report.path.clone()).collect::<Vec<_>>()})),
-            );
-            needs_review.next_action = Some(format!(
-                "review with hive project upgrade --target {} --dry-run, then --apply",
-                target.display()
-            ));
-            return Ok(needs_review);
+        if let Some(review) = gate_review(&plan, target, data) {
+            return Ok(review);
         }
         let applied = apply(&dir, &plan)?;
         changed.extend(applied.changed_paths);
@@ -672,9 +690,9 @@ fn hook_line(result: &ProjectResult) -> Option<String> {
             text.lines().next().map(str::to_owned)
         }
         "hive.project-sync-needs-review" => Some(if ko {
-            format!("Eileithyia 호출 · 프로젝트 Hive {from} → {to}: 겹치는 수정이 있어 바꾸지 않음. `hive project upgrade --target . --dry-run`으로 확인")
+            format!("Eileithyia 호출 · 프로젝트 Hive {from} → {to}: 겹치는 수정이나 답변·승인 파일 변경이 있어 바꾸지 않음. `hive project upgrade --target . --dry-run`으로 확인")
         } else {
-            format!("Eileithyia called · project Hive {from} → {to}: overlapping edits, nothing changed. Review with `hive project upgrade --target . --dry-run`")
+            format!("Eileithyia called · project Hive {from} → {to}: overlapping edits or changed answer/approval files, nothing changed. Review with `hive project upgrade --target . --dry-run`")
         }),
         "hive.project-sync-older-hive" => Some(if ko {
             format!("Eileithyia 호출 · 전역 Hive {to}가 이 프로젝트의 {from}보다 오래되어 파일을 바꾸지 않음")

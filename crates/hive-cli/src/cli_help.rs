@@ -275,6 +275,7 @@ const USAGE_OPTIONS: &[&str] = &[
 ];
 const PROJECT_OPTIONS: &[&str] = &[
     "--apply",
+    "--approve-protected",
     "--approve-skill-merge",
     "--check",
     "--dry-run",
@@ -1176,6 +1177,7 @@ const PROJECT_HELP: Detailed = Detailed {
         ("--skill-merge-inputs <skill>", "Skill 병합 입력 보기", "Show Skill merge inputs"),
         ("--skill-merges <json>", "Skill 병합 결과 파일", "Skill merge result file"),
         ("--approve-skill-merge <digest>", "확인한 병합 승인", "Approve the reviewed merge"),
+        ("--approve-protected <digest>", "답변·승인 파일 변경 승인", "Approve changes to answer and approval files"),
         ("--output json", "기계용 JSON 출력", "Machine-readable JSON output"),
     ],
     examples: &["hive project upgrade --target . --scan",

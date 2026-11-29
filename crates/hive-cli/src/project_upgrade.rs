@@ -40,6 +40,7 @@ const LEGACY_DERIVED_INDEX_PATHS: [&str; 4] = [
     ".hive/index/.stale",
 ];
 const MAX_LEDGER_BYTES: u64 = 8 * 1024 * 1024;
+mod protection;
 mod reconfiguration;
 mod skill_merge;
 mod sync;
@@ -169,7 +170,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     if arguments.first().is_some_and(|action| action == "sync") {
         return sync::run(&arguments[1..]);
     }
-    let result = parse(arguments).and_then(|(target, mode, user_root, skill_merges, approval)| match mode {
+    let result = parse(arguments).and_then(|(target, mode, user_root, skill_merges, approval, protected_approval)| match mode {
         CommandMode::Recover => {
             ensure_consumer_target(&target)
                 .map_err(|error| UpdateError::Input(error.to_string()))?;
@@ -207,6 +208,17 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
             if mode == CommandMode::Apply {
                 skill_merge::ensure_no_unreviewed_overlaps(&plan.reports)?;
                 skill_merge::ensure_approved(review_digest.as_deref(), approval.as_deref())?;
+                // OV170-037: the same gate as automatic sync. A reviewed Skill approval covers
+                // the exact plan; otherwise protected files need --approve-protected.
+                let needs = plan.review_needs();
+                if !needs.protected.is_empty() {
+                    let digest = skill_merge::approval_digest(&target, &plan)?;
+                    let approved = [approval.as_deref(), protected_approval.as_deref()]
+                        .contains(&Some(digest.as_str()));
+                    if !approved {
+                        return Ok(protected_review_result(&target, &plan, &needs.protected, &digest));
+                    }
+                }
             }
             if mode == CommandMode::Validate && !plan.changed_paths.is_empty() {
                 return Err(UpdateError::Verification(
@@ -227,6 +239,12 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
                 let mut result = plan_result(&plan, mode);
                 if let (Some(digest), Some(data)) = (review_digest, result.data.as_mut()) {
                     data["skill_merge_approval_digest"] = json!(digest);
+                }
+                if !plan.review_needs().protected.is_empty() {
+                    if let Some(data) = result.data.as_mut() {
+                        data["protected_approval_digest"] =
+                            json!(skill_merge::approval_digest(&target, &plan)?);
+                    }
                 }
                 Ok(result)
             }
@@ -269,6 +287,7 @@ type UpgradeArguments = (
     Option<PathBuf>,
     Option<SkillReview>,
     Option<String>,
+    Option<String>,
 );
 
 fn parse_command_mode(option: &str) -> CommandMode {
@@ -295,6 +314,7 @@ fn parse(arguments: &[String]) -> Result<UpgradeArguments, UpdateError> {
     let mut user_root = None;
     let mut skill_merges = None;
     let mut approval = None;
+    let mut protected_approval = None;
     let mut mode = None;
     let mut output = None;
     let mut index = 1;
@@ -315,7 +335,8 @@ fn parse(arguments: &[String]) -> Result<UpgradeArguments, UpdateError> {
             | "--user-root"
             | "--skill-merges"
             | "--skill-merge-inputs"
-            | "--approve-skill-merge" => {
+            | "--approve-skill-merge"
+            | "--approve-protected" => {
                 let value = arguments
                     .get(index + 1)
                     .ok_or_else(|| UpdateError::Input(format!("missing value for {option}")))?;
@@ -338,6 +359,12 @@ fn parse(arguments: &[String]) -> Result<UpgradeArguments, UpdateError> {
                     {
                         return Err(UpdateError::Input(
                             "duplicate skill merge request".to_owned(),
+                        ));
+                    }
+                } else if option == "--approve-protected" {
+                    if !valid_digest(value) || protected_approval.replace(value.clone()).is_some() {
+                        return Err(UpdateError::Input(
+                            "invalid or duplicate protected-file approval".to_owned(),
                         ));
                     }
                 } else if option == "--approve-skill-merge" {
@@ -366,6 +393,11 @@ fn parse(arguments: &[String]) -> Result<UpgradeArguments, UpdateError> {
         ));
     }
     validate_skill_merge_options(mode, skill_merges.is_some(), approval.is_some())?;
+    if protected_approval.is_some() && mode != Some(CommandMode::Apply) {
+        return Err(UpdateError::Input(
+            "--approve-protected is used only with --apply".to_owned(),
+        ));
+    }
     Ok((
         target.ok_or_else(|| UpdateError::Input("missing --target".to_owned()))?,
         mode.ok_or_else(|| {
@@ -377,6 +409,7 @@ fn parse(arguments: &[String]) -> Result<UpgradeArguments, UpdateError> {
         user_root,
         skill_merges,
         approval,
+        protected_approval,
     ))
 }
 
@@ -2938,7 +2971,44 @@ fn plan_result(plan: &UpgradePlan, mode: CommandMode) -> ProjectResult {
             "plan_digest": plan.plan_digest,
             "reports": plan.reports,
             "change_reasons": plan.change_reasons,
-            "omitted_guidance_paths": omitted_guidance_paths
+            "omitted_guidance_paths": omitted_guidance_paths,
+            "protection_classes": plan.protection(),
+            "protected_changes": plan.review_needs().protected,
+            "auto_applicable": plan.auto_applicable()
+        })),
+    }
+}
+
+/// `--apply` of a plan that changes protected files without the exact approval: nothing is
+/// written, and the result names the files and the approval to pass after review.
+fn protected_review_result(
+    target: &Path,
+    plan: &UpgradePlan,
+    protected: &[String],
+    digest: &str,
+) -> ProjectResult {
+    ProjectResult {
+        schema_version: 1,
+        action: "UpdateProjectHarness",
+        status: "blocked",
+        exit_code: 3,
+        code: "hive.project-sync-needs-review",
+        message: format!(
+            "the upgrade changes files that hold your answers or approvals: {}; no files changed",
+            protected.join(", ")
+        ),
+        changed_paths: Vec::new(),
+        evidence: Vec::new(),
+        next_action: Some(format!(
+            "review with hive project upgrade --target {} --dry-run, then rerun --apply --approve-protected {digest}",
+            target.display()
+        )),
+        data: Some(json!({
+            "protected_changes": protected,
+            "protection_classes": plan.protection(),
+            "protected_approval_digest": digest,
+            "plan_digest": plan.plan_digest,
+            "auto_applicable": false
         })),
     }
 }
@@ -4737,6 +4807,83 @@ mod tests {
         .unwrap()
         .files;
         hive_render::skill_delivery::VerifiedPlugins::for_host(host, files)
+    }
+
+    /// OV170-037: a plan that changes a file holding the user's answers or approvals is never
+    /// applied on its own, by sync or by `--apply`, and the user's committed file stays.
+    #[test]
+    fn protected_file_changes_need_review_and_write_nothing() {
+        let temporary = tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        let plugin = plugin_project_fixture(&root);
+        let cap = target_dir(&root);
+        let settled = prepare_with_plugin(&cap, &plugin).unwrap();
+        apply(&cap, &settled).unwrap();
+        let empty = hive_render::skill_delivery::VerifiedPlugins::default();
+        assert!(prepare_with_plugin(&cap, &empty).unwrap().auto_applicable());
+        for path in [
+            ".hive/config/knowledge-scope.yml",
+            ".hive/config/approved-skills.yml",
+        ] {
+            let file = root.join(path);
+            let original = fs::read(&file).unwrap();
+            let mut edited = original.clone();
+            edited.extend_from_slice(b"# reviewed by the team\n");
+            fs::write(&file, &edited).unwrap();
+            let plan = prepare_with_plugin(&cap, &empty).unwrap();
+            assert!(!plan.auto_applicable(), "{path}");
+            let needs = plan.review_needs();
+            assert_eq!(needs.protected, vec![path.to_owned()]);
+            assert!(plan.protection()[path].needs_approval());
+            let before = snapshot(&root);
+            let status = run(&[
+                "upgrade".to_owned(),
+                "--target".to_owned(),
+                root.display().to_string(),
+                "--apply".to_owned(),
+                "--output".to_owned(),
+                "json".to_owned(),
+            ]);
+            assert_eq!(format!("{status:?}"), format!("{:?}", ExitCode::from(3)));
+            assert_eq!(snapshot(&root), before, "{path}: no write without approval");
+            assert_eq!(fs::read(&file).unwrap(), edited);
+            let review = sync::gate_review(&plan, &root, |extra| extra).unwrap();
+            assert_eq!(review.code, "hive.project-sync-needs-review");
+            assert_eq!(review.changed_paths, Vec::<String>::new());
+            // The exact approval from the dry run applies the reviewed plan.
+            let digest = skill_merge::approval_digest(&root, &plan).unwrap();
+            let status = run(&[
+                "upgrade".to_owned(),
+                "--target".to_owned(),
+                root.display().to_string(),
+                "--apply".to_owned(),
+                "--approve-protected".to_owned(),
+                digest,
+                "--output".to_owned(),
+                "json".to_owned(),
+            ]);
+            assert_eq!(format!("{status:?}"), format!("{:?}", ExitCode::SUCCESS));
+            assert_eq!(fs::read(&file).unwrap(), original);
+        }
+    }
+
+    fn snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+        fn walk(base: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
+            for entry in fs::read_dir(dir).unwrap().filter_map(Result::ok) {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(base, &path, out);
+                } else {
+                    out.insert(
+                        path.strip_prefix(base).unwrap().to_path_buf(),
+                        fs::read(&path).unwrap(),
+                    );
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        walk(root, root, &mut out);
+        out
     }
 
     #[test]
