@@ -7,6 +7,7 @@ pub(super) const ACTIONS: &[(&str, &str, &str)] = &[
     ("RunWork", "작업 기록 처리 완료", "Work record processed"),
     ("ScanProjectUpgrade", "프로젝트 갱신 대상 확인 완료", "Project update targets inspected"),
     ("SyncProjectHarness", "프로젝트 Hive 맞춤 확인 완료", "Project Hive alignment checked"),
+    ("RebuildProjectRegistry", "프로젝트 등록 목록 재구성 처리 완료", "Project registry rebuild processed"),
     ("ValidateProjectUpgrade", "프로젝트 갱신 확인 완료", "Project update checked"),
     ("VectorKnowledge", "의미 기반 지식 검색 처리 완료", "Meaning-based knowledge search processed"),
 

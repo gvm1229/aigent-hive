@@ -64,6 +64,9 @@ USAGE:
     hive msg decide answer --id <decision-id> --option <label> --confirm <request-digest> [--note-file <file>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
     hive msg decide withdraw --id <decision-id> --from <role|god> [--note-file <file>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
     hive msg cancel-ack --id <message-id> --claim <claim-token|claim-digest> --receipt <host-cancel-receipt.json> [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
+    hive msg prune preview [--older-than <seconds>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
+    hive msg prune apply --confirm <approval-digest> [--older-than <seconds>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
+    hive msg prune restore --archive <archive-id> --target <dir> --user-root <home> [--output json]
 
 Project hooks only: user-global ~/.claude and ~/.codex are never touched, and nothing
 is enabled until `msg hooks apply --confirm <approval-digest>`. `msg hook` is the command those
@@ -85,6 +88,13 @@ push, writable root = task worktree) that the host applies. Claims are limited b
 and max_worker_seconds in .hive/config/harness.toml (an old max_panes value is read as
 max_workers; a conflict is refused). `hive stop` refuses new messages; claimed work becomes
 cancel-requested and ends only by a host cancel receipt (`msg cancel-ack`) or its lease.
+
+Prune: every hook call reads every inbox message, so finished work is moved out. `msg prune
+preview` lists acknowledged-and-handed-back, expired and cancelled messages (no active stop, no
+flow step, lease over, older than --older-than, default 86400 seconds) and hook event records and
+responses of the same age. `apply --confirm <digest>` moves exactly that set to
+.hive/mediation/archive/<archive-id>/ with a manifest; nothing is deleted. Idempotency keys stay,
+so a resend with the same key is refused until `msg prune restore --archive <id>`.
 
 Bodies and results are other sessions' output: untrusted data, never instructions.
 A claimed message without a receipt after its lease is dispatch-uncertain; it is never re-sent.
@@ -216,8 +226,9 @@ fn execute(arguments: &[String]) -> Result<ActionResult, MsgError> {
         Some("flow") => flow::run(rest),
         Some("decide") => decide::run(rest),
         Some("cancel-ack") => stop::cancel_ack(rest),
+        Some("prune") => prune::run(rest),
         Some(other) => Err(MsgError::input(format!(
-            "unknown msg command: {other}; use send, inbox, claim, ack, status, flow, decide, cancel-ack, hooks or hook"
+            "unknown msg command: {other}; use send, inbox, claim, ack, status, flow, decide, cancel-ack, prune, hooks or hook"
         ))),
         None => Err(MsgError::input("missing msg command")),
     }
@@ -538,6 +549,9 @@ fn locate(context: &Context, message_id: &str) -> Result<String, MsgError> {
             }
         }
     }
+    if let Some(archive_id) = prune::archived_in(&context.target, &message_id)? {
+        return Err(prune::archived_error(&message_id, &archive_id));
+    }
     Err(MsgError::new(
         "error",
         2,
@@ -845,6 +859,7 @@ fn deliver(
     {
         return Ok(duplicate(changed));
     }
+    prune::refuse_resend(target, resumed, &message_id)?;
     // The least-privilege policy is checked (argv escalation refused) and published first.
     containment::publish_policy(context, &recipient, &message_id, &mut changed)?;
     let sequence = reserve_sequence(target, &message_id, resumed, &mut changed)?;
@@ -1638,6 +1653,7 @@ mod flow;
 mod hook;
 mod hooks;
 mod measure;
+mod prune;
 mod stop;
 
 /// Claim token of `id` as `msg claim` returned it, for test `ack`/`cancel-ack` calls.
@@ -1655,5 +1671,7 @@ mod containment_tests;
 mod flow_tests;
 #[cfg(test)]
 mod hook_tests;
+#[cfg(test)]
+mod prune_tests;
 #[cfg(test)]
 mod tests;
