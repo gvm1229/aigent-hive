@@ -749,3 +749,55 @@ fn msg_only_the_addressed_role_may_consume_and_a_body_grants_no_authority() {
     assert_eq!(view["data"]["message"]["state"], "claimed");
     assert_eq!(f.files(".hive/mediation/stops"), Vec::<String>::new());
 }
+
+#[test]
+fn msg_send_with_016_gemini_workspace_reports_notice_and_uses_default_provider() {
+    let f = fixture();
+    std::fs::create_dir_all(f.home.join(".hive")).unwrap();
+    std::fs::write(
+        f.home.join(".hive/roster.toml"),
+        "[workspace]\nprovider='gemini'\n",
+    )
+    .unwrap();
+    let file = f.body("body.txt", b"hello");
+    let arguments: Vec<String> = [
+        "send",
+        "--to",
+        "artemis",
+        "--from",
+        "athena",
+        "--file",
+        &file,
+        "--now",
+        "1000",
+        "--target",
+        f.target.to_str().unwrap(),
+        "--user-root",
+        f.home.to_str().unwrap(),
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    let value = serde_json::to_value(execute_reporting(&arguments)).unwrap();
+    hive_core::validate_json_schema(
+        include_str!("../../../../schemas/action-result.schema.json"),
+        &value,
+        "msg action result",
+    )
+    .unwrap();
+    assert_eq!(value["code"], "hive.msg-queued", "{value}");
+    assert_eq!(value["data"]["message"]["sender"]["provider"], "codex");
+    let notices = value["data"]["roster_notices"].as_array().unwrap();
+    assert_eq!(notices.len(), 1, "{value}");
+    assert!(notices[0]
+        .as_str()
+        .unwrap()
+        .contains("workspace provider gemini is not used for automated work; using codex"));
+    // A roster without restricted selections adds no field.
+    std::fs::remove_file(f.home.join(".hive/roster.toml")).unwrap();
+    let file = f.body("body.txt", b"again");
+    let mut plain = arguments.clone();
+    plain[6] = file;
+    plain[8] = "1001".into();
+    let value = serde_json::to_value(execute_reporting(&plain)).unwrap();
+    assert!(value["data"].get("roster_notices").is_none(), "{value}");
+}
