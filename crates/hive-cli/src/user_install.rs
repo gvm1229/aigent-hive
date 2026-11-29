@@ -4051,6 +4051,16 @@ fn render_user_guidance(
         },
     );
     let scope_rules = setup.map_or_else(String::new, scope_rules);
+    let migration_rules = setup.map_or("", |config| {
+        crate::user_directives::migration_block(match config.interface_language {
+            crate::user_setup::InterfaceLanguage::En => {
+                crate::user_directives::UserDirectiveLanguage::En
+            }
+            crate::user_setup::InterfaceLanguage::Ko => {
+                crate::user_directives::UserDirectiveLanguage::Ko
+            }
+        })
+    });
     let workspace_rules = setup.map_or_else(String::new, |config| {
         crate::user_directives::workspace_block(
             match config.interface_language {
@@ -4077,7 +4087,7 @@ fn render_user_guidance(
         ""
     };
     format!(
-        "<!-- AIGENT-HIVE:USER:START -->\n{heading}\n\n- {adapter_label}: `{}`\n{optional_questions}{body}{explanation_style}{result_clarity}{scope_rules}{workspace_rules}{footer}<!-- AIGENT-HIVE:USER:END -->\n",
+        "<!-- AIGENT-HIVE:USER:START -->\n{heading}\n\n- {adapter_label}: `{}`\n{optional_questions}{body}{explanation_style}{result_clarity}{scope_rules}{migration_rules}{workspace_rules}{footer}<!-- AIGENT-HIVE:USER:END -->\n",
         host.as_str()
     )
     .into_bytes()

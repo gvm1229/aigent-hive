@@ -29,6 +29,18 @@ pub(crate) fn work_completion_block(language: UserDirectiveLanguage) -> &'static
     }
 }
 
+/// After a Hive update, the agent reads and follows the shipped migration guide (OV170-052).
+pub(crate) fn migration_block(language: UserDirectiveLanguage) -> &'static str {
+    match language {
+        UserDirectiveLanguage::En => {
+            "- After Hive is updated, or when a Hive result names `hive migration guide`, run `hive migration guide --from <old-version>` and follow it before other Hive work. Never hand-edit `.hive/project.lock`, never delete `.hive/project.toml`, and stop and ask the user at every approval point; never supply `--approve-protected` or a `--confirm` digest yourself.\n"
+        }
+        UserDirectiveLanguage::Ko => {
+            "- Hive 갱신 뒤나 Hive 결과가 `hive migration guide`를 가리킬 때 다른 Hive 작업 전에 `hive migration guide --from <이전-버전>`을 실행하고 안내 순서 준수. `.hive/project.lock` 직접 수정·`.hive/project.toml` 삭제 금지. 모든 승인 지점에서 멈추고 사용자에게 질문하며 `--approve-protected`·`--confirm` 지문을 직접 넣는 행동 금지.\n"
+        }
+    }
+}
+
 /// Session workspace folder rules (0.17.0, OV170-047), rendered into every host's user block.
 /// `hooked` is true for Claude Code, whose Hive plugin hooks enforce rule 1; other hosts rely
 /// on this text alone.
@@ -60,7 +72,7 @@ pub(crate) fn workspace_block(language: UserDirectiveLanguage, hooked: bool) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::{work_completion_block, UserDirectiveLanguage};
+    use super::{migration_block, work_completion_block, UserDirectiveLanguage};
 
     #[test]
     fn bilingual_blocks_preserve_the_same_boundaries() {
@@ -75,6 +87,14 @@ mod tests {
             assert!(block.contains("Stable tag"));
             assert!(block.contains("failed") || block.contains("실패"));
             assert!(block.contains("`notice`"));
+        }
+        for block in [
+            migration_block(UserDirectiveLanguage::En),
+            migration_block(UserDirectiveLanguage::Ko),
+        ] {
+            assert!(block.contains("hive migration guide --from"));
+            assert!(block.contains("`.hive/project.lock`"));
+            assert!(block.contains("--approve-protected"));
         }
     }
 }
