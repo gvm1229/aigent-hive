@@ -86,8 +86,19 @@ class ProjectSyncConformance(Phase1CliTestCase):
             f"Eileithyia called · project Hive 0.16.1 → {PRODUCT_VERSION}, files: "))
         lock = tomllib.loads((target / ".hive/project.lock").read_text(encoding="utf-8"))
         self.assertEqual((lock["hive_version"], lock["range"]), (PRODUCT_VERSION, "0.17"))
-        base = json.loads((target / ".hive/config/project-base.json").read_bytes())
+        # OV170-036: old settings files moved into project.toml/project.lock byte for byte.
+        stored = {entry["path"]: entry["content"] for entry in lock["stored"]}
+        self.assertFalse((target / ".hive/config/project-base.json").exists())
+        base = json.loads(stored[".hive/config/project-base.json"])
         self.assertEqual(lock["base_ledger_digest"], base["ledger_digest"])
+        moved = result["data"]["moved_settings"]
+        self.assertIn(".hive/config/approved-skills.yml", moved)
+        self.assertTrue(all(not (target / path).exists() for path in moved))
+        self.assertTrue((target / ".hive/setup-answers.yml").is_file(), "Copier's answers file stays")
+        sections = tomllib.loads((target / ".hive/project.toml").read_text(encoding="utf-8"))["sections"]
+        self.assertEqual(sections["skills"]["protection"], "user-consent-protected")
+        self.assertIn("content", sections["skills"])
+        self.assertNotIn("content", sections["setup"])
         self.assertEqual([entry["path"] for entry in lock["files"]],
                          [entry["path"] for entry in base["files"]])
         self.assertEqual(self.run_hive("project", "upgrade", "--target", str(target),
@@ -101,7 +112,10 @@ class ProjectSyncConformance(Phase1CliTestCase):
 
         lock_path = target / ".hive/project.lock"
         good = lock_path.read_text(encoding="utf-8")
-        lock_path.write_text(good.replace(base["ledger_digest"], "sha256:" + "0" * 64), encoding="utf-8")
+        header = f'base_ledger_digest = "{base["ledger_digest"]}"'
+        self.assertIn(header, good)
+        lock_path.write_text(good.replace(header, f'base_ledger_digest = "sha256:{"0" * 64}"'),
+                             encoding="utf-8")
         code, drift = self.sync(target, "--check")
         self.assertEqual(code, 5)
         self.assertIn("different commits", drift["message"])
@@ -119,12 +133,17 @@ class ProjectSyncConformance(Phase1CliTestCase):
         self.assertEqual(lock_path.read_text(encoding="utf-8"), good)
         self.assertEqual(self.sync(target, "--check")[0], 0)
 
-        # Migration of a current project: Hive writes the settings once, then only people edit it.
+        # A moved project.toml holds answers and approvals: deleting it is refused, not refilled.
         (target / ".hive/project.toml").unlink()
         self.commit(target, "settings removed")
-        code, migrated = self.sync(target)
-        self.assertEqual((code, migrated["code"], migrated["changed_paths"]),
-                         (0, "hive.project-sync-recorded", [".hive/project.toml"]))
+        before = snapshot_tree(target)
+        code, removed = self.sync(target)
+        self.assertNotEqual(code, 0)
+        self.assertIn("restore it from Git", removed["message"])
+        self.assertEqual(snapshot_tree(target), before)
+        self.git(target, "revert", "--no-edit", "HEAD")
+        code, restored = self.sync(target)
+        self.assertEqual((code, restored["code"]), (0, "hive.project-sync-current"), restored)
         settings = tomllib.loads((target / ".hive/project.toml").read_text(encoding="utf-8"))
         self.assertEqual(settings["hive"]["range"], ".".join(PRODUCT_VERSION.split(".")[:2]))
         self.assertEqual(settings["sections"]["hooks"]["protection"], "user-consent-protected")

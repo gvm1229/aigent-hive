@@ -9,7 +9,7 @@ summary: "Project Skill Defaults"
 tags: [directive, project, skill]
 aliases: []
 sources:
-  - "repo:crates/hive-render/src/lib.rs#sha256:26ece035a2675619055f2f66d1153f598e9e2f840c5c91ee6465cd489bdf9a55"
+  - "repo:crates/hive-render/src/lib.rs#sha256:4b5f4f2ae2ed470c7bedae80973a5838b55dbae1c6b0f4a9d37b2e05805a6cf1"
   - "repo:harness/project-setup/skill-suites.yml#sha256:d2fc0676ba94bcfcb55a8694c21a6f424d8f5f023c96566297a386df3d8024c2"
   - "repo:schemas/setup-answers.schema.json#sha256:0b2610b633e440d8ba534aa0136ea8a28f08e93b9fd80bdf56f7694485d5069a"
 links: [agent-directive-ownership, codex-skill-delivery]

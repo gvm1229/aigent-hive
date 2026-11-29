@@ -1621,7 +1621,30 @@ fn read_required_bounded(
     })
 }
 
+/// Read an installed project file. A setting moved into `.hive/project.toml` or
+/// `.hive/project.lock` (0.17.0, OV170-036) is read from there first, then from its old file.
 fn read_optional_bounded(
+    target: &TargetRoot<'_>,
+    relative: &Path,
+    maximum: u64,
+) -> Result<Option<Vec<u8>>, UpdateError> {
+    if let Some(bytes) = hive_core::project_store::read_stored(
+        relative,
+        |home| read_physical_bounded(target, home, 32 * 1024 * 1024),
+        UpdateError::Verification,
+    )? {
+        if bytes.len() as u64 > maximum {
+            return Err(UpdateError::Conflict(format!(
+                "stored project setting is too large: {}",
+                relative.display()
+            )));
+        }
+        return Ok(Some(bytes));
+    }
+    read_physical_bounded(target, relative, maximum)
+}
+
+fn read_physical_bounded(
     target: &TargetRoot<'_>,
     relative: &Path,
     maximum: u64,

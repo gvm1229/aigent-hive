@@ -10,6 +10,21 @@ Without local Hive activation, keep common project rules and use existing develo
 do not claim Hive coordination or knowledge updates. An existing protection failure is not
 permission to bypass it. Installation, global setup, and other tools' settings remain personal.
 
+Project settings files, all tracked in Git:
+
+- `.hive/project.toml`: edited by people. `[hive] range` sets which Hive versions may update
+  this project automatically. Since Hive 0.17.0 each `[sections.<name>]` holds the exact text
+  of the old settings file named by its `path` (role seeds, knowledge scope, approved Skills
+  and hooks), with that file's protection class; answer- and consent-protected sections change
+  only with your approval. Do not delete this file: restore it from Git instead.
+- `.hive/project.lock`: written by Hive only. Hive version, managed-file digests and Hive's own
+  records, including the authenticated project base. After a Git conflict run
+  `hive project sync --target .`.
+- `.hive/setup-answers.yml`: setup answers. It keeps its own file because Copier reads it.
+- `.hive/config/capability-resolution.yml`: the record of the computer that first set up the
+  project. Other computers do not rewrite it; their current detection lives in the ignored
+  `.hive/runtime/current-capability-resolution.json`.
+
 Canonical project knowledge lives under `.hive/knowledge/`. Markdown and YAML are
 tracked source; `.hive/index/hive.sqlite3` is disposable and can be rebuilt with:
 

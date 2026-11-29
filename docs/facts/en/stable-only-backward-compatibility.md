@@ -9,8 +9,8 @@ summary: "Stable compatibility requires complete provenance; 0.14.0 adds the exa
 tags: [compatibility, provenance, release, v0-12-0]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:20f2a816413f1638ef3202c199035733db2ac584f146df08c6d47e2cb343ea0f"
-  - "repo:crates/hive-render/src/lib.rs#sha256:26ece035a2675619055f2f66d1153f598e9e2f840c5c91ee6465cd489bdf9a55"
+  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:61ff683c6023f69d4e51e855f2adaf0a7486d9d443bfd06889b12e95f534191b"
+  - "repo:crates/hive-render/src/lib.rs#sha256:4b5f4f2ae2ed470c7bedae80973a5838b55dbae1c6b0f4a9d37b2e05805a6cf1"
   - "repo:docs/decisions/ADR-0025-0.11.2-scope.md#sha256:958df30cdb8c19d4591eed2324587cd0cdb3fb90a30da8ef01daee015efc150e"
   - "repo:tests/results/acceptance-0.12.0-test.3.json#sha256:56a95cce7790c624305121943ac216f2651350f2b9325b8f61a24db566b89304"
   - "repo:tests/results/runs/20261025T093057-ad8ea764ff85.md#sha256:967efbf8264cbd3006be34c738a08c80dc76bc482bbeb4e64141fe95a7ba1369"

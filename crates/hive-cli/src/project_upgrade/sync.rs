@@ -3,13 +3,15 @@
 //! `.hive/project.toml` is edited by people and holds the version range. `.hive/project.lock`
 //! is written by Hive only and records the Hive version, the authenticated project base and
 //! the digest of every Hive-managed file. A project without `.hive/` is never touched.
+use super::store;
 use super::{
     apply, ensure_pinned_consumer_target, failure, ledger_package, open_target_capability,
     package_relation, prepare_with_reviewed_skills, protection::protection_for, read_base_ledger,
     read_bounded_optional, read_mergeable, BaseLedger, PackageRelation, ProjectEvidence,
-    ProjectResult, BASE_PATH, JOURNAL_PATH, MAX_LEDGER_BYTES, OVERRIDES_PATH,
+    ProjectResult, BASE_PATH, JOURNAL_PATH, MAX_LEDGER_BYTES, MAX_LOCK_BYTES, OVERRIDES_PATH,
 };
 use cap_std::fs::Dir;
+use hive_core::project_store::{toml_string, Contents, Home, STORED};
 use hive_core::sha256_digest;
 use hive_update::UpdateError;
 use serde::Deserialize;
@@ -20,35 +22,7 @@ use std::process::{Command, ExitCode, Stdio};
 
 pub(super) const PROJECT_TOML: &str = ".hive/project.toml";
 pub(super) const PROJECT_LOCK: &str = ".hive/project.lock";
-const MAX_SETTINGS_BYTES: u64 = 64 * 1024;
 const ACTION: &str = "SyncProjectHarness";
-
-/// Old settings files that keep their own paths in 0.17.x, with their protection class.
-///
-/// `.hive/setup-answers.yml` stays because `copier.yml` names it as Copier's YAML answers file.
-const SECTIONS: &[(&str, &str, &str)] = &[
-    ("setup", ".hive/setup-answers.yml", "user-answer-protected"),
-    (
-        "roles",
-        ".hive/config/role-seeds.yml",
-        "user-answer-protected",
-    ),
-    (
-        "knowledge",
-        ".hive/config/knowledge-scope.yml",
-        "user-answer-protected",
-    ),
-    (
-        "skills",
-        ".hive/config/approved-skills.yml",
-        "user-consent-protected",
-    ),
-    (
-        "hooks",
-        ".hive/config/approved-hooks.yml",
-        "user-consent-protected",
-    ),
-];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Range {
@@ -88,7 +62,7 @@ impl Range {
         self.major == version.0 && self.minor == version.1
     }
 
-    fn render(self) -> String {
+    pub(super) fn render(self) -> String {
         format!("{}.{}", self.major, self.minor)
     }
 }
@@ -149,6 +123,9 @@ struct Lock {
     base_ledger_digest: String,
     #[serde(default)]
     files: Vec<LockFile>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    stored: Vec<LockStored>,
 }
 
 #[derive(Deserialize)]
@@ -160,34 +137,42 @@ struct LockFile {
     digest: String,
 }
 
-pub(crate) fn render_settings(range: Range) -> String {
+/// A Hive record moved into the lock (OV170-036); read by `hive_core::project_store`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LockStored {
+    #[allow(dead_code)]
+    path: String,
+    #[allow(dead_code)]
+    content: String,
+}
+
+/// The part of `project.toml` people own: schema and range.
+pub(crate) fn render_settings_head(range: Range) -> String {
     let mut text = String::from(
-        "# Aigent Hive project settings. People edit this file; Hive never rewrites it.\n\
+        "# Aigent Hive project settings. People edit this file.\n\
          # [hive] range: Hive versions that may update this project's Hive files automatically.\n\
          # Raise it by hand (for example to the next MAJOR.MINOR) to accept a larger update.\n\
          schema_version = 1\n\n[hive]\n",
     );
     writeln!(text, "range = \"{}\"", range.render()).expect("formatting a String");
-    text.push_str(
-        "\n# These settings keep their own files in 0.17.x. Each keeps its protection class:\n\
-         # Hive changes a consent-protected file only with the user's approval.\n",
-    );
-    for (name, path, protection) in SECTIONS {
-        write!(
-            text,
-            "\n[sections.{name}]\npath = \"{path}\"\nprotection = \"{protection}\"\n"
-        )
-        .expect("formatting a String");
-    }
     text
 }
 
-/// The exact lock for an authenticated base ledger and range.
+/// A new `project.toml` before any setting has moved into it.
+#[cfg(test)]
+pub(crate) fn render_settings(range: Range) -> String {
+    render_settings_head(range) + "\n" + &store::render_region(&Contents::new())
+}
+
+/// The exact lock for an authenticated base ledger and range, storing the Hive records
+/// (`stored`, by old path) that moved into it (OV170-036).
 pub(crate) fn render_lock(
     ledger_version: &str,
     ledger_digest: &str,
     range: Range,
     files: &[(String, String)],
+    stored: &Contents,
 ) -> String {
     let mut text = format!(
         "# Written by Aigent Hive. Do not edit by hand.\n\
@@ -203,10 +188,21 @@ pub(crate) fn render_lock(
         )
         .expect("formatting a String");
     }
+    for entry in STORED.iter().filter(|entry| entry.home == Home::Lock) {
+        if let Some(content) = stored.get(entry.path) {
+            write!(
+                text,
+                "\n[[stored]]\npath = \"{}\"\ncontent = {}\n",
+                entry.path,
+                toml_string(content)
+            )
+            .expect("formatting a String");
+        }
+    }
     text
 }
 
-fn expected_lock(ledger: &BaseLedger, range: Range) -> String {
+pub(super) fn expected_lock(ledger: &BaseLedger, range: Range, stored: &Contents) -> String {
     let files: Vec<(String, String)> = ledger
         .files
         .iter()
@@ -217,7 +213,21 @@ fn expected_lock(ledger: &BaseLedger, range: Range) -> String {
         &ledger.ledger_digest,
         range,
         &files,
+        stored,
     )
+}
+
+/// The Hive records the lock should store: each lock-home setting, wherever it is now.
+fn lock_records(dir: &Dir) -> Result<Contents, UpdateError> {
+    let mut contents = Contents::new();
+    for entry in STORED.iter().filter(|entry| entry.home == Home::Lock) {
+        if let Some(bytes) = read_bounded_optional(dir, Path::new(entry.path), MAX_LEDGER_BYTES)? {
+            let text = String::from_utf8(bytes)
+                .map_err(|_| UpdateError::Verification(format!("{} is not UTF-8", entry.path)))?;
+            contents.insert(entry.path, text);
+        }
+    }
+    Ok(contents)
 }
 
 pub(crate) fn has_conflict_markers(text: &str) -> bool {
@@ -282,7 +292,7 @@ impl LockIssue {
     }
 }
 
-fn parse_settings(text: &str) -> Result<Range, String> {
+pub(super) fn parse_settings(text: &str) -> Result<Range, String> {
     let table: toml::Table = toml::from_str(text).map_err(|error| error.message().to_owned())?;
     match table.get("schema_version") {
         None => {
@@ -421,7 +431,12 @@ pub(crate) fn lock_issues(
 }
 
 fn read_text(dir: &Dir, relative: &str) -> Result<Option<String>, UpdateError> {
-    read_bounded_optional(dir, Path::new(relative), MAX_SETTINGS_BYTES)?
+    let limit = if relative == PROJECT_LOCK {
+        MAX_LOCK_BYTES
+    } else {
+        store::MAX_SETTINGS_BYTES
+    };
+    read_bounded_optional(dir, Path::new(relative), limit)?
         .map(|bytes| {
             String::from_utf8(bytes)
                 .map_err(|_| UpdateError::Verification(format!("{relative} is not UTF-8")))
@@ -626,12 +641,13 @@ pub(super) fn check(target: &Path) -> Result<ProjectResult, UpdateError> {
     };
     let settings = read_text(&dir, PROJECT_TOML)?;
     let lock = read_text(&dir, PROJECT_LOCK)?;
+    let records = lock_records(&dir)?;
     let mut issues = lock_issues(
         settings.as_deref(),
         lock.as_deref(),
         &ledger.product_version,
         &ledger.ledger_digest,
-        |range| expected_lock(&ledger, range),
+        |range| expected_lock(&ledger, range, &records),
     );
     let recorded = ledger_package(&ledger).to_owned();
     let current = env!("HIVE_PACKAGE_VERSION").to_owned();
@@ -726,6 +742,24 @@ pub(super) fn sync_as(target: &Path, to_package: &str) -> Result<ProjectResult, 
             "project upgrade journal requires explicit hive project upgrade --recover".to_owned(),
         ));
     }
+    // A conflicted lock that stores the base ledger is settled before anything reads it.
+    let conflicted = read_bounded_optional(&dir, Path::new(PROJECT_LOCK), MAX_LOCK_BYTES)?
+        .is_some_and(|bytes| has_conflict_markers(&String::from_utf8_lossy(&bytes)));
+    let mut resolved = false;
+    if conflicted {
+        if let Some((chosen, managed)) = store::choose_conflicted_lock(&dir)? {
+            if let Some(reason) = skip_reason(target, &managed) {
+                return Ok(result(
+                    "hive.project-sync-skipped",
+                    format!("project sync waits for a later session: {reason}"),
+                    Vec::new(),
+                    json!({"reason": reason}),
+                ));
+            }
+            store::write_resolved_lock(&dir, &chosen)?;
+            resolved = true;
+        }
+    }
     let Some(ledger) = read_base_ledger(&dir, None)? else {
         return Ok(result(
             "hive.project-sync-no-base",
@@ -736,7 +770,8 @@ pub(super) fn sync_as(target: &Path, to_package: &str) -> Result<ProjectResult, 
         ));
     };
     let managed: Vec<String> = ledger.files.iter().map(|file| file.path.clone()).collect();
-    if let Some(reason) = skip_reason(target, &managed) {
+    // The lock just resolved from a conflict is this run's own change, already checked above.
+    if let Some(reason) = (!resolved).then(|| skip_reason(target, &managed)).flatten() {
         return Ok(result(
             "hive.project-sync-skipped",
             format!("project sync waits for a later session: {reason}"),
@@ -845,7 +880,6 @@ pub(super) fn sync_as(target: &Path, to_package: &str) -> Result<ProjectResult, 
         return Ok(review);
     }
     let mut changed = Vec::new();
-    let mut ledger = ledger;
     if gate(range, recorded, global_version) == Gate::Upgrade
         || package_changed
         || !unrecorded.is_empty()
@@ -862,30 +896,33 @@ pub(super) fn sync_as(target: &Path, to_package: &str) -> Result<ProjectResult, 
             let applied = apply(&dir, &plan)?;
             changed.extend(applied.changed_paths);
         }
-        ledger = read_base_ledger(&dir, None)?.ok_or_else(|| {
-            UpdateError::Verification("project base disappeared after the update".to_owned())
-        })?;
     }
-    // Files created for the first time must be committed with the project (OV170-044).
+    drop(ledger);
+    let applied_any = !changed.is_empty();
+    // Old settings files move into project.toml/project.lock (OV170-036); files created for
+    // the first time must be committed with the project (OV170-044).
+    let recorded = store::record(&dir, range)?;
     let mut created = Vec::new();
-    if settings_text.is_none() {
-        write_text(&dir, PROJECT_TOML, &render_settings(range))?;
-        changed.push(PROJECT_TOML.to_owned());
+    if recorded.settings_created {
         created.push(PROJECT_TOML);
     }
-    let expected = expected_lock(&ledger, range);
-    let recomputed = lock_text.as_deref().is_some_and(has_conflict_markers);
-    if lock_text.as_deref() != Some(expected.as_str()) {
-        write_text(&dir, PROJECT_LOCK, &expected)?;
-        changed.push(PROJECT_LOCK.to_owned());
-        if lock_text.is_none() {
-            created.push(PROJECT_LOCK);
+    if recorded.lock_created {
+        created.push(PROJECT_LOCK);
+    }
+    let moved: Vec<String> = recorded
+        .changed
+        .iter()
+        .filter(|path| path.as_str() != PROJECT_TOML && path.as_str() != PROJECT_LOCK)
+        .cloned()
+        .collect();
+    for path in recorded.changed {
+        if !changed.contains(&path) {
+            changed.push(path);
         }
     }
-    let code = if changed
-        .iter()
-        .any(|path| path != PROJECT_TOML && path != PROJECT_LOCK)
-    {
+    let expected = recorded.lock;
+    let recomputed = conflicted || lock_text.as_deref().is_some_and(has_conflict_markers);
+    let code = if applied_any {
         "hive.project-synced"
     } else if changed.is_empty() {
         "hive.project-sync-current"
@@ -909,6 +946,14 @@ pub(super) fn sync_as(target: &Path, to_package: &str) -> Result<ProjectResult, 
         )
         .expect("formatting a String");
     }
+    if !moved.is_empty() {
+        write!(
+            message,
+            "; moved {} old settings files into {PROJECT_TOML} and {PROJECT_LOCK}: commit the change",
+            moved.len()
+        )
+        .expect("formatting a String");
+    }
     if code == "hive.project-synced" {
         message.push_str("; set HIVE_PROJECT_SYNC=off to turn automatic project sync off");
     }
@@ -916,7 +961,7 @@ pub(super) fn sync_as(target: &Path, to_package: &str) -> Result<ProjectResult, 
         code,
         message,
         changed,
-        data(json!({"lock_recomputed": recomputed, "created": created})),
+        data(json!({"lock_recomputed": recomputed, "created": created, "moved_settings": moved})),
     );
     synced.evidence.push(ProjectEvidence {
         kind: "file",
@@ -987,6 +1032,21 @@ pub(crate) fn hook_notice(result: &ProjectResult) -> (Repeat, String, Option<Str
                     "Eileithyia 호출 · .hive/project.toml·.hive/project.lock을 새로 만듦. 프로젝트와 함께 커밋".to_owned()
                 } else {
                     "Eileithyia called · created .hive/project.toml and .hive/project.lock; commit both with the project".to_owned()
+                }),
+            )
+        }
+        "hive.project-sync-recorded"
+            if data["moved_settings"]
+                .as_array()
+                .is_some_and(|moved| !moved.is_empty()) =>
+        {
+            (
+                Repeat::Once,
+                format!("{}:moved", result.code),
+                Some(if ko {
+                    "Eileithyia 호출 · 옛 설정 파일을 .hive/project.toml·.hive/project.lock으로 옮김. 프로젝트와 함께 커밋".to_owned()
+                } else {
+                    "Eileithyia called · moved old settings files into .hive/project.toml and .hive/project.lock; commit the change".to_owned()
                 }),
             )
         }
@@ -1204,6 +1264,7 @@ mod tests {
             digest,
             Range::parse("0.17").unwrap(),
             &[("AGENTS.md".to_owned(), "sha256:aa".to_owned())],
+            &Contents::from([(".hive/config/update-state.json", "{}\n".to_owned())]),
         )
     }
 
@@ -1257,6 +1318,7 @@ mod tests {
         assert!(settings.contains("[sections.skills]\npath = \".hive/config/approved-skills.yml\"\nprotection = \"user-consent-protected\""));
         let parsed = parse_lock(&lock("0.17.1", "sha256:base")).unwrap();
         assert_eq!(parsed.files.len(), 1);
+        assert_eq!(parsed.stored.len(), 1);
         assert!(!has_conflict_markers(&settings));
     }
 
