@@ -166,8 +166,22 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     if arguments.first().map(String::as_str) == Some("hook") {
         return hook::run(&arguments[1..]);
     }
-    let result = execute(arguments).unwrap_or_else(|error| failure(error, None));
-    emit_action_result(&result)
+    emit_action_result(&execute_reporting(arguments))
+}
+
+thread_local! {
+    /// Notices from the roster this command loaded; [`Context::open`] is reached from many
+    /// subcommands, so they are collected here and added once to the final result.
+    static ROSTER_NOTICES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Run one msg command and add any roster notices to its result, success or failure.
+fn execute_reporting(arguments: &[String]) -> ActionResult {
+    ROSTER_NOTICES.with(|notices| notices.borrow_mut().clear());
+    let mut result = execute(arguments).unwrap_or_else(|error| failure(error, None));
+    let notices = ROSTER_NOTICES.with(|notices| std::mem::take(&mut *notices.borrow_mut()));
+    crate::roster::attach_notices(&mut result.data, &notices);
+    result
 }
 
 fn failure(error: MsgError, data: Option<Value>) -> ActionResult {
@@ -235,6 +249,14 @@ impl Context {
             target.requested_path(),
         )
         .map_err(MsgError::input)?;
+        ROSTER_NOTICES.with(|notices| {
+            let mut notices = notices.borrow_mut();
+            for notice in &roster.notices {
+                if !notices.contains(notice) {
+                    notices.push(notice.clone());
+                }
+            }
+        });
         let system = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| MsgError::input("system clock is before 1970"))?

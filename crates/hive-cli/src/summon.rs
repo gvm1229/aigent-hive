@@ -22,7 +22,7 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
         print!("{USAGE}");
         return ExitCode::SUCCESS;
     }
-    match execute(args) {
+    match respond(args) {
         Ok(mut value) => {
             if let Some(god) = args.first().and_then(|name| hive_core::gods::find(name)) {
                 if let Some(user) = args
@@ -31,7 +31,13 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
                     .map(|pair| Path::new(&pair[1]))
                 {
                     if let Err(error) = crate::gods::decorate(&mut value, god, user) {
-                        return crate::emit_action_result(&refusal(error));
+                        let notices: Vec<String> = value["data"]["roster_notices"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|notice| notice.as_str().map(str::to_owned))
+                            .collect();
+                        return crate::emit_action_result(&refusal_with(error, &notices));
                     }
                 }
             }
@@ -40,8 +46,30 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        Err(error) => crate::emit_action_result(&refusal(error)),
+        Err(refused) => crate::emit_action_result(&refused),
     }
+}
+/// Run summon and add the loaded roster's notices to its result or refusal (OV170-038).
+fn respond(args: &[String]) -> Result<serde_json::Value, Box<ActionResult>> {
+    let mut notices = Vec::new();
+    match execute_collecting(args, &mut notices) {
+        Ok(mut value) => {
+            if let Some(fields) = value.as_object_mut() {
+                let mut data = fields.remove("data");
+                crate::roster::attach_notices(&mut data, &notices);
+                if let Some(data) = data {
+                    fields.insert("data".to_owned(), data);
+                }
+            }
+            Ok(value)
+        }
+        Err(error) => Err(Box::new(refusal_with(error, &notices))),
+    }
+}
+fn refusal_with(error: String, notices: &[String]) -> ActionResult {
+    let mut result = refusal(error);
+    crate::roster::attach_notices(&mut result.data, notices);
+    result
 }
 fn refusal(error: String) -> ActionResult {
     ActionResult {
@@ -57,8 +85,16 @@ fn refusal(error: String) -> ActionResult {
         data: Some(json!({"enabled":false})),
     }
 }
-#[allow(clippy::too_many_lines)]
+#[cfg(test)]
 fn execute(args: &[String]) -> Result<serde_json::Value, String> {
+    execute_collecting(args, &mut Vec::new())
+}
+/// `notices` receives the loaded roster's notices, so a refusal can show them too.
+#[allow(clippy::too_many_lines)]
+fn execute_collecting(
+    args: &[String],
+    notices: &mut Vec<String>,
+) -> Result<serde_json::Value, String> {
     let role = args.first().ok_or("missing role")?;
     let options = parse_options(
         &args[1..],
@@ -84,6 +120,7 @@ fn execute(args: &[String]) -> Result<serde_json::Value, String> {
     let target =
         PinnedTarget::open(Path::new(get("--target")?)).map_err(|e| e.message().to_owned())?;
     let roster = Roster::load(Path::new(get("--user-root")?), target.requested_path())?;
+    notices.clone_from(&roster.notices);
     let (role, provider, resolved) = roster.resolve_named(role)?;
     let profile = Roster::worker_profile_resolved(role, provider, &resolved)?;
     let capability_digest = options
@@ -556,5 +593,65 @@ mod tests {
         assert!(execute(&args)
             .unwrap_err()
             .contains("different summon envelope"));
+    }
+
+    #[test]
+    fn summon_with_016_gemini_workspace_reports_notice_and_uses_default_provider() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().to_str().unwrap();
+        std::fs::create_dir_all(root.path().join(".hive")).unwrap();
+        std::fs::write(
+            root.path().join(".hive/roster.toml"),
+            "[workspace]\nprovider='gemini'\n",
+        )
+        .unwrap();
+        let args = [
+            "hive-routine-implementer",
+            "--task",
+            "hello",
+            "--target",
+            path,
+            "--user-root",
+            path,
+            "--run",
+            "run-1",
+            "--action",
+            "task-1",
+            "--expected-head",
+            "none",
+            "--control-epoch",
+            "0",
+            "--authority-id",
+            "auth-1",
+            "--output",
+            "json",
+        ]
+        .map(str::to_owned);
+        let Ok(value) = respond(&args) else {
+            panic!("summon preview refused")
+        };
+        hive_core::validate_json_schema(
+            include_str!("../../../schemas/action-result.schema.json"),
+            &value,
+            "summon action result",
+        )
+        .unwrap();
+        assert_eq!(value["code"], "hive.summon-preview");
+        assert_eq!(value["data"]["envelope"]["profile"]["provider"], "codex");
+        let notices = value["data"]["roster_notices"].as_array().unwrap();
+        assert_eq!(notices.len(), 1, "{value}");
+        assert!(notices[0]
+            .as_str()
+            .unwrap()
+            .contains("workspace provider gemini"));
+        // A refusal after loading the roster still carries the notice.
+        let mut missing = args.to_vec();
+        missing.retain(|a| a != "auth-1" && a != "--authority-id");
+        let refused = serde_json::to_value(respond(&missing).err().unwrap()).unwrap();
+        assert_eq!(refused["code"], "hive.summon-refused");
+        assert_eq!(
+            refused["data"]["roster_notices"],
+            value["data"]["roster_notices"]
+        );
     }
 }
