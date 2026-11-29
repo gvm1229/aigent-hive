@@ -5031,6 +5031,7 @@ mod tests {
     /// OV170-036: sync moves every old settings file but Copier's answers file into
     /// project.toml/project.lock byte for byte, and readers find them there.
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn sync_moves_old_settings_files_into_project_toml_and_lock() {
         use hive_core::project_store::{settings_contents, ANSWERS_PATH, STORED};
         let temporary = tempdir().unwrap();
@@ -5090,10 +5091,10 @@ mod tests {
         commit_all(&root);
         assert_eq!(sync::sync(&root).unwrap().code, "hive.project-sync-current");
         assert!(sync::check(&root).is_ok());
-        assert!(prepare_with_plugin(&cap, &empty)
-            .unwrap()
-            .changed_paths
-            .is_empty());
+        assert_eq!(
+            prepare_with_plugin(&cap, &empty).unwrap().changed_paths,
+            Vec::<String>::new()
+        );
         assert_eq!(
             format!("{:?}", upgrade_apply(&root, None)),
             format!("{:?}", ExitCode::SUCCESS)

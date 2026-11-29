@@ -14,6 +14,7 @@ use hive_core::project_store::{
     self, has_conflict_markers, toml_string, Contents, Home, ANSWERS_PATH, LOCK_PATH,
     SETTINGS_PATH, SETTINGS_REGION_MARKER, STORED,
 };
+use std::fmt::Write as _;
 use std::path::Path;
 
 /// Largest `.hive/project.toml`.
@@ -188,12 +189,17 @@ pub(super) fn render_region(contents: &Contents) -> String {
          # Kept in its own file: Copier reads it as its answers file.\n"
     );
     for entry in STORED.iter().filter(|entry| entry.home == Home::Settings) {
-        text.push_str(&format!(
-            "\n[sections.{}]\npath = \"{}\"\nprotection = \"{}\"\n",
+        let _ = write!(
+            text,
+            "
+[sections.{}]
+path = \"{}\"
+protection = \"{}\"
+",
             entry.name, entry.path, entry.protection
-        ));
+        );
         if let Some(content) = contents.get(entry.path) {
-            text.push_str(&format!("content = {}\n", toml_string(content)));
+            let _ = writeln!(text, "content = {}", toml_string(content));
         }
     }
     text
@@ -334,6 +340,7 @@ pub(super) struct Recorded {
 
 /// Move every old settings file into `project.toml`/`project.lock`, write the exact lock, and
 /// delete the old files. `range` is used only when `project.toml` does not exist yet.
+#[allow(clippy::too_many_lines)]
 pub(super) fn record(dir: &Dir, range: Range) -> Result<Recorded, UpdateError> {
     let snapshot = snapshot(dir)?;
     let (settings_stored, lock_stored) = stored_in(&snapshot)?;
@@ -513,8 +520,9 @@ pub(super) fn choose_conflicted_lock(
         .and_then(|contents| {
             serde_json::from_str::<BaseLedger>(contents.get(super::BASE_PATH)?).ok()
         })
-        .map(|ledger| ledger.files.into_iter().map(|file| file.path).collect())
-        .unwrap_or_default();
+        .map_or_else(Vec::new, |ledger| {
+            ledger.files.into_iter().map(|file| file.path).collect()
+        });
     Ok(Some((chosen, managed)))
 }
 
@@ -556,9 +564,10 @@ mod tests {
         let again = replace_region(&new, &contents).unwrap();
         assert_eq!(again, new);
         let emptied = replace_region(&new, &Contents::new()).unwrap();
-        assert!(project_store::settings_contents(&emptied)
-            .unwrap()
-            .is_empty());
+        assert_eq!(
+            project_store::settings_contents(&emptied).unwrap(),
+            Contents::new()
+        );
     }
 
     #[test]

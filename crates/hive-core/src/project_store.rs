@@ -9,6 +9,7 @@
 //! `.hive/setup-answers.yml` keeps its own file because `copier.yml` names it as Copier's YAML
 //! answers file.
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::path::Path;
 
 pub const SETTINGS_PATH: &str = ".hive/project.toml";
@@ -99,6 +100,7 @@ pub const STORED: &[Stored] = &[
 ];
 
 /// The moved setting named by an old path, if any.
+#[must_use]
 pub fn stored(path: &Path) -> Option<&'static Stored> {
     let path = path.to_str()?.replace('\\', "/");
     STORED.iter().find(|entry| entry.path == path)
@@ -112,6 +114,9 @@ fn parse_table(text: &str, label: &str) -> Result<toml::Table, String> {
 }
 
 /// Stored contents in `project.toml`: `[sections.<name>] content`.
+///
+/// # Errors
+/// Returns a message when the text is not valid TOML or a section has the wrong shape.
 pub fn settings_contents(text: &str) -> Result<Contents, String> {
     let table = parse_table(text, SETTINGS_PATH)?;
     let mut contents = Contents::new();
@@ -145,6 +150,9 @@ pub fn settings_contents(text: &str) -> Result<Contents, String> {
 }
 
 /// Stored contents in `project.lock`: `[[stored]] path content`.
+///
+/// # Errors
+/// Returns a message when the text is not valid TOML or an entry is unknown or repeated.
 pub fn lock_contents(text: &str) -> Result<Contents, String> {
     let table = parse_table(text, LOCK_PATH)?;
     let mut contents = Contents::new();
@@ -173,6 +181,7 @@ pub fn lock_contents(text: &str) -> Result<Contents, String> {
 
 /// A TOML string whose parsed value is exactly `content`: a multi-line literal when the text
 /// allows it, an escaped basic string otherwise.
+#[must_use]
 pub fn toml_string(content: &str) -> String {
     let literal_safe = !content.contains("'''")
         && !content.ends_with('\'')
@@ -191,7 +200,7 @@ pub fn toml_string(content: &str) -> String {
             '\r' => text.push_str("\\r"),
             '\t' => text.push_str("\\t"),
             character if character.is_control() => {
-                text.push_str(&format!("\\u{:04X}", u32::from(character)));
+                let _ = write!(text, "\\u{:04X}", u32::from(character));
             }
             character => text.push(character),
         }
@@ -244,6 +253,7 @@ pub fn read_stored<E>(
 }
 
 /// Git conflict markers at the start of a line.
+#[must_use]
 pub fn has_conflict_markers(text: &str) -> bool {
     text.lines().any(|line| {
         line.starts_with("<<<<<<<")
