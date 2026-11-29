@@ -11,8 +11,8 @@ aliases: ["No premature closure"]
 sources:
   - "repo:.agents/directives/01-behavior.md#sha256:54f993c4403e7de3612efa12f499bbf1c3a957ee5893875cb0c50204505b1f40"
   - "repo:AGENTS.md#sha256:214d39d1c6a871fce91f14dd543ebdfd46c7e61a448f4e9e88077355c5c648fa"
-  - "repo:crates/hive-cli/src/user_directives.rs#sha256:4fd5dd55857ac73d960d702e697b1cd05502f68806844c17c1bd199f8d1f4021"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:83c6c99104c59ce24bd4ebd67a88119026492722320cd9e198796f852cf22f86"
+  - "repo:crates/hive-cli/src/user_directives.rs#sha256:d43ebd0959478733036cda4a23d30a0a2856cd65ca7614524ff0912129a8102b"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:d6c0ff9852620f1875a0f0c0c9559cd1a9d54ba3ab215eadab5e7371dd5a9ea9"
   - "repo:crates/hive-cli/src/user_setup.rs#sha256:a7098bd1cd64479fac0a7c60860cabb0b58e99e52006a8e79fb240272fa766c6"
   - "repo:crates/hive-render/src/lib.rs#sha256:26ece035a2675619055f2f66d1153f598e9e2f840c5c91ee6465cd489bdf9a55"
   - "repo:harness/directives/00-project-harness.md#sha256:2745a3b014401254f4188ce8eff69270453fd3a9fc22e12c0b1ecf285f989559"

@@ -58,7 +58,7 @@ pub const GODS: &[God] = &[
         description_en: "(eileithyia) Sets up Hive for the user or a project and installs Hive updates. Use only when the user names eileithyia, 에일레이티이아, Eleuthia, 에일레이티아, 엘레이티아, 엘레우티아.",
         description_ko: "(eileithyia) 사용자나 프로젝트의 Hive를 설정하고 업데이트를 설치. 사용자가 eileithyia, 에일레이티이아, Eleuthia, 에일레이티아, 엘레이티아, 엘레우티아 중 하나를 부를 때만 사용.",
         aliases: &["Eleuthia", "에일레이티아", "엘레이티아", "엘레우티아"],
-        commands: &["setup", "install", "update", "project"],
+        commands: &["setup", "install", "update", "project", "workspace"],
     },
     God {
         name: "poseidon",

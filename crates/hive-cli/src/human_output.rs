@@ -46,7 +46,7 @@ pub(crate) fn machine_protocol(arguments: &[String]) -> bool {
     matches!(
         (first, second),
         (Some("hook"), _)
-            | (Some("policy"), Some("hook"))
+            | (Some("policy" | "workspace"), Some("hook"))
             | (Some("usage"), Some("capture" | "statusline"))
             | (Some("discord"), Some("inbound"))
     )

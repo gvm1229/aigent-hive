@@ -181,6 +181,7 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     (&["run.rs", "run"], &["run"], &[]),
     (&["session.rs"], &["session"], &[]),
     (&["storage.rs"], &["storage", "prune"], &[]),
+    (&["workspace.rs", "workspace"], &["workspace"], &["--git-path", "--show-prefix"]),
     (&["summon.rs"], &["summon"], &[]),
     (&["msg.rs", "msg"], &["msg", "stop"], &[]),
     // The usage provider adapters call codexbar and host CLIs, not Hive parsers.
