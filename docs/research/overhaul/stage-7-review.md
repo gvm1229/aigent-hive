@@ -11,24 +11,24 @@
 
 | ID | 지적 | 처리 |
 | --- | --- | --- |
-| F1 | 자동 맞추기가 `support_files`를 3자 비교 없이 통째로 교체. `approved-skills.yml`(동의 보호)·`setup-answers.yml`·`knowledge-scope.yml`이 승인 없이 바뀔 수 있는 경로, 부정 시험 부재(`sync.rs:592-620`). 실제 바이트 변경 사례는 미재현 | OV170-037 |
-| F2 | 0.16.x roster의 `provider = "gemini"` 역할·기본값이 `Roster::load` 전체 실패, 업데이트 뒤 `hive msg`·summon 불가(`roster.rs:131-139`) | OV170-038 |
-| F3 | 세션 시작 훅이 복구 필요·설정 오류·장부 인증 실패를 모두 침묵(`sync.rs:666`) | OV170-039 |
-| F4 | 0.16.x 프로젝트에 없는 `project.toml`을 고치라는 안내가 세션마다 반복, `schema_version` 누락 시 파싱 오류가 침묵 | OV170-039 |
-| F5 | `-test.N`을 버린 버전 비교로 시험판끼리·시험판→정식 자동 맞추기 생략, `--check`는 일치로 답함(`sync.rs:95-128`) | OV170-040 |
-| F6 | `--check`가 실제 관리 파일 지문 미계산, 파일만 바뀐 커밋도 통과(`sync.rs:494-523`) | OV170-041 |
-| F7 | `project.toml`의 `deny_unknown_fields`로 앞으로 추가할 구역을 옛 0.17.x가 파싱 오류 처리 | OV170-041 |
-| F8 | 야간 반복의 `--cancel-receipt`·`--receipts`를 내용 검증 없이 신뢰(`overnight.rs:294-359`) | OV170-042 |
-| F9 | 사용량 하한이 호스트 보고값에만 의존, 시간 예산 초과 뒤 `Continued` 수용 | OV170-042 |
-| F10 | 브라우저 차단 층: 제거 경로의 되돌리기 부재, 선택 변경 뒤 지침·차단 충돌, 되돌리기 기록에 `settings.json` 원문 전체 사본 | OV170-043 |
-| F11 | git 실패 시 맞추기 진행, lock 두 파일 신규 생성 무안내, 하위 폴더 세션 미탐지, `hive loop start`의 `.hive/` 신규 생성, 야간 반복 중간 실패 뒤 이름 잠김, 상류 동기화의 무제한 가져오기, `HIVE_PROJECT_SYNC` 안내 부재 | OV170-044 |
+| F1 | 자동 맞추기가 `support_files`를 3자 비교 없이 통째로 교체. `approved-skills.yml`(동의 보호)·`setup-answers.yml`·`knowledge-scope.yml`이 승인 없이 바뀔 수 있는 경로, 부정 시험 부재(`sync.rs:592-620`). 실제 바이트 변경 사례는 미재현 | [OV170-037](OV170-037.md) |
+| F2 | 0.16.x roster의 `provider = "gemini"` 역할·기본값이 `Roster::load` 전체 실패, 업데이트 뒤 `hive msg`·summon 불가(`roster.rs:131-139`) | [OV170-038](OV170-038.md) |
+| F3 | 세션 시작 훅이 복구 필요·설정 오류·장부 인증 실패를 모두 침묵(`sync.rs:666`) | [OV170-039](OV170-039.md) |
+| F4 | 0.16.x 프로젝트에 없는 `project.toml`을 고치라는 안내가 세션마다 반복, `schema_version` 누락 시 파싱 오류가 침묵 | [OV170-039](OV170-039.md) |
+| F5 | `-test.N`을 버린 버전 비교로 시험판끼리·시험판→정식 자동 맞추기 생략, `--check`는 일치로 답함(`sync.rs:95-128`) | [OV170-040](OV170-040.md) |
+| F6 | `--check`가 실제 관리 파일 지문 미계산, 파일만 바뀐 커밋도 통과(`sync.rs:494-523`) | [OV170-041](OV170-041.md) |
+| F7 | `project.toml`의 `deny_unknown_fields`로 앞으로 추가할 구역을 옛 0.17.x가 파싱 오류 처리 | [OV170-041](OV170-041.md) |
+| F8 | 야간 반복의 `--cancel-receipt`·`--receipts`를 내용 검증 없이 신뢰(`overnight.rs:294-359`) | [OV170-042](OV170-042.md) |
+| F9 | 사용량 하한이 호스트 보고값에만 의존, 시간 예산 초과 뒤 `Continued` 수용 | [OV170-042](OV170-042.md) |
+| F10 | 브라우저 차단 층: 제거 경로의 되돌리기 부재, 선택 변경 뒤 지침·차단 충돌, 되돌리기 기록에 `settings.json` 원문 전체 사본 | [OV170-043](OV170-043.md) |
+| F11 | git 실패 시 맞추기 진행, lock 두 파일 신규 생성 무안내, 하위 폴더 세션 미탐지, `hive loop start`의 `.hive/` 신규 생성, 야간 반복 중간 실패 뒤 이름 잠김, 상류 동기화의 무제한 가져오기, `HIVE_PROJECT_SYNC` 안내 부재 | [OV170-044](OV170-044.md) |
 
 ## 구조 제안과 처리
 
 | ID | 제안 | 처리 |
 | --- | --- | --- |
 | A1 | `project.lock`을 유일한 영수증으로, `project-base.json` 흡수 또는 실제 파일 상태 기록 | OV170-036 결정 자료로 연결 |
-| A2 | 자동 적용 판정을 `UpgradePlan`의 경로별 보호 등급과 `auto_applicable()` 하나로 통일 | OV170-037의 구현 방식으로 채택 |
+| A2 | 자동 적용 판정을 `UpgradePlan`의 경로별 보호 등급과 `auto_applicable()` 하나로 통일 | [OV170-037](OV170-037.md)의 구현 방식으로 채택 |
 | A3 | 훅 결과 코드별 "조용히·한 번만·매번" 표와 `.hive/runtime/` 마지막 안내 상태 | OV170-039의 구현 방식으로 채택 |
 | A4 | 야간 반복·judge·수신 상자의 확인증 검증기를 `hive-core` 하나로 | OV170-042에서 야간 반복부터 적용, 나머지 이전은 0.17.0 뒤 후속 |
 | A5 | statusline·browser deny의 호스트 설정 편집을 "호스트 설정 소유 장부" 하나로 | OV170-043의 범위로 채택 |
