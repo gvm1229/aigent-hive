@@ -8340,6 +8340,93 @@ mod tests {
         assert_eq!(stored.persistent_roles, answers.persistent_roles);
     }
 
+    /// OV170-033: the same project set up on two computers (a Windows PC with Codex 0.150.0 and
+    /// a Mac with Codex 0.152.1) differs only in the capability record and the digest copy in
+    /// `harness.toml`, so the tracked record is machine-specific.
+    #[test]
+    fn capability_resolution_differs_between_two_computers_and_nothing_else_does() {
+        fn files(root: &Path) -> BTreeMap<String, Vec<u8>> {
+            fn walk(root: &Path, path: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
+                for entry in fs::read_dir(path).unwrap() {
+                    let entry = entry.unwrap();
+                    let path = entry.path();
+                    let relative = path
+                        .strip_prefix(root)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    if relative.starts_with(".hive/runtime") || relative == ".git" {
+                        continue;
+                    }
+                    if entry.file_type().unwrap().is_dir() {
+                        walk(root, &path, out);
+                    } else {
+                        out.insert(relative, fs::read(&path).unwrap());
+                    }
+                }
+            }
+            let mut out = BTreeMap::new();
+            walk(root, root, &mut out);
+            out
+        }
+        let mut installed = Vec::new();
+        for machine in [
+            "capabilities-machine-windows-codex.json",
+            "capabilities-machine-macos-codex.json",
+        ] {
+            let temporary = tempfile::tempdir().unwrap();
+            let target = temporary
+                .path()
+                .canonicalize()
+                .expect("canonical target")
+                .join("project");
+            fs::create_dir_all(&target).unwrap();
+            execute_setup(&SetupRequest {
+                target: &target,
+                answers: &fixture("answers-base.yml"),
+                capabilities: &fixture(machine),
+                mode: SetupMode::Apply,
+                reconfigure_roles: BTreeSet::new(),
+                global_preferences: None,
+            })
+            .unwrap();
+            installed.push((temporary, files(&target)));
+        }
+        let (windows, mac) = (&installed[0].1, &installed[1].1);
+        assert_eq!(
+            windows.keys().collect::<Vec<_>>(),
+            mac.keys().collect::<Vec<_>>()
+        );
+        let differing = windows
+            .iter()
+            .filter(|(path, bytes)| mac.get(*path) != Some(*bytes))
+            .map(|(path, _)| path.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            differing,
+            [
+                ".hive/config/capability-resolution.yml",
+                ".hive/config/harness.toml"
+            ]
+        );
+        let windows_record =
+            String::from_utf8(windows[".hive/config/capability-resolution.yml"].clone()).unwrap();
+        assert!(windows_record.contains("host_version: \"0.150.0\""));
+        let harness = |files: &BTreeMap<String, Vec<u8>>| {
+            String::from_utf8(files[".hive/config/harness.toml"].clone())
+                .unwrap()
+                .lines()
+                .filter(|line| !line.starts_with("resolution_evidence_digest"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        assert_eq!(
+            harness(windows),
+            harness(mac),
+            "harness.toml differs only in the evidence digest copy"
+        );
+    }
+
     #[test]
     fn activation_fault_scope_is_limited_to_the_owning_test_thread() {
         let fault = activation_fault_from_value("ThreadId(7)@2", "ThreadId(7)", true)

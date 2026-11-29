@@ -42,6 +42,7 @@ const LEGACY_DERIVED_INDEX_PATHS: [&str; 4] = [
 const MAX_LEDGER_BYTES: u64 = 8 * 1024 * 1024;
 mod protection;
 mod reconfiguration;
+mod registry;
 mod skill_merge;
 mod sync;
 pub(crate) use reconfiguration::prepare as prepare_reconfiguration;
@@ -169,6 +170,9 @@ struct JournalChange {
 pub(crate) fn run(arguments: &[String]) -> ExitCode {
     if arguments.first().is_some_and(|action| action == "sync") {
         return sync::run(&arguments[1..]);
+    }
+    if arguments.first().is_some_and(|action| action == "registry") {
+        return registry::run(&arguments[1..]);
     }
     let result = parse(arguments).and_then(|(target, mode, user_root, skill_merges, approval, protected_approval)| match mode {
         CommandMode::Recover => {

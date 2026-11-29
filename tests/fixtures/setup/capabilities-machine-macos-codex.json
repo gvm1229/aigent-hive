@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "host": "codex",
+  "host_version": "0.152.1",
+  "surface": "cli",
+  "detection": "unknown",
+  "external_runtime": null,
+  "resolved_owner": "host-native",
+  "capabilities": {
+    "instructions": "unverified",
+    "simple-question-isolation": "unverified",
+    "subagents": "unverified",
+    "persistent-role-binding": "unverified",
+    "continuous-loop": "unverified",
+    "usage-sensor": "unverified",
+    "independent-judge": "unverified"
+  },
+  "evidence": [
+    {
+      "source": "host-catalog",
+      "locator": "hive:project-setup:no-runtime-qualification",
+      "outcome": "unavailable",
+      "digest": "sha256:82583a09bc87d9e3b2eb7e18d78f398e0a46fe28ea8c59f5118cee0ba46e4b76"
+    }
+  ],
+  "evidence_digest": "sha256:7791d0b8101e6518cbbf86f8ec1204a00c5784f895340326135067bc31477bd7"
+}

@@ -28,6 +28,8 @@ VALID_CAPABILITY_DIGESTS = {
     "capabilities-codex-omx.json": "sha256:a4f187054f8152eabb31990e470fee0ec849bd3ddeac2dbd071a1c6e0eaf3d81",
     "capabilities-incompatible.json": "sha256:0f66adcb318fe2076c75931dfdef897a4f91ca11f9a555d96b0134f7056ea7c6",
     "capabilities-unknown.json": "sha256:4c5cb33a3f3e73ba3bc3b210e4be5a0c9ed8001e7a4caee69135f17e156d9eb4",
+    "capabilities-machine-windows-codex.json": "sha256:c477b84454d57ce1de95941cfcdf99bf86a2f149e3a2ef88a3a0fa1ecab3250e",
+    "capabilities-machine-macos-codex.json": "sha256:7791d0b8101e6518cbbf86f8ec1204a00c5784f895340326135067bc31477bd7",
 }
 
 

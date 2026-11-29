@@ -30,6 +30,10 @@ SyncProjectHarness
 ko: 프로젝트 Hive 맞춤 확인 완료.
 en: Success. Project Hive alignment checked.
 
+RebuildProjectRegistry
+ko: 프로젝트 등록 목록 재구성 처리 완료.
+en: Success. Project registry rebuild processed.
+
 ValidateProjectUpgrade
 ko: 프로젝트 갱신 확인 완료.
 en: Success. Project update checked.
