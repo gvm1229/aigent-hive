@@ -8375,7 +8375,11 @@ mod tests {
             "capabilities-machine-macos-codex.json",
         ] {
             let temporary = tempfile::tempdir().unwrap();
-            let target = temporary.path().join("project");
+            let target = temporary
+                .path()
+                .canonicalize()
+                .expect("canonical target")
+                .join("project");
             fs::create_dir_all(&target).unwrap();
             execute_setup(&SetupRequest {
                 target: &target,
