@@ -845,8 +845,8 @@ fn execute_uninstall_after_checks(
             removed_hosts.push(host.as_str());
         }
     }
-    // OV170-043: settings entries Hive added to host files go with Hive.
-    let host_settings = crate::user_setup::host_settings_ledger::revert_all(&arguments.user_root);
+    // Host settings Hive added (OV170-043) stay: this path serves the preserving reinstall,
+    // and the real `hive uninstall` reverts them in its own resumable phase.
     for (_, manifest_relative, manifest, _) in installed {
         if let Some(manifest) = manifest {
             for entry in manifest.entries {
@@ -900,7 +900,6 @@ fn execute_uninstall_after_checks(
         ),
         data: Some(json!({
             "removed_hosts": removed_hosts,
-            "host_settings": host_settings,
             "preserved": [
                 ".hive/knowledge",
                 ".hive/config/user-setup.yml",
@@ -9114,6 +9113,28 @@ mod tests {
         assert!(error.message().contains("disable the usage monitor"));
         assert!(runner.calls.lock().unwrap().is_empty());
         assert!(config.exists());
+    }
+
+    /// OV170-045: the preserving reinstall shares this removal and must keep the user's
+    /// consented host settings and their ledger; only `hive uninstall` reverts them.
+    #[test]
+    fn preserving_removal_keeps_host_settings_and_their_ledger() {
+        let temporary = tempdir().expect("tempdir");
+        let settings =
+            crate::user_setup::host_settings_ledger::seed_both_owners_for_test(temporary.path());
+        let ledger = temporary
+            .path()
+            .join(crate::user_setup::host_settings_ledger::LEDGER_PATH);
+        let saved_ledger = fs::read(&ledger).unwrap();
+        let runner = FakeRunner::new();
+        let removed =
+            execute_uninstall(&uninstall_args(temporary.path()), &runner).expect("removal");
+        assert!(removed.data.unwrap().get("host_settings").is_none());
+        assert_eq!(
+            fs::read_to_string(temporary.path().join(".claude/settings.json")).unwrap(),
+            settings
+        );
+        assert_eq!(fs::read(&ledger).unwrap(), saved_ledger);
     }
 
     #[test]

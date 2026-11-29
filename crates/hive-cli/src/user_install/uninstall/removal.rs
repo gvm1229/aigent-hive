@@ -26,6 +26,7 @@ enum Phase {
     Approved,
     MonitorStopped,
     HostsRemoved,
+    SettingsReverted,
     FilesRemoved,
     Complete,
 }
@@ -42,6 +43,9 @@ struct Receipt {
     changed_paths: Vec<String>,
     language: crate::user_setup::InterfaceLanguage,
     last_error: Option<String>,
+    /// Outcome of the host-settings revert: owners reverted and owners left with a reason.
+    #[serde(default)]
+    host_settings: Option<serde_json::Value>,
 }
 
 fn path(id: &str) -> Result<PathBuf, InstallError> {
@@ -204,6 +208,7 @@ pub(super) fn start(
             crate::user_setup::InterfaceLanguage::En
         },
         last_error: None,
+        host_settings: None,
     };
     let affected = receipt
         .plan
@@ -301,6 +306,17 @@ fn finish(
     if !complete {
         output.next_action = Some(command);
     }
+    let settings_step = if receipt.phase < Phase::SettingsReverted {
+        "unverified"
+    } else if receipt.host_settings.as_ref().is_some_and(|outcome| {
+        outcome["left"]
+            .as_array()
+            .is_some_and(|left| !left.is_empty())
+    }) {
+        "left"
+    } else {
+        "reverted"
+    };
     output.data = Some(
         json!({"operation_id":receipt.operation_id,"phase":receipt.phase,
         "completion_verified":complete,"preserved":PRESERVED,"receipt":path(&receipt.operation_id)?,
@@ -308,9 +324,11 @@ fn finish(
         "helper":helper_exists.then_some(helper),"interface_language":receipt.language,
         "steps":{"monitor":if receipt.phase>=Phase::MonitorStopped {"stopped"}else{"unverified"},
             "host_activation":if receipt.phase>=Phase::HostsRemoved {"removed"}else{"unverified"},
+            "host_settings":settings_step,
             "files":if receipt.phase>=Phase::FilesRemoved {"removed"}else{"incomplete"},"core":if complete {"removed"}else{"unverified"}},
         "preserved_stop_receipts":[".hive/runtime/usage-monitor/config.json",".hive/runtime/usage-monitor/disable.json"],
         "retained_helper_purpose":helper_exists.then_some("verified result inspection and recovery; outside removal scope"),
+        "host_settings":receipt.host_settings,
         "diagnostic":receipt.last_error}),
     );
     Ok(output)
@@ -388,6 +406,21 @@ fn apply(target: &UserUninstallArguments, receipt: &mut Receipt) -> Result<(), I
         interrupt("hosts-removed");
     }
     if receipt.phase == Phase::HostsRemoved {
+        // OV170-043: settings entries Hive added to host files go with Hive. A setting the
+        // user edited afterwards is left and reported; it never stops the removal.
+        let owners =
+            crate::user_setup::host_settings_ledger::previewed_owners(&receipt.plan.host_settings);
+        receipt.host_settings = Some(
+            crate::user_setup::host_settings_ledger::revert_for_uninstall(
+                &target.user_root,
+                &owners,
+            ),
+        );
+        receipt.phase = Phase::SettingsReverted;
+        save(target, receipt)?;
+        interrupt("settings-reverted");
+    }
+    if receipt.phase == Phase::SettingsReverted {
         remove_files(target, &receipt.plan, &mut receipt.changed_paths)?;
         interrupt("files-removed-before-checkpoint");
         receipt.phase = Phase::FilesRemoved;
@@ -796,6 +829,7 @@ mod tests {
             changed_paths: Vec::new(),
             language: crate::user_setup::InterfaceLanguage::En,
             last_error: None,
+            host_settings: None,
         };
         fs::write(executable, b"new program after approval").unwrap();
         assert!(apply(&target, &mut receipt).is_err());
