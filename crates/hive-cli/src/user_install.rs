@@ -431,7 +431,21 @@ struct UserPlan {
     qualified_host_version: Option<String>,
     prior_antigravity_activation_source: bool,
     expected_antigravity_stage: Option<RegularTree>,
+    /// Set when this plan adopts an earlier record that no release table authenticates.
+    adoption: Option<AdoptionSummary>,
 }
+
+/// What an adoption took over from an earlier install record (OV170-026).
+#[derive(Clone, Debug)]
+struct AdoptionSummary {
+    prior_version: String,
+    adopted: usize,
+    left_in_place: Vec<String>,
+}
+
+/// Prefix of every refusal of the adoption check; the caller then keeps the earlier
+/// preserving reinstall path.
+const NOT_ADOPTABLE: &str = "earlier Hive installation cannot be adopted";
 
 #[derive(Clone)]
 struct RetiredFile {
@@ -2660,36 +2674,94 @@ fn execute(
         Err(error)
             if operation == UserOperation::Install && requires_preserving_reinstall(&error) =>
         {
-            match arguments.mode {
-                UserMode::DryRun => return Ok(preserving_reinstall_dry_run(operation, arguments)),
-                UserMode::Apply => {
+            // OV170-026: adopt the earlier install in place when its Hive-only files still hold
+            // their recorded bytes; otherwise keep the backed-up preserving reinstall.
+            let adopted = match arguments.mode {
+                UserMode::DryRun | UserMode::Apply => build_plan_with(arguments, true).ok(),
+                UserMode::Validate | UserMode::Recover => None,
+            };
+            match (adopted, arguments.mode) {
+                (Some(plan), _) => plan,
+                (None, UserMode::DryRun) => {
+                    return Ok(preserving_reinstall_dry_run(operation, arguments))
+                }
+                (None, UserMode::Apply) => {
                     return execute_preserving_reinstall(operation, arguments, runner);
                 }
-                UserMode::Validate => return Err(error),
-                UserMode::Recover => unreachable!("recovery returns before plan construction"),
+                (None, UserMode::Validate) => return Err(error),
+                (None, UserMode::Recover) => {
+                    unreachable!("recovery returns before plan construction")
+                }
             }
         }
         Err(error) => return Err(error),
     };
+    let adoption = plan.adoption.clone();
+    let result = execute_planned(operation, arguments, runner, &mut plan)?;
+    Ok(match adoption {
+        Some(summary) => adoption_result(result, &summary, arguments.mode),
+        None => result,
+    })
+}
+
+/// Mark a dry run or apply that adopted an earlier install instead of reinstalling.
+fn adoption_result(
+    mut result: ActionResult,
+    summary: &AdoptionSummary,
+    mode: UserMode,
+) -> ActionResult {
+    result.code = if mode == UserMode::DryRun {
+        "hive.user-install-dry-run-adoption-planned"
+    } else {
+        "hive.user-install-complete-after-adoption"
+    };
+    result.message = format!(
+        "{}; adopted {} Hive-only files of the earlier {} install without reinstalling, {} other recorded paths left in place",
+        result.message,
+        summary.adopted,
+        summary.prior_version,
+        summary.left_in_place.len()
+    );
+    let adoption = json!({
+        "prior_version": summary.prior_version,
+        "adopted_entries": summary.adopted,
+        "left_in_place": summary.left_in_place,
+        "reinstalled": false,
+    });
+    match result.data.as_mut() {
+        Some(serde_json::Value::Object(map)) => {
+            map.insert("adoption".to_owned(), adoption);
+        }
+        _ => result.data = Some(json!({ "adoption": adoption })),
+    }
+    result
+}
+
+fn execute_planned(
+    operation: UserOperation,
+    arguments: &UserArguments,
+    runner: &impl CommandRunner,
+    plan: &mut UserPlan,
+) -> Result<ActionResult, InstallError> {
     match arguments.mode {
         UserMode::DryRun => {
-            let executable = qualify_host(arguments, &plan, runner)?;
+            let executable = qualify_host(arguments, plan, runner)?;
             let executable = executable.as_ref().ok_or_else(|| {
                 InstallError::Internal("qualified host executable is missing".to_owned())
             })?;
             let host_version = probe_supported_host_version(arguments.host, executable, runner)?;
-            bind_host_version(&mut plan, &host_version);
+            bind_host_version(plan, &host_version);
             let codex = probe_codex_state_if_required(arguments, Some(executable), runner)?;
             let claude = probe_claude_state_if_required(arguments, Some(executable), runner)?;
             let antigravity =
                 probe_antigravity_state_if_required(arguments, Some(executable), runner)?;
             validate_codex_prestate(arguments, codex.as_ref())?;
             validate_claude_prestate(arguments, claude.as_ref())?;
-            validate_antigravity_prestate(arguments, &plan, antigravity.as_ref())?;
+            validate_antigravity_prestate(arguments, plan, antigravity.as_ref())?;
             let mut result = success_result(
                 operation,
                 arguments,
-                &plan,
+                plan,
                 "hive.user-install-dry-run-complete",
                 "user installation dry run completed",
                 None,
@@ -2712,23 +2784,23 @@ fn execute(
                     plan.changed_paths.len()
                 )));
             }
-            let executable = qualify_host(arguments, &plan, runner)?;
+            let executable = qualify_host(arguments, plan, runner)?;
             let executable = executable.as_ref().ok_or_else(|| {
                 InstallError::Internal("qualified host executable is missing".to_owned())
             })?;
             let host_version = probe_supported_host_version(arguments.host, executable, runner)?;
-            bind_host_version(&mut plan, &host_version);
-            validate_installed_host(arguments, &plan, executable, runner)?;
+            bind_host_version(plan, &host_version);
+            validate_installed_host(arguments, plan, executable, runner)?;
             Ok(success_result(
                 operation,
                 arguments,
-                &plan,
+                plan,
                 "hive.user-install-valid",
                 "user installation is valid",
                 None,
             ))
         }
-        UserMode::Apply => execute_apply(operation, arguments, runner, &mut plan),
+        UserMode::Apply => execute_apply(operation, arguments, runner, plan),
         UserMode::Recover => unreachable!("recovery returns before plan construction"),
     }
 }
@@ -3300,6 +3372,13 @@ fn authenticated_current_inventory(
 
 #[allow(clippy::too_many_lines)]
 fn build_plan(arguments: &UserArguments) -> Result<UserPlan, InstallError> {
+    build_plan_with(arguments, false)
+}
+
+/// `adopt`: when no release identity authenticates the installed record, take over its
+/// entries in Hive-only locations instead of failing (OV170-026).
+#[allow(clippy::too_many_lines)]
+fn build_plan_with(arguments: &UserArguments, adopt: bool) -> Result<UserPlan, InstallError> {
     let installed_operational = crate::user_setup::resolved_operational_skills(&arguments.root_cap)
         .map_err(|error| InstallError::Conflict(error.message().to_owned()))?;
     let operational = arguments
@@ -3366,7 +3445,7 @@ fn build_plan(arguments: &UserArguments) -> Result<UserPlan, InstallError> {
         &source_release_digest,
         &entries,
     );
-    let retired_files = validate_prior_ownership(
+    let (retired_files, adoption) = validate_prior_ownership(
         &arguments.root_cap,
         &files,
         &guidance_relative,
@@ -3374,6 +3453,7 @@ fn build_plan(arguments: &UserArguments) -> Result<UserPlan, InstallError> {
         &entries,
         prior_manifest.as_ref(),
         authenticated_prior.as_ref(),
+        adopt,
     )?;
     let prior_antigravity_activation_source = arguments.host == UserHost::Antigravity
         && prior_manifest.as_ref().is_some_and(|manifest| {
@@ -3450,6 +3530,7 @@ fn build_plan(arguments: &UserArguments) -> Result<UserPlan, InstallError> {
         qualified_host_version: None,
         prior_antigravity_activation_source,
         expected_antigravity_stage,
+        adoption,
     })
 }
 
@@ -3480,6 +3561,7 @@ fn guidance_path(host: UserHost, root: &Dir) -> Result<PathBuf, InstallError> {
     }
 }
 
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn validate_prior_ownership(
     root: &Dir,
     files: &BTreeMap<PathBuf, PlannedFile>,
@@ -3488,7 +3570,9 @@ fn validate_prior_ownership(
     expected_entries: &[UserOwnershipEntry],
     prior: Option<&UserOwnershipManifest>,
     authenticated_prior: Option<&AuthenticatedUserInventory>,
-) -> Result<BTreeMap<PathBuf, RetiredFile>, InstallError> {
+    adopt: bool,
+) -> Result<(BTreeMap<PathBuf, RetiredFile>, Option<AdoptionSummary>), InstallError> {
+    let mut adoption = None;
     let authenticated = if let Some(manifest) = prior {
         let recomputed = inventory_digest(
             manifest.host,
@@ -3516,16 +3600,26 @@ fn validate_prior_ownership(
                 current_entries: expected_entries,
                 authenticated_prior,
             },
-        )
-        .ok_or_else(|| {
-            InstallError::Conflict(
-                "installed ownership manifest does not match an authenticated Hive release"
-                    .to_owned(),
-            )
-        })?;
-        validate_manifest_against_authenticated_inventory(manifest, &authenticated)?;
-        validate_authenticated_installed_bytes(root, &authenticated)?;
-        Some(authenticated)
+        );
+        match authenticated {
+            Some(authenticated) => {
+                validate_manifest_against_authenticated_inventory(manifest, &authenticated)?;
+                validate_authenticated_installed_bytes(root, &authenticated)?;
+                Some(authenticated)
+            }
+            None if adopt => {
+                let (adopted, summary) =
+                    adoptable_user_inventory(root, manifest, expected_entries)?;
+                adoption = Some(summary);
+                Some(adopted)
+            }
+            None => {
+                return Err(InstallError::Conflict(
+                    "installed ownership manifest does not match an authenticated Hive release"
+                        .to_owned(),
+                ))
+            }
+        }
     } else {
         None
     };
@@ -3550,8 +3644,13 @@ fn validate_prior_ownership(
             continue;
         }
         let Some(entry) = authenticated_entries.get(path.as_str()) else {
+            let prefix = if adoption.is_some() {
+                format!("{NOT_ADOPTABLE}: ")
+            } else {
+                String::new()
+            };
             return Err(InstallError::Conflict(format!(
-                "occupied user installation path lacks exact prior Hive ownership: {path}"
+                "{prefix}occupied user installation path lacks exact prior Hive ownership: {path}"
             )));
         };
         if entry.ownership != planned.ownership {
@@ -3587,7 +3686,63 @@ fn validate_prior_ownership(
             );
         }
     }
-    Ok(retired)
+    Ok((retired, adoption))
+}
+
+/// Adoption of an earlier install record that no release identity authenticates (OV160-016
+/// change 1, OV170-026). The record must be internally reproducible (checked by the caller),
+/// name a release from 0.9.0 up to the running version, and list sorted unique paths. Only its
+/// entries in Hive-only locations (`hive_exclusive_entry`, retirement by
+/// `retirable_hive_tree_entry`) are taken over, and every adopted managed file must still hold
+/// its recorded bytes: one changed file refuses the whole adoption. Every other entry is left
+/// in place, never replaced or retired.
+fn adoptable_user_inventory(
+    root: &Dir,
+    manifest: &UserOwnershipManifest,
+    current_entries: &[UserOwnershipEntry],
+) -> Result<(AuthenticatedUserInventory, AdoptionSummary), InstallError> {
+    let refuse = |reason: &str| InstallError::Conflict(format!("{NOT_ADOPTABLE}: {reason}"));
+    let recorded = parse_three_part_version(&manifest.product_version)
+        .map_err(|_| refuse("the record does not name a release version"))?;
+    let running = parse_three_part_version(env!("CARGO_PKG_VERSION"))?;
+    if recorded < (0, 9, 0) || recorded > running {
+        return Err(refuse(
+            "the record names a release outside 0.9.0 to the running version",
+        ));
+    }
+    if !manifest
+        .entries
+        .windows(2)
+        .all(|pair| pair[0].path < pair[1].path)
+    {
+        return Err(refuse("the record lists unsorted or duplicate paths"));
+    }
+    let current = current_entries
+        .iter()
+        .map(|entry| entry.path.as_str())
+        .collect::<BTreeSet<_>>();
+    let (adopted, left): (Vec<_>, Vec<_>) = manifest.entries.iter().cloned().partition(|entry| {
+        hive_exclusive_entry(manifest.host, entry)
+            && (!is_managed_ownership(&entry.ownership)
+                || current.contains(entry.path.as_str())
+                || retirable_hive_tree_entry(entry))
+    });
+    let inventory = AuthenticatedUserInventory {
+        product_version: manifest.product_version.clone(),
+        host: manifest.host,
+        host_version_range: manifest.host_version_range.clone(),
+        source_release_digest: manifest.source_release_digest.clone(),
+        guidance_path: manifest.guidance_path.clone(),
+        entries: adopted,
+    };
+    validate_authenticated_installed_bytes(root, &inventory)
+        .map_err(|error| refuse(error.message()))?;
+    let summary = AdoptionSummary {
+        prior_version: manifest.product_version.clone(),
+        adopted: inventory.entries.len(),
+        left_in_place: left.into_iter().map(|entry| entry.path).collect(),
+    };
+    Ok((inventory, summary))
 }
 
 fn authenticated_antigravity_stage_tree(
@@ -9931,6 +10086,101 @@ mod tests {
                 authenticated_saved_projection_hosts(temporary.path()).is_err(),
                 "{version}"
             );
+        }
+    }
+
+    #[test]
+    fn earlier_install_is_adopted_instead_of_reinstalled() {
+        let temporary = tempdir().expect("tempdir");
+        let root = temporary.path();
+        let runner = installed_codex(root);
+        let legacy = ".codex/skills/legacy-hive/SKILL.md";
+        let changed = rewrite_as_prior_release(root, "0.16.1", Some(legacy));
+        // The record names a path outside Hive-only locations, so no branch authenticates it.
+        assert!(authenticated_saved_projection_hosts(root).is_err());
+        let projects = root.join(".hive/config/projects.yml");
+        let projects_bytes = b"schema_version: 1\nprojects: []\n# sentinel\n";
+        fs::write(&projects, projects_bytes).expect("projects");
+
+        let preview = execute(
+            UserOperation::Install,
+            &args(root, UserHost::Codex, UserMode::DryRun),
+            &runner,
+        )
+        .expect("adoption preview");
+        assert_eq!(preview.code, "hive.user-install-dry-run-adoption-planned");
+        let adoption = &preview.data.as_ref().expect("data")["adoption"];
+        assert_eq!(adoption["prior_version"], "0.16.1");
+        assert_eq!(adoption["left_in_place"], json!([legacy]));
+        assert_eq!(adoption["reinstalled"], false);
+
+        let applied = execute(
+            UserOperation::Install,
+            &args(root, UserHost::Codex, UserMode::Apply),
+            &runner,
+        )
+        .expect("adoption apply");
+        assert_eq!(applied.code, "hive.user-install-complete-after-adoption");
+        assert_eq!(
+            fs::read(root.join(legacy)).expect("left in place"),
+            b"earlier public release bytes\n"
+        );
+        assert_ne!(
+            fs::read(root.join(&changed)).expect("replaced"),
+            b"earlier public release bytes\n"
+        );
+        assert_eq!(fs::read(&projects).expect("projects kept"), projects_bytes);
+        let reinstall_backups = fs::read_dir(root.join("hive-backups")).map_or(0, |entries| {
+            entries
+                .filter_map(Result::ok)
+                .filter(|entry| {
+                    entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with("reinstall-")
+                })
+                .count()
+        });
+        assert_eq!(reinstall_backups, 0, "no preserving reinstall ran");
+        assert_eq!(
+            authenticated_saved_projection_hosts(root).expect("current record"),
+            ["codex"]
+        );
+    }
+
+    #[test]
+    fn adoption_refuses_changed_bytes_and_out_of_range_records() {
+        // A changed adopted file refuses the whole adoption; the reinstall path stays.
+        let temporary = tempdir().expect("tempdir");
+        let root = temporary.path();
+        let runner = installed_codex(root);
+        let changed = rewrite_as_prior_release(root, "0.16.1", Some(".codex/skills/x/SKILL.md"));
+        fs::write(root.join(&changed), b"edited after install\n").expect("edit");
+        let dry_run = args(root, UserHost::Codex, UserMode::DryRun);
+        let Err(error) = build_plan_with(&dry_run, true) else {
+            panic!("changed bytes must not be adopted");
+        };
+        assert!(
+            error.message().starts_with(NOT_ADOPTABLE),
+            "{}",
+            error.message()
+        );
+        let preview = execute(UserOperation::Install, &dry_run, &runner).expect("fallback");
+        assert_eq!(
+            preview.code,
+            "hive.user-install-dry-run-preserving-reinstall-planned"
+        );
+        for version in ["0.18.0", "0.8.9"] {
+            let temporary = tempdir().expect("tempdir");
+            installed_codex(temporary.path());
+            rewrite_as_prior_release(temporary.path(), version, Some(".codex/skills/x/SKILL.md"));
+            let Err(error) = build_plan_with(
+                &args(temporary.path(), UserHost::Codex, UserMode::DryRun),
+                true,
+            ) else {
+                panic!("{version} must not be adopted");
+            };
+            assert!(error.message().starts_with(NOT_ADOPTABLE), "{version}");
         }
     }
 

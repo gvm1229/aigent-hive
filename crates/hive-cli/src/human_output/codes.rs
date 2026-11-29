@@ -62,6 +62,8 @@ pub(super) const CODES: &[(&str, &str, &str)] = &[
     ("hive.msg-expired", "아무도 소비하지 않은 채 메시지 기한이 지났습니다.", "The message expired before anyone claimed it."),
     ("hive.msg-quarantined", "변조되었거나 보낸 역할을 확인할 수 없는 메시지라 격리했습니다.", "The message is quarantined: tampered or its sender no longer resolves."),
     ("hive.msg-result-quarantined", "늦거나 충돌하는 결과라 전달하지 않고 격리했습니다.", "The result is late or conflicting, so it was quarantined and not delivered."),
+    ("hive.user-install-complete-after-adoption", "이전 설치의 Hive 전용 파일을 채택해 다시 설치하지 않고 갱신했습니다.", "Adopted the earlier install's Hive-only files and updated it without reinstalling."),
+    ("hive.user-install-dry-run-adoption-planned", "다시 설치 대신 이전 설치 채택을 계획했습니다. 아무것도 바꾸지 않았습니다.", "Planned to adopt the earlier install instead of reinstalling. Nothing changed."),
     ("hive.msg-prune-preview", "보관할 끝난 메시지와 훅 기록을 미리 봤습니다. 아무것도 바꾸지 않았습니다.", "Previewed finished messages and hook records to archive. Nothing changed."),
     ("hive.msg-pruned", "끝난 메시지와 오래된 훅 기록을 보관함으로 옮겼습니다. 지운 것은 없습니다.", "Moved finished messages and old hook records to an archive. Nothing was deleted."),
     ("hive.msg-restored", "보관함의 메시지와 훅 기록을 원래 자리로 되돌렸습니다.", "Restored the archived messages and hook records to their places."),
