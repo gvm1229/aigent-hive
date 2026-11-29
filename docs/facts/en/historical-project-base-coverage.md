@@ -11,7 +11,7 @@ aliases: ["Historical base parity"]
 sources:
   - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:8801067adb65fa8853980ba1dde2612e21918a54083203ec6d85c0cfc560dbab"
   - "repo:crates/hive-cli/tests/historical_project_upgrade.rs#sha256:8c89dcad906f440418d9e8b204c5ed6481b0f69f2017d857864c13b316f88645"
-  - "repo:crates/hive-render/src/lib.rs#sha256:db8acd2d00532f6ed23b0adce6e9c8f3a3648c74874cc860eeb3633b20a0e92d"
+  - "repo:crates/hive-render/src/lib.rs#sha256:6e100a272abdb6da77ecb1953040043ef6212cc15f7149e24fdcb547a3f8db00"
   - "repo:docs/archive/plans/releases/0.9.5/release-0.9.5-stable-publication.md#sha256:70ed823701fa0ae8be728d97b8705846f0eaa50e6e8758425d439bfee4d1334c"
   - "repo:scripts/accept-public-hive.py#sha256:b951e079d0974d4bf2a80e37337f2acf95d03e2e42a4bc428dd9fbde89a538a3"
   - "repo:scripts/check-project-base-coverage.py#sha256:9fb5bf18a2bc89f0f990c89d5dda633455e22fa5e3fbf527f83f08ae0519dff2"
