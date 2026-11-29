@@ -34,6 +34,7 @@ mod knowledge;
 mod knowledge_scan;
 mod korean;
 mod loop_engineering;
+mod migration;
 mod msg;
 mod notice;
 mod orchestration;
@@ -362,6 +363,7 @@ fn dispatch(arguments: Vec<String>) -> ExitCode {
         Some("judge") => judge::run_judge(&arguments[1..]),
         Some("korean") => korean::run(&arguments[1..]),
         Some("release") => update::run_release(&arguments[1..]),
+        Some("migration") => migration::run(&arguments[1..]),
         Some("update") if arguments.iter().any(|argument| argument == "--scope") => {
             user_install::run_update(&arguments[1..])
         }

@@ -178,6 +178,7 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     (&["role.rs"], &["role"], &[]),
     (&["roster.rs"], &["roster"], &["--unknown"]),
     (&["design.rs"], &["design"], &[]),
+    (&["migration.rs"], &["migration"], &["--to"]),
     (&["run.rs", "run"], &["run"], &[]),
     (&["session.rs"], &["session"], &[]),
     (&["storage.rs"], &["storage", "prune"], &[]),

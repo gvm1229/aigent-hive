@@ -121,7 +121,8 @@
         "OrchestrationMigrate",
         "UpdateHarness",
         "SyncProjectHarness",
-        "RebuildProjectRegistry"
+        "RebuildProjectRegistry",
+        "ShowMigrationGuide"
       ]
     },
     "status": {

@@ -34,6 +34,10 @@ RebuildProjectRegistry
 ko: 프로젝트 등록 목록 재구성 처리 완료.
 en: Success. Project registry rebuild processed.
 
+ShowMigrationGuide
+ko: 이전 안내 표시 완료.
+en: Success. Migration guide shown.
+
 ValidateProjectUpgrade
 ko: 프로젝트 갱신 확인 완료.
 en: Success. Project update checked.

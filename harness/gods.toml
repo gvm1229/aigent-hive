@@ -67,7 +67,7 @@ summary_ko = "사용자나 프로젝트의 Hive를 설정하고 업데이트를 
 ownership_ko = "설정·갱신"
 role = "hive-routine-implementer"
 aliases = ["Eleuthia", "에일레이티아", "엘레이티아", "엘레우티아"]
-commands = ["setup", "install", "update", "project", "workspace"]
+commands = ["setup", "install", "update", "project", "workspace", "migration"]
 skills = ["eileithyia", "user-setup", "project-setup", "product-update", "project-refresh", "project-transition", "amend-directive"]
 steps = ["Choose the owned setup or update Skill for the exact user or project scope; preserve user bytes and show required previews before mutation."]
 
