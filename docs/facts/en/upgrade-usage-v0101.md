@@ -11,7 +11,7 @@ aliases: ["0.10.1 upgrade repair"]
 sources:
   - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:b2702be89325f12c92694b1360411baf9a3601279a55ad5d3d7d977be569eb61"
   - "repo:crates/hive-cli/src/usage_control.rs#sha256:71c3c2800d6d88c3366c125a948923d92066cb12f35db02c0594905976d7ac28"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:6bbee1ff7379e1be2ce3448674872b63cd2e28b8c52d3ad47b48852f44b8fe36"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:b1e587842455989afb9e12e47a6b1d481fce1e1274ec20ba3398132db0863bce"
   - "repo:crates/hive-projection/src/lib.rs#sha256:e1212932ab857f17e8a07116a4ff98dd83f1e4b18650f2196de2e3c500a376be"
   - "repo:crates/hive-render/src/lib.rs#sha256:db8acd2d00532f6ed23b0adce6e9c8f3a3648c74874cc860eeb3633b20a0e92d"
   - "repo:docs/guides/installed-usage-guard.md#sha256:b8bc06b557cc8582ecf988de4fce0c9c2aefd508d33adabcdb59668d078d988e"
