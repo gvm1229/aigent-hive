@@ -5005,7 +5005,7 @@ mod tests {
         commit_all(&root);
         let checked = sync::check(&root).unwrap();
         let files = checked.data.unwrap()["files"].as_array().unwrap().clone();
-        assert!(!files.is_empty());
+        assert_ne!(files.len(), 0);
         assert!(files.iter().all(|file| file["state"] == "base"));
         let ledger = read_base_ledger(&cap, None).unwrap().unwrap();
         let skill = ledger
@@ -5030,6 +5030,35 @@ mod tests {
             .contains("missing"));
         fs::write(&path, &original).unwrap();
         assert!(sync::check(&root).is_ok());
+    }
+
+    /// OV170-037: Hive's own answer migrations pass; a changed existing answer needs approval.
+    #[test]
+    fn answer_file_migrations_pass_and_changed_answers_need_approval() {
+        let path = ".hive/setup-answers.yml";
+        let before = b"schema_version: 1\nproject_kind: general\nprimary_host: codex\n";
+        let added = b"schema_version: 1\nproject_kind: general\nprimary_host: codex\nuser_store_binding: none\n";
+        assert!(one_file_plan(path, Some(before), Some(added)).auto_applicable());
+        let reformatted = b"schema_version: 1\nprimary_host: 'codex'\nproject_kind: general\n";
+        assert!(one_file_plan(path, Some(before), Some(reformatted)).auto_applicable());
+        let changed = b"schema_version: 1\nproject_kind: general\nprimary_host: claude\n";
+        assert_eq!(
+            one_file_plan(path, Some(before), Some(changed))
+                .review_needs()
+                .protected,
+            vec![path.to_owned()]
+        );
+        let kind = b"schema_version: 1\nproject_kind: coding\nprimary_host: codex\n";
+        let mut migrated = one_file_plan(path, Some(before), Some(kind));
+        assert!(!migrated.auto_applicable());
+        migrated.normalized_fields = vec!["project_kind:general->coding".to_owned()];
+        assert!(migrated.auto_applicable());
+        // Approval files are protected for any change.
+        let approvals = ".hive/config/approved-skills.yml";
+        assert!(
+            !one_file_plan(approvals, Some(b"skills: []\n"), Some(b"skills: []\n# x\n"))
+                .auto_applicable()
+        );
     }
 
     fn snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {

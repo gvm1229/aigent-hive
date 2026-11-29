@@ -48,6 +48,23 @@ const PROTECTED: &[(&str, Protection)] = &[
     ),
 ];
 
+const ANSWERS_PATH: &str = ".hive/setup-answers.yml";
+
+/// Setup-answer keys that each declared migration in `normalized_fields` rewrites.
+fn migrated_answer_keys(normalized: &[String]) -> Vec<&'static str> {
+    let mut keys = Vec::new();
+    for field in normalized {
+        if field == "project_profile" {
+            keys.push("project_profile");
+        } else if field.starts_with("project_kind:") {
+            keys.extend(["project_kind", "preference_decisions"]);
+        } else if field == "project_skill_policy_version" || field == "selected_project_skills" {
+            keys.push("skills");
+        }
+    }
+    keys
+}
+
 /// The protection class of one project-relative path.
 pub(crate) fn protection_for(path: &str) -> Protection {
     if let Some((_, class)) = PROTECTED.iter().find(|(protected, _)| *protected == path) {
@@ -92,13 +109,43 @@ impl UpgradePlan {
             .collect()
     }
 
+    /// Whether the change to one protected path alters what the user answered or approved.
+    ///
+    /// `.hive/setup-answers.yml` is rewritten by Hive's own versioned migrations. A change that
+    /// keeps every existing value, only adds keys a newer schema defines, or touches only the keys
+    /// a declared migration in `normalized_fields` owns, is not a new answer; changing or removing
+    /// any other existing answer needs approval.
+    fn changes_user_content(&self, path: &str) -> bool {
+        if path != ANSWERS_PATH {
+            return true;
+        }
+        let parse = |bytes: Option<&[u8]>| {
+            bytes.and_then(|bytes| serde_yaml::from_slice::<serde_yaml::Mapping>(bytes).ok())
+        };
+        let before = parse(
+            self.expected_before
+                .get(path)
+                .and_then(|expected| expected.bytes.as_deref()),
+        );
+        let after = parse(self.final_files.get(path).and_then(Option::as_deref));
+        let (Some(before), Some(after)) = (before, after) else {
+            return true;
+        };
+        let migrated = migrated_answer_keys(&self.normalized_fields);
+        // A key the older file did not have is a schema addition with its default value.
+        before.iter().any(|(key, value)| {
+            after.get(key) != Some(value)
+                && !key.as_str().is_some_and(|key| migrated.contains(&key))
+        })
+    }
+
     /// Everything that keeps this plan from applying on its own.
     pub(crate) fn review_needs(&self) -> ReviewNeeds {
         ReviewNeeds {
             protected: self
                 .protection()
                 .into_iter()
-                .filter(|(_, class)| class.needs_approval())
+                .filter(|(path, class)| class.needs_approval() && self.changes_user_content(path))
                 .map(|(path, _)| path)
                 .collect(),
             overlapping: overlapping(&self.reports),

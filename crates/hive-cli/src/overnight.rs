@@ -338,8 +338,7 @@ fn status(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, Stri
         for path in entries.into_iter().take(MAX_RECEIPT_FILES) {
             let name = path
                 .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default();
+                .map_or_default(|name| name.to_string_lossy().into_owned());
             let checked =
                 read_explicit_file(&path, hive_core::host_receipt::MAX_HOST_RECEIPT_BYTES)
                     .map_err(|error| error.message().to_owned())

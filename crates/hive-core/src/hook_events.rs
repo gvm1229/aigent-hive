@@ -625,7 +625,7 @@ mod tests {
         // OV170-038: a stored 0.16.x record naming gemini still reads; no event is allowed.
         let stored: HookHost = serde_json::from_str("\"gemini\"").unwrap();
         assert_eq!(stored, HookHost::Gemini);
-        assert!(host_events(HookHost::Gemini).is_empty());
+        assert_eq!(host_events(HookHost::Gemini).len(), 0);
         assert!(allowed_event(HookHost::Gemini, "Stop").is_none());
     }
 
