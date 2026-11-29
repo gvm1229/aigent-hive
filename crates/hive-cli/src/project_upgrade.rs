@@ -3197,7 +3197,8 @@ fn protected_review_result(
             "protection_classes": plan.protection(),
             "protected_approval_digest": digest,
             "plan_digest": plan.plan_digest,
-            "auto_applicable": false
+            "auto_applicable": false,
+            "migration_guide": crate::migration::project_pointer("4.6")
         })),
     }
 }
@@ -5123,13 +5124,36 @@ mod tests {
             "{}",
             synced.message
         );
+        assert!(
+            synced.message.contains("hive migration guide"),
+            "{}",
+            synced.message
+        );
+        let synced_data = synced.data.unwrap();
         assert_eq!(
-            synced.data.unwrap()["moved_settings"]
-                .as_array()
-                .unwrap()
-                .len(),
+            synced_data["moved_settings"].as_array().unwrap().len(),
             originals.len()
         );
+        // OV170-052: the result points to the guide section that explains the move.
+        assert_eq!(synced_data["migration_guide"]["section"], "4.5");
+        assert_eq!(
+            synced_data["migration_guide"]["command"],
+            "hive migration guide"
+        );
+        let moved_notice = ProjectResult {
+            schema_version: 1,
+            action: "SyncProjectHarness",
+            status: "success",
+            exit_code: 0,
+            code: "hive.project-sync-recorded",
+            message: String::new(),
+            changed_paths: Vec::new(),
+            evidence: Vec::new(),
+            next_action: None,
+            data: Some(json!({"created": [], "moved_settings": synced_data["moved_settings"]})),
+        };
+        let (_, _, line) = sync::hook_notice(&moved_notice);
+        assert!(line.unwrap().contains("hive migration guide"));
         for (path, bytes) in &originals {
             assert!(!root.join(path).exists(), "{path} must be deleted");
             assert_eq!(
