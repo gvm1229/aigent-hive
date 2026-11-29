@@ -55,6 +55,7 @@ impl Roster {
             }
         }
         roster.ignore_terms_restricted_providers();
+        roster.fall_back_from_terms_restricted_selections()?;
         roster.validate()?;
         Ok(roster)
     }
@@ -76,6 +77,43 @@ impl Roster {
                 crate::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL
             ));
         }
+    }
+
+    /// Read a 0.16.x roster whose workspace or role still selects Antigravity or Gemini.
+    ///
+    /// Settings are read leniently and refused only when sending (OV170-038): the selection
+    /// falls back to the default provider with a notice, and the provider-specific model and
+    /// effort of that role are dropped because they named the restricted provider's models.
+    fn fall_back_from_terms_restricted_selections(&mut self) -> Result<(), String> {
+        let restricted = |provider: Option<&str>| {
+            provider.is_some_and(crate::automation_terms::is_terms_restricted)
+        };
+        if restricted(self.workspace.provider.as_deref()) {
+            let default = Self::defaults()?.workspace.provider;
+            self.notices.push(format!(
+                "roster.toml workspace provider {} is not used for automated work; using {} instead",
+                self.workspace.provider.as_deref().unwrap_or_default(),
+                default.as_deref().unwrap_or("the default provider")
+            ));
+            self.workspace.provider = default;
+        }
+        let fallback = self
+            .workspace
+            .provider
+            .clone()
+            .unwrap_or_else(|| "the workspace provider".to_owned());
+        for (name, role) in &mut self.roles {
+            if restricted(role.provider.as_deref()) {
+                self.notices.push(format!(
+                    "roster.toml role {name} selects {}, which is not used for automated work; using {fallback} with its default model",
+                    role.provider.as_deref().unwrap_or_default()
+                ));
+                role.provider = None;
+                role.model = None;
+                role.effort = None;
+            }
+        }
+        Ok(())
     }
 
     /// Embedded role defaults; legacy role files remain the initial source.
@@ -382,9 +420,23 @@ mod tests {
             "[roles.hive-routine-implementer]\nprovider='gemini'\nmodel='gemini-3-pro-preview'\neffort='high'\n",
             "[roles.hive-routine-implementer]\nprovider='antigravity'\n",
         ] {
+            // OV170-038: a 0.16.x roster still loads; the restricted selection falls back to
+            // the default provider with a notice, and sending to it is refused.
             fs::write(project.path().join(".hive/roster.toml"), text).unwrap();
+            let roster = Roster::load(user.path(), project.path()).unwrap();
+            assert!(
+                roster.notices.iter().any(|notice| notice.contains("not used for automated work")),
+                "{text}: {:?}",
+                roster.notices
+            );
+            let (provider, role) = roster.resolve("hive-routine-implementer").unwrap();
+            assert_eq!(provider, "codex");
+            assert_ne!(role.model.as_deref(), Some("gemini-3-pro-preview"));
+            roster.worker_profile("hive-routine-implementer").unwrap();
             assert_eq!(
-                Roster::load(user.path(), project.path()).unwrap_err(),
+                roster
+                    .resolve_named_for("hive-routine-implementer", "gemini")
+                    .unwrap_err(),
                 crate::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL
             );
         }

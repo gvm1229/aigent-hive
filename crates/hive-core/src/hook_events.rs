@@ -37,6 +37,10 @@ pub const MAX_LISTED_IDS: usize = 10;
 pub enum HookHost {
     Claude,
     Codex,
+    /// Retired 0.16.x host. Stored records that name it stay readable (OV170-038); `parse`
+    /// refuses it, no event is allowlisted for it and nothing is ever sent to it.
+    #[serde(alias = "antigravity")]
+    Gemini,
 }
 
 impl HookHost {
@@ -58,6 +62,7 @@ impl HookHost {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
+            Self::Gemini => "gemini",
         }
     }
 }
@@ -617,6 +622,11 @@ mod tests {
             );
         }
         assert!(HookHost::parse("other").is_err());
+        // OV170-038: a stored 0.16.x record naming gemini still reads; no event is allowed.
+        let stored: HookHost = serde_json::from_str("\"gemini\"").unwrap();
+        assert_eq!(stored, HookHost::Gemini);
+        assert!(host_events(HookHost::Gemini).is_empty());
+        assert!(allowed_event(HookHost::Gemini, "Stop").is_none());
     }
 
     #[test]

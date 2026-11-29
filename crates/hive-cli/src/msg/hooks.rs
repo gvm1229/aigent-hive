@@ -84,6 +84,7 @@ pub(super) fn config_path(host: HookHost) -> &'static str {
     match host {
         HookHost::Claude => ".claude/settings.local.json",
         HookHost::Codex => ".codex/hooks.json",
+        HookHost::Gemini => ".gemini/settings.json",
     }
 }
 
@@ -289,6 +290,11 @@ fn scope(context: &Context, options: &[(&str, &str)], action: &str) -> Result<Sc
         .map(|task| super::checked_id(task, "--task"))
         .transpose()?;
     let stop_shape = match (host, option(options, "--return")) {
+        (HookHost::Gemini, _) => {
+            return Err(MsgError::input(
+                hive_core::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL,
+            ))
+        }
         (HookHost::Claude, None | Some("context")) => Some(ReturnShape::StopContext),
         (HookHost::Claude, Some("block")) | (HookHost::Codex, None | Some("block")) => {
             Some(ReturnShape::StopBlock)
@@ -432,6 +438,11 @@ fn applied_next_action(host: HookHost, options: &[(&str, &str)]) -> Result<Strin
         HookHost::Codex => format!(
             "Trust this project in Codex when prompted, then verify the project hooks with: {status}"
         ),
+        HookHost::Gemini => {
+            return Err(MsgError::input(
+                hive_core::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL,
+            ))
+        }
         HookHost::Claude => format!(
             "If using Claude automatic mode, add a project permission rule for `Bash(hive msg:*)` in `.claude/settings.json`. A `Bash(codex exec:*)` rule would remove prompts for every Codex run, including unsafe flags; prefer approving each run. Then verify the hook record with: {status}"
         ),
