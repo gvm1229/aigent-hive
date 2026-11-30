@@ -1439,6 +1439,18 @@ pub(super) fn display_monitor<R: BufRead, W: Write>(
         &format!("확인한 감시 실행 상태: {state_ko}"),
         &format!("Observed monitor state: {state_en}"),
     )?;
+    if monitor["controller_state"] != "not-configured" {
+        terminal.say(
+            "사용량 보호 알림: Discord로만 전송, 창 없음",
+            "Usage-guard alerts: Discord only, no window",
+        )?;
+        if monitor["notice"]["undelivered"] == true {
+            terminal.say(
+                "Discord로 보내지 못한 사용량 보호 알림 있음. Discord 사용량 알림 설정 필요",
+                "A usage-guard alert did not reach Discord. Set up Discord usage notices",
+            )?;
+        }
+    }
     if monitor["controller_state"] == "running" {
         terminal.say(
             if monitor["monitoring_verified"] == true {

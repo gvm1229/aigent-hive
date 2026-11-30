@@ -45,6 +45,8 @@ fn summarize(status: &Value, stopped: bool) -> Value {
             "health":if state=="unverified" {json!("unverified")} else {status["sensor_health"].clone()}},
         "control":{"supported_on_this_os":status["automatic_control_available"],
             "compatibility":status["desktop_compatibility"]["state"],"connected":status["state"]["control_connected"]},
+        "notice":{"channel":"discord","window":false,
+            "undelivered":status["usage_guard_notice"]["undelivered"].is_object()},
         "sensor_queries":0
     })
 }

@@ -292,7 +292,7 @@ pub(super) fn question_title(id: &str, korean: bool) -> &'static str {
         "discord-environment" => ("Discord 환경 변수", "Discord variable"),
         "discord-privacy" => ("Discord 공개 범위", "Discord privacy"),
         "discord-fields" => ("Discord 항목", "Discord fields"),
-        "monitor-popup" => ("중단 알림 창", "Interruption notice"),
+        "monitor-popup" => ("중단 알림(Discord)", "Interruption notice (Discord)"),
         "project-name" => ("프로젝트 이름", "Project name"),
         "project-kind" => ("프로젝트 종류", "Project kind"),
         "project-host" => ("사용할 앱", "App"),

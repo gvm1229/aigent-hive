@@ -183,6 +183,18 @@ check in order.
   `hive msg prune apply --confirm <approval-digest> --target <project> --user-root <home>`.
   Undo with `hive msg prune restore --archive <archive-id> --target <project> --user-root <home>`.
 
+### 3.10 Usage-guard alerts move to Discord (OV170-053)
+
+- Automatic: `hive update` replaces the Windows usage-monitor scheduled task. The old
+  `powershell.exe -WindowStyle Hidden` action is removed by its exact saved form; the new
+  action starts the monitor with `conhost.exe --headless`, so no console window appears.
+- Hive no longer opens a notice window for the usage guard on any OS. Interruptions are sent as
+  Discord usage-guard notices. Check `hive usage monitor status --user-root <home>`: when
+  `usage_guard_notice.undelivered` is set, Discord is not configured or delivery failed.
+- If the user wants these alerts and Discord usage notices are off, tell the user and point
+  to `hive setup --scope user --section notifications`. Never ask for or print the webhook
+  URL; the setting holds only the name of the environment variable that contains it.
+
 ## Step 4. Project-level migrations
 
 Do these steps in each project that has a `.hive/` folder.

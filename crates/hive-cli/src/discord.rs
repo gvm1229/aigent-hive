@@ -530,6 +530,39 @@ pub(crate) fn notify_content(
     notify_payload_with_url(&url, &content_payload(content), deliver_https)
 }
 
+/// [`notify_content`] with an injected variable lookup and transport (OV170-053).
+///
+/// The usage monitor sends its usage-guard notices through this path so tests can use a fake
+/// sender. Production callers pass [`std::env::var`] and [`https_transport`].
+pub(crate) fn notify_content_with<R, F>(
+    enabled: bool,
+    webhook_url_env: Option<&str>,
+    content: &str,
+    resolve: R,
+    deliver: F,
+) -> NotificationOutcome
+where
+    R: FnOnce(&str) -> Option<String>,
+    F: FnMut(&str, &[u8]) -> Result<(), ()>,
+{
+    let Some(environment_name) = enabled.then_some(webhook_url_env).flatten() else {
+        return if enabled {
+            NotificationOutcome::MissingWebhookEnvironment
+        } else {
+            NotificationOutcome::Disabled
+        };
+    };
+    let Some(url) = resolve(environment_name) else {
+        return NotificationOutcome::MissingWebhookEnvironment;
+    };
+    notify_payload_with_url(&url, &content_payload(content), deliver)
+}
+
+/// The bounded HTTPS webhook transport used by every outbound notice.
+pub(crate) fn https_transport(url: &str, payload: &[u8]) -> Result<(), ()> {
+    deliver_https(url, payload)
+}
+
 fn content_payload(content: &str) -> DiscordPayload {
     DiscordPayload {
         content: content.chars().take(2000).collect(),

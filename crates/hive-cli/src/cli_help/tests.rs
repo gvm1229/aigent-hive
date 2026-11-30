@@ -159,7 +159,7 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     (&["update.rs", "update_activation.rs", "update_activation", "update_discovery.rs", "update_bridge"],
      &["update", "release"], &["--global", "--prefix", "--ignore-scripts", "--interaction"]),
     (&["usage_control.rs", "usage_control", "usage_install.rs", "usage_monitor.rs", "usage_monitor"],
-     &["usage"], &["--cask", "--incident", "--unknown"]),
+     &["usage"], &["--cask", "--headless", "--incident", "--unknown"]),
     (&["knowledge.rs", "knowledge", "knowledge_transfer.rs", "knowledge_scan.rs", "vector.rs",
        "vector_auth.rs", "vector_batch.rs", "vector_index.rs", "vector_query.rs"],
      &["knowledge", "source-wiki", "index"],

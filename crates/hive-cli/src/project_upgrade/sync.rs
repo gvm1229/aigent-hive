@@ -1155,6 +1155,28 @@ pub(super) fn session_line(target: &Path, result: &ProjectResult) -> Option<Stri
     }
 }
 
+/// A usage-guard notice Discord did not receive, named once per project (OV170-053).
+///
+/// Hive no longer opens a window for the usage guard; without Discord the notice waits in the
+/// user's monitor state and this hook line tells the session about it.
+fn usage_guard_line(target: &Path) -> Option<String> {
+    let user_root = crate::user_install::resolve_user_root_path().ok()?;
+    let ko = crate::human_output::language() == crate::user_setup::InterfaceLanguage::Ko;
+    let (key, line) = crate::usage_monitor::undelivered_notice_line(&user_root, ko)?;
+    if shown_notices(target).contains(&key) {
+        return None;
+    }
+    remember_notice(target, &key);
+    Some(line)
+}
+
+fn hook_line(target: &Path, result: &ProjectResult) -> Option<String> {
+    match (session_line(target, result), usage_guard_line(target)) {
+        (Some(project), Some(usage)) => Some(format!("{project}\n{usage}")),
+        (project, usage) => project.or(usage),
+    }
+}
+
 pub(super) fn run(arguments: &[String]) -> ExitCode {
     let mut parsed = match parse(arguments) {
         Ok(parsed) => parsed,
@@ -1204,7 +1226,7 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
         }
         // Hooks never block a session: the line is the whole output.
         Hook::Claude => {
-            if let Some(line) = session_line(&parsed.target, &result) {
+            if let Some(line) = hook_line(&parsed.target, &result) {
                 println!(
                     "{}",
                     json!({"systemMessage": line, "hookSpecificOutput": {
@@ -1214,7 +1236,7 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
             ExitCode::SUCCESS
         }
         Hook::Codex => {
-            if let Some(line) = session_line(&parsed.target, &result) {
+            if let Some(line) = hook_line(&parsed.target, &result) {
                 println!("{line}");
             }
             ExitCode::SUCCESS
