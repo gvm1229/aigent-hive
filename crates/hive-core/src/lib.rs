@@ -24,6 +24,7 @@ pub mod mediation;
 pub mod native_workflow;
 pub mod orchestration;
 pub mod overnight;
+pub mod overnight_decision;
 pub mod policy;
 pub mod preferences;
 pub mod project_profile;
