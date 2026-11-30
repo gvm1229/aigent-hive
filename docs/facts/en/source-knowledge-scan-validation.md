@@ -9,7 +9,7 @@ summary: "Candidate and apply share credential validation, and scan provenance e
 tags: [knowledge, scan, source, v0-9-4, validation]
 aliases: ["Reviewed source import", "Scan validation parity"]
 sources:
-  - "repo:crates/hive-cli/src/knowledge.rs#sha256:f8fdc1149a7b82936011ef47dc70816618df2afe83b531a2cc3f92079b2ea7d7"
+  - "repo:crates/hive-cli/src/knowledge.rs#sha256:43a3b4a3b5cce0a68840e2cc0a35674e09122c8a772ee63c85b97ee0a2fd5f9e"
   - "repo:crates/hive-wiki/src/store.rs#sha256:5b3bc23d06794f76d40f879644e621a8132f5c177f052c2e314205cd7e5c80bd"
 links: [knowledge-cross-project-access, knowledge-portability-scan, source-development]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
