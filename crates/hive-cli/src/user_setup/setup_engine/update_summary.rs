@@ -117,6 +117,9 @@ pub(super) fn complete(
         prior_version,
         saved.selected_hosts.first().map(|host| host.as_str()),
     ) {
+        // An older `hive update` prints only known data keys; see `LEGACY_PRINTER_KEY`.
+        data[crate::migration::LEGACY_PRINTER_KEY] =
+            json!(crate::migration::pointer_sentence(&pointer));
         data["migration_guide"] = pointer;
     }
     let path = root.to_string_lossy();
@@ -156,6 +159,7 @@ mod tests {
         .unwrap();
         let data = result.data.unwrap();
         assert!(data.get("migration_guide").is_none());
+        assert!(data.get("message").is_none());
         assert_eq!(data["settings_changes"]["changed_keys"], json!([]));
         assert_eq!(data["recovered"], true);
         assert_eq!(data["monitor_review"]["withdrawn"], true);
@@ -183,11 +187,53 @@ mod tests {
             "hive migration guide --from 0.16.1"
         );
         assert_eq!(data["migration_guide"]["version"], "0.17.0");
+        assert!(data["message"]
+            .as_str()
+            .is_some_and(|text| text.contains("hive migration guide --from 0.16.1")));
         // A fresh install has no earlier record and needs no pointer.
         let mut fresh =
             super::super::interactive::pending(user_setup::InterfaceLanguage::Ko, "test");
         complete(root.path(), None, None, &saved, &mut fresh).unwrap();
         assert!(fresh.data.unwrap().get("migration_guide").is_none());
+    }
+
+    /// A 0.16.1 `hive update` copies the new completion's `data` into its own result, keeps its
+    /// fixed `hive.update-complete` sentence and prints only the `data` keys it knows. The pointer
+    /// must survive that printer (the shared generic field list is unchanged since 0.16.1).
+    #[test]
+    fn a_0_16_1_printer_still_shows_the_migration_guide_pointer() {
+        let root = tempfile::tempdir().unwrap();
+        let answers = super::super::default_answers(Some(user_setup::InterfaceLanguage::Ko));
+        let saved =
+            user_setup::parse_and_validate_installed_config(&serde_json::to_vec(&answers).unwrap())
+                .unwrap();
+        let mut completion =
+            super::super::interactive::pending(user_setup::InterfaceLanguage::Ko, "test");
+        completion.status = "success";
+        completion.exit_code = 0;
+        completion.code = "hive.user-update-complete";
+        complete(root.path(), None, Some("0.16.1"), &saved, &mut completion).unwrap();
+        let mut data = completion.data.clone().unwrap();
+        data["from_version"] = json!("0.16.1");
+        data["to_version"] = json!(env!("CARGO_PKG_VERSION"));
+        data["outcome"] = json!("installed");
+        data["completion"] = serde_json::to_value(&completion).unwrap();
+        let legacy = json!({
+            "schema_version":1,"action":"UpdateHiveUser","status":"success","exit_code":0,
+            "code":"hive.update-complete","message":completion.message,
+            "changed_paths":completion.changed_paths,"evidence":[],
+            "next_action":completion.next_action,"data":data,
+        });
+        for language in [
+            user_setup::InterfaceLanguage::Ko,
+            user_setup::InterfaceLanguage::En,
+        ] {
+            let text = crate::human_output::render(&legacy, language, "update");
+            assert!(
+                text.contains("hive migration guide --from 0.16.1"),
+                "{text}"
+            );
+        }
     }
 
     #[test]

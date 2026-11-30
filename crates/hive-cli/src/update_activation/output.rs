@@ -186,6 +186,10 @@ pub(super) fn finished(
         .and_then(|report| report.data.clone())
         .filter(serde_json::Value::is_object)
         .unwrap_or_else(|| json!({}));
+    // The pointer copy exists for older printers; this program prints `migration_guide` once.
+    if let Some(fields) = data.as_object_mut() {
+        fields.remove(crate::migration::LEGACY_PRINTER_KEY);
+    }
     data["interface_language"] = json!(if language == Language::Ko { "ko" } else { "en" });
     data["from_version"] = json!(core.from_version);
     data["to_version"] = json!(core.to_version);
@@ -375,6 +379,44 @@ mod tests {
         assert!(!guidance(&result)
             .iter()
             .any(|line| line.contains("migration guide")));
+    }
+
+    #[test]
+    fn this_program_names_the_migration_guide_once() {
+        let pointer = crate::migration::pointer(Some("0.16.1"), Some("claude")).unwrap();
+        let completion: Report = serde_json::from_value(json!({
+            "action":"UpdateHiveUser","status":"success","exit_code":0,
+            "code":"hive.user-update-complete","message":"done","next_action":null,
+            "data":{"interface_language":"ko","selected_hosts":["claude"],
+                "message":crate::migration::pointer_sentence(&pointer),"migration_guide":pointer}
+        }))
+        .unwrap();
+        let core = CoreUpdate {
+            from_version: Some("0.16.1".into()),
+            status: "verified",
+            ..CoreUpdate::default()
+        };
+        let result = finished(
+            Ok(FlowOutcome::Installed),
+            Some(&completion),
+            Language::Ko,
+            &core,
+        );
+        let data = result.data.as_ref().unwrap();
+        assert!(data.get(crate::migration::LEGACY_PRINTER_KEY).is_none());
+        assert!(data["migration_guide"].is_object());
+        let mut text = guidance(&result).join("\n");
+        text.push('\n');
+        text.push_str(&crate::human_output::render(
+            &serde_json::to_value(&result).unwrap(),
+            crate::user_setup::InterfaceLanguage::Ko,
+            "update",
+        ));
+        assert_eq!(
+            text.matches("hive migration guide --from 0.16.1").count(),
+            1,
+            "{text}"
+        );
     }
 
     #[test]
