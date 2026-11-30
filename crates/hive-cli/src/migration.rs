@@ -18,6 +18,11 @@ pub(crate) const GUIDE: &str = include_str!("../../../harness/release/0.17.0/mig
 pub(crate) const PLUGIN_GUIDE_RELATIVE: &str = "docs/migrations/0.17.0.md";
 /// The command that prints the guide.
 pub(crate) const GUIDE_COMMAND: &str = "hive migration guide";
+/// The update completion `data` key that carries the pointer sentence for an older `hive update`.
+/// A 0.16.x program renders the new program's completion with its own printer: it shows a fixed
+/// sentence instead of `message`, drops `migration_guide`, and lists only known `data` keys.
+/// `message` is one of those keys (shown as "안내"/"Information"). This program removes it again.
+pub(crate) const LEGACY_PRINTER_KEY: &str = "message";
 const MIGRATION_TABLE: &str = include_str!("../../../harness/release/0.17.0/migration-table.json");
 const HOSTS: [&str; 3] = ["codex", "claude", "antigravity"];
 const USAGE: &str = "\

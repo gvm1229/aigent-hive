@@ -186,6 +186,10 @@ pub(super) fn finished(
         .and_then(|report| report.data.clone())
         .filter(serde_json::Value::is_object)
         .unwrap_or_else(|| json!({}));
+    // The pointer copy exists for older printers; this program prints `migration_guide` once.
+    if let Some(fields) = data.as_object_mut() {
+        fields.remove(crate::migration::LEGACY_PRINTER_KEY);
+    }
     data["interface_language"] = json!(if language == Language::Ko { "ko" } else { "en" });
     data["from_version"] = json!(core.from_version);
     data["to_version"] = json!(core.to_version);
@@ -312,7 +316,22 @@ pub(super) fn guidance(result: &ActionResult) -> Vec<String> {
             format!("Observed monitor state: {state}")
         });
     }
+    lines.extend(control_warning(data, ko));
     lines
+}
+
+/// One-time warning when monitoring works but the Codex app cannot be stopped.
+fn control_warning(data: &serde_json::Value, ko: bool) -> Option<String> {
+    (data["monitor_state"]["control_warning"].is_string()
+        || data["monitor_upgrade"]["health"]["control_verified"] == false)
+        .then(|| {
+            if ko {
+                "경고: 사용량 감시는 동작하지만 Codex 앱과 연결되지 않아 자동 중지는 쓸 수 없습니다. 상태 확인: hive usage monitor status"
+            } else {
+                "Warning: usage monitoring works, but automatic stop is unavailable because the Codex app is not connected. Check: hive usage monitor status"
+            }
+            .to_owned()
+        })
 }
 
 #[cfg(test)]
@@ -375,6 +394,44 @@ mod tests {
         assert!(!guidance(&result)
             .iter()
             .any(|line| line.contains("migration guide")));
+    }
+
+    #[test]
+    fn this_program_names_the_migration_guide_once() {
+        let pointer = crate::migration::pointer(Some("0.16.1"), Some("claude")).unwrap();
+        let completion: Report = serde_json::from_value(json!({
+            "action":"UpdateHiveUser","status":"success","exit_code":0,
+            "code":"hive.user-update-complete","message":"done","next_action":null,
+            "data":{"interface_language":"ko","selected_hosts":["claude"],
+                "message":crate::migration::pointer_sentence(&pointer),"migration_guide":pointer}
+        }))
+        .unwrap();
+        let core = CoreUpdate {
+            from_version: Some("0.16.1".into()),
+            status: "verified",
+            ..CoreUpdate::default()
+        };
+        let result = finished(
+            Ok(FlowOutcome::Installed),
+            Some(&completion),
+            Language::Ko,
+            &core,
+        );
+        let data = result.data.as_ref().unwrap();
+        assert!(data.get(crate::migration::LEGACY_PRINTER_KEY).is_none());
+        assert!(data["migration_guide"].is_object());
+        let mut text = guidance(&result).join("\n");
+        text.push('\n');
+        text.push_str(&crate::human_output::render(
+            &serde_json::to_value(&result).unwrap(),
+            crate::user_setup::InterfaceLanguage::Ko,
+            "update",
+        ));
+        assert_eq!(
+            text.matches("hive migration guide --from 0.16.1").count(),
+            1,
+            "{text}"
+        );
     }
 
     #[test]
@@ -453,6 +510,39 @@ mod tests {
         assert_eq!(data["to_version"], "0.14.0-test.1");
         assert_eq!(data["monitor_state"]["controller_state"], "stopped");
         assert!(data["effective_usage_policy"].is_null());
+    }
+
+    #[test]
+    fn unavailable_desktop_control_is_a_visible_warning_not_a_failure() {
+        for (language, marker) in [
+            ("ko", "자동 중지는 쓸 수 없습니다"),
+            ("en", "automatic stop is unavailable"),
+        ] {
+            for data in [
+                json!({"interface_language":language,"monitor_state":{"controller_state":"running",
+                    "control_warning":"automatic-stop-control-unavailable"}}),
+                json!({"interface_language":language,"monitor_upgrade":{"health":{
+                    "state":"observing-control-unavailable","control_verified":false}}}),
+            ] {
+                let mut result = result("success", "test", 0, "done".into());
+                result.data = Some(data);
+                assert!(guidance(&result)
+                    .join(
+                        "
+"
+                    )
+                    .contains(marker));
+            }
+            let mut result = result("success", "test", 0, "done".into());
+            result.data = Some(json!({"interface_language":language,
+                "monitor_state":{"controller_state":"running","control_warning":null}}));
+            assert!(!guidance(&result)
+                .join(
+                    "
+"
+                )
+                .contains(marker));
+        }
     }
 
     #[test]

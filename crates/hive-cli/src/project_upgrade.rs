@@ -47,6 +47,7 @@ mod skill_merge;
 mod store;
 mod sync;
 pub(crate) use reconfiguration::prepare as prepare_reconfiguration;
+pub(crate) use registry::registration as project_registration;
 use skill_merge::SkillMergeRequest;
 const CLAIMED_JOURNAL_LOCATOR_MARKER: &str = "; claimed journal retained at ";
 
