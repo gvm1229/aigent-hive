@@ -1,6 +1,6 @@
 //! Quiesce the exact owned controller before changing configuration reader formats.
 use super::{
-    error, load, lock, monitor_root_path, monitor_task_name, now, task_launcher, task_request,
+    error, load, lock, monitor_root_path, monitor_task_name, now, owned_launcher, task_request,
     upgrade, write, Configuration, CONFIG,
 };
 use crate::run::{AdapterError, PinnedTarget};
@@ -56,7 +56,10 @@ fn authenticated_config(root: &PinnedTarget) -> Result<Option<Configuration>, Ad
         .strip_prefix("usage monitor run --user-root \"")
         .and_then(|text| text.strip_suffix("\" --output json"))
         .ok_or_else(|| error("invalid saved monitor arguments"))?;
-    if config.launcher.is_some() && config.launcher != task_launcher(&config.executable, root_text)
+    if config
+        .launcher
+        .as_ref()
+        .is_some_and(|launcher| !owned_launcher(launcher, &config.executable, root_text))
     {
         return Err(error("saved monitor launcher is not a Hive action"));
     }

@@ -1,6 +1,6 @@
 use crate::run::AdapterError;
 use base64::Engine;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -9,9 +9,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub(super) const SCRIPT: &str = include_str!("windows.ps1");
-const NOTICE: &str = include_str!("notice.ps1");
-const LOGO: &[u8] =
-    include_bytes!("../../../../harness/plugins/aigent-hive/assets/hive-logo-plugin.png");
 
 pub(super) fn command(script: &str) -> Result<Command, AdapterError> {
     command_scoped(script, None)
@@ -192,67 +189,12 @@ fn call_inner(request: &Value, timeout: Duration) -> Result<Value, AdapterError>
     }
 }
 
-pub(super) fn notify(
-    reason: &str,
-    success: bool,
-    incident: &str,
-    root: &Path,
-) -> mpsc::Receiver<bool> {
-    let message = notification_message(reason, success);
-    let root = root.to_path_buf();
-    let incident = incident.to_owned();
-    let reason = reason.to_owned();
-    // The separate UI must never delay interruption or the controller heartbeat.
-    let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        let delivered = (|| {
-            let mut child = command(NOTICE).ok()?.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
-            let request = json!({"operation":"notify","message":message,"reason":reason,"user_root":root,"incident":incident,"detected_at":super::now(),
-                "logo_png_base64":base64::engine::general_purpose::STANDARD.encode(LOGO)});
-            child.stdin.take()?.write_all(&serde_json::to_vec(&request).ok()?).ok()?;
-            let stdout = child.stdout.take()?;
-            let (send, ready) = mpsc::channel();
-            thread::spawn(move || {
-                use std::io::BufRead;
-                let mut line = String::new();
-                let _ = std::io::BufReader::new(stdout).take(1024).read_line(&mut line);
-                let _ = send.send(line.contains("notified"));
-            });
-            if ready.recv_timeout(Duration::from_secs(5)).ok() == Some(true) { Some(()) }
-            else { let _ = child.kill(); let _ = child.wait(); None }
-        })().is_some();
-        let _ = tx.send(delivered);
-    });
-    rx
-}
-
-fn notification_message(reason: &str, success: bool) -> &'static str {
-    if !success && reason == "usage-threshold" {
-        "설정한 사용량 하한에 도달하여 해당 Codex 작업의 중단을 요청했습니다. 앱은 유지되며, 실제 중단 확인 상태는 안내 창에 표시됩니다."
-    } else if success && reason == "usage-threshold" {
-        "설정한 사용량 하한에 도달하여 해당 Codex 작업을 중단했습니다. Codex에서 직접 재개할 수 있습니다."
-    } else if !success && reason == "sensor-unresponsive" {
-        "사용량 감지기가 60초 동안 응답하지 않아 사용량 한도 보호를 우선해 작업 중단을 요청했습니다. 앱은 유지되며, 중단 확인 상태는 이 창에 표시됩니다."
-    } else if !success && reason == "usage-reset" {
-        "사용량 초기화를 감지하여 새 할당량 보호를 위해 Codex 작업 중단을 요청했습니다. 앱은 유지되며, 확인 상태는 안내 창에 표시됩니다."
-    } else if !success {
-        "사용량 보호를 위해 작업 중단을 요청했습니다. 앱은 유지되며, 중단 확인 상태는 이 창에 표시됩니다."
-    } else if reason == "sensor-unresponsive" {
-        "사용량 감지기가 60초 동안 응답하지 않아, 사용량 한도 보호를 우선하여 Codex 작업을 중단했습니다."
-    } else if reason == "usage-reset" {
-        "사용량 초기화를 감지하여 새 할당량 보호를 위해 Codex 작업을 중단했습니다."
-    } else {
-        "사용량 감시기 상태 오류로 사용량 한도 보호를 우선하여 Codex 작업을 중단했습니다."
-    }
-}
-
 fn failure(message: &str) -> AdapterError {
     AdapterError::Safety(message.to_owned())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::notification_message;
     #[cfg(windows)]
     #[test]
     fn fixed_source_larger_than_the_windows_argument_limit_launches_without_truncation() {
@@ -264,39 +206,17 @@ mod tests {
         assert!(output.status.success());
         assert_eq!(output.stdout, b"payload-ok");
     }
-    #[test]
-    fn usage_monitor_unresponsive_notice_explains_protection_even_if_stop_is_unverified() {
-        for stopped in [true, false] {
-            let text = notification_message("sensor-unresponsive", stopped);
-            assert!(text.contains("60초"));
-            assert!(text.contains("사용량 한도 보호"));
-            assert_eq!(text.contains("중단했습니다"), stopped);
-        }
-    }
 
     #[test]
-    fn notice_has_its_own_bounded_windows_launch_payload() {
+    fn adapter_helpers_are_windowless_and_no_notice_window_remains() {
+        let source = include_str!("platform.rs");
+        // Helper consoles use CREATE_NO_WINDOW; the notice window of 0.16.x and earlier is gone.
+        assert!(source.contains(concat!("0x0800", "_0000")));
+        for removed in [concat!("notice", ".ps1"), concat!("fn ", "notify(")] {
+            assert!(!source.contains(removed), "{removed}");
+        }
         if cfg!(windows) {
             assert!(super::command(super::SCRIPT).is_ok());
-            assert!(super::command(super::NOTICE).is_ok());
-        }
-    }
-
-    #[test]
-    fn reset_notice_names_the_cause_without_claiming_unconfirmed_success() {
-        let text = notification_message("usage-reset", false);
-        assert!(text.contains("사용량 초기화"));
-        assert!(text.contains("중단을 요청"));
-        assert!(!text.contains("중단했습니다"));
-    }
-
-    #[test]
-    fn threshold_fallback_names_the_floor_without_inventing_a_monitor_fault() {
-        for stopped in [false, true] {
-            let text = notification_message("usage-threshold", stopped);
-            assert!(text.contains("하한"));
-            assert!(!text.contains("오류"));
-            assert_eq!(text.contains("중단했습니다"), stopped);
         }
     }
 }
