@@ -10,10 +10,10 @@ tags: [bootstrap, communication, onboarding]
 aliases: ["사용자 맥락", "사용자 프로필"]
 sources:
   - "repo:README.md#sha256:1931d6cd4aa432347e6b08d9caed505ee5a0c684398a08e4f9c710ed514e79d0"
-  - "repo:crates/hive-cli/src/user_setup.rs#sha256:9c90cefbfec20280f25de04bcc274034a2c85a09c09a93326425c9f341012b7f"
+  - "repo:crates/hive-cli/src/user_setup.rs#sha256:8cdc12cd7b9a2dbbd018d9ca7764a253c7e9c3263b3d5088000ce49777b6c3d2"
   - "repo:harness/skills/user-setup/SKILL.md#sha256:005f05fa4631834f57fd4e8524e51a839d030e88ad1cf193c831a176fce03848"
   - "repo:harness/user-setup/catalog.yml#sha256:e1827279bb1021ca44a14d543d733b142be8c3a11462893a10405f0d683cf7f0"
-  - "repo:schemas/user-setup.schema.json#sha256:349ae632c773b1079c3f480b76b5988ad5568f17154f59d9de1fae0f9f2c3c1f"
+  - "repo:schemas/user-setup.schema.json#sha256:9daf0801ce63ac25fa2001997697d4819c1ff54f6658a9399c2d916230a10232"
 links: [global-onboarding, language-consistency]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active
