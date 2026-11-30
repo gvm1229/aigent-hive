@@ -42,7 +42,7 @@ python3 scripts/test-artifacts.py run --purpose '다른 운영체제의 여러 �
 ## 3. 결과 기록과 병합
 
 - 결과 파일: `docs/research/overhaul/OV170-test5-macos.md`. 기록 항목은 macOS 버전, 칩(arm64·Intel), 실행 명령, 종료 코드, `receipt.json` 요약, 통과·실패 판정, 증명 범위(Windows→macOS 지식 이전 복원)와 미증명 범위
-- 기록 커밋을 `build/0.17.0-test.5`에 푸시. 문서만 바뀌므로 제품 지문(`product_tree_sha256`)은 그대로. 확인 명령 `python3 scripts/check-test-release-gate.py`
+- 기록 커밋을 `build/0.17.0-test.5`에 푸시. 문서만 바뀌므로 제품 지문(`product_tree_sha256`)은 그대로. 확인 명령 `python3 scripts/check-test-release-gate.py --product-version 0.17.0 --package-version 0.17.0-test.5 --output json`, 기대값 `"status": "authorized"`(2026-12-01 Windows에서 head `6e5b6669` 기준 확인)
 - 병합: 기록 커밋의 CI가 모두 통과하면 `gh pr merge 144 --repo gvm1229/aigent-hive --merge`. "Protected merge gate"가 macOS 러너 미배정으로만 실패하고 Mac 직접 시험이 통과했으면 실패 작업만 재실행(`gh run rerun <run-id> --failed`) 뒤 병합. 다른 검사 실패가 섞여 있으면 병합 중단 후 원인 수정
 
 ## 4. test.5 게시
