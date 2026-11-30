@@ -3,6 +3,7 @@
 ## Temporary Worktree and Clone Lifecycle
 
 - Maintainer sessions may create as many temporary worktrees as the job needs for parallel or isolated work; this replaces the convenience/sequential-work restrictions (maintainer, 2026-11-12).
+- Spawning several writing agents defaults to one temporary worktree, branch and build output directory per agent; see `06-session-coordination.md` (maintainer, 2026-11-30).
 - A temporary worktree or clean-context clone isolates an authorized branch, protected-target PR or exact-ref qualification; it does not replace ordinary commit splitting or grant branch authority.
 - Before creation, record exact absolute path, branch/detached ref, purpose, owner and removal boundary in the active-session manifest.
 - After work merges or ends, verify reachability and required pushes, then run `git worktree remove <exact-path>`, delete its merged branch locally and on origin, run `git worktree prune`, and inspect `git worktree list --porcelain`; leave no owned temporary worktree at closure (maintainer, 2026-11-12).
