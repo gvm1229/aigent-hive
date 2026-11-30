@@ -3,8 +3,9 @@
 //! Rule 1: a session that starts in the user home folder itself keeps every new item of the
 //! task in `~/hive-workspace/<YYYY-MM-DD>-<short-name>/`. Rule 2: any other folder asks once
 //! whether to use `<folder>/hive-workspace/`, and the answer is kept per folder in
-//! `~/.hive/config/folder-workspaces.toml`. A folder with `.hive/` in it or above it is a
-//! project and is never asked; the home folder's own `~/.hive/` does not count.
+//! `~/.hive/config/folder-workspaces.toml`. A folder with `.hive/` or the Hive source marker
+//! `hive-source.json` in it or above it is a project and is never asked; the home folder's own
+//! `~/.hive/` does not count.
 //!
 //! The functions here only read the file system. Callers own every write.
 
@@ -360,15 +361,37 @@ pub fn folder_key(folder: &Path) -> String {
         .into_owned()
 }
 
-/// Nearest folder at or above `cwd` with a `.hive/` folder, never the home folder itself.
+/// Largest Hive source marker read while deciding the workspace rule.
+const MAX_SOURCE_MARKER_BYTES: u64 = 4096;
+
+/// Nearest folder at or above `cwd` with a `.hive/` folder or the Hive source marker
+/// (`hive-source.json`), never the home folder itself.
 #[must_use]
 pub fn hive_project_root(cwd: &Path, home: &Path) -> Option<PathBuf> {
     let start = fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
     start
         .ancestors()
         .filter(|folder| !same_folder(folder, home))
-        .find(|folder| fs::symlink_metadata(folder.join(".hive")).is_ok_and(|meta| meta.is_dir()))
+        .find(|folder| {
+            fs::symlink_metadata(folder.join(".hive")).is_ok_and(|meta| meta.is_dir())
+                || is_hive_source_root(folder)
+        })
         .map(Path::to_path_buf)
+}
+
+/// `folder` holds a regular `hive-source.json` whose `kind` names the Hive source workspace.
+fn is_hive_source_root(folder: &Path) -> bool {
+    let marker = folder.join(crate::SOURCE_MARKER_FILE);
+    let Ok(metadata) = fs::symlink_metadata(&marker) else {
+        return false;
+    };
+    if !metadata.is_file() || metadata.len() > MAX_SOURCE_MARKER_BYTES {
+        return false;
+    }
+    fs::read(&marker)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .is_some_and(|value| value["kind"] == "aigent-hive-source-workspace")
 }
 
 fn inside_workspace(cwd: &Path) -> bool {
@@ -384,9 +407,10 @@ fn inside_workspace(cwd: &Path) -> bool {
 pub enum Decision {
     /// Rule 1: the home folder itself. Use `~/hive-workspace/` without asking.
     Home,
-    /// A `.hive/` project: work in place, never ask, never make a workspace folder.
+    /// A `.hive/` project or the Hive source workspace: work in place, never ask, never make a
+    /// workspace folder.
     HiveProject {
-        /// Folder that holds `.hive/`.
+        /// Folder that holds `.hive/` or `hive-source.json`.
         root: PathBuf,
     },
     /// Already inside a `hive-workspace` folder: work in place.
@@ -795,6 +819,42 @@ mod tests {
         let inside = home.join("hive-workspace/2026-11-29-x");
         fs::create_dir_all(&inside).unwrap();
         assert_eq!(decide(&inside, &home, &none), Decision::InsideWorkspace);
+    }
+
+    #[test]
+    fn hive_source_workspace_is_a_project_but_other_markers_are_not() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        let source = home.join("code/aigent-hive");
+        let fake = home.join("code/fake");
+        fs::create_dir_all(home.join(".hive/config")).unwrap();
+        fs::create_dir_all(source.join("crates/deep")).unwrap();
+        fs::create_dir_all(&fake).unwrap();
+        fs::write(
+            source.join(crate::SOURCE_MARKER_FILE),
+            br#"{"schema_version":1,"kind":"aigent-hive-source-workspace","consumer_setup_allowed":false}"#,
+        )
+        .unwrap();
+        fs::write(fake.join(crate::SOURCE_MARKER_FILE), b"{}").unwrap();
+        let none = FolderChoices::new();
+        let real_source = fs::canonicalize(&source).unwrap();
+        for folder in [&source, &source.join("crates/deep")] {
+            assert_eq!(
+                decide(folder, &home, &none),
+                Decision::HiveProject {
+                    root: real_source.clone()
+                }
+            );
+        }
+        // A marker without the source kind is not the Hive source workspace.
+        assert!(matches!(decide(&fake, &home, &none), Decision::Ask { .. }));
+        // A marker in the home folder itself does not make its subfolders a project.
+        fs::write(
+            home.join(crate::SOURCE_MARKER_FILE),
+            br#"{"kind":"aigent-hive-source-workspace"}"#,
+        )
+        .unwrap();
+        assert!(matches!(decide(&fake, &home, &none), Decision::Ask { .. }));
     }
 
     #[test]
