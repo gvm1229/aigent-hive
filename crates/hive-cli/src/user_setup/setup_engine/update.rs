@@ -188,7 +188,7 @@ fn complete_bound<R: BufRead, W: Write>(
     }
     let mut snapshot = store.load()?;
     if mode != InteractionMode::NeedsInput
-        && retire_stale_monitor_preview(
+        && retire_unresumable(
             &root,
             &cap,
             &store,
@@ -258,6 +258,62 @@ fn complete_bound<R: BufRead, W: Write>(
         (before.as_ref(), prior_version.as_deref()),
         application,
     )
+}
+
+/// Retire interrupted progress that the current executable could never finish.
+fn retire_unresumable(
+    root: &Path,
+    cap: &cap_std::fs::Dir,
+    store: &ProgressStore,
+    snapshot: &ProgressSnapshot,
+    existing: Option<&[u8]>,
+    lease: bool,
+) -> Result<bool, SetupError> {
+    if retire_stale_monitor_preview(root, cap, store, snapshot, existing, lease)? {
+        return Ok(true);
+    }
+    // Only with valid saved settings: the fresh update applies them again.
+    if existing.is_none() {
+        return Ok(false);
+    }
+    retire_other_catalog_progress(cap, store, &store.load()?, lease)
+}
+
+/// An interrupted update recorded by an earlier product binds that product's question catalog.
+/// The new executable can neither resume it (`setup recovery inputs changed`) nor discard it (a
+/// confirmed setup must be resumed), so the user would be stuck forever. Retire it as a
+/// recoverable failure and keep the saved settings exactly as they are: they already passed
+/// validation, and the fresh update applies them again with the current catalog.
+fn retire_other_catalog_progress(
+    cap: &cap_std::fs::Dir,
+    store: &ProgressStore,
+    snapshot: &ProgressSnapshot,
+    lease: bool,
+) -> Result<bool, SetupError> {
+    let stale = |snapshot: &ProgressSnapshot| {
+        snapshot.progress.as_ref().is_some_and(|progress| {
+            matches!(
+                progress.phase,
+                ProgressPhase::Applying | ProgressPhase::RecoverableFailure
+            ) && !store.questions_match(progress)
+        })
+    };
+    if !stale(snapshot) {
+        return Ok(false);
+    }
+    let _lease = if lease {
+        Some(crate::user_install::lock_user_setup(cap).map_err(SetupError::Conflict)?)
+    } else {
+        None
+    };
+    // Recheck under the lease: another process may have advanced the operation meanwhile.
+    let snapshot = store.load()?;
+    if !stale(&snapshot) {
+        return Ok(false);
+    }
+    store.record_retired_failure(snapshot.progress.as_ref().expect("stale progress"))?;
+    store.clear(&snapshot)?;
+    Ok(true)
 }
 
 /// An interrupted update that never checkpointed settings can bind a monitor choice that no
@@ -661,6 +717,51 @@ mod tests {
             fresh.legacy_migration.unwrap().monitor_choice,
             crate::usage_monitor::inspect_saved_choice(root.path()).unwrap()
         );
+    }
+
+    #[test]
+    fn update_retires_progress_bound_to_an_earlier_question_catalog() {
+        let root = tempfile::tempdir().unwrap();
+        let config = existing();
+        let path = root.path().join(user_setup::USER_SETUP_RELATIVE);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let original = user_setup::canonical_config(&config).unwrap();
+        std::fs::write(&path, &original).unwrap();
+        // The earlier product saved progress and its lifecycle intent with its own catalog.
+        let earlier = ProgressStore::open(root.path(), None)
+            .unwrap()
+            .with_catalog_digest(hive_core::sha256_digest(b"earlier product catalog"));
+        let mut progress = legacy::transition_progress(root.path(), &earlier, &config).unwrap();
+        progress.phase = ProgressPhase::Applying;
+        progress
+            .answered_questions
+            .insert("usage-enforcement".into(), 1);
+        earlier.save(&earlier.load().unwrap(), &progress).unwrap();
+        earlier.record_applying(&progress).unwrap();
+
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let cap = crate::user_install::open_user_root_for_setup(root.path()).unwrap();
+        assert!(!store.questions_match(store.load().unwrap().progress.as_ref().unwrap()));
+
+        assert!(retire_other_catalog_progress(&cap, &store, &store.load().unwrap(), true).unwrap());
+
+        assert!(store.load().unwrap().progress.is_none());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        let receipt: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(root.path().join(format!(
+                ".hive/history/lifecycle/{}.json",
+                progress.operation_id
+            )))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(receipt["phase"], "recoverable-failure");
+        // Current-catalog progress is never retired by this rule.
+        let (current, _) = stale_legacy_progress(root.path(), |_| {});
+        assert!(
+            !retire_other_catalog_progress(&cap, &current, &current.load().unwrap(), true).unwrap()
+        );
+        assert!(current.load().unwrap().progress.is_some());
     }
 
     #[test]
