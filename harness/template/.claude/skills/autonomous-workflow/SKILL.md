@@ -25,6 +25,14 @@ back. **Do not halt and ask midway.** Decide, keep going, and ask at the end.
    - choices you made yourself, one line each, so any can be reversed;
    - the parked questions, each self-contained, with your recommended answer first;
    - the steps waiting on those answers.
+5. **Ask as choices, not as a list.** Put every parked question to the user as a real question the
+   user answers by picking an option, never as a statement list the user must answer in writing.
+   Use the host's question tool when it has one (Claude Code `AskUserQuestion`, Codex
+   `request_user_input`); otherwise write each question with numbered options the user can reply
+   with by number. Give two to four concrete options per question, recommended option first and
+   marked as recommended, each with a one-line effect. The user can always type their own answer.
+   Explain any unfamiliar term inside the question so it stands alone. Work that does not depend on
+   the answers keeps going; start it before asking when the question tool waits for the answer.
 
 ## Limits autonomy does not remove
 

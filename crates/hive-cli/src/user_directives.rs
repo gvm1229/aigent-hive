@@ -14,7 +14,8 @@ pub(crate) fn work_completion_block(language: UserDirectiveLanguage) -> &'static
 - Classify remaining work as `agent-owned`, `awaiting-user-authority`, `awaiting-external-evidence`, or `blocked`, and finish every safe agent-owned action before handoff.\n\
 - Every release request defaults to implementation, verification, or a numbered public test. Stable tag, protected-branch integration, publication, and installation require current version-specific user approval.\n\
 - For every passed, failed, skipped, deferred, unverified, or unsupported result, state the scope, exact reason, actual host or platform execution, proven range, and unproven range.\n\
-- After a Hive write command, copy its god notice into the final response unchanged: the human output's notice block, or the JSON `notice` field. Never shorten it to a count such as \"recorded 3 facts\".\n"
+- After a Hive write command, copy its god notice into the final response unchanged: the human output's notice block, or the JSON `notice` field. Never shorten it to a count such as \"recorded 3 facts\".\n\
+- Ask every question that needs the user's decision as a choice question, never as a list the user must answer in writing: use the host's question tool when available (Claude Code `AskUserQuestion`, Codex `request_user_input`), otherwise numbered options. Give two to four options, the recommended one first and marked; the user may still type their own answer.\n"
         }
         UserDirectiveLanguage::Ko => {
             "- `all todos`, `until completion`, `do not stop` 또는 같은 요청: Agent 소유 작업 잔존 시 계속 진행. 진행 보고를 closure로 사용 금지.\n\
@@ -24,7 +25,8 @@ pub(crate) fn work_completion_block(language: UserDirectiveLanguage) -> &'static
 - 남은 작업 분류: `agent-owned|awaiting-user-authority|awaiting-external-evidence|blocked`. 인계 전 안전한 Agent 소유 작업 완료.\n\
 - 모든 출시 요청의 기본값: 구현·검증·번호 공개 시험판. Stable tag·protected branch 통합·게시·설치: 현재 version별 사용자 명시 승인 필수.\n\
 - 통과·실패·건너뜀·연기·미검증·미지원 결과: 범위·정확한 이유·실행 host·운영체제·증명 범위·미증명 범위 명시.\n\
-- Hive 쓰기 명령 뒤 최종 응답에 신 호출 안내를 고치지 않고 포함: 사람용 출력의 안내 블록 또는 JSON `notice` 값. \"지식 3개를 기록함\"처럼 개수만 말하기 금지.\n"
+- Hive 쓰기 명령 뒤 최종 응답에 신 호출 안내를 고치지 않고 포함: 사람용 출력의 안내 블록 또는 JSON `notice` 값. \"지식 3개를 기록함\"처럼 개수만 말하기 금지.\n\
+- 사용자 결정이 필요한 질문은 글로 답해야 하는 목록이 아닌 선택형 질문으로 제시: 호스트 질문 도구(Claude Code `AskUserQuestion`, Codex `request_user_input`) 우선, 없으면 번호 선택지. 선택지 2–4개, 권장안을 첫째에 표시. 사용자의 직접 입력 답도 허용.\n"
         }
     }
 }
