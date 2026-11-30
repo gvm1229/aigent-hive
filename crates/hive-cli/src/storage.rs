@@ -1,4 +1,5 @@
-//! Read-only storage report and a preview-first cleanup of retired monitor executables.
+//! Read-only storage report, a preview-first cleanup of retired monitor executables, and a
+//! preview-first move of old items directly under the home folder (OV170-050).
 
 use crate::{emit_action_result, ActionResult};
 use serde_json::{json, Value};
@@ -159,7 +160,7 @@ fn failure(action: &'static str, message: String) -> ExitCode {
     })
 }
 
-pub(crate) const STORAGE_USAGE: &str = "Usage:\n  hive storage [--user-root <path>] [--output json]\n  hive prune --dry-run|--confirm [--user-root <path>] [--output json]\n  hive storage backup list [--user-root <path>] [--output json]\n  hive storage backup restore --id <backup> [--path <file>] [--confirm <sha256>] [--user-root <path>] [--output json]\n\nstorage reports Hive file bytes by category and changes nothing.\nprune lists or removes monitor executables that the saved monitor records do not use.\nstorage backup lists or restores the copies that Hive keeps in hive-backups, outside .hive.\n";
+pub(crate) const STORAGE_USAGE: &str = "Usage:\n  hive storage [--user-root <path>] [--output json]\n  hive prune --dry-run|--confirm [--user-root <path>] [--output json]\n  hive storage backup list [--user-root <path>] [--output json]\n  hive storage backup restore --id <backup> [--path <file>] [--confirm <sha256>] [--user-root <path>] [--output json]\n  hive storage home [--move <name>]... [--confirm] [--date <YYYY-MM-DD>] [--user-root <path>] [--output json]\n\nstorage reports Hive file bytes by category and changes nothing.\nprune lists or removes monitor executables that the saved monitor records do not use.\nstorage backup lists or restores the copies that Hive keeps in hive-backups, outside .hive.\nstorage home lists items directly under the home folder that could be tidied; with --move and\n--confirm it moves only the named items to ~/hive-workspace/_archive-<date>/. Nothing is deleted.\n";
 
 fn is_help(arguments: &[String]) -> bool {
     arguments
@@ -174,6 +175,9 @@ pub(crate) fn run_storage(arguments: &[String]) -> ExitCode {
     }
     if arguments.first().is_some_and(|first| first == "backup") {
         return run_backup(&arguments[1..]);
+    }
+    if arguments.first().is_some_and(|first| first == "home") {
+        return run_home(&arguments[1..]);
     }
     let options = match parse(arguments, false) {
         Ok(options) => options,
@@ -242,6 +246,187 @@ fn run_backup(arguments: &[String]) -> ExitCode {
     match parsed {
         Ok(result) => emit_action_result(&result),
         Err(message) => failure("ManageHiveBackups", message),
+    }
+}
+
+/// One item directly under the home folder that may be tidied.
+#[derive(Debug, PartialEq, Eq)]
+struct HomeCandidate {
+    name: String,
+    kind: &'static str,
+}
+
+/// Items directly under `home`, without operating-system, app, dot-prefixed or Hive items.
+fn home_candidates(home: &Path) -> Result<Vec<HomeCandidate>, String> {
+    let entries = fs::read_dir(home)
+        .map_err(|error| format!("read: cannot list {}: {error}", home.display()))?;
+    let mut candidates = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| format!("read: cannot read directory entry: {error}"))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if hive_core::workspace::is_cleanup_excluded(&name) {
+            continue;
+        }
+        let file_type = entry
+            .file_type()
+            .map_err(|error| format!("read: cannot inspect {name}: {error}"))?;
+        let kind = if file_type.is_symlink() {
+            "link"
+        } else if file_type.is_dir() {
+            "folder"
+        } else {
+            "file"
+        };
+        candidates.push(HomeCandidate { name, kind });
+    }
+    candidates.sort_by(|left, right| left.name.cmp(&right.name));
+    Ok(candidates)
+}
+
+struct HomeOptions {
+    home: PathBuf,
+    moves: Vec<String>,
+    confirm: bool,
+    date: String,
+}
+
+fn parse_home(arguments: &[String]) -> Result<HomeOptions, String> {
+    let (mut home, mut moves, mut confirm, mut date) = (None, Vec::new(), false, None);
+    let mut index = 0;
+    while index < arguments.len() {
+        let option = arguments[index].as_str();
+        let mut value = || {
+            index += 1;
+            arguments
+                .get(index)
+                .cloned()
+                .ok_or_else(|| format!("{option} requires a value"))
+        };
+        match option {
+            "--user-root" => home = Some(PathBuf::from(value()?)),
+            "--move" => moves.push(value()?),
+            "--date" => date = Some(value()?),
+            "--output" => {
+                if value()? != "json" {
+                    return Err("--output accepts only json".to_owned());
+                }
+            }
+            "--confirm" => confirm = true,
+            other => return Err(format!("unsupported option: {other}")),
+        }
+        index += 1;
+    }
+    let home = match home {
+        Some(home) => home,
+        None => crate::user_install::resolve_user_root_path()?,
+    };
+    if !home.is_absolute() {
+        return Err("--user-root must be absolute".to_owned());
+    }
+    if confirm && moves.is_empty() {
+        return Err("--confirm needs at least one --move <name>".to_owned());
+    }
+    let date = date.unwrap_or_else(hive_core::workspace::utc_today);
+    hive_core::workspace::archive_dir(&home, &date)?;
+    Ok(HomeOptions {
+        home,
+        moves,
+        confirm,
+        date,
+    })
+}
+
+/// Move only the named candidates into the archive folder. Every name is checked before the
+/// first move; an existing destination is never replaced and nothing is deleted.
+fn move_home_items(home: &Path, names: &[String], date: &str) -> Result<Vec<String>, String> {
+    let archive = hive_core::workspace::archive_dir(home, date)?;
+    let candidates = home_candidates(home)?;
+    let mut seen = std::collections::BTreeSet::new();
+    for name in names {
+        let plain = Path::new(name)
+            .components()
+            .map(|component| component.as_os_str().to_string_lossy().into_owned())
+            .eq([name.clone()]);
+        if !plain || name == "." || name == ".." {
+            return Err(format!(
+                "--move takes one name directly under the home folder: {name}"
+            ));
+        }
+        if !seen.insert(name.as_str()) {
+            return Err(format!("--move names {name} twice"));
+        }
+        if !candidates.iter().any(|candidate| &candidate.name == name) {
+            return Err(format!(
+                "{name} is not a cleanup candidate; run hive storage home first"
+            ));
+        }
+        if fs::symlink_metadata(archive.join(name)).is_ok() {
+            return Err(format!(
+                "{} already exists; nothing was moved",
+                archive.join(name).display()
+            ));
+        }
+    }
+    fs::create_dir_all(&archive)
+        .map_err(|error| format!("read: cannot create {}: {error}", archive.display()))?;
+    let mut moved = Vec::new();
+    for name in names {
+        let destination = archive.join(name);
+        if fs::symlink_metadata(&destination).is_ok() {
+            return Err(format!(
+                "{} appeared during the move; moved so far: {moved:?}",
+                destination.display()
+            ));
+        }
+        fs::rename(home.join(name), &destination).map_err(|error| {
+            format!("read: cannot move {name}: {error}; moved so far: {moved:?}")
+        })?;
+        moved.push(destination.to_string_lossy().into_owned());
+    }
+    Ok(moved)
+}
+
+/// `hive storage home`: preview, then move only the items the user picked (OV170-050).
+fn run_home(arguments: &[String]) -> ExitCode {
+    let options = match parse_home(arguments) {
+        Ok(options) => options,
+        Err(message) => return failure("TidyHomeFolder", message),
+    };
+    let archive = hive_core::workspace::archive_dir(&options.home, &options.date)
+        .unwrap_or_else(|_| options.home.join(hive_core::workspace::WORKSPACE_DIR));
+    if !options.confirm {
+        let candidates = match home_candidates(&options.home) {
+            Ok(candidates) => candidates,
+            Err(message) => return failure("TidyHomeFolder", message),
+        };
+        let rows: Vec<Value> = candidates
+            .iter()
+            .map(|candidate| json!({"name": candidate.name, "kind": candidate.kind}))
+            .collect();
+        return emit_action_result(&result(
+            "TidyHomeFolder",
+            "hive.storage-home-previewed",
+            format!(
+                "{PREFIX} {} item(s) directly under the home folder could be moved; nothing changed. Pick names with --move <name> --confirm",
+                rows.len()
+            ),
+            Vec::new(),
+            json!({"mode": "preview", "home": options.home, "archive": archive, "candidates": rows, "selected": options.moves}),
+        ));
+    }
+    match move_home_items(&options.home, &options.moves, &options.date) {
+        Ok(moved) => emit_action_result(&result(
+            "TidyHomeFolder",
+            "hive.storage-home-moved",
+            format!(
+                "{PREFIX} moved {} item(s) to {}; nothing was deleted",
+                moved.len(),
+                archive.display()
+            ),
+            moved.clone(),
+            json!({"mode": "move", "home": options.home, "archive": archive, "moved": moved}),
+        )),
+        Err(message) => failure("TidyHomeFolder", message),
     }
 }
 
@@ -335,6 +520,129 @@ mod tests {
         assert_eq!(by_name("other"), 50);
         assert_eq!(categories.iter().map(|row| row.1).sum::<u64>(), total);
         assert_eq!(total, 1060);
+    }
+
+    fn home_fixture() -> tempfile::TempDir {
+        let home = tempfile::tempdir().unwrap();
+        for folder in [
+            "AppData",
+            "OneDrive",
+            "OneDrive - Company",
+            "Library",
+            "Documents",
+            ".claude",
+            "hive-workspace",
+            "hive-backups",
+            "des-temp",
+            "hive-012-screen",
+        ] {
+            fs::create_dir_all(home.path().join(folder)).unwrap();
+        }
+        for file in [
+            "NTUSER.DAT",
+            "ntuser.dat.LOG1",
+            ".gitconfig",
+            "SCHEDULE_HANDOFF_CC.md",
+            "codex-bank-reset-check.ps1",
+        ] {
+            fs::write(home.path().join(file), "x").unwrap();
+        }
+        home
+    }
+
+    #[test]
+    fn home_preview_lists_no_excluded_items() {
+        let home = home_fixture();
+        let names: Vec<String> = home_candidates(home.path())
+            .unwrap()
+            .into_iter()
+            .map(|candidate| candidate.name)
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "SCHEDULE_HANDOFF_CC.md",
+                "codex-bank-reset-check.ps1",
+                "des-temp",
+                "hive-012-screen"
+            ]
+        );
+    }
+
+    #[test]
+    fn home_move_moves_only_selected_items_and_deletes_nothing() {
+        let home = home_fixture();
+        let before = home_candidates(home.path()).unwrap().len();
+        let moved = move_home_items(
+            home.path(),
+            &["des-temp".to_owned(), "SCHEDULE_HANDOFF_CC.md".to_owned()],
+            "2026-11-29",
+        )
+        .unwrap();
+        assert_eq!(moved.len(), 2);
+        let archive = home.path().join("hive-workspace/_archive-2026-11-29");
+        assert!(archive.join("des-temp").is_dir());
+        assert_eq!(
+            fs::read_to_string(archive.join("SCHEDULE_HANDOFF_CC.md")).unwrap(),
+            "x"
+        );
+        assert!(!home.path().join("des-temp").exists());
+        assert!(home.path().join("hive-012-screen").is_dir());
+        assert!(home.path().join("codex-bank-reset-check.ps1").is_file());
+        assert_eq!(home_candidates(home.path()).unwrap().len(), before - 2);
+        // Excluded, missing, nested and repeated names are refused before anything moves.
+        for refused in [
+            vec!["AppData".to_owned()],
+            vec![".claude".to_owned()],
+            vec!["NTUSER.DAT".to_owned()],
+            vec!["missing".to_owned()],
+            vec!["Documents/x".to_owned()],
+            vec!["..".to_owned()],
+            vec!["hive-012-screen".to_owned(), "hive-012-screen".to_owned()],
+            vec!["hive-012-screen".to_owned(), "AppData".to_owned()],
+        ] {
+            assert!(
+                move_home_items(home.path(), &refused, "2026-11-29").is_err(),
+                "{refused:?}"
+            );
+            assert!(home.path().join("hive-012-screen").is_dir());
+            assert!(home.path().join("AppData").is_dir());
+        }
+        // An existing archive entry is never replaced.
+        fs::create_dir_all(archive.join("hive-012-screen")).unwrap();
+        assert!(
+            move_home_items(home.path(), &["hive-012-screen".to_owned()], "2026-11-29").is_err()
+        );
+        assert!(home.path().join("hive-012-screen").is_dir());
+    }
+
+    #[test]
+    fn home_options_require_names_before_confirm() {
+        let root = |extra: &[&str]| {
+            let home = if cfg!(windows) {
+                r"C:\Users\u"
+            } else {
+                "/home/u"
+            };
+            let mut arguments = vec!["--user-root".to_owned(), home.to_owned()];
+            arguments.extend(extra.iter().map(|value| (*value).to_owned()));
+            arguments
+        };
+        assert!(parse_home(&root(&["--confirm"])).is_err());
+        assert!(parse_home(&root(&["--date", "2026-02-30x"])).is_err());
+        let options = parse_home(&root(&[
+            "--move",
+            "a",
+            "--move",
+            "b",
+            "--confirm",
+            "--date",
+            "2026-11-29",
+        ]))
+        .unwrap();
+        assert_eq!(options.moves, ["a", "b"]);
+        assert!(options.confirm);
+        assert!(!parse_home(&root(&[])).unwrap().confirm);
     }
 
     #[test]

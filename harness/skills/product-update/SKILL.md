@@ -41,6 +41,20 @@ activation logic in shell or host instructions.
    hive update --target <project-root> --recover --output json
    ```
 
+## After the update: migration guide
+
+1. Run `hive --version` before the update and keep the old version.
+2. After the global update, the user update, or a project upgrade succeeds, read the migration
+   guide of the new release: `hive migration guide --from <old-version>` (JSON:
+   `--output json`, field `data.guide.markdown`). A result field `migration_guide` or a line that
+   names `hive migration guide` means the same thing.
+3. Follow the guide step by step for the user installation and for every project with `.hive/`.
+   Verify with `hive project sync --target <project> --check` and `hive doctor`.
+4. Stop and ask the user at every approval point: the `hive update` confirmation,
+   `--approve-protected <digest>`, every `--confirm <digest>` preview, the browser and status-line
+   settings, a session workspace folder answer, a raised `[hive] range`, and every commit.
+   Never supply an approval yourself.
+
 ## Boundaries
 
 - Preserve user-authored project files, docs, canonical Markdown/YAML/TOML, foreign host

@@ -48,6 +48,11 @@ pub(in crate::user_setup) use worker::run as run_apply_worker;
 
 pub(super) const QUESTIONS: &str = include_str!("../../../../../harness/setup/questions.yml");
 
+/// A per-app question generated from a template that the current catalog still has.
+pub(in crate::user_setup) fn expanded_question(id: &str) -> bool {
+    host_windows::instance(id).is_some()
+}
+
 pub(super) fn catalog() -> Result<QuestionCatalog, SetupError> {
     let catalog: QuestionCatalog = serde_yaml::from_str(QUESTIONS)
         .map_err(|error| SetupError::Internal(format!("invalid setup questions: {error}")))?;
@@ -71,7 +76,7 @@ pub(in crate::user_setup) fn default_answers(language: Option<InterfaceLanguage>
     };
     let mut answers = json!({"schema_version":2,"wiki":{"enabled":true,"language":wiki_language,"backend":"markdown"},
         "profile":{"contexts":["non-developer"]},"persona":{"id":"balanced"},"selected_hosts":["codex"],
-        "skills":{"mode":"all"},"update_check":{"enabled":false},"judge_invocation":"explicit","ai_coauthor":"forbid","usage_guard":guard,"preference_decisions":{}});
+        "skills":{"mode":"all"},"update_check":{"enabled":false},"judge_invocation":"explicit","ai_coauthor":"forbid","browser":{"target":"default-browser","reuse_active_tab":true},"design":{"bundle":"recommended"},"usage_guard":guard,"preference_decisions":{}});
     if let Some(language) = language {
         answers["interface_language"] = json!(language);
     }

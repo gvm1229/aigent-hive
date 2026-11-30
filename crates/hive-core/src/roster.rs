@@ -14,7 +14,18 @@ pub struct Workspace {
 #[serde(default, deny_unknown_fields)]
 pub struct Provider {
     pub minimum_version: Option<String>,
+    /// Whether overnight loops may use this provider (OV170-005). Unset means allow.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overnight: Option<OvernightPolicy>,
     pub roles: BTreeMap<String, Role>,
+}
+
+/// Per-provider overnight-loop policy: `overnight = "deny"` gives the provider zero loop work.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OvernightPolicy {
+    Allow,
+    Deny,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -32,6 +43,13 @@ pub struct Roster {
     pub providers: BTreeMap<String, Provider>,
     pub roles: BTreeMap<String, Role>,
     pub gods: BTreeMap<String, String>,
+    /// Load-time notices, such as an ignored Antigravity/Gemini provider table.
+    #[serde(skip)]
+    pub notices: Vec<String>,
+    /// Roles whose Antigravity/Gemini selection was ignored at load, with that provider name.
+    /// Such a role is kept; it is refused only when it is resolved without a usable model.
+    #[serde(skip)]
+    restricted_selections: BTreeMap<String, String>,
 }
 
 impl Roster {
@@ -45,14 +63,79 @@ impl Roster {
             crate::ensure_no_symlink_ancestors(root, relative).map_err(|e| e.to_string())?;
             match fs::read_to_string(root.join(relative)) {
                 Ok(text) => {
-                    roster.merge(toml::from_str(&text).map_err(|e| format!("roster: {e}"))?);
+                    let mut patch: Self =
+                        toml::from_str(&text).map_err(|e| format!("roster: {e}"))?;
+                    roster.drop_terms_restricted_selections(&mut patch);
+                    roster.merge(patch);
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => return Err(e.to_string()),
             }
         }
+        roster.ignore_terms_restricted_providers();
         roster.validate()?;
         Ok(roster)
+    }
+
+    /// Drop provider tables for Antigravity or Gemini left in older roster files.
+    ///
+    /// They can never be routed, so keeping them would only fail the whole roster.
+    fn ignore_terms_restricted_providers(&mut self) {
+        let restricted: Vec<String> = self
+            .providers
+            .keys()
+            .filter(|name| crate::automation_terms::is_terms_restricted(name))
+            .cloned()
+            .collect();
+        for name in restricted {
+            self.providers.remove(&name);
+            self.notices.push(format!(
+                "ignored [providers.{name}] in roster.toml: {}",
+                crate::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL
+            ));
+        }
+    }
+
+    /// Read a 0.16.x roster layer whose workspace or role still selects Antigravity or Gemini.
+    ///
+    /// Settings are read leniently and refused only when sending (OV170-038). Only the
+    /// restricted layer's selection is dropped, with a notice, so an earlier layer's provider
+    /// (the user roster under a project roster, or the defaults) stays (OV170-045). The model and
+    /// effort beside a restricted role selection are dropped too: they named that provider's
+    /// models.
+    fn drop_terms_restricted_selections(&mut self, patch: &mut Self) {
+        let restricted = |provider: Option<&str>| {
+            provider.is_some_and(crate::automation_terms::is_terms_restricted)
+        };
+        if restricted(patch.workspace.provider.as_deref()) {
+            self.notice(format!(
+                "roster.toml workspace provider {} is not used for automated work; using {} instead",
+                patch.workspace.provider.as_deref().unwrap_or_default(),
+                self.workspace
+                    .provider
+                    .as_deref()
+                    .unwrap_or("the default provider")
+            ));
+            patch.workspace.provider = None;
+        }
+        for (name, role) in &mut patch.roles {
+            if let Some(provider) = role.provider.clone().filter(|p| restricted(Some(p))) {
+                self.notice(format!(
+                    "roster.toml role {name} selects {provider}, which is not used for automated work; its provider, model and effort there are ignored"
+                ));
+                role.provider = None;
+                role.model = None;
+                role.effort = None;
+                self.restricted_selections.insert(name.clone(), provider);
+            }
+        }
+    }
+
+    /// Add a load notice once; the same file read as the user and project roster says it once.
+    fn notice(&mut self, text: String) {
+        if !self.notices.contains(&text) {
+            self.notices.push(text);
+        }
     }
 
     /// Embedded role defaults; legacy role files remain the initial source.
@@ -88,6 +171,9 @@ impl Roster {
             if provider.minimum_version.is_some() {
                 current.minimum_version = provider.minimum_version;
             }
+            if provider.overnight.is_some() {
+                current.overnight = provider.overnight;
+            }
         }
         for (name, role) in patch.roles {
             let current = self.roles.entry(name).or_default();
@@ -106,16 +192,39 @@ impl Roster {
         }
     }
 
+    /// Whether overnight loops may give work to `provider`; only `overnight = "deny"` refuses.
+    #[must_use]
+    pub fn overnight_allowed(&self, provider: &str) -> bool {
+        self.providers
+            .get(provider)
+            .and_then(|provider| provider.overnight)
+            != Some(OvernightPolicy::Deny)
+    }
+
     fn validate(&self) -> Result<(), String> {
+        if let Some(provider) = self.workspace.provider.as_deref() {
+            crate::automation_terms::refuse_automated(provider)?;
+        }
+        for role in self.roles.values() {
+            if let Some(provider) = role.provider.as_deref() {
+                crate::automation_terms::refuse_automated(provider)?;
+            }
+        }
         if self
             .providers
             .keys()
-            .any(|p| !matches!(p.as_str(), "codex" | "claude" | "gemini"))
+            .any(|p| !matches!(p.as_str(), "codex" | "claude"))
         {
             return Err("unknown provider".into());
         }
         for name in self.roles.keys() {
-            self.resolve(name)?;
+            // A role whose restricted selection was dropped stays listed; it is refused with a
+            // clear error only when it is resolved for work (OV170-045).
+            if let Err(error) = self.resolve(name) {
+                if !self.restricted_selections.contains_key(name) {
+                    return Err(error);
+                }
+            }
         }
         for provider in self.providers.values() {
             if provider.roles.values().any(|role| role.provider.is_some()) {
@@ -200,6 +309,7 @@ impl Roster {
         name: &str,
         provider: &'a str,
     ) -> Result<(&'a str, Role), String> {
+        crate::automation_terms::refuse_automated(provider)?;
         let role = self
             .roles
             .get(name)
@@ -230,6 +340,11 @@ impl Roster {
         if resolved.model.as_deref().is_none_or(str::is_empty)
             || resolved.effort.as_deref().is_none_or(str::is_empty)
         {
+            if let Some(selected) = self.restricted_selections.get(name) {
+                return Err(format!(
+                    "role {name} selected {selected}, which is not used for automated work, and {provider} has no default model for it; set provider, model and effort under [roles.{name}] in roster.toml"
+                ));
+            }
             return Err("role requires exact model and effort for its provider".into());
         }
         Ok((provider, resolved))
@@ -239,6 +354,40 @@ impl Roster {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn overnight_policy_merges_and_only_deny_refuses() {
+        let user = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        for root in [user.path(), project.path()] {
+            fs::create_dir(root.join(".hive")).unwrap();
+        }
+        assert!(Roster::load(user.path(), project.path())
+            .unwrap()
+            .overnight_allowed("codex"));
+        fs::write(
+            user.path().join(".hive/roster.toml"),
+            "[providers.codex]\novernight = \"deny\"\n[providers.claude]\novernight = \"allow\"\n",
+        )
+        .unwrap();
+        let roster = Roster::load(user.path(), project.path()).unwrap();
+        assert!(!roster.overnight_allowed("codex"));
+        assert!(roster.overnight_allowed("claude"));
+        // The project layer overrides the user layer; an unknown value is refused.
+        fs::write(
+            project.path().join(".hive/roster.toml"),
+            "[providers.codex]\novernight = \"allow\"\n",
+        )
+        .unwrap();
+        assert!(Roster::load(user.path(), project.path())
+            .unwrap()
+            .overnight_allowed("codex"));
+        fs::write(
+            project.path().join(".hive/roster.toml"),
+            "[providers.codex]\novernight = \"maybe\"\n",
+        )
+        .unwrap();
+        assert!(Roster::load(user.path(), project.path()).is_err());
+    }
     #[test]
     fn roster_merge_reload_and_defaults() {
         let user = tempfile::tempdir().unwrap();
@@ -291,7 +440,16 @@ mod tests {
             Some("claude-sonnet-5")
         );
         roster.workspace.provider = Some("gemini".into());
-        assert!(roster.resolve("hive-routine-implementer").is_err());
+        assert_eq!(
+            roster.resolve("hive-routine-implementer").unwrap_err(),
+            crate::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL
+        );
+        assert_eq!(
+            roster
+                .resolve_named_for("hive-routine-implementer", "antigravity")
+                .unwrap_err(),
+            crate::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL
+        );
         roster.workspace.provider = Some("codex".into());
         assert_eq!(
             roster.resolve("Minerva").unwrap().1.model.as_deref(),
@@ -317,6 +475,121 @@ mod tests {
         let mut roster = Roster::defaults().unwrap();
         roster.gods.insert("hades".into(), "missing".into());
         assert!(roster.validate().is_err());
+    }
+
+    #[test]
+    fn roster_ignores_legacy_gemini_provider_and_refuses_gemini_routes() {
+        let user = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        fs::create_dir(user.path().join(".hive")).unwrap();
+        fs::create_dir(project.path().join(".hive")).unwrap();
+        fs::write(
+            user.path().join(".hive/roster.toml"),
+            "[providers.gemini]\nminimum_version='0.35.3'\n\n[providers.gemini.roles.hive-routine-implementer]\nmodel='gemini-3-pro-preview'\neffort='high'\n",
+        )
+        .unwrap();
+        let roster = Roster::load(user.path(), project.path()).unwrap();
+        assert!(!roster.providers.contains_key("gemini"));
+        assert_eq!(roster.notices.len(), 1);
+        assert!(roster.notices[0].contains("[providers.gemini]"));
+        assert!(roster.notices[0].contains(crate::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL));
+        roster.worker_profile("hive-routine-implementer").unwrap();
+        for text in [
+            "[workspace]\nprovider='gemini'\n",
+            "[roles.hive-routine-implementer]\nprovider='gemini'\nmodel='gemini-3-pro-preview'\neffort='high'\n",
+            "[roles.hive-routine-implementer]\nprovider='antigravity'\n",
+        ] {
+            // OV170-038: a 0.16.x roster still loads; the restricted selection falls back to
+            // the default provider with a notice, and sending to it is refused.
+            fs::write(project.path().join(".hive/roster.toml"), text).unwrap();
+            let roster = Roster::load(user.path(), project.path()).unwrap();
+            assert!(
+                roster.notices.iter().any(|notice| notice.contains("not used for automated work")),
+                "{text}: {:?}",
+                roster.notices
+            );
+            let (provider, role) = roster.resolve("hive-routine-implementer").unwrap();
+            assert_eq!(provider, "codex");
+            assert_ne!(role.model.as_deref(), Some("gemini-3-pro-preview"));
+            roster.worker_profile("hive-routine-implementer").unwrap();
+            assert_eq!(
+                roster
+                    .resolve_named_for("hive-routine-implementer", "gemini")
+                    .unwrap_err(),
+                crate::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL
+            );
+        }
+    }
+
+    /// OV170-045: a custom role that selected Gemini in a 0.16.x roster keeps the roster usable;
+    /// only resolving that role is refused, with a clear way to fix it.
+    #[test]
+    fn custom_gemini_role_is_refused_only_when_resolved() {
+        let user = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        fs::create_dir(project.path().join(".hive")).unwrap();
+        fs::write(
+            project.path().join(".hive/roster.toml"),
+            "[roles.my-reviewer]\nprovider='gemini'\nmodel='gemini-3-pro-preview'\neffort='high'\n",
+        )
+        .unwrap();
+        let roster = Roster::load(user.path(), project.path()).unwrap();
+        assert!(roster.roles.contains_key("my-reviewer"));
+        assert!(roster
+            .notices
+            .iter()
+            .any(|notice| notice.contains("my-reviewer") && notice.contains("gemini")));
+        roster.resolve("hive-routine-implementer").unwrap();
+        roster.worker_profile("hive-routine-implementer").unwrap();
+        let error = roster.resolve("my-reviewer").unwrap_err();
+        assert!(error.contains("my-reviewer"), "{error}");
+        assert!(error.contains("set provider, model and effort"), "{error}");
+        assert!(roster.worker_profile("my-reviewer").is_err());
+        // Choosing a provider and model makes the role usable again.
+        fs::write(
+            project.path().join(".hive/roster.toml"),
+            "[roles.my-reviewer]\nprovider='claude'\nmodel='claude-exact'\neffort='high'\n",
+        )
+        .unwrap();
+        let roster = Roster::load(user.path(), project.path()).unwrap();
+        assert_eq!(roster.resolve("my-reviewer").unwrap().0, "claude");
+        // An incomplete custom role that never selected Gemini still fails the load.
+        fs::write(
+            project.path().join(".hive/roster.toml"),
+            "[roles.my-reviewer]\nprovider='codex'\n",
+        )
+        .unwrap();
+        assert!(Roster::load(user.path(), project.path()).is_err());
+    }
+
+    /// OV170-045: a project roster that selects Gemini drops only its own selection, so the user
+    /// roster's provider stays instead of falling back to the default.
+    #[test]
+    fn restricted_project_selection_keeps_the_user_provider() {
+        let user = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        for root in [user.path(), project.path()] {
+            fs::create_dir(root.join(".hive")).unwrap();
+        }
+        fs::write(
+            user.path().join(".hive/roster.toml"),
+            "[workspace]\nprovider='claude'\n\n[roles.hive-routine-implementer]\nprovider='claude'\n",
+        )
+        .unwrap();
+        fs::write(
+            project.path().join(".hive/roster.toml"),
+            "[workspace]\nprovider='gemini'\n\n[roles.hive-routine-implementer]\nprovider='gemini'\nmodel='gemini-3-pro-preview'\n",
+        )
+        .unwrap();
+        let roster = Roster::load(user.path(), project.path()).unwrap();
+        assert_eq!(roster.workspace.provider.as_deref(), Some("claude"));
+        assert!(roster
+            .notices
+            .iter()
+            .any(|notice| notice.contains("using claude instead")));
+        let (provider, role) = roster.resolve("hive-routine-implementer").unwrap();
+        assert_eq!(provider, "claude");
+        assert_ne!(role.model.as_deref(), Some("gemini-3-pro-preview"));
     }
 
     #[test]
@@ -367,7 +640,10 @@ impl CapabilityReport {
     /// # Errors
     /// Rejects malformed JSON and reports outside the capability schema.
     pub fn from_json_bytes(bytes: &[u8]) -> Result<Self, String> {
-        let value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+        let value: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+        if let Some(provider) = value.get("provider").and_then(serde_json::Value::as_str) {
+            crate::automation_terms::refuse_automated(provider)?;
+        }
         crate::validate_json_schema(
             include_str!("../../../schemas/roster-capability-report.schema.json"),
             &value,
@@ -395,6 +671,8 @@ impl Roster {
         role: &Role,
         report: &CapabilityReport,
     ) -> Result<(), String> {
+        crate::automation_terms::refuse_automated(provider)?;
+        crate::automation_terms::refuse_automated(&report.provider)?;
         if report.provider != provider
             || !report
                 .version_output
@@ -404,7 +682,10 @@ impl Roster {
             return Err("provider/version output mismatch".into());
         }
         let version = version_tuple(&report.version).ok_or("unknown installed version")?;
-        let minimum = self.providers[provider]
+        let minimum = self
+            .providers
+            .get(provider)
+            .ok_or("unknown provider")?
             .minimum_version
             .as_deref()
             .ok_or("missing minimum version in provider configuration")?;
@@ -419,11 +700,6 @@ impl Roster {
             .is_some_and(|efforts| efforts.contains(effort))
         {
             return Err("unsupported exact model/effort; no fallback".into());
-        }
-        if provider == "gemini" {
-            return Err(
-                "Gemini subscription status and exact effort control unverified for 0.35.3".into(),
-            );
         }
         if provider == "claude" {
             let status: serde_json::Value = serde_json::from_str(&report.login_status_output)
@@ -452,11 +728,6 @@ impl Roster {
                 "\"subscriptionType\"",
                 &["--model"],
                 &["UserPromptSubmit", "Stop"],
-            ),
-            "gemini" => (
-                "Logged in with Google",
-                &["--model", "--output-format", "--prompt"],
-                &["BeforeAgent", "AfterAgent"],
             ),
             _ => return Err("unknown provider".into()),
         };
@@ -520,9 +791,19 @@ mod capability_tests {
         let mut bad = report.clone();
         bad.login_status_output = "Not logged in".into();
         assert!(roster.check("hive-routine-implementer", &bad).is_err());
-        let mut bad = report;
+        let mut bad = report.clone();
         bad.version = "0.100.0".into();
         assert!(roster.check("hive-routine-implementer", &bad).is_err());
+        let mut gemini = report;
+        gemini.provider = "gemini".into();
+        assert_eq!(
+            CapabilityReport::from_json_bytes(&serde_json::to_vec(&gemini).unwrap()).unwrap_err(),
+            crate::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL
+        );
+        assert_eq!(
+            roster.check_resolved("gemini", &role, &gemini).unwrap_err(),
+            crate::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL
+        );
     }
 }
 
@@ -558,6 +839,7 @@ impl Roster {
         provider: &str,
         role: &Role,
     ) -> Result<WorkerProfile, String> {
+        crate::automation_terms::refuse_automated(provider)?;
         let model = role.model.clone().ok_or("missing model")?;
         let effort = role.effort.clone().ok_or("missing effort")?;
         if model.is_empty()
@@ -618,12 +900,6 @@ impl Roster {
                     return Err("unsupported Claude effort".into());
                 }
                 profile.guidance=format!("Use the subscribed interactive Claude host. Select model {model} and effort {effort} in that host. Follow its official hooks and issue bound receipts; no non-interactive Claude invocation.");
-            }
-            "gemini" => {
-                profile.supported = false;
-                profile.input_mode = "stdin-task".into();
-                profile.result_format = "json".into();
-                profile.guidance=format!("Gemini CLI 0.35.3 documents --model {model}, --prompt and --output-format json (response field). Exact effort {effort} and official subscription status are unverified; no executable profile or fallback. Host qualification required.");
             }
             _ => return Err("unknown provider".into()),
         }
@@ -719,9 +995,17 @@ mod worker_tests {
             .get_mut("hive-routine-implementer")
             .unwrap()
             .effort = Some("high".into());
-        let p = roster.worker_profile("hive-routine-implementer").unwrap();
-        assert!(!p.supported);
-        assert_eq!(p.argv, Vec::<String>::new());
+        assert_eq!(
+            roster
+                .worker_profile("hive-routine-implementer")
+                .unwrap_err(),
+            crate::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL
+        );
+        roster
+            .roles
+            .get_mut("hive-routine-implementer")
+            .unwrap()
+            .provider = None;
         roster
             .roles
             .get_mut("hive-routine-implementer")

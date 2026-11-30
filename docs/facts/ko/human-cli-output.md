@@ -9,9 +9,9 @@ summary: "사용자용 명령의 쉬운 기본 안내와 명시적 기계 프로
 tags: [cli, compatibility, output]
 aliases: ["human-readable CLI"]
 sources:
-  - "repo:.agents/directives/02-architecture.md#sha256:dc4840049ccdb1e5784d256f79201f92943d16a5be99e9593674a2d0520b3e8c"
-  - "repo:crates/hive-cli/src/human_output.rs#sha256:bf38581607b1cf16698c8b1a13ef6028dd42e5c963187299e3e452ce6ce77bc9"
-  - "repo:crates/hive-cli/src/main.rs#sha256:9ba3432d1374deb45c60bdd6a6b7b0ad52cf2f98d3274c55c5ee24c8d86c09e1"
+  - "repo:.agents/directives/02-architecture.md#sha256:b2a6a7eb65b8382b59dd2a2c5599bdb0c1ceb1fd3f8ee1caaa1b2511a86c9db5"
+  - "repo:crates/hive-cli/src/human_output.rs#sha256:908b98378ddd33b055796a4268c1e785f4debaf8aa90adf79ecd8c793dfa2d95"
+  - "repo:crates/hive-cli/src/main.rs#sha256:86a796f25744f29ac434fcb660d88c1a1679663c41faa07110834a839e823411"
   - "repo:crates/hive-cli/tests/human_output.rs#sha256:ed87bc2cfbf8ccfac0a3e4a8aeb779903dfdca2f0728f7647244e6bec650f65b"
 links: [inert-summon-contract, usage-threshold-provenance]
 reviewed_revision: "git:43dad991f214a9afdc50524cf2b7f32c22ae46a1"

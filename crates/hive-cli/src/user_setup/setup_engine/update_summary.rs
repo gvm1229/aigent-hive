@@ -28,12 +28,33 @@ pub(super) fn incomplete(root: &Path, result: &mut ActionResult) {
     data["resume_command"] = json!(result.next_action);
 }
 
+/// A vendored upstream source is copied as one unit, so the compact update result names its
+/// folder once instead of every file under `references/upstream/<source>/`.
+fn compact_vendored_paths(paths: &mut Vec<String>) {
+    let mut compacted = Vec::with_capacity(paths.len());
+    for path in paths.drain(..) {
+        let entry = match path.split_once("/references/upstream/") {
+            Some((skill, rest)) => match rest.split_once('/') {
+                Some((source, _)) => format!("{skill}/references/upstream/{source}/"),
+                None => path,
+            },
+            None => path,
+        };
+        if !compacted.contains(&entry) {
+            compacted.push(entry);
+        }
+    }
+    *paths = compacted;
+}
+
 pub(super) fn complete(
     root: &Path,
     before: Option<&Value>,
+    prior_version: Option<&str>,
     saved: &UserSetupConfig,
     result: &mut ActionResult,
 ) -> Result<(), SetupError> {
+    compact_vendored_paths(&mut result.changed_paths);
     let current = serde_json::to_value(saved).map_err(|e| SetupError::Internal(e.to_string()))?;
     let keys = super::catalog()?
         .questions
@@ -91,6 +112,13 @@ pub(super) fn complete(
     data["monitor_state"] = monitor;
     data["resume_command"] = json!(result.next_action);
     data["to_version"] = json!(env!("CARGO_PKG_VERSION"));
+    // OV170-052: an update from an install older than the migration guide points to it.
+    if let Some(pointer) = crate::migration::pointer(
+        prior_version,
+        saved.selected_hosts.first().map(|host| host.as_str()),
+    ) {
+        data["migration_guide"] = pointer;
+    }
     let path = root.to_string_lossy();
     let quoted = if cfg!(windows) {
         path.replace('\'', "''")
@@ -118,8 +146,16 @@ mod tests {
         let mut result =
             super::super::interactive::pending(user_setup::InterfaceLanguage::En, "test");
         result.data = Some(json!({"recovered":true,"monitor_review":{"withdrawn":true}}));
-        complete(root.path(), Some(&before), &saved, &mut result).unwrap();
+        complete(
+            root.path(),
+            Some(&before),
+            Some("0.17.0"),
+            &saved,
+            &mut result,
+        )
+        .unwrap();
         let data = result.data.unwrap();
+        assert!(data.get("migration_guide").is_none());
         assert_eq!(data["settings_changes"]["changed_keys"], json!([]));
         assert_eq!(data["recovered"], true);
         assert_eq!(data["monitor_review"]["withdrawn"], true);
@@ -129,6 +165,50 @@ mod tests {
         );
         assert_eq!(data["monitor_state"]["controller_state"], "not-configured");
         assert!(!root.path().join(".hive").exists());
+    }
+
+    #[test]
+    fn an_update_from_an_install_older_than_the_guide_points_to_it() {
+        let root = tempfile::tempdir().unwrap();
+        let answers = super::super::default_answers(Some(user_setup::InterfaceLanguage::Ko));
+        let saved =
+            user_setup::parse_and_validate_installed_config(&serde_json::to_vec(&answers).unwrap())
+                .unwrap();
+        let mut result =
+            super::super::interactive::pending(user_setup::InterfaceLanguage::Ko, "test");
+        complete(root.path(), None, Some("0.16.1"), &saved, &mut result).unwrap();
+        let data = result.data.unwrap();
+        assert_eq!(
+            data["migration_guide"]["command"],
+            "hive migration guide --from 0.16.1"
+        );
+        assert_eq!(data["migration_guide"]["version"], "0.17.0");
+        // A fresh install has no earlier record and needs no pointer.
+        let mut fresh =
+            super::super::interactive::pending(user_setup::InterfaceLanguage::Ko, "test");
+        complete(root.path(), None, None, &saved, &mut fresh).unwrap();
+        assert!(fresh.data.unwrap().get("migration_guide").is_none());
+    }
+
+    #[test]
+    fn vendored_upstream_files_are_named_once_per_source() {
+        let mut paths = vec![
+            ".agents/skills/ai-slop-cleaner/SKILL.md".to_owned(),
+            ".agents/skills/ai-slop-cleaner/references/upstream/hallmark/LICENSE".to_owned(),
+            ".agents/skills/ai-slop-cleaner/references/upstream/hallmark/SKILL.md".to_owned(),
+            ".agents/skills/design-curate/references/upstream/hallmark/SKILL.md".to_owned(),
+            ".agents/skills/design-curate/references/conflicts.md".to_owned(),
+        ];
+        compact_vendored_paths(&mut paths);
+        assert_eq!(
+            paths,
+            [
+                ".agents/skills/ai-slop-cleaner/SKILL.md",
+                ".agents/skills/ai-slop-cleaner/references/upstream/hallmark/",
+                ".agents/skills/design-curate/references/upstream/hallmark/",
+                ".agents/skills/design-curate/references/conflicts.md",
+            ]
+        );
     }
 
     #[test]

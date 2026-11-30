@@ -10,8 +10,8 @@ tags: [release, test, update]
 aliases: ["activation fault scope"]
 sources:
   - "repo:crates/hive-render/src/activation.rs#sha256:33b2d062ff0344069aff6fe9bf682f3fd1f69043903a3a5755649df729d9e18f"
-  - "repo:crates/hive-render/src/lib.rs#sha256:23b7954dec7567430840b7f9b568bb519df9519693b905c9f7fda19fca13399b"
-  - "repo:crates/hive-update/src/transaction.rs#sha256:9b6b1f0d01bd69c287783f4d4089e3a580d848a7ff9b97cd13ee3445540edca4"
+  - "repo:crates/hive-render/src/lib.rs#sha256:4b5f4f2ae2ed470c7bedae80973a5838b55dbae1c6b0f4a9d37b2e05805a6cf1"
+  - "repo:crates/hive-update/src/transaction.rs#sha256:d23df42b41e789295d023d7181b42603fccfa3fb4cced6b801b1cf118d1d4ede"
 links: [test-distribution]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
 status: active

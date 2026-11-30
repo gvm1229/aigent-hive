@@ -261,10 +261,9 @@ fn selected_provider_names(user_root: &str, except: &str) -> Result<Vec<String>,
     Ok(config
         .selected_hosts
         .iter()
-        .map(|host| match host.as_str() {
-            "antigravity" => "gemini",
-            provider => provider,
-        })
+        .map(|host| host.as_str())
+        // Antigravity is a human-selected host only; it is never a reviewer candidate.
+        .filter(|provider| !hive_core::automation_terms::is_terms_restricted(provider))
         .filter(|provider| *provider != except)
         .map(str::to_owned)
         .collect::<BTreeSet<_>>()
@@ -369,6 +368,11 @@ fn create_step(
     stop::gate(context, Some(&record.flow_id), Some(&record.task))?;
     containment::verify_checks(context, &record.flow_id)?;
     let step = &record.steps[index];
+    // OV170-038: a stored 0.16.x step that names Antigravity or Gemini stays readable;
+    // only sending to it is refused.
+    step.profile
+        .refuse_dispatch()
+        .map_err(|reason| MsgError::blocked("hive.msg-flow-provider-refused", reason))?;
     if !profile_current(context, &step.profile) {
         return Err(MsgError::blocked(
             "hive.msg-flow-profile-changed",
@@ -653,9 +657,14 @@ fn start(arguments: &[String]) -> Result<ActionResult, MsgError> {
     let reviewer_name = required(&options, "--reviewer")?;
     let reviewer_provider =
         if let Some(provider) = option(&options, "--reviewer-provider") {
-            if !matches!(provider, "codex" | "claude" | "gemini") {
+            if hive_core::automation_terms::is_terms_restricted(provider) {
                 return Err(MsgError::input(
-                    "--reviewer-provider must be codex, claude or gemini",
+                    hive_core::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL,
+                ));
+            }
+            if !matches!(provider, "codex" | "claude") {
+                return Err(MsgError::input(
+                    "--reviewer-provider must be codex or claude",
                 ));
             }
             Some(provider.to_owned())

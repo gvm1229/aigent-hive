@@ -119,6 +119,9 @@ pub(super) struct MonitorState {
     pub threshold_receipts: Vec<super::threshold::Receipt>,
     #[serde(default)]
     pub threshold_policy_errors: u64,
+    /// The latest usage-guard notice Discord did not receive (OV170-053).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undelivered_notice: Option<super::alert::UndeliveredNotice>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

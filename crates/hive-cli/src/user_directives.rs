@@ -13,7 +13,8 @@ pub(crate) fn work_completion_block(language: UserDirectiveLanguage) -> &'static
 - Observed quota exhaustion takes priority over closure and memory gates: no further tools for checkpoints, knowledge, lint, Git, cleanup, or handoff. Give only a short halt notice; defer these operations until a new request receives fresh allowed usage.\n\
 - Classify remaining work as `agent-owned`, `awaiting-user-authority`, `awaiting-external-evidence`, or `blocked`, and finish every safe agent-owned action before handoff.\n\
 - Every release request defaults to implementation, verification, or a numbered public test. Stable tag, protected-branch integration, publication, and installation require current version-specific user approval.\n\
-- For every passed, failed, skipped, deferred, unverified, or unsupported result, state the scope, exact reason, actual host or platform execution, proven range, and unproven range.\n"
+- For every passed, failed, skipped, deferred, unverified, or unsupported result, state the scope, exact reason, actual host or platform execution, proven range, and unproven range.\n\
+- After a Hive write command, copy its god notice into the final response unchanged: the human output's notice block, or the JSON `notice` field. Never shorten it to a count such as \"recorded 3 facts\".\n"
         }
         UserDirectiveLanguage::Ko => {
             "- `all todos`, `until completion`, `do not stop` 또는 같은 요청: Agent 소유 작업 잔존 시 계속 진행. 진행 보고를 closure로 사용 금지.\n\
@@ -22,14 +23,56 @@ pub(crate) fn work_completion_block(language: UserDirectiveLanguage) -> &'static
 - 할당량 소진 확인은 종료 정리·지식 기록보다 우선. 이후 체크포인트·지식 저장·검사·Git·정리·인계 도구 호출 금지, 짧은 중단 안내만 허용. 새 요청의 정상 사용량 확인 뒤 해당 작업 재개.\n\
 - 남은 작업 분류: `agent-owned|awaiting-user-authority|awaiting-external-evidence|blocked`. 인계 전 안전한 Agent 소유 작업 완료.\n\
 - 모든 출시 요청의 기본값: 구현·검증·번호 공개 시험판. Stable tag·protected branch 통합·게시·설치: 현재 version별 사용자 명시 승인 필수.\n\
-- 통과·실패·건너뜀·연기·미검증·미지원 결과: 범위·정확한 이유·실행 host·운영체제·증명 범위·미증명 범위 명시.\n"
+- 통과·실패·건너뜀·연기·미검증·미지원 결과: 범위·정확한 이유·실행 host·운영체제·증명 범위·미증명 범위 명시.\n\
+- Hive 쓰기 명령 뒤 최종 응답에 신 호출 안내를 고치지 않고 포함: 사람용 출력의 안내 블록 또는 JSON `notice` 값. \"지식 3개를 기록함\"처럼 개수만 말하기 금지.\n"
         }
     }
 }
 
+/// After a Hive update, the agent reads and follows the shipped migration guide (OV170-052).
+pub(crate) fn migration_block(language: UserDirectiveLanguage) -> &'static str {
+    match language {
+        UserDirectiveLanguage::En => {
+            "- After Hive is updated, or when a Hive result names `hive migration guide`, run `hive migration guide --from <old-version>` and follow it before other Hive work. Never hand-edit `.hive/project.lock`, never delete `.hive/project.toml`, and stop and ask the user at every approval point; never supply `--approve-protected` or a `--confirm` digest yourself.\n"
+        }
+        UserDirectiveLanguage::Ko => {
+            "- Hive 갱신 뒤나 Hive 결과가 `hive migration guide`를 가리킬 때 다른 Hive 작업 전에 `hive migration guide --from <이전-버전>`을 실행하고 안내 순서 준수. `.hive/project.lock` 직접 수정·`.hive/project.toml` 삭제 금지. 모든 승인 지점에서 멈추고 사용자에게 질문하며 `--approve-protected`·`--confirm` 지문을 직접 넣는 행동 금지.\n"
+        }
+    }
+}
+
+/// Session workspace folder rules (0.17.0, OV170-047), rendered into every host's user block.
+/// `hooked` is true for Claude Code, whose Hive plugin hooks enforce rule 1; other hosts rely
+/// on this text alone.
+pub(crate) fn workspace_block(language: UserDirectiveLanguage, hooked: bool) -> String {
+    let (rules, host) = match language {
+        UserDirectiveLanguage::En => (
+            "- Session workspace folder, rule 1: when a session starts in the user home folder itself (Windows `C:\\Users\\<name>`, macOS `/Users/<name>`), do not ask. Create `~/hive-workspace/<YYYY-MM-DD>-<short-name>/` for the task and keep every new file and folder there. Editing existing files, dot-prefixed tool settings (such as `~/.gitconfig` or `~/.claude/`) and `~/hive-backups/` stay allowed; only new items directly under the home folder are refused. A subfolder of the home folder, such as `Documents`, follows rule 2.\n\
+- Session workspace folder, rule 2: in any other folder, before the first file is created in the first Hive session there, ask the user once whether to use a dedicated workspace folder `<folder>/hive-workspace/` or to work in the folder directly. Save the answer with `hive workspace set --target <folder> workspace|direct|project` and never ask again for that folder; check it with `hive workspace show --target <folder>`. During `autonomous-workflow` with no answer, continue as `direct` and add the question to the final list.\n\
+- A folder with `.hive/` in it or above it (not counting the home folder's own `~/.hive/`), or a folder the user calls a project, is a project: never ask, never nest a workspace folder, and work in place. Save a folder the user calls a project as `project`. With `workspace`, put results, scratch files and reports in the workspace folder and edit the folder's existing files and sources where they are. In a Git repository Hive excludes the workspace folder in `.git/info/exclude`; never edit `.gitignore` for it.\n",
+            if hooked {
+                "- In Claude Code the Hive plugin hook refuses new items directly under the home folder in a rule 1 session, adds the rule 2 question at session start, and lists new items at the end of a turn so you can ask whether to move them. Never move or delete them without the user's answer.\n"
+            } else {
+                "- On this host Hive hooks for these rules are unverified: follow them from this instruction alone. Never move or delete items without the user's answer.\n"
+            },
+        ),
+        UserDirectiveLanguage::Ko => (
+            "- 세션 작업 폴더 규칙 1: 세션 시작 폴더가 사용자 폴더 그 자체(Windows `C:\\Users\\<name>`, macOS `/Users/<name>`)이면 질문 없이 `~/hive-workspace/<YYYY-MM-DD>-<짧은-이름>/` 작업 폴더를 만들고 새 파일·폴더는 모두 그 안에 생성. 기존 파일 수정, 점으로 시작하는 도구 설정 경로(`~/.gitconfig`, `~/.claude/` 등), `~/hive-backups/`는 허용. 사용자 폴더 바로 아래의 새 항목만 차단. `Documents` 같은 사용자 폴더의 하위 폴더는 규칙 2 대상.\n\
+- 세션 작업 폴더 규칙 2: 그 밖의 모든 폴더에서는 그 폴더의 첫 Hive 세션에서 첫 파일 생성 전 전용 작업 폴더 `<폴더>/hive-workspace/` 사용 여부와 그 폴더에서 바로 작업할지를 한 번 질문. 답은 `hive workspace set --target <폴더> workspace|direct|project`로 저장하고 같은 폴더 재질문 금지. 확인은 `hive workspace show --target <폴더>`. `autonomous-workflow` 진행 중 답이 없으면 임시로 `direct`로 진행하고 질문은 마지막 목록에 포함.\n\
+- 폴더나 그 상위 폴더(사용자 폴더 자체의 `~/.hive/` 제외)에 `.hive/`가 있거나 사용자가 프로젝트라고 말한 폴더는 프로젝트: 질문·작업 폴더 중첩 생성 없이 그 폴더에서 바로 작업. 사용자가 프로젝트라고 말한 폴더는 `project`로 저장. `workspace`를 고른 폴더는 결과물·임시 파일·보고서를 작업 폴더에, 그 폴더의 기존 파일·소스는 원래 위치에서 수정. Git 저장소에서는 Hive가 `.git/info/exclude`로 작업 폴더를 제외하며 이를 위한 `.gitignore` 수정 금지.\n",
+            if hooked {
+                "- Claude Code에서는 Hive 플러그인 훅이 규칙 1 세션의 사용자 폴더 바로 아래 새 항목을 거부하고, 세션 시작 때 규칙 2 질문을 안내하며, 턴 끝에 새 항목을 알려 옮길지 질문하게 함. 사용자 답 없이 이동·삭제 금지.\n"
+            } else {
+                "- 이 호스트의 Hive 훅 지원은 미검증: 이 지침만으로 두 규칙 준수. 사용자 답 없이 항목 이동·삭제 금지.\n"
+            },
+        ),
+    };
+    format!("{rules}{host}")
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{work_completion_block, UserDirectiveLanguage};
+    use super::{migration_block, work_completion_block, UserDirectiveLanguage};
 
     #[test]
     fn bilingual_blocks_preserve_the_same_boundaries() {
@@ -43,6 +86,15 @@ mod tests {
             assert!(block.contains("cancel"));
             assert!(block.contains("Stable tag"));
             assert!(block.contains("failed") || block.contains("실패"));
+            assert!(block.contains("`notice`"));
+        }
+        for block in [
+            migration_block(UserDirectiveLanguage::En),
+            migration_block(UserDirectiveLanguage::Ko),
+        ] {
+            assert!(block.contains("hive migration guide --from"));
+            assert!(block.contains("`.hive/project.lock`"));
+            assert!(block.contains("--approve-protected"));
         }
     }
 }

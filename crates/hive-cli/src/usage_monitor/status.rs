@@ -48,6 +48,8 @@ fn summarize(status: &Value, stopped: bool) -> Value {
         "control_warning":(running && status["monitoring_verified"] != true && status["sensor_health"] == "healthy"
             && status["desktop_compatibility"]["state"] == "unavailable")
             .then_some(super::upgrade::CONTROL_UNAVAILABLE_WARNING),
+        "notice":{"channel":"discord","window":false,
+            "undelivered":status["usage_guard_notice"]["undelivered"].is_object()},
         "sensor_queries":0
     })
 }

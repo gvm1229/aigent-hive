@@ -5,6 +5,8 @@
 //! diagnostic report. Delivery is best effort: guard enforcement remains
 //! fail-closed even when Discord is unavailable.
 
+pub(crate) mod bot;
+
 use super::{emit_action_result, ActionResult};
 use serde::Serialize;
 use serde_json::json;
@@ -20,10 +22,16 @@ Inspect the host-owned Discord inbound continuation boundary.
 USAGE:
     hive discord inbound --host codex|claude|antigravity [--output json]
     hive discord test --webhook-env <ENVIRONMENT_NAME> [--language en|ko] [--fields <field,...>] [--output json]
+    hive discord bot-check --token-env <ENVIRONMENT_NAME> [--output json]
 
 Discord notification delivery remains outbound-only. Claude inbound handling is
 delegated to the official Claude Discord Channel plugin. Codex continuation is
 unsupported until an official compatible capability is verified.
+
+Overnight-loop decision requests (`hive loop ask|answer`) read one answer only as
+a reaction by an allowed user on the request's own message. bot-check checks the
+token's shape in the named environment variable locally; it never calls Discord
+and never prints the token.
 ";
 
 /// Non-sensitive halt fields allowed in an outbound notification.
@@ -221,6 +229,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     let result = match arguments.first().map(String::as_str) {
         Some("inbound") => parse_inbound(&arguments[1..]).map(inbound_result),
         Some("test") => parse_test(&arguments[1..]).map(|parsed| test_result(&parsed)),
+        Some("bot-check") => parse_bot_check(&arguments[1..]).map(bot_check_result),
         Some(action) => Err(format!("unknown Discord action: {action}")),
         None => unreachable!("empty arguments returned above"),
     };
@@ -342,6 +351,68 @@ fn test_result(arguments: &TestArguments) -> ActionResult {
     }
 }
 
+fn parse_bot_check(arguments: &[String]) -> Result<&str, String> {
+    let usage = "Discord bot-check requires --token-env <ENVIRONMENT_NAME> [--output json]";
+    let name = match arguments {
+        [option, name] if option == "--token-env" => name,
+        [option, name, output, json]
+            if option == "--token-env" && output == "--output" && json == "json" =>
+        {
+            name
+        }
+        _ => return Err(usage.to_owned()),
+    };
+    if valid_environment_name(name) {
+        Ok(name.as_str())
+    } else {
+        Err(usage.to_owned())
+    }
+}
+
+/// Check the bot token's shape locally (OV170-005). The token is never printed or sent.
+fn bot_check_result(environment_name: &str) -> ActionResult {
+    let outcome = bot::token_from_env(environment_name).map(|_| ());
+    let (status, exit_code, code, message, outcome) = match outcome {
+        Ok(()) => (
+            "success",
+            0,
+            "hive.discord-bot-token-shaped",
+            "The bot token in the environment variable has the expected shape; Discord was not called",
+            "token-shaped",
+        ),
+        Err(bot::BotError::MissingToken) => (
+            "verification-failed",
+            5,
+            "hive.discord-bot-token-missing",
+            "The named environment variable holds no bot token",
+            bot::BotError::MissingToken.as_str(),
+        ),
+        Err(error) => (
+            "verification-failed",
+            5,
+            "hive.discord-bot-token-invalid",
+            "The value in the named environment variable does not look like a Discord bot token",
+            error.as_str(),
+        ),
+    };
+    ActionResult {
+        schema_version: 1,
+        action: "CheckDiscordBot",
+        status,
+        exit_code,
+        code,
+        message: message.to_owned(),
+        changed_paths: Vec::new(),
+        evidence: Vec::new(),
+        next_action: None,
+        data: Some(json!({
+            "outcome": outcome,
+            "environment": environment_name,
+            "discord_called": false,
+        })),
+    }
+}
+
 fn parse_inbound(arguments: &[String]) -> Result<&str, String> {
     if !matches!(arguments.len(), 2 | 4)
         || arguments.first().map(String::as_str) != Some("--host")
@@ -457,6 +528,39 @@ pub(crate) fn notify_content(
         return NotificationOutcome::MissingWebhookEnvironment;
     };
     notify_payload_with_url(&url, &content_payload(content), deliver_https)
+}
+
+/// [`notify_content`] with an injected variable lookup and transport (OV170-053).
+///
+/// The usage monitor sends its usage-guard notices through this path so tests can use a fake
+/// sender. Production callers pass [`std::env::var`] and [`https_transport`].
+pub(crate) fn notify_content_with<R, F>(
+    enabled: bool,
+    webhook_url_env: Option<&str>,
+    content: &str,
+    resolve: R,
+    deliver: F,
+) -> NotificationOutcome
+where
+    R: FnOnce(&str) -> Option<String>,
+    F: FnMut(&str, &[u8]) -> Result<(), ()>,
+{
+    let Some(environment_name) = enabled.then_some(webhook_url_env).flatten() else {
+        return if enabled {
+            NotificationOutcome::MissingWebhookEnvironment
+        } else {
+            NotificationOutcome::Disabled
+        };
+    };
+    let Some(url) = resolve(environment_name) else {
+        return NotificationOutcome::MissingWebhookEnvironment;
+    };
+    notify_payload_with_url(&url, &content_payload(content), deliver)
+}
+
+/// The bounded HTTPS webhook transport used by every outbound notice.
+pub(crate) fn https_transport(url: &str, payload: &[u8]) -> Result<(), ()> {
+    deliver_https(url, payload)
 }
 
 fn content_payload(content: &str) -> DiscordPayload {
@@ -772,9 +876,26 @@ fn deliver_https(url: &str, payload: &[u8]) -> Result<(), ()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        default_message_fields, display_project_name, inbound_result, notify_with_url, parse_test,
-        payload_for, valid_webhook_url, NotificationOutcome, UsageHaltNotification,
+        bot_check_result, default_message_fields, display_project_name, inbound_result,
+        notify_with_url, parse_bot_check, parse_test, payload_for, valid_webhook_url,
+        NotificationOutcome, UsageHaltNotification,
     };
+
+    #[test]
+    fn bot_check_is_local_and_never_prints_the_token() {
+        let args = |values: &[&str]| values.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>();
+        assert!(parse_bot_check(&args(&["--token-env", "token"])).is_err());
+        assert!(parse_bot_check(&args(&["--token-env"])).is_err());
+        assert_eq!(
+            parse_bot_check(&args(&["--token-env", "HIVE_BOT", "--output", "json"])).unwrap(),
+            "HIVE_BOT"
+        );
+        let missing = bot_check_result("HIVE_TEST_OV170_005_ABSENT_TOKEN");
+        assert_eq!(missing.code, "hive.discord-bot-token-missing");
+        let data = missing.data.unwrap();
+        assert_eq!(data["discord_called"], false);
+        assert_eq!(data["outcome"], "missing-bot-token");
+    }
 
     fn notification(fields: &[String]) -> UsageHaltNotification<'_> {
         UsageHaltNotification {

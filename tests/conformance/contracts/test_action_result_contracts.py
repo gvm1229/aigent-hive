@@ -122,6 +122,9 @@ EXPECTED_ACTIONS = {
     "QuerySourceWiki",
     "RebuildSourceWikiIndex",
     "UpdateHarness",
+    "SyncProjectHarness",
+    "RebuildProjectRegistry",
+    "ShowMigrationGuide",
 }
 
 EXPECTED_KNOWLEDGE_ACTIONS = {action for action in EXPECTED_ACTIONS if "Knowledge" in action}

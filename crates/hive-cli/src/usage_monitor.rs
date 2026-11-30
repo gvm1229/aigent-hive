@@ -1,5 +1,6 @@
 //! Independent Windows Codex interruption. Never starts model work or persists transcripts.
 mod activation;
+mod alert;
 mod desktop;
 mod platform;
 mod preferences;
@@ -325,6 +326,19 @@ pub(crate) fn threshold_already_handled(
             })
 }
 
+/// One session-start line for a usage-guard notice Discord did not receive (OV170-053).
+///
+/// Read-only: returns the dedup key and the text. `None` when nothing is pending or the
+/// monitor state cannot be read.
+pub(crate) fn undelivered_notice_line(user_root: &Path, korean: bool) -> Option<(String, String)> {
+    let root = PinnedTarget::open_usage(user_root).ok()?;
+    let state = load::<MonitorState>(&root, STATE).ok().flatten()?;
+    state
+        .undelivered_notice
+        .as_ref()
+        .map(|notice| alert::session_line(notice, korean))
+}
+
 pub(crate) fn session_process_identity(pid: u32) -> Option<String> {
     use crate::usage::CommandRunner;
     let executable = crate::usage::SystemCommandRunner.qualify("codex").ok()?;
@@ -360,6 +374,20 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
             None,
         ),
     };
+    if let Some(undelivered) = result
+        .data
+        .as_ref()
+        .map(|data| &data["usage_guard_notice"]["undelivered"])
+        .filter(|value| value.is_object())
+    {
+        result.message = format!(
+            "usage monitor command completed; a usage-guard notice was not delivered to Discord ({})",
+            undelivered["outcome"].as_str().unwrap_or("unknown")
+        );
+        result.next_action = Some(
+            "Usage-guard alerts go to Discord only; connect them with `hive setup --scope user --section notifications`".to_owned(),
+        );
+    }
     if result.exit_code == 0
         && matches!(args.first().map(String::as_str), Some("enable" | "disable"))
     {
@@ -502,6 +530,7 @@ fn monitor_status(root: &PinnedTarget) -> Result<Value, AdapterError> {
         "verified_saved_selection":selection.as_ref().ok().copied().flatten(),
         "selection_error":selection.as_ref().err().map(AdapterError::message),
         "disable":load::<Value>(root, transition::JOURNAL)?,
+        "usage_guard_notice":alert::status(&state),
         "scope":"local-windows-codex","resume_lock":false,"server_billing_interruption_verified":false,
         "usage_windows":codex_usage_windows(root)}),
     )
@@ -555,7 +584,23 @@ fn configuration(root: &Path) -> Result<Configuration, AdapterError> {
     })
 }
 
+/// The scheduled task starts the monitor through a headless console host (OV170-053).
+///
+/// `conhost.exe --headless` gives the console program a console that has no window, so
+/// nothing appears at logon or at a restart. Before 0.17.0 the action ran
+/// `powershell.exe -WindowStyle Hidden`, which still flashed a console window.
 fn task_launcher(executable: &Path, root_text: &str) -> Option<TaskLauncher> {
+    std::env::var_os("SystemRoot").map(|path| TaskLauncher {
+        executable: Path::new(&path).join("System32").join("conhost.exe"),
+        arguments: format!(
+            "--headless \"{}\" usage monitor run --user-root \"{root_text}\" --output json",
+            executable.to_string_lossy()
+        ),
+    })
+}
+
+/// The pre-0.17.0 `PowerShell` action, recognized only so an update can remove it exactly.
+fn legacy_task_launcher(executable: &Path, root_text: &str) -> Option<TaskLauncher> {
     let launch = format!(
         "& '{}' usage monitor run --user-root '{}' --output json\nexit $LASTEXITCODE",
         executable.to_string_lossy().replace('\'', "''"),
@@ -573,6 +618,12 @@ fn task_launcher(executable: &Path, root_text: &str) -> Option<TaskLauncher> {
             "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {encoded}"
         ),
     })
+}
+
+/// Whether a saved action is one Hive wrote: the current windowless one or the legacy one.
+fn owned_launcher(launcher: &TaskLauncher, executable: &Path, root_text: &str) -> bool {
+    task_launcher(executable, root_text).as_ref() == Some(launcher)
+        || legacy_task_launcher(executable, root_text).as_ref() == Some(launcher)
 }
 
 fn monitor_task_name(root: &Path) -> String {
@@ -800,6 +851,7 @@ fn controller_scoped(
     let active = initial["app_count"].as_u64().is_none_or(|count| count > 0);
     let desktop = desktop::Desktop::start_scoped(qualification);
     let mut fault_notice = None;
+    let mut fault_delivery: Option<NoticeDelivery> = None;
     loop {
         if usage_policy_disabled(root)? {
             return Ok(json!({"stopped":true,"reason":"usage-policy-disabled"}));
@@ -830,28 +882,57 @@ fn controller_scoped(
         };
         if let Some(incident) = incident {
             desktop.stop(&incident, Some(now().saturating_mul(1000)));
-            if selected.notify() {
-                let _notice =
-                    platform::notify("monitor-fault", false, &incident, root.requested_path());
+            // One Discord notice per fault incident; never a window (OV170-053).
+            if selected.notify() && fault_notice.as_deref() != Some(incident.as_str()) {
+                let notice = alert::Notice {
+                    incident: incident.clone(),
+                    reason: "monitor-fault".to_owned(),
+                    stage: alert::Stage::Requested,
+                    stop_confirmed: false,
+                    stop_error: None,
+                    detected_at: now(),
+                    app_alive: active,
+                    floors: Vec::new(),
+                };
+                let receiver = alert::send(selected.alert.clone(), &notice);
+                fault_delivery = Some((notice, receiver));
             }
             fault_notice = Some(incident);
         }
         // Recover observation without repeatedly stopping user-resumed work.
         thread::sleep(Duration::from_secs(2));
+        collect_notice(root, &mut fault_delivery, None);
     }
 }
 
-fn collect_notice(root: &PinnedTarget, notification: &mut Option<(String, Receiver<bool>)>) {
-    if let Some((digest, rx)) = &*notification {
-        if let Ok(delivered) = rx.try_recv() {
-            let _ = with_state(root, |s| {
-                if let Some(i) = s.incident.as_mut().filter(|i| &i.digest == digest) {
-                    i.notification = if delivered { "delivered" } else { "failed" }.into();
-                }
-                Ok(())
-            });
-            *notification = None;
+type NoticeDelivery = (alert::Notice, Receiver<crate::discord::NotificationOutcome>);
+
+/// Record a finished Discord delivery, then start the incident's result notice when due.
+/// Never blocks: delivery runs on its own bounded thread (OV170-053).
+fn collect_notice(
+    root: &PinnedTarget,
+    notification: &mut Option<NoticeDelivery>,
+    settings: Option<&alert::Settings>,
+) {
+    if let Some((notice, rx)) = &*notification {
+        match rx.try_recv() {
+            Ok(outcome) => {
+                let _ = with_state(root, |s| {
+                    alert::record(s, notice, outcome, now());
+                    Ok(())
+                });
+                *notification = None;
+            }
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => *notification = None,
         }
+    }
+    let Some(settings) = settings else {
+        return;
+    };
+    if let Ok(Some(result)) = with_state(root, |s| Ok(alert::claim_result(s))) {
+        let receiver = alert::send(settings.clone(), &result);
+        *notification = Some((result, receiver));
     }
 }
 
@@ -980,7 +1061,7 @@ fn claim_halt(
         }
         let notify = current.notification == "pending" && selected.notify();
         if notify {
-            current.notification = "requested".into();
+            alert::REQUESTED.clone_into(&mut current.notification);
         } else if current.notification == "pending" {
             current.notification = "suppressed".into();
         }
@@ -1000,7 +1081,7 @@ fn dispatch_halt(
     desktop: &desktop::Desktop,
     incident: Option<state::Incident>,
     sent_incident: &mut Option<String>,
-    notification: &mut Option<(String, Receiver<bool>)>,
+    notification: &mut Option<NoticeDelivery>,
 ) -> Result<(), AdapterError> {
     let selected = preferences::load(root)?;
     if let Some(incident) = incident {
@@ -1020,15 +1101,15 @@ fn dispatch_halt(
             *sent_incident = Some(incident.digest.clone());
         }
         if should_notify {
-            *notification = Some((
-                incident.digest.clone(),
-                platform::notify(
-                    &incident.reason,
-                    incident.stop_confirmed,
-                    &incident.digest,
-                    root.requested_path(),
-                ),
-            ));
+            // Discord only; delivery never delays the interruption above (OV170-053).
+            let app_alive = load::<MonitorState>(root, STATE)
+                .ok()
+                .flatten()
+                .is_none_or(|state| state.app_alive);
+            let notice =
+                alert::Notice::from_incident(&incident, alert::Stage::Requested, app_alive);
+            let receiver = alert::send(selected.alert.clone(), &notice);
+            *notification = Some((notice, receiver));
         }
     } else if sent_incident.take().is_some() {
         desktop.clear();
@@ -1082,7 +1163,7 @@ fn controller_loop(
         .unwrap_or(started);
     let mut control_connected = false;
     let mut sent_incident = None;
-    let mut notification: Option<(String, Receiver<bool>)> = None;
+    let mut notification: Option<NoticeDelivery> = None;
     let mut last_publish = started
         .checked_sub(Duration::from_secs(2))
         .unwrap_or(started);
@@ -1091,7 +1172,8 @@ fn controller_loop(
         if usage_policy_disabled(root)? {
             return Ok(json!({"stopped":true,"reason":"usage-policy-disabled"}));
         }
-        collect_notice(root, &mut notification);
+        let alert_settings = preferences::load(root).ok().map(|selected| selected.alert);
+        collect_notice(root, &mut notification, alert_settings.as_ref());
         let Some(current): Option<Configuration> = load(root, CONFIG)? else {
             return Err(error("monitor configuration disappeared"));
         };
@@ -1447,10 +1529,35 @@ mod tests {
         }
     }
     #[test]
+    fn scheduled_task_action_is_windowless_and_the_legacy_action_stays_removable() {
+        let executable = Path::new("C:\\Users\\u\\.hive\\runtime\\usage-monitor\\bin\\hive.exe");
+        let root = "C:\\Users\\u";
+        let Some(current) = task_launcher(executable, root) else {
+            assert!(std::env::var_os("SystemRoot").is_none());
+            return;
+        };
+        assert!(current.executable.ends_with("conhost.exe"));
+        assert!(current.arguments.starts_with("--headless \""));
+        assert!(current.arguments.contains("usage monitor run --user-root"));
+        let lowered = current.arguments.to_lowercase();
+        assert!(!lowered.contains("powershell") && !lowered.contains("windowstyle"));
+        let legacy = legacy_task_launcher(executable, root).unwrap();
+        assert!(legacy.executable.ends_with("powershell.exe"));
+        assert!(owned_launcher(&current, executable, root));
+        assert!(owned_launcher(&legacy, executable, root));
+        let foreign = TaskLauncher {
+            executable: "foreign.exe".into(),
+            arguments: current.arguments.clone(),
+        };
+        assert!(!owned_launcher(&foreign, executable, root));
+    }
+
+    #[test]
     fn dispatch_claim_is_atomic_and_never_replays_the_same_event() {
         let selected = preferences::Preferences {
             checks: hive_core::preferences::UsageProtection::from_legacy(true, true, true).midway,
             popup_enabled: true,
+            alert: alert::Settings::default(),
         };
         let temporary = tempfile::tempdir().unwrap();
         let root = PinnedTarget::open_usage(temporary.path()).unwrap();
@@ -1501,6 +1608,7 @@ mod tests {
         let mut selected = preferences::Preferences {
             checks: hive_core::preferences::UsageProtection::from_legacy(true, true, true).midway,
             popup_enabled: false,
+            alert: alert::Settings::default(),
         };
         let digest = with_state(&root, |state| {
             state.halt("usage-reset", 100);

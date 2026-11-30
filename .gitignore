@@ -15,7 +15,8 @@ __pycache__/
 /.omx/
 /.omc/
 /.codex/
-/.claude/
+/.claude/*
+!/.claude/settings.json
 /.agents/work/
 /.agents/policy-hooks/
 /.agents/hooks.json

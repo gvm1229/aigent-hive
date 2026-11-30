@@ -121,6 +121,10 @@ detection 조회 0건. 항상 exit `0`, `decision: allow`, `active: false`.
 `checkpoint-reminder` / `Stop` descriptor의 역사적 schema compatibility와 무관한
 neutral handler 동작 불변.
 
+이 금지는 동의로 설치하는 `hive hook` 대상. Hive 플러그인의 세션 작업 폴더 `Stop` 훅
+(`hive workspace hook stop`)은 아래 OV170-048·049 명시 예외로 1회 계속 허용(유지관리자 승인
+2026-11-29).
+
 ## 철회와 installed validation
 
 새 setup answer의 기존 hook 승인 제거:
@@ -162,6 +166,25 @@ Hook 금지 기능:
 - 동의: 기본 활성. 갱신 안내에 고지, `HIVE_KNOWLEDGE_PROMPT_CONTEXT=off` 또는 플러그인 비활성화로 끄기
 - 근거: 지침만으로는 Agent의 작업 전 조회 누락을 막지 못한 실제 사례([OV160-027](../research/overhaul/OV160-027.md))
 - 계약 시험: 예외 파일 1개의 응답 형식과 금지 항목 고정
+
+명시 예외(0.17.0, OV170-031): Claude 플러그인 선언의 `SessionStart` 프로젝트 맞추기 훅 1개.
+
+- 동작: `.hive/`가 있는 프로젝트만 `hive project sync --hook claude` 실행. 범위 안 새 판이고 겹치는 수정이 없을 때만 인증된 기준 3자 비교로 Hive 파일과 `.hive/project.lock` 갱신. 한 줄 안내만 출력, 자동 커밋 없음
+- 건너뛰기: rebase·merge 도중, Hive 파일에 커밋하지 않은 수정이 있을 때, 겹치는 수정이 있을 때. 범위 밖·오래된 전역 Hive는 경고만
+- 금지 유지: `.hive/` 없는 폴더의 쓰기·질문·설치 권유, 요청 분류·문장 변경·차단·Skill 실행, 다른 에이전트 CLI 호출(Antigravity `agy` 포함)
+- 동의: 기본 활성. `HIVE_PROJECT_SYNC=off` 또는 플러그인 비활성화로 끄기
+- 근거: 전역 Hive만 업데이트하면 프로젝트가 따라오게 하라는 유지관리자 결정([0.17.0 계획](../plans/active/0.17.0-project-sync.md))
+- 계약 시험: `.hive/` 없는 폴더 쓰기 0건, 훅 명령 1개 고정
+
+명시 예외(0.17.0, OV170-048·049): Claude 플러그인 선언의 세션 작업 폴더 훅 4개(`SessionStart`, `PreToolUse`, `Stop`, `SessionEnd`).
+
+- 동작: `hive workspace hook <event>`. 세션 시작에 규칙 1 안내 또는 규칙 2 질문 안내를 `additionalContext`로 전달하고 폴더 바로 아래 이름 목록을 `~/.hive/runtime/workspace-sessions/<세션>.json`에 기록. `Write|Edit|NotebookEdit` 직전에는 사용자 폴더 세션의 사용자 폴더 바로 아래 새 항목만 거부
+- 턴 끝(`Stop`): 시작 목록에 없던 새 항목이 있을 때만 1회 계속시켜 사용자에게 알리고 옮길지 질문하게 함. 같은 항목 재알림 없음, `stop_hook_active`이면 동작 없음. `SessionEnd`는 그 세션 기록만 삭제
+- 승인: 세션 끝 질문용 1회 `Stop` 계속(`decision: block`)은 유지관리자 승인(2026-11-29) 예외([OV170-049](../research/overhaul/OV170-049.md)). 위 `Stop` 빠른 경로의 금지 결과는 이 1회 질문 외에 그대로 유지
+- 금지 유지: 항목 이동·삭제, `direct`·`project`·`.hive/` 프로젝트 폴더의 차단·안내·기록, 요청 분류·문장 변경·Skill 실행·다른 에이전트 CLI 호출
+- 동의: 기본 활성. `HIVE_WORKSPACE_GUARD=off` 또는 플러그인 비활성화로 끄기
+- 근거: 사용자 폴더 아래 작업 결과 누적 문제와 유지관리자 결정([0.17.0 세션 작업 폴더](../plans/active/0.17.0-home-workspace.md))
+- 계약 시험: 훅 명령 4개와 `PreToolUse` 대상 도구 고정, 이동·폴더 삭제 코드 0건
 
 다른 하네스와의 공존: Claude Code는 여러 플러그인의 훅을 함께 실행. Hive는 다른 하네스의 제거를 요구하지 않고, 다른 하네스의 설정·훅 변경 0건.
 

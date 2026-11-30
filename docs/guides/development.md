@@ -83,6 +83,26 @@ cargo test --workspace --all-targets --all-features --locked
 python -m unittest discover -s tests/conformance -v
 ```
 
+CLI 선택지 등록 시험은 파서 원본의 `"--…"` 문자열을 시험 코드까지 모두 검사. 새 Hive 선택지는
+`cli_help.rs` 명령 목록에, git 같은 다른 프로그램의 인자는 `cli_help/tests.rs`의 `SOURCES`
+무시 목록에 추가. 도움말을 바꾸면 `HIVE_WRITE_HELP_SNAPSHOT=1 cargo test -p hive-cli help_fits_eighty`로
+`help.snap` 재생성.
+
+로컬 lane 실행 주의:
+
+- `python scripts/test-lanes.py --lane <lane> </dev/null`처럼 표준 입력 닫기. 닫지 않으면 branch-policy 시험이 입력 대기로 멈춤
+- lane은 checkout 안의 `target/debug/hive` 고정 경로 사용. 다른 `CARGO_TARGET_DIR` 사용 시 실행 파일 복사(심볼릭 링크 거부)
+- `cli_help.rs`에 등록한 모든 명령은 `harness/gods.toml`에 담당 신 필요(`notice.rs` 시험). 바꾼 뒤 `scripts/generate-gods.py`로 재생성
+- 시험이 인용하는 원본을 고치면 `docs/facts`의 `repo:<경로>#sha256:` 지문 갱신 필요
+- 클라우드 컨테이너의 contract lane은 Copier 부재·root 실행·Windows 전용 시험 때문에 변경과 무관한 실패 다수. 판단 전 develop 기준 결과와 비교
+
+## Claude Code 클라우드 세션 권한
+
+[`.claude/settings.json`](../../.claude/settings.json): 이 저장소만 연 Claude Code 세션의 공용 권한 설정.
+`cargo`·`python`·`uv`·`git`·`gh api` 명령은 확인 없이 실행, `git push --force`와 `claude -p`는 거부.
+프로젝트 설정의 `defaultMode: "auto"`는 Claude Code가 무시하므로 미기재. 세션 시작 시 입력창 옆 권한 선택에서 Auto 직접 선택.
+개인 설정은 추적하지 않는 `.claude/settings.local.json`에 기록.
+
 ## Local developer binary
 
 공개 npm 시험판 없이 현재 source를 확인할 때:

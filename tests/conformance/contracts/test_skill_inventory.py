@@ -140,7 +140,7 @@ OMC_MERGE = frozenset(
     }
 )
 
-CURRENT_SOURCE_SKILLS = frozenset({"draft-devlog", "update-summary"})
+CURRENT_SOURCE_SKILLS = frozenset({"autonomous-workflow", "draft-devlog", "update-summary"})
 CURRENT_CONSUMER_SKILLS = frozenset(
     {
         "athena",
@@ -152,7 +152,8 @@ CURRENT_CONSUMER_SKILLS = frozenset(
         "demeter",
         "aither",
         "hades",
-        "quick-answer", "project-setup", "code-polish", "humanize-kor", "verified-workflow",
+        "aphrodite",
+        "quick-answer", "project-setup", "ai-slop-cleaner", "design-curate", "humanize-kor", "autonomous-workflow",
         "knowledge-manage", "knowledge-capture", "prompt-refine", "research-best-practices",
         "knowledge-recall", "usage-guard", "ship", "amend-directive", "user-setup",
         "run", "project-transition", "product-update", "project-refresh", "judge",
@@ -476,9 +477,9 @@ class V09SkillInventoryDocumentContract(unittest.TestCase):
         )
         self.assertEqual(actual_source, CURRENT_SOURCE_SKILLS)
         self.assertEqual(actual_consumer, CURRENT_CONSUMER_SKILLS)
-        self.assertEqual(len(CURRENT_SOURCE_SKILLS), 2)
-        self.assertEqual(len(CURRENT_CONSUMER_SKILLS), 31)
-        self.assertEqual(len(CURRENT_SHARED_SKILLS), 0)
+        self.assertEqual(len(CURRENT_SOURCE_SKILLS), 3)
+        self.assertEqual(len(CURRENT_CONSUMER_SKILLS), 33)
+        self.assertEqual(CURRENT_SHARED_SKILLS, frozenset({"autonomous-workflow"}))
 
         catalog_text = (REPOSITORY_ROOT / "docs/skills.md").read_text(encoding="utf-8")
         consumer_values = re.findall(
@@ -489,7 +490,7 @@ class V09SkillInventoryDocumentContract(unittest.TestCase):
         self.assertEqual(len(consumer_values), len(CURRENT_CONSUMER_SKILLS))
         self.assertEqual(set(consumer_values), CURRENT_CONSUMER_SKILLS)
         self.assertIn(
-            "Source 전용 Skill: 비출하 `update-summary|draft-devlog` 2건",
+            "Source 전용 Skill: 비출하 `update-summary|draft-devlog|autonomous-workflow` 3건",
             catalog_text,
         )
 
@@ -675,8 +676,51 @@ class V09RuntimeBoundaryContract(unittest.TestCase):
         manifest = REPOSITORY_ROOT / "harness/plugins/aigent-hive/.claude-plugin/plugin.json"
         self.assertEqual(
             list(json.loads(manifest.read_text(encoding="utf-8"))["hooks"]),
-            ["UserPromptSubmit"],
+            ["SessionStart", "UserPromptSubmit", "PreToolUse", "Stop", "SessionEnd"],
         )
+
+    def test_project_sync_hook_is_the_only_session_start_hook(self) -> None:
+        # Documented exception (docs/architecture/hook-consent.md, OV170-031).
+        manifest = REPOSITORY_ROOT / "harness/plugins/aigent-hive/.claude-plugin/plugin.json"
+        hooks = json.loads(manifest.read_text(encoding="utf-8"))["hooks"]["SessionStart"]
+        commands = [hook["command"] for entry in hooks for hook in entry["hooks"]]
+        self.assertEqual(
+            commands,
+            [
+                "hive project sync --hook claude --stdin-json 2>/dev/null || true",
+                "hive workspace hook session-start --stdin-json 2>/dev/null || true",
+            ],
+        )
+        sync = REPOSITORY_ROOT / "crates/hive-cli/src/project_upgrade/sync.rs"
+        text = sync.read_text(encoding="utf-8")
+        self.assertIn("HIVE_PROJECT_SYNC", text)
+        for forbidden in ('"agy"', '"claude").arg', '"codex").arg', '"gemini"', "Command::new(\"hive\")"):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, text)
+        self.assertEqual(text.count("Command::new("), 1)
+        self.assertIn('Command::new("git")', text)
+
+    def test_workspace_hooks_are_bounded_and_move_nothing(self) -> None:
+        # Documented exception (docs/architecture/hook-consent.md, OV170-048/049).
+        manifest = REPOSITORY_ROOT / "harness/plugins/aigent-hive/.claude-plugin/plugin.json"
+        hooks = json.loads(manifest.read_text(encoding="utf-8"))["hooks"]
+        expected = {
+            "PreToolUse": "hive workspace hook pre-tool --stdin-json 2>/dev/null || true",
+            "Stop": "hive workspace hook stop --stdin-json 2>/dev/null || true",
+            "SessionEnd": "hive workspace hook session-end --stdin-json 2>/dev/null || true",
+        }
+        for event, command in expected.items():
+            with self.subTest(event=event):
+                commands = [hook["command"] for entry in hooks[event] for hook in entry["hooks"]]
+                self.assertEqual(commands, [command])
+        self.assertEqual(hooks["PreToolUse"][0]["matcher"], "Write|Edit|NotebookEdit")
+        text = (REPOSITORY_ROOT / "crates/hive-cli/src/workspace/hooks.rs").read_text(encoding="utf-8")
+        self.assertIn("HIVE_WORKSPACE_GUARD", text)
+        self.assertIn('"stop_hook_active"', text)
+        for forbidden in ("fs::rename", "remove_dir", "Command::new(", "updatedInput"):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, text)
+        self.assertEqual(text.count("fs::remove_file("), 1)
 
     def test_scanner_detects_executable_and_activation_dependencies(self) -> None:
         hostile = "\n".join(

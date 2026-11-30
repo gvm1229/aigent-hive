@@ -1,6 +1,6 @@
 {
   "name": "aigent-hive",
-  "version": "0.16.1",
+  "version": "0.17.0",
   "description": "Install and maintain project-local Aigent Hive harnesses without provider API credentials.",
   "author": {
     "name": "Hojin (Tom) Jeong",
@@ -11,12 +11,66 @@
   "license": "Apache-2.0",
   "keywords": ["agent-harness", "claude-code", "knowledge", "skills"],
   "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "hive project sync --hook claude --stdin-json 2>/dev/null || true",
+            "timeout": 60
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "hive workspace hook session-start --stdin-json 2>/dev/null || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "UserPromptSubmit": [
       {
         "hooks": [
           {
             "type": "command",
             "command": "hive knowledge prompt-context --stdin-json 2>/dev/null || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "hive workspace hook pre-tool --stdin-json 2>/dev/null || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "hive workspace hook stop --stdin-json 2>/dev/null || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "hive workspace hook session-end --stdin-json 2>/dev/null || true",
             "timeout": 10
           }
         ]

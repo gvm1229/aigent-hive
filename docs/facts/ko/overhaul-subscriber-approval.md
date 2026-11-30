@@ -9,7 +9,7 @@ summary: "재정비 전체 완료까지 구독자 안내 자동 승인."
 tags: [overhaul, release, subscriber]
 aliases: [overhaul-subscriber-approval]
 sources:
-  - "repo:docs/plans/overhaul/README.md#sha256:2c83b1ca9067eb463dbd7337ccfb68ac91c7bd859c6e60a434b5caff18619207"
+  - "repo:docs/plans/overhaul/README.md#sha256:f61cefcf12de160ce9851329b76407167c164f69f21c75e57376371cb6de3d33"
 links: [stable-release-discord-subscriber-notification]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
 status: active

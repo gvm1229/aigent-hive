@@ -91,10 +91,9 @@ impl StepKind {
 pub enum HostMode {
     /// Claude: the subscribed interactive host; no non-interactive Claude invocation.
     InteractiveHost,
-    /// Codex: a worker whose invocation the host hook owns.
+    /// Codex: a worker whose invocation the host hook owns. Antigravity and Gemini are never
+    /// flow workers or reviewers (Google's Antigravity terms).
     Worker,
-    /// Gemini: a peer worker, unverified until its own real acceptance.
-    PeerWorkerUnverified,
 }
 
 impl HostMode {
@@ -102,7 +101,6 @@ impl HostMode {
     pub fn for_provider(provider: &str) -> Self {
         match provider {
             "claude" => Self::InteractiveHost,
-            "gemini" => Self::PeerWorkerUnverified,
             _ => Self::Worker,
         }
     }
@@ -129,18 +127,34 @@ impl StepProfile {
             .map_or_else(|| self.role.clone(), crate::gods::God::display_name)
     }
 
-    /// Real acceptance exists only for Claude and Codex; Gemini stays unverified.
+    /// Refuse sending a step to a provider that is never an automated worker.
+    /// # Errors
+    /// Returns the terms-of-service refusal for Antigravity and Gemini.
+    pub fn refuse_dispatch(&self) -> Result<(), String> {
+        crate::automation_terms::refuse_automated(&self.provider)
+    }
+
+    /// Real acceptance exists only for Claude and Codex.
     #[must_use]
     pub fn verified(&self) -> bool {
-        HostMode::for_provider(&self.provider) != HostMode::PeerWorkerUnverified
+        matches!(self.provider.as_str(), "claude" | "codex")
     }
 
     fn validate(&self) -> Result<(), String> {
+        crate::automation_terms::refuse_automated(&self.provider)?;
+        self.validate_stored()
+    }
+
+    /// A stored step is read leniently (OV170-038): a 0.16.x record may still name Antigravity
+    /// or Gemini. It stays readable and unverified; sending to it is refused by
+    /// [`StepProfile::refuse_dispatch`].
+    fn validate_stored(&self) -> Result<(), String> {
         if [&self.role, &self.provider, &self.model, &self.effort]
             .iter()
             .any(|value| !valid_id(value))
             || self.god.as_deref().is_some_and(|god| !valid_id(god))
-            || !matches!(self.provider.as_str(), "claude" | "codex" | "gemini")
+            || !(matches!(self.provider.as_str(), "claude" | "codex")
+                || crate::automation_terms::is_terms_restricted(&self.provider))
         {
             return Err("invalid flow step profile".into());
         }
@@ -193,6 +207,9 @@ impl FlowRecord {
     /// Rejects an invalid definition.
     pub fn seal(mut self) -> Result<Self, String> {
         self.flow_digest = self.computed_digest()?;
+        for step in &self.steps {
+            step.profile.validate()?;
+        }
         self.validate()?;
         Ok(self)
     }
@@ -228,7 +245,7 @@ impl FlowRecord {
             if step.index as usize != index || step.kind != *kind {
                 return Err("flow steps are out of order".into());
             }
-            step.profile.validate()?;
+            step.profile.validate_stored()?;
         }
         check_cross_provider(
             &self.steps[0].profile,
@@ -461,7 +478,6 @@ pub fn provider_display_name(provider: &str) -> String {
     match provider {
         "claude" => "Claude".into(),
         "codex" => "Codex".into(),
-        "gemini" => "Gemini".into(),
         other => other.into(),
     }
 }
@@ -491,7 +507,8 @@ pub fn model_display_name(model: &str) -> String {
         .unwrap_or_else(|| model.to_owned())
 }
 
-/// `Athena (Claude Fable 5.2 · high) ▸ 검토 중`, with ` [미검증]` / ` [unverified]` for Gemini.
+/// `Athena (Claude Fable 5.2 · high) ▸ 검토 중`, with ` [미검증]` / ` [unverified]` for an
+/// unknown provider.
 #[must_use]
 pub fn status_line(
     profile: &StepProfile,
@@ -812,23 +829,26 @@ mod tests {
                 format!("Athena (Codex GPT-5.6 Terra · max) ▸ {text}")
             );
         }
-        let gemini = profile(
-            "hive-research-specialist",
-            None,
-            "gemini",
-            "gemini-3-pro-preview",
-            "high",
-        );
-        assert_eq!(
-            status_line(
-                &gemini,
-                StepKind::Reviewer,
-                Some(MessageState::Queued),
-                true
-            ),
-            "hive-research-specialist (Gemini gemini-3-pro-preview · high) ▸ 대기 [미검증]"
-        );
-        assert!(!gemini.verified());
+        for provider in ["gemini", "antigravity"] {
+            let refused = profile(
+                "hive-research-specialist",
+                None,
+                provider,
+                "gemini-3-pro-preview",
+                "high",
+            );
+            assert!(!refused.verified());
+            assert_eq!(
+                refused.validate().unwrap_err(),
+                crate::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL
+            );
+            // OV170-038: a stored record stays readable; sending to it is refused.
+            refused.validate_stored().unwrap();
+            assert_eq!(
+                refused.refuse_dispatch().unwrap_err(),
+                crate::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL
+            );
+        }
         assert_eq!(HostMode::for_provider("claude"), HostMode::InteractiveHost);
         assert_eq!(HostMode::for_provider("codex"), HostMode::Worker);
     }

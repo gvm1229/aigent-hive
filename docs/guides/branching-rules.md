@@ -14,6 +14,9 @@ named developer branch 유지 없음.
 
 접두사 없는 이름: `main`·`develop`만 허용. `codex/` 등 도구 기본 제안의 예외 적용 금지.
 
+클라우드 세션이 지정한 `claude/` branch: GitHub 저장소 규칙이 생성 거부(GH013). 사용자 확인 뒤
+`fix/<이름>` 등 작업 성격 branch로 push하고 작업 기준 branch로 Pull Request 생성.
+
 `release/staging`: 정식 릴리스 계획에서 별도 사전 운영 환경이 필요하고 사용자가 승인한 경우만
 생성. 생성 시 Pull Request·필수 상태 검사·삭제 차단·force-push 차단의 엄격한
 ruleset 적용.

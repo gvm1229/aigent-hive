@@ -1,0 +1,878 @@
+//! `hive loop start|status|record|stop`: overnight loop records inside the pinned project.
+//!
+//! Hive prepares records and host continuation guidance only. It never launches a host or
+//! worker process, never waits and never calls a provider: Claude continues with its official
+//! `/loop` or scheduled tasks inside the interactive host, and Codex runs as an official
+//! non-interactive worker through a host-owned handler. Antigravity and Gemini are never
+//! loop workers (Google's Antigravity terms). Each exit writes a morning report.
+mod decision;
+#[cfg(test)]
+mod decision_tests;
+
+use crate::run::{parse_options, read_explicit_file, required, FileSnapshot, PinnedTarget};
+use hive_core::overnight::{
+    cancel_proof, morning_report, recover, DecisionPoint, LoopBudget, LoopEvent, LoopGoal,
+    LoopInput, LoopRun, LoopStatus, Scorecard, CANCEL_RECEIPT, OVERNIGHT_SCHEMA_VERSION,
+    WORKER_RECEIPT,
+};
+use hive_core::roster::Roster;
+use hive_core::sha256_digest;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const LOOPS_ROOT: &str = ".hive/loops";
+const MAX_FILE_BYTES: usize = 256 * 1024;
+const RECEIPT_LEASE_SECONDS: u64 = 15 * 60;
+/// Most receipt files `status --receipts` reads from one folder.
+const MAX_RECEIPT_FILES: usize = 256;
+/// A usage measurement older than this is not used for the floor.
+const USAGE_FRESH_SECONDS: u64 = 15 * 60;
+
+pub(crate) const USAGE: &str = "\
+Overnight loop records. Hive prepares envelopes and guidance only; the host runs every model.
+
+USAGE:
+    hive loop start --goal <goal.md> --scorecard <scorecard.json> [--loop <id>] --target <dir> [--output json]
+    hive loop status --loop <id> [--receipts <dir>] --target <dir> [--output json]
+    hive loop record --loop <id> --event <event.json> [--user-root <dir>] --target <dir> [--output json]
+    hive loop stop --loop <id> [--cancel-receipt <host-receipt.json>] --target <dir> [--output json]
+    hive loop ask --loop <id> --decision <id> --target <dir> [--output json]
+    hive loop answer --loop <id> --decision <id> --target <dir> [--output json]
+
+scorecard.json holds {\"scorecard\":{\"items\":[...]},\"budget\":{...},\"decision_points\":[...]}.
+An event is one host report: continued, planned, receipt, receipt-missing, checked, critiqued,
+or {\"event\":\"judge\",\"remaining_percent\":N,\"irreversible_next\":\"<decision>\"}.
+Hive reads its own clock and the measured usage (Aither) itself; a host receipt must carry the
+fingerprint that status shows for the iteration in flight.
+The loop commits only to loop/<id>; push, merge and release need a person.
+
+Decision requests (needs \"decision_channel\" in scorecard.json): ask posts one Discord
+message per decision with one reaction per option; answer polls only that message. Only a
+reaction by an allowed user answers; channel messages are ignored and the first valid answer
+is final. With no answer by the deadline, the loop continues independent work or pauses.
+The bot token stays in the environment variable decision_channel names.
+A provider with overnight = \"deny\" in roster.toml [providers.<name>] gets no loop work.
+";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScorecardFile {
+    scorecard: Scorecard,
+    budget: LoopBudget,
+    #[serde(default)]
+    decision_points: Vec<DecisionPoint>,
+    #[serde(default)]
+    decision_channel: Option<hive_core::overnight_decision::DecisionChannel>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct JudgeEvent {
+    #[allow(dead_code)]
+    event: String,
+    #[serde(default)]
+    remaining_percent: Option<u8>,
+    #[serde(default)]
+    irreversible_next: Option<String>,
+}
+
+fn now() -> u64 {
+    if std::env::var_os("HIVE_TEST_CLOCK").is_some() {
+        if let Some(value) = std::env::var("HIVE_TEST_NOW")
+            .ok()
+            .and_then(|value| value.parse().ok())
+        {
+            return value;
+        }
+    }
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs())
+}
+
+/// Whether the first argument names an overnight-loop subcommand.
+pub(crate) fn handles(arguments: &[String]) -> bool {
+    matches!(
+        arguments.first().map(String::as_str),
+        Some("start" | "status" | "record" | "stop" | "ask" | "answer")
+    )
+}
+
+pub(crate) fn run(arguments: &[String]) -> ExitCode {
+    if arguments.iter().any(|argument| argument == "--help") {
+        print!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    let (value, code) = match execute(arguments) {
+        Ok(value) => (value, ExitCode::SUCCESS),
+        Err(message) => (
+            json!({"schema_version":1,"action":"OvernightLoop","status":"error","exit_code":2,
+                   "code":"hive.loop-invalid-input","message":message}),
+            ExitCode::from(2),
+        ),
+    };
+    if !crate::human_output::emit_if_human(&value) {
+        println!("{value}");
+    }
+    code
+}
+
+fn execute(arguments: &[String]) -> Result<Value, String> {
+    let command = arguments.first().map_or("", String::as_str);
+    let options = parse_options(
+        &arguments[1..],
+        &[
+            "--target",
+            "--goal",
+            "--scorecard",
+            "--loop",
+            "--event",
+            "--receipts",
+            "--cancel-receipt",
+            "--user-root",
+            "--decision",
+        ],
+    )
+    .map_err(|error| error.message().to_owned())?;
+    let target = PinnedTarget::open(Path::new(
+        required(&options, "--target").map_err(|e| e.message().to_owned())?,
+    ))
+    .map_err(|error| error.message().to_owned())?;
+    match command {
+        "start" => start(&target, &options),
+        "status" => status(&target, &options),
+        "record" => record(&target, &options),
+        "stop" => stop(&target, &options),
+        "ask" => decision::ask(&target, &options),
+        "answer" => decision::answer(&target, &options),
+        _ => Err("loop requires start, status, record, stop, ask or answer".to_owned()),
+    }
+}
+
+fn option<'a>(options: &[(&'a str, &'a str)], name: &str) -> Option<&'a str> {
+    options
+        .iter()
+        .find(|(key, _)| *key == name)
+        .map(|(_, value)| *value)
+}
+
+fn read_file(path: &str) -> Result<Vec<u8>, String> {
+    read_explicit_file(Path::new(path), MAX_FILE_BYTES).map_err(|error| error.message().to_owned())
+}
+
+fn loop_path(loop_id: &str, name: &str) -> PathBuf {
+    Path::new(LOOPS_ROOT).join(loop_id).join(name)
+}
+
+fn json_bytes<T: serde::Serialize>(value: &T) -> Result<Vec<u8>, String> {
+    let mut bytes = serde_json::to_vec_pretty(value).map_err(|error| error.to_string())?;
+    bytes.push(b'\n');
+    Ok(bytes)
+}
+
+fn write(
+    target: &PinnedTarget,
+    path: &Path,
+    bytes: &[u8],
+    expected: &FileSnapshot,
+) -> Result<(), String> {
+    target
+        .ensure_owned_parent(path, Path::new(LOOPS_ROOT))
+        .map_err(|error| error.message().to_owned())?;
+    target
+        .publish(path, expected, bytes)
+        .map(|_| ())
+        .map_err(|error| error.message().to_owned())
+}
+
+fn load(
+    target: &PinnedTarget,
+    loop_id: &str,
+) -> Result<(LoopInput, LoopRun, FileSnapshot), String> {
+    if !loop_id
+        .bytes()
+        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        || loop_id.is_empty()
+    {
+        return Err("loop id must be a lowercase slug".into());
+    }
+    let read = |name: &str| -> Result<Vec<u8>, String> {
+        target
+            .read_optional(&loop_path(loop_id, name), MAX_FILE_BYTES)
+            .map_err(|error| error.message().to_owned())?
+            .ok_or_else(|| format!("no overnight loop named {loop_id}"))
+    };
+    let input: LoopInput =
+        serde_json::from_slice(&read("input.json")?).map_err(|error| error.to_string())?;
+    input.validate()?;
+    let run_bytes = read("run.json")?;
+    let run: LoopRun = serde_json::from_slice(&run_bytes).map_err(|error| error.to_string())?;
+    if run.input_digest != input.digest()? || run.loop_id != loop_id {
+        return Err("loop records do not belong together".into());
+    }
+    Ok((input, run, FileSnapshot::File(run_bytes)))
+}
+
+fn report(
+    target: &PinnedTarget,
+    run: &LoopRun,
+    input: &LoopInput,
+    remaining: Option<u8>,
+) -> Result<String, String> {
+    let korean = crate::human_output::language() == crate::user_setup::InterfaceLanguage::Ko;
+    let text = morning_report(run, input, korean, remaining);
+    let path = loop_path(&run.loop_id, "report.md");
+    let current = target
+        .snapshot(&path)
+        .map_err(|error| error.message().to_owned())?;
+    if !matches!(&current, FileSnapshot::File(bytes) if bytes == text.as_bytes()) {
+        write(target, &path, text.as_bytes(), &current)?;
+    }
+    Ok(text)
+}
+
+/// The receipt a host returns for the iteration in flight, with the fingerprint to copy.
+fn receipt_template(run: &LoopRun, kind: &str) -> Value {
+    match (run.open_receipt(), run.receipt_fingerprint(kind)) {
+        (Some((key, host)), Some(fingerprint)) => json!({
+            "schema_version": hive_core::host_receipt::HOST_RECEIPT_SCHEMA_VERSION,
+            "kind": kind, "scope_id": run.loop_id, "dedupe_key": key, "host": host,
+            "fingerprint": fingerprint,
+        }),
+        _ => Value::Null,
+    }
+}
+
+/// Overnight policy per provider from `roster.toml` (OV170-005). Loading fails closed.
+fn roster(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Roster, String> {
+    let user = option(options, "--user-root")
+        .map(PathBuf::from)
+        .or_else(|| crate::user_install::resolve_user_root_path().ok());
+    let project = target.requested_path();
+    Roster::load(user.as_deref().unwrap_or(project), project)
+}
+
+fn guidance(run: &LoopRun, roster: &Roster) -> Value {
+    let claude = roster.overnight_allowed("claude");
+    let codex = roster.overnight_allowed("codex");
+    json!({
+        "worker_receipt": receipt_template(run, WORKER_RECEIPT),
+        "claude": if claude { format!("In the interactive Claude host, continue with the official /loop or a scheduled task. Each iteration: read `hive loop status --loop {id}`, plan, record events with `hive loop record`, poll waiting decisions with `hive loop answer`, and stop when status is stopped.", id = run.loop_id) } else { "Claude is denied overnight work by roster.toml; do not schedule or continue it.".to_owned() },
+        "codex": if codex { "A host-owned handler runs `codex exec` with the plan envelope and records the receipt with `hive loop record`." } else { "Codex is denied overnight work by roster.toml; no envelope is prepared for it." },
+        "overnight": {"claude": if claude { "allow" } else { "deny" }, "codex": if codex { "allow" } else { "deny" }},
+        "schedule_limits": {
+            "claude": "Claude's /loop and session scheduled tasks run only while the interactive Claude session stays open; idle rules and expiry follow the installed Claude Code version's documentation. Hive never extends, recreates or restarts an expired or closed schedule.",
+            "codex": "Codex CLI has no verified built-in schedule; Hive claims no schedule support for it. Only a host-owned handler starts a Codex worker.",
+        },
+        "next_dedupe_key": run.next_dedupe_key(),
+        "branch": run.branch,
+        "launched_processes": 0,
+    })
+}
+
+fn start(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, String> {
+    // OV170-044: a loop belongs to a Hive project; it never creates `.hive/` itself.
+    if !std::fs::symlink_metadata(target.requested_path().join(".hive"))
+        .is_ok_and(|meta| meta.is_dir())
+    {
+        return Err(
+            "this folder has no .hive/; set the project up with Hive before starting a loop"
+                .to_owned(),
+        );
+    }
+    let roster = roster(target, options)?;
+    let goal_bytes = read_file(option(options, "--goal").ok_or("--goal is required")?)?;
+    let goal_text =
+        String::from_utf8(goal_bytes.clone()).map_err(|_| "goal document must be UTF-8")?;
+    let title = goal_text
+        .lines()
+        .find_map(|line| line.strip_prefix("# "))
+        .unwrap_or("Overnight goal")
+        .trim()
+        .to_owned();
+    let acceptance: Vec<String> = goal_text
+        .lines()
+        .filter_map(|line| line.strip_prefix("- "))
+        .map(|line| line.trim().to_owned())
+        .filter(|line| !line.is_empty())
+        .take(32)
+        .collect();
+    let file: ScorecardFile = serde_json::from_slice(&read_file(
+        option(options, "--scorecard").ok_or("--scorecard is required")?,
+    )?)
+    .map_err(|error| format!("invalid scorecard file: {error}"))?;
+    let digest = sha256_digest(&goal_bytes);
+    let loop_id = option(options, "--loop").map_or_else(
+        || format!("loop-{}", &digest["sha256:".len().."sha256:".len() + 12]),
+        str::to_owned,
+    );
+    let input = LoopInput {
+        schema_version: OVERNIGHT_SCHEMA_VERSION,
+        goal: LoopGoal {
+            goal_id: loop_id.clone(),
+            title,
+            document_digest: digest,
+            acceptance,
+        },
+        scorecard: file.scorecard,
+        budget: file.budget,
+        decision_points: file.decision_points,
+        decision_channel: file.decision_channel,
+    };
+    let run = LoopRun::start(&loop_id, &input, now())?;
+    let input_path = loop_path(&loop_id, "input.json");
+    let run_path = loop_path(&loop_id, "run.json");
+    let snapshot = |path: &Path| {
+        target
+            .snapshot(path)
+            .map_err(|error| error.message().to_owned())
+    };
+    let existing_input = snapshot(&input_path)?;
+    // OV170-044: an input without its run record is a start that failed midway; the name is
+    // not locked by it, and the new start replaces it.
+    if !matches!(snapshot(&run_path)?, FileSnapshot::Missing) {
+        return Err(format!(
+            "overnight loop {loop_id} already exists; use status or stop"
+        ));
+    }
+    write(target, &input_path, &json_bytes(&input)?, &existing_input)?;
+    write(
+        target,
+        &run_path,
+        &json_bytes(&run)?,
+        &FileSnapshot::Missing,
+    )?;
+    let report = report(target, &run, &input, None)?;
+    Ok(
+        json!({"schema_version":1,"action":"OvernightLoop","status":"success","exit_code":0,
+        "code":"hive.loop-started","message":"overnight loop prepared; the host continues it",
+        "data":{"loop":run,"continuation":guidance(&run, &roster),"report":report}}),
+    )
+}
+
+fn status(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, String> {
+    let loop_id = option(options, "--loop").ok_or("--loop is required")?;
+    let (input, run, _) = load(target, loop_id)?;
+    let roster = roster(target, options)?;
+    // OV170-042: a receipt counts only when its content matches the run record; a file name
+    // or a file's mere presence proves nothing.
+    let mut receipts = BTreeSet::new();
+    let mut rejected = Vec::new();
+    if let Some(directory) = option(options, "--receipts") {
+        let mut entries: Vec<PathBuf> = std::fs::read_dir(directory)
+            .map_err(|error| error.to_string())?
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "json")
+            })
+            .collect();
+        entries.sort();
+        for path in entries.into_iter().take(MAX_RECEIPT_FILES) {
+            let name = path
+                .file_name()
+                .map_or_default(|name| name.to_string_lossy().into_owned());
+            let checked =
+                read_explicit_file(&path, hive_core::host_receipt::MAX_HOST_RECEIPT_BYTES)
+                    .map_err(|error| error.message().to_owned())
+                    .and_then(|bytes| run.validate_receipt(WORKER_RECEIPT, &bytes));
+            match checked {
+                Ok(receipt) => {
+                    receipts.insert(receipt.dedupe_key);
+                }
+                Err(reason) => rejected.push(json!({"file": name, "reason": reason})),
+            }
+        }
+    }
+    let now = now();
+    let recovery = recover(&run, &receipts, now, RECEIPT_LEASE_SECONDS);
+    let (elapsed, exceeded) = run.time_budget(&input, now);
+    let report = report(target, &run, &input, None)?;
+    Ok(
+        json!({"schema_version":1,"action":"OvernightLoop","status":"success","exit_code":0,
+        "code":"hive.loop-status","message":if exceeded && matches!(run.status, LoopStatus::Running) {
+            "overnight loop status: time budget spent; stop the loop"
+        } else {"overnight loop status"},
+        "data":{"loop":run,"recovery":recovery,"rejected_receipts":rejected,
+            "budget":{"elapsed_seconds":elapsed,"max_wall_seconds":input.budget.max_wall_seconds,
+                "exceeded":exceeded},
+            "decisions":decision::records(target, &run, &input),
+            "continuation":guidance(&run, &roster),"report":report}}),
+    )
+}
+
+fn record(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, String> {
+    let loop_id = option(options, "--loop").ok_or("--loop is required")?;
+    let (input, mut run, snapshot) = load(target, loop_id)?;
+    let bytes = read_file(option(options, "--event").ok_or("--event is required")?)?;
+    let raw: Value =
+        serde_json::from_slice(&bytes).map_err(|error| format!("invalid event: {error}"))?;
+    let mut remaining = None;
+    let mut usage = Value::Null;
+    let stopped = if raw.get("event").and_then(Value::as_str) == Some("judge") {
+        let judge: JudgeEvent =
+            serde_json::from_value(raw).map_err(|error| format!("invalid judge event: {error}"))?;
+        // OV170-042: the floor uses Hive's own measurement too; the lower value wins, and a
+        // report without a value still meets the floor.
+        let measured = measured_remaining(options);
+        remaining = match (judge.remaining_percent, measured) {
+            (Some(reported), Some(measured)) => Some(reported.min(measured)),
+            (reported, measured) => reported.or(measured),
+        };
+        usage = json!({"reported": judge.remaining_percent, "measured": measured,
+            "used": remaining});
+        run.judge(&input, now(), remaining, judge.irreversible_next.as_deref())?
+    } else {
+        let mut event: LoopEvent =
+            serde_json::from_value(raw).map_err(|error| format!("invalid event: {error}"))?;
+        // OV170-005: a provider with overnight = "deny" gets no iteration and no critique.
+        let provider = match &event {
+            LoopEvent::Continued { worker, .. } => Some(*worker),
+            LoopEvent::Critiqued { critic, .. } => Some(*critic),
+            _ => None,
+        };
+        if let Some(provider) = provider {
+            if !roster(target, options)?.overnight_allowed(provider.as_str()) {
+                return Err(format!(
+                    "{} is denied overnight work (roster.toml [providers.{}] overnight = \"deny\"); nothing was prepared for it",
+                    provider.as_str(),
+                    provider.as_str()
+                ));
+            }
+        }
+        // OV170-042: Hive's clock decides the time budget, not the host's report.
+        if let LoopEvent::Continued { now: reported, .. } = &mut event {
+            *reported = now();
+        }
+        run.apply(&input, &event)?;
+        None
+    };
+    write(
+        target,
+        &loop_path(loop_id, "run.json"),
+        &json_bytes(&run)?,
+        &snapshot,
+    )?;
+    let report = report(target, &run, &input, remaining)?;
+    Ok(
+        json!({"schema_version":1,"action":"OvernightLoop","status":"success","exit_code":0,
+        "code":"hive.loop-recorded","message":"event recorded",
+        "data":{"loop":run,"stopped":stopped,"usage":usage,"report":report}}),
+    )
+}
+
+fn stop(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, String> {
+    let loop_id = option(options, "--loop").ok_or("--loop is required")?;
+    let (input, mut run, snapshot) = load(target, loop_id)?;
+    // OV170-042: a cancel receipt must match the iteration in flight; any other file is refused.
+    let receipt = match option(options, "--cancel-receipt") {
+        Some(path) => {
+            let bytes = read_file(path)?;
+            run.validate_receipt(CANCEL_RECEIPT, &bytes)
+                .map_err(|reason| format!("cancel receipt refused: {reason}"))?;
+            true
+        }
+        None => false,
+    };
+    let proof = cancel_proof(&run, receipt);
+    if matches!(run.status, LoopStatus::Running) {
+        run.apply(&input, &LoopEvent::Cancel)?;
+        write(
+            target,
+            &loop_path(loop_id, "run.json"),
+            &json_bytes(&run)?,
+            &snapshot,
+        )?;
+    }
+    let report = report(target, &run, &input, None)?;
+    Ok(
+        json!({"schema_version":1,"action":"OvernightLoop","status":"success","exit_code":0,
+        "code":"hive.loop-stopped","message":"overnight loop stopped; no new envelope will be prepared",
+        "data":{"loop":run,"cancel_proof":proof,"new_envelopes":0,"report":report}}),
+    )
+}
+
+/// Lowest fresh remaining percentage the usage monitor (Aither) recorded, if any.
+fn measured_remaining(options: &[(&str, &str)]) -> Option<u8> {
+    let root = match option(options, "--user-root") {
+        Some(root) => PathBuf::from(root),
+        None => crate::user_install::resolve_user_root_path().ok()?,
+    };
+    latest_remaining(&root, now())
+}
+
+fn latest_remaining(user_root: &Path, now: u64) -> Option<u8> {
+    let bytes = std::fs::read(user_root.join(".hive/runtime/usage-monitor/state.json")).ok()?;
+    let state: Value = serde_json::from_slice(&bytes).ok()?;
+    let now = i64::try_from(now).ok()?;
+    let fresh = i64::try_from(USAGE_FRESH_SECONDS).ok()?;
+    state["baseline"]
+        .as_array()?
+        .iter()
+        .filter(|snapshot| {
+            let measured = snapshot["measured_at_unix_seconds"].as_i64().unwrap_or(0);
+            let expires = snapshot["expires_at_unix_seconds"]
+                .as_i64()
+                .unwrap_or(i64::MAX);
+            now < expires && now.saturating_sub(measured) <= fresh
+        })
+        .filter_map(|snapshot| snapshot["remaining_percent"].as_f64())
+        .filter(|percent| (0.0..=100.0).contains(percent))
+        .filter_map(|percent| format!("{:.0}", percent.floor()).parse::<u8>().ok())
+        .min()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn arguments(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn start_status_record_and_stop_never_launch_a_process() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("project");
+        std::fs::create_dir_all(target.join(".hive")).unwrap();
+        let goal = root.path().join("goal.md");
+        std::fs::write(
+            &goal,
+            "# One static website\n\n- builds\n- passes accessibility\n",
+        )
+        .unwrap();
+        let scorecard = root.path().join("scorecard.json");
+        std::fs::write(&scorecard, r#"{"scorecard":{"items":[{"id":"build","kind":"build","weight":0.7,"pass_threshold":1.0},{"id":"review","kind":"critique","weight":0.3,"pass_threshold":0.8}]},"budget":{"max_iterations":3,"max_wall_seconds":3600,"usage_floor_percent":10,"plateau_iterations":2,"repeated_failure_limit":2},"decision_points":[]}"#).unwrap();
+        let target_text = target.to_str().unwrap();
+        let started = execute(&arguments(&[
+            "start",
+            "--goal",
+            goal.to_str().unwrap(),
+            "--scorecard",
+            scorecard.to_str().unwrap(),
+            "--loop",
+            "site",
+            "--target",
+            target_text,
+        ]))
+        .unwrap();
+        assert_eq!(started["code"], "hive.loop-started");
+        assert_eq!(started["data"]["continuation"]["launched_processes"], 0);
+        assert_eq!(started["data"]["loop"]["branch"], "loop/site");
+        assert!(target.join(".hive/loops/site/report.md").is_file());
+        let again = execute(&arguments(&[
+            "start",
+            "--goal",
+            goal.to_str().unwrap(),
+            "--scorecard",
+            scorecard.to_str().unwrap(),
+            "--loop",
+            "site",
+            "--target",
+            target_text,
+        ]));
+        assert!(again.unwrap_err().contains("already exists"));
+        let key = started["data"]["continuation"]["next_dedupe_key"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let event = root.path().join("event.json");
+        std::fs::write(
+            &event,
+            json!({"event":"continued","dedupe_key":key,"worker":"codex","now":now()}).to_string(),
+        )
+        .unwrap();
+        let recorded = execute(&arguments(&[
+            "record",
+            "--loop",
+            "site",
+            "--event",
+            event.to_str().unwrap(),
+            "--target",
+            target_text,
+        ]))
+        .unwrap();
+        assert_eq!(
+            recorded["data"]["loop"]["iterations"][0]["phase"],
+            "continued"
+        );
+        let duplicate = execute(&arguments(&[
+            "record",
+            "--loop",
+            "site",
+            "--event",
+            event.to_str().unwrap(),
+            "--target",
+            target_text,
+        ]));
+        assert!(duplicate.is_err());
+        let status = execute(&arguments(&[
+            "status",
+            "--loop",
+            "site",
+            "--target",
+            target_text,
+        ]))
+        .unwrap();
+        assert_eq!(status["data"]["recovery"]["action"], "wait-for-receipt");
+        let stopped = execute(&arguments(&[
+            "stop",
+            "--loop",
+            "site",
+            "--target",
+            target_text,
+        ]))
+        .unwrap();
+        assert_eq!(stopped["data"]["cancel_proof"], "unproven");
+        assert_eq!(stopped["data"]["new_envelopes"], 0);
+        assert_eq!(stopped["data"]["loop"]["status"]["reason"], "cancelled");
+        let report = std::fs::read_to_string(target.join(".hive/loops/site/report.md")).unwrap();
+        assert!(report.contains("cancelled"));
+        let after = execute(&arguments(&[
+            "record",
+            "--loop",
+            "site",
+            "--event",
+            event.to_str().unwrap(),
+            "--target",
+            target_text,
+        ]));
+        assert!(after.unwrap_err().contains("already stopped"));
+        assert!(execute(&arguments(&[
+            "status",
+            "--loop",
+            "../x",
+            "--target",
+            target_text
+        ]))
+        .is_err());
+    }
+}
+
+#[cfg(test)]
+mod review_fix_tests {
+    use super::*;
+
+    fn arguments(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    struct Fixture {
+        root: tempfile::TempDir,
+        target: PathBuf,
+        goal: PathBuf,
+        scorecard: PathBuf,
+    }
+
+    fn fixture(with_hive: bool) -> Fixture {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("project");
+        std::fs::create_dir_all(&target).unwrap();
+        if with_hive {
+            std::fs::create_dir(target.join(".hive")).unwrap();
+        }
+        let goal = root.path().join("goal.md");
+        std::fs::write(&goal, "# Site\n\n- builds\n").unwrap();
+        let scorecard = root.path().join("scorecard.json");
+        std::fs::write(&scorecard, r#"{"scorecard":{"items":[{"id":"build","kind":"build","weight":0.7,"pass_threshold":1.0},{"id":"review","kind":"critique","weight":0.3,"pass_threshold":0.8}]},"budget":{"max_iterations":3,"max_wall_seconds":3600,"usage_floor_percent":10,"plateau_iterations":2,"repeated_failure_limit":2},"decision_points":[]}"#).unwrap();
+        Fixture {
+            root,
+            target,
+            goal,
+            scorecard,
+        }
+    }
+
+    impl Fixture {
+        fn run(&self, values: &[&str]) -> Result<Value, String> {
+            let mut all = arguments(values);
+            all.extend(arguments(&["--target", self.target.to_str().unwrap()]));
+            execute(&all)
+        }
+
+        fn start(&self) -> Result<Value, String> {
+            self.run(&[
+                "start",
+                "--goal",
+                self.goal.to_str().unwrap(),
+                "--scorecard",
+                self.scorecard.to_str().unwrap(),
+                "--loop",
+                "site",
+            ])
+        }
+
+        fn file(&self, name: &str, value: &Value) -> String {
+            let path = self.root.path().join(name);
+            std::fs::write(&path, value.to_string()).unwrap();
+            path.to_str().unwrap().to_owned()
+        }
+    }
+
+    #[test]
+    fn start_refuses_a_folder_without_hive_and_recovers_a_half_finished_start() {
+        let plain = fixture(false);
+        assert!(plain.start().unwrap_err().contains("no .hive/"));
+        assert!(!plain.target.join(".hive").exists());
+        let project = fixture(true);
+        // A start that wrote its input but not its run record does not lock the name.
+        std::fs::create_dir_all(project.target.join(".hive/loops/site")).unwrap();
+        std::fs::write(project.target.join(".hive/loops/site/input.json"), "{}\n").unwrap();
+        assert_eq!(project.start().unwrap()["code"], "hive.loop-started");
+        assert!(project.start().unwrap_err().contains("already exists"));
+    }
+
+    #[test]
+    fn receipts_are_checked_against_the_run_record() {
+        let project = fixture(true);
+        let started = project.start().unwrap();
+        let key = started["data"]["continuation"]["next_dedupe_key"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let event = project.file(
+            "continued.json",
+            &json!({"event":"continued","dedupe_key":key,"worker":"codex","now":0}),
+        );
+        let recorded = project
+            .run(&["record", "--loop", "site", "--event", &event])
+            .unwrap();
+        // Hive's clock replaced the host-reported time.
+        assert_ne!(recorded["data"]["loop"]["iterations"][0]["started_at"], 0);
+        let status = project.run(&["status", "--loop", "site"]).unwrap();
+        let template = status["data"]["continuation"]["worker_receipt"].clone();
+        assert_eq!(template["host"], "codex");
+
+        let receipts = project.root.path().join("receipts");
+        std::fs::create_dir(&receipts).unwrap();
+        // A file named after the key but holding anything else proves nothing.
+        std::fs::write(
+            receipts.join(format!("{}.json", &key["sha256:".len()..])),
+            "{}",
+        )
+        .unwrap();
+        let mut forged = template.clone();
+        forged["fingerprint"] = json!("sha256:forged");
+        std::fs::write(receipts.join("forged.json"), forged.to_string()).unwrap();
+        let status = project
+            .run(&[
+                "status",
+                "--loop",
+                "site",
+                "--receipts",
+                receipts.to_str().unwrap(),
+            ])
+            .unwrap();
+        assert_eq!(status["data"]["recovery"]["action"], "wait-for-receipt");
+        assert_eq!(
+            status["data"]["rejected_receipts"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(status["data"]["budget"]["exceeded"], false);
+        std::fs::write(receipts.join("worker.json"), template.to_string()).unwrap();
+        let status = project
+            .run(&[
+                "status",
+                "--loop",
+                "site",
+                "--receipts",
+                receipts.to_str().unwrap(),
+            ])
+            .unwrap();
+        assert_eq!(status["data"]["recovery"]["action"], "adopt-receipt");
+
+        let arbitrary = project.file("cancel.json", &json!({"cancelled": true}));
+        let refused = project
+            .run(&["stop", "--loop", "site", "--cancel-receipt", &arbitrary])
+            .unwrap_err();
+        assert!(refused.contains("cancel receipt refused"), "{refused}");
+        let mut cancel = template;
+        cancel["kind"] = json!(CANCEL_RECEIPT);
+        cancel["fingerprint"] = json!(hive_core::host_receipt::fingerprint(
+            CANCEL_RECEIPT,
+            "site",
+            status["data"]["loop"]["input_digest"].as_str().unwrap(),
+            &key,
+            "codex",
+        ));
+        let cancel = project.file("cancel-ok.json", &cancel);
+        let stopped = project
+            .run(&["stop", "--loop", "site", "--cancel-receipt", &cancel])
+            .unwrap();
+        assert_eq!(stopped["data"]["cancel_proof"], "receipt");
+    }
+
+    #[test]
+    fn measured_usage_applies_the_floor_when_the_host_reports_none() {
+        let user = tempfile::tempdir().unwrap();
+        let state = user.path().join(".hive/runtime/usage-monitor");
+        std::fs::create_dir_all(&state).unwrap();
+        let now = now();
+        let snapshot = |percent: f64| {
+            json!({"remaining_percent": percent, "measured_at_unix_seconds": now,
+                "expires_at_unix_seconds": now + 600})
+        };
+        std::fs::write(
+            state.join("state.json"),
+            json!({"baseline": [snapshot(40.0), snapshot(7.5),
+                {"remaining_percent": 1.0, "measured_at_unix_seconds": 1,
+                 "expires_at_unix_seconds": 2}]})
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(latest_remaining(user.path(), now), Some(7));
+        assert_eq!(latest_remaining(&user.path().join("none"), now), None);
+
+        let project = fixture(true);
+        let started = project.start().unwrap();
+        let key = started["data"]["continuation"]["next_dedupe_key"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let digest = format!("sha256:{}", "a".repeat(64));
+        for (name, event) in [
+            (
+                "1",
+                json!({"event":"continued","dedupe_key":key,"worker":"codex","now":0}),
+            ),
+            ("2", json!({"event":"planned","plan_digest":digest})),
+            (
+                "3",
+                json!({"event":"receipt","dedupe_key":key,"receipt_digest":digest,"changes_digest":digest}),
+            ),
+            ("4", json!({"event":"checked","scores":{"build":0.5}})),
+            (
+                "5",
+                json!({"event":"critiqued","critic":"claude","score":0.5,"severe":0}),
+            ),
+        ] {
+            let path = project.file(name, &event);
+            project
+                .run(&["record", "--loop", "site", "--event", &path])
+                .unwrap();
+        }
+        let judge = project.file("judge.json", &json!({"event":"judge"}));
+        let judged = project
+            .run(&[
+                "record",
+                "--loop",
+                "site",
+                "--event",
+                &judge,
+                "--user-root",
+                user.path().to_str().unwrap(),
+            ])
+            .unwrap();
+        assert_eq!(judged["data"]["usage"]["measured"], 7);
+        assert_eq!(judged["data"]["stopped"]["reason"], "usage-floor");
+    }
+}

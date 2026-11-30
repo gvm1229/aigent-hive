@@ -21,8 +21,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod browser;
 mod cli_help;
 mod custom_agent_cli;
+mod design;
 mod discord;
 mod display_options;
 mod gods;
@@ -32,8 +34,11 @@ mod knowledge;
 mod knowledge_scan;
 mod korean;
 mod loop_engineering;
+mod migration;
 mod msg;
+mod notice;
 mod orchestration;
+mod overnight;
 mod policy;
 mod project_upgrade;
 mod report;
@@ -66,6 +71,7 @@ pub(crate) fn test_tempdir() -> tempfile::TempDir {
 mod user_directives;
 mod user_install;
 mod user_setup;
+mod workspace;
 
 const USAGE: &str = "\
 Aigent Hive
@@ -93,13 +99,13 @@ USAGE:
     hive source-wiki index --target <source-root> [--output json]
     hive source-wiki query --target <source-root> --language en|ko (--text <query>|--tag <tag>) [--limit <1..100>] [--output json]
     hive source-wiki graph preview|enable|status|rebuild|disable|query|export --target <source-root> [--engine native-markdown|graphify-code] [--node-id <id>] [--text <query>] [--format json|html] [--output json]
-    hive source-wiki graph preview|enable|disable|status|prepare|apply|query --engine host-semantic --target <dir> --language en|ko --host codex|antigravity [--consent-digest <digest>] [--request-digest <digest> --input <result.json> --receipt <receipt.json>] [--node-id <id>] [--output json]
+    hive source-wiki graph preview|enable|disable|status|prepare|apply|query --engine host-semantic --target <dir> --language en|ko --host codex [--consent-digest <digest>] [--request-digest <digest> --input <result.json> --receipt <receipt.json>] [--node-id <id>] [--output json]
     hive update [--channel stable|test] [--user-root <absolute-dir>] [--confirm] [--interactive|--non-interactive] [--output json]
     hive update --check --user-root <absolute-dir> [--output json]
     hive knowledge add|authorize-confidential|collection|delete|export|import|ingest|lint|list|promote|query|read|refresh|remember|retrieve|scan|suppress --help
     hive discord inbound --host codex|claude|antigravity [--output json]
     hive report preview|collect|export --help
-    hive project upgrade --target <dir> (--scan|--dry-run|--apply|--validate|--recover) [--skill-merge-inputs <skill>|--skill-merges <json> --approve-skill-merge <digest>] [--output json]
+    hive project upgrade --target <dir> (--scan|--dry-run|--apply|--validate|--recover) [--skill-merge-inputs <skill>|--skill-merges <json> --approve-skill-merge <digest>] [--approve-protected <digest>] [--output json]
     hive session begin|check|update --target <dir> --host codex|claude|antigravity --session-id <id> --process-id <positive-u32> --path <project-relative-path> [--path <project-relative-path>]... [--output json]
     hive session close --target <dir> --host codex|claude|antigravity --session-id <id> [--output json]
     hive session recover --target <dir> [--output json]
@@ -122,7 +128,7 @@ USAGE:
     hive usage session --target <dir> --session-id <id> --process-id <positive-u32> [--host codex|claude|antigravity] [--user-root <dir>] --action enable|disable|toggle [--confirm-session-disable] [--output json]
     hive usage capture --host claude|antigravity (--target <dir>|--target-from-stdin) --stdin-json [--output json]
     hive usage summarize-tokens --request <normalized-events.json> [--output json]
-    hive usage fallback-install --host codex|claude|antigravity (--dry-run|--apply) [--confirm-install] [--output json]
+    hive usage fallback-install --host codex|claude (--dry-run|--apply) [--confirm-install] [--output json]
     hive role validate --target <dir> --role <role-id> [--output json]
     hive role handoff --target <dir> --request <request.json> [--output json]
     hive run checkpoint --target <dir> --request <request.json> --capabilities <fresh-json> [--output json]
@@ -342,11 +348,13 @@ fn dispatch(arguments: Vec<String>) -> ExitCode {
         Some("policy") => policy::run(&arguments[1..]),
         Some("usage") => run_usage(&arguments[1..]),
         Some("storage") => storage::run_storage(&arguments[1..]),
+        Some("workspace") => workspace::run(&arguments[1..]),
         Some("prune") => storage::run_prune(&arguments[1..]),
         Some("summon") => summon::run(&arguments[1..]),
         Some("msg") => msg::run(&arguments[1..]),
         Some("stop") => msg::run_stop(&arguments[1..]),
         Some("roster") => roster::run(&arguments[1..]),
+        Some("design") => design::run(&arguments[1..]),
         Some("role") => role::run_role(&arguments[1..]),
         Some("agent") => custom_agent_cli::run(&arguments[1..]),
         Some("run") => run::run_run(&arguments[1..]),
@@ -355,6 +363,7 @@ fn dispatch(arguments: Vec<String>) -> ExitCode {
         Some("judge") => judge::run_judge(&arguments[1..]),
         Some("korean") => korean::run(&arguments[1..]),
         Some("release") => update::run_release(&arguments[1..]),
+        Some("migration") => migration::run(&arguments[1..]),
         Some("update") if arguments.iter().any(|argument| argument == "--scope") => {
             user_install::run_update(&arguments[1..])
         }
@@ -1151,7 +1160,7 @@ fn emit_json_result(result: &ActionResult) {
     if human_output::emit_if_human(result) {
         return;
     }
-    match serde_json::to_string(result) {
+    match notice::json_line(result, &human_output::family()) {
         Ok(json) => println!("{json}"),
         Err(error) => {
             println!(

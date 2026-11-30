@@ -636,17 +636,23 @@ fn apply<R: BufRead, W: Write>(
     let answers = write_answers(&progress.answers)?;
     let capability_bytes =
         user_setup::read_bounded_regular(caps.path(), user_setup::MAX_USER_SETUP_BYTES)?;
-    let prepared = prepare_settings(options, answers.path(), caps.path(), global)?;
-    activation::verify_preview(&preview, &prepared.outcome)?;
-    let outcome = commit_prepared(
-        options,
-        store,
-        snapshot,
-        progress,
-        global,
-        &capability_bytes,
-        prepared,
-    )?;
+    // Setup writes old settings paths: give moved settings back their old files first and
+    // move them into project.toml/project.lock again afterwards (OV170-036).
+    unfold_settings(options)?;
+    let outcome =
+        prepare_settings(options, answers.path(), caps.path(), global).and_then(|prepared| {
+            activation::verify_preview(&preview, &prepared.outcome)?;
+            commit_prepared(
+                options,
+                store,
+                snapshot,
+                progress,
+                global,
+                &capability_bytes,
+                prepared,
+            )
+        });
+    let outcome = record_settings(options, outcome)?;
     Ok(report(
         "success",
         0,
@@ -658,6 +664,28 @@ fn apply<R: BufRead, W: Write>(
         ],
         Some(json!({"changed_file_count":outcome.len(),"model_calls":0,"host":facts})),
     ))
+}
+
+fn unfold_settings(options: &Options) -> Result<(), SetupError> {
+    if !options.target.join(".hive").is_dir() {
+        return Ok(());
+    }
+    crate::project_upgrade::unfold_project_settings(&options.target)
+        .map_err(|error| SetupError::Conflict(error.to_string()))
+}
+
+/// After setup (or its failure and rollback), move old settings files back into
+/// project.toml/project.lock when the project has project.toml.
+fn record_settings<T>(options: &Options, outcome: Result<T, SetupError>) -> Result<T, SetupError> {
+    let recorded = if options.target.join(".hive").is_dir() {
+        crate::project_upgrade::record_project_settings(&options.target)
+            .map_err(|error| SetupError::Conflict(error.to_string()))
+    } else {
+        Ok(Vec::new())
+    };
+    let value = outcome?;
+    recorded?;
+    Ok(value)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -705,7 +733,9 @@ fn finish_existing_apply(
         let root = crate::user_install::open_user_root_for_setup(&options.root)
             .map_err(SetupError::Conflict)?;
         let _lease = crate::user_install::lock_user_setup(&root).map_err(SetupError::Conflict)?;
-        activation::apply(&confirmed, store, progress, global, None)?;
+        unfold_settings(options)?;
+        let applied = activation::apply(&confirmed, store, progress, global, None);
+        record_settings(options, applied)?;
         ProgressStore::open(&options.root, Some(&options.target))?.record_completion(progress)?;
         return Ok(report(
             "success",

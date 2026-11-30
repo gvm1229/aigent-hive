@@ -340,6 +340,10 @@ fn compiled_cli_migrates_the_complete_095_project_selection_before_rendering() {
             result["data"]["skill_merges"],
             json!([
                 {
+                    "sources": ["iterative-execution", "ralph-loop"],
+                    "target": "autonomous-workflow"
+                },
+                {
                     "sources": ["knowledge-capture", "knowledge-import"],
                     "target": "knowledge-capture"
                 },
@@ -350,10 +354,6 @@ fn compiled_cli_migrates_the_complete_095_project_selection_before_rendering() {
                 {
                     "sources": ["run-checkpoint", "run-handoff", "run-resume"],
                     "target": "run"
-                },
-                {
-                    "sources": ["iterative-execution", "ralph-loop"],
-                    "target": "verified-workflow"
                 }
             ])
         );
@@ -373,7 +373,7 @@ fn compiled_cli_migrates_the_complete_095_project_selection_before_rendering() {
         );
     }
     let current = fs::read_to_string(&harness_path).expect("current harness");
-    assert!(current.contains("\"verified-workflow\""));
+    assert!(current.contains("\"autonomous-workflow\""));
     assert!(!current.contains("\"iterative-execution\""));
     assert!(!current.contains("\"ralph-loop\""));
     assert!(!target.join(".agents/skills/iterative-execution").exists());
@@ -456,7 +456,7 @@ fn compiled_cli_converges_after_one_apply_with_a_conflicting_092_projection() {
 #[test]
 fn refresh_previews_detection_and_rolls_back_before_confirmed_migration() {
     for version in [
-        "0.14.0", "0.14.1", "0.14.2", "0.15.0", "0.15.1", "0.15.2", "0.15.3", "0.16.0",
+        "0.14.0", "0.14.1", "0.14.2", "0.15.0", "0.15.1", "0.15.2", "0.15.3", "0.16.0", "0.16.1",
     ] {
         let temporary = secure_tempdir();
         let target = temporary.path().join("consumer");
@@ -585,5 +585,96 @@ fn compiled_cli_migrates_max_panes_to_max_workers_and_refuses_a_conflict() {
             "harness_version = \"{}\"",
             env!("CARGO_PKG_VERSION")
         )));
+    }
+}
+
+/// OV170-036: an older project whose team created `.hive/project.toml` upgrades with
+/// `project upgrade --apply`, which then moves the old settings files into
+/// `project.toml`/`project.lock`; a failed apply leaves the old layout untouched.
+#[test]
+fn compiled_cli_moves_old_settings_files_after_upgrading_older_projects() {
+    let moved = [
+        ".hive/config/role-seeds.yml",
+        ".hive/config/knowledge-scope.yml",
+        ".hive/config/approved-skills.yml",
+        ".hive/config/project-base.json",
+    ];
+    for version in ["0.9.1", "0.16.1"] {
+        let temporary = secure_tempdir();
+        let target = temporary.path().join("consumer");
+        fs::create_dir_all(&target).expect("consumer directory");
+        seed_historical_project(&target, version);
+        let settings = target.join(".hive/project.toml");
+        fs::write(
+            &settings,
+            "schema_version = 1\n\n[hive]\nrange = \"0.17\"\n",
+        )
+        .unwrap();
+        let answers = fs::read(target.join(".hive/setup-answers.yml")).unwrap();
+        let target_text = target.to_str().expect("target UTF-8");
+        let upgrade = |mode: &str| {
+            run_hive(&[
+                "project",
+                "upgrade",
+                "--target",
+                target_text,
+                mode,
+                "--output",
+                "json",
+            ])
+        };
+        let failed = run_hive_with_environment(
+            &[
+                "project",
+                "upgrade",
+                "--target",
+                target_text,
+                "--apply",
+                "--output",
+                "json",
+            ],
+            "HIVE_PROJECT_UPGRADE_FAIL_AFTER",
+            "1",
+        );
+        assert!(!failed.status.success(), "{version}");
+        for path in moved {
+            assert!(
+                target.join(path).is_file(),
+                "{version}: {path} kept after a failure"
+            );
+        }
+        assert!(!target.join(".hive/project.lock").exists(), "{version}");
+
+        require_success(&upgrade("--apply"), version);
+        for path in moved {
+            assert!(!target.join(path).exists(), "{version}: {path} moved");
+        }
+        let text = fs::read_to_string(&settings).unwrap();
+        assert!(
+            text.starts_with("schema_version = 1\n\n[hive]\nrange = \"0.17\"\n"),
+            "{text}"
+        );
+        assert!(text.contains("[sections.skills]"), "{version}");
+        let lock = fs::read_to_string(target.join(".hive/project.lock")).unwrap();
+        assert!(lock.contains("path = \".hive/config/project-base.json\"\ncontent = "));
+        // The upgrade may migrate answers, but Copier's answers file keeps its path.
+        assert!(
+            target.join(".hive/setup-answers.yml").is_file(),
+            "{version}: Copier's answers file stays"
+        );
+        assert!(!text.contains(&String::from_utf8_lossy(&answers).into_owned()));
+        require_success(&upgrade("--validate"), version);
+        require_success(
+            &run_hive(&[
+                "project",
+                "sync",
+                "--target",
+                target_text,
+                "--check",
+                "--output",
+                "json",
+            ]),
+            version,
+        );
     }
 }

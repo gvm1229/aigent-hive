@@ -1,0 +1,1474 @@
+//! Project sync from the global Hive (OV170-029–032).
+//!
+//! `.hive/project.toml` is edited by people and holds the version range. `.hive/project.lock`
+//! is written by Hive only and records the Hive version, the authenticated project base and
+//! the digest of every Hive-managed file. A project without `.hive/` is never touched.
+use super::store;
+use super::{
+    apply, ensure_pinned_consumer_target, failure, ledger_package, open_target_capability,
+    package_relation, prepare_with_reviewed_skills, protection::protection_for, read_base_ledger,
+    read_bounded_optional, read_mergeable, BaseLedger, PackageRelation, ProjectEvidence,
+    ProjectResult, BASE_PATH, JOURNAL_PATH, MAX_LEDGER_BYTES, MAX_LOCK_BYTES, OVERRIDES_PATH,
+};
+use cap_std::fs::Dir;
+use hive_core::project_store::{toml_string, Contents, Home, STORED};
+use hive_core::sha256_digest;
+use hive_update::UpdateError;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+
+pub(super) const PROJECT_TOML: &str = ".hive/project.toml";
+pub(super) const PROJECT_LOCK: &str = ".hive/project.lock";
+const ACTION: &str = "SyncProjectHarness";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Range {
+    major: u64,
+    minor: u64,
+}
+
+impl Range {
+    pub(crate) fn parse(text: &str) -> Result<Self, String> {
+        let trimmed = text.strip_suffix(".x").unwrap_or(text);
+        let mut parts = trimmed.split('.');
+        let (Some(major), Some(minor), None) = (parts.next(), parts.next(), parts.next()) else {
+            return Err(format!(
+                "range {text:?} must be MAJOR.MINOR, such as \"0.17\""
+            ));
+        };
+        let number = |part: &str| {
+            (!part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+                .then(|| part.parse::<u64>().ok())
+                .flatten()
+                .ok_or_else(|| format!("range {text:?} must be MAJOR.MINOR, such as \"0.17\""))
+        };
+        Ok(Self {
+            major: number(major)?,
+            minor: number(minor)?,
+        })
+    }
+
+    fn of(version: (u64, u64, u64)) -> Self {
+        Self {
+            major: version.0,
+            minor: version.1,
+        }
+    }
+
+    fn contains(self, version: (u64, u64, u64)) -> bool {
+        self.major == version.0 && self.minor == version.1
+    }
+
+    pub(super) fn render(self) -> String {
+        format!("{}.{}", self.major, self.minor)
+    }
+}
+
+/// `MAJOR.MINOR.PATCH`, ignoring a pre-release or build suffix.
+pub(crate) fn version(text: &str) -> Option<(u64, u64, u64)> {
+    let core = text.split(['-', '+']).next()?;
+    let mut parts = core.split('.').map(|part| part.parse::<u64>().ok());
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some(Some(a)), Some(Some(b)), Some(Some(c)), None) => Some((a, b, c)),
+        _ => None,
+    }
+}
+
+/// What the global Hive may do with a project.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Gate {
+    /// Same version as recorded: only the lock may be refreshed.
+    Current,
+    /// Newer and inside the range: update automatically.
+    Upgrade,
+    /// Older than the recorded version: never write (forward only).
+    Older,
+    /// Outside the range: warn only until a person raises the range.
+    OutOfRange,
+}
+
+pub(crate) fn gate(range: Range, recorded: (u64, u64, u64), global: (u64, u64, u64)) -> Gate {
+    if global < recorded {
+        Gate::Older
+    } else if !range.contains(global) {
+        Gate::OutOfRange
+    } else if global == recorded {
+        Gate::Current
+    } else {
+        Gate::Upgrade
+    }
+}
+
+/// Read after `schema_version`; unknown tables and keys are allowed so a later 0.17.x can add
+/// sections without an older 0.17.x failing (OV170-041).
+#[derive(Deserialize)]
+struct Settings {
+    hive: HiveSection,
+}
+
+#[derive(Deserialize)]
+struct HiveSection {
+    range: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Lock {
+    schema_version: u32,
+    hive_version: String,
+    range: String,
+    base_ledger_digest: String,
+    #[serde(default)]
+    files: Vec<LockFile>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    stored: Vec<LockStored>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LockFile {
+    #[allow(dead_code)]
+    path: String,
+    #[allow(dead_code)]
+    digest: String,
+}
+
+/// A Hive record moved into the lock (OV170-036); read by `hive_core::project_store`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LockStored {
+    #[allow(dead_code)]
+    path: String,
+    #[allow(dead_code)]
+    content: String,
+}
+
+/// The part of `project.toml` people own: schema and range.
+pub(crate) fn render_settings_head(range: Range) -> String {
+    let mut text = String::from(
+        "# Aigent Hive project settings. People edit this file.\n\
+         # [hive] range: Hive versions that may update this project's Hive files automatically.\n\
+         # Raise it by hand (for example to the next MAJOR.MINOR) to accept a larger update.\n\
+         schema_version = 1\n\n[hive]\n",
+    );
+    writeln!(text, "range = \"{}\"", range.render()).expect("formatting a String");
+    text
+}
+
+/// A new `project.toml` before any setting has moved into it.
+#[cfg(test)]
+pub(crate) fn render_settings(range: Range) -> String {
+    render_settings_head(range) + "\n" + &store::render_region(&Contents::new())
+}
+
+/// The exact lock for an authenticated base ledger and range, storing the Hive records
+/// (`stored`, by old path) that moved into it (OV170-036).
+pub(crate) fn render_lock(
+    ledger_version: &str,
+    ledger_digest: &str,
+    range: Range,
+    files: &[(String, String)],
+    stored: &Contents,
+) -> String {
+    let mut text = format!(
+        "# Written by Aigent Hive. Do not edit by hand.\n\
+         # After a Git conflict in this file, run: hive project sync --target .\n\
+         schema_version = 1\nhive_version = \"{ledger_version}\"\nrange = \"{}\"\n\
+         base_ledger_digest = \"{ledger_digest}\"\n",
+        range.render()
+    );
+    for (path, digest) in files {
+        write!(
+            text,
+            "\n[[files]]\npath = \"{path}\"\ndigest = \"{digest}\"\n"
+        )
+        .expect("formatting a String");
+    }
+    for entry in STORED.iter().filter(|entry| entry.home == Home::Lock) {
+        if let Some(content) = stored.get(entry.path) {
+            write!(
+                text,
+                "\n[[stored]]\npath = \"{}\"\ncontent = {}\n",
+                entry.path,
+                toml_string(content)
+            )
+            .expect("formatting a String");
+        }
+    }
+    text
+}
+
+pub(super) fn expected_lock(ledger: &BaseLedger, range: Range, stored: &Contents) -> String {
+    let files: Vec<(String, String)> = ledger
+        .files
+        .iter()
+        .map(|file| (file.path.clone(), file.content_digest.clone()))
+        .collect();
+    render_lock(
+        &ledger.product_version,
+        &ledger.ledger_digest,
+        range,
+        &files,
+        stored,
+    )
+}
+
+/// The Hive records the lock should store: each lock-home setting, wherever it is now.
+fn lock_records(dir: &Dir) -> Result<Contents, UpdateError> {
+    let mut contents = Contents::new();
+    for entry in STORED.iter().filter(|entry| entry.home == Home::Lock) {
+        if let Some(bytes) = read_bounded_optional(dir, Path::new(entry.path), MAX_LEDGER_BYTES)? {
+            let text = String::from_utf8(bytes)
+                .map_err(|_| UpdateError::Verification(format!("{} is not UTF-8", entry.path)))?;
+            contents.insert(entry.path, text);
+        }
+    }
+    Ok(contents)
+}
+
+pub(crate) fn has_conflict_markers(text: &str) -> bool {
+    text.lines().any(|line| {
+        line.starts_with("<<<<<<<")
+            || line.starts_with(">>>>>>>")
+            || line == "======="
+            || line.starts_with("======= ")
+    })
+}
+
+/// Problems the check-only mode reports for a project with `.hive/`.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum LockIssue {
+    MissingSettings,
+    InvalidSettings(String),
+    MissingLock,
+    ConflictMarkers,
+    InvalidLock(String),
+    /// Hive files and `project.lock` changed in different commits.
+    OneSided,
+    Stale,
+    /// The project base was written by another package of this product (OV170-040).
+    PackageMismatch {
+        recorded: String,
+        current: String,
+    },
+    /// The project base was written by a later package of this product (OV170-045).
+    NewerPackage {
+        recorded: String,
+        current: String,
+    },
+    /// A Hive-managed file differs from the lock and from any recorded local override.
+    UnrecordedChange(String),
+    /// A Hive-managed file is missing.
+    MissingFile(String),
+}
+
+impl LockIssue {
+    fn message(&self) -> String {
+        match self {
+            Self::MissingSettings => format!("{PROJECT_TOML} is missing"),
+            Self::InvalidSettings(error) => format!("{PROJECT_TOML} is invalid: {error}"),
+            Self::MissingLock => format!("{PROJECT_LOCK} is missing"),
+            Self::ConflictMarkers => format!("{PROJECT_LOCK} has Git conflict markers"),
+            Self::InvalidLock(error) => format!("{PROJECT_LOCK} is invalid: {error}"),
+            Self::OneSided => format!(
+                "Hive files and {PROJECT_LOCK} changed in different commits; commit them together"
+            ),
+            Self::Stale => format!("{PROJECT_LOCK} does not match the Hive files"),
+            Self::PackageMismatch { recorded, current } => format!(
+                "project Hive files were written by {recorded}; this Hive is {current}; run hive project sync"
+            ),
+            Self::NewerPackage { recorded, current } => format!(
+                "project Hive files were written by {recorded}, newer than this Hive {current}; update Hive"
+            ),
+            Self::UnrecordedChange(path) => format!(
+                "{path} changed outside Hive and is not recorded in {PROJECT_LOCK}; run hive project sync"
+            ),
+            Self::MissingFile(path) => format!("Hive-managed file {path} is missing"),
+        }
+    }
+}
+
+pub(super) fn parse_settings(text: &str) -> Result<Range, String> {
+    let table: toml::Table = toml::from_str(text).map_err(|error| error.message().to_owned())?;
+    match table.get("schema_version") {
+        None => {
+            return Err(
+                "schema_version is missing; add schema_version = 1 as the first line".to_owned(),
+            )
+        }
+        Some(toml::Value::Integer(1)) => {}
+        Some(toml::Value::Integer(newer)) if *newer > 1 => {
+            return Err(format!(
+                "schema_version {newer} was written by a newer Hive; update Hive to read it"
+            ))
+        }
+        Some(_) => return Err("schema_version must be 1".to_owned()),
+    }
+    let settings: Settings = table
+        .try_into()
+        .map_err(|error: toml::de::Error| error.message().to_owned())?;
+    Range::parse(&settings.hive.range)
+}
+
+/// What `--check` found for one Hive-managed file (OV170-041).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum FileState {
+    /// Equals the authenticated base recorded in the lock.
+    Base,
+    /// Differs from the base and matches a recorded local override.
+    UserModified,
+    /// Differs from the base and from every recorded override.
+    UnrecordedChange,
+    /// Not present.
+    Missing,
+}
+
+/// Local digests recorded in the override ledger, by path.
+fn recorded_overrides(
+    dir: &Dir,
+) -> Result<std::collections::BTreeMap<String, String>, UpdateError> {
+    let Some(bytes) = read_bounded_optional(dir, Path::new(OVERRIDES_PATH), MAX_LEDGER_BYTES)?
+    else {
+        return Ok(std::collections::BTreeMap::new());
+    };
+    let value: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| UpdateError::Verification(format!("{OVERRIDES_PATH} is invalid")))?;
+    Ok(value["files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|file| {
+            Some((
+                file["path"].as_str()?.to_owned(),
+                file["local_digest"].as_str()?.to_owned(),
+            ))
+        })
+        .collect())
+}
+
+/// Compare every Hive-managed file on disk with the base and the recorded overrides.
+pub(crate) fn file_states(
+    dir: &Dir,
+    ledger: &BaseLedger,
+) -> Result<Vec<(String, FileState)>, UpdateError> {
+    let overrides = recorded_overrides(dir)?;
+    ledger
+        .files
+        .iter()
+        .map(|entry| {
+            let state = match read_mergeable(dir, &entry.path)? {
+                None => FileState::Missing,
+                Some(bytes) if bytes == entry.content.as_bytes() => FileState::Base,
+                Some(bytes)
+                    if overrides.get(&entry.path).map(String::as_str)
+                        == Some(sha256_digest(&bytes).as_str()) =>
+                {
+                    FileState::UserModified
+                }
+                Some(_) => FileState::UnrecordedChange,
+            };
+            Ok((entry.path.clone(), state))
+        })
+        .collect()
+}
+
+fn parse_lock(text: &str) -> Result<Lock, String> {
+    let lock: Lock = toml::from_str(text).map_err(|error| error.message().to_owned())?;
+    if lock.schema_version != 1 || version(&lock.hive_version).is_none() {
+        return Err("schema_version or hive_version is invalid".to_owned());
+    }
+    Range::parse(&lock.range)?;
+    if lock.files.iter().any(|file| file.path.is_empty()) {
+        return Err("file path is empty".to_owned());
+    }
+    Ok(lock)
+}
+
+/// Compares the settings and lock with the authenticated base, without writing.
+pub(crate) fn lock_issues(
+    settings: Option<&str>,
+    lock: Option<&str>,
+    ledger_version: &str,
+    ledger_digest: &str,
+    expected: impl Fn(Range) -> String,
+) -> Vec<LockIssue> {
+    let mut issues = Vec::new();
+    let range = match settings.map(parse_settings) {
+        None => {
+            issues.push(LockIssue::MissingSettings);
+            None
+        }
+        Some(Err(error)) => {
+            issues.push(LockIssue::InvalidSettings(error));
+            None
+        }
+        Some(Ok(range)) => Some(range),
+    };
+    let Some(lock) = lock else {
+        issues.push(LockIssue::MissingLock);
+        return issues;
+    };
+    if has_conflict_markers(lock) {
+        issues.push(LockIssue::ConflictMarkers);
+        return issues;
+    }
+    match parse_lock(lock) {
+        Err(error) => issues.push(LockIssue::InvalidLock(error)),
+        Ok(parsed) => {
+            if parsed.base_ledger_digest != ledger_digest || parsed.hive_version != ledger_version {
+                issues.push(LockIssue::OneSided);
+            } else if range.is_some_and(|range| expected(range) != lock) {
+                issues.push(LockIssue::Stale);
+            }
+        }
+    }
+    issues
+}
+
+fn read_text(dir: &Dir, relative: &str) -> Result<Option<String>, UpdateError> {
+    let limit = if relative == PROJECT_LOCK {
+        MAX_LOCK_BYTES
+    } else {
+        store::MAX_SETTINGS_BYTES
+    };
+    read_bounded_optional(dir, Path::new(relative), limit)?
+        .map(|bytes| {
+            String::from_utf8(bytes)
+                .map_err(|_| UpdateError::Verification(format!("{relative} is not UTF-8")))
+        })
+        .transpose()
+}
+
+fn write_text(dir: &Dir, relative: &str, text: &str) -> Result<(), UpdateError> {
+    let temporary = format!("{relative}.tmp-sync");
+    dir.write(&temporary, text.as_bytes())
+        .and_then(|()| dir.rename(&temporary, dir, relative))
+        .map_err(|error| {
+            let _ = dir.remove_file(&temporary);
+            UpdateError::Internal(format!("could not write {relative}: {error}"))
+        })
+}
+
+/// True only for a real `.hive` directory; a missing or symlinked one means "not a Hive project".
+fn has_hive(target: &Path) -> bool {
+    std::fs::symlink_metadata(target.join(".hive")).is_ok_and(|meta| meta.is_dir())
+}
+
+fn git(target: &Path, arguments: &[&str]) -> Option<String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(target)
+        .args(arguments)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+/// Why an automatic sync waits for a later session, if it must.
+pub(crate) fn skip_reason(target: &Path, managed: &[String]) -> Option<&'static str> {
+    // Without a working Git, uncommitted edits cannot be told apart: wait (OV170-044).
+    let Some(git_dir) = git(target, &["rev-parse", "--absolute-git-dir"]) else {
+        return Some("git-unavailable");
+    };
+    let git_dir = PathBuf::from(git_dir);
+    for marker in [
+        "rebase-merge",
+        "rebase-apply",
+        "MERGE_HEAD",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+    ] {
+        if git_dir.join(marker).exists() {
+            return Some("rebase-or-merge");
+        }
+    }
+    let mut arguments = vec![
+        "status",
+        "--porcelain",
+        "--untracked-files=no",
+        "--",
+        PROJECT_TOML,
+        PROJECT_LOCK,
+        BASE_PATH,
+        ".hive/config",
+        ".hive/setup-answers.yml",
+    ];
+    arguments.extend(managed.iter().map(String::as_str));
+    let Some(status) = git(target, &arguments) else {
+        return Some("git-unavailable");
+    };
+    (!status.is_empty()).then_some("uncommitted-hive-changes")
+}
+
+/// The nearest folder at or above `start`, inside its Git work tree, that has `.hive/`. A session
+/// opened in a subfolder still finds its project; the walk never leaves the repository, so a
+/// user-root `.hive/` above it is never taken for a project (OV170-044).
+pub(crate) fn project_root(start: &Path) -> Option<PathBuf> {
+    if has_hive(start) {
+        return Some(start.to_path_buf());
+    }
+    let top = PathBuf::from(git(start, &["rev-parse", "--show-toplevel"])?);
+    let top = top.canonicalize().unwrap_or(top);
+    let start = start.canonicalize().ok()?;
+    start
+        .ancestors()
+        .skip(1)
+        .take_while(|folder| folder.starts_with(&top))
+        .find(|folder| has_hive(folder))
+        .map(Path::to_path_buf)
+}
+
+fn result(code: &'static str, message: String, changed: Vec<String>, data: Value) -> ProjectResult {
+    ProjectResult {
+        schema_version: 1,
+        action: ACTION,
+        status: "success",
+        exit_code: 0,
+        code,
+        message,
+        changed_paths: changed,
+        evidence: Vec::new(),
+        next_action: None,
+        data: Some(data),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Apply,
+    Check,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hook {
+    None,
+    Claude,
+    Codex,
+}
+
+struct SyncArguments {
+    target: PathBuf,
+    mode: Mode,
+    hook: Hook,
+}
+
+fn parse(arguments: &[String]) -> Result<SyncArguments, UpdateError> {
+    let mut target = None;
+    let mut mode = Mode::Apply;
+    let mut hook = Hook::None;
+    let mut stdin_json = false;
+    let mut index = 0;
+    while index < arguments.len() {
+        match arguments[index].as_str() {
+            "--target" => {
+                index += 1;
+                target = Some(PathBuf::from(arguments.get(index).ok_or_else(|| {
+                    UpdateError::Input("--target requires a directory".to_owned())
+                })?));
+            }
+            "--check" => mode = Mode::Check,
+            "--apply" => mode = Mode::Apply,
+            "--hook" => {
+                index += 1;
+                hook = match arguments.get(index).map(String::as_str) {
+                    Some("claude") => Hook::Claude,
+                    Some("codex") => Hook::Codex,
+                    _ => {
+                        return Err(UpdateError::Input(
+                            "--hook must be claude or codex".to_owned(),
+                        ))
+                    }
+                };
+            }
+            "--stdin-json" => stdin_json = true,
+            "--output" => index += 1,
+            other => {
+                return Err(UpdateError::Input(format!(
+                    "unknown project sync option {other}"
+                )))
+            }
+        }
+        index += 1;
+    }
+    if target.is_none() && stdin_json {
+        let mut input = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin().take(64 * 1024), &mut input)
+            .map_err(|error| UpdateError::Input(error.to_string()))?;
+        let value: Value = serde_json::from_str(&input).unwrap_or(Value::Null);
+        target = value["cwd"].as_str().map(PathBuf::from);
+    }
+    let target = match target {
+        Some(target) => target,
+        None if hook != Hook::None => {
+            std::env::current_dir().map_err(|error| UpdateError::Input(error.to_string()))?
+        }
+        None => {
+            return Err(UpdateError::Input(
+                "project sync requires --target <dir>".to_owned(),
+            ))
+        }
+    };
+    if mode == Mode::Check && hook != Hook::None {
+        return Err(UpdateError::Input(
+            "--check cannot run as a hook".to_owned(),
+        ));
+    }
+    Ok(SyncArguments { target, mode, hook })
+}
+
+use std::io::Read as _;
+
+pub(super) fn check(target: &Path) -> Result<ProjectResult, UpdateError> {
+    let dir = open_target_capability(target)?;
+    ensure_pinned_consumer_target(&dir)?;
+    let Some(ledger) = read_base_ledger(&dir, None)? else {
+        return Ok(result(
+            "hive.project-sync-no-base",
+            "project has no Hive base ledger; nothing to check".to_owned(),
+            Vec::new(),
+            json!({"mode": "check"}),
+        ));
+    };
+    let settings = read_text(&dir, PROJECT_TOML)?;
+    let lock = read_text(&dir, PROJECT_LOCK)?;
+    let records = lock_records(&dir)?;
+    let mut issues = lock_issues(
+        settings.as_deref(),
+        lock.as_deref(),
+        &ledger.product_version,
+        &ledger.ledger_digest,
+        |range| expected_lock(&ledger, range, &records),
+    );
+    let recorded = ledger_package(&ledger).to_owned();
+    let current = env!("HIVE_PACKAGE_VERSION").to_owned();
+    match package_relation(&ledger, &current) {
+        PackageRelation::Prior => issues.push(LockIssue::PackageMismatch { recorded, current }),
+        PackageRelation::Newer => issues.push(LockIssue::NewerPackage { recorded, current }),
+        PackageRelation::Same => {}
+    }
+    let states = file_states(&dir, &ledger)?;
+    for (path, state) in &states {
+        match state {
+            FileState::UnrecordedChange => issues.push(LockIssue::UnrecordedChange(path.clone())),
+            FileState::Missing => issues.push(LockIssue::MissingFile(path.clone())),
+            FileState::Base | FileState::UserModified => {}
+        }
+    }
+    let files: Vec<Value> = states
+        .iter()
+        .map(|(path, state)| json!({"path": path, "state": state}))
+        .collect();
+    if issues.is_empty() {
+        return Ok(result(
+            "hive.project-sync-checked",
+            "project Hive files match project.lock".to_owned(),
+            Vec::new(),
+            json!({"mode": "check", "hive_version": ledger.product_version,
+                "package_version": ledger_package(&ledger), "files": files}),
+        ));
+    }
+    let messages: Vec<String> = issues.iter().map(LockIssue::message).collect();
+    Err(UpdateError::Verification(messages.join("; ")))
+}
+
+/// OV170-037: the one gate shared with `project upgrade --apply`. `None` means the plan may
+/// apply on its own; otherwise the needs-review result, and nothing is written.
+pub(super) fn gate_review(
+    plan: &super::UpgradePlan,
+    target: &Path,
+    data: impl Fn(Value) -> Value,
+) -> Option<ProjectResult> {
+    needs_review(
+        &plan.review_needs(),
+        &json!(plan.protection()),
+        target,
+        data,
+    )
+}
+
+fn needs_review(
+    needs: &super::protection::ReviewNeeds,
+    protection_classes: &Value,
+    target: &Path,
+    data: impl Fn(Value) -> Value,
+) -> Option<ProjectResult> {
+    if needs.is_empty() {
+        return None;
+    }
+    let message = if needs.protected.is_empty() {
+        "overlapping user edits need review; no files changed".to_owned()
+    } else {
+        format!(
+            "the update changes files that hold your answers or approvals ({}); no files changed",
+            needs.protected.join(", ")
+        )
+    };
+    let mut needs_review = result(
+        "hive.project-sync-needs-review",
+        message,
+        Vec::new(),
+        data(json!({"conflicts": needs.overlapping,
+            "protected_changes": needs.protected,
+            "protection_classes": protection_classes})),
+    );
+    needs_review.next_action = Some(format!(
+        "review with hive project upgrade --target {} --dry-run, then --apply",
+        target.display()
+    ));
+    if let Some(data) = needs_review.data.as_mut() {
+        data["migration_guide"] = crate::migration::project_pointer("4.6");
+    }
+    Some(needs_review)
+}
+
+pub(super) fn sync(target: &Path) -> Result<ProjectResult, UpdateError> {
+    sync_as(target, env!("HIVE_PACKAGE_VERSION"))
+}
+
+/// `sync` as the given running package; tests use it to act as another package of this product.
+#[allow(clippy::too_many_lines)]
+pub(super) fn sync_as(target: &Path, to_package: &str) -> Result<ProjectResult, UpdateError> {
+    let dir = open_target_capability(target)?;
+    ensure_pinned_consumer_target(&dir)?;
+    if read_bounded_optional(&dir, Path::new(JOURNAL_PATH), MAX_LEDGER_BYTES)?.is_some() {
+        return Err(UpdateError::RecoveryRequired(
+            "project upgrade journal requires explicit hive project upgrade --recover".to_owned(),
+        ));
+    }
+    // A conflicted lock that stores the base ledger is settled before anything reads it.
+    let conflicted = read_bounded_optional(&dir, Path::new(PROJECT_LOCK), MAX_LOCK_BYTES)?
+        .is_some_and(|bytes| has_conflict_markers(&String::from_utf8_lossy(&bytes)));
+    let mut resolved = false;
+    if conflicted {
+        if let Some((chosen, managed)) = store::choose_conflicted_lock(&dir)? {
+            if let Some(reason) = skip_reason(target, &managed) {
+                return Ok(result(
+                    "hive.project-sync-skipped",
+                    format!("project sync waits for a later session: {reason}"),
+                    Vec::new(),
+                    json!({"reason": reason}),
+                ));
+            }
+            store::write_resolved_lock(&dir, &chosen)?;
+            resolved = true;
+        }
+    }
+    let Some(ledger) = read_base_ledger(&dir, None)? else {
+        return Ok(result(
+            "hive.project-sync-no-base",
+            "project has no Hive base ledger; run project setup once to start automatic sync"
+                .to_owned(),
+            Vec::new(),
+            json!({}),
+        ));
+    };
+    let managed: Vec<String> = ledger.files.iter().map(|file| file.path.clone()).collect();
+    // The lock just resolved from a conflict is this run's own change, already checked above.
+    if let Some(reason) = (!resolved).then(|| skip_reason(target, &managed)).flatten() {
+        return Ok(result(
+            "hive.project-sync-skipped",
+            format!("project sync waits for a later session: {reason}"),
+            Vec::new(),
+            json!({"reason": reason}),
+        ));
+    }
+    let global = env!("CARGO_PKG_VERSION");
+    let global_version = version(global)
+        .ok_or_else(|| UpdateError::Internal("product version is invalid".to_owned()))?;
+    let ledger_version = version(&ledger.product_version)
+        .ok_or_else(|| UpdateError::Verification("project base version is invalid".to_owned()))?;
+    let settings_text = read_text(&dir, PROJECT_TOML)?;
+    let range = match settings_text.as_deref() {
+        Some(text) => parse_settings(text)
+            .map_err(|error| UpdateError::Input(format!("{PROJECT_TOML} is invalid: {error}")))?,
+        None => Range::of(ledger_version),
+    };
+    let lock_text = read_text(&dir, PROJECT_LOCK)?;
+    let lock_version = lock_text
+        .as_deref()
+        .filter(|text| !has_conflict_markers(text))
+        .and_then(|text| parse_lock(text).ok())
+        .and_then(|lock| version(&lock.hive_version));
+    let recorded = lock_version.map_or(ledger_version, |lock| lock.max(ledger_version));
+    let recorded_text = format!("{}.{}.{}", recorded.0, recorded.1, recorded.2);
+    let from_package = ledger_package(&ledger).to_owned();
+    // OV170-040: an earlier package of the same product version (test.1 → test.2, or a test
+    // package → stable) is not current until a plan shows nothing would change.
+    // OV170-045: a later package (stable read by a test package, any published package read by a
+    // `-dev` build) is never rewritten back to this older render.
+    let relation = package_relation(&ledger, to_package);
+    let package_changed = relation == PackageRelation::Prior;
+    let package_newer = relation == PackageRelation::Newer;
+    let settings_missing = settings_text.is_none();
+    // Between packages of one product version, show the packages (0.17.0-test.1 → test.2).
+    let (shown_from, shown_to) = if (package_changed || package_newer) && recorded == global_version
+    {
+        (from_package.clone(), to_package.to_owned())
+    } else {
+        (recorded_text.clone(), global.to_owned())
+    };
+    let data = |extra: Value| {
+        let mut value = json!({"from_version": shown_from, "to_version": shown_to,
+            "from_package": from_package, "to_package": to_package,
+            "range": range.render(), "settings_missing": settings_missing});
+        if let (Some(base), Value::Object(extra)) = (value.as_object_mut(), extra) {
+            base.extend(extra);
+        }
+        value
+    };
+    if package_newer {
+        return Ok(result(
+            "hive.project-sync-older-hive",
+            format!("global Hive {to_package} is older than this project's Hive {from_package}; no files changed"),
+            Vec::new(),
+            data(json!({})),
+        ));
+    }
+    match gate(range, recorded, global_version) {
+        Gate::Older => {
+            return Ok(result("hive.project-sync-older-hive", format!(
+                "global Hive {global} is older than this project's Hive {recorded_text}; no files changed"),
+                Vec::new(), data(json!({}))));
+        }
+        Gate::OutOfRange => {
+            let how = if settings_missing {
+                format!("create {PROJECT_TOML} containing schema_version = 1 and [hive] range = \"{}\" to accept it",
+                    Range::of(global_version).render())
+            } else {
+                format!("raise [hive] range in {PROJECT_TOML} to accept it")
+            };
+            return Ok(result(
+                "hive.project-sync-out-of-range",
+                format!(
+                    "global Hive {global} is outside this project's range {}; {how}",
+                    range.render()
+                ),
+                Vec::new(),
+                data(json!({})),
+            ));
+        }
+        Gate::Current | Gate::Upgrade => {}
+    }
+    // OV170-045: a committed local edit that `--check` reports as unrecorded is recorded as a
+    // local override by the same plan and gate as an update; a protected path needs review.
+    let unrecorded: Vec<String> = file_states(&dir, &ledger)?
+        .into_iter()
+        .filter(|(_, state)| *state == FileState::UnrecordedChange)
+        .map(|(path, _)| path)
+        .collect();
+    let protected: Vec<String> = unrecorded
+        .iter()
+        .filter(|path| protection_for(path).needs_approval())
+        .cloned()
+        .collect();
+    let classes: std::collections::BTreeMap<&String, _> = protected
+        .iter()
+        .map(|path| (path, protection_for(path)))
+        .collect();
+    let needs = super::protection::ReviewNeeds {
+        protected: protected.clone(),
+        overlapping: Vec::new(),
+    };
+    if let Some(review) = needs_review(&needs, &json!(classes), target, data) {
+        return Ok(review);
+    }
+    let mut changed = Vec::new();
+    if gate(range, recorded, global_version) == Gate::Upgrade
+        || package_changed
+        || !unrecorded.is_empty()
+    {
+        let plan = prepare_with_reviewed_skills(
+            &dir,
+            &hive_render::skill_delivery::VerifiedPlugins::default(),
+            None,
+        )?;
+        if let Some(review) = gate_review(&plan, target, data) {
+            return Ok(review);
+        }
+        if !plan.changed_paths.is_empty() {
+            let applied = apply(&dir, &plan)?;
+            changed.extend(applied.changed_paths);
+        }
+    }
+    drop(ledger);
+    let applied_any = !changed.is_empty();
+    // Old settings files move into project.toml/project.lock (OV170-036); files created for
+    // the first time must be committed with the project (OV170-044).
+    let recorded = store::record(&dir, range)?;
+    let mut created = Vec::new();
+    if recorded.settings_created {
+        created.push(PROJECT_TOML);
+    }
+    if recorded.lock_created {
+        created.push(PROJECT_LOCK);
+    }
+    let moved: Vec<String> = recorded
+        .changed
+        .iter()
+        .filter(|path| path.as_str() != PROJECT_TOML && path.as_str() != PROJECT_LOCK)
+        .cloned()
+        .collect();
+    for path in recorded.changed {
+        if !changed.contains(&path) {
+            changed.push(path);
+        }
+    }
+    let expected = recorded.lock;
+    let recomputed = conflicted || lock_text.as_deref().is_some_and(has_conflict_markers);
+    let code = if applied_any {
+        "hive.project-synced"
+    } else if changed.is_empty() {
+        "hive.project-sync-current"
+    } else {
+        "hive.project-sync-recorded"
+    };
+    let mut message = format!("project Hive matches global Hive {to_package}");
+    if changed.iter().any(|path| path == OVERRIDES_PATH) && !unrecorded.is_empty() {
+        write!(
+            message,
+            "; recorded local edits to {} in {OVERRIDES_PATH}: commit it with the project",
+            unrecorded.join(", ")
+        )
+        .expect("formatting a String");
+    }
+    if !created.is_empty() {
+        write!(
+            message,
+            "; created {}: commit them with the project",
+            created.join(" and ")
+        )
+        .expect("formatting a String");
+    }
+    if !moved.is_empty() {
+        write!(
+            message,
+            "; moved {} old settings files into {PROJECT_TOML} and {PROJECT_LOCK}: commit the change; `{}` section 4.5 explains the move",
+            moved.len(),
+            crate::migration::GUIDE_COMMAND
+        )
+        .expect("formatting a String");
+    }
+    if code == "hive.project-synced" {
+        message.push_str("; set HIVE_PROJECT_SYNC=off to turn automatic project sync off");
+    }
+    let mut extra =
+        json!({"lock_recomputed": recomputed, "created": created, "moved_settings": moved});
+    if !moved.is_empty() {
+        extra["migration_guide"] = crate::migration::project_pointer("4.5");
+    }
+    let mut synced = result(code, message, changed, data(extra));
+    synced.evidence.push(ProjectEvidence {
+        kind: "file",
+        locator: PROJECT_LOCK.to_owned(),
+        digest: sha256_digest(expected.as_bytes()),
+    });
+    Ok(synced)
+}
+
+/// How often a session start repeats one notice (OV170-039).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Repeat {
+    /// Nothing to say.
+    Quiet,
+    /// Once per state; the next session with the same state stays quiet.
+    Once,
+    /// Every time it happens: each sync is a new change.
+    Every,
+}
+
+/// Last notices shown at session start, kept per project and never committed.
+const NOTICE_STATE: &str = ".hive/runtime/project-sync-notice.json";
+const NOTICE_HISTORY: usize = 16;
+
+fn one_line(text: &str) -> String {
+    let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() > 200 {
+        format!("{}…", flat.chars().take(199).collect::<String>())
+    } else {
+        flat
+    }
+}
+
+/// The repeat class, state key and line for one result, by result code.
+///
+/// | code | repeat |
+/// | --- | --- |
+/// | synced | every |
+/// | recorded with created files, needs-review, older, out-of-range | once per version pair |
+/// | recovery, invalid settings, failed verification and other errors | once per message |
+/// | current, skipped, no base | quiet |
+#[allow(clippy::too_many_lines)]
+pub(crate) fn hook_notice(result: &ProjectResult) -> (Repeat, String, Option<String>) {
+    let ko = crate::human_output::language() == crate::user_setup::InterfaceLanguage::Ko;
+    let data = result.data.clone().unwrap_or(Value::Null);
+    let from = data["from_version"].as_str().unwrap_or("");
+    let to = data["to_version"].as_str().unwrap_or("");
+    let pair = format!("{}:{from}:{to}", result.code);
+    let once = |line: String| (Repeat::Once, pair.clone(), Some(line));
+    match result.code {
+        "hive.project-synced" => {
+            let line = serde_json::to_value(result).ok().and_then(|mut value| {
+                crate::notice::decorate(&mut value, "project");
+                crate::notice::render(&value, crate::human_output::language())
+                    .and_then(|text| text.lines().next().map(str::to_owned))
+            });
+            (Repeat::Every, pair, line)
+        }
+        "hive.project-sync-recorded"
+            if data["created"]
+                .as_array()
+                .is_some_and(|created| !created.is_empty()) =>
+        {
+            (
+                Repeat::Once,
+                format!("{}:created", result.code),
+                Some(if ko {
+                    "Eileithyia 호출 · .hive/project.toml·.hive/project.lock을 새로 만듦. 프로젝트와 함께 커밋".to_owned()
+                } else {
+                    "Eileithyia called · created .hive/project.toml and .hive/project.lock; commit both with the project".to_owned()
+                }),
+            )
+        }
+        "hive.project-sync-recorded"
+            if data["moved_settings"]
+                .as_array()
+                .is_some_and(|moved| !moved.is_empty()) =>
+        {
+            (
+                Repeat::Once,
+                format!("{}:moved", result.code),
+                Some(if ko {
+                    "Eileithyia 호출 · 옛 설정 파일을 .hive/project.toml·.hive/project.lock으로 옮김. 프로젝트와 함께 커밋. 안내: `hive migration guide` 4.5".to_owned()
+                } else {
+                    "Eileithyia called · moved old settings files into .hive/project.toml and .hive/project.lock; commit the change. Guide: `hive migration guide` section 4.5".to_owned()
+                }),
+            )
+        }
+        "hive.project-sync-needs-review" => once(if ko {
+            format!("Eileithyia 호출 · 프로젝트 Hive {from} → {to}: 겹치는 수정이나 답변·승인 파일 변경이 있어 바꾸지 않음. `hive project upgrade --target . --dry-run`으로 확인, 승인은 사용자만. 안내: `hive migration guide` 4.6")
+        } else {
+            format!("Eileithyia called · project Hive {from} → {to}: overlapping edits or changed answer/approval files, nothing changed. Review with `hive project upgrade --target . --dry-run`; only the user approves. Guide: `hive migration guide` section 4.6")
+        }),
+        "hive.project-sync-older-hive" => once(if ko {
+            format!("Eileithyia 호출 · 전역 Hive {to}가 이 프로젝트의 {from}보다 오래되어 파일을 바꾸지 않음")
+        } else {
+            format!("Eileithyia called · global Hive {to} is older than this project's {from}; nothing changed")
+        }),
+        "hive.project-sync-out-of-range" => {
+            let range = data["range"].as_str().unwrap_or("");
+            let next = version(to).map_or_else(String::new, |v| Range::of(v).render());
+            once(match (data["settings_missing"].as_bool() == Some(true), ko) {
+                (true, true) => format!("Eileithyia 호출 · 전역 Hive {to}가 프로젝트 범위 {range} 밖이라 바꾸지 않음. 받으려면 .hive/project.toml에 `schema_version = 1`, `[hive]`, `range = \"{next}\"` 세 줄을 넣고 커밋"),
+                (true, false) => format!("Eileithyia called · global Hive {to} is outside the project range {range}; to accept it, create .hive/project.toml with the lines `schema_version = 1`, `[hive]`, `range = \"{next}\"` and commit it"),
+                (false, true) => format!("Eileithyia 호출 · 전역 Hive {to}가 프로젝트 범위 {range} 밖이라 바꾸지 않음. .hive/project.toml의 range를 올리면 적용"),
+                (false, false) => format!("Eileithyia called · global Hive {to} is outside the project range {range}; raise range in .hive/project.toml to apply it"),
+            })
+        }
+        "hive.project-sync-current"
+        | "hive.project-sync-recorded"
+        | "hive.project-sync-skipped"
+        | "hive.project-sync-no-base"
+        | "hive.project-sync-checked"
+        | "hive.project-sync-no-hive" => (Repeat::Quiet, pair, None),
+        code => {
+            // Failures never block the session, but they are no longer silent (OV170-039).
+            let message = one_line(&result.message);
+            let key = format!("{code}:{}", sha256_digest(message.as_bytes()));
+            let (ko_next, en_next) = match code {
+                "hive.update-recovery-required" => (
+                    "`hive project upgrade --target . --recover`로 복구",
+                    "recover with `hive project upgrade --target . --recover`",
+                ),
+                "hive.update-invalid-input" => (
+                    "고친 뒤 `hive project sync --target .` 실행",
+                    "fix it, then run `hive project sync --target .`",
+                ),
+                _ => (
+                    "자세한 내용은 `hive project sync --target .`",
+                    "details: `hive project sync --target .`",
+                ),
+            };
+            let line = if ko {
+                format!("Eileithyia 호출 · 프로젝트 맞추기 중단: {message}. {ko_next}")
+            } else {
+                format!("Eileithyia called · project sync stopped: {message}. Next: {en_next}")
+            };
+            (Repeat::Once, key, Some(line))
+        }
+    }
+}
+
+fn shown_notices(target: &Path) -> Vec<String> {
+    std::fs::read(target.join(NOTICE_STATE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|value| {
+            value["shown"].as_array().map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+        })
+        .unwrap_or_default()
+}
+
+/// Record a shown notice; a failure only means the notice may show once more.
+fn remember_notice(target: &Path, key: &str) {
+    let Ok(dir) = open_target_capability(target) else {
+        return;
+    };
+    let mut shown = shown_notices(target);
+    shown.retain(|item| item != key);
+    shown.push(key.to_owned());
+    let skip = shown.len().saturating_sub(NOTICE_HISTORY);
+    let value = json!({"schema_version": 1, "shown": &shown[skip..]});
+    if dir.create_dir_all(".hive/runtime").is_ok() {
+        let _ = write_text(&dir, NOTICE_STATE, &format!("{value}\n"));
+    }
+}
+
+/// The line this session start shows, after the repeat rule.
+pub(super) fn session_line(target: &Path, result: &ProjectResult) -> Option<String> {
+    let (repeat, key, line) = hook_notice(result);
+    match repeat {
+        Repeat::Quiet => None,
+        Repeat::Every => line,
+        Repeat::Once => {
+            if shown_notices(target).contains(&key) {
+                return None;
+            }
+            remember_notice(target, &key);
+            line
+        }
+    }
+}
+
+/// A usage-guard notice Discord did not receive, named once per project (OV170-053).
+///
+/// Hive no longer opens a window for the usage guard; without Discord the notice waits in the
+/// user's monitor state and this hook line tells the session about it.
+fn usage_guard_line(target: &Path) -> Option<String> {
+    let user_root = crate::user_install::resolve_user_root_path().ok()?;
+    let ko = crate::human_output::language() == crate::user_setup::InterfaceLanguage::Ko;
+    let (key, line) = crate::usage_monitor::undelivered_notice_line(&user_root, ko)?;
+    if shown_notices(target).contains(&key) {
+        return None;
+    }
+    remember_notice(target, &key);
+    Some(line)
+}
+
+fn hook_line(target: &Path, result: &ProjectResult) -> Option<String> {
+    match (session_line(target, result), usage_guard_line(target)) {
+        (Some(project), Some(usage)) => Some(format!("{project}\n{usage}")),
+        (project, usage) => project.or(usage),
+    }
+}
+
+pub(super) fn run(arguments: &[String]) -> ExitCode {
+    let mut parsed = match parse(arguments) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            let mut failed = failure(&error);
+            failed.action = ACTION;
+            super::emit(&failed);
+            return ExitCode::from(failed.exit_code);
+        }
+    };
+    if parsed.hook != Hook::None
+        && std::env::var("HIVE_PROJECT_SYNC").is_ok_and(|value| value == "off")
+    {
+        return ExitCode::SUCCESS;
+    }
+    // A session opened in a subfolder still finds its project's `.hive/` (OV170-044).
+    if parsed.hook != Hook::None {
+        if let Some(root) = project_root(&parsed.target) {
+            parsed.target = root;
+        }
+    }
+    // A project without `.hive/` is never written, prompted or offered setup (OV170-032).
+    if !has_hive(&parsed.target) {
+        if parsed.hook == Hook::None {
+            super::emit(&result(
+                "hive.project-sync-no-hive",
+                "this folder has no .hive/; Hive changes nothing here".to_owned(),
+                Vec::new(),
+                json!({}),
+            ));
+        }
+        return ExitCode::SUCCESS;
+    }
+    let outcome = match parsed.mode {
+        Mode::Check => check(&parsed.target),
+        Mode::Apply => sync(&parsed.target),
+    };
+    let result = outcome.unwrap_or_else(|error| {
+        let mut failed = failure(&error);
+        failed.action = ACTION;
+        failed
+    });
+    match parsed.hook {
+        Hook::None => {
+            super::emit(&result);
+            ExitCode::from(result.exit_code)
+        }
+        // Hooks never block a session: the line is the whole output.
+        Hook::Claude => {
+            if let Some(line) = hook_line(&parsed.target, &result) {
+                println!(
+                    "{}",
+                    json!({"systemMessage": line, "hookSpecificOutput": {
+                    "hookEventName": "SessionStart", "additionalContext": line}})
+                );
+            }
+            ExitCode::SUCCESS
+        }
+        Hook::Codex => {
+            if let Some(line) = hook_line(&parsed.target, &result) {
+                println!("{line}");
+            }
+            ExitCode::SUCCESS
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn range_accepts_major_minor_only() {
+        assert_eq!(
+            Range::parse("0.17").unwrap(),
+            Range {
+                major: 0,
+                minor: 17
+            }
+        );
+        assert_eq!(
+            Range::parse("0.17.x").unwrap(),
+            Range {
+                major: 0,
+                minor: 17
+            }
+        );
+        for bad in ["0", "0.17.1", "^0.17", "0.x", "", "a.b", "0.17 "] {
+            assert!(Range::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn gate_is_forward_only_and_range_bound() {
+        let range = Range::parse("0.17").unwrap();
+        assert_eq!(gate(range, (0, 17, 1), (0, 17, 2)), Gate::Upgrade);
+        assert_eq!(gate(range, (0, 17, 2), (0, 17, 2)), Gate::Current);
+        assert_eq!(gate(range, (0, 17, 2), (0, 17, 1)), Gate::Older);
+        assert_eq!(gate(range, (0, 17, 2), (0, 18, 0)), Gate::OutOfRange);
+        assert_eq!(
+            gate(Range::parse("0.18").unwrap(), (0, 17, 2), (0, 18, 0)),
+            Gate::Upgrade
+        );
+        assert_eq!(version("0.17.0-test.3"), Some((0, 17, 0)));
+        assert_eq!(version("0.17"), None);
+    }
+
+    fn lock(version: &str, digest: &str) -> String {
+        render_lock(
+            version,
+            digest,
+            Range::parse("0.17").unwrap(),
+            &[("AGENTS.md".to_owned(), "sha256:aa".to_owned())],
+            &Contents::from([(".hive/config/update-state.json", "{}\n".to_owned())]),
+        )
+    }
+
+    #[test]
+    fn check_detects_missing_conflicted_one_sided_and_stale_locks() {
+        let settings = render_settings(Range::parse("0.17").unwrap());
+        let good = lock("0.17.1", "sha256:base");
+        let expected = |_| good.clone();
+        let issues = |settings: Option<&str>, lock: Option<&str>| {
+            lock_issues(settings, lock, "0.17.1", "sha256:base", expected)
+        };
+        assert_eq!(
+            issues(Some(&settings), Some(&good)),
+            Vec::<LockIssue>::new()
+        );
+        assert_eq!(issues(None, Some(&good)), vec![LockIssue::MissingSettings]);
+        assert_eq!(issues(Some(&settings), None), vec![LockIssue::MissingLock]);
+        let conflicted = format!(
+            "<<<<<<< ours\n{good}=======\n{}>>>>>>> theirs\n",
+            lock("0.17.2", "sha256:x")
+        );
+        assert_eq!(
+            issues(Some(&settings), Some(&conflicted)),
+            vec![LockIssue::ConflictMarkers]
+        );
+        assert_eq!(
+            issues(Some(&settings), Some(&lock("0.17.2", "sha256:other"))),
+            vec![LockIssue::OneSided]
+        );
+        let edited = good.replace("sha256:aa", "sha256:bb");
+        assert_eq!(
+            issues(Some(&settings), Some(&edited)),
+            vec![LockIssue::Stale]
+        );
+        assert!(matches!(
+            issues(
+                Some("schema_version = 1\n[hive]\nrange = \"latest\"\n"),
+                Some(&good)
+            )[0],
+            LockIssue::InvalidSettings(_)
+        ));
+    }
+
+    #[test]
+    fn settings_and_lock_are_valid_toml_and_name_protection_classes() {
+        let settings = render_settings(Range::parse("0.17").unwrap());
+        assert_eq!(
+            parse_settings(&settings).unwrap(),
+            Range::parse("0.17").unwrap()
+        );
+        assert!(settings.contains("[sections.skills]\npath = \".hive/config/approved-skills.yml\"\nprotection = \"user-consent-protected\""));
+        let parsed = parse_lock(&lock("0.17.1", "sha256:base")).unwrap();
+        assert_eq!(parsed.files.len(), 1);
+        assert_eq!(parsed.stored.len(), 1);
+        assert!(!has_conflict_markers(&settings));
+    }
+
+    #[test]
+    fn settings_read_schema_version_first_and_allow_later_sections() {
+        let later = "schema_version = 1\n[hive]\nrange = \"0.17\"\nchannel = \"test\"\n\n[future]\nkey = 1\n";
+        assert_eq!(
+            parse_settings(later).unwrap(),
+            Range::parse("0.17").unwrap()
+        );
+        assert!(parse_settings("[hive]\nrange = \"0.17\"\n")
+            .unwrap_err()
+            .contains("schema_version is missing"));
+        assert!(
+            parse_settings("schema_version = 2\n[hive]\nrange = \"0.17\"\n")
+                .unwrap_err()
+                .contains("newer Hive")
+        );
+        assert!(parse_settings("schema_version = 0\n[hive]\nrange = \"0.17\"\n").is_err());
+    }
+
+    fn outcome(code: &'static str, data: Value) -> ProjectResult {
+        result(code, "message".to_owned(), Vec::new(), data)
+    }
+
+    #[test]
+    fn hook_notices_follow_the_repeat_table() {
+        let pair = json!({"from_version": "0.16.1", "to_version": "0.17.0", "range": "0.16",
+            "settings_missing": true});
+        let (repeat, _, line) = hook_notice(&outcome("hive.project-sync-out-of-range", pair));
+        assert_eq!(repeat, Repeat::Once);
+        let line = line.unwrap();
+        assert!(
+            line.contains("schema_version = 1") && line.contains("range = \"0.17\""),
+            "{line}"
+        );
+        assert!(!line.contains('\n'));
+        for code in ["hive.project-sync-current", "hive.project-sync-skipped"] {
+            assert_eq!(hook_notice(&outcome(code, json!({}))).0, Repeat::Quiet);
+        }
+        let created = outcome(
+            "hive.project-sync-recorded",
+            json!({"created": [PROJECT_TOML, PROJECT_LOCK]}),
+        );
+        assert!(hook_notice(&created).2.unwrap().contains("commit"));
+        let mut failed = failure(&UpdateError::RecoveryRequired("journal".to_owned()));
+        failed.action = ACTION;
+        let (repeat, _, line) = hook_notice(&failed);
+        assert_eq!(repeat, Repeat::Once);
+        assert!(line.unwrap().contains("--recover"));
+        let mut invalid = failure(&UpdateError::Input(
+            ".hive/project.toml is invalid: schema_version is missing".to_owned(),
+        ));
+        invalid.action = ACTION;
+        assert!(hook_notice(&invalid)
+            .2
+            .unwrap()
+            .contains("schema_version is missing"));
+    }
+
+    #[test]
+    fn once_notices_show_once_per_state() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::create_dir(folder.path().join(".hive")).unwrap();
+        let mut failed = failure(&UpdateError::Verification("base is invalid".to_owned()));
+        failed.action = ACTION;
+        assert!(session_line(folder.path(), &failed).is_some());
+        assert!(
+            session_line(folder.path(), &failed).is_none(),
+            "second session is quiet"
+        );
+        let mut other = failure(&UpdateError::Verification("lock is invalid".to_owned()));
+        other.action = ACTION;
+        assert!(
+            session_line(folder.path(), &other).is_some(),
+            "a new state shows again"
+        );
+        assert!(folder.path().join(NOTICE_STATE).is_file());
+    }
+
+    fn git_init(folder: &Path) {
+        assert!(git(folder, &["init", "-q"]).is_some());
+    }
+
+    #[test]
+    fn subfolder_sessions_find_the_project_inside_the_repository_only() {
+        let home = tempfile::tempdir().unwrap();
+        // A user-root `.hive/` above the repository is never taken for a project.
+        std::fs::create_dir(home.path().join(".hive")).unwrap();
+        let repository = home.path().join("work");
+        std::fs::create_dir_all(repository.join("src/deep")).unwrap();
+        git_init(&repository);
+        assert_eq!(project_root(&repository.join("src/deep")), None);
+        std::fs::create_dir(repository.join(".hive")).unwrap();
+        assert_eq!(
+            project_root(&repository.join("src/deep")),
+            Some(repository.canonicalize().unwrap())
+        );
+        let plain = home.path().join("plain/sub");
+        std::fs::create_dir_all(&plain).unwrap();
+        assert_eq!(project_root(&plain), None, "no repository, no walk");
+    }
+
+    #[test]
+    fn sync_waits_when_git_does_not_work() {
+        let folder = tempfile::tempdir().unwrap();
+        assert_eq!(skip_reason(folder.path(), &[]), Some("git-unavailable"));
+    }
+
+    #[test]
+    fn folders_without_hive_are_never_written() {
+        let folder = tempfile::tempdir().unwrap();
+        assert!(!has_hive(folder.path()));
+        let status = run(&[
+            "--target".to_owned(),
+            folder.path().display().to_string(),
+            "--hook".to_owned(),
+            "claude".to_owned(),
+        ]);
+        assert_eq!(format!("{status:?}"), format!("{:?}", ExitCode::SUCCESS));
+        assert_eq!(
+            std::fs::read_dir(folder.path()).unwrap().count(),
+            0,
+            "no file may appear"
+        );
+    }
+}

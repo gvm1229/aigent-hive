@@ -6,6 +6,9 @@ pub(super) const ACTIONS: &[(&str, &str, &str)] = &[
     ("RoleWork", "역할 작업 처리 완료", "Role work processed"),
     ("RunWork", "작업 기록 처리 완료", "Work record processed"),
     ("ScanProjectUpgrade", "프로젝트 갱신 대상 확인 완료", "Project update targets inspected"),
+    ("SyncProjectHarness", "프로젝트 Hive 맞춤 확인 완료", "Project Hive alignment checked"),
+    ("RebuildProjectRegistry", "프로젝트 등록 목록 재구성 처리 완료", "Project registry rebuild processed"),
+    ("ShowMigrationGuide", "이전 안내 표시 완료", "Migration guide shown"),
     ("ValidateProjectUpgrade", "프로젝트 갱신 확인 완료", "Project update checked"),
     ("VectorKnowledge", "의미 기반 지식 검색 처리 완료", "Meaning-based knowledge search processed"),
 
@@ -92,6 +95,7 @@ pub(super) const ACTIONS: &[(&str, &str, &str)] = &[
     ("RollbackKoreanPack", "한국어 규칙 되돌림 완료", "Korean rules rolled back"),
     ("InspectDiscordInbound", "Discord 요청 수신 설정 확인 완료", "Discord inbound settings inspected"),
     ("TestDiscordWebhook", "Discord 알림 시험 처리 완료", "Discord notification test processed"),
+    ("CheckDiscordBot", "Discord 봇 토큰 형식 확인 완료", "Discord bot token format checked"),
     ("DeveloperReport", "문제 보고 자료 처리 완료", "Problem report processed"),
     ("PreviewDeveloperReport", "문제 보고 자료 미리보기 완료", "Problem report previewed"),
     ("CollectDeveloperReport", "문제 보고 자료 수집 완료", "Problem report collected"),

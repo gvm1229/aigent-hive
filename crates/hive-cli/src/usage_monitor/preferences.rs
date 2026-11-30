@@ -7,7 +7,10 @@ use std::path::Path;
 #[derive(Clone)]
 pub(super) struct Preferences {
     pub checks: MidwayPreferences,
+    /// The saved `popup_enabled` choice. Since 0.17.0 it asks for a Discord notice, never a window.
     pub popup_enabled: bool,
+    /// Discord usage-guard notice settings (OV170-053).
+    pub alert: super::alert::Settings,
 }
 
 pub(super) fn load(root: &PinnedTarget) -> Result<Preferences, AdapterError> {
@@ -47,6 +50,11 @@ pub(super) fn load(root: &PinnedTarget) -> Result<Preferences, AdapterError> {
             .usage_guard
             .popup_enabled
             .unwrap_or(config.usage_guard.policy.is_none()),
+        alert: super::alert::Settings {
+            discord_enabled: config.usage_guard.discord.enabled,
+            webhook_env: config.usage_guard.discord.webhook_url_env.clone(),
+            korean: config.interface_language == crate::user_setup::InterfaceLanguage::Ko,
+        },
     };
     *cache
         .lock()
@@ -59,8 +67,10 @@ impl Preferences {
         self.checks.enabled && self.checks.observation_failure == MidwayFailure::Stop
     }
 
+    /// Whether an incident sends a usage-guard notice. Delivery is Discord only (OV170-053):
+    /// the notice choice or an enabled Discord usage notice asks for it.
     pub fn notify(&self) -> bool {
-        self.popup_enabled && !crate::display_options::quiet()
+        (self.popup_enabled || self.alert.discord_enabled) && !crate::display_options::quiet()
     }
 
     pub fn filter_pending(&self, state: &mut MonitorState) {
@@ -124,6 +134,7 @@ mod tests {
                 ..Default::default()
             },
             popup_enabled: false,
+            alert: crate::usage_monitor::alert::Settings::default(),
         }
     }
 

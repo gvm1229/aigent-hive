@@ -386,3 +386,28 @@ fn a_pending_setup_shows_the_agent_path_and_the_terminal_resume() {
         );
     }
 }
+
+#[test]
+fn roster_notices_show_in_dispatch_results_in_both_languages() {
+    let notices = json!([
+        "roster.toml workspace provider gemini is not used for automated work; using codex instead",
+        "roster.toml role hive-reviewer selects antigravity, which is not used for automated work; its provider, model and effort there are ignored",
+        format!("ignored [providers.gemini] in roster.toml: {}", hive_core::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL),
+    ]);
+    let success = json!({"action":"Message","status":"success","exit_code":0,"code":"hive.msg-queued",
+        "message":"queued","data":{"messages":[],"roster_notices":notices}});
+    let en = render(&success, InterfaceLanguage::En, "msg");
+    assert!(en.contains("\nRoster notices:\n- roster.toml workspace provider gemini is not used for automated work; using codex instead"), "{en}");
+    let ko = render(&success, InterfaceLanguage::Ko, "msg");
+    assert!(ko.contains("\n역할 설정 안내:\n- roster.toml의 기본 제공자 gemini는 자동 작업에 쓰지 않으므로 codex(으)로 대신 실행합니다."), "{ko}");
+    assert!(ko.contains("roster.toml의 hive-reviewer 역할이 지정한 antigravity는 자동 작업에 쓰지 않으므로 그 층의 제공자·모델·노력 수준 설정을 무시합니다."), "{ko}");
+    assert!(
+        ko.contains(hive_core::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL_KO),
+        "{ko}"
+    );
+    assert!(!ko.contains("영문 원문"), "{ko}");
+    let failure = json!({"action":"Summon","status":"error","exit_code":2,"code":"hive.summon-refused",
+        "message":"missing option --authority-id","data":{"enabled":false,"roster_notices":[notices[0].clone()]}});
+    assert!(render(&failure, InterfaceLanguage::En, "summon").contains("Roster notices:"));
+    assert!(render(&failure, InterfaceLanguage::Ko, "summon").contains("역할 설정 안내:"));
+}

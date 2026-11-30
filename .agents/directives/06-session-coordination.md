@@ -22,6 +22,10 @@ Ignored runtime state; never canonical knowledge or committed.
 4. Update this session's reservation before adding a path.
 5. Assign each edited path to exactly one commit concern.
 6. Serialize a shared foundational file; do not let agents edit it concurrently.
+7. Parallel agents (maintainer, 2026-11-30): every spawned agent that writes files gets its own
+   worktree from the latest base, its own branch and its own build output directory (for example
+   `CARGO_TARGET_DIR`). Never let two writing agents share a checkout, including the primary one.
+   Read-only agents are exempt. The coordinating session integrates the branches.
 
 Worktree authority, lifecycle, cleanup and commit sequencing: `03-workflow.md` and its Worktrees
 reference; record temporary worktrees here.

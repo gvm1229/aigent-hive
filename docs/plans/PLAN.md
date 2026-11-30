@@ -1,17 +1,23 @@
 # Aigent Hive 활성 계획
 
-> Revision: 517
-> 기준일: 2026-11-26
-> Product version: `0.16.1`
-> 공개 Stable: `0.16.1`(2026-11-26 출시, [근거](../research/overhaul/OV161-007.md))
-> 현재 단계: 0.16.1 정식 출시·이 PC 설치 완료
-> 공개 시험: `0.16.1-test.2` 세 OS 수용·이 PC 확인 통과([근거](../research/overhaul/OV161-006.md)), test.1은 0.16.0 신원 미등록으로 폐기
-> 작업 브랜치: `develop`
+> Revision: 520
+> 기준일: 2026-11-29
+> Product version: `0.17.0`
+> 공개 Stable: `0.16.1`(2026-11-26 출시)
+> 현재 단계: 단계 7 0.17.0 구현 시작(cloud 세션)
+> 공개 시험: 0.17.0 시험판 없음
+> 작업 브랜치: `feature/overhaul-7-0.17.0-overnight-loop`
 
 ## 목표와 결정
 
-- [소유 계획](active/0.16.1-knowledge-fixes.md): 삭제·이동된 폴더, 바뀐 검색 결과, 쓰기 전 중단 기록, 잡파일, 버려진 잠금이 관계없는 지식 작업을 막지 않게 수정
-- 시작 요청: 유지관리자 2026-11-26 "This new fix warrants a new release. The version number being 0.16.1 seems about right."
+- [야간 루프](active/0.17.0-overnight-loop.md): 호스트 공식 반복·예약과 비대화형 작업자를 묶는 목표·점수표·예산·정지 조건, 아침 보고서, 0.16.0에서 넘어온 항목
+- [신 역할 재배치](active/0.17.0-gods-realign.md): Apollon(지식)⇄Demeter(글쓰기), 웹 디자인 담당 Aphrodite와 동봉 디자인 묶음
+- [자율 진행·정리 Skill·브라우저](active/0.17.0-skills-browser.md): `autonomous-workflow` 제품 Skill, `ai-slop-cleaner` 복원, 브라우저 선택, 상류 원본 동봉·주간 동기화
+- [전역 업데이트로 프로젝트 맞추기](active/0.17.0-project-sync.md): 전역 Hive만 업데이트하면 `.hive/`가 있는 프로젝트가 따라옴, `.hive/project.toml`·`.hive/project.lock`, Hive 없는 프로젝트는 영원히 수동
+- [신 호출 안내](active/0.17.0-god-notices.md): Hive가 무엇을 바꿨는지 신 이름·대상 목록·결과로 항상 표시
+- [단계 7 검토 수정](active/0.17.0-review-fixes.md): 병합 뒤 Fable 사후 검토 REQUEST CHANGES 반영, test.4 전에 완료
+- [세션 작업 폴더](active/0.17.0-home-workspace.md): 사용자 폴더 세션은 묻지 않고 전용 작업 폴더 사용, 그 밖의 폴더는 작업 폴더 사용 여부를 한 번 질문
+- 시작 승인: 유지관리자 2026-11-28 "yes, I approve of the version 0.17.0". 행동 기준은 `autonomous-workflow`. 정식·main 통합·게시·PC 설치는 0.17.0에 대한 별도 명시 승인 필요
 - [실행 장소 규칙](overhaul/venue.md): 실제 호스트·PC 설치·자격 증명 단계는 local
 
 ## Completion index
@@ -19,17 +25,29 @@
 <!-- HIVE:PLAN-STATE:START -->
 | 범위 | 완료 | 미완료 | 진행률 |
 | --- | ---: | ---: | ---: |
-| 지식 작업 비차단 수정 | 7 | 0 | 100.0% |
-| **현재 범위 합계** | **7** | **0** | **100.0%** |
+| 야간 루프와 넘어온 항목 | 11 | 9 | 55.0% |
+| 신 역할 재배치 | 5 | 0 | 100.0% |
+| 자율 진행·정리 Skill·브라우저 | 3 | 1 | 75.0% |
+| 전역 업데이트로 프로젝트 맞추기 | 4 | 3 | 57.1% |
+| 신 호출 안내 | 1 | 1 | 50.0% |
+| 단계 7 검토 수정 | 9 | 0 | 100.0% |
+| 세션 작업 폴더 | 5 | 1 | 83.3% |
+| **현재 범위 합계** | **38** | **15** | **71.7%** |
 <!-- HIVE:PLAN-STATE:END -->
 
 ## Active fragments
 
 | Fragment | Checklist | 범위 |
 | --- | --- | --- |
-| [0.16.1-knowledge-fixes.md](active/0.16.1-knowledge-fixes.md) | `OV161-001–007` | 지식 작업 비차단 수정 |
+| [0.17.0-overnight-loop.md](active/0.17.0-overnight-loop.md) | `OV170-001–014`·`OV170-024–027`, `OV170-053` | 야간 루프와 넘어온 항목 |
+| [0.17.0-gods-realign.md](active/0.17.0-gods-realign.md) | `OV170-015–019` | 신 역할 재배치 |
+| [0.17.0-skills-browser.md](active/0.17.0-skills-browser.md) | `OV170-020–023` | 자율 진행·정리 Skill·브라우저 |
+| [0.17.0-project-sync.md](active/0.17.0-project-sync.md) | `OV170-029–033`, `OV170-036`, `OV170-052` | 전역 업데이트로 프로젝트 맞추기 |
+| [0.17.0-god-notices.md](active/0.17.0-god-notices.md) | `OV170-034–035` | 신 호출 안내 |
+| [0.17.0-review-fixes.md](active/0.17.0-review-fixes.md) | `OV170-037–045` | 단계 7 검토 수정 |
+| [0.17.0-home-workspace.md](active/0.17.0-home-workspace.md) | `OV170-046–051` | 세션 작업 폴더 |
 
 ## 이전 근거
 
-- [재정비 순서](overhaul/README.md)·[정식 0.16.0 근거](../research/overhaul/OV160-011.md)·[정식 0.15.3 근거](../research/overhaul/OV153-010.md)·[단계 5 근거 색인](../research/overhaul/stage-5-closeout.md)
-- [이전 활성 계획 색인](../archive/plans/0.16.0-closeout.md)
+- [재정비 순서](overhaul/README.md)·[0.16.1 계획](active/0.16.1-knowledge-fixes.md)·[정식 0.16.1 근거](../research/overhaul/OV161-007.md)·[정식 0.16.0 근거](../research/overhaul/OV160-011.md)·[단계 5 근거 색인](../research/overhaul/stage-5-closeout.md)
+- [이전 활성 계획 색인](../archive/plans/0.16.1-closeout.md)
