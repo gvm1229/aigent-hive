@@ -34,7 +34,7 @@ hive --version
 | OV170-052 | [OV170-052 인계](OV170-052-local.md). 0.16.1 설치 PC에서 에이전트에게 0.17.0 갱신을 맡기고 완료 결과의 `data.migration_guide`, `hive migration guide`, 호스트 plugin 안 `docs/migrations/0.17.0.md` 사용 확인 | 에이전트가 안내 순서대로 진행, 승인 지점에서 멈추고 사용자에게 질문 |
 | OV170-014 | 0.17.0 설치 뒤 Codex CLI·Claude Code·Antigravity·Codex 앱·Claude 앱의 Hive Skill 목록 | 33개 이름(`autonomous-workflow`·`ai-slop-cleaner`·`design-curate`·`aphrodite` 포함), `verified-workflow`·`code-polish` 미표시 |
 | OV170-022 | Whale 기본 브라우저인 이 PC에서 `hive setup --scope user --section tools` 뒤 Claude·Codex localhost 미리 보기 | 지침에 Whale 표시, Claude in Chrome 확장 연결 기록(실패 시 Chrome 안내), 보고 있는 탭 사용 |
-| OV170-005 | cloud의 반응 기반 수신 구현 병합 뒤 사용자가 봇을 만들고 토큰을 직접 입력, 두 루프 동시 결정 요청 | 각 루프가 자기 메시지의 반응만 수신, 채널 메시지 무시, 응답·미응답 경로, `overnight = "deny"` 제공자 호출 0건 |
+| OV170-005 | [OV170-005 인계](OV170-005-local.md). cloud의 반응 기반 수신 구현 병합 뒤 사용자가 봇을 만들고 토큰을 직접 입력, 두 루프 동시 결정 요청 | 각 루프가 자기 메시지의 반응만 수신, 채널 메시지 무시, 응답·미응답 경로, `overnight = "deny"` 제공자 호출 0건 |
 | OV170-008 | OV170-005 뒤 `tests/work/` 빈 프로젝트에서 무인 야간 전체 실행(승인 완료) | 실제 반복 신호·확인증·취소 근거, 아침 보고서 |
 | OV170-027 | [캡처 절차](OV170-027.md#캡처-절차승인-뒤)대로 Antigravity 1.2 실제 콜백 캡처(승인 완료) | 고정물 시험 통과, COMPAT-09 미검증 해제 |
 | OV170-009·010 | `0.17.0-test.4` 게시와 세 OS 수용(승인 완료), OV170-008 뒤 마지막 번호 시험판 | `tests/results/` 근거, 이어서 OV170-010 |
