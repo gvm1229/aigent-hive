@@ -9,6 +9,12 @@
 //! `project-<first 24 hex of sha256(root)>`, `enabled` = `wiki_enabled`, the Wiki language and
 //! `project-private` visibility. Without `--confirm` it is a preview with an approval digest;
 //! with the exact digest it first copies the current registry to `hive-backups/`, then adds.
+//!
+//! A Git linked worktree (a folder whose `.git` is a file pointing into
+//! `<main>/.git/worktrees/<name>`) is never a candidate (maintainer decision 2026-11-30): it is a
+//! second checkout of a repository, so it is reported under `skipped` with the reason
+//! `git-worktree` and its main repository. Hive still works inside such folders; only the shared
+//! knowledge registry leaves them out.
 use crate::run::{parse_options, required};
 use crate::{emit_action_result, ActionResult};
 use hive_core::sha256_digest;
@@ -25,6 +31,7 @@ const ACTION: &str = "RebuildProjectRegistry";
 const HARNESS: &str = ".hive/config/harness.toml";
 const MAX_DEPTH: usize = 3;
 const MAX_HARNESS_BYTES: u64 = 64 * 1024;
+const MAX_GIT_FILE_BYTES: u64 = 4096;
 /// Folders that never hold a project root worth registering.
 const SKIPPED: &[&str] = &["node_modules", "target", "vendor", "dist", "build"];
 const USAGE: &str = "\
@@ -34,7 +41,8 @@ USAGE:
     hive project registry rebuild --scan <folder> --user-root <home> [--confirm <approval-digest>] [--output json]
 
 Scans the folder and up to three levels below it for .hive/config/harness.toml. Symlinks and
-hidden folders are not followed. Found projects are only added: existing entries are never
+hidden folders are not followed. Git linked worktrees are never added; they are listed under
+skipped with the reason git-worktree. Found projects are only added: existing entries are never
 changed or removed. Without --confirm nothing changes; the preview prints the approval digest.
 With the exact digest the current registry is first copied to hive-backups/.
 ";
@@ -251,9 +259,17 @@ fn find_projects(
     skipped: &mut Vec<Value>,
 ) {
     let harness = folder.join(HARNESS);
-    if folder != user_root
-        && fs::symlink_metadata(&harness).is_ok_and(|metadata| metadata.is_file())
-    {
+    let is_project = folder != user_root
+        && fs::symlink_metadata(&harness).is_ok_and(|metadata| metadata.is_file());
+    if let Some(main) = linked_worktree_main(folder) {
+        // A second checkout of a repository; its files belong to that repository.
+        if is_project {
+            skipped.push(json!({"root": folder, "reason": "git-worktree",
+                "main_repository": main}));
+        }
+        return;
+    }
+    if is_project {
         match registration(folder, &harness) {
             Ok(registration) => found.push(Found { registration }),
             Err(reason) => skipped.push(json!({"root": folder, "reason": reason})),
@@ -282,6 +298,30 @@ fn find_projects(
     for child in children {
         find_projects(&child, user_root, depth + 1, found, skipped);
     }
+}
+
+/// Main repository of a Git linked worktree: `.git` is a regular file holding
+/// `gitdir: <main>/.git/worktrees/<name>`. Submodules (`.git/modules/`) are not worktrees.
+fn linked_worktree_main(folder: &Path) -> Option<PathBuf> {
+    let dot_git = folder.join(".git");
+    let metadata = fs::symlink_metadata(&dot_git).ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_GIT_FILE_BYTES {
+        return None;
+    }
+    let text = fs::read_to_string(&dot_git).ok()?;
+    let gitdir = text.lines().next()?.strip_prefix("gitdir:")?.trim();
+    let gitdir = folder.join(gitdir);
+    let worktrees = gitdir.parent()?;
+    if worktrees.file_name()? != "worktrees" {
+        return None;
+    }
+    let common = worktrees.parent()?;
+    let main = if common.file_name().is_some_and(|name| name == ".git") {
+        common.parent()?
+    } else {
+        common
+    };
+    Some(canonical_root(main).unwrap_or_else(|_| main.to_path_buf()))
 }
 
 /// The registration `hive setup` writes for this project.
@@ -465,6 +505,62 @@ mod tests {
         // Running again adds nothing.
         let again = f.run(None);
         assert_eq!(again["data"]["added"], json!([]));
+    }
+
+    #[test]
+    fn registry_rebuild_skips_git_worktrees_but_adds_normal_repositories() {
+        let f = fixture();
+        let main = f.project("repo", WIKI_KO);
+        fs::create_dir_all(main.join(".git/worktrees/feature")).unwrap();
+        let worktree = f.project("repo-feature", WIKI_KO);
+        fs::write(
+            worktree.join(".git"),
+            format!(
+                "gitdir: {}\n",
+                main.join(".git/worktrees/feature").to_str().unwrap()
+            ),
+        )
+        .unwrap();
+        // A relative gitdir is resolved from the worktree folder.
+        let relative = f.project("org/relative-wt", WIKI_KO);
+        fs::write(
+            relative.join(".git"),
+            "gitdir: ../../repo/.git/worktrees/relative\n",
+        )
+        .unwrap();
+        // A submodule's `.git` file is not a worktree.
+        let submodule = f.project("org/submodule", WIKI_KO);
+        fs::write(
+            submodule.join(".git"),
+            "gitdir: ../../repo/.git/modules/sub\n",
+        )
+        .unwrap();
+
+        let preview = f.run(None);
+        let added = preview["data"]["added"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| PathBuf::from(entry["root"].as_str().unwrap()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            added,
+            vec![
+                canonical_root(&submodule).unwrap(),
+                canonical_root(&main).unwrap()
+            ],
+            "{preview}"
+        );
+        let skipped = preview["data"]["skipped"].as_array().unwrap();
+        assert_eq!(skipped.len(), 2, "{preview}");
+        let main_root = canonical_root(&main).unwrap();
+        for entry in skipped {
+            assert_eq!(entry["reason"], "git-worktree");
+            assert_eq!(
+                PathBuf::from(entry["main_repository"].as_str().unwrap()),
+                main_root
+            );
+        }
     }
 
     #[test]
