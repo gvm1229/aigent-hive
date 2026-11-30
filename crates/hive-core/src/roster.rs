@@ -14,7 +14,18 @@ pub struct Workspace {
 #[serde(default, deny_unknown_fields)]
 pub struct Provider {
     pub minimum_version: Option<String>,
+    /// Whether overnight loops may use this provider (OV170-005). Unset means allow.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overnight: Option<OvernightPolicy>,
     pub roles: BTreeMap<String, Role>,
+}
+
+/// Per-provider overnight-loop policy: `overnight = "deny"` gives the provider zero loop work.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OvernightPolicy {
+    Allow,
+    Deny,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -160,6 +171,9 @@ impl Roster {
             if provider.minimum_version.is_some() {
                 current.minimum_version = provider.minimum_version;
             }
+            if provider.overnight.is_some() {
+                current.overnight = provider.overnight;
+            }
         }
         for (name, role) in patch.roles {
             let current = self.roles.entry(name).or_default();
@@ -176,6 +190,15 @@ impl Roster {
         for (name, role) in patch.gods {
             self.gods.insert(name, role);
         }
+    }
+
+    /// Whether overnight loops may give work to `provider`; only `overnight = "deny"` refuses.
+    #[must_use]
+    pub fn overnight_allowed(&self, provider: &str) -> bool {
+        self.providers
+            .get(provider)
+            .and_then(|provider| provider.overnight)
+            != Some(OvernightPolicy::Deny)
     }
 
     fn validate(&self) -> Result<(), String> {
@@ -331,6 +354,40 @@ impl Roster {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn overnight_policy_merges_and_only_deny_refuses() {
+        let user = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        for root in [user.path(), project.path()] {
+            fs::create_dir(root.join(".hive")).unwrap();
+        }
+        assert!(Roster::load(user.path(), project.path())
+            .unwrap()
+            .overnight_allowed("codex"));
+        fs::write(
+            user.path().join(".hive/roster.toml"),
+            "[providers.codex]\novernight = \"deny\"\n[providers.claude]\novernight = \"allow\"\n",
+        )
+        .unwrap();
+        let roster = Roster::load(user.path(), project.path()).unwrap();
+        assert!(!roster.overnight_allowed("codex"));
+        assert!(roster.overnight_allowed("claude"));
+        // The project layer overrides the user layer; an unknown value is refused.
+        fs::write(
+            project.path().join(".hive/roster.toml"),
+            "[providers.codex]\novernight = \"allow\"\n",
+        )
+        .unwrap();
+        assert!(Roster::load(user.path(), project.path())
+            .unwrap()
+            .overnight_allowed("codex"));
+        fs::write(
+            project.path().join(".hive/roster.toml"),
+            "[providers.codex]\novernight = \"maybe\"\n",
+        )
+        .unwrap();
+        assert!(Roster::load(user.path(), project.path()).is_err());
+    }
     #[test]
     fn roster_merge_reload_and_defaults() {
         let user = tempfile::tempdir().unwrap();

@@ -548,9 +548,9 @@ pub(crate) const COMMANDS: &[Command] = &[
         &["checkpoint", "resume", "closure", "continuation", "policy-review"], RUN_OPTIONS,
         &["hive run closure --target . --run <run-id>"]),
     command("loop", Group::Advanced, "야간 반복과 작업 그래프 관리", "Run overnight loops and manage loop graphs",
-        &["start", "status", "record", "stop", "initialize", "validate", "checkpoint", "steer", "prepare", "recover"],
-        &["--cancel-receipt", "--event", "--goal", "--graph", "--loop", "--receipts", "--request", "--run", "--scorecard", "--target", "--user-root"],
-        &["hive loop start --goal goal.md --scorecard scorecard.json --target .", "hive loop status --loop <id> --target ."]),
+        &["start", "status", "record", "stop", "ask", "answer", "initialize", "validate", "checkpoint", "steer", "prepare", "recover"],
+        &["--cancel-receipt", "--decision", "--event", "--goal", "--graph", "--loop", "--receipts", "--request", "--run", "--scorecard", "--target", "--user-root"],
+        &["hive loop start --goal goal.md --scorecard scorecard.json --target .", "hive loop status --loop <id> --target .", "hive loop answer --loop <id> --decision <id> --target ."]),
     command("orchestration", Group::Advanced, "여러 작업 배정·조율", "Assign and coordinate work",
         &["status", "plan", "dispatch", "receipt", "cancel", "recover", "authority", "migrate"],
         ORCHESTRATION_OPTIONS, &["hive orchestration status --target ."]),
@@ -570,7 +570,7 @@ pub(crate) const COMMANDS: &[Command] = &[
     command("policy", Group::Advanced, "정책 평가·hook 설정", "Evaluate policy or configure hooks",
         &["evaluate", "hook", "hooks"], POLICY_OPTIONS, &["hive policy --help"]),
     command("discord", Group::Advanced, "Discord 알림 시험·수신", "Test or receive Discord notices",
-        &["inbound", "test"], &["--fields", "--host", "--language", "--webhook-env"],
+        &["inbound", "test", "bot-check"], &["--fields", "--host", "--language", "--token-env", "--webhook-env"],
         &["hive discord --help"]),
 ];
 
