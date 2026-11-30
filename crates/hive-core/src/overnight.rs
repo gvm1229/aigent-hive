@@ -97,6 +97,9 @@ pub struct DecisionPoint {
     pub question: String,
     /// The step cannot be undone (deleting data, publishing, pushing, merging, paying).
     pub irreversible: bool,
+    /// Answer labels, one reaction emoji each (OV170-005). Empty means approve/reject.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
 }
 
 /// Complete, validated input for one overnight loop.
@@ -108,6 +111,9 @@ pub struct LoopInput {
     pub scorecard: Scorecard,
     pub budget: LoopBudget,
     pub decision_points: Vec<DecisionPoint>,
+    /// Where decision requests go (OV170-005). Absent means no Discord decision requests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_channel: Option<crate::overnight_decision::DecisionChannel>,
 }
 
 fn valid_slug(value: &str) -> bool {
@@ -234,6 +240,11 @@ impl LoopInput {
                     point.id
                 ));
             }
+            crate::overnight_decision::validate_point_options(&point.options)
+                .map_err(|error| format!("decision point {}: {error}", point.id))?;
+        }
+        if let Some(channel) = &self.decision_channel {
+            channel.validate()?;
         }
         Ok(())
     }
@@ -323,6 +334,8 @@ pub enum StopReason {
     Cancelled,
     /// A worker receipt went missing; a person must confirm a safe reclaim.
     DispatchUncertain { iteration: u32 },
+    /// A decision request got no valid answer in time and its no-reply path pauses the loop.
+    DecisionUnanswered { decision: String },
 }
 
 /// One iteration's durable record.
@@ -776,6 +789,18 @@ impl LoopRun {
         )
     }
 
+    /// Pause a running loop because a decision request got no answer in time (OV170-005).
+    /// Returns whether the status changed; a stopped loop stays as it is.
+    pub fn pause_for_decision(&mut self, decision: &str) -> bool {
+        if !matches!(self.status, LoopStatus::Running) {
+            return false;
+        }
+        self.status = LoopStatus::Stopped(StopReason::DecisionUnanswered {
+            decision: decision.to_owned(),
+        });
+        true
+    }
+
     /// Seconds since start and whether the wall-clock budget is spent.
     #[must_use]
     pub fn time_budget(&self, input: &LoopInput, now: u64) -> (u64, bool) {
@@ -940,7 +965,9 @@ pub fn morning_report(
         }
     ));
     let waiting: Vec<&str> = match &run.status {
-        LoopStatus::Stopped(StopReason::IrreversibleStep { decision }) => vec![decision.as_str()],
+        LoopStatus::Stopped(
+            StopReason::IrreversibleStep { decision } | StopReason::DecisionUnanswered { decision },
+        ) => vec![decision.as_str()],
         LoopStatus::Stopped(StopReason::DispatchUncertain { .. }) => vec!["reclaim-confirmation"],
         _ => Vec::new(),
     };
@@ -1038,7 +1065,9 @@ mod tests {
                 id: "publish".into(),
                 question: "Publish the site?".into(),
                 irreversible: true,
+                options: Vec::new(),
             }],
+            decision_channel: None,
         }
     }
 

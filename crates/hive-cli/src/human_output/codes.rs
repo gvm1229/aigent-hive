@@ -123,6 +123,16 @@ pub(super) const CODES: &[(&str, &str, &str)] = &[
     ("hive.stop-cleared", "중지를 해제했습니다. 자동으로 다시 보낸 것은 없습니다.", "The stop is cleared. Nothing was re-sent automatically."),
     ("hive.stop-clear-refused", "해제할 중지가 없거나 확인 지문이 현재 중지와 달라 해제하지 않았습니다.", "There is no active stop for this scope or the confirm digest does not match, so nothing was cleared."),
     ("hive.summon-duplicate", "같은 소환 요청이 이미 준비되어 기존 상태·결과·확인증을 돌려줬습니다. 다시 준비하거나 실행하지 않았습니다.", "This summon was already prepared. Returned the existing state, result and receipts; nothing was prepared or run again."),
+    // Overnight-loop decision requests on Discord (OV170-005).
+    ("hive.loop-decision-asked", "결정 요청을 Discord에 올렸습니다. 그 메시지의 반응만 답으로 받습니다.", "Decision request posted to Discord. Only a reaction on that message answers it."),
+    ("hive.loop-decision-already-asked", "이미 올린 결정 요청이라 새 메시지를 보내지 않았습니다.", "This decision was already asked. No new message was sent."),
+    ("hive.loop-decision-waiting", "아직 허용된 사용자의 반응이 없습니다. 다음 반복에서 다시 확인하세요.", "No reaction from an allowed user yet. Check again on the next iteration."),
+    ("hive.loop-decision-answered", "허용된 사용자의 반응으로 결정했습니다. 이후 반응은 무시합니다.", "Decided by an allowed user's reaction. Later reactions are ignored."),
+    ("hive.loop-decision-final", "이미 결정된 요청입니다. Discord를 호출하지 않았습니다.", "This decision is already final. Discord was not called."),
+    ("hive.loop-decision-loop-stopped", "루프가 이미 멈춰 Discord를 호출하지 않았습니다.", "The loop already stopped, so Discord was not called."),
+    ("hive.discord-bot-token-shaped", "환경 변수의 봇 토큰 형식이 맞습니다. Discord는 호출하지 않았습니다.", "The bot token in the environment variable has the right shape. Discord was not called."),
+    ("hive.discord-bot-token-missing", "지정한 환경 변수에 봇 토큰이 없습니다.", "The named environment variable holds no bot token."),
+    ("hive.discord-bot-token-invalid", "지정한 환경 변수의 값이 Discord 봇 토큰 형식이 아닙니다.", "The value in the named environment variable is not shaped like a Discord bot token."),
     // Storage.
     ("hive.storage-reported", "저장 공간 사용량을 확인했습니다. 바꾼 것은 없습니다.", "Hive storage measured. Nothing was changed."),
     ("hive.storage-prune-previewed", "정리 미리보기를 마쳤습니다. 아직 지운 파일은 없습니다.", "Cleanup preview finished. Nothing was deleted yet."),
