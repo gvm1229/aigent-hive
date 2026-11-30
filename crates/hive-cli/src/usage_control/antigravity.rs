@@ -331,11 +331,15 @@ mod tests {
         assert!(!supported_version("01.2.17"));
     }
     #[test]
-    #[ignore = "needs local 1.2.17 fixture"]
+    #[ignore = "OV170-027: real 1.2.17 callback adds a `3p-5h` pool and epoch reset times; parser returns WrongWindows"]
     fn antigravity_accepts_real_1_2_17_callback() {
-        let mut callback = input();
-        callback.version = "1.2.17".to_owned();
-        normalize(&callback, 1_700_000_000, 1_700_000_000_000).expect("supported callback");
+        // Sanitized statusLine stdin captured from Antigravity CLI 1.2.17 on Windows 11 (OV170-027).
+        let callback: Input = serde_json::from_str(include_str!(
+            "../../../../tests/fixtures/usage-control/antigravity-1.2.17-callback.json"
+        ))
+        .unwrap();
+        assert_eq!(callback.version, "1.2.17");
+        normalize(&callback, 1_796_031_400, 1_796_031_400_000).expect("supported callback");
     }
     fn binding() -> SessionBinding {
         bind_session(
