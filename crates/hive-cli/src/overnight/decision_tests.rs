@@ -676,7 +676,7 @@ fn a_loop_without_its_own_channel_uses_the_saved_decision_route() {
     split.start("site");
     save_discord(
         &split,
-        &format!("    layout: split\n    default_channel_id: '{DEFAULT}'\n    split_categories:\n      - decision\n    category_channels:\n      decision: '{DECISIONS}'\n"),
+        &format!("    layout: split\n    default_channel_id: '{DEFAULT}'\n    category_channels:\n      decision: '{DECISIONS}'\n"),
     );
     let asked = split
         .ask(&Fake::default(), "site", "publish", 1000)

@@ -387,19 +387,6 @@
               "type": "string",
               "pattern": "^[0-9]{17,20}$"
             },
-            "split_categories": {
-              "type": "array",
-              "uniqueItems": true,
-              "maxItems": 4,
-              "items": {
-                "enum": [
-                  "usage-guard",
-                  "loop",
-                  "decision",
-                  "mediation"
-                ]
-              }
-            },
             "category_channels": {
               "type": "object",
               "additionalProperties": false,
@@ -735,19 +722,6 @@
             "default_channel_id": {
               "type": "string",
               "pattern": "^[0-9]{17,20}$"
-            },
-            "split_categories": {
-              "type": "array",
-              "uniqueItems": true,
-              "maxItems": 4,
-              "items": {
-                "enum": [
-                  "usage-guard",
-                  "loop",
-                  "decision",
-                  "mediation"
-                ]
-              }
             },
             "category_channels": {
               "type": "object",

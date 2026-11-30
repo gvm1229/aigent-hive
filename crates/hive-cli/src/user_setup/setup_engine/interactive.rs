@@ -50,6 +50,8 @@ struct Options {
     legacy_budget: Option<crate::update_bridge::LegacyBudget>,
     update_hosts: Vec<String>,
     discard_pending: bool,
+    /// Lists the bot's Discord channels for the channel questions; tests pass a fake.
+    discord_channels: super::discord_channels::ChannelSource,
 }
 
 fn parse(arguments: &[String]) -> Result<Options, SetupError> {
@@ -65,6 +67,7 @@ fn parse(arguments: &[String]) -> Result<Options, SetupError> {
         legacy_budget: None,
         update_hosts: Vec::new(),
         discard_pending: false,
+        discord_channels: crate::discord::channels::list_channels,
     };
     let mut seen = std::collections::BTreeSet::new();
     let mut scope = None;
@@ -243,6 +246,7 @@ pub(super) fn execute_update<R: BufRead, W: Write>(
         legacy_budget: None,
         update_hosts: Vec::new(),
         discard_pending: false,
+        discord_channels: crate::discord::channels::list_channels,
     };
     execute(&options, mode, terminal)
 }
@@ -267,6 +271,7 @@ pub(in crate::user_setup) fn update_with_terminal<R: BufRead, W: Write>(
         legacy_budget: Some(budget),
         update_hosts: hosts.to_vec(),
         discard_pending: false,
+        discord_channels: crate::discord::channels::list_channels,
     };
     let mut terminal = Terminal {
         reader,
@@ -779,29 +784,7 @@ fn collect<R: BufRead, W: Write>(
     if progress.fresh && progress.answers["preference_decisions"]["/wiki/language"].is_null() {
         progress.answers["wiki"]["language"] = progress.answers["interface_language"].clone();
     }
-    for question in super::host_windows::expand(questions, &progress.answers)
-        .iter()
-        .filter(|q| q.scope == PreferenceScope::User)
-    {
-        if let Some(value) = progress.answers.pointer(&question.key).cloned() {
-            if progress.answers["preference_decisions"][&question.key].is_null() {
-                let decision = PreferenceDecision::new(
-                    &value,
-                    if progress.fresh {
-                        DecisionOrigin::Default
-                    } else {
-                        DecisionOrigin::LegacyUnknown
-                    },
-                    PreferenceInput::Terminal,
-                    PreferenceScope::User,
-                    env!("CARGO_PKG_VERSION"),
-                    None,
-                )
-                .map_err(SetupError::Internal)?;
-                progress.answers["preference_decisions"][&question.key] = json!(decision);
-            }
-        }
-    }
+    record_unanswered_origins(progress, questions)?;
     if progress.setup_mode.is_none() {
         if progress.selected_section.is_some() {
             progress.setup_mode = Some("custom".to_owned());
@@ -829,6 +812,21 @@ fn collect<R: BufRead, W: Write>(
         if !will_ask_user(progress, &question, options, quick) {
             continue;
         }
+        if super::discord_channels::in_block(&question.id) {
+            let Some(count) =
+                discord_block(store, progress, questions, options, quick, asked, terminal)?
+            else {
+                return Ok(false);
+            };
+            asked += count;
+            while super::host_windows::expand(questions, &progress.answers)
+                .get(index)
+                .is_some_and(|q| super::discord_channels::in_block(&q.id))
+            {
+                index += 1;
+            }
+            continue;
+        }
         let step = Some((
             asked + 1,
             asked + planned(progress, quick, index - 1).max(1),
@@ -839,6 +837,76 @@ fn collect<R: BufRead, W: Write>(
         asked += 1;
     }
     Ok(true)
+}
+
+/// Give every stored value without a choice record the origin it really has: a fresh setup's
+/// default, or an earlier value of unknown origin.
+fn record_unanswered_origins(
+    progress: &mut Conversation,
+    questions: &[Question],
+) -> Result<(), SetupError> {
+    for question in super::host_windows::expand(questions, &progress.answers)
+        .iter()
+        .filter(|q| q.scope == PreferenceScope::User)
+    {
+        if let Some(value) = progress.answers.pointer(&question.key).cloned() {
+            if progress.answers["preference_decisions"][&question.key].is_null() {
+                let decision = PreferenceDecision::new(
+                    &value,
+                    if progress.fresh {
+                        DecisionOrigin::Default
+                    } else {
+                        DecisionOrigin::LegacyUnknown
+                    },
+                    PreferenceInput::Terminal,
+                    PreferenceScope::User,
+                    env!("CARGO_PKG_VERSION"),
+                    None,
+                )
+                .map_err(SetupError::Internal)?;
+                progress.answers["preference_decisions"][&question.key] = json!(decision);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The Discord channel questions as one unit with a summary and a way back. Returns how many
+/// questions were asked, or `None` when the person stopped.
+fn discord_block<R: BufRead, W: Write>(
+    store: &ProgressStore,
+    progress: &mut Conversation,
+    questions: &[Question],
+    options: &Options,
+    quick: bool,
+    asked: usize,
+    terminal: &mut Terminal<R, W>,
+) -> Result<Option<usize>, SetupError> {
+    // Questions still planned from `id` on; an id outside the catalog counts after the block.
+    let remaining = |progress: &Conversation, id: &str| {
+        let expanded = super::host_windows::expand(questions, &progress.answers);
+        let at = expanded.iter().position(|q| q.id == id).unwrap_or_else(|| {
+            expanded
+                .iter()
+                .rposition(|q| super::discord_channels::in_block(&q.id))
+                .map_or(expanded.len(), |last| last + 1)
+        });
+        expanded
+            .get(at..)
+            .unwrap_or_default()
+            .iter()
+            .filter(|q| will_ask_user(progress, q, options, quick))
+            .count()
+    };
+    super::discord_channels::ask_block(
+        store,
+        progress,
+        questions,
+        options.discord_channels,
+        asked,
+        &remaining,
+        terminal,
+    )
 }
 
 /// Whether the user question loop still asks `question` with the current answers.
@@ -893,17 +961,26 @@ fn choose_section<R: BufRead, W: Write>(
     Ok(true)
 }
 
-fn ask<R: BufRead, W: Write>(
+/// Mark `question` as the current step and create its answer's parent object.
+pub(super) fn begin(
+    store: &ProgressStore,
+    progress: &mut Conversation,
+    question: &Question,
+) -> Result<(), SetupError> {
+    progress.step.clone_from(&question.id);
+    super::host_windows::prepare(&mut progress.answers, question);
+    super::discord_channels::prepare(&mut progress.answers, question);
+    persist(store, progress)
+}
+
+pub(super) fn ask<R: BufRead, W: Write>(
     store: &ProgressStore,
     progress: &mut Conversation,
     question: &Question,
     step: Option<(usize, usize)>,
     terminal: &mut Terminal<R, W>,
 ) -> Result<bool, SetupError> {
-    progress.step.clone_from(&question.id);
-    super::host_windows::prepare(&mut progress.answers, question);
-    super::discord_channels::prepare(&mut progress.answers, question);
-    persist(store, progress)?;
+    begin(store, progress, question)?;
     let current = progress.answers.pointer(&question.key);
     let (value, origin) = loop {
         let AnswerInput::Answered { value, origin } = terminal.ask_step(question, current, step)?
@@ -941,11 +1018,30 @@ fn ask<R: BufRead, W: Write>(
             "The structure does not match this setting. Enter this answer again.",
         )?;
     };
-    if question.id == "user-context-description" && value.is_null() {
-        progress.answers["profile"]
-            .as_object_mut()
-            .expect("profile")
-            .remove("description");
+    record(store, progress, question, value, origin)?;
+    Ok(true)
+}
+
+/// Store one validated answer with its choice record and settle the answers it affects.
+/// `Value::Null` removes the stored value and records that it was cleared on purpose.
+pub(super) fn record(
+    store: &ProgressStore,
+    progress: &mut Conversation,
+    question: &Question,
+    value: Value,
+    origin: DecisionOrigin,
+) -> Result<(), SetupError> {
+    let value = super::discord_channels::normalize(&progress.answers, question, value);
+    if value.is_null() {
+        if let Some((parent, key)) = question.key.rsplit_once('/') {
+            if let Some(object) = progress
+                .answers
+                .pointer_mut(parent)
+                .and_then(Value::as_object_mut)
+            {
+                object.remove(key);
+            }
+        }
     } else {
         set_value(&mut progress.answers, &question.key, value.clone())?;
     }
@@ -978,8 +1074,7 @@ fn ask<R: BufRead, W: Write>(
     progress
         .question_bindings
         .insert(question.id.clone(), question.into());
-    persist(store, progress)?;
-    Ok(true)
+    persist(store, progress)
 }
 
 pub(super) fn config_answer_valid(
@@ -1060,12 +1155,15 @@ pub(super) fn answered(progress: &SetupProgress, question: &Question) -> bool {
             || cleared_description(&progress.answers, question))
 }
 
+/// An answer cleared on purpose: the description when a background is chosen, or a Discord
+/// category that uses the default channel.
 fn cleared_description(answers: &Value, question: &Question) -> bool {
-    question.id == "user-context-description"
-        && answers.pointer(&question.key).is_none()
+    ((question.id == "user-context-description"
         && answers["profile"]["contexts"]
             .as_array()
-            .is_some_and(|items| !items.is_empty())
+            .is_some_and(|items| !items.is_empty()))
+        || super::discord_channels::category(&question.id).is_some())
+        && answers.pointer(&question.key).is_none()
         && answers["preference_decisions"][&question.key]["value_digest"]
             == json!(
                 hive_core::preferences::declaration_digest(&Value::Null).expect("null fingerprint")
@@ -1540,6 +1638,7 @@ mod tests {
             .message
             .contains("--show --summary"));
     }
+    use crate::discord::bot::BotError;
     use std::io::Cursor;
 
     #[test]
@@ -1742,6 +1841,7 @@ mod tests {
             legacy_budget: None,
             update_hosts: Vec::new(),
             discard_pending: false,
+            discord_channels: super::super::discord_channels::no_channels,
         }
     }
 
@@ -1764,7 +1864,7 @@ mod tests {
         progress.setup_mode = Some("custom".into());
         progress.selected_section = Some("notifications".into());
         let mut terminal = Terminal {
-            reader: Cursor::new(b"no\nyes\n1\n123456789012345678\n2\n1,5\n"),
+            reader: Cursor::new(b"no\nyes\n1\n123456789012345678\n\n2\n1,5\n"),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -1788,14 +1888,22 @@ mod tests {
             discord.default_channel_id.as_deref(),
             Some("123456789012345678")
         );
-        assert!(discord.split_categories.is_empty() && discord.category_channels.is_empty());
+        assert!(discord.category_channels.is_empty());
         let asked = String::from_utf8(terminal.writer.clone()).unwrap();
         assert!(
             asked.contains("All Hive Discord messages in one channel"),
             "{asked}"
         );
+        // Without a bot token the channel list falls back to typing the ID, in one line.
+        assert!(
+            asked.contains("HIVE_DISCORD_BOT_TOKEN is not set, so Hive cannot list"),
+            "{asked}"
+        );
         assert!(asked.contains("default Discord channel"), "{asked}");
-        assert!(!asked.contains("their own channel, separated"), "{asked}");
+        assert!(
+            asked.contains("all Hive Discord messages → channel ID 123456789012345678"),
+            "{asked}"
+        );
         assert!(asked.contains("Copy Channel ID"), "{asked}");
         assert!(asked.contains("HIVE_DISCORD_BOT_TOKEN"), "{asked}");
         assert!(!asked.contains("environment variable name"), "{asked}");
@@ -1840,10 +1948,13 @@ mod tests {
             .unwrap();
     }
 
+    /// Run the notifications section with simulated input and a fake channel source. Returns
+    /// the screen text; `HIVE_SETUP_TRANSCRIPT_DIR` (tests only) also saves it for review.
     fn notifications(
         store: &ProgressStore,
         progress: &mut Conversation,
         root: &Path,
+        source: super::super::discord_channels::ChannelSource,
         input: &str,
     ) -> String {
         let mut terminal = Terminal {
@@ -1851,93 +1962,269 @@ mod tests {
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
+        let mut options = options(root);
+        options.discord_channels = source;
         assert!(collect(
             store,
             progress,
             &catalog().unwrap().questions,
-            &options(root),
+            &options,
             &mut terminal
         )
         .unwrap());
         String::from_utf8(terminal.writer).unwrap()
     }
 
-    #[test]
-    fn split_layout_asks_one_channel_per_chosen_category_and_rerun_can_merge_back() {
-        use user_setup::DiscordCategory::{Decision, Loop, Mediation, UsageGuard};
-        let root = tempfile::tempdir().unwrap();
-        let store = ProgressStore::open(root.path(), None).unwrap();
-        let mut progress = conversation(&store);
+    /// The bot sees five text channels in one server. It matches the channel source signature.
+    #[allow(clippy::unnecessary_wraps)]
+    fn five_channels() -> Result<Vec<crate::discord::channels::ListedChannel>, BotError> {
+        Ok([
+            ("100000000000000001", "sessions"),
+            ("200000000000000002", "usage-guard"),
+            ("300000000000000003", "loops"),
+            ("400000000000000004", "decisions"),
+            ("500000000000000005", "mediation"),
+        ]
+        .into_iter()
+        .map(|(id, name)| crate::discord::channels::ListedChannel {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            server: "Home".to_owned(),
+        })
+        .collect())
+    }
+
+    fn unreachable_discord() -> Result<Vec<crate::discord::channels::ListedChannel>, BotError> {
+        Err(BotError::Unavailable)
+    }
+
+    fn notification_progress(store: &ProgressStore) -> Conversation {
+        let mut progress = conversation(store);
         progress.answers = super::super::default_answers(Some(InterfaceLanguage::En));
         progress.setup_mode = Some("custom".into());
         progress.selected_section = Some("notifications".into());
-        // Split, default channel, choose usage-guard and decision, then their two IDs.
-        let asked = notifications(
-            &store,
-            &mut progress,
-            root.path(),
-            "no\nyes\n2\n100000000000000001\n1,3\n200000000000000002\n400000000000000004\n1\n1\n",
-        );
-        assert!(
-            asked.contains("Send some kinds of messages to their own channel"),
-            "{asked}"
-        );
-        assert!(
-            asked.contains("Usage-guard alerts — halt notices"),
-            "{asked}"
-        );
-        assert!(asked.contains("channel for usage-guard alerts"), "{asked}");
-        assert!(asked.contains("channel for decision questions"), "{asked}");
-        assert!(
-            !asked.contains("channel for overnight-loop notices"),
-            "{asked}"
-        );
-        let config =
-            user_setup::parse_and_validate_config(&serde_json::to_vec(&progress.answers).unwrap())
-                .unwrap();
-        let discord = &config.usage_guard.discord;
-        assert_eq!(discord.layout, user_setup::DiscordLayout::Split);
-        assert_eq!(discord.split_categories, [UsageGuard, Decision]);
-        assert_eq!(discord.channel_for(UsageGuard), Some("200000000000000002"));
-        assert_eq!(discord.channel_for(Decision), Some("400000000000000004"));
-        assert_eq!(discord.channel_for(Loop), Some("100000000000000001"));
-        assert_eq!(discord.channel_for(Mediation), Some("100000000000000001"));
+        progress
+    }
 
-        // Re-running and keeping only decision drops the usage-guard channel and its record.
-        notifications(
+    fn saved_discord(progress: &Conversation) -> user_setup::DiscordGuardPreferences {
+        user_setup::parse_and_validate_config(&serde_json::to_vec(&progress.answers).unwrap())
+            .unwrap()
+            .usage_guard
+            .discord
+    }
+
+    fn save_transcript(name: &str, screen: &str) {
+        if let Some(dir) = std::env::var_os("HIVE_SETUP_TRANSCRIPT_DIR") {
+            std::fs::write(Path::new(&dir).join(format!("{name}.txt")), screen).unwrap();
+        }
+    }
+
+    const SESSIONS: &str = "100000000000000001";
+
+    #[test]
+    fn discord_single_channel_is_picked_by_name_from_the_bot_list() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = notification_progress(&store);
+        // Popup no, Discord yes, one channel, #sessions, confirm, privacy and fields.
+        let screen = notifications(
             &store,
             &mut progress,
             root.path(),
-            "no\nyes\n2\n100000000000000001\n3\n400000000000000004\n1\n1\n",
+            five_channels,
+            "no\nyes\n1\n1\n\n1\n1\n",
         );
-        let config =
-            user_setup::parse_and_validate_config(&serde_json::to_vec(&progress.answers).unwrap())
-                .unwrap();
-        assert_eq!(config.usage_guard.discord.split_categories, [Decision]);
+        save_transcript("single", &screen);
+        assert!(screen.contains("1. #sessions (Home)"), "{screen}");
+        assert!(screen.contains("6. Enter a channel ID"), "{screen}");
+        assert!(
+            screen.contains("all Hive Discord messages → #sessions"),
+            "{screen}"
+        );
+        let discord = saved_discord(&progress);
+        assert_eq!(discord.layout, user_setup::DiscordLayout::Single);
+        assert_eq!(discord.default_channel_id.as_deref(), Some(SESSIONS));
+        assert!(discord.category_channels.is_empty());
+    }
+
+    #[test]
+    fn discord_maintainer_layout_needs_one_pick_beyond_the_default() {
+        use user_setup::DiscordCategory::{Decision, Loop, Mediation, UsageGuard};
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = notification_progress(&store);
+        // Split, #sessions as default, #usage-guard for alerts, Enter keeps the default for
+        // the other three kinds, confirm the summary.
+        let screen = notifications(
+            &store,
+            &mut progress,
+            root.path(),
+            five_channels,
+            "no\nyes\n2\n1\n2\n\n\n\n\n1\n1\n",
+        );
+        save_transcript("split-maintainer", &screen);
+        assert!(
+            screen.contains("Choose a channel for each kind of message"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("1. Default (#sessions) (recommended) (current)"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("Choose the channel for decision questions answered by reaction."),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("usage-guard alerts → #usage-guard\n  everything else → #sessions"),
+            "{screen}"
+        );
+        let discord = saved_discord(&progress);
+        assert_eq!(discord.layout, user_setup::DiscordLayout::Split);
+        assert_eq!(discord.channel_for(UsageGuard), Some("200000000000000002"));
+        for category in [Loop, Decision, Mediation] {
+            assert_eq!(discord.channel_for(category), Some(SESSIONS));
+        }
+        // Only usage-guard alerts store a channel of their own; a default pick stores nothing
+        // and a resumed setup does not ask it again.
+        assert_eq!(discord.category_channels.len(), 1);
+        let catalog = catalog().unwrap();
+        let loop_question = catalog
+            .questions
+            .iter()
+            .find(|q| q.id == "discord-channel-loop")
+            .unwrap();
+        assert!(answered(&progress, loop_question));
+    }
+
+    #[test]
+    fn discord_split_can_use_four_channels_or_group_kinds_without_retyping_ids() {
+        use user_setup::DiscordCategory::{Decision, Loop, Mediation, UsageGuard};
+        // Choices in the category questions: 1 Default, 2 #usage-guard, 3 #loops,
+        // 4 #decisions, 5 #mediation, 6 Enter a channel ID.
+        for (name, picks, expected, summary) in [
+            (
+                "split-all-four",
+                "2\n3\n4\n5\n",
+                [
+                    "200000000000000002",
+                    "300000000000000003",
+                    "400000000000000004",
+                    "500000000000000005",
+                ],
+                "mediation notices → #mediation\n    1. Yes",
+            ),
+            (
+                "split-2-1-1",
+                "2\n2\n4\n1\n",
+                [
+                    "200000000000000002",
+                    "200000000000000002",
+                    "400000000000000004",
+                    SESSIONS,
+                ],
+                "decision questions answered by reaction → #decisions\n  everything else → #sessions",
+            ),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let store = ProgressStore::open(root.path(), None).unwrap();
+            let mut progress = notification_progress(&store);
+            let screen = notifications(
+                &store,
+                &mut progress,
+                root.path(),
+                five_channels,
+                &format!("no\nyes\n2\n1\n{picks}\n1\n1\n"),
+            );
+            save_transcript(name, &screen);
+            assert!(screen.contains(summary), "{screen}");
+            let discord = saved_discord(&progress);
+            for (category, id) in [UsageGuard, Loop, Decision, Mediation].into_iter().zip(expected) {
+                assert_eq!(discord.channel_for(category), Some(id), "{name}");
+            }
+            // No ID was typed: every pick was a number.
+            assert!(!screen.contains("Enter the ID"), "{screen}");
+        }
+    }
+
+    #[test]
+    fn discord_listing_failure_falls_back_to_ids_without_blocking_setup() {
+        use user_setup::DiscordCategory::{Decision, Loop, UsageGuard};
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = notification_progress(&store);
+        // Split, type the default ID, usage-guard: "Enter a channel ID" then its ID, others
+        // keep the default, confirm.
+        let screen = notifications(
+            &store,
+            &mut progress,
+            root.path(),
+            unreachable_discord,
+            "no\nyes\n2\n100000000000000001\n2\n200000000000000002\n\n\n\n\n1\n1\n",
+        );
+        save_transcript("fallback", &screen);
         assert_eq!(
-            config.usage_guard.discord.channel_for(UsageGuard),
-            Some("100000000000000001")
+            screen
+                .matches("Hive could not reach Discord to list your channels")
+                .count(),
+            1,
+            "{screen}"
         );
+        assert!(
+            screen.contains("1. Default (channel ID 100000000000000001) (recommended)"),
+            "{screen}"
+        );
+        assert!(screen.contains("2. Enter a channel ID"), "{screen}");
+        assert!(
+            screen.contains("usage-guard alerts → channel ID 200000000000000002"),
+            "{screen}"
+        );
+        let discord = saved_discord(&progress);
+        assert_eq!(discord.channel_for(UsageGuard), Some("200000000000000002"));
+        assert_eq!(discord.channel_for(Loop), Some(SESSIONS));
+        assert_eq!(discord.channel_for(Decision), Some(SESSIONS));
+    }
+
+    #[test]
+    fn discord_summary_can_go_back_and_one_channel_clears_every_split_answer() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = notification_progress(&store);
+        // Split with #usage-guard, go back at the summary, choose one channel, Enter keeps
+        // #sessions, confirm.
+        let screen = notifications(
+            &store,
+            &mut progress,
+            root.path(),
+            five_channels,
+            "no\nyes\n2\n1\n2\n\n\n\n2\n1\n\n\n1\n1\n",
+        );
+        save_transcript("summary-back", &screen);
+        assert_eq!(
+            screen.matches("Discord channel check").count(),
+            2,
+            "{screen}"
+        );
+        assert!(
+            screen.contains("2. No, go back and choose again"),
+            "{screen}"
+        );
+        // Listing happens once even when going back.
+        assert_eq!(
+            screen
+                .matches("Listing the Discord channels the Hive bot can see.")
+                .count(),
+            1
+        );
+        let discord = saved_discord(&progress);
+        assert_eq!(discord.layout, user_setup::DiscordLayout::Single);
+        assert!(discord.category_channels.is_empty());
         assert!(progress.answers["preference_decisions"]
             .get("/usage_guard/discord/category_channels/usage-guard")
             .is_none());
-
-        // Choosing one channel again clears every split answer.
-        notifications(
-            &store,
-            &mut progress,
-            root.path(),
-            "no\nyes\n1\n100000000000000001\n1\n1\n",
-        );
-        let config =
-            user_setup::parse_and_validate_config(&serde_json::to_vec(&progress.answers).unwrap())
-                .unwrap();
-        let discord = &config.usage_guard.discord;
-        assert_eq!(discord.layout, user_setup::DiscordLayout::Single);
-        assert!(discord.split_categories.is_empty() && discord.category_channels.is_empty());
-        for category in user_setup::DiscordCategory::ALL {
-            assert_eq!(discord.channel_for(category), Some("100000000000000001"));
-        }
+        assert!(progress.answers["preference_decisions"]
+            .get("/usage_guard/discord/category_channels/loop")
+            .is_none());
     }
 
     #[test]

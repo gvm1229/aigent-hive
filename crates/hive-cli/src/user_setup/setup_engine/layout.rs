@@ -291,7 +291,7 @@ pub(super) fn question_title(id: &str, korean: bool) -> &'static str {
         "discord-enabled" => ("Discord 알림", "Discord notices"),
         "discord-layout" => ("Discord 채널 배치", "Discord channel layout"),
         "discord-channel" => ("Discord 기본 채널", "Discord default channel"),
-        "discord-split" => ("Discord 따로 받을 종류", "Discord split categories"),
+        "discord-review" => ("Discord 채널 확인", "Discord channel check"),
         "discord-channel-usage-guard" => {
             ("Discord 사용량 보호 채널", "Discord usage-guard channel")
         }

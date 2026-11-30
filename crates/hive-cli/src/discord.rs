@@ -4,10 +4,12 @@
 //! from the fixed `HIVE_DISCORD_BOT_TOKEN` environment variable at the moment of a call and is
 //! never persisted, emitted, logged or added to a diagnostic report. The saved settings hold only
 //! plain channel IDs (OV170-060): one default channel and, for each message category the user
-//! split out, its own channel. Hive imposes no layout. Channel IDs are not secrets. Delivery is best effort: guard enforcement remains fail-closed even when
-//! Discord is unavailable.
+//! split out, its own channel. Hive imposes no layout. Channel IDs are not secrets. Interactive
+//! setup may list the bot's channels by name with read-only calls (`channels`). Delivery is best
+//! effort: guard enforcement remains fail-closed even when Discord is unavailable.
 
 pub(crate) mod bot;
+pub(crate) mod channels;
 
 use super::{emit_action_result, ActionResult};
 pub(crate) use crate::user_setup::DiscordCategory;
@@ -38,10 +40,14 @@ asks for a variable name. Channel IDs are plain IDs, not secrets.
 
 Message categories: usage-guard (halt notices, missing-measurement warnings,
 usage-monitor alerts), loop (overnight-loop status), decision (questions answered
-by an emoji reaction) and mediation (hive msg notices). Each category goes to its
-own saved channel when you split it out in setup, otherwise to the default channel.
-A loop whose scorecard sets decision_channel.channel_id sends its decisions there.
+by an emoji reaction) and mediation (hive msg notices). Each category goes to the
+channel you chose for it in setup, otherwise to the default channel. A loop whose
+scorecard sets decision_channel.channel_id sends its decisions there.
 test --category sends a test notice along that category's saved route.
+
+Interactive setup lists the text channels the bot can see by name (read-only
+GET /users/@me/guilds and /guilds/{id}/channels), so you pick channels instead of
+typing IDs. Without the token, a network or a visible channel it asks for IDs.
 
 Discord notification delivery remains outbound-only. Claude inbound handling is
 delegated to the official Claude Discord Channel plugin. Codex continuation is
@@ -1031,10 +1037,10 @@ fn display_project_name(value: &str) -> String {
     }
 }
 
-/// The bounded HTTPS bot transport used by every outbound notice. No gateway connection and
-/// no privileged intent: one REST call that creates one message.
-pub(crate) fn https_transport(request: &BotPost) -> Result<(), ()> {
-    let config = ureq::Agent::config_builder()
+/// The bounded HTTPS client shared by the notice transport and the setup channel listing:
+/// HTTPS only, a short global timeout and Discord's bot user agent.
+fn https_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
         .https_only(true)
         .timeout_global(Some(DISCORD_TIMEOUT))
         .user_agent(concat!(
@@ -1042,9 +1048,14 @@ pub(crate) fn https_transport(request: &BotPost) -> Result<(), ()> {
             env!("CARGO_PKG_VERSION"),
             ")"
         ))
-        .build();
-    let agent: ureq::Agent = config.into();
-    agent
+        .build()
+        .into()
+}
+
+/// The bounded HTTPS bot transport used by every outbound notice. No gateway connection and
+/// no privileged intent: one REST call that creates one message.
+pub(crate) fn https_transport(request: &BotPost) -> Result<(), ()> {
+    https_agent()
         .post(request.url())
         .header("authorization", request.authorization())
         .header("content-type", "application/json")
@@ -1305,7 +1316,6 @@ mod tests {
             enabled: true,
             layout: DiscordLayout::Split,
             default_channel_id: Some("100000000000000001".to_owned()),
-            split_categories: vec![DiscordCategory::UsageGuard],
             ..DiscordGuardPreferences::default()
         };
         saved

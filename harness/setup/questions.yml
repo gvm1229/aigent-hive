@@ -479,9 +479,9 @@ questions:
     key: "/usage_guard/discord/layout"
     input: "choice"
     prompt: {"ko":"Hive의 Discord 메시지를 어떤 채널로 받을까요?","en":"Which channels should Hive's Discord messages go to?"}
-    help: {"ko":"봇 하나가 모든 메시지를 보내고, 채널 배치는 직접 정함. 한 채널로 모두 받거나, 일부 종류만 따로 채널로 받을 수 있음. 설정을 다시 실행하면 언제든 바꿀 수 있음. 예: 기본 채널 `sessions`에 반복 작업·결정·중재 알림을 받고, 사용량 보호 알림만 `usage-guard` 채널로 따로 받기.","en":"One bot sends every message; you decide the channel layout. Get everything in one channel, or send some kinds of messages to their own channel. Run setup again to change it at any time. Example: the default channel `sessions` gets loop, decision and mediation messages, and only usage-guard alerts are split out to a `usage-guard` channel."}
+    help: {"ko":"봇 하나가 모든 메시지를 보내고, 채널은 직접 정함. 대화형 설정은 봇이 볼 수 있는 채널을 이름으로 보여 주므로 ID를 여러 번 입력하지 않음. 설정을 다시 실행하면 언제든 바꿀 수 있음. 예: 기본 채널 `#sessions`에 반복 작업·결정·중재 알림을 받고, 사용량 보호 알림만 `#usage-guard`로 받기.","en":"One bot sends every message; you choose the channels. Interactive setup lists the channels the bot can see by name, so no ID is typed twice. Run setup again to change it at any time. Example: the default channel `#sessions` gets loop, decision and mediation messages, and only usage-guard alerts go to `#usage-guard`."}
     default: "single"
-    options: [{"value":"single","label":{"ko":"모든 Hive Discord 메시지를 한 채널로(권장)","en":"All Hive Discord messages in one channel (recommended)"}},{"value":"split","label":{"ko":"일부 종류는 따로 채널로 보내기","en":"Send some kinds of messages to their own channel"}}]
+    options: [{"value":"single","label":{"ko":"모든 Hive Discord 메시지를 한 채널로(권장)","en":"All Hive Discord messages in one channel (recommended)"}},{"value":"split","label":{"ko":"메시지 종류마다 채널 고르기","en":"Choose a channel for each kind of message"}}]
     when: [{"key":"/usage_guard/discord/enabled","equals":true}]
   - id: discord-channel
     revision: 2
@@ -490,22 +490,10 @@ questions:
     key: "/usage_guard/discord/default_channel_id"
     input: "text"
     prompt: {"ko":"기본 Discord 채널 ID를 입력해 주세요.","en":"Enter the ID of the default Discord channel."}
-    help: {"ko":"따로 채널을 정하지 않은 모든 메시지(사용량 보호 알림, 밤샘 반복 작업 알림, 결정 질문, 팀 중재 알림)가 이 채널로 옴. 봇 준비: Developer Portal → New Application → Bot → Reset Token으로 토큰 발급, OAuth2 URL(scope `bot`, 권한 View Channel·Send Messages·Add Reactions·Read Message History)로 내 서버에 초대. 토큰은 사용자 환경 변수 `HIVE_DISCORD_BOT_TOKEN`에 직접 저장하고 여기에는 입력하지 않음. 같은 봇이 모든 채널에 보냄. 채널 ID 복사: Discord 설정 → 고급 → 개발자 모드 켜기, 채널 우클릭 → 채널 ID 복사.","en":"Every message without its own channel (usage-guard alerts, overnight-loop notices, decision questions, team mediation notices) goes here. Bot setup: in the Developer Portal choose New Application → Bot → Reset Token, then invite the bot to your server with an OAuth2 URL (scope `bot`; permissions View Channel, Send Messages, Add Reactions, Read Message History). Put the token in the user environment variable `HIVE_DISCORD_BOT_TOKEN` yourself; never enter it here. The same bot posts to every channel. To copy a channel ID: Discord Settings → Advanced → turn on Developer Mode, then right-click the channel → Copy Channel ID."}
+    help: {"ko":"따로 채널을 정하지 않은 모든 메시지(사용량 보호 알림, 반복 작업 알림, 결정 질문, 팀 중재 알림)가 이 채널로 옴. 봇 준비: Developer Portal → New Application → Bot → Reset Token으로 토큰 발급, OAuth2 URL(scope `bot`, 권한 View Channel·Send Messages·Add Reactions·Read Message History)로 내 서버에 초대. 토큰은 사용자 환경 변수 `HIVE_DISCORD_BOT_TOKEN`에 직접 저장하고 여기에는 입력하지 않음. 토큰이 있으면 대화형 설정이 채널 목록을 이름으로 보여 줌. 채널 ID 복사: Discord 설정 → 고급 → 개발자 모드 켜기, 채널 우클릭 → 채널 ID 복사.","en":"Every message without its own channel (usage-guard alerts, loop notifications, decision questions, mediation notices) goes here. Bot setup: in the Developer Portal choose New Application → Bot → Reset Token, then invite the bot to your server with an OAuth2 URL (scope `bot`; permissions View Channel, Send Messages, Add Reactions, Read Message History). Put the token in the user environment variable `HIVE_DISCORD_BOT_TOKEN` yourself; never enter it here. With the token set, interactive setup lists the channels by name. To copy a channel ID: Discord Settings → Advanced → turn on Developer Mode, then right-click the channel → Copy Channel ID."}
     minimum: 17
     maximum: 20
     when: [{"key":"/usage_guard/discord/enabled","equals":true}]
-  - id: discord-split
-    revision: 1
-    scope: "user"
-    section: "notifications"
-    key: "/usage_guard/discord/split_categories"
-    input: "list"
-    prompt: {"ko":"따로 채널로 받을 메시지 종류를 쉼표로 나눠 골라 주세요.","en":"Choose the kinds of messages that get their own channel, separated by commas."}
-    help: {"ko":"고른 종류마다 채널 ID를 하나씩 묻고, 고르지 않은 종류는 기본 채널로 감. 밤샘 반복 작업의 scorecard에 `decision_channel.channel_id`가 있으면 그 작업의 결정 질문은 그 채널이 우선. 예: 기본 채널 `sessions`에 반복 작업·결정·중재 알림을 받고, 사용량 보호 알림만 `usage-guard` 채널로 따로 받기.","en":"Each chosen kind gets one channel-ID question; the rest go to the default channel. A loop whose scorecard sets `decision_channel.channel_id` sends its decision questions there instead. Example: the default channel `sessions` gets loop, decision and mediation messages, and only usage-guard alerts are split out to a `usage-guard` channel."}
-    options: [{"value":"usage-guard","label":{"ko":"사용량 보호 알림 — 작업 중단 알림, 사용량 측정 누락 경고, 사용량 감시 알림","en":"Usage-guard alerts — halt notices, missing-measurement warnings and usage-monitor alerts"}},{"value":"loop","label":{"ko":"밤샘 반복 작업 알림 — 밤샘 반복 작업(`hive loop`)의 진행 상태 알림","en":"Overnight-loop notices — status notifications from overnight loops (`hive loop`)"}},{"value":"decision","label":{"ko":"결정 질문 — 메시지에 붙은 이모지 반응을 눌러 답하는 결정 질문","en":"Decision questions — decision questions you answer by tapping an emoji reaction on the message"}},{"value":"mediation","label":{"ko":"팀 중재 알림 — 팀 중재 알림(`hive msg`)","en":"Team mediation notices — team mediation notices (`hive msg`)"}}]
-    minimum: 1
-    maximum: 4
-    when: [{"key":"/usage_guard/discord/enabled","equals":true},{"key":"/usage_guard/discord/layout","equals":"split"}]
   - id: discord-channel-usage-guard
     revision: 1
     scope: "user"
@@ -513,43 +501,43 @@ questions:
     key: "/usage_guard/discord/category_channels/usage-guard"
     input: "text"
     prompt: {"ko":"사용량 보호 알림을 받을 Discord 채널 ID를 입력해 주세요.","en":"Enter the ID of the Discord channel for usage-guard alerts."}
-    help: {"ko":"이 채널에는 작업 중단 알림, 사용량 측정 누락 경고, 사용량 감시 알림만 옴. 같은 봇이 보냄. 채널 ID 복사: Discord 설정 → 고급 → 개발자 모드 켜기, 채널 우클릭 → 채널 ID 복사.","en":"This channel gets halt notices, missing-measurement warnings and usage-monitor alerts only, from the same bot. To copy a channel ID: Discord Settings → Advanced → turn on Developer Mode, then right-click the channel → Copy Channel ID."}
+    help: {"ko":"작업 중단 알림, 사용량 측정 누락 경고, 사용량 감시 알림이 이 채널로 옴. 값을 두지 않으면 기본 채널로 감. 같은 봇이 보냄.","en":"Halt notices, missing-measurement warnings and usage-monitor alerts go here. Leave it unset to use the default channel. The same bot posts them."}
     minimum: 17
     maximum: 20
-    when: [{"key":"/usage_guard/discord/enabled","equals":true},{"key":"/usage_guard/discord/layout","equals":"split"},{"key":"/usage_guard/discord/split_categories","contains":"usage-guard"}]
+    when: [{"key":"/usage_guard/discord/enabled","equals":true},{"key":"/usage_guard/discord/layout","equals":"split"}]
   - id: discord-channel-loop
     revision: 1
     scope: "user"
     section: "notifications"
     key: "/usage_guard/discord/category_channels/loop"
     input: "text"
-    prompt: {"ko":"밤샘 반복 작업 알림을 받을 Discord 채널 ID를 입력해 주세요.","en":"Enter the ID of the Discord channel for overnight-loop notices."}
-    help: {"ko":"이 채널에는 밤샘 반복 작업(`hive loop`)의 진행 상태 알림만 옴. 같은 봇이 보냄. 채널 ID 복사: Discord 설정 → 고급 → 개발자 모드 켜기, 채널 우클릭 → 채널 ID 복사.","en":"This channel gets status notifications from overnight loops (`hive loop`) only, from the same bot. To copy a channel ID: Discord Settings → Advanced → turn on Developer Mode, then right-click the channel → Copy Channel ID."}
+    prompt: {"ko":"반복 작업 알림을 받을 Discord 채널 ID를 입력해 주세요.","en":"Enter the ID of the Discord channel for loop notifications."}
+    help: {"ko":"밤샘 반복 작업(`hive loop`)의 진행 상태 알림이 이 채널로 옴. 값을 두지 않으면 기본 채널로 감. 같은 봇이 보냄.","en":"Status notifications from overnight loops (`hive loop`) go here. Leave it unset to use the default channel. The same bot posts them."}
     minimum: 17
     maximum: 20
-    when: [{"key":"/usage_guard/discord/enabled","equals":true},{"key":"/usage_guard/discord/layout","equals":"split"},{"key":"/usage_guard/discord/split_categories","contains":"loop"}]
+    when: [{"key":"/usage_guard/discord/enabled","equals":true},{"key":"/usage_guard/discord/layout","equals":"split"}]
   - id: discord-channel-decision
     revision: 1
     scope: "user"
     section: "notifications"
     key: "/usage_guard/discord/category_channels/decision"
     input: "text"
-    prompt: {"ko":"결정 질문을 받을 Discord 채널 ID를 입력해 주세요.","en":"Enter the ID of the Discord channel for decision questions."}
-    help: {"ko":"이 채널에는 메시지에 붙은 이모지 반응을 눌러 답하는 결정 질문만 옴. 같은 봇이 보냄. 채널 ID 복사: Discord 설정 → 고급 → 개발자 모드 켜기, 채널 우클릭 → 채널 ID 복사.","en":"This channel gets decision questions you answer by tapping an emoji reaction on the message only, from the same bot. To copy a channel ID: Discord Settings → Advanced → turn on Developer Mode, then right-click the channel → Copy Channel ID."}
+    prompt: {"ko":"반응으로 답하는 결정 질문을 받을 Discord 채널 ID를 입력해 주세요.","en":"Enter the ID of the Discord channel for decision questions answered by reaction."}
+    help: {"ko":"메시지에 붙은 이모지 반응을 눌러 답하는 결정 질문이 이 채널로 옴. 값을 두지 않으면 기본 채널로 감. 반복 작업의 scorecard에 `decision_channel.channel_id`가 있으면 그 작업의 결정 질문은 그 채널이 우선.","en":"Decision questions you answer by tapping an emoji reaction go here. Leave it unset to use the default channel. A loop whose scorecard sets `decision_channel.channel_id` sends its decision questions there instead."}
     minimum: 17
     maximum: 20
-    when: [{"key":"/usage_guard/discord/enabled","equals":true},{"key":"/usage_guard/discord/layout","equals":"split"},{"key":"/usage_guard/discord/split_categories","contains":"decision"}]
+    when: [{"key":"/usage_guard/discord/enabled","equals":true},{"key":"/usage_guard/discord/layout","equals":"split"}]
   - id: discord-channel-mediation
     revision: 1
     scope: "user"
     section: "notifications"
     key: "/usage_guard/discord/category_channels/mediation"
     input: "text"
-    prompt: {"ko":"팀 중재 알림을 받을 Discord 채널 ID를 입력해 주세요.","en":"Enter the ID of the Discord channel for team mediation notices."}
-    help: {"ko":"이 채널에는 팀 중재 알림(`hive msg`)만 옴. 같은 봇이 보냄. 채널 ID 복사: Discord 설정 → 고급 → 개발자 모드 켜기, 채널 우클릭 → 채널 ID 복사.","en":"This channel gets team mediation notices (`hive msg`) only, from the same bot. To copy a channel ID: Discord Settings → Advanced → turn on Developer Mode, then right-click the channel → Copy Channel ID."}
+    prompt: {"ko":"팀 중재 알림을 받을 Discord 채널 ID를 입력해 주세요.","en":"Enter the ID of the Discord channel for mediation notices."}
+    help: {"ko":"팀 중재 알림(`hive msg`)이 이 채널로 옴. 값을 두지 않으면 기본 채널로 감. 같은 봇이 보냄.","en":"Team mediation notices (`hive msg`) go here. Leave it unset to use the default channel. The same bot posts them."}
     minimum: 17
     maximum: 20
-    when: [{"key":"/usage_guard/discord/enabled","equals":true},{"key":"/usage_guard/discord/layout","equals":"split"},{"key":"/usage_guard/discord/split_categories","contains":"mediation"}]
+    when: [{"key":"/usage_guard/discord/enabled","equals":true},{"key":"/usage_guard/discord/layout","equals":"split"}]
   - id: discord-privacy
     revision: 1
     scope: "user"

@@ -5741,7 +5741,6 @@ mod tests {
         discord.as_object_mut().unwrap().remove("channel_id");
         discord["default_channel_id"] = json!("100000000000000001");
         discord["layout"] = json!("split");
-        discord["split_categories"] = json!(["usage-guard"]);
         discord["category_channels"] = json!({"usage-guard": "200000000000000002"});
         let partial = effective(&global);
         assert_eq!(
@@ -5757,7 +5756,6 @@ mod tests {
 
         // Every category split out: five channels.
         let discord = &mut global["usage_guard"]["discord"];
-        discord["split_categories"] = json!(["usage-guard", "loop", "decision", "mediation"]);
         discord["category_channels"] = json!({"usage-guard": "200000000000000002",
             "loop": "300000000000000003", "decision": "400000000000000004",
             "mediation": "500000000000000005"});

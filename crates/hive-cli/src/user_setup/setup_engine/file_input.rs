@@ -682,4 +682,58 @@ mod tests {
         ])
         .is_err());
     }
+
+    /// Answer files and agents give channel IDs directly; the channel list is only an
+    /// interactive aid. A category left out uses the default channel; names never pass.
+    #[test]
+    fn answers_file_takes_discord_channel_ids_directly_and_stays_strict() {
+        use crate::user_setup::DiscordCategory::{Decision, Loop, Mediation, UsageGuard};
+        let previous = parse(&input());
+        let supplied = json!({"usage_guard": {"discord": {"enabled": true, "layout": "split",
+            "default_channel_id": "100000000000000001",
+            "category_channels": {"usage-guard": "200000000000000002"}}}});
+        let merged = merge_answers_patch(&supplied, Some(&previous)).unwrap();
+        let mut config = user_setup::parse_and_validate_config(&merged).unwrap();
+        annotate(
+            &mut config,
+            &supplied,
+            Some(&previous),
+            &FileOptions {
+                channel: PreferenceInput::Agent,
+                ..FileOptions::default()
+            },
+            Some(7),
+        )
+        .unwrap();
+        let discord = &config.usage_guard.discord;
+        assert_eq!(discord.channel_for(UsageGuard), Some("200000000000000002"));
+        for category in [Loop, Decision, Mediation] {
+            assert_eq!(discord.channel_for(category), Some("100000000000000001"));
+        }
+        assert_eq!(
+            config.preference_decisions["/usage_guard/discord/category_channels/usage-guard"]
+                .input_channel,
+            PreferenceInput::Agent
+        );
+        for (patch, refusal) in [
+            (
+                json!({"category_channels": {"loop": "#loops"}}),
+                "category_channels.loop must be a Discord channel ID",
+            ),
+            (
+                json!({"layout": "single", "category_channels": {"loop": "300000000000000003"}}),
+                "needs layout: split",
+            ),
+        ] {
+            let mut bad = supplied.clone();
+            super::super::answer_patch::merge(&mut bad["usage_guard"]["discord"], &patch).unwrap();
+            let bytes = merge_answers_patch(&bad, Some(&previous)).unwrap();
+            let error = user_setup::parse_and_validate_config(&bytes).unwrap_err();
+            assert!(
+                error.message().contains(refusal) || error.message().contains("schema"),
+                "{}",
+                error.message()
+            );
+        }
+    }
 }

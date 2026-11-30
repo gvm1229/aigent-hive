@@ -292,7 +292,7 @@ pub(crate) struct SkillPreferences {
 pub(crate) struct DiscordGuardPreferences {
     #[serde(default)]
     pub(crate) enabled: bool,
-    /// One channel for every Hive Discord message, or some categories in their own channel.
+    /// One channel for every Hive Discord message, or a channel chosen for each category.
     #[serde(default)]
     pub(crate) layout: DiscordLayout,
     /// Channel for every category without its own channel. A plain ID, not a secret; the one
@@ -300,11 +300,10 @@ pub(crate) struct DiscordGuardPreferences {
     /// `channel_id` key moves here on read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) default_channel_id: Option<String>,
-    /// Categories that get their own channel (only with the `split` layout).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) split_categories: Vec<DiscordCategory>,
-    /// Own channel ID per split category. Always written (possibly empty) so setup can store
-    /// one category's answer at `/usage_guard/discord/category_channels/<category>`.
+    /// Own channel ID per category, only with the `split` layout. A category without an entry
+    /// uses the default channel, so which categories are split out is exactly this map's keys.
+    /// Always written (possibly empty) so setup can store one category's answer at
+    /// `/usage_guard/discord/category_channels/<category>`.
     #[serde(default)]
     pub(crate) category_channels: BTreeMap<DiscordCategory, String>,
     #[serde(default)]
@@ -314,10 +313,10 @@ pub(crate) struct DiscordGuardPreferences {
 }
 
 impl DiscordGuardPreferences {
-    /// The saved channel for one category: its own channel when split out and set, else the
+    /// The saved channel for one category: its own channel with the `split` layout, else the
     /// default channel. `None` means `channel-not-configured`. Ignores the enabled switch.
     pub(crate) fn channel_for(&self, category: DiscordCategory) -> Option<&str> {
-        (self.layout == DiscordLayout::Split && self.split_categories.contains(&category))
+        (self.layout == DiscordLayout::Split)
             .then(|| self.category_channels.get(&category).map(String::as_str))
             .flatten()
             .or(self.default_channel_id.as_deref())
@@ -330,7 +329,6 @@ impl Default for DiscordGuardPreferences {
             enabled: false,
             layout: DiscordLayout::Single,
             default_channel_id: None,
-            split_categories: Vec::new(),
             category_channels: BTreeMap::new(),
             request_privacy: DiscordRequestPrivacy::Summary,
             message_fields: default_discord_message_fields(),
@@ -345,7 +343,7 @@ pub(crate) enum DiscordLayout {
     /// Every category goes to the default channel.
     #[default]
     Single,
-    /// Chosen categories go to their own channel; the rest to the default channel.
+    /// Each category's chosen channel; a category without one uses the default channel.
     Split,
 }
 
@@ -385,6 +383,20 @@ impl DiscordCategory {
         Self::ALL
             .into_iter()
             .find(|category| category.as_str() == value)
+    }
+
+    /// Plain name shown in setup questions and the channel summary.
+    pub(crate) const fn label(self, korean: bool) -> &'static str {
+        match (self, korean) {
+            (Self::UsageGuard, true) => "사용량 보호 알림",
+            (Self::UsageGuard, false) => "usage-guard alerts",
+            (Self::Loop, true) => "반복 작업 알림",
+            (Self::Loop, false) => "loop notifications",
+            (Self::Decision, true) => "반응으로 답하는 결정 질문",
+            (Self::Decision, false) => "decision questions answered by reaction",
+            (Self::Mediation, true) => "팀 중재 알림",
+            (Self::Mediation, false) => "mediation notices",
+        }
     }
 }
 
@@ -2096,8 +2108,9 @@ fn migrate_legacy_discord_webhook(value: &mut JsonValue) {
 }
 
 /// The Discord channel layout (OV170-060): one switch, one default channel, and an own channel
-/// only for categories the user split out. Every saved ID is a plain channel ID; none is kept
-/// while Discord is off. Enabled without a default channel is the valid `not-configured` state.
+/// only for categories given one under `layout: split`. Every saved ID is a plain channel ID;
+/// none is kept while Discord is off. Enabled without a default channel is the valid
+/// `not-configured` state.
 fn validate_discord_channels(config: &UserSetupConfig) -> Result<(), SetupError> {
     let discord = &config.usage_guard.discord;
     let input = |message: String| Err(SetupError::Input(message));
@@ -2126,25 +2139,13 @@ fn validate_discord_channels(config: &UserSetupConfig) -> Result<(), SetupError>
             ));
         }
     }
-    if discord.split_categories.len()
-        != discord
-            .split_categories
-            .iter()
-            .collect::<BTreeSet<_>>()
-            .len()
-    {
-        return input("Discord split_categories must not repeat a category".into());
-    }
-    if discord.layout == DiscordLayout::Single && !discord.split_categories.is_empty() {
-        return input("Discord split_categories needs layout: split".into());
-    }
     if let Some(category) = discord
         .category_channels
         .keys()
-        .find(|category| !discord.split_categories.contains(category))
+        .find(|_| discord.layout == DiscordLayout::Single)
     {
         return input(format!(
-            "Discord category_channels.{} needs that category in split_categories",
+            "Discord category_channels.{} needs layout: split",
             category.as_str()
         ));
     }
@@ -4513,7 +4514,6 @@ usage_guard:
         discord.layout = layout;
         discord.default_channel_id = Some("100000000000000001".to_owned());
         for (category, id) in split {
-            discord.split_categories.push(*category);
             discord
                 .category_channels
                 .insert(*category, (*id).to_owned());
@@ -4554,10 +4554,10 @@ usage_guard:
         for (category, id) in ids {
             assert_eq!(full.usage_guard.discord.channel_for(category), Some(id));
         }
-        // A split category without its own ID falls back to the default; nothing set at all is
-        // `not-configured`.
+        // Split with no category given its own channel still sends everything to the default;
+        // nothing set at all is `not-configured`.
         let mut missing = discord_with(DiscordLayout::Split, &[]);
-        missing.usage_guard.discord.split_categories.push(Loop);
+        validate_config_semantics(&missing).unwrap();
         assert_eq!(missing.usage_guard.discord.channel_for(Loop), Some(DEFAULT));
         missing.usage_guard.discord.default_channel_id = None;
         assert_eq!(missing.usage_guard.discord.channel_for(Loop), None);
@@ -4566,24 +4566,18 @@ usage_guard:
     #[test]
     fn discord_channel_layout_rejects_inconsistent_or_named_values() {
         use DiscordCategory::{Loop, UsageGuard};
-        let mut named = discord_with(
+        let named = discord_with(
             DiscordLayout::Split,
             &[(UsageGuard, "HIVE_DISCORD_BOT_TOKEN")],
         );
         let error = validate_config_semantics(&named).expect_err("named value refused");
         assert!(error.message().contains("category_channels.usage-guard"));
-        named.usage_guard.discord.category_channels.clear();
-        named.usage_guard.discord.layout = DiscordLayout::Single;
-        let error = validate_config_semantics(&named).expect_err("single keeps no split");
-        assert!(error.message().contains("layout: split"));
-        let mut orphan = discord_with(DiscordLayout::Split, &[]);
-        orphan
-            .usage_guard
-            .discord
-            .category_channels
-            .insert(Loop, "300000000000000003".to_owned());
-        let error = validate_config_semantics(&orphan).expect_err("unsplit category refused");
-        assert!(error.message().contains("split_categories"));
+        // One channel for everything keeps no per-category channel.
+        let single = discord_with(DiscordLayout::Single, &[(Loop, "300000000000000003")]);
+        let error = validate_config_semantics(&single).expect_err("single keeps no split");
+        assert!(error
+            .message()
+            .contains("category_channels.loop needs layout: split"));
         let mut off = discord_with(DiscordLayout::Single, &[]);
         off.usage_guard.discord.enabled = false;
         let error = validate_config_semantics(&off).expect_err("disabled keeps no channel");

@@ -1,22 +1,80 @@
-//! Discord channel layout answers (OV170-060): one default channel plus an own channel for each
-//! category the user split out. Changing an earlier answer drops the later answers it made
-//! meaningless, so re-running setup can change the layout without leaving stale channel IDs.
+//! Discord channel layout questions (OV170-060).
+//!
+//! Interactive setup asks them as one unit: the layout, the default channel, one choice per
+//! message category when the person chooses a channel for each kind, then a summary to confirm
+//! or go back. When the Hive bot can list its channels, each channel question is a choice by
+//! name with a last option to type an ID, so no ID is typed twice. Without a token, a network
+//! or a visible channel, setup says so in one line and asks for IDs instead; it never blocks.
+//! Answer files and agents give IDs directly through the catalog's text questions.
+//!
+//! A category that uses the default channel stores no channel of its own. Its choice record
+//! holds the cleared value, so a resumed setup does not ask again. Changing an earlier answer
+//! drops the later answers it made meaningless.
 
-use hive_core::setup::Question;
+use super::interactive::{self, Conversation};
+use super::terminal::Terminal;
+use crate::discord::bot::BotError;
+use crate::discord::channels::{ListedChannel, MAX_CHANNELS};
+use crate::user_setup::progress_store::ProgressStore;
+use crate::user_setup::{DiscordCategory, InterfaceLanguage, SetupError};
+use hive_core::preferences::PreferenceScope;
+use hive_core::setup::{AnswerInput, Choice, InputKind, LocalizedText, Question};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::io::{BufRead, Write};
+
+/// Lists the channels the bot can post to; production reads Discord, tests pass a fake.
+pub(super) type ChannelSource = fn() -> Result<Vec<ListedChannel>, BotError>;
 
 const DISCORD: &str = "/usage_guard/discord";
+const DEFAULT_KEY: &str = "/usage_guard/discord/default_channel_id";
+const LAYOUT: &str = "discord-layout";
+const DEFAULT: &str = "discord-channel";
 const CATEGORY_PREFIX: &str = "discord-channel-";
+const REVIEW: &str = "discord-review";
+/// Option values that are never channel IDs (an ID is digits only).
+const USE_DEFAULT: &str = "default";
+const ENTER_ID: &str = "enter-id";
+const CONFIRM: &str = "confirm";
+const BACK: &str = "back";
+
+/// The category a per-category channel question routes.
+pub(super) fn category(id: &str) -> Option<DiscordCategory> {
+    id.strip_prefix(CATEGORY_PREFIX)
+        .and_then(DiscordCategory::parse)
+}
+
+/// Whether the question belongs to the Discord channel unit.
+pub(super) fn in_block(id: &str) -> bool {
+    id == LAYOUT || id == DEFAULT || category(id).is_some()
+}
+
+/// The fake channel source for tests: no token, so setup falls back to IDs.
+#[cfg(test)]
+pub(super) fn no_channels() -> Result<Vec<ListedChannel>, BotError> {
+    Err(BotError::MissingToken)
+}
 
 /// Make sure a per-category answer has its parent object before it is stored.
 pub(super) fn prepare(answers: &mut Value, question: &Question) {
-    if question.id.starts_with(CATEGORY_PREFIX) {
+    if category(&question.id).is_some() {
         if let Some(discord) = answers.pointer_mut(DISCORD) {
             if !discord["category_channels"].is_object() {
                 discord["category_channels"] = json!({});
             }
         }
+    }
+}
+
+/// A category answer naming the default channel stores no channel of its own.
+pub(super) fn normalize(answers: &Value, question: &Question, value: Value) -> Value {
+    if category(&question.id).is_some()
+        && value.as_str().is_some()
+        && answers.pointer(DEFAULT_KEY) == Some(&value)
+    {
+        Value::Null
+    } else {
+        value
     }
 }
 
@@ -27,35 +85,20 @@ pub(super) fn settle(
     question: &Question,
     value: &Value,
 ) {
-    let keep: Vec<&str> = match question.id.as_str() {
+    match question.id.as_str() {
         // Discord off: no channel ID may stay saved.
         "discord-enabled" if value == &json!(false) => {
-            drop_answer(answers, answered, "default_channel_id", "discord-channel");
-            drop_answer(answers, answered, "split_categories", "discord-split");
-            Vec::new()
+            drop_answer(answers, answered, "default_channel_id", DEFAULT);
         }
-        "discord-layout" if value == &json!("single") => {
-            drop_answer(answers, answered, "split_categories", "discord-split");
-            Vec::new()
-        }
-        "discord-split" => value.as_array().map_or_else(Vec::new, |items| {
-            items.iter().filter_map(Value::as_str).collect()
-        }),
+        LAYOUT if value == &json!("single") => {}
         _ => return,
-    };
-    let saved: Vec<String> = answers
-        .pointer(&format!("{DISCORD}/category_channels"))
-        .and_then(Value::as_object)
-        .map_or_else(Vec::new, |channels| channels.keys().cloned().collect());
-    for category in saved
-        .iter()
-        .filter(|category| !keep.contains(&category.as_str()))
-    {
+    }
+    for category in DiscordCategory::ALL {
         drop_answer(
             answers,
             answered,
-            &format!("category_channels/{category}"),
-            &format!("{CATEGORY_PREFIX}{category}"),
+            &format!("category_channels/{}", category.as_str()),
+            &format!("{CATEGORY_PREFIX}{}", category.as_str()),
         );
     }
 }
@@ -76,4 +119,404 @@ fn drop_answer(
         records.remove(&pointer);
     }
     answered.remove(question_id);
+}
+
+/// Ask the Discord channel unit: layout, default channel, each category when split, then the
+/// summary. Going back starts the unit again with the answers so far offered as current values.
+/// Returns how many questions were asked, or `None` when the person stopped.
+pub(super) fn ask_block<R: BufRead, W: Write>(
+    store: &ProgressStore,
+    progress: &mut Conversation,
+    questions: &[Question],
+    source: ChannelSource,
+    asked: usize,
+    remaining: &dyn Fn(&Conversation, &str) -> usize,
+    terminal: &mut Terminal<R, W>,
+) -> Result<Option<usize>, SetupError> {
+    let mut channels: Option<Vec<ListedChannel>> = None;
+    let mut done = 0;
+    loop {
+        for question in questions.iter().filter(|q| in_block(&q.id)) {
+            if !question.applicable(&progress.answers) {
+                continue;
+            }
+            // The summary comes after the last channel question, so it counts as one more step.
+            let step = Some((
+                asked + done + 1,
+                asked + done + remaining(progress, &question.id) + 1,
+            ));
+            let answered = if question.id == LAYOUT {
+                interactive::ask(store, progress, question, step, terminal)?
+            } else {
+                if channels.is_none() {
+                    channels = Some(load(source, terminal)?);
+                }
+                let listed = channels.as_deref().unwrap_or_default();
+                ask_channel(store, progress, question, listed, step, terminal)?
+            };
+            if !answered {
+                return Ok(None);
+            }
+            done += 1;
+        }
+        let step = Some((
+            asked + done + 1,
+            asked + done + 1 + remaining(progress, REVIEW),
+        ));
+        let listed = channels.as_deref().unwrap_or_default();
+        done += 1;
+        match review(&progress.answers, listed, step, terminal)? {
+            Some(true) => return Ok(Some(done)),
+            Some(false) => {}
+            None => return Ok(None),
+        }
+    }
+}
+
+/// List the bot's channels once, or say in one line why IDs are asked instead.
+fn load<R: BufRead, W: Write>(
+    source: ChannelSource,
+    terminal: &mut Terminal<R, W>,
+) -> Result<Vec<ListedChannel>, SetupError> {
+    terminal.say(
+        "Hive 봇이 볼 수 있는 Discord 채널 목록을 불러오는 중입니다.",
+        "Listing the Discord channels the Hive bot can see.",
+    )?;
+    let (ko, en) = match source() {
+        Ok(listed) if listed.len() >= MAX_CHANNELS => {
+            terminal.say(
+                &format!("채널이 많아 처음 {MAX_CHANNELS}개만 보여 줍니다. 다른 채널은 \"채널 ID 직접 입력\"을 골라 주세요."),
+                &format!("Showing the first {MAX_CHANNELS} channels. For another channel, choose \"Enter a channel ID\"."),
+            )?;
+            return Ok(listed);
+        }
+        Ok(listed) if !listed.is_empty() => return Ok(listed),
+        Ok(_) => (
+            "Hive 봇이 볼 수 있는 텍스트 채널이 없어 채널 ID를 직접 입력받습니다. 봇을 서버에 초대하면 이름으로 고를 수 있습니다.",
+            "The Hive bot sees no text channel, so enter channel IDs instead. Invite the bot to your server to choose channels by name.",
+        ),
+        Err(BotError::MissingToken) => (
+            "HIVE_DISCORD_BOT_TOKEN이 없어 채널 목록을 불러오지 못했습니다. 채널 ID를 직접 입력해 주세요.",
+            "HIVE_DISCORD_BOT_TOKEN is not set, so Hive cannot list your channels. Enter channel IDs instead.",
+        ),
+        Err(BotError::InvalidToken) => (
+            "HIVE_DISCORD_BOT_TOKEN이 봇 토큰 형식이 아니어서 채널 목록을 불러오지 못했습니다. 채널 ID를 직접 입력해 주세요.",
+            "HIVE_DISCORD_BOT_TOKEN does not look like a bot token, so Hive cannot list your channels. Enter channel IDs instead.",
+        ),
+        Err(_) => (
+            "Discord에 연결하지 못해 채널 목록을 불러오지 못했습니다. 채널 ID를 직접 입력해 주세요.",
+            "Hive could not reach Discord to list your channels. Enter channel IDs instead.",
+        ),
+    };
+    terminal.say(ko, en)?;
+    Ok(Vec::new())
+}
+
+/// Ask one channel question: a choice by name when channels are listed, else an ID. A
+/// category question always offers "Default" first, so splitting never retypes an ID.
+fn ask_channel<R: BufRead, W: Write>(
+    store: &ProgressStore,
+    progress: &mut Conversation,
+    question: &Question,
+    listed: &[ListedChannel],
+    step: Option<(usize, usize)>,
+    terminal: &mut Terminal<R, W>,
+) -> Result<bool, SetupError> {
+    let category = category(&question.id);
+    if listed.is_empty() && category.is_none() {
+        return interactive::ask(store, progress, question, step, terminal);
+    }
+    let korean = terminal.language == InterfaceLanguage::Ko;
+    let current = progress
+        .answers
+        .pointer(&question.key)
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let default_id = progress
+        .answers
+        .pointer(DEFAULT_KEY)
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let presented = present(
+        question,
+        category,
+        listed,
+        current.as_deref(),
+        default_id.as_deref(),
+        korean,
+    );
+    interactive::begin(store, progress, question)?;
+    // A category without its own channel currently uses the default.
+    let shown = current
+        .map(Value::String)
+        .or_else(|| category.map(|_| json!(USE_DEFAULT)));
+    let AnswerInput::Answered { value, origin } =
+        terminal.ask_step(&presented, shown.as_ref(), step)?
+    else {
+        return Ok(false);
+    };
+    match value.as_str() {
+        Some(ENTER_ID) => interactive::ask(store, progress, question, step, terminal),
+        Some(USE_DEFAULT) => {
+            interactive::record(store, progress, question, Value::Null, origin)?;
+            Ok(true)
+        }
+        _ => {
+            interactive::record(store, progress, question, value, origin)?;
+            Ok(true)
+        }
+    }
+}
+
+fn text(ko: impl Into<String>, en: impl Into<String>) -> LocalizedText {
+    LocalizedText {
+        ko: ko.into(),
+        en: en.into(),
+    }
+}
+
+fn choice(value: &str, ko: impl Into<String>, en: impl Into<String>) -> Choice {
+    Choice {
+        value: value.to_owned(),
+        label: text(ko, en),
+    }
+}
+
+/// `#name` for a listed channel, else the plain ID.
+fn channel_name(listed: &[ListedChannel], id: &str, korean: bool) -> String {
+    listed.iter().find(|channel| channel.id == id).map_or_else(
+        || {
+            if korean {
+                format!("채널 ID {id}")
+            } else {
+                format!("channel ID {id}")
+            }
+        },
+        |channel| format!("#{}", channel.name),
+    )
+}
+
+/// The choice form of a channel question, built from the listed channels at run time.
+fn present(
+    question: &Question,
+    category: Option<DiscordCategory>,
+    listed: &[ListedChannel],
+    current: Option<&str>,
+    default_id: Option<&str>,
+    korean: bool,
+) -> Question {
+    let mut presented = question.clone();
+    presented.input = InputKind::Choice;
+    presented.minimum = None;
+    presented.maximum = None;
+    presented.default = None;
+    let mut options = Vec::new();
+    if let Some(category) = category {
+        let name = default_id.map_or_else(
+            || if korean { "설정 안 됨" } else { "not set" }.to_owned(),
+            |id| channel_name(listed, id, korean),
+        );
+        options.push(choice(
+            USE_DEFAULT,
+            format!("기본 채널({name}, 권장)"),
+            format!("Default ({name}) (recommended)"),
+        ));
+        presented.prompt = text(
+            format!("{}을 받을 채널을 골라 주세요.", category.label(true)),
+            format!("Choose the channel for {}.", category.label(false)),
+        );
+        presented.help = text(
+            "기본 채널을 고르면 따로 저장하지 않음. 같은 채널을 여러 종류에 골라도 됨.",
+            "Default keeps them in the default channel. You can pick the same channel for several kinds.",
+        );
+    } else {
+        presented.prompt = text(
+            "기본 Discord 채널을 골라 주세요.",
+            "Choose the default Discord channel.",
+        );
+        presented.help = text(
+            "따로 채널을 정하지 않은 모든 메시지가 이 채널로 옴. 목록은 Hive 봇이 볼 수 있는 텍스트 채널.",
+            "Every message without its own channel goes here. The list shows the text channels the Hive bot can see.",
+        );
+    }
+    for channel in listed {
+        if category.is_none() || Some(channel.id.as_str()) != default_id {
+            options.push(choice(&channel.id, channel.label(), channel.label()));
+        }
+    }
+    if let Some(current) = current.filter(|id| options.iter().all(|option| option.value != *id)) {
+        options.push(choice(
+            current,
+            format!("채널 ID {current}"),
+            format!("Channel ID {current}"),
+        ));
+    }
+    options.push(choice(ENTER_ID, "채널 ID 직접 입력", "Enter a channel ID"));
+    presented.options = options;
+    presented
+}
+
+/// Show where each kind of message goes and ask to use it or go back. `Some(true)` confirms,
+/// `Some(false)` goes back, `None` stops.
+fn review<R: BufRead, W: Write>(
+    answers: &Value,
+    listed: &[ListedChannel],
+    step: Option<(usize, usize)>,
+    terminal: &mut Terminal<R, W>,
+) -> Result<Option<bool>, SetupError> {
+    let summary = |korean: bool| summary_lines(answers, listed, korean).join("\n");
+    let question = Question {
+        id: REVIEW.to_owned(),
+        revision: 1,
+        section: "notifications".to_owned(),
+        scope: PreferenceScope::User,
+        key: DISCORD.to_owned(),
+        input: InputKind::Choice,
+        prompt: text(
+            "메시지 종류마다 이 채널로 보낼까요?",
+            "Send each kind of message to these channels?",
+        ),
+        help: text(summary(true), summary(false)),
+        options: vec![
+            choice(
+                CONFIRM,
+                "예, 이대로 사용(권장)",
+                "Yes, use these channels (recommended)",
+            ),
+            choice(
+                BACK,
+                "아니요, 처음부터 다시 고르기",
+                "No, go back and choose again",
+            ),
+        ],
+        default: Some(json!(CONFIRM)),
+        minimum: None,
+        maximum: None,
+        when: Vec::new(),
+    };
+    Ok(match terminal.ask_step(&question, None, step)? {
+        AnswerInput::Answered { value, .. } => Some(value == json!(CONFIRM)),
+        AnswerInput::Interrupted => None,
+    })
+}
+
+/// One line per category with its own channel, then one line for everything else.
+fn summary_lines(answers: &Value, listed: &[ListedChannel], korean: bool) -> Vec<String> {
+    let discord = answers.pointer(DISCORD).unwrap_or(&Value::Null);
+    let default = discord["default_channel_id"].as_str().map_or_else(
+        || if korean { "설정 안 됨" } else { "not set" }.to_owned(),
+        |id| channel_name(listed, id, korean),
+    );
+    if discord["layout"] != json!("split") {
+        let all = if korean {
+            "모든 Hive Discord 메시지"
+        } else {
+            "all Hive Discord messages"
+        };
+        return vec![format!("{all} → {default}")];
+    }
+    let mut lines = Vec::new();
+    let mut rest = false;
+    for category in DiscordCategory::ALL {
+        match discord["category_channels"][category.as_str()].as_str() {
+            Some(id) => lines.push(format!(
+                "{} → {}",
+                category.label(korean),
+                channel_name(listed, id, korean)
+            )),
+            None => rest = true,
+        }
+    }
+    if rest {
+        let others = if korean {
+            "그 밖의 모든 메시지"
+        } else {
+            "everything else"
+        };
+        lines.push(format!("{others} → {default}"));
+    }
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn listed() -> Vec<ListedChannel> {
+        [
+            ("100000000000000001", "sessions"),
+            ("200000000000000002", "usage-guard"),
+        ]
+        .into_iter()
+        .map(|(id, name)| ListedChannel {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            server: "Home".to_owned(),
+        })
+        .collect()
+    }
+
+    #[test]
+    fn summary_names_each_own_channel_then_everything_else() {
+        let mut answers = json!({"usage_guard": {"discord": {
+            "layout": "split", "default_channel_id": "100000000000000001",
+            "category_channels": {"usage-guard": "200000000000000002"}}}});
+        assert_eq!(
+            summary_lines(&answers, &listed(), false),
+            [
+                "usage-guard alerts → #usage-guard",
+                "everything else → #sessions"
+            ]
+        );
+        assert_eq!(
+            summary_lines(&answers, &listed(), true),
+            [
+                "사용량 보호 알림 → #usage-guard",
+                "그 밖의 모든 메시지 → #sessions"
+            ]
+        );
+        // An ID typed by hand is shown as the ID; one channel for everything is one line.
+        answers["usage_guard"]["discord"]["category_channels"]["loop"] =
+            json!("300000000000000003");
+        assert!(summary_lines(&answers, &listed(), false)
+            .contains(&"loop notifications → channel ID 300000000000000003".to_owned()));
+        answers["usage_guard"]["discord"]["layout"] = json!("single");
+        assert_eq!(
+            summary_lines(&answers, &listed(), false),
+            ["all Hive Discord messages → #sessions"]
+        );
+    }
+
+    #[test]
+    fn category_choice_offers_default_first_then_other_channels_then_an_id() {
+        let catalog = super::super::catalog().unwrap();
+        let question = catalog
+            .questions
+            .iter()
+            .find(|q| q.id == "discord-channel-usage-guard")
+            .unwrap();
+        let presented = present(
+            question,
+            Some(DiscordCategory::UsageGuard),
+            &listed(),
+            None,
+            Some("100000000000000001"),
+            false,
+        );
+        let labels: Vec<_> = presented
+            .options
+            .iter()
+            .map(|option| (option.value.as_str(), option.label.en.as_str()))
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                ("default", "Default (#sessions) (recommended)"),
+                ("200000000000000002", "#usage-guard (Home)"),
+                ("enter-id", "Enter a channel ID"),
+            ]
+        );
+        assert!(in_block("discord-layout") && in_block("discord-channel"));
+        assert!(in_block("discord-channel-mediation") && !in_block("discord-privacy"));
+    }
 }
