@@ -554,28 +554,58 @@ pub(super) fn await_ready(
                 "monitor choice changed during update; no automatic reactivation",
             ));
         }
-        let status = monitor_status(root)?;
-        if status["controller_alive"] == true
-            && status["controller_heartbeat_fresh"] == true
-            && status["running_monitor_version"] == env!("HIVE_PACKAGE_VERSION")
-        {
-            if status["sensor_health"] == "idle" {
-                return Ok(
-                    json!({"controller_verified":true,"state":"idle-awaiting-Codex","fresh_observations":0}),
-                );
-            }
-            if status["monitoring_verified"] == true
-                && status["state"]["observation_count"].as_u64().unwrap_or(0) >= 4
-            {
-                return Ok(
-                    json!({"controller_verified":true,"state":"healthy","fresh_observations":status["state"]["observation_count"],"query_source":status["last_query_source"]}),
-                );
-            }
+        if let Some(health) = readiness(&monitor_status(root)?) {
+            return Ok(health);
         }
         thread::sleep(Duration::from_millis(500).min(budget.saturating_sub(began.elapsed())));
     }
     Err(error("monitor update incomplete: new controller and four fresh observations were not verified; choice and history preserved"))
 }
+
+/// Decide readiness from one status sample; `None` keeps waiting until the budget ends.
+fn readiness(status: &Value) -> Option<Value> {
+    if status["controller_alive"] != true
+        || status["controller_heartbeat_fresh"] != true
+        || status["running_monitor_version"] != env!("HIVE_PACKAGE_VERSION")
+    {
+        return None;
+    }
+    if status["sensor_health"] == "idle" {
+        return Some(
+            json!({"controller_verified":true,"state":"idle-awaiting-Codex","fresh_observations":0}),
+        );
+    }
+    let observations = &status["state"]["observation_count"];
+    if observations.as_u64().unwrap_or(0) < 4 {
+        return None;
+    }
+    if status["monitoring_verified"] == true {
+        return Some(
+            json!({"controller_verified":true,"state":"healthy","control_verified":true,
+            "fresh_observations":observations,"query_source":status["last_query_source"]}),
+        );
+    }
+    // Usage observation is proven; only the desktop stop channel is missing. Report it as a
+    // warning instead of failing the update. Every other gap keeps waiting and then fails.
+    let state = &status["state"];
+    let control_only_gap = status["sensor_health"] == "healthy"
+        && status["last_query_error"].is_null()
+        && status["saved_selection_verified"] == true
+        && status["verified_saved_selection"] == true
+        && status["desktop_compatibility"]["state"] == "unavailable"
+        && state["control_connected"] == false
+        && state["control_stopping"] != true
+        && state["threshold_policy_errors"].as_u64() == Some(0);
+    control_only_gap.then(|| {
+        json!({"controller_verified":true,"state":"observing-control-unavailable",
+        "control_verified":false,"warning":CONTROL_UNAVAILABLE_WARNING,
+        "control_error":status["desktop_compatibility"]["error"],
+        "fresh_observations":observations,"query_source":status["last_query_source"]})
+    })
+}
+
+/// Machine-readable warning: usage is observed but automatic stop control is unavailable.
+pub(crate) const CONTROL_UNAVAILABLE_WARNING: &str = "automatic-stop-control-unavailable";
 
 #[cfg(test)]
 mod tests {
@@ -640,6 +670,55 @@ mod tests {
                 .collect();
         names.sort();
         names
+    }
+
+    fn observed_status() -> Value {
+        json!({"controller_alive":true,"controller_heartbeat_fresh":true,
+            "running_monitor_version":env!("HIVE_PACKAGE_VERSION"),"sensor_health":"healthy",
+            "monitoring_verified":false,"last_query_error":null,"last_query_source":"primary",
+            "saved_selection_verified":true,"verified_saved_selection":true,
+            "desktop_compatibility":{"state":"unavailable","error":"desktop-control-unavailable"},
+            "state":{"observation_count":5,"control_connected":false,"control_stopping":false,
+                "threshold_policy_errors":0}})
+    }
+
+    #[test]
+    fn observed_monitor_without_desktop_control_is_ready_with_a_warning() {
+        let health = readiness(&observed_status()).expect("control-only gap must not fail");
+        assert_eq!(health["controller_verified"], true);
+        assert_eq!(health["state"], "observing-control-unavailable");
+        assert_eq!(health["control_verified"], false);
+        assert_eq!(health["warning"], CONTROL_UNAVAILABLE_WARNING);
+        assert_eq!(health["control_error"], "desktop-control-unavailable");
+        assert_eq!(health["fresh_observations"], 5);
+
+        let mut verified = observed_status();
+        verified["monitoring_verified"] = json!(true);
+        assert_eq!(readiness(&verified).unwrap()["state"], "healthy");
+        assert_eq!(readiness(&verified).unwrap()["control_verified"], true);
+    }
+
+    #[test]
+    fn every_other_readiness_gap_still_waits_and_fails() {
+        let gaps: [(&str, Value); 12] = [
+            ("/controller_alive", json!(false)),
+            ("/controller_heartbeat_fresh", json!(false)),
+            ("/running_monitor_version", json!("0.0.0")),
+            ("/sensor_health", json!("recovering")),
+            ("/last_query_error", json!("query-timeout")),
+            ("/saved_selection_verified", json!(false)),
+            ("/verified_saved_selection", json!(false)),
+            ("/desktop_compatibility/state", json!("incompatible")),
+            ("/state/observation_count", json!(3)),
+            ("/state/control_connected", json!(true)),
+            ("/state/control_stopping", json!(true)),
+            ("/state/threshold_policy_errors", json!(1)),
+        ];
+        for (pointer, value) in gaps {
+            let mut status = observed_status();
+            *status.pointer_mut(pointer).unwrap() = value;
+            assert!(readiness(&status).is_none(), "{pointer} must keep failing");
+        }
     }
 
     #[test]

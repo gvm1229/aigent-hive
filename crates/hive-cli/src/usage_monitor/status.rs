@@ -45,6 +45,9 @@ fn summarize(status: &Value, stopped: bool) -> Value {
             "health":if state=="unverified" {json!("unverified")} else {status["sensor_health"].clone()}},
         "control":{"supported_on_this_os":status["automatic_control_available"],
             "compatibility":status["desktop_compatibility"]["state"],"connected":status["state"]["control_connected"]},
+        "control_warning":(running && status["monitoring_verified"] != true && status["sensor_health"] == "healthy"
+            && status["desktop_compatibility"]["state"] == "unavailable")
+            .then_some(super::upgrade::CONTROL_UNAVAILABLE_WARNING),
         "sensor_queries":0
     })
 }
@@ -119,5 +122,22 @@ mod tests {
         assert_eq!(data["monitoring_verified"], false);
         assert_eq!(data["observation"]["count"], 0);
         assert_eq!(data["control"]["connected"], false);
+        assert!(data["control_warning"].is_null());
+    }
+
+    #[test]
+    fn observed_monitor_without_desktop_control_reports_a_control_warning() {
+        let data = summarize(
+            &json!({"configuration":{},"saved_selection_verified":true,
+            "verified_saved_selection":true,"controller_alive":true,"monitoring_verified":false,
+            "sensor_health":"healthy","desktop_compatibility":{"state":"unavailable"},
+            "state":{"observation_count":5,"control_connected":false}}),
+            false,
+        );
+        assert_eq!(data["monitoring_verified"], false);
+        assert_eq!(
+            data["control_warning"],
+            super::super::upgrade::CONTROL_UNAVAILABLE_WARNING
+        );
     }
 }
