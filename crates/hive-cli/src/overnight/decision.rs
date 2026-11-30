@@ -266,17 +266,10 @@ pub(super) fn answer_with<B: DiscordBot>(
         }
     };
     if !settle(&mut record, &outcome, now) {
-        let (code, message) = if outcome == PollOutcome::Ambiguous {
-            (
-                "hive.loop-decision-ambiguous",
-                "allowed users reacted with more than one option; waiting for a single reaction",
-            )
-        } else {
-            (
-                "hive.loop-decision-waiting",
-                "no valid reaction yet; ask again on the next loop iteration",
-            )
-        };
+        let (code, message) = (
+            "hive.loop-decision-waiting",
+            "no valid reaction yet; ask again on the next loop iteration",
+        );
         return Ok(result(
             code,
             message,

@@ -93,7 +93,7 @@ impl DiscordBot for Fake {
         emoji: &str,
     ) -> Result<(), BotError> {
         let mut discord = self.0.borrow_mut();
-        discord.calls.push(format!("react:{message_id}"));
+        discord.calls.push(format!("react:{message_id}:{emoji}"));
         let message = discord
             .messages
             .get_mut(message_id)
@@ -173,7 +173,9 @@ fn project(on_timeout: &str, roster: Option<&str>) -> Project {
         "decision_points": [
             {"id":"publish","question":"Publish the site?","irreversible":true},
             {"id":"palette","question":"Which palette?","irreversible":false,
-             "options":["warm","cool","mono"]}],
+             "options":["warm","cool","mono"]},
+            {"id":"layout","question":"Which layout?","irreversible":false,
+             "options":["grid","list","cards","table"]}],
         "decision_channel": {"bot_token_env":"HIVE_TEST_OV170_005_UNSET_TOKEN",
             "channel_id": CHANNEL, "allowed_user_ids": [USER],
             "timeout_seconds": 600, "on_timeout": on_timeout},
@@ -280,7 +282,7 @@ fn answer_path_takes_the_first_allowed_reaction_and_ignores_later_ones() {
     assert_eq!(record["reactions_added"], 2);
     assert!(fake
         .content(&message)
-        .contains("Answer with one reaction on this message"));
+        .contains("tapping one of the reactions already on this message"));
 
     // Asking again posts nothing.
     let again = project.ask(&fake, "site", "publish", 1001).unwrap();
@@ -309,6 +311,67 @@ fn answer_path_takes_the_first_allowed_reaction_and_ignores_later_ones() {
     assert_eq!(fake.calls().len(), before);
     let status = project.run(&["status", "--loop", "site"]).unwrap();
     assert_eq!(status["data"]["decisions"][0]["state"]["label"], "approve");
+}
+
+fn attached(fake: &Fake, message: &str) -> Vec<String> {
+    let prefix = format!("react:{message}:");
+    fake.calls()
+        .iter()
+        .filter_map(|call| call.strip_prefix(&prefix).map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn the_bot_pre_attaches_every_option_in_order_and_its_own_reactions_never_answer() {
+    let project = project("independent-work", None);
+    project.start("site");
+    let fake = Fake::default();
+    let yes_no = message_id(&project.ask(&fake, "site", "publish", 1000).unwrap());
+    assert_eq!(attached(&fake, &yes_no), [APPROVE, REJECT]);
+    let four = project.ask(&fake, "site", "layout", 1000).unwrap();
+    assert_eq!(four["data"]["decision"]["reactions_added"], 4);
+    let four = message_id(&four);
+    assert_eq!(
+        attached(&fake, &four),
+        [
+            "1\u{fe0f}\u{20e3}",
+            "2\u{fe0f}\u{20e3}",
+            "3\u{fe0f}\u{20e3}",
+            "4\u{fe0f}\u{20e3}"
+        ]
+    );
+    // The message text says which number means which option.
+    let text = fake.content(&four);
+    for line in [
+        "1\u{fe0f}\u{20e3} grid",
+        "2\u{fe0f}\u{20e3} list",
+        "3\u{fe0f}\u{20e3} cards",
+        "4\u{fe0f}\u{20e3} table",
+    ] {
+        assert!(text.contains(line), "{text}");
+    }
+    // Every option shows a count of 1: only the bot. Nothing answers.
+    assert_eq!(
+        project.answer(&fake, "site", "layout", 1100)["code"],
+        "hive.loop-decision-waiting"
+    );
+    // Even an id on the allowed list is dropped when it is the bot's own.
+    fake.0.borrow_mut().bot_id = USER.to_owned();
+    fake.react(&four, "2\u{fe0f}\u{20e3}", USER);
+    assert_eq!(
+        project.answer(&fake, "site", "layout", 1200)["code"],
+        "hive.loop-decision-waiting"
+    );
+    fake.0.borrow_mut().bot_id = BOT.to_owned();
+    // An unrelated emoji from the allowed user is ignored; a pre-attached one answers.
+    fake.react(&yes_no, "\u{1f44d}", USER);
+    assert_eq!(
+        project.answer(&fake, "site", "publish", 1300)["code"],
+        "hive.loop-decision-waiting"
+    );
+    fake.react(&yes_no, REJECT, USER);
+    let answered = project.answer(&fake, "site", "publish", 1400);
+    assert_eq!(answered["data"]["decision"]["state"]["label"], "reject");
 }
 
 #[test]
@@ -403,11 +466,13 @@ fn channel_messages_and_other_users_never_answer() {
         .iter()
         .filter(|call| !call.starts_with("create:") && !call.starts_with("react:"))
         .all(|call| call == &format!("users:{message}")));
-    // Two options from the allowed user before the first poll: wait for a single one.
-    fake.react(&message, "1\u{fe0f}\u{20e3}", USER);
+    // Two options from the allowed user before one poll: the first observed (option order) wins.
     fake.react(&message, "2\u{fe0f}\u{20e3}", USER);
-    let ambiguous = project.answer(&fake, "site", "palette", 1200);
-    assert_eq!(ambiguous["code"], "hive.loop-decision-ambiguous");
+    fake.react(&message, "1\u{fe0f}\u{20e3}", USER);
+    let answered = project.answer(&fake, "site", "palette", 1200);
+    assert_eq!(answered["code"], "hive.loop-decision-answered");
+    assert_eq!(answered["data"]["decision"]["state"]["label"], "warm");
+    assert!(fake.content(&message).contains("warm"));
 }
 
 #[test]

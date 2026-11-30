@@ -10,7 +10,7 @@
 //! Pure data and decisions only: no I/O, no network, no host process and no provider call. The
 //! bot token stays in the environment variable the channel names; it is never part of a record.
 
-use crate::decision::{summarize_untrusted, validate_options};
+use crate::decision::{summarize_untrusted, MAX_OPTION_CHARS};
 use serde::{Deserialize, Serialize};
 
 /// Current decision-request record schema version.
@@ -27,8 +27,10 @@ pub const QUESTION_EXCERPT_CHARS: usize = 300;
 /// Reaction emojis for an approve/reject request without its own labels.
 pub const APPROVE_EMOJI: &str = "\u{2705}";
 pub const REJECT_EMOJI: &str = "\u{274c}";
-/// Keycap digits 1–8 for labelled options.
-const KEYCAPS: [&str; 8] = [
+/// Most labelled options one request may offer: one keycap each, 1️⃣ to 🔟.
+pub const MAX_REACTION_OPTIONS: usize = 10;
+/// Keycap numbers 1–10 for labelled options, in order.
+const KEYCAPS: [&str; MAX_REACTION_OPTIONS] = [
     "1\u{fe0f}\u{20e3}",
     "2\u{fe0f}\u{20e3}",
     "3\u{fe0f}\u{20e3}",
@@ -37,6 +39,8 @@ const KEYCAPS: [&str; 8] = [
     "6\u{fe0f}\u{20e3}",
     "7\u{fe0f}\u{20e3}",
     "8\u{fe0f}\u{20e3}",
+    "9\u{fe0f}\u{20e3}",
+    "\u{1f51f}",
 ];
 
 /// What the loop does when no valid reaction arrives in time.
@@ -145,7 +149,8 @@ impl DecisionChannel {
     }
 }
 
-/// Check a decision point's own option labels; an empty list means approve/reject.
+/// Check a decision point's own option labels; an empty list means yes/no (✅·❌). Two to ten
+/// labels get 1️⃣–🔟; more than ten are refused, so no request ever needs a free-text reply.
 ///
 /// # Errors
 ///
@@ -154,7 +159,28 @@ pub fn validate_point_options(labels: &[String]) -> Result<(), String> {
     if labels.is_empty() {
         return Ok(());
     }
-    validate_options(labels, None)
+    if !(2..=MAX_REACTION_OPTIONS).contains(&labels.len()) {
+        return Err(format!(
+            "a decision point needs 2 to {MAX_REACTION_OPTIONS} options (one keycap reaction each); got {}",
+            labels.len()
+        ));
+    }
+    for (index, label) in labels.iter().enumerate() {
+        let count = label.chars().count();
+        if count == 0
+            || count > MAX_OPTION_CHARS
+            || label.trim() != label
+            || label.chars().any(|c| c.is_control() || c == '`')
+        {
+            return Err(format!(
+                "option labels must be 1 to {MAX_OPTION_CHARS} characters on one line, without surrounding spaces or backticks"
+            ));
+        }
+        if labels[..index].contains(label) {
+            return Err(format!("duplicate option label: {label}"));
+        }
+    }
+    Ok(())
 }
 
 /// One answer and the reaction emoji that selects it.
@@ -165,7 +191,8 @@ pub struct ReactionOption {
     pub emoji: String,
 }
 
-/// Reaction options for a decision point: ✅/❌ without labels, keycap digits with labels.
+/// Reaction options for a decision point, in the order the bot pre-attaches them: ✅ then ❌
+/// without labels, 1️⃣…🔟 with labels.
 #[must_use]
 pub fn reaction_options(labels: &[String]) -> Vec<ReactionOption> {
     if labels.is_empty() {
@@ -244,17 +271,19 @@ pub enum PollOutcome {
     Final,
     /// No valid reaction yet and the deadline has not passed.
     NoAnswer,
-    /// Allowed users reacted with more than one option before the first answer was seen.
-    Ambiguous,
-    /// Exactly one option carries an allowed reaction.
+    /// The first option observed with an allowed reaction answers.
     Answered { index: usize, user_id: String },
     /// The deadline passed without a single valid reaction.
     TimedOut,
 }
 
-/// Decide one poll. `reactions` lists, per option emoji of this record's own message, the user
-/// ids that reacted with it. Emojis that are not options and users that are not allowed are
-/// ignored. A valid reaction seen at the first poll after the deadline still answers.
+/// Decide one poll. `reactions` lists, in the order they were read (the options' order), the
+/// user ids that reacted with each option emoji on this record's own message; the caller has
+/// already removed the bot's own id. Emojis that are not options and users that are not allowed
+/// are ignored. The first option observed with an allowed reaction wins: Discord gives no
+/// reaction time, so inside one poll that is the first in option order, and across polls the
+/// earlier poll's answer is already final. A valid reaction seen at the first poll after the
+/// deadline still answers.
 #[must_use]
 pub fn evaluate(
     record: &DecisionRecord,
@@ -264,25 +293,28 @@ pub fn evaluate(
     if !record.waiting() {
         return PollOutcome::Final;
     }
-    let mut answered = Vec::new();
-    for (index, option) in record.options.iter().enumerate() {
-        let user = reactions
+    for (emoji, users) in reactions {
+        let Some(index) = record
+            .options
             .iter()
-            .filter(|(emoji, _)| *emoji == option.emoji)
-            .flat_map(|(_, users)| users)
-            .find(|user| record.allowed_user_ids.contains(user));
-        if let Some(user) = user {
-            answered.push((index, user.clone()));
+            .position(|option| option.emoji == *emoji)
+        else {
+            continue;
+        };
+        if let Some(user) = users
+            .iter()
+            .find(|user| record.allowed_user_ids.contains(user))
+        {
+            return PollOutcome::Answered {
+                index,
+                user_id: user.clone(),
+            };
         }
     }
-    match answered.len() {
-        1 => {
-            let (index, user_id) = answered.remove(0);
-            PollOutcome::Answered { index, user_id }
-        }
-        _ if now >= record.deadline => PollOutcome::TimedOut,
-        0 => PollOutcome::NoAnswer,
-        _ => PollOutcome::Ambiguous,
+    if now >= record.deadline {
+        PollOutcome::TimedOut
+    } else {
+        PollOutcome::NoAnswer
     }
 }
 
@@ -338,12 +370,12 @@ pub fn request_content(record: &DecisionRecord, question: &str, korean: bool) ->
     let on_timeout = timeout_text(record.on_timeout, korean);
     if korean {
         format!(
-            "❓ **Aigent Hive 결정 요청**\n루프: `{}` · 결정: `{}`\n질문: {excerpt}\n\n{options}\n\n이 메시지에 반응 하나로 답하세요. 채널 메시지는 답으로 읽지 않습니다.\n제한 시간: {minutes}분 · 응답 없으면: {on_timeout}",
+            "❓ **Aigent Hive 결정 요청**\n루프: `{}` · 결정: `{}`\n질문: {excerpt}\n\n{options}\n\n이 메시지에 미리 붙은 반응 하나를 눌러 답하세요. 채널 메시지는 답으로 읽지 않습니다.\n제한 시간: {minutes}분 · 응답 없으면: {on_timeout}",
             record.loop_id, record.decision_id
         )
     } else {
         format!(
-            "❓ **Aigent Hive decision request**\nloop: `{}` · decision: `{}`\nquestion: {excerpt}\n\n{options}\n\nAnswer with one reaction on this message. Channel messages are not read as answers.\ntime limit: {minutes} min · with no answer: {on_timeout}",
+            "❓ **Aigent Hive decision request**\nloop: `{}` · decision: `{}`\nquestion: {excerpt}\n\n{options}\n\nAnswer by tapping one of the reactions already on this message. Channel messages are not read as answers.\ntime limit: {minutes} min · with no answer: {on_timeout}",
             record.loop_id, record.decision_id
         )
     }
@@ -439,7 +471,10 @@ mod tests {
                 &[react(APPROVE_EMOJI, &[USER]), react(REJECT_EMOJI, &[USER])],
                 200
             ),
-            PollOutcome::Ambiguous
+            PollOutcome::Answered {
+                index: 0,
+                user_id: USER.into()
+            }
         );
     }
 
@@ -471,9 +506,19 @@ mod tests {
 
     #[test]
     fn labels_use_keycaps_and_channel_settings_are_checked() {
+        let yes_no = reaction_options(&[]);
+        assert_eq!(
+            yes_no.iter().map(|o| o.emoji.as_str()).collect::<Vec<_>>(),
+            [APPROVE_EMOJI, REJECT_EMOJI]
+        );
         let options = reaction_options(&["small".into(), "medium".into(), "large".into()]);
         assert_eq!(options[2].emoji, "3\u{fe0f}\u{20e3}");
         assert!(validate_point_options(&["only".into()]).is_err());
+        let ten: Vec<String> = (1..=10).map(|n| format!("option {n}")).collect();
+        assert!(validate_point_options(&ten).is_ok());
+        assert_eq!(reaction_options(&ten)[9].emoji, "\u{1f51f}");
+        let eleven: Vec<String> = (1..=11).map(|n| format!("option {n}")).collect();
+        assert!(validate_point_options(&eleven).is_err());
         let mut channel = DecisionChannel {
             bot_token_env: "HIVE_DISCORD_BOT_TOKEN".into(),
             channel_id: "333333333333333333".into(),
@@ -497,7 +542,7 @@ mod tests {
     fn request_text_marks_the_reaction_rule_and_bounds_the_question() {
         let record = record();
         let text = request_content(&record, &"x".repeat(1000), true);
-        assert!(text.contains("반응 하나로 답하세요"), "{text}");
+        assert!(text.contains("미리 붙은 반응 하나를 눌러"), "{text}");
         assert!(text.contains("제한 시간: 30분"), "{text}");
         assert!(text.chars().count() < 600);
     }

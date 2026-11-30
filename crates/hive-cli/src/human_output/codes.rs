@@ -127,7 +127,6 @@ pub(super) const CODES: &[(&str, &str, &str)] = &[
     ("hive.loop-decision-asked", "결정 요청을 Discord에 올렸습니다. 그 메시지의 반응만 답으로 받습니다.", "Decision request posted to Discord. Only a reaction on that message answers it."),
     ("hive.loop-decision-already-asked", "이미 올린 결정 요청이라 새 메시지를 보내지 않았습니다.", "This decision was already asked. No new message was sent."),
     ("hive.loop-decision-waiting", "아직 허용된 사용자의 반응이 없습니다. 다음 반복에서 다시 확인하세요.", "No reaction from an allowed user yet. Check again on the next iteration."),
-    ("hive.loop-decision-ambiguous", "허용된 사용자가 선택지를 둘 이상 골라 반응 하나만 남기를 기다립니다.", "An allowed user picked more than one option. Waiting for a single reaction."),
     ("hive.loop-decision-answered", "허용된 사용자의 반응으로 결정했습니다. 이후 반응은 무시합니다.", "Decided by an allowed user's reaction. Later reactions are ignored."),
     ("hive.loop-decision-final", "이미 결정된 요청입니다. Discord를 호출하지 않았습니다.", "This decision is already final. Discord was not called."),
     ("hive.loop-decision-loop-stopped", "루프가 이미 멈춰 Discord를 호출하지 않았습니다.", "The loop already stopped, so Discord was not called."),
