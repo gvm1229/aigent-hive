@@ -95,6 +95,7 @@ pub(super) const ACTIONS: &[(&str, &str, &str)] = &[
     ("RollbackKoreanPack", "한국어 규칙 되돌림 완료", "Korean rules rolled back"),
     ("InspectDiscordInbound", "Discord 요청 수신 설정 확인 완료", "Discord inbound settings inspected"),
     ("TestDiscordWebhook", "Discord 알림 시험 처리 완료", "Discord notification test processed"),
+    ("CheckDiscordBot", "Discord 봇 토큰 형식 확인 완료", "Discord bot token format checked"),
     ("DeveloperReport", "문제 보고 자료 처리 완료", "Problem report processed"),
     ("PreviewDeveloperReport", "문제 보고 자료 미리보기 완료", "Problem report previewed"),
     ("CollectDeveloperReport", "문제 보고 자료 수집 완료", "Problem report collected"),

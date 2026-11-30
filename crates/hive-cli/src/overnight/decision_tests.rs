@@ -1,0 +1,550 @@
+//! OV170-005 decision requests against a fake Discord. No test reaches the network.
+
+use super::decision::{answer_with, ask_with};
+use super::execute;
+use crate::discord::bot::{BotError, DiscordBot};
+use crate::run::PinnedTarget;
+use serde_json::{json, Value};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+const USER: &str = "111111111111111111";
+const OTHER: &str = "222222222222222222";
+const BOT: &str = "999999999999999999";
+const CHANNEL: &str = "333333333333333333";
+const APPROVE: &str = "\u{2705}";
+const REJECT: &str = "\u{274c}";
+
+#[derive(Default)]
+struct Message {
+    channel: String,
+    content: String,
+    reactions: BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Default)]
+struct Discord {
+    next_id: u64,
+    messages: BTreeMap<String, Message>,
+    /// Plain channel messages people typed. The bot has no call that reads them.
+    channel_text: Vec<(String, String)>,
+    calls: Vec<String>,
+    down: bool,
+    /// The bot's own user id, as a real token would encode it; empty means `BOT`.
+    bot_id: String,
+}
+
+#[derive(Clone, Default)]
+struct Fake(Rc<RefCell<Discord>>);
+
+impl Fake {
+    fn react(&self, message: &str, emoji: &str, user: &str) {
+        self.0
+            .borrow_mut()
+            .messages
+            .get_mut(message)
+            .unwrap()
+            .reactions
+            .entry(emoji.to_owned())
+            .or_default()
+            .push(user.to_owned());
+    }
+
+    fn calls(&self) -> Vec<String> {
+        self.0.borrow().calls.clone()
+    }
+
+    fn content(&self, message: &str) -> String {
+        self.0.borrow().messages[message].content.clone()
+    }
+}
+
+impl DiscordBot for Fake {
+    fn bot_user_id(&self) -> Option<String> {
+        let id = self.0.borrow().bot_id.clone();
+        Some(if id.is_empty() { BOT.to_owned() } else { id })
+    }
+
+    fn create_message(&mut self, channel_id: &str, content: &str) -> Result<String, BotError> {
+        let mut discord = self.0.borrow_mut();
+        if discord.down {
+            return Err(BotError::Unavailable);
+        }
+        discord.next_id += 1;
+        let id = format!("{}", 500_000_000_000_000_000_u64 + discord.next_id);
+        discord.calls.push(format!("create:{channel_id}"));
+        discord.messages.insert(
+            id.clone(),
+            Message {
+                channel: channel_id.to_owned(),
+                content: content.to_owned(),
+                reactions: BTreeMap::new(),
+            },
+        );
+        Ok(id)
+    }
+
+    fn add_reaction(
+        &mut self,
+        channel_id: &str,
+        message_id: &str,
+        emoji: &str,
+    ) -> Result<(), BotError> {
+        let mut discord = self.0.borrow_mut();
+        discord.calls.push(format!("react:{message_id}"));
+        let message = discord
+            .messages
+            .get_mut(message_id)
+            .filter(|message| message.channel == channel_id)
+            .ok_or(BotError::Rejected(404))?;
+        message
+            .reactions
+            .entry(emoji.to_owned())
+            .or_default()
+            .push(BOT.to_owned());
+        Ok(())
+    }
+
+    fn reaction_users(
+        &mut self,
+        channel_id: &str,
+        message_id: &str,
+        emoji: &str,
+    ) -> Result<Vec<String>, BotError> {
+        let mut discord = self.0.borrow_mut();
+        if discord.down {
+            return Err(BotError::Unavailable);
+        }
+        discord.calls.push(format!("users:{message_id}"));
+        let message = discord
+            .messages
+            .get(message_id)
+            .filter(|message| message.channel == channel_id)
+            .ok_or(BotError::Rejected(404))?;
+        Ok(message.reactions.get(emoji).cloned().unwrap_or_default())
+    }
+
+    fn edit_message(
+        &mut self,
+        channel_id: &str,
+        message_id: &str,
+        content: &str,
+    ) -> Result<(), BotError> {
+        let mut discord = self.0.borrow_mut();
+        if discord.down {
+            return Err(BotError::Unavailable);
+        }
+        discord.calls.push(format!("edit:{message_id}"));
+        let message = discord
+            .messages
+            .get_mut(message_id)
+            .filter(|message| message.channel == channel_id)
+            .ok_or(BotError::Rejected(404))?;
+        message.content = content.to_owned();
+        Ok(())
+    }
+}
+
+struct Project {
+    root: tempfile::TempDir,
+    target: PathBuf,
+    user: PathBuf,
+}
+
+fn project(on_timeout: &str, roster: Option<&str>) -> Project {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().canonicalize().unwrap();
+    let target = base.join("project");
+    let user = base.join("user");
+    std::fs::create_dir_all(target.join(".hive")).unwrap();
+    std::fs::create_dir_all(user.join(".hive")).unwrap();
+    if let Some(roster) = roster {
+        std::fs::write(user.join(".hive/roster.toml"), roster).unwrap();
+    }
+    std::fs::write(base.join("goal.md"), "# Site\n\n- builds\n").unwrap();
+    let scorecard = json!({
+        "scorecard": {"items": [
+            {"id":"build","kind":"build","weight":0.7,"pass_threshold":1.0},
+            {"id":"review","kind":"critique","weight":0.3,"pass_threshold":0.8}]},
+        "budget": {"max_iterations":3,"max_wall_seconds":3600,"usage_floor_percent":10,
+            "plateau_iterations":2,"repeated_failure_limit":2},
+        "decision_points": [
+            {"id":"publish","question":"Publish the site?","irreversible":true},
+            {"id":"palette","question":"Which palette?","irreversible":false,
+             "options":["warm","cool","mono"]}],
+        "decision_channel": {"bot_token_env":"HIVE_TEST_OV170_005_UNSET_TOKEN",
+            "channel_id": CHANNEL, "allowed_user_ids": [USER],
+            "timeout_seconds": 600, "on_timeout": on_timeout},
+    });
+    std::fs::write(base.join("scorecard.json"), scorecard.to_string()).unwrap();
+    Project { root, target, user }
+}
+
+impl Project {
+    fn base(&self) -> PathBuf {
+        self.root.path().canonicalize().unwrap()
+    }
+
+    fn run(&self, values: &[&str]) -> Result<Value, String> {
+        let mut all: Vec<String> = values.iter().map(|value| (*value).to_owned()).collect();
+        for extra in [
+            "--target",
+            self.target.to_str().unwrap(),
+            "--user-root",
+            self.user.to_str().unwrap(),
+        ] {
+            all.push(extra.to_owned());
+        }
+        execute(&all)
+    }
+
+    fn start(&self, loop_id: &str) -> Value {
+        let base = self.base();
+        self.run(&[
+            "start",
+            "--goal",
+            base.join("goal.md").to_str().unwrap(),
+            "--scorecard",
+            base.join("scorecard.json").to_str().unwrap(),
+            "--loop",
+            loop_id,
+        ])
+        .unwrap()
+    }
+
+    fn pinned(&self) -> PinnedTarget {
+        PinnedTarget::open(&self.target).unwrap()
+    }
+
+    fn options<'a>(&'a self, loop_id: &'a str, decision: &'a str) -> Vec<(&'a str, &'a str)> {
+        vec![
+            ("--loop", loop_id),
+            ("--decision", decision),
+            ("--target", self.target.to_str().unwrap()),
+            ("--user-root", self.user.to_str().unwrap()),
+        ]
+    }
+
+    fn ask(&self, fake: &Fake, loop_id: &str, decision: &str, now: u64) -> Result<Value, String> {
+        let fake = fake.clone();
+        ask_with(
+            &self.pinned(),
+            &self.options(loop_id, decision),
+            now,
+            |_| Ok(fake),
+        )
+    }
+
+    fn answer(&self, fake: &Fake, loop_id: &str, decision: &str, now: u64) -> Value {
+        let fake = fake.clone();
+        answer_with(
+            &self.pinned(),
+            &self.options(loop_id, decision),
+            now,
+            |_| Ok(fake),
+        )
+        .unwrap()
+    }
+
+    fn file(&self, relative: &str) -> Option<String> {
+        std::fs::read_to_string(self.target.join(relative)).ok()
+    }
+}
+
+fn message_id(asked: &Value) -> String {
+    asked["data"]["decision"]["message_id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn answer_path_takes_the_first_allowed_reaction_and_ignores_later_ones() {
+    let project = project("independent-work", None);
+    project.start("site");
+    let fake = Fake::default();
+    let asked = project.ask(&fake, "site", "publish", 1000).unwrap();
+    assert_eq!(asked["code"], "hive.loop-decision-asked");
+    assert_eq!(asked["data"]["discord_calls"], 3);
+    let message = message_id(&asked);
+    let record = project
+        .file(".hive/loops/site/decisions/publish.json")
+        .unwrap();
+    let record: Value = serde_json::from_str(&record).unwrap();
+    // The record binds this message to exactly this loop and decision.
+    assert_eq!(record["message_id"], message);
+    assert_eq!(record["loop_id"], "site");
+    assert_eq!(record["decision_id"], "publish");
+    assert_eq!(record["reactions_added"], 2);
+    assert!(fake
+        .content(&message)
+        .contains("Answer with one reaction on this message"));
+
+    // Asking again posts nothing.
+    let again = project.ask(&fake, "site", "publish", 1001).unwrap();
+    assert_eq!(again["code"], "hive.loop-decision-already-asked");
+    assert_eq!(again["data"]["discord_calls"], 0);
+
+    // Only the bot's own reactions so far: nothing answers.
+    let waiting = project.answer(&fake, "site", "publish", 1100);
+    assert_eq!(waiting["code"], "hive.loop-decision-waiting");
+
+    fake.react(&message, APPROVE, USER);
+    let answered = project.answer(&fake, "site", "publish", 1200);
+    assert_eq!(answered["code"], "hive.loop-decision-answered");
+    assert_eq!(answered["data"]["decision"]["state"]["label"], "approve");
+    assert_eq!(answered["data"]["decision"]["state"]["user_id"], USER);
+    assert_eq!(answered["data"]["decision"]["message_edited"], true);
+    assert!(fake.content(&message).contains("Answered"));
+
+    // A second reaction after the answer changes nothing and calls Discord zero times.
+    fake.react(&message, REJECT, USER);
+    let before = fake.calls().len();
+    let later = project.answer(&fake, "site", "publish", 1300);
+    assert_eq!(later["code"], "hive.loop-decision-final");
+    assert_eq!(later["data"]["discord_calls"], 0);
+    assert_eq!(later["data"]["decision"]["state"]["label"], "approve");
+    assert_eq!(fake.calls().len(), before);
+    let status = project.run(&["status", "--loop", "site"]).unwrap();
+    assert_eq!(status["data"]["decisions"][0]["state"]["label"], "approve");
+}
+
+#[test]
+fn timeout_without_a_valid_reaction_takes_the_no_reply_path() {
+    // Independent work: the loop keeps running and the message says so.
+    let project_one = project("independent-work", None);
+    project_one.start("site");
+    let fake = Fake::default();
+    let message = message_id(&project_one.ask(&fake, "site", "palette", 1000).unwrap());
+    fake.react(&message, "3\u{fe0f}\u{20e3}", OTHER);
+    let early = project_one.answer(&fake, "site", "palette", 1599);
+    assert_eq!(early["code"], "hive.loop-decision-waiting");
+    assert_eq!(early["data"]["seconds_left"], 1);
+    let late = project_one.answer(&fake, "site", "palette", 1600);
+    assert_eq!(late["code"], "hive.loop-decision-timed-out");
+    assert_eq!(
+        late["data"]["decision"]["state"]["action"],
+        "independent-work"
+    );
+    assert_eq!(late["data"]["loop"]["status"]["status"], "running");
+    assert!(fake.content(&message).contains("No answer in time"));
+
+    // Pause: the loop stops for the decision, and nothing more goes to Discord.
+    let project_two = project("pause", None);
+    project_two.start("site");
+    let fake = Fake::default();
+    project_two.ask(&fake, "site", "publish", 1000).unwrap();
+    let paused = project_two.answer(&fake, "site", "publish", 2000);
+    assert_eq!(paused["code"], "hive.loop-decision-timed-out");
+    assert_eq!(
+        paused["data"]["loop"]["status"]["reason"],
+        "decision-unanswered"
+    );
+    let report = project_two.file(".hive/loops/site/report.md").unwrap();
+    assert!(report.contains("publish"), "{report}");
+    let before = fake.calls().len();
+    let refused = project_two.ask(&fake, "site", "palette", 2001).unwrap_err();
+    assert!(refused.contains("already stopped"), "{refused}");
+    assert_eq!(fake.calls().len(), before);
+}
+
+#[test]
+fn two_loops_asking_at_once_each_read_only_their_own_message() {
+    let project = project("independent-work", None);
+    project.start("alpha");
+    project.start("beta");
+    let fake = Fake::default();
+    let alpha = message_id(&project.ask(&fake, "alpha", "publish", 1000).unwrap());
+    let beta = message_id(&project.ask(&fake, "beta", "publish", 1000).unwrap());
+    assert_ne!(alpha, beta);
+
+    fake.react(&alpha, APPROVE, USER);
+    // Beta's request is still open although the same user answered alpha's.
+    let beta_waiting = project.answer(&fake, "beta", "publish", 1100);
+    assert_eq!(beta_waiting["code"], "hive.loop-decision-waiting");
+    for call in fake
+        .calls()
+        .iter()
+        .filter(|call| call.starts_with("users:"))
+    {
+        assert_eq!(call, &format!("users:{beta}"));
+    }
+    fake.react(&beta, REJECT, USER);
+    let alpha_answer = project.answer(&fake, "alpha", "publish", 1200);
+    let beta_answer = project.answer(&fake, "beta", "publish", 1200);
+    assert_eq!(
+        alpha_answer["data"]["decision"]["state"]["label"],
+        "approve"
+    );
+    assert_eq!(beta_answer["data"]["decision"]["state"]["label"], "reject");
+    assert_eq!(alpha_answer["data"]["decision"]["loop_id"], "alpha");
+    assert_eq!(beta_answer["data"]["decision"]["loop_id"], "beta");
+}
+
+#[test]
+fn channel_messages_and_other_users_never_answer() {
+    let project = project("independent-work", None);
+    project.start("site");
+    let fake = Fake::default();
+    let message = message_id(&project.ask(&fake, "site", "palette", 1000).unwrap());
+    fake.0.borrow_mut().channel_text.extend([
+        (USER.to_owned(), "warm".to_owned()),
+        (USER.to_owned(), "1".to_owned()),
+    ]);
+    fake.react(&message, "1\u{fe0f}\u{20e3}", OTHER);
+    fake.react(&message, "👍", USER);
+    let waiting = project.answer(&fake, "site", "palette", 1100);
+    assert_eq!(waiting["code"], "hive.loop-decision-waiting");
+    // Every read was a reaction list of this message; there is no channel read at all.
+    assert!(fake
+        .calls()
+        .iter()
+        .filter(|call| !call.starts_with("create:") && !call.starts_with("react:"))
+        .all(|call| call == &format!("users:{message}")));
+    // Two options from the allowed user before the first poll: wait for a single one.
+    fake.react(&message, "1\u{fe0f}\u{20e3}", USER);
+    fake.react(&message, "2\u{fe0f}\u{20e3}", USER);
+    let ambiguous = project.answer(&fake, "site", "palette", 1200);
+    assert_eq!(ambiguous["code"], "hive.loop-decision-ambiguous");
+}
+
+#[test]
+fn discord_outage_waits_before_the_deadline_and_times_out_after_it() {
+    let project = project("independent-work", None);
+    project.start("site");
+    let fake = Fake::default();
+    project.ask(&fake, "site", "publish", 1000).unwrap();
+    fake.0.borrow_mut().down = true;
+    let early = project.answer(&fake, "site", "publish", 1100);
+    assert_eq!(early["code"], "hive.loop-decision-unreachable");
+    assert_eq!(early["data"]["decision"]["state"]["state"], "waiting");
+    let late = project.answer(&fake, "site", "publish", 1600);
+    assert_eq!(late["code"], "hive.loop-decision-timed-out");
+    assert_eq!(late["data"]["decision"]["message_edited"], false);
+    // A settings mistake that lists the bot itself is refused before anything is posted.
+    let mistaken = Fake::default();
+    mistaken.0.borrow_mut().bot_id = USER.to_owned();
+    let refused = project.ask(&mistaken, "site", "palette", 1700).unwrap_err();
+    assert!(refused.contains("includes the bot itself"), "{refused}");
+    assert_eq!(mistaken.calls().len(), 0);
+    // The real bot needs its token; without one nothing is sent and the value is never shown.
+    let refused = project
+        .run(&["ask", "--loop", "site", "--decision", "palette"])
+        .unwrap_err();
+    assert!(refused.contains("is not set"), "{refused}");
+    assert!(project
+        .file(".hive/loops/site/decisions/palette.json")
+        .is_none());
+}
+
+fn record(project: &Project, name: &str, event: &Value) -> Result<Value, String> {
+    let path = project.base().join(format!("{name}.json"));
+    std::fs::write(&path, event.to_string()).unwrap();
+    project.run(&[
+        "record",
+        "--loop",
+        "site",
+        "--event",
+        path.to_str().unwrap(),
+    ])
+}
+
+#[test]
+fn a_denied_provider_gets_zero_loop_work() {
+    let project = project(
+        "independent-work",
+        Some("[providers.codex]\novernight = \"deny\"\n"),
+    );
+    let started = project.start("site");
+    assert_eq!(
+        started["data"]["continuation"]["overnight"]["codex"],
+        "deny"
+    );
+    assert_eq!(
+        started["data"]["continuation"]["overnight"]["claude"],
+        "allow"
+    );
+    assert!(started["data"]["continuation"]["codex"]
+        .as_str()
+        .unwrap()
+        .contains("denied"));
+    let key = started["data"]["continuation"]["next_dedupe_key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let run_before = project.file(".hive/loops/site/run.json").unwrap();
+    let refused = record(
+        &project,
+        "codex",
+        &json!({"event":"continued","dedupe_key":key,"worker":"codex","now":0}),
+    )
+    .unwrap_err();
+    assert!(refused.contains("denied overnight work"), "{refused}");
+    assert_eq!(
+        project.file(".hive/loops/site/run.json").unwrap(),
+        run_before
+    );
+
+    let digest = format!("sha256:{}", "a".repeat(64));
+    for (name, event) in [
+        (
+            "1",
+            json!({"event":"continued","dedupe_key":key,"worker":"claude","now":0}),
+        ),
+        ("2", json!({"event":"planned","plan_digest":digest})),
+        (
+            "3",
+            json!({"event":"receipt","dedupe_key":key,"receipt_digest":digest,"changes_digest":digest}),
+        ),
+        ("4", json!({"event":"checked","scores":{"build":0.5}})),
+    ] {
+        record(&project, name, &event).unwrap();
+    }
+    let critique = record(
+        &project,
+        "5",
+        &json!({"event":"critiqued","critic":"codex","score":0.5,"severe":0}),
+    )
+    .unwrap_err();
+    assert!(critique.contains("denied overnight work"), "{critique}");
+    let run: Value =
+        serde_json::from_str(&project.file(".hive/loops/site/run.json").unwrap()).unwrap();
+    assert_eq!(run["iterations"].as_array().unwrap().len(), 1);
+    assert_eq!(run["iterations"][0]["worker"], "claude");
+    assert_eq!(run["iterations"][0]["phase"], "checked");
+}
+
+#[test]
+fn no_continuation_after_the_schedule_expires() {
+    let project = project("independent-work", None);
+    let started = project.start("site");
+    let key = started["data"]["continuation"]["next_dedupe_key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // Rewind the start by more than the wall budget: the schedule has expired.
+    let path = project.target.join(".hive/loops/site/run.json");
+    let mut run: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    run["started_at"] = json!(1);
+    std::fs::write(&path, run.to_string()).unwrap();
+    let refused = record(
+        &project,
+        "late",
+        &json!({"event":"continued","dedupe_key":key,"worker":"claude","now":0}),
+    )
+    .unwrap_err();
+    assert!(refused.contains("time budget spent"), "{refused}");
+    let after: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(after["iterations"].as_array().unwrap().len(), 0);
+    let guidance = &started["data"]["continuation"]["schedule_limits"];
+    assert!(guidance["claude"]
+        .as_str()
+        .unwrap()
+        .contains("never extends"));
+    assert!(guidance["codex"]
+        .as_str()
+        .unwrap()
+        .contains("no schedule support"));
+}

@@ -5,12 +5,17 @@
 //! `/loop` or scheduled tasks inside the interactive host, and Codex runs as an official
 //! non-interactive worker through a host-owned handler. Antigravity and Gemini are never
 //! loop workers (Google's Antigravity terms). Each exit writes a morning report.
+mod decision;
+#[cfg(test)]
+mod decision_tests;
+
 use crate::run::{parse_options, read_explicit_file, required, FileSnapshot, PinnedTarget};
 use hive_core::overnight::{
     cancel_proof, morning_report, recover, DecisionPoint, LoopBudget, LoopEvent, LoopGoal,
     LoopInput, LoopRun, LoopStatus, Scorecard, CANCEL_RECEIPT, OVERNIGHT_SCHEMA_VERSION,
     WORKER_RECEIPT,
 };
+use hive_core::roster::Roster;
 use hive_core::sha256_digest;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -35,6 +40,8 @@ USAGE:
     hive loop status --loop <id> [--receipts <dir>] --target <dir> [--output json]
     hive loop record --loop <id> --event <event.json> [--user-root <dir>] --target <dir> [--output json]
     hive loop stop --loop <id> [--cancel-receipt <host-receipt.json>] --target <dir> [--output json]
+    hive loop ask --loop <id> --decision <id> --target <dir> [--output json]
+    hive loop answer --loop <id> --decision <id> --target <dir> [--output json]
 
 scorecard.json holds {\"scorecard\":{\"items\":[...]},\"budget\":{...},\"decision_points\":[...]}.
 An event is one host report: continued, planned, receipt, receipt-missing, checked, critiqued,
@@ -42,6 +49,13 @@ or {\"event\":\"judge\",\"remaining_percent\":N,\"irreversible_next\":\"<decisio
 Hive reads its own clock and the measured usage (Aither) itself; a host receipt must carry the
 fingerprint that status shows for the iteration in flight.
 The loop commits only to loop/<id>; push, merge and release need a person.
+
+Decision requests (needs \"decision_channel\" in scorecard.json): ask posts one Discord
+message per decision with one reaction per option; answer polls only that message. Only a
+reaction by an allowed user answers; channel messages are ignored and the first valid answer
+is final. With no answer by the deadline, the loop continues independent work or pauses.
+The bot token stays in the environment variable decision_channel names.
+A provider with overnight = \"deny\" in roster.toml [providers.<name>] gets no loop work.
 ";
 
 #[derive(Deserialize)]
@@ -51,6 +65,8 @@ struct ScorecardFile {
     budget: LoopBudget,
     #[serde(default)]
     decision_points: Vec<DecisionPoint>,
+    #[serde(default)]
+    decision_channel: Option<hive_core::overnight_decision::DecisionChannel>,
 }
 
 #[derive(Deserialize)]
@@ -82,7 +98,7 @@ fn now() -> u64 {
 pub(crate) fn handles(arguments: &[String]) -> bool {
     matches!(
         arguments.first().map(String::as_str),
-        Some("start" | "status" | "record" | "stop")
+        Some("start" | "status" | "record" | "stop" | "ask" | "answer")
     )
 }
 
@@ -118,6 +134,7 @@ fn execute(arguments: &[String]) -> Result<Value, String> {
             "--receipts",
             "--cancel-receipt",
             "--user-root",
+            "--decision",
         ],
     )
     .map_err(|error| error.message().to_owned())?;
@@ -130,7 +147,9 @@ fn execute(arguments: &[String]) -> Result<Value, String> {
         "status" => status(&target, &options),
         "record" => record(&target, &options),
         "stop" => stop(&target, &options),
-        _ => Err("loop requires start, status, record or stop".to_owned()),
+        "ask" => decision::ask(&target, &options),
+        "answer" => decision::answer(&target, &options),
+        _ => Err("loop requires start, status, record, stop, ask or answer".to_owned()),
     }
 }
 
@@ -228,11 +247,27 @@ fn receipt_template(run: &LoopRun, kind: &str) -> Value {
     }
 }
 
-fn guidance(run: &LoopRun) -> Value {
+/// Overnight policy per provider from `roster.toml` (OV170-005). Loading fails closed.
+fn roster(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Roster, String> {
+    let user = option(options, "--user-root")
+        .map(PathBuf::from)
+        .or_else(|| crate::user_install::resolve_user_root_path().ok());
+    let project = target.requested_path();
+    Roster::load(user.as_deref().unwrap_or(project), project)
+}
+
+fn guidance(run: &LoopRun, roster: &Roster) -> Value {
+    let claude = roster.overnight_allowed("claude");
+    let codex = roster.overnight_allowed("codex");
     json!({
         "worker_receipt": receipt_template(run, WORKER_RECEIPT),
-        "claude": format!("In the interactive Claude host, continue with the official /loop or a scheduled task. Each iteration: read `hive loop status --loop {id}`, plan, record events with `hive loop record`, and stop when status is stopped.", id = run.loop_id),
-        "codex": "A host-owned handler runs `codex exec` with the plan envelope and records the receipt with `hive loop record`.",
+        "claude": if claude { format!("In the interactive Claude host, continue with the official /loop or a scheduled task. Each iteration: read `hive loop status --loop {id}`, plan, record events with `hive loop record`, poll waiting decisions with `hive loop answer`, and stop when status is stopped.", id = run.loop_id) } else { "Claude is denied overnight work by roster.toml; do not schedule or continue it.".to_owned() },
+        "codex": if codex { "A host-owned handler runs `codex exec` with the plan envelope and records the receipt with `hive loop record`." } else { "Codex is denied overnight work by roster.toml; no envelope is prepared for it." },
+        "overnight": {"claude": if claude { "allow" } else { "deny" }, "codex": if codex { "allow" } else { "deny" }},
+        "schedule_limits": {
+            "claude": "Claude's /loop and session scheduled tasks run only while the interactive Claude session stays open; idle rules and expiry follow the installed Claude Code version's documentation. Hive never extends, recreates or restarts an expired or closed schedule.",
+            "codex": "Codex CLI has no verified built-in schedule; Hive claims no schedule support for it. Only a host-owned handler starts a Codex worker.",
+        },
         "next_dedupe_key": run.next_dedupe_key(),
         "branch": run.branch,
         "launched_processes": 0,
@@ -249,6 +284,7 @@ fn start(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, Strin
                 .to_owned(),
         );
     }
+    let roster = roster(target, options)?;
     let goal_bytes = read_file(option(options, "--goal").ok_or("--goal is required")?)?;
     let goal_text =
         String::from_utf8(goal_bytes.clone()).map_err(|_| "goal document must be UTF-8")?;
@@ -285,6 +321,7 @@ fn start(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, Strin
         scorecard: file.scorecard,
         budget: file.budget,
         decision_points: file.decision_points,
+        decision_channel: file.decision_channel,
     };
     let run = LoopRun::start(&loop_id, &input, now())?;
     let input_path = loop_path(&loop_id, "input.json");
@@ -313,13 +350,14 @@ fn start(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, Strin
     Ok(
         json!({"schema_version":1,"action":"OvernightLoop","status":"success","exit_code":0,
         "code":"hive.loop-started","message":"overnight loop prepared; the host continues it",
-        "data":{"loop":run,"continuation":guidance(&run),"report":report}}),
+        "data":{"loop":run,"continuation":guidance(&run, &roster),"report":report}}),
     )
 }
 
 fn status(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, String> {
     let loop_id = option(options, "--loop").ok_or("--loop is required")?;
     let (input, run, _) = load(target, loop_id)?;
+    let roster = roster(target, options)?;
     // OV170-042: a receipt counts only when its content matches the run record; a file name
     // or a file's mere presence proves nothing.
     let mut receipts = BTreeSet::new();
@@ -363,7 +401,8 @@ fn status(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, Stri
         "data":{"loop":run,"recovery":recovery,"rejected_receipts":rejected,
             "budget":{"elapsed_seconds":elapsed,"max_wall_seconds":input.budget.max_wall_seconds,
                 "exceeded":exceeded},
-            "continuation":guidance(&run),"report":report}}),
+            "decisions":decision::records(target, &run, &input),
+            "continuation":guidance(&run, &roster),"report":report}}),
     )
 }
 
@@ -391,6 +430,21 @@ fn record(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, Stri
     } else {
         let mut event: LoopEvent =
             serde_json::from_value(raw).map_err(|error| format!("invalid event: {error}"))?;
+        // OV170-005: a provider with overnight = "deny" gets no iteration and no critique.
+        let provider = match &event {
+            LoopEvent::Continued { worker, .. } => Some(*worker),
+            LoopEvent::Critiqued { critic, .. } => Some(*critic),
+            _ => None,
+        };
+        if let Some(provider) = provider {
+            if !roster(target, options)?.overnight_allowed(provider.as_str()) {
+                return Err(format!(
+                    "{} is denied overnight work (roster.toml [providers.{}] overnight = \"deny\"); nothing was prepared for it",
+                    provider.as_str(),
+                    provider.as_str()
+                ));
+            }
+        }
         // OV170-042: Hive's clock decides the time budget, not the host's report.
         if let LoopEvent::Continued { now: reported, .. } = &mut event {
             *reported = now();
