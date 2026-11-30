@@ -289,7 +289,15 @@ pub(super) fn question_title(id: &str, korean: bool) -> &'static str {
         "usage-midway-failure" => ("실행 중 조회 실패", "During work: failed check"),
         "codexbar-fallback" => ("CodexBar 대체 조회", "CodexBar fallback"),
         "discord-enabled" => ("Discord 알림", "Discord notices"),
-        "discord-channel" => ("Discord 알림 채널", "Discord alert channel"),
+        "discord-layout" => ("Discord 채널 배치", "Discord channel layout"),
+        "discord-channel" => ("Discord 기본 채널", "Discord default channel"),
+        "discord-review" => ("Discord 채널 확인", "Discord channel check"),
+        "discord-channel-usage-guard" => {
+            ("Discord 사용량 보호 채널", "Discord usage-guard channel")
+        }
+        "discord-channel-loop" => ("Discord 반복 작업 채널", "Discord loop channel"),
+        "discord-channel-decision" => ("Discord 결정 질문 채널", "Discord decision channel"),
+        "discord-channel-mediation" => ("Discord 팀 중재 채널", "Discord mediation channel"),
         "discord-privacy" => ("Discord 공개 범위", "Discord privacy"),
         "discord-fields" => ("Discord 항목", "Discord fields"),
         "monitor-popup" => ("중단 알림(Discord)", "Interruption notice (Discord)"),

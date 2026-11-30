@@ -154,6 +154,10 @@ struct Project {
 }
 
 fn project(on_timeout: &str, roster: Option<&str>) -> Project {
+    project_with(on_timeout, roster, Some(CHANNEL))
+}
+
+fn project_with(on_timeout: &str, roster: Option<&str>, channel: Option<&str>) -> Project {
     let root = tempfile::tempdir().unwrap();
     let base = root.path().canonicalize().unwrap();
     let target = base.join("project");
@@ -180,6 +184,16 @@ fn project(on_timeout: &str, roster: Option<&str>) -> Project {
             "channel_id": CHANNEL, "allowed_user_ids": [USER],
             "timeout_seconds": 600, "on_timeout": on_timeout},
     });
+    let mut scorecard = scorecard;
+    match channel {
+        Some(channel) => scorecard["decision_channel"]["channel_id"] = json!(channel),
+        None => {
+            scorecard["decision_channel"]
+                .as_object_mut()
+                .unwrap()
+                .remove("channel_id");
+        }
+    }
     std::fs::write(base.join("scorecard.json"), scorecard.to_string()).unwrap();
     Project { root, target, user }
 }
@@ -625,4 +639,93 @@ fn no_continuation_after_the_schedule_expires() {
         .as_str()
         .unwrap()
         .contains("no schedule support"));
+}
+
+/// The user's saved Discord layout, as `hive setup` writes it (OV170-060).
+fn save_discord(project: &Project, discord: &str) {
+    let config = project.user.join(".hive/config");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(
+        config.join("user-setup.yml"),
+        format!(
+            "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\n  backend: markdown\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n  - codex\nskills:\n  mode: all\nupdate_check:\n  enabled: false\nusage_guard:\n  enabled: true\n  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n  project_overrides: {{}}\n  discord:\n    enabled: true\n{discord}    request_privacy: summary\n    message_fields:\n      - project\n"
+        ),
+    )
+    .unwrap();
+}
+
+fn asked_channel(asked: &Value) -> &str {
+    asked["data"]["decision"]["channel_id"].as_str().unwrap()
+}
+
+#[test]
+fn a_loop_without_its_own_channel_uses_the_saved_decision_route() {
+    const DEFAULT: &str = "100000000000000001";
+    const DECISIONS: &str = "400000000000000004";
+    // One channel for everything.
+    let single = project_with("independent-work", None, None);
+    single.start("site");
+    save_discord(&single, &format!("    default_channel_id: '{DEFAULT}'\n"));
+    let fake = Fake::default();
+    let asked = single.ask(&fake, "site", "publish", 1000).unwrap();
+    assert_eq!(asked_channel(&asked), DEFAULT);
+    assert_eq!(fake.calls()[0], format!("create:{DEFAULT}"));
+
+    // Decisions split out to their own channel; usage-guard alerts stay in the default.
+    let split = project_with("independent-work", None, None);
+    split.start("site");
+    save_discord(
+        &split,
+        &format!("    layout: split\n    default_channel_id: '{DEFAULT}'\n    category_channels:\n      decision: '{DECISIONS}'\n"),
+    );
+    let asked = split
+        .ask(&Fake::default(), "site", "publish", 1000)
+        .unwrap();
+    assert_eq!(asked_channel(&asked), DECISIONS);
+}
+
+#[test]
+fn a_loop_scorecard_channel_overrides_the_saved_route() {
+    let project = project("independent-work", None);
+    project.start("site");
+    save_discord(&project, "    default_channel_id: '100000000000000001'\n");
+    let fake = Fake::default();
+    let asked = project.ask(&fake, "site", "publish", 1000).unwrap();
+    assert_eq!(asked_channel(&asked), CHANNEL);
+    assert_eq!(fake.calls()[0], format!("create:{CHANNEL}"));
+}
+
+#[test]
+fn no_channel_anywhere_is_not_configured_without_any_discord_call() {
+    let project = project_with("independent-work", None, None);
+    project.start("site");
+    let outcome = ask_with(
+        &project.pinned(),
+        &project.options("site", "publish"),
+        1000,
+        |_| -> Result<Fake, BotError> { panic!("Discord must not be reached") },
+    )
+    .unwrap();
+    assert_eq!(outcome["code"], "hive.loop-decision-channel-not-configured");
+    assert_eq!(outcome["data"]["outcome"], "channel-not-configured");
+    assert_eq!(outcome["data"]["discord_calls"], 0);
+    assert!(project
+        .file(".hive/loops/site/decisions/publish.json")
+        .is_none());
+    // Discord switched off hides a saved channel too.
+    save_discord(&project, "    default_channel_id: '100000000000000001'\n");
+    let config = project.user.join(".hive/config/user-setup.yml");
+    let off = std::fs::read_to_string(&config).unwrap().replace(
+        "  discord:\n    enabled: true\n    default_channel_id: '100000000000000001'\n",
+        "  discord:\n    enabled: false\n",
+    );
+    std::fs::write(&config, off).unwrap();
+    let outcome = ask_with(
+        &project.pinned(),
+        &project.options("site", "publish"),
+        1000,
+        |_| -> Result<Fake, BotError> { panic!("Discord must not be reached") },
+    )
+    .unwrap();
+    assert_eq!(outcome["code"], "hive.loop-decision-channel-not-configured");
 }

@@ -11,7 +11,7 @@
    - `Execute`가 `C:\Windows\System32\conhost.exe`, `Arguments`가 `--headless "…\hive-0.17.0-….exe" usage monitor run --user-root "…" --output json`이면 통과
    - `powershell.exe`가 남아 있으면 실패. `hive usage monitor status --user-root $HOME --output json`의 `upgrade` 기록 첨부
 3. 로그아웃 뒤 다시 로그인하거나 `Start-ScheduledTask`로 작업 시작. 검은 콘솔 창·Windows Terminal 창이 잠깐이라도 보이면 실패(화면 녹화 권장)
-4. Discord 연결: 봇 하나 준비(Developer Portal → New Application → Bot → Reset Token, OAuth2 URL 범위 `bot`·권한 View Channel·Send Messages·Add Reactions·Read Message History로 서버 초대). 사용자가 직접 고정 이름의 사용자 환경 변수 `HIVE_DISCORD_BOT_TOKEN`에 토큰 저장. 그 뒤 `hive setup --scope user --section notifications`에서 Discord 사용량 알림 켜기와 채널 ID 입력(변수 이름 질문 없음). `hive discord bot-check`로 형식만 확인. 토큰 값의 에이전트 읽기·출력 금지
+4. Discord 연결: 봇 하나 준비(Developer Portal → New Application → Bot → Reset Token, OAuth2 URL 범위 `bot`·권한 View Channel·Send Messages·Add Reactions·Read Message History로 서버 초대). 사용자가 직접 고정 이름의 사용자 환경 변수 `HIVE_DISCORD_BOT_TOKEN`에 토큰 저장. 그 뒤 `hive setup --scope user --section notifications`에서 Discord 알림 켜기, 채널 배치 선택("모든 Hive Discord 메시지를 한 채널로" 또는 "메시지 종류마다 채널 고르기"). 봇이 볼 수 있는 채널이 `#이름 (서버)` 목록으로 나옴. 유지관리자 예: 기본 채널 `#sessions` 선택, 사용량 보호 알림에서 `#usage-guard` 선택, 나머지 세 종류는 "기본 채널" 그대로, 요약 `usage-guard alerts → #usage-guard`·`everything else → #sessions` 확인(변수 이름 질문 없음, ID 직접 입력 없음). 목록이 안 나오면 한 줄 안내 뒤 채널 ID 입력. `hive discord test --category usage-guard`로 사용량 보호 알림이 가는 채널 확인. `hive discord bot-check`로 형식만 확인. 토큰 값의 에이전트 읽기·출력 금지
 5. 새 환경 변수를 예약 작업이 읽도록 로그아웃·로그인 한 번
 
 ## 발동 확인
