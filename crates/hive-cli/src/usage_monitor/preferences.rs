@@ -52,7 +52,11 @@ pub(super) fn load(root: &PinnedTarget) -> Result<Preferences, AdapterError> {
             .unwrap_or(config.usage_guard.policy.is_none()),
         alert: super::alert::Settings {
             discord_enabled: config.usage_guard.discord.enabled,
-            channel_id: config.usage_guard.discord.channel_id.clone(),
+            channel_id: config
+                .usage_guard
+                .discord
+                .channel_for(crate::user_setup::DiscordCategory::UsageGuard)
+                .map(str::to_owned),
             korean: config.interface_language == crate::user_setup::InterfaceLanguage::Ko,
         },
     };

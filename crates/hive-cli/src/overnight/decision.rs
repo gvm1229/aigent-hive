@@ -96,6 +96,23 @@ fn context(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Context, S
     })
 }
 
+/// The channel a new request goes to (OV170-060): the loop's own `decision_channel.channel_id`
+/// when the scorecard sets one, otherwise the user's saved `decision` route (its own channel when
+/// split out, else the default channel; only while the one Discord switch is on). `None` means
+/// `channel-not-configured`: Discord is never called.
+fn request_channel(channel: &DecisionChannel, options: &[(&str, &str)]) -> Option<String> {
+    if let Some(own) = &channel.channel_id {
+        return Some(own.clone());
+    }
+    let user_root = option(options, "--user-root")
+        .map(PathBuf::from)
+        .or_else(|| crate::user_install::resolve_user_root_path().ok())?;
+    crate::discord::saved_routes(&user_root)
+        .ok()?
+        .active_channel(crate::discord::DiscordCategory::Decision)
+        .map(str::to_owned)
+}
+
 fn bot_message(error: BotError) -> String {
     match error {
         BotError::MissingToken => {
@@ -143,6 +160,15 @@ pub(super) fn ask_with<B: DiscordBot>(
             "overnight loop {loop_id} already stopped; no decision request is sent"
         ));
     }
+    let Some(channel_id) = request_channel(&context.channel, options) else {
+        return Ok(
+            json!({"schema_version":1,"action":"OvernightLoop","status":"not-configured",
+            "exit_code":0,"code":"hive.loop-decision-channel-not-configured",
+            "message":"no Discord channel for this decision: the scorecard sets no decision_channel.channel_id and no Discord channel is saved for decisions; Discord was not called",
+            "data":{"outcome":"channel-not-configured","discord_calls":0,
+                "next":"hive setup --scope user --section notifications"}}),
+        );
+    };
     let mut bot = connect(DISCORD_BOT_TOKEN_ENV).map_err(bot_message)?;
     if bot
         .bot_user_id()
@@ -156,7 +182,7 @@ pub(super) fn ask_with<B: DiscordBot>(
         schema_version: DECISION_RECORD_SCHEMA_VERSION,
         loop_id: loop_id.clone(),
         decision_id: context.point.id.clone(),
-        channel_id: context.channel.channel_id.clone(),
+        channel_id,
         message_id: String::new(),
         options: reaction_options(&context.point.options),
         allowed_user_ids: context.channel.allowed_user_ids.clone(),

@@ -292,23 +292,110 @@ pub(crate) struct SkillPreferences {
 pub(crate) struct DiscordGuardPreferences {
     #[serde(default)]
     pub(crate) enabled: bool,
-    /// Channel that receives usage-guard alerts from the one Hive bot. A plain ID, not a secret;
-    /// the bot token is always read from `HIVE_DISCORD_BOT_TOKEN`.
+    /// One channel for every Hive Discord message, or a channel chosen for each category.
+    #[serde(default)]
+    pub(crate) layout: DiscordLayout,
+    /// Channel for every category without its own channel. A plain ID, not a secret; the one
+    /// bot's token is always read from `HIVE_DISCORD_BOT_TOKEN`. The pre-0.17.0 single
+    /// `channel_id` key moves here on read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) channel_id: Option<String>,
+    pub(crate) default_channel_id: Option<String>,
+    /// Own channel ID per category, only with the `split` layout. A category without an entry
+    /// uses the default channel, so which categories are split out is exactly this map's keys.
+    /// Always written (possibly empty) so setup can store one category's answer at
+    /// `/usage_guard/discord/category_channels/<category>`.
+    #[serde(default)]
+    pub(crate) category_channels: BTreeMap<DiscordCategory, String>,
     #[serde(default)]
     pub(crate) request_privacy: DiscordRequestPrivacy,
     #[serde(default = "default_discord_message_fields")]
     pub(crate) message_fields: Vec<DiscordMessageField>,
 }
 
+impl DiscordGuardPreferences {
+    /// The saved channel for one category: its own channel with the `split` layout, else the
+    /// default channel. `None` means `channel-not-configured`. Ignores the enabled switch.
+    pub(crate) fn channel_for(&self, category: DiscordCategory) -> Option<&str> {
+        (self.layout == DiscordLayout::Split)
+            .then(|| self.category_channels.get(&category).map(String::as_str))
+            .flatten()
+            .or(self.default_channel_id.as_deref())
+    }
+}
+
 impl Default for DiscordGuardPreferences {
     fn default() -> Self {
         Self {
             enabled: false,
-            channel_id: None,
+            layout: DiscordLayout::Single,
+            default_channel_id: None,
+            category_channels: BTreeMap::new(),
             request_privacy: DiscordRequestPrivacy::Summary,
             message_fields: default_discord_message_fields(),
+        }
+    }
+}
+
+/// How Hive Discord messages spread over channels. The user chooses; Hive imposes nothing.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum DiscordLayout {
+    /// Every category goes to the default channel.
+    #[default]
+    Single,
+    /// Each category's chosen channel; a category without one uses the default channel.
+    Split,
+}
+
+/// The kinds of Hive Discord messages, each routable to its own channel. A new category is one
+/// variant here plus its entry in [`DiscordCategory::ALL`] (and its setup question).
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum DiscordCategory {
+    /// Usage-guard halt notices, missing-measurement warnings and usage-monitor alerts.
+    UsageGuard,
+    /// Overnight-loop status notifications.
+    Loop,
+    /// Decision questions answered by tapping an emoji reaction.
+    Decision,
+    /// `hive msg` team mediation notices.
+    Mediation,
+}
+
+impl DiscordCategory {
+    pub(crate) const ALL: [Self; 4] = [
+        Self::UsageGuard,
+        Self::Loop,
+        Self::Decision,
+        Self::Mediation,
+    ];
+
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::UsageGuard => "usage-guard",
+            Self::Loop => "loop",
+            Self::Decision => "decision",
+            Self::Mediation => "mediation",
+        }
+    }
+
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|category| category.as_str() == value)
+    }
+
+    /// Plain name shown in setup questions and the channel summary.
+    pub(crate) const fn label(self, korean: bool) -> &'static str {
+        match (self, korean) {
+            (Self::UsageGuard, true) => "사용량 보호 알림",
+            (Self::UsageGuard, false) => "usage-guard alerts",
+            (Self::Loop, true) => "반복 작업 알림",
+            (Self::Loop, false) => "loop notifications",
+            (Self::Decision, true) => "반응으로 답하는 결정 질문",
+            (Self::Decision, false) => "decision questions answered by reaction",
+            (Self::Mediation, true) => "팀 중재 알림",
+            (Self::Mediation, false) => "mediation notices",
         }
     }
 }
@@ -1981,6 +2068,7 @@ fn parse_and_validate_config_inner(
     migrate_legacy_skill_names(&mut value)?;
     migrate_legacy_single_profile(&mut value);
     migrate_legacy_discord_webhook(&mut value);
+    migrate_legacy_discord_channel(&mut value);
     if allow_legacy_recommended && value["schema_version"] == 1 {
         migrate_legacy_missing_usage_threshold(&mut value);
     }
@@ -2016,6 +2104,83 @@ fn migrate_legacy_discord_webhook(value: &mut JsonValue) {
         .and_then(JsonValue::as_object_mut)
     {
         records.remove("/usage_guard/discord/webhook_url_env");
+    }
+}
+
+/// The Discord channel layout (OV170-060): one switch, one default channel, and an own channel
+/// only for categories given one under `layout: split`. Every saved ID is a plain channel ID;
+/// none is kept while Discord is off. Enabled without a default channel is the valid
+/// `not-configured` state.
+fn validate_discord_channels(config: &UserSetupConfig) -> Result<(), SetupError> {
+    let discord = &config.usage_guard.discord;
+    let input = |message: String| Err(SetupError::Input(message));
+    if !(config.schema_version == 2 || config.usage_guard.projection_enabled()) && discord.enabled {
+        return input("Discord usage notification requires the usage guard to be enabled".into());
+    }
+    let saved = discord
+        .default_channel_id
+        .iter()
+        .map(|id| ("default_channel_id".to_owned(), id))
+        .chain(
+            discord
+                .category_channels
+                .iter()
+                .map(|(category, id)| (format!("category_channels.{}", category.as_str()), id)),
+        );
+    for (name, id) in saved {
+        if !crate::discord::valid_channel_id(id) {
+            return input(format!(
+                "Discord {name} must be a Discord channel ID (17 to 20 digits)"
+            ));
+        }
+        if !discord.enabled {
+            return input(format!(
+                "Discord {name} must be absent while Discord notification is disabled"
+            ));
+        }
+    }
+    if let Some(category) = discord
+        .category_channels
+        .keys()
+        .find(|_| discord.layout == DiscordLayout::Single)
+    {
+        return input(format!(
+            "Discord category_channels.{} needs layout: split",
+            category.as_str()
+        ));
+    }
+    Ok(())
+}
+
+/// Before OV170-060 one `channel_id` carried every Discord notice. It becomes the default
+/// channel (with its choice record), so every category keeps arriving where it did; the user can
+/// split categories out later. Nothing is lost or guessed. A value already under the new key
+/// wins.
+fn migrate_legacy_discord_channel(value: &mut JsonValue) {
+    const LEGACY: &str = "/usage_guard/discord/channel_id";
+    const CURRENT: &str = "/usage_guard/discord/default_channel_id";
+    let Some(discord) = value
+        .pointer_mut("/usage_guard/discord")
+        .and_then(JsonValue::as_object_mut)
+    else {
+        return;
+    };
+    let Some(legacy) = discord.remove("channel_id") else {
+        return;
+    };
+    let moved = !discord.contains_key("default_channel_id");
+    if moved {
+        discord.insert("default_channel_id".to_owned(), legacy);
+    }
+    if let Some(records) = value
+        .get_mut("preference_decisions")
+        .and_then(JsonValue::as_object_mut)
+    {
+        if let Some(record) = records.remove(LEGACY) {
+            if moved {
+                records.entry(CURRENT.to_owned()).or_insert(record);
+            }
+        }
     }
 }
 
@@ -2322,31 +2487,8 @@ fn validate_config_semantics(config: &UserSetupConfig) -> Result<(), SetupError>
             "codexbar_fallback_enabled must be false when the usage guard is disabled".to_owned(),
         ));
     }
+    validate_discord_channels(config)?;
     let discord = &config.usage_guard.discord;
-    match (
-        config.schema_version == 2 || config.usage_guard.projection_enabled(),
-        discord.enabled,
-        discord.channel_id.as_deref(),
-    ) {
-        (false, true, _) => {
-            return Err(SetupError::Input(
-                "Discord usage notification requires the usage guard to be enabled".to_owned(),
-            ));
-        }
-        (_, _, Some(channel)) if !crate::discord::valid_channel_id(channel) => {
-            return Err(SetupError::Input(
-                "Discord channel_id must be a Discord channel ID (17 to 20 digits)".to_owned(),
-            ));
-        }
-        // Enabled without a channel ID is the valid `not-configured` state.
-        (_, true, _) | (_, false, None) => {}
-        (_, false, Some(_)) => {
-            return Err(SetupError::Input(
-                "Discord channel_id must be absent while Discord notification is disabled"
-                    .to_owned(),
-            ));
-        }
-    }
     if discord.message_fields.is_empty()
         || discord
             .message_fields
@@ -4046,7 +4188,11 @@ pub(crate) fn project_preferences(user_root: &Path) -> Result<GlobalProjectPrefe
             && config.usage_guard.codexbar_fallback_enabled,
         discord_guard_enabled: config.usage_guard.projection_enabled()
             && config.usage_guard.discord.enabled,
-        discord_channel_id: config.usage_guard.discord.channel_id,
+        discord_channel_id: config
+            .usage_guard
+            .discord
+            .channel_for(DiscordCategory::UsageGuard)
+            .map(str::to_owned),
         discord_message_fields: config
             .usage_guard
             .discord
@@ -4304,6 +4450,146 @@ usage_guard:
     }
 
     #[test]
+    fn legacy_single_discord_channel_becomes_the_default_channel_on_read() {
+        use hive_core::preferences::{
+            DecisionOrigin, PreferenceDecision, PreferenceInput, PreferenceScope,
+        };
+        let mut value = v2_config_value();
+        value["usage_guard"]["discord"]["enabled"] = json!(true);
+        value["usage_guard"]["discord"]["channel_id"] = json!("123456789012345678");
+        let record = PreferenceDecision::new(
+            &json!("123456789012345678"),
+            DecisionOrigin::Explicit,
+            PreferenceInput::Terminal,
+            PreferenceScope::User,
+            "0.17.0",
+            Some(100),
+        )
+        .unwrap();
+        value["preference_decisions"]["/usage_guard/discord/channel_id"] =
+            serde_json::to_value(record).unwrap();
+        let bytes = serde_json::to_vec(&value).unwrap();
+        for config in [
+            parse_and_validate_config(&bytes).unwrap(),
+            parse_and_validate_installed_config(&bytes).unwrap(),
+        ] {
+            let discord = &config.usage_guard.discord;
+            assert_eq!(discord.layout, DiscordLayout::Single);
+            assert_eq!(
+                discord.default_channel_id.as_deref(),
+                Some("123456789012345678")
+            );
+            // Every category keeps arriving in the one channel it used before.
+            for category in DiscordCategory::ALL {
+                assert_eq!(discord.channel_for(category), Some("123456789012345678"));
+            }
+            assert_eq!(
+                config.preference_decisions["/usage_guard/discord/default_channel_id"].origin,
+                DecisionOrigin::Explicit
+            );
+            assert!(!config
+                .preference_decisions
+                .contains_key("/usage_guard/discord/channel_id"));
+            let saved = String::from_utf8(canonical_config(&config).unwrap()).unwrap();
+            assert!(
+                saved.contains("default_channel_id: '123456789012345678'"),
+                "{saved}"
+            );
+            assert!(!saved.contains(" channel_id:"), "{saved}");
+        }
+        // A value already saved under the new key wins over a stale legacy key.
+        value["usage_guard"]["discord"]["default_channel_id"] = json!("876543210987654321");
+        let config = parse_and_validate_config(&serde_json::to_vec(&value).unwrap()).unwrap();
+        assert_eq!(
+            config.usage_guard.discord.default_channel_id.as_deref(),
+            Some("876543210987654321")
+        );
+    }
+
+    fn discord_with(layout: DiscordLayout, split: &[(DiscordCategory, &str)]) -> UserSetupConfig {
+        let mut config = valid_config();
+        config.usage_guard.enabled = true;
+        let discord = &mut config.usage_guard.discord;
+        discord.enabled = true;
+        discord.layout = layout;
+        discord.default_channel_id = Some("100000000000000001".to_owned());
+        for (category, id) in split {
+            discord
+                .category_channels
+                .insert(*category, (*id).to_owned());
+        }
+        config
+    }
+
+    #[test]
+    fn discord_routes_each_category_to_its_own_channel_or_the_default() {
+        use DiscordCategory::{Decision, Loop, Mediation, UsageGuard};
+        const DEFAULT: &str = "100000000000000001";
+        // One channel: every category goes to the default.
+        let single = discord_with(DiscordLayout::Single, &[]);
+        validate_config_semantics(&single).unwrap();
+        for category in DiscordCategory::ALL {
+            assert_eq!(
+                single.usage_guard.discord.channel_for(category),
+                Some(DEFAULT)
+            );
+        }
+        // Partial split: only usage-guard alerts leave the default channel.
+        let partial = discord_with(DiscordLayout::Split, &[(UsageGuard, "200000000000000002")]);
+        validate_config_semantics(&partial).unwrap();
+        let discord = &partial.usage_guard.discord;
+        assert_eq!(discord.channel_for(UsageGuard), Some("200000000000000002"));
+        for category in [Loop, Decision, Mediation] {
+            assert_eq!(discord.channel_for(category), Some(DEFAULT));
+        }
+        // Full split: five channels in total.
+        let ids = [
+            (UsageGuard, "200000000000000002"),
+            (Loop, "300000000000000003"),
+            (Decision, "400000000000000004"),
+            (Mediation, "500000000000000005"),
+        ];
+        let full = discord_with(DiscordLayout::Split, &ids);
+        validate_config_semantics(&full).unwrap();
+        for (category, id) in ids {
+            assert_eq!(full.usage_guard.discord.channel_for(category), Some(id));
+        }
+        // Split with no category given its own channel still sends everything to the default;
+        // nothing set at all is `not-configured`.
+        let mut missing = discord_with(DiscordLayout::Split, &[]);
+        validate_config_semantics(&missing).unwrap();
+        assert_eq!(missing.usage_guard.discord.channel_for(Loop), Some(DEFAULT));
+        missing.usage_guard.discord.default_channel_id = None;
+        assert_eq!(missing.usage_guard.discord.channel_for(Loop), None);
+    }
+
+    #[test]
+    fn discord_channel_layout_rejects_inconsistent_or_named_values() {
+        use DiscordCategory::{Loop, UsageGuard};
+        let named = discord_with(
+            DiscordLayout::Split,
+            &[(UsageGuard, "HIVE_DISCORD_BOT_TOKEN")],
+        );
+        let error = validate_config_semantics(&named).expect_err("named value refused");
+        assert!(error.message().contains("category_channels.usage-guard"));
+        // One channel for everything keeps no per-category channel.
+        let single = discord_with(DiscordLayout::Single, &[(Loop, "300000000000000003")]);
+        let error = validate_config_semantics(&single).expect_err("single keeps no split");
+        assert!(error
+            .message()
+            .contains("category_channels.loop needs layout: split"));
+        let mut off = discord_with(DiscordLayout::Single, &[]);
+        off.usage_guard.discord.enabled = false;
+        let error = validate_config_semantics(&off).expect_err("disabled keeps no channel");
+        assert!(error.message().contains("default_channel_id"));
+        // The saved shape round-trips through the schema and the parser.
+        let full = discord_with(DiscordLayout::Split, &[(UsageGuard, "200000000000000002")]);
+        let bytes = canonical_config(&full).unwrap();
+        let parsed = parse_and_validate_config(&bytes).unwrap();
+        assert_eq!(parsed.usage_guard.discord, full.usage_guard.discord);
+    }
+
+    #[test]
     fn legacy_discord_webhook_setting_keeps_enabled_and_waits_for_a_channel() {
         use hive_core::preferences::{
             DecisionOrigin, PreferenceDecision, PreferenceInput, PreferenceScope,
@@ -4328,7 +4614,7 @@ usage_guard:
             parse_and_validate_installed_config(&bytes).unwrap(),
         ] {
             assert!(config.usage_guard.discord.enabled);
-            assert!(config.usage_guard.discord.channel_id.is_none());
+            assert!(config.usage_guard.discord.default_channel_id.is_none());
             assert!(!config
                 .preference_decisions
                 .contains_key("/usage_guard/discord/webhook_url_env"));
@@ -5409,7 +5695,7 @@ usage_guard:
         assert!(!config.usage_guard.codexbar_fallback_enabled);
         assert!(config.usage_guard.quota_reset_guard_enabled);
         assert!(!config.usage_guard.discord.enabled);
-        assert!(config.usage_guard.discord.channel_id.is_none());
+        assert!(config.usage_guard.discord.default_channel_id.is_none());
         assert_eq!(
             config.usage_guard.discord.request_privacy,
             DiscordRequestPrivacy::Summary
@@ -5589,17 +5875,17 @@ usage_guard: {}
         let mut config = valid_config();
         config.usage_guard.enabled = true;
         config.usage_guard.discord.enabled = true;
-        config.usage_guard.discord.channel_id = None;
+        config.usage_guard.discord.default_channel_id = None;
         validate_config_semantics(&config).expect("enabled without a channel is not-configured");
-        config.usage_guard.discord.channel_id = Some("123456789012345678".to_owned());
+        config.usage_guard.discord.default_channel_id = Some("123456789012345678".to_owned());
         config.usage_guard.discord.request_privacy = DiscordRequestPrivacy::RawPrompt;
         validate_config_semantics(&config).expect("enabled Discord notification");
 
-        config.usage_guard.discord.channel_id = Some("HIVE_DISCORD_WEBHOOK_URL".to_owned());
+        config.usage_guard.discord.default_channel_id = Some("HIVE_DISCORD_WEBHOOK_URL".to_owned());
         let error = validate_config_semantics(&config).expect_err("invalid channel ID rejected");
         assert!(error.message().contains("channel_id"));
 
-        config.usage_guard.discord.channel_id = Some("123456789012345678".to_owned());
+        config.usage_guard.discord.default_channel_id = Some("123456789012345678".to_owned());
         config.usage_guard.enabled = false;
         let error = validate_config_semantics(&config).expect_err("guard dependency rejected");
         assert!(error.message().contains("usage guard"));

@@ -127,7 +127,12 @@ pub(crate) struct InstalledUsageConfig {
     /// The host's chosen windows with their thresholds; `None` keeps the legacy single threshold.
     pub(crate) guarded_windows: Option<Vec<GuardedWindow>>,
     pub(crate) discord_guard_enabled: bool,
+    /// The usage-guard alert channel (halt notices, missing-measurement warnings).
     pub(crate) discord_channel_id: Option<String>,
+    /// The user's saved route per Discord message category (OV170-060). Usage-guard alerts use
+    /// `discord_guard_enabled` and `discord_channel_id` instead, which also cover a project
+    /// harness read without the user setup.
+    pub(crate) discord_routes: crate::discord::DiscordRoutes,
     pub(crate) discord_request_privacy: String,
     pub(crate) discord_message_fields: Vec<String>,
     pub(crate) bytes: Vec<u8>,
@@ -135,7 +140,25 @@ pub(crate) struct InstalledUsageConfig {
     target_class: UsageTargetClass,
 }
 
+pub(crate) use crate::discord::DiscordCategory;
+
 impl InstalledUsageConfig {
+    /// The Discord switch and saved channel for one message category (OV170-060): its own
+    /// channel when split out, else the default. No channel means the notice reports
+    /// `channel-not-configured` without any network call.
+    pub(crate) fn discord_route(&self, category: DiscordCategory) -> (bool, Option<&str>) {
+        match category {
+            DiscordCategory::UsageGuard => (
+                self.discord_guard_enabled,
+                self.discord_channel_id.as_deref(),
+            ),
+            other => (
+                self.discord_routes.enabled,
+                self.discord_routes.channel(other),
+            ),
+        }
+    }
+
     fn enforcement_disabled(&self) -> bool {
         self.policy
             .as_ref()
@@ -1982,9 +2005,10 @@ fn enforce_captured(
             arguments.account_digest.as_deref(),
         ) {
             let windows = warning.missing_windows;
+            let (enabled, channel) = config.discord_route(DiscordCategory::UsageGuard);
             let outcome = crate::discord::notify_content(
-                config.discord_guard_enabled,
-                config.discord_channel_id.as_deref(),
+                enabled,
+                channel,
                 &crate::discord::observation_warning_content(
                     &crate::discord::UsageObservationWarning {
                         project_name: &config.project_name,
@@ -2374,11 +2398,9 @@ fn record_discord_notification(
     config: &InstalledUsageConfig,
     marker: &HaltMarker,
 ) {
-    let outcome = crate::discord::notify_usage_halt(
-        config.discord_guard_enabled,
-        config.discord_channel_id.as_deref(),
-        &halt_notification(config, marker),
-    );
+    let (enabled, channel) = config.discord_route(DiscordCategory::UsageGuard);
+    let outcome =
+        crate::discord::notify_usage_halt(enabled, channel, &halt_notification(config, marker));
     if let Some(data) = result
         .data
         .as_mut()
@@ -3385,6 +3407,7 @@ pub(crate) fn read_effective_config(
             guarded_windows: None,
             discord_guard_enabled: false,
             discord_channel_id: None,
+            discord_routes: crate::discord::DiscordRoutes::default(),
             discord_request_privacy: "summary".to_owned(),
             discord_message_fields: Vec::new(),
             bytes: Vec::new(),
@@ -3460,7 +3483,11 @@ pub(crate) fn read_effective_config(
         policy: guard.policy.clone(),
         guarded_windows: None,
         discord_guard_enabled: guard.projection_enabled() && guard.discord.enabled,
-        discord_channel_id: guard.discord.channel_id.clone(),
+        discord_channel_id: guard
+            .discord
+            .channel_for(DiscordCategory::UsageGuard)
+            .map(str::to_owned),
+        discord_routes: crate::discord::DiscordRoutes::from_preferences(&guard.discord),
         discord_request_privacy: "summary".to_owned(),
         discord_message_fields: Vec::new(),
         bytes: global_bytes.clone(),
@@ -3493,9 +3520,11 @@ pub(crate) fn read_effective_config(
         guard.projection_enabled() && guard.codexbar_fallback_enabled;
     effective.quota_reset_guard_enabled = guard.reset_enabled();
     effective.discord_guard_enabled = guard.projection_enabled() && guard.discord.enabled;
-    effective
-        .discord_channel_id
-        .clone_from(&guard.discord.channel_id);
+    effective.discord_channel_id = guard
+        .discord
+        .channel_for(DiscordCategory::UsageGuard)
+        .map(str::to_owned);
+    effective.discord_routes = crate::discord::DiscordRoutes::from_preferences(&guard.discord);
     effective.discord_request_privacy = match guard.discord.request_privacy {
         crate::user_setup::DiscordRequestPrivacy::Summary => "summary".to_owned(),
         crate::user_setup::DiscordRequestPrivacy::RawPrompt => "raw-prompt".to_owned(),
@@ -3749,6 +3778,9 @@ fn parse_installed_config(bytes: Vec<u8>) -> Result<InstalledUsageConfig, Adapte
         guarded_windows: None,
         discord_guard_enabled,
         discord_channel_id,
+        // The project harness stores only the usage-guard channel; other routes live in the
+        // user setup.
+        discord_routes: crate::discord::DiscordRoutes::default(),
         discord_request_privacy,
         discord_message_fields,
         bytes,
@@ -5633,6 +5665,16 @@ mod tests {
         .expect("legacy Discord config");
         assert!(legacy.discord_guard_enabled);
         assert!(legacy.discord_channel_id.is_none());
+        // The project harness carries only the usage-guard channel; other categories have no
+        // route without the user setup.
+        assert_eq!(
+            config.discord_route(crate::discord::DiscordCategory::Mediation),
+            (false, None)
+        );
+        assert_eq!(
+            config.discord_route(crate::discord::DiscordCategory::UsageGuard),
+            (true, Some("123456789012345678"))
+        );
 
         for invalid in [
             "discord_guard_enabled = true\ndiscord_channel_id = \"HIVE_DISCORD_WEBHOOK_URL\"\n",
@@ -5640,6 +5682,91 @@ mod tests {
             "discord_channel_id = \"123456789012345678\"\n",
         ] {
             assert!(parse_installed_config(with(invalid)).is_err(), "{invalid}");
+        }
+    }
+
+    /// OV170-060: one bot, one default channel, and an own channel only for split categories.
+    /// A pre-OV170-060 single `channel_id` becomes the default, so nothing moves.
+    #[test]
+    fn effective_discord_routes_each_category_through_the_user_layout() {
+        use crate::discord::DiscordCategory::{self, Decision, Loop, Mediation, UsageGuard};
+        let user = temporary_target();
+        write_global_config(user.path(), 20);
+        let global_path = user.path().join(".hive/config/user-setup.yml");
+        let mut global: Value = serde_yaml::from_slice(&fs::read(&global_path).unwrap()).unwrap();
+        let project = temporary_target();
+        let config_dir = project.path().join(".hive/config");
+        fs::create_dir_all(&config_dir).unwrap();
+        fs::write(
+            config_dir.join("harness.toml"),
+            installed_config("codex", true, false),
+        )
+        .unwrap();
+        let target = PinnedTarget::open(project.path()).unwrap();
+        let effective = |global: &Value| {
+            fs::write(&global_path, serde_yaml::to_string(global).unwrap()).unwrap();
+            read_effective_config(&target, Some(user.path()), None).unwrap()
+        };
+
+        // Enabled with nothing saved: not configured, and no token lookup or network call.
+        global["usage_guard"]["discord"]["enabled"] = json!(true);
+        let none = effective(&global);
+        for category in DiscordCategory::ALL {
+            let (enabled, channel) = none.discord_route(category);
+            assert_eq!((enabled, channel), (true, None));
+            assert_eq!(
+                crate::discord::notify_content_with(
+                    enabled,
+                    channel,
+                    "notice",
+                    |_| panic!("no token lookup"),
+                    |_| panic!("no network call"),
+                ),
+                crate::discord::NotificationOutcome::ChannelNotConfigured
+            );
+        }
+
+        // The legacy single channel: every category, including mediation, stays in it.
+        global["usage_guard"]["discord"]["channel_id"] = json!("100000000000000001");
+        let legacy = effective(&global);
+        for category in DiscordCategory::ALL {
+            assert_eq!(
+                legacy.discord_route(category),
+                (true, Some("100000000000000001"))
+            );
+        }
+
+        // The maintainer's layout: default `sessions`, usage-guard alerts split out.
+        let discord = &mut global["usage_guard"]["discord"];
+        discord.as_object_mut().unwrap().remove("channel_id");
+        discord["default_channel_id"] = json!("100000000000000001");
+        discord["layout"] = json!("split");
+        discord["category_channels"] = json!({"usage-guard": "200000000000000002"});
+        let partial = effective(&global);
+        assert_eq!(
+            partial.discord_route(UsageGuard),
+            (true, Some("200000000000000002"))
+        );
+        for category in [Loop, Decision, Mediation] {
+            assert_eq!(
+                partial.discord_route(category),
+                (true, Some("100000000000000001"))
+            );
+        }
+
+        // Every category split out: five channels.
+        let discord = &mut global["usage_guard"]["discord"];
+        discord["category_channels"] = json!({"usage-guard": "200000000000000002",
+            "loop": "300000000000000003", "decision": "400000000000000004",
+            "mediation": "500000000000000005"});
+        let full = effective(&global);
+        for (category, id) in [
+            (UsageGuard, "200000000000000002"),
+            (Loop, "300000000000000003"),
+            (Decision, "400000000000000004"),
+            (Mediation, "500000000000000005"),
+        ] {
+            assert_eq!(full.discord_route(category), (true, Some(id)));
         }
     }
 

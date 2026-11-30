@@ -570,7 +570,7 @@ pub(crate) const COMMANDS: &[Command] = &[
     command("policy", Group::Advanced, "정책 평가·hook 설정", "Evaluate policy or configure hooks",
         &["evaluate", "hook", "hooks"], POLICY_OPTIONS, &["hive policy --help"]),
     command("discord", Group::Advanced, "Discord 알림 시험·수신", "Test or receive Discord notices",
-        &["inbound", "test", "bot-check"], &["--channel-id", "--fields", "--host", "--language"],
+        &["inbound", "test", "bot-check"], &["--category", "--channel-id", "--fields", "--host", "--language", "--user-root"],
         &["hive discord --help"]),
 ];
 

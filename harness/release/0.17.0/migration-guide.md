@@ -199,7 +199,7 @@ check in order.
 - What changed: Hive uses one Discord bot for every Discord purpose (usage-guard alerts,
   mediation notices, overnight-loop decisions) and no webhook. The token is always read from the
   user environment variable `HIVE_DISCORD_BOT_TOKEN`; the user never chooses a variable name.
-  The setting now holds only the alert channel ID, which is not a secret.
+  The settings hold only plain channel IDs, which are not secrets.
 - Automatic: a saved `usage_guard.discord.webhook_url_env` and its choice record are dropped
   when Hive reads the settings. Discord stays enabled, and alerts report
   `channel-not-configured` until a channel ID is saved. A project `harness.toml` that still has
@@ -212,6 +212,29 @@ check in order.
   and enter the channel ID in `hive setup --scope user --section notifications`. The old
   webhook variable is no longer read; the user may delete it. Never ask for, print or store the
   token. `hive discord bot-check` checks its shape locally without calling Discord.
+
+### 3.12 Discord channels follow the user's layout (OV170-060)
+
+- What changed: Hive imposes no channel layout. The user setting `usage_guard.discord` holds one
+  default channel (`default_channel_id`) and, with `layout: split`, an own channel for each
+  category given one (`category_channels.<category>`; no entry means the default).
+  Categories: `usage-guard` (halt notices, missing-measurement warnings, usage-monitor alerts), `loop` (overnight-loop
+  status), `decision` (questions answered by an emoji reaction) and `mediation` (`hive msg`
+  notices). A category goes to its own channel when set, else to the default. An overnight loop's
+  `decision_channel.channel_id` is now optional and, when set, still wins for that loop. With no
+  channel at all the outcome is `channel-not-configured` and Discord is not called.
+- Automatic: a saved single `usage_guard.discord.channel_id` (and its choice record) moves to
+  `default_channel_id` when Hive reads the settings, so every message keeps arriving where it
+  did. Nothing is split out automatically.
+- Agent action: none required. If the user wants separate channels, point to
+  `hive setup --scope user --section notifications` in a terminal. It asks "one channel" or "a
+  channel for each kind", then lists the text channels the bot can see by name (read-only
+  Discord calls with `HIVE_DISCORD_BOT_TOKEN`), so the user picks instead of typing IDs. Each kind
+  offers "Default" first, and a summary is confirmed before saving. Without the token, network or
+  a visible channel it asks for channel IDs. Agents and answer files set the IDs directly.
+  Example: default `#sessions` for loop, decision and mediation messages, and only usage-guard
+  alerts in `#usage-guard`. Test each route with
+  `hive discord test --category <usage-guard|loop|decision|mediation>`.
 
 ## Step 4. Project-level migrations
 
