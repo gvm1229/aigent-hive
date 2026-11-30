@@ -8,18 +8,21 @@
 </head>
 <body>
   <h1>Discord usage notifications</h1>
-  <p>Aigent Hive can send an outbound Discord message when the usage guard stops a workflow. It cannot read Discord replies or continue a Codex session from Discord.</p>
-  <h2>1. Create a webhook</h2>
+  <p>Aigent Hive can post a Discord message when the usage guard stops a workflow. Hive uses one Discord bot for every Discord purpose: usage-guard alerts, mediation notices and overnight-loop decision requests. There is no webhook. Hive cannot continue a Codex session from Discord.</p>
+  <h2>1. Create one bot</h2>
   <ol>
-    <li>Open the Discord channel settings, then <strong>Integrations</strong>.</li>
-    <li>Create an incoming webhook and copy its URL.</li>
-    <li>Store that URL only in a local environment variable, for example <code>HIVE_DISCORD_WEBHOOK_URL</code>.</li>
+    <li>Open the Discord Developer Portal and choose <strong>New Application</strong>.</li>
+    <li>Open <strong>Bot</strong> and choose <strong>Reset Token</strong>. Copy the token once; Discord shows it only then.</li>
+    <li>Open <strong>OAuth2</strong> and build an invite URL with the scope <code>bot</code> and the permissions View Channel, Send Messages, Add Reactions and Read Message History. No privileged intent is needed.</li>
+    <li>Open that URL and invite the bot to your own server.</li>
   </ol>
-  <h2>2. Configure Hive</h2>
-  <p>Ask Hive to configure global preferences. Enable the usage guard, choose Discord notifications, provide only the environment-variable name, choose the message fields and their order, and send a test message.</p>
-  <h2>3. Verify the result</h2>
+  <h2>2. Store the token yourself</h2>
+  <p>Put the token in the user environment variable <code>HIVE_DISCORD_BOT_TOKEN</code>. The name is fixed: Hive never asks you to choose a variable name and never asks for the token. On Windows use <strong>Edit environment variables for your account</strong>; on macOS or Linux add an export line to your shell profile. Open a new terminal afterwards. Check it locally with <code>hive discord bot-check</code>; that command never calls Discord and never prints the token.</p>
+  <h2>3. Configure Hive</h2>
+  <p>Run <code>hive setup --scope user --section notifications</code>. Turn on Discord notices and enter the channel ID that should receive them. To copy a channel ID, turn on Developer Mode in Discord, right-click the channel and choose <strong>Copy Channel ID</strong>. A channel ID is a plain number, not a secret. Then send a test message with <code>hive discord test --channel-id &lt;CHANNEL_ID&gt;</code>.</p>
+  <h2>4. Verify the result</h2>
   <p>The test message has the same language, fields, and order as a real stop message. Only its first line identifies it as a test. A real message can show remaining usage, the project, a canonical run title, completed checklist count, host, resume guidance, time, and verification reference.</p>
   <h2>Privacy</h2>
-  <p>Webhook URLs, raw prompts, session identifiers, and absolute paths stay local. If no canonical run is available, Hive explicitly reports that request and progress details are unavailable.</p>
+  <p>The bot token, raw prompts, session identifiers, and absolute paths stay local. The token is read only at the moment of sending and is never saved, printed or added to a report. If no canonical run is available, Hive explicitly reports that request and progress details are unavailable.</p>
 </body>
 </html>

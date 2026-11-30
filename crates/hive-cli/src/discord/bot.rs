@@ -5,8 +5,8 @@
 //! plain message in the channel can never become an answer. Polling is driven by the host's own
 //! loop; Hive never waits.
 //!
-//! The token comes from the environment variable the loop's `decision_channel` names, at the
-//! moment of the call. It is never stored, printed, logged or added to a result or report, and
+//! The token comes from the fixed `HIVE_DISCORD_BOT_TOKEN` environment variable (the one Hive
+//! bot for every Discord purpose), at the moment of the call. It is never stored, printed, logged or added to a result or report, and
 //! `RestBot`'s `Debug` output hides it. Tests use a fake bot; nothing in tests calls Discord.
 
 use std::time::Duration;

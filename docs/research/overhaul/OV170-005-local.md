@@ -10,12 +10,11 @@
 2. 사용자: OAuth2 URL 생성기에서 범위 `bot`, 권한 `View Channel`·`Send Messages`·`Add Reactions`·`Read Message History`만 선택. `Manage Messages`는 불필요(봇은 자기 메시지만 수정, 남의 반응 삭제 없음). 시험 서버에 초대
 3. 사용자: Discord 설정 → 고급 → 개발자 모드 켜기. 시험 채널 ID와 자기 사용자 ID 복사(봇 ID 제외)
 4. 사용자: 봇 토큰을 직접 환경 변수로 설정. 예: PowerShell `$env:HIVE_DISCORD_BOT_TOKEN = Read-Host -MaskInput`, bash·zsh `read -rs HIVE_DISCORD_BOT_TOKEN && export HIVE_DISCORD_BOT_TOKEN`. 같은 터미널에서 호스트 실행. 셸 기록·프로젝트 파일 기록 금지
-5. 형식 확인: `hive discord bot-check --token-env HIVE_DISCORD_BOT_TOKEN` → `token-shaped`, 출력에 토큰 없음 확인
+5. 형식 확인: `hive discord bot-check` → `token-shaped`, 출력에 토큰 없음 확인. 변수 이름은 고정(`HIVE_DISCORD_BOT_TOKEN`), 선택 없음
 6. `tests/work/ov170-005/`에 `.hive/`가 있는 시험 프로젝트 준비. `goal.md`와 `scorecard.json` 작성. `scorecard.json`에 결정 지점 `publish`(옵션 없음)·`palette`(`"options":["warm","cool","mono"]`)와 아래 블록 추가
 
    ```json
    "decision_channel": {
-     "bot_token_env": "HIVE_DISCORD_BOT_TOKEN",
      "channel_id": "<채널 ID>",
      "allowed_user_ids": ["<내 사용자 ID>"],
      "timeout_seconds": 300,

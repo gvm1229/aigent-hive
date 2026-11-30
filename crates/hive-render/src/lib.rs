@@ -206,7 +206,7 @@ pub struct ResolvedProjectPreferences {
     pub usage_guard_enabled: bool,
     pub codexbar_fallback_enabled: bool,
     pub discord_guard_enabled: bool,
-    pub discord_webhook_url_env: Option<String>,
+    pub discord_channel_id: Option<String>,
     pub discord_message_fields: Vec<String>,
     pub usage_stop_remaining_percent: u8,
 }
@@ -349,10 +349,10 @@ pub struct GlobalProjectPreferences {
     pub codexbar_fallback_enabled: bool,
     /// Whether a newly published usage halt sends an outbound Discord notification.
     pub discord_guard_enabled: bool,
-    /// Environment variable containing the Discord incoming webhook URL.
+    /// Discord channel ID that receives usage-guard alerts from the one Hive bot.
     ///
-    /// This is only the environment-variable name, never a webhook secret.
-    pub discord_webhook_url_env: Option<String>,
+    /// A plain channel ID, never a secret; the bot token stays in `HIVE_DISCORD_BOT_TOKEN`.
+    pub discord_channel_id: Option<String>,
     /// Ordered safe fields rendered into a Discord usage notification.
     pub discord_message_fields: Vec<String>,
     /// Remaining-usage stop threshold inherited by every project.
@@ -376,7 +376,7 @@ struct EffectiveProjectPreferences {
     usage_guard_enabled: bool,
     codexbar_fallback_enabled: bool,
     discord_guard_enabled: bool,
-    discord_webhook_url_env: Option<String>,
+    discord_channel_id: Option<String>,
     discord_message_fields: Vec<String>,
     usage_stop_remaining_percent: u8,
 }
@@ -544,7 +544,7 @@ struct InstalledHarness {
     #[serde(default)]
     discord_guard_enabled: bool,
     #[serde(default)]
-    discord_webhook_url_env: Option<String>,
+    discord_channel_id: Option<String>,
     #[serde(default)]
     discord_message_fields: Vec<String>,
     primary_host: String,
@@ -3585,7 +3585,7 @@ fn execute_release_update_for_target_in(
             usage_guard_enabled: preferences.usage_guard_enabled,
             codexbar_fallback_enabled: preferences.codexbar_fallback_enabled,
             discord_guard_enabled: preferences.discord_guard_enabled,
-            discord_webhook_url_env: preferences.discord_webhook_url_env,
+            discord_channel_id: preferences.discord_channel_id,
             discord_message_fields: preferences.discord_message_fields,
             usage_stop_remaining_percent: preferences.usage_stop_remaining_percent,
         }
@@ -3791,7 +3791,7 @@ fn resolved_preferences(
         usage_guard_enabled: preferences.usage_guard_enabled,
         codexbar_fallback_enabled: preferences.codexbar_fallback_enabled,
         discord_guard_enabled: preferences.discord_guard_enabled,
-        discord_webhook_url_env: preferences.discord_webhook_url_env.clone(),
+        discord_channel_id: preferences.discord_channel_id.clone(),
         discord_message_fields: preferences.discord_message_fields.clone(),
         usage_stop_remaining_percent: preferences.usage_stop_remaining_percent,
     })
@@ -4170,7 +4170,7 @@ fn resolve_effective_project_preferences(
             usage_guard_enabled: global.usage_guard_enabled,
             codexbar_fallback_enabled: global.codexbar_fallback_enabled,
             discord_guard_enabled: global.discord_guard_enabled,
-            discord_webhook_url_env: global.discord_webhook_url_env.clone(),
+            discord_channel_id: global.discord_channel_id.clone(),
             discord_message_fields: global.discord_message_fields.clone(),
             usage_stop_remaining_percent: global.usage_stop_remaining_percent,
         },
@@ -4218,7 +4218,7 @@ fn resolve_effective_project_preferences(
                 usage_guard_enabled: global.usage_guard_enabled,
                 codexbar_fallback_enabled: global.codexbar_fallback_enabled,
                 discord_guard_enabled: global.discord_guard_enabled,
-                discord_webhook_url_env: global.discord_webhook_url_env.clone(),
+                discord_channel_id: global.discord_channel_id.clone(),
                 discord_message_fields: global.discord_message_fields.clone(),
                 usage_stop_remaining_percent: answers.usage_stop_remaining_percent,
             }
@@ -4341,12 +4341,12 @@ fn validate_global_project_preferences(
             })?
         || (global.codexbar_fallback_enabled && !global.usage_guard_enabled)
         || (global.discord_guard_enabled && !global.usage_guard_enabled)
-        || (global.discord_guard_enabled
-            && !global
-                .discord_webhook_url_env
-                .as_deref()
-                .is_some_and(valid_environment_name))
-        || (!global.discord_guard_enabled && global.discord_webhook_url_env.is_some())
+        // Discord on without a channel ID is a valid "not configured yet" state.
+        || global
+            .discord_channel_id
+            .as_deref()
+            .is_some_and(|channel| !valid_discord_channel_id(channel))
+        || (!global.discord_guard_enabled && global.discord_channel_id.is_some())
         || !valid_discord_message_fields(&global.discord_message_fields)
         || !(0..=99).contains(&global.usage_stop_remaining_percent)
     {
@@ -4357,11 +4357,9 @@ fn validate_global_project_preferences(
     Ok(())
 }
 
-fn valid_environment_name(value: &str) -> bool {
-    let mut characters = value.chars();
-    matches!(characters.next(), Some('A'..='Z' | '_'))
-        && characters.all(|character| matches!(character, 'A'..='Z' | '0'..='9' | '_'))
-        && value.len() <= 128
+/// A Discord channel ID: 17 to 20 decimal digits. It is a plain ID, never a secret.
+fn valid_discord_channel_id(value: &str) -> bool {
+    (17..=20).contains(&value.len()) && value.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 fn default_discord_message_fields() -> Vec<String> {
@@ -5478,13 +5476,9 @@ fn render_harness_toml(
                 .join(", "),
         )
         .expect("writing to String cannot fail");
-        if let Some(environment_name) = &preferences.discord_webhook_url_env {
-            writeln!(
-                &mut output,
-                "discord_webhook_url_env = {}",
-                quoted(environment_name)
-            )
-            .expect("writing to String cannot fail");
+        if let Some(channel_id) = &preferences.discord_channel_id {
+            writeln!(&mut output, "discord_channel_id = {}", quoted(channel_id))
+                .expect("writing to String cannot fail");
         }
         if let Some(description) = &preferences.persona_custom_description {
             writeln!(
@@ -7188,7 +7182,7 @@ fn effective_preferences_from_harness(
         usage_guard_enabled,
         codexbar_fallback_enabled: harness.codexbar_fallback_enabled,
         discord_guard_enabled: harness.discord_guard_enabled,
-        discord_webhook_url_env: harness.discord_webhook_url_env.clone(),
+        discord_channel_id: harness.discord_channel_id.clone(),
         discord_message_fields: normalized_discord_message_fields(&harness.discord_message_fields),
         usage_stop_remaining_percent: harness.usage_stop_remaining_percent,
     };
@@ -7211,7 +7205,7 @@ fn effective_preferences_from_harness(
         usage_guard_enabled,
         codexbar_fallback_enabled: harness.codexbar_fallback_enabled,
         discord_guard_enabled: harness.discord_guard_enabled,
-        discord_webhook_url_env: harness.discord_webhook_url_env.clone(),
+        discord_channel_id: harness.discord_channel_id.clone(),
         discord_message_fields: normalized_discord_message_fields(&harness.discord_message_fields),
         usage_stop_remaining_percent: harness.usage_stop_remaining_percent,
     }))
@@ -8561,7 +8555,7 @@ mod tests {
             usage_guard_enabled: true,
             codexbar_fallback_enabled: true,
             discord_guard_enabled: true,
-            discord_webhook_url_env: Some("HIVE_DISCORD_WEBHOOK_URL".to_owned()),
+            discord_channel_id: Some("123456789012345678".to_owned()),
             discord_message_fields: vec!["project".to_owned(), "remaining-usage".to_owned()],
             usage_stop_remaining_percent: 17,
         };
@@ -8585,8 +8579,8 @@ mod tests {
         assert!(effective.codexbar_fallback_enabled);
         assert!(effective.discord_guard_enabled);
         assert_eq!(
-            effective.discord_webhook_url_env.as_deref(),
-            Some("HIVE_DISCORD_WEBHOOK_URL")
+            effective.discord_channel_id.as_deref(),
+            Some("123456789012345678")
         );
         assert_eq!(
             effective.discord_message_fields,
@@ -8611,7 +8605,7 @@ mod tests {
         assert!(harness.contains("codexbar_fallback_enabled = true"));
         assert!(harness.contains("discord_guard_enabled = true"));
         assert!(harness.contains("discord_message_fields = [\"project\", \"remaining-usage\"]"));
-        assert!(harness.contains("discord_webhook_url_env = \"HIVE_DISCORD_WEBHOOK_URL\""));
+        assert!(harness.contains("discord_channel_id = \"123456789012345678\""));
         assert!(
             harness.contains("selected_project_skills = [\"project-setup\", \"prompt-refine\"]")
         );
@@ -8643,7 +8637,7 @@ mod tests {
             usage_guard_enabled: true,
             codexbar_fallback_enabled: false,
             discord_guard_enabled: false,
-            discord_webhook_url_env: None,
+            discord_channel_id: None,
             discord_message_fields: default_discord_message_fields(),
             usage_stop_remaining_percent: 20,
         };
@@ -8701,7 +8695,7 @@ mod tests {
                     usage_guard_enabled: false,
                     codexbar_fallback_enabled: false,
                     discord_guard_enabled: false,
-                    discord_webhook_url_env: None,
+                    discord_channel_id: None,
                     discord_message_fields: default_discord_message_fields(),
                     usage_stop_remaining_percent: 20,
                 }),
@@ -8736,7 +8730,7 @@ mod tests {
             usage_guard_enabled: false,
             codexbar_fallback_enabled: false,
             discord_guard_enabled: false,
-            discord_webhook_url_env: None,
+            discord_channel_id: None,
             discord_message_fields: default_discord_message_fields(),
             usage_stop_remaining_percent: 17,
         };
@@ -8801,7 +8795,7 @@ mod tests {
             usage_guard_enabled: true,
             codexbar_fallback_enabled: false,
             discord_guard_enabled: false,
-            discord_webhook_url_env: None,
+            discord_channel_id: None,
             discord_message_fields: default_discord_message_fields(),
             usage_stop_remaining_percent: 20,
         };
@@ -8921,7 +8915,7 @@ mod tests {
                 usage_guard_enabled: false,
                 codexbar_fallback_enabled: false,
                 discord_guard_enabled: false,
-                discord_webhook_url_env: None,
+                discord_channel_id: None,
                 discord_message_fields: default_discord_message_fields(),
                 usage_stop_remaining_percent: 20,
             }),
@@ -8962,7 +8956,7 @@ mod tests {
                 usage_guard_enabled: true,
                 codexbar_fallback_enabled: false,
                 discord_guard_enabled: false,
-                discord_webhook_url_env: None,
+                discord_channel_id: None,
                 discord_message_fields: default_discord_message_fields(),
                 usage_stop_remaining_percent: 20,
             }),
@@ -9238,7 +9232,7 @@ mod tests {
                     usage_guard_enabled,
                     codexbar_fallback_enabled: false,
                     discord_guard_enabled: false,
-                    discord_webhook_url_env: None,
+                    discord_channel_id: None,
                     discord_message_fields: default_discord_message_fields(),
                     usage_stop_remaining_percent: 19,
                 }),
@@ -9392,7 +9386,7 @@ mod tests {
                     usage_guard_enabled,
                     codexbar_fallback_enabled: false,
                     discord_guard_enabled: false,
-                    discord_webhook_url_env: None,
+                    discord_channel_id: None,
                     discord_message_fields: default_discord_message_fields(),
                     usage_stop_remaining_percent: 19,
                 }),
@@ -9775,7 +9769,7 @@ mod tests {
             usage_guard_enabled: true,
             codexbar_fallback_enabled: true,
             discord_guard_enabled: false,
-            discord_webhook_url_env: None,
+            discord_channel_id: None,
             discord_message_fields: default_discord_message_fields(),
             usage_stop_remaining_percent: 20,
         };
@@ -9968,7 +9962,7 @@ mod tests {
             usage_guard_enabled: true,
             codexbar_fallback_enabled: false,
             discord_guard_enabled: false,
-            discord_webhook_url_env: None,
+            discord_channel_id: None,
             discord_message_fields: default_discord_message_fields(),
             usage_stop_remaining_percent: 60,
         }

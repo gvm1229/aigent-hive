@@ -15,6 +15,7 @@ use hive_core::overnight::{DecisionPoint, LoopInput, LoopRun, LoopStatus};
 use hive_core::overnight_decision::{
     evaluate, final_content, reaction_options, request_content, settle, DecisionChannel,
     DecisionRecord, PollOutcome, RequestState, TimeoutAction, DECISION_RECORD_SCHEMA_VERSION,
+    DISCORD_BOT_TOKEN_ENV,
 };
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -98,10 +99,10 @@ fn context(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Context, S
 fn bot_message(error: BotError) -> String {
     match error {
         BotError::MissingToken => {
-            "the bot token environment variable named in decision_channel is not set".into()
+            format!("{DISCORD_BOT_TOKEN_ENV} is not set; put the Discord bot token there")
         }
         BotError::InvalidToken => {
-            "the value in the bot token environment variable does not look like a bot token".into()
+            format!("the value in {DISCORD_BOT_TOKEN_ENV} does not look like a bot token")
         }
         BotError::Rejected(status) => format!("Discord refused the bot request (HTTP {status})"),
         BotError::Unavailable => "Discord could not be reached".into(),
@@ -142,7 +143,7 @@ pub(super) fn ask_with<B: DiscordBot>(
             "overnight loop {loop_id} already stopped; no decision request is sent"
         ));
     }
-    let mut bot = connect(&context.channel.bot_token_env).map_err(bot_message)?;
+    let mut bot = connect(DISCORD_BOT_TOKEN_ENV).map_err(bot_message)?;
     if bot
         .bot_user_id()
         .is_some_and(|id| context.channel.allowed_user_ids.contains(&id))
@@ -228,7 +229,7 @@ pub(super) fn answer_with<B: DiscordBot>(
         ));
     }
     let mut calls = 0_u32;
-    let mut bot = connect(&context.channel.bot_token_env);
+    let mut bot = connect(DISCORD_BOT_TOKEN_ENV);
     let reactions = match bot.as_mut() {
         Ok(bot) => {
             let mut all = Vec::new();

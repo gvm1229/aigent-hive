@@ -42,8 +42,8 @@ pub(crate) trait Transport {
     ) -> (&'static str, &'static str);
 }
 
-/// The existing opt-in usage-guard Discord webhook, resolved from the project's effective
-/// configuration. Unconfigured or disabled means `skipped`.
+/// The one Hive Discord bot posting to the saved usage-guard alert channel, resolved from the
+/// project's effective configuration. Unconfigured or disabled means `skipped`.
 pub(crate) struct DiscordTransport;
 
 impl Transport for DiscordTransport {
@@ -58,16 +58,19 @@ impl Transport for DiscordTransport {
         else {
             return ("skipped", "discord-config-unavailable");
         };
-        match crate::discord::notify_content(
+        let outcome = crate::discord::notify_content(
             config.discord_guard_enabled,
-            config.discord_webhook_url_env.as_deref(),
+            config.discord_channel_id.as_deref(),
             content,
-        ) {
+        );
+        match outcome {
             O::Sent => ("sent", "sent"),
-            O::Disabled => ("skipped", "disabled"),
-            O::MissingWebhookEnvironment => ("skipped", "missing-webhook-environment"),
-            O::InvalidWebhookUrl => ("notify-failed", "invalid-webhook-url"),
-            O::DeliveryFailed => ("notify-failed", "delivery-failed"),
+            O::Disabled | O::ChannelNotConfigured | O::MissingBotToken => {
+                ("skipped", outcome.as_str())
+            }
+            O::InvalidChannelId | O::InvalidBotToken | O::DeliveryFailed => {
+                ("notify-failed", outcome.as_str())
+            }
         }
     }
 }

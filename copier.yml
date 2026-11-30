@@ -297,7 +297,7 @@ discord_message_fields:
     - host
     - resume
 
-discord_webhook_url_env:
+discord_channel_id:
   type: str
   when: false
   default: ""

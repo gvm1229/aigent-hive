@@ -182,7 +182,7 @@ hive usage monitor disable --user-root <user-root>
 ## 0.17.0 Discord 사용량 보호 알림
 
 - 사용량 보호의 창·콘솔·대화 상자·알림 배너 표시 없음(모든 OS). 0.16.x의 Windows PowerShell 알림 창(`notice.ps1`) 제거([OV170-053](../research/overhaul/OV170-053.md))
-- 알림 경로: Discord 사용량 알림(`usage_guard.discord.enabled`, 웹후크 주소를 담은 환경 변수 이름). 설정: `hive setup --scope user --section notifications`
+- 알림 경로: Hive 봇 하나가 보내는 Discord 사용량 알림(`usage_guard.discord.enabled`, 알림 채널 ID `usage_guard.discord.channel_id`). 토큰은 고정 이름 `HIVE_DISCORD_BOT_TOKEN`의 사용자 환경 변수. 웹후크 없음. 설정: `hive setup --scope user --section notifications`
 - 보내는 사건: 하한 도달·사용량 초기화·감지기 60초 무응답·감시기 오류. 사건마다 중단 요청 알림 1회, 중단 결과가 나오면 결과 알림 1회. 내용은 이유·남은 사용량과 하한·중단 확인 결과·Codex 앱 상태·감지 시각·재개 방법, 언어는 설정 언어
 - 전송은 별도 스레드의 제한 시간 있는 요청. 작업 중단·감시기 심장 박동의 지연 없음
 - Discord 미설정·전송 실패: 창 대신 감시 상태에 기록. `hive usage monitor status`의 `usage_guard_notice.undelivered`와 다음 세션 시작 안내 한 줄(프로젝트마다 한 번)에 표시

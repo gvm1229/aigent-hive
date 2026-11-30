@@ -2865,7 +2865,7 @@ mod tests {
             usage_guard_enabled: false,
             codexbar_fallback_enabled: false,
             discord_guard_enabled: false,
-            discord_webhook_url_env: None,
+            discord_channel_id: None,
             discord_message_fields: vec![
                 "remaining-usage".to_owned(),
                 "project".to_owned(),

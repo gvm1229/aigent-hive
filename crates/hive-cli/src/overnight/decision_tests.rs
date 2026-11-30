@@ -176,7 +176,7 @@ fn project(on_timeout: &str, roster: Option<&str>) -> Project {
              "options":["warm","cool","mono"]},
             {"id":"layout","question":"Which layout?","irreversible":false,
              "options":["grid","list","cards","table"]}],
-        "decision_channel": {"bot_token_env":"HIVE_TEST_OV170_005_UNSET_TOKEN",
+        "decision_channel": {
             "channel_id": CHANNEL, "allowed_user_ids": [USER],
             "timeout_seconds": 600, "on_timeout": on_timeout},
     });
@@ -494,11 +494,24 @@ fn discord_outage_waits_before_the_deadline_and_times_out_after_it() {
     let refused = project.ask(&mistaken, "site", "palette", 1700).unwrap_err();
     assert!(refused.contains("includes the bot itself"), "{refused}");
     assert_eq!(mistaken.calls().len(), 0);
-    // The real bot needs its token; without one nothing is sent and the value is never shown.
-    let refused = project
-        .run(&["ask", "--loop", "site", "--decision", "palette"])
-        .unwrap_err();
-    assert!(refused.contains("is not set"), "{refused}");
+    // The bot token is always read from the fixed HIVE_DISCORD_BOT_TOKEN, never a configured
+    // name; without a token nothing is sent and the value is never shown.
+    let mut asked_for = Vec::new();
+    let refused = ask_with(
+        &project.pinned(),
+        &project.options("site", "palette"),
+        1700,
+        |name| {
+            asked_for.push(name.to_owned());
+            Err::<Fake, _>(BotError::MissingToken)
+        },
+    )
+    .unwrap_err();
+    assert_eq!(asked_for, ["HIVE_DISCORD_BOT_TOKEN"]);
+    assert!(
+        refused.contains("HIVE_DISCORD_BOT_TOKEN is not set"),
+        "{refused}"
+    );
     assert!(project
         .file(".hive/loops/site/decisions/palette.json")
         .is_none());

@@ -200,7 +200,7 @@ mod tests {
             usage_guard_enabled: false,
             codexbar_fallback_enabled: false,
             discord_guard_enabled: false,
-            discord_webhook_url_env: None,
+            discord_channel_id: None,
             discord_message_fields: super::super::default_discord_message_fields(),
             usage_stop_remaining_percent: 20,
         }

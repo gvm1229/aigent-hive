@@ -68,13 +68,19 @@ const fn default_timeout() -> u64 {
     DEFAULT_DECISION_TIMEOUT_SECONDS
 }
 
-/// Where a loop sends decision requests. The bot token is read from `bot_token_env` at the
-/// moment of a call and never stored, printed or reported.
+/// The one environment variable that holds Hive's Discord bot token. Hive uses one bot for every
+/// Discord purpose, and the user never chooses this name.
+pub const DISCORD_BOT_TOKEN_ENV: &str = "HIVE_DISCORD_BOT_TOKEN";
+
+/// Where a loop sends decision requests. The bot token is read from [`DISCORD_BOT_TOKEN_ENV`] at
+/// the moment of a call and never stored, printed or reported.
 #[derive(Debug, Clone, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DecisionChannel {
-    /// Name of the environment variable that holds the bot token.
-    pub bot_token_env: String,
+    /// Legacy field from before the fixed token name. Only [`DISCORD_BOT_TOKEN_ENV`] is accepted
+    /// (and ignored); any other name is refused so a different variable is never read silently.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_token_env: Option<String>,
     pub channel_id: String,
     /// Discord user ids whose reactions count as answers. Never the bot's own id.
     pub allowed_user_ids: Vec<String>,
@@ -82,15 +88,6 @@ pub struct DecisionChannel {
     pub timeout_seconds: u64,
     #[serde(default)]
     pub on_timeout: TimeoutAction,
-}
-
-/// An upper-case environment-variable name, as the webhook setting uses.
-#[must_use]
-pub fn valid_environment_name(value: &str) -> bool {
-    let mut characters = value.chars();
-    matches!(characters.next(), Some('A'..='Z' | '_'))
-        && value.len() <= 128
-        && characters.all(|character| matches!(character, 'A'..='Z' | '0'..='9' | '_'))
 }
 
 /// A Discord snowflake id: 17 to 20 decimal digits.
@@ -115,17 +112,21 @@ pub fn plausible_bot_token(value: &str) -> bool {
 }
 
 impl DecisionChannel {
-    /// Reject an unsafe environment name, malformed ids or an out-of-range timeout.
+    /// Reject a legacy token name other than the fixed one, malformed ids or an out-of-range
+    /// timeout.
     ///
     /// # Errors
     ///
     /// Returns a human-readable reason for the first invalid field.
     pub fn validate(&self) -> Result<(), String> {
-        if !valid_environment_name(&self.bot_token_env) {
-            return Err(
-                "decision_channel.bot_token_env must name an upper-case environment variable"
-                    .into(),
-            );
+        if self
+            .bot_token_env
+            .as_deref()
+            .is_some_and(|name| name != DISCORD_BOT_TOKEN_ENV)
+        {
+            return Err(format!(
+                "decision_channel.bot_token_env is no longer configurable; remove it and put the bot token in {DISCORD_BOT_TOKEN_ENV}"
+            ));
         }
         if !valid_snowflake(&self.channel_id) {
             return Err("decision_channel.channel_id must be a Discord id".into());
@@ -520,16 +521,20 @@ mod tests {
         let eleven: Vec<String> = (1..=11).map(|n| format!("option {n}")).collect();
         assert!(validate_point_options(&eleven).is_err());
         let mut channel = DecisionChannel {
-            bot_token_env: "HIVE_DISCORD_BOT_TOKEN".into(),
+            bot_token_env: None,
             channel_id: "333333333333333333".into(),
             allowed_user_ids: vec![USER.into()],
             timeout_seconds: DEFAULT_DECISION_TIMEOUT_SECONDS,
             on_timeout: TimeoutAction::Pause,
         };
         assert!(channel.validate().is_ok());
-        channel.bot_token_env = "token".into();
-        assert!(channel.validate().is_err());
-        channel.bot_token_env = "HIVE_DISCORD_BOT_TOKEN".into();
+        // A legacy name equal to the fixed one is accepted and ignored; any other is refused.
+        channel.bot_token_env = Some(DISCORD_BOT_TOKEN_ENV.into());
+        assert!(channel.validate().is_ok());
+        channel.bot_token_env = Some("MY_BOT_TOKEN".into());
+        let refused = channel.validate().unwrap_err();
+        assert!(refused.contains(DISCORD_BOT_TOKEN_ENV), "{refused}");
+        channel.bot_token_env = None;
         channel.allowed_user_ids = vec!["me".into()];
         assert!(channel.validate().is_err());
         let token = format!("{}.{}.{}", "A".repeat(26), "b".repeat(6), "c_-".repeat(13));

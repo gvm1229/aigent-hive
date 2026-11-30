@@ -952,12 +952,12 @@ fn ask<R: BufRead, W: Write>(
         progress.answers["usage_guard"]["discord"]
             .as_object_mut()
             .expect("notification preferences")
-            .remove("webhook_url_env");
+            .remove("channel_id");
         progress.answers["preference_decisions"]
             .as_object_mut()
             .expect("choice records")
-            .remove("/usage_guard/discord/webhook_url_env");
-        progress.answered_questions.remove("discord-environment");
+            .remove("/usage_guard/discord/channel_id");
+        progress.answered_questions.remove("discord-channel");
     }
     if question.id == "user-wiki" && value == json!(false) {
         progress.index_rebuild_scope = None;
@@ -1771,7 +1771,7 @@ mod tests {
         progress.setup_mode = Some("custom".into());
         progress.selected_section = Some("notifications".into());
         let mut terminal = Terminal {
-            reader: Cursor::new(b"no\nyes\nHIVE_TEST_WEBHOOK\n2\n1,5\n"),
+            reader: Cursor::new(b"no\nyes\n123456789012345678\n2\n1,5\n"),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -1788,6 +1788,14 @@ mod tests {
                 .unwrap();
         assert_eq!(config.usage_guard.popup_enabled, Some(false));
         assert!(config.usage_guard.discord.enabled);
+        // The setup asks for a channel ID only; no variable name is ever asked.
+        assert_eq!(
+            config.usage_guard.discord.channel_id.as_deref(),
+            Some("123456789012345678")
+        );
+        let asked = String::from_utf8(terminal.writer.clone()).unwrap();
+        assert!(asked.contains("HIVE_DISCORD_BOT_TOKEN"), "{asked}");
+        assert!(!asked.contains("environment variable name"), "{asked}");
         assert_eq!(
             config.usage_guard.discord.request_privacy,
             user_setup::DiscordRequestPrivacy::RawPrompt
@@ -1817,10 +1825,10 @@ mod tests {
         )
         .unwrap());
         assert!(progress.answers["usage_guard"]["discord"]
-            .get("webhook_url_env")
+            .get("channel_id")
             .is_none());
         assert!(progress.answers["preference_decisions"]
-            .get("/usage_guard/discord/webhook_url_env")
+            .get("/usage_guard/discord/channel_id")
             .is_none());
         assert!(!String::from_utf8(disable.writer)
             .unwrap()

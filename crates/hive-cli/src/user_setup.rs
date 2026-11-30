@@ -292,8 +292,10 @@ pub(crate) struct SkillPreferences {
 pub(crate) struct DiscordGuardPreferences {
     #[serde(default)]
     pub(crate) enabled: bool,
+    /// Channel that receives usage-guard alerts from the one Hive bot. A plain ID, not a secret;
+    /// the bot token is always read from `HIVE_DISCORD_BOT_TOKEN`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) webhook_url_env: Option<String>,
+    pub(crate) channel_id: Option<String>,
     #[serde(default)]
     pub(crate) request_privacy: DiscordRequestPrivacy,
     #[serde(default = "default_discord_message_fields")]
@@ -304,7 +306,7 @@ impl Default for DiscordGuardPreferences {
     fn default() -> Self {
         Self {
             enabled: false,
-            webhook_url_env: None,
+            channel_id: None,
             request_privacy: DiscordRequestPrivacy::Summary,
             message_fields: default_discord_message_fields(),
         }
@@ -1440,7 +1442,11 @@ fn progress_contains_secret(value: &JsonValue) -> bool {
                 || progress_contains_secret(value)
         }),
         JsonValue::Array(values) => values.iter().any(progress_contains_secret),
-        JsonValue::String(value) => value.starts_with("https://") || value.starts_with("http://"),
+        JsonValue::String(value) => {
+            value.starts_with("https://")
+                || value.starts_with("http://")
+                || hive_core::overnight_decision::plausible_bot_token(value.trim())
+        }
         _ => false,
     }
 }
@@ -1974,6 +1980,7 @@ fn parse_and_validate_config_inner(
     }
     migrate_legacy_skill_names(&mut value)?;
     migrate_legacy_single_profile(&mut value);
+    migrate_legacy_discord_webhook(&mut value);
     if allow_legacy_recommended && value["schema_version"] == 1 {
         migrate_legacy_missing_usage_threshold(&mut value);
     }
@@ -1991,6 +1998,25 @@ fn parse_and_validate_config_inner(
     .map_err(SetupError::Input)?;
     validate_config_semantics(&config)?;
     Ok(config)
+}
+
+/// Before 0.17.0 Discord notices used a webhook whose URL sat in a user-chosen environment
+/// variable. Hive now uses one bot with the fixed `HIVE_DISCORD_BOT_TOKEN`, so the saved
+/// variable name is dropped with its choice record. The enabled choice stays; alerts report
+/// `channel-not-configured` until the user saves a channel ID.
+fn migrate_legacy_discord_webhook(value: &mut JsonValue) {
+    if let Some(discord) = value
+        .pointer_mut("/usage_guard/discord")
+        .and_then(JsonValue::as_object_mut)
+    {
+        discord.remove("webhook_url_env");
+    }
+    if let Some(records) = value
+        .get_mut("preference_decisions")
+        .and_then(JsonValue::as_object_mut)
+    {
+        records.remove("/usage_guard/discord/webhook_url_env");
+    }
 }
 
 fn migrate_legacy_missing_usage_threshold(value: &mut JsonValue) {
@@ -2300,23 +2326,23 @@ fn validate_config_semantics(config: &UserSetupConfig) -> Result<(), SetupError>
     match (
         config.schema_version == 2 || config.usage_guard.projection_enabled(),
         discord.enabled,
-        discord.webhook_url_env.as_deref(),
+        discord.channel_id.as_deref(),
     ) {
         (false, true, _) => {
             return Err(SetupError::Input(
                 "Discord usage notification requires the usage guard to be enabled".to_owned(),
             ));
         }
-        (_, true, Some(name)) if valid_environment_name(name) => {}
-        (_, true, _) => {
+        (_, _, Some(channel)) if !crate::discord::valid_channel_id(channel) => {
             return Err(SetupError::Input(
-                "Discord usage notification requires a valid webhook_url_env name".to_owned(),
+                "Discord channel_id must be a Discord channel ID (17 to 20 digits)".to_owned(),
             ));
         }
-        (_, false, None) => {}
+        // Enabled without a channel ID is the valid `not-configured` state.
+        (_, true, _) | (_, false, None) => {}
         (_, false, Some(_)) => {
             return Err(SetupError::Input(
-                "Discord webhook_url_env must be absent while Discord notification is disabled"
+                "Discord channel_id must be absent while Discord notification is disabled"
                     .to_owned(),
             ));
         }
@@ -2362,13 +2388,6 @@ fn validate_registered_project_overrides(
         }
     }
     Ok(())
-}
-
-fn valid_environment_name(value: &str) -> bool {
-    let mut characters = value.chars();
-    matches!(characters.next(), Some('A'..='Z' | '_'))
-        && characters.all(|character| matches!(character, 'A'..='Z' | '0'..='9' | '_'))
-        && value.len() <= 128
 }
 
 fn validate_notion_id(label: &str, value: &str) -> Result<(), SetupError> {
@@ -4027,7 +4046,7 @@ pub(crate) fn project_preferences(user_root: &Path) -> Result<GlobalProjectPrefe
             && config.usage_guard.codexbar_fallback_enabled,
         discord_guard_enabled: config.usage_guard.projection_enabled()
             && config.usage_guard.discord.enabled,
-        discord_webhook_url_env: config.usage_guard.discord.webhook_url_env,
+        discord_channel_id: config.usage_guard.discord.channel_id,
         discord_message_fields: config
             .usage_guard
             .discord
@@ -4277,11 +4296,48 @@ usage_guard:
         let mut value = v2_config_value();
         value["usage_guard"]["codexbar_fallback_enabled"] = json!(true);
         value["usage_guard"]["discord"]["enabled"] = json!(true);
-        value["usage_guard"]["discord"]["webhook_url_env"] = json!("HIVE_DISCORD_WEBHOOK_URL");
+        value["usage_guard"]["discord"]["channel_id"] = json!("123456789012345678");
         let config = parse_and_validate_config(&serde_json::to_vec(&value).unwrap()).unwrap();
         assert!(!config.usage_guard.threshold_enabled());
         assert!(config.usage_guard.codexbar_fallback_enabled);
         assert!(config.usage_guard.discord.enabled);
+    }
+
+    #[test]
+    fn legacy_discord_webhook_setting_keeps_enabled_and_waits_for_a_channel() {
+        use hive_core::preferences::{
+            DecisionOrigin, PreferenceDecision, PreferenceInput, PreferenceScope,
+        };
+        let mut value = v2_config_value();
+        value["usage_guard"]["discord"]["enabled"] = json!(true);
+        value["usage_guard"]["discord"]["webhook_url_env"] = json!("HIVE_DISCORD_WEBHOOK_URL");
+        let record = PreferenceDecision::new(
+            &json!("HIVE_DISCORD_WEBHOOK_URL"),
+            DecisionOrigin::Explicit,
+            PreferenceInput::Terminal,
+            PreferenceScope::User,
+            "0.16.1",
+            Some(100),
+        )
+        .unwrap();
+        value["preference_decisions"]["/usage_guard/discord/webhook_url_env"] =
+            serde_json::to_value(record).unwrap();
+        let bytes = serde_json::to_vec(&value).unwrap();
+        for config in [
+            parse_and_validate_config(&bytes).unwrap(),
+            parse_and_validate_installed_config(&bytes).unwrap(),
+        ] {
+            assert!(config.usage_guard.discord.enabled);
+            assert!(config.usage_guard.discord.channel_id.is_none());
+            assert!(!config
+                .preference_decisions
+                .contains_key("/usage_guard/discord/webhook_url_env"));
+            let saved = String::from_utf8(canonical_config(&config).unwrap()).unwrap();
+            assert!(!saved.contains("webhook"), "{saved}");
+        }
+        // The webhook name never becomes a channel; a token-like or named value is refused.
+        value["usage_guard"]["discord"]["channel_id"] = json!("HIVE_DISCORD_BOT_TOKEN");
+        assert!(parse_and_validate_config(&serde_json::to_vec(&value).unwrap()).is_err());
     }
 
     #[test]
@@ -5353,7 +5409,7 @@ usage_guard:
         assert!(!config.usage_guard.codexbar_fallback_enabled);
         assert!(config.usage_guard.quota_reset_guard_enabled);
         assert!(!config.usage_guard.discord.enabled);
-        assert!(config.usage_guard.discord.webhook_url_env.is_none());
+        assert!(config.usage_guard.discord.channel_id.is_none());
         assert_eq!(
             config.usage_guard.discord.request_privacy,
             DiscordRequestPrivacy::Summary
@@ -5529,19 +5585,21 @@ usage_guard: {}
     }
 
     #[test]
-    fn discord_usage_notification_requires_guard_and_environment_name() {
+    fn discord_usage_notification_requires_guard_and_a_plain_channel_id() {
         let mut config = valid_config();
         config.usage_guard.enabled = true;
         config.usage_guard.discord.enabled = true;
-        config.usage_guard.discord.webhook_url_env = Some("HIVE_DISCORD_WEBHOOK_URL".to_owned());
+        config.usage_guard.discord.channel_id = None;
+        validate_config_semantics(&config).expect("enabled without a channel is not-configured");
+        config.usage_guard.discord.channel_id = Some("123456789012345678".to_owned());
         config.usage_guard.discord.request_privacy = DiscordRequestPrivacy::RawPrompt;
         validate_config_semantics(&config).expect("enabled Discord notification");
 
-        config.usage_guard.discord.webhook_url_env = Some("discord_webhook".to_owned());
-        let error = validate_config_semantics(&config).expect_err("lowercase environment rejected");
-        assert!(error.message().contains("webhook_url_env"));
+        config.usage_guard.discord.channel_id = Some("HIVE_DISCORD_WEBHOOK_URL".to_owned());
+        let error = validate_config_semantics(&config).expect_err("invalid channel ID rejected");
+        assert!(error.message().contains("channel_id"));
 
-        config.usage_guard.discord.webhook_url_env = Some("HIVE_DISCORD_WEBHOOK_URL".to_owned());
+        config.usage_guard.discord.channel_id = Some("123456789012345678".to_owned());
         config.usage_guard.enabled = false;
         let error = validate_config_semantics(&config).expect_err("guard dependency rejected");
         assert!(error.message().contains("usage guard"));

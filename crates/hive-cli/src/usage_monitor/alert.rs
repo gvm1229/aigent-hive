@@ -26,7 +26,8 @@ pub(super) const RESULT_FAILED: &str = "result-failed";
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) struct Settings {
     pub discord_enabled: bool,
-    pub webhook_env: Option<String>,
+    /// Alert channel ID (a plain ID). The bot token is read from `HIVE_DISCORD_BOT_TOKEN`.
+    pub channel_id: Option<String>,
     pub korean: bool,
 }
 
@@ -57,7 +58,7 @@ pub(super) struct UndeliveredNotice {
     pub stage: String,
     pub stop_confirmed: bool,
     pub detected_at: u64,
-    /// `not-configured`, `invalid-webhook-url` or `delivery-failed`.
+    /// `not-configured`, `invalid-channel-id`, `invalid-bot-token` or `delivery-failed`.
     pub outcome: String,
     pub recorded_at: u64,
 }
@@ -294,7 +295,7 @@ pub(super) fn content(notice: &Notice, korean: bool) -> String {
     lines.join("\n")
 }
 
-/// Send one notice through the opt-in Discord webhook path with injected lookup and transport.
+/// Send one notice through the one Hive bot with injected token lookup and transport.
 pub(super) fn deliver<R, F>(
     settings: &Settings,
     content: &str,
@@ -303,11 +304,11 @@ pub(super) fn deliver<R, F>(
 ) -> NotificationOutcome
 where
     R: FnOnce(&str) -> Option<String>,
-    F: FnMut(&str, &[u8]) -> Result<(), ()>,
+    F: FnMut(&crate::discord::BotPost) -> Result<(), ()>,
 {
     crate::discord::notify_content_with(
         settings.discord_enabled,
-        settings.webhook_env.as_deref(),
+        settings.channel_id.as_deref(),
         content,
         resolve,
         transport,
@@ -335,21 +336,17 @@ pub(super) fn state_word(stage: Stage, outcome: NotificationOutcome) -> &'static
     match (stage, outcome) {
         (Stage::Requested, NotificationOutcome::Sent) => DELIVERED,
         (Stage::Result, NotificationOutcome::Sent) => RESULT_DELIVERED,
-        (
-            Stage::Requested,
-            NotificationOutcome::Disabled | NotificationOutcome::MissingWebhookEnvironment,
-        ) => NOT_CONFIGURED,
+        (Stage::Requested, outcome) if outcome.not_configured() => NOT_CONFIGURED,
         (Stage::Requested, _) => FAILED,
         (Stage::Result, _) => RESULT_FAILED,
     }
 }
 
 fn outcome_word(outcome: NotificationOutcome) -> &'static str {
-    match outcome {
-        NotificationOutcome::Disabled | NotificationOutcome::MissingWebhookEnvironment => {
-            NOT_CONFIGURED
-        }
-        other => other.as_str(),
+    if outcome.not_configured() {
+        NOT_CONFIGURED
+    } else {
+        outcome.as_str()
     }
 }
 
@@ -447,12 +444,17 @@ mod tests {
     fn configured() -> Settings {
         Settings {
             discord_enabled: true,
-            webhook_env: Some("HIVE_TEST_USAGE_WEBHOOK".to_owned()),
+            channel_id: Some("123456789012345678".to_owned()),
             korean: false,
         }
     }
 
-    const URL: &str = "https://discord.com/api/webhooks/1234567890/a-valid-token";
+    const URL: &str = "https://discord.com/api/v10/channels/123456789012345678/messages";
+
+    /// A token-shaped fake value; every transport in these tests is a closure.
+    fn token() -> String {
+        format!("{}.{}.{}", "A".repeat(26), "b".repeat(6), "c_-".repeat(13))
+    }
 
     #[test]
     fn every_former_window_event_has_a_discord_payload_in_both_languages() {
@@ -479,10 +481,10 @@ mod tests {
                     let outcome = deliver(
                         &settings,
                         &content(&notice(reason, stage, stopped), korean),
-                        |name| (name == "HIVE_TEST_USAGE_WEBHOOK").then(|| URL.to_owned()),
-                        |url, payload| {
-                            assert_eq!(url, URL);
-                            sent.push(payload.to_vec());
+                        |name| (name == "HIVE_DISCORD_BOT_TOKEN").then(token),
+                        |request| {
+                            assert_eq!(request.url(), URL);
+                            sent.push(request.body().to_vec());
                             Ok(())
                         },
                     );
@@ -494,7 +496,7 @@ mod tests {
                     assert!(text.contains(cause(reason, korean)));
                     assert!(text.contains("<t:1700000000:F>"));
                     assert!(text.contains("0123456789ab"));
-                    assert!(!text.contains(URL));
+                    assert!(!text.contains(&token()));
                     if korean {
                         assert!(text.contains("사용량 보호") && text.contains("다음 단계"));
                     } else {
@@ -532,12 +534,18 @@ mod tests {
         item.incident.clone_from(&digest);
         for settings in [
             Settings::default(),
+            // Discord on but no channel ID yet: the migrated webhook state.
             Settings {
-                webhook_env: None,
+                channel_id: None,
                 ..configured()
             },
         ] {
-            let outcome = deliver(&settings, "x", |_| None, |_, _| panic!("no transport"));
+            let outcome = deliver(
+                &settings,
+                "x",
+                |_| Some(token()),
+                |_| panic!("no transport"),
+            );
             record(&mut state, &item, outcome, 5);
             assert_eq!(
                 state.incident.as_ref().unwrap().notification,
@@ -554,8 +562,13 @@ mod tests {
             let (_, ko) = session_line(&saved, true);
             assert!(ko.contains("Discord 사용량 알림이 설정되지 않아"));
         }
-        let unset = deliver(&configured(), "x", |_| None, |_, _| panic!("no transport"));
-        assert_eq!(unset, NotificationOutcome::MissingWebhookEnvironment);
+        let unset = deliver(&configured(), "x", |_| None, |_| panic!("no transport"));
+        assert_eq!(unset, NotificationOutcome::MissingBotToken);
+        record(&mut state, &item, unset, 5);
+        assert_eq!(
+            state.undelivered_notice.as_ref().unwrap().outcome,
+            NOT_CONFIGURED
+        );
         record(&mut state, &item, NotificationOutcome::Sent, 6);
         assert!(state.undelivered_notice.is_none());
         assert_eq!(state.incident.as_ref().unwrap().notification, DELIVERED);

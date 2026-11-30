@@ -54,7 +54,7 @@ Decision requests (needs \"decision_channel\" in scorecard.json): ask posts one 
 message per decision with one reaction per option; answer polls only that message. Only a
 reaction by an allowed user answers; channel messages are ignored and the first valid answer
 is final. With no answer by the deadline, the loop continues independent work or pauses.
-The bot token stays in the environment variable decision_channel names.
+The bot token is read only from HIVE_DISCORD_BOT_TOKEN, the one Hive Discord bot.
 A provider with overnight = \"deny\" in roster.toml [providers.<name>] gets no loop work.
 ";
 
