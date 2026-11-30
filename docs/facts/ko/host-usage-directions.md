@@ -9,7 +9,7 @@ summary: "호스트 센서 표 하나로 입력 방향·보호 창·지원 버�
 tags: [guard, sensor, usage]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/usage_control.rs#sha256:a3dc7d6802ea2f801ad404d53975263ddc4ecf7b520710dd0b87e135b5ae7043"
+  - "repo:crates/hive-cli/src/usage_control.rs#sha256:b576a60c743516d3a76e9ac56886da26e3bad6c8e3fdbc306ab5ea56bda216dc"
   - "repo:crates/hive-cli/src/usage_control/antigravity.rs#sha256:c30f020f57203f3d4edd2b58dfb8c5cc3d04c3d8013152c8ea09d262487d01ec"
   - "repo:crates/hive-cli/src/user_setup/setup_engine/host_windows.rs#sha256:41c24ecb384dbc3102eb8836946b37bf9ad33a463ffdb16abd8170eb591e45c2"
   - "repo:crates/hive-core/src/preferences.rs#sha256:6ec5ee3711750ed82cd015e412ade49185152bec1831dbcbf077e52f122cce3b"
