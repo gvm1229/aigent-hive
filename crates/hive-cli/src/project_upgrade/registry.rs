@@ -285,7 +285,7 @@ fn find_projects(
 }
 
 /// The registration `hive setup` writes for this project.
-fn registration(folder: &Path, harness: &Path) -> Result<RegisteredProject, String> {
+pub(crate) fn registration(folder: &Path, harness: &Path) -> Result<RegisteredProject, String> {
     let metadata = fs::symlink_metadata(harness).map_err(|error| error.to_string())?;
     if metadata.len() > MAX_HARNESS_BYTES {
         return Err("harness.toml exceeds 64 KiB".to_owned());

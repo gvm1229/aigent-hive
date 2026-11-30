@@ -1,3 +1,4 @@
+mod auto_register;
 mod remember;
 pub(crate) mod semantic_graph;
 use remember::run_remember;
@@ -3136,9 +3137,22 @@ fn run_ingest(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
     let target = PathBuf::from(required(&options, "--target")?);
     let source = PathBuf::from(required(&options, "--source")?);
     let wiki = PathBuf::from(required(&options, "--wiki")?);
-    let shared = optional(&options, "--user-root")
-        .map(|root| shared_mutation_target(&target, Path::new(root), true))
-        .transpose()?;
+    let (shared, registered_project, checked_input) = match optional(&options, "--user-root") {
+        Some(root) => {
+            // Resolve the shared target without changing state, then check input and
+            // credential safety before a first record may register its project.
+            match shared_mutation_target(&target, Path::new(root), true) {
+                Err(WikiError::InvalidInput(message)) if message == UNREGISTERED_TARGET => {}
+                Err(error) => return Err(error),
+                Ok(_) => {}
+            }
+            let checked_input = hive_wiki::prepare_ingest(&source, &wiki)?;
+            let (shared, registered) =
+                auto_register::shared_record_target(&target, Path::new(root))?;
+            (Some(shared), registered, Some(checked_input))
+        }
+        None => (None, None, None),
+    };
     let _shared_operation_lock = shared
         .as_ref()
         .map(acquire_shared_operation_lock)
@@ -3146,11 +3160,6 @@ fn run_ingest(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
     if shared.is_none() {
         authorize_legacy_target(&target)?;
     }
-    // Check input and credential safety before shared preparation can change any state.
-    let checked_input = shared
-        .as_ref()
-        .map(|_| hive_wiki::prepare_ingest(&source, &wiki))
-        .transpose()?;
     let prepared = shared
         .as_ref()
         .map(prepare_shared_mutation)
@@ -3186,15 +3195,33 @@ fn run_ingest(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
             &digest,
         );
     }
+    let mut message = "Raw revision and Wiki page integrated serially".to_owned();
+    let mut changed_paths = changed_paths;
+    if let Some(registered) = registered_project {
+        message = registration_note(&message, &registered);
+        let registry_path = format!("user-root:{}", hive_wiki::shared::PROJECT_REGISTRY_RELATIVE);
+        if !changed_paths.contains(&registry_path) {
+            changed_paths.push(registry_path);
+        }
+        data["registered_project"] = registered;
+    }
     Ok(success(
         "IngestKnowledge",
         "hive.knowledge-ingested",
-        "Raw revision and Wiki page integrated serially",
+        &message,
         changed_paths,
         locator,
         &digest,
         data,
     ))
+}
+
+/// Human line for a first record that registered its project (OV170-035).
+fn registration_note(message: &str, registered: &Value) -> String {
+    format!(
+        "{message}. This project was added to the project registry as {}",
+        registered["id"].as_str().unwrap_or_default()
+    )
 }
 
 fn run_add(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
@@ -3221,6 +3248,9 @@ fn run_add(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
         "Wiki source added through the canonical ingest path".to_owned()
     };
     if let Some(data) = result.data.as_mut().and_then(Value::as_object_mut) {
+        if let Some(registered) = data.get("registered_project") {
+            result.message = registration_note(&result.message, registered);
+        }
         data.insert("quick".to_owned(), Value::Bool(quick_count == 1));
     }
     Ok(result)
@@ -4188,6 +4218,9 @@ fn run_suppress(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
     ))
 }
 
+/// Refusal for a knowledge target that the project registry does not enable.
+const UNREGISTERED_TARGET: &str = "knowledge target is not enabled in the project registry";
+
 #[derive(Debug, Eq, PartialEq)]
 enum SharedTargetKind {
     UserRoot,
@@ -4225,9 +4258,7 @@ fn shared_mutation_target(
     }) {
         (SharedTargetKind::RegisteredProject, project.id.clone())
     } else {
-        return Err(WikiError::InvalidInput(
-            "knowledge target is not enabled in the project registry".to_owned(),
-        ));
+        return Err(WikiError::InvalidInput(UNREGISTERED_TARGET.to_owned()));
     };
     Ok(SharedMutationTarget {
         user_root: canonical_user,
@@ -4970,6 +5001,180 @@ mod tests {
         );
         assert_eq!(data["logical_digest"], "sha256:legacy");
         assert!(data.get("mutation").is_none());
+    }
+
+    fn write_project_harness(root: &Path) {
+        fs::create_dir_all(root.join(".hive/config")).expect("project config");
+        fs::write(
+            root.join(".hive/config/harness.toml"),
+            "wiki_enabled = true\nwiki_language = \"en\"\n",
+        )
+        .expect("project harness");
+    }
+
+    fn record_draft(project: &Path, id: &str) -> (PathBuf, PathBuf) {
+        let source = project.join(format!("{id}-source.md"));
+        let draft = project.join(format!("{id}-draft.md"));
+        fs::write(&source, "Reviewed project convention.").expect("source");
+        fs::write(&draft, wiki_draft(id, "concept", "Use reviewed checks.")).expect("draft");
+        (source, draft)
+    }
+
+    fn registry_bytes(user: &Path) -> Vec<u8> {
+        fs::read(user.join(hive_wiki::shared::PROJECT_REGISTRY_RELATIVE)).expect("registry")
+    }
+
+    fn write_linked_worktree_marker(folder: &Path) {
+        let marker = folder.join(".git");
+        fs::write(marker, "gitdir: C:/work/main/.git/worktrees/feature\n")
+            .expect("linked worktree marker");
+    }
+
+    #[test]
+    fn first_record_registers_an_unregistered_hive_project_and_keeps_existing_entries() {
+        let (user, listed) = registered_roots(true);
+        let before_text = String::from_utf8(registry_bytes(user.path())).expect("registry text");
+        let listed_block = before_text
+            .split_once("projects:\n")
+            .expect("projects list")
+            .1
+            .to_owned();
+        let project = temp_root();
+        write_empty_knowledge(project.path());
+        write_project_harness(project.path());
+        let (source, draft) = record_draft(project.path(), "first-project-record");
+
+        let added = run_add(&add_arguments(
+            project.path(),
+            user.path(),
+            &source,
+            &draft,
+            false,
+        ))
+        .expect("first project record");
+
+        let data = added.data.as_ref().expect("data");
+        let id = data["registered_project"]["id"]
+            .as_str()
+            .expect("registered project id");
+        assert!(id.starts_with("project-"), "{id}");
+        assert!(added.message.contains("added to the project registry"));
+        assert!(added
+            .changed_paths
+            .iter()
+            .any(|path| path.ends_with("config/projects.yml")));
+        assert!(project
+            .path()
+            .join(".hive/knowledge/Wiki/first-project-record.md")
+            .is_file());
+        let after = String::from_utf8(registry_bytes(user.path())).expect("registry text");
+        assert!(
+            after.contains(&listed_block),
+            "existing entry changed:\n{after}"
+        );
+        let registry = load_project_registry(user.path()).expect("registry");
+        assert_eq!(registry.projects.len(), 2);
+        let listed_root = hive_wiki::shared::canonical_root(listed.path()).expect("listed root");
+        assert!(registry
+            .projects
+            .iter()
+            .any(|entry| entry.id == "project-test" && entry.root == listed_root));
+
+        let (source, draft) = record_draft(project.path(), "second-project-record");
+        let again = run_add(&add_arguments(
+            project.path(),
+            user.path(),
+            &source,
+            &draft,
+            false,
+        ))
+        .expect("second project record");
+        assert!(again.data.as_ref().expect("data")["registered_project"].is_null());
+        assert!(!again.message.contains("added to the project registry"));
+    }
+
+    #[test]
+    fn first_record_refuses_linked_worktree_and_folder_without_hive_project() {
+        let (user, _listed) = registered_roots(true);
+        let before = registry_bytes(user.path());
+
+        let worktree = temp_root();
+        write_empty_knowledge(worktree.path());
+        write_project_harness(worktree.path());
+        write_linked_worktree_marker(worktree.path());
+        let (source, draft) = record_draft(worktree.path(), "worktree-record");
+        let Err(error) = run_add(&add_arguments(
+            worktree.path(),
+            user.path(),
+            &source,
+            &draft,
+            false,
+        )) else {
+            panic!("a linked worktree must not be registered");
+        };
+        let message = error.to_string();
+        assert!(message.contains(UNREGISTERED_TARGET), "{message}");
+        assert!(message.contains("linked worktree"), "{message}");
+        assert!(
+            message.contains("hive project registry rebuild --scan"),
+            "{message}"
+        );
+        assert!(!worktree
+            .path()
+            .join(".hive/knowledge/Wiki/worktree-record.md")
+            .exists());
+
+        let plain = temp_root();
+        write_empty_knowledge(plain.path());
+        let (source, draft) = record_draft(plain.path(), "plain-record");
+        let Err(error) = run_add(&add_arguments(
+            plain.path(),
+            user.path(),
+            &source,
+            &draft,
+            false,
+        )) else {
+            panic!("a folder without a Hive project must not be registered");
+        };
+        let message = error.to_string();
+        assert!(message.contains(".hive/config/harness.toml"), "{message}");
+        assert!(
+            message.contains("hive project registry rebuild --scan"),
+            "{message}"
+        );
+        assert_eq!(registry_bytes(user.path()), before);
+    }
+
+    #[test]
+    fn record_in_registered_project_leaves_registry_unchanged() {
+        let (user, project) = registered_roots(true);
+        write_project_harness(project.path());
+        let before = registry_bytes(user.path());
+        let (source, draft) = record_draft(project.path(), "registered-record");
+        let added = run_add(&add_arguments(
+            project.path(),
+            user.path(),
+            &source,
+            &draft,
+            false,
+        ))
+        .expect("registered project record");
+        assert!(added.data.as_ref().expect("data")["registered_project"].is_null());
+        assert_eq!(registry_bytes(user.path()), before);
+    }
+
+    #[test]
+    fn linked_worktree_rule_ignores_submodules_and_plain_checkouts() {
+        let folder = temp_root();
+        assert!(auto_register::linked_worktree_main(folder.path()).is_none());
+        let marker = folder.path().join(".git");
+        fs::write(&marker, "gitdir: ../.git/modules/child\n").expect("submodule marker");
+        assert!(auto_register::linked_worktree_main(folder.path()).is_none());
+        write_linked_worktree_marker(folder.path());
+        assert_eq!(
+            auto_register::linked_worktree_main(folder.path()),
+            Some(PathBuf::from("C:/work/main"))
+        );
     }
 
     #[test]
