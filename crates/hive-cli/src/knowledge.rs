@@ -5024,10 +5024,17 @@ mod tests {
         fs::read(user.join(hive_wiki::shared::PROJECT_REGISTRY_RELATIVE)).expect("registry")
     }
 
-    fn write_linked_worktree_marker(folder: &Path) {
-        let marker = folder.join(".git");
-        fs::write(marker, "gitdir: C:/work/main/.git/worktrees/feature\n")
-            .expect("linked worktree marker");
+    /// Writes a linked-worktree `.git` file whose `gitdir` is an absolute path on every platform,
+    /// and returns the main repository path it points to.
+    fn write_linked_worktree_marker(folder: &Path) -> PathBuf {
+        let main = folder.join("main-repository");
+        let gitdir = main.join(".git").join("worktrees").join("feature");
+        fs::write(
+            folder.join(".git"),
+            format!("gitdir: {}\n", gitdir.display()),
+        )
+        .expect("linked worktree marker");
+        main
     }
 
     #[test]
@@ -5170,10 +5177,10 @@ mod tests {
         let marker = folder.path().join(".git");
         fs::write(&marker, "gitdir: ../.git/modules/child\n").expect("submodule marker");
         assert!(auto_register::linked_worktree_main(folder.path()).is_none());
-        write_linked_worktree_marker(folder.path());
+        let main = write_linked_worktree_marker(folder.path());
         assert_eq!(
             auto_register::linked_worktree_main(folder.path()),
-            Some(PathBuf::from("C:/work/main"))
+            Some(main)
         );
     }
 
