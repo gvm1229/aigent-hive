@@ -2,17 +2,21 @@
 //!
 //! Hive uses one Discord bot for every Discord purpose and no webhook. The bot token is read
 //! from the fixed `HIVE_DISCORD_BOT_TOKEN` environment variable at the moment of a call and is
-//! never persisted, emitted, logged or added to a diagnostic report. The saved setting holds only
-//! the alert channel ID, which is not a secret. Delivery is best effort: guard enforcement remains
-//! fail-closed even when Discord is unavailable.
+//! never persisted, emitted, logged or added to a diagnostic report. The saved settings hold only
+//! plain channel IDs (OV170-060): one default channel and, for each message category the user
+//! split out, its own channel. Hive imposes no layout. Channel IDs are not secrets. Delivery is best effort: guard enforcement remains fail-closed even when
+//! Discord is unavailable.
 
 pub(crate) mod bot;
 
 use super::{emit_action_result, ActionResult};
+pub(crate) use crate::user_setup::DiscordCategory;
 pub(crate) use hive_core::overnight_decision::DISCORD_BOT_TOKEN_ENV as BOT_TOKEN_ENV;
 use serde::Serialize;
 use serde_json::json;
+use std::collections::BTreeMap;
 use std::env;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -24,12 +28,20 @@ Inspect the host-owned Discord inbound continuation boundary.
 
 USAGE:
     hive discord inbound --host codex|claude|antigravity [--output json]
+    hive discord test --category usage-guard|loop|decision|mediation [--user-root <dir>] [--language en|ko] [--fields <field,...>] [--output json]
     hive discord test --channel-id <CHANNEL_ID> [--language en|ko] [--fields <field,...>] [--output json]
     hive discord bot-check [--output json]
 
 Hive uses one Discord bot for every Discord purpose. Its token is always read from
 the HIVE_DISCORD_BOT_TOKEN environment variable, which you set yourself; Hive never
 asks for a variable name. Channel IDs are plain IDs, not secrets.
+
+Message categories: usage-guard (halt notices, missing-measurement warnings,
+usage-monitor alerts), loop (overnight-loop status), decision (questions answered
+by an emoji reaction) and mediation (hive msg notices). Each category goes to its
+own saved channel when you split it out in setup, otherwise to the default channel.
+A loop whose scorecard sets decision_channel.channel_id sends its decisions there.
+test --category sends a test notice along that category's saved route.
 
 Discord notification delivery remains outbound-only. Claude inbound handling is
 delegated to the official Claude Discord Channel plugin. Codex continuation is
@@ -240,6 +252,52 @@ impl NotificationOutcome {
     }
 }
 
+/// The resolved channel per message category (OV170-060) with the one Discord switch. Built
+/// from the user setup, where a pre-OV170-060 single `channel_id` already became the default.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct DiscordRoutes {
+    pub(crate) enabled: bool,
+    channels: BTreeMap<DiscordCategory, String>,
+}
+
+impl DiscordRoutes {
+    pub(crate) fn from_preferences(discord: &crate::user_setup::DiscordGuardPreferences) -> Self {
+        Self {
+            enabled: discord.enabled,
+            channels: DiscordCategory::ALL
+                .into_iter()
+                .filter_map(|category| {
+                    discord
+                        .channel_for(category)
+                        .map(|id| (category, id.to_owned()))
+                })
+                .collect(),
+        }
+    }
+
+    /// The saved channel of one category (its own, else the default). `None` means
+    /// `channel-not-configured`; the enabled switch is separate.
+    pub(crate) fn channel(&self, category: DiscordCategory) -> Option<&str> {
+        self.channels.get(&category).map(String::as_str)
+    }
+
+    /// The channel of one category only while Discord notices are on.
+    pub(crate) fn active_channel(&self, category: DiscordCategory) -> Option<&str> {
+        self.channel(category).filter(|_| self.enabled)
+    }
+}
+
+/// Read the saved Discord routes from the user root's setup. Never calls Discord. A missing
+/// setup reads as nothing saved.
+pub(crate) fn saved_routes(user_root: &Path) -> Result<DiscordRoutes, String> {
+    let root = crate::user_install::open_user_root_for_setup(user_root)?;
+    let config = crate::user_setup::load_operational_config(&root)
+        .map_err(|error| error.message().to_owned())?;
+    Ok(config.map_or_else(DiscordRoutes::default, |config| {
+        DiscordRoutes::from_preferences(&config.usage_guard.discord)
+    }))
+}
+
 /// A Discord channel ID: a plain snowflake, never a secret.
 pub(crate) fn valid_channel_id(value: &str) -> bool {
     hive_core::overnight_decision::valid_snowflake(value)
@@ -253,7 +311,9 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     }
     let result = match arguments.first().map(String::as_str) {
         Some("inbound") => parse_inbound(&arguments[1..]).map(inbound_result),
-        Some("test") => parse_test(&arguments[1..]).map(|parsed| test_result(&parsed)),
+        Some("test") => parse_test(&arguments[1..])
+            .and_then(|parsed| resolve_test_channel(parsed, saved_routes_for_test))
+            .map(|parsed| test_result(&parsed)),
         Some("bot-check") => {
             parse_bot_check(&arguments[1..]).map(|()| bot_check_result(BOT_TOKEN_ENV))
         }
@@ -275,13 +335,58 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     emit_action_result(&result)
 }
 
+/// Where a test notice goes: an explicit ID, or the saved route of one category.
+#[derive(Debug, Eq, PartialEq)]
+enum TestChannel {
+    Id(String),
+    Saved {
+        category: DiscordCategory,
+        user_root: Option<PathBuf>,
+    },
+}
+
+#[derive(Debug)]
 struct TestArguments {
-    channel_id: String,
+    channel: TestChannel,
     language: String,
     fields: Vec<String>,
 }
 
-const TEST_USAGE: &str = "Discord test requires --channel-id <CHANNEL_ID> [--language en|ko] [--fields <field,...>] [--output json]";
+const TEST_USAGE: &str = "Discord test requires --category usage-guard|loop|decision|mediation [--user-root <dir>] or --channel-id <CHANNEL_ID>, then [--language en|ko] [--fields <field,...>] [--output json]";
+
+/// Turn `--category <key>` into that category's saved channel ID (its own, else the default).
+/// No saved ID refuses the test before any network call and names the setup command.
+fn resolve_test_channel(
+    mut arguments: TestArguments,
+    load: impl FnOnce(Option<&Path>) -> Result<DiscordRoutes, String>,
+) -> Result<TestArguments, String> {
+    let TestChannel::Saved {
+        category,
+        user_root,
+    } = &arguments.channel
+    else {
+        return Ok(arguments);
+    };
+    let category = *category;
+    let routes = load(user_root.as_deref())?;
+    let channel = routes.channel(category).ok_or_else(|| {
+        format!(
+            "no Discord channel is saved for {} (neither its own nor the default); set one with hive setup --scope user --section notifications, or pass --channel-id <CHANNEL_ID>; nothing was sent",
+            category.as_str()
+        )
+    })?;
+    arguments.channel = TestChannel::Id(channel.to_owned());
+    Ok(arguments)
+}
+
+fn saved_routes_for_test(user_root: Option<&Path>) -> Result<DiscordRoutes, String> {
+    let root = match user_root {
+        Some(root) => root.to_owned(),
+        None => crate::user_install::resolve_user_root_path()
+            .map_err(|_| "cannot find the Hive user root; pass --user-root <dir>".to_owned())?,
+    };
+    saved_routes(&root)
+}
 
 /// The refusal for a removed option that named an environment variable (webhook or token).
 fn fixed_token_refusal(option: &str) -> String {
@@ -292,6 +397,8 @@ fn fixed_token_refusal(option: &str) -> String {
 
 fn parse_test(arguments: &[String]) -> Result<TestArguments, String> {
     let mut channel_id = None;
+    let mut category = None;
+    let mut user_root = None;
     let mut language = "en".to_owned();
     let mut fields = default_message_fields();
     let mut index = 0;
@@ -301,6 +408,13 @@ fn parse_test(arguments: &[String]) -> Result<TestArguments, String> {
             .ok_or_else(|| "Discord test option requires a value".to_owned())?;
         match arguments[index].as_str() {
             "--channel-id" => channel_id = Some(value.clone()),
+            "--category" => {
+                category = Some(DiscordCategory::parse(value).ok_or_else(|| {
+                    "Discord test --category must be usage-guard, loop, decision or mediation"
+                        .to_owned()
+                })?);
+            }
+            "--user-root" => user_root = Some(PathBuf::from(value)),
             "--webhook-env" => return Err(fixed_token_refusal("--webhook-env")),
             "--language" if matches!(value.as_str(), "en" | "ko") => language.clone_from(value),
             "--fields" => fields = value.split(',').map(str::to_owned).collect(),
@@ -309,12 +423,22 @@ fn parse_test(arguments: &[String]) -> Result<TestArguments, String> {
         }
         index += 2;
     }
-    let channel_id = channel_id.ok_or_else(|| TEST_USAGE.to_owned())?;
-    if !valid_channel_id(&channel_id) {
-        return Err(
-            "Discord test --channel-id must be a Discord channel ID (17 to 20 digits)".to_owned(),
-        );
-    }
+    let channel = match (channel_id, category) {
+        (Some(channel_id), None) if user_root.is_none() => {
+            if !valid_channel_id(&channel_id) {
+                return Err(
+                    "Discord test --channel-id must be a Discord channel ID (17 to 20 digits)"
+                        .to_owned(),
+                );
+            }
+            TestChannel::Id(channel_id)
+        }
+        (None, Some(category)) => TestChannel::Saved {
+            category,
+            user_root,
+        },
+        _ => return Err(TEST_USAGE.to_owned()),
+    };
     if !valid_message_fields(&fields) {
         return Err(
             "Discord test requires a valid language, non-empty unique fields, and --output json"
@@ -322,13 +446,16 @@ fn parse_test(arguments: &[String]) -> Result<TestArguments, String> {
         );
     }
     Ok(TestArguments {
-        channel_id,
+        channel,
         language,
         fields,
     })
 }
 
 fn test_result(arguments: &TestArguments) -> ActionResult {
+    let TestChannel::Id(channel_id) = &arguments.channel else {
+        unreachable!("resolve_test_channel turns a saved category into an ID")
+    };
     let payload = payload_for(
         &UsageHaltNotification {
             project_name: "example-project",
@@ -349,7 +476,7 @@ fn test_result(arguments: &TestArguments) -> ActionResult {
     );
     let outcome = deliver_payload(
         true,
-        Some(&arguments.channel_id),
+        Some(channel_id),
         &payload,
         |name| env::var(name).ok(),
         https_transport,
@@ -930,9 +1057,11 @@ pub(crate) fn https_transport(request: &BotPost) -> Result<(), ()> {
 mod tests {
     use super::{
         bot_check_result, default_message_fields, deliver_payload, display_project_name,
-        inbound_result, parse_bot_check, parse_test, payload_for, NotificationOutcome,
-        UsageHaltNotification, BOT_TOKEN_ENV,
+        inbound_result, parse_bot_check, parse_test, payload_for, resolve_test_channel,
+        DiscordCategory, DiscordRoutes, NotificationOutcome, TestChannel, UsageHaltNotification,
+        BOT_TOKEN_ENV,
     };
+    use std::path::Path;
 
     const CHANNEL: &str = "123456789012345678";
 
@@ -1150,7 +1279,7 @@ mod tests {
 
         assert_eq!(parsed.language, "ko");
         assert_eq!(parsed.fields, ["project", "remaining-usage"]);
-        assert_eq!(parsed.channel_id, CHANNEL);
+        assert_eq!(parsed.channel, TestChannel::Id(CHANNEL.to_owned()));
 
         let args = |values: &[&str]| values.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>();
         let legacy = parse_test(&args(&["--webhook-env", "HIVE_DISCORD_WEBHOOK_URL"]))
@@ -1160,6 +1289,56 @@ mod tests {
         assert!(parse_test(&args(&["--channel-id", "general"])).is_err());
         assert!(parse_test(&args(&["--channel-id", "12345"])).is_err());
         assert!(parse_test(&args(&["--output", "json"])).is_err());
+        assert!(parse_test(&args(&["--category", "sessions"])).is_err());
+        // A category and an explicit ID together are ambiguous; --user-root needs a category.
+        assert!(parse_test(&args(&["--category", "loop", "--channel-id", CHANNEL])).is_err());
+        assert!(parse_test(&args(&["--channel-id", CHANNEL, "--user-root", "x"])).is_err());
+    }
+
+    /// `hive discord test --category <key>` follows the same route as real notices: the
+    /// category's own channel when split out, else the default. Nothing saved never sends.
+    #[test]
+    fn test_command_resolves_each_category_route_before_any_network_call() {
+        use crate::user_setup::{DiscordGuardPreferences, DiscordLayout};
+        let args = |values: &[&str]| values.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>();
+        let mut saved = DiscordGuardPreferences {
+            enabled: true,
+            layout: DiscordLayout::Split,
+            default_channel_id: Some("100000000000000001".to_owned()),
+            split_categories: vec![DiscordCategory::UsageGuard],
+            ..DiscordGuardPreferences::default()
+        };
+        saved
+            .category_channels
+            .insert(DiscordCategory::UsageGuard, "200000000000000002".to_owned());
+        let routes = DiscordRoutes::from_preferences(&saved);
+        for (category, expected) in [
+            ("usage-guard", "200000000000000002"),
+            ("loop", "100000000000000001"),
+            ("decision", "100000000000000001"),
+            ("mediation", "100000000000000001"),
+        ] {
+            let parsed = parse_test(&args(&["--category", category, "--user-root", "u"])).unwrap();
+            let resolved = resolve_test_channel(parsed, |root| {
+                assert_eq!(root, Some(Path::new("u")));
+                Ok(routes.clone())
+            })
+            .unwrap();
+            assert_eq!(
+                resolved.channel,
+                TestChannel::Id(expected.to_owned()),
+                "{category}"
+            );
+        }
+        let parsed = parse_test(&args(&["--category", "loop"])).unwrap();
+        let refused = resolve_test_channel(parsed, |_| Ok(DiscordRoutes::default()))
+            .err()
+            .unwrap();
+        assert!(refused.contains("nothing was sent"), "{refused}");
+        // An explicit ID never reads the saved routes.
+        let parsed = parse_test(&args(&["--channel-id", CHANNEL])).unwrap();
+        let direct = resolve_test_channel(parsed, |_| panic!("no setup read")).unwrap();
+        assert_eq!(direct.channel, TestChannel::Id(CHANNEL.to_owned()));
     }
 
     #[test]

@@ -8,7 +8,7 @@
 </head>
 <body>
   <h1>Discord usage notifications</h1>
-  <p>Aigent Hive can post a Discord message when the usage guard stops a workflow. Hive uses one Discord bot for every Discord purpose: usage-guard alerts, mediation notices and overnight-loop decision requests. There is no webhook. Hive cannot continue a Codex session from Discord.</p>
+  <p>Aigent Hive can post a Discord message when the usage guard stops a workflow. Hive uses one Discord bot for every kind of message: usage-guard alerts, overnight-loop notices, decision questions and team mediation notices. There is no webhook. Hive cannot continue a Codex session from Discord.</p>
   <h2>1. Create one bot</h2>
   <ol>
     <li>Open the Discord Developer Portal and choose <strong>New Application</strong>.</li>
@@ -19,7 +19,13 @@
   <h2>2. Store the token yourself</h2>
   <p>Put the token in the user environment variable <code>HIVE_DISCORD_BOT_TOKEN</code>. The name is fixed: Hive never asks you to choose a variable name and never asks for the token. On Windows use <strong>Edit environment variables for your account</strong>; on macOS or Linux add an export line to your shell profile. Open a new terminal afterwards. Check it locally with <code>hive discord bot-check</code>; that command never calls Discord and never prints the token.</p>
   <h2>3. Configure Hive</h2>
-  <p>Run <code>hive setup --scope user --section notifications</code>. Turn on Discord notices and enter the channel ID that should receive them. To copy a channel ID, turn on Developer Mode in Discord, right-click the channel and choose <strong>Copy Channel ID</strong>. A channel ID is a plain number, not a secret. Then send a test message with <code>hive discord test --channel-id &lt;CHANNEL_ID&gt;</code>.</p>
+  <p>Run <code>hive setup --scope user --section notifications</code> and turn on Discord notices. You choose how messages spread over channels; Hive imposes no layout.</p>
+  <ol>
+    <li><strong>All Hive Discord messages in one channel</strong> (recommended): enter one default channel ID and every message goes there.</li>
+    <li><strong>Send some kinds of messages to their own channel</strong>: enter the default channel ID, pick the kinds that get their own channel, then enter one channel ID for each. Everything you did not pick goes to the default channel.</li>
+  </ol>
+  <p>The kinds are <code>usage-guard</code> (stop notices, missing-measurement warnings, usage-monitor alerts), <code>loop</code> (overnight-loop status), <code>decision</code> (questions you answer by tapping an emoji reaction) and <code>mediation</code> (<code>hive msg</code> team mediation notices). You can end with one to five channels. For example, use a default channel <code>sessions</code> for loop, decision and mediation messages, and split only usage-guard alerts out to a <code>usage-guard</code> channel. An overnight loop whose <code>scorecard.json</code> sets <code>decision_channel.channel_id</code> sends its own decision questions there. Run setup again at any time to change the layout.</p>
+  <p>To copy a channel ID, turn on Developer Mode in Discord (Settings → Advanced), right-click the channel and choose <strong>Copy Channel ID</strong>. A channel ID is a plain number, not a secret. The same bot posts to every channel, so invite it once to the server. Then test each route with <code>hive discord test --category usage-guard</code> (or <code>loop</code>, <code>decision</code>, <code>mediation</code>), or any channel with <code>hive discord test --channel-id &lt;CHANNEL_ID&gt;</code>.</p>
   <h2>4. Verify the result</h2>
   <p>The test message has the same language, fields, and order as a real stop message. Only its first line identifies it as a test. A real message can show remaining usage, the project, a canonical run title, completed checklist count, host, resume guidance, time, and verification reference.</p>
   <h2>Privacy</h2>

@@ -81,7 +81,10 @@ pub struct DecisionChannel {
     /// (and ignored); any other name is refused so a different variable is never read silently.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot_token_env: Option<String>,
-    pub channel_id: String,
+    /// The loop's own channel. Absent means the user's saved `decision` route (its own channel
+    /// when split out, else the default channel); with neither, nothing is sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_id: Option<String>,
     /// Discord user ids whose reactions count as answers. Never the bot's own id.
     pub allowed_user_ids: Vec<String>,
     #[serde(default = "default_timeout")]
@@ -128,7 +131,11 @@ impl DecisionChannel {
                 "decision_channel.bot_token_env is no longer configurable; remove it and put the bot token in {DISCORD_BOT_TOKEN_ENV}"
             ));
         }
-        if !valid_snowflake(&self.channel_id) {
+        if self
+            .channel_id
+            .as_deref()
+            .is_some_and(|channel| !valid_snowflake(channel))
+        {
             return Err("decision_channel.channel_id must be a Discord id".into());
         }
         if self.allowed_user_ids.is_empty()
@@ -522,7 +529,7 @@ mod tests {
         assert!(validate_point_options(&eleven).is_err());
         let mut channel = DecisionChannel {
             bot_token_env: None,
-            channel_id: "333333333333333333".into(),
+            channel_id: Some("333333333333333333".into()),
             allowed_user_ids: vec![USER.into()],
             timeout_seconds: DEFAULT_DECISION_TIMEOUT_SECONDS,
             on_timeout: TimeoutAction::Pause,
@@ -535,6 +542,12 @@ mod tests {
         let refused = channel.validate().unwrap_err();
         assert!(refused.contains(DISCORD_BOT_TOKEN_ENV), "{refused}");
         channel.bot_token_env = None;
+        // No own channel is valid: the loop then uses the user's saved decision route.
+        channel.channel_id = None;
+        assert!(channel.validate().is_ok());
+        channel.channel_id = Some("decisions".into());
+        assert!(channel.validate().is_err());
+        channel.channel_id = None;
         channel.allowed_user_ids = vec!["me".into()];
         assert!(channel.validate().is_err());
         let token = format!("{}.{}.{}", "A".repeat(26), "b".repeat(6), "c_-".repeat(13));

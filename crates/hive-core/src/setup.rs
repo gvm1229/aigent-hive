@@ -67,15 +67,23 @@ pub struct Condition {
     /// Values of which any one enables the question; used instead of `equals`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub any_of: Vec<Value>,
+    /// A value the list answer must contain (a multi-select item); used instead of the others.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contains: Option<Value>,
 }
 
 impl Condition {
     /// Whether the answer document satisfies this prerequisite.
     #[must_use]
     pub fn matches(&self, answers: &Value) -> bool {
-        answers
-            .pointer(&self.key)
-            .is_some_and(|value| self.equals.as_ref() == Some(value) || self.any_of.contains(value))
+        answers.pointer(&self.key).is_some_and(|value| {
+            self.equals.as_ref() == Some(value)
+                || self.any_of.contains(value)
+                || self
+                    .contains
+                    .as_ref()
+                    .is_some_and(|item| value.as_array().is_some_and(|items| items.contains(item)))
+        })
     }
 }
 
@@ -154,7 +162,10 @@ impl QuestionCatalog {
                     .is_some_and(|(min, max)| min > max)
                 || question.when.iter().any(|condition| {
                     !pointer(&condition.key)
-                        || condition.equals.is_some() != condition.any_of.is_empty()
+                        || usize::from(condition.equals.is_some())
+                            + usize::from(!condition.any_of.is_empty())
+                            + usize::from(condition.contains.is_some())
+                            != 1
                 })
             {
                 return Err("invalid or duplicate setup question".to_owned());
@@ -567,6 +578,7 @@ mod tests {
             key: "/usage_guard/enforcement_enabled".to_owned(),
             equals: Some(json!(true)),
             any_of: Vec::new(),
+            contains: None,
         });
         assert!(!q.applicable(&json!({})));
         assert!(!q.applicable(&json!({"usage_guard":{"enforcement_enabled":false}})));
@@ -575,10 +587,22 @@ mod tests {
             key: "/guard".to_owned(),
             equals: None,
             any_of: vec![json!("weekly"), json!("both")],
+            contains: None,
         }];
         assert!(!q.applicable(&json!({})));
         assert!(!q.applicable(&json!({"guard":"five-hour"})));
         assert!(q.applicable(&json!({"guard":"both"})));
+        // A multi-select item enables its follow-up question only while it is selected.
+        q.when = vec![Condition {
+            key: "/split".to_owned(),
+            equals: None,
+            any_of: Vec::new(),
+            contains: Some(json!("loop")),
+        }];
+        assert!(!q.applicable(&json!({})));
+        assert!(!q.applicable(&json!({"split":["decision"]})));
+        assert!(!q.applicable(&json!({"split":"loop"})));
+        assert!(q.applicable(&json!({"split":["decision","loop"]})));
     }
 
     #[test]

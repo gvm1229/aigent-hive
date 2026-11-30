@@ -376,9 +376,51 @@
               "type": "boolean",
               "default": false
             },
-            "channel_id": {
+            "layout": {
+              "enum": [
+                "single",
+                "split"
+              ],
+              "default": "single"
+            },
+            "default_channel_id": {
               "type": "string",
               "pattern": "^[0-9]{17,20}$"
+            },
+            "split_categories": {
+              "type": "array",
+              "uniqueItems": true,
+              "maxItems": 4,
+              "items": {
+                "enum": [
+                  "usage-guard",
+                  "loop",
+                  "decision",
+                  "mediation"
+                ]
+              }
+            },
+            "category_channels": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "usage-guard": {
+                  "type": "string",
+                  "pattern": "^[0-9]{17,20}$"
+                },
+                "loop": {
+                  "type": "string",
+                  "pattern": "^[0-9]{17,20}$"
+                },
+                "decision": {
+                  "type": "string",
+                  "pattern": "^[0-9]{17,20}$"
+                },
+                "mediation": {
+                  "type": "string",
+                  "pattern": "^[0-9]{17,20}$"
+                }
+              }
             },
             "request_privacy": {
               "enum": [
@@ -426,11 +468,22 @@
                 ]
               },
               "then": {
-                "not": {
-                  "required": [
-                    "channel_id"
-                  ]
-                }
+                "allOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "default_channel_id"
+                      ]
+                    }
+                  },
+                  {
+                    "properties": {
+                      "category_channels": {
+                        "maxProperties": 0
+                      }
+                    }
+                  }
+                ]
               }
             }
           ]
@@ -672,9 +725,51 @@
               "type": "boolean",
               "default": false
             },
-            "channel_id": {
+            "layout": {
+              "enum": [
+                "single",
+                "split"
+              ],
+              "default": "single"
+            },
+            "default_channel_id": {
               "type": "string",
               "pattern": "^[0-9]{17,20}$"
+            },
+            "split_categories": {
+              "type": "array",
+              "uniqueItems": true,
+              "maxItems": 4,
+              "items": {
+                "enum": [
+                  "usage-guard",
+                  "loop",
+                  "decision",
+                  "mediation"
+                ]
+              }
+            },
+            "category_channels": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "usage-guard": {
+                  "type": "string",
+                  "pattern": "^[0-9]{17,20}$"
+                },
+                "loop": {
+                  "type": "string",
+                  "pattern": "^[0-9]{17,20}$"
+                },
+                "decision": {
+                  "type": "string",
+                  "pattern": "^[0-9]{17,20}$"
+                },
+                "mediation": {
+                  "type": "string",
+                  "pattern": "^[0-9]{17,20}$"
+                }
+              }
             },
             "request_privacy": {
               "enum": [
@@ -722,11 +817,22 @@
                 ]
               },
               "then": {
-                "not": {
-                  "required": [
-                    "channel_id"
-                  ]
-                }
+                "allOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "default_channel_id"
+                      ]
+                    }
+                  },
+                  {
+                    "properties": {
+                      "category_channels": {
+                        "maxProperties": 0
+                      }
+                    }
+                  }
+                ]
               }
             }
           ]

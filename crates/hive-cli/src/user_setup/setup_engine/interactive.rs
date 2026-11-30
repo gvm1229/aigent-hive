@@ -902,6 +902,7 @@ fn ask<R: BufRead, W: Write>(
 ) -> Result<bool, SetupError> {
     progress.step.clone_from(&question.id);
     super::host_windows::prepare(&mut progress.answers, question);
+    super::discord_channels::prepare(&mut progress.answers, question);
     persist(store, progress)?;
     let current = progress.answers.pointer(&question.key);
     let (value, origin) = loop {
@@ -948,17 +949,9 @@ fn ask<R: BufRead, W: Write>(
     } else {
         set_value(&mut progress.answers, &question.key, value.clone())?;
     }
-    if question.id == "discord-enabled" && value == json!(false) {
-        progress.answers["usage_guard"]["discord"]
-            .as_object_mut()
-            .expect("notification preferences")
-            .remove("channel_id");
-        progress.answers["preference_decisions"]
-            .as_object_mut()
-            .expect("choice records")
-            .remove("/usage_guard/discord/channel_id");
-        progress.answered_questions.remove("discord-channel");
-    }
+    let mut answered = std::mem::take(&mut progress.answered_questions);
+    super::discord_channels::settle(&mut progress.answers, &mut answered, question, &value);
+    progress.answered_questions = answered;
     if question.id == "user-wiki" && value == json!(false) {
         progress.index_rebuild_scope = None;
     }
@@ -1771,7 +1764,7 @@ mod tests {
         progress.setup_mode = Some("custom".into());
         progress.selected_section = Some("notifications".into());
         let mut terminal = Terminal {
-            reader: Cursor::new(b"no\nyes\n123456789012345678\n2\n1,5\n"),
+            reader: Cursor::new(b"no\nyes\n1\n123456789012345678\n2\n1,5\n"),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -1788,12 +1781,22 @@ mod tests {
                 .unwrap();
         assert_eq!(config.usage_guard.popup_enabled, Some(false));
         assert!(config.usage_guard.discord.enabled);
-        // The setup asks for a channel ID only; no variable name is ever asked.
+        // "One channel" asks only the default channel ID; no variable name is ever asked.
+        let discord = &config.usage_guard.discord;
+        assert_eq!(discord.layout, user_setup::DiscordLayout::Single);
         assert_eq!(
-            config.usage_guard.discord.channel_id.as_deref(),
+            discord.default_channel_id.as_deref(),
             Some("123456789012345678")
         );
+        assert!(discord.split_categories.is_empty() && discord.category_channels.is_empty());
         let asked = String::from_utf8(terminal.writer.clone()).unwrap();
+        assert!(
+            asked.contains("All Hive Discord messages in one channel"),
+            "{asked}"
+        );
+        assert!(asked.contains("default Discord channel"), "{asked}");
+        assert!(!asked.contains("their own channel, separated"), "{asked}");
+        assert!(asked.contains("Copy Channel ID"), "{asked}");
         assert!(asked.contains("HIVE_DISCORD_BOT_TOKEN"), "{asked}");
         assert!(!asked.contains("environment variable name"), "{asked}");
         assert_eq!(
@@ -1825,16 +1828,116 @@ mod tests {
         )
         .unwrap());
         assert!(progress.answers["usage_guard"]["discord"]
-            .get("channel_id")
+            .get("default_channel_id")
             .is_none());
         assert!(progress.answers["preference_decisions"]
-            .get("/usage_guard/discord/channel_id")
+            .get("/usage_guard/discord/default_channel_id")
             .is_none());
         assert!(!String::from_utf8(disable.writer)
             .unwrap()
             .contains("How much request content"));
         user_setup::parse_and_validate_config(&serde_json::to_vec(&progress.answers).unwrap())
             .unwrap();
+    }
+
+    fn notifications(
+        store: &ProgressStore,
+        progress: &mut Conversation,
+        root: &Path,
+        input: &str,
+    ) -> String {
+        let mut terminal = Terminal {
+            reader: Cursor::new(input.as_bytes().to_vec()),
+            writer: Vec::new(),
+            language: InterfaceLanguage::En,
+        };
+        assert!(collect(
+            store,
+            progress,
+            &catalog().unwrap().questions,
+            &options(root),
+            &mut terminal
+        )
+        .unwrap());
+        String::from_utf8(terminal.writer).unwrap()
+    }
+
+    #[test]
+    fn split_layout_asks_one_channel_per_chosen_category_and_rerun_can_merge_back() {
+        use user_setup::DiscordCategory::{Decision, Loop, Mediation, UsageGuard};
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = conversation(&store);
+        progress.answers = super::super::default_answers(Some(InterfaceLanguage::En));
+        progress.setup_mode = Some("custom".into());
+        progress.selected_section = Some("notifications".into());
+        // Split, default channel, choose usage-guard and decision, then their two IDs.
+        let asked = notifications(
+            &store,
+            &mut progress,
+            root.path(),
+            "no\nyes\n2\n100000000000000001\n1,3\n200000000000000002\n400000000000000004\n1\n1\n",
+        );
+        assert!(
+            asked.contains("Send some kinds of messages to their own channel"),
+            "{asked}"
+        );
+        assert!(
+            asked.contains("Usage-guard alerts — halt notices"),
+            "{asked}"
+        );
+        assert!(asked.contains("channel for usage-guard alerts"), "{asked}");
+        assert!(asked.contains("channel for decision questions"), "{asked}");
+        assert!(
+            !asked.contains("channel for overnight-loop notices"),
+            "{asked}"
+        );
+        let config =
+            user_setup::parse_and_validate_config(&serde_json::to_vec(&progress.answers).unwrap())
+                .unwrap();
+        let discord = &config.usage_guard.discord;
+        assert_eq!(discord.layout, user_setup::DiscordLayout::Split);
+        assert_eq!(discord.split_categories, [UsageGuard, Decision]);
+        assert_eq!(discord.channel_for(UsageGuard), Some("200000000000000002"));
+        assert_eq!(discord.channel_for(Decision), Some("400000000000000004"));
+        assert_eq!(discord.channel_for(Loop), Some("100000000000000001"));
+        assert_eq!(discord.channel_for(Mediation), Some("100000000000000001"));
+
+        // Re-running and keeping only decision drops the usage-guard channel and its record.
+        notifications(
+            &store,
+            &mut progress,
+            root.path(),
+            "no\nyes\n2\n100000000000000001\n3\n400000000000000004\n1\n1\n",
+        );
+        let config =
+            user_setup::parse_and_validate_config(&serde_json::to_vec(&progress.answers).unwrap())
+                .unwrap();
+        assert_eq!(config.usage_guard.discord.split_categories, [Decision]);
+        assert_eq!(
+            config.usage_guard.discord.channel_for(UsageGuard),
+            Some("100000000000000001")
+        );
+        assert!(progress.answers["preference_decisions"]
+            .get("/usage_guard/discord/category_channels/usage-guard")
+            .is_none());
+
+        // Choosing one channel again clears every split answer.
+        notifications(
+            &store,
+            &mut progress,
+            root.path(),
+            "no\nyes\n1\n100000000000000001\n1\n1\n",
+        );
+        let config =
+            user_setup::parse_and_validate_config(&serde_json::to_vec(&progress.answers).unwrap())
+                .unwrap();
+        let discord = &config.usage_guard.discord;
+        assert_eq!(discord.layout, user_setup::DiscordLayout::Single);
+        assert!(discord.split_categories.is_empty() && discord.category_channels.is_empty());
+        for category in user_setup::DiscordCategory::ALL {
+            assert_eq!(discord.channel_for(category), Some("100000000000000001"));
+        }
     }
 
     #[test]

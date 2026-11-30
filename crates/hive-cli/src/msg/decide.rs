@@ -42,8 +42,9 @@ pub(crate) trait Transport {
     ) -> (&'static str, &'static str);
 }
 
-/// The one Hive Discord bot posting to the saved usage-guard alert channel, resolved from the
-/// project's effective configuration. Unconfigured or disabled means `skipped`.
+/// The one Hive Discord bot posting along the user's `mediation` route (OV170-060), resolved
+/// from the project's effective configuration: its own channel when split out, else the default
+/// channel. Unconfigured or disabled means `skipped` with no network call.
 pub(crate) struct DiscordTransport;
 
 impl Transport for DiscordTransport {
@@ -58,11 +59,8 @@ impl Transport for DiscordTransport {
         else {
             return ("skipped", "discord-config-unavailable");
         };
-        let outcome = crate::discord::notify_content(
-            config.discord_guard_enabled,
-            config.discord_channel_id.as_deref(),
-            content,
-        );
+        let (enabled, channel) = config.discord_route(crate::discord::DiscordCategory::Mediation);
+        let outcome = crate::discord::notify_content(enabled, channel, content);
         match outcome {
             O::Sent => ("sent", "sent"),
             O::Disabled | O::ChannelNotConfigured | O::MissingBotToken => {

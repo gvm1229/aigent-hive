@@ -129,6 +129,7 @@ pub(super) const CODES: &[(&str, &str, &str)] = &[
     ("hive.loop-decision-waiting", "아직 허용된 사용자의 반응이 없습니다. 다음 반복에서 다시 확인하세요.", "No reaction from an allowed user yet. Check again on the next iteration."),
     ("hive.loop-decision-answered", "허용된 사용자의 반응으로 결정했습니다. 이후 반응은 무시합니다.", "Decided by an allowed user's reaction. Later reactions are ignored."),
     ("hive.loop-decision-final", "이미 결정된 요청입니다. Discord를 호출하지 않았습니다.", "This decision is already final. Discord was not called."),
+    ("hive.loop-decision-channel-not-configured", "결정 요청을 보낼 Discord 채널이 없어 보내지 않았습니다. Discord 채널을 저장하거나 scorecard에 decision_channel.channel_id를 넣으세요.", "No Discord channel for this decision request, so nothing was sent. Save a Discord channel or set decision_channel.channel_id in the scorecard."),
     ("hive.loop-decision-loop-stopped", "루프가 이미 멈춰 Discord를 호출하지 않았습니다.", "The loop already stopped, so Discord was not called."),
     ("hive.discord-bot-token-shaped", "HIVE_DISCORD_BOT_TOKEN의 봇 토큰 형식이 맞습니다. Discord는 호출하지 않았습니다.", "The bot token in HIVE_DISCORD_BOT_TOKEN has the right shape. Discord was not called."),
     ("hive.discord-bot-token-missing", "HIVE_DISCORD_BOT_TOKEN 환경 변수에 봇 토큰이 없습니다.", "The HIVE_DISCORD_BOT_TOKEN environment variable holds no bot token."),
