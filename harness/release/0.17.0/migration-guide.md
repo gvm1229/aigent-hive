@@ -217,8 +217,8 @@ check in order.
 
 - What changed: Hive imposes no channel layout. The user setting `usage_guard.discord` holds one
   default channel (`default_channel_id`) and, with `layout: split`, an own channel for each
-  category in `split_categories` (`category_channels.<category>`). Categories: `usage-guard`
-  (halt notices, missing-measurement warnings, usage-monitor alerts), `loop` (overnight-loop
+  category given one (`category_channels.<category>`; no entry means the default).
+  Categories: `usage-guard` (halt notices, missing-measurement warnings, usage-monitor alerts), `loop` (overnight-loop
   status), `decision` (questions answered by an emoji reaction) and `mediation` (`hive msg`
   notices). A category goes to its own channel when set, else to the default. An overnight loop's
   `decision_channel.channel_id` is now optional and, when set, still wins for that loop. With no
@@ -227,9 +227,13 @@ check in order.
   `default_channel_id` when Hive reads the settings, so every message keeps arriving where it
   did. Nothing is split out automatically.
 - Agent action: none required. If the user wants separate channels, point to
-  `hive setup --scope user --section notifications`, which asks "one channel" or "split" and
-  then one channel ID per chosen category. Example: default `sessions` for loop, decision and
-  mediation messages, and `usage-guard` split out for usage-guard alerts. Test each route with
+  `hive setup --scope user --section notifications` in a terminal. It asks "one channel" or "a
+  channel for each kind", then lists the text channels the bot can see by name (read-only
+  Discord calls with `HIVE_DISCORD_BOT_TOKEN`), so the user picks instead of typing IDs. Each kind
+  offers "Default" first, and a summary is confirmed before saving. Without the token, network or
+  a visible channel it asks for channel IDs. Agents and answer files set the IDs directly.
+  Example: default `#sessions` for loop, decision and mediation messages, and only usage-guard
+  alerts in `#usage-guard`. Test each route with
   `hive discord test --category <usage-guard|loop|decision|mediation>`.
 
 ## Step 4. Project-level migrations
