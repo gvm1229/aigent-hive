@@ -345,7 +345,10 @@ fn sanitize_manual_summary(value: &str) -> Result<String, AdapterError> {
         "xoxb-",
     ]
     .iter()
-    .any(|needle| lower.contains(needle));
+    .any(|needle| lower.contains(needle))
+        || normalized
+            .split_whitespace()
+            .any(hive_core::overnight_decision::plausible_bot_token);
     if secret_like {
         Ok("[redacted: possible credential]".to_owned())
     } else {
@@ -457,6 +460,10 @@ mod tests {
         )
         .expect("summary");
 
+        assert_eq!(summary, "[redacted: possible credential]");
+        let token = format!("{}.{}.{}", "A".repeat(26), "b".repeat(6), "c_-".repeat(13));
+        let summary =
+            sanitize_manual_summary(&format!("bot token {token} rejected")).expect("summary");
         assert_eq!(summary, "[redacted: possible credential]");
     }
 

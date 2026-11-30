@@ -414,7 +414,8 @@ class Phase3SkillSourceContract(unittest.TestCase):
         guide = ROOT / "harness/template/.hive/guides/discord-usage-notifications.html"
         self.assertTrue(guide.is_file())
         text = guide.read_text(encoding="utf-8")
-        self.assertIn("HIVE_DISCORD_WEBHOOK_URL", text)
+        self.assertIn("HIVE_DISCORD_BOT_TOKEN", text)
+        self.assertNotIn("webhook URL", text)
         self.assertIn("raw prompts", text)
 
     def test_rename_ledger_keeps_old_ids_out_of_live_products(self) -> None:

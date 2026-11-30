@@ -192,8 +192,26 @@ check in order.
   Discord usage-guard notices. Check `hive usage monitor status --user-root <home>`: when
   `usage_guard_notice.undelivered` is set, Discord is not configured or delivery failed.
 - If the user wants these alerts and Discord usage notices are off, tell the user and point
-  to `hive setup --scope user --section notifications`. Never ask for or print the webhook
-  URL; the setting holds only the name of the environment variable that contains it.
+  to `hive setup --scope user --section notifications`.
+
+### 3.11 One Discord bot replaces the webhook
+
+- What changed: Hive uses one Discord bot for every Discord purpose (usage-guard alerts,
+  mediation notices, overnight-loop decisions) and no webhook. The token is always read from the
+  user environment variable `HIVE_DISCORD_BOT_TOKEN`; the user never chooses a variable name.
+  The setting now holds only the alert channel ID, which is not a secret.
+- Automatic: a saved `usage_guard.discord.webhook_url_env` and its choice record are dropped
+  when Hive reads the settings. Discord stays enabled, and alerts report
+  `channel-not-configured` until a channel ID is saved. A project `harness.toml` that still has
+  `discord_webhook_url_env` is accepted and the value is ignored until the next project sync.
+  An overnight-loop `decision_channel.bot_token_env` equal to `HIVE_DISCORD_BOT_TOKEN` is
+  ignored; any other name is refused with a message that names `HIVE_DISCORD_BOT_TOKEN`.
+- Agent action: tell the user to create one bot (Developer Portal → New Application → Bot →
+  Reset Token; OAuth2 URL with scope `bot` and View Channel, Send Messages, Add Reactions,
+  Read Message History; invite it to their server), set `HIVE_DISCORD_BOT_TOKEN` themselves,
+  and enter the channel ID in `hive setup --scope user --section notifications`. The old
+  webhook variable is no longer read; the user may delete it. Never ask for, print or store the
+  token. `hive discord bot-check` checks its shape locally without calling Discord.
 
 ## Step 4. Project-level migrations
 

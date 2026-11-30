@@ -167,7 +167,8 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
        "--short", "--show-toplevel", "--version"]),
     (&["source_wiki.rs"], &["source-wiki"], &["--other"]),
     (&["custom_agent_cli.rs"], &["agent"], &[]),
-    (&["discord.rs", "discord"], &["discord"], &[]),
+    // Removed options that are parsed only to refuse them with the fixed token name.
+    (&["discord.rs", "discord"], &["discord"], &["--token-env", "--webhook-env"]),
     (&["judge.rs"], &["judge"], &[]),
     (&["korean.rs"], &["korean"], &[]),
     (&["loop_engineering.rs", "overnight.rs", "overnight"], &["loop"], &[]),

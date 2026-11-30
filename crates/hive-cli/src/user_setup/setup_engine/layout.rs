@@ -289,7 +289,7 @@ pub(super) fn question_title(id: &str, korean: bool) -> &'static str {
         "usage-midway-failure" => ("실행 중 조회 실패", "During work: failed check"),
         "codexbar-fallback" => ("CodexBar 대체 조회", "CodexBar fallback"),
         "discord-enabled" => ("Discord 알림", "Discord notices"),
-        "discord-environment" => ("Discord 환경 변수", "Discord variable"),
+        "discord-channel" => ("Discord 알림 채널", "Discord alert channel"),
         "discord-privacy" => ("Discord 공개 범위", "Discord privacy"),
         "discord-fields" => ("Discord 항목", "Discord fields"),
         "monitor-popup" => ("중단 알림(Discord)", "Interruption notice (Discord)"),

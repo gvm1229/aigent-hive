@@ -1,19 +1,22 @@
-//! Optional, outbound-only Discord notification for new usage-guard halts.
+//! Optional, outbound-only Discord notification for usage-guard halts and other notices.
 //!
-//! The configured value is an environment-variable name. Webhook secrets stay
-//! in the process environment and are never persisted, emitted, or added to a
-//! diagnostic report. Delivery is best effort: guard enforcement remains
+//! Hive uses one Discord bot for every Discord purpose and no webhook. The bot token is read
+//! from the fixed `HIVE_DISCORD_BOT_TOKEN` environment variable at the moment of a call and is
+//! never persisted, emitted, logged or added to a diagnostic report. The saved setting holds only
+//! the alert channel ID, which is not a secret. Delivery is best effort: guard enforcement remains
 //! fail-closed even when Discord is unavailable.
 
 pub(crate) mod bot;
 
 use super::{emit_action_result, ActionResult};
+pub(crate) use hive_core::overnight_decision::DISCORD_BOT_TOKEN_ENV as BOT_TOKEN_ENV;
 use serde::Serialize;
 use serde_json::json;
 use std::env;
 use std::process::ExitCode;
 use std::time::Duration;
 
+const DISCORD_API: &str = "https://discord.com/api/v10";
 const DISCORD_TIMEOUT: Duration = Duration::from_secs(5);
 const DELIVERY_ATTEMPTS: usize = 2;
 const DISCORD_USAGE: &str = "\
@@ -21,8 +24,12 @@ Inspect the host-owned Discord inbound continuation boundary.
 
 USAGE:
     hive discord inbound --host codex|claude|antigravity [--output json]
-    hive discord test --webhook-env <ENVIRONMENT_NAME> [--language en|ko] [--fields <field,...>] [--output json]
-    hive discord bot-check --token-env <ENVIRONMENT_NAME> [--output json]
+    hive discord test --channel-id <CHANNEL_ID> [--language en|ko] [--fields <field,...>] [--output json]
+    hive discord bot-check [--output json]
+
+Hive uses one Discord bot for every Discord purpose. Its token is always read from
+the HIVE_DISCORD_BOT_TOKEN environment variable, which you set yourself; Hive never
+asks for a variable name. Channel IDs are plain IDs, not secrets.
 
 Discord notification delivery remains outbound-only. Claude inbound handling is
 delegated to the official Claude Discord Channel plugin. Codex continuation is
@@ -30,8 +37,8 @@ unsupported until an official compatible capability is verified.
 
 Overnight-loop decision requests (`hive loop ask|answer`) read one answer only as
 a reaction by an allowed user on the request's own message. bot-check checks the
-token's shape in the named environment variable locally; it never calls Discord
-and never prints the token.
+token's shape in HIVE_DISCORD_BOT_TOKEN locally; it never calls Discord and never
+prints the token.
 ";
 
 /// Non-sensitive halt fields allowed in an outbound notification.
@@ -198,12 +205,15 @@ pub(crate) fn valid_message_fields(fields: &[String]) -> bool {
             == fields.len()
 }
 
-/// Opaque delivery outcome intentionally excluding URL and environment values.
+/// Opaque delivery outcome intentionally excluding the token and any response body.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum NotificationOutcome {
     Disabled,
-    MissingWebhookEnvironment,
-    InvalidWebhookUrl,
+    /// Discord notices are on, but no alert channel ID is saved yet.
+    ChannelNotConfigured,
+    InvalidChannelId,
+    MissingBotToken,
+    InvalidBotToken,
     Sent,
     DeliveryFailed,
 }
@@ -212,12 +222,27 @@ impl NotificationOutcome {
     pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::Disabled => "disabled",
-            Self::MissingWebhookEnvironment => "missing-webhook-environment",
-            Self::InvalidWebhookUrl => "invalid-webhook-url",
+            Self::ChannelNotConfigured => "channel-not-configured",
+            Self::InvalidChannelId => "invalid-channel-id",
+            Self::MissingBotToken => "missing-bot-token",
+            Self::InvalidBotToken => "invalid-bot-token",
             Self::Sent => "sent",
             Self::DeliveryFailed => "delivery-failed",
         }
     }
+
+    /// Nothing could be sent because Discord is off or not set up yet (no network call).
+    pub(crate) const fn not_configured(self) -> bool {
+        matches!(
+            self,
+            Self::Disabled | Self::ChannelNotConfigured | Self::MissingBotToken
+        )
+    }
+}
+
+/// A Discord channel ID: a plain snowflake, never a secret.
+pub(crate) fn valid_channel_id(value: &str) -> bool {
+    hive_core::overnight_decision::valid_snowflake(value)
 }
 
 /// Return the explicit host boundary for Discord-originated continuation.
@@ -229,7 +254,9 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     let result = match arguments.first().map(String::as_str) {
         Some("inbound") => parse_inbound(&arguments[1..]).map(inbound_result),
         Some("test") => parse_test(&arguments[1..]).map(|parsed| test_result(&parsed)),
-        Some("bot-check") => parse_bot_check(&arguments[1..]).map(bot_check_result),
+        Some("bot-check") => {
+            parse_bot_check(&arguments[1..]).map(|()| bot_check_result(BOT_TOKEN_ENV))
+        }
         Some(action) => Err(format!("unknown Discord action: {action}")),
         None => unreachable!("empty arguments returned above"),
     };
@@ -249,13 +276,22 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
 }
 
 struct TestArguments {
-    webhook_env: String,
+    channel_id: String,
     language: String,
     fields: Vec<String>,
 }
 
+const TEST_USAGE: &str = "Discord test requires --channel-id <CHANNEL_ID> [--language en|ko] [--fields <field,...>] [--output json]";
+
+/// The refusal for a removed option that named an environment variable (webhook or token).
+fn fixed_token_refusal(option: &str) -> String {
+    format!(
+        "{option} was removed: Hive uses one Discord bot and always reads its token from {BOT_TOKEN_ENV}; set that user environment variable instead"
+    )
+}
+
 fn parse_test(arguments: &[String]) -> Result<TestArguments, String> {
-    let mut webhook_env = None;
+    let mut channel_id = None;
     let mut language = "en".to_owned();
     let mut fields = default_message_fields();
     let mut index = 0;
@@ -264,58 +300,60 @@ fn parse_test(arguments: &[String]) -> Result<TestArguments, String> {
             .get(index + 1)
             .ok_or_else(|| "Discord test option requires a value".to_owned())?;
         match arguments[index].as_str() {
-            "--webhook-env" => webhook_env = Some(value.clone()),
+            "--channel-id" => channel_id = Some(value.clone()),
+            "--webhook-env" => return Err(fixed_token_refusal("--webhook-env")),
             "--language" if matches!(value.as_str(), "en" | "ko") => language.clone_from(value),
             "--fields" => fields = value.split(',').map(str::to_owned).collect(),
-            "--output" if value == "json" => {},
-            _ => {
-                return Err(
-                    "Discord test requires --webhook-env <ENVIRONMENT_NAME> [--language en|ko] [--fields <field,...>] --output json".to_owned(),
-                )
-            }
+            "--output" if value == "json" => {}
+            _ => return Err(TEST_USAGE.to_owned()),
         }
         index += 2;
     }
-    let webhook_env = webhook_env.ok_or_else(|| {
-        "Discord test requires --webhook-env <ENVIRONMENT_NAME> [--language en|ko] [--fields <field,...>] --output json".to_owned()
-    })?;
-    if !valid_environment_name(&webhook_env) || !valid_message_fields(&fields) {
+    let channel_id = channel_id.ok_or_else(|| TEST_USAGE.to_owned())?;
+    if !valid_channel_id(&channel_id) {
         return Err(
-            "Discord test requires a valid environment name, language, non-empty unique fields, and --output json".to_owned(),
+            "Discord test --channel-id must be a Discord channel ID (17 to 20 digits)".to_owned(),
+        );
+    }
+    if !valid_message_fields(&fields) {
+        return Err(
+            "Discord test requires a valid language, non-empty unique fields, and --output json"
+                .to_owned(),
         );
     }
     Ok(TestArguments {
-        webhook_env,
+        channel_id,
         language,
         fields,
     })
 }
 
 fn test_result(arguments: &TestArguments) -> ActionResult {
-    let outcome = match env::var(&arguments.webhook_env) {
-        Ok(url) => {
-            let payload = payload_for(
-                &UsageHaltNotification {
-                    project_name: "example-project",
-                    host_scope: "codex",
-                    selected_window: "session",
-                    decision: "halted",
-                    remaining_percent: Some(20.0),
-                    measured_at: 0,
-                    evidence_digest: "sha256:test-notification",
-                    run_id: None,
-                    request_summary: None,
-                    progress: None,
-                    request_privacy: "summary",
-                    interface_language: &arguments.language,
-                    message_fields: &arguments.fields,
-                },
-                true,
-            );
-            notify_payload_with_url(&url, &payload, deliver_https)
-        }
-        Err(_) => NotificationOutcome::MissingWebhookEnvironment,
-    };
+    let payload = payload_for(
+        &UsageHaltNotification {
+            project_name: "example-project",
+            host_scope: "codex",
+            selected_window: "session",
+            decision: "halted",
+            remaining_percent: Some(20.0),
+            measured_at: 0,
+            evidence_digest: "sha256:test-notification",
+            run_id: None,
+            request_summary: None,
+            progress: None,
+            request_privacy: "summary",
+            interface_language: &arguments.language,
+            message_fields: &arguments.fields,
+        },
+        true,
+    );
+    let outcome = deliver_payload(
+        true,
+        Some(&arguments.channel_id),
+        &payload,
+        |name| env::var(name).ok(),
+        https_transport,
+    );
     let (status, exit_code, code, message) = match outcome {
         NotificationOutcome::Sent => (
             "success",
@@ -323,23 +361,28 @@ fn test_result(arguments: &TestArguments) -> ActionResult {
             "hive.discord-test-sent",
             "Discord connection test sent",
         ),
-        NotificationOutcome::MissingWebhookEnvironment => (
+        NotificationOutcome::MissingBotToken => (
             "verification-failed",
             5,
-            "hive.discord-test-missing-webhook",
-            "Discord connection test could not read a valid webhook from the configured environment",
+            "hive.discord-test-missing-bot-token",
+            "Discord connection test found no bot token in HIVE_DISCORD_BOT_TOKEN; nothing was sent",
         ),
-        NotificationOutcome::InvalidWebhookUrl | NotificationOutcome::DeliveryFailed => (
+        NotificationOutcome::InvalidBotToken => (
+            "verification-failed",
+            5,
+            "hive.discord-test-invalid-bot-token",
+            "The value in HIVE_DISCORD_BOT_TOKEN does not look like a bot token; nothing was sent",
+        ),
+        _ => (
             "verification-failed",
             5,
             "hive.discord-test-delivery-failed",
             "Discord connection test could not be delivered",
         ),
-        NotificationOutcome::Disabled => unreachable!("test never disables delivery"),
     };
     ActionResult {
         schema_version: 1,
-        action: "TestDiscordWebhook",
+        action: "TestDiscordNotification",
         status,
         exit_code,
         code,
@@ -347,25 +390,27 @@ fn test_result(arguments: &TestArguments) -> ActionResult {
         changed_paths: Vec::new(),
         evidence: Vec::new(),
         next_action: None,
-        data: Some(json!({ "outcome": outcome.as_str() })),
+        data: Some(json!({ "outcome": outcome.as_str(), "token_environment": BOT_TOKEN_ENV })),
     }
 }
 
-fn parse_bot_check(arguments: &[String]) -> Result<&str, String> {
-    let usage = "Discord bot-check requires --token-env <ENVIRONMENT_NAME> [--output json]";
-    let name = match arguments {
-        [option, name] if option == "--token-env" => name,
-        [option, name, output, json]
-            if option == "--token-env" && output == "--output" && json == "json" =>
-        {
-            name
+/// `bot-check` takes no name: the token is always in [`BOT_TOKEN_ENV`]. The removed
+/// `--token-env` still parses when it names that variable, and is refused clearly otherwise.
+fn parse_bot_check(arguments: &[String]) -> Result<(), String> {
+    let usage = "Discord bot-check takes no token option: hive discord bot-check [--output json]";
+    let rest = match arguments {
+        [option, name, rest @ ..] if option == "--token-env" => {
+            if name != BOT_TOKEN_ENV {
+                return Err(fixed_token_refusal("--token-env"));
+            }
+            rest
         }
-        _ => return Err(usage.to_owned()),
+        rest => rest,
     };
-    if valid_environment_name(name) {
-        Ok(name.as_str())
-    } else {
-        Err(usage.to_owned())
+    match rest {
+        [] => Ok(()),
+        [output, json] if output == "--output" && json == "json" => Ok(()),
+        _ => Err(usage.to_owned()),
     }
 }
 
@@ -377,21 +422,21 @@ fn bot_check_result(environment_name: &str) -> ActionResult {
             "success",
             0,
             "hive.discord-bot-token-shaped",
-            "The bot token in the environment variable has the expected shape; Discord was not called",
+            "The bot token in HIVE_DISCORD_BOT_TOKEN has the expected shape; Discord was not called",
             "token-shaped",
         ),
         Err(bot::BotError::MissingToken) => (
             "verification-failed",
             5,
             "hive.discord-bot-token-missing",
-            "The named environment variable holds no bot token",
+            "HIVE_DISCORD_BOT_TOKEN holds no bot token",
             bot::BotError::MissingToken.as_str(),
         ),
         Err(error) => (
             "verification-failed",
             5,
             "hive.discord-bot-token-invalid",
-            "The value in the named environment variable does not look like a Discord bot token",
+            "The value in HIVE_DISCORD_BOT_TOKEN does not look like a Discord bot token",
             error.as_str(),
         ),
     };
@@ -488,46 +533,72 @@ pub(crate) fn halt_content(halt: &UsageHaltNotification<'_>) -> String {
     payload_for(halt, false).content
 }
 
+/// One prepared bot request: `POST /channels/{channel_id}/messages` with `Authorization: Bot`.
+///
+/// The authorization value is private and hidden from `Debug`, so it can reach only the
+/// transport's request header, never a result, log or report.
+pub(crate) struct BotPost {
+    url: String,
+    authorization: String,
+    body: Vec<u8>,
+}
+
+impl BotPost {
+    pub(crate) fn url(&self) -> &str {
+        &self.url
+    }
+
+    pub(crate) fn body(&self) -> &[u8] {
+        &self.body
+    }
+
+    fn authorization(&self) -> &str {
+        &self.authorization
+    }
+}
+
+impl std::fmt::Debug for BotPost {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("BotPost")
+            .field("url", &self.url)
+            .field("authorization", &"<hidden>")
+            .finish_non_exhaustive()
+    }
+}
+
 /// Deliver one fresh halt notification if the optional integration is enabled.
 pub(crate) fn notify_usage_halt(
     enabled: bool,
-    webhook_url_env: Option<&str>,
+    channel_id: Option<&str>,
     halt: &UsageHaltNotification<'_>,
 ) -> NotificationOutcome {
-    let Some(environment_name) = enabled.then_some(webhook_url_env).flatten() else {
-        return if enabled {
-            NotificationOutcome::MissingWebhookEnvironment
-        } else {
-            NotificationOutcome::Disabled
-        };
-    };
-    let Ok(url) = env::var(environment_name) else {
-        return NotificationOutcome::MissingWebhookEnvironment;
-    };
-    notify_with_url(&url, halt, deliver_https)
+    deliver_payload(
+        enabled,
+        channel_id,
+        &payload_for(halt, false),
+        |name| env::var(name).ok(),
+        https_transport,
+    )
 }
 
-/// Deliver one prepared mediation notice (OV160-006) through the same opt-in webhook path.
+/// Deliver one prepared notice (OV160-006 mediation, usage warnings) through the one bot.
 ///
 /// The caller builds the text from bounded, non-secret fields; it is cut to Discord's 2000
 /// characters and mentions stay disabled. One call is one delivery attempt in the existing
 /// transport sense; the caller records the outcome and never calls again for the same event.
 pub(crate) fn notify_content(
     enabled: bool,
-    webhook_url_env: Option<&str>,
+    channel_id: Option<&str>,
     content: &str,
 ) -> NotificationOutcome {
-    let Some(environment_name) = enabled.then_some(webhook_url_env).flatten() else {
-        return if enabled {
-            NotificationOutcome::MissingWebhookEnvironment
-        } else {
-            NotificationOutcome::Disabled
-        };
-    };
-    let Ok(url) = env::var(environment_name) else {
-        return NotificationOutcome::MissingWebhookEnvironment;
-    };
-    notify_payload_with_url(&url, &content_payload(content), deliver_https)
+    notify_content_with(
+        enabled,
+        channel_id,
+        content,
+        |name| env::var(name).ok(),
+        https_transport,
+    )
 }
 
 /// [`notify_content`] with an injected variable lookup and transport (OV170-053).
@@ -536,31 +607,66 @@ pub(crate) fn notify_content(
 /// sender. Production callers pass [`std::env::var`] and [`https_transport`].
 pub(crate) fn notify_content_with<R, F>(
     enabled: bool,
-    webhook_url_env: Option<&str>,
+    channel_id: Option<&str>,
     content: &str,
     resolve: R,
     deliver: F,
 ) -> NotificationOutcome
 where
     R: FnOnce(&str) -> Option<String>,
-    F: FnMut(&str, &[u8]) -> Result<(), ()>,
+    F: FnMut(&BotPost) -> Result<(), ()>,
 {
-    let Some(environment_name) = enabled.then_some(webhook_url_env).flatten() else {
-        return if enabled {
-            NotificationOutcome::MissingWebhookEnvironment
-        } else {
-            NotificationOutcome::Disabled
-        };
-    };
-    let Some(url) = resolve(environment_name) else {
-        return NotificationOutcome::MissingWebhookEnvironment;
-    };
-    notify_payload_with_url(&url, &content_payload(content), deliver)
+    deliver_payload(
+        enabled,
+        channel_id,
+        &content_payload(content),
+        resolve,
+        deliver,
+    )
 }
 
-/// The bounded HTTPS webhook transport used by every outbound notice.
-pub(crate) fn https_transport(url: &str, payload: &[u8]) -> Result<(), ()> {
-    deliver_https(url, payload)
+/// Check the settings and token without any network call, then post with one retry.
+fn deliver_payload<R, F>(
+    enabled: bool,
+    channel_id: Option<&str>,
+    payload: &DiscordPayload,
+    resolve: R,
+    mut deliver: F,
+) -> NotificationOutcome
+where
+    R: FnOnce(&str) -> Option<String>,
+    F: FnMut(&BotPost) -> Result<(), ()>,
+{
+    if !enabled {
+        return NotificationOutcome::Disabled;
+    }
+    let Some(channel_id) = channel_id else {
+        return NotificationOutcome::ChannelNotConfigured;
+    };
+    if !valid_channel_id(channel_id) {
+        return NotificationOutcome::InvalidChannelId;
+    }
+    let Some(token) = resolve(BOT_TOKEN_ENV).filter(|token| !token.trim().is_empty()) else {
+        return NotificationOutcome::MissingBotToken;
+    };
+    let token = token.trim();
+    if !hive_core::overnight_decision::plausible_bot_token(token) {
+        return NotificationOutcome::InvalidBotToken;
+    }
+    let Ok(body) = serde_json::to_vec(payload) else {
+        return NotificationOutcome::DeliveryFailed;
+    };
+    let request = BotPost {
+        url: format!("{DISCORD_API}/channels/{channel_id}/messages"),
+        authorization: format!("Bot {token}"),
+        body,
+    };
+    for _ in 0..DELIVERY_ATTEMPTS {
+        if deliver(&request).is_ok() {
+            return NotificationOutcome::Sent;
+        }
+    }
+    NotificationOutcome::DeliveryFailed
 }
 
 fn content_payload(content: &str) -> DiscordPayload {
@@ -568,46 +674,6 @@ fn content_payload(content: &str) -> DiscordPayload {
         content: content.chars().take(2000).collect(),
         allowed_mentions: AllowedMentions { parse: Vec::new() },
     }
-}
-
-fn notify_with_url<F>(
-    url: &str,
-    halt: &UsageHaltNotification<'_>,
-    deliver: F,
-) -> NotificationOutcome
-where
-    F: FnMut(&str, &[u8]) -> Result<(), ()>,
-{
-    notify_payload_with_url(url, &payload_for(halt, false), deliver)
-}
-
-fn notify_payload_with_url<F>(
-    url: &str,
-    payload: &DiscordPayload,
-    mut deliver: F,
-) -> NotificationOutcome
-where
-    F: FnMut(&str, &[u8]) -> Result<(), ()>,
-{
-    if !valid_webhook_url(url) {
-        return NotificationOutcome::InvalidWebhookUrl;
-    }
-    let Ok(payload) = serde_json::to_vec(payload) else {
-        return NotificationOutcome::DeliveryFailed;
-    };
-    for _ in 0..DELIVERY_ATTEMPTS {
-        if deliver(url, &payload).is_ok() {
-            return NotificationOutcome::Sent;
-        }
-    }
-    NotificationOutcome::DeliveryFailed
-}
-
-fn valid_environment_name(value: &str) -> bool {
-    let mut characters = value.chars();
-    matches!(characters.next(), Some('A'..='Z' | '_'))
-        && value.chars().count() <= 128
-        && characters.all(|character| matches!(character, 'A'..='Z' | '0'..='9' | '_'))
 }
 
 fn payload_for(halt: &UsageHaltNotification<'_>, test: bool) -> DiscordPayload {
@@ -838,37 +904,24 @@ fn display_project_name(value: &str) -> String {
     }
 }
 
-fn valid_webhook_url(url: &str) -> bool {
-    let prefix = [
-        "https://discord.com/api/webhooks/",
-        "https://discordapp.com/api/webhooks/",
-    ]
-    .into_iter()
-    .find(|prefix| url.starts_with(prefix));
-    let Some(prefix) = prefix else {
-        return false;
-    };
-    if url.len() > 2048 || url.chars().any(char::is_control) || url.contains(['?', '#', ' ']) {
-        return false;
-    }
-    let segments = url[prefix.len()..].split('/').collect::<Vec<_>>();
-    segments.len() == 2
-        && segments
-            .iter()
-            .all(|segment| !segment.is_empty() && segment.len() <= 512)
-}
-
-fn deliver_https(url: &str, payload: &[u8]) -> Result<(), ()> {
+/// The bounded HTTPS bot transport used by every outbound notice. No gateway connection and
+/// no privileged intent: one REST call that creates one message.
+pub(crate) fn https_transport(request: &BotPost) -> Result<(), ()> {
     let config = ureq::Agent::config_builder()
         .https_only(true)
         .timeout_global(Some(DISCORD_TIMEOUT))
-        .user_agent(concat!("aigent-hive/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!(
+            "DiscordBot (https://github.com/gvm1229/aigent-hive, ",
+            env!("CARGO_PKG_VERSION"),
+            ")"
+        ))
         .build();
     let agent: ureq::Agent = config.into();
     agent
-        .post(url)
+        .post(request.url())
+        .header("authorization", request.authorization())
         .header("content-type", "application/json")
-        .send(payload)
+        .send(request.body())
         .map(|_| ())
         .map_err(|_| ())
 }
@@ -876,20 +929,31 @@ fn deliver_https(url: &str, payload: &[u8]) -> Result<(), ()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        bot_check_result, default_message_fields, display_project_name, inbound_result,
-        notify_with_url, parse_bot_check, parse_test, payload_for, valid_webhook_url,
-        NotificationOutcome, UsageHaltNotification,
+        bot_check_result, default_message_fields, deliver_payload, display_project_name,
+        inbound_result, parse_bot_check, parse_test, payload_for, NotificationOutcome,
+        UsageHaltNotification, BOT_TOKEN_ENV,
     };
 
+    const CHANNEL: &str = "123456789012345678";
+
+    /// A token-shaped fake value. It never reaches Discord: every test transport is a closure.
+    fn fake_token() -> String {
+        format!("{}.{}.{}", "A".repeat(26), "b".repeat(6), "c_-".repeat(13))
+    }
+
     #[test]
-    fn bot_check_is_local_and_never_prints_the_token() {
+    fn bot_check_is_local_uses_the_fixed_name_and_never_prints_the_token() {
         let args = |values: &[&str]| values.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>();
-        assert!(parse_bot_check(&args(&["--token-env", "token"])).is_err());
-        assert!(parse_bot_check(&args(&["--token-env"])).is_err());
-        assert_eq!(
-            parse_bot_check(&args(&["--token-env", "HIVE_BOT", "--output", "json"])).unwrap(),
-            "HIVE_BOT"
+        assert!(parse_bot_check(&args(&[])).is_ok());
+        assert!(parse_bot_check(&args(&["--output", "json"])).is_ok());
+        // The removed option still parses when it names the fixed variable.
+        assert!(
+            parse_bot_check(&args(&["--token-env", BOT_TOKEN_ENV, "--output", "json"])).is_ok()
         );
+        let other = parse_bot_check(&args(&["--token-env", "HIVE_BOT"])).unwrap_err();
+        assert!(other.contains("HIVE_DISCORD_BOT_TOKEN"), "{other}");
+        assert!(parse_bot_check(&args(&["--token-env"])).is_err());
+        assert!(parse_bot_check(&args(&["--output", "text"])).is_err());
         let missing = bot_check_result("HIVE_TEST_OV170_005_ABSENT_TOKEN");
         assert_eq!(missing.code, "hive.discord-bot-token-missing");
         let data = missing.data.unwrap();
@@ -1070,8 +1134,8 @@ mod tests {
     #[test]
     fn test_command_accepts_the_same_language_and_ordered_fields_as_the_alert() {
         let arguments = [
-            "--webhook-env",
-            "HIVE_DISCORD_WEBHOOK_URL",
+            "--channel-id",
+            CHANNEL,
             "--language",
             "ko",
             "--fields",
@@ -1086,6 +1150,16 @@ mod tests {
 
         assert_eq!(parsed.language, "ko");
         assert_eq!(parsed.fields, ["project", "remaining-usage"]);
+        assert_eq!(parsed.channel_id, CHANNEL);
+
+        let args = |values: &[&str]| values.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>();
+        let legacy = parse_test(&args(&["--webhook-env", "HIVE_DISCORD_WEBHOOK_URL"]))
+            .err()
+            .unwrap();
+        assert!(legacy.contains("HIVE_DISCORD_BOT_TOKEN"), "{legacy}");
+        assert!(parse_test(&args(&["--channel-id", "general"])).is_err());
+        assert!(parse_test(&args(&["--channel-id", "12345"])).is_err());
+        assert!(parse_test(&args(&["--output", "json"])).is_err());
     }
 
     #[test]
@@ -1094,24 +1168,97 @@ mod tests {
     }
 
     #[test]
-    fn only_discord_https_webhook_paths_are_allowed() {
-        assert!(valid_webhook_url(
-            "https://discord.com/api/webhooks/1234567890/a-valid-token"
-        ));
-        assert!(!valid_webhook_url("http://discord.com/api/webhooks/1/2"));
-        assert!(!valid_webhook_url("https://example.com/api/webhooks/1/2"));
-        assert!(!valid_webhook_url(
-            "https://discord.com/api/webhooks/1/2?wait=true"
-        ));
+    fn bot_delivery_posts_to_the_channel_with_a_hidden_bot_header() {
+        let token = fake_token();
+        let mut seen = Vec::new();
+        let outcome = deliver_payload(
+            true,
+            Some(CHANNEL),
+            &payload_for(&notification(&default_message_fields()), false),
+            |name| (name == "HIVE_DISCORD_BOT_TOKEN").then(|| format!(" {token}\n")),
+            |request| {
+                assert_eq!(request.authorization(), format!("Bot {token}"));
+                seen.push((
+                    request.url().to_owned(),
+                    String::from_utf8(request.body().to_vec()).unwrap(),
+                    format!("{request:?}"),
+                ));
+                Ok(())
+            },
+        );
+        assert_eq!(outcome, NotificationOutcome::Sent);
+        let (url, body, debug) = &seen[0];
+        assert_eq!(
+            url,
+            "https://discord.com/api/v10/channels/123456789012345678/messages"
+        );
+        let payload: serde_json::Value = serde_json::from_str(body).unwrap();
+        assert_eq!(payload["allowed_mentions"]["parse"], serde_json::json!([]));
+        for shown in [body, debug, &outcome.as_str().to_owned()] {
+            assert!(!shown.contains(&token), "{shown}");
+        }
+        assert!(debug.contains("<hidden>"));
     }
 
     #[test]
-    fn delivery_retries_once_without_exposing_the_webhook() {
+    fn missing_token_or_channel_is_decided_without_any_network_call() {
+        let payload = super::content_payload("x");
+        let never = |_: &super::BotPost| -> Result<(), ()> { panic!("no transport") };
+        let cases = [
+            (false, Some(CHANNEL), None, NotificationOutcome::Disabled),
+            (
+                true,
+                None,
+                Some(fake_token()),
+                NotificationOutcome::ChannelNotConfigured,
+            ),
+            (
+                true,
+                Some("general"),
+                Some(fake_token()),
+                NotificationOutcome::InvalidChannelId,
+            ),
+            (
+                true,
+                Some(CHANNEL),
+                None,
+                NotificationOutcome::MissingBotToken,
+            ),
+            (
+                true,
+                Some(CHANNEL),
+                Some("  ".to_owned()),
+                NotificationOutcome::MissingBotToken,
+            ),
+            (
+                true,
+                Some(CHANNEL),
+                Some("not a token".to_owned()),
+                NotificationOutcome::InvalidBotToken,
+            ),
+        ];
+        for (enabled, channel, token, expected) in cases {
+            let outcome = deliver_payload(enabled, channel, &payload, |_| token, never);
+            assert_eq!(outcome, expected);
+        }
+        assert_eq!(
+            NotificationOutcome::MissingBotToken.as_str(),
+            "missing-bot-token"
+        );
+        assert!(NotificationOutcome::ChannelNotConfigured.not_configured());
+        assert!(!NotificationOutcome::InvalidBotToken.not_configured());
+    }
+
+    #[test]
+    fn delivery_retries_once_without_exposing_the_token() {
         let mut calls = 0;
-        let outcome = notify_with_url(
-            "https://discord.com/api/webhooks/1234567890/a-valid-token",
-            &notification(&default_message_fields()),
-            |_, _| {
+        let token = fake_token();
+        let outcome = deliver_payload(
+            true,
+            Some(CHANNEL),
+            &payload_for(&notification(&default_message_fields()), false),
+            |_| Some(token.clone()),
+            |_| {
                 calls += 1;
                 Err(())
             },
@@ -1122,14 +1269,17 @@ mod tests {
     }
 
     #[test]
-    fn mediation_notice_uses_the_same_webhook_path_without_mentions() {
+    fn mediation_notice_uses_the_same_bot_path_without_mentions() {
         let mut sent = Vec::new();
         let long = "가".repeat(2100);
-        let outcome = super::notify_payload_with_url(
-            "https://discord.com/api/webhooks/1234567890/a-valid-token",
-            &super::content_payload(&long),
-            |_, payload| {
-                sent.push(payload.to_vec());
+        let token = fake_token();
+        let outcome = super::notify_content_with(
+            true,
+            Some(CHANNEL),
+            &long,
+            |_| Some(token.clone()),
+            |request| {
+                sent.push(request.body().to_vec());
                 Ok(())
             },
         );
@@ -1143,7 +1293,7 @@ mod tests {
         );
         assert_eq!(
             super::notify_content(true, None, "x"),
-            NotificationOutcome::MissingWebhookEnvironment
+            NotificationOutcome::ChannelNotConfigured
         );
     }
 

@@ -376,9 +376,9 @@
               "type": "boolean",
               "default": false
             },
-            "webhook_url_env": {
+            "channel_id": {
               "type": "string",
-              "pattern": "^[A-Z_][A-Z0-9_]{0,127}$"
+              "pattern": "^[0-9]{17,20}$"
             },
             "request_privacy": {
               "enum": [
@@ -418,23 +418,6 @@
               "if": {
                 "properties": {
                   "enabled": {
-                    "const": true
-                  }
-                },
-                "required": [
-                  "enabled"
-                ]
-              },
-              "then": {
-                "required": [
-                  "webhook_url_env"
-                ]
-              }
-            },
-            {
-              "if": {
-                "properties": {
-                  "enabled": {
                     "const": false
                   }
                 },
@@ -445,7 +428,7 @@
               "then": {
                 "not": {
                   "required": [
-                    "webhook_url_env"
+                    "channel_id"
                   ]
                 }
               }
@@ -689,9 +672,9 @@
               "type": "boolean",
               "default": false
             },
-            "webhook_url_env": {
+            "channel_id": {
               "type": "string",
-              "pattern": "^[A-Z_][A-Z0-9_]{0,127}$"
+              "pattern": "^[0-9]{17,20}$"
             },
             "request_privacy": {
               "enum": [
@@ -731,23 +714,6 @@
               "if": {
                 "properties": {
                   "enabled": {
-                    "const": true
-                  }
-                },
-                "required": [
-                  "enabled"
-                ]
-              },
-              "then": {
-                "required": [
-                  "webhook_url_env"
-                ]
-              }
-            },
-            {
-              "if": {
-                "properties": {
-                  "enabled": {
                     "const": false
                   }
                 },
@@ -758,7 +724,7 @@
               "then": {
                 "not": {
                   "required": [
-                    "webhook_url_env"
+                    "channel_id"
                   ]
                 }
               }

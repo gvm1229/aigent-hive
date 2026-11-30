@@ -127,7 +127,7 @@ pub(crate) struct InstalledUsageConfig {
     /// The host's chosen windows with their thresholds; `None` keeps the legacy single threshold.
     pub(crate) guarded_windows: Option<Vec<GuardedWindow>>,
     pub(crate) discord_guard_enabled: bool,
-    pub(crate) discord_webhook_url_env: Option<String>,
+    pub(crate) discord_channel_id: Option<String>,
     pub(crate) discord_request_privacy: String,
     pub(crate) discord_message_fields: Vec<String>,
     pub(crate) bytes: Vec<u8>,
@@ -1984,7 +1984,7 @@ fn enforce_captured(
             let windows = warning.missing_windows;
             let outcome = crate::discord::notify_content(
                 config.discord_guard_enabled,
-                config.discord_webhook_url_env.as_deref(),
+                config.discord_channel_id.as_deref(),
                 &crate::discord::observation_warning_content(
                     &crate::discord::UsageObservationWarning {
                         project_name: &config.project_name,
@@ -2376,7 +2376,7 @@ fn record_discord_notification(
 ) {
     let outcome = crate::discord::notify_usage_halt(
         config.discord_guard_enabled,
-        config.discord_webhook_url_env.as_deref(),
+        config.discord_channel_id.as_deref(),
         &halt_notification(config, marker),
     );
     if let Some(data) = result
@@ -3384,7 +3384,7 @@ pub(crate) fn read_effective_config(
             policy: None,
             guarded_windows: None,
             discord_guard_enabled: false,
-            discord_webhook_url_env: None,
+            discord_channel_id: None,
             discord_request_privacy: "summary".to_owned(),
             discord_message_fields: Vec::new(),
             bytes: Vec::new(),
@@ -3460,7 +3460,7 @@ pub(crate) fn read_effective_config(
         policy: guard.policy.clone(),
         guarded_windows: None,
         discord_guard_enabled: guard.projection_enabled() && guard.discord.enabled,
-        discord_webhook_url_env: guard.discord.webhook_url_env.clone(),
+        discord_channel_id: guard.discord.channel_id.clone(),
         discord_request_privacy: "summary".to_owned(),
         discord_message_fields: Vec::new(),
         bytes: global_bytes.clone(),
@@ -3494,8 +3494,8 @@ pub(crate) fn read_effective_config(
     effective.quota_reset_guard_enabled = guard.reset_enabled();
     effective.discord_guard_enabled = guard.projection_enabled() && guard.discord.enabled;
     effective
-        .discord_webhook_url_env
-        .clone_from(&guard.discord.webhook_url_env);
+        .discord_channel_id
+        .clone_from(&guard.discord.channel_id);
     effective.discord_request_privacy = match guard.discord.request_privacy {
         crate::user_setup::DiscordRequestPrivacy::Summary => "summary".to_owned(),
         crate::user_setup::DiscordRequestPrivacy::RawPrompt => "raw-prompt".to_owned(),
@@ -3691,7 +3691,7 @@ fn parse_installed_config(bytes: Vec<u8>) -> Result<InstalledUsageConfig, Adapte
     let codexbar_fallback_enabled = required_config_bool(&table, "codexbar_fallback_enabled")?;
     let discord_guard_enabled =
         optional_config_bool(&table, "discord_guard_enabled")?.unwrap_or(false);
-    let discord_webhook_url_env = optional_config_string(&table, "discord_webhook_url_env")?;
+    let discord_channel_id = optional_config_string(&table, "discord_channel_id")?;
     let discord_request_privacy = optional_config_string(&table, "discord_request_privacy")?
         .unwrap_or_else(|| "summary".to_owned());
     let discord_message_fields = optional_config_string_array(&table, "discord_message_fields")?
@@ -3708,21 +3708,21 @@ fn parse_installed_config(bytes: Vec<u8>) -> Result<InstalledUsageConfig, Adapte
                 .to_owned(),
         ));
     }
-    match (discord_guard_enabled, discord_webhook_url_env.as_deref()) {
-        (true, Some(value)) if valid_environment_name(value) => {}
-        (true, _) => {
+    // A legacy `discord_webhook_url_env` from a render before 0.17.0 is ignored: Hive has no
+    // webhook path, and Discord stays `channel-not-configured` until a channel ID is saved.
+    match (discord_guard_enabled, discord_channel_id.as_deref()) {
+        (_, Some(value)) if !crate::discord::valid_channel_id(value) => {
             return Err(AdapterError::Safety(
-                "installed harness.toml Discord notification requires a valid webhook environment name"
-                    .to_owned(),
+                "installed harness.toml discord_channel_id must be a Discord channel ID".to_owned(),
             ));
         }
-        (false, None) => {}
         (false, Some(_)) => {
             return Err(AdapterError::Safety(
-                "installed harness.toml Discord webhook environment must be absent while notification is disabled"
+                "installed harness.toml discord_channel_id must be absent while notification is disabled"
                     .to_owned(),
             ));
         }
+        _ => {}
     }
     if !crate::discord::valid_message_fields(&discord_message_fields) {
         return Err(AdapterError::Safety(
@@ -3748,7 +3748,7 @@ fn parse_installed_config(bytes: Vec<u8>) -> Result<InstalledUsageConfig, Adapte
         policy: None,
         guarded_windows: None,
         discord_guard_enabled,
-        discord_webhook_url_env,
+        discord_channel_id,
         discord_request_privacy,
         discord_message_fields,
         bytes,
@@ -3807,13 +3807,6 @@ fn optional_config_string(table: &toml::Table, key: &str) -> Result<Option<Strin
             })
         })
         .transpose()
-}
-
-fn valid_environment_name(value: &str) -> bool {
-    let mut characters = value.chars();
-    matches!(characters.next(), Some('A'..='Z' | '_'))
-        && characters.all(|character| matches!(character, 'A'..='Z' | '0'..='9' | '_'))
-        && value.len() <= 128
 }
 
 fn validate_config(bytes: &[u8]) -> Result<(), AdapterError> {
@@ -5612,27 +5605,42 @@ mod tests {
     }
 
     #[test]
-    fn installed_discord_notification_requires_a_guard_and_safe_environment_name() {
-        let enabled = String::from_utf8(installed_config("codex", true, false))
-            .expect("UTF-8 config")
-            .replace(
-                "usage_stop_remaining_percent = 20\n",
-                "usage_stop_remaining_percent = 20\ndiscord_guard_enabled = true\ndiscord_webhook_url_env = \"HIVE_DISCORD_WEBHOOK_URL\"\n",
-            );
-        let config = parse_installed_config(enabled.into_bytes()).expect("Discord config");
+    fn installed_discord_notification_requires_a_guard_and_a_plain_channel_id() {
+        let with = |extra: &str| {
+            String::from_utf8(installed_config("codex", true, false))
+                .expect("UTF-8 config")
+                .replace(
+                    "usage_stop_remaining_percent = 20\n",
+                    &format!("usage_stop_remaining_percent = 20\n{extra}"),
+                )
+                .into_bytes()
+        };
+        let config = parse_installed_config(with(
+            "discord_guard_enabled = true\ndiscord_channel_id = \"123456789012345678\"\n",
+        ))
+        .expect("Discord config");
         assert!(config.discord_guard_enabled);
         assert_eq!(
-            config.discord_webhook_url_env.as_deref(),
-            Some("HIVE_DISCORD_WEBHOOK_URL")
+            config.discord_channel_id.as_deref(),
+            Some("123456789012345678")
         );
 
-        let unsafe_name = String::from_utf8(installed_config("codex", true, false))
-            .expect("UTF-8 config")
-            .replace(
-                "usage_stop_remaining_percent = 20\n",
-                "usage_stop_remaining_percent = 20\ndiscord_guard_enabled = true\ndiscord_webhook_url_env = \"discord_webhook\"\n",
-            );
-        assert!(parse_installed_config(unsafe_name.into_bytes()).is_err());
+        // A render from before 0.17.0 keeps Discord on, drops the webhook name and waits for a
+        // channel ID.
+        let legacy = parse_installed_config(with(
+            "discord_guard_enabled = true\ndiscord_webhook_url_env = \"HIVE_DISCORD_WEBHOOK_URL\"\n",
+        ))
+        .expect("legacy Discord config");
+        assert!(legacy.discord_guard_enabled);
+        assert!(legacy.discord_channel_id.is_none());
+
+        for invalid in [
+            "discord_guard_enabled = true\ndiscord_channel_id = \"HIVE_DISCORD_WEBHOOK_URL\"\n",
+            "discord_guard_enabled = true\ndiscord_channel_id = \"1234\"\n",
+            "discord_channel_id = \"123456789012345678\"\n",
+        ] {
+            assert!(parse_installed_config(with(invalid)).is_err(), "{invalid}");
+        }
     }
 
     #[test]
