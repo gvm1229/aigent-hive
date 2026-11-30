@@ -1,4 +1,4 @@
-# 0.17.0-test.4 이 PC 확인 뒤 수정 (OV170-054–060)
+# 0.17.0-test.4 이 PC 확인 뒤 수정 (OV170-054–061)
 
 - 기준일: 2026-11-30. 근거: [OV170-local-test4](OV170-local-test4.md)의 실패·유지관리자 결정(선택형 질문 답)
 - 모든 항목: Windows 11 Pro에서 단위·계약 시험, GitHub CI(Linux·macOS·Windows) 통과 뒤 `develop` 병합. 실제 설치 확인은 `0.17.0-test.5` 이 PC 재확인 대상
@@ -12,6 +12,7 @@
 | OV170-058 | 사용자 결정 질문을 선택형으로 묻는 규칙(`autonomous-workflow` 규칙 5, 세 호스트 사용자 지침) | [#138](https://github.com/gvm1229/aigent-hive/pull/138) |
 | OV170-059 | 미등록 `.hive/` 프로젝트의 첫 프로젝트 지식 기록 때 자동 등록 | [#140](https://github.com/gvm1229/aigent-hive/pull/140) |
 | OV170-060 | Discord를 봇 하나와 고정 토큰 이름 `HIVE_DISCORD_BOT_TOKEN`으로 통일, 웹훅 제거, 채널 ID 설정 | [#141](https://github.com/gvm1229/aigent-hive/pull/141) |
+| OV170-061 | Discord 채널 배치를 사용자가 선택: 한 채널 또는 종류별 채널, 봇 목록에서 채널 이름으로 고르기, 저장 전 요약 | [#143](https://github.com/gvm1229/aigent-hive/pull/143) |
 
 ## 미증명 범위
 
