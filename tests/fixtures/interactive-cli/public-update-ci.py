@@ -23,6 +23,23 @@ sys.path.insert(0, str(ROOT))
 from scripts.test_artifacts import Run
 
 
+def expected_usage_guard(installed):
+    """Saved usage protection after an update keeps every choice. Only the documented 0.17.0
+    Discord changes apply: the webhook variable name is dropped (one bot, fixed
+    HIVE_DISCORD_BOT_TOKEN), a legacy channel_id becomes default_channel_id, and the new
+    channel layout fields are written with their defaults (one channel, no split categories)."""
+    guard = json.loads(json.dumps(installed))
+    discord = guard.get("discord")
+    if isinstance(discord, dict):
+        discord.pop("webhook_url_env", None)
+        legacy = discord.pop("channel_id", None)
+        if legacy is not None:
+            discord.setdefault("default_channel_id", legacy)
+        discord.setdefault("layout", "single")
+        discord.setdefault("category_channels", {})
+    return guard
+
+
 def public_image_hash(platform_name, version):
     with urllib.request.urlopen(f"https://registry.npmjs.org/@aigent-hive/{platform_name}/{version}", timeout=30) as response:
         metadata = json.load(response)
@@ -268,7 +285,7 @@ runpy.run_path(STUB,run_name='__main__')
         if not migrating:
             saved = yaml.safe_load((user / ".hive/config/user-setup.yml").read_text(encoding="utf-8"))
             assert settings["schema_version"] == installed["schema_version"]
-            assert saved["usage_guard"] == installed["usage_guard"], "update changed saved usage protection"
+            assert saved["usage_guard"] == expected_usage_guard(installed["usage_guard"]), "update changed saved usage protection"
         elif settings["schema_version"] == 2:
             assert guard["preflight"]["zero_quota_enabled"] and not guard["preflight"]["threshold_enabled"]
             assert not guard["preflight"]["reset_enabled"] and not guard["midway"]["enabled"]
