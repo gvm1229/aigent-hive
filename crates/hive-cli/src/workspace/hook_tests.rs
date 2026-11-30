@@ -141,6 +141,20 @@ fn hive_project_session_makes_no_workspace_folder() {
     assert!(!f.home.join(CHOICES_FILE).exists());
 }
 
+#[test]
+fn hive_source_session_makes_no_workspace_folder() {
+    let f = fixture();
+    let source = f.home.join("code/aigent-hive");
+    fs::create_dir_all(source.join("crates")).unwrap();
+    fs::write(source.join(hive_core::SOURCE_MARKER_FILE), br#"{"schema_version":1,"kind":"aigent-hive-source-workspace","consumer_setup_allowed":false}"#).unwrap();
+    for folder in [&source, &source.join("crates")] {
+        assert!(session_start(&start_input("s", folder), &f.home, TODAY).is_none());
+    }
+    assert!(!record_exists(&f.home, "s"));
+    assert!(!source.join(WORKSPACE_DIR).exists());
+    assert!(!f.home.join(CHOICES_FILE).exists());
+}
+
 fn shell_touch(folder: &Path, name: &str) {
     #[cfg(unix)]
     let status = Command::new("sh")

@@ -268,7 +268,9 @@ pub(crate) fn show(target: &Path, user_root: &Path) -> Result<ActionResult, Stri
             format!("{PREFIX} home folder: new work goes to ~/{WORKSPACE_DIR}/ without asking")
         }
         Decision::HiveProject { .. } => {
-            format!("{PREFIX} Hive project (.hive/): work in place, never asked")
+            format!(
+                "{PREFIX} Hive project (.hive/ or hive-source.json): work in place, never asked"
+            )
         }
         Decision::InsideWorkspace => {
             format!("{PREFIX} already inside a {WORKSPACE_DIR} folder: work in place")

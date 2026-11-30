@@ -78,6 +78,21 @@ fn hive_projects_are_projects_without_a_saved_answer() {
 }
 
 #[test]
+fn hive_source_workspace_is_a_project_without_a_saved_answer() {
+    let f = fixture();
+    let source = f.home.join("code/aigent-hive");
+    fs::create_dir_all(source.join("crates")).unwrap();
+    fs::write(source.join(hive_core::SOURCE_MARKER_FILE), br#"{"schema_version":1,"kind":"aigent-hive-source-workspace","consumer_setup_allowed":false}"#).unwrap();
+    for folder in [&source, &source.join("crates")] {
+        let shown = show(folder, &f.home).unwrap();
+        let decision = &shown.data.as_ref().unwrap()["decision"];
+        assert_eq!(decision["rule"], "hive-project");
+        assert_eq!(decision["choice"], "project");
+        assert!(decision["workspace_root"].is_null());
+    }
+}
+
+#[test]
 fn choice_file_symlink_and_bad_content_are_refused() {
     let f = fixture();
     fs::write(
