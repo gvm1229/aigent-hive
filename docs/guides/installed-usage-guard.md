@@ -164,7 +164,7 @@ hive usage session --target <hive-target> --host <active-host> --session-id <cur
 - 앱 전체 종료·일시정지·호스트 프로세스 신호 없음. 현재 사용자·공식 패키지·생성 시각·보유 핸들 확인
 - 앱 연결로 대화 소유·실행 상태 확인, 응답의 문장 저장 없음. 사건 때 중단 요청 우선·5초 확인, 제어 연결 재시작의 과거 요청 재전송 억제
 - 사건은 원인·확인 결과의 기록. 보호 잠금·해제·확인 명령 없음, 사용자의 Codex 재개·새 메시지 허용. 이전 작업 자동 재개 없음
-- 공식 로고의 [안내 창](../research/usage-stop-notice-0.12.1.md)은 이유·상태와 닫기만 제공. 초기화와 조회 실패의 서로 다른 설명, 확인 실패의 성공 표시 금지
+- 0.16.x까지의 [안내 창](../research/usage-stop-notice-0.12.1.md)은 0.17.0에서 제거. 아래 [0.17.0 Discord 사용량 보호 알림](#0170-discord-사용량-보호-알림) 참고
 - 기존 하한·0% 보호 유지. 서버 처리·과금 종료 시각과 소비 상한 보장 제외
 
 ```text
@@ -178,6 +178,17 @@ hive usage monitor disable --user-root <user-root>
 - status의 정상 관측·제어 연결·미확인 대화 부재와 마지막 중단 결과를 구분. 지난 사건의 존재는 새 실행 차단 조건에서 제외
 - disable은 소유 예약만 제거, 사건과 고정 실행 파일 보존. 관리된 개발 설치 원복은 별도 백업 경로
 - [공개0.13.0 수용](../research/public-test-0.13.0.md)·[이전 개발 설치 영수증](../../tests/results/session-stop-one-shot-installation-0.12.1.json). 개발판 수용과 현재 사용자 감시의 실제 정상 여부 구분
+
+## 0.17.0 Discord 사용량 보호 알림
+
+- 사용량 보호는 어느 OS에서도 창·콘솔·대화 상자·알림 배너를 띄우지 않음. 0.16.x의 Windows PowerShell 알림 창(`notice.ps1`) 제거([OV170-053](../research/overhaul/OV170-053.md))
+- 알림 경로: Discord 사용량 알림(`usage_guard.discord.enabled`, 웹후크 주소를 담은 환경 변수 이름). 설정: `hive setup --scope user --section notifications`
+- 보내는 사건: 하한 도달·사용량 초기화·감지기 60초 무응답·감시기 오류. 사건마다 중단 요청 알림 1회, 중단 결과가 나오면 결과 알림 1회. 내용은 이유·남은 사용량과 하한·중단 확인 결과·Codex 앱 상태·감지 시각·재개 방법, 언어는 설정 언어
+- 전송은 별도 스레드의 제한 시간 있는 요청. 작업 중단과 감시기 심장 박동을 늦추지 않음
+- Discord 미설정·전송 실패: 창 대신 감시 상태에 기록. `hive usage monitor status`의 `usage_guard_notice.undelivered`와 다음 세션 시작 안내 한 줄(프로젝트마다 한 번)에 표시
+- 저장된 알림 선택 `usage_guard.popup_enabled`는 Discord 알림 요청으로 해석. Discord 사용량 알림을 켜 두면 이 선택 없이도 전송
+- Windows 예약 작업: `conhost.exe --headless`로 감시기를 창 없이 시작. `hive update`가 옛 `powershell.exe -WindowStyle Hidden` 예약 작업을 정확히 지우고 새 방식으로 등록
+- 실제 PC 확인 절차: [OV170-053 PC 확인](../research/overhaul/OV170-053-local.md)
 
 ## 개발0.13.1 보정
 
