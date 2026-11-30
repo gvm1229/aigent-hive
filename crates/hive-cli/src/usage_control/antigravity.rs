@@ -27,7 +27,8 @@ struct Input {
     email: String,
     #[serde(default)]
     workspace: Option<super::ClaudeWorkspace>,
-    quota: BTreeMap<String, Bucket>,
+    /// Unknown pools (for example `3p-5h` in 1.2.17) are kept as raw values and never read.
+    quota: BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -79,12 +80,15 @@ fn normalize(input: &Input, now: u64, millis: u128) -> Result<Capture, SensorErr
     {
         return Err(SensorError::MissingIdentity);
     }
-    if input.quota.len() != POOLS.len() || POOLS.iter().any(|id| !input.quota.contains_key(*id)) {
+    // Known pools must be present; unknown pools are ignored (OV170-027, 2026-11-30).
+    if POOLS.iter().any(|id| !input.quota.contains_key(*id)) {
         return Err(SensorError::WrongWindows);
     }
     let mut pools = BTreeMap::new();
     let mut expires_at = now.saturating_add(MAX_AGE);
-    for (id, bucket) in &input.quota {
+    for id in POOLS {
+        let bucket: Bucket =
+            serde_json::from_value(input.quota[id].clone()).map_err(|_| SensorError::Malformed)?;
         if !bucket.remaining_fraction.is_finite()
             || !(0.0..=1.0).contains(&bucket.remaining_fraction)
         {
@@ -92,16 +96,27 @@ fn normalize(input: &Input, now: u64, millis: u128) -> Result<Capture, SensorErr
         }
         let resets_at = usage::parse_iso8601_z(&bucket.reset_time)?;
         if resets_at <= now {
+            // A full pool with a non-future reset (1.2.17 reports the Unix epoch) is a pool the
+            // plan does not use: exclude it. A used pool with a past reset stays `Stale`.
+            #[allow(clippy::float_cmp)]
+            if bucket.remaining_fraction == 1.0 {
+                continue;
+            }
             return Err(SensorError::Stale);
         }
         expires_at = expires_at.min(resets_at);
         pools.insert(
-            id.clone(),
+            (*id).to_owned(),
             StoredBucket {
                 remaining_percent: bucket.remaining_fraction * 100.0,
                 resets_at,
             },
         );
+    }
+    // Fail closed when every known pool is unused: an empty capture would carry no quota
+    // window, and the usage guard must not read "no windows" as "nothing is limited".
+    if pools.is_empty() {
+        return Err(SensorError::WrongWindows);
     }
     Ok(Capture {
         schema_version: 1,
@@ -227,7 +242,7 @@ pub(super) fn capture(arguments: &CaptureArguments) -> Result<ActionResult, Adap
         }],
         next_action: None,
         data: Some(
-            json!({"host_scope":"antigravity","quota_pools":POOLS,"raw_input_persisted":false,"periodic_observation_verified":false}),
+            json!({"host_scope":"antigravity","quota_pools":captured.pools.keys().collect::<Vec<_>>(),"raw_input_persisted":false,"periodic_observation_verified":false}),
         ),
     })
 }
@@ -248,7 +263,8 @@ fn snapshot(
     {
         return Err(SensorError::AccountNotFound);
     }
-    if c.pools.len() != POOLS.len() || POOLS.iter().any(|id| !c.pools.contains_key(*id)) {
+    // Stored pools are the used known pools; unused pools were excluded at capture time.
+    if c.pools.is_empty() || c.pools.keys().any(|id| !POOLS.contains(&id.as_str())) {
         return Err(SensorError::WrongWindows);
     }
     let expected_expiry = c
@@ -266,7 +282,9 @@ fn snapshot(
     }
     let mut windows = Vec::new();
     for id in POOLS {
-        let pool = &c.pools[id];
+        let Some(pool) = c.pools.get(id) else {
+            continue;
+        };
         if !pool.remaining_percent.is_finite() || !(0.0..=100.0).contains(&pool.remaining_percent) {
             return Err(SensorError::Malformed);
         }
@@ -331,7 +349,6 @@ mod tests {
         assert!(!supported_version("01.2.17"));
     }
     #[test]
-    #[ignore = "OV170-027: real 1.2.17 callback adds a `3p-5h` pool and epoch reset times; parser returns WrongWindows"]
     fn antigravity_accepts_real_1_2_17_callback() {
         // Sanitized statusLine stdin captured from Antigravity CLI 1.2.17 on Windows 11 (OV170-027).
         let callback: Input = serde_json::from_str(include_str!(
@@ -339,7 +356,61 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(callback.version, "1.2.17");
-        normalize(&callback, 1_796_031_400, 1_796_031_400_000).expect("supported callback");
+        let c = normalize(&callback, 1_796_031_400, 1_796_031_400_000).expect("supported callback");
+        assert_eq!(c.pools.keys().collect::<Vec<_>>(), ["gemini-weekly"]);
+        let s = snapshot(c, &binding(), None, 1_796_031_410).unwrap();
+        assert_eq!(s.windows.len(), 1);
+        assert_eq!(s.windows[0].quota_pool, Some("gemini-weekly"));
+    }
+    #[test]
+    fn ignores_unknown_extra_pool() {
+        let mut i = input();
+        i.quota
+            .insert("3p-5h".to_owned(), json!({"shape":"unknown"}));
+        let c = normalize(&i, 100, 100_000).unwrap();
+        assert_eq!(c.pools.len(), 2);
+        assert!(!c.pools.contains_key("3p-5h"));
+    }
+    #[test]
+    fn excludes_unused_epoch_pool() {
+        let mut i = input();
+        i.quota.insert(
+            "3p-weekly".to_owned(),
+            json!({"remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"}),
+        );
+        let c = normalize(&i, 100, 100_000).unwrap();
+        assert_eq!(c.pools.keys().collect::<Vec<_>>(), ["gemini-weekly"]);
+        let s = snapshot(c, &binding(), None, 110).unwrap();
+        assert_eq!(s.windows.len(), 1);
+        // Every known pool unused: no quota window remains, so fail closed.
+        i.quota.insert(
+            "gemini-weekly".to_owned(),
+            json!({"remaining_fraction":1.0,"reset_time":"1970-01-01T00:00:00Z"}),
+        );
+        assert!(matches!(
+            normalize(&i, 100, 100_000),
+            Err(SensorError::WrongWindows)
+        ));
+    }
+    #[test]
+    fn used_pool_with_past_reset_stays_stale() {
+        let mut i = input();
+        i.quota.insert(
+            "3p-weekly".to_owned(),
+            json!({"remaining_fraction":0.99,"reset_time":"1970-01-01T00:00:00Z"}),
+        );
+        assert!(matches!(
+            normalize(&i, 100, 100_000),
+            Err(SensorError::Stale)
+        ));
+        i.quota.insert(
+            "3p-weekly".to_owned(),
+            json!({"remaining_fraction":"1","reset_time":"1970-01-01T00:00:00Z"}),
+        );
+        assert!(matches!(
+            normalize(&i, 100, 100_000),
+            Err(SensorError::Malformed)
+        ));
     }
     fn binding() -> SessionBinding {
         bind_session(
@@ -370,12 +441,9 @@ mod tests {
         let mut i = input();
         i.quota.insert(
             "other".to_owned(),
-            Bucket {
-                remaining_fraction: 0.5,
-                reset_time: "2030-01-01T00:00:00Z".to_owned(),
-            },
+            json!({"remaining_fraction":0.5,"reset_time":"2030-01-01T00:00:00Z"}),
         );
-        assert!(normalize(&i, 100, 100_000).is_err());
+        assert!(normalize(&i, 100, 100_000).is_ok());
         let mut i = input();
         i.version = "1.1.17".to_owned();
         assert!(matches!(
@@ -394,7 +462,7 @@ mod tests {
             ));
         }
         let mut i = input();
-        i.quota.get_mut("gemini-weekly").unwrap().remaining_fraction = 1.01;
+        i.quota.get_mut("gemini-weekly").unwrap()["remaining_fraction"] = json!(1.01);
         assert!(normalize(&i, 100, 100_000).is_err());
         let mut i = input();
         i.session_id = Some("other".to_owned());
