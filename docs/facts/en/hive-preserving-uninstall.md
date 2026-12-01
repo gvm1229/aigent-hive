@@ -10,7 +10,7 @@ tags: [bootstrap, onboarding, preservation, uninstall]
 aliases: ["clean reinstall", "hive uninstall"]
 sources:
   - "repo:crates/hive-cli/src/user_install.rs#sha256:fe80a7b88d5339476626df9f3b9fe887e0153e03d1f0caa32f59e9515134bcc2"
-  - "repo:crates/hive-cli/src/user_setup.rs#sha256:632da754690c998d6139ae8f6f16b72bed86fdf5273c0549b28e2ce5d1b17094"
+  - "repo:crates/hive-cli/src/user_setup.rs#sha256:51bbf5a495b87dc8a25e59f8bd8a63cf07f635c33fc578e9a4911705c24a9884"
   - "repo:docs/archive/plans/cli-uninstall-0.14.0.md#sha256:db50bb091eff11cd8ee1ee39667b992ac7a947a3ea7b0e7d3d74c020f41956d0"
   - "repo:docs/archive/plans/foundations/user-onboarding-shared-index.md#sha256:2253508f42511c793d5e96739eb3316d149e8112736926e6c04199232cf7326a"
   - "repo:docs/archive/plans/foundations/windows-global-setup-hardening.md#sha256:422649ef3ca475aca9e3a86a2ddd2bbbb3895221d7bc39fe4417010664dee47f"

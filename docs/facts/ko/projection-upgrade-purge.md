@@ -11,7 +11,7 @@ aliases: ["PUG93"]
 sources:
   - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:edd21f4bbeecd2a4f0efa813c737a74e76642aa1a800973cdc083dcd7d1ba6e1"
   - "repo:crates/hive-cli/src/user_install.rs#sha256:fe80a7b88d5339476626df9f3b9fe887e0153e03d1f0caa32f59e9515134bcc2"
-  - "repo:crates/hive-cli/src/user_setup.rs#sha256:632da754690c998d6139ae8f6f16b72bed86fdf5273c0549b28e2ce5d1b17094"
+  - "repo:crates/hive-cli/src/user_setup.rs#sha256:51bbf5a495b87dc8a25e59f8bd8a63cf07f635c33fc578e9a4911705c24a9884"
   - "repo:crates/hive-update/src/merge.rs#sha256:f9c983dc6fb71aa50994332395faaa55058d8e95add818221bed9c8073510558"
   - "repo:harness/skills/project-refresh/SKILL.md#sha256:8c252fa5ef5c4c40647cc11127a404f0bac7c096648e8b3ca9f8af9655203067"
   - "repo:harness/skills/user-setup/SKILL.md#sha256:005f05fa4631834f57fd4e8524e51a839d030e88ad1cf193c831a176fce03848"
