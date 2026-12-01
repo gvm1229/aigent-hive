@@ -128,6 +128,7 @@ fn add_completion(result: &ActionResult, data: &Value, summary: &mut Value) {
         "interface_language",
         "selected_hosts",
         "settings_draft_preserved",
+        "unverified_hosts",
     ] {
         if let Some(value) = data.get(key) {
             summary[key] = value.clone();
