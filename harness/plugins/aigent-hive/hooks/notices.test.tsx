@@ -83,12 +83,12 @@ test('the terminal and replies without a notice keep the engine drawing', async 
   await plain.unmount()
 })
 
-test('a god call heads its box as a level-one heading on its own line; Hive keeps a bold line', () => {
+test('a god call heads its box as h1 and its summary follows as h2, each on its own line; Hive keeps a bold line', () => {
   const apollon = split(NOTICE)[0]
   const hive = split(['---', '', '**Hive 호출** · 파일 변경 1개', '', '- a.md', '', '결과: 변경 1, 건너뜀 0', '', '---'].join('\n'))[0]
   const quiet = split(['---', '', '**Hades 호출** · 삭제할 파일 없음', '', '---'].join('\n'))[0]
   if (apollon?.kind !== 'notice' || hive?.kind !== 'notice' || quiet?.kind !== 'notice') throw new Error('no notice')
-  expect(headerOf(apollon)).toBe(['# Apollon 호출', '', '지식 기록 2개'].join('\n'))
-  expect(headerOf(quiet)).toBe(['# Hades 호출', '', '삭제할 파일 없음'].join('\n'))
+  expect(headerOf(apollon)).toBe(['# Apollon 호출', '', '## 지식 기록 2개'].join('\n'))
+  expect(headerOf(quiet)).toBe(['# Hades 호출', '', '## 삭제할 파일 없음'].join('\n'))
   expect(headerOf(hive)).toBe('**Hive 호출** · 파일 변경 1개')
 })

@@ -109,12 +109,13 @@ export function split(text: string): Segment[] {
 
 /**
  * The head of a notice box. A god's call stands alone as a level-one heading so it is seen
- * first (maintainer choice); the rest of the first line follows as its own line. Hive's own
+ * first, and the summary (the rest of the first line) follows as a level-two heading on its
+ * own line (maintainer choice). Hive's own
  * notices keep one bold line.
  */
 export function headerOf(segment: Extract<Segment, { kind: 'notice' }>): string {
   if (GOD_COLORS[segment.god]) {
-    return segment.rest ? `# ${segment.called}\n\n${segment.rest}` : `# ${segment.called}`
+    return segment.rest ? `# ${segment.called}\n\n## ${segment.rest}` : `# ${segment.called}`
   }
   return segment.rest ? `**${segment.called}** · ${segment.rest}` : `**${segment.called}**`
 }
