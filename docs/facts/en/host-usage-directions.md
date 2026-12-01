@@ -10,7 +10,7 @@ tags: [guard, sensor, usage]
 aliases: []
 sources:
   - "repo:crates/hive-cli/src/usage_control.rs#sha256:ecad8e40e1f1d5971e2660bf3b5030b50259b5ca2e19cf35aa4525c859a47953"
-  - "repo:crates/hive-cli/src/usage_control/antigravity.rs#sha256:c30f020f57203f3d4edd2b58dfb8c5cc3d04c3d8013152c8ea09d262487d01ec"
+  - "repo:crates/hive-cli/src/usage_control/antigravity.rs#sha256:1c7853efc54b10e8cc350606b9fc4a2902019419d66b79cbb99a42144597a614"
   - "repo:crates/hive-cli/src/user_setup/setup_engine/host_windows.rs#sha256:41c24ecb384dbc3102eb8836946b37bf9ad33a463ffdb16abd8170eb591e45c2"
   - "repo:crates/hive-core/src/preferences.rs#sha256:6ec5ee3711750ed82cd015e412ade49185152bec1831dbcbf077e52f122cce3b"
 links: [usage-guard-thresholds, usage-sensor-policy]

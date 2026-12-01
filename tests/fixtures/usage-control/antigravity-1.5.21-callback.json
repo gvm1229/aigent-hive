@@ -1,0 +1,49 @@
+{
+  "cwd": "C:\\fixture\\project",
+  "session_id": "test-session",
+  "conversation_id": "test-session",
+  "transcript_path": "C:\\fixture\\transcript.jsonl",
+  "model": {
+    "id": "Gemini 4 Hydrogen (High)",
+    "display_name": "Gemini 4 Hydrogen (High)",
+    "effort": "high"
+  },
+  "workspace": {
+    "current_dir": "C:\\fixture\\project",
+    "project_dir": "C:\\fixture\\project"
+  },
+  "version": "1.5.21",
+  "context_window": {
+    "total_input_tokens": 28060,
+    "total_output_tokens": 218,
+    "context_window_size": 1048576,
+    "used_percentage": 2.6760101318359375,
+    "remaining_percentage": 97.32398986816406,
+    "current_usage": {
+      "input_tokens": 19940,
+      "output_tokens": 218,
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0
+    }
+  },
+  "exceeds_200k_tokens": false,
+  "product": "antigravity",
+  "quota": {
+    "gemini-weekly": {
+      "remaining_fraction": 0.9744328,
+      "reset_time": "2026-12-08T13:03:52Z",
+      "reset_in_seconds": 604593
+    }
+  },
+  "agent_state": "initializing",
+  "vcs": {
+    "type": "git"
+  },
+  "cycle_mode": "auto",
+  "sandbox": {
+    "enabled": false
+  },
+  "plan_tier": "Antigravity Starter Quota",
+  "email": "test@example.invalid",
+  "terminal_width": 120
+}
