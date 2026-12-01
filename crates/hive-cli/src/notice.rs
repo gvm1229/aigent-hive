@@ -362,18 +362,29 @@ pub(crate) fn json_line(
 }
 
 /// The notice as a Markdown block a session pastes unchanged, never inside a code fence
-/// (OV170-069). Separators set it apart from the rest of the reply, the god name is bold,
-/// item lines stay a list and the result line is its own paragraph. Words, counts and order
-/// are exactly those of the plain notice; only Markdown punctuation is escaped. The Claude
-/// mod in `harness/plugins/aigent-hive/hooks/notices.tsx` recognizes this exact shape.
+/// (OV170-069). Separators set it apart from the rest of the reply. A god's call is a level-one
+/// heading on its own line and the summary after it a level-two heading (maintainer choice);
+/// Hive's own notices keep one line with the call in bold. Item lines stay a list and the
+/// result line is its own paragraph. Words, counts and order are exactly those of the plain
+/// notice; only Markdown punctuation is escaped. The Claude mod in
+/// `harness/plugins/aigent-hive/hooks/notices.tsx` recognizes this exact shape.
 pub(crate) fn markdown(text: &str) -> String {
     let mut lines = text.lines();
     let first = lines.next().unwrap_or_default();
-    let header = match first.split_once(" · ") {
-        Some((called, rest)) => format!("**{}** · {}", escape(called), escape(rest)),
-        None => format!("**{}**", escape(first)),
+    let (called, rest) = match first.split_once(" · ") {
+        Some((called, rest)) => (called, Some(rest)),
+        None => (first, None),
     };
-    let mut blocks = vec![header];
+    let god = !called.starts_with("Hive ");
+    let mut blocks = match (god, rest) {
+        (true, Some(rest)) => vec![
+            format!("# {}", heading(called)),
+            format!("## {}", heading(rest)),
+        ],
+        (true, None) => vec![format!("# {}", heading(called))],
+        (false, Some(rest)) => vec![format!("**{}** · {}", escape(called), escape(rest))],
+        (false, None) => vec![format!("**{}**", escape(called))],
+    };
     let mut list: Vec<String> = Vec::new();
     for line in lines {
         if let Some(item) = line.strip_prefix("- ") {
@@ -392,6 +403,15 @@ pub(crate) fn markdown(text: &str) -> String {
         blocks.push(list.join("\n"));
     }
     format!("---\n\n{}\n\n---", blocks.join("\n\n"))
+}
+
+/// Heading text: inline escapes, and a trailing `#` kept from reading as a closing sequence.
+fn heading(text: &str) -> String {
+    let escaped = escape(text);
+    match escaped.strip_suffix('#') {
+        Some(head) => format!("{head}\\#"),
+        None => escaped,
+    }
 }
 
 /// Escapes inline Markdown punctuation outside code spans. Unbalanced backticks are
@@ -745,14 +765,26 @@ mod tests {
                      결과: 새로 기록 2, 같은 내용 있음 0";
         assert_eq!(
             markdown(plain),
-            "---\n\n**Apollon 호출** · 지식 기록 2개\n\n\
+            "---\n\n# Apollon 호출\n\n## 지식 기록 2개\n\n\
              - [결정] hive/setup: .hive/ 금지\n\
              - [선호] a\\_b: \\*별\\* \\<태그> `code_span*` \\~/x\n\n\
              결과: 새로 기록 2, 같은 내용 있음 0\n\n---"
         );
         assert_eq!(
             markdown("Apollon called · no new knowledge to record (3 already present)"),
-            "---\n\n**Apollon called** · no new knowledge to record (3 already present)\n\n---"
+            "---\n\n# Apollon called\n\n## no new knowledge to record (3 already present)\n\n---"
+        );
+    }
+
+    #[test]
+    fn hive_notices_keep_one_bold_line_and_headings_cannot_close_early() {
+        assert_eq!(
+            markdown("Hive 호출 · 파일 변경 1개\n- a.md\n결과: 변경 1, 건너뜀 0"),
+            "---\n\n**Hive 호출** · 파일 변경 1개\n\n- a.md\n\n결과: 변경 1, 건너뜀 0\n\n---"
+        );
+        assert_eq!(
+            markdown("Hades 호출 · C#"),
+            "---\n\n# Hades 호출\n\n## C\\#\n\n---"
         );
     }
 

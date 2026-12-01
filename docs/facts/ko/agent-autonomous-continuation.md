@@ -11,7 +11,7 @@ aliases: ["성급한 작업 종료 방지"]
 sources:
   - "repo:.agents/directives/01-behavior.md#sha256:54f993c4403e7de3612efa12f499bbf1c3a957ee5893875cb0c50204505b1f40"
   - "repo:AGENTS.md#sha256:214d39d1c6a871fce91f14dd543ebdfd46c7e61a448f4e9e88077355c5c648fa"
-  - "repo:crates/hive-cli/src/user_directives.rs#sha256:1141d24b5c1359daec6c19d638199e891ba0e413649eac4732fdc928500bac57"
+  - "repo:crates/hive-cli/src/user_directives.rs#sha256:d200b83da8358d83e0bf281ecc071524efb3032074c0b32badf13bd646077a1b"
   - "repo:crates/hive-cli/src/user_install.rs#sha256:a24424fd8d0e39bbef6f0d846f580c11b9d56b2f8a84a24f52dcff2e99ab4c0c"
   - "repo:crates/hive-cli/src/user_setup.rs#sha256:034d79fb981d03ba496e2e85eaa43cce78c0e0d2f5b81d49426a5fb521e05709"
   - "repo:crates/hive-render/src/lib.rs#sha256:bdc99485c0ed38d9002b6574c02d9f40e5e795102500de9b51c47961c9d58461"

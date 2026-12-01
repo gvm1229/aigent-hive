@@ -28,7 +28,11 @@ export const GOD_COLORS: Record<string, string> = {
   Aphrodite: '#d445a8',
 }
 const GODS = ['Hive', ...Object.keys(GOD_COLORS)]
+/** Hive's own notice head, and a god notice head from before OV170-069 settled on headings. */
 const HEADER = new RegExp(`^\\*\\*((?:${GODS.join('|')}) (?:호출|called))\\*\\*(?: · (.+))?$`)
+/** A god notice head: the call as a level-one heading, its summary as a level-two heading. */
+const GOD_HEADING = new RegExp(`^# ((?:${Object.keys(GOD_COLORS).join('|')}) (?:호출|called))$`)
+const SUMMARY = /^## (.+)$/
 const FENCE = /^\s{0,3}(```|~~~)/
 const RULE = /^\s{0,3}---\s*$/
 const MAX_LINES = 40
@@ -79,13 +83,13 @@ export function split(text: string): Segment[] {
       plain.push(line)
       continue
     }
-    const header = RULE.test(line) && lines[index + 1] === '' ? HEADER.exec(lines[index + 2] ?? '') : null
-    if (!header) {
+    const head = RULE.test(line) && lines[index + 1] === '' ? headAt(lines, index + 2) : null
+    if (!head) {
       plain.push(line)
       continue
     }
     let end = -1
-    for (let probe = index + 3; probe < lines.length && probe <= index + 3 + MAX_LINES; probe++) {
+    for (let probe = head.bodyStart; probe < lines.length && probe <= head.bodyStart + MAX_LINES; probe++) {
       const candidate = lines[probe] ?? ''
       if (RULE.test(candidate)) {
         end = probe
@@ -98,20 +102,33 @@ export function split(text: string): Segment[] {
       continue
     }
     flush()
-    const body = lines.slice(index + 3, end).join('\n').trim()
-    const called = header[1] ?? ''
-    segments.push({ kind: 'notice', god: called.split(' ')[0] ?? '', called, rest: header[2] ?? '', body, tone: toneOf(body) })
+    const body = lines.slice(head.bodyStart, end).join('\n').trim()
+    const { called, rest } = head
+    segments.push({ kind: 'notice', god: called.split(' ')[0] ?? '', called, rest, body, tone: toneOf(body) })
     index = end
   }
   flush()
   return segments
 }
 
+/** The notice head starting at `at`, with where its body begins; `null` when none is there. */
+function headAt(lines: string[], at: number): { called: string; rest: string; bodyStart: number } | null {
+  const god = GOD_HEADING.exec(lines[at] ?? '')
+  if (god) {
+    const summary = lines[at + 1] === '' ? SUMMARY.exec(lines[at + 2] ?? '') : null
+    return summary
+      ? { called: god[1] ?? '', rest: summary[1] ?? '', bodyStart: at + 3 }
+      : { called: god[1] ?? '', rest: '', bodyStart: at + 1 }
+  }
+  const bold = HEADER.exec(lines[at] ?? '')
+  return bold ? { called: bold[1] ?? '', rest: bold[2] ?? '', bodyStart: at + 1 } : null
+}
+
 /**
  * The head of a notice box. A god's call stands alone as a level-one heading so it is seen
  * first, and the summary (the rest of the first line) follows as a level-two heading on its
- * own line (maintainer choice). Hive's own
- * notices keep one bold line.
+ * own line, with an empty line before the list (maintainer choice). Hive's own notices keep
+ * one bold line.
  */
 export function headerOf(segment: Extract<Segment, { kind: 'notice' }>): string {
   if (GOD_COLORS[segment.god]) {
@@ -134,6 +151,7 @@ export const register: Register = on => {
           ) : (
             <Box key={`hive-notice-${index}`} flexDirection="column" borderStyle={FRAME} borderColor={colorOf(segment)} paddingX={1}>
               <Markdown text={headerOf(segment)} />
+              {segment.body ? <Box key={`hive-notice-${index}-gap`} height={1} /> : null}
               {segment.body ? <Markdown text={segment.body} /> : null}
             </Box>
           ),

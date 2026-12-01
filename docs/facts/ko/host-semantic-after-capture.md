@@ -11,7 +11,7 @@ aliases: []
 sources:
   - "repo:crates/hive-cli/src/knowledge/semantic_graph.rs#sha256:b2401742bd4e50fbf838b1080deda29b437ac64f1725fbc4a9370fce002b166e"
   - "repo:crates/hive-wiki/src/semantic_graph.rs#sha256:211c9a8cee0dd8217be535dcdc4c355d4fd50442693f90fd22945674b153adad"
-  - "repo:harness/skills/knowledge-capture/SKILL.md#sha256:6238115276992f251f97d93fe614ac7c0ff67061e216b85c7c5bea52bbad3df6"
+  - "repo:harness/skills/knowledge-capture/SKILL.md#sha256:1ea7346fa4b0945504dbf27f22b8658d7947270312beedaa3b8e256a87ec3d82"
   - "repo:tests/results/semantic-host-0.11.2.json#sha256:b8e9e8f9e987993f82ed584c2dea46e6b8d70ca0ab51f86b55b48b435ccdaaac"
 links: [knowledge-storage, source-graph-public-qualification]
 reviewed_revision: "git:0ee29cc7a10c6786f5d325569f85182e654cd4b1"

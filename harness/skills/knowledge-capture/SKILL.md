@@ -76,11 +76,12 @@ only after a new request receives fresh allowed usage; never write during the ha
    skips lint. Identical input is a no-op. A contradiction, ambiguous scope, failed secret gate,
    or stale replacement digest stops the write and preserves current truth.
 7. Report the write in the final response by pasting the `notice_markdown` text from the write
-   result unchanged, as Markdown and never inside a code block: the god name, every recorded
-   fact, and the result line, set apart by `---` lines. A count alone, such as "recorded 3
-   facts", is not a report. A query that changes nothing shows no notice unless its result was
-   used; then show "Apollon called · used N related knowledge entries" in the same shape: a
-   `---` line, a blank line, the line with `**Apollon called**` in bold, a blank line, `---`.
+   result unchanged, as Markdown and never inside a code block: `# Apollon called` as a
+   level-one heading, the summary as a level-two heading, every recorded fact, and the result
+   line, set apart by `---` lines. A count alone, such as "recorded 3 facts", is not a report.
+   A query that changes nothing shows no notice unless its result was used; then show it in the
+   same shape, each part separated by a blank line: `---`, `# Apollon called`, `## used N
+   related knowledge entries`, `---`.
 
 ## Automatic derived relationships
 

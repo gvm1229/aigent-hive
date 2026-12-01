@@ -92,3 +92,24 @@ test('a god call heads its box as h1 and its summary follows as h2, each on its 
   expect(headerOf(quiet)).toBe(['# Hades 호출', '', '## 삭제할 파일 없음'].join('\n'))
   expect(headerOf(hive)).toBe('**Hive 호출** · 파일 변경 1개')
 })
+
+test('the heading form Hive now writes for gods becomes one notice with its summary', () => {
+  const text = ['앞.', '', '---', '', '# Hades 호출', '', '## 오래된 파일 삭제 1개', '', '- a.md', '', '결과: 삭제 1, 건너뜀 0', '', '---', '', '뒤.'].join('\n')
+  expect(split(text)).toEqual([
+    { kind: 'text', text: '앞.' },
+    { kind: 'notice', god: 'Hades', called: 'Hades 호출', rest: '오래된 파일 삭제 1개', body: '- a.md\n\n결과: 삭제 1, 건너뜀 0', tone: 'plain' },
+    { kind: 'text', text: '뒤.' },
+  ])
+  expect(split(['---', '', '# Apollon 호출', '', '## 기록할 새 지식 없음', '', '---'].join('\n'))).toEqual([
+    { kind: 'notice', god: 'Apollon', called: 'Apollon 호출', rest: '기록할 새 지식 없음', body: '', tone: 'quiet' },
+  ])
+  expect(split(['---', '', '# Hive 호출', '', '## x', '', '---'].join('\n')).every(segment => segment.kind === 'text')).toBe(true)
+})
+
+test('an empty line separates the summary heading from the list in the box', async $ => {
+  const text = ['---', '', '# Hades 호출', '', '## 오래된 파일 삭제 1개', '', '- a.md', '', '결과: 삭제 1, 건너뜀 0', '', '---'].join('\n')
+  const ui = await $.ui.mount({ ...MESSAGE, surface: 'desktop', props: { text, isFirstOfReply: true } })
+  expect(await ui.find({ key: 'hive-notice-0' })).toBeDefined()
+  expect(await ui.find({ key: 'hive-notice-0-gap' })).toBeDefined()
+  await ui.unmount()
+})

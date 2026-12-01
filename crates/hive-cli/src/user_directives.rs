@@ -14,7 +14,7 @@ pub(crate) fn work_completion_block(language: UserDirectiveLanguage) -> &'static
 - Classify remaining work as `agent-owned`, `awaiting-user-authority`, `awaiting-external-evidence`, or `blocked`, and finish every safe agent-owned action before handoff.\n\
 - Every release request defaults to implementation, verification, or a numbered public test. Stable tag, protected-branch integration, publication, and installation require current version-specific user approval.\n\
 - For every passed, failed, skipped, deferred, unverified, or unsupported result, state the scope, exact reason, actual host or platform execution, proven range, and unproven range.\n\
-- After a Hive write command, put its god notice in the final response unchanged as Markdown, never inside a code block: paste the JSON `notice_markdown` value as is. With only the human output or `notice`, keep every word and use the same shape: a `---` line, a blank line, the bold god call (`**Apollon called**`) with the rest of the first line, item lines as a list, the result line as its own paragraph, a blank line, a `---` line. Never shorten it to a count such as \"recorded 3 facts\".\n\
+- After a Hive write command, put its god notice in the final response unchanged as Markdown, never inside a code block: paste the JSON `notice_markdown` value as is. With only the human output or `notice`, keep every word and use the same shape, each part separated by a blank line: a `---` line; for a god, the call as a level-one heading (`# Apollon called`) and the rest of the first line as a level-two heading (`## record knowledge: 3`); for Hive itself, one line with the call in bold (`**Hive called** · …`); item lines as a list; the result line as its own paragraph; a `---` line. Never shorten it to a count such as \"recorded 3 facts\".\n\
 - Ask every question that needs the user's decision as a choice question, never as a list the user must answer in writing: use the host's question tool when available (Claude Code `AskUserQuestion`, Codex `request_user_input`), otherwise numbered options. Give two to four options, the recommended one first and marked; the user may still type their own answer.\n"
         }
         UserDirectiveLanguage::Ko => {
@@ -25,7 +25,7 @@ pub(crate) fn work_completion_block(language: UserDirectiveLanguage) -> &'static
 - 남은 작업 분류: `agent-owned|awaiting-user-authority|awaiting-external-evidence|blocked`. 인계 전 안전한 Agent 소유 작업 완료.\n\
 - 모든 출시 요청의 기본값: 구현·검증·번호 공개 시험판. Stable tag·protected branch 통합·게시·설치: 현재 version별 사용자 명시 승인 필수.\n\
 - 통과·실패·건너뜀·연기·미검증·미지원 결과: 범위·정확한 이유·실행 host·운영체제·증명 범위·미증명 범위 명시.\n\
-- Hive 쓰기 명령 뒤 최종 응답에 신 호출 안내를 고치지 않고 코드 블록 없이 Markdown으로 포함: JSON `notice_markdown` 값을 그대로 붙임. 사람용 출력이나 `notice`만 있으면 낱말은 그대로 두고 같은 모양 사용: `---` 줄, 빈 줄, 굵은 신 호출(`**Apollon 호출**`)과 첫 줄 나머지, 항목 줄은 목록, 결과 줄은 따로 한 문단, 빈 줄, `---` 줄. \"지식 3개를 기록함\"처럼 개수만 말하기 금지.\n\
+- Hive 쓰기 명령 뒤 최종 응답에 신 호출 안내를 고치지 않고 코드 블록 없이 Markdown으로 포함: JSON `notice_markdown` 값을 그대로 붙임. 사람용 출력이나 `notice`만 있으면 낱말은 그대로 두고 같은 모양을 빈 줄로 나눠 사용: `---` 줄, 신은 호출을 1단계 제목(`# Apollon 호출`)·첫 줄 나머지를 2단계 제목(`## 지식 기록 3개`)으로, Hive 자신은 굵은 호출 한 줄(`**Hive 호출** · …`), 항목 줄은 목록, 결과 줄은 따로 한 문단, `---` 줄. \"지식 3개를 기록함\"처럼 개수만 말하기 금지.\n\
 - 사용자 결정이 필요한 질문은 글로 답해야 하는 목록이 아닌 선택형 질문으로 제시: 호스트 질문 도구(Claude Code `AskUserQuestion`, Codex `request_user_input`) 우선, 없으면 번호 선택지. 선택지 2–4개, 권장안을 첫째에 표시. 사용자의 직접 입력 답도 허용.\n"
         }
     }
