@@ -350,6 +350,7 @@ pub(crate) fn json_line(
             (true, Some(first), Some(last)) if first != last => format!("{first}\n{last}"),
             _ => text,
         };
+        extra["notice_markdown"] = json!(markdown(&text));
         extra["notice"] = json!(text);
     }
     let extra = serde_json::to_string(&extra)?;
@@ -358,6 +359,91 @@ pub(crate) fn json_line(
     spliced.push(',');
     spliced.push_str(&extra[1..]);
     Ok(spliced)
+}
+
+/// The notice as a Markdown block a session pastes unchanged, never inside a code fence
+/// (OV170-069). Separators set it apart from the rest of the reply. A god's call is a level-one
+/// heading on its own line and the summary after it a level-two heading (maintainer choice);
+/// Hive's own notices keep one line with the call in bold. Item lines stay a list and the
+/// result line is its own paragraph. Words, counts and order are exactly those of the plain
+/// notice; only Markdown punctuation is escaped. The Claude mod in
+/// `harness/plugins/aigent-hive/hooks/notices.tsx` recognizes this exact shape.
+pub(crate) fn markdown(text: &str) -> String {
+    let mut lines = text.lines();
+    let first = lines.next().unwrap_or_default();
+    let (called, rest) = match first.split_once(" · ") {
+        Some((called, rest)) => (called, Some(rest)),
+        None => (first, None),
+    };
+    let god = !called.starts_with("Hive ");
+    let mut blocks = match (god, rest) {
+        (true, Some(rest)) => vec![
+            format!("# {}", heading(called)),
+            format!("## {}", heading(rest)),
+        ],
+        (true, None) => vec![format!("# {}", heading(called))],
+        (false, Some(rest)) => vec![format!("**{}** · {}", escape(called), escape(rest))],
+        (false, None) => vec![format!("**{}**", escape(called))],
+    };
+    let mut list: Vec<String> = Vec::new();
+    for line in lines {
+        if let Some(item) = line.strip_prefix("- ") {
+            list.push(format!("- {}", escape_start(&escape(item))));
+            continue;
+        }
+        if !list.is_empty() {
+            blocks.push(list.join("\n"));
+            list.clear();
+        }
+        if !line.trim().is_empty() {
+            blocks.push(escape_start(&escape(line)));
+        }
+    }
+    if !list.is_empty() {
+        blocks.push(list.join("\n"));
+    }
+    format!("---\n\n{}\n\n---", blocks.join("\n\n"))
+}
+
+/// Heading text: inline escapes, and a trailing `#` kept from reading as a closing sequence.
+fn heading(text: &str) -> String {
+    let escaped = escape(text);
+    match escaped.strip_suffix('#') {
+        Some(head) => format!("{head}\\#"),
+        None => escaped,
+    }
+}
+
+/// Escapes inline Markdown punctuation outside code spans. Unbalanced backticks are
+/// escaped too, so a stray one cannot swallow the rest of the reply.
+fn escape(text: &str) -> String {
+    let balanced = text.matches('`').count().is_multiple_of(2);
+    let mut out = String::with_capacity(text.len());
+    let mut in_code = false;
+    for character in text.chars() {
+        if character == '`' && balanced {
+            in_code = !in_code;
+            out.push(character);
+            continue;
+        }
+        if !in_code && matches!(character, '\\' | '`' | '*' | '_' | '<' | '~') {
+            out.push('\\');
+        }
+        out.push(character);
+    }
+    out
+}
+
+/// Keeps a line from opening a heading, quote, list or rule of its own.
+fn escape_start(text: &str) -> String {
+    if text.starts_with(['#', '>', '-', '+', '=']) {
+        return format!("\\{text}");
+    }
+    let digits = text.chars().take_while(char::is_ascii_digit).count();
+    if digits > 0 && text[digits..].starts_with(['.', ')']) {
+        return format!("{}\\{}", &text[..digits], &text[digits..]);
+    }
+    text.to_owned()
 }
 
 fn count(items: &[Item], outcome: Outcome) -> usize {
@@ -669,6 +755,61 @@ mod tests {
             json_line(&plain, "knowledge").unwrap(),
             serde_json::to_string(&plain).unwrap()
         );
+    }
+
+    #[test]
+    fn markdown_notice_is_a_separated_block_with_the_same_words() {
+        let plain = "Apollon 호출 · 지식 기록 2개\n\
+                     - [결정] hive/setup: .hive/ 금지\n\
+                     - [선호] a_b: *별* <태그> `code_span*` ~/x\n\
+                     결과: 새로 기록 2, 같은 내용 있음 0";
+        assert_eq!(
+            markdown(plain),
+            "---\n\n# Apollon 호출\n\n## 지식 기록 2개\n\n\
+             - [결정] hive/setup: .hive/ 금지\n\
+             - [선호] a\\_b: \\*별\\* \\<태그> `code_span*` \\~/x\n\n\
+             결과: 새로 기록 2, 같은 내용 있음 0\n\n---"
+        );
+        assert_eq!(
+            markdown("Apollon called · no new knowledge to record (3 already present)"),
+            "---\n\n# Apollon called\n\n## no new knowledge to record (3 already present)\n\n---"
+        );
+    }
+
+    #[test]
+    fn hive_notices_keep_one_bold_line_and_headings_cannot_close_early() {
+        assert_eq!(
+            markdown("Hive 호출 · 파일 변경 1개\n- a.md\n결과: 변경 1, 건너뜀 0"),
+            "---\n\n**Hive 호출** · 파일 변경 1개\n\n- a.md\n\n결과: 변경 1, 건너뜀 0\n\n---"
+        );
+        assert_eq!(
+            markdown("Hades 호출 · C#"),
+            "---\n\n# Hades 호출\n\n## C\\#\n\n---"
+        );
+    }
+
+    #[test]
+    fn markdown_items_cannot_open_blocks_or_swallow_the_reply() {
+        let text = markdown("Hades 호출 · 오래된 파일 삭제 3개\n- # head\n- 1. one\n- odd ` tick\n결과: 삭제 3, 건너뜀 0");
+        assert!(
+            text.contains("\n- \\# head\n- 1\\. one\n- odd \\` tick\n\n결과:"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn json_line_carries_markdown_beside_the_plain_notice() {
+        let mut value = result(
+            "RememberKnowledge",
+            json!({"facts": [fact("decision", "a", "x", "insert")]}),
+            &[],
+        );
+        value.as_object_mut().unwrap().remove("items");
+        let line = json_line(&value, "knowledge").unwrap();
+        let parsed: Value = serde_json::from_str(&line).unwrap();
+        let plain = parsed["notice"].as_str().unwrap();
+        assert_eq!(parsed["notice_markdown"].as_str().unwrap(), markdown(plain));
+        assert!(!parsed["notice_markdown"].as_str().unwrap().contains("```"));
     }
 
     #[test]

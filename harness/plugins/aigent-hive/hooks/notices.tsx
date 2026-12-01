@@ -1,0 +1,166 @@
+// Hive god notices as a box in the Claude desktop app (OV170-069).
+//
+// Hive writes each god notice as a Markdown block set apart by `---` lines (`notice_markdown`
+// in its JSON results; `crates/hive-cli/src/notice.rs`). Every host can read that block as
+// plain Markdown. On the desktop surface this hooks module finds the exact block in an
+// assistant reply and draws it as one box with no fill: its whole border, drawn with the
+// surface's own corners so nothing sits square on a rounded box, takes the god's theme color.
+// Each god color keeps at least 3.7:1 against both the light and the dark background, so one
+// color serves both modes. A notice from Hive itself (no god) takes the color of its content:
+// red with a failed item, yellow with an item skipped for a reason, neutral for a change and
+// dim neutral when nothing changed. Green stays for checks that passed. The god name is always
+// written, so no meaning rests on color alone.
+// Anything that does not match exactly, a reply still streaming its closing `---`, and text
+// inside a code fence stay as the engine draws them.
+import type { Register } from 'claude-code'
+
+/** Theme color of each god sub-function (OV170-069), one hex for light and dark mode. */
+export const GOD_COLORS: Record<string, string> = {
+  Athena: '#6877d9',
+  Artemis: '#0f9463',
+  Hephaistos: '#a25fdd',
+  Apollon: '#a37c00',
+  Eileithyia: '#c4641c',
+  Poseidon: '#158c97',
+  Demeter: '#668a13',
+  Aither: '#2582d4',
+  Hades: '#e44343',
+  Aphrodite: '#d445a8',
+}
+const GODS = ['Hive', ...Object.keys(GOD_COLORS)]
+/** Hive's own notice head, and a god notice head from before OV170-069 settled on headings. */
+const HEADER = new RegExp(`^\\*\\*((?:${GODS.join('|')}) (?:호출|called))\\*\\*(?: · (.+))?$`)
+/** A god notice head: the call as a level-one heading, its summary as a level-two heading. */
+const GOD_HEADING = new RegExp(`^# ((?:${Object.keys(GOD_COLORS).join('|')}) (?:호출|called))$`)
+const SUMMARY = /^## (.+)$/
+const FENCE = /^\s{0,3}(```|~~~)/
+const RULE = /^\s{0,3}---\s*$/
+const MAX_LINES = 40
+/**
+ * One thick border drawn whole (maintainer choice): its corners are the surface's, so no accent
+ * sits square on it. Box offers no width beyond `bold`; never draw the border as an Svg image,
+ * which cannot follow the box's content length (maintainer rule).
+ */
+export const FRAME = 'bold'
+
+export type Tone = 'plain' | 'quiet' | 'warning' | 'error'
+export type Segment =
+  | { kind: 'text'; text: string }
+  | { kind: 'notice'; god: string; called: string; rest: string; body: string; tone: Tone }
+
+/** The border color of a notice: the god's own, or Hive's by what the notice reports. */
+export function colorOf(segment: Extract<Segment, { kind: 'notice' }>): string {
+  const own = GOD_COLORS[segment.god]
+  if (own) return own
+  if (segment.tone === 'error' || segment.tone === 'warning') return segment.tone
+  return segment.tone === 'quiet' ? 'inactive' : 'text'
+}
+
+function toneOf(body: string): Tone {
+  if (!body) return 'quiet'
+  if (/\((?:실패|failed)(?::|\))/.test(body)) return 'error'
+  if (/\((?:건너뜀|skipped): /.test(body)) return 'warning'
+  return 'plain'
+}
+
+/** Splits a reply into plain text and exact Hive notice blocks; no match yields one text. */
+export function split(text: string): Segment[] {
+  const lines = text.split('\n')
+  const segments: Segment[] = []
+  let plain: string[] = []
+  let fence: string | null = null
+  const flush = () => {
+    const joined = plain.join('\n').trim()
+    if (joined) segments.push({ kind: 'text', text: joined })
+    plain = []
+  }
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index] ?? ''
+    const open = FENCE.exec(line)
+    if (fence) {
+      if (open && open[1] === fence) fence = null
+      plain.push(line)
+      continue
+    }
+    if (open) {
+      fence = open[1] ?? null
+      plain.push(line)
+      continue
+    }
+    const head = RULE.test(line) && lines[index + 1] === '' ? headAt(lines, index + 2) : null
+    if (!head) {
+      plain.push(line)
+      continue
+    }
+    let end = -1
+    for (let probe = head.bodyStart; probe < lines.length && probe <= head.bodyStart + MAX_LINES; probe++) {
+      const candidate = lines[probe] ?? ''
+      if (RULE.test(candidate)) {
+        end = probe
+        break
+      }
+      if (FENCE.test(candidate)) break
+    }
+    if (end < 0 || lines[end - 1] !== '') {
+      plain.push(line)
+      continue
+    }
+    flush()
+    const body = lines.slice(head.bodyStart, end).join('\n').trim()
+    const { called, rest } = head
+    segments.push({ kind: 'notice', god: called.split(' ')[0] ?? '', called, rest, body, tone: toneOf(body) })
+    index = end
+  }
+  flush()
+  return segments
+}
+
+/** The notice head starting at `at`, with where its body begins; `null` when none is there. */
+function headAt(lines: string[], at: number): { called: string; rest: string; bodyStart: number } | null {
+  const god = GOD_HEADING.exec(lines[at] ?? '')
+  if (god) {
+    const summary = lines[at + 1] === '' ? SUMMARY.exec(lines[at + 2] ?? '') : null
+    return summary
+      ? { called: god[1] ?? '', rest: summary[1] ?? '', bodyStart: at + 3 }
+      : { called: god[1] ?? '', rest: '', bodyStart: at + 1 }
+  }
+  const bold = HEADER.exec(lines[at] ?? '')
+  return bold ? { called: bold[1] ?? '', rest: bold[2] ?? '', bodyStart: at + 1 } : null
+}
+
+/**
+ * The head of a notice box. A god's call stands alone as a level-one heading so it is seen
+ * first, and the summary (the rest of the first line) follows as a level-two heading on its
+ * own line, with an empty line before the list (maintainer choice). Hive's own notices keep
+ * one bold line.
+ */
+export function headerOf(segment: Extract<Segment, { kind: 'notice' }>): string {
+  if (GOD_COLORS[segment.god]) {
+    return segment.rest ? `# ${segment.called}\n\n## ${segment.rest}` : `# ${segment.called}`
+  }
+  return segment.rest ? `**${segment.called}** · ${segment.rest}` : `**${segment.called}**`
+}
+
+export const register: Register = on => {
+  on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
+    if (e.surface !== 'desktop' || e.props.isSummary) return next(e)
+    const segments = split(e.props.text)
+    if (!segments.some(segment => segment.kind === 'notice')) return next(e)
+    const { Box, Markdown } = $.ui.resolve(e)
+    return (
+      <Box flexDirection="column" gap="sm">
+        {segments.map((segment, index) =>
+          segment.kind === 'text' ? (
+            <Markdown text={segment.text} />
+          ) : (
+            <Box key={`hive-notice-${index}`} flexDirection="column" borderStyle={FRAME} borderColor={colorOf(segment)} paddingX={1}>
+              <Markdown text={headerOf(segment)} />
+              {segment.body ? <Box key={`hive-notice-${index}-gap`} height={1} /> : null}
+              {segment.body ? <Markdown text={segment.body} /> : null}
+            </Box>
+          ),
+        )}
+      </Box>
+    )
+  })
+}

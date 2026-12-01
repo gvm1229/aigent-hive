@@ -198,7 +198,12 @@
       "enum": [null, "Athena", "Artemis", "Hephaistos", "Apollon", "Eileithyia", "Poseidon", "Demeter", "Aither", "Hades", "Aphrodite"]
     },
     "notice": {
-      "description": "Rendered god notice in the configured language; a session copies it unchanged into its final response.",
+      "description": "Rendered god notice in the configured language, plain text for terminals and logs.",
+      "type": "string",
+      "minLength": 1
+    },
+    "notice_markdown": {
+      "description": "The same notice as a Markdown block set apart by --- separators; a session pastes it unchanged into its final response, never inside a code fence.",
       "type": "string",
       "minLength": 1
     },
