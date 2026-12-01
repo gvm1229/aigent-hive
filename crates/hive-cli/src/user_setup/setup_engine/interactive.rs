@@ -42,6 +42,7 @@ pub(in crate::user_setup) fn handles(arguments: &[String]) -> bool {
 
 // Independent CLI switches; parse rejects conflicting combinations before any write.
 #[allow(clippy::struct_excessive_bools)]
+#[derive(Clone)]
 struct Options {
     root: PathBuf,
     interaction: InteractionRequest,
@@ -473,6 +474,9 @@ fn execute_inner<R: BufRead, W: Write>(
     if !options.dry_run {
         retire_incompatible_draft(&store, &mut snapshot, terminal)?;
     }
+    if let Some(result) = offer_restart(options, mode, &store, &mut snapshot, terminal)? {
+        return Ok(result);
+    }
     refresh_questions(options, &store, &mut snapshot, terminal)?;
     let record = match snapshot.progress.clone() {
         Some(progress) if progress.phase != ProgressPhase::Complete => {
@@ -608,6 +612,92 @@ fn discard_pending(
     );
     done.changed_paths = vec![store.relative.to_string_lossy().replace('\\', "/")];
     Ok(done)
+}
+
+/// Before a terminal run uses an unfinished draft, ask whether to continue it or start over.
+/// Returns a finished result when the run ends or continues here, `None` to go on.
+fn offer_restart<R: BufRead, W: Write>(
+    options: &Options,
+    mode: InteractionMode,
+    store: &ProgressStore,
+    snapshot: &mut ProgressSnapshot,
+    terminal: &mut Terminal<R, W>,
+) -> Result<Option<crate::ActionResult>, SetupError> {
+    // A person who left setup unfinished chooses to continue or start over; it never continues
+    // by itself. `--resume` already says "continue", and agents keep their pending result.
+    if mode == InteractionMode::Terminal && !options.resume && !options.dry_run {
+        if let Some(progress) = snapshot.progress.as_ref().filter(|progress| {
+            user_setup::progress_store::unconfirmed(progress) && store.resume_ready(progress)
+        }) {
+            terminal.language = match progress.answers["interface_language"].as_str() {
+                Some("en") => InterfaceLanguage::En,
+                Some("ko") => InterfaceLanguage::Ko,
+                _ => terminal.language,
+            };
+            match choose_resume(terminal)? {
+                None => return Ok(Some(pending(terminal.language, "hive.setup-input-pending"))),
+                Some(true) => {
+                    let resumed = Options {
+                        resume: true,
+                        ..options.clone()
+                    };
+                    return execute_inner(&resumed, mode, terminal).map(Some);
+                }
+                Some(false) => {
+                    let archive = store.abandon_draft(snapshot)?;
+                    *snapshot = store.load()?;
+                    terminal.say(
+                        &format!("끝내지 않은 설정 답안을 {archive}에 보관하고 처음부터 다시 시작합니다. 저장된 설정 값은 그대로이며 현재값으로 보여 줍니다."),
+                        &format!("The unfinished answers were kept at {archive}. Setup starts over; your saved settings are unchanged and shown as current values."),
+                    )?;
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Ask whether to continue an unfinished setup or start over. `Some(true)` continues,
+/// `Some(false)` starts over, `None` stops.
+fn choose_resume<R: BufRead, W: Write>(
+    terminal: &mut Terminal<R, W>,
+) -> Result<Option<bool>, SetupError> {
+    let text = |ko: &str, en: &str| hive_core::setup::LocalizedText {
+        ko: ko.to_owned(),
+        en: en.to_owned(),
+    };
+    let choice = |value: &str, ko: &str, en: &str| hive_core::setup::Choice {
+        value: value.to_owned(),
+        label: text(ko, en),
+    };
+    let question = Question {
+        id: "user-resume".to_owned(),
+        revision: 1,
+        section: "language".to_owned(),
+        scope: PreferenceScope::User,
+        key: "/setup_resume".to_owned(),
+        input: hive_core::setup::InputKind::Choice,
+        prompt: text(
+            "지난번에 끝내지 않은 설정이 있습니다. 어떻게 할까요?",
+            "You left a setup unfinished last time. What would you like to do?",
+        ),
+        help: text(
+            "처음부터 다시 하면 끝내지 않은 답안은 보관 뒤 정리됩니다. 저장된 설정 값은 어느 쪽이든 그대로입니다.",
+            "Starting over keeps a copy of the unfinished answers and clears them. Your saved settings stay unchanged either way.",
+        ),
+        options: vec![
+            choice("continue", "이어서 하기(권장)", "Continue where I left off (recommended)"),
+            choice("restart", "처음부터 다시", "Start over"),
+        ],
+        default: Some(json!("continue")),
+        minimum: None,
+        maximum: None,
+        when: Vec::new(),
+    };
+    Ok(match terminal.ask(&question, None)? {
+        AnswerInput::Answered { value, .. } => Some(value == json!("continue")),
+        AnswerInput::Interrupted => None,
+    })
 }
 
 fn refresh_questions<R: BufRead, W: Write>(
@@ -1874,7 +1964,19 @@ mod tests {
                 let result = execute(&options(root.path()), mode, &mut terminal).unwrap();
                 assert_eq!(result.status, "needs-input");
                 assert_eq!(terminal.language, pending);
-                assert_eq!(terminal.writer, Vec::<u8>::new());
+                // An agent sees nothing; a person is asked, in the draft's language, whether to
+                // continue the unfinished setup before anything else.
+                let shown = String::from_utf8(terminal.writer).unwrap();
+                if mode == InteractionMode::NonInteractive {
+                    assert_eq!(shown, "");
+                } else {
+                    let asked = if pending == InterfaceLanguage::Ko {
+                        "지난번에 끝내지 않은 설정이 있습니다."
+                    } else {
+                        "You left a setup unfinished last time."
+                    };
+                    assert!(shown.contains(asked), "{shown}");
+                }
                 assert_eq!(std::fs::read(&file).unwrap(), before);
             }
         }
@@ -3042,6 +3144,117 @@ mod tests {
         assert!(shown.contains("Hive를 사용할 앱"));
         assert!(!shown.contains("사용할 언어"));
         assert!(!shown.contains("배경이나 관심사"));
+    }
+
+    /// Start a fresh setup in English and stop at the setup-mode question.
+    fn leave_setup_unfinished(root: &Path) -> String {
+        let mut first = Terminal {
+            reader: Cursor::new(b"2\n".to_vec()),
+            writer: Vec::new(),
+            language: InterfaceLanguage::En,
+        };
+        let result = execute(&options(root), InteractionMode::Terminal, &mut first).unwrap();
+        assert_eq!(result.code, "hive.setup-input-pending");
+        let store = ProgressStore::open(root, None).unwrap();
+        store.load().unwrap().progress.unwrap().operation_id
+    }
+
+    fn run_again(root: &Path, input: &str) -> (crate::ActionResult, String) {
+        let mut again = Terminal {
+            reader: Cursor::new(input.as_bytes().to_vec()),
+            writer: Vec::new(),
+            language: InterfaceLanguage::Ko,
+        };
+        let result = execute(&options(root), InteractionMode::Terminal, &mut again).unwrap();
+        (result, String::from_utf8(again.writer).unwrap())
+    }
+
+    #[test]
+    fn an_unfinished_setup_asks_before_continuing() {
+        let root = tempfile::tempdir().unwrap();
+        let operation_id = leave_setup_unfinished(root.path());
+        // Continue: the answered language is not asked again; the setup-mode question is next.
+        let (result, screen) = run_again(root.path(), "1\n");
+        assert_eq!(result.code, "hive.setup-input-pending");
+        assert!(
+            screen.contains("You left a setup unfinished last time."),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("1. Continue where I left off (recommended) (default)"),
+            "{screen}"
+        );
+        assert!(screen.contains("2. Start over"), "{screen}");
+        let after = screen.split("Start over").nth(1).unwrap();
+        assert!(after.contains("[1/3] Setup mode"), "{screen}");
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        assert_eq!(
+            store.load().unwrap().progress.unwrap().operation_id,
+            operation_id
+        );
+        // Stopping at the choice keeps the draft as it was.
+        let (result, _) = run_again(root.path(), "");
+        assert_eq!(result.code, "hive.setup-input-pending");
+        assert_eq!(
+            store.load().unwrap().progress.unwrap().operation_id,
+            operation_id
+        );
+    }
+
+    #[test]
+    fn starting_over_keeps_a_copy_and_asks_from_the_first_question() {
+        let root = tempfile::tempdir().unwrap();
+        let operation_id = leave_setup_unfinished(root.path());
+        let (result, screen) = run_again(root.path(), "2\n");
+        assert_eq!(result.code, "hive.setup-input-pending");
+        assert!(screen.contains("Setup starts over"), "{screen}");
+        // The first question is asked again without a way back.
+        let after = screen.split("Setup starts over").nth(1).unwrap();
+        assert!(after.contains("[1/"), "{screen}");
+        assert!(
+            !after.contains("Go back to the previous question"),
+            "{screen}"
+        );
+        assert!(root
+            .path()
+            .join(format!(
+                ".hive/config/setup-progress/abandoned/{operation_id}.yml"
+            ))
+            .exists());
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        assert_ne!(
+            store.load().unwrap().progress.unwrap().operation_id,
+            operation_id
+        );
+    }
+
+    #[test]
+    fn agents_and_explicit_resume_never_see_the_continue_question() {
+        let root = tempfile::tempdir().unwrap();
+        let operation_id = leave_setup_unfinished(root.path());
+        let mut terminal = Terminal {
+            reader: Cursor::new(Vec::new()),
+            writer: Vec::new(),
+            language: InterfaceLanguage::En,
+        };
+        let result = execute(
+            &options(root.path()),
+            InteractionMode::NonInteractive,
+            &mut terminal,
+        )
+        .unwrap();
+        assert_eq!(result.code, "hive.setup-needs-input");
+        let mut resume = options(root.path());
+        resume.resume = true;
+        let result = execute(&resume, InteractionMode::Terminal, &mut terminal).unwrap();
+        assert_eq!(result.code, "hive.setup-input-pending");
+        let screen = String::from_utf8(terminal.writer).unwrap();
+        assert!(!screen.contains("unfinished last time"), "{screen}");
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        assert_eq!(
+            store.load().unwrap().progress.unwrap().operation_id,
+            operation_id
+        );
     }
 
     #[test]

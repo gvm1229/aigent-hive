@@ -269,6 +269,7 @@ pub(super) fn question_title(id: &str, korean: bool) -> &'static str {
         "user-language" | "project-language" => ("언어", "Language"),
         "user-mode" | "project-mode" => ("설정 방식", "Setup mode"),
         "user-section" => ("변경할 설정", "Settings to change"),
+        "user-resume" => ("끝내지 않은 설정", "Unfinished setup"),
         "user-wiki" | "project-wiki" => ("지식 저장", "Knowledge storage"),
         "user-wiki-language" | "project-wiki-language" => ("지식 문서 언어", "Knowledge language"),
         "user-index-rebuild" => ("검색 색인 복구", "Search index repair"),
