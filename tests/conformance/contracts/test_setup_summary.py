@@ -104,6 +104,43 @@ class SetupSummaryConformance(Phase1CliTestCase):
         self.assertEqual(snapshot_tree(root), after)
         self.assertEqual(note.read_bytes(), b"Synthetic user note. Preserve exactly.\r\n")
 
+    def test_one_unusable_host_is_isolated_while_the_other_host_completes(self):
+        """OV170-068: a host failure stays with that host; the rest of the setup completes."""
+        from tests.conformance.integration.test_project_lifecycle import ProjectLifecycleConformance
+        choices = json.loads((REPOSITORY_ROOT / "tests/fixtures/interactive-cli/model-fixed-choices.json").read_text(encoding="utf-8"))["user-quick"]
+        choices = {**choices, "selected_hosts": ["codex", "claude"]}
+        root = self.work_root / "isolated-user"
+        root.mkdir()
+        fake = ProjectLifecycleConformance()
+        fake.work_root = self.work_root
+        fake.fake_bin = self.work_root / "isolated-host"
+        fake.fake_bin.mkdir()
+        fake.host_log = self.work_root / "isolated-host.jsonl"
+        fake._write_fake_host("codex")  # Claude is deliberately absent from PATH.
+        environment = {**os.environ, "PATH": str(fake.fake_bin),
+                       "HIVE_TEST_HOST_LOG": str(fake.host_log), "HIVE_TEST_USER_ROOT": str(root)}
+
+        def invoke(*flags):
+            process = subprocess.run([str(self.hive_binary), "setup", "--scope", "user", "--user-root", str(root),
+                *map(str, flags), "--output", "json"], input="", capture_output=True, text=True,
+                encoding="utf-8", timeout=45, env=environment)
+            self.assertEqual(process.returncode, 0, (process.stdout, process.stderr))
+            return json.loads(process.stdout)
+
+        document = invoke("--show", "--summary")["data"]["answer_patch_template"]
+        document["answers"] = choices
+        patch = self.work_root / "isolated-user.json"
+        patch.write_text(json.dumps(document), encoding="utf-8")
+        result = invoke("--answers", patch, "--input-channel", "agent", "--apply", "--summary")
+        self.assertTrue(result["data"]["completion_verified"], result)
+        self.assertEqual(result["data"]["unverified_hosts"], ["claude"])
+        self.assertIn("claude", result["data"]["unverified_reasons"])
+        self.assertNotIn(str(root), json.dumps(result["data"]["unverified_reasons"]))
+        self.assertEqual(result["message"].count("stays unverified"), 1)
+        self.assertTrue((root / ".hive/install/codex.json").is_file())
+        self.assertFalse((root / ".hive/install/claude.json").exists())
+        self.assertEqual(read_yaml(root / ".hive/config/user-setup.yml")["selected_hosts"], ["codex", "claude"])
+
     def test_minimal_new_project_patch_applies_shared_defaults_without_invented_choices(self):
         config = self.setup_user_root / ".hive/config/user-setup.yml"
         global_settings = read_yaml(config)

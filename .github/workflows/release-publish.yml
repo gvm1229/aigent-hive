@@ -143,6 +143,15 @@ jobs:
           python3 scripts/check-release-notes.py \
             --version "$PRODUCT_VERSION" \
             --path "$release_notes"
+      - name: Require the local real-client receipt before test publication
+        # OV170-068: the exact candidate passes a real-PC test with real host clients first.
+        if: ${{ inputs.channel == 'test' }}
+        run: |
+          python3 scripts/check-test-release-gate.py \
+            --product-version "$PRODUCT_VERSION" \
+            --package-version "$PACKAGE_VERSION" \
+            --local-client-receipt-only \
+            --output json
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           github-token: ${{ github.token }}

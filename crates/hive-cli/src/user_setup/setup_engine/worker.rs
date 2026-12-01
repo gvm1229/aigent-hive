@@ -48,18 +48,25 @@ struct Reply {
     exit_code: u8,
     message: String,
     changed_paths: Vec<String>,
+    /// OV170-068: hosts isolated as unverified, with their short reasons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unverified: Option<Vec<(user_setup::SelectedHost, String)>>,
 }
 
 pub(in crate::user_setup) fn run() -> ExitCode {
     let result = receive_and_apply();
     let reply = match result {
-        Ok(result) => Reply {
-            schema_version: 1,
-            phase: "validated".into(),
-            exit_code: 0,
-            message: result.message,
-            changed_paths: result.changed_paths,
-        },
+        Ok(result) => {
+            let unverified = user_setup::unverified_hosts(&result);
+            Reply {
+                schema_version: 1,
+                phase: "validated".into(),
+                exit_code: 0,
+                message: result.message,
+                changed_paths: result.changed_paths,
+                unverified: (!unverified.is_empty()).then_some(unverified),
+            }
+        }
         Err(failure) => {
             let result = user_setup::failure(&failure);
             Reply {
@@ -68,6 +75,7 @@ pub(in crate::user_setup) fn run() -> ExitCode {
                 exit_code: result.exit_code,
                 message: result.message,
                 changed_paths: Vec::new(),
+                unverified: None,
             }
         }
     };
@@ -152,18 +160,30 @@ fn apply_request_using(
         user_root: root,
         root_cap: cap,
     };
-    let expected = super::legacy::checkpoint(&arguments, &answers, expected.as_deref(), &progress)?;
-    let applied = execute(
-        &arguments,
-        &answers,
-        SetupBase::Bound {
-            expected: expected.as_deref(),
-            progress: &progress,
-        },
-    )?;
-    arguments.mode = SetupMode::Validate;
-    execute(&arguments, &answers, SetupBase::Current)?;
-    super::legacy::finish_monitor(&arguments.user_root, &answers, &progress)?;
+    let root = arguments.user_root.clone();
+    let applied = (|| {
+        let expected =
+            super::legacy::checkpoint(&arguments, &answers, expected.as_deref(), &progress)?;
+        let mut applied = execute(
+            &arguments,
+            &answers,
+            SetupBase::Bound {
+                expected: expected.as_deref(),
+                progress: &progress,
+            },
+        )?;
+        arguments.mode = SetupMode::Validate;
+        let isolated = user_setup::unverified_hosts(&applied)
+            .into_iter()
+            .map(|(host, _)| host)
+            .collect::<Vec<_>>();
+        let validated = execute(&arguments, &answers, SetupBase::AfterApply(&isolated))?;
+        user_setup::mark_unverified_hosts(&mut applied, &user_setup::unverified_hosts(&validated));
+        Ok(applied)
+    })()
+    .inspect_err(|_| super::legacy::restore_monitor(&root, &answers, &progress, true))?;
+    super::legacy::finish_monitor(&root, &answers, &progress)
+        .inspect_err(|_| super::legacy::restore_monitor(&root, &answers, &progress, false))?;
     // Record success before writing the pipe; losing the reply must not repeat installation.
     user_setup::progress_store::ProgressStore::open(&arguments.user_root, None)?
         .record_completion(&progress)?;
@@ -251,7 +271,7 @@ pub(super) fn apply(
     {
         return Err(SetupError::Verification(reply.message));
     }
-    Ok(ActionResult {
+    let mut result = ActionResult {
         schema_version: 1,
         action: "SetupHiveUser",
         status: "success",
@@ -262,7 +282,14 @@ pub(super) fn apply(
         evidence: Vec::new(),
         next_action: None,
         data: None,
-    })
+    };
+    if let Some(unverified) = reply.unverified {
+        // The worker message already carries the one warning; rebuild the same data.
+        let base = result.message.clone();
+        user_setup::mark_unverified_hosts(&mut result, &unverified);
+        result.message = base;
+    }
+    Ok(result)
 }
 
 fn spawn_owned(command: Command) -> Result<Box<dyn ChildWrapper>, SetupError> {

@@ -69,15 +69,120 @@ class AutomaticTestReleaseGate(unittest.TestCase):
     def verify(self, plan_ids: str = "APP10-001") -> dict[str, object]:
         return self.module["verify"]("0.10.1", "0.10.1-test.1", plan_ids, "HEAD")
 
-    def test_completed_product_change_authorizes_automatic_test(self) -> None:
+    def receipt(self, package_version: str = "0.10.1-test.1") -> dict[str, object]:
+        return {
+            "schema_version": 1,
+            "package_version": package_version,
+            "product_digest": self.module["product_digest"]("HEAD"),
+            "os": "Windows 11",
+            "date": "2026-12-02",
+            "fresh_install": {"result": "pass"},
+            "update_from_previous": {"result": "pass", "from_package_version": "0.10.0-test.11"},
+            "usage_monitor": {"result": "pass", "state": "running"},
+            "claude_session": {"result": "pass", "note": "skills and hooks listed"},
+            "hosts": {
+                "claude": {"version": "2.1.0", "result": "pass"},
+                "codex": {"version": "0.145.0", "result": "unverified", "reason": "no quota"},
+                "antigravity": {"version": "1.5.21", "result": "pass"},
+            },
+        }
+
+    def commit_receipt(self, receipt=None, package_version: str = "0.10.1-test.1", notes: bool = True) -> None:
+        value = receipt if receipt is not None else self.receipt(package_version)
+        product = package_version.split("-", 1)[0]
+        if notes and not (self.root / f"docs/releases/{product}.md").is_file():
+            self.commit(f"docs/releases/{product}.md", "# Notes\n\n- Codex stays unverified: no quota\n")
+        self.commit(f"docs/releases/local-client/{package_version}.json", json.dumps(value))
+
+    def test_release_notes_must_name_each_unverified_host(self) -> None:
+        self.product_change()
+        self.commit_receipt(notes=False)
+        with self.assertRaisesRegex(self.module["GateError"], "release notes must name"):
+            self.verify()
+        self.commit("docs/releases/0.10.1.md", "# Notes\n\nNothing about the skipped host.\n")
+        with self.assertRaisesRegex(self.module["GateError"], "release notes must name each unverified host"):
+            self.verify()
+
+    def product_change(self) -> None:
         self.commit("crates/app/main.rs", "fn main() { println!(\"new\"); }\n")
+
+    def test_completed_product_change_authorizes_automatic_test(self) -> None:
+        self.product_change()
+        self.commit_receipt()
         result = self.verify()
         self.assertEqual(result["status"], "authorized")
         self.assertEqual(result["product_paths"], ["crates/app/main.rs"])
+        self.assertEqual(result["local_client_receipt"]["unverified_hosts"], {"codex": "no quota"})
+
+    def test_publication_requires_a_local_real_client_receipt_first(self) -> None:
+        self.product_change()
+        with self.assertRaisesRegex(self.module["GateError"], "receipt is missing"):
+            self.verify()
+
+    def test_receipt_commit_does_not_change_the_product_digest(self) -> None:
+        self.product_change()
+        before = self.module["product_digest"]("HEAD")
+        self.commit_receipt()
+        self.assertEqual(self.module["product_digest"]("HEAD"), before)
+        self.assertFalse(self.module["is_product_path"]("docs/releases/local-client/0.10.1-test.1.json"))
+
+    def test_receipt_for_other_bytes_or_versions_is_refused(self) -> None:
+        self.product_change()
+        stale = self.receipt()
+        stale["product_digest"] = "sha256:" + "0" * 64
+        self.commit_receipt(stale)
+        with self.assertRaisesRegex(self.module["GateError"], "other product bytes"):
+            self.verify()
+        other = self.receipt()
+        other["package_version"] = "0.10.1-test.2"
+        self.commit_receipt(other)
+        with self.assertRaisesRegex(self.module["GateError"], "another package version"):
+            self.verify()
+
+    def test_receipt_with_a_failed_step_or_unexplained_host_is_refused(self) -> None:
+        self.product_change()
+        cases = [
+            (("fresh_install",), {"result": "fail"}, "did not pass: fresh_install"),
+            (("update_from_previous",), {"result": "unverified", "reason": "skipped"}, "did not pass"),
+            (("usage_monitor",), {"result": "fail"}, "failed or is missing: usage_monitor"),
+            (("claude_session",), {"result": "unverified"}, "without a reason: claude_session"),
+            (("hosts", "codex"), {"result": "unverified"}, "without a reason: codex"),
+            (("hosts", "claude"), {"result": "fail", "reason": "crash"}, "host failed: claude"),
+        ]
+        for keys, value, message in cases:
+            with self.subTest(keys=keys):
+                receipt = self.receipt()
+                target = receipt
+                for key in keys[:-1]:
+                    target = target[key]
+                target[keys[-1]] = value
+                self.commit_receipt(receipt)
+                with self.assertRaisesRegex(self.module["GateError"], message):
+                    self.verify()
+        receipt = self.receipt()
+        for host in ("claude", "codex", "antigravity"):
+            receipt["hosts"][host] = {"result": "unverified", "reason": "unavailable"}
+        self.commit_receipt(receipt)
+        with self.assertRaisesRegex(self.module["GateError"], "no passing host"):
+            self.verify()
+        receipt = self.receipt()
+        del receipt["hosts"]["antigravity"]
+        self.commit_receipt(receipt)
+        with self.assertRaisesRegex(self.module["GateError"], "must name"):
+            self.verify()
+
+    def test_receipt_with_a_user_path_is_refused(self) -> None:
+        self.product_change()
+        receipt = self.receipt()
+        receipt["hosts"]["codex"]["reason"] = "failed under C:\\Users\\someone\\.codex"
+        self.commit_receipt(receipt)
+        with self.assertRaisesRegex(self.module["GateError"], "local user path"):
+            self.verify()
 
     def test_next_patch_product_can_start_at_test_one_from_the_accepted_baseline(self) -> None:
         self.make_plan(version="0.10.2")
         self.commit("crates/app/main.rs", "fn main() { println!(\"next patch\"); }\n")
+        self.commit_receipt(package_version="0.10.2-test.1")
         result = self.module["verify"]("0.10.2", "0.10.2-test.1", "APP10-001", "HEAD")
         self.assertEqual(result["status"], "authorized")
         self.assertEqual(result["base_package_version"], "0.10.0-test.11")
@@ -164,6 +269,7 @@ class AutomaticTestReleaseGate(unittest.TestCase):
             "plan_ids": ["APP10-001"],
             "product_tree_sha256": self.module["product_digest"]("HEAD"),
         }), encoding="utf-8")
+        self.commit_receipt()
         self.assertEqual(
             self.module["verify"]("0.10.1", "0.10.1-test.1", None, "HEAD")["status"],
             "authorized",

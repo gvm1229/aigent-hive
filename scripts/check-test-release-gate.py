@@ -27,6 +27,13 @@ PRODUCT_FILES = {
 PRODUCT_SCRIPT_PREFIXES = (
     "scripts/install.", "scripts/package-npm.", "scripts/render-installers.",
 )
+# OV170-068: the real-client receipt is evidence about the product, never part of it, so
+# committing it cannot change the digest it records.
+LOCAL_CLIENT_RECEIPTS = "docs/releases/local-client/"
+REQUIRED_HOSTS = ("claude", "codex", "antigravity")
+REQUIRED_PASS_STEPS = ("fresh_install", "update_from_previous")
+OPTIONAL_STEPS = ("usage_monitor", "claude_session")
+LOCAL_PATH = re.compile(r"(?i)([a-z]:[\\/]+users[\\/]|/home/|/users/)")
 
 
 class GateError(ValueError):
@@ -44,6 +51,8 @@ def git(*arguments: str) -> str:
 
 
 def is_product_path(path: str) -> bool:
+    if path.startswith(LOCAL_CLIENT_RECEIPTS):
+        return False
     return (
         path in PRODUCT_FILES
         or path.startswith(PRODUCT_PREFIXES)
@@ -127,6 +136,72 @@ def read_intent(product_version: str, package_version: str) -> tuple[str, str]:
     return ",".join(plan_ids), digest
 
 
+def has_reason(entry: object) -> bool:
+    return isinstance(entry, dict) and isinstance(entry.get("reason"), str) and bool(entry["reason"].strip())
+
+
+def verify_local_client_receipt(
+    head: str, product_version: str, package_version: str, digest: str
+) -> dict[str, object]:
+    """Publication order: a real-PC test of this exact candidate comes first (OV170-068)."""
+    relative = f"{LOCAL_CLIENT_RECEIPTS}{package_version}.json"
+    try:
+        text = git("show", f"{head}:{relative}")
+    except GateError as error:
+        raise GateError(
+            f"local real-client receipt is missing: run scripts/qualify-real-host-clients.py and commit {relative}"
+        ) from error
+    try:
+        receipt = json.loads(text)
+    except json.JSONDecodeError as error:
+        raise GateError("local real-client receipt is not JSON") from error
+    if not isinstance(receipt, dict) or receipt.get("schema_version") != 1:
+        raise GateError("local real-client receipt has an unsupported shape")
+    if receipt.get("package_version") != package_version:
+        raise GateError("local real-client receipt belongs to another package version")
+    if receipt.get("product_digest") != digest:
+        raise GateError("local real-client receipt was made for other product bytes")
+    for key in ("os", "date"):
+        if not isinstance(receipt.get(key), str) or not receipt[key]:
+            raise GateError(f"local real-client receipt lacks {key}")
+    if LOCAL_PATH.search(text):
+        raise GateError("local real-client receipt contains a local user path")
+    for step in REQUIRED_PASS_STEPS:
+        entry = receipt.get(step)
+        if not isinstance(entry, dict) or entry.get("result") != "pass":
+            raise GateError(f"local real-client step did not pass: {step}")
+    for step in OPTIONAL_STEPS:
+        entry = receipt.get(step)
+        if not isinstance(entry, dict) or entry.get("result") not in ("pass", "unverified"):
+            raise GateError(f"local real-client step failed or is missing: {step}")
+        if entry["result"] == "unverified" and not has_reason(entry):
+            raise GateError(f"local real-client step is unverified without a reason: {step}")
+    hosts = receipt.get("hosts")
+    if not isinstance(hosts, dict) or set(hosts) != set(REQUIRED_HOSTS):
+        raise GateError("local real-client receipt must name claude, codex and antigravity")
+    unverified = {}
+    for host in REQUIRED_HOSTS:
+        entry = hosts[host]
+        if not isinstance(entry, dict) or entry.get("result") not in ("pass", "unverified"):
+            raise GateError(f"local real-client host failed: {host}")
+        if entry["result"] == "unverified":
+            if not has_reason(entry):
+                raise GateError(f"local real-client host is unverified without a reason: {host}")
+            unverified[host] = entry["reason"]
+    if len(unverified) == len(REQUIRED_HOSTS):
+        raise GateError("local real-client receipt has no passing host")
+    if unverified:
+        notes_path = f"docs/releases/{product_version}.md"
+        try:
+            notes = git("show", f"{head}:{notes_path}")
+        except GateError as error:
+            raise GateError(f"release notes must name the unverified hosts: {notes_path} is missing") from error
+        missing = sorted(host for host in unverified if host not in notes.lower())
+        if missing:
+            raise GateError("release notes must name each unverified host and its reason: " + ",".join(missing))
+    return {"path": relative, "date": receipt["date"], "os": receipt["os"], "unverified_hosts": unverified}
+
+
 def verify(product_version: str, package_version: str, plan_ids: str | None, head: str) -> dict[str, object]:
     if STABLE.fullmatch(product_version) is None:
         raise GateError("product version must be stable X.Y.Z")
@@ -172,6 +247,7 @@ def verify(product_version: str, package_version: str, plan_ids: str | None, hea
         raise GateError("numbered test refused because shipped product bytes did not change")
     if expected_digest is not None and current_digest != expected_digest:
         raise GateError("automatic test intent does not match the current product tree")
+    local_client = verify_local_client_receipt(head, product_version, package_version, current_digest)
     return {
         "schema_version": 1,
         "status": "authorized",
@@ -184,6 +260,7 @@ def verify(product_version: str, package_version: str, plan_ids: str | None, hea
         "product_digest": current_digest,
         "product_paths": paths,
         "plan_ids": requested,
+        "local_client_receipt": local_client,
     }
 
 
@@ -193,9 +270,21 @@ def main() -> int:
     parser.add_argument("--package-version", required=True)
     parser.add_argument("--plan-ids")
     parser.add_argument("--head", default="HEAD")
+    parser.add_argument(
+        "--local-client-receipt-only", action="store_true",
+        help="only verify the committed real-PC receipt against the HEAD product digest",
+    )
     parser.add_argument("--output", choices=("json",), default="json")
     args = parser.parse_args()
     try:
+        if args.local_client_receipt_only:
+            head = git("rev-parse", "--verify", "--end-of-options", f"{args.head}^{{commit}}").strip()
+            receipt = verify_local_client_receipt(
+                head, args.product_version, args.package_version, product_digest(head)
+            )
+            print(json.dumps({"schema_version": 1, "status": "authorized", "package_version": args.package_version,
+                              "local_client_receipt": receipt}))
+            return 0
         result = verify(args.product_version, args.package_version, args.plan_ids, args.head)
     except GateError as error:
         print(json.dumps({"schema_version": 1, "status": "refused", "message": str(error)}))

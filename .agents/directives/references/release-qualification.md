@@ -25,6 +25,11 @@
 - Publish a uniquely numbered public test version from the qualified `develop` commit before the
   stable candidate. A local dev build, candidate artifact, CI result, or prior stable installation
   does not replace the numbered public test.
+- Order is real-client local test, then publication; never the reverse (OV170-068). Before any
+  numbered test, run `scripts/qualify-real-host-clients.py` on a real PC with the real host CLIs
+  for the exact candidate and commit `docs/releases/local-client/<package-version>.json`. The gate
+  refuses a missing, failed or digest-mismatched receipt. A host may end `unverified` only with a
+  reason that the release notes repeat; fake-host CI never replaces this receipt.
 - Install the exact public test artifact on every required acceptance host and run the active
   plan's clean-install, upgrade, rollback, recovery, fresh-session, data-preservation, and
   performance checks. Bind the evidence to the test version, source commit, artifact digest,

@@ -404,6 +404,7 @@ class Phase6StaticContracts(unittest.TestCase):
             {
                 "public-stable-docs",
                 "test-release-gate",
+                "real-host-clients",
                 "predecessor-recovery",
                 "unix",
                 "windows",
