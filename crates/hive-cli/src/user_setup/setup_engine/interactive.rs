@@ -2549,7 +2549,7 @@ mod tests {
         )
         .unwrap());
         let screen = String::from_utf8(terminal.writer).unwrap();
-        assert!(screen.contains("    <. 이전 질문으로 돌아가기"), "{screen}");
+        assert!(screen.contains("이전 질문으로 돌아가기 (<)"), "{screen}");
         assert_eq!(progress.answers["interface_language"], json!("ko"));
         assert_eq!(progress.setup_mode.as_deref(), Some("expedited"));
         assert_eq!(

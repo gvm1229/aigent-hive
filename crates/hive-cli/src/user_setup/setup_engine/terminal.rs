@@ -103,16 +103,18 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
                 let text = format!("{}. {}{marker}", index + 1, option.label.get(korean));
                 lines.extend(layout::wrap(&text, "    ", "       "));
             }
-            // Going back is one more choice on every screen after the first, entered as `<`.
+            // Going back is one more choice on every screen after the first: the next number
+            // after a list of choices, otherwise `<`.
             if back {
-                lines.push(format!(
-                    "    <. {}",
-                    if korean {
-                        "이전 질문으로 돌아가기"
-                    } else {
-                        "Go back to the previous question"
-                    }
-                ));
+                let label = if korean {
+                    "이전 질문으로 돌아가기"
+                } else {
+                    "Go back to the previous question"
+                };
+                lines.push(match back_number(question) {
+                    Some(number) => format!("    {number}. {label} (<)"),
+                    None => format!("    <. {label}"),
+                });
             }
             if question.input == InputKind::List
                 && !question.options.is_empty()
@@ -164,7 +166,10 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
             let Some(line) = read_line(&mut self.reader)? else {
                 return Ok(Reply::Stop);
             };
-            if back && is_back(&line) {
+            if back
+                && (is_back(&line)
+                    || back_number(question).is_some_and(|n| line.trim() == n.to_string()))
+            {
                 return Ok(Reply::Back);
             }
             match question.parse_line(Some(&line), current) {
@@ -199,6 +204,11 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
             }
         }
     }
+}
+
+/// The number of the "go back" choice: one after the listed choices, if any.
+fn back_number(question: &Question) -> Option<usize> {
+    (!question.options.is_empty()).then(|| question.options.len() + 1)
 }
 
 /// Title line: `[2/4] Project name`, or the short title alone when the count is unknown.
