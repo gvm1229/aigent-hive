@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { split } from './notices'
+import { colorOf, GOD_COLORS, split } from './notices'
 
 const NOTICE = [
   '---',
@@ -23,6 +23,7 @@ test('an exact notice block becomes one notice between the reply text', () => {
   const notice = segments[1]
   expect(notice).toEqual({
     kind: 'notice',
+    god: 'Apollon',
     called: 'Apollon 호출',
     rest: '지식 기록 2개',
     body: '- [결정] hive/setup: Hive가 없는 프로젝트에는 .hive/를 만들지 않음\n- [선호] a\\_b: 전역 Hive만 업데이트\n\n결과: 새로 기록 2, 같은 내용 있음 0',
@@ -33,13 +34,27 @@ test('an exact notice block becomes one notice between the reply text', () => {
 test('the one-line notice and the English notice match too', () => {
   const one = split('---\n\n**Apollon called** · no new knowledge to record (3 already present)\n\n---')
   expect(one).toEqual([
-    { kind: 'notice', called: 'Apollon called', rest: 'no new knowledge to record (3 already present)', body: '', tone: 'plain' },
+    { kind: 'notice', god: 'Apollon', called: 'Apollon called', rest: 'no new knowledge to record (3 already present)', body: '', tone: 'quiet' },
   ])
 })
 
-test('failed and skipped items color the bar; plain skips do not', () => {
+test('gods keep their own color; Hive notices take the color of their content', () => {
+  const apollon = split(NOTICE)[0]
+  const hades = split('---\n\n**Hades 호출** · 오래된 파일 삭제 1개\n\n- b.md (건너뜀: in use)\n\n결과: 삭제 0, 건너뜀 1\n\n---')[0]
+  const hive = split('---\n\n**Hive 호출** · 파일 변경 1개\n\n- a.md\n\n결과: 변경 1, 건너뜀 0\n\n---')[0]
+  const quiet = split('---\n\n**Hive 호출** · 바뀐 파일 없음\n\n---')[0]
+  if (apollon?.kind !== 'notice' || hades?.kind !== 'notice' || hive?.kind !== 'notice' || quiet?.kind !== 'notice') throw new Error('no notice')
+  expect(colorOf(apollon)).toBe(GOD_COLORS.Apollon)
+  expect(colorOf(hades)).toBe(GOD_COLORS.Hades)
+  expect(colorOf(hive)).toBe('text')
+  expect(colorOf(quiet)).toBe('inactive')
+  expect(new Set(Object.values(GOD_COLORS)).size).toBe(Object.keys(GOD_COLORS).length)
+})
+
+test('Hive failures and reasoned skips are red and yellow; plain skips are not', () => {
   const failed = split('---\n\n**Hive 호출** · 파일 변경 2개\n\n- a.md\n- b.md (실패: locked)\n\n결과: 변경 1, 건너뜀 0, 실패 1\n\n---')
   expect(failed[0]).toMatchObject({ tone: 'error' })
+  if (failed[0]?.kind === 'notice') expect(colorOf(failed[0])).toBe('error')
   const skipped = split('---\n\n**Hades 호출** · 오래된 파일 삭제 2개\n\n- a.md\n- b.md (건너뜀: in use)\n\n결과: 삭제 1, 건너뜀 1\n\n---')
   expect(skipped[0]).toMatchObject({ tone: 'warning' })
 })
@@ -51,12 +66,11 @@ test('fenced text, a streaming block, unknown names and plain rules stay text', 
   expect(split('one\n\n---\n\ntwo').every(segment => segment.kind === 'text')).toBe(true)
 })
 
-test('the desktop draws the notice as a bordered box with a top bar', async $ => {
+test('the desktop draws the notice as one bordered box with no separate bar', async $ => {
   const ui = await $.ui.mount({ ...MESSAGE, surface: 'desktop', props: { text: `앞 문단.\n\n${NOTICE}`, isFirstOfReply: true } })
   const bordered = await ui.find({ key: 'hive-notice-1' })
   expect(bordered).toBeDefined()
-  const bar = await ui.find({ key: 'hive-notice-1-bar' })
-  expect(bar).toBeDefined()
+  expect(await ui.find({ key: 'hive-notice-1-bar' })).toBeUndefined()
   await ui.unmount()
 })
 
