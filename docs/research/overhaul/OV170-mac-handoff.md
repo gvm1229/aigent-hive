@@ -2,7 +2,8 @@
 
 - 작성: 2026-12-01 Windows 11 Pro 세션. 기준 브랜치 `build/0.17.0-test.5`(PR [#144](https://github.com/gvm1229/aigent-hive/pull/144))
 - 이유: GitHub CI의 macOS 작업 "Transfer windows-latest to macos-latest"가 6회 연속 러너 미배정으로 취소. GitHub 기록 문구는 "The job was not acquired by Runner of type hosted even after multiple attempts"와 macOS arm64 러너 용량 부족 알림. 실행 단계 0개, 시험 코드 미실행. 같은 실행의 다른 macOS 작업(Platform smoke, Transfer producer)과 Windows·Linux 작업은 통과
-- 목표: 실제 Mac에서 같은 시험을 직접 실행해 macOS 동작을 증명하고, 통과하면 PR #144 병합과 test.5 게시 진행
+- 2026-12-01 갱신: CI의 macOS 작업이 재실행에서 통과하고 PR #144 병합, `0.17.0-test.5` 게시·세 OS 공개 수용 통과(run `46529281526`). 유지관리자 결정으로 1–4단계 생략. 남은 Mac 작업은 5단계뿐
+- 목표(당시): 실제 Mac에서 같은 시험을 직접 실행해 macOS 동작을 증명하고, 통과하면 PR #144 병합과 test.5 게시 진행
 - 규칙: [0.17.0 local 인계](OV170-local-handoff.md)의 금지·승인 규칙 그대로. `claude -p`, 공급자 API 호출, 자격 증명 파일 작성·검사, 에이전트 전역 설정 직접 수정 금지. 정식 출시(main 통합, stable tag, npm `latest`) 금지
 - 승인 상태: PR #144 병합과 `0.17.0-test.5` 게시는 사용자 승인 완료("Rework, then publish"). 커밋 작성자·커밋한 사람은 정확히 `Hojin Jeong <hojini1229@gmail.com>`, AI 공동 작성자 줄·생성 표시 금지
 
