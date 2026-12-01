@@ -103,6 +103,17 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
                 let text = format!("{}. {}{marker}", index + 1, option.label.get(korean));
                 lines.extend(layout::wrap(&text, "    ", "       "));
             }
+            // Going back is one more choice on every screen after the first, entered as `<`.
+            if back {
+                lines.push(format!(
+                    "    <. {}",
+                    if korean {
+                        "이전 질문으로 돌아가기"
+                    } else {
+                        "Go back to the previous question"
+                    }
+                ));
+            }
             if question.input == InputKind::List
                 && !question.options.is_empty()
                 && question.maximum.is_none_or(|maximum| maximum > 1)
@@ -143,16 +154,6 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
                         "    ",
                     ));
                 }
-            }
-            if back {
-                lines.extend(layout::block(
-                    if korean {
-                        "이전 질문으로 돌아가기: < 입력"
-                    } else {
-                        "Enter < to go back to the previous question"
-                    },
-                    layout::INDENT,
-                ));
             }
             lines.push(String::new());
             for line in lines {

@@ -2457,8 +2457,8 @@ mod tests {
         );
         // Every screen after the first says how to go back; the first does not offer it.
         let first = screen.split("[2/").next().unwrap();
-        assert!(!first.contains("Enter < to go back"), "{screen}");
-        assert!(screen.contains("Enter < to go back to the previous question"));
+        assert!(!first.contains("<. Go back"), "{screen}");
+        assert!(screen.contains("    <. Go back to the previous question"));
         let discord = saved_discord(&progress);
         assert_eq!(discord.default_channel_id.as_deref(), Some(SESSIONS));
     }
@@ -2549,10 +2549,7 @@ mod tests {
         )
         .unwrap());
         let screen = String::from_utf8(terminal.writer).unwrap();
-        assert!(
-            screen.contains("이전 질문으로 돌아가기: < 입력"),
-            "{screen}"
-        );
+        assert!(screen.contains("    <. 이전 질문으로 돌아가기"), "{screen}");
         assert_eq!(progress.answers["interface_language"], json!("ko"));
         assert_eq!(progress.setup_mode.as_deref(), Some("expedited"));
         assert_eq!(
