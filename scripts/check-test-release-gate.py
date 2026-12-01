@@ -202,7 +202,7 @@ def verify_local_client_receipt(
     return {"path": relative, "date": receipt["date"], "os": receipt["os"], "unverified_hosts": unverified}
 
 
-def verify(product_version: str, package_version: str, plan_ids: str | None, head: str) -> dict[str, object]:
+def verify(product_version: str, package_version: str, plan_ids: str | None, head: str, candidate_build: bool = False) -> dict[str, object]:
     if STABLE.fullmatch(product_version) is None:
         raise GateError("product version must be stable X.Y.Z")
     if re.fullmatch(re.escape(product_version) + r"-test\.[1-9][0-9]*", package_version) is None:
@@ -247,7 +247,10 @@ def verify(product_version: str, package_version: str, plan_ids: str | None, hea
         raise GateError("numbered test refused because shipped product bytes did not change")
     if expected_digest is not None and current_digest != expected_digest:
         raise GateError("automatic test intent does not match the current product tree")
-    local_client = verify_local_client_receipt(head, product_version, package_version, current_digest)
+    # A private candidate build comes before the real-PC test that needs its artifacts;
+    # publication always checks the receipt (OV170-068).
+    local_client = (None if candidate_build else
+                    verify_local_client_receipt(head, product_version, package_version, current_digest))
     return {
         "schema_version": 1,
         "status": "authorized",
@@ -274,6 +277,10 @@ def main() -> int:
         "--local-client-receipt-only", action="store_true",
         help="only verify the committed real-PC receipt against the HEAD product digest",
     )
+    parser.add_argument(
+        "--candidate-build", action="store_true",
+        help="authorize only the private candidate build; publication still needs the receipt",
+    )
     parser.add_argument("--output", choices=("json",), default="json")
     args = parser.parse_args()
     try:
@@ -285,7 +292,8 @@ def main() -> int:
             print(json.dumps({"schema_version": 1, "status": "authorized", "package_version": args.package_version,
                               "local_client_receipt": receipt}))
             return 0
-        result = verify(args.product_version, args.package_version, args.plan_ids, args.head)
+        result = verify(args.product_version, args.package_version, args.plan_ids, args.head,
+                        candidate_build=args.candidate_build)
     except GateError as error:
         print(json.dumps({"schema_version": 1, "status": "refused", "message": str(error)}))
         return 1

@@ -120,9 +120,12 @@ jobs:
           fi
           test -z "$PROMOTED_TEST_VERSION"
           test -z "$ACCEPTANCE_RUN_ID"
+          # The private candidate comes before the real-PC test that needs its artifacts;
+          # release-publish.yml requires the receipt before any test publication (OV170-068).
           python3 scripts/check-test-release-gate.py \
             --product-version "$PRODUCT_VERSION" \
             --package-version "$PACKAGE_VERSION" \
+            --candidate-build \
             --output json
 
   real-host-clients:
