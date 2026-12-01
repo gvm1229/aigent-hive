@@ -1,0 +1,70 @@
+import { expect, test } from 'claude-code/testing'
+
+import { split } from './notices'
+
+const NOTICE = [
+  '---',
+  '',
+  '**Apollon 호출** · 지식 기록 2개',
+  '',
+  '- [결정] hive/setup: Hive가 없는 프로젝트에는 .hive/를 만들지 않음',
+  '- [선호] a\\_b: 전역 Hive만 업데이트',
+  '',
+  '결과: 새로 기록 2, 같은 내용 있음 0',
+  '',
+  '---',
+].join('\n')
+
+const MESSAGE = { plugin: 'aigent-hive', component: 'AssistantMessage' } as const
+
+test('an exact notice block becomes one notice between the reply text', () => {
+  const segments = split(`앞 문단.\n\n${NOTICE}\n\n뒤 문단.`)
+  expect(segments.map(segment => segment.kind)).toEqual(['text', 'notice', 'text'])
+  const notice = segments[1]
+  expect(notice).toEqual({
+    kind: 'notice',
+    called: 'Apollon 호출',
+    rest: '지식 기록 2개',
+    body: '- [결정] hive/setup: Hive가 없는 프로젝트에는 .hive/를 만들지 않음\n- [선호] a\\_b: 전역 Hive만 업데이트\n\n결과: 새로 기록 2, 같은 내용 있음 0',
+    tone: 'plain',
+  })
+})
+
+test('the one-line notice and the English notice match too', () => {
+  const one = split('---\n\n**Apollon called** · no new knowledge to record (3 already present)\n\n---')
+  expect(one).toEqual([
+    { kind: 'notice', called: 'Apollon called', rest: 'no new knowledge to record (3 already present)', body: '', tone: 'plain' },
+  ])
+})
+
+test('failed and skipped items color the bar; plain skips do not', () => {
+  const failed = split('---\n\n**Hive 호출** · 파일 변경 2개\n\n- a.md\n- b.md (실패: locked)\n\n결과: 변경 1, 건너뜀 0, 실패 1\n\n---')
+  expect(failed[0]).toMatchObject({ tone: 'error' })
+  const skipped = split('---\n\n**Hades 호출** · 오래된 파일 삭제 2개\n\n- a.md\n- b.md (건너뜀: in use)\n\n결과: 삭제 1, 건너뜀 1\n\n---')
+  expect(skipped[0]).toMatchObject({ tone: 'warning' })
+})
+
+test('fenced text, a streaming block, unknown names and plain rules stay text', () => {
+  expect(split('```\n' + NOTICE + '\n```').every(segment => segment.kind === 'text')).toBe(true)
+  expect(split(NOTICE.slice(0, -4)).every(segment => segment.kind === 'text')).toBe(true)
+  expect(split(NOTICE.replace('Apollon', 'Zeus')).every(segment => segment.kind === 'text')).toBe(true)
+  expect(split('one\n\n---\n\ntwo').every(segment => segment.kind === 'text')).toBe(true)
+})
+
+test('the desktop draws the notice as a bordered box with a top bar', async $ => {
+  const ui = await $.ui.mount({ ...MESSAGE, surface: 'desktop', props: { text: `앞 문단.\n\n${NOTICE}`, isFirstOfReply: true } })
+  const bordered = await ui.find({ key: 'hive-notice-1' })
+  expect(bordered).toBeDefined()
+  const bar = await ui.find({ key: 'hive-notice-1-bar' })
+  expect(bar).toBeDefined()
+  await ui.unmount()
+})
+
+test('the terminal and replies without a notice keep the engine drawing', async $ => {
+  const terminal = await $.ui.mount({ ...MESSAGE, surface: 'terminal', props: { text: NOTICE, isFirstOfReply: true } })
+  expect(await terminal.find({ key: 'hive-notice-0' })).toBeUndefined()
+  await terminal.unmount()
+  const plain = await $.ui.mount({ ...MESSAGE, surface: 'desktop', props: { text: '그냥 답.', isFirstOfReply: true } })
+  expect(await plain.find({ key: 'hive-notice-0' })).toBeUndefined()
+  await plain.unmount()
+})

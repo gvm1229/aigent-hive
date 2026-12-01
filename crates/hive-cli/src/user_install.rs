@@ -212,6 +212,17 @@ const ANTIGRAVITY_PLUGIN_MANIFEST: &[u8] =
     include_bytes!("../../../harness/plugins/aigent-hive/plugin.json");
 const CLAUDE_USAGE_CAPTURE: &[u8] =
     include_bytes!("../../../harness/plugins/aigent-hive/bin/hive-claude-usage-capture");
+/// Claude mod that draws god notices as a themed box in the desktop app (OV170-069).
+const CLAUDE_NOTICE_MOD: [(&str, &[u8]); 2] = [
+    (
+        "hooks/hooks.json",
+        include_bytes!("../../../harness/plugins/aigent-hive/hooks/hooks.json"),
+    ),
+    (
+        "hooks/notices.tsx",
+        include_bytes!("../../../harness/plugins/aigent-hive/hooks/notices.tsx"),
+    ),
+];
 const USER_080_CODEX_PLUGIN_MANIFEST: &[u8] = include_bytes!(
     "../../../harness/user-bases/0.8.0/plugins/aigent-hive/.codex-plugin/plugin.json"
 );
@@ -3357,6 +3368,18 @@ fn build_desired_user_files(
                     ownership: "immutable-plugin-package",
                 },
             );
+            if arguments.host == UserHost::Claude {
+                for (relative_path, bytes) in CLAUDE_NOTICE_MOD {
+                    files.insert(
+                        plugin_relative.join(relative_path),
+                        PlannedFile {
+                            bytes: bytes.to_vec(),
+                            executable: false,
+                            ownership: "immutable-plugin-package",
+                        },
+                    );
+                }
+            }
             let marketplace = match arguments.host {
                 UserHost::Codex => render_codex_marketplace(),
                 UserHost::Claude => render_claude_marketplace(),
@@ -12315,6 +12338,31 @@ mod tests {
             .expect("manifest parent");
         fs::write(manifest_path, json_line(&manifest).expect("manifest JSON"))
             .expect("manifest write");
+    }
+
+    #[test]
+    fn claude_plugin_carries_the_notice_mod_and_other_hosts_do_not() {
+        let temporary = tempdir().expect("tempdir");
+        let claude = build_desired_user_files(
+            &args(temporary.path(), UserHost::Claude, UserMode::DryRun),
+            None,
+        )
+        .expect("claude desired files");
+        let plugin = Path::new(".hive/marketplaces/claude/plugins/aigent-hive");
+        for (relative, bytes) in CLAUDE_NOTICE_MOD {
+            let planned = &claude.files[&plugin.join(relative)];
+            assert_eq!(planned.bytes, bytes);
+            assert_eq!(planned.ownership, "immutable-plugin-package");
+        }
+        let codex = build_desired_user_files(
+            &args(temporary.path(), UserHost::Codex, UserMode::DryRun),
+            None,
+        )
+        .expect("codex desired files");
+        assert!(!codex.files.keys().any(|path| path
+            .to_string_lossy()
+            .replace('\\', "/")
+            .contains("/hooks/")));
     }
 
     #[test]
