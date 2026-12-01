@@ -107,6 +107,18 @@ export function split(text: string): Segment[] {
   return segments
 }
 
+/**
+ * The head of a notice box. A god's call stands alone as a level-one heading so it is seen
+ * first (maintainer choice); the rest of the first line follows as its own line. Hive's own
+ * notices keep one bold line.
+ */
+export function headerOf(segment: Extract<Segment, { kind: 'notice' }>): string {
+  if (GOD_COLORS[segment.god]) {
+    return segment.rest ? `# ${segment.called}\n\n${segment.rest}` : `# ${segment.called}`
+  }
+  return segment.rest ? `**${segment.called}** · ${segment.rest}` : `**${segment.called}**`
+}
+
 export const register: Register = on => {
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
     if (e.surface !== 'desktop' || e.props.isSummary) return next(e)
@@ -120,7 +132,7 @@ export const register: Register = on => {
             <Markdown text={segment.text} />
           ) : (
             <Box key={`hive-notice-${index}`} flexDirection="column" borderStyle={FRAME} borderColor={colorOf(segment)} paddingX={1}>
-              <Markdown text={segment.rest ? `**${segment.called}** · ${segment.rest}` : `**${segment.called}**`} />
+              <Markdown text={headerOf(segment)} />
               {segment.body ? <Markdown text={segment.body} /> : null}
             </Box>
           ),
