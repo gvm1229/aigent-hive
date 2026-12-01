@@ -11,7 +11,7 @@ aliases: ["사용자 수행 단계", "할 일 인계"]
 sources:
   - "repo:.agents/directives/01-behavior.md#sha256:54f993c4403e7de3612efa12f499bbf1c3a957ee5893875cb0c50204505b1f40"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:58bbc182527075abc6b0df74db0a505e31d2cb0df622250179b3311f84bc935b"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:8603755c10ff0fadadde4fa09ec58db0cf99ec1cb25006f27c7ca9be3abdb9db"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:af1f6e676611e3b11bb52abfbfaf0a34fd1aaefa82d47ac67826392eaf98a7e3"
   - "repo:harness/skills/usage-guard/references/control.md#sha256:d263c84680b1b11fc49175ee181955a2b18fd90e819b1929212fd818b176e3fd"
   - "repo:harness/template/AGENTS.md.jinja#sha256:fe7f06cc88b566a9ab1ef2919d8ca43830aa963a98208c084c56b5c12f26c864"
 links: [language-consistency, source-development]
