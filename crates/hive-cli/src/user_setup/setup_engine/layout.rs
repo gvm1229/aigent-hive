@@ -64,6 +64,12 @@ pub(super) fn title(text: &str) -> String {
     paint(text, "1;36")
 }
 
+/// A choice already taken elsewhere, such as a Discord channel chosen for another kind. The
+/// label also says so in words, so it reads the same without colour.
+pub(super) fn chosen(text: &str) -> String {
+    paint(text, "35")
+}
+
 /// A preview section name.
 pub(super) fn section(text: &str) -> String {
     paint(text, "1")
@@ -93,9 +99,19 @@ fn char_width(character: char) -> usize {
     }
 }
 
-/// Display columns of plain text.
+/// Display columns of text; colour escape sequences take no columns.
 pub(super) fn width(text: &str) -> usize {
-    text.chars().map(char_width).sum()
+    let mut columns = 0;
+    let mut escape = false;
+    for character in text.chars() {
+        match (escape, character) {
+            (false, '\u{1b}') => escape = true,
+            (true, 'm') => escape = false,
+            (true, _) => {}
+            (false, _) => columns += char_width(character),
+        }
+    }
+    columns
 }
 
 /// Wraps plain text at spaces so that each line, with its indent, fits `WIDTH` columns.
@@ -253,6 +269,7 @@ pub(super) fn question_title(id: &str, korean: bool) -> &'static str {
         "user-language" | "project-language" => ("언어", "Language"),
         "user-mode" | "project-mode" => ("설정 방식", "Setup mode"),
         "user-section" => ("변경할 설정", "Settings to change"),
+        "user-resume" => ("끝내지 않은 설정", "Unfinished setup"),
         "user-wiki" | "project-wiki" => ("지식 저장", "Knowledge storage"),
         "user-wiki-language" | "project-wiki-language" => ("지식 문서 언어", "Knowledge language"),
         "user-index-rebuild" => ("검색 색인 복구", "Search index repair"),

@@ -1,8 +1,28 @@
 use super::super::{InterfaceLanguage, SetupError};
 use super::layout;
+use hive_core::preferences::DecisionOrigin;
 use hive_core::setup::{AnswerInput, InputKind, Question};
 use serde_json::Value;
 use std::io::{BufRead, Write};
+
+/// What the person entered on one question screen.
+#[derive(Debug, PartialEq)]
+pub(super) enum Reply {
+    /// A validated answer.
+    Answer {
+        value: Value,
+        origin: DecisionOrigin,
+    },
+    /// Return to the previous question; offered only where one exists.
+    Back,
+    /// End of input or cancellation.
+    Stop,
+}
+
+/// Whether `line` asks for the previous question. `<` and `:back` are never valid answers.
+pub(super) fn is_back(line: &str) -> bool {
+    matches!(line.trim(), "<" | ":back")
+}
 
 pub(super) struct Terminal<R, W> {
     pub reader: R,
@@ -54,6 +74,20 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
         current: Option<&Value>,
         step: Option<(usize, usize)>,
     ) -> Result<AnswerInput, SetupError> {
+        Ok(match self.ask_reply(question, current, step, false)? {
+            Reply::Answer { value, origin } => AnswerInput::Answered { value, origin },
+            Reply::Back | Reply::Stop => AnswerInput::Interrupted,
+        })
+    }
+
+    /// Asks one question; with `back`, the screen offers `<` to return to the previous question.
+    pub fn ask_reply(
+        &mut self,
+        question: &Question,
+        current: Option<&Value>,
+        step: Option<(usize, usize)>,
+        back: bool,
+    ) -> Result<Reply, SetupError> {
         let korean = self.language == InterfaceLanguage::Ko;
         let heading = question_heading(question, step, korean);
         loop {
@@ -68,6 +102,19 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
                     choice_marker(&option.value, current, question.default.as_ref(), korean);
                 let text = format!("{}. {}{marker}", index + 1, option.label.get(korean));
                 lines.extend(layout::wrap(&text, "    ", "       "));
+            }
+            // Going back is one more choice on every screen after the first: the next number
+            // after a list of choices, otherwise `<`.
+            if back {
+                let label = if korean {
+                    "이전 질문으로 돌아가기"
+                } else {
+                    "Go back to the previous question"
+                };
+                lines.push(match back_number(question) {
+                    Some(number) => format!("    {number}. {label} (<)"),
+                    None => format!("    <. {label}"),
+                });
             }
             if question.input == InputKind::List
                 && !question.options.is_empty()
@@ -117,10 +164,19 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
             write!(self.writer, "{} ", layout::input_marker()).map_err(|error| io_error(&error))?;
             self.writer.flush().map_err(|error| io_error(&error))?;
             let Some(line) = read_line(&mut self.reader)? else {
-                return Ok(AnswerInput::Interrupted);
+                return Ok(Reply::Stop);
             };
+            if back
+                && (is_back(&line)
+                    || back_number(question).is_some_and(|n| line.trim() == n.to_string()))
+            {
+                return Ok(Reply::Back);
+            }
             match question.parse_line(Some(&line), current) {
-                Ok(answer) => return Ok(answer),
+                Ok(AnswerInput::Answered { value, origin }) => {
+                    return Ok(Reply::Answer { value, origin })
+                }
+                Ok(AnswerInput::Interrupted) => return Ok(Reply::Stop),
                 Err(_) => self.say(
                     "입력값을 확인해 주세요. 표시된 선택지와 범위를 사용해 주세요. 중단은 :cancel입니다.",
                     "Check the answer. Use the listed choices and bounds. Enter :cancel to stop.",
@@ -148,6 +204,11 @@ impl<R: BufRead, W: Write> Terminal<R, W> {
             }
         }
     }
+}
+
+/// The number of the "go back" choice: one after the listed choices, if any.
+fn back_number(question: &Question) -> Option<usize> {
+    (!question.options.is_empty()).then(|| question.options.len() + 1)
 }
 
 /// Title line: `[2/4] Project name`, or the short title alone when the count is unknown.
