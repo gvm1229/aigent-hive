@@ -32,8 +32,8 @@ const HEADER = new RegExp(`^\\*\\*((?:${GODS.join('|')}) (?:호출|called))\\*\\
 const FENCE = /^\s{0,3}(```|~~~)/
 const RULE = /^\s{0,3}---\s*$/
 const MAX_LINES = 40
-/** One border drawn whole: its corners are the surface's, so no accent can sit square on it. */
-export const FRAME = 'single'
+/** One thick border drawn whole (maintainer choice): its corners are the surface's, so no accent sits square on it. */
+export const FRAME = 'bold'
 
 export type Tone = 'plain' | 'quiet' | 'warning' | 'error'
 export type Segment =
