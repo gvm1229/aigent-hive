@@ -12,7 +12,7 @@
 
 <!-- HIVE:PLAN-STATE:START -->
 - 구현 목표: `0.17.0`
-- 현재 등록 항목: 50/64 완료
+- 현재 등록 항목: 51/65 완료
 
 - `agent-owned`: `OV170-008`, `OV170-009`, `OV170-010`, `OV170-022`, `OV170-051`
 - `awaiting-user-authority`: `OV170-011`

@@ -2,12 +2,15 @@
   "schema_version": 1,
   "skill": "design-curate",
   "note": "Deterministic proxy for host invocation: design requests share the Skill's trigger terms, others do not. Real host invocation is checked at the public test.",
-  "trigger_terms": ["design", "디자인", "mockup", "시안", "page", "screen", "화면", "layout", "palette", "typography"],
+  "trigger_terms": ["design", "디자인", "mockup", "시안", "page", "screen", "화면", "layout", "palette", "typography", "visual", "시각", "show-me", "pdf"],
   "cases": [
     {"prompt": "Set a design direction for our pricing page", "invoke": true},
     {"prompt": "랜딩 화면 디자인 시안을 잡아 줘", "invoke": true},
     {"prompt": "Review this dashboard screen design for AI-looking defaults", "invoke": true},
     {"prompt": "Pick a palette and typography for the docs site", "invoke": true},
+    {"prompt": "Make a visual PDF guide for the interview prep", "invoke": true},
+    {"prompt": "면접 준비 안내를 시각 PDF로 만들어 줘", "invoke": true},
+    {"prompt": "show-me로 배포 흐름을 보여 줘", "invoke": true},
     {"prompt": "Migrate the orders table to the new SQL schema", "invoke": false},
     {"prompt": "Fix the failing unit test in the parser", "invoke": false},
     {"prompt": "커밋 메시지를 정리해 줘", "invoke": false}

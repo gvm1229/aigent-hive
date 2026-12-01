@@ -4163,6 +4163,15 @@ fn scope_rules(config: &crate::user_setup::UserSetupConfig) -> String {
         }
     }
     rules.push_str(&browser_rules(&config.browser, ko));
+    // Visual deliverables default to Aphrodite's design-curate with an HTML page first; the
+    // Aphrodite entry itself stays name-gated like every god entry (OV170-064).
+    rules.push_str(if ko {
+        "- 시각 결과물 요청(show-me 같은 시각 안내, 시각 PDF, 디자인된 문서)은 HTML이 들어간다고 간주하고, 사용자가 Aphrodite를 부르지 않아도 Aphrodite의 `design-curate` Skill을 기본 사용. 시각 PDF는 HTML 페이지를 먼저 만들어 점검한 뒤 그 페이지를 PDF로 변환하며 PDF를 직접 만들지 않음.
+"
+    } else {
+        "- Treat any visual request (a visual guide such as show-me, a visual PDF, or a designed document) as involving HTML, and use Aphrodite's `design-curate` Skill by default even when the user does not name Aphrodite. Build a visual PDF as an HTML page first, review it, then convert that page to PDF; never author a visual PDF directly.
+"
+    });
     if config.design.bundle == crate::user_setup::DesignBundle::Blank {
         rules.push_str(if ko {
             "- 디자인: Hive 추천 디자인 묶음 꺼짐(`design.bundle: blank`). `design-curate`는 동봉 원본 없이 기록한 디자인 선호와 프로젝트 `DESIGN.md`만 사용. 변경: `hive setup --scope user --section tools`.\n"
@@ -10849,6 +10858,10 @@ mod tests {
         assert!(english.contains("Always open web and localhost previews in Chrome"));
         assert!(english.contains("work in the tab the user is viewing"));
         assert!(!english.contains("design bundle is off"));
+        // Visual requests default to Aphrodite's design-curate with the HTML page first.
+        assert!(english.contains("use Aphrodite's `design-curate` Skill by default"));
+        assert!(english.contains("Build a visual PDF as an HTML page first"));
+        assert!(english.contains("never author a visual PDF directly"));
         let mut whale = config(InterfaceLanguage::Ko);
         whale.browser.detected_default = Some("WhaleHTML.6ZRHBO2ZNP55TH".to_owned());
         whale.design.bundle = crate::user_setup::DesignBundle::Blank;
@@ -10857,6 +10870,8 @@ mod tests {
         assert!(whale.contains("미리 보기는 항상 Whale에서 열기"));
         assert!(whale.contains("지원 미검증"));
         assert!(whale.contains("`design.bundle: blank`"));
+        assert!(whale.contains("Aphrodite의 `design-curate` Skill을 기본 사용"));
+        assert!(whale.contains("시각 PDF는 HTML 페이지를 먼저 만들어"));
         let mut in_app = config(InterfaceLanguage::En);
         in_app.browser.target = crate::user_setup::BrowserTarget::InApp;
         in_app.browser.reuse_active_tab = false;
