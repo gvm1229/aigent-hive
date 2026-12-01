@@ -36,7 +36,11 @@ const SUMMARY = /^## (.+)$/
 const FENCE = /^\s{0,3}(```|~~~)/
 const RULE = /^\s{0,3}---\s*$/
 const MAX_LINES = 40
-/** One thick border drawn whole (maintainer choice): its corners are the surface's, so no accent sits square on it. */
+/**
+ * One thick border drawn whole (maintainer choice): its corners are the surface's, so no accent
+ * sits square on it. Box offers no width beyond `bold`; never draw the border as an Svg image,
+ * which cannot follow the box's content length (maintainer rule).
+ */
 export const FRAME = 'bold'
 
 export type Tone = 'plain' | 'quiet' | 'warning' | 'error'

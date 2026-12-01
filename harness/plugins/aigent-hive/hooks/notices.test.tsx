@@ -113,3 +113,10 @@ test('an empty line separates the summary heading from the list in the box', asy
   expect(await ui.find({ key: 'hive-notice-0-gap' })).toBeDefined()
   await ui.unmount()
 })
+
+test('the box border is the native bold border, never an Svg image', async $ => {
+  const ui = await $.ui.mount({ ...MESSAGE, surface: 'desktop', props: { text: NOTICE, isFirstOfReply: true } })
+  expect(await ui.find({ key: 'hive-notice-0' })).toBeDefined()
+  expect(await ui.find({ type: 'Svg' })).toBeUndefined()
+  await ui.unmount()
+})
