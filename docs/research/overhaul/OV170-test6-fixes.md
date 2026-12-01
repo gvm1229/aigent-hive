@@ -17,3 +17,11 @@
 
 - 단위 시험 3개(시간 초과 분류, 열린 작업 기록이 있을 때 건너뛰기 거부, 미확인 표시), `cargo test -p hive-cli -- user_setup`, clippy(Windows 11 Pro)
 - 미증명: 실제 멈춘 Codex를 둔 이 PC의 갱신 완료와 감시기 재시작은 `0.17.0-test.7` 설치 뒤 확인. 실제 Codex가 필요한 확인은 [Codex 남은 확인](OV170-codex-pending.md)
+
+## test.7 설치 확인
+
+- 기준일: 2026-12-01. 공개: 후보 run `46579061290`, 게시 run `46583803303`(종료 6 뒤 복구 run `46584714234` 성공), 공개 수용 run `46585116720`(Linux musl·Windows·macOS 통과). npm `test: 0.17.0-test.7`, `latest: 0.16.1`
+- 이 PC(Windows 11 Pro): `npm i -g aigent-hive@0.17.0-test.7` 뒤 `hive update --channel test --non-interactive --confirm --output json` 종료 0, `hive.user-update-complete`, 걸린 시간 2분 17초, 파일 변경 16개
+- 사용량 감시기: `controller_state = running`, 실행·설정 버전 `0.17.0-test.7`, 하트비트 최신. test.6에서 꺼진 상태 해소
+- `hive migration guide --from 0.17.0-test.6`: 0.17.0 구조 사용 중이라 이전 단계 없음
+- 이번 실행에서는 Codex 구조 상태 확인이 시간 안에 응답해 `unverified_hosts` 없음. OV170-063의 건너뛰기 경로는 실제 멈춘 Codex로는 미실행이고 단위 시험으로만 증명. Codex가 다시 멈추는 날 같은 명령으로 확인
