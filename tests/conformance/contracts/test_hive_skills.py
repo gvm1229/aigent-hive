@@ -297,6 +297,28 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             hit = any(term.casefold() in case["prompt"].casefold() for term in cases["trigger_terms"])
             self.assertEqual(hit, case["invoke"], case["prompt"])
 
+    def test_visual_requests_default_to_aphrodite_design_curate_with_html_first(self) -> None:
+        # OV170-064: a visual PDF request must reach design-curate without naming Aphrodite and
+        # must build the HTML page before the PDF; the Aphrodite entry itself stays name-gated.
+        body = (SKILL_ROOT / "design-curate/SKILL.md").read_text(encoding="utf-8")
+        description = yaml.safe_load(body.split("---", 2)[1])["description"]
+        self.assertIn("even when the user does not name Aphrodite", description)
+        for kind in ("visual guide", "visual PDF", "designed document"):
+            self.assertIn(kind, description)
+        section = body.split("## Visual deliverables", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("Assume HTML", section)
+        self.assertIn("never author it directly", section)
+        self.assertIn("then convert that page to PDF", section)
+        self.assertLess(section.index("HTML page"), section.index("convert that page to PDF"))
+        self.assertIn("| Visual guide, visual PDF or designed document | `web-artifacts-builder` |", body)
+        for destination in (PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+            copy = (destination / "design-curate/SKILL.md").read_text(encoding="utf-8")
+            self.assertEqual(copy.split("---", 2)[2], body.split("---", 2)[2], str(destination))
+        entry = (SKILL_ROOT / "aphrodite/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("Use this entry only when the user names aphrodite", entry)
+        catalog = (SKILL_ROOT / "catalog.yml").read_text(encoding="utf-8")
+        self.assertIn("visual PDFs (HTML first)", catalog)
+
     def test_rename_ledger_is_stable_and_complete_for_the_last_public_inventory(self) -> None:
         ledger = yaml.safe_load((SKILL_ROOT / "retired-names.yml").read_text(encoding="utf-8"))
         retired = ledger["retired_names"]
