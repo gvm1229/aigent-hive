@@ -22,8 +22,10 @@ pub(crate) use sensor::run_supervisor;
 pub(crate) use sensor::run_worker;
 pub(crate) use status::setup_status;
 pub(crate) use upgrade::prune_unused;
-pub(crate) use upgrade::resume_after_setup;
 pub(crate) use upgrade::upgrade_existing;
+pub(crate) use upgrade::{
+    last_restore as last_setup_restore, restore_after_failed_setup, resume_after_setup,
+};
 
 use crate::run::{AdapterError, PinnedTarget};
 use crate::{emit_action_result, ActionResult};

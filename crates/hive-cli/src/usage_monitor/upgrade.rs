@@ -224,18 +224,38 @@ pub(crate) fn resume_after_setup(
     operation_id: &str,
 ) -> Result<Value, AdapterError> {
     let root = PinnedTarget::open_usage(user_root)?;
-    if policy_disables_monitor(&root)? {
-        return super::transition::disable(&root, platform::call, Duration::from_secs(15));
+    resume_with(&root, operation_id, &platform::call, &await_ready)
+}
+
+fn resume_with<C, R>(
+    root: &PinnedTarget,
+    operation_id: &str,
+    call: &C,
+    ready: &R,
+) -> Result<Value, AdapterError>
+where
+    C: Fn(&Value, Duration) -> Result<Value, AdapterError>,
+    R: Fn(&PinnedTarget, &Configuration) -> Result<Value, AdapterError>,
+{
+    if policy_disables_monitor(root)? {
+        return super::transition::disable(root, call, Duration::from_secs(15));
     }
-    let stopped: Value = load(&root, super::transition::JOURNAL)?
+    let stopped: Value = load(root, super::transition::JOURNAL)?
         .ok_or_else(|| error("setup monitor stop record is missing"))?;
     let bytes = root.read_required(Path::new(CONFIG), 65536)?;
     if stopped["operation_id"] != operation_id || stopped["phase"] != "complete" {
         return Err(error("monitor choice changed after setup paused it"));
     }
-    if stopped["after_digest"] != sha256_digest(&bytes) {
+    let digest = sha256_digest(&bytes);
+    if stopped["restore"]["restored"] == "prior" && stopped["before_digest"] == digest.as_str() {
+        // OV170-068: a failed run already restarted the exact prior monitor. Upgrade it like
+        // any running monitor; its saved choice is the original one again.
+        require_app_safe_control()?;
+        return upgrade_with_choice(root, call, ready, None);
+    }
+    if stopped["after_digest"] != digest {
         let prior: Value =
-            load(&root, JOURNAL)?.ok_or_else(|| error("monitor changed after setup"))?;
+            load(root, JOURNAL)?.ok_or_else(|| error("monitor changed after setup"))?;
         let current: Configuration =
             serde_json::from_slice(&bytes).map_err(|_| error("invalid monitor configuration"))?;
         if prior["setup_operation"] == operation_id
@@ -248,12 +268,12 @@ pub(crate) fn resume_after_setup(
                     .map_err(|_| error("invalid monitor configuration"))?
         {
             return finish_saved_setup_upgrade(
-                &root,
+                root,
                 operation_id,
                 &stopped,
                 &current,
                 &prior,
-                await_ready,
+                ready,
             );
         }
         return Err(error(
@@ -261,7 +281,165 @@ pub(crate) fn resume_after_setup(
         ));
     }
     require_app_safe_control()?;
-    upgrade_with_choice(&root, platform::call, await_ready, Some(operation_id))
+    upgrade_with_choice(root, call, ready, Some(operation_id))
+}
+
+/// OV170-068: best effort after a setup that paused the monitor failed later.
+///
+/// Brings back the new monitor when its files are in place, otherwise the exact prior one.
+/// Never starts a monitor the saved settings turn off (`wanted` is the confirmed answer;
+/// `policy_disables_monitor` is the saved file). The outcome is kept in the stop journal so
+/// the failure report can show it without changing the original error.
+pub(crate) fn restore_after_failed_setup(
+    user_root: &Path,
+    operation_id: &str,
+    wanted: bool,
+    try_new: bool,
+) -> Value {
+    PinnedTarget::open_usage(user_root)
+        .and_then(|root| {
+            restore_with(
+                &root,
+                operation_id,
+                wanted,
+                try_new,
+                &platform::call,
+                &await_ready,
+            )
+        })
+        .unwrap_or_else(|failure| {
+            json!({"attempted":false,"state":"unverified","restored":false,
+                "operation_id":operation_id,"error":failure.message()})
+        })
+}
+
+fn restore_with<C, R>(
+    root: &PinnedTarget,
+    operation_id: &str,
+    wanted: bool,
+    try_new: bool,
+    call: &C,
+    ready: &R,
+) -> Result<Value, AdapterError>
+where
+    C: Fn(&Value, Duration) -> Result<Value, AdapterError>,
+    R: Fn(&PinnedTarget, &Configuration) -> Result<Value, AdapterError>,
+{
+    let Some(stopped) = load::<Value>(root, super::transition::JOURNAL)? else {
+        return Ok(
+            json!({"attempted":false,"state":"not-stopped-by-this-update",
+            "restored":false,"operation_id":operation_id}),
+        );
+    };
+    if stopped["operation_id"] != operation_id
+        || stopped["phase"] != "complete"
+        || stopped["before_digest"] == "absent"
+    {
+        return Ok(
+            json!({"attempted":false,"state":"not-stopped-by-this-update",
+            "restored":false,"operation_id":operation_id}),
+        );
+    }
+    if !wanted || policy_disables_monitor(root)? {
+        return record_restore(
+            root,
+            &stopped,
+            json!({"attempted":false,"state":"kept-off","restored":false,
+                "reason":"the saved settings turn the usage monitor off"}),
+        );
+    }
+    let mut new_error = Value::Null;
+    if try_new {
+        match require_app_safe_control().and_then(|()| resume_with(root, operation_id, call, ready))
+        {
+            Ok(health) => {
+                return record_restore(
+                    root,
+                    &stopped,
+                    json!({"attempted":true,"state":"running","restored":"new",
+                        "version":env!("HIVE_PACKAGE_VERSION"),"health":health}),
+                );
+            }
+            Err(failure) => new_error = json!(failure.message()),
+        }
+    }
+    let outcome = match restart_prior(root, &stopped, call) {
+        Ok(version) => json!({"attempted":true,"state":"started","restored":"prior",
+            "version":version,"health":"not-verified","new_monitor_error":new_error}),
+        Err(failure) => json!({"attempted":true,"state":"stopped","restored":false,
+            "error":failure.message(),"new_monitor_error":new_error}),
+    };
+    record_restore(root, &stopped, outcome)
+}
+
+/// Restart the exact monitor that ran before setup paused it: same bytes, same task.
+fn restart_prior(
+    root: &PinnedTarget,
+    stopped: &Value,
+    call: impl Fn(&Value, Duration) -> Result<Value, AdapterError>,
+) -> Result<String, AdapterError> {
+    let _control = lock(root, "control.lock")?;
+    let bytes = root.read_required(Path::new(CONFIG), 65536)?;
+    if stopped["after_digest"] != sha256_digest(&bytes) {
+        return Err(error(
+            "monitor changed after setup paused it; no automatic restart",
+        ));
+    }
+    let mut config: Configuration =
+        serde_json::from_slice(&bytes).map_err(|_| error("invalid monitor configuration"))?;
+    if config.enabled {
+        return Err(error("paused monitor configuration is not stopped"));
+    }
+    config.enabled = true;
+    if stopped["before_digest"] != sha256_digest(&super::serialize(&config)?) {
+        return Err(error(
+            "the prior monitor choice cannot be rebuilt exactly; no automatic restart",
+        ));
+    }
+    authenticate_ownership(
+        root,
+        &config,
+        &monitor_task_name(&monitor_root_path(root.requested_path())?),
+    )?;
+    let binary = owned_binary_relative(root, &config.executable)?;
+    let executable = root.read_required(&binary, 128 * 1024 * 1024)?;
+    if sha256_digest(&executable) != config.executable_digest {
+        return Err(error(
+            "prior monitor executable changed; no automatic restart",
+        ));
+    }
+    write(root, CONFIG, &config)?;
+    let started = call(&task_request(&config, "register"), Duration::from_secs(15))
+        .and_then(|_| call(&task_request(&config, "start"), Duration::from_secs(10)));
+    if let Err(failure) = started {
+        // Keep the paused record true so a later update can still resume it.
+        config.enabled = false;
+        write(root, CONFIG, &config)?;
+        return Err(failure);
+    }
+    Ok(config.version)
+}
+
+fn record_restore(
+    root: &PinnedTarget,
+    stopped: &Value,
+    mut outcome: Value,
+) -> Result<Value, AdapterError> {
+    outcome["operation_id"] = stopped["operation_id"].clone();
+    outcome["at"] = json!(now());
+    let mut journal = stopped.clone();
+    journal["restore"] = outcome.clone();
+    write(root, super::transition::JOURNAL, &journal)?;
+    Ok(outcome)
+}
+
+/// The last restore outcome kept in the stop journal, or null when none was attempted.
+pub(crate) fn last_restore(user_root: &Path) -> Value {
+    PinnedTarget::open_usage(user_root)
+        .and_then(|root| load::<Value>(&root, super::transition::JOURNAL))
+        .ok()
+        .flatten()
+        .map_or(Value::Null, |journal| journal["restore"].clone())
 }
 
 fn finish_saved_setup_upgrade(
@@ -1475,5 +1653,173 @@ mod tests {
             .unwrap()
             .stop_dispatched_at
             .is_some());
+    }
+
+    /// A running prior monitor with real owned bytes, paused by setup operation `op`.
+    fn paused_by_setup(op: &str) -> (tempfile::TempDir, PinnedTarget, Configuration) {
+        let (directory, root) = fixture(true);
+        let mut old: Configuration = load(&root, CONFIG).unwrap().unwrap();
+        restore_owned_launcher(&mut old);
+        let binary = root.requested_path().join(BASE).join("bin/hive-old.exe");
+        std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+        std::fs::write(&binary, b"prior monitor bytes").unwrap();
+        old.executable_digest = sha256_digest(b"prior monitor bytes");
+        write(&root, CONFIG, &old).unwrap();
+        let before = sha256_digest(&super::super::serialize(&old).unwrap());
+        drop(
+            super::super::transition::quiesce_operation(
+                &root,
+                |_, _| Ok(json!({"removed":true})),
+                Duration::ZERO,
+                Some(&before),
+                Some(op),
+            )
+            .unwrap(),
+        );
+        assert!(
+            !load::<Configuration>(&root, CONFIG)
+                .unwrap()
+                .unwrap()
+                .enabled
+        );
+        (directory, root, old)
+    }
+
+    #[test]
+    fn failed_setup_restarts_the_exact_prior_monitor_when_the_new_one_cannot_start() {
+        let (directory, root, old) = paused_by_setup("setup-a");
+        // The Codex host was rolled back, so the new monitor's files are not in place.
+        std::fs::remove_file(directory.path().join(".hive/install/codex.json")).unwrap();
+        let calls = RefCell::new(Vec::new());
+        let outcome = restore_with(
+            &root,
+            "setup-a",
+            true,
+            true,
+            &|request: &Value, _: Duration| {
+                calls
+                    .borrow_mut()
+                    .push(request["operation"].as_str().unwrap().to_owned());
+                Ok(json!({"registered":true}))
+            },
+            &|_: &PinnedTarget, _: &Configuration| panic!("prior monitor readiness is not awaited"),
+        )
+        .unwrap();
+        assert_eq!(outcome["restored"], "prior", "{outcome}");
+        assert_eq!(outcome["version"], "0.13.0");
+        assert!(outcome["new_monitor_error"].is_string());
+        assert_eq!(calls.into_inner(), ["register", "start"]);
+        let current: Configuration = load(&root, CONFIG).unwrap().unwrap();
+        assert_eq!(current, old);
+        assert_eq!(last_restore(root.requested_path())["restored"], "prior");
+        // A later update resumes from the restored prior monitor instead of refusing it.
+        let stopped: Value = load(&root, super::super::transition::JOURNAL)
+            .unwrap()
+            .unwrap();
+        assert_eq!(stopped["restore"]["operation_id"], "setup-a");
+    }
+
+    #[test]
+    fn failed_setup_brings_back_the_new_monitor_when_its_files_are_in_place() {
+        let (_directory, root, _old) = paused_by_setup("setup-b");
+        if require_app_safe_control().is_err() {
+            return; // The new monitor needs the Windows desktop control.
+        }
+        let outcome = restore_with(
+            &root,
+            "setup-b",
+            true,
+            true,
+            &|_: &Value, _: Duration| {
+                Ok(json!({"available":true,"app_count":1,"removed":true,"registered":true}))
+            },
+            &|_: &PinnedTarget, _: &Configuration| Ok(json!({"fresh_observations":4})),
+        )
+        .unwrap();
+        assert_eq!(outcome["restored"], "new", "{outcome}");
+        let current: Configuration = load(&root, CONFIG).unwrap().unwrap();
+        assert!(current.enabled);
+        assert_eq!(current.version, env!("HIVE_PACKAGE_VERSION"));
+    }
+
+    #[test]
+    fn failed_setup_never_starts_a_monitor_the_user_turned_off() {
+        let (_directory, root, _old) = paused_by_setup("setup-c");
+        let paused = root.read_required(Path::new(CONFIG), 65536).unwrap();
+        let never = |_: &Value, _: Duration| -> Result<Value, AdapterError> {
+            panic!("a monitor the user turned off must not be started")
+        };
+        let not_ready = |_: &PinnedTarget, _: &Configuration| -> Result<Value, AdapterError> {
+            panic!("no readiness check for a monitor that stays off")
+        };
+        // The confirmed answers turn monitoring off.
+        let outcome = restore_with(&root, "setup-c", false, true, &never, &not_ready).unwrap();
+        assert_eq!(outcome["state"], "kept-off");
+        assert_eq!(outcome["restored"], false);
+        // The saved settings file turns monitoring off even when the answers did not say so.
+        let policy = hive_core::preferences::UsageProtection {
+            enforcement_enabled: false,
+            ..Default::default()
+        };
+        let mut guard = serde_json::to_value(policy).unwrap();
+        guard["stop_remaining_percent"] = json!(20);
+        guard["popup_enabled"] = json!(false);
+        let settings = json!({"schema_version":2,"interface_language":"en","wiki":{"language":"ko"},
+            "profile":{"contexts":["non-developer"]},"persona":{"id":"balanced"},
+            "selected_hosts":["codex"],"skills":{"mode":"all"},"usage_guard":guard});
+        let path = root.requested_path().join(".hive/config/user-setup.yml");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, serde_json::to_vec(&settings).unwrap()).unwrap();
+        assert!(policy_disables_monitor(&root).unwrap());
+        let outcome = restore_with(&root, "setup-c", true, true, &never, &not_ready).unwrap();
+        assert_eq!(outcome["state"], "kept-off");
+        assert_eq!(
+            root.read_required(Path::new(CONFIG), 65536).unwrap(),
+            paused
+        );
+    }
+
+    #[test]
+    fn restore_ignores_a_monitor_another_operation_paused() {
+        let (_directory, root, _old) = paused_by_setup("setup-d");
+        let outcome = restore_with(
+            &root,
+            "another-setup",
+            true,
+            true,
+            &|_: &Value, _: Duration| -> Result<Value, AdapterError> {
+                panic!("a foreign stop is never restarted")
+            },
+            &|_: &PinnedTarget, _: &Configuration| -> Result<Value, AdapterError> {
+                panic!("no readiness check")
+            },
+        )
+        .unwrap();
+        assert_eq!(outcome["state"], "not-stopped-by-this-update");
+        assert!(last_restore(root.requested_path()).is_null());
+    }
+
+    #[test]
+    fn failed_prior_start_keeps_the_paused_record_resumable() {
+        let (directory, root, _old) = paused_by_setup("setup-e");
+        std::fs::remove_file(directory.path().join(".hive/install/codex.json")).unwrap();
+        let paused = root.read_required(Path::new(CONFIG), 65536).unwrap();
+        let outcome = restore_with(
+            &root,
+            "setup-e",
+            true,
+            false,
+            &|_: &Value, _: Duration| Err(error("injected scheduler refusal")),
+            &|_: &PinnedTarget, _: &Configuration| -> Result<Value, AdapterError> {
+                panic!("no readiness check")
+            },
+        )
+        .unwrap();
+        assert_eq!(outcome["state"], "stopped");
+        assert_eq!(outcome["restored"], false);
+        assert_eq!(
+            root.read_required(Path::new(CONFIG), 65536).unwrap(),
+            paused
+        );
     }
 }

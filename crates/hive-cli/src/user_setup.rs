@@ -1628,6 +1628,9 @@ fn execute(arguments: &Arguments) -> Result<ActionResult, SetupError> {
 #[derive(Clone, Copy)]
 enum SetupBase<'a> {
     Current,
+    /// Post-apply validation in the same operation. The listed hosts were already isolated
+    /// as unverified by that apply (OV170-068), so their failed validation is not new.
+    AfterApply(&'a [SelectedHost]),
     Expected(Option<&'a [u8]>),
     Bound {
         expected: Option<&'a [u8]>,
@@ -1650,7 +1653,7 @@ fn execute_answers(
     .map_err(SetupError::Conflict)?;
     let expected = match expected_config {
         SetupBase::Expected(expected) | SetupBase::Bound { expected, .. } => Some(expected),
-        SetupBase::Current => None,
+        SetupBase::Current | SetupBase::AfterApply(_) => None,
     };
     if expected.is_some_and(|expected| expected != existing.as_deref()) {
         return Err(SetupError::Conflict(
@@ -1697,20 +1700,42 @@ fn execute_answers(
             let projection =
                 plan_user_projection(&arguments.root_cap, &config, &resolved_skills, &desired)?;
             let mut changed_paths = projection.changed_paths;
+            let mut unverified_hosts = Vec::new();
             for host in &config.selected_hosts {
-                let result = super::user_install::preview_configured_host(
+                match super::user_install::preview_configured_host(
                     &arguments.user_root,
                     *host,
                     &config,
                     &resolved_skills,
-                )
-                .map_err(|error| {
-                    SetupError::Verification(format!(
-                        "{} host preview failed after user setup validation: {error}",
-                        host.as_str()
-                    ))
-                })?;
-                changed_paths.extend(result.changed_paths);
+                ) {
+                    Ok(result) => changed_paths.extend(result.changed_paths),
+                    // OV170-068: a preview changes nothing, so an unusable host without an
+                    // open transaction is previewed as unverified instead of failing.
+                    Err(error)
+                        if super::user_install::configured_host_has_open_transaction(
+                            &arguments.user_root,
+                            *host,
+                        ) == Ok(false) =>
+                    {
+                        unverified_hosts
+                            .push((*host, host_failure_reason(&arguments.user_root, &error)));
+                    }
+                    Err(error) => {
+                        return Err(SetupError::Verification(format!(
+                            "{} host preview failed after user setup validation: {error}",
+                            host.as_str()
+                        )));
+                    }
+                }
+            }
+            if !config.selected_hosts.is_empty()
+                && unverified_hosts.len() == config.selected_hosts.len()
+            {
+                let (host, reason) = &unverified_hosts[0];
+                return Err(SetupError::Verification(format!(
+                    "{} host preview failed after user setup validation: {reason}",
+                    host.as_str()
+                )));
             }
             if changed {
                 changed_paths.push(USER_SETUP_RELATIVE.to_owned());
@@ -1732,6 +1757,7 @@ fn execute_answers(
             if let Some(data) = result.data.as_mut() {
                 data["host_deactivations"] = json!(deactivations);
             }
+            mark_unverified_hosts(&mut result, &unverified_hosts);
             Ok(result)
         }
         SetupMode::Validate => {
@@ -1751,7 +1777,11 @@ fn execute_answers(
                 ));
             }
             validate_user_projection(&arguments.root_cap, &config, &resolved_skills, &installed)?;
-            let mut unresponsive_hosts = Vec::new();
+            let isolated = match expected_config {
+                SetupBase::AfterApply(hosts) => hosts,
+                _ => &[],
+            };
+            let mut unverified_hosts = Vec::new();
             for host in &config.selected_hosts {
                 match super::user_install::validate_configured_host(
                     &arguments.user_root,
@@ -1761,9 +1791,15 @@ fn execute_answers(
                 ) {
                     Ok(_) => {}
                     Err(error)
-                        if skippable_unresponsive_host(&arguments.user_root, *host, &error) =>
+                        if skippable_unresponsive_host(&arguments.user_root, *host, &error)
+                            || (isolated.contains(host)
+                                && super::user_install::configured_host_has_open_transaction(
+                                    &arguments.user_root,
+                                    *host,
+                                ) == Ok(false)) =>
                     {
-                        unresponsive_hosts.push(*host);
+                        unverified_hosts
+                            .push((*host, host_failure_reason(&arguments.user_root, &error)));
                     }
                     Err(error) => {
                         return Err(SetupError::Verification(format!(
@@ -1785,14 +1821,15 @@ fn execute_answers(
                 &desired,
                 &[],
             );
-            mark_unresponsive_hosts(&mut result, &unresponsive_hosts);
+            mark_unverified_hosts(&mut result, &unverified_hosts);
             Ok(result)
         }
         SetupMode::Apply => {
             let projection = AppliedProjection::default();
             let mut host_changed_paths = Vec::new();
             let mut activated_hosts = Vec::new();
-            let mut unresponsive_hosts = Vec::new();
+            let mut unverified_hosts = Vec::new();
+            let mut apply_failed = false;
             for host in &config.selected_hosts {
                 if matches!(expected_config, SetupBase::Bound { .. }) {
                     match super::user_install::validate_configured_host(
@@ -1805,7 +1842,8 @@ fn execute_answers(
                         Err(error)
                             if skippable_unresponsive_host(&arguments.user_root, *host, &error) =>
                         {
-                            unresponsive_hosts.push(*host);
+                            unverified_hosts
+                                .push((*host, host_failure_reason(&arguments.user_root, &error)));
                             continue;
                         }
                         Err(_) => {}
@@ -1821,32 +1859,44 @@ fn execute_answers(
                         host_changed_paths.extend(result.changed_paths);
                         activated_hosts.push(*host);
                     }
-                    Err(primary)
-                        if skippable_unresponsive_host(&arguments.user_root, *host, &primary) =>
-                    {
-                        unresponsive_hosts.push(*host);
-                    }
-                    Err(primary) => {
-                        let host_rollback =
-                            rollback_activated_hosts(&arguments.user_root, &activated_hosts);
-                        let projection_rollback =
-                            rollback_user_projection(&arguments.root_cap, &projection);
-                        if let Err(rollback) = host_rollback {
-                            return Err(SetupError::Conflict(format!(
-                                "host activation failed ({primary}); prior host rollback also failed ({rollback})"
+                    Err(primary) => match isolate_failed_host(&arguments.user_root, *host) {
+                        // OV170-068: this host is back where it was; finish the others.
+                        Ok(()) => {
+                            apply_failed = true;
+                            unverified_hosts
+                                .push((*host, host_failure_reason(&arguments.user_root, &primary)));
+                        }
+                        Err(risk) => {
+                            let host_rollback =
+                                rollback_activated_hosts(&arguments.user_root, &activated_hosts);
+                            let projection_rollback =
+                                rollback_user_projection(&arguments.root_cap, &projection);
+                            if let Err(rollback) = host_rollback {
+                                return Err(SetupError::Conflict(format!(
+                                    "host activation failed ({primary}; {risk}); prior host rollback also failed ({rollback})"
+                                )));
+                            }
+                            if let Err(rollback) = projection_rollback {
+                                return Err(SetupError::Conflict(format!(
+                                    "host activation failed ({primary}; {risk}); user projection rollback also failed ({rollback})"
+                                )));
+                            }
+                            return Err(SetupError::Verification(format!(
+                                "{} host activation failed after user setup validation: {primary}; {risk}",
+                                host.as_str()
                             )));
                         }
-                        if let Err(rollback) = projection_rollback {
-                            return Err(SetupError::Conflict(format!(
-                                "host activation failed ({primary}); user projection rollback also failed ({rollback})"
-                            )));
-                        }
-                        return Err(SetupError::Verification(format!(
-                            "{} host activation failed after user setup validation: {primary}",
-                            host.as_str()
-                        )));
-                    }
+                    },
                 }
+            }
+            if apply_failed && unverified_hosts.len() == config.selected_hosts.len() {
+                // Nothing to isolate from: no selected host is usable, so the update did not
+                // complete. Every host is already back where it was.
+                let (host, reason) = &unverified_hosts[0];
+                return Err(SetupError::Verification(format!(
+                    "no selected host could be updated; {} host activation failed after user setup validation: {reason}",
+                    host.as_str()
+                )));
             }
             let projection = apply_setup_projection(
                 arguments,
@@ -1934,7 +1984,7 @@ fn execute_answers(
                 &desired,
                 &projection.reports,
             );
-            mark_unresponsive_hosts(&mut result, &unresponsive_hosts);
+            mark_unverified_hosts(&mut result, &unverified_hosts);
             Ok(result)
         }
     }
@@ -1947,25 +1997,129 @@ fn skippable_unresponsive_host(user_root: &Path, host: SelectedHost, message: &s
         && super::user_install::configured_host_has_open_transaction(user_root, host) == Ok(false)
 }
 
-fn mark_unresponsive_hosts(result: &mut ActionResult, hosts: &[SelectedHost]) {
+/// OV170-068: decide whether one failed host can stay behind as unverified.
+///
+/// A failed host apply already rolls itself back and closes its transaction. Only a host whose
+/// own transaction is still open is recovered, through that journal. A host without an open
+/// transaction is never "recovered": recovery would restore its last backup and could remove
+/// the user's earlier working install. `Err` means a real data risk that fails the setup.
+fn isolate_failed_host(user_root: &Path, host: SelectedHost) -> Result<(), String> {
+    isolate_failed_host_using(
+        host,
+        || super::user_install::configured_host_has_open_transaction(user_root, host),
+        || super::user_install::recover_configured_host(user_root, host).map(|_| ()),
+    )
+}
+
+fn isolate_failed_host_using(
+    host: SelectedHost,
+    mut open_transaction: impl FnMut() -> Result<bool, String>,
+    recover: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let name = host.as_str();
+    match open_transaction() {
+        Ok(false) => return Ok(()),
+        Ok(true) => {}
+        Err(error) => return Err(format!("{name} transaction state is unreadable: {error}")),
+    }
+    recover().map_err(|error| format!("{name} recovery also failed: {error}"))?;
+    match open_transaction() {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(format!("{name} transaction stays open after recovery")),
+        Err(error) => Err(format!(
+            "{name} transaction state is unreadable after recovery: {error}"
+        )),
+    }
+}
+
+/// A short, single-line reason for one unverified host. The host error already avoids
+/// secrets; the user root is replaced so the report names no local path.
+fn host_failure_reason(user_root: &Path, error: &str) -> String {
+    const LIMIT: usize = 240;
+    if super::user_install::is_unresponsive_host_probe(error) {
+        return "its read-only state check gave no readable answer in time".to_owned();
+    }
+    let root = user_root.display().to_string();
+    let mut reason = error.lines().next().unwrap_or_default().trim().to_owned();
+    for spelling in [root.clone(), root.replace('\\', "/")] {
+        if !spelling.is_empty() {
+            reason = reason.replace(&spelling, "<user-root>");
+        }
+    }
+    if reason.len() > LIMIT {
+        let mut end = LIMIT;
+        while !reason.is_char_boundary(end) {
+            end -= 1;
+        }
+        reason.truncate(end);
+        reason.push_str("...");
+    }
+    if reason.is_empty() {
+        "its update or check failed".to_owned()
+    } else {
+        reason
+    }
+}
+
+fn unverified_warning(names: &str) -> String {
+    format!("; {names} could not be updated or checked in this run and stays unverified")
+}
+
+/// Add or merge unverified hosts while keeping exactly one warning in the message.
+pub(crate) fn mark_unverified_hosts(result: &mut ActionResult, hosts: &[(SelectedHost, String)]) {
     if hosts.is_empty() {
         return;
     }
-    let names = hosts
+    let mut merged = unverified_hosts(result);
+    let previous = merged
         .iter()
-        .map(|host| host.as_str())
+        .map(|(host, _)| host.as_str())
         .collect::<Vec<_>>()
         .join(", ");
-    result.message = format!(
-        "{}; {names} did not give a readable answer to its state check in time and stays unverified",
-        result.message
-    );
+    for (host, reason) in hosts {
+        if !merged.iter().any(|(known, _)| known == host) {
+            merged.push((*host, reason.clone()));
+        }
+    }
+    if !previous.is_empty() {
+        if let Some(base) = result.message.strip_suffix(&unverified_warning(&previous)) {
+            result.message = base.to_owned();
+        }
+    }
+    let names = merged
+        .iter()
+        .map(|(host, _)| host.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    result.message = format!("{}{}", result.message, unverified_warning(&names));
     result.next_action = Some(format!(
         "when {names} answers its state check again, run `hive update` once more to verify it"
     ));
-    if let Some(data) = result.data.as_mut() {
-        data["unverified_hosts"] = json!(hosts);
-    }
+    let data = result.data.get_or_insert_with(|| json!({}));
+    data["unverified_hosts"] = json!(merged.iter().map(|(host, _)| *host).collect::<Vec<_>>());
+    data["unverified_reasons"] = json!(merged
+        .iter()
+        .map(|(host, reason)| (host.as_str().to_owned(), json!(reason)))
+        .collect::<serde_json::Map<_, _>>());
+}
+
+/// The hosts a setup result reports as unverified, with their reasons.
+pub(crate) fn unverified_hosts(result: &ActionResult) -> Vec<(SelectedHost, String)> {
+    let Some(data) = result.data.as_ref() else {
+        return Vec::new();
+    };
+    let hosts: Vec<SelectedHost> =
+        serde_json::from_value(data["unverified_hosts"].clone()).unwrap_or_default();
+    hosts
+        .into_iter()
+        .map(|host| {
+            let reason = data["unverified_reasons"][host.as_str()]
+                .as_str()
+                .unwrap_or("its update or check failed")
+                .to_owned();
+            (host, reason)
+        })
+        .collect()
 }
 
 fn apply_setup_projection(
@@ -4463,9 +4617,8 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn unresponsive_hosts_are_reported_as_unverified_once() {
-        let mut result = ActionResult {
+    fn completed_setup() -> ActionResult {
+        ActionResult {
             schema_version: 1,
             action: "SetupHiveUser",
             status: "success",
@@ -4476,21 +4629,121 @@ mod tests {
             evidence: Vec::new(),
             next_action: None,
             data: Some(json!({ "setup_state": "operational" })),
-        };
-        mark_unresponsive_hosts(&mut result, &[]);
+        }
+    }
+
+    #[test]
+    fn unresponsive_hosts_are_reported_as_unverified_once() {
+        let mut result = completed_setup();
+        mark_unverified_hosts(&mut result, &[]);
         assert_eq!(result.code, "hive.user-setup-complete");
         assert!(result.next_action.is_none());
-        mark_unresponsive_hosts(&mut result, &[SelectedHost::Codex]);
+        mark_unverified_hosts(&mut result, &[(SelectedHost::Codex, "slow".to_owned())]);
         assert_eq!(result.status, "success");
         assert_eq!(result.exit_code, 0);
         assert_eq!(result.code, "hive.user-setup-complete");
-        assert!(result.message.contains("codex did not give a readable answer"));
+        assert!(result
+            .message
+            .contains("codex could not be updated or checked"));
         assert!(result
             .next_action
             .as_deref()
             .unwrap()
             .contains("hive update"));
-        assert_eq!(result.data.unwrap()["unverified_hosts"], json!(["codex"]));
+        let data = result.data.clone().unwrap();
+        assert_eq!(data["unverified_hosts"], json!(["codex"]));
+        assert_eq!(data["unverified_reasons"], json!({"codex": "slow"}));
+        // A later validation of the same run merges hosts and keeps exactly one warning.
+        mark_unverified_hosts(
+            &mut result,
+            &[
+                (SelectedHost::Codex, "again".to_owned()),
+                (SelectedHost::Antigravity, "changed output".to_owned()),
+            ],
+        );
+        assert_eq!(result.message.matches("stays unverified").count(), 1);
+        assert!(result
+            .message
+            .starts_with("user setup completed; codex, antigravity could not"));
+        let data = result.data.unwrap();
+        assert_eq!(data["unverified_hosts"], json!(["codex", "antigravity"]));
+        assert_eq!(
+            data["unverified_reasons"],
+            json!({"codex": "slow", "antigravity": "changed output"})
+        );
+    }
+
+    #[test]
+    fn a_failed_host_without_an_open_transaction_is_isolated_without_recovery() {
+        // A closed transaction means the host apply already rolled itself back. Recovery
+        // would restore its last backup and could remove the earlier working install.
+        assert_eq!(
+            isolate_failed_host_using(
+                SelectedHost::Antigravity,
+                || Ok(false),
+                || panic!("a host without an open transaction must not be recovered"),
+            ),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn a_failed_host_with_an_open_transaction_is_recovered_then_isolated() {
+        let mut open = true;
+        let recovered = std::cell::Cell::new(false);
+        let outcome = isolate_failed_host_using(
+            SelectedHost::Codex,
+            || Ok(std::mem::replace(&mut open, false)),
+            || {
+                recovered.set(true);
+                Ok(())
+            },
+        );
+        assert_eq!(outcome, Ok(()));
+        assert!(recovered.get());
+    }
+
+    #[test]
+    fn a_failed_host_recovery_or_a_still_open_transaction_is_a_data_risk() {
+        let failed = isolate_failed_host_using(
+            SelectedHost::Codex,
+            || Ok(true),
+            || Err("backup manifest is missing".to_owned()),
+        )
+        .unwrap_err();
+        assert!(failed.contains("codex recovery also failed: backup manifest is missing"));
+        let open =
+            isolate_failed_host_using(SelectedHost::Claude, || Ok(true), || Ok(())).unwrap_err();
+        assert!(open.contains("claude transaction stays open after recovery"));
+        let unreadable = isolate_failed_host_using(
+            SelectedHost::Antigravity,
+            || Err("journal is malformed".to_owned()),
+            || panic!("unreadable state must not be recovered"),
+        )
+        .unwrap_err();
+        assert!(unreadable.contains("antigravity transaction state is unreadable"));
+    }
+
+    #[test]
+    fn host_failure_reasons_are_short_single_line_and_name_no_user_root() {
+        let root = Path::new(if cfg!(windows) {
+            r"C:\Users\someone"
+        } else {
+            "/home/someone"
+        });
+        let error = format!(
+            "Antigravity plugin list changed at {}/.gemini\nsecond line",
+            root.display()
+        );
+        let reason = host_failure_reason(root, &error);
+        assert!(!reason.contains("someone"), "{reason}");
+        assert!(reason.contains("<user-root>"));
+        assert!(!reason.contains('\n'));
+        assert_eq!(
+            host_failure_reason(root, UNRESPONSIVE_CODEX),
+            "its read-only state check gave no readable answer in time"
+        );
+        assert!(host_failure_reason(root, &"x".repeat(1000)).len() <= 243);
     }
 
     fn valid_config() -> UserSetupConfig {
