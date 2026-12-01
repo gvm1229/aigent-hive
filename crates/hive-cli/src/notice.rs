@@ -163,6 +163,26 @@ pub(crate) fn actor_for(family: &str) -> Option<&'static str> {
         .map(|god| god.display_name)
 }
 
+/// A god's role in the interface language, from `harness/gods.toml` (OV170-070). The god
+/// Skill descriptions use the same phrase, so the notice and the Skills cannot drift apart.
+pub(crate) fn role_of(actor: &str, ko: bool) -> Option<&'static str> {
+    hive_core::gods::GODS
+        .iter()
+        .find(|god| god.display_name == actor)
+        .map(|god| if ko { god.summary_ko } else { god.summary_en })
+}
+
+/// Puts the god's role on its own `> ` line right after the first line of a notice.
+fn with_role(text: String, role: Option<&str>) -> String {
+    let Some(role) = role else {
+        return text;
+    };
+    match text.split_once('\n') {
+        Some((first, rest)) => format!("{first}\n> {role}\n{rest}"),
+        None => format!("{text}\n> {role}"),
+    }
+}
+
 fn kind_label(kind: &str, ko: bool) -> &str {
     match (kind, ko) {
         ("decision", true) => "결정",
@@ -345,10 +365,24 @@ pub(crate) fn json_line(
     if let Some(text) = render(&value, crate::human_output::language()) {
         // The exact text a session copies into its final response (OV170-035). For file
         // actions the path list stays in `changed_paths`; the notice keeps its first and
-        // last lines so large update results stay inside their output budget.
-        let text = match (repeats_paths, text.lines().next(), text.lines().last()) {
-            (true, Some(first), Some(last)) if first != last => format!("{first}\n{last}"),
-            _ => text,
+        // last lines (and the god's role line) so large update results stay inside their
+        // output budget.
+        let text = if repeats_paths {
+            let lines: Vec<&str> = text.lines().collect();
+            let keep = if lines.get(1).is_some_and(|line| line.starts_with("> ")) {
+                2
+            } else {
+                1
+            };
+            if lines.len() > keep {
+                let mut kept = lines[..keep].to_vec();
+                kept.push(lines[lines.len() - 1]);
+                kept.join("\n")
+            } else {
+                text
+            }
+        } else {
+            text
         };
         extra["notice_markdown"] = json!(markdown(&text));
         extra["notice"] = json!(text);
@@ -363,28 +397,33 @@ pub(crate) fn json_line(
 
 /// The notice as a Markdown block a session pastes unchanged, never inside a code fence
 /// (OV170-069). Separators set it apart from the rest of the reply. A god's call is a level-one
-/// heading on its own line and the summary after it a level-two heading (maintainer choice);
-/// Hive's own notices keep one line with the call in bold. Item lines stay a list and the
+/// heading on its own line, the god's role a `> ` quote line under it (OV170-070), and the
+/// summary a level-two heading (maintainer choice); Hive's own notices keep one line with the
+/// call in bold. Item lines stay a list and the
 /// result line is its own paragraph. Words, counts and order are exactly those of the plain
 /// notice; only Markdown punctuation is escaped. The Claude mod in
 /// `harness/plugins/aigent-hive/hooks/notices.tsx` recognizes this exact shape.
 pub(crate) fn markdown(text: &str) -> String {
-    let mut lines = text.lines();
+    let mut lines = text.lines().peekable();
     let first = lines.next().unwrap_or_default();
     let (called, rest) = match first.split_once(" · ") {
         Some((called, rest)) => (called, Some(rest)),
         None => (first, None),
     };
     let god = !called.starts_with("Hive ");
-    let mut blocks = match (god, rest) {
-        (true, Some(rest)) => vec![
-            format!("# {}", heading(called)),
-            format!("## {}", heading(rest)),
-        ],
-        (true, None) => vec![format!("# {}", heading(called))],
+    let mut blocks = Vec::new();
+    if god {
+        blocks.push(format!("# {}", heading(called)));
+        if let Some(role) = lines.next_if(|line| line.starts_with("> ")) {
+            blocks.push(format!("> {}", escape(&role[2..])));
+        }
+    }
+    blocks.extend(match (god, rest) {
+        (true, Some(rest)) => vec![format!("## {}", heading(rest))],
+        (true, None) => vec![],
         (false, Some(rest)) => vec![format!("**{}** · {}", escape(called), escape(rest))],
         (false, None) => vec![format!("**{}**", escape(called))],
-    };
+    });
     let mut list: Vec<String> = Vec::new();
     for line in lines {
         if let Some(item) = line.strip_prefix("- ") {
@@ -462,6 +501,7 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage) -> Option<Strin
         .filter_map(Item::from_value)
         .collect();
     let actor = value["actor"].as_str().unwrap_or("Hive");
+    let role = role_of(actor, ko);
     let called = if ko {
         format!("{actor} 호출")
     } else {
@@ -491,7 +531,7 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage) -> Option<Strin
             }
             .expect("formatting a String");
         }
-        return Some(line);
+        return Some(with_role(line, role));
     }
     let operation = match versions {
         (Some(from), Some(to)) if action == "SyncProjectHarness" => {
@@ -536,7 +576,7 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage) -> Option<Strin
     }
     write!(out, "\n{} {}", pick(("결과:", "Result:")), parts.join(", "))
         .expect("formatting a String");
-    Some(out)
+    Some(with_role(out, role))
 }
 
 /// One line per shown item; skipped and failed items carry their reason.
@@ -609,6 +649,7 @@ mod tests {
         assert_eq!(
             render(&value, InterfaceLanguage::Ko).unwrap(),
             "Apollon 호출 · 지식 기록 3개\n\
+             > Hive 지식을 저장·검색·관리하고 다른 컴퓨터로 이전\n\
              - [결정] hive/setup: Hive가 없는 프로젝트에는 .hive/를 만들지 않음\n\
              - [선호] hive/update: 전역 Hive만 업데이트하면 프로젝트가 따라옴\n\
              - [결정] hive/update: .hive/project.toml·.hive/project.lock 형식\n\
@@ -629,11 +670,11 @@ mod tests {
         decorate(&mut value, "knowledge");
         assert_eq!(
             render(&value, InterfaceLanguage::Ko).unwrap(),
-            "Apollon 호출 · 기록할 새 지식 없음(같은 내용 3개 이미 있음)"
+            "Apollon 호출 · 기록할 새 지식 없음(같은 내용 3개 이미 있음)\n> Hive 지식을 저장·검색·관리하고 다른 컴퓨터로 이전"
         );
         assert_eq!(
             render(&value, InterfaceLanguage::En).unwrap(),
-            "Apollon called · no new knowledge to record (3 already present)"
+            "Apollon called · no new knowledge to record (3 already present)\n> Saves, searches and maintains Hive knowledge and moves it to another computer."
         );
     }
 
@@ -649,7 +690,7 @@ mod tests {
         decorate(&mut value, "storage");
         assert_eq!(
             render(&value, InterfaceLanguage::Ko).unwrap(),
-            "Hades 호출 · 오래된 파일 삭제 3개\n- docs/plan/00.md\n- docs/plan/02.md\n\
+            "Hades 호출 · 오래된 파일 삭제 3개\n> Hive 저장 공간을 측정하고 정리할 파일을 미리 보여 줌\n- docs/plan/00.md\n- docs/plan/02.md\n\
              - docs/plan/03.md (건너뜀: in use)\n결과: 삭제 2, 건너뜀 1"
         );
     }
@@ -666,7 +707,7 @@ mod tests {
         decorate(&mut value, "prune");
         assert_eq!(
             render(&value, InterfaceLanguage::Ko).unwrap(),
-            "Hades 호출 · 삭제 예정 1개\n- a.exe\n결과: 삭제 예정 1, 건너뜀 0"
+            "Hades 호출 · 삭제 예정 1개\n> Hive 저장 공간을 측정하고 정리할 파일을 미리 보여 줌\n- a.exe\n결과: 삭제 예정 1, 건너뜀 0"
         );
     }
 
@@ -677,7 +718,7 @@ mod tests {
         let mut value = result("UpdateProjectHarness", json!({}), &refs);
         decorate(&mut value, "project");
         let text = render(&value, InterfaceLanguage::En).unwrap();
-        assert!(text.starts_with("Eileithyia called · change files: 12\n- f0.md"));
+        assert!(text.starts_with("Eileithyia called · change files: 12\n> Sets up Hive for the user or a project and installs Hive updates.\n- f0.md"));
         assert!(text.contains("\n- f9.md\n- and 2 more (full list: rerun with --output json)\n"));
         assert!(!text.contains("f10.md"));
         assert!(text.ends_with("Result: changed 12, skipped 0"));
@@ -758,14 +799,53 @@ mod tests {
     }
 
     #[test]
+    fn god_notices_state_the_role_from_gods_toml_and_hive_notices_do_not() {
+        for god in hive_core::gods::GODS {
+            for ko in [true, false] {
+                let role = role_of(god.display_name, ko).unwrap();
+                let description = if ko {
+                    god.description_ko
+                } else {
+                    god.description_en
+                };
+                assert!(
+                    !role.is_empty() && description.contains(role),
+                    "{}",
+                    god.name
+                );
+            }
+        }
+        assert_eq!(role_of("Hive", true), None);
+        let mut value = result("UpdateProjectHarness", json!({}), &["a.md"]);
+        value["items"] = json!([{"target": "a.md", "outcome": "done"}]);
+        let text = render(&value, InterfaceLanguage::Ko).unwrap();
+        assert!(!text.contains("\n> "), "{text}");
+        let line = json_line(
+            &result("UpdateProjectHarness", json!({}), &["a.md", "b.md"]),
+            "project",
+        )
+        .unwrap();
+        let parsed: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(
+            parsed["notice"],
+            "Eileithyia called · change files: 2\n> Sets up Hive for the user or a project and installs Hive updates.\nResult: changed 2, skipped 0"
+        );
+        assert_eq!(
+            parsed["notice_markdown"],
+            "---\n\n# Eileithyia called\n\n> Sets up Hive for the user or a project and installs Hive updates.\n\n## change files: 2\n\nResult: changed 2, skipped 0\n\n---"
+        );
+    }
+
+    #[test]
     fn markdown_notice_is_a_separated_block_with_the_same_words() {
         let plain = "Apollon 호출 · 지식 기록 2개\n\
+                     > Hive 지식을 저장·검색·관리하고 다른 컴퓨터로 이전\n\
                      - [결정] hive/setup: .hive/ 금지\n\
                      - [선호] a_b: *별* <태그> `code_span*` ~/x\n\
                      결과: 새로 기록 2, 같은 내용 있음 0";
         assert_eq!(
             markdown(plain),
-            "---\n\n# Apollon 호출\n\n## 지식 기록 2개\n\n\
+            "---\n\n# Apollon 호출\n\n> Hive 지식을 저장·검색·관리하고 다른 컴퓨터로 이전\n\n## 지식 기록 2개\n\n\
              - [결정] hive/setup: .hive/ 금지\n\
              - [선호] a\\_b: \\*별\\* \\<태그> `code_span*` \\~/x\n\n\
              결과: 새로 기록 2, 같은 내용 있음 0\n\n---"

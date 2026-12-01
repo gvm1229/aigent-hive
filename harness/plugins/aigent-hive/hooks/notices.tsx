@@ -9,7 +9,8 @@
 // color serves both modes. A notice from Hive itself (no god) takes the color of its content:
 // red with a failed item, yellow with an item skipped for a reason, neutral for a change and
 // dim neutral when nothing changed. Green stays for checks that passed. The god name is always
-// written, so no meaning rests on color alone.
+// written, so no meaning rests on color alone. Under a god's call, a `> ` quote line states the
+// god's role (OV170-070) so a user never has to memorize what each god does.
 // Anything that does not match exactly, a reply still streaming its closing `---`, and text
 // inside a code fence stay as the engine draws them.
 import type { Register } from 'claude-code'
@@ -33,6 +34,8 @@ const HEADER = new RegExp(`^\\*\\*((?:${GODS.join('|')}) (?:호출|called))\\*\\
 /** A god notice head: the call as a level-one heading, its summary as a level-two heading. */
 const GOD_HEADING = new RegExp(`^# ((?:${Object.keys(GOD_COLORS).join('|')}) (?:호출|called))$`)
 const SUMMARY = /^## (.+)$/
+/** The god's role, written by Hive from `harness/gods.toml` as one quote line under the call. */
+const ROLE = /^> (.+)$/
 const FENCE = /^\s{0,3}(```|~~~)/
 const RULE = /^\s{0,3}---\s*$/
 const MAX_LINES = 40
@@ -46,7 +49,7 @@ export const FRAME = 'bold'
 export type Tone = 'plain' | 'quiet' | 'warning' | 'error'
 export type Segment =
   | { kind: 'text'; text: string }
-  | { kind: 'notice'; god: string; called: string; rest: string; body: string; tone: Tone }
+  | { kind: 'notice'; god: string; called: string; role: string; rest: string; body: string; tone: Tone }
 
 /** The border color of a notice: the god's own, or Hive's by what the notice reports. */
 export function colorOf(segment: Extract<Segment, { kind: 'notice' }>): string {
@@ -107,8 +110,8 @@ export function split(text: string): Segment[] {
     }
     flush()
     const body = lines.slice(head.bodyStart, end).join('\n').trim()
-    const { called, rest } = head
-    segments.push({ kind: 'notice', god: called.split(' ')[0] ?? '', called, rest, body, tone: toneOf(body) })
+    const { called, role, rest } = head
+    segments.push({ kind: 'notice', god: called.split(' ')[0] ?? '', called, role, rest, body, tone: toneOf(body) })
     index = end
   }
   flush()
@@ -116,27 +119,37 @@ export function split(text: string): Segment[] {
 }
 
 /** The notice head starting at `at`, with where its body begins; `null` when none is there. */
-function headAt(lines: string[], at: number): { called: string; rest: string; bodyStart: number } | null {
+function headAt(
+  lines: string[],
+  at: number,
+): { called: string; role: string; rest: string; bodyStart: number } | null {
   const god = GOD_HEADING.exec(lines[at] ?? '')
   if (god) {
-    const summary = lines[at + 1] === '' ? SUMMARY.exec(lines[at + 2] ?? '') : null
-    return summary
-      ? { called: god[1] ?? '', rest: summary[1] ?? '', bodyStart: at + 3 }
-      : { called: god[1] ?? '', rest: '', bodyStart: at + 1 }
+    let next = at + 1
+    const after = (pattern: RegExp) => (lines[next] === '' ? pattern.exec(lines[next + 1] ?? '') : null)
+    const role = after(ROLE)
+    if (role) next += 2
+    const summary = after(SUMMARY)
+    if (summary) next += 2
+    return { called: god[1] ?? '', role: role?.[1] ?? '', rest: summary?.[1] ?? '', bodyStart: next }
   }
   const bold = HEADER.exec(lines[at] ?? '')
-  return bold ? { called: bold[1] ?? '', rest: bold[2] ?? '', bodyStart: at + 1 } : null
+  return bold ? { called: bold[1] ?? '', role: '', rest: bold[2] ?? '', bodyStart: at + 1 } : null
 }
 
 /**
  * The head of a notice box. A god's call stands alone as a level-one heading so it is seen
- * first, and the summary (the rest of the first line) follows as a level-two heading on its
- * own line, with an empty line before the list (maintainer choice). Hive's own notices keep
- * one bold line.
+ * first, the god's role follows as a quote line (OV170-070), and the summary (the rest of the
+ * first line) follows as a level-two heading on its own line, with an empty line before the
+ * list (maintainer choice). The quote takes the surface's own quote style, so it follows light
+ * and dark mode. Hive's own notices keep one bold line.
  */
 export function headerOf(segment: Extract<Segment, { kind: 'notice' }>): string {
   if (GOD_COLORS[segment.god]) {
-    return segment.rest ? `# ${segment.called}\n\n## ${segment.rest}` : `# ${segment.called}`
+    const parts = [`# ${segment.called}`]
+    if (segment.role) parts.push(`> ${segment.role}`)
+    if (segment.rest) parts.push(`## ${segment.rest}`)
+    return parts.join('\n\n')
   }
   return segment.rest ? `**${segment.called}** · ${segment.rest}` : `**${segment.called}**`
 }

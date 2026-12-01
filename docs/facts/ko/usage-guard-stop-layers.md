@@ -12,7 +12,7 @@ sources:
   - "repo:crates/hive-cli/src/usage_monitor.rs#sha256:b785696a13ee65dccb05518dbcfba67b68f818420339f249ba0bc76b5b85379b"
   - "repo:crates/hive-cli/src/usage_monitor/state.rs#sha256:3efacf3bad00c70e5d7059c91cfcd215bb00c1bf8d215091541f339e0bc27528"
   - "repo:crates/hive-cli/src/usage_monitor/threshold.rs#sha256:4ede23854a3a77a60ac52d4f015b246e68273be35ee325ef10b20aaa3152e148"
-  - "repo:crates/hive-cli/src/user_directives.rs#sha256:d200b83da8358d83e0bf281ecc071524efb3032074c0b32badf13bd646077a1b"
+  - "repo:crates/hive-cli/src/user_directives.rs#sha256:b958955ae730d94faa19e02f8815ef923683acb87b54e4c6c935fc46ae3c5e43"
   - "repo:docs/archive/facts/usage-guard-before-0.13.2.md#sha256:2932a83938b49c193b67e38ba1400c25d3890070dba480674284dc9e2dee07fa"
   - "repo:docs/research/public-test-0.13.2.md#sha256:138f0f7939a701b13860e9aeaa3c32f85e2723387c4a183d40c5473e7d58435e"
   - "repo:docs/research/stable-release-0.13.1.md#sha256:8bb27b7af203a2a4c6a54dc39aa7fd978075e1fb373e6b6d9617e8550acaef4e"
