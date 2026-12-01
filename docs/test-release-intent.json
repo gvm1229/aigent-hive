@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "product_version": "0.17.0",
-  "package_version": "0.17.0-test.5",
+  "package_version": "0.17.0-test.6",
   "plan_ids": [
     "OV170-001",
     "OV170-002",
@@ -48,7 +48,8 @@
     "OV170-058",
     "OV170-059",
     "OV170-060",
-    "OV170-061"
+    "OV170-061",
+    "OV170-062"
   ],
-  "product_tree_sha256": "sha256:6eb8fe9038e142336bf3bf4507c2eef41a17b0fc86bc1891b5b410bc446d315f"
+  "product_tree_sha256": "sha256:0dc0838a6c787573a59f64918d6538894616966936c7dd8132b4970f35ba8f8f"
 }
