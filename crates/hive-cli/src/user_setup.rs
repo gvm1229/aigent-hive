@@ -1957,11 +1957,11 @@ fn mark_unresponsive_hosts(result: &mut ActionResult, hosts: &[SelectedHost]) {
         .collect::<Vec<_>>()
         .join(", ");
     result.message = format!(
-        "{}; {names} did not answer its state check in time and stays unverified",
+        "{}; {names} did not give a readable answer to its state check in time and stays unverified",
         result.message
     );
     result.next_action = Some(format!(
-        "when {names} answers again, run `hive update` once more to verify it"
+        "when {names} answers its state check again, run `hive update` once more to verify it"
     ));
     if let Some(data) = result.data.as_mut() {
         data["unverified_hosts"] = json!(hosts);
@@ -4426,6 +4426,12 @@ mod tests {
         assert!(!is_unresponsive_host_probe(
             "host state drifted: usage sensor timed out"
         ));
+        assert!(is_unresponsive_host_probe(
+            "antigravity host activation failed after user setup validation: Antigravity plugin state probe returned malformed structured output"
+        ));
+        assert!(!is_unresponsive_host_probe(
+            "Antigravity plugin state probe returned duplicate aigent-hive entries"
+        ));
     }
 
     #[test]
@@ -4478,7 +4484,7 @@ mod tests {
         assert_eq!(result.status, "success");
         assert_eq!(result.exit_code, 0);
         assert_eq!(result.code, "hive.user-setup-complete");
-        assert!(result.message.contains("codex did not answer"));
+        assert!(result.message.contains("codex did not give a readable answer"));
         assert!(result
             .next_action
             .as_deref()

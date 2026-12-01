@@ -143,7 +143,35 @@ pub(super) fn probe_antigravity_state(
             sanitized_command_diagnostic(&command, &output)
         )));
     }
+    if !antigravity_list_is_machine_readable(&output.stdout) {
+        // Antigravity 1.5 prints a human list by default; its `--json` form is the
+        // machine-readable one (OV170-067). 1.2 printed JSON without the flag.
+        let command = ["plugin", "list", "--json"];
+        let output = runner
+            .run(executable, &command, COMMAND_TIMEOUT, COMMAND_OUTPUT_LIMIT)
+            .map_err(|error| {
+                InstallError::Unsupported(format!(
+                    "Antigravity structured state probe `{}` failed: {error}",
+                    command.join(" ")
+                ))
+            })?;
+        if !output.success {
+            return Err(InstallError::Unsupported(format!(
+                "Antigravity structured state probe exited unsuccessfully: {}",
+                sanitized_command_diagnostic(&command, &output)
+            )));
+        }
+        return parse_antigravity_plugin_state(&output.stdout)
+            .map(|plugin| AntigravityHostState { plugin });
+    }
     parse_antigravity_plugin_state(&output.stdout).map(|plugin| AntigravityHostState { plugin })
+}
+
+pub(super) fn antigravity_list_is_machine_readable(bytes: &[u8]) -> bool {
+    std::str::from_utf8(bytes).is_ok_and(|text| {
+        text.trim() == "No imported plugins."
+            || serde_json::from_str::<serde_json::Value>(text).is_ok()
+    })
 }
 
 pub(super) fn parse_antigravity_plugin_state(
@@ -162,6 +190,9 @@ pub(super) fn parse_antigravity_plugin_state(
             "Antigravity plugin state probe returned malformed structured output".to_owned(),
         )
     })?;
+    if let Some(entries) = value.as_array() {
+        return parse_antigravity_installed_plugins(entries);
+    }
     let entries = value
         .get("imports")
         .and_then(serde_json::Value::as_array)
@@ -204,6 +235,51 @@ pub(super) fn parse_antigravity_plugin_state(
             }
         })
         .transpose()
+}
+
+/// Antigravity 1.5 `plugin list --json`: one object per installed plugin with `name`,
+/// `enabled`, `source` and component arrays such as `skills` (OV170-067).
+fn parse_antigravity_installed_plugins(
+    entries: &[serde_json::Value],
+) -> Result<Option<AntigravityPluginState>, InstallError> {
+    let mut matched = entries.iter().filter(|entry| {
+        entry.get("name").and_then(serde_json::Value::as_str) == Some("aigent-hive")
+    });
+    let first = matched.next();
+    if matched.next().is_some() {
+        return Err(InstallError::Verification(
+            "Antigravity plugin state probe returned duplicate aigent-hive entries".to_owned(),
+        ));
+    }
+    let Some(entry) = first else {
+        return Ok(None);
+    };
+    let source = entry.get("source").and_then(serde_json::Value::as_str);
+    let enabled = entry.get("enabled").and_then(serde_json::Value::as_bool);
+    let (Some(source), Some(enabled)) = (source, enabled) else {
+        return Err(InstallError::Verification(
+            "Antigravity aigent-hive plugin state omitted required fields".to_owned(),
+        ));
+    };
+    // A disabled plugin loads nothing, so it reports no components and fails the match.
+    let components = if enabled {
+        ["skills", "agents", "hooks", "mcpServers"]
+            .into_iter()
+            .filter(|key| {
+                entry
+                    .get(*key)
+                    .and_then(serde_json::Value::as_array)
+                    .is_some_and(|items| !items.is_empty())
+            })
+            .map(str::to_owned)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Ok(Some(AntigravityPluginState {
+        source: source.to_owned(),
+        components,
+    }))
 }
 
 pub(super) fn expected_antigravity_plugin_state() -> AntigravityPluginState {
