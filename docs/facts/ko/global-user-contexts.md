@@ -10,7 +10,7 @@ tags: [bootstrap, communication, onboarding]
 aliases: ["사용자 맥락", "사용자 프로필"]
 sources:
   - "repo:README.md#sha256:1931d6cd4aa432347e6b08d9caed505ee5a0c684398a08e4f9c710ed514e79d0"
-  - "repo:crates/hive-cli/src/user_setup.rs#sha256:8cdc12cd7b9a2dbbd018d9ca7764a253c7e9c3263b3d5088000ce49777b6c3d2"
+  - "repo:crates/hive-cli/src/user_setup.rs#sha256:034d79fb981d03ba496e2e85eaa43cce78c0e0d2f5b81d49426a5fb521e05709"
   - "repo:harness/skills/user-setup/SKILL.md#sha256:005f05fa4631834f57fd4e8524e51a839d030e88ad1cf193c831a176fce03848"
   - "repo:harness/user-setup/catalog.yml#sha256:e1827279bb1021ca44a14d543d733b142be8c3a11462893a10405f0d683cf7f0"
   - "repo:schemas/user-setup.schema.json#sha256:9daf0801ce63ac25fa2001997697d4819c1ff54f6658a9399c2d916230a10232"

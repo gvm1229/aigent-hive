@@ -1751,21 +1751,29 @@ fn execute_answers(
                 ));
             }
             validate_user_projection(&arguments.root_cap, &config, &resolved_skills, &installed)?;
+            let mut unresponsive_hosts = Vec::new();
             for host in &config.selected_hosts {
-                super::user_install::validate_configured_host(
+                match super::user_install::validate_configured_host(
                     &arguments.user_root,
                     *host,
                     &config,
                     &resolved_skills,
-                )
-                .map_err(|error| {
-                    SetupError::Verification(format!(
-                        "{} host validation failed: {error}",
-                        host.as_str()
-                    ))
-                })?;
+                ) {
+                    Ok(_) => {}
+                    Err(error)
+                        if skippable_unresponsive_host(&arguments.user_root, *host, &error) =>
+                    {
+                        unresponsive_hosts.push(*host);
+                    }
+                    Err(error) => {
+                        return Err(SetupError::Verification(format!(
+                            "{} host validation failed: {error}",
+                            host.as_str()
+                        )));
+                    }
+                }
             }
-            Ok(success(
+            let mut result = success(
                 arguments,
                 &config,
                 &resolved_skills,
@@ -1776,23 +1784,32 @@ fn execute_answers(
                 answer_bytes,
                 &desired,
                 &[],
-            ))
+            );
+            mark_unresponsive_hosts(&mut result, &unresponsive_hosts);
+            Ok(result)
         }
         SetupMode::Apply => {
             let projection = AppliedProjection::default();
             let mut host_changed_paths = Vec::new();
             let mut activated_hosts = Vec::new();
+            let mut unresponsive_hosts = Vec::new();
             for host in &config.selected_hosts {
-                if matches!(expected_config, SetupBase::Bound { .. })
-                    && super::user_install::validate_configured_host(
+                if matches!(expected_config, SetupBase::Bound { .. }) {
+                    match super::user_install::validate_configured_host(
                         &arguments.user_root,
                         *host,
                         &config,
                         &resolved_skills,
-                    )
-                    .is_ok()
-                {
-                    continue;
+                    ) {
+                        Ok(_) => continue,
+                        Err(error)
+                            if skippable_unresponsive_host(&arguments.user_root, *host, &error) =>
+                        {
+                            unresponsive_hosts.push(*host);
+                            continue;
+                        }
+                        Err(_) => {}
+                    }
                 }
                 match super::user_install::apply_configured_host(
                     &arguments.user_root,
@@ -1803,6 +1820,11 @@ fn execute_answers(
                     Ok(result) => {
                         host_changed_paths.extend(result.changed_paths);
                         activated_hosts.push(*host);
+                    }
+                    Err(primary)
+                        if skippable_unresponsive_host(&arguments.user_root, *host, &primary) =>
+                    {
+                        unresponsive_hosts.push(*host);
                     }
                     Err(primary) => {
                         let host_rollback =
@@ -1900,7 +1922,7 @@ fn execute_answers(
             host_changed_paths.extend(projection.changed_paths);
             host_changed_paths.sort();
             host_changed_paths.dedup();
-            Ok(success(
+            let mut result = success(
                 arguments,
                 &config,
                 &resolved_skills,
@@ -1911,8 +1933,38 @@ fn execute_answers(
                 answer_bytes,
                 &desired,
                 &projection.reports,
-            ))
+            );
+            mark_unresponsive_hosts(&mut result, &unresponsive_hosts);
+            Ok(result)
         }
+    }
+}
+
+/// A host CLI that never answers a read-only probe must not block the other hosts.
+/// Skip it only while it has no open Hive transaction, so nothing of it changed.
+fn skippable_unresponsive_host(user_root: &Path, host: SelectedHost, message: &str) -> bool {
+    super::user_install::is_unresponsive_host_probe(message)
+        && super::user_install::configured_host_has_open_transaction(user_root, host) == Ok(false)
+}
+
+fn mark_unresponsive_hosts(result: &mut ActionResult, hosts: &[SelectedHost]) {
+    if hosts.is_empty() {
+        return;
+    }
+    let names = hosts
+        .iter()
+        .map(|host| host.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    result.message = format!(
+        "{}; {names} did not answer its state check in time and stays unverified",
+        result.message
+    );
+    result.next_action = Some(format!(
+        "when {names} answers again, run `hive update` once more to verify it"
+    ));
+    if let Some(data) = result.data.as_mut() {
+        data["unverified_hosts"] = json!(hosts);
     }
 }
 
@@ -4354,6 +4406,86 @@ pub(crate) fn output_language(arguments: &[String]) -> InterfaceLanguage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const UNRESPONSIVE_CODEX: &str =
+        "Codex structured state probe `plugin list --json` failed: usage sensor timed out";
+
+    #[test]
+    fn only_a_timed_out_read_only_probe_counts_as_an_unresponsive_host() {
+        use super::super::user_install::is_unresponsive_host_probe;
+        assert!(is_unresponsive_host_probe(UNRESPONSIVE_CODEX));
+        assert!(is_unresponsive_host_probe(
+            "codex fixed-argv version probe failed: usage sensor timed out"
+        ));
+        assert!(!is_unresponsive_host_probe(
+            "Codex structured state probe `plugin list --json` failed: usage sensor process failed"
+        ));
+        assert!(!is_unresponsive_host_probe(
+            "Codex structured state probe did not confirm activated aigent-hive state"
+        ));
+        assert!(!is_unresponsive_host_probe(
+            "host state drifted: usage sensor timed out"
+        ));
+    }
+
+    #[test]
+    fn unresponsive_host_is_skipped_only_without_an_open_transaction() {
+        let temporary = tempfile::tempdir().expect("temporary user root");
+        let root = temporary.path();
+        assert!(skippable_unresponsive_host(
+            root,
+            SelectedHost::Codex,
+            UNRESPONSIVE_CODEX
+        ));
+        assert!(!skippable_unresponsive_host(
+            root,
+            SelectedHost::Codex,
+            "Codex structured state probe exited unsuccessfully: argv=`plugin list --json`"
+        ));
+        let journals = root.join(".hive/install-transactions");
+        std::fs::create_dir_all(&journals).unwrap();
+        std::fs::write(journals.join("codex.json"), b"{}").unwrap();
+        assert!(!skippable_unresponsive_host(
+            root,
+            SelectedHost::Codex,
+            UNRESPONSIVE_CODEX
+        ));
+        assert!(skippable_unresponsive_host(
+            root,
+            SelectedHost::Claude,
+            "Claude structured state probe `plugin list --json` failed: usage sensor timed out"
+        ));
+    }
+
+    #[test]
+    fn unresponsive_hosts_are_reported_as_unverified_once() {
+        let mut result = ActionResult {
+            schema_version: 1,
+            action: "SetupHiveUser",
+            status: "success",
+            exit_code: 0,
+            code: "hive.user-setup-complete",
+            message: "user setup completed".to_owned(),
+            changed_paths: Vec::new(),
+            evidence: Vec::new(),
+            next_action: None,
+            data: Some(json!({ "setup_state": "operational" })),
+        };
+        mark_unresponsive_hosts(&mut result, &[]);
+        assert_eq!(result.code, "hive.user-setup-complete");
+        assert!(result.next_action.is_none());
+        mark_unresponsive_hosts(&mut result, &[SelectedHost::Codex]);
+        assert_eq!(result.status, "success");
+        assert_eq!(result.exit_code, 0);
+        assert_eq!(result.code, "hive.user-setup-complete");
+        assert!(result.message.contains("codex did not answer"));
+        assert!(result
+            .next_action
+            .as_deref()
+            .unwrap()
+            .contains("hive update"));
+        assert_eq!(result.data.unwrap()["unverified_hosts"], json!(["codex"]));
+    }
 
     fn valid_config() -> UserSetupConfig {
         parse_and_validate_config(

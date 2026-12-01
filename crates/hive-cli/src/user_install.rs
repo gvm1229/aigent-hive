@@ -1237,6 +1237,37 @@ pub(crate) fn validate_configured_host(
     )
 }
 
+/// True when a host CLI never answered one of Hive's read-only probes.
+///
+/// The caller must also confirm with [`configured_host_has_open_transaction`]
+/// that no host transaction remains, so skipping the host leaves it unchanged.
+pub(crate) fn is_unresponsive_host_probe(message: &str) -> bool {
+    message.ends_with(": usage sensor timed out")
+        && (message.contains(" structured state probe `")
+            || message.contains(" fixed-argv version probe failed"))
+}
+
+pub(crate) fn configured_host_has_open_transaction(
+    user_root: &Path,
+    selected_host: crate::user_setup::SelectedHost,
+) -> Result<bool, String> {
+    let host = match selected_host {
+        crate::user_setup::SelectedHost::Codex => UserHost::Codex,
+        crate::user_setup::SelectedHost::Claude => UserHost::Claude,
+        crate::user_setup::SelectedHost::Antigravity => UserHost::Antigravity,
+    };
+    let (user_root, root_cap) =
+        open_canonical_user_root(user_root).map_err(|error| error.message().to_owned())?;
+    has_open_transaction(&UserArguments {
+        host,
+        mode: UserMode::Validate,
+        user_root,
+        root_cap,
+        setup_override: None,
+    })
+    .map_err(|error| error.message().to_owned())
+}
+
 /// Read no host cache or configuration. Native structured registration and the
 /// authenticated installed source inventory must both verify before delivery.
 pub(crate) fn validated_codex_plugin_files(
