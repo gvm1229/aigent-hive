@@ -215,6 +215,7 @@ pub(super) fn capture(arguments: &CaptureArguments) -> Result<ActionResult, Adap
     let captured = normalize(&input, time.as_secs(), time.as_millis())
         .map_err(|error| AdapterError::Input(format!("Antigravity capture rejected: {error}")))?;
     let relative = path(&captured.session_digest)?;
+    keep_seen_pools(&target, &relative, &input)?;
     let desired = serde_json::to_vec(&captured)
         .map_err(|_| AdapterError::Internal("cannot encode capture".to_owned()))?;
     let changed = super::publish_capture::<Capture>(
@@ -249,6 +250,35 @@ pub(super) fn capture(arguments: &CaptureArguments) -> Result<ActionResult, Adap
             json!({"host_scope":"antigravity","quota_pools":captured.pools.keys().collect::<Vec<_>>(),"raw_input_persisted":false,"periodic_observation_verified":false}),
         ),
     })
+}
+
+fn keep_seen_pools(
+    target: &PinnedTarget,
+    relative: &std::path::Path,
+    input: &Input,
+) -> Result<(), AdapterError> {
+    let snapshot = target.snapshot_bounded(relative, MAX_CONTROL_BYTES)?;
+    if let Some(existing) = snapshot.bytes() {
+        let existing: Capture = serde_json::from_slice(existing)
+            .map_err(|_| AdapterError::Safety("existing usage capture is malformed".to_owned()))?;
+        if drops_a_seen_pool(&existing, input) {
+            return Err(AdapterError::Input(format!(
+                "Antigravity capture rejected: {}",
+                SensorError::WrongWindows
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// A pool this session already reported as used must keep appearing. A plan that lacks a pool
+/// never reports it, so one that vanishes mid-session (for example an exhausted third-party pool
+/// Antigravity starts hiding) must not lift the guard (OV170-065).
+fn drops_a_seen_pool(existing: &Capture, input: &Input) -> bool {
+    existing
+        .pools
+        .keys()
+        .any(|id| !input.quota.contains_key(id))
 }
 
 /// Antigravity calls the status line while a session is still starting, before it has loaded
@@ -395,6 +425,18 @@ mod tests {
         i.quota.remove("3p-weekly");
         let c = normalize(&i, 100, 100_000).expect("one known pool is enough");
         assert_eq!(c.pools.keys().collect::<Vec<_>>(), ["gemini-weekly"]);
+    }
+    #[test]
+    fn a_pool_seen_in_this_session_cannot_vanish() {
+        let seen = normalize(&input(), 100, 100_000).unwrap();
+        let mut later = input();
+        later.quota.remove("3p-weekly");
+        assert!(drops_a_seen_pool(&seen, &later));
+        assert!(!drops_a_seen_pool(&seen, &input()));
+        let mut gemini_only = input();
+        gemini_only.quota.remove("3p-weekly");
+        let first = normalize(&gemini_only, 100, 100_000).unwrap();
+        assert!(!drops_a_seen_pool(&first, &input()));
     }
     #[test]
     fn antigravity_accepts_real_1_5_21_callback() {
