@@ -25,6 +25,8 @@ pub(super) fn incomplete(root: &Path, result: &mut ActionResult) {
     data["steps"] = json!({"settings":"incomplete","harness":"unverified","monitor":"unverified"});
     data["effective_usage_policy"] = Value::Null;
     data["monitor_state"] = crate::usage_monitor::setup_status(root);
+    // OV170-068: what the failed update did to bring a paused monitor back.
+    data["monitor_restore"] = crate::usage_monitor::last_setup_restore(root);
     data["resume_command"] = json!(result.next_action);
 }
 
@@ -93,6 +95,8 @@ pub(super) fn complete(
                     | "settings_draft_preserved"
                     | "monitor_transition"
                     | "monitor_activation"
+                    | "unverified_hosts"
+                    | "unverified_reasons"
             )
         });
     }

@@ -125,6 +125,52 @@ jobs:
             --package-version "$PACKAGE_VERSION" \
             --output json
 
+  real-host-clients:
+    # OV170-068: fake hosts never see real CLI changes (Codex hang, Antigravity 1.5 output).
+    # Install the current real host CLIs, never sign in, and require that a host problem ends
+    # as an unverified host instead of a failed install. Antigravity has no non-interactive
+    # CLI installer for CI runners, so it is reported as not installed here.
+    name: Real host CLI check (no sign-in)
+    needs: test-release-gate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: stable
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "24"
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+      - name: Install the current real host CLIs without credentials
+        run: |
+          npm install --global @anthropic-ai/claude-code @openai/codex
+          claude --version || true
+          codex --version || true
+      - name: Install the candidate into a throwaway root with the real host CLIs
+        run: |
+          cargo build --locked --bin hive
+          python scripts/qualify-real-host-clients.py \
+            --candidate target/debug/hive \
+            --work "$RUNNER_TEMP/real-host-clients" \
+            --hosts claude,codex,antigravity > real-host-clients.json
+          python - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          report = json.load(open("real-host-clients.json", encoding="utf-8"))
+          print("### Real host CLI check")
+          print(f"- fresh install: {report['fresh_install']['result']}")
+          for host, entry in report["hosts"].items():
+              print(f"- {host} ({entry.get('version')}): {entry['result']} {entry.get('reason', '')}")
+          EOF
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: real-host-clients-report
+          path: real-host-clients.json
+          if-no-files-found: warn
+
   predecessor-recovery:
     name: Every public stable predecessor recovery
     needs: test-release-gate
@@ -520,7 +566,7 @@ jobs:
 
   npm-umbrella:
     name: npm umbrella and direct installers
-    needs: [unix, windows]
+    needs: [unix, windows, real-host-clients]
     runs-on: ubuntu-24.04
     env:
       PRODUCT_VERSION: ${{ inputs.product_version }}

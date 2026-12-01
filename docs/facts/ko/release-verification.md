@@ -10,7 +10,7 @@ tags: [release, security, verification]
 aliases: ["Release integrity"]
 sources:
   - "repo:.agents/directives/references/documentation-verification.md#sha256:310146e429ce94f0c091b4514d9bf2d900779205d52831dc10bc03d1ed72b281"
-  - "repo:.agents/directives/references/release-qualification.md#sha256:ce63e6a8c57154dde207fae18979e7d3870d95be566e7cc730e1ca03ca7b2682"
+  - "repo:.agents/directives/references/release-qualification.md#sha256:77a8de52b8f158fd53ce1379d01e13616e6d18bc35bd5d5488ff4fe79d69cd03"
   - "repo:docs/decisions/ADR-0008-release-integrity.md#sha256:bace760d9be892a1e4f1f0554d2d55bbbaae85065125e9fae19a994f60f27410"
   - "repo:docs/research/stable-release-0.14.0.md#sha256:d884c2febbfed86f6f7bf437965149f1380e299c2952b97e0f60acb5015f8383"
 links: [judge-verification, update-transaction]

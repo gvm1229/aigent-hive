@@ -1253,9 +1253,14 @@ pub(crate) fn validate_configured_host(
 /// The caller must also confirm with [`configured_host_has_open_transaction`]
 /// that no host transaction remains, so skipping the host leaves it unchanged.
 pub(crate) fn is_unresponsive_host_probe(message: &str) -> bool {
-    message.ends_with(": usage sensor timed out")
+    let timed_out = message.ends_with(": usage sensor timed out")
         && (message.contains(" structured state probe `")
-            || message.contains(" fixed-argv version probe failed"))
+            || message.contains(" fixed-argv version probe failed"));
+    // A host CLI whose read-only state listing changed shape (Antigravity 1.5 `plugin list`)
+    // is unreadable rather than drifted: skip it like a silent host (OV170-067).
+    let unreadable = message.contains(" plugin state probe returned malformed ")
+        || message.contains(" plugin state probe returned non-UTF-8 output");
+    timed_out || unreadable
 }
 
 pub(crate) fn configured_host_has_open_transaction(
@@ -13600,6 +13605,38 @@ mod tests {
         assert!(matches!(
             parse_antigravity_plugin_state(&duplicate),
             Err(InstallError::Verification(_))
+        ));
+    }
+
+    #[test]
+    fn antigravity_probe_parser_accepts_the_1_5_installed_list() {
+        let listed = |enabled: bool| {
+            serde_json::to_vec(&json!([
+                {"name": "other", "enabled": true, "source": "marketplace", "skills": ["x"]},
+                {
+                    "name": "aigent-hive",
+                    "enabled": enabled,
+                    "source": "antigravity",
+                    "path": "/fixture/plugins/aigent-hive",
+                    "skills": ["user-setup", "aphrodite"]
+                }
+            ]))
+            .expect("listed JSON")
+        };
+        assert_eq!(
+            parse_antigravity_plugin_state(&listed(true)).expect("enabled state"),
+            Some(expected_antigravity_plugin_state())
+        );
+        assert_ne!(
+            parse_antigravity_plugin_state(&listed(false)).expect("disabled state"),
+            Some(expected_antigravity_plugin_state())
+        );
+        assert_eq!(
+            parse_antigravity_plugin_state(b"[]").expect("nothing installed"),
+            None
+        );
+        assert!(!host_state::antigravity_list_is_machine_readable(
+            b"Installed plugins:\n- aigent-hive (enabled)\n"
         ));
     }
 
