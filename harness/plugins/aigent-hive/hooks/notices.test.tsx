@@ -25,6 +25,7 @@ test('an exact notice block becomes one notice between the reply text', () => {
     kind: 'notice',
     god: 'Apollon',
     called: 'Apollon 호출',
+    role: '',
     rest: '지식 기록 2개',
     body: '- [결정] hive/setup: Hive가 없는 프로젝트에는 .hive/를 만들지 않음\n- [선호] a\\_b: 전역 Hive만 업데이트\n\n결과: 새로 기록 2, 같은 내용 있음 0',
     tone: 'plain',
@@ -34,7 +35,7 @@ test('an exact notice block becomes one notice between the reply text', () => {
 test('the one-line notice and the English notice match too', () => {
   const one = split('---\n\n**Apollon called** · no new knowledge to record (3 already present)\n\n---')
   expect(one).toEqual([
-    { kind: 'notice', god: 'Apollon', called: 'Apollon called', rest: 'no new knowledge to record (3 already present)', body: '', tone: 'quiet' },
+    { kind: 'notice', god: 'Apollon', called: 'Apollon called', role: '', rest: 'no new knowledge to record (3 already present)', body: '', tone: 'quiet' },
   ])
 })
 
@@ -97,11 +98,11 @@ test('the heading form Hive now writes for gods becomes one notice with its summ
   const text = ['앞.', '', '---', '', '# Hades 호출', '', '## 오래된 파일 삭제 1개', '', '- a.md', '', '결과: 삭제 1, 건너뜀 0', '', '---', '', '뒤.'].join('\n')
   expect(split(text)).toEqual([
     { kind: 'text', text: '앞.' },
-    { kind: 'notice', god: 'Hades', called: 'Hades 호출', rest: '오래된 파일 삭제 1개', body: '- a.md\n\n결과: 삭제 1, 건너뜀 0', tone: 'plain' },
+    { kind: 'notice', god: 'Hades', called: 'Hades 호출', role: '', rest: '오래된 파일 삭제 1개', body: '- a.md\n\n결과: 삭제 1, 건너뜀 0', tone: 'plain' },
     { kind: 'text', text: '뒤.' },
   ])
   expect(split(['---', '', '# Apollon 호출', '', '## 기록할 새 지식 없음', '', '---'].join('\n'))).toEqual([
-    { kind: 'notice', god: 'Apollon', called: 'Apollon 호출', rest: '기록할 새 지식 없음', body: '', tone: 'quiet' },
+    { kind: 'notice', god: 'Apollon', called: 'Apollon 호출', role: '', rest: '기록할 새 지식 없음', body: '', tone: 'quiet' },
   ])
   expect(split(['---', '', '# Hive 호출', '', '## x', '', '---'].join('\n')).every(segment => segment.kind === 'text')).toBe(true)
 })
@@ -118,5 +119,21 @@ test('the box border is the native bold border, never an Svg image', async $ => 
   const ui = await $.ui.mount({ ...MESSAGE, surface: 'desktop', props: { text: NOTICE, isFirstOfReply: true } })
   expect(await ui.find({ key: 'hive-notice-0' })).toBeDefined()
   expect(await ui.find({ type: 'Svg' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a god notice shows its role as a quote line between the call and the summary', async $ => {
+  const role = 'Hive 저장 공간을 측정하고 정리할 파일을 미리 보여 줌'
+  const text = ['앞.', '', '---', '', '# Hades 호출', '', `> ${role}`, '', '## 오래된 파일 삭제 1개', '', '- a.md', '', '결과: 삭제 1, 건너뜀 0', '', '---'].join('\n')
+  const segments = split(text)
+  expect(segments[1]).toEqual({
+    kind: 'notice', god: 'Hades', called: 'Hades 호출', role, rest: '오래된 파일 삭제 1개', body: '- a.md\n\n결과: 삭제 1, 건너뜀 0', tone: 'plain',
+  })
+  if (segments[1]?.kind !== 'notice') throw new Error('no notice')
+  expect(headerOf(segments[1])).toBe(['# Hades 호출', '', `> ${role}`, '', '## 오래된 파일 삭제 1개'].join('\n'))
+  const one = split(['---', '', '# Apollon called', '', '> Saves, searches and maintains Hive knowledge and moves it to another computer.', '', '## no new knowledge to record', '', '---'].join('\n'))[0]
+  expect(one).toMatchObject({ role: 'Saves, searches and maintains Hive knowledge and moves it to another computer.', body: '', tone: 'quiet' })
+  const ui = await $.ui.mount({ ...MESSAGE, surface: 'desktop', props: { text, isFirstOfReply: true } })
+  expect(await ui.find({ key: 'hive-notice-1' })).toBeDefined()
   await ui.unmount()
 })

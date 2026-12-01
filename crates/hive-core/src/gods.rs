@@ -5,6 +5,9 @@ pub struct God {
     pub korean: &'static str,
     pub purpose_en: &'static str,
     pub purpose_ko: &'static str,
+    /// The god's role in one phrase; the Skill descriptions and god notices share it.
+    pub summary_en: &'static str,
+    pub summary_ko: &'static str,
     pub role: &'static str,
     pub display_name: &'static str,
     pub description_en: &'static str,

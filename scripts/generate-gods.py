@@ -90,7 +90,7 @@ def rust_table(gods: list[God]) -> str:
     text += "pub const GODS: &[God] = &[\n"
     for god in gods:
         text += "    God {\n"
-        values = {key: getattr(god, key) for key in ("name", "korean", "purpose_en", "purpose_ko", "role")}
+        values = {key: getattr(god, key) for key in ("name", "korean", "purpose_en", "purpose_ko", "summary_en", "summary_ko", "role")}
         values.update(display_name=god.title, description_en=god.description_en, description_ko=god.description_ko)
         for key, value in values.items():
             text += f"        {key}: {quote(value)},\n"
