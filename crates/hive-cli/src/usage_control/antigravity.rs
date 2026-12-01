@@ -80,15 +80,17 @@ fn normalize(input: &Input, now: u64, millis: u128) -> Result<Capture, SensorErr
     {
         return Err(SensorError::MissingIdentity);
     }
-    // Known pools must be present; unknown pools are ignored (OV170-027, 2026-11-30).
-    if POOLS.iter().any(|id| !input.quota.contains_key(*id)) {
-        return Err(SensorError::WrongWindows);
-    }
+    // Unknown pools are ignored (OV170-027, 2026-11-30). A known pool the callback omits is a
+    // pool the plan does not include: 1.5.21 on a Starter plan reports only `gemini-weekly`, the
+    // same single row its own `/usage` shows (OV170-065, 2026-12-01).
     let mut pools = BTreeMap::new();
     let mut expires_at = now.saturating_add(MAX_AGE);
     for id in POOLS {
+        let Some(raw) = input.quota.get(id) else {
+            continue;
+        };
         let bucket: Bucket =
-            serde_json::from_value(input.quota[id].clone()).map_err(|_| SensorError::Malformed)?;
+            serde_json::from_value(raw.clone()).map_err(|_| SensorError::Malformed)?;
         if !bucket.remaining_fraction.is_finite()
             || !(0.0..=1.0).contains(&bucket.remaining_fraction)
         {
@@ -113,7 +115,7 @@ fn normalize(input: &Input, now: u64, millis: u128) -> Result<Capture, SensorErr
             },
         );
     }
-    // Fail closed when every known pool is unused: an empty capture would carry no quota
+    // Fail closed when every known pool is absent or unused: an empty capture would carry no quota
     // window, and the usage guard must not read "no windows" as "nothing is limited".
     if pools.is_empty() {
         return Err(SensorError::WrongWindows);
@@ -167,11 +169,13 @@ pub(super) fn capture(arguments: &CaptureArguments) -> Result<ActionResult, Adap
             "Antigravity input exceeds 1 MiB".to_owned(),
         ));
     }
-    let input: Input = serde_json::from_value(
-        usage::parse_strict_native_json(&bytes)
-            .map_err(|_| AdapterError::Input("malformed Antigravity status input".to_owned()))?,
-    )
-    .map_err(|_| AdapterError::Input("missing Antigravity status fields".to_owned()))?;
+    let value = usage::parse_strict_native_json(&bytes)
+        .map_err(|_| AdapterError::Input("malformed Antigravity status input".to_owned()))?;
+    if is_startup_callback(&value) {
+        return Ok(startup_skipped());
+    }
+    let input: Input = serde_json::from_value(value)
+        .map_err(|_| AdapterError::Input("missing Antigravity status fields".to_owned()))?;
     let target_path = if arguments.target_from_stdin {
         let workspace = input
             .workspace
@@ -211,6 +215,7 @@ pub(super) fn capture(arguments: &CaptureArguments) -> Result<ActionResult, Adap
     let captured = normalize(&input, time.as_secs(), time.as_millis())
         .map_err(|error| AdapterError::Input(format!("Antigravity capture rejected: {error}")))?;
     let relative = path(&captured.session_digest)?;
+    keep_seen_pools(&target, &relative, &input)?;
     let desired = serde_json::to_vec(&captured)
         .map_err(|_| AdapterError::Internal("cannot encode capture".to_owned()))?;
     let changed = super::publish_capture::<Capture>(
@@ -245,6 +250,58 @@ pub(super) fn capture(arguments: &CaptureArguments) -> Result<ActionResult, Adap
             json!({"host_scope":"antigravity","quota_pools":captured.pools.keys().collect::<Vec<_>>(),"raw_input_persisted":false,"periodic_observation_verified":false}),
         ),
     })
+}
+
+fn keep_seen_pools(
+    target: &PinnedTarget,
+    relative: &std::path::Path,
+    input: &Input,
+) -> Result<(), AdapterError> {
+    let snapshot = target.snapshot_bounded(relative, MAX_CONTROL_BYTES)?;
+    if let Some(existing) = snapshot.bytes() {
+        let existing: Capture = serde_json::from_slice(existing)
+            .map_err(|_| AdapterError::Safety("existing usage capture is malformed".to_owned()))?;
+        if drops_a_seen_pool(&existing, input) {
+            return Err(AdapterError::Input(format!(
+                "Antigravity capture rejected: {}",
+                SensorError::WrongWindows
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// A pool this session already reported as used must keep appearing. A plan that lacks a pool
+/// never reports it, so one that vanishes mid-session (for example an exhausted third-party pool
+/// Antigravity starts hiding) must not lift the guard (OV170-065).
+fn drops_a_seen_pool(existing: &Capture, input: &Input) -> bool {
+    existing
+        .pools
+        .keys()
+        .any(|id| !input.quota.contains_key(id))
+}
+
+/// Antigravity calls the status line while a session is still starting, before it has loaded
+/// quota. Such a callback carries no measurement to record, so it is skipped quietly instead of
+/// failing every refresh (OV170-065).
+fn is_startup_callback(value: &serde_json::Value) -> bool {
+    value.get("product").and_then(serde_json::Value::as_str) == Some("antigravity")
+        && value.get("quota").is_none()
+}
+
+fn startup_skipped() -> ActionResult {
+    ActionResult {
+        schema_version: 1,
+        action: "CaptureUsage",
+        status: "success",
+        exit_code: 0,
+        code: "hive.usage-capture-not-ready",
+        message: "Antigravity has not loaded quota yet; nothing was recorded".to_owned(),
+        changed_paths: Vec::new(),
+        evidence: Vec::new(),
+        next_action: None,
+        data: Some(json!({"host_scope":"antigravity","raw_input_persisted":false})),
+    }
 }
 
 fn snapshot(
@@ -363,6 +420,54 @@ mod tests {
         assert_eq!(s.windows[0].quota_pool, Some("gemini-weekly"));
     }
     #[test]
+    fn a_pool_the_plan_lacks_is_left_out() {
+        let mut i = input();
+        i.quota.remove("3p-weekly");
+        let c = normalize(&i, 100, 100_000).expect("one known pool is enough");
+        assert_eq!(c.pools.keys().collect::<Vec<_>>(), ["gemini-weekly"]);
+    }
+    #[test]
+    fn a_pool_seen_in_this_session_cannot_vanish() {
+        let seen = normalize(&input(), 100, 100_000).unwrap();
+        let mut later = input();
+        later.quota.remove("3p-weekly");
+        assert!(drops_a_seen_pool(&seen, &later));
+        assert!(!drops_a_seen_pool(&seen, &input()));
+        let mut gemini_only = input();
+        gemini_only.quota.remove("3p-weekly");
+        let first = normalize(&gemini_only, 100, 100_000).unwrap();
+        assert!(!drops_a_seen_pool(&first, &input()));
+    }
+    #[test]
+    fn antigravity_accepts_real_1_5_21_callback() {
+        // Sanitized statusLine stdin captured from Antigravity CLI 1.5.21 on Windows 11 with a
+        // Starter plan: only `gemini-weekly`, as its own `/usage` shows (OV170-065).
+        let callback: Input = serde_json::from_str(include_str!(
+            "../../../../tests/fixtures/usage-control/antigravity-1.5.21-callback.json"
+        ))
+        .unwrap();
+        assert_eq!(callback.version, "1.5.21");
+        let c = normalize(&callback, 1_796_130_420, 1_796_130_420_000).expect("supported callback");
+        assert_eq!(c.pools.keys().collect::<Vec<_>>(), ["gemini-weekly"]);
+        let s = snapshot(c, &binding(), None, 1_796_130_430).unwrap();
+        assert_eq!(s.windows.len(), 1);
+        assert_eq!(s.windows[0].quota_pool, Some("gemini-weekly"));
+    }
+    #[test]
+    fn a_startup_callback_without_quota_is_skipped_quietly() {
+        assert!(is_startup_callback(
+            &json!({"product":"antigravity","version":"1.5.21"})
+        ));
+        assert!(!is_startup_callback(
+            &json!({"product":"antigravity","quota":{}})
+        ));
+        assert!(!is_startup_callback(&json!({"version":"1.5.21"})));
+        let skipped = startup_skipped();
+        assert_eq!(skipped.code, "hive.usage-capture-not-ready");
+        assert_eq!(skipped.exit_code, 0);
+        assert_eq!(skipped.changed_paths, Vec::<String>::new());
+    }
+    #[test]
     fn ignores_unknown_extra_pool() {
         let mut i = input();
         i.quota
@@ -437,7 +542,11 @@ mod tests {
     fn rejects_missing_unknown_invalid_and_unqualified_input() {
         let mut i = input();
         i.quota.remove("3p-weekly");
-        assert!(normalize(&i, 100, 100_000).is_err());
+        i.quota.remove("gemini-weekly");
+        assert!(matches!(
+            normalize(&i, 100, 100_000),
+            Err(SensorError::WrongWindows)
+        ));
         let mut i = input();
         i.quota.insert(
             "other".to_owned(),
