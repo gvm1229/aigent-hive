@@ -11,18 +11,19 @@
 //! holds the cleared value, so a resumed setup does not ask again. Changing an earlier answer
 //! drops the later answers it made meaningless.
 //!
-//! A channel already chosen for the default or another kind stays in the list, coloured and
-//! marked "already chosen" (OV170-066).
+//! Every screen after the first accepts `<` to return to the previous one, and the summary
+//! offers each channel question again by name (OV170-066). A channel already chosen for the
+//! default or another kind stays in the list, coloured and marked "already chosen".
 
-use super::interactive::{self, Conversation};
+use super::interactive::{self, Conversation, Flow, Steps};
 use super::layout;
-use super::terminal::Terminal;
+use super::terminal::{Reply, Terminal};
 use crate::discord::bot::BotError;
 use crate::discord::channels::{ListedChannel, MAX_CHANNELS};
 use crate::user_setup::progress_store::ProgressStore;
 use crate::user_setup::{DiscordCategory, InterfaceLanguage, SetupError};
 use hive_core::preferences::PreferenceScope;
-use hive_core::setup::{AnswerInput, Choice, InputKind, LocalizedText, Question};
+use hive_core::setup::{Choice, InputKind, LocalizedText, Question};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
@@ -40,7 +41,6 @@ const REVIEW: &str = "discord-review";
 const USE_DEFAULT: &str = "default";
 const ENTER_ID: &str = "enter-id";
 const CONFIRM: &str = "confirm";
-const BACK: &str = "back";
 
 /// The category a per-category channel question routes.
 pub(super) fn category(id: &str) -> Option<DiscordCategory> {
@@ -125,54 +125,81 @@ fn drop_answer(
     answered.remove(question_id);
 }
 
+/// How the Discord channel unit is entered.
+pub(super) struct Block<'a> {
+    /// Lists the bot's channels.
+    pub source: ChannelSource,
+    /// Step numbers used before the unit.
+    pub asked: usize,
+    /// Questions planned after the unit with the current answers.
+    pub after: &'a dyn Fn(&Conversation) -> usize,
+    /// Open the summary first, as when returning to the unit from a later question.
+    pub review: bool,
+    /// The first screen may go back to the question before the unit.
+    pub back: bool,
+}
+
 /// Ask the Discord channel unit: layout, default channel, each category when split, then the
-/// summary. Going back starts the unit again with the answers so far offered as current values.
-/// Returns how many questions were asked, or `None` when the person stopped.
+/// summary. `<` returns to the previous screen; the summary can reopen any question. Returns the
+/// flow and how many step numbers the unit used.
 pub(super) fn ask_block<R: BufRead, W: Write>(
     store: &ProgressStore,
     progress: &mut Conversation,
     questions: &[Question],
-    source: ChannelSource,
-    asked: usize,
-    remaining: &dyn Fn(&Conversation, &str) -> usize,
+    block: &Block<'_>,
+    steps: &mut Steps,
     terminal: &mut Terminal<R, W>,
-) -> Result<Option<usize>, SetupError> {
+) -> Result<(Flow, usize), SetupError> {
     let mut channels: Option<Vec<ListedChannel>> = None;
-    let mut done = 0;
+    let mut at = usize::MAX;
+    if !block.review {
+        at = 0;
+    }
     loop {
-        for question in questions.iter().filter(|q| in_block(&q.id)) {
-            if !question.applicable(&progress.answers) {
-                continue;
-            }
-            // The summary comes after the last channel question, so it counts as one more step.
-            let step = Some((
-                asked + done + 1,
-                asked + done + remaining(progress, &question.id) + 1,
-            ));
-            let answered = if question.id == LAYOUT {
-                interactive::ask(store, progress, question, step, terminal)?
-            } else {
-                if channels.is_none() {
-                    channels = Some(load(source, terminal)?);
-                }
-                let listed = channels.as_deref().unwrap_or_default();
-                ask_channel(store, progress, question, listed, step, terminal)?
-            };
-            if !answered {
-                return Ok(None);
-            }
-            done += 1;
+        // The layout answer decides whether the category questions follow, so list them again.
+        let unit: Vec<&Question> = questions
+            .iter()
+            .filter(|q| in_block(&q.id) && q.applicable(&progress.answers))
+            .collect();
+        if unit.is_empty() {
+            return Ok((Flow::Next, 0));
         }
-        let step = Some((
-            asked + done + 1,
-            asked + done + 1 + remaining(progress, REVIEW),
-        ));
+        at = at.min(unit.len());
+        // The summary comes after the last channel question, so it counts as one more step.
+        let total = block.asked + unit.len() + 1 + (block.after)(progress);
+        let step = steps.step(terminal, block.asked + at + 1, total)?;
+        if channels.is_none() && (at == unit.len() || unit[at].id != LAYOUT) {
+            channels = Some(load(block.source, terminal)?);
+        }
         let listed = channels.as_deref().unwrap_or_default();
-        done += 1;
-        match review(&progress.answers, listed, step, terminal)? {
-            Some(true) => return Ok(Some(done)),
-            Some(false) => {}
-            None => return Ok(None),
+        if at == unit.len() {
+            match review(&progress.answers, listed, &unit, step, terminal)? {
+                Reply::Answer { value, .. } if value == json!(CONFIRM) => {
+                    return Ok((Flow::Next, unit.len() + 1));
+                }
+                Reply::Answer { value, .. } => {
+                    at = unit
+                        .iter()
+                        .position(|q| value.as_str() == Some(q.id.as_str()))
+                        .unwrap_or(0);
+                }
+                Reply::Back => at -= 1,
+                Reply::Stop => return Ok((Flow::Stop, 0)),
+            }
+            continue;
+        }
+        let question = unit[at];
+        let back = at > 0 || block.back;
+        let flow = if question.id == LAYOUT {
+            interactive::ask_flow(store, progress, question, step, back, terminal)?
+        } else {
+            ask_channel(store, progress, question, listed, step, back, terminal)?
+        };
+        match flow {
+            Flow::Next => at += 1,
+            Flow::Back if at == 0 => return Ok((Flow::Back, 0)),
+            Flow::Back => at -= 1,
+            Flow::Stop => return Ok((Flow::Stop, 0)),
         }
     }
 }
@@ -224,11 +251,12 @@ fn ask_channel<R: BufRead, W: Write>(
     question: &Question,
     listed: &[ListedChannel],
     step: Option<(usize, usize)>,
+    back: bool,
     terminal: &mut Terminal<R, W>,
-) -> Result<bool, SetupError> {
+) -> Result<Flow, SetupError> {
     let category = category(&question.id);
     if listed.is_empty() && category.is_none() {
-        return interactive::ask(store, progress, question, step, terminal);
+        return interactive::ask_flow(store, progress, question, step, back, terminal);
     }
     let korean = terminal.language == InterfaceLanguage::Ko;
     let current = progress
@@ -236,17 +264,15 @@ fn ask_channel<R: BufRead, W: Write>(
         .pointer(&question.key)
         .and_then(Value::as_str)
         .map(str::to_owned);
-    let default_id = progress
-        .answers
-        .pointer(DEFAULT_KEY)
-        .and_then(Value::as_str)
-        .map(str::to_owned);
     let presented = present(
         question,
         category,
         listed,
         current.as_deref(),
-        default_id.as_deref(),
+        progress
+            .answers
+            .pointer(DEFAULT_KEY)
+            .and_then(Value::as_str),
         &chosen_elsewhere(&progress.answers, category),
         korean,
     );
@@ -255,20 +281,28 @@ fn ask_channel<R: BufRead, W: Write>(
     let shown = current
         .map(Value::String)
         .or_else(|| category.map(|_| json!(USE_DEFAULT)));
-    let AnswerInput::Answered { value, origin } =
-        terminal.ask_step(&presented, shown.as_ref(), step)?
-    else {
-        return Ok(false);
-    };
-    match value.as_str() {
-        Some(ENTER_ID) => interactive::ask(store, progress, question, step, terminal),
-        Some(USE_DEFAULT) => {
-            interactive::record(store, progress, question, Value::Null, origin)?;
-            Ok(true)
-        }
-        _ => {
-            interactive::record(store, progress, question, value, origin)?;
-            Ok(true)
+    loop {
+        let (value, origin) = match terminal.ask_reply(&presented, shown.as_ref(), step, back)? {
+            Reply::Answer { value, origin } => (value, origin),
+            Reply::Back => return Ok(Flow::Back),
+            Reply::Stop => return Ok(Flow::Stop),
+        };
+        match value.as_str() {
+            // `<` on the ID screen returns to this list.
+            Some(ENTER_ID) => {
+                let flow = interactive::ask_flow(store, progress, question, step, true, terminal)?;
+                if flow != Flow::Back {
+                    return Ok(flow);
+                }
+            }
+            Some(USE_DEFAULT) => {
+                interactive::record(store, progress, question, Value::Null, origin)?;
+                return Ok(Flow::Next);
+            }
+            _ => {
+                interactive::record(store, progress, question, value, origin)?;
+                return Ok(Flow::Next);
+            }
         }
     }
 }
@@ -415,15 +449,28 @@ fn present(
     presented
 }
 
-/// Show where each kind of message goes and ask to use it or go back. `Some(true)` confirms,
-/// `Some(false)` goes back, `None` stops.
+/// Show where each kind of message goes and ask to use it, or reopen one question of `unit`.
+/// An answer is [`CONFIRM`] or the id of the question to reopen; `<` returns to the last one.
 fn review<R: BufRead, W: Write>(
     answers: &Value,
     listed: &[ListedChannel],
+    unit: &[&Question],
     step: Option<(usize, usize)>,
     terminal: &mut Terminal<R, W>,
-) -> Result<Option<bool>, SetupError> {
+) -> Result<Reply, SetupError> {
     let summary = |korean: bool| summary_lines(answers, listed, korean).join("\n");
+    let mut options = vec![choice(
+        CONFIRM,
+        "예, 이대로 사용(권장)",
+        "Yes, use these channels (recommended)",
+    )];
+    for question in unit {
+        options.push(choice(
+            &question.id,
+            format!("다시 고르기: {}", layout::display_title(&question.id, true)),
+            format!("Change: {}", layout::display_title(&question.id, false)),
+        ));
+    }
     let question = Question {
         id: REVIEW.to_owned(),
         revision: 1,
@@ -436,27 +483,13 @@ fn review<R: BufRead, W: Write>(
             "Send each kind of message to these channels?",
         ),
         help: text(summary(true), summary(false)),
-        options: vec![
-            choice(
-                CONFIRM,
-                "예, 이대로 사용(권장)",
-                "Yes, use these channels (recommended)",
-            ),
-            choice(
-                BACK,
-                "아니요, 처음부터 다시 고르기",
-                "No, go back and choose again",
-            ),
-        ],
+        options,
         default: Some(json!(CONFIRM)),
         minimum: None,
         maximum: None,
         when: Vec::new(),
     };
-    Ok(match terminal.ask_step(&question, None, step)? {
-        AnswerInput::Answered { value, .. } => Some(value == json!(CONFIRM)),
-        AnswerInput::Interrupted => None,
-    })
+    terminal.ask_reply(&question, None, step, true)
 }
 
 /// One line per category with its own channel, then one line for everything else.

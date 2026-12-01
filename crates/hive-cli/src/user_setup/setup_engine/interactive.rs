@@ -1,4 +1,7 @@
-use super::{catalog, terminal::Terminal};
+use super::{
+    catalog,
+    terminal::{Reply, Terminal},
+};
 use crate::user_setup::{
     self,
     progress_store::{ProgressPhase, ProgressSnapshot, ProgressStore, SetupProgress},
@@ -9,6 +12,7 @@ use hive_core::preferences::{
 };
 use hive_core::setup::{AnswerInput, InteractionMode, InteractionRequest, Question};
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::io::{self, BufRead, IsTerminal, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -742,39 +746,327 @@ fn collect<R: BufRead, W: Write>(
     options: &Options,
     terminal: &mut Terminal<R, W>,
 ) -> Result<bool, SetupError> {
-    let selected = |id: &str| {
-        questions
-            .iter()
-            .find(|q| q.id == id)
-            .ok_or_else(|| SetupError::Internal("missing setup question".to_owned()))
-    };
-    if !choose_section(store, progress, selected("user-section")?, terminal)? {
+    if !choose_section(
+        store,
+        progress,
+        selected(questions, "user-section")?,
+        terminal,
+    )? {
         return Ok(false);
     }
     let needs_language = progress.answers.get("interface_language").is_none()
         || (progress.selected_section.as_deref() == Some("language")
-            && !answered(progress, selected("user-language")?));
-    // Step numbers: questions asked so far and the total still planned with the current answers.
-    let mut asked = 0;
-    let planned = |progress: &Conversation, quick: bool, from: usize| {
-        super::host_windows::expand(questions, &progress.answers)
+            && !answered(progress, selected(questions, "user-language")?));
+    let mut walk = Walk {
+        store,
+        questions,
+        options,
+        asks_mode: progress.setup_mode.is_none() && progress.selected_section.is_none(),
+        history: Vec::new(),
+        revisit: BTreeSet::new(),
+        steps: Steps::default(),
+        index: 0,
+        review: false,
+    };
+    let mut at = if needs_language {
+        Some(Visit::Language)
+    } else {
+        after_language(progress, questions, terminal)?;
+        Some(Visit::Mode)
+    };
+    loop {
+        let flow = match at.take() {
+            Some(Visit::Language) => walk.language(progress, terminal)?,
+            Some(Visit::Mode) => match walk.mode(progress, terminal)? {
+                Some(flow) => flow,
+                None => continue,
+            },
+            Some(Visit::Question(id)) => {
+                walk.index = walk.position(progress, &id);
+                continue;
+            }
+            Some(Visit::Discord(id)) => {
+                walk.index = walk.position(progress, &id);
+                walk.review = true;
+                continue;
+            }
+            None => match walk.next(progress, terminal)? {
+                Some(flow) => flow,
+                None => return Ok(true),
+            },
+        };
+        match flow {
+            Flow::Stop => return Ok(false),
+            // Only screens after the first offer `<`, so there is always one to return to.
+            Flow::Back => at = walk.history.pop().map(|(visit, _)| visit),
+            Flow::Next if walk.history.last().map(|(visit, _)| visit) == Some(&Visit::Language) => {
+                at = Some(Visit::Mode);
+            }
+            Flow::Next => {}
+        }
+    }
+}
+
+fn selected<'a>(questions: &'a [Question], id: &str) -> Result<&'a Question, SetupError> {
+    questions
+        .iter()
+        .find(|q| q.id == id)
+        .ok_or_else(|| SetupError::Internal("missing setup question".to_owned()))
+}
+
+/// Where the user question loop is. History keeps the screens answered in this run so `<`
+/// returns to the one before.
+#[derive(Clone, Debug, PartialEq)]
+enum Visit {
+    Language,
+    Mode,
+    /// A catalog question by id, found again in the expanded list because host questions move.
+    Question(String),
+    /// The Discord channel unit entered at this question; returning to it opens its summary.
+    Discord(String),
+}
+
+/// What one question screen or question unit ended with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Flow {
+    Next,
+    Back,
+    Stop,
+}
+
+/// Step numbers shown as `[number/total]`. The total follows the answers, so when an answer
+/// adds or removes later questions the next screen first says why the total changed.
+#[derive(Default)]
+pub(super) struct Steps {
+    last_total: Option<usize>,
+}
+
+impl Steps {
+    pub(super) fn step<R: BufRead, W: Write>(
+        &mut self,
+        terminal: &mut Terminal<R, W>,
+        number: usize,
+        total: usize,
+    ) -> Result<Option<(usize, usize)>, SetupError> {
+        let total = total.max(number);
+        if let Some(last) = self.last_total.filter(|last| *last != total) {
+            terminal.say(
+                &format!("앞 답에 따라 전체 질문 수가 {last}개에서 {total}개로 바뀌었습니다."),
+                &format!("Your answers changed the number of questions from {last} to {total}."),
+            )?;
+        }
+        self.last_total = Some(total);
+        Ok(Some((number, total)))
+    }
+}
+
+/// One pass through the user questions with a way back.
+struct Walk<'a> {
+    store: &'a ProgressStore,
+    questions: &'a [Question],
+    options: &'a Options,
+    /// Whether this run asks how much to set up.
+    asks_mode: bool,
+    /// Screens answered in this run, newest last, with how many step numbers each used.
+    history: Vec<(Visit, usize)>,
+    /// Questions asked in this run: going back before one asks it again even on resume.
+    revisit: BTreeSet<String>,
+    steps: Steps,
+    /// Position in the expanded question list.
+    index: usize,
+    /// Returning to the Discord unit opens its summary first.
+    review: bool,
+}
+
+impl Walk<'_> {
+    /// Step numbers used by the screens answered in this run.
+    fn asked(&self) -> usize {
+        self.history.iter().map(|(_, count)| count).sum()
+    }
+
+    /// Whether the loop asks `question`: as planned, or again because this run already asked
+    /// it and the person went back before it.
+    fn asks(&self, progress: &Conversation, question: &Question, quick: bool) -> bool {
+        will_ask_user(progress, question, self.options, quick)
+            || (self.revisit.contains(&question.id)
+                && selected_question(progress, question, self.options, quick)
+                && question.applicable(&progress.answers))
+    }
+
+    /// Questions still planned from `from` on with the current answers.
+    fn planned(&self, progress: &Conversation, quick: bool, from: usize) -> usize {
+        super::host_windows::expand(self.questions, &progress.answers)
             .get(from..)
             .unwrap_or_default()
             .iter()
-            .filter(|q| will_ask_user(progress, q, options, quick))
+            .filter(|q| self.asks(progress, q, quick))
             .count()
-    };
-    if needs_language {
-        let quick = progress.setup_mode.as_deref() != Some("custom");
-        let step = Some((
-            1,
-            1 + usize::from(progress.setup_mode.is_none()) + planned(progress, quick, 0),
-        ));
-        if !ask(store, progress, selected("user-language")?, step, terminal)? {
-            return Ok(false);
-        }
-        asked += 1;
     }
+
+    /// Position of question `id` in the expanded list, or the end when it no longer exists.
+    fn position(&self, progress: &Conversation, id: &str) -> usize {
+        let expanded = super::host_windows::expand(self.questions, &progress.answers);
+        expanded
+            .iter()
+            .position(|q| q.id == id)
+            .unwrap_or(expanded.len())
+    }
+
+    fn language<R: BufRead, W: Write>(
+        &mut self,
+        progress: &mut Conversation,
+        terminal: &mut Terminal<R, W>,
+    ) -> Result<Flow, SetupError> {
+        let quick = progress.setup_mode.as_deref() != Some("custom");
+        let asked = self.asked();
+        let total =
+            1 + usize::from(progress.setup_mode.is_none()) + self.planned(progress, quick, 0);
+        let step = self.steps.step(terminal, asked + 1, total)?;
+        let question = selected(self.questions, "user-language")?;
+        let back = !self.history.is_empty();
+        let flow = ask_flow(self.store, progress, question, step, back, terminal)?;
+        if flow == Flow::Next {
+            self.history.push((Visit::Language, 1));
+            after_language(progress, self.questions, terminal)?;
+        }
+        Ok(flow)
+    }
+
+    /// Ask how much to set up; `None` when this run does not ask it.
+    fn mode<R: BufRead, W: Write>(
+        &mut self,
+        progress: &mut Conversation,
+        terminal: &mut Terminal<R, W>,
+    ) -> Result<Option<Flow>, SetupError> {
+        self.index = 0;
+        if !self.asks_mode {
+            if progress.setup_mode.is_none() {
+                progress.setup_mode = Some("custom".to_owned());
+                persist(self.store, progress)?;
+            }
+            return Ok(None);
+        }
+        "user-mode".clone_into(&mut progress.step);
+        persist(self.store, progress)?;
+        let asked = self.asked();
+        let total = asked + 1 + self.planned(progress, true, 0);
+        let step = self.steps.step(terminal, asked + 1, total)?;
+        let current = progress.setup_mode.clone().map(Value::String);
+        let question = selected(self.questions, "user-mode")?;
+        let back = !self.history.is_empty();
+        Ok(Some(
+            match terminal.ask_reply(question, current.as_ref(), step, back)? {
+                Reply::Answer { value, .. } => {
+                    progress.setup_mode = value.as_str().map(str::to_owned);
+                    persist(self.store, progress)?;
+                    self.history.push((Visit::Mode, 1));
+                    Flow::Next
+                }
+                Reply::Back => Flow::Back,
+                Reply::Stop => Flow::Stop,
+            },
+        ))
+    }
+
+    /// Ask the next planned question from `index`; `None` when none is left.
+    fn next<R: BufRead, W: Write>(
+        &mut self,
+        progress: &mut Conversation,
+        terminal: &mut Terminal<R, W>,
+    ) -> Result<Option<Flow>, SetupError> {
+        // Host questions depend on the selected hosts, so expand again after every answer.
+        let quick = progress.setup_mode.as_deref() == Some("expedited");
+        let Some((found, question)) =
+            super::host_windows::expand(self.questions, &progress.answers)
+                .into_iter()
+                .enumerate()
+                .skip(self.index)
+                .find(|(_, q)| self.asks(progress, q, quick))
+        else {
+            return Ok(None);
+        };
+        self.index = found;
+        self.revisit.insert(question.id.clone());
+        if super::discord_channels::in_block(&question.id) {
+            return self
+                .discord(progress, &question.id, quick, terminal)
+                .map(Some);
+        }
+        let asked = self.asked();
+        let total = asked + self.planned(progress, quick, self.index).max(1);
+        let step = self.steps.step(terminal, asked + 1, total)?;
+        let back = !self.history.is_empty();
+        let flow = ask_flow(self.store, progress, &question, step, back, terminal)?;
+        if flow == Flow::Next {
+            self.history.push((Visit::Question(question.id.clone()), 1));
+            self.index += 1;
+        }
+        Ok(Some(flow))
+    }
+
+    /// Ask the Discord channel unit and record it as one history entry.
+    fn discord<R: BufRead, W: Write>(
+        &mut self,
+        progress: &mut Conversation,
+        id: &str,
+        quick: bool,
+        terminal: &mut Terminal<R, W>,
+    ) -> Result<Flow, SetupError> {
+        let in_block = |q: &Question| super::discord_channels::in_block(&q.id);
+        let (questions, options) = (self.questions, self.options);
+        self.revisit.extend(
+            questions
+                .iter()
+                .filter(|q| in_block(q))
+                .map(|q| q.id.clone()),
+        );
+        let past = |progress: &Conversation| {
+            let expanded = super::host_windows::expand(questions, &progress.answers);
+            let at = expanded
+                .iter()
+                .rposition(in_block)
+                .map_or(expanded.len(), |last| last + 1);
+            (expanded, at)
+        };
+        // Questions planned after the unit.
+        let after = |progress: &Conversation| {
+            let (expanded, at) = past(progress);
+            expanded
+                .get(at..)
+                .unwrap_or_default()
+                .iter()
+                .filter(|q| will_ask_user(progress, q, options, quick))
+                .count()
+        };
+        let block = super::discord_channels::Block {
+            source: options.discord_channels,
+            asked: self.asked(),
+            after: &after,
+            review: std::mem::take(&mut self.review),
+            back: !self.history.is_empty(),
+        };
+        let (flow, count) = super::discord_channels::ask_block(
+            self.store,
+            progress,
+            questions,
+            &block,
+            &mut self.steps,
+            terminal,
+        )?;
+        if flow == Flow::Next {
+            self.history.push((Visit::Discord(id.to_owned()), count));
+            self.index = past(progress).1;
+        }
+        Ok(flow)
+    }
+}
+
+/// Work after the language is known: switch the terminal language and fill derived values.
+fn after_language<R: BufRead, W: Write>(
+    progress: &mut Conversation,
+    questions: &[Question],
+    terminal: &mut Terminal<R, W>,
+) -> Result<(), SetupError> {
     terminal.language = if progress.answers["interface_language"] == "ko" {
         InterfaceLanguage::Ko
     } else {
@@ -784,59 +1076,7 @@ fn collect<R: BufRead, W: Write>(
     if progress.fresh && progress.answers["preference_decisions"]["/wiki/language"].is_null() {
         progress.answers["wiki"]["language"] = progress.answers["interface_language"].clone();
     }
-    record_unanswered_origins(progress, questions)?;
-    if progress.setup_mode.is_none() {
-        if progress.selected_section.is_some() {
-            progress.setup_mode = Some("custom".to_owned());
-        } else {
-            "user-mode".clone_into(&mut progress.step);
-            persist(store, progress)?;
-            let step = Some((asked + 1, asked + 1 + planned(progress, true, 0)));
-            let answer = terminal.ask_step(selected("user-mode")?, None, step)?;
-            let AnswerInput::Answered { value, .. } = answer else {
-                return Ok(false);
-            };
-            asked += 1;
-            progress.setup_mode = value.as_str().map(str::to_owned);
-        }
-        persist(store, progress)?;
-    }
-    let quick = progress.setup_mode.as_deref() == Some("expedited");
-    // Host questions depend on the selected hosts, so expand again after every answer.
-    let mut index = 0;
-    while let Some(question) = super::host_windows::expand(questions, &progress.answers)
-        .get(index)
-        .cloned()
-    {
-        index += 1;
-        if !will_ask_user(progress, &question, options, quick) {
-            continue;
-        }
-        if super::discord_channels::in_block(&question.id) {
-            let Some(count) =
-                discord_block(store, progress, questions, options, quick, asked, terminal)?
-            else {
-                return Ok(false);
-            };
-            asked += count;
-            while super::host_windows::expand(questions, &progress.answers)
-                .get(index)
-                .is_some_and(|q| super::discord_channels::in_block(&q.id))
-            {
-                index += 1;
-            }
-            continue;
-        }
-        let step = Some((
-            asked + 1,
-            asked + planned(progress, quick, index - 1).max(1),
-        ));
-        if !ask(store, progress, &question, step, terminal)? {
-            return Ok(false);
-        }
-        asked += 1;
-    }
-    Ok(true)
+    record_unanswered_origins(progress, questions)
 }
 
 /// Give every stored value without a choice record the origin it really has: a fresh setup's
@@ -869,44 +1109,6 @@ fn record_unanswered_origins(
         }
     }
     Ok(())
-}
-
-/// The Discord channel questions as one unit with a summary and a way back. Returns how many
-/// questions were asked, or `None` when the person stopped.
-fn discord_block<R: BufRead, W: Write>(
-    store: &ProgressStore,
-    progress: &mut Conversation,
-    questions: &[Question],
-    options: &Options,
-    quick: bool,
-    asked: usize,
-    terminal: &mut Terminal<R, W>,
-) -> Result<Option<usize>, SetupError> {
-    // Questions still planned from `id` on; an id outside the catalog counts after the block.
-    let remaining = |progress: &Conversation, id: &str| {
-        let expanded = super::host_windows::expand(questions, &progress.answers);
-        let at = expanded.iter().position(|q| q.id == id).unwrap_or_else(|| {
-            expanded
-                .iter()
-                .rposition(|q| super::discord_channels::in_block(&q.id))
-                .map_or(expanded.len(), |last| last + 1)
-        });
-        expanded
-            .get(at..)
-            .unwrap_or_default()
-            .iter()
-            .filter(|q| will_ask_user(progress, q, options, quick))
-            .count()
-    };
-    super::discord_channels::ask_block(
-        store,
-        progress,
-        questions,
-        options.discord_channels,
-        asked,
-        &remaining,
-        terminal,
-    )
 }
 
 /// Whether the user question loop still asks `question` with the current answers.
@@ -973,19 +1175,22 @@ pub(super) fn begin(
     persist(store, progress)
 }
 
-pub(super) fn ask<R: BufRead, W: Write>(
+/// Ask one question; with `back`, `<` returns [`Flow::Back`] and keeps the saved answer.
+pub(super) fn ask_flow<R: BufRead, W: Write>(
     store: &ProgressStore,
     progress: &mut Conversation,
     question: &Question,
     step: Option<(usize, usize)>,
+    back: bool,
     terminal: &mut Terminal<R, W>,
-) -> Result<bool, SetupError> {
+) -> Result<Flow, SetupError> {
     begin(store, progress, question)?;
     let current = progress.answers.pointer(&question.key);
     let (value, origin) = loop {
-        let AnswerInput::Answered { value, origin } = terminal.ask_step(question, current, step)?
-        else {
-            return Ok(false);
+        let (value, origin) = match terminal.ask_reply(question, current, step, back)? {
+            Reply::Answer { value, origin } => (value, origin),
+            Reply::Back => return Ok(Flow::Back),
+            Reply::Stop => return Ok(Flow::Stop),
         };
         if question.id == "user-context-description"
             && value == json!(":clear")
@@ -1019,7 +1224,7 @@ pub(super) fn ask<R: BufRead, W: Write>(
         )?;
     };
     record(store, progress, question, value, origin)?;
-    Ok(true)
+    Ok(Flow::Next)
 }
 
 /// Store one validated answer with its choice record and settle the answers it affects.
@@ -1700,7 +1905,10 @@ mod tests {
             reader: Cursor::new(b"{\"missing\":30}\n{\"known-project\":101}\n{\"known-project\":19}\n{\"known-project\":40}\n"),
             writer: Vec::new(), language: InterfaceLanguage::En,
         };
-        assert!(ask(&store, &mut progress, question, None, &mut terminal).unwrap());
+        assert_eq!(
+            ask_flow(&store, &mut progress, question, None, false, &mut terminal).unwrap(),
+            Flow::Next
+        );
         let config =
             user_setup::parse_and_validate_config(&serde_json::to_vec(&progress.answers).unwrap())
                 .unwrap();
@@ -2190,8 +2398,8 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let store = ProgressStore::open(root.path(), None).unwrap();
         let mut progress = notification_progress(&store);
-        // Split with #usage-guard, go back at the summary, choose one channel, Enter keeps
-        // #sessions, confirm.
+        // Split with #usage-guard, reopen the layout from the summary, choose one channel,
+        // Enter keeps #sessions, confirm.
         let screen = notifications(
             &store,
             &mut progress,
@@ -2206,7 +2414,7 @@ mod tests {
             "{screen}"
         );
         assert!(
-            screen.contains("2. No, go back and choose again"),
+            screen.contains("2. Change: Discord channel layout"),
             "{screen}"
         );
         // Listing happens once even when going back.
@@ -2225,6 +2433,164 @@ mod tests {
         assert!(progress.answers["preference_decisions"]
             .get("/usage_guard/discord/category_channels/loop")
             .is_none());
+    }
+
+    #[test]
+    fn discord_wrong_default_channel_can_be_changed_by_going_back() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = notification_progress(&store);
+        // Popup no, Discord yes, one channel, #usage-guard by mistake, `<` at the summary
+        // returns to the default channel, #sessions, confirm, privacy and fields.
+        let screen = notifications(
+            &store,
+            &mut progress,
+            root.path(),
+            five_channels,
+            "no\nyes\n1\n2\n<\n1\n\n1\n1\n",
+        );
+        save_transcript("back-default", &screen);
+        assert_eq!(
+            screen.matches("] Discord default channel").count(),
+            2,
+            "{screen}"
+        );
+        // Every screen after the first says how to go back; the first does not offer it.
+        let first = screen.split("[2/").next().unwrap();
+        assert!(!first.contains("Enter < to go back"), "{screen}");
+        assert!(screen.contains("Enter < to go back to the previous question"));
+        let discord = saved_discord(&progress);
+        assert_eq!(discord.default_channel_id.as_deref(), Some(SESSIONS));
+    }
+
+    #[test]
+    fn going_back_from_split_to_one_channel_and_forward_again_asks_the_right_questions() {
+        use user_setup::DiscordCategory::{Loop, UsageGuard};
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = notification_progress(&store);
+        // Split, #sessions, then `<` twice from the first kind back to the layout, one channel,
+        // Enter keeps #sessions, confirm. At privacy `<` reopens the summary; change the
+        // layout to split, keep the default, #usage-guard for alerts, Enter for the rest.
+        let screen = notifications(
+            &store,
+            &mut progress,
+            root.path(),
+            five_channels,
+            "no\nyes\n2\n1\n<\n<\n1\n\n\n<\n2\n2\n\n3\n\n\n\n\n1\n1\n",
+        );
+        save_transcript("back-layout", &screen);
+        assert_eq!(
+            screen.matches("] Discord channel layout").count(),
+            3,
+            "{screen}"
+        );
+        // The total changes with the layout, and the screen says why.
+        assert!(
+            screen.contains("Your answers changed the number of questions from"),
+            "{screen}"
+        );
+        assert_eq!(
+            screen.matches("] Discord channel check").count(),
+            3,
+            "{screen}"
+        );
+        let discord = saved_discord(&progress);
+        assert_eq!(discord.layout, user_setup::DiscordLayout::Split);
+        assert_eq!(discord.channel_for(UsageGuard), Some("200000000000000002"));
+        assert_eq!(discord.channel_for(Loop), Some(SESSIONS));
+        assert_eq!(discord.category_channels.len(), 1);
+    }
+
+    #[test]
+    fn going_back_on_the_id_screen_returns_to_the_channel_list() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = notification_progress(&store);
+        // One channel, "Enter a channel ID", `<` back to the list, #sessions, confirm.
+        let screen = notifications(
+            &store,
+            &mut progress,
+            root.path(),
+            five_channels,
+            "no\nyes\n1\n6\n<\n1\n\n1\n1\n",
+        );
+        assert_eq!(
+            screen
+                .matches("Choose the default Discord channel.")
+                .count(),
+            2,
+            "{screen}"
+        );
+        assert_eq!(
+            saved_discord(&progress).default_channel_id.as_deref(),
+            Some(SESSIONS)
+        );
+    }
+
+    #[test]
+    fn going_back_reaches_the_mode_and_language_questions() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = conversation(&store);
+        // English, quick setup, then `<` twice from the first profile question back to the
+        // language, Korean, quick setup, a background and two apps.
+        let mut terminal = Terminal {
+            reader: Cursor::new(b"2\n\n<\n<\n1\n\n1\n1 2\n".to_vec()),
+            writer: Vec::new(),
+            language: InterfaceLanguage::En,
+        };
+        assert!(collect(
+            &store,
+            &mut progress,
+            &catalog().unwrap().questions,
+            &options(root.path()),
+            &mut terminal
+        )
+        .unwrap());
+        let screen = String::from_utf8(terminal.writer).unwrap();
+        assert!(
+            screen.contains("이전 질문으로 돌아가기: < 입력"),
+            "{screen}"
+        );
+        assert_eq!(progress.answers["interface_language"], json!("ko"));
+        assert_eq!(progress.setup_mode.as_deref(), Some("expedited"));
+        assert_eq!(
+            progress.answers["selected_hosts"],
+            json!(["codex", "claude"])
+        );
+    }
+
+    #[test]
+    fn going_back_on_resume_asks_an_answered_question_again() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = notification_progress(&store);
+        let mut options = options(root.path());
+        options.resume = true;
+        options.discord_channels = five_channels;
+        // On resume only unanswered questions are asked; `<` still reaches the one before.
+        let mut terminal = Terminal {
+            reader: Cursor::new(b"no\n<\nyes\nyes\n1\n1\n\n1\n1\n".to_vec()),
+            writer: Vec::new(),
+            language: InterfaceLanguage::En,
+        };
+        assert!(collect(
+            &store,
+            &mut progress,
+            &catalog().unwrap().questions,
+            &options,
+            &mut terminal
+        )
+        .unwrap());
+        assert_eq!(
+            progress.answers.pointer("/usage_guard/discord/enabled"),
+            Some(&json!(true))
+        );
+        assert_eq!(
+            saved_discord(&progress).default_channel_id.as_deref(),
+            Some(SESSIONS)
+        );
     }
 
     #[test]
@@ -2940,7 +3306,10 @@ mod tests {
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
-        assert!(ask(&store, &mut progress, question, None, &mut terminal).unwrap());
+        assert_eq!(
+            ask_flow(&store, &mut progress, question, None, false, &mut terminal).unwrap(),
+            Flow::Next
+        );
         assert_eq!(progress.answers["skills"], json!({"mode":"all"}));
         assert_eq!(progress.answered_questions.len(), 1);
         assert!(String::from_utf8(terminal.writer)
