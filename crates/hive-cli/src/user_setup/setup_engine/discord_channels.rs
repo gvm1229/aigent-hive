@@ -10,8 +10,12 @@
 //! A category that uses the default channel stores no channel of its own. Its choice record
 //! holds the cleared value, so a resumed setup does not ask again. Changing an earlier answer
 //! drops the later answers it made meaningless.
+//!
+//! A channel already chosen for the default or another kind stays in the list, coloured and
+//! marked "already chosen" (OV170-066).
 
 use super::interactive::{self, Conversation};
+use super::layout;
 use super::terminal::Terminal;
 use crate::discord::bot::BotError;
 use crate::discord::channels::{ListedChannel, MAX_CHANNELS};
@@ -243,6 +247,7 @@ fn ask_channel<R: BufRead, W: Write>(
         listed,
         current.as_deref(),
         default_id.as_deref(),
+        &chosen_elsewhere(&progress.answers, category),
         korean,
     );
     interactive::begin(store, progress, question)?;
@@ -266,6 +271,39 @@ fn ask_channel<R: BufRead, W: Write>(
             Ok(true)
         }
     }
+}
+
+/// Channels already chosen outside `category` (the default question when `None`), with the
+/// names of what chose them: the default channel and each other kind with its own channel.
+fn chosen_elsewhere(
+    answers: &Value,
+    category: Option<DiscordCategory>,
+) -> BTreeMap<String, Vec<(String, String)>> {
+    let mut chosen: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+    if category.is_some() {
+        if let Some(id) = answers.pointer(DEFAULT_KEY).and_then(Value::as_str) {
+            chosen
+                .entry(id.to_owned())
+                .or_default()
+                .push(("기본".to_owned(), "default".to_owned()));
+        }
+    }
+    let discord = answers.pointer(DISCORD).unwrap_or(&Value::Null);
+    if discord["layout"] != json!("split") {
+        return chosen;
+    }
+    for other in DiscordCategory::ALL {
+        if Some(other) == category {
+            continue;
+        }
+        if let Some(id) = discord["category_channels"][other.as_str()].as_str() {
+            chosen
+                .entry(id.to_owned())
+                .or_default()
+                .push((other.label(true).to_owned(), other.label(false).to_owned()));
+        }
+    }
+    chosen
 }
 
 fn text(ko: impl Into<String>, en: impl Into<String>) -> LocalizedText {
@@ -303,6 +341,7 @@ fn present(
     listed: &[ListedChannel],
     current: Option<&str>,
     default_id: Option<&str>,
+    chosen: &BTreeMap<String, Vec<(String, String)>>,
     korean: bool,
 ) -> Question {
     let mut presented = question.clone();
@@ -339,10 +378,30 @@ fn present(
             "Every message without its own channel goes here. The list shows the text channels the Hive bot can see.",
         );
     }
+    // Channels chosen elsewhere stay listed, coloured and marked, so any grouping is one pick.
     for channel in listed {
-        if category.is_none() || Some(channel.id.as_str()) != default_id {
-            options.push(choice(&channel.id, channel.label(), channel.label()));
-        }
+        let label = channel.label();
+        options.push(match chosen.get(&channel.id) {
+            Some(names) => {
+                let mark = |korean: bool| {
+                    let names: Vec<&str> = names
+                        .iter()
+                        .map(|(ko, en)| if korean { ko.as_str() } else { en.as_str() })
+                        .collect();
+                    if korean {
+                        format!("{label} (이미 선택: {})", names.join(", "))
+                    } else {
+                        format!("{label} (already chosen: {})", names.join(", "))
+                    }
+                };
+                choice(
+                    &channel.id,
+                    layout::chosen(&mark(true)),
+                    layout::chosen(&mark(false)),
+                )
+            }
+            None => choice(&channel.id, label.clone(), label),
+        });
     }
     if let Some(current) = current.filter(|id| options.iter().all(|option| option.value != *id)) {
         options.push(choice(
@@ -487,36 +546,122 @@ mod tests {
         );
     }
 
-    #[test]
-    fn category_choice_offers_default_first_then_other_channels_then_an_id() {
+    fn presented_labels(
+        id: &str,
+        category: Option<DiscordCategory>,
+        answers: &Value,
+        korean: bool,
+    ) -> Vec<(String, String)> {
         let catalog = super::super::catalog().unwrap();
-        let question = catalog
-            .questions
-            .iter()
-            .find(|q| q.id == "discord-channel-usage-guard")
-            .unwrap();
-        let presented = present(
+        let question = catalog.questions.iter().find(|q| q.id == id).unwrap();
+        present(
             question,
-            Some(DiscordCategory::UsageGuard),
+            category,
             &listed(),
             None,
-            Some("100000000000000001"),
-            false,
-        );
-        let labels: Vec<_> = presented
-            .options
+            answers.pointer(DEFAULT_KEY).and_then(Value::as_str),
+            &chosen_elsewhere(answers, category),
+            korean,
+        )
+        .options
+        .into_iter()
+        .map(|option| (option.value, option.label.get(korean).to_owned()))
+        .collect()
+    }
+
+    fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
+        expected
             .iter()
-            .map(|option| (option.value.as_str(), option.label.en.as_str()))
-            .collect();
+            .map(|(value, label)| ((*value).to_owned(), (*label).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn category_choice_offers_default_first_and_keeps_chosen_channels_marked() {
+        let mut answers = json!({"usage_guard": {"discord": {
+            "layout": "split", "default_channel_id": "100000000000000001",
+            "category_channels": {}}}});
+        // The default channel stays in the list, marked, instead of disappearing.
         assert_eq!(
-            labels,
-            [
+            presented_labels(
+                "discord-channel-usage-guard",
+                Some(DiscordCategory::UsageGuard),
+                &answers,
+                false
+            ),
+            pairs(&[
                 ("default", "Default (#sessions) (recommended)"),
+                (
+                    "100000000000000001",
+                    "#sessions (Home) (already chosen: default)"
+                ),
                 ("200000000000000002", "#usage-guard (Home)"),
                 ("enter-id", "Enter a channel ID"),
-            ]
+            ])
+        );
+        // A channel chosen for another kind is marked with that kind; its own pick is not.
+        answers["usage_guard"]["discord"]["category_channels"]["usage-guard"] =
+            json!("200000000000000002");
+        assert_eq!(
+            presented_labels(
+                "discord-channel-loop",
+                Some(DiscordCategory::Loop),
+                &answers,
+                true
+            )[1..3],
+            pairs(&[
+                ("100000000000000001", "#sessions (Home) (이미 선택: 기본)"),
+                (
+                    "200000000000000002",
+                    "#usage-guard (Home) (이미 선택: 사용량 보호 알림)"
+                ),
+            ])[..]
+        );
+        assert_eq!(
+            presented_labels(
+                "discord-channel-usage-guard",
+                Some(DiscordCategory::UsageGuard),
+                &answers,
+                false
+            )[2],
+            pairs(&[("200000000000000002", "#usage-guard (Home)")])[0]
+        );
+        // The default question marks channels already chosen for a kind.
+        assert_eq!(
+            presented_labels("discord-channel", None, &answers, false)[..2],
+            pairs(&[
+                ("100000000000000001", "#sessions (Home)"),
+                (
+                    "200000000000000002",
+                    "#usage-guard (Home) (already chosen: usage-guard alerts)"
+                ),
+            ])[..]
         );
         assert!(in_block("discord-layout") && in_block("discord-channel"));
         assert!(in_block("discord-channel-mediation") && !in_block("discord-privacy"));
+    }
+
+    #[test]
+    fn chosen_channels_use_a_colour_on_a_decorated_terminal_and_words_everywhere() {
+        let answers = json!({"usage_guard": {"discord": {
+            "layout": "split", "default_channel_id": "100000000000000001"}}});
+        layout::force_decoration(true);
+        let labels = presented_labels(
+            "discord-channel-loop",
+            Some(DiscordCategory::Loop),
+            &answers,
+            false,
+        );
+        layout::force_decoration(false);
+        assert_eq!(
+            labels[1].1,
+            "\u{1b}[35m#sessions (Home) (already chosen: default)\u{1b}[0m"
+        );
+        // Unchosen channels stay plain, and colour codes take no columns when wrapping.
+        assert_eq!(labels[2].1, "#usage-guard (Home)");
+        assert_eq!(
+            layout::width(&labels[1].1),
+            layout::width("#sessions (Home) (already chosen: default)")
+        );
     }
 }

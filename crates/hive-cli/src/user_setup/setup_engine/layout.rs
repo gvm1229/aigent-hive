@@ -64,6 +64,12 @@ pub(super) fn title(text: &str) -> String {
     paint(text, "1;36")
 }
 
+/// A choice already taken elsewhere, such as a Discord channel chosen for another kind. The
+/// label also says so in words, so it reads the same without colour.
+pub(super) fn chosen(text: &str) -> String {
+    paint(text, "35")
+}
+
 /// A preview section name.
 pub(super) fn section(text: &str) -> String {
     paint(text, "1")
@@ -93,9 +99,19 @@ fn char_width(character: char) -> usize {
     }
 }
 
-/// Display columns of plain text.
+/// Display columns of text; colour escape sequences take no columns.
 pub(super) fn width(text: &str) -> usize {
-    text.chars().map(char_width).sum()
+    let mut columns = 0;
+    let mut escape = false;
+    for character in text.chars() {
+        match (escape, character) {
+            (false, '\u{1b}') => escape = true,
+            (true, 'm') => escape = false,
+            (true, _) => {}
+            (false, _) => columns += char_width(character),
+        }
+    }
+    columns
 }
 
 /// Wraps plain text at spaces so that each line, with its indent, fits `WIDTH` columns.

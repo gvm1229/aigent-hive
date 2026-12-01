@@ -2060,7 +2060,7 @@ mod tests {
             &mut progress,
             root.path(),
             five_channels,
-            "no\nyes\n2\n1\n2\n\n\n\n\n1\n1\n",
+            "no\nyes\n2\n1\n3\n\n\n\n\n1\n1\n",
         );
         save_transcript("split-maintainer", &screen);
         assert!(
@@ -2100,12 +2100,12 @@ mod tests {
     #[test]
     fn discord_split_can_use_four_channels_or_group_kinds_without_retyping_ids() {
         use user_setup::DiscordCategory::{Decision, Loop, Mediation, UsageGuard};
-        // Choices in the category questions: 1 Default, 2 #usage-guard, 3 #loops,
-        // 4 #decisions, 5 #mediation, 6 Enter a channel ID.
+        // Choices in the category questions: 1 Default, 2 #sessions (already the default),
+        // 3 #usage-guard, 4 #loops, 5 #decisions, 6 #mediation, 7 Enter a channel ID.
         for (name, picks, expected, summary) in [
             (
                 "split-all-four",
-                "2\n3\n4\n5\n",
+                "3\n4\n5\n6\n",
                 [
                     "200000000000000002",
                     "300000000000000003",
@@ -2116,7 +2116,7 @@ mod tests {
             ),
             (
                 "split-2-1-1",
-                "2\n2\n4\n1\n",
+                "3\n3\n5\n1\n",
                 [
                     "200000000000000002",
                     "200000000000000002",
@@ -2197,7 +2197,7 @@ mod tests {
             &mut progress,
             root.path(),
             five_channels,
-            "no\nyes\n2\n1\n2\n\n\n\n2\n1\n\n\n1\n1\n",
+            "no\nyes\n2\n1\n3\n\n\n\n2\n1\n\n\n1\n1\n",
         );
         save_transcript("summary-back", &screen);
         assert_eq!(
