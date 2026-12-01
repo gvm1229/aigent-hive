@@ -62,6 +62,20 @@ class Sanitizer:
         return line[:REASON_LIMIT]
 
 
+def resolve_executable(name: str) -> str | None:
+    """Find a command the way a Windows shell would.
+
+    npm installs an extensionless POSIX shim next to `name.cmd`; Python's `shutil.which`
+    returns that shim first on Windows, and running it fails with WinError 193.
+    """
+    if os.name == "nt":
+        for suffix in (".exe", ".cmd", ".bat"):
+            found = shutil.which(name + suffix)
+            if found:
+                return found
+    return shutil.which(name)
+
+
 def scoped_environment(root: Path) -> dict[str, str]:
     environment = os.environ.copy()
     codex_home = root / ".codex"
@@ -124,6 +138,9 @@ def hive_step(hive: Path, arguments: list[str], root: Path, clean: Sanitizer) ->
     }
     if outcome["code"] != 0:
         step["reason"] = clean(str(result.get("message") or outcome["stderr"] or "no output"))
+        diagnostic = (data.get("diagnostic") or {}).get("original_message")
+        if diagnostic:
+            step["diagnostic"] = clean(str(diagnostic))
     return step
 
 
@@ -165,7 +182,7 @@ def previous_binary(args: argparse.Namespace, work: Path) -> Path | None:
     if not args.previous_package:
         return None
     prefix = work / "previous-package"
-    npm = shutil.which("npm")
+    npm = resolve_executable("npm")
     if npm is None:
         raise RuntimeError("npm is required for --previous-package")
     outcome = run([npm, "install", "--no-save", "--ignore-scripts", "--prefix", str(prefix),
@@ -204,6 +221,33 @@ def product_digest() -> str:
     return gate["product_digest"]("HEAD")
 
 
+PLATFORM_PACKAGES = {
+    ("Windows", "AMD64"): "win32-x64", ("Linux", "x86_64"): "linux-x64", ("Linux", "aarch64"): "linux-arm64",
+    ("Darwin", "arm64"): "darwin-arm64", ("Darwin", "x86_64"): "darwin-x64",
+}
+
+
+def stage_candidate(candidate: Path, package_version: str, work: Path) -> Path:
+    """Place the candidate in the npm platform-package layout that `hive update` authenticates.
+
+    `hive update` refuses a bare binary ("outside a supported install layout"); users always run
+    it from the npm platform package, so the check runs the candidate from that same layout.
+    """
+    platform_name = PLATFORM_PACKAGES.get((platform.system(), platform.machine()))
+    if platform_name is None:
+        raise RuntimeError("no npm platform package exists for this computer")
+    package = work / "candidate-package" / "node_modules" / "@aigent-hive" / platform_name
+    (package / "bin").mkdir(parents=True)
+    staged = package / "bin" / candidate.name
+    shutil.copy2(candidate, staged)
+    product = package_version.split("-test", 1)[0]
+    (package / "package.json").write_text(json.dumps({
+        "name": f"@aigent-hive/{platform_name}", "version": package_version,
+        "aigentHive": {"productVersion": product},
+    }, indent=2) + "\n", encoding="utf-8")
+    return staged
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--candidate", required=True, help="candidate hive binary")
@@ -230,8 +274,10 @@ def main() -> int:
         print(CLAUDE_SESSION_STEPS, file=sys.stderr)
         parser.error("a receipt needs --package-version and --claude-session")
     work.mkdir(parents=True, exist_ok=True)
+    if args.package_version:
+        candidate = stage_candidate(candidate, args.package_version, work)
     clean = Sanitizer(work, candidate)
-    executables = {host: shutil.which(EXECUTABLES[host]) for host in requested}
+    executables = {host: resolve_executable(EXECUTABLES[host]) for host in requested}
     available = [host for host in requested if executables[host]]
 
     fresh_root = work / "fresh"
@@ -252,19 +298,30 @@ def main() -> int:
     except RuntimeError as error:
         previous, report["update_from_previous"] = None, {"result": "fail", "reason": str(error)}
     if previous is not None and available:
-        update_root = work / "update"
-        update_root.mkdir()
-        seeded = hive_step(previous, ["setup", "--scope", "user", "--quick-answers",
-                                      str(answers(work / "update-answers.yml", available)), "--apply"],
-                           update_root, clean)
-        if seeded["result"] != "pass" and not seeded["unverified_hosts"]:
-            report["update_from_previous"] = {"result": "fail", "reason": "the previous release did not install: "
-                                              + seeded.get("reason", "unknown")}
-        else:
-            step = hive_step(candidate, ["update", "--scope", "user", "--hosts", ",".join(available), "--apply"],
-                             update_root, clean)
-            step["from_package_version"] = args.previous_package or "binary"
-            report["update_from_previous"] = step
+        # Seed the way a real user got there: the previous release working with the hosts it
+        # supports. When it cannot activate a host (for example a host CLI that changed after it
+        # shipped), seed again without that host so the update starts from saved settings.
+        def seed(hosts: list[str], label: str) -> tuple[Path, dict[str, Any]]:
+            root = work / f"update-{label}"
+            root.mkdir()
+            return root, hive_step(previous, ["setup", "--scope", "user", "--quick-answers",
+                                              str(answers(work / f"update-answers-{label}.yml", hosts)),
+                                              "--apply"], root, clean)
+
+        seed_hosts = list(available)
+        update_root, seeded = seed(seed_hosts, "all")
+        if seeded["result"] != "pass" and len(available) > 1:
+            # Find the hosts the previous release can still activate, one at a time.
+            seed_hosts = [host for host in available if seed([host], f"only-{host}")[1]["result"] == "pass"]
+            if seed_hosts and seed_hosts != available:
+                update_root, seeded = seed(seed_hosts, "supported")
+        seeded["hosts"] = seed_hosts
+        # A previous release that failed part-way leaves the same half-applied state a real user
+        # has, so the candidate must still update from it instead of the check stopping here.
+        step = hive_step(candidate, ["update", "--non-interactive", "--confirm"], update_root, clean)
+        step["from_package_version"] = args.previous_package or "binary"
+        step["previous_install"] = {key: seeded[key] for key in ("result", "code", "reason", "hosts") if key in seeded}
+        report["update_from_previous"] = step
     elif "update_from_previous" not in report:
         report["update_from_previous"] = {"result": "unverified",
                                           "reason": "no previous release was given (--previous-hive or --previous-package)"}
