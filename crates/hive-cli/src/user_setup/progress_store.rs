@@ -452,6 +452,13 @@ impl ProgressStore {
         history::projection_binding(self, progress, desired)
     }
 
+    /// A store that writes like an earlier product with another question catalog.
+    #[cfg(test)]
+    pub fn with_catalog_digest(mut self, digest: String) -> Self {
+        self.catalog_digest = digest;
+        self
+    }
+
     pub fn questions_match(&self, progress: &SetupProgress) -> bool {
         progress.catalog_digest == self.catalog_digest
             && progress.question_revision == QUESTION_REVISION
