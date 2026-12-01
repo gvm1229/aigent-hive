@@ -29,10 +29,10 @@
 | 신 역할 재배치 | 6 | 0 | 100.0% |
 | 자율 진행·정리 Skill·브라우저 | 3 | 1 | 75.0% |
 | 전역 업데이트로 프로젝트 맞추기 | 4 | 3 | 57.1% |
-| 신 호출 안내 | 1 | 1 | 50.0% |
+| 신 호출 안내 | 1 | 2 | 33.3% |
 | 단계 7 검토 수정 | 9 | 0 | 100.0% |
 | 세션 작업 폴더 | 5 | 1 | 83.3% |
-| **현재 범위 합계** | **52** | **14** | **78.8%** |
+| **현재 범위 합계** | **52** | **15** | **77.6%** |
 <!-- HIVE:PLAN-STATE:END -->
 
 ## Active fragments
@@ -43,7 +43,7 @@
 | [0.17.0-gods-realign.md](active/0.17.0-gods-realign.md) | `OV170-015–019`, `OV170-064` | 신 역할 재배치 |
 | [0.17.0-skills-browser.md](active/0.17.0-skills-browser.md) | `OV170-020–023` | 자율 진행·정리 Skill·브라우저 |
 | [0.17.0-project-sync.md](active/0.17.0-project-sync.md) | `OV170-029–033`, `OV170-036`, `OV170-052` | 전역 업데이트로 프로젝트 맞추기 |
-| [0.17.0-god-notices.md](active/0.17.0-god-notices.md) | `OV170-034–035` | 신 호출 안내 |
+| [0.17.0-god-notices.md](active/0.17.0-god-notices.md) | `OV170-034–035`, `OV170-069` | 신 호출 안내 |
 | [0.17.0-review-fixes.md](active/0.17.0-review-fixes.md) | `OV170-037–045` | 단계 7 검토 수정 |
 | [0.17.0-home-workspace.md](active/0.17.0-home-workspace.md) | `OV170-046–051` | 세션 작업 폴더 |
 
