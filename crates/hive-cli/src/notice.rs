@@ -397,7 +397,7 @@ pub(crate) fn markdown(text: &str) -> String {
 /// Escapes inline Markdown punctuation outside code spans. Unbalanced backticks are
 /// escaped too, so a stray one cannot swallow the rest of the reply.
 fn escape(text: &str) -> String {
-    let balanced = text.matches('`').count() % 2 == 0;
+    let balanced = text.matches('`').count().is_multiple_of(2);
     let mut out = String::with_capacity(text.len());
     let mut in_code = false;
     for character in text.chars() {
