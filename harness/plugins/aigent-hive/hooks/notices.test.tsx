@@ -39,7 +39,7 @@ test('the one-line notice and the English notice match too', () => {
   ])
 })
 
-test('gods keep their own color; Hive notices take the color of their content', () => {
+test('sub-functions keep their own color; Hive notices take the color of their content', () => {
   const apollon = split(NOTICE)[0]
   const hades = split('---\n\n**Hades 호출** · 오래된 파일 삭제 1개\n\n- b.md (건너뜀: in use)\n\n결과: 삭제 0, 건너뜀 1\n\n---')[0]
   const hive = split('---\n\n**Hive 호출** · 파일 변경 1개\n\n- a.md\n\n결과: 변경 1, 건너뜀 0\n\n---')[0]
@@ -84,7 +84,7 @@ test('the terminal and replies without a notice keep the engine drawing', async 
   await plain.unmount()
 })
 
-test('a god call heads its box as h1 and its summary follows as h2, each on its own line; Hive keeps a bold line', () => {
+test('a sub-function call heads its box as h1 and its summary follows as h2, each on its own line; Hive keeps a bold line', () => {
   const apollon = split(NOTICE)[0]
   const hive = split(['---', '', '**Hive 호출** · 파일 변경 1개', '', '- a.md', '', '결과: 변경 1, 건너뜀 0', '', '---'].join('\n'))[0]
   const quiet = split(['---', '', '**Hades 호출** · 삭제할 파일 없음', '', '---'].join('\n'))[0]
@@ -94,7 +94,7 @@ test('a god call heads its box as h1 and its summary follows as h2, each on its 
   expect(headerOf(hive)).toBe('**Hive 호출** · 파일 변경 1개')
 })
 
-test('the heading form Hive now writes for gods becomes one notice with its summary', () => {
+test('the heading form Hive now writes for sub-functions becomes one notice with its summary', () => {
   const text = ['앞.', '', '---', '', '# Hades 호출', '', '## 오래된 파일 삭제 1개', '', '- a.md', '', '결과: 삭제 1, 건너뜀 0', '', '---', '', '뒤.'].join('\n')
   expect(split(text)).toEqual([
     { kind: 'text', text: '앞.' },
@@ -122,7 +122,7 @@ test('the box border is the native bold border, never an Svg image', async $ => 
   await ui.unmount()
 })
 
-test('a god notice shows its role as a quote line between the call and the summary', async $ => {
+test('a sub-function notice shows its role as a quote line between the call and the summary', async $ => {
   const role = 'Hive 저장 공간을 측정하고 정리할 파일을 미리 보여 줌'
   const text = ['앞.', '', '---', '', '# Hades 호출', '', `> ${role}`, '', '## 오래된 파일 삭제 1개', '', '- a.md', '', '결과: 삭제 1, 건너뜀 0', '', '---'].join('\n')
   const segments = split(text)

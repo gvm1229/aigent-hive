@@ -207,7 +207,7 @@ fn derive(observed: &[StepObservation]) -> (FlowState, Option<usize>) {
 // ---------------------------------------------------------------------------------------------
 // Profiles.
 
-/// Roster-resolved profile; the god is the named god or the first god mapped to the role.
+/// Roster-resolved profile; the sub-function is the named one or the first one mapped to the role.
 fn resolve_profile(
     context: &Context,
     name: &str,

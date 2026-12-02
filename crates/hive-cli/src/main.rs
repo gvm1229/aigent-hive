@@ -85,7 +85,7 @@ USAGE:
     hive summon --help
     hive msg --help
     hive stop --help
-    hive <god> <command> [options]
+    hive <sub-function> <command> [options]
     hive install --scope user (--host codex|claude|antigravity)...|--hosts <comma-separated-hosts> (--dry-run|--apply|--validate) [--user-root <dir>] [--output json]
     hive uninstall [--user-root <dir>] [--dry-run | --confirm] [--output json]
     hive check-target <path> [--output json]

@@ -9,8 +9,8 @@ summary: "Hive 사용자 설치·update의 CSV·반복 host 선택과 aggregate 
 tags: [installation, multi-host, user-setup]
 aliases: ["복수 호스트 설치", "여러 호스트 설치"]
 sources:
-  - "repo:crates/hive-cli/src/main.rs#sha256:5532e455ec3e9882a288f9d884c8446ef203725a4d5aa959d5ec3c487200f9be"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:14ef66c8a178bdad166034bf441c7ee109cf3c7fa5cf51d945b5db0648e69832"
+  - "repo:crates/hive-cli/src/main.rs#sha256:7047576cdd69c73a075f2822c9b116bb7571d0b1baad0431180094ded599242a"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:58720f34c2f6afa85ed2c7dfa84d1c0716ffc616c209400668deb9211817e4d0"
   - "repo:docs/archive/plans/foundations/multi-host-user-install.md#sha256:048a38d199eb35e838d0772e8162537708f0a006de50614992cd88be49bbb820"
 links: [global-onboarding, supported-hosts]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"

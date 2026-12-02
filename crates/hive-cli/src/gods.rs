@@ -47,7 +47,7 @@ fn transfer_notice(command: &str, owner: &God, korean: bool) -> String {
     }
 }
 
-/// Resolve the god that runs an alias call, following the 0.17.x transition table.
+/// Resolve the sub-function that runs an alias call, following the 0.17.x transition table.
 fn alias_owner<'a>(god: &'a God, args: &[String]) -> (&'a God, Option<&'static God>) {
     let Some(command) = args.first() else {
         return (god, None);

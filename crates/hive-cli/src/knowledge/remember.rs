@@ -116,7 +116,7 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
     ))
 }
 
-/// What the god notice lists for one remembered fact (OV170-034).
+/// What the sub-function notice lists for one remembered fact (OV170-034).
 fn notice_fact(
     request: &RememberRequest,
     disposition: hive_wiki::rag::RememberDisposition,

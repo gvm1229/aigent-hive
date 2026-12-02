@@ -336,7 +336,7 @@ fn message_line(message: &Value, ko: bool, out: &mut String) {
 fn roster_details(data: &Value, language: InterfaceLanguage, out: &mut String) {
     let ko = language == InterfaceLanguage::Ko;
     let roster = &data["roster"];
-    out.push_str(&choose(language, "\n신별 맡은 역할:", "\nRole for each god:"));
+    out.push_str(&choose(language, "\n하위 기능별 맡은 역할:", "\nRole for each sub-function:"));
     for (god, role) in roster["gods"].as_object().into_iter().flatten() {
         let _ = write!(out, "\n- {god}: {}", role_name(role.as_str().unwrap_or(""), ko));
     }

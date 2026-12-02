@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate god entry surfaces from the strictly typed canonical ownership table."""
+"""Generate sub-function entry surfaces from the strictly typed canonical ownership table."""
 
 from __future__ import annotations
 
@@ -53,31 +53,31 @@ class God:
 def load_table(path: Path = TABLE) -> list[God]:
     data = tomllib.loads(path.read_text(encoding="utf-8"))
     if set(data) != {"schema_version", "gods"} or data["schema_version"] != 1:
-        raise ValueError("invalid god table schema")
+        raise ValueError("invalid sub-function table schema")
     result = []
     scalar = {"name", "korean", "purpose_en", "purpose_ko", "summary_en", "summary_ko", "ownership_ko", "role"}
     for row in data["gods"]:
         if set(row) != {field.name for field in fields(God)}:
-            raise ValueError("unknown or missing god field")
+            raise ValueError("unknown or missing sub-function field")
         for key, value in row.items():
             if key in scalar:
                 valid = isinstance(value, str) and bool(value)
             else:
                 valid = isinstance(value, list) and all(isinstance(v, str) and v for v in value)
             if not valid:
-                raise ValueError(f"invalid god field type: {key}")
+                raise ValueError(f"invalid sub-function field type: {key}")
         result.append(God(**row))
     if any(not re.fullmatch(r"[a-z][a-z0-9-]*", god.name) for god in result):
-        raise ValueError("god name must be a safe relative directory slug")
+        raise ValueError("sub-function name must be a safe relative directory slug")
     for field in ("name", "commands", "skills"):
         values = [value for god in result for value in ([god.name] if field == "name" else getattr(god, field))]
         if len(values) != len(set(values)):
-            raise ValueError(f"duplicate god ownership: {field}")
+            raise ValueError(f"duplicate sub-function ownership: {field}")
     names = [name.lower() for god in result for name in [god.name, god.korean, *god.aliases]]
     if len(names) != len(set(names)):
-        raise ValueError("duplicate god alias")
+        raise ValueError("duplicate sub-function alias")
     if len(result) != 10 or any(god.name not in god.skills for god in result):
-        raise ValueError("expected ten self-owned god entries")
+        raise ValueError("expected ten self-owned sub-function entries")
     return result
 
 
@@ -155,7 +155,7 @@ def outputs(gods: list[God]) -> dict[Path, str]:
         row = f"| `{god.name}` | {god.summary_ko} | {god.korean} 호출 |"
         text, count = re.subn(rf"(?m)^\| `{re.escape(god.name)}` \|[^\n]*$", row, text)
         if count != 1:
-            raise ValueError(f"expected one god guide row: {god.name}")
+            raise ValueError(f"expected one sub-function guide row: {god.name}")
     result[guide] = text
     ledger = ROOT / "harness/template/.hive/config/active-skills.yml.jinja"
     text = ledger.read_text(encoding="utf-8")
@@ -180,9 +180,9 @@ def main() -> int:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(expected)
     if args.check and stale:
-        print("Stale god surfaces:\n" + "\n".join(stale))
+        print("Stale sub-function surfaces:\n" + "\n".join(stale))
         return 1
-    print(f"God surfaces {'checked' if args.check else 'generated'}: {len(generated)}")
+    print(f"Sub-function surfaces {'checked' if args.check else 'generated'}: {len(generated)}")
     return 0
 
 

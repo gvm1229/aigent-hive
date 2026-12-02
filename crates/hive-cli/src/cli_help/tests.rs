@@ -430,7 +430,7 @@ fn every_old_usage_line_stays_reachable_from_some_help() {
     {
         let words: Vec<&str> = line.split_whitespace().collect();
         let family = words[1];
-        if family == "<god>" || line.ends_with("--help") {
+        if family == "<sub-function>" || line.ends_with("--help") {
             continue;
         }
         let arguments = vec![family.to_owned(), "--help".to_owned()];

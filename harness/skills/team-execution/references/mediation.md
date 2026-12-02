@@ -18,10 +18,10 @@ re-sends anything on its own.
 
 ## Message lifecycle
 
-1. Send: `hive msg send --to <role|god> --from <role|god> --file <body> [--task <id>] [--key <k>]`.
+1. Send: `hive msg send --to <role|sub-function> --from <role|sub-function> --file <body> [--task <id>] [--key <k>]`.
    The same key and body returns the existing state (`hive.msg-duplicate`); a new attempt needs a
    new `--key`.
-2. Find work: `hive msg inbox [--role <role|god>]`.
+2. Find work: `hive msg inbox [--role <role|sub-function>]`.
 3. Claim once: `hive msg claim --id <message-id> --role <recipient>`. Keep `claim_token` and
    `lease_until` from the result. Only the recipient role may claim; `max_workers` and
    `max_worker_seconds` in `.hive/config/harness.toml` can refuse the claim.

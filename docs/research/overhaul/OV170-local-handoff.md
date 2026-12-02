@@ -32,7 +32,7 @@ hive --version
 | --- | --- | --- |
 | OV170-051 | 이 PC(Windows)에서 사용자 폴더 세션·다른 폴더 첫 세션·`.hive/` 프로젝트 세션 확인 | 사용자 폴더는 묻지 않고 작업 폴더 사용, 다른 폴더는 한 번만 질문, 프로젝트는 질문 없음. 8.3 짧은 이름·junction 포함. macOS는 기기 접근 시점 |
 | OV170-031·032 | [OV170-031 인계](OV170-031-local.md) 단계 1–6. 036 설정 이동 포함 | 한 줄 안내, `project.toml`·`project.lock` 생성과 옛 설정 파일 이동(`data.moved_settings`), 자동 커밋 0건, `.hive/` 없는 폴더 변경 0건 |
-| OV170-035 | [OV170-035 인계](OV170-035-local.md) | 지식 자동 기록 뒤 최종 응답에 신 이름과 기록 목록 |
+| OV170-035 | [OV170-035 인계](OV170-035-local.md) | 지식 자동 기록 뒤 최종 응답에 하위 기능 이름과 기록 목록 |
 | OV170-026 | [OV170-026 인계](OV170-026-local.md) | 이 PC의 이전 설치 채택 또는 백업 재설치 대체, `hive project registry rebuild` 결과 |
 | OV170-052 | [OV170-052 인계](OV170-052-local.md). 0.16.1 설치 PC에서 에이전트에게 0.17.0 갱신을 맡기고 완료 결과의 `data.migration_guide`, `hive migration guide`, 호스트 plugin 안 `docs/migrations/0.17.0.md` 사용 확인 | 에이전트가 안내 순서대로 진행, 승인 지점에서 멈추고 사용자에게 질문 |
 | OV170-014 | 0.17.0 설치 뒤 Codex CLI·Claude Code·Antigravity·Codex 앱·Claude 앱의 Hive Skill 목록 | 33개 이름(`autonomous-workflow`·`ai-slop-cleaner`·`design-curate`·`aphrodite` 포함), `verified-workflow`·`code-polish` 미표시 |

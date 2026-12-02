@@ -472,12 +472,12 @@ pub(crate) const COMMANDS: &[Command] = &[
     command("role", Group::Setup, "역할 확인과 인계 기록", "Validate roles and record handoffs",
         &["validate", "handoff"], &["--request", "--role", "--target"],
         &["hive role validate --target . --role <role-id>"]),
-    command("roster", Group::Setup, "신 이름 목록과 역할 배정 보기", "Show named roles and assignments",
+    command("roster", Group::Setup, "하위 기능 이름 목록과 역할 배정 보기", "Show named roles and assignments",
         &["check"], &["--capabilities", "--role", "--target", "--user-root"],
         &["hive roster --target . --user-root <user-root>"]),
     command("design", Group::Setup, "동봉 디자인 묶음 보기", "Show the bundled design sources",
         &["status"], &["--output"], &["hive design status"]),
-    command("summon", Group::Setup, "신 이름으로 기능 호출", "Call a function by its named role",
+    command("summon", Group::Setup, "하위 기능 이름으로 호출", "Call a function by its named role",
         &[], SUMMON_OPTIONS, &["hive summon --help"]),
     command("msg", Group::Setup, "역할 사이 메시지 보내기·받기", "Send and read role messages",
         &["send", "inbox", "claim", "ack", "status", "flow", "decide", "cancel-ack", "prune", "hooks", "hook"], MSG_OPTIONS,
@@ -793,7 +793,7 @@ pub(crate) fn precheck(arguments: &[String]) -> Option<ExitCode> {
                     entry.examples.first().map(|e| (*e).to_owned()),
                     help_command(name),
                 ),
-                // A named role (god) has its own help.
+                // A named sub-function has its own help.
                 None => (None, format!("hive {name} --help")),
             },
             None => (None, "hive --help".to_owned()),
@@ -1024,12 +1024,12 @@ Results use your saved language. Machine output: --output json
         if group == Group::Setup {
             let (name, summary) = if ko {
                 (
-                    "<신 이름>",
-                    "신 이름으로 Skill 기능 실행 (hive roster --help)",
+                    "<하위 기능>",
+                    "하위 기능 이름으로 Skill 실행 (hive roster --help)",
                 )
             } else {
                 (
-                    "<god>",
+                    "<sub-function>",
                     "Run a Skill by its named role (hive roster --help)",
                 )
             };
