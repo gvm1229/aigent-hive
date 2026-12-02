@@ -12,11 +12,11 @@
 
 <!-- HIVE:PLAN-STATE:START -->
 - 구현 목표: `0.17.0`
-- 현재 등록 항목: 58/74 완료
+- 현재 등록 항목: 61/74 완료
 
 - `agent-owned`: `OV170-008`, `OV170-009`, `OV170-010`, `OV170-022`, `OV170-051`
 - `awaiting-user-authority`: `OV170-011`
-- `awaiting-external-evidence`: `OV170-005`, `OV170-014`, `OV170-026`, `OV170-053`, `OV170-031`, `OV170-032`, `OV170-052`, `OV170-035`, `OV170-069`, `OV170-070`
+- `awaiting-external-evidence`: `OV170-005`, `OV170-014`, `OV170-026`, `OV170-053`, `OV170-031`, `OV170-032`, `OV170-052`
 - `blocked`: 없음
 - `reopened`: 없음
 <!-- HIVE:PLAN-STATE:END -->
