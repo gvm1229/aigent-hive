@@ -10,6 +10,7 @@
 
 pub(crate) mod bot;
 pub(crate) mod channels;
+pub(crate) mod register;
 
 use super::{emit_action_result, ActionResult};
 pub(crate) use crate::user_setup::DiscordCategory;
@@ -33,6 +34,7 @@ USAGE:
     hive discord test --category usage-guard|loop|decision|mediation [--user-root <dir>] [--language en|ko] [--fields <field,...>] [--output json]
     hive discord test --channel-id <CHANNEL_ID> [--language en|ko] [--fields <field,...>] [--output json]
     hive discord bot-check [--output json]
+    hive discord register [--channel-id <CHANNEL_ID>] [--timeout <seconds>] [--user-root <dir>] [--language en|ko] [--output json]
 
 Hive uses one Discord bot for every Discord purpose. Its token is always read from
 the HIVE_DISCORD_BOT_TOKEN environment variable, which you set yourself; Hive never
@@ -57,7 +59,36 @@ Overnight-loop decision requests (`hive loop ask|answer`) read one answer only a
 a reaction by an allowed user on the request's own message. bot-check checks the
 token's shape in HIVE_DISCORD_BOT_TOKEN locally; it never calls Discord and never
 prints the token.
+
+register learns who answers those decision questions: the bot posts one message in the
+saved decision channel (else the default channel, or --channel-id), adds a check-mark
+reaction and waits up to --timeout seconds (default 120, 10 to 600) for the first person
+who is not the bot to press it. That user ID is saved as
+usage_guard.discord.allowed_user_ids, which a loop uses when its scorecard lists no
+decision_channel.allowed_user_ids. Someone else in the channel could press first, so the
+found ID is always shown. With no saved channel it refuses before calling Discord.
 ";
+
+/// The line that starts every Hive Discord message, so consecutive messages are easy to tell
+/// apart. Discord Markdown has no horizontal rule, so it is a run of heavy box-drawing lines.
+pub(crate) const MESSAGE_SEPARATOR: &str = "━━━━━━━━━━━━━━━━━━━━━━━━";
+/// Discord's message length limit in characters.
+pub(crate) const MAX_MESSAGE_CHARS: usize = 2000;
+
+/// `content` with exactly one [`MESSAGE_SEPARATOR`] line in front, within Discord's limit. A
+/// separator already in front is not repeated, so editing a sent message never doubles it; a
+/// long body is cut, never the separator.
+pub(crate) fn separated(content: &str) -> String {
+    let mut body = content;
+    while let Some(rest) = body.strip_prefix(MESSAGE_SEPARATOR) {
+        body = rest.strip_prefix('\n').unwrap_or(rest);
+    }
+    let room = MAX_MESSAGE_CHARS - MESSAGE_SEPARATOR.chars().count() - 1;
+    format!(
+        "{MESSAGE_SEPARATOR}\n{}",
+        body.chars().take(room).collect::<String>()
+    )
+}
 
 /// Non-sensitive halt fields allowed in an outbound notification.
 pub(crate) struct UsageHaltNotification<'a> {
@@ -264,6 +295,8 @@ impl NotificationOutcome {
 pub(crate) struct DiscordRoutes {
     pub(crate) enabled: bool,
     channels: BTreeMap<DiscordCategory, String>,
+    /// Saved people whose reactions answer decision questions (OV170-074).
+    allowed_user_ids: Vec<String>,
 }
 
 impl DiscordRoutes {
@@ -278,6 +311,16 @@ impl DiscordRoutes {
                         .map(|id| (category, id.to_owned()))
                 })
                 .collect(),
+            allowed_user_ids: discord.allowed_user_ids.clone(),
+        }
+    }
+
+    /// The saved people who answer decision questions, only while Discord notices are on.
+    pub(crate) fn allowed_users(&self) -> &[String] {
+        if self.enabled {
+            &self.allowed_user_ids
+        } else {
+            &[]
         }
     }
 
@@ -323,6 +366,14 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
         Some("bot-check") => {
             parse_bot_check(&arguments[1..]).map(|()| bot_check_result(BOT_TOKEN_ENV))
         }
+        Some("register") => parse_register(&arguments[1..]).map(|parsed| {
+            register_result(
+                &parsed,
+                resolve_user_root,
+                register::register_live,
+                crate::user_setup::set_discord_allowed_users,
+            )
+        }),
         Some(action) => Err(format!("unknown Discord action: {action}")),
         None => unreachable!("empty arguments returned above"),
     };
@@ -386,12 +437,237 @@ fn resolve_test_channel(
 }
 
 fn saved_routes_for_test(user_root: Option<&Path>) -> Result<DiscordRoutes, String> {
-    let root = match user_root {
-        Some(root) => root.to_owned(),
+    saved_routes(&resolve_user_root(user_root)?)
+}
+
+fn resolve_user_root(user_root: Option<&Path>) -> Result<PathBuf, String> {
+    match user_root {
+        Some(root) => Ok(root.to_owned()),
         None => crate::user_install::resolve_user_root_path()
-            .map_err(|_| "cannot find the Hive user root; pass --user-root <dir>".to_owned())?,
+            .map_err(|_| "cannot find the Hive user root; pass --user-root <dir>".to_owned()),
+    }
+}
+
+#[derive(Debug, Eq, PartialEq)]
+struct RegisterArguments {
+    channel_id: Option<String>,
+    timeout_seconds: u64,
+    user_root: Option<PathBuf>,
+    language: Option<String>,
+}
+
+const REGISTER_USAGE: &str = "Discord register takes [--channel-id <CHANNEL_ID>] [--timeout <seconds>] [--user-root <dir>] [--language en|ko] [--output json]";
+
+fn parse_register(arguments: &[String]) -> Result<RegisterArguments, String> {
+    let mut parsed = RegisterArguments {
+        channel_id: None,
+        timeout_seconds: register::DEFAULT_TIMEOUT_SECONDS,
+        user_root: None,
+        language: None,
     };
-    saved_routes(&root)
+    let mut index = 0;
+    while index < arguments.len() {
+        let value = arguments
+            .get(index + 1)
+            .ok_or_else(|| REGISTER_USAGE.to_owned())?;
+        match arguments[index].as_str() {
+            "--channel-id" if valid_channel_id(value) => parsed.channel_id = Some(value.clone()),
+            "--channel-id" => {
+                return Err(
+                    "Discord register --channel-id must be a Discord channel ID (17 to 20 digits)"
+                        .to_owned(),
+                )
+            }
+            "--timeout" => {
+                parsed.timeout_seconds = value
+                    .parse()
+                    .ok()
+                    .filter(|seconds| {
+                        (register::MIN_TIMEOUT_SECONDS..=register::MAX_TIMEOUT_SECONDS)
+                            .contains(seconds)
+                    })
+                    .ok_or_else(|| {
+                        format!(
+                            "Discord register --timeout must be {} to {} seconds",
+                            register::MIN_TIMEOUT_SECONDS,
+                            register::MAX_TIMEOUT_SECONDS
+                        )
+                    })?;
+            }
+            "--user-root" => parsed.user_root = Some(PathBuf::from(value)),
+            "--language" if matches!(value.as_str(), "en" | "ko") => {
+                parsed.language = Some(value.clone());
+            }
+            "--output" if value == "json" => {}
+            _ => return Err(REGISTER_USAGE.to_owned()),
+        }
+        index += 2;
+    }
+    Ok(parsed)
+}
+
+/// One `register` outcome as a result.
+fn register_outcome(
+    status: &'static str,
+    exit_code: u8,
+    code: &'static str,
+    message: String,
+    data: serde_json::Value,
+) -> ActionResult {
+    ActionResult {
+        schema_version: 1,
+        action: "RegisterDiscordUser",
+        status,
+        exit_code,
+        code,
+        message,
+        changed_paths: Vec::new(),
+        evidence: Vec::new(),
+        next_action: None,
+        data: Some(data),
+    }
+}
+
+/// `hive discord register` (OV170-074): check the saved setup and the channel before any
+/// Discord call, find the first person who presses the reaction, then save that ID as the one
+/// allowed user. `find` and `save` are injected so tests never reach Discord.
+#[allow(clippy::too_many_lines)]
+fn register_result(
+    arguments: &RegisterArguments,
+    resolve_root: impl FnOnce(Option<&Path>) -> Result<PathBuf, String>,
+    find: impl FnOnce(&str, u64, bool) -> Result<register::Registered, register::RegisterError>,
+    save: impl FnOnce(&Path, &[String]) -> Result<crate::user_setup::DiscordUsersUpdate, String>,
+) -> ActionResult {
+    const SETUP: &str = "hive setup --scope user --section notifications";
+    // Refusals before any Discord call.
+    let refuse = |code: &'static str, outcome: &str, message: String| {
+        let mut result = register_outcome(
+            "not-configured",
+            5,
+            code,
+            message,
+            json!({"outcome": outcome, "user_id": null, "channel_id": arguments.channel_id,
+                "token_environment": BOT_TOKEN_ENV, "discord_called": false}),
+        );
+        result.next_action = Some(SETUP.to_owned());
+        result
+    };
+    let missing = "hive.discord-register-setup-missing";
+    let root = match resolve_root(arguments.user_root.as_deref()) {
+        Ok(root) => root,
+        Err(message) => return refuse(missing, "setup-missing", message),
+    };
+    let config = crate::user_install::open_user_root_for_setup(&root).and_then(|root| {
+        crate::user_setup::load_operational_config(&root)
+            .map_err(|error| error.message().to_owned())
+    });
+    let config = match config {
+        Ok(Some(config)) => config,
+        Ok(None) => {
+            return refuse(
+                missing,
+                "setup-missing",
+                format!("no global Hive setup is saved; run {SETUP} first; Discord was not called"),
+            )
+        }
+        Err(message) => return refuse(missing, "setup-missing", message),
+    };
+    let discord = &config.usage_guard.discord;
+    if !discord.enabled {
+        return refuse(
+            "hive.discord-register-disabled",
+            "discord-disabled",
+            format!("Discord notices are off; turn them on with {SETUP}; Discord was not called"),
+        );
+    }
+    let routes = DiscordRoutes::from_preferences(discord);
+    let Some(channel_id) = arguments.channel_id.clone().or_else(|| {
+        routes
+            .active_channel(DiscordCategory::Decision)
+            .map(str::to_owned)
+    }) else {
+        return refuse(
+            "hive.discord-register-channel-not-configured",
+            "channel-not-configured",
+            format!("no Discord channel is saved for decisions (neither its own nor the default); set one with {SETUP}, or pass --channel-id <CHANNEL_ID>; Discord was not called"),
+        );
+    };
+    let korean = arguments.language.as_deref().map_or(
+        config.interface_language == crate::user_setup::InterfaceLanguage::Ko,
+        |language| language == "ko",
+    );
+    let data = |outcome: &str, user_id: Option<&str>| {
+        json!({"outcome": outcome, "user_id": user_id, "channel_id": channel_id,
+            "token_environment": BOT_TOKEN_ENV})
+    };
+    let registered = match find(&channel_id, arguments.timeout_seconds, korean) {
+        Ok(registered) => registered,
+        Err(register::RegisterError::TimedOut) => {
+            let mut result = register_outcome(
+                "verification-failed",
+                5,
+                "hive.discord-register-timed-out",
+                format!(
+                    "nobody but the bot pressed the reaction within {} seconds; nothing was saved",
+                    arguments.timeout_seconds
+                ),
+                data(register::RegisterError::TimedOut.as_str(), None),
+            );
+            result.next_action = Some("hive discord register".to_owned());
+            return result;
+        }
+        Err(register::RegisterError::Bot(error)) => {
+            let code = match error {
+                bot::BotError::MissingToken => "hive.discord-register-missing-bot-token",
+                bot::BotError::InvalidToken => "hive.discord-register-invalid-bot-token",
+                _ => "hive.discord-register-unreachable",
+            };
+            let mut data = data(error.as_str(), None);
+            data["http_status"] = json!(error.status());
+            return register_outcome(
+                "verification-failed",
+                5,
+                code,
+                format!(
+                    "{} Nothing was saved.",
+                    register::RegisterError::Bot(error).describe(false)
+                ),
+                data,
+            );
+        }
+    };
+    let user_id = registered.user_id;
+    match save(&root, std::slice::from_ref(&user_id)) {
+        Ok(update) if update.changed_paths.is_empty() => register_outcome(
+            "success",
+            0,
+            "hive.discord-user-already-registered",
+            format!(
+                "Discord user {user_id} pressed the reaction and was already saved; nothing changed"
+            ),
+            data("already-registered", Some(&user_id)),
+        ),
+        Ok(update) => {
+            let mut data = data("registered", Some(&user_id));
+            data["previous_user_ids"] = json!(update.previous);
+            let mut result = register_outcome(
+                "success",
+                0,
+                "hive.discord-user-registered",
+                format!("Discord user {user_id} pressed the reaction and now answers decision questions; check that this is you"),
+                data,
+            );
+            result.changed_paths = update.changed_paths;
+            result
+        }
+        Err(message) => register_outcome(
+            "error",
+            1,
+            "hive.discord-register-save-failed",
+            format!("Discord user {user_id} pressed the reaction, but saving failed: {message}"),
+            data("save-failed", Some(&user_id)),
+        ),
+    }
 }
 
 /// The refusal for a removed option that named an environment variable (webhook or token).
@@ -786,7 +1062,12 @@ where
     if !hive_core::overnight_decision::plausible_bot_token(token) {
         return NotificationOutcome::InvalidBotToken;
     }
-    let Ok(body) = serde_json::to_vec(payload) else {
+    // Every message on this path starts with the one separator line and stays in the limit.
+    let payload = DiscordPayload {
+        content: separated(&payload.content),
+        allowed_mentions: AllowedMentions { parse: Vec::new() },
+    };
+    let Ok(body) = serde_json::to_vec(&payload) else {
         return NotificationOutcome::DeliveryFailed;
     };
     let request = BotPost {
@@ -1067,12 +1348,17 @@ pub(crate) fn https_transport(request: &BotPost) -> Result<(), ()> {
 #[cfg(test)]
 mod tests {
     use super::{
+        bot, content_payload, observation_warning_content, parse_register, register,
+        register_result, saved_routes, separated, DiscordPayload, RegisterArguments,
+        UsageObservationWarning, MAX_MESSAGE_CHARS, MESSAGE_SEPARATOR,
+    };
+    use super::{
         bot_check_result, default_message_fields, deliver_payload, display_project_name,
         inbound_result, parse_bot_check, parse_test, payload_for, resolve_test_channel,
         DiscordCategory, DiscordRoutes, NotificationOutcome, TestChannel, UsageHaltNotification,
         BOT_TOKEN_ENV,
     };
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     const CHANNEL: &str = "123456789012345678";
 
@@ -1475,7 +1761,10 @@ mod tests {
         assert_eq!(outcome, NotificationOutcome::Sent);
         let payload: serde_json::Value = serde_json::from_slice(&sent[0]).unwrap();
         assert_eq!(payload["allowed_mentions"]["parse"], serde_json::json!([]));
-        assert_eq!(payload["content"].as_str().unwrap().chars().count(), 2000);
+        let content = payload["content"].as_str().unwrap();
+        assert_eq!(content.chars().count(), 2000);
+        // The body is cut, never the separator line in front.
+        assert!(content.starts_with(&format!("{MESSAGE_SEPARATOR}\n가")));
         assert_eq!(
             super::notify_content(false, None, "x"),
             NotificationOutcome::Disabled
@@ -1483,6 +1772,270 @@ mod tests {
         assert_eq!(
             super::notify_content(true, None, "x"),
             NotificationOutcome::ChannelNotConfigured
+        );
+    }
+
+    /// The content of every message one content-path send posts.
+    fn sent_contents(payload: &DiscordPayload) -> Vec<String> {
+        let token = fake_token();
+        let mut sent = Vec::new();
+        let outcome = deliver_payload(
+            true,
+            Some(CHANNEL),
+            payload,
+            |_| Some(token.clone()),
+            |request| {
+                let body: serde_json::Value = serde_json::from_slice(request.body()).unwrap();
+                assert_eq!(body["allowed_mentions"]["parse"], serde_json::json!([]));
+                sent.push(body["content"].as_str().unwrap().to_owned());
+                Ok(())
+            },
+        );
+        assert_eq!(outcome, NotificationOutcome::Sent);
+        sent
+    }
+
+    #[test]
+    fn every_message_starts_with_exactly_one_separator_line() {
+        let fields = default_message_fields();
+        let halt = notification(&fields);
+        let warning = UsageObservationWarning {
+            project_name: "example",
+            host_scope: "claude",
+            missing_windows: &["session"],
+            cause: "no-measurement",
+            capture_reason: None,
+            interface_language: "en",
+        };
+        let already = format!("{MESSAGE_SEPARATOR}\nAlready separated");
+        for payload in [
+            payload_for(&halt, false),
+            payload_for(&halt, true),
+            content_payload(&observation_warning_content(&warning)),
+            content_payload("mediation notice"),
+            content_payload(&already),
+        ] {
+            for content in sent_contents(&payload) {
+                assert!(
+                    content.starts_with(&format!("{MESSAGE_SEPARATOR}\n")),
+                    "{content}"
+                );
+                assert_eq!(content.matches(MESSAGE_SEPARATOR).count(), 1, "{content}");
+                assert!(content.chars().count() <= MAX_MESSAGE_CHARS);
+            }
+        }
+        // Applying it again (an edit of a sent message) never doubles the line.
+        let once = separated("x");
+        assert_eq!(separated(&once), once);
+        assert_eq!(
+            separated(&format!("{MESSAGE_SEPARATOR}{MESSAGE_SEPARATOR}\nx")),
+            once
+        );
+        assert_eq!(MESSAGE_SEPARATOR.chars().count(), 24);
+    }
+
+    fn register_arguments(channel: Option<&str>) -> RegisterArguments {
+        RegisterArguments {
+            channel_id: channel.map(str::to_owned),
+            timeout_seconds: 30,
+            user_root: Some(PathBuf::from("unused")),
+            language: Some("en".to_owned()),
+        }
+    }
+
+    /// A user root whose setup has Discord on (or off) with an optional default channel.
+    fn register_root(enabled: bool, channel: Option<&str>) -> tempfile::TempDir {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join(".hive/config");
+        std::fs::create_dir_all(&config).unwrap();
+        let channel = channel.map_or_else(String::new, |id| {
+            format!("    default_channel_id: '{id}'\n")
+        });
+        std::fs::write(
+            config.join("user-setup.yml"),
+            format!(
+                "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\n  backend: markdown\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n  - codex\nskills:\n  mode: all\nupdate_check:\n  enabled: false\nusage_guard:\n  enabled: true\n  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n  project_overrides: {{}}\n  discord:\n    enabled: {enabled}\n{channel}    request_privacy: summary\n    message_fields:\n      - project\n"
+            ),
+        )
+        .unwrap();
+        root
+    }
+
+    fn never_found(
+        _: &str,
+        _: u64,
+        _: bool,
+    ) -> Result<register::Registered, register::RegisterError> {
+        panic!("Discord must not be reached")
+    }
+
+    fn never_saved(
+        _: &Path,
+        _: &[String],
+    ) -> Result<crate::user_setup::DiscordUsersUpdate, String> {
+        panic!("nothing may be saved")
+    }
+
+    #[allow(clippy::unnecessary_wraps)]
+    fn found(
+        channel: &str,
+        timeout: u64,
+        _: bool,
+    ) -> Result<register::Registered, register::RegisterError> {
+        assert_eq!((channel, timeout), (CHANNEL, 30));
+        Ok(register::Registered {
+            user_id: register::tests::PERSON.to_owned(),
+            message_id: "500000000000000001".to_owned(),
+            message_edited: true,
+        })
+    }
+
+    #[test]
+    fn register_refuses_before_discord_without_a_channel_or_with_discord_off() {
+        let empty = register_root(true, None);
+        let path = empty.path().to_owned();
+        let result = register_result(
+            &register_arguments(None),
+            |_| Ok(path),
+            never_found,
+            never_saved,
+        );
+        assert_eq!(result.code, "hive.discord-register-channel-not-configured");
+        assert!(result
+            .message
+            .contains("hive setup --scope user --section notifications"));
+        assert_eq!(result.data.as_ref().unwrap()["discord_called"], false);
+        let off = register_root(false, None);
+        let path = off.path().to_owned();
+        let result = register_result(
+            &register_arguments(Some(CHANNEL)),
+            |_| Ok(path),
+            never_found,
+            never_saved,
+        );
+        assert_eq!(result.code, "hive.discord-register-disabled");
+        let missing = tempfile::tempdir().unwrap();
+        let path = missing.path().to_owned();
+        let result = register_result(
+            &register_arguments(Some(CHANNEL)),
+            |_| Ok(path),
+            never_found,
+            never_saved,
+        );
+        assert_eq!(result.code, "hive.discord-register-setup-missing");
+    }
+
+    #[test]
+    fn register_reports_a_missing_token_or_timeout_and_saves_nothing() {
+        let root = register_root(true, Some(CHANNEL));
+        for (error, code) in [
+            (
+                register::RegisterError::Bot(bot::BotError::MissingToken),
+                "hive.discord-register-missing-bot-token",
+            ),
+            (
+                register::RegisterError::TimedOut,
+                "hive.discord-register-timed-out",
+            ),
+        ] {
+            let path = root.path().to_owned();
+            let result = register_result(
+                &register_arguments(None),
+                |_| Ok(path),
+                |_, _, _| Err(error),
+                never_saved,
+            );
+            assert_eq!(result.code, code);
+            assert_eq!(result.exit_code, 5);
+            assert_eq!(
+                result.data.as_ref().unwrap()["token_environment"],
+                BOT_TOKEN_ENV
+            );
+            assert!(!result.message.contains("Bot "), "{}", result.message);
+        }
+    }
+
+    #[test]
+    fn register_saves_the_found_person_once_with_an_eileithyia_notice() {
+        let root = register_root(true, Some(CHANNEL));
+        let path = root.path().to_owned();
+        let result = register_result(
+            &register_arguments(None),
+            |_| Ok(path.clone()),
+            found,
+            crate::user_setup::set_discord_allowed_users,
+        );
+        assert_eq!(
+            result.code, "hive.discord-user-registered",
+            "{}",
+            result.message
+        );
+        assert_eq!(
+            result.data.as_ref().unwrap()["user_id"],
+            register::tests::PERSON
+        );
+        assert_eq!(result.data.as_ref().unwrap()["channel_id"], CHANNEL);
+        assert!(result
+            .changed_paths
+            .contains(&".hive/config/user-setup.yml".to_owned()));
+        let routes = saved_routes(root.path()).unwrap();
+        assert_eq!(routes.allowed_users(), [register::tests::PERSON]);
+        let line = crate::notice::json_line(&result, "discord").unwrap();
+        let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(value["actor"], "Eileithyia");
+        assert!(
+            value["notice_markdown"]
+                .as_str()
+                .unwrap()
+                .contains("usage\\_guard.discord.allowed\\_user\\_ids: 111111111111111111")
+                || value["notice_markdown"]
+                    .as_str()
+                    .unwrap()
+                    .contains("usage_guard.discord.allowed_user_ids: 111111111111111111"),
+            "{line}"
+        );
+        // The same person again changes nothing.
+        let again = register_result(
+            &register_arguments(None),
+            |_| Ok(path.clone()),
+            found,
+            crate::user_setup::set_discord_allowed_users,
+        );
+        assert_eq!(again.code, "hive.discord-user-already-registered");
+        assert_eq!(again.changed_paths, Vec::<String>::new());
+        // A failed save reports the found ID and leaves the setup as it was.
+        let before = std::fs::read(root.path().join(".hive/config/user-setup.yml")).unwrap();
+        let failed = register_result(
+            &register_arguments(None),
+            |_| Ok(path.clone()),
+            found,
+            |_, _| Err("disk full".to_owned()),
+        );
+        assert_eq!(failed.code, "hive.discord-register-save-failed");
+        assert!(failed.message.contains(register::tests::PERSON));
+        assert_eq!(
+            std::fs::read(root.path().join(".hive/config/user-setup.yml")).unwrap(),
+            before
+        );
+    }
+
+    #[test]
+    fn register_options_are_checked_before_anything_runs() {
+        let parsed = parse_register(&[
+            "--timeout".into(),
+            "60".into(),
+            "--output".into(),
+            "json".into(),
+        ])
+        .unwrap();
+        assert_eq!(parsed.timeout_seconds, 60);
+        assert_eq!(parsed.channel_id, None);
+        assert!(parse_register(&["--timeout".into(), "5".into()]).is_err());
+        assert!(parse_register(&["--channel-id".into(), "general".into()]).is_err());
+        assert!(parse_register(&["--token-env".into(), "X".into()]).is_err());
+        assert_eq!(
+            parse_register(&[]).unwrap().timeout_seconds,
+            register::DEFAULT_TIMEOUT_SECONDS
         );
     }
 

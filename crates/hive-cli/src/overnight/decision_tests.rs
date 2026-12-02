@@ -729,3 +729,94 @@ fn no_channel_anywhere_is_not_configured_without_any_discord_call() {
     .unwrap();
     assert_eq!(outcome["code"], "hive.loop-decision-channel-not-configured");
 }
+
+/// The scorecard without its own `decision_channel.allowed_user_ids` (OV170-074).
+fn without_own_users(project: &Project) {
+    let path = project.base().join("scorecard.json");
+    let mut scorecard: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    scorecard["decision_channel"]
+        .as_object_mut()
+        .unwrap()
+        .remove("allowed_user_ids");
+    std::fs::write(&path, scorecard.to_string()).unwrap();
+}
+
+#[test]
+fn a_loop_without_its_own_users_uses_the_saved_answerers() {
+    let project = project("independent-work", None);
+    without_own_users(&project);
+    project.start("site");
+    save_discord(
+        &project,
+        &format!("    allowed_user_ids:\n      - '{OTHER}'\n"),
+    );
+    let fake = Fake::default();
+    let asked = project.ask(&fake, "site", "publish", 1000).unwrap();
+    assert_eq!(asked["code"], "hive.loop-decision-asked");
+    assert_eq!(
+        asked["data"]["decision"]["allowed_user_ids"],
+        json!([OTHER])
+    );
+    // The saved person answers; the scorecard's absent list did not block it.
+    fake.react(&message_id(&asked), APPROVE, OTHER);
+    let answered = project.answer(&fake, "site", "publish", 1010);
+    assert_eq!(answered["code"], "hive.loop-decision-answered");
+}
+
+#[test]
+fn a_loop_scorecard_user_list_wins_over_the_saved_answerers() {
+    let project = project("independent-work", None);
+    project.start("site");
+    save_discord(
+        &project,
+        &format!("    allowed_user_ids:\n      - '{OTHER}'\n"),
+    );
+    let asked = project
+        .ask(&Fake::default(), "site", "publish", 1000)
+        .unwrap();
+    assert_eq!(asked["data"]["decision"]["allowed_user_ids"], json!([USER]));
+}
+
+#[test]
+fn nobody_to_answer_anywhere_is_not_configured_without_any_discord_call() {
+    let project = project("independent-work", None);
+    without_own_users(&project);
+    project.start("site");
+    let outcome = ask_with(
+        &project.pinned(),
+        &project.options("site", "publish"),
+        1000,
+        |_| -> Result<Fake, BotError> { panic!("Discord must not be reached") },
+    )
+    .unwrap();
+    assert_eq!(outcome["code"], "hive.loop-decision-users-not-configured");
+    assert_eq!(outcome["status"], "not-configured");
+    assert_eq!(outcome["data"]["discord_calls"], 0);
+    assert!(outcome["next_action"]
+        .as_str()
+        .unwrap()
+        .contains("hive discord register"));
+    assert!(project
+        .file(".hive/loops/site/decisions/publish.json")
+        .is_none());
+}
+
+#[test]
+fn a_scorecard_with_its_own_users_keeps_its_fingerprint() {
+    use hive_core::overnight_decision::{DecisionChannel, TimeoutAction};
+    let channel = DecisionChannel {
+        bot_token_env: None,
+        channel_id: Some(CHANNEL.into()),
+        allowed_user_ids: vec![USER.into()],
+        timeout_seconds: 600,
+        on_timeout: TimeoutAction::IndependentWork,
+    };
+    // The same bytes as before the list became optional, so existing loop digests hold.
+    assert_eq!(
+        serde_json::to_string(&channel).unwrap(),
+        format!(
+            r#"{{"channel_id":"{CHANNEL}","allowed_user_ids":["{USER}"],"timeout_seconds":600,"on_timeout":"independent-work"}}"#
+        )
+    );
+}

@@ -538,6 +538,17 @@ questions:
     minimum: 17
     maximum: 20
     when: [{"key":"/usage_guard/discord/enabled","equals":true},{"key":"/usage_guard/discord/layout","equals":"split"}]
+  - id: discord-decision-user
+    revision: 1
+    scope: "user"
+    section: "notifications"
+    key: "/usage_guard/discord/allowed_user_ids"
+    input: "list"
+    prompt: {"ko":"밤샘 반복 작업의 결정 질문에 답할 Discord 사용자 ID를 쉼표로 나눠 입력해 주세요.","en":"Enter the Discord user IDs that answer overnight-loop decision questions, separated by commas."}
+    help: {"ko":"이 사람들의 반응만 결정 질문의 답으로 인정. 반복 작업의 scorecard에 `decision_channel.allowed_user_ids`가 있으면 그 목록이 우선. 대화형 설정은 봇이 올린 메시지에 ✅ 반응을 눌러 등록하는 방법을 먼저 제안. 나중에 `hive discord register`로도 등록 가능. 사용자 ID 복사: Discord 설정 → 고급 → 개발자 모드 켜기, 내 이름 우클릭 → 사용자 ID 복사.","en":"Only these people's reactions answer decision questions. A loop whose scorecard sets `decision_channel.allowed_user_ids` uses that list instead. Interactive setup first offers to register by pressing ✅ on a message the bot posts. You can also register later with `hive discord register`. To copy a user ID: Discord Settings → Advanced → turn on Developer Mode, then right-click your name → Copy User ID."}
+    minimum: 0
+    maximum: 8
+    when: [{"key":"/usage_guard/discord/enabled","equals":true}]
   - id: discord-privacy
     revision: 1
     scope: "user"

@@ -235,6 +235,16 @@ check in order.
   Example: default `#sessions` for loop, decision and mediation messages, and only usage-guard
   alerts in `#usage-guard`. Test each route with
   `hive discord test --category <usage-guard|loop|decision|mediation>`.
+- Decision answerers (OV170-074): new optional user key `usage_guard.discord.allowed_user_ids`
+  (0 to 8 unique Discord user IDs, absent while empty, removed when Discord is turned off). An
+  overnight loop's `decision_channel.allowed_user_ids` is now optional; without it the saved list
+  answers, and with neither `hive loop ask` reports `hive.loop-decision-users-not-configured`
+  without calling Discord. A list already in a scorecard keeps the loop fingerprint and wins.
+  To fill the key, the user runs `hive discord register` (or the new setup step "Decision
+  answerer"): the bot posts one message in the decision channel, and the first person who presses
+  the check-mark reaction is saved. The found ID is always shown so the user can check it is theirs.
+- Message separator: every Hive Discord message now starts with one heavy line
+  (`━━━━━━━━━━━━━━━━━━━━━━━━`) so consecutive messages are easy to tell apart. Nothing to do.
 
 ### 3.13 Sub-function names in data (OV170-072)
 

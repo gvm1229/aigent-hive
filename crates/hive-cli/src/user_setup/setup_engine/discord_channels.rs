@@ -90,9 +90,15 @@ pub(super) fn settle(
     value: &Value,
 ) {
     match question.id.as_str() {
-        // Discord off: no channel ID may stay saved.
+        // Discord off: no channel ID or decision answerer may stay saved.
         "discord-enabled" if value == &json!(false) => {
             drop_answer(answers, answered, "default_channel_id", DEFAULT);
+            drop_answer(
+                answers,
+                answered,
+                "allowed_user_ids",
+                super::discord_decision_user::ID,
+            );
         }
         LAYOUT if value == &json!("single") => {}
         _ => return,

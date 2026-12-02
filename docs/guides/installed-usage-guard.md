@@ -188,6 +188,8 @@ hive usage monitor disable --user-root <user-root>
 - Discord 미설정·전송 실패: 창 대신 감시 상태에 기록. `hive usage monitor status`의 `usage_guard_notice.undelivered`와 다음 세션 시작 안내 한 줄(프로젝트마다 한 번)에 표시
 - 저장된 알림 선택 `usage_guard.popup_enabled`는 Discord 알림 요청으로 해석. Discord 사용량 알림을 켜 두면 이 선택 없이도 전송
 - Windows 예약 작업: `conhost.exe --headless`로 감시기를 창 없이 시작. `hive update`가 옛 `powershell.exe -WindowStyle Hidden` 예약 작업을 정확히 지우고 새 방식으로 등록
+- 결정 질문에 답할 사람: `usage_guard.discord.allowed_user_ids`(Discord 사용자 ID 0–8개). `hive discord register` 또는 설정의 "결정 질문에 답할 사람" 단계에서 봇 메시지의 ✅를 처음 누른 사람을 저장. 찾은 ID를 항상 표시. 반복 작업 scorecard의 `decision_channel.allowed_user_ids`가 있으면 그 목록 우선, 어디에도 없으면 `hive.loop-decision-users-not-configured`와 Discord 호출 0건([OV170-074](../research/overhaul/OV170-074.md))
+- 메시지 구분: 모든 Hive Discord 메시지 맨 앞에 굵은 구분선(`━━━━━━━━━━━━━━━━━━━━━━━━`) 한 줄
 - 실제 PC 확인 절차: [OV170-053 PC 확인](../research/overhaul/OV170-053-local.md)
 
 ## 개발0.13.1 보정
