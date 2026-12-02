@@ -241,6 +241,7 @@ fn resolve_profile(
         provider: provider.to_owned(),
         model: resolved.model.unwrap_or_default(),
         effort: resolved.effort.unwrap_or_default(),
+        sub_function_key: hive_core::sub_functions::RecordKey::Current,
     })
 }
 

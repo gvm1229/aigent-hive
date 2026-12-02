@@ -568,6 +568,9 @@ fn roster_notice_ko(notice: &str) -> String {
     {
         return format!("roster.toml의 {role} 역할이 지정한 {provider}는 자동 작업에 쓰지 않으므로 그 층의 제공자·모델·노력 수준 설정을 무시합니다.");
     }
+    if notice == hive_core::roster::LEGACY_TABLE_NOTICE {
+        return "roster.toml이 옛 [gods] 표를 씁니다. [sub_functions]로 읽습니다. 사용자 roster는 `hive update`, 프로젝트 roster는 `hive project sync`가 이름을 바꿉니다.".to_owned();
+    }
     format!("안내(영문 원문): {}", sentence(notice))
 }
 

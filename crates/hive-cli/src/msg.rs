@@ -292,6 +292,7 @@ impl Context {
             provider: provider.to_owned(),
             model: resolved.model.unwrap_or_default(),
             effort: resolved.effort.unwrap_or_default(),
+            sub_function_key: hive_core::sub_functions::RecordKey::Current,
         })
     }
 
@@ -316,6 +317,7 @@ impl Context {
             provider: provider.to_owned(),
             model: resolved.model.unwrap_or_default(),
             effort: resolved.effort.unwrap_or_default(),
+            sub_function_key: hive_core::sub_functions::RecordKey::Current,
         })
     }
 }
@@ -705,7 +707,7 @@ fn view(context: &Context, loaded: &Loaded) -> Result<Value, MsgError> {
         "reason": reason,
         "recipient_role": envelope.map(|e| e.recipient_role.clone()),
         "recipient_task": envelope.and_then(|e| e.recipient_task.clone()),
-        "sender": envelope.map(|e| e.sender.clone()),
+        "sender": envelope.map(|e| e.sender.view()),
         "created_at": envelope.map(|e| e.created_at),
         "expires_at": envelope.map(|e| e.expires_at),
         "envelope_digest": envelope.map(|e| e.envelope_digest.clone()),

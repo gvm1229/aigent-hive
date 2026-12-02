@@ -66,6 +66,41 @@ class ProjectSyncConformance(Phase1CliTestCase):
             f'schema_version = 1\n\n[hive]\nrange = "{value}"\n', encoding="utf-8")
         self.commit(target, f"range {value}")
 
+    def test_public_0161_roster_gods_table_reads_then_sync_renames_it(self) -> None:
+        """OV170-072: a 0.16.1 project roster keeps `[gods]` until sync may write, then renames it."""
+        target = self.predecessor("roster-gods")
+        roster = target / ".hive/roster.toml"
+        old = b"# team choice\r\n[gods]\r\nathena = \"hive-independent-judge\"\r\n"
+        roster.write_bytes(old)
+        self.commit(target, "team roster")
+        user = self.work_root / "user-root"
+        shown = self.run_hive("roster", "--target", str(target), "--user-root", str(user))
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        value = json.loads(shown.stdout)
+        self.assertEqual(value["roster"]["sub_functions"]["athena"], "hive-independent-judge")
+        self.assertNotIn("gods", value["roster"])
+        self.assertTrue(any("[gods]" in notice for notice in value["notices"]), value["notices"])
+
+        code, result = self.sync(target)
+        self.assertEqual((code, result["code"]), (0, "hive.project-sync-out-of-range"))
+        self.assertEqual(roster.read_bytes(), old, "outside the range the roster stays")
+
+        self.accept_range(target, "0.17")
+        code, result = self.sync(target)
+        self.assertEqual((code, result["code"]), (0, "hive.project-synced"), result)
+        self.assertIn(".hive/roster.toml", result["changed_paths"])
+        self.assertEqual(result["data"]["renamed_settings"], [{
+            "path": ".hive/roster.toml", "from": "[gods]", "to": "[sub_functions]", "status": "renamed"}])
+        self.assertEqual(roster.read_bytes(), old.replace(b"[gods]", b"[sub_functions]"))
+        self.assertFalse((target / ".hive/backups/project-store").exists())
+        shown = json.loads(self.run_hive("roster", "--target", str(target), "--user-root", str(user)).stdout)
+        self.assertEqual(shown["roster"]["sub_functions"]["athena"], "hive-independent-judge")
+        self.assertFalse(any("[gods]" in notice for notice in shown["notices"]), shown["notices"])
+        self.commit(target, "sync")
+        code, again = self.sync(target)
+        self.assertEqual((code, again["code"], again["data"]["renamed_settings"]),
+                         (0, "hive.project-sync-current", []))
+
     def test_out_of_range_then_upgrade_records_lock_and_check_detects_drift(self) -> None:
         target = self.predecessor("ranged")
         before = snapshot_tree(target)

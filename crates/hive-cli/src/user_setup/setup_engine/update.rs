@@ -441,8 +441,48 @@ fn finish_result<R: BufRead, W: Write>(
             InterfaceLanguage::Ko => if pending.is_empty() {"사용자 설정과 지침 갱신·검증 완료"} else {"사용자 지침 갱신·검증 완료. 기존 보호 선택을 보존했으며 선택 질문은 보류했습니다."},
             InterfaceLanguage::En => if pending.is_empty() {"User settings and guidance updated and verified"} else {"User guidance updated and verified. Existing protection was preserved; optional questions remain."},
         }.into();
+        rename_sub_function_settings(root, terminal.language, &mut result);
     }
     Ok(result)
+}
+
+/// OV170-072: rename the user roster's old `[gods]` table to `[sub_functions]` and list it in
+/// `data.renamed_settings`. A roster that cannot be renamed safely stays readable as it is.
+fn rename_sub_function_settings(
+    root: &Path,
+    language: InterfaceLanguage,
+    result: &mut ActionResult,
+) {
+    // The update itself already succeeded; a failed rename leaves the readable old table.
+    let entry = match crate::roster::rename_user_roster(root) {
+        Ok(Some(entry)) => entry,
+        Ok(None) => return,
+        Err(reason) => json!({"path": ".hive/roster.toml", "from": "[gods]",
+            "to": "[sub_functions]", "status": "refused", "reason": reason}),
+    };
+    let renamed = entry["status"] == "renamed";
+    if renamed {
+        result.changed_paths.push(".hive/roster.toml".to_owned());
+    }
+    let sentence = match (language, renamed) {
+        (InterfaceLanguage::Ko, true) => {
+            " ~/.hive/roster.toml의 옛 [gods] 표 이름을 [sub_functions]로 바꿨습니다.".to_owned()
+        }
+        (InterfaceLanguage::En, true) => {
+            " Renamed the old [gods] table in ~/.hive/roster.toml to [sub_functions].".to_owned()
+        }
+        (InterfaceLanguage::Ko, false) => format!(
+            " ~/.hive/roster.toml은 옛 [gods] 표를 그대로 둡니다(그대로 읽힘): {}",
+            entry["reason"].as_str().unwrap_or("")
+        ),
+        (InterfaceLanguage::En, false) => format!(
+            " ~/.hive/roster.toml keeps its old [gods] table, which still reads: {}",
+            entry["reason"].as_str().unwrap_or("")
+        ),
+    };
+    result.message.push_str(&sentence);
+    let data = result.data.get_or_insert_with(|| json!({}));
+    data["renamed_settings"] = json!([entry]);
 }
 
 fn apply_saved(

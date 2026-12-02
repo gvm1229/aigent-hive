@@ -487,6 +487,7 @@ fn request(arguments: &[String], transport: &mut dyn Transport) -> Result<Action
         requester_role,
         requester_sub_function: hive_core::sub_functions::find(from)
             .map(|sub_function| sub_function.name.to_owned()),
+        requester_sub_function_key: hive_core::sub_functions::RecordKey::Current,
         question,
         question_digest,
         options: choices,

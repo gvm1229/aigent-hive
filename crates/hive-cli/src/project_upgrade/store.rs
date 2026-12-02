@@ -330,6 +330,62 @@ fn two_copies(paths: &[&str]) -> UpdateError {
     ))
 }
 
+/// The project roster, written by people and committed with the project.
+pub(super) const ROSTER_PATH: &str = ".hive/roster.toml";
+
+/// What [`rename_roster_table`] did with the project roster.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum RosterRename {
+    /// No roster, or it already uses `[sub_functions]`.
+    Unchanged,
+    /// `[gods]` became `[sub_functions]`; every other byte is the same.
+    Renamed,
+    /// Left as it was, with the reason; the old table still reads.
+    Refused(String),
+}
+
+/// Rename the old `[gods]` table of the project roster to `[sub_functions]` (OV170-072).
+///
+/// A copy goes to `.hive/backups/project-store/` first and is removed after the new bytes are
+/// read back; a failed write puts the old bytes back.
+pub(super) fn rename_roster_table(dir: &Dir) -> Result<RosterRename, UpdateError> {
+    let Some(bytes) = read_physical_bounded(dir, Path::new(ROSTER_PATH), MAX_SETTINGS_BYTES)?
+    else {
+        return Ok(RosterRename::Unchanged);
+    };
+    let Ok(old) = String::from_utf8(bytes.clone()) else {
+        return Ok(RosterRename::Refused(format!("{ROSTER_PATH} is not UTF-8")));
+    };
+    let renamed = match hive_core::roster::rename_legacy_table(&old) {
+        Ok(None) => return Ok(RosterRename::Unchanged),
+        Ok(Some(renamed)) => renamed,
+        Err(reason) => return Ok(RosterRename::Refused(reason)),
+    };
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    let root = format!("{BACKUP_ROOT}/{stamp}-{}", std::process::id());
+    write_file(dir, &format!("{root}/{ROSTER_PATH}"), &bytes)?;
+    let written =
+        write_file(dir, ROSTER_PATH, renamed.as_bytes()).and_then(
+            |()| match read_physical_bounded(dir, Path::new(ROSTER_PATH), MAX_SETTINGS_BYTES)? {
+                Some(read) if read == renamed.as_bytes() => Ok(()),
+                _ => Err(io(ROSTER_PATH, "the renamed roster did not read back")),
+            },
+        );
+    if let Err(error) = written {
+        write_file(dir, ROSTER_PATH, &bytes).map_err(|_| {
+            UpdateError::Rollback(format!(
+                "{ROSTER_PATH} could not be restored; its copy is in {root}"
+            ))
+        })?;
+        remove_backup(dir, &root);
+        return Err(error);
+    }
+    remove_backup(dir, &root);
+    Ok(RosterRename::Renamed)
+}
+
 /// What [`record`] wrote.
 pub(super) struct Recorded {
     pub(super) changed: Vec<String>,

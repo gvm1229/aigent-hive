@@ -539,6 +539,20 @@ pub(crate) fn before_registry_rebuild(user_root: &Path) -> Result<Option<PathBuf
         .map_err(|error| error.message().to_owned())
 }
 
+/// A verified copy of the user roster taken before `hive update` renames its old `[gods]`
+/// table (OV170-072).
+pub(crate) fn before_roster_rename(user_root: &Path) -> Result<Option<PathBuf>, String> {
+    open_canonical_user_root(user_root)
+        .and_then(|(_, root)| {
+            create(
+                &root,
+                "roster-rename",
+                vec![PathBuf::from(".hive/roster.toml")],
+            )
+        })
+        .map_err(|error| error.message().to_owned())
+}
+
 /// A verified copy taken before Hive edits one host settings file after the user's approval.
 pub(crate) fn before_host_settings_change(
     user_root: &Path,

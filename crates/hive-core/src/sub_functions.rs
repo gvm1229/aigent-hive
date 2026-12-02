@@ -56,6 +56,71 @@ pub fn command_owner(command: &str) -> Option<&'static str> {
         .map(|sub_function| sub_function.name)
 }
 
+/// The key a sealed record stored its sub-function name under (OV170-072).
+///
+/// Records written before 0.17.0-test.9 use the old key (`god`, `requester_god`). Their digests
+/// cover that key, so a record read with the old key is written back with it and its digest
+/// still matches. New records use the current key only.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum RecordKey {
+    #[default]
+    Current,
+    Legacy,
+}
+
+/// One stored key of a sealed record: missing, or present with a name or `null`.
+#[derive(Debug, Default)]
+pub(crate) enum StoredName {
+    #[default]
+    Absent,
+    Present(Option<String>),
+}
+
+impl StoredName {
+    pub(crate) fn is_absent(&self) -> bool {
+        matches!(self, Self::Absent)
+    }
+}
+
+impl serde::Serialize for StoredName {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Absent | Self::Present(None) => serializer.serialize_none(),
+            Self::Present(Some(name)) => serializer.serialize_some(name),
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for StoredName {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        <Option<String> as serde::Deserialize>::deserialize(deserializer).map(Self::Present)
+    }
+}
+
+/// Read a sub-function name stored under the current key or the old one, never both.
+pub(crate) fn read_record_key(
+    current: StoredName,
+    legacy: StoredName,
+    field: &str,
+) -> Result<(Option<String>, RecordKey), String> {
+    match (current, legacy) {
+        (StoredName::Present(_), StoredName::Present(_)) => Err(format!(
+            "record names both {field} and its old key; keep one"
+        )),
+        (StoredName::Absent, StoredName::Present(value)) => Ok((value, RecordKey::Legacy)),
+        (StoredName::Present(value), StoredName::Absent) => Ok((value, RecordKey::Current)),
+        (StoredName::Absent, StoredName::Absent) => Ok((None, RecordKey::Current)),
+    }
+}
+
+/// The current and old key values to write for a name read with `key`.
+pub(crate) fn write_record_key(value: Option<String>, key: RecordKey) -> (StoredName, StoredName) {
+    match key {
+        RecordKey::Current => (StoredName::Present(value), StoredName::Absent),
+        RecordKey::Legacy => (StoredName::Absent, StoredName::Present(value)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
