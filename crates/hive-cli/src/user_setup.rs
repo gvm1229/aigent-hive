@@ -310,6 +310,11 @@ pub(crate) struct DiscordGuardPreferences {
     pub(crate) request_privacy: DiscordRequestPrivacy,
     #[serde(default = "default_discord_message_fields")]
     pub(crate) message_fields: Vec<DiscordMessageField>,
+    /// Discord user IDs whose reactions answer overnight-loop decision questions when a loop
+    /// names none of its own (OV170-074). Plain IDs, not secrets; usually learned by
+    /// `hive discord register`. Absent while empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) allowed_user_ids: Vec<String>,
 }
 
 impl DiscordGuardPreferences {
@@ -332,6 +337,7 @@ impl Default for DiscordGuardPreferences {
             category_channels: BTreeMap::new(),
             request_privacy: DiscordRequestPrivacy::Summary,
             message_fields: default_discord_message_fields(),
+            allowed_user_ids: Vec::new(),
         }
     }
 }
@@ -2355,7 +2361,36 @@ fn validate_discord_channels(config: &UserSetupConfig) -> Result<(), SetupError>
             category.as_str()
         ));
     }
-    Ok(())
+    validate_discord_allowed_users(discord)
+}
+
+/// The saved decision answerers (OV170-074): 0 to 8 unique Discord user IDs, only while Discord
+/// is on.
+fn validate_discord_allowed_users(discord: &DiscordGuardPreferences) -> Result<(), SetupError> {
+    let users = &discord.allowed_user_ids;
+    if users.is_empty() {
+        return Ok(());
+    }
+    let reason = if !discord.enabled {
+        "must be absent while Discord notification is disabled".to_owned()
+    } else if users.len() > hive_core::overnight_decision::MAX_ALLOWED_USERS {
+        format!(
+            "holds at most {} Discord user IDs",
+            hive_core::overnight_decision::MAX_ALLOWED_USERS
+        )
+    } else if !users
+        .iter()
+        .all(|id| hive_core::overnight_decision::valid_snowflake(id))
+    {
+        "must hold Discord user IDs (17 to 20 digits)".to_owned()
+    } else if users.iter().collect::<BTreeSet<_>>().len() != users.len() {
+        "must not repeat a Discord user ID".to_owned()
+    } else {
+        return Ok(());
+    };
+    Err(SetupError::Input(format!(
+        "Discord allowed_user_ids {reason}"
+    )))
 }
 
 /// Before OV170-060 one `channel_id` carried every Discord notice. It becomes the default
@@ -4200,6 +4235,137 @@ pub(crate) fn set_operational_usage_threshold(
         config_bytes: desired,
         host_windows_updated,
     })
+}
+
+/// Result of saving the people who answer decision questions (OV170-074).
+#[derive(Debug)]
+pub(crate) struct DiscordUsersUpdate {
+    pub(crate) previous: Vec<String>,
+    /// Empty when the same list was already saved.
+    pub(crate) changed_paths: Vec<String>,
+}
+
+/// Save `usage_guard.discord.allowed_user_ids` in the authenticated user setup, replacing the
+/// whole list, with the same publish, reload and rollback path as the usage threshold. The same
+/// list already saved changes nothing. Discord notices must be on.
+pub(crate) fn set_discord_allowed_users(
+    user_root: &Path,
+    users: &[String],
+) -> Result<DiscordUsersUpdate, String> {
+    let (_canonical_root, root) =
+        super::user_install::open_canonical_user_root_for_setup(user_root)?;
+    let prior_bytes = super::user_install::read_user_setup_file(
+        &root,
+        Path::new(USER_SETUP_RELATIVE),
+        MAX_USER_SETUP_BYTES,
+    )?
+    .ok_or_else(|| {
+        "global Hive setup is required before saving a Discord user; run hive setup --scope user --section notifications".to_owned()
+    })?;
+    let mut config = parse_and_validate_installed_config(&prior_bytes)
+        .map_err(|error| error.message().to_owned())?;
+    if !config.usage_guard.discord.enabled {
+        return Err(
+            "Discord notices are off; turn them on with hive setup --scope user --section notifications"
+                .to_owned(),
+        );
+    }
+    let previous = config.usage_guard.discord.allowed_user_ids.clone();
+    if previous == users {
+        return Ok(DiscordUsersUpdate {
+            previous,
+            changed_paths: Vec::new(),
+        });
+    }
+    config.usage_guard.discord.allowed_user_ids = users.to_vec();
+    let changed_paths =
+        publish_changed_user_config(user_root, &root, &prior_bytes, config, "Discord user")?;
+    Ok(DiscordUsersUpdate {
+        previous,
+        changed_paths,
+    })
+}
+
+/// Publish one changed user setup with its projection: reconcile choice records, validate,
+/// apply the projection, replace the file, reload and compare, and roll both back on failure.
+/// Returns the changed paths.
+fn publish_changed_user_config(
+    user_root: &Path,
+    root: &Dir,
+    prior_bytes: &[u8],
+    mut config: UserSetupConfig,
+    what: &str,
+) -> Result<Vec<String>, String> {
+    let declarations = serde_json::to_value(&config)
+        .map_err(|error| format!("cannot inspect setup declarations: {error}"))?;
+    hive_core::preferences::reconcile_decisions(
+        &declarations,
+        &mut config.preference_decisions,
+        hive_core::preferences::PreferenceScope::User,
+    )?;
+    validate_config_semantics(&config).map_err(|error| error.message().to_owned())?;
+    let catalog = parse_and_validate_catalog().map_err(|error| error.message().to_owned())?;
+    let resolved_skills =
+        resolve_skills(&config, &catalog).map_err(|error| error.message().to_owned())?;
+    let desired = canonical_config(&config).map_err(|error| error.message().to_owned())?;
+    let preview = plan_user_projection(root, &config, &resolved_skills, &desired)
+        .map_err(|error| error.message().to_owned())?;
+    if preview
+        .changes
+        .iter()
+        .any(|change| change.after.is_none() && change.path.starts_with(".agents/skills/"))
+    {
+        super::user_install::validated_codex_plugin_files(user_root)?;
+    }
+    let projection = apply_user_projection(root, &config, &resolved_skills, &desired)
+        .map_err(|error| error.message().to_owned())?;
+    if let Err(primary) = super::user_install::replace_user_setup_file(
+        root,
+        Path::new(USER_SETUP_RELATIVE),
+        Some(prior_bytes),
+        Some(&desired),
+    ) {
+        let rollback = rollback_user_projection(root, &projection);
+        return Err(match rollback {
+            Ok(()) => format!("{what} activation failed: {primary}"),
+            Err(rollback) => format!(
+                "{what} activation failed ({primary}); projection rollback failed ({rollback})"
+            ),
+        });
+    }
+    let validation = load_operational_config(root)
+        .map_err(|error| error.message().to_owned())?
+        .ok_or_else(|| format!("global Hive setup disappeared after {what} activation"))
+        .and_then(|installed| {
+            if installed == config {
+                validate_user_projection(root, &config, &resolved_skills, &desired)
+                    .map_err(|error| error.message().to_owned())
+            } else {
+                Err(format!("global Hive setup changed after {what} activation"))
+            }
+        });
+    if let Err(primary) = validation {
+        let config_rollback = super::user_install::replace_user_setup_file(
+            root,
+            Path::new(USER_SETUP_RELATIVE),
+            Some(&desired),
+            Some(prior_bytes),
+        );
+        let projection_rollback = rollback_user_projection(root, &projection);
+        return Err(match (config_rollback, projection_rollback) {
+            (Ok(()), Ok(())) => primary,
+            (config, projection) => format!(
+                "{what} validation failed ({primary}); rollback failed (config: {}; projection: {})",
+                config.err().unwrap_or_else(|| "ok".to_owned()),
+                projection.err().unwrap_or_else(|| "ok".to_owned())
+            ),
+        });
+    }
+    let mut changed_paths = projection.changed_paths;
+    changed_paths.push(USER_SETUP_RELATIVE.to_owned());
+    changed_paths.sort();
+    changed_paths.dedup();
+    Ok(changed_paths)
 }
 
 #[derive(Debug)]

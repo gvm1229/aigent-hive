@@ -50,7 +50,7 @@ Aigent Hive: AI 코딩 도구에 지침·지식·안전 장치를 더하는 로�
   advanced        요청 경로 결정·프롬프트 검증 (에이전트용)
   hook            호스트 hook 처리 (호스트 전용)
   policy          정책 평가·hook 설정
-  discord         Discord 알림 시험·수신
+  discord         Discord 알림 시험·수신·답변자 등록
 
 버전: hive --version
 
@@ -438,7 +438,7 @@ Advanced
   advanced        Route requests or check prompts (for agents)
   hook            Handle host hooks (hosts only)
   policy          Evaluate policy or configure hooks
-  discord         Test or receive Discord notices
+  discord         Test or receive Discord notices, register answerer
 
 Version: hive --version
 

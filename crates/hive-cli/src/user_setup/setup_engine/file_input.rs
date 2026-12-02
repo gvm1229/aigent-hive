@@ -736,4 +736,43 @@ mod tests {
             );
         }
     }
+
+    /// Answer files give the decision answerers directly (OV170-074); bad, repeated or too
+    /// many IDs, and any ID while Discord is off, are refused.
+    #[test]
+    fn answers_file_takes_decision_answerers_directly_and_stays_strict() {
+        let previous = parse(&input());
+        let supplied = json!({"usage_guard": {"discord": {"enabled": true,
+            "default_channel_id": "100000000000000001",
+            "allowed_user_ids": ["111111111111111111", "222222222222222222"]}}});
+        let merged = merge_answers_patch(&supplied, Some(&previous)).unwrap();
+        let config = user_setup::parse_and_validate_config(&merged).unwrap();
+        assert_eq!(
+            config.usage_guard.discord.allowed_user_ids,
+            ["111111111111111111", "222222222222222222"]
+        );
+        let nine: Vec<String> = (0..9).map(|n| format!("11111111111111111{n}")).collect();
+        for (patch, refusal) in [
+            (json!({"allowed_user_ids": ["me"]}), "Discord user IDs"),
+            (
+                json!({"allowed_user_ids": ["111111111111111111", "111111111111111111"]}),
+                "repeat",
+            ),
+            (json!({"allowed_user_ids": nine}), "at most 8"),
+            (
+                json!({"enabled": false, "default_channel_id": null}),
+                "must be absent while Discord notification is disabled",
+            ),
+        ] {
+            let mut bad = supplied.clone();
+            super::super::answer_patch::merge(&mut bad["usage_guard"]["discord"], &patch).unwrap();
+            let bytes = merge_answers_patch(&bad, Some(&previous)).unwrap();
+            let error = user_setup::parse_and_validate_config(&bytes).unwrap_err();
+            assert!(
+                error.message().contains(refusal) || error.message().contains("schema"),
+                "{}",
+                error.message()
+            );
+        }
+    }
 }

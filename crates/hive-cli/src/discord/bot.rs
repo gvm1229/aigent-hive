@@ -168,7 +168,8 @@ fn digits(value: &str) -> Result<&str, BotError> {
 
 fn message_body(content: &str) -> Result<Vec<u8>, BotError> {
     serde_json::to_vec(&serde_json::json!({
-        "content": content.chars().take(2000).collect::<String>(),
+        // Every bot message, and every edit, starts with exactly one separator line.
+        "content": super::separated(content),
         "allowed_mentions": {"parse": []},
     }))
     .map_err(|_| BotError::InvalidResponse)
@@ -320,5 +321,22 @@ mod tests {
         let shown = format!("{:?}", BotError::Rejected(401));
         assert!(!shown.contains("Bot "));
         assert!(message_body("hi").unwrap().starts_with(b"{"));
+    }
+
+    #[test]
+    fn posts_and_edits_start_with_exactly_one_separator_line_and_no_mentions() {
+        let sent = super::super::separated("✅ Registered");
+        for content in ["✅ Registered", sent.as_str(), &"x".repeat(2500)] {
+            let body: serde_json::Value =
+                serde_json::from_slice(&message_body(content).unwrap()).unwrap();
+            let text = body["content"].as_str().unwrap();
+            assert!(
+                text.starts_with(&format!("{}\n", super::super::MESSAGE_SEPARATOR)),
+                "{text}"
+            );
+            assert_eq!(text.matches(super::super::MESSAGE_SEPARATOR).count(), 1);
+            assert!(text.chars().count() <= 2000);
+            assert_eq!(body["allowed_mentions"]["parse"], serde_json::json!([]));
+        }
     }
 }

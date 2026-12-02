@@ -58,6 +58,9 @@ The bot token is read only from HIVE_DISCORD_BOT_TOKEN, the one Hive Discord bot
 decision_channel.channel_id is optional: without it, requests use the saved Discord
 \"decision\" route (its own channel, else the default channel); with no channel at all
 ask reports channel-not-configured and never calls Discord.
+decision_channel.allowed_user_ids is optional too: without it, the people saved by
+hive discord register answer; with nobody saved, ask reports users-not-configured and
+never calls Discord.
 A provider with overnight = \"deny\" in roster.toml [providers.<name>] gets no loop work.
 ";
 

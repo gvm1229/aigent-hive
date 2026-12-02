@@ -8,10 +8,10 @@
 
 1. 사용자: [Discord 개발자 포털](https://discord.com/developers/applications)에서 새 애플리케이션과 봇 생성. 특권 Gateway Intent 불필요(Hive의 gateway·메시지 내용 사용 없음)
 2. 사용자: OAuth2 URL 생성기에서 범위 `bot`, 권한 `View Channel`·`Send Messages`·`Add Reactions`·`Read Message History`만 선택. `Manage Messages`는 불필요(봇은 자기 메시지만 수정, 남의 반응 삭제 없음). 시험 서버에 초대
-3. 사용자: Discord 설정 → 고급 → 개발자 모드 켜기. 채널 우클릭 → 채널 ID 복사, 자기 사용자 ID 복사(봇 ID 제외). 채널 배치는 사용자 선택: 4단계 토큰 설정 뒤 `hive setup --scope user --section notifications`에서 "모든 Hive Discord 메시지를 한 채널로" 또는 "메시지 종류마다 채널 고르기" 선택. 봇이 볼 수 있는 채널이 `#이름 (서버)` 목록으로 나오므로 기본 채널을 번호로 고르고, 따로 받으려면 `decision` 종류에서 그 채널 선택(나머지는 "기본 채널" 그대로). 저장 전 요약 화면 확인. 목록이 안 나오면(토큰 없음·연결 실패·채널 없음) 한 줄 안내 뒤 채널 ID 입력
+3. 사용자: Discord 설정 → 고급 → 개발자 모드 켜기, 채널 우클릭 → 채널 ID 복사(목록이 안 나올 때만 필요). 사용자 ID 직접 복사는 불필요: 설정의 "결정 질문에 답할 사람" 단계에서 "반응으로 등록" 선택 또는 설정 뒤 `hive discord register` 실행, 봇 메시지의 ✅ 누르기, 화면에 나온 ID가 내 ID인지 확인. 채널 배치는 사용자 선택: 4단계 토큰 설정 뒤 `hive setup --scope user --section notifications`에서 "모든 Hive Discord 메시지를 한 채널로" 또는 "메시지 종류마다 채널 고르기" 선택. 봇이 볼 수 있는 채널이 `#이름 (서버)` 목록으로 나오므로 기본 채널을 번호로 고르고, 따로 받으려면 `decision` 종류에서 그 채널 선택(나머지는 "기본 채널" 그대로). 저장 전 요약 화면 확인. 목록이 안 나오면(토큰 없음·연결 실패·채널 없음) 한 줄 안내 뒤 채널 ID 입력
 4. 사용자: 봇 토큰을 직접 환경 변수로 설정. 예: PowerShell `$env:HIVE_DISCORD_BOT_TOKEN = Read-Host -MaskInput`, bash·zsh `read -rs HIVE_DISCORD_BOT_TOKEN && export HIVE_DISCORD_BOT_TOKEN`. 같은 터미널에서 호스트 실행. 셸 기록·프로젝트 파일 기록 금지
 5. 형식 확인: `hive discord bot-check` → `token-shaped`, 출력에 토큰 없음 확인. 변수 이름은 고정(`HIVE_DISCORD_BOT_TOKEN`), 선택 없음
-6. `tests/work/ov170-005/`에 `.hive/`가 있는 시험 프로젝트 준비. `goal.md`와 `scorecard.json` 작성. `scorecard.json`에 결정 지점 `publish`(옵션 없음)·`palette`(`"options":["warm","cool","mono"]`)와 아래 블록 추가. `channel_id`는 선택: 넣으면 이 루프의 결정 질문은 그 채널, 빼면 저장한 `decision` 경로(따로 정한 채널, 없으면 기본 채널). `hive discord test --category decision`으로 경로 확인
+6. `tests/work/ov170-005/`에 `.hive/`가 있는 시험 프로젝트 준비. `goal.md`와 `scorecard.json` 작성. `scorecard.json`에 결정 지점 `publish`(옵션 없음)·`palette`(`"options":["warm","cool","mono"]`)와 아래 블록 추가. `channel_id`는 선택: 넣으면 이 루프의 결정 질문은 그 채널, 빼면 저장한 `decision` 경로(따로 정한 채널, 없으면 기본 채널). `hive discord test --category decision`으로 경로 확인. `allowed_user_ids`도 선택: 빼면 `hive discord register`로 저장한 사람, 넣으면 그 목록 우선. 어디에도 없으면 `hive.loop-decision-users-not-configured`, Discord 호출 0건
 
    ```json
    "decision_channel": {

@@ -85,7 +85,10 @@ pub struct DecisionChannel {
     /// when split out, else the default channel); with neither, nothing is sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel_id: Option<String>,
-    /// Discord user ids whose reactions count as answers. Never the bot's own id.
+    /// Discord user ids whose reactions count as answers. Never the bot's own id. Empty (or
+    /// absent) means the user's saved `usage_guard.discord.allowed_user_ids` (OV170-074); with
+    /// neither, nothing is sent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allowed_user_ids: Vec<String>,
     #[serde(default = "default_timeout")]
     pub timeout_seconds: u64,
@@ -138,12 +141,11 @@ impl DecisionChannel {
         {
             return Err("decision_channel.channel_id must be a Discord id".into());
         }
-        if self.allowed_user_ids.is_empty()
-            || self.allowed_user_ids.len() > MAX_ALLOWED_USERS
+        if self.allowed_user_ids.len() > MAX_ALLOWED_USERS
             || !self.allowed_user_ids.iter().all(|id| valid_snowflake(id))
         {
             return Err(format!(
-                "decision_channel.allowed_user_ids needs 1 to {MAX_ALLOWED_USERS} Discord user ids"
+                "decision_channel.allowed_user_ids holds 0 to {MAX_ALLOWED_USERS} Discord user ids"
             ));
         }
         if !(MIN_DECISION_TIMEOUT_SECONDS..=MAX_DECISION_TIMEOUT_SECONDS)
@@ -550,6 +552,20 @@ mod tests {
         channel.channel_id = None;
         channel.allowed_user_ids = vec!["me".into()];
         assert!(channel.validate().is_err());
+        channel.allowed_user_ids = vec![String::new()];
+        assert!(channel.validate().is_err());
+        channel.allowed_user_ids = vec![USER.into(); MAX_ALLOWED_USERS + 1];
+        assert!(channel.validate().is_err());
+        // No own list is valid (OV170-074): the loop then uses the user's saved list.
+        channel.allowed_user_ids = Vec::new();
+        assert!(channel.validate().is_ok());
+        let json = serde_json::to_string(&channel).unwrap();
+        assert!(!json.contains("allowed_user_ids"), "{json}");
+        let parsed: DecisionChannel = serde_json::from_str(r#"{"timeout_seconds":60}"#).unwrap();
+        assert_eq!(parsed.allowed_user_ids, Vec::<String>::new());
+        channel.allowed_user_ids = vec![USER.into()];
+        let json = serde_json::to_string(&channel).unwrap();
+        assert!(json.contains(r#""allowed_user_ids":["#), "{json}");
         let token = format!("{}.{}.{}", "A".repeat(26), "b".repeat(6), "c_-".repeat(13));
         assert!(plausible_bot_token(&token));
         assert!(!plausible_bot_token("not a token"));
