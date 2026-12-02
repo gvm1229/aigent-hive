@@ -1,4 +1,4 @@
-//! God notices: who acted, on exactly which targets, and with what result (OV170-034).
+//! Sub-function notices: who acted, on exactly which targets, and with what result (OV170-034).
 //!
 //! Hive builds the notice from the action result, so a session can pass it on unchanged
 //! instead of summarizing from memory. The actor comes from the command family owner in
@@ -11,7 +11,7 @@ use std::path::Path;
 /// Items shown before the rest is folded into one "and N more" line.
 pub(crate) const MAX_SHOWN: usize = 10;
 
-/// Command families that belong to no god and display as "Hive".
+/// Command families that belong to no sub-function and display as "Hive".
 /// `advanced` only groups moved commands; each keeps its own owner.
 #[cfg(test)]
 pub(crate) const UNASSIGNED_FAMILIES: &[&str] = &["advanced"];
@@ -155,7 +155,7 @@ fn words(action: &str) -> Option<&'static Words> {
     })
 }
 
-/// Owner god of a command family, from `harness/gods.toml`.
+/// Owner sub-function of a command family, from `harness/gods.toml`.
 pub(crate) fn actor_for(family: &str) -> Option<&'static str> {
     hive_core::gods::GODS
         .iter()
@@ -163,7 +163,7 @@ pub(crate) fn actor_for(family: &str) -> Option<&'static str> {
         .map(|god| god.display_name)
 }
 
-/// A god's role in the interface language, from `harness/gods.toml` (OV170-070). The god
+/// A sub-function's role in the interface language, from `harness/gods.toml` (OV170-070). The
 /// Skill descriptions use the same phrase, so the notice and the Skills cannot drift apart.
 pub(crate) fn role_of(actor: &str, ko: bool) -> Option<&'static str> {
     hive_core::gods::GODS
@@ -172,7 +172,7 @@ pub(crate) fn role_of(actor: &str, ko: bool) -> Option<&'static str> {
         .map(|god| if ko { god.summary_ko } else { god.summary_en })
 }
 
-/// Puts the god's role on its own `> ` line right after the first line of a notice.
+/// Puts the sub-function's role on its own `> ` line right after the first line of a notice.
 fn with_role(text: String, role: Option<&str>) -> String {
     let Some(role) = role else {
         return text;
@@ -365,7 +365,7 @@ pub(crate) fn json_line(
     if let Some(text) = render(&value, crate::human_output::language()) {
         // The exact text a session copies into its final response (OV170-035). For file
         // actions the path list stays in `changed_paths`; the notice keeps its first and
-        // last lines (and the god's role line) so large update results stay inside their
+        // last lines (and the sub-function's role line) so large update results stay inside their
         // output budget.
         let text = if repeats_paths {
             let lines: Vec<&str> = text.lines().collect();
@@ -396,8 +396,8 @@ pub(crate) fn json_line(
 }
 
 /// The notice as a Markdown block a session pastes unchanged, never inside a code fence
-/// (OV170-069). Separators set it apart from the rest of the reply. A god's call is a level-one
-/// heading on its own line, the god's role a `> ` quote line under it (OV170-070), and the
+/// (OV170-069). Separators set it apart from the rest of the reply. A sub-function call is a level-one
+/// heading on its own line, its role a `> ` quote line under it (OV170-070), and the
 /// summary a level-two heading (maintainer choice); Hive's own notices keep one line with the
 /// call in bold. Item lines stay a list and the
 /// result line is its own paragraph. Words, counts and order are exactly those of the plain
@@ -897,7 +897,7 @@ mod tests {
         for family in crate::cli_help::COMMANDS.iter().map(|command| command.name) {
             assert!(
                 actor_for(family).is_some() || UNASSIGNED_FAMILIES.contains(&family),
-                "command family {family} has no god in harness/gods.toml"
+                "command family {family} has no sub-function owner in harness/gods.toml"
             );
         }
     }

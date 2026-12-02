@@ -92,7 +92,7 @@ CLI 선택지 등록 시험은 파서 원본의 `"--…"` 문자열을 시험 �
 
 - `python scripts/test-lanes.py --lane <lane> </dev/null`처럼 표준 입력 닫기. 닫지 않으면 branch-policy 시험이 입력 대기로 멈춤
 - lane은 checkout 안의 `target/debug/hive` 고정 경로 사용. 다른 `CARGO_TARGET_DIR` 사용 시 실행 파일 복사(심볼릭 링크 거부)
-- `cli_help.rs`에 등록한 모든 명령은 `harness/gods.toml`에 담당 신 필요(`notice.rs` 시험). 바꾼 뒤 `scripts/generate-gods.py`로 재생성
+- `cli_help.rs`에 등록한 모든 명령은 `harness/gods.toml`에 담당 하위 기능 필요(`notice.rs` 시험). 바꾼 뒤 `scripts/generate-gods.py`로 재생성
 - 시험이 인용하는 원본을 고치면 `docs/facts`의 `repo:<경로>#sha256:` 지문 갱신 필요
 - 클라우드 컨테이너의 contract lane은 Copier 부재·root 실행·Windows 전용 시험 때문에 변경과 무관한 실패 다수. 판단 전 develop 기준 결과와 비교
 

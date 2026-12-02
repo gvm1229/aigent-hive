@@ -236,19 +236,19 @@ impl Roster {
             .keys()
             .any(|name| !crate::gods::GODS.iter().any(|god| god.name == name))
         {
-            return Err("god keys must use canonical names".into());
+            return Err("[gods] keys must use canonical sub-function names".into());
         }
         if self
             .gods
             .values()
             .any(|role| !self.roles.contains_key(role))
         {
-            return Err("unknown god role".into());
+            return Err("unknown sub-function role".into());
         }
         Ok(())
     }
 
-    /// Resolve a role or configured god without selecting a replacement model.
+    /// Resolve a role or configured sub-function without selecting a replacement model.
     /// # Errors
     /// Rejects missing roles or incomplete configuration.
     pub fn resolve(&self, name: &str) -> Result<(&str, Role), String> {
@@ -256,7 +256,7 @@ impl Roster {
             .map(|(_, provider, role)| (provider, role))
     }
 
-    /// Resolve a god or role once, including the canonical role ID.
+    /// Resolve a sub-function or role once, including the canonical role ID.
     /// # Errors
     /// Rejects missing roles or incomplete configuration.
     pub fn resolve_named(&self, name: &str) -> Result<(&str, &str, Role), String> {
@@ -269,7 +269,7 @@ impl Roster {
         Ok((name, provider, role))
     }
 
-    /// Resolve a role or god with an explicitly selected provider.
+    /// Resolve a role or sub-function with an explicitly selected provider.
     /// # Errors
     /// Rejects missing roles, providers or provider-specific model settings.
     pub fn resolve_named_for<'a>(
@@ -604,7 +604,7 @@ mod tests {
             )
             .unwrap();
             let error = Roster::load(user.path(), project.path()).unwrap_err();
-            assert_eq!(error, "god keys must use canonical names");
+            assert_eq!(error, "[gods] keys must use canonical sub-function names");
         }
         fs::write(
             project.path().join(".hive/roster.toml"),
@@ -831,7 +831,7 @@ impl Roster {
         Self::worker_profile_resolved(role_name, provider, &role)
     }
 
-    /// Convert an already resolved role without resolving a god mapping again.
+    /// Convert an already resolved role without resolving a sub-function mapping again.
     /// # Errors
     /// Rejects missing or floating models and unsupported providers or efforts.
     pub fn worker_profile_resolved(

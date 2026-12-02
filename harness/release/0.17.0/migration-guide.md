@@ -142,9 +142,9 @@ check in order.
 - Agent action: use the new names. If the user's own notes or scripts use an old name, tell the
   user; edit them only when the user asks.
 
-### 3.6 God roles (OV170-015 to OV170-019)
+### 3.6 Sub-function roles (OV170-015 to OV170-019)
 
-| God | 0.17.0 work | Commands |
+| Sub-function | 0.17.0 work | Commands |
 | --- | --- | --- |
 | Apollon | knowledge | `knowledge`, `source-wiki`, `index` |
 | Demeter | writing | `prompt`, `korean` |

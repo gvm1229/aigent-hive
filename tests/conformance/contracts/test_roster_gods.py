@@ -1,4 +1,4 @@
-"""Generated god surfaces, name-only discovery, and exact ownership."""
+"""Generated sub-function surfaces, name-only discovery, and exact ownership."""
 import importlib.util
 import json
 import re

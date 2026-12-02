@@ -212,7 +212,7 @@ const ANTIGRAVITY_PLUGIN_MANIFEST: &[u8] =
     include_bytes!("../../../harness/plugins/aigent-hive/plugin.json");
 const CLAUDE_USAGE_CAPTURE: &[u8] =
     include_bytes!("../../../harness/plugins/aigent-hive/bin/hive-claude-usage-capture");
-/// Claude mod that draws god notices as a themed box in the desktop app (OV170-069).
+/// Claude mod that draws sub-function notices as a themed box in the desktop app (OV170-069).
 const CLAUDE_NOTICE_MOD: [(&str, &[u8]); 2] = [
     (
         "hooks/hooks.json",
@@ -4192,7 +4192,7 @@ fn scope_rules(config: &crate::user_setup::UserSetupConfig) -> String {
     }
     rules.push_str(&browser_rules(&config.browser, ko));
     // Visual deliverables default to Aphrodite's design-curate with an HTML page first; the
-    // Aphrodite entry itself stays name-gated like every god entry (OV170-064).
+    // Aphrodite entry itself stays name-gated like every sub-function entry (OV170-064).
     rules.push_str(if ko {
         "- 시각 결과물 요청(show-me 같은 시각 안내, 시각 PDF, 디자인된 문서)은 HTML이 들어간다고 간주하고, 사용자가 Aphrodite를 부르지 않아도 Aphrodite의 `design-curate` Skill을 기본 사용. 시각 PDF는 HTML 페이지를 먼저 만들어 점검한 뒤 그 페이지를 PDF로 변환하며 PDF를 직접 만들지 않음.
 "

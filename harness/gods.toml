@@ -1,4 +1,4 @@
-# Canonical god entry and ownership table. Regenerate with scripts/generate-gods.py.
+# Canonical sub-function entry and ownership table. Regenerate with scripts/generate-gods.py.
 schema_version = 1
 
 [[gods]]

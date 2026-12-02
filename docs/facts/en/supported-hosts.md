@@ -9,7 +9,7 @@ summary: "Hive has adapters for Codex, Claude Code, and Gemini Antigravity."
 tags: [host, support]
 aliases: ["Host support"]
 sources:
-  - "repo:docs/overview/product.md#sha256:d2fa31f169eb28313a40d4eb0432f0e502b6c823c9166b4d56cddfc1e2608982"
+  - "repo:docs/overview/product.md#sha256:b2d3c06313c03271ee66276eca24e10d3f8242d147e74b8df627e95d1537aa4e"
   - "repo:docs/research/overhaul/OV150-001.md#sha256:3d4b1d642c7c3dfe3be45e8f4df4191994bdbe8832a586b729370eaa108192d9"
 links: [product-purpose, usage-sensor-policy]
 reviewed_revision: "git:5ac2241398eece800912f20c25e84bc13332304a"

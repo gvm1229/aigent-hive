@@ -9,7 +9,7 @@ summary: "Hive does not own model execution, provider credentials, provider sess
 tags: [boundary, product]
 aliases: ["Hive non-goals"]
 sources:
-  - "repo:docs/overview/product.md#sha256:d2fa31f169eb28313a40d4eb0432f0e502b6c823c9166b4d56cddfc1e2608982"
+  - "repo:docs/overview/product.md#sha256:b2d3c06313c03271ee66276eca24e10d3f8242d147e74b8df627e95d1537aa4e"
 links: [orchestration-ownership, product-purpose]
 reviewed_revision: "git:c5b13bc26c4b2485dcad7509bc8590f97d0831fe"
 status: active

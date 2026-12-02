@@ -47,22 +47,22 @@ and never waits: commands return the current state at once. Results arrive later
 hook events or a host /loop that reads .hive/mediation/results/.
 
 USAGE:
-    hive msg send --to <role|god> --file <body> --from <role|god> [--task <id>] [--key <idempotency-key>] [--provider <p>] [--model <m>] [--effort <e>] [--ttl <seconds>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
-    hive msg inbox [--role <role|god>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
-    hive msg claim --id <message-id> --role <role|god> [--lease <seconds>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
+    hive msg send --to <role|sub-function> --file <body> --from <role|sub-function> [--task <id>] [--key <idempotency-key>] [--provider <p>] [--model <m>] [--effort <e>] [--ttl <seconds>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
+    hive msg inbox [--role <role|sub-function>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
+    hive msg claim --id <message-id> --role <role|sub-function> [--lease <seconds>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
     hive msg ack --id <message-id> --claim <claim-token|claim-digest> --result <file> [--worker codex:<session-id>|claude:<agent-id>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
     hive msg status --id <message-id|summon:<run>:<action>> [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
-    hive msg flow start --builder <role|god> --reviewer <role|god> [--reviewer-provider codex|claude] [--advisor <role|god>] --task <id> --file <brief> [--kind review] [--from <role|god>] [--key <flow-key>] [--allow-same-provider] [--ttl <seconds>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
+    hive msg flow start --builder <role|sub-function> --reviewer <role|sub-function> [--reviewer-provider codex|claude] [--advisor <role|sub-function>] --task <id> --file <brief> [--kind review] [--from <role|sub-function>] [--key <flow-key>] [--allow-same-provider] [--ttl <seconds>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
     hive msg flow advance|status --flow <flow-id> [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
     hive msg flow requeue --flow <flow-id> --confirm <blocked-envelope-digest> [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
-    hive msg hooks preview|apply|remove --host claude|codex --role <role|god> [--task <id>] [--return context|block] [--confirm <approval-digest>] --target <dir> --user-root <home> [--output json]
+    hive msg hooks preview|apply|remove --host claude|codex --role <role|sub-function> [--task <id>] [--return context|block] [--confirm <approval-digest>] --target <dir> --user-root <home> [--output json]
     hive msg hooks status --host claude|codex --target <dir> --user-root <home> [--output json]
     hive msg hook --host claude|codex --event <official-event> --role <role> [--task <id>] --binding <digest> --target <dir> --user-root <home> < hook-stdin.json
-    hive msg decide request --from <role|god> --question-file <file> --option <label> --option <label> [--option <label>...] [--recommend <label>] [--task <id>] [--message <id>] [--flow <id>] [--key <k>] [--ttl <seconds>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
+    hive msg decide request --from <role|sub-function> --question-file <file> --option <label> --option <label> [--option <label>...] [--recommend <label>] [--task <id>] [--message <id>] [--flow <id>] [--key <k>] [--ttl <seconds>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
     hive msg decide list [--state open|answered|withdrawn|expired|quarantined|all] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
     hive msg decide show --id <decision-id> [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
     hive msg decide answer --id <decision-id> --option <label> --confirm <request-digest> [--note-file <file>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
-    hive msg decide withdraw --id <decision-id> --from <role|god> [--note-file <file>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
+    hive msg decide withdraw --id <decision-id> --from <role|sub-function> [--note-file <file>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
     hive msg cancel-ack --id <message-id> --claim <claim-token|claim-digest> --receipt <host-cancel-receipt.json> [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
     hive msg prune preview [--older-than <seconds>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
     hive msg prune apply --confirm <approval-digest> [--older-than <seconds>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
@@ -269,7 +269,7 @@ impl Context {
         })
     }
 
-    /// Canonical role for a role or god name, through the roster only.
+    /// Canonical role for a role or sub-function name, through the roster only.
     fn role(&self, name: &str) -> Result<String, MsgError> {
         self.roster
             .resolve_named(name)

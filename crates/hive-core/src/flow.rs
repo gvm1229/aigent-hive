@@ -118,7 +118,7 @@ pub struct StepProfile {
 }
 
 impl StepProfile {
-    /// God display name, or the role id when no god names this role.
+    /// Sub-function display name, or the role id when no sub-function names this role.
     #[must_use]
     pub fn god_display(&self) -> String {
         self.god

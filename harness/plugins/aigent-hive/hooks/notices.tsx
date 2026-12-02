@@ -1,21 +1,21 @@
-// Hive god notices as a box in the Claude desktop app (OV170-069).
+// Hive sub-function notices as a box in the Claude desktop app (OV170-069).
 //
-// Hive writes each god notice as a Markdown block set apart by `---` lines (`notice_markdown`
+// Hive writes each sub-function notice as a Markdown block set apart by `---` lines (`notice_markdown`
 // in its JSON results; `crates/hive-cli/src/notice.rs`). Every host can read that block as
 // plain Markdown. On the desktop surface this hooks module finds the exact block in an
 // assistant reply and draws it as one box with no fill: its whole border, drawn with the
-// surface's own corners so nothing sits square on a rounded box, takes the god's theme color.
-// Each god color keeps at least 3.7:1 against both the light and the dark background, so one
-// color serves both modes. A notice from Hive itself (no god) takes the color of its content:
+// surface's own corners so nothing sits square on a rounded box, takes the sub-function's theme color.
+// Each sub-function color keeps at least 3.7:1 against both the light and the dark background, so one
+// color serves both modes. A notice from Hive itself (no sub-function) takes the color of its content:
 // red with a failed item, yellow with an item skipped for a reason, neutral for a change and
-// dim neutral when nothing changed. Green stays for checks that passed. The god name is always
-// written, so no meaning rests on color alone. Under a god's call, a `> ` quote line states the
-// god's role (OV170-070) so a user never has to memorize what each god does.
+// dim neutral when nothing changed. Green stays for checks that passed. The sub-function name is
+// always written, so no meaning rests on color alone. Under a sub-function call, a `> ` quote
+// line states its role (OV170-070) so a user never has to memorize what each sub-function does.
 // Anything that does not match exactly, a reply still streaming its closing `---`, and text
 // inside a code fence stay as the engine draws them.
 import type { Register } from 'claude-code'
 
-/** Theme color of each god sub-function (OV170-069), one hex for light and dark mode. */
+/** Theme color of each sub-function (OV170-069), one hex for light and dark mode. */
 export const GOD_COLORS: Record<string, string> = {
   Athena: '#6877d9',
   Artemis: '#0f9463',
@@ -29,12 +29,12 @@ export const GOD_COLORS: Record<string, string> = {
   Aphrodite: '#d445a8',
 }
 const GODS = ['Hive', ...Object.keys(GOD_COLORS)]
-/** Hive's own notice head, and a god notice head from before OV170-069 settled on headings. */
+/** Hive's own notice head, and a sub-function notice head from before OV170-069 settled on headings. */
 const HEADER = new RegExp(`^\\*\\*((?:${GODS.join('|')}) (?:호출|called))\\*\\*(?: · (.+))?$`)
-/** A god notice head: the call as a level-one heading, its summary as a level-two heading. */
+/** A sub-function notice head: the call as a level-one heading, its summary as a level-two heading. */
 const GOD_HEADING = new RegExp(`^# ((?:${Object.keys(GOD_COLORS).join('|')}) (?:호출|called))$`)
 const SUMMARY = /^## (.+)$/
-/** The god's role, written by Hive from `harness/gods.toml` as one quote line under the call. */
+/** The sub-function's role, written by Hive from `harness/gods.toml` as one quote line under the call. */
 const ROLE = /^> (.+)$/
 const FENCE = /^\s{0,3}(```|~~~)/
 const RULE = /^\s{0,3}---\s*$/
@@ -51,7 +51,7 @@ export type Segment =
   | { kind: 'text'; text: string }
   | { kind: 'notice'; god: string; called: string; role: string; rest: string; body: string; tone: Tone }
 
-/** The border color of a notice: the god's own, or Hive's by what the notice reports. */
+/** The border color of a notice: the sub-function's own, or Hive's by what the notice reports. */
 export function colorOf(segment: Extract<Segment, { kind: 'notice' }>): string {
   const own = GOD_COLORS[segment.god]
   if (own) return own
@@ -138,8 +138,8 @@ function headAt(
 }
 
 /**
- * The head of a notice box. A god's call stands alone as a level-one heading so it is seen
- * first, the god's role follows as a quote line (OV170-070), and the summary (the rest of the
+ * The head of a notice box. A sub-function call stands alone as a level-one heading so it is
+ * seen first, its role follows as a quote line (OV170-070), and the summary (the rest of the
  * first line) follows as a level-two heading on its own line, with an empty line before the
  * list (maintainer choice). The quote takes the surface's own quote style, so it follows light
  * and dark mode. Hive's own notices keep one bold line.
