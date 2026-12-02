@@ -130,10 +130,19 @@ const SYNC: Words = Words {
     nothing: ("맞출 파일 없음", "project Hive already aligned"),
 };
 
+const SETTING: Words = Words {
+    operation: ("설정 저장", "save settings"),
+    planned: ("저장 예정", "planned settings"),
+    done: ("저장", "saved"),
+    skipped: ("같은 값 있음", "already saved"),
+    nothing: ("바뀐 설정 없음", "no setting changes"),
+};
+
 /// Write actions that carry a notice. Read-only actions stay quiet.
 fn words(action: &str) -> Option<&'static Words> {
     Some(match action {
         "RememberKnowledge" => &KNOWLEDGE,
+        "RegisterDiscordUser" => &SETTING,
         "PruneStorage" => &PRUNE,
         "SyncProjectHarness" => &SYNC,
         "AddKnowledge"
@@ -153,6 +162,15 @@ fn words(action: &str) -> Option<&'static Words> {
         | "ManageHiveBackups" => &CHANGE,
         _ => return None,
     })
+}
+
+/// The command family that owns an action run from another family's command. Saving the user
+/// setup is Eileithyia's work even when `hive discord register` starts it (OV170-074).
+fn owning_family<'a>(action: &str, family: &'a str) -> &'a str {
+    match action {
+        "RegisterDiscordUser" => "setup",
+        _ => family,
+    }
 }
 
 /// Owner sub-function of a command family, from `harness/subfunctions.toml`.
@@ -290,6 +308,25 @@ fn prune_items(data: &Value, planned: bool) -> Vec<Item> {
     items
 }
 
+/// The one saved setting of `hive discord register`; the same ID already saved is skipped.
+fn discord_user_items(data: &Value) -> Vec<Item> {
+    data["user_id"]
+        .as_str()
+        .map(|id| {
+            let outcome = if data["outcome"] == "already-registered" {
+                Outcome::Skipped
+            } else {
+                Outcome::Done
+            };
+            Item::new(
+                format!("usage_guard.discord.allowed_user_ids: {id}"),
+                outcome,
+            )
+        })
+        .into_iter()
+        .collect()
+}
+
 fn path_items(value: &Value, planned: bool) -> Vec<Item> {
     let outcome = if planned {
         Outcome::Planned
@@ -317,6 +354,7 @@ pub(crate) fn items(value: &Value) -> Option<Vec<Item>> {
     Some(match action {
         "RememberKnowledge" if data["facts"].is_array() => knowledge_items(data),
         "PruneStorage" if data["report"].is_object() => prune_items(data, planned),
+        "RegisterDiscordUser" => discord_user_items(data),
         _ => path_items(value, planned),
     })
 }
@@ -333,7 +371,9 @@ pub(crate) fn decorate(value: &mut Value, family: &str) -> bool {
     let Some(items) = items(value) else {
         return false;
     };
-    let actor = value["action"].as_str().and_then(|_| actor_for(family));
+    let actor = value["action"]
+        .as_str()
+        .and_then(|action| actor_for(owning_family(action, family)));
     let Some(object) = value.as_object_mut() else {
         return false;
     };

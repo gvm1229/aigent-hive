@@ -96,21 +96,42 @@ fn context(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Context, S
     })
 }
 
+/// The user's saved Discord routes, read only when the scorecard leaves a field to them.
+fn saved_routes(options: &[(&str, &str)]) -> Option<crate::discord::DiscordRoutes> {
+    let user_root = option(options, "--user-root")
+        .map(PathBuf::from)
+        .or_else(|| crate::user_install::resolve_user_root_path().ok())?;
+    crate::discord::saved_routes(&user_root).ok()
+}
+
 /// The channel a new request goes to (OV170-060): the loop's own `decision_channel.channel_id`
 /// when the scorecard sets one, otherwise the user's saved `decision` route (its own channel when
 /// split out, else the default channel; only while the one Discord switch is on). `None` means
 /// `channel-not-configured`: Discord is never called.
-fn request_channel(channel: &DecisionChannel, options: &[(&str, &str)]) -> Option<String> {
+fn request_channel(
+    channel: &DecisionChannel,
+    saved: &mut impl FnMut() -> Option<crate::discord::DiscordRoutes>,
+) -> Option<String> {
     if let Some(own) = &channel.channel_id {
         return Some(own.clone());
     }
-    let user_root = option(options, "--user-root")
-        .map(PathBuf::from)
-        .or_else(|| crate::user_install::resolve_user_root_path().ok())?;
-    crate::discord::saved_routes(&user_root)
-        .ok()?
+    saved()?
         .active_channel(crate::discord::DiscordCategory::Decision)
         .map(str::to_owned)
+}
+
+/// Whose reactions answer a new request (OV170-074): the loop's own
+/// `decision_channel.allowed_user_ids` when the scorecard lists any, otherwise the user's saved
+/// `usage_guard.discord.allowed_user_ids` (only while Discord is on). Empty means
+/// `users-not-configured`: Discord is never called.
+fn request_users(
+    channel: &DecisionChannel,
+    saved: &mut impl FnMut() -> Option<crate::discord::DiscordRoutes>,
+) -> Vec<String> {
+    if !channel.allowed_user_ids.is_empty() {
+        return channel.allowed_user_ids.clone();
+    }
+    saved().map_or_else(Vec::new, |routes| routes.allowed_users().to_vec())
 }
 
 fn bot_message(error: BotError) -> String {
@@ -160,7 +181,9 @@ pub(super) fn ask_with<B: DiscordBot>(
             "overnight loop {loop_id} already stopped; no decision request is sent"
         ));
     }
-    let Some(channel_id) = request_channel(&context.channel, options) else {
+    let mut cached = None;
+    let mut saved = || cached.get_or_insert_with(|| saved_routes(options)).clone();
+    let Some(channel_id) = request_channel(&context.channel, &mut saved) else {
         return Ok(
             json!({"schema_version":1,"action":"OvernightLoop","status":"not-configured",
             "exit_code":0,"code":"hive.loop-decision-channel-not-configured",
@@ -169,13 +192,24 @@ pub(super) fn ask_with<B: DiscordBot>(
                 "next":"hive setup --scope user --section notifications"}}),
         );
     };
+    let allowed_user_ids = request_users(&context.channel, &mut saved);
+    if allowed_user_ids.is_empty() {
+        return Ok(
+            json!({"schema_version":1,"action":"OvernightLoop","status":"not-configured",
+            "exit_code":0,"code":"hive.loop-decision-users-not-configured",
+            "message":"no one may answer this decision: the scorecard lists no decision_channel.allowed_user_ids and no Discord user is saved; register yourself with hive discord register; Discord was not called",
+            "data":{"outcome":"users-not-configured","discord_calls":0,
+                "next":"hive discord register"},
+            "next_action":"hive discord register"}),
+        );
+    }
     let mut bot = connect(DISCORD_BOT_TOKEN_ENV).map_err(bot_message)?;
     if bot
         .bot_user_id()
-        .is_some_and(|id| context.channel.allowed_user_ids.contains(&id))
+        .is_some_and(|id| allowed_user_ids.contains(&id))
     {
         return Err(
-            "decision_channel.allowed_user_ids includes the bot itself; list only people".into(),
+            "the allowed Discord user list (decision_channel.allowed_user_ids or the saved list) includes the bot itself; list only people".into(),
         );
     }
     let mut record = DecisionRecord {
@@ -185,7 +219,7 @@ pub(super) fn ask_with<B: DiscordBot>(
         channel_id,
         message_id: String::new(),
         options: reaction_options(&context.point.options),
-        allowed_user_ids: context.channel.allowed_user_ids.clone(),
+        allowed_user_ids,
         asked_at: now,
         deadline: now.saturating_add(context.channel.timeout_seconds),
         on_timeout: context.channel.on_timeout,

@@ -57,6 +57,8 @@ struct Options {
     discard_pending: bool,
     /// Lists the bot's Discord channels for the channel questions; tests pass a fake.
     discord_channels: super::discord_channels::ChannelSource,
+    /// Registers who answers decision questions by reaction; tests pass a fake.
+    discord_register: super::discord_decision_user::Registrar,
 }
 
 fn parse(arguments: &[String]) -> Result<Options, SetupError> {
@@ -73,6 +75,7 @@ fn parse(arguments: &[String]) -> Result<Options, SetupError> {
         update_hosts: Vec::new(),
         discard_pending: false,
         discord_channels: crate::discord::channels::list_channels,
+        discord_register: super::discord_decision_user::LIVE,
     };
     let mut seen = std::collections::BTreeSet::new();
     let mut scope = None;
@@ -252,6 +255,7 @@ pub(super) fn execute_update<R: BufRead, W: Write>(
         update_hosts: Vec::new(),
         discard_pending: false,
         discord_channels: crate::discord::channels::list_channels,
+        discord_register: super::discord_decision_user::LIVE,
     };
     execute(&options, mode, terminal)
 }
@@ -277,6 +281,7 @@ pub(in crate::user_setup) fn update_with_terminal<R: BufRead, W: Write>(
         update_hosts: hosts.to_vec(),
         discard_pending: false,
         discord_channels: crate::discord::channels::list_channels,
+        discord_register: super::discord_decision_user::LIVE,
     };
     let mut terminal = Terminal {
         reader,
@@ -1086,7 +1091,19 @@ impl Walk<'_> {
         let total = asked + self.planned(progress, quick, self.index).max(1);
         let step = self.steps.step(terminal, asked + 1, total)?;
         let back = !self.history.is_empty();
-        let flow = ask_flow(self.store, progress, &question, step, back, terminal)?;
+        let flow = if question.id == super::discord_decision_user::ID {
+            super::discord_decision_user::ask(
+                self.store,
+                progress,
+                &question,
+                self.options.discord_register,
+                step,
+                back,
+                terminal,
+            )?
+        } else {
+            ask_flow(self.store, progress, &question, step, back, terminal)?
+        };
         if flow == Flow::Next {
             self.history.push((Visit::Question(question.id.clone()), 1));
             self.index += 1;
@@ -1451,13 +1468,14 @@ pub(super) fn answered(progress: &SetupProgress, question: &Question) -> bool {
 }
 
 /// An answer cleared on purpose: the description when a background is chosen, or a Discord
-/// category that uses the default channel.
+/// category that uses the default channel, or a skipped decision answerer.
 fn cleared_description(answers: &Value, question: &Question) -> bool {
     ((question.id == "user-context-description"
         && answers["profile"]["contexts"]
             .as_array()
             .is_some_and(|items| !items.is_empty()))
-        || super::discord_channels::category(&question.id).is_some())
+        || super::discord_channels::category(&question.id).is_some()
+        || question.id == super::discord_decision_user::ID)
         && answers.pointer(&question.key).is_none()
         && answers["preference_decisions"][&question.key]["value_digest"]
             == json!(
@@ -2152,6 +2170,7 @@ mod tests {
             update_hosts: Vec::new(),
             discard_pending: false,
             discord_channels: super::super::discord_channels::no_channels,
+            discord_register: super::super::discord_decision_user::NO_TOKEN,
         }
     }
 
@@ -2174,7 +2193,7 @@ mod tests {
         progress.setup_mode = Some("custom".into());
         progress.selected_section = Some("notifications".into());
         let mut terminal = Terminal {
-            reader: Cursor::new(b"no\nyes\n1\n123456789012345678\n\n2\n1,5\n"),
+            reader: Cursor::new(b"no\nyes\n1\n123456789012345678\n\n\n2\n1,5\n"),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -2256,6 +2275,146 @@ mod tests {
             .contains("How much request content"));
         user_setup::parse_and_validate_config(&serde_json::to_vec(&progress.answers).unwrap())
             .unwrap();
+    }
+
+    /// Run the notifications section with a fake registrar; returns the screen and answers.
+    fn decision_user(
+        registrar: super::super::discord_decision_user::Registrar,
+        input: &[u8],
+        language: InterfaceLanguage,
+    ) -> (String, Value) {
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = conversation(&store);
+        progress.answers = super::super::default_answers(Some(language));
+        progress.setup_mode = Some("custom".into());
+        progress.selected_section = Some("notifications".into());
+        let mut terminal = Terminal {
+            reader: Cursor::new(input.to_vec()),
+            writer: Vec::new(),
+            language,
+        };
+        let mut options = options(root.path());
+        options.discord_register = registrar;
+        assert!(collect(
+            &store,
+            &mut progress,
+            &catalog().unwrap().questions,
+            &options,
+            &mut terminal
+        )
+        .unwrap());
+        user_setup::parse_and_validate_config(&serde_json::to_vec(&progress.answers).unwrap())
+            .unwrap();
+        (
+            String::from_utf8(terminal.writer).unwrap(),
+            progress.answers.clone(),
+        )
+    }
+
+    const REGISTERED: &str = "111111111111111111";
+
+    const FAKE_BOT: super::super::discord_decision_user::Registrar =
+        super::super::discord_decision_user::Registrar {
+            ready: || Ok(()),
+            register: |channel, korean| {
+                assert_eq!(channel, "123456789012345678");
+                assert!(korean);
+                Ok(REGISTERED.to_owned())
+            },
+        };
+
+    #[test]
+    fn the_decision_answerer_is_registered_by_reaction_and_shown() {
+        // Popup off, Discord on, one channel by ID, confirm, register by reaction, privacy,
+        // fields.
+        let (screen, answers) = decision_user(
+            FAKE_BOT,
+            b"no\nyes\n1\n123456789012345678\n\n1\n1\n1\n",
+            InterfaceLanguage::Ko,
+        );
+        assert_eq!(
+            answers["usage_guard"]["discord"]["allowed_user_ids"],
+            json!([REGISTERED])
+        );
+        assert!(screen.contains("반응으로 등록(권장)"), "{screen}");
+        assert!(screen.contains("결정 질문에 답할 사람"), "{screen}");
+        assert!(
+            screen.contains("✅를 누른 사람: 사용자 ID 111111111111111111"),
+            "{screen}"
+        );
+        assert_eq!(
+            answers["preference_decisions"]["/usage_guard/discord/allowed_user_ids"]["question_id"],
+            "discord-decision-user"
+        );
+    }
+
+    #[test]
+    fn without_a_token_the_answerer_is_typed_or_skipped_and_back_reopens_the_channels() {
+        // `<` returns to the Discord channel summary; confirm; type IDs (one bad try); then
+        // privacy and fields.
+        let (screen, answers) = decision_user(
+            super::super::discord_decision_user::NO_TOKEN,
+            b"no\nyes\n1\n123456789012345678\n\n<\n\n1\nabc\n111111111111111111, 222222222222222222\n1\n1\n",
+            InterfaceLanguage::En,
+        );
+        assert_eq!(
+            answers["usage_guard"]["discord"]["allowed_user_ids"],
+            json!([REGISTERED, "222222222222222222"])
+        );
+        assert!(
+            screen.contains("HIVE_DISCORD_BOT_TOKEN is not set, so registering by reaction"),
+            "{screen}"
+        );
+        assert!(!screen.contains("Register by reaction"), "{screen}");
+        assert!(
+            screen.contains("Go back to the previous question"),
+            "{screen}"
+        );
+        assert_eq!(
+            screen.matches("] Discord channel check").count(),
+            2,
+            "{screen}"
+        );
+        assert!(
+            screen.contains("The structure does not match this setting"),
+            "{screen}"
+        );
+        // Skipping saves nothing and still counts as answered.
+        let (_, skipped) = decision_user(
+            super::super::discord_decision_user::NO_TOKEN,
+            b"no\nyes\n1\n123456789012345678\n\n2\n1\n1\n",
+            InterfaceLanguage::En,
+        );
+        assert!(skipped["usage_guard"]["discord"]
+            .get("allowed_user_ids")
+            .is_none());
+        assert!(
+            skipped["preference_decisions"]["/usage_guard/discord/allowed_user_ids"].is_object()
+        );
+    }
+
+    #[test]
+    fn turning_discord_off_drops_the_saved_answerer() {
+        let mut answers = json!({"usage_guard": {"discord": {
+            "enabled": true, "allowed_user_ids": [REGISTERED]}},
+            "preference_decisions": {"/usage_guard/discord/allowed_user_ids": {}}});
+        let mut answered =
+            std::collections::BTreeMap::from([("discord-decision-user".to_owned(), 1)]);
+        let catalog = catalog().unwrap();
+        let enabled = catalog
+            .questions
+            .iter()
+            .find(|q| q.id == "discord-enabled")
+            .unwrap();
+        super::super::discord_channels::settle(&mut answers, &mut answered, enabled, &json!(false));
+        assert!(answers["usage_guard"]["discord"]
+            .get("allowed_user_ids")
+            .is_none());
+        assert!(answers["preference_decisions"]
+            .get("/usage_guard/discord/allowed_user_ids")
+            .is_none());
+        assert!(answered.is_empty());
     }
 
     /// Run the notifications section with simulated input and a fake channel source. Returns
@@ -2342,7 +2501,7 @@ mod tests {
             &mut progress,
             root.path(),
             five_channels,
-            "no\nyes\n1\n1\n\n1\n1\n",
+            "no\nyes\n1\n1\n\n\n1\n1\n",
         );
         save_transcript("single", &screen);
         assert!(screen.contains("1. #sessions (Home)"), "{screen}");
@@ -2370,7 +2529,7 @@ mod tests {
             &mut progress,
             root.path(),
             five_channels,
-            "no\nyes\n2\n1\n3\n\n\n\n\n1\n1\n",
+            "no\nyes\n2\n1\n3\n\n\n\n\n\n1\n1\n",
         );
         save_transcript("split-maintainer", &screen);
         assert!(
@@ -2444,7 +2603,7 @@ mod tests {
                 &mut progress,
                 root.path(),
                 five_channels,
-                &format!("no\nyes\n2\n1\n{picks}\n1\n1\n"),
+                &format!("no\nyes\n2\n1\n{picks}\n\n1\n1\n"),
             );
             save_transcript(name, &screen);
             assert!(screen.contains(summary), "{screen}");
@@ -2470,7 +2629,7 @@ mod tests {
             &mut progress,
             root.path(),
             unreachable_discord,
-            "no\nyes\n2\n100000000000000001\n2\n200000000000000002\n\n\n\n\n1\n1\n",
+            "no\nyes\n2\n100000000000000001\n2\n200000000000000002\n\n\n\n\n\n1\n1\n",
         );
         save_transcript("fallback", &screen);
         assert_eq!(
@@ -2507,7 +2666,7 @@ mod tests {
             &mut progress,
             root.path(),
             five_channels,
-            "no\nyes\n2\n1\n3\n\n\n\n2\n1\n\n\n1\n1\n",
+            "no\nyes\n2\n1\n3\n\n\n\n2\n1\n\n\n\n1\n1\n",
         );
         save_transcript("summary-back", &screen);
         assert_eq!(
@@ -2549,7 +2708,7 @@ mod tests {
             &mut progress,
             root.path(),
             five_channels,
-            "no\nyes\n1\n2\n<\n1\n\n1\n1\n",
+            "no\nyes\n1\n2\n<\n1\n\n\n1\n1\n",
         );
         save_transcript("back-default", &screen);
         assert_eq!(
@@ -2579,7 +2738,7 @@ mod tests {
             &mut progress,
             root.path(),
             five_channels,
-            "no\nyes\n2\n1\n<\n<\n1\n\n\n<\n2\n2\n\n3\n\n\n\n\n1\n1\n",
+            "no\nyes\n2\n1\n<\n<\n1\n\n\n<\n2\n2\n\n3\n\n\n\n\n\n1\n1\n",
         );
         save_transcript("back-layout", &screen);
         assert_eq!(
@@ -2615,7 +2774,7 @@ mod tests {
             &mut progress,
             root.path(),
             five_channels,
-            "no\nyes\n1\n6\n<\n1\n\n1\n1\n",
+            "no\nyes\n1\n6\n<\n1\n\n\n1\n1\n",
         );
         assert_eq!(
             screen
@@ -2670,7 +2829,7 @@ mod tests {
         options.discord_channels = five_channels;
         // On resume only unanswered questions are asked; `<` still reaches the one before.
         let mut terminal = Terminal {
-            reader: Cursor::new(b"no\n<\nyes\nyes\n1\n1\n\n1\n1\n".to_vec()),
+            reader: Cursor::new(b"no\n<\nyes\nyes\n1\n1\n\n\n1\n1\n".to_vec()),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };

@@ -315,6 +315,7 @@ pub(super) fn question_title(id: &str, korean: bool) -> &'static str {
         "discord-channel-loop" => ("Discord 반복 작업 채널", "Discord loop channel"),
         "discord-channel-decision" => ("Discord 결정 질문 채널", "Discord decision channel"),
         "discord-channel-mediation" => ("Discord 팀 중재 채널", "Discord mediation channel"),
+        "discord-decision-user" => ("결정 질문에 답할 사람", "Decision answerer"),
         "discord-privacy" => ("Discord 공개 범위", "Discord privacy"),
         "discord-fields" => ("Discord 항목", "Discord fields"),
         "monitor-popup" => ("중단 알림(Discord)", "Interruption notice (Discord)"),

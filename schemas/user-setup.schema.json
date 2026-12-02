@@ -440,6 +440,15 @@
                 "host",
                 "resume"
               ]
+            },
+            "allowed_user_ids": {
+              "type": "array",
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[0-9]{17,20}$"
+              }
             }
           },
           "allOf": [
@@ -468,6 +477,13 @@
                       "category_channels": {
                         "maxProperties": 0
                       }
+                    }
+                  },
+                  {
+                    "not": {
+                      "required": [
+                        "allowed_user_ids"
+                      ]
                     }
                   }
                 ]
@@ -776,6 +792,15 @@
                 "host",
                 "resume"
               ]
+            },
+            "allowed_user_ids": {
+              "type": "array",
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[0-9]{17,20}$"
+              }
             }
           },
           "allOf": [
@@ -804,6 +829,13 @@
                       "category_channels": {
                         "maxProperties": 0
                       }
+                    }
+                  },
+                  {
+                    "not": {
+                      "required": [
+                        "allowed_user_ids"
+                      ]
                     }
                   }
                 ]
