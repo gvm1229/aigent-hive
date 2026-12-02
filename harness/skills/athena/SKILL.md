@@ -5,7 +5,7 @@ description: "(athena) Plans work and saves acceptance criteria before implement
 
 # Athena
 
-<!-- Generated from harness/gods.toml by scripts/generate-gods.py. -->
+<!-- Generated from harness/subfunctions.toml by scripts/generate-subfunctions.py. -->
 
 Use this entry only when the user names athena, 아테나, Minerva, 미네르바. Generic task requests use the existing task-specific Skills.
 

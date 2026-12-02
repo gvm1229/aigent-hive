@@ -16,7 +16,7 @@
 import type { Register } from 'claude-code'
 
 /** Theme color of each sub-function (OV170-069), one hex for light and dark mode. */
-export const GOD_COLORS: Record<string, string> = {
+export const SUB_FUNCTION_COLORS: Record<string, string> = {
   Athena: '#6877d9',
   Artemis: '#0f9463',
   Hephaistos: '#a25fdd',
@@ -28,13 +28,13 @@ export const GOD_COLORS: Record<string, string> = {
   Hades: '#e44343',
   Aphrodite: '#d445a8',
 }
-const GODS = ['Hive', ...Object.keys(GOD_COLORS)]
+const SUB_FUNCTIONS = ['Hive', ...Object.keys(SUB_FUNCTION_COLORS)]
 /** Hive's own notice head, and a sub-function notice head from before OV170-069 settled on headings. */
-const HEADER = new RegExp(`^\\*\\*((?:${GODS.join('|')}) (?:호출|called))\\*\\*(?: · (.+))?$`)
+const HEADER = new RegExp(`^\\*\\*((?:${SUB_FUNCTIONS.join('|')}) (?:호출|called))\\*\\*(?: · (.+))?$`)
 /** A sub-function notice head: the call as a level-one heading, its summary as a level-two heading. */
-const GOD_HEADING = new RegExp(`^# ((?:${Object.keys(GOD_COLORS).join('|')}) (?:호출|called))$`)
+const SUB_FUNCTION_HEADING = new RegExp(`^# ((?:${Object.keys(SUB_FUNCTION_COLORS).join('|')}) (?:호출|called))$`)
 const SUMMARY = /^## (.+)$/
-/** The sub-function's role, written by Hive from `harness/gods.toml` as one quote line under the call. */
+/** The sub-function's role, written by Hive from `harness/subfunctions.toml` as one quote line under the call. */
 const ROLE = /^> (.+)$/
 const FENCE = /^\s{0,3}(```|~~~)/
 const RULE = /^\s{0,3}---\s*$/
@@ -49,11 +49,11 @@ export const FRAME = 'bold'
 export type Tone = 'plain' | 'quiet' | 'warning' | 'error'
 export type Segment =
   | { kind: 'text'; text: string }
-  | { kind: 'notice'; god: string; called: string; role: string; rest: string; body: string; tone: Tone }
+  | { kind: 'notice'; subFunction: string; called: string; role: string; rest: string; body: string; tone: Tone }
 
 /** The border color of a notice: the sub-function's own, or Hive's by what the notice reports. */
 export function colorOf(segment: Extract<Segment, { kind: 'notice' }>): string {
-  const own = GOD_COLORS[segment.god]
+  const own = SUB_FUNCTION_COLORS[segment.subFunction]
   if (own) return own
   if (segment.tone === 'error' || segment.tone === 'warning') return segment.tone
   return segment.tone === 'quiet' ? 'inactive' : 'text'
@@ -111,7 +111,7 @@ export function split(text: string): Segment[] {
     flush()
     const body = lines.slice(head.bodyStart, end).join('\n').trim()
     const { called, role, rest } = head
-    segments.push({ kind: 'notice', god: called.split(' ')[0] ?? '', called, role, rest, body, tone: toneOf(body) })
+    segments.push({ kind: 'notice', subFunction: called.split(' ')[0] ?? '', called, role, rest, body, tone: toneOf(body) })
     index = end
   }
   flush()
@@ -123,15 +123,15 @@ function headAt(
   lines: string[],
   at: number,
 ): { called: string; role: string; rest: string; bodyStart: number } | null {
-  const god = GOD_HEADING.exec(lines[at] ?? '')
-  if (god) {
+  const heading = SUB_FUNCTION_HEADING.exec(lines[at] ?? '')
+  if (heading) {
     let next = at + 1
     const after = (pattern: RegExp) => (lines[next] === '' ? pattern.exec(lines[next + 1] ?? '') : null)
     const role = after(ROLE)
     if (role) next += 2
     const summary = after(SUMMARY)
     if (summary) next += 2
-    return { called: god[1] ?? '', role: role?.[1] ?? '', rest: summary?.[1] ?? '', bodyStart: next }
+    return { called: heading[1] ?? '', role: role?.[1] ?? '', rest: summary?.[1] ?? '', bodyStart: next }
   }
   const bold = HEADER.exec(lines[at] ?? '')
   return bold ? { called: bold[1] ?? '', role: '', rest: bold[2] ?? '', bodyStart: at + 1 } : null
@@ -145,7 +145,7 @@ function headAt(
  * and dark mode. Hive's own notices keep one bold line.
  */
 export function headerOf(segment: Extract<Segment, { kind: 'notice' }>): string {
-  if (GOD_COLORS[segment.god]) {
+  if (SUB_FUNCTION_COLORS[segment.subFunction]) {
     const parts = [`# ${segment.called}`]
     if (segment.role) parts.push(`> ${segment.role}`)
     if (segment.rest) parts.push(`## ${segment.rest}`)

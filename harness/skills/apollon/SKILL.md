@@ -5,7 +5,7 @@ description: "(apollon) Saves, searches and maintains Hive knowledge and moves i
 
 # Apollon
 
-<!-- Generated from harness/gods.toml by scripts/generate-gods.py. -->
+<!-- Generated from harness/subfunctions.toml by scripts/generate-subfunctions.py. -->
 
 Use this entry only when the user names apollon, 아폴론, Apollo, 아폴로. Generic task requests use the existing task-specific Skills.
 

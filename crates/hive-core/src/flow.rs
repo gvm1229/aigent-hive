@@ -108,23 +108,79 @@ impl HostMode {
 
 /// Step identity resolved through the roster when the flow starts and frozen in the record.
 #[derive(Debug, Clone, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "StepProfileRecord", into = "StepProfileRecord")]
 pub struct StepProfile {
     pub role: String,
-    pub god: Option<String>,
+    pub sub_function: Option<String>,
     pub provider: String,
     pub model: String,
     pub effort: String,
+    /// Key the stored flow record used for `sub_function`; a pre-OV170-072 record keeps `god`.
+    pub sub_function_key: crate::sub_functions::RecordKey,
+}
+
+/// Stored step profile layout; `god` is the old key of `sub_function` (OV170-072).
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct StepProfileRecord {
+    role: String,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::sub_functions::StoredName::is_absent"
+    )]
+    sub_function: crate::sub_functions::StoredName,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::sub_functions::StoredName::is_absent"
+    )]
+    god: crate::sub_functions::StoredName,
+    provider: String,
+    model: String,
+    effort: String,
+}
+
+impl TryFrom<StepProfileRecord> for StepProfile {
+    type Error = String;
+    fn try_from(record: StepProfileRecord) -> Result<Self, String> {
+        let (sub_function, sub_function_key) =
+            crate::sub_functions::read_record_key(record.sub_function, record.god, "sub_function")?;
+        Ok(Self {
+            role: record.role,
+            sub_function,
+            provider: record.provider,
+            model: record.model,
+            effort: record.effort,
+            sub_function_key,
+        })
+    }
+}
+
+impl From<StepProfile> for StepProfileRecord {
+    fn from(profile: StepProfile) -> Self {
+        let (sub_function, god) =
+            crate::sub_functions::write_record_key(profile.sub_function, profile.sub_function_key);
+        Self {
+            role: profile.role,
+            sub_function,
+            god,
+            provider: profile.provider,
+            model: profile.model,
+            effort: profile.effort,
+        }
+    }
 }
 
 impl StepProfile {
     /// Sub-function display name, or the role id when no sub-function names this role.
     #[must_use]
-    pub fn god_display(&self) -> String {
-        self.god
+    pub fn sub_function_display(&self) -> String {
+        self.sub_function
             .as_deref()
-            .and_then(crate::gods::find)
-            .map_or_else(|| self.role.clone(), crate::gods::God::display_name)
+            .and_then(crate::sub_functions::find)
+            .map_or_else(
+                || self.role.clone(),
+                crate::sub_functions::SubFunction::display_name,
+            )
     }
 
     /// Refuse sending a step to a provider that is never an automated worker.
@@ -152,7 +208,10 @@ impl StepProfile {
         if [&self.role, &self.provider, &self.model, &self.effort]
             .iter()
             .any(|value| !valid_id(value))
-            || self.god.as_deref().is_some_and(|god| !valid_id(god))
+            || self
+                .sub_function
+                .as_deref()
+                .is_some_and(|sub_function| !valid_id(sub_function))
             || !(matches!(self.provider.as_str(), "claude" | "codex")
                 || crate::automation_terms::is_terms_restricted(&self.provider))
         {
@@ -518,7 +577,7 @@ pub fn status_line(
 ) -> String {
     let mut line = format!(
         "{} ({} {} · {}) ▸ {}",
-        profile.god_display(),
+        profile.sub_function_display(),
         provider_display_name(&profile.provider),
         model_display_name(&profile.model),
         profile.effort,
@@ -678,18 +737,41 @@ mod tests {
 
     fn profile(
         role: &str,
-        god: Option<&str>,
+        sub_function: Option<&str>,
         provider: &str,
         model: &str,
         effort: &str,
     ) -> StepProfile {
         StepProfile {
             role: role.into(),
-            god: god.map(Into::into),
+            sub_function: sub_function.map(Into::into),
             provider: provider.into(),
             model: model.into(),
             effort: effort.into(),
+            sub_function_key: crate::sub_functions::RecordKey::Current,
         }
+    }
+
+    #[test]
+    fn flow_record_with_the_old_god_key_reads_and_keeps_its_digest() {
+        let current = record(claude(), codex(), false).unwrap();
+        let text = serde_json::to_string(&current).unwrap();
+        assert!(text.contains("\"sub_function\":\"hephaistos\"") && !text.contains("\"god\""));
+        let mut legacy = current.clone();
+        for step in &mut legacy.steps {
+            step.profile.sub_function_key = crate::sub_functions::RecordKey::Legacy;
+        }
+        let legacy = legacy.seal().unwrap();
+        let stored = serde_json::to_string(&legacy).unwrap();
+        assert!(stored.contains("\"god\":\"hephaistos\"") && !stored.contains("\"sub_function\""));
+        let read: FlowRecord = serde_json::from_str(&stored).unwrap();
+        read.validate().unwrap();
+        assert_eq!(
+            read.steps[1].profile.sub_function.as_deref(),
+            Some("athena")
+        );
+        assert_eq!(read.steps[1].profile.sub_function_display(), "Athena");
+        assert_eq!(serde_json::to_string(&read).unwrap(), stored);
     }
 
     fn record(

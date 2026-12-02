@@ -236,6 +236,29 @@ check in order.
   alerts in `#usage-guard`. Test each route with
   `hive discord test --category <usage-guard|loop|decision|mediation>`.
 
+### 3.13 Sub-function names in data (OV170-072)
+
+- What changed: Apollon, Hades and the others are sub-functions. From 0.17.0-test.9 the data
+  names say so. The names themselves and headings such as `Apollon 호출` stay.
+
+| Old name | New name | Where |
+| --- | --- | --- |
+| `[gods]` | `[sub_functions]` | `~/.hive/roster.toml` and `.hive/roster.toml` |
+| `god` | `sub_function` | message senders, flow steps, `hive msg` results, alias call `data` |
+| `god_display` | `sub_function_display` | `hive msg` flow step results |
+| `requester_god` | `requester_sub_function` | decision requests and results |
+| `gods` | `sub_functions` | `hive roster` result |
+
+- Automatic: every old name is still read. `hive update` renames `[gods]` in
+  `~/.hive/roster.toml` after a verified copy in `~/hive-backups/roster-rename-…/`. The result
+  lists it in `data.renamed_settings` (`status` `renamed`, or `refused` with a `reason`). A
+  roster that still uses `[gods]` loads with a notice in `hive roster` `notices`.
+- Stored messages, flows and decisions keep their old key: their digests cover it, and a
+  rewrite would break their receipts. Results always show the new key.
+- Agent action: read the new keys in results. If `renamed_settings` says `refused`, show the
+  user the reason; the user renames the table by hand. Never edit message, flow or decision
+  records.
+
 ## Step 4. Project-level migrations
 
 Do these steps in each project that has a `.hive/` folder.
@@ -376,6 +399,22 @@ Other notes:
   teammate's computer. Each computer's latest detection is in
   `.hive/runtime/current-capability-resolution.json`, which Git ignores.
 - `.hive/setup-answers.yml` stays. It is the Copier answers file.
+
+### 4.9 Project roster table rename (OV170-072)
+
+- `hive project sync` (also the session-start hook) renames `[gods]` to `[sub_functions]` in
+  `.hive/roster.toml` when the version gate allows writing: inside the range and not older than
+  the project. Every other byte, comments included, stays. A copy waits in
+  `.hive/backups/project-store/` until the new bytes read back.
+- The result lists the file in `changed_paths` and `data.renamed_settings`, and points to this
+  section. The hook shows a one-time line that asks the user to commit.
+- A form Hive cannot rename exactly (for example a `gods` key inside another table) stays as it
+  is with `status` `refused`. The old table still reads.
+- Teammates: Hive 0.17.0-test.8 or older cannot read `[sub_functions]`. It stops with
+  `unknown field` and writes nothing. Tell the user before committing the rename: the whole team
+  needs 0.17.0-test.9 or later. If a teammate cannot update yet, the user may keep `[gods]`:
+  `git checkout -- .hive/roster.toml` restores it, and `HIVE_PROJECT_SYNC=off` stops the next
+  automatic sync from renaming it again. This Hive reads `[gods]` too.
 
 ## Refusal codes
 

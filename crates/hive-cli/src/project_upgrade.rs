@@ -5381,6 +5381,81 @@ mod tests {
         assert_eq!(snapshot(&root), before);
     }
 
+    /// OV170-072: sync renames the project roster's old `[gods]` table inside the range only,
+    /// keeps every other byte, reports it in `data.renamed_settings`, and an older package never
+    /// touches it.
+    #[test]
+    fn sync_renames_the_old_gods_table_in_the_project_roster() {
+        let temporary = tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        plugin_project_fixture(&root);
+        let cap = target_dir(&root);
+        let empty = hive_render::skill_delivery::VerifiedPlugins::default();
+        apply(&cap, &prepare_with_plugin(&cap, &empty).unwrap()).unwrap();
+        commit_all(&root);
+        sync::sync(&root).unwrap();
+        let product = env!("CARGO_PKG_VERSION");
+        mark_base_from_package(&root, product);
+        commit_all(&root);
+        sync::sync_as(&root, product).unwrap();
+        let roster = root.join(".hive/roster.toml");
+        let old = "# chosen by the team\n[gods]\nathena = \"hive-independent-judge\"\n";
+        fs::write(&roster, old).unwrap();
+        commit_all(&root);
+
+        // A later package wrote the project: an older one refuses and leaves the roster alone.
+        let refused = sync::sync_as(&root, &format!("{product}-dev")).unwrap();
+        assert_eq!(refused.code, "hive.project-sync-older-hive");
+        assert_eq!(fs::read_to_string(&roster).unwrap(), old);
+
+        let synced = sync::sync_as(&root, product).unwrap();
+        assert!(
+            synced
+                .changed_paths
+                .contains(&".hive/roster.toml".to_owned()),
+            "{synced:?}"
+        );
+        assert!(synced.message.contains("section 4.9"), "{}", synced.message);
+        let data = synced.data.clone().unwrap();
+        assert_eq!(data["renamed_settings"][0]["status"], "renamed");
+        assert_eq!(data["renamed_settings"][0]["path"], ".hive/roster.toml");
+        assert_eq!(data["migration_guide"]["section"], "4.9");
+        assert_eq!(
+            fs::read_to_string(&roster).unwrap(),
+            "# chosen by the team\n[sub_functions]\nathena = \"hive-independent-judge\"\n"
+        );
+        assert!(!root.join(".hive/backups/project-store").exists());
+        let notice = ProjectResult {
+            code: "hive.project-sync-recorded",
+            ..synced
+        };
+        let (repeat, _, line) = sync::hook_notice(&notice);
+        assert_eq!(repeat, sync::Repeat::Once);
+        assert!(line.unwrap().contains("4.9"));
+        let roster_value = hive_core::roster::Roster::load(&root, &root).unwrap();
+        assert_eq!(
+            roster_value.sub_functions["athena"],
+            "hive-independent-judge"
+        );
+
+        // Nothing left to rename; a form Hive cannot prove is reported and left as it was.
+        commit_all(&root);
+        let again = sync::sync_as(&root, product).unwrap();
+        assert_eq!(again.data.unwrap()["renamed_settings"], json!([]));
+        let unsafe_form = "[gods]\nathena = 'hive-independent-judge'\n[workspace]\ngods = 'x'\n";
+        fs::write(&roster, unsafe_form).unwrap();
+        commit_all(&root);
+        let kept = sync::sync_as(&root, product).unwrap();
+        let data = kept.data.unwrap();
+        assert_eq!(data["renamed_settings"][0]["status"], "refused");
+        assert!(
+            kept.message.contains("still uses [gods]"),
+            "{}",
+            kept.message
+        );
+        assert_eq!(fs::read_to_string(&roster).unwrap(), unsafe_form);
+    }
+
     /// OV170-045: packages of one product are ordered, so a project written by a later package
     /// (stable, or a later test package) is never rewritten by an earlier test package or by a
     /// `-dev` build, and nothing is written.

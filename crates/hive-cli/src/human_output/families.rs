@@ -304,7 +304,7 @@ fn message_line(message: &Value, ko: bool, out: &mut String) {
         message["id"].as_str().unwrap_or("-"),
         message["sequence"].as_u64().unwrap_or(0),
         if ko { state_ko } else { state },
-        sender["god"].as_str().or(sender["role"].as_str()).unwrap_or("-"),
+        sender["sub_function"].as_str().or(sender["role"].as_str()).unwrap_or("-"),
         message["recipient_role"].as_str().unwrap_or("-"),
     );
     if let (Some(provider), Some(model)) = (sender["provider"].as_str(), sender["model"].as_str()) {
@@ -337,8 +337,8 @@ fn roster_details(data: &Value, language: InterfaceLanguage, out: &mut String) {
     let ko = language == InterfaceLanguage::Ko;
     let roster = &data["roster"];
     out.push_str(&choose(language, "\n하위 기능별 맡은 역할:", "\nRole for each sub-function:"));
-    for (god, role) in roster["gods"].as_object().into_iter().flatten() {
-        let _ = write!(out, "\n- {god}: {}", role_name(role.as_str().unwrap_or(""), ko));
+    for (sub_function, role) in roster["sub_functions"].as_object().into_iter().flatten() {
+        let _ = write!(out, "\n- {sub_function}: {}", role_name(role.as_str().unwrap_or(""), ko));
     }
     out.push_str(&choose(language, "\n앱별 기본 모델:", "\nDefault model per app:"));
     let effort_word = label_for(ko, "작업 수준", "effort");

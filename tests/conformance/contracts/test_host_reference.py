@@ -8,7 +8,7 @@ import unittest
 
 from jsonschema import Draft202012Validator, FormatChecker
 from tests.conformance.support.harness import Phase1CliTestCase, REPOSITORY_ROOT
-from tests.conformance.contracts.test_roster_gods import GODS
+from tests.conformance.contracts.test_roster_subfunctions import SUB_FUNCTIONS
 
 SPEC = importlib.util.spec_from_file_location('host_reference', REPOSITORY_ROOT / 'tests/fixtures/host-handler/handler.py')
 HANDLER = importlib.util.module_from_spec(SPEC)
@@ -16,12 +16,12 @@ SPEC.loader.exec_module(HANDLER)
 
 
 class HostReferenceTests(Phase1CliTestCase):
-    def test_public_cli_resolves_all_nine_gods_and_their_aliases(self):
-        root = (self.work_root / 'god-consumer').resolve()
+    def test_public_cli_resolves_all_sub_functions_and_their_aliases(self):
+        root = (self.work_root / 'sub_function-consumer').resolve()
         root.mkdir()
-        for god in GODS:
+        for sub_function in SUB_FUNCTIONS:
             digests = set()
-            for name in (god.name, god.korean, *god.aliases):
+            for name in (sub_function.name, sub_function.korean, *sub_function.aliases):
                 output = subprocess.run([
                     str(self.hive_binary), 'summon', name, '--task', 'bounded task',
                     '--target', str(root), '--user-root', str(self.setup_user_root),
@@ -31,10 +31,10 @@ class HostReferenceTests(Phase1CliTestCase):
                 self.assertEqual(output.returncode, 0, output.stdout + output.stderr)
                 data = json.loads(output.stdout)['data']
                 self.assertFalse(data['enabled'])
-                self.assertEqual(data['envelope']['role'], god.role)
+                self.assertEqual(data['envelope']['role'], sub_function.role)
                 self.assertEqual(data['mutation_count'], 0)
                 digests.add(data['request_digest'])
-            self.assertEqual(len(digests), 1, god.name)
+            self.assertEqual(len(digests), 1, sub_function.name)
         self.assertFalse((root / '.hive').exists())
 
     def test_roster_merge_reload_rejection_and_host_report(self):

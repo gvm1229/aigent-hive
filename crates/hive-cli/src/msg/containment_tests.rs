@@ -4,7 +4,7 @@ use super::*;
 use std::path::PathBuf;
 
 /// Athena reviews on Claude (no official cancel); Hephaistos and Artemis stay on Codex.
-const ROSTER: &str = "[gods]\nathena = 'hive-independent-judge'\n\n[roles.hive-independent-judge]\nprovider = 'claude'\nmodel = 'claude-fable-5-2'\neffort = 'high'\n";
+const ROSTER: &str = "[sub_functions]\nathena = 'hive-independent-judge'\n\n[roles.hive-independent-judge]\nprovider = 'claude'\nmodel = 'claude-fable-5-2'\neffort = 'high'\n";
 
 struct Fixture {
     root: tempfile::TempDir,

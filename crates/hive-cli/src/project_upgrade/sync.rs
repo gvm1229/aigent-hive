@@ -923,6 +923,27 @@ pub(super) fn sync_as(target: &Path, to_package: &str) -> Result<ProjectResult, 
             changed.push(path);
         }
     }
+    // OV170-072: the project roster's old `[gods]` table becomes `[sub_functions]`. It is a
+    // people-written file outside the lock, renamed only inside the range like every write here.
+    let renamed_settings = match store::rename_roster_table(&dir)? {
+        store::RosterRename::Unchanged => Vec::new(),
+        store::RosterRename::Renamed => {
+            changed.push(store::ROSTER_PATH.to_owned());
+            vec![
+                json!({"path": store::ROSTER_PATH, "from": "[gods]", "to": "[sub_functions]",
+                "status": "renamed"}),
+            ]
+        }
+        store::RosterRename::Refused(reason) => {
+            vec![
+                json!({"path": store::ROSTER_PATH, "from": "[gods]", "to": "[sub_functions]",
+                "status": "refused", "reason": reason}),
+            ]
+        }
+    };
+    let roster_renamed = renamed_settings
+        .iter()
+        .any(|entry| entry["status"] == "renamed");
     let expected = recorded.lock;
     let recomputed = conflicted || lock_text.as_deref().is_some_and(has_conflict_markers);
     let code = if applied_any {
@@ -958,13 +979,34 @@ pub(super) fn sync_as(target: &Path, to_package: &str) -> Result<ProjectResult, 
         )
         .expect("formatting a String");
     }
+    if roster_renamed {
+        write!(
+            message,
+            "; renamed [gods] to [sub_functions] in {}: commit the change; `{}` section 4.9 explains the rename",
+            store::ROSTER_PATH,
+            crate::migration::GUIDE_COMMAND
+        )
+        .expect("formatting a String");
+    } else if let Some(reason) = renamed_settings
+        .first()
+        .and_then(|entry| entry["reason"].as_str())
+    {
+        write!(
+            message,
+            "; {} still uses [gods] and still works: {reason}",
+            store::ROSTER_PATH
+        )
+        .expect("formatting a String");
+    }
     if code == "hive.project-synced" {
         message.push_str("; set HIVE_PROJECT_SYNC=off to turn automatic project sync off");
     }
-    let mut extra =
-        json!({"lock_recomputed": recomputed, "created": created, "moved_settings": moved});
+    let mut extra = json!({"lock_recomputed": recomputed, "created": created,
+        "moved_settings": moved, "renamed_settings": renamed_settings});
     if !moved.is_empty() {
         extra["migration_guide"] = crate::migration::project_pointer("4.5");
+    } else if !renamed_settings.is_empty() {
+        extra["migration_guide"] = crate::migration::project_pointer("4.9");
     }
     let mut synced = result(code, message, changed, data(extra));
     synced.evidence.push(ProjectEvidence {
@@ -1051,6 +1093,21 @@ pub(crate) fn hook_notice(result: &ProjectResult) -> (Repeat, String, Option<Str
                     "Eileithyia 호출 · 옛 설정 파일을 .hive/project.toml·.hive/project.lock으로 옮김. 프로젝트와 함께 커밋. 안내: `hive migration guide` 4.5".to_owned()
                 } else {
                     "Eileithyia called · moved old settings files into .hive/project.toml and .hive/project.lock; commit the change. Guide: `hive migration guide` section 4.5".to_owned()
+                }),
+            )
+        }
+        "hive.project-sync-recorded"
+            if data["renamed_settings"].as_array().is_some_and(|renamed| {
+                renamed.iter().any(|entry| entry["status"] == "renamed")
+            }) =>
+        {
+            (
+                Repeat::Once,
+                format!("{}:renamed", result.code),
+                Some(if ko {
+                    "Eileithyia 호출 · .hive/roster.toml의 옛 [gods] 표 이름을 [sub_functions]로 바꿈. 프로젝트와 함께 커밋. 안내: `hive migration guide` 4.9".to_owned()
+                } else {
+                    "Eileithyia called · renamed the old [gods] table in .hive/roster.toml to [sub_functions]; commit the change. Guide: `hive migration guide` section 4.9".to_owned()
                 }),
             )
         }

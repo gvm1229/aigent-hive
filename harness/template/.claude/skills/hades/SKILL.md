@@ -5,7 +5,7 @@ description: "(hades) Measures Hive storage and previews files that can be clean
 
 # Hades
 
-<!-- Generated from harness/gods.toml by scripts/generate-gods.py. -->
+<!-- Generated from harness/subfunctions.toml by scripts/generate-subfunctions.py. -->
 
 Use this entry only when the user names hades, 하데스. Generic task requests use the existing task-specific Skills.
 

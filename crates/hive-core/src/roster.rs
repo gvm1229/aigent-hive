@@ -4,6 +4,58 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
+/// The roster table name used before 0.17.0-test.9 (OV170-072).
+pub const LEGACY_TABLE: &str = "gods";
+/// The roster table name for sub-function roles.
+pub const TABLE: &str = "sub_functions";
+/// Load notice for a roster that still uses the old table name.
+pub const LEGACY_TABLE_NOTICE: &str = "roster.toml uses the old [gods] table; it is read as [sub_functions]. `hive update` renames it in the user roster and `hive project sync` in the project roster";
+
+/// Whether roster text has the old `[gods]` table at the top level.
+#[must_use]
+pub fn has_legacy_table(text: &str) -> bool {
+    toml::from_str::<toml::Table>(text).is_ok_and(|table| table.contains_key(LEGACY_TABLE))
+}
+
+/// Rename the old `[gods]` table to `[sub_functions]` and keep every other byte, comments
+/// included. `Ok(None)` when there is nothing to rename.
+/// # Errors
+/// Refuses a roster that is not valid TOML, already has both tables, or whose old table is
+/// written in a form this text rewrite cannot prove it renamed exactly.
+pub fn rename_legacy_table(text: &str) -> Result<Option<String>, String> {
+    let before: toml::Table =
+        toml::from_str(text).map_err(|error| format!("roster.toml is not valid TOML: {error}"))?;
+    let mut expected = before.clone();
+    let Some(roles) = expected.remove(LEGACY_TABLE) else {
+        return Ok(None);
+    };
+    if before.contains_key(TABLE) {
+        return Err("roster.toml has both [gods] and [sub_functions]; keep one".into());
+    }
+    let header = regex::Regex::new(r#"^(\s*\[\s*)(gods|"gods"|'gods')(\s*\])"#)
+        .map_err(|error| error.to_string())?;
+    let key = regex::Regex::new(r#"^(\s*)(gods|"gods"|'gods')(\s*[.=])"#)
+        .map_err(|error| error.to_string())?;
+    let mut renamed = String::with_capacity(text.len() + 16);
+    for line in text.split_inclusive('\n') {
+        let line = header.replace(line, |caps: &regex::Captures<'_>| {
+            format!("{}{TABLE}{}", &caps[1], &caps[3])
+        });
+        let line = key.replace(&line, |caps: &regex::Captures<'_>| {
+            format!("{}{TABLE}{}", &caps[1], &caps[3])
+        });
+        renamed.push_str(&line);
+    }
+    expected.insert(TABLE.to_owned(), roles);
+    match toml::from_str::<toml::Table>(&renamed) {
+        Ok(after) if after == expected => Ok(Some(renamed)),
+        _ => Err(
+            "roster.toml writes [gods] in a form Hive cannot rename safely; rename the table to [sub_functions] by hand"
+                .into(),
+        ),
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Workspace {
@@ -42,7 +94,10 @@ pub struct Roster {
     pub workspace: Workspace,
     pub providers: BTreeMap<String, Provider>,
     pub roles: BTreeMap<String, Role>,
-    pub gods: BTreeMap<String, String>,
+    /// Role per sub-function. Rosters written before 0.17.0-test.9 name this table `[gods]`; it
+    /// is read as an alias and renamed by `hive update` and `hive project sync` (OV170-072).
+    #[serde(alias = "gods")]
+    pub sub_functions: BTreeMap<String, String>,
     /// Load-time notices, such as an ignored Antigravity/Gemini provider table.
     #[serde(skip)]
     pub notices: Vec<String>,
@@ -65,6 +120,9 @@ impl Roster {
                 Ok(text) => {
                     let mut patch: Self =
                         toml::from_str(&text).map_err(|e| format!("roster: {e}"))?;
+                    if has_legacy_table(&text) {
+                        patch.notices.push(LEGACY_TABLE_NOTICE.to_owned());
+                    }
                     roster.drop_terms_restricted_selections(&mut patch);
                     roster.merge(patch);
                 }
@@ -144,13 +202,18 @@ impl Roster {
     pub fn defaults() -> Result<Self, String> {
         let mut roster: Self = toml::from_str(include_str!("../../../harness/roles/defaults.toml"))
             .map_err(|e| e.to_string())?;
-        for god in crate::gods::GODS {
-            roster.gods.insert(god.name.into(), god.role.into());
+        for sub_function in crate::sub_functions::SUB_FUNCTIONS {
+            roster
+                .sub_functions
+                .insert(sub_function.name.into(), sub_function.role.into());
         }
         Ok(roster)
     }
 
     fn merge(&mut self, patch: Self) {
+        for notice in &patch.notices {
+            self.notice(notice.clone());
+        }
         if patch.workspace.provider.is_some() {
             self.workspace = patch.workspace;
         }
@@ -187,8 +250,8 @@ impl Roster {
                 current.effort = role.effort;
             }
         }
-        for (name, role) in patch.gods {
-            self.gods.insert(name, role);
+        for (name, role) in patch.sub_functions {
+            self.sub_functions.insert(name, role);
         }
     }
 
@@ -231,15 +294,15 @@ impl Roster {
                 return Err("provider role default cannot select another provider".into());
             }
         }
-        if self
-            .gods
-            .keys()
-            .any(|name| !crate::gods::GODS.iter().any(|god| god.name == name))
-        {
-            return Err("[gods] keys must use canonical sub-function names".into());
+        if self.sub_functions.keys().any(|name| {
+            !crate::sub_functions::SUB_FUNCTIONS
+                .iter()
+                .any(|sub_function| sub_function.name == name)
+        }) {
+            return Err("[sub_functions] keys must use canonical sub-function names".into());
         }
         if self
-            .gods
+            .sub_functions
             .values()
             .any(|role| !self.roles.contains_key(role))
         {
@@ -287,8 +350,8 @@ impl Roster {
     }
 
     fn role_name<'a>(&'a self, name: &'a str) -> &'a str {
-        let name = crate::gods::find(name).map_or(name, |god| god.name);
-        self.gods.get(name).map_or(name, String::as_str)
+        let name = crate::sub_functions::find(name).map_or(name, |sub_function| sub_function.name);
+        self.sub_functions.get(name).map_or(name, String::as_str)
     }
 
     fn resolve_role(&self, name: &str) -> Result<(&str, Role), String> {
@@ -473,7 +536,9 @@ mod tests {
             assert!(toml::from_str::<Roster>(text).is_err());
         }
         let mut roster = Roster::defaults().unwrap();
-        roster.gods.insert("hades".into(), "missing".into());
+        roster
+            .sub_functions
+            .insert("hades".into(), "missing".into());
         assert!(roster.validate().is_err());
     }
 
@@ -593,22 +658,25 @@ mod tests {
     }
 
     #[test]
-    fn roster_rejects_noncanonical_god_keys_after_merge() {
+    fn roster_rejects_noncanonical_sub_function_keys_after_merge() {
         let user = tempfile::tempdir().unwrap();
         let project = tempfile::tempdir().unwrap();
         fs::create_dir(project.path().join(".hive")).unwrap();
         for name in ["invented", "Minerva", "아테나", "Athena"] {
             fs::write(
                 project.path().join(".hive/roster.toml"),
-                format!("[gods]\n'{name}'='hive-independent-judge'\n"),
+                format!("[sub_functions]\n'{name}'='hive-independent-judge'\n"),
             )
             .unwrap();
             let error = Roster::load(user.path(), project.path()).unwrap_err();
-            assert_eq!(error, "[gods] keys must use canonical sub-function names");
+            assert_eq!(
+                error,
+                "[sub_functions] keys must use canonical sub-function names"
+            );
         }
         fs::write(
             project.path().join(".hive/roster.toml"),
-            "[gods]\nathena='hive-independent-judge'\n",
+            "[sub_functions]\nathena='hive-independent-judge'\n",
         )
         .unwrap();
         let roster = Roster::load(user.path(), project.path()).unwrap();
@@ -619,6 +687,76 @@ mod tests {
             .argv
             .windows(2)
             .any(|p| p == ["--sandbox", "read-only"]));
+    }
+
+    #[test]
+    fn roster_reads_the_old_gods_table_as_sub_functions_with_a_notice() {
+        let user = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        fs::create_dir(user.path().join(".hive")).unwrap();
+        fs::create_dir(project.path().join(".hive")).unwrap();
+        // A 0.17.0-test.8 user roster and a project roster committed by a 0.16.1 teammate.
+        fs::write(
+            user.path().join(".hive/roster.toml"),
+            "[gods]\nhades = 'hive-independent-judge'\n",
+        )
+        .unwrap();
+        fs::write(
+            project.path().join(".hive/roster.toml"),
+            "# team choice\n[gods]\nathena = \"hive-independent-judge\"\n",
+        )
+        .unwrap();
+        let roster = Roster::load(user.path(), project.path()).unwrap();
+        assert_eq!(roster.sub_functions["hades"], "hive-independent-judge");
+        assert_eq!(roster.sub_functions["athena"], "hive-independent-judge");
+        assert_eq!(
+            roster
+                .notices
+                .iter()
+                .filter(|n| *n == LEGACY_TABLE_NOTICE)
+                .count(),
+            1
+        );
+        let shown = serde_json::to_value(&roster).unwrap();
+        assert!(shown.get("gods").is_none());
+        assert_eq!(shown["sub_functions"]["athena"], "hive-independent-judge");
+        fs::write(
+            project.path().join(".hive/roster.toml"),
+            "[gods]\nathena='hive-independent-judge'\n[sub_functions]\nhades='hive-independent-judge'\n",
+        )
+        .unwrap();
+        assert!(Roster::load(user.path(), project.path()).is_err());
+    }
+
+    #[test]
+    fn roster_rename_keeps_every_other_byte_and_refuses_unsafe_forms() {
+        let text = "# roles\n[workspace]\nprovider = \"codex\"\n\n[ gods ] # chosen by the team\nathena = 'hive-independent-judge'\r\n";
+        assert_eq!(
+            rename_legacy_table(text).unwrap().unwrap(),
+            "# roles\n[workspace]\nprovider = \"codex\"\n\n[ sub_functions ] # chosen by the team\nathena = 'hive-independent-judge'\r\n"
+        );
+        assert_eq!(
+            rename_legacy_table("gods.hades = 'hive-independent-judge'\n")
+                .unwrap()
+                .unwrap(),
+            "sub_functions.hades = 'hive-independent-judge'\n"
+        );
+        assert_eq!(
+            rename_legacy_table("gods = { hades = 'x' }\n")
+                .unwrap()
+                .unwrap(),
+            "sub_functions = { hades = 'x' }\n"
+        );
+        assert_eq!(
+            rename_legacy_table("[sub_functions]\nhades='x'\n").unwrap(),
+            None
+        );
+        assert_eq!(rename_legacy_table("").unwrap(), None);
+        assert!(rename_legacy_table("[gods]\nhades='x'\n[sub_functions]\nathena='y'\n").is_err());
+        assert!(rename_legacy_table("[gods\n").is_err());
+        // A `gods` key inside another table is not the old table; the proof step refuses it.
+        assert!(rename_legacy_table("[gods]\nhades='x'\n[workspace]\ngods = 'y'\n").is_err());
+        assert!(has_legacy_table("[gods]\n") && !has_legacy_table("[sub_functions]\n"));
     }
 }
 
@@ -935,7 +1073,7 @@ mod worker_tests {
             assert_eq!(profile.argv.last().map(String::as_str), Some("-"));
         }
         roster
-            .gods
+            .sub_functions
             .insert("athena".into(), "hive-independent-judge".into());
         assert!(roster
             .worker_profile("Minerva")

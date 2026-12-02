@@ -221,20 +221,27 @@ fn resolve_profile(
     );
     let (role, provider, resolved) =
         resolution.map_err(|error| MsgError::input(format!("{flag}: unknown role: {error}")))?;
-    let god = hive_core::gods::find(name)
-        .map(|god| god.name.to_owned())
+    let sub_function = hive_core::sub_functions::find(name)
+        .map(|sub_function| sub_function.name.to_owned())
         .or_else(|| {
-            hive_core::gods::GODS
+            hive_core::sub_functions::SUB_FUNCTIONS
                 .iter()
-                .find(|god| context.roster.gods.get(god.name).is_some_and(|r| r == role))
-                .map(|god| god.name.to_owned())
+                .find(|sub_function| {
+                    context
+                        .roster
+                        .sub_functions
+                        .get(sub_function.name)
+                        .is_some_and(|r| r == role)
+                })
+                .map(|sub_function| sub_function.name.to_owned())
         });
     Ok(StepProfile {
         role: role.to_owned(),
-        god,
+        sub_function,
         provider: provider.to_owned(),
         model: resolved.model.unwrap_or_default(),
         effort: resolved.effort.unwrap_or_default(),
+        sub_function_key: hive_core::sub_functions::RecordKey::Current,
     })
 }
 
@@ -493,8 +500,8 @@ fn step_view(context: &Context, step: &FlowStep, observed: &StepObservation) -> 
         "index": step.index,
         "kind": step.kind,
         "role": profile.role,
-        "god": profile.god,
-        "god_display": profile.god_display(),
+        "sub_function": profile.sub_function,
+        "sub_function_display": profile.sub_function_display(),
         "provider": profile.provider,
         "provider_display": flow::provider_display_name(&profile.provider),
         "model": profile.model,

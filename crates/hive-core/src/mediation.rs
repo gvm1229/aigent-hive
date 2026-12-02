@@ -111,13 +111,80 @@ pub const fn allowed_transition(from: Option<MessageState>, to: MessageState) ->
 
 /// Sender identity resolved from the roster at send time, never taken from the caller alone.
 #[derive(Debug, Clone, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "SenderRecord", into = "SenderRecord")]
 pub struct MessageSender {
     pub role: String,
-    pub god: Option<String>,
+    pub sub_function: Option<String>,
     pub provider: String,
     pub model: String,
     pub effort: String,
+    /// Key the stored envelope used for `sub_function`; a pre-OV170-072 envelope keeps `god`.
+    pub sub_function_key: crate::sub_functions::RecordKey,
+}
+
+impl MessageSender {
+    /// The sender as shown in results: always the current key.
+    #[must_use]
+    pub fn view(&self) -> serde_json::Value {
+        serde_json::json!({
+            "role": self.role,
+            "sub_function": self.sub_function,
+            "provider": self.provider,
+            "model": self.model,
+            "effort": self.effort,
+        })
+    }
+}
+
+/// Stored sender layout; `god` is the old key of `sub_function` (OV170-072).
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SenderRecord {
+    role: String,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::sub_functions::StoredName::is_absent"
+    )]
+    sub_function: crate::sub_functions::StoredName,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::sub_functions::StoredName::is_absent"
+    )]
+    god: crate::sub_functions::StoredName,
+    provider: String,
+    model: String,
+    effort: String,
+}
+
+impl TryFrom<SenderRecord> for MessageSender {
+    type Error = String;
+    fn try_from(record: SenderRecord) -> Result<Self, String> {
+        let (sub_function, sub_function_key) =
+            crate::sub_functions::read_record_key(record.sub_function, record.god, "sub_function")?;
+        Ok(Self {
+            role: record.role,
+            sub_function,
+            provider: record.provider,
+            model: record.model,
+            effort: record.effort,
+            sub_function_key,
+        })
+    }
+}
+
+impl From<MessageSender> for SenderRecord {
+    fn from(sender: MessageSender) -> Self {
+        let (sub_function, god) =
+            crate::sub_functions::write_record_key(sender.sub_function, sender.sub_function_key);
+        Self {
+            role: sender.role,
+            sub_function,
+            god,
+            provider: sender.provider,
+            model: sender.model,
+            effort: sender.effort,
+        }
+    }
 }
 
 /// Immutable inbox envelope. The body lives in a sibling file bound by digest and size.
@@ -175,7 +242,11 @@ impl MessageEnvelope {
                 .as_deref()
                 .is_some_and(|task| !valid_id(task))
             || !valid_id(&self.sender.role)
-            || self.sender.god.as_deref().is_some_and(|god| !valid_id(god))
+            || self
+                .sender
+                .sub_function
+                .as_deref()
+                .is_some_and(|sub_function| !valid_id(sub_function))
             || [
                 &self.sender.provider,
                 &self.sender.model,
@@ -561,10 +632,11 @@ mod tests {
             recipient_task: Some("task-1".into()),
             sender: MessageSender {
                 role: "hive-complex-implementer".into(),
-                god: Some("athena".into()),
+                sub_function: Some("athena".into()),
                 provider: "codex".into(),
                 model: "gpt-5.6-terra".into(),
                 effort: "max".into(),
+                sub_function_key: crate::sub_functions::RecordKey::Current,
             },
             idempotency_digest: key,
             body_file: body_path("hive-research-specialist", &id),
@@ -589,6 +661,43 @@ mod tests {
             claimed_at: 200,
             lease_until: 200 + DEFAULT_CLAIM_LEASE_SECONDS,
         }
+    }
+
+    #[test]
+    fn mediation_envelope_with_the_old_god_key_reads_and_keeps_its_digest() {
+        let current = envelope(b"hello");
+        let text = serde_json::to_string(&current).unwrap();
+        assert!(text.contains("\"sub_function\":\"athena\""));
+        assert!(!text.contains("\"god\""));
+        // A 0.17.0-test.8 envelope: the same fields with the old key, sealed over that key.
+        let mut legacy = current.clone();
+        legacy.sender.sub_function_key = crate::sub_functions::RecordKey::Legacy;
+        let legacy = legacy.seal().unwrap();
+        let stored = serde_json::to_string(&legacy).unwrap();
+        assert!(stored.contains("\"god\":\"athena\""));
+        assert!(!stored.contains("\"sub_function\""));
+        let read: MessageEnvelope = serde_json::from_str(&stored).unwrap();
+        read.validate().unwrap();
+        assert_eq!(read.sender.sub_function.as_deref(), Some("athena"));
+        assert_eq!(serde_json::to_string(&read).unwrap(), stored);
+        assert_eq!(read.sender.view()["sub_function"], "athena");
+        let null_god = stored.replace("\"god\":\"athena\"", "\"god\":null");
+        let read: MessageSender = serde_json::from_value(
+            serde_json::from_str::<serde_json::Value>(&null_god).unwrap()["sender"].clone(),
+        )
+        .unwrap();
+        assert_eq!(
+            read.sub_function_key,
+            crate::sub_functions::RecordKey::Legacy
+        );
+        assert!(serde_json::to_string(&read)
+            .unwrap()
+            .contains("\"god\":null"));
+        let both = text.replace(
+            "\"sub_function\":\"athena\"",
+            "\"sub_function\":\"athena\",\"god\":\"athena\"",
+        );
+        assert!(serde_json::from_str::<MessageEnvelope>(&both).is_err());
     }
 
     #[test]

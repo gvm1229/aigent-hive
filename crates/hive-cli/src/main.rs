@@ -27,7 +27,6 @@ mod custom_agent_cli;
 mod design;
 mod discord;
 mod display_options;
-mod gods;
 mod human_output;
 mod judge;
 mod knowledge;
@@ -48,6 +47,7 @@ mod run;
 mod session;
 mod source_wiki;
 mod storage;
+mod sub_functions;
 mod summon;
 mod update;
 mod update_activation;
@@ -285,11 +285,11 @@ fn main() -> ExitCode {
 
 #[allow(clippy::too_many_lines)]
 fn dispatch(arguments: Vec<String>) -> ExitCode {
-    if let Some(god) = arguments
+    if let Some(sub_function) = arguments
         .first()
-        .and_then(|name| hive_core::gods::find(name))
+        .and_then(|name| hive_core::sub_functions::find(name))
     {
-        return gods::run_alias(god, &arguments[1..]);
+        return sub_functions::run_alias(sub_function, &arguments[1..]);
     }
     if let Some(code) = cli_help::moved_command(&arguments) {
         return code;

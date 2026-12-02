@@ -134,13 +134,16 @@ impl DecisionState {
 
 /// Immutable decision request written once by the requesting role.
 #[derive(Debug, Clone, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "DecisionRequestRecord", into = "DecisionRequestRecord")]
 pub struct DecisionRequest {
     pub schema_version: u32,
     pub decision_id: String,
     pub idempotency_digest: String,
     pub requester_role: String,
-    pub requester_god: Option<String>,
+    pub requester_sub_function: Option<String>,
+    /// Key the stored request used for `requester_sub_function`; a pre-OV170-072 request keeps
+    /// `requester_god`.
+    pub requester_sub_function_key: crate::sub_functions::RecordKey,
     /// Untrusted text from the requesting session.
     pub question: String,
     pub question_digest: String,
@@ -154,6 +157,97 @@ pub struct DecisionRequest {
     pub trust: String,
     /// Canonical digest of every other field; the local answer must confirm it.
     pub request_digest: String,
+}
+
+/// Stored request layout; `requester_god` is the old key of `requester_sub_function`
+/// (OV170-072).
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct DecisionRequestRecord {
+    schema_version: u32,
+    decision_id: String,
+    idempotency_digest: String,
+    requester_role: String,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::sub_functions::StoredName::is_absent"
+    )]
+    requester_sub_function: crate::sub_functions::StoredName,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::sub_functions::StoredName::is_absent"
+    )]
+    requester_god: crate::sub_functions::StoredName,
+    question: String,
+    question_digest: String,
+    options: Vec<String>,
+    recommended: Option<String>,
+    task: Option<String>,
+    message: Option<String>,
+    flow: Option<String>,
+    created_at: u64,
+    expires_at: u64,
+    trust: String,
+    request_digest: String,
+}
+
+impl TryFrom<DecisionRequestRecord> for DecisionRequest {
+    type Error = String;
+    fn try_from(record: DecisionRequestRecord) -> Result<Self, String> {
+        let (requester_sub_function, requester_sub_function_key) =
+            crate::sub_functions::read_record_key(
+                record.requester_sub_function,
+                record.requester_god,
+                "requester_sub_function",
+            )?;
+        Ok(Self {
+            schema_version: record.schema_version,
+            decision_id: record.decision_id,
+            idempotency_digest: record.idempotency_digest,
+            requester_role: record.requester_role,
+            requester_sub_function,
+            requester_sub_function_key,
+            question: record.question,
+            question_digest: record.question_digest,
+            options: record.options,
+            recommended: record.recommended,
+            task: record.task,
+            message: record.message,
+            flow: record.flow,
+            created_at: record.created_at,
+            expires_at: record.expires_at,
+            trust: record.trust,
+            request_digest: record.request_digest,
+        })
+    }
+}
+
+impl From<DecisionRequest> for DecisionRequestRecord {
+    fn from(request: DecisionRequest) -> Self {
+        let (requester_sub_function, requester_god) = crate::sub_functions::write_record_key(
+            request.requester_sub_function,
+            request.requester_sub_function_key,
+        );
+        Self {
+            schema_version: request.schema_version,
+            decision_id: request.decision_id,
+            idempotency_digest: request.idempotency_digest,
+            requester_role: request.requester_role,
+            requester_sub_function,
+            requester_god,
+            question: request.question,
+            question_digest: request.question_digest,
+            options: request.options,
+            recommended: request.recommended,
+            task: request.task,
+            message: request.message,
+            flow: request.flow,
+            created_at: request.created_at,
+            expires_at: request.expires_at,
+            trust: request.trust,
+            request_digest: request.request_digest,
+        }
+    }
 }
 
 impl DecisionRequest {
@@ -182,7 +276,12 @@ impl DecisionRequest {
     pub fn validate(&self) -> Result<(), String> {
         validate_question(&self.question)?;
         validate_options(&self.options, self.recommended.as_deref())?;
-        let optional_ids = [&self.requester_god, &self.task, &self.message, &self.flow];
+        let optional_ids = [
+            &self.requester_sub_function,
+            &self.task,
+            &self.message,
+            &self.flow,
+        ];
         if self.schema_version != DECISION_SCHEMA_VERSION
             || self.trust != UNTRUSTED_DATA
             || !valid_digest(&self.idempotency_digest)
@@ -209,7 +308,7 @@ impl DecisionRequest {
         self.decision_id == other.decision_id
             && self.idempotency_digest == other.idempotency_digest
             && self.requester_role == other.requester_role
-            && self.requester_god == other.requester_god
+            && self.requester_sub_function == other.requester_sub_function
             && self.question_digest == other.question_digest
             && self.options == other.options
             && self.recommended == other.recommended
@@ -511,12 +610,12 @@ pub fn answer_command(request: &DecisionRequest) -> String {
 
 fn requester_label(request: &DecisionRequest) -> String {
     request
-        .requester_god
+        .requester_sub_function
         .as_deref()
-        .and_then(crate::gods::find)
+        .and_then(crate::sub_functions::find)
         .map_or_else(
             || request.requester_role.clone(),
-            |god| format!("{} ({})", god.display_name, request.requester_role),
+            |sub_function| format!("{} ({})", sub_function.display_name, request.requester_role),
         )
 }
 
@@ -705,7 +804,8 @@ mod tests {
             decision_id: decision_id_for(&key),
             idempotency_digest: key,
             requester_role: "hive-complex-implementer".into(),
-            requester_god: Some("athena".into()),
+            requester_sub_function: Some("athena".into()),
+            requester_sub_function_key: crate::sub_functions::RecordKey::Current,
             question: question.into(),
             question_digest: crate::sha256_digest(question.as_bytes()),
             options: vec!["지금 진행".into(), "보류".into()],
@@ -720,6 +820,24 @@ mod tests {
         }
         .seal()
         .unwrap()
+    }
+
+    #[test]
+    fn decision_request_with_the_old_requester_god_key_reads_and_keeps_its_digest() {
+        let current = request();
+        let text = serde_json::to_string(&current).unwrap();
+        assert!(text.contains("\"requester_sub_function\":\"athena\""));
+        assert!(!text.contains("requester_god"));
+        let mut legacy = current.clone();
+        legacy.requester_sub_function_key = crate::sub_functions::RecordKey::Legacy;
+        let legacy = legacy.seal().unwrap();
+        let stored = serde_json::to_string(&legacy).unwrap();
+        assert!(stored.contains("\"requester_god\":\"athena\""));
+        assert!(!stored.contains("requester_sub_function"));
+        let read: DecisionRequest = serde_json::from_str(&stored).unwrap();
+        read.validate().unwrap();
+        assert!(read.same_request(&current));
+        assert_eq!(serde_json::to_string(&read).unwrap(), stored);
     }
 
     fn answer(request: &DecisionRequest, option: &str) -> DecisionResolution {

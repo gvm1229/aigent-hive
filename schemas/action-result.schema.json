@@ -194,7 +194,7 @@
       "type": "object"
     },
     "actor": {
-      "description": "Sub-function that performed a write action, from the command family owner in harness/gods.toml; null means Hive itself.",
+      "description": "Sub-function that performed a write action, from the command family owner in harness/subfunctions.toml; null means Hive itself.",
       "enum": [null, "Athena", "Artemis", "Hephaistos", "Apollon", "Eileithyia", "Poseidon", "Demeter", "Aither", "Hades", "Aphrodite"]
     },
     "notice": {

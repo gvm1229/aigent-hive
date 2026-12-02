@@ -5,7 +5,7 @@ description: "(demeter) Writes and polishes text, and refines requests and promp
 
 # Demeter
 
-<!-- Generated from harness/gods.toml by scripts/generate-gods.py. -->
+<!-- Generated from harness/subfunctions.toml by scripts/generate-subfunctions.py. -->
 
 Use this entry only when the user names demeter, 데메테르. Generic task requests use the existing task-specific Skills.
 
