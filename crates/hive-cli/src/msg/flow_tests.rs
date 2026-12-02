@@ -4,7 +4,7 @@ use crate::user_setup::InterfaceLanguage;
 use std::path::PathBuf;
 
 /// Athena reviews on Claude Fable 5.2 (high); Hephaistos builds on the default Codex profile.
-const ROSTER: &str = "[gods]\nathena = 'hive-independent-judge'\n\n[roles.hive-independent-judge]\nprovider = 'claude'\nmodel = 'claude-fable-5-2'\neffort = 'high'\n";
+const ROSTER: &str = "[sub_functions]\nathena = 'hive-independent-judge'\n\n[roles.hive-independent-judge]\nprovider = 'claude'\nmodel = 'claude-fable-5-2'\neffort = 'high'\n";
 
 /// The same roster without a reviewer provider, so selection falls to the selected hosts.
 fn roster_without_reviewer_provider() -> String {
@@ -204,7 +204,7 @@ fn msg_flow_orders_steps_and_advances_only_after_ack() {
         reviewing["display"]["en"],
         "Athena (Claude Fable 5.2 · high) ▸ reviewing"
     );
-    assert_eq!(reviewing["god_display"], "Athena");
+    assert_eq!(reviewing["sub_function_display"], "Athena");
     assert_eq!(reviewing["provider_display"], "Claude");
     assert_eq!(reviewing["model_display"], "Fable 5.2");
     assert_eq!(reviewing["effort"], "high");

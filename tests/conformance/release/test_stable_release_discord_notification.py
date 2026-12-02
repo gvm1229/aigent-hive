@@ -460,20 +460,20 @@ class StableAnnouncementContext(unittest.TestCase):
                 self.assertLessEqual(len(text), 2000)
                 self.assertNotRegex(text, r"OV15[01]-|ADR-[0-9]|sha256:|control_epoch|dispatch-uncertain")
 
-    def test_correction_names_and_explains_every_shipped_god_with_a_call(self) -> None:
+    def test_correction_names_and_explains_every_shipped_sub_function_with_a_call(self) -> None:
         import tomllib
-        gods = tomllib.loads((ROOT / "harness/gods.toml").read_text(encoding="utf-8"))["gods"]
+        sub_functions = tomllib.loads((ROOT / "harness/subfunctions.toml").read_text(encoding="utf-8"))["sub_functions"]
         # The 0.15.0 copy covers the nine sub-functions that shipped then; Aphrodite arrived in 0.17.0.
-        gods = [god for god in gods if god["name"] != "aphrodite"]
+        sub_functions = [sub_function for sub_function in sub_functions if sub_function["name"] != "aphrodite"]
         text = (ROOT / "docs/releases/0.15.0.subscriber.ko.md").read_text(encoding="utf-8")
-        self.assertEqual(len(gods), 9)
+        self.assertEqual(len(sub_functions), 9)
         self.assertIn("0.15.0 안내 정정", text)
         self.assertIn("기존 기능", text)
-        for god in gods:
-            with self.subTest(god=god["name"]):
-                line = next(line for line in text.splitlines() if f"·{god['korean']}**" in line)
-                self.assertIn(god["name"], line.casefold())
-                self.assertIn(f"`{god['korean']}, ", line)
+        for sub_function in sub_functions:
+            with self.subTest(sub_function=sub_function["name"]):
+                line = next(line for line in text.splitlines() if f"·{sub_function['korean']}**" in line)
+                self.assertIn(sub_function["name"], line.casefold())
+                self.assertIn(f"`{sub_function['korean']}, ", line)
                 self.assertIn(":", line)
         self.assertIn("이번 버전에서 켜는 경로 없음", text)
         self.assertIn("Gemini", text)

@@ -3,7 +3,7 @@
 - 범위: 0.15.0 개발 소스의 공개 최상위 명령과 내장 Skill 전수. 하위 기능은 기능 입구의 이름표, 실행 권한이나 새 제품명 아님
 - 명령 열의 기존 하위 명령도 같은 소속. 모든 하위 기능의 `summon`은 공통 봉투 입구, `hive hades plan`은 삭제 없는 prune 미리보기
 - 표시 공통: `--help`·`--version`. 내부 `__*` 명령은 사용자 입구 밖
-- 정본: `harness/gods.toml`의 자료형 표, `python scripts/generate-gods.py`로 Rust·Skill·표 생성, `--check`로 일치 확인
+- 정본: `harness/subfunctions.toml`의 자료형 표, `python scripts/generate-subfunctions.py`로 Rust·Skill·표 생성, `--check`로 일치 확인
 - 하위 기능 입구: 정본 이름·별칭 명시 요청 전용, 일반 작업 문장은 기존 기능별 Skill 사용. 실제 호스트 선택 성공률 미검증
 
 | 정본 | 맡는 일 | CLI 명령 | Skill |
@@ -34,7 +34,7 @@ provider = "codex"
 model = "gpt-6.1-sol"
 effort = "low"
 
-[gods]
+[sub_functions]
 hades = "hive-routine-implementer"
 ```
 

@@ -42,7 +42,7 @@ pub struct Roster {
     pub workspace: Workspace,
     pub providers: BTreeMap<String, Provider>,
     pub roles: BTreeMap<String, Role>,
-    pub gods: BTreeMap<String, String>,
+    pub sub_functions: BTreeMap<String, String>,
     /// Load-time notices, such as an ignored Antigravity/Gemini provider table.
     #[serde(skip)]
     pub notices: Vec<String>,
@@ -144,8 +144,10 @@ impl Roster {
     pub fn defaults() -> Result<Self, String> {
         let mut roster: Self = toml::from_str(include_str!("../../../harness/roles/defaults.toml"))
             .map_err(|e| e.to_string())?;
-        for god in crate::gods::GODS {
-            roster.gods.insert(god.name.into(), god.role.into());
+        for sub_function in crate::sub_functions::SUB_FUNCTIONS {
+            roster
+                .sub_functions
+                .insert(sub_function.name.into(), sub_function.role.into());
         }
         Ok(roster)
     }
@@ -187,8 +189,8 @@ impl Roster {
                 current.effort = role.effort;
             }
         }
-        for (name, role) in patch.gods {
-            self.gods.insert(name, role);
+        for (name, role) in patch.sub_functions {
+            self.sub_functions.insert(name, role);
         }
     }
 
@@ -231,15 +233,15 @@ impl Roster {
                 return Err("provider role default cannot select another provider".into());
             }
         }
-        if self
-            .gods
-            .keys()
-            .any(|name| !crate::gods::GODS.iter().any(|god| god.name == name))
-        {
-            return Err("[gods] keys must use canonical sub-function names".into());
+        if self.sub_functions.keys().any(|name| {
+            !crate::sub_functions::SUB_FUNCTIONS
+                .iter()
+                .any(|sub_function| sub_function.name == name)
+        }) {
+            return Err("[sub_functions] keys must use canonical sub-function names".into());
         }
         if self
-            .gods
+            .sub_functions
             .values()
             .any(|role| !self.roles.contains_key(role))
         {
@@ -287,8 +289,8 @@ impl Roster {
     }
 
     fn role_name<'a>(&'a self, name: &'a str) -> &'a str {
-        let name = crate::gods::find(name).map_or(name, |god| god.name);
-        self.gods.get(name).map_or(name, String::as_str)
+        let name = crate::sub_functions::find(name).map_or(name, |sub_function| sub_function.name);
+        self.sub_functions.get(name).map_or(name, String::as_str)
     }
 
     fn resolve_role(&self, name: &str) -> Result<(&str, Role), String> {
@@ -473,7 +475,9 @@ mod tests {
             assert!(toml::from_str::<Roster>(text).is_err());
         }
         let mut roster = Roster::defaults().unwrap();
-        roster.gods.insert("hades".into(), "missing".into());
+        roster
+            .sub_functions
+            .insert("hades".into(), "missing".into());
         assert!(roster.validate().is_err());
     }
 
@@ -593,22 +597,25 @@ mod tests {
     }
 
     #[test]
-    fn roster_rejects_noncanonical_god_keys_after_merge() {
+    fn roster_rejects_noncanonical_sub_function_keys_after_merge() {
         let user = tempfile::tempdir().unwrap();
         let project = tempfile::tempdir().unwrap();
         fs::create_dir(project.path().join(".hive")).unwrap();
         for name in ["invented", "Minerva", "아테나", "Athena"] {
             fs::write(
                 project.path().join(".hive/roster.toml"),
-                format!("[gods]\n'{name}'='hive-independent-judge'\n"),
+                format!("[sub_functions]\n'{name}'='hive-independent-judge'\n"),
             )
             .unwrap();
             let error = Roster::load(user.path(), project.path()).unwrap_err();
-            assert_eq!(error, "[gods] keys must use canonical sub-function names");
+            assert_eq!(
+                error,
+                "[sub_functions] keys must use canonical sub-function names"
+            );
         }
         fs::write(
             project.path().join(".hive/roster.toml"),
-            "[gods]\nathena='hive-independent-judge'\n",
+            "[sub_functions]\nathena='hive-independent-judge'\n",
         )
         .unwrap();
         let roster = Roster::load(user.path(), project.path()).unwrap();
@@ -935,7 +942,7 @@ mod worker_tests {
             assert_eq!(profile.argv.last().map(String::as_str), Some("-"));
         }
         roster
-            .gods
+            .sub_functions
             .insert("athena".into(), "hive-independent-judge".into());
         assert!(roster
             .worker_profile("Minerva")

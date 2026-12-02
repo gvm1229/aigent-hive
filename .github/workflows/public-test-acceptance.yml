@@ -162,14 +162,14 @@ jobs:
             --command python -m unittest -v \
             tests.conformance.contracts.test_directive_context \
             tests.conformance.contracts.test_native_policy_hooks
-      - name: Qualify inert roster, gods, and reference envelope with the public binary
+      - name: Qualify inert roster, sub-functions, and reference envelope with the public binary
         # version-pin-allowed: this fixture qualifies the 0.15.0 roster introduction.
         if: inputs.product_version == '0.15.0'
         shell: bash
         run: |
           python scripts/test-artifacts.py run --purpose "공개 역할과 비활성 봉투 $PLATFORM_PACKAGE" \
             --command python -m unittest -v \
-            tests.conformance.contracts.test_roster_gods \
+            tests.conformance.contracts.test_roster_subfunctions \
             tests.conformance.contracts.test_host_reference
       - name: Qualify signed Prepare through the exact public CLI
         # version-pin-allowed: signed Prepare was introduced in 0.15.0.

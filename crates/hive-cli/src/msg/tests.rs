@@ -91,7 +91,7 @@ fn msg_send_then_inbox_marks_injection_text_as_untrusted_data() {
     assert_eq!(message["sequence"], 1);
     assert_eq!(message["recipient_role"], "hive-research-specialist");
     assert_eq!(message["recipient_task"], "task-7");
-    assert_eq!(message["sender"]["god"], "athena");
+    assert_eq!(message["sender"]["sub_function"], "athena");
     assert_eq!(message["sender"]["role"], "hive-complex-implementer");
     assert_eq!(message["sender"]["provider"], "codex");
     assert!(message["sender"]["model"]

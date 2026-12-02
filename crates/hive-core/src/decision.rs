@@ -140,7 +140,7 @@ pub struct DecisionRequest {
     pub decision_id: String,
     pub idempotency_digest: String,
     pub requester_role: String,
-    pub requester_god: Option<String>,
+    pub requester_sub_function: Option<String>,
     /// Untrusted text from the requesting session.
     pub question: String,
     pub question_digest: String,
@@ -182,7 +182,12 @@ impl DecisionRequest {
     pub fn validate(&self) -> Result<(), String> {
         validate_question(&self.question)?;
         validate_options(&self.options, self.recommended.as_deref())?;
-        let optional_ids = [&self.requester_god, &self.task, &self.message, &self.flow];
+        let optional_ids = [
+            &self.requester_sub_function,
+            &self.task,
+            &self.message,
+            &self.flow,
+        ];
         if self.schema_version != DECISION_SCHEMA_VERSION
             || self.trust != UNTRUSTED_DATA
             || !valid_digest(&self.idempotency_digest)
@@ -209,7 +214,7 @@ impl DecisionRequest {
         self.decision_id == other.decision_id
             && self.idempotency_digest == other.idempotency_digest
             && self.requester_role == other.requester_role
-            && self.requester_god == other.requester_god
+            && self.requester_sub_function == other.requester_sub_function
             && self.question_digest == other.question_digest
             && self.options == other.options
             && self.recommended == other.recommended
@@ -511,12 +516,12 @@ pub fn answer_command(request: &DecisionRequest) -> String {
 
 fn requester_label(request: &DecisionRequest) -> String {
     request
-        .requester_god
+        .requester_sub_function
         .as_deref()
-        .and_then(crate::gods::find)
+        .and_then(crate::sub_functions::find)
         .map_or_else(
             || request.requester_role.clone(),
-            |god| format!("{} ({})", god.display_name, request.requester_role),
+            |sub_function| format!("{} ({})", sub_function.display_name, request.requester_role),
         )
 }
 
@@ -705,7 +710,7 @@ mod tests {
             decision_id: decision_id_for(&key),
             idempotency_digest: key,
             requester_role: "hive-complex-implementer".into(),
-            requester_god: Some("athena".into()),
+            requester_sub_function: Some("athena".into()),
             question: question.into(),
             question_digest: crate::sha256_digest(question.as_bytes()),
             options: vec!["지금 진행".into(), "보류".into()],

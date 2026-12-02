@@ -2,7 +2,7 @@
 //!
 //! Hive builds the notice from the action result, so a session can pass it on unchanged
 //! instead of summarizing from memory. The actor comes from the command family owner in
-//! `harness/gods.toml`; the items come from per-action extractors below.
+//! `harness/subfunctions.toml`; the items come from per-action extractors below.
 use crate::user_setup::InterfaceLanguage;
 use serde_json::{json, Value};
 use std::fmt::Write as _;
@@ -155,21 +155,27 @@ fn words(action: &str) -> Option<&'static Words> {
     })
 }
 
-/// Owner sub-function of a command family, from `harness/gods.toml`.
+/// Owner sub-function of a command family, from `harness/subfunctions.toml`.
 pub(crate) fn actor_for(family: &str) -> Option<&'static str> {
-    hive_core::gods::GODS
+    hive_core::sub_functions::SUB_FUNCTIONS
         .iter()
-        .find(|god| god.commands.contains(&family))
-        .map(|god| god.display_name)
+        .find(|sub_function| sub_function.commands.contains(&family))
+        .map(|sub_function| sub_function.display_name)
 }
 
-/// A sub-function's role in the interface language, from `harness/gods.toml` (OV170-070). The
+/// A sub-function's role in the interface language, from `harness/subfunctions.toml` (OV170-070). The
 /// Skill descriptions use the same phrase, so the notice and the Skills cannot drift apart.
 pub(crate) fn role_of(actor: &str, ko: bool) -> Option<&'static str> {
-    hive_core::gods::GODS
+    hive_core::sub_functions::SUB_FUNCTIONS
         .iter()
-        .find(|god| god.display_name == actor)
-        .map(|god| if ko { god.summary_ko } else { god.summary_en })
+        .find(|sub_function| sub_function.display_name == actor)
+        .map(|sub_function| {
+            if ko {
+                sub_function.summary_ko
+            } else {
+                sub_function.summary_en
+            }
+        })
 }
 
 /// Puts the sub-function's role on its own `> ` line right after the first line of a notice.
@@ -410,15 +416,15 @@ pub(crate) fn markdown(text: &str) -> String {
         Some((called, rest)) => (called, Some(rest)),
         None => (first, None),
     };
-    let god = !called.starts_with("Hive ");
+    let sub_function = !called.starts_with("Hive ");
     let mut blocks = Vec::new();
-    if god {
+    if sub_function {
         blocks.push(format!("# {}", heading(called)));
         if let Some(role) = lines.next_if(|line| line.starts_with("> ")) {
             blocks.push(format!("> {}", escape(&role[2..])));
         }
     }
-    blocks.extend(match (god, rest) {
+    blocks.extend(match (sub_function, rest) {
         (true, Some(rest)) => vec![format!("## {}", heading(rest))],
         (true, None) => vec![],
         (false, Some(rest)) => vec![format!("**{}** · {}", escape(called), escape(rest))],
@@ -634,7 +640,7 @@ mod tests {
     }
 
     #[test]
-    fn knowledge_notice_names_god_and_every_fact() {
+    fn knowledge_notice_names_sub_function_and_every_fact() {
         let mut value = result(
             "RememberKnowledge",
             json!({"facts": [
@@ -799,19 +805,19 @@ mod tests {
     }
 
     #[test]
-    fn god_notices_state_the_role_from_gods_toml_and_hive_notices_do_not() {
-        for god in hive_core::gods::GODS {
+    fn sub_function_notices_state_the_role_from_subfunctions_toml_and_hive_notices_do_not() {
+        for sub_function in hive_core::sub_functions::SUB_FUNCTIONS {
             for ko in [true, false] {
-                let role = role_of(god.display_name, ko).unwrap();
+                let role = role_of(sub_function.display_name, ko).unwrap();
                 let description = if ko {
-                    god.description_ko
+                    sub_function.description_ko
                 } else {
-                    god.description_en
+                    sub_function.description_en
                 };
                 assert!(
                     !role.is_empty() && description.contains(role),
                     "{}",
-                    god.name
+                    sub_function.name
                 );
             }
         }
@@ -897,7 +903,7 @@ mod tests {
         for family in crate::cli_help::COMMANDS.iter().map(|command| command.name) {
             assert!(
                 actor_for(family).is_some() || UNASSIGNED_FAMILIES.contains(&family),
-                "command family {family} has no sub-function owner in harness/gods.toml"
+                "command family {family} has no sub-function owner in harness/subfunctions.toml"
             );
         }
     }

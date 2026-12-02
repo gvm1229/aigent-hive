@@ -5,7 +5,7 @@ description: "(hephaistos) Implements a saved plan and cleans up the resulting c
 
 # Hephaistos
 
-<!-- Generated from harness/gods.toml by scripts/generate-gods.py. -->
+<!-- Generated from harness/subfunctions.toml by scripts/generate-subfunctions.py. -->
 
 Use this entry only when the user names hephaistos, 헤파이스토스, Hephaestus. Generic task requests use the existing task-specific Skills.
 

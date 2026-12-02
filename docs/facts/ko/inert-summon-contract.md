@@ -10,8 +10,8 @@ tags: [orchestration, roster]
 aliases: []
 sources:
   - "repo:crates/hive-cli/src/orchestration.rs#sha256:bd252c5454ed7a152bab69ab0f06a1f094ac1c8505ae73d3b7e99000de22a086"
-  - "repo:crates/hive-cli/src/summon.rs#sha256:c5d1f70ecf68e050b106b8f7bb8506b19370b7cf1de00c82997d45143fb14f18"
-  - "repo:crates/hive-core/src/roster.rs#sha256:1179fa973776d858c7af15eb448500d06efff39c5f80f1d69567620fb01293b7"
+  - "repo:crates/hive-cli/src/summon.rs#sha256:0e89c820eb9c36a936be236abc2bb74bb64340d1465b18527b101a43a6b11250"
+  - "repo:crates/hive-core/src/roster.rs#sha256:62640d19e9d3470b5b4c42be21a179ad8644c30f4b39be78427169009621b507"
   - "repo:docs/decisions/ADR-0026-official-cli-extension-points.md#sha256:40bf30a6e861a873f542dbe30e61d96574a955ceafa30c39d3d7891489796634"
 links: [hook-inbox-evidence, orchestration-ownership]
 reviewed_revision: "git:386bda71844336fe758acc906994991fa5c6f5f0"

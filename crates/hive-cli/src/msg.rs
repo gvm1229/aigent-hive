@@ -287,7 +287,8 @@ impl Context {
         })?;
         Ok(MessageSender {
             role: role.to_owned(),
-            god: hive_core::gods::find(name).map(|god| god.name.to_owned()),
+            sub_function: hive_core::sub_functions::find(name)
+                .map(|sub_function| sub_function.name.to_owned()),
             provider: provider.to_owned(),
             model: resolved.model.unwrap_or_default(),
             effort: resolved.effort.unwrap_or_default(),
@@ -310,7 +311,8 @@ impl Context {
             })?;
         Ok(MessageSender {
             role: role.to_owned(),
-            god: hive_core::gods::find(name).map(|god| god.name.to_owned()),
+            sub_function: hive_core::sub_functions::find(name)
+                .map(|sub_function| sub_function.name.to_owned()),
             provider: provider.to_owned(),
             model: resolved.model.unwrap_or_default(),
             effort: resolved.effort.unwrap_or_default(),
@@ -1381,7 +1383,7 @@ fn message_detail(context: &Context, message_id: &str) -> hive_core::decision::C
         detail.roles = vec![
             format!(
                 "보낸 역할: {}",
-                sender.god.as_deref().unwrap_or(&sender.role)
+                sender.sub_function.as_deref().unwrap_or(&sender.role)
             ),
             format!(
                 "받은 역할: {} · {}",
@@ -1430,7 +1432,7 @@ fn flow_detail(
         roles: steps
             .iter()
             .filter_map(|step| {
-                let name = step["god_display"].as_str()?;
+                let name = step["sub_function_display"].as_str()?;
                 let label = step["label"]["ko"].as_str().unwrap_or_default();
                 let model = message_of(step).map_or_else(
                     || "실행 모델: 측정 안 됨".to_owned(),

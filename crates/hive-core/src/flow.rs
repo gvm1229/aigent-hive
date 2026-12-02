@@ -111,7 +111,7 @@ impl HostMode {
 #[serde(deny_unknown_fields)]
 pub struct StepProfile {
     pub role: String,
-    pub god: Option<String>,
+    pub sub_function: Option<String>,
     pub provider: String,
     pub model: String,
     pub effort: String,
@@ -120,11 +120,14 @@ pub struct StepProfile {
 impl StepProfile {
     /// Sub-function display name, or the role id when no sub-function names this role.
     #[must_use]
-    pub fn god_display(&self) -> String {
-        self.god
+    pub fn sub_function_display(&self) -> String {
+        self.sub_function
             .as_deref()
-            .and_then(crate::gods::find)
-            .map_or_else(|| self.role.clone(), crate::gods::God::display_name)
+            .and_then(crate::sub_functions::find)
+            .map_or_else(
+                || self.role.clone(),
+                crate::sub_functions::SubFunction::display_name,
+            )
     }
 
     /// Refuse sending a step to a provider that is never an automated worker.
@@ -152,7 +155,10 @@ impl StepProfile {
         if [&self.role, &self.provider, &self.model, &self.effort]
             .iter()
             .any(|value| !valid_id(value))
-            || self.god.as_deref().is_some_and(|god| !valid_id(god))
+            || self
+                .sub_function
+                .as_deref()
+                .is_some_and(|sub_function| !valid_id(sub_function))
             || !(matches!(self.provider.as_str(), "claude" | "codex")
                 || crate::automation_terms::is_terms_restricted(&self.provider))
         {
@@ -518,7 +524,7 @@ pub fn status_line(
 ) -> String {
     let mut line = format!(
         "{} ({} {} · {}) ▸ {}",
-        profile.god_display(),
+        profile.sub_function_display(),
         provider_display_name(&profile.provider),
         model_display_name(&profile.model),
         profile.effort,
@@ -678,14 +684,14 @@ mod tests {
 
     fn profile(
         role: &str,
-        god: Option<&str>,
+        sub_function: Option<&str>,
         provider: &str,
         model: &str,
         effort: &str,
     ) -> StepProfile {
         StepProfile {
             role: role.into(),
-            god: god.map(Into::into),
+            sub_function: sub_function.map(Into::into),
             provider: provider.into(),
             model: model.into(),
             effort: effort.into(),

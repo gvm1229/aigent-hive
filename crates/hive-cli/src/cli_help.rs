@@ -731,7 +731,11 @@ pub(crate) fn suggest<'a>(input: &str, candidates: &[&'a str]) -> Vec<&'a str> {
 
 fn top_level_candidates() -> Vec<&'static str> {
     let mut names: Vec<&'static str> = COMMANDS.iter().map(|command| command.name).collect();
-    names.extend(hive_core::gods::GODS.iter().map(|god| god.name));
+    names.extend(
+        hive_core::sub_functions::SUB_FUNCTIONS
+            .iter()
+            .map(|sub_function| sub_function.name),
+    );
     names.extend(["--help", "--version"]);
     names
 }

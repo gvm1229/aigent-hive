@@ -1410,10 +1410,13 @@ fn localized_skill_text(
     name: &str,
     language: DescriptorLanguage,
 ) -> Option<(&'static str, &'static str)> {
-    if let Some(god) = hive_core::gods::GODS.iter().find(|god| god.name == name) {
+    if let Some(sub_function) = hive_core::sub_functions::SUB_FUNCTIONS
+        .iter()
+        .find(|sub_function| sub_function.name == name)
+    {
         return Some(match language {
-            DescriptorLanguage::En => (god.display_name, god.description_en),
-            DescriptorLanguage::Ko => (god.korean, god.description_ko),
+            DescriptorLanguage::En => (sub_function.display_name, sub_function.description_en),
+            DescriptorLanguage::Ko => (sub_function.korean, sub_function.description_ko),
         });
     }
     let (en_name, en_description, ko_name, ko_description) = match name {
@@ -4135,7 +4138,7 @@ description: Inspect one local file without changing it.
     }
 
     #[test]
-    fn god_entries_resolve_explicit_and_automatic_normalized_candidates() {
+    fn sub_function_entries_resolve_explicit_and_automatic_normalized_candidates() {
         for name in [
             "athena",
             "artemis",

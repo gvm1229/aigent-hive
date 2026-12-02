@@ -5,7 +5,7 @@ description: "(aphrodite) Designs web interfaces, settles conflicts between desi
 
 # Aphrodite
 
-<!-- Generated from harness/gods.toml by scripts/generate-gods.py. -->
+<!-- Generated from harness/subfunctions.toml by scripts/generate-subfunctions.py. -->
 
 Use this entry only when the user names aphrodite, 아프로디테, Venus, 비너스. Generic task requests use the existing task-specific Skills.
 

@@ -11,32 +11,32 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
-SPEC = importlib.util.spec_from_file_location("generate_gods", ROOT / "scripts/generate-gods.py")
+SPEC = importlib.util.spec_from_file_location("generate_subfunctions", ROOT / "scripts/generate-subfunctions.py")
 GENERATOR = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = GENERATOR
 SPEC.loader.exec_module(GENERATOR)
-GODS = GENERATOR.load_table()
-CASES = {god.name: god for god in GODS}
+SUB_FUNCTIONS = GENERATOR.load_table()
+CASES = {sub_function.name: sub_function for sub_function in SUB_FUNCTIONS}
 
 
-class GodEntryTests(unittest.TestCase):
-    def test_descriptions_trigger_only_explicit_god_names(self):
+class SubFunctionEntryTests(unittest.TestCase):
+    def test_descriptions_trigger_only_explicit_sub_function_names(self):
         guide = (ROOT / "docs/skills.md").read_text(encoding="utf-8")
-        for god in GODS:
-            rows = [line for line in guide.splitlines() if line.startswith(f"| `{god.name}` |")]
+        for sub_function in SUB_FUNCTIONS:
+            rows = [line for line in guide.splitlines() if line.startswith(f"| `{sub_function.name}` |")]
             self.assertEqual(len(rows), 1)
-            self.assertEqual(rows[0].split("|")[-2].strip(), f"{god.korean} 호출")
-            text = (ROOT / f"harness/skills/{god.name}/SKILL.md").read_text(encoding="utf-8")
+            self.assertEqual(rows[0].split("|")[-2].strip(), f"{sub_function.korean} 호출")
+            text = (ROOT / f"harness/skills/{sub_function.name}/SKILL.md").read_text(encoding="utf-8")
             header = yaml.safe_load(text.split("---", 2)[1])
-            self.assertEqual(header["description"], god.description_en)
+            self.assertEqual(header["description"], sub_function.description_en)
             self.assertIn("only when the user names", header["description"])
-            for name in [god.name, god.korean, *god.aliases]:
+            for name in [sub_function.name, sub_function.korean, *sub_function.aliases]:
                 self.assertIn(name, header["description"])
-            for skill in god.skills:
-                if skill != god.name:
+            for skill in sub_function.skills:
+                if skill != sub_function.name:
                     self.assertIn(f"../{skill}/SKILL.md", text)
-            policy = yaml.safe_load((ROOT / f"harness/skills/{god.name}/agents/openai.yaml").read_text(encoding="utf-8"))
-            self.assertEqual(policy["interface"]["short_description"], god.description_en)
+            policy = yaml.safe_load((ROOT / f"harness/skills/{sub_function.name}/agents/openai.yaml").read_text(encoding="utf-8"))
+            self.assertEqual(policy["interface"]["short_description"], sub_function.description_en)
             self.assertTrue(policy["policy"]["allow_implicit_invocation"])
         hades = (ROOT / "harness/skills/hades/SKILL.md").read_text(encoding="utf-8")
         self.assertNotIn("ai-slop-cleaner", hades)
@@ -52,35 +52,35 @@ class GodEntryTests(unittest.TestCase):
             summary = re.sub(r"^\([a-z0-9-]+\)\s*", "", header["description"])
             work = summary.split("Use only when", 1)[0].strip()
             self.assertGreaterEqual(len(work.split()), 4, f"{path.parent.name}: {header['description']}")
-        rust = (ROOT / "crates/hive-core/src/gods_generated.rs").read_text(encoding="utf-8")
-        for god in GODS:
-            self.assertIn(god.summary_en, god.description_en)
-            self.assertIn(f'"({god.name}) {god.summary_ko}.', rust)
+        rust = (ROOT / "crates/hive-core/src/sub_functions_generated.rs").read_text(encoding="utf-8")
+        for sub_function in SUB_FUNCTIONS:
+            self.assertIn(sub_function.summary_en, sub_function.description_en)
+            self.assertIn(f'"({sub_function.name}) {sub_function.summary_ko}.', rust)
             self.assertNotIn("명시한 신 이름에만 사용", rust)
         guide = (ROOT / "docs/skills.md").read_text(encoding="utf-8")
-        for god in GODS:
-            self.assertIn(f"| `{god.name}` | {god.summary_ko} |", guide)
+        for sub_function in SUB_FUNCTIONS:
+            self.assertIn(f"| `{sub_function.name}` | {sub_function.summary_ko} |", guide)
 
     def test_generated_surfaces_match_the_canonical_typed_table(self):
-        result = subprocess.run([sys.executable, str(ROOT / "scripts/generate-gods.py"), "--check"], capture_output=True, text=True, cwd=ROOT)
+        result = subprocess.run([sys.executable, str(ROOT / "scripts/generate-subfunctions.py"), "--check"], capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_typed_table_rejects_unknown_fields_wrong_types_and_duplicate_ownership(self):
-        original = (ROOT / "harness/gods.toml").read_text(encoding="utf-8")
+        original = (ROOT / "harness/subfunctions.toml").read_text(encoding="utf-8")
         for changed in [original.replace('name = "athena"', 'name = 3', 1), original.replace('name = "athena"', 'unknown = "athena"', 1), original.replace('commands = ["doctor", "check-target", "route"]', 'commands = ["roster"]', 1), original.replace('"athena"', '"../escape"')]:
             with tempfile.TemporaryDirectory() as temporary:
-                path = Path(temporary) / "gods.toml"
+                path = Path(temporary) / "sub_functions.toml"
                 path.write_text(changed, encoding="utf-8")
                 with self.assertRaises(ValueError):
                     GENERATOR.load_table(path)
 
-    def test_each_setup_schema_accepts_god_selection(self):
+    def test_each_setup_schema_accepts_sub_function_selection(self):
         for path in ["user-setup.schema.json", "user-setup-catalog.schema.json", "setup-answers.schema.json"]:
             schema = json.loads((ROOT / "schemas" / path).read_text(encoding="utf-8"))
             self.assertTrue(set(CASES).issubset(schema["$defs"]["skill_name"]["enum"]))
 
     def test_ownership_table_covers_every_public_command_and_skill_once(self):
-        text = (ROOT / "docs/architecture/god-ownership.md").read_text(encoding="utf-8")
+        text = (ROOT / "docs/architecture/subfunction-ownership.md").read_text(encoding="utf-8")
         rows = [line.split("|") for line in text.splitlines() if line.startswith("| ") and line.split("|")[1].strip() in CASES]
         self.assertEqual(len(rows), 10)
         commands = [name for row in rows for name in re.findall(r"`([^`]+)`", row[3])]
@@ -103,7 +103,7 @@ class GodEntryTests(unittest.TestCase):
             for base in ["harness/plugins/aigent-hive/skills", "harness/template/.agents/skills", "harness/template/.claude/skills"]:
                 self.assertEqual(canonical, (ROOT / base / name / "SKILL.md").read_bytes())
 from tests.conformance.support.harness import Phase1CliTestCase, read_yaml, write_yaml, snapshot_tree
-class GodCliTests(Phase1CliTestCase):
+class SubFunctionCliTests(Phase1CliTestCase):
     def call(self,*args):
         return subprocess.run([str(self.hive_binary),*map(str,args)],capture_output=True,text=True,encoding='utf-8',cwd=ROOT)
     def test_summon_notice_failure_still_emits_action_result(self):

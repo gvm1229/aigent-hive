@@ -5,7 +5,7 @@ description: "(eileithyia) Sets up Hive for the user or a project and installs H
 
 # Eileithyia
 
-<!-- Generated from harness/gods.toml by scripts/generate-gods.py. -->
+<!-- Generated from harness/subfunctions.toml by scripts/generate-subfunctions.py. -->
 
 Use this entry only when the user names eileithyia, 에일레이티이아, Eleuthia, 에일레이티아, 엘레이티아, 엘레우티아. Generic task requests use the existing task-specific Skills.
 

@@ -1,6 +1,6 @@
 //! Names and display text for the ten functional entry points.
 #[derive(Clone, Copy, Debug)]
-pub struct God {
+pub struct SubFunction {
     pub name: &'static str,
     pub korean: &'static str,
     pub purpose_en: &'static str,
@@ -16,9 +16,9 @@ pub struct God {
     pub commands: &'static [&'static str],
 }
 
-include!("gods_generated.rs");
+include!("sub_functions_generated.rs");
 
-impl God {
+impl SubFunction {
     #[must_use]
     pub fn display_name(&self) -> String {
         self.display_name.to_owned()
@@ -37,11 +37,11 @@ impl God {
     }
 }
 #[must_use]
-pub fn find(name: &str) -> Option<&'static God> {
-    GODS.iter().find(|god| {
-        god.name.eq_ignore_ascii_case(name)
-            || god.korean == name
-            || god
+pub fn find(name: &str) -> Option<&'static SubFunction> {
+    SUB_FUNCTIONS.iter().find(|sub_function| {
+        sub_function.name.eq_ignore_ascii_case(name)
+            || sub_function.korean == name
+            || sub_function
                 .aliases
                 .iter()
                 .any(|alias| alias.eq_ignore_ascii_case(name))
@@ -50,16 +50,17 @@ pub fn find(name: &str) -> Option<&'static God> {
 
 #[must_use]
 pub fn command_owner(command: &str) -> Option<&'static str> {
-    GODS.iter()
-        .find(|god| god.commands.contains(&command))
-        .map(|god| god.name)
+    SUB_FUNCTIONS
+        .iter()
+        .find(|sub_function| sub_function.commands.contains(&command))
+        .map(|sub_function| sub_function.name)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn gods_aliases_and_korean_resolve_to_canonical_names() {
+    fn sub_functions_aliases_and_korean_resolve_to_canonical_names() {
         for (alias, canonical) in [
             ("Minerva", "athena"),
             ("Hephaestus", "hephaistos"),
@@ -70,29 +71,32 @@ mod tests {
         ] {
             assert_eq!(find(alias).unwrap().name, canonical);
         }
-        for god in GODS {
-            assert_eq!(find(god.korean).unwrap().name, god.name);
-            assert_eq!(find(&god.name.to_uppercase()).unwrap().name, god.name);
-            for alias in god.aliases {
-                assert_eq!(find(alias).unwrap().name, god.name);
+        for sub_function in SUB_FUNCTIONS {
+            assert_eq!(find(sub_function.korean).unwrap().name, sub_function.name);
+            assert_eq!(
+                find(&sub_function.name.to_uppercase()).unwrap().name,
+                sub_function.name
+            );
+            for alias in sub_function.aliases {
+                assert_eq!(find(alias).unwrap().name, sub_function.name);
             }
         }
         assert!(find("unknown").is_none());
     }
     #[test]
-    fn gods_commands_have_one_owner_from_the_same_table() {
+    fn sub_functions_commands_have_one_owner_from_the_same_table() {
         let mut commands = std::collections::BTreeSet::new();
-        for god in GODS {
-            for command in god.commands {
+        for sub_function in SUB_FUNCTIONS {
+            for command in sub_function.commands {
                 assert!(commands.insert(command), "duplicate command: {command}");
-                assert_eq!(command_owner(command), Some(god.name));
+                assert_eq!(command_owner(command), Some(sub_function.name));
             }
         }
         assert_eq!(command_owner("summon"), Some("poseidon"));
         assert_eq!(command_owner("unknown"), None);
     }
     #[test]
-    fn gods_ten_by_two_language_display_snapshots() {
+    fn sub_functions_ten_by_two_language_display_snapshots() {
         let expected_en = [
             "Calling upon Athena — planning",
             "Calling upon Artemis — research",
@@ -117,10 +121,13 @@ mod tests {
             "하데스 호출 — 정리",
             "아프로디테 호출 — 디자인",
         ];
-        for (i, god) in GODS.iter().enumerate() {
-            assert_eq!(god.announcement(false), expected_en[i]);
-            assert_eq!(god.announcement(true), expected_ko[i]);
-            assert_eq!(god.prefix(), format!("[{}]", god.display_name()));
+        for (i, sub_function) in SUB_FUNCTIONS.iter().enumerate() {
+            assert_eq!(sub_function.announcement(false), expected_en[i]);
+            assert_eq!(sub_function.announcement(true), expected_ko[i]);
+            assert_eq!(
+                sub_function.prefix(),
+                format!("[{}]", sub_function.display_name())
+            );
         }
     }
 }

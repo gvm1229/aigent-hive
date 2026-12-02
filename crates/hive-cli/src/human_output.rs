@@ -828,7 +828,7 @@ fn details(value: &Value, language: InterfaceLanguage, output: &mut String, dept
                 return;
             }
             for (key, value) in fields {
-                if matches!(key.as_str(), "roles" | "providers" | "gods") {
+                if matches!(key.as_str(), "roles" | "providers" | "sub_functions") {
                     if let Some(entries) = value.as_object() {
                         for (name, entry) in entries {
                             write!(output, "\n- {name}:").expect("formatting a String");

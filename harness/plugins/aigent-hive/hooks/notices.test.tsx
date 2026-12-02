@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { colorOf, GOD_COLORS, headerOf, split } from './notices'
+import { colorOf, SUB_FUNCTION_COLORS, headerOf, split } from './notices'
 
 const NOTICE = [
   '---',
@@ -23,7 +23,7 @@ test('an exact notice block becomes one notice between the reply text', () => {
   const notice = segments[1]
   expect(notice).toEqual({
     kind: 'notice',
-    god: 'Apollon',
+    subFunction: 'Apollon',
     called: 'Apollon 호출',
     role: '',
     rest: '지식 기록 2개',
@@ -35,7 +35,7 @@ test('an exact notice block becomes one notice between the reply text', () => {
 test('the one-line notice and the English notice match too', () => {
   const one = split('---\n\n**Apollon called** · no new knowledge to record (3 already present)\n\n---')
   expect(one).toEqual([
-    { kind: 'notice', god: 'Apollon', called: 'Apollon called', role: '', rest: 'no new knowledge to record (3 already present)', body: '', tone: 'quiet' },
+    { kind: 'notice', subFunction: 'Apollon', called: 'Apollon called', role: '', rest: 'no new knowledge to record (3 already present)', body: '', tone: 'quiet' },
   ])
 })
 
@@ -45,11 +45,11 @@ test('sub-functions keep their own color; Hive notices take the color of their c
   const hive = split('---\n\n**Hive 호출** · 파일 변경 1개\n\n- a.md\n\n결과: 변경 1, 건너뜀 0\n\n---')[0]
   const quiet = split('---\n\n**Hive 호출** · 바뀐 파일 없음\n\n---')[0]
   if (apollon?.kind !== 'notice' || hades?.kind !== 'notice' || hive?.kind !== 'notice' || quiet?.kind !== 'notice') throw new Error('no notice')
-  expect(colorOf(apollon)).toBe(GOD_COLORS.Apollon)
-  expect(colorOf(hades)).toBe(GOD_COLORS.Hades)
+  expect(colorOf(apollon)).toBe(SUB_FUNCTION_COLORS.Apollon)
+  expect(colorOf(hades)).toBe(SUB_FUNCTION_COLORS.Hades)
   expect(colorOf(hive)).toBe('text')
   expect(colorOf(quiet)).toBe('inactive')
-  expect(new Set(Object.values(GOD_COLORS)).size).toBe(Object.keys(GOD_COLORS).length)
+  expect(new Set(Object.values(SUB_FUNCTION_COLORS)).size).toBe(Object.keys(SUB_FUNCTION_COLORS).length)
 })
 
 test('Hive failures and reasoned skips are red and yellow; plain skips are not', () => {
@@ -98,11 +98,11 @@ test('the heading form Hive now writes for sub-functions becomes one notice with
   const text = ['앞.', '', '---', '', '# Hades 호출', '', '## 오래된 파일 삭제 1개', '', '- a.md', '', '결과: 삭제 1, 건너뜀 0', '', '---', '', '뒤.'].join('\n')
   expect(split(text)).toEqual([
     { kind: 'text', text: '앞.' },
-    { kind: 'notice', god: 'Hades', called: 'Hades 호출', role: '', rest: '오래된 파일 삭제 1개', body: '- a.md\n\n결과: 삭제 1, 건너뜀 0', tone: 'plain' },
+    { kind: 'notice', subFunction: 'Hades', called: 'Hades 호출', role: '', rest: '오래된 파일 삭제 1개', body: '- a.md\n\n결과: 삭제 1, 건너뜀 0', tone: 'plain' },
     { kind: 'text', text: '뒤.' },
   ])
   expect(split(['---', '', '# Apollon 호출', '', '## 기록할 새 지식 없음', '', '---'].join('\n'))).toEqual([
-    { kind: 'notice', god: 'Apollon', called: 'Apollon 호출', role: '', rest: '기록할 새 지식 없음', body: '', tone: 'quiet' },
+    { kind: 'notice', subFunction: 'Apollon', called: 'Apollon 호출', role: '', rest: '기록할 새 지식 없음', body: '', tone: 'quiet' },
   ])
   expect(split(['---', '', '# Hive 호출', '', '## x', '', '---'].join('\n')).every(segment => segment.kind === 'text')).toBe(true)
 })
@@ -127,7 +127,7 @@ test('a sub-function notice shows its role as a quote line between the call and 
   const text = ['앞.', '', '---', '', '# Hades 호출', '', `> ${role}`, '', '## 오래된 파일 삭제 1개', '', '- a.md', '', '결과: 삭제 1, 건너뜀 0', '', '---'].join('\n')
   const segments = split(text)
   expect(segments[1]).toEqual({
-    kind: 'notice', god: 'Hades', called: 'Hades 호출', role, rest: '오래된 파일 삭제 1개', body: '- a.md\n\n결과: 삭제 1, 건너뜀 0', tone: 'plain',
+    kind: 'notice', subFunction: 'Hades', called: 'Hades 호출', role, rest: '오래된 파일 삭제 1개', body: '- a.md\n\n결과: 삭제 1, 건너뜀 0', tone: 'plain',
   })
   if (segments[1]?.kind !== 'notice') throw new Error('no notice')
   expect(headerOf(segments[1])).toBe(['# Hades 호출', '', `> ${role}`, '', '## 오래된 파일 삭제 1개'].join('\n'))

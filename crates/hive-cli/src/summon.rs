@@ -24,13 +24,18 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
     }
     match respond(args) {
         Ok(mut value) => {
-            if let Some(god) = args.first().and_then(|name| hive_core::gods::find(name)) {
+            if let Some(sub_function) = args
+                .first()
+                .and_then(|name| hive_core::sub_functions::find(name))
+            {
                 if let Some(user) = args
                     .windows(2)
                     .find(|pair| pair[0] == "--user-root")
                     .map(|pair| Path::new(&pair[1]))
                 {
-                    if let Err(error) = crate::gods::decorate(&mut value, god, user) {
+                    if let Err(error) =
+                        crate::sub_functions::decorate(&mut value, sub_function, user)
+                    {
                         let notices: Vec<String> = value["data"]["roster_notices"]
                             .as_array()
                             .into_iter()

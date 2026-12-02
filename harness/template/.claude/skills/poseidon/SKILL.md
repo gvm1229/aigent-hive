@@ -5,7 +5,7 @@ description: "(poseidon) Assigns roles across several tasks and records handoffs
 
 # Poseidon
 
-<!-- Generated from harness/gods.toml by scripts/generate-gods.py. -->
+<!-- Generated from harness/subfunctions.toml by scripts/generate-subfunctions.py. -->
 
 Use this entry only when the user names poseidon, 포세이돈. Generic task requests use the existing task-specific Skills.
 

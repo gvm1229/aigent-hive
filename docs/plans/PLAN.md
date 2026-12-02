@@ -11,10 +11,10 @@
 ## 목표와 결정
 
 - [야간 루프](active/0.17.0-overnight-loop.md): 호스트 공식 반복·예약과 비대화형 작업자를 묶는 목표·점수표·예산·정지 조건, 아침 보고서, 0.16.0에서 넘어온 항목
-- [하위 기능 역할 재배치](active/0.17.0-gods-realign.md): Apollon(지식)⇄Demeter(글쓰기), 웹 디자인 담당 Aphrodite와 동봉 디자인 묶음
+- [하위 기능 역할 재배치](active/0.17.0-subfunctions-realign.md): Apollon(지식)⇄Demeter(글쓰기), 웹 디자인 담당 Aphrodite와 동봉 디자인 묶음
 - [자율 진행·정리 Skill·브라우저](active/0.17.0-skills-browser.md): `autonomous-workflow` 제품 Skill, `ai-slop-cleaner` 복원, 브라우저 선택, 상류 원본 동봉·주간 동기화
 - [전역 업데이트로 프로젝트 맞추기](active/0.17.0-project-sync.md): 전역 Hive만 업데이트하면 `.hive/`가 있는 프로젝트가 따라옴, `.hive/project.toml`·`.hive/project.lock`, Hive 없는 프로젝트는 영원히 수동
-- [하위 기능 호출 안내](active/0.17.0-god-notices.md): Hive가 무엇을 바꿨는지 하위 기능 이름·대상 목록·결과로 항상 표시
+- [하위 기능 호출 안내](active/0.17.0-subfunction-notices.md): Hive가 무엇을 바꿨는지 하위 기능 이름·대상 목록·결과로 항상 표시
 - [단계 7 검토 수정](active/0.17.0-review-fixes.md): 병합 뒤 Fable 사후 검토 REQUEST CHANGES 반영, test.4 전에 완료
 - [세션 작업 폴더](active/0.17.0-home-workspace.md): 사용자 폴더 세션은 묻지 않고 전용 작업 폴더 사용, 그 밖의 폴더는 작업 폴더 사용 여부를 한 번 질문
 - 시작 승인: 유지관리자 2026-11-28 "yes, I approve of the version 0.17.0". 행동 기준은 `autonomous-workflow`. 정식·main 통합·게시·PC 설치는 0.17.0에 대한 별도 명시 승인 필요
@@ -40,10 +40,10 @@
 | Fragment | Checklist | 범위 |
 | --- | --- | --- |
 | [0.17.0-overnight-loop.md](active/0.17.0-overnight-loop.md) | `OV170-001–014`·`OV170-024–027`, `OV170-053` | 야간 루프와 넘어온 항목 |
-| [0.17.0-gods-realign.md](active/0.17.0-gods-realign.md) | `OV170-015–019`, `OV170-064` | 하위 기능 역할 재배치 |
+| [0.17.0-subfunctions-realign.md](active/0.17.0-subfunctions-realign.md) | `OV170-015–019`, `OV170-064` | 하위 기능 역할 재배치 |
 | [0.17.0-skills-browser.md](active/0.17.0-skills-browser.md) | `OV170-020–023` | 자율 진행·정리 Skill·브라우저 |
 | [0.17.0-project-sync.md](active/0.17.0-project-sync.md) | `OV170-029–033`, `OV170-036`, `OV170-052` | 전역 업데이트로 프로젝트 맞추기 |
-| [0.17.0-god-notices.md](active/0.17.0-god-notices.md) | `OV170-034–035`, `OV170-069–071` | 하위 기능 호출 안내 |
+| [0.17.0-subfunction-notices.md](active/0.17.0-subfunction-notices.md) | `OV170-034–035`, `OV170-069–071` | 하위 기능 호출 안내 |
 | [0.17.0-review-fixes.md](active/0.17.0-review-fixes.md) | `OV170-037–045` | 단계 7 검토 수정 |
 | [0.17.0-home-workspace.md](active/0.17.0-home-workspace.md) | `OV170-046–051` | 세션 작업 폴더 |
 

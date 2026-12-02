@@ -114,7 +114,7 @@ pub const fn allowed_transition(from: Option<MessageState>, to: MessageState) ->
 #[serde(deny_unknown_fields)]
 pub struct MessageSender {
     pub role: String,
-    pub god: Option<String>,
+    pub sub_function: Option<String>,
     pub provider: String,
     pub model: String,
     pub effort: String,
@@ -175,7 +175,11 @@ impl MessageEnvelope {
                 .as_deref()
                 .is_some_and(|task| !valid_id(task))
             || !valid_id(&self.sender.role)
-            || self.sender.god.as_deref().is_some_and(|god| !valid_id(god))
+            || self
+                .sender
+                .sub_function
+                .as_deref()
+                .is_some_and(|sub_function| !valid_id(sub_function))
             || [
                 &self.sender.provider,
                 &self.sender.model,
@@ -561,7 +565,7 @@ mod tests {
             recipient_task: Some("task-1".into()),
             sender: MessageSender {
                 role: "hive-complex-implementer".into(),
-                god: Some("athena".into()),
+                sub_function: Some("athena".into()),
                 provider: "codex".into(),
                 model: "gpt-5.6-terra".into(),
                 effort: "max".into(),
