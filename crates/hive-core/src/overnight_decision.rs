@@ -515,7 +515,7 @@ pub fn final_content(record: &DecisionRecord, question: &str, korean: bool) -> O
     };
     Some(if korean {
         format!(
-            "{head}\n루프:`{}` · 결정: `{}`\n질문: {excerpt}",
+            "{head}\n루프: `{}` · 결정: `{}`\n질문: {excerpt}",
             record.loop_id, record.decision_id
         )
     } else {
