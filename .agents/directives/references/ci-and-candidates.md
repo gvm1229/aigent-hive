@@ -13,8 +13,9 @@
   stable candidate workflows.
 - Cache only pinned dependencies per OS; never replace a test, lockfile contract, or artifact.
 - At a completed user-authorized product milestone, automatically create, publish, and accept one
-  next numbered test without another approval; intermediate commits never publish. Stable remains
-  version-specific and explicit.
+  next numbered test without another approval when every check passes and no structural question
+  needs the user's answer; ask only for such a question. Intermediate commits never publish.
+  Stable remains version-specific and explicit.
 - Before a test candidate, `check-test-release-gate.py` must prove new shipped product bytes against
   `docs/public-test-product.json` and one or more checked non-release implementation plan IDs.
   Missing, stale, identical, source-only, or unplanned evidence refuses the candidate; fix the
