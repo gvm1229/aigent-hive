@@ -500,6 +500,19 @@ pub fn final_content(record: &DecisionRecord, question: &str, korean: bool) -> O
             timeout_text(*action, false)
         ),
     };
+    // A paused loop no longer listens to Discord: say where to continue (OV170-075).
+    let paused = matches!(
+        record.state,
+        RequestState::TimedOut {
+            action: TimeoutAction::Pause,
+            ..
+        }
+    );
+    let head = match (paused, korean) {
+        (true, true) => format!("{head}\nAI 에이전트 세션에서 답하면 이어서 진행합니다."),
+        (true, false) => format!("{head}\nAnswer in the AI agent session to continue."),
+        (false, _) => head,
+    };
     Some(if korean {
         format!(
             "{head}\n루프: `{}` · 결정: `{}`\n질문: {excerpt}",
@@ -602,6 +615,34 @@ mod tests {
             text.contains("Answered") && text.contains("approve"),
             "{text}"
         );
+        assert!(!text.contains("AI agent session"), "{text}");
+    }
+
+    #[test]
+    fn only_a_paused_timeout_points_to_the_agent_session() {
+        let mut paused = record();
+        paused.state = RequestState::TimedOut {
+            action: TimeoutAction::Pause,
+            at: 9,
+        };
+        let ko = final_content(&paused, "Publish?", true).unwrap();
+        assert!(
+            ko.contains("AI 에이전트 세션에서 답하면 이어서 진행합니다."),
+            "{ko}"
+        );
+        assert!(ko.contains("\n루프: `site` · 결정: `publish`\n"), "{ko}");
+        let en = final_content(&paused, "Publish?", false).unwrap();
+        assert!(
+            en.contains("Answer in the AI agent session to continue."),
+            "{en}"
+        );
+        let mut independent = record();
+        independent.state = RequestState::TimedOut {
+            action: TimeoutAction::IndependentWork,
+            at: 9,
+        };
+        let text = final_content(&independent, "Publish?", false).unwrap();
+        assert!(!text.contains("AI agent session"), "{text}");
     }
 
     #[test]
