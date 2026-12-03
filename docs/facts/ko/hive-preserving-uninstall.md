@@ -9,8 +9,8 @@ summary: "제거 확인·소유 감시 종료와 설정·지식·목록·이력 
 tags: [bootstrap, onboarding, preservation, uninstall]
 aliases: ["clean reinstall", "hive uninstall"]
 sources:
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:58720f34c2f6afa85ed2c7dfa84d1c0716ffc616c209400668deb9211817e4d0"
-  - "repo:crates/hive-cli/src/user_setup.rs#sha256:cfb48595f1091768dbf5bb987799556fe88885eabe5c0ffc3822379ce52cbd15"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:bebdf8d70e1f2ac9087aa33fa9bbd08aebd58b6fbc6aaa9773a59368a6c7222d"
+  - "repo:crates/hive-cli/src/user_setup.rs#sha256:85e578acb7579a2479fd79e36e2749c5c5bd34ff0960501db0083ed9a02829c3"
   - "repo:docs/archive/plans/cli-uninstall-0.14.0.md#sha256:db50bb091eff11cd8ee1ee39667b992ac7a947a3ea7b0e7d3d74c020f41956d0"
   - "repo:docs/archive/plans/foundations/user-onboarding-shared-index.md#sha256:2253508f42511c793d5e96739eb3316d149e8112736926e6c04199232cf7326a"
   - "repo:docs/archive/plans/foundations/windows-global-setup-hardening.md#sha256:422649ef3ca475aca9e3a86a2ddd2bbbb3895221d7bc39fe4417010664dee47f"

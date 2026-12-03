@@ -20,6 +20,12 @@ Chat history, runtime scratch state, issue drafts, and SQLite are not durable pr
   corrections, conventions, and verified outcomes. Use one bounded `hive knowledge remember`
   request with an explicit `user-root|current-project|named-project` scope. Identical truth is a
   no-op; ambiguous scope fails closed.
+- Recording is off by default. Record a fact only when it helps a later task, the repository,
+  documents and instructions do not already say it, and it is not a one-time instruction or an
+  opinion about one item. Check stored facts on the same subject first. A changed fact is recorded
+  again under the same claim key, which replaces the old fact; never create a new key such as
+  `-v2` to avoid the replacement. A request to forget a fact only removes it and records no
+  tombstone. A correction stays scoped to the mistake it corrects.
 - Never capture credentials, unauthorized confidential content, private paths, ephemeral state,
   ambiguous inference, raw transcript, complete conversation, hook payload, tool output, hidden
   prompt, cache, database, or runtime state. Wiki disabled means no memory mutation.

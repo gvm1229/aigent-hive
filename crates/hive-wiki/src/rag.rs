@@ -3120,14 +3120,23 @@ pub fn resolve_same_key_replacement(
             )));
         }
         if claim.kind != request.kind || claim.visibility != request.visibility {
+            // Only a kind mismatch is fixed by restating with the stored kind; a different
+            // visibility needs an explicit strict request.
+            let remedy = if claim.kind == request.kind {
+                "Use a strict --request with supersedes".to_owned()
+            } else {
+                format!(
+                    "Record it again with the stored kind `{}` (--kind, or `kind` in a batch), or use a strict --request with supersedes",
+                    serde_label(&claim.kind)
+                )
+            };
             return Err(RagError::Conflict(format!(
-                "current truth `{}` already has an active `{}` claim with `{}` visibility; this fact is `{}` with `{}` visibility. Record it again with --kind {}, or use a strict --request with supersedes",
+                "current truth `{}` already has an active `{}` claim with `{}` visibility; this fact is `{}` with `{}` visibility. {remedy}",
                 request.claim_key,
                 serde_label(&claim.kind),
                 serde_label(&claim.visibility),
                 serde_label(&request.kind),
                 serde_label(&request.visibility),
-                serde_label(&claim.kind)
             )));
         }
     }
@@ -6151,13 +6160,18 @@ mod tests {
             panic!("a given different kind must be refused");
         };
         assert!(message.contains("`preference` claim"), "{message}");
-        assert!(message.contains("--kind preference"), "{message}");
+        assert!(message.contains("stored kind `preference`"), "{message}");
         let mut other_visibility = remember_request(collection, "Use spaces.");
         other_visibility.visibility = RagVisibility::Shared;
-        assert!(matches!(
-            resolved(&other_visibility, true),
-            Err(RagError::Conflict(_))
-        ));
+        let Err(RagError::Conflict(message)) = resolved(&other_visibility, true) else {
+            panic!("a different visibility must be refused");
+        };
+        // The kind already matches, so restating with a kind is not offered as a fix.
+        assert!(!message.contains("stored kind"), "{message}");
+        assert!(
+            message.contains("Use a strict --request with supersedes"),
+            "{message}"
+        );
         // A reviewed claim is never replaced by one quick statement.
         let mut verified = first.clone();
         verified.status = AssertionStatus::Verified;
