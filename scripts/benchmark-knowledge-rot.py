@@ -30,7 +30,7 @@ SCHEMA_VERSION = 2
 EXPECTED_GROUPS = {"clean": 120, "superseded-pair": 60, "near-duplicate": 45, "dangling": 20,
                    "expired": 10, "subject-cluster": 13}
 EXPECTED_CATEGORIES = {"superseded": 20, "duplicate": 12, "dangling": 10, "expired": 6, "clean": 20,
-                       "no-answer": 12}
+                       "no-answer": 12, "inflected": 12, "synonym": 8}
 LIVE_REFERENCE_COUNT = 20
 CLUSTER_SIZE = 13
 STALE_LABELS = ("stale-superseded", "stale-expired", "dangling")
@@ -55,6 +55,11 @@ CALL_TIMEOUT_SECONDS = 180
 def query_language(query: dict) -> str:
     """Korean when the hook form carries Hangul, otherwise English."""
     return "ko" if HANGUL.search(query["long"]) else "en"
+
+
+def query_form(query: dict) -> str:
+    """The wording form of a question: `inflected`, `synonym`, a clean form, or `base`."""
+    return query.get("form") or "base"
 
 
 def read_jsonl(path: Path) -> list[dict]:
@@ -180,8 +185,8 @@ def check_fixture(fixture: Path) -> list[str]:
             errors.append(f"{name}: only no-answer queries have an empty gold set")
     if categories != EXPECTED_CATEGORIES:
         errors.append(f"query categories {categories} != {EXPECTED_CATEGORIES}")
-    if splits != {"dev": 40, "holdout": 40}:
-        errors.append(f"query splits {splits} are not 40 dev and 40 holdout")
+    if splits != {"dev": 50, "holdout": 50}:
+        errors.append(f"query splits {splits} are not 50 dev and 50 holdout")
     balance: dict[tuple[str, str], dict[str, int]] = {}
     for query in queries:
         counts = balance.setdefault((query["category"], query_language(query)), {"dev": 0, "holdout": 0})
@@ -263,6 +268,8 @@ def aggregate(scores: list[dict], byte_counts: list[int], latencies: list[float]
         "contradiction_rate": rate(sum(item["contradiction"] for item in scores),
                                    sum(item["has_contradiction"] for item in scores)),
         "no_answer_injection_rate": rate(sum(1 for item in no_answer if item["returned"]), len(no_answer)),
+        # Reference: how much a no-answer question injects, not only whether it injects.
+        "no_answer_count_mean": mean([float(item["returned"]) for item in no_answer]),
         "recall_at_5": rate(sum(item["hit_at_5"] for item in answerable), len(answerable)),
         "precision_at_5": mean([item["precision_at_5"] for item in answerable]),
         "injection_precision": mean([item["gold_returned"] / item["returned"] for item in injected]),
@@ -518,7 +525,8 @@ def metrics_for(rows: list[dict], queries: list[dict], events: dict[str, dict]) 
                                 [by_id[row["query_id"]]["category"] for row in chosen])
             metrics["unmapped_returns"] = sum(row["unmapped"] for row in chosen)
             result[mode][split] = metrics
-        for axis, key_of in (("by_category", lambda query: query["category"]), ("by_language", query_language)):
+        for axis, key_of in (("by_category", lambda query: query["category"]), ("by_language", query_language),
+                             ("by_form", query_form)):
             groups: dict[str, list[dict]] = {}
             for row in rows:
                 if row["mode"] == mode:
@@ -570,7 +578,7 @@ def summary_table(result: dict) -> str:
               "| --- | --- | --- | --- | --- | " + " | ".join("---" for _ in headline) + " |"]
     for run in result["runs"]:
         for mode in ("retrieve", "hook"):
-            for axis in ("by_category", "by_language"):
+            for axis in ("by_category", "by_language", "by_form"):
                 for name, metrics in run["metrics"][mode][axis].items():
                     cells = " | ".join(reference_cell(metrics[key], key, mode) for key, _ in headline)
                     lines.append(f"| {run['path']} | {run['role']} {run['version']} | {mode} | {name} | "
