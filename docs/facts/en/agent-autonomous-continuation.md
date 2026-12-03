@@ -13,7 +13,7 @@ sources:
   - "repo:AGENTS.md#sha256:214d39d1c6a871fce91f14dd543ebdfd46c7e61a448f4e9e88077355c5c648fa"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:7989109528365bf53863056eb55ea0b4e574d1dbb0d956ae9aee8ef9b0d85cce"
   - "repo:crates/hive-cli/src/user_install.rs#sha256:58720f34c2f6afa85ed2c7dfa84d1c0716ffc616c209400668deb9211817e4d0"
-  - "repo:crates/hive-cli/src/user_setup.rs#sha256:8d9743d678373e356ad8776344ca95e276351460ff1d56b3cae9434d333b22e1"
+  - "repo:crates/hive-cli/src/user_setup.rs#sha256:cfb48595f1091768dbf5bb987799556fe88885eabe5c0ffc3822379ce52cbd15"
   - "repo:crates/hive-render/src/lib.rs#sha256:bdc99485c0ed38d9002b6574c02d9f40e5e795102500de9b51c47961c9d58461"
   - "repo:harness/directives/00-project-harness.md#sha256:2745a3b014401254f4188ce8eff69270453fd3a9fc22e12c0b1ecf285f989559"
   - "repo:harness/skills/usage-guard/references/control.md#sha256:d263c84680b1b11fc49175ee181955a2b18fd90e819b1929212fd818b176e3fd"

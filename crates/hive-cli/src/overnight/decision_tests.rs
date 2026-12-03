@@ -1,11 +1,11 @@
 //! OV170-005 decision requests against a fake Discord. No test reaches the network.
 
-use super::decision::{answer_with, ask_with};
+use super::decision::{answer_with, ask_with, resume_at, wait_with};
 use super::execute;
 use crate::discord::bot::{BotError, DiscordBot};
 use crate::run::PinnedTarget;
 use serde_json::{json, Value};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -809,8 +809,8 @@ fn a_scorecard_with_its_own_users_keeps_its_fingerprint() {
         bot_token_env: None,
         channel_id: Some(CHANNEL.into()),
         allowed_user_ids: vec![USER.into()],
-        timeout_seconds: 600,
-        on_timeout: TimeoutAction::IndependentWork,
+        timeout_seconds: Some(600),
+        on_timeout: Some(TimeoutAction::IndependentWork),
     };
     // The same bytes as before the list became optional, so existing loop digests hold.
     assert_eq!(
@@ -819,4 +819,373 @@ fn a_scorecard_with_its_own_users_keeps_its_fingerprint() {
             r#"{{"channel_id":"{CHANNEL}","allowed_user_ids":["{USER}"],"timeout_seconds":600,"on_timeout":"independent-work"}}"#
         )
     );
+}
+
+/// The scorecard's `decision_channel` without the named keys (OV170-075).
+fn without_channel_keys(project: &Project, keys: &[&str]) {
+    let path = project.base().join("scorecard.json");
+    let mut scorecard: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    for key in keys {
+        scorecard["decision_channel"]
+            .as_object_mut()
+            .unwrap()
+            .remove(*key);
+    }
+    std::fs::write(&path, scorecard.to_string()).unwrap();
+}
+
+fn set_channel_key(project: &Project, key: &str, value: &Value) {
+    let path = project.base().join("scorecard.json");
+    let mut scorecard: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    scorecard["decision_channel"][key] = value.clone();
+    std::fs::write(&path, scorecard.to_string()).unwrap();
+}
+
+/// Ask `publish` at 1000 with the scorecard's own `on_timeout` (or none) and a saved mode.
+fn asked_under(own: Option<&str>, saved: Option<&str>) -> Value {
+    let project = project(own.unwrap_or("independent-work"), None);
+    if own.is_none() {
+        without_channel_keys(&project, &["on_timeout"]);
+    }
+    project.start("site");
+    if let Some(mode) = saved {
+        save_discord(&project, &format!("    no_reply_mode: {mode}\n"));
+    }
+    project
+        .ask(&Fake::default(), "site", "publish", 1000)
+        .unwrap()
+}
+
+#[test]
+fn the_saved_mode_decides_what_happens_without_an_answer() {
+    for (own, saved, action, mode) in [
+        // Auto (or nothing saved): the loop's own choice, else independent work.
+        (Some("pause"), None, "pause", "auto"),
+        (Some("pause"), Some("auto"), "pause", "auto"),
+        (
+            Some("independent-work"),
+            Some("auto"),
+            "independent-work",
+            "auto",
+        ),
+        (None, Some("auto"), "independent-work", "auto"),
+        (None, None, "independent-work", "auto"),
+        // Manual always pauses; independent always keeps working.
+        (Some("independent-work"), Some("manual"), "pause", "manual"),
+        (None, Some("manual"), "pause", "manual"),
+        (
+            Some("pause"),
+            Some("independent"),
+            "independent-work",
+            "independent",
+        ),
+    ] {
+        let asked = asked_under(own, saved);
+        let label = format!("{own:?} {saved:?}");
+        assert_eq!(asked["data"]["decision"]["on_timeout"], action, "{label}");
+        assert_eq!(asked["data"]["mode"], mode, "{label}");
+        assert_eq!(asked["data"]["decision"]["no_reply_mode"], mode, "{label}");
+        let holds = action == "pause";
+        assert_eq!(asked["data"]["hold_work"], holds, "{label}");
+        assert_eq!(
+            asked["code"],
+            if holds {
+                "hive.loop-decision-asked-hold"
+            } else {
+                "hive.loop-decision-asked"
+            },
+            "{label}"
+        );
+        if holds {
+            assert!(asked["data"]["next"]
+                .as_str()
+                .unwrap()
+                .starts_with("hive loop wait --loop site --decision publish"));
+        }
+    }
+}
+
+/// Seconds between asking and the deadline with the scorecard's own time and a saved maximum.
+fn waiting_time(own: Option<u64>, saved: Option<u64>) -> u64 {
+    let project = project("independent-work", None);
+    match own {
+        Some(seconds) => set_channel_key(&project, "timeout_seconds", &json!(seconds)),
+        None => without_channel_keys(&project, &["timeout_seconds"]),
+    }
+    project.start("site");
+    if let Some(seconds) = saved {
+        save_discord(&project, &format!("    decision_wait_seconds: {seconds}\n"));
+    }
+    let asked = project
+        .ask(&Fake::default(), "site", "publish", 1000)
+        .unwrap();
+    asked["data"]["decision"]["deadline"].as_u64().unwrap() - 1000
+}
+
+#[test]
+fn the_waiting_time_prefers_the_loop_value_and_the_saved_value_is_the_maximum() {
+    assert_eq!(waiting_time(None, None), 1800);
+    assert_eq!(waiting_time(None, Some(3600)), 3600);
+    assert_eq!(waiting_time(Some(600), None), 600);
+    assert_eq!(waiting_time(Some(600), Some(3600)), 600);
+    assert_eq!(waiting_time(Some(7200), Some(3600)), 3600);
+}
+
+#[test]
+fn an_existing_loop_with_explicit_values_keeps_its_digest() {
+    let project = project("independent-work", None);
+    set_channel_key(&project, "timeout_seconds", &json!(1800));
+    project.start("site");
+    let stored = project.file(".hive/loops/site/input.json").unwrap();
+    // The stored record holds both values explicitly, exactly as before they became optional.
+    assert!(stored.contains(r#""timeout_seconds": 1800"#), "{stored}");
+    assert!(
+        stored.contains(r#""on_timeout": "independent-work""#),
+        "{stored}"
+    );
+    // Reading and writing it again gives the same bytes, so the digest stays the same.
+    let input: hive_core::overnight::LoopInput = serde_json::from_str(&stored).unwrap();
+    let rewritten = format!(
+        "{}
+",
+        serde_json::to_string_pretty(&input).unwrap()
+    );
+    assert_eq!(rewritten, stored);
+    let run: Value =
+        serde_json::from_str(&project.file(".hive/loops/site/run.json").unwrap()).unwrap();
+    assert_eq!(run["input_digest"], input.digest().unwrap().as_str());
+    // The loop still loads and asks with its own values.
+    let asked = project
+        .ask(&Fake::default(), "site", "publish", 1000)
+        .unwrap();
+    assert_eq!(asked["data"]["decision"]["deadline"], 2800);
+}
+
+fn iteration_key(project: &Project) -> String {
+    let status = project.run(&["status", "--loop", "site"]).unwrap();
+    status["data"]["continuation"]["next_dedupe_key"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn a_manual_request_holds_work_events_until_the_answer_arrives() {
+    let project = project("independent-work", None);
+    project.start("site");
+    save_discord(&project, "    no_reply_mode: manual\n");
+    let fake = Fake::default();
+    let asked = project.ask(&fake, "site", "publish", 1000).unwrap();
+    assert_eq!(asked["code"], "hive.loop-decision-asked-hold");
+    let key = iteration_key(&project);
+    let run_before = project.file(".hive/loops/site/run.json").unwrap();
+    let digest = format!("sha256:{}", "a".repeat(64));
+    for (name, event) in [
+        (
+            "continued",
+            json!({"event":"continued","dedupe_key":key,"worker":"claude","now":0}),
+        ),
+        ("planned", json!({"event":"planned","plan_digest":digest})),
+        (
+            "critiqued",
+            json!({"event":"critiqued","critic":"claude","score":0.5,"severe":0}),
+        ),
+    ] {
+        let refused = record(&project, name, &event).unwrap();
+        assert_eq!(refused["code"], "hive.loop-decision-holding", "{name}");
+        assert_eq!(refused["status"], "blocked", "{name}");
+        assert_eq!(refused["exit_code"], 3, "{name}");
+        assert_eq!(refused["data"]["decision"]["decision_id"], "publish");
+    }
+    assert_eq!(
+        project.file(".hive/loops/site/run.json").unwrap(),
+        run_before
+    );
+    // Asking again still says to hold.
+    let again = project.ask(&fake, "site", "publish", 1001).unwrap();
+    assert_eq!(again["data"]["hold_work"], true);
+    // The answer ends the hold; work records again.
+    fake.react(&message_id(&asked), APPROVE, USER);
+    let answered = project.answer(&fake, "site", "publish", 1100);
+    assert_eq!(answered["code"], "hive.loop-decision-answered");
+    assert_eq!(answered["data"]["mode"], "manual");
+    assert_eq!(answered["data"]["hold_work"], false);
+    let recorded = record(
+        &project,
+        "after",
+        &json!({"event":"continued","dedupe_key":key,"worker":"claude","now":0}),
+    )
+    .unwrap();
+    assert_eq!(recorded["code"], "hive.loop-recorded");
+}
+
+#[test]
+fn an_independent_request_never_holds_work() {
+    let project = project("pause", None);
+    project.start("site");
+    save_discord(&project, "    no_reply_mode: independent\n");
+    project
+        .ask(&Fake::default(), "site", "publish", 1000)
+        .unwrap();
+    let key = iteration_key(&project);
+    let recorded = record(
+        &project,
+        "continued",
+        &json!({"event":"continued","dedupe_key":key,"worker":"claude","now":0}),
+    )
+    .unwrap();
+    assert_eq!(recorded["code"], "hive.loop-recorded");
+}
+
+/// Run `hive loop wait` with a fake clock that the fake sleep moves forward.
+fn wait(
+    project: &Project,
+    fake: &Fake,
+    decision: &str,
+    interval: &str,
+    start: u64,
+    mut on_sleep: impl FnMut(u32),
+) -> (Result<Value, String>, Vec<u64>) {
+    let clock = Cell::new(start);
+    let mut sleeps = Vec::new();
+    let mut options = project.options("site", decision);
+    options.push(("--interval", interval));
+    let outcome = wait_with(
+        &project.pinned(),
+        &options,
+        || clock.get(),
+        |seconds| {
+            sleeps.push(seconds);
+            clock.set(clock.get() + seconds);
+            on_sleep(u32::try_from(sleeps.len()).unwrap());
+        },
+        |_| Ok(fake.clone()),
+    );
+    (outcome, sleeps)
+}
+
+#[test]
+fn wait_polls_until_the_answer_without_a_model_or_a_real_sleep() {
+    let project = project("pause", None);
+    project.start("site");
+    let fake = Fake::default();
+    let message = message_id(&project.ask(&fake, "site", "publish", 1000).unwrap());
+    let (outcome, sleeps) = wait(&project, &fake, "publish", "60", 1000, |count| {
+        if count == 2 {
+            fake.react(&message, APPROVE, USER);
+        }
+    });
+    let outcome = outcome.unwrap();
+    assert_eq!(outcome["code"], "hive.loop-decision-answered");
+    assert_eq!(outcome["data"]["wait"]["polls"], 3);
+    assert_eq!(outcome["data"]["wait"]["model_calls"], 0);
+    assert_eq!(sleeps, [60, 60]);
+    // Every Discord read was a reaction list of that one message.
+    assert!(fake
+        .calls()
+        .iter()
+        .filter(|call| call.starts_with("users:"))
+        .all(|call| call == &format!("users:{message}")));
+    // An out-of-range interval is refused before any poll.
+    let (refused, sleeps) = wait(&project, &fake, "palette", "5", 1000, |_| {});
+    assert!(refused.unwrap_err().contains("--interval"));
+    assert_eq!(sleeps, Vec::<u64>::new());
+}
+
+#[test]
+fn wait_ends_at_the_deadline_and_never_sleeps_past_it() {
+    let project = project("pause", None);
+    project.start("site");
+    let fake = Fake::default();
+    project.ask(&fake, "site", "publish", 1000).unwrap();
+    // Deadline 1600: polls at 1000, 1250, 1500, then a short sleep to exactly 1600.
+    let (outcome, sleeps) = wait(&project, &fake, "publish", "250", 1000, |_| {});
+    let outcome = outcome.unwrap();
+    assert_eq!(outcome["code"], "hive.loop-decision-timed-out");
+    assert_eq!(sleeps, [250, 250, 100]);
+    assert_eq!(
+        outcome["data"]["loop"]["status"]["reason"],
+        "decision-unanswered"
+    );
+    assert!(outcome["data"]["next"]
+        .as_str()
+        .unwrap()
+        .starts_with("hive loop resume --loop site --decision publish"));
+    // A stopped loop or a final record ends a later wait at once.
+    let (again, sleeps) = wait(&project, &fake, "publish", "30", 1700, |_| {});
+    assert_eq!(again.unwrap()["code"], "hive.loop-decision-final");
+    assert_eq!(sleeps, Vec::<u64>::new());
+}
+
+#[test]
+fn resume_needs_the_loop_paused_by_this_decision_and_one_of_its_options() {
+    let project = project("pause", None);
+    project.start("site");
+    let fake = Fake::default();
+    let message = message_id(&project.ask(&fake, "site", "publish", 1000).unwrap());
+    project.ask(&fake, "site", "palette", 1000).unwrap();
+    let resume = |decision: &str, choice: &str, now: u64| {
+        let mut options = project.options("site", decision);
+        options.push(("--choice", choice));
+        resume_at(&project.pinned(), &options, now).unwrap()
+    };
+    // Still running: nothing to resume.
+    let early = resume("publish", "approve", 1100);
+    assert_eq!(early["code"], "hive.loop-decision-not-paused");
+    assert_eq!(early["exit_code"], 3);
+    // The deadline pauses the loop.
+    let paused = project.answer(&fake, "site", "publish", 1600);
+    assert_eq!(
+        paused["data"]["loop"]["status"]["reason"],
+        "decision-unanswered"
+    );
+    // Another decision cannot resume it; neither can an unknown choice.
+    assert_eq!(
+        resume("palette", "warm", 1700)["code"],
+        "hive.loop-decision-not-paused"
+    );
+    let unknown = resume("publish", "maybe", 1700);
+    assert_eq!(unknown["code"], "hive.loop-decision-invalid-choice");
+    assert_eq!(unknown["data"]["options"][0]["label"], "approve");
+    // The session answer, by emoji, resumes the loop.
+    let resumed = resume("publish", REJECT, 1800);
+    assert_eq!(resumed["code"], "hive.loop-decision-resumed");
+    assert_eq!(resumed["data"]["loop"]["status"]["status"], "running");
+    assert_eq!(
+        resumed["data"]["decision"]["session_answer"]["label"],
+        "reject"
+    );
+    assert_eq!(
+        resumed["data"]["decision"]["session_answer"]["answered_at"],
+        1800
+    );
+    assert_eq!(resumed["data"]["discord_calls"], 0);
+    let stored = project
+        .file(".hive/loops/site/decisions/publish.json")
+        .unwrap();
+    assert!(stored.contains("session_answer"), "{stored}");
+    // Later reactions are ignored and resuming again changes nothing.
+    fake.react(&message, APPROVE, USER);
+    let later = project.answer(&fake, "site", "publish", 1900);
+    assert_eq!(later["code"], "hive.loop-decision-final");
+    assert_eq!(later["data"]["decision"]["state"]["state"], "timed-out");
+    assert_eq!(
+        resume("publish", "approve", 2000)["code"],
+        "hive.loop-decision-not-paused"
+    );
+    // The command line takes the same choice option.
+    let cli = project
+        .run(&[
+            "resume",
+            "--loop",
+            "site",
+            "--decision",
+            "publish",
+            "--choice",
+            "approve",
+        ])
+        .unwrap();
+    assert_eq!(cli["code"], "hive.loop-decision-not-paused");
 }

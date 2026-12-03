@@ -801,6 +801,21 @@ impl LoopRun {
         true
     }
 
+    /// Run a loop again that [`Self::pause_for_decision`] stopped for `decision`, after a person
+    /// answered it in the AI agent session (OV170-075). Returns whether the status changed; a
+    /// loop stopped for any other reason, or for another decision, stays as it is.
+    pub fn resume_after_decision(&mut self, decision: &str) -> bool {
+        if !matches!(
+            &self.status,
+            LoopStatus::Stopped(StopReason::DecisionUnanswered { decision: paused })
+                if paused == decision
+        ) {
+            return false;
+        }
+        self.status = LoopStatus::Running;
+        true
+    }
+
     /// Seconds since start and whether the wall-clock budget is spent.
     #[must_use]
     pub fn time_budget(&self, input: &LoopInput, now: u64) -> (u64, bool) {
@@ -1545,5 +1560,24 @@ mod tests {
             .apply(&changed, &LoopEvent::Cancel)
             .unwrap_err()
             .contains("input changed"));
+    }
+
+    #[test]
+    fn only_the_paused_decision_resumes_a_loop() {
+        let input = input();
+        let mut run = LoopRun::start("k", &input, 0).unwrap();
+        assert!(
+            !run.resume_after_decision("publish"),
+            "a running loop stays"
+        );
+        assert!(run.pause_for_decision("publish"));
+        assert!(!run.resume_after_decision("palette"));
+        assert!(run.resume_after_decision("publish"));
+        assert_eq!(run.status, LoopStatus::Running);
+        run.apply(&input, &LoopEvent::Cancel).unwrap();
+        assert!(
+            !run.resume_after_decision("publish"),
+            "a cancelled loop stays"
+        );
     }
 }

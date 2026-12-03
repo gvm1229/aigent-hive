@@ -287,6 +287,11 @@ pub(super) fn display_value(question: &Question, value: &Value, korean: bool) ->
             .collect::<Vec<_>>()
             .join(", ");
     }
+    if question.id == super::discord_decision_wait::ID {
+        if let Some(seconds) = value.as_u64() {
+            return super::discord_decision_wait::label(seconds, korean);
+        }
+    }
     if let Some(boolean) = value.as_bool() {
         return match (boolean, korean) {
             (true, true) => "예",

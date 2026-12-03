@@ -64,8 +64,57 @@ impl TimeoutAction {
     }
 }
 
-const fn default_timeout() -> u64 {
-    DEFAULT_DECISION_TIMEOUT_SECONDS
+/// What the user chose in setup for decision questions that get no answer in time (OV170-075).
+/// Saved as `usage_guard.discord.no_reply_mode`; absent means [`NoReplyMode::Auto`].
+#[derive(Debug, Clone, Copy, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NoReplyMode {
+    /// The AI agent that starts the loop decides per loop through `on_timeout`: `pause` for
+    /// important or irreversible decisions, `independent-work` otherwise.
+    #[default]
+    Auto,
+    /// Every request pauses: all work holds until the answer arrives.
+    Manual,
+    /// Every request keeps working on items that do not depend on the answer.
+    Independent,
+}
+
+impl NoReplyMode {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Manual => "manual",
+            Self::Independent => "independent",
+        }
+    }
+}
+
+/// The waiting time and the no-reply action a new request uses (OV170-075).
+///
+/// The action: a saved `manual` always pauses, a saved `independent` always keeps working, and
+/// `auto` (or nothing saved) uses the loop's own `on_timeout`, else independent work. The time:
+/// the loop's own `timeout_seconds`, else the saved `decision_wait_seconds`, else 30 minutes.
+/// The saved time is the user's maximum, so a longer loop value is cut to it.
+#[must_use]
+pub fn resolve_no_reply(
+    channel: &DecisionChannel,
+    saved_mode: Option<NoReplyMode>,
+    saved_wait_seconds: Option<u64>,
+) -> (u64, TimeoutAction, NoReplyMode) {
+    let mode = saved_mode.unwrap_or_default();
+    let action = match mode {
+        NoReplyMode::Manual => TimeoutAction::Pause,
+        NoReplyMode::Independent => TimeoutAction::IndependentWork,
+        NoReplyMode::Auto => channel.on_timeout.unwrap_or_default(),
+    };
+    let wait = match (channel.timeout_seconds, saved_wait_seconds) {
+        (Some(own), Some(saved)) => own.min(saved),
+        (Some(own), None) => own,
+        (None, Some(saved)) => saved,
+        (None, None) => DEFAULT_DECISION_TIMEOUT_SECONDS,
+    };
+    (wait, action, mode)
 }
 
 /// The one environment variable that holds Hive's Discord bot token. Hive uses one bot for every
@@ -90,10 +139,15 @@ pub struct DecisionChannel {
     /// neither, nothing is sent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allowed_user_ids: Vec<String>,
-    #[serde(default = "default_timeout")]
-    pub timeout_seconds: u64,
-    #[serde(default)]
-    pub on_timeout: TimeoutAction,
+    /// How long a request waits. Absent means the user's saved `decision_wait_seconds`, else
+    /// 30 minutes; the saved value also caps a longer loop value (OV170-075). Existing loop
+    /// records hold the value explicitly, so their fingerprint stays the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_seconds: Option<u64>,
+    /// What happens with no answer in time. Absent means independent work unless the user's
+    /// saved `no_reply_mode` decides (OV170-075).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_timeout: Option<TimeoutAction>,
 }
 
 /// A Discord snowflake id: 17 to 20 decimal digits.
@@ -148,9 +202,9 @@ impl DecisionChannel {
                 "decision_channel.allowed_user_ids holds 0 to {MAX_ALLOWED_USERS} Discord user ids"
             ));
         }
-        if !(MIN_DECISION_TIMEOUT_SECONDS..=MAX_DECISION_TIMEOUT_SECONDS)
-            .contains(&self.timeout_seconds)
-        {
+        if self.timeout_seconds.is_some_and(|seconds| {
+            !(MIN_DECISION_TIMEOUT_SECONDS..=MAX_DECISION_TIMEOUT_SECONDS).contains(&seconds)
+        }) {
             return Err(format!(
                 "decision_channel.timeout_seconds must be {MIN_DECISION_TIMEOUT_SECONDS} to {MAX_DECISION_TIMEOUT_SECONDS}"
             ));
@@ -244,6 +298,16 @@ pub enum RequestState {
     TimedOut { action: TimeoutAction, at: u64 },
 }
 
+/// The answer a person gave in the AI agent session after the request timed out and paused the
+/// loop (OV170-075, `hive loop resume`). Discord reactions after the deadline stay ignored.
+#[derive(Debug, Clone, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionAnswer {
+    pub label: String,
+    pub emoji: String,
+    pub answered_at: u64,
+}
+
 /// Durable binding of one Discord message to one loop and one decision.
 #[derive(Debug, Clone, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -264,6 +328,13 @@ pub struct DecisionRecord {
     /// Whether the message now shows the final answer or the timeout.
     #[serde(default)]
     pub message_edited: bool,
+    /// The saved no-reply mode this request was asked under (OV170-075). Absent in records
+    /// from before the setting, which read as `auto`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_reply_mode: Option<NoReplyMode>,
+    /// The session answer that resumed a loop paused by this request (OV170-075).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_answer: Option<SessionAnswer>,
 }
 
 impl DecisionRecord {
@@ -271,6 +342,23 @@ impl DecisionRecord {
     #[must_use]
     pub const fn waiting(&self) -> bool {
         matches!(self.state, RequestState::Waiting)
+    }
+
+    /// Whether all loop work holds while this request waits (OV170-075): every waiting request
+    /// whose no-reply action is `pause`, whether a saved `manual` or the loop's own `pause`
+    /// chose it. Holding ends when the answer arrives or the deadline pauses the loop.
+    #[must_use]
+    pub const fn holds_work(&self) -> bool {
+        self.waiting() && matches!(self.on_timeout, TimeoutAction::Pause)
+    }
+
+    /// The option a session answer names, by its label or its emoji.
+    #[must_use]
+    pub fn option_for(&self, choice: &str) -> Option<&ReactionOption> {
+        let choice = choice.trim();
+        self.options
+            .iter()
+            .find(|option| option.label == choice || option.emoji == choice)
     }
 }
 
@@ -447,6 +535,8 @@ mod tests {
             state: RequestState::Waiting,
             reactions_added: 2,
             message_edited: false,
+            no_reply_mode: None,
+            session_answer: None,
         }
     }
 
@@ -533,8 +623,8 @@ mod tests {
             bot_token_env: None,
             channel_id: Some("333333333333333333".into()),
             allowed_user_ids: vec![USER.into()],
-            timeout_seconds: DEFAULT_DECISION_TIMEOUT_SECONDS,
-            on_timeout: TimeoutAction::Pause,
+            timeout_seconds: Some(DEFAULT_DECISION_TIMEOUT_SECONDS),
+            on_timeout: Some(TimeoutAction::Pause),
         };
         assert!(channel.validate().is_ok());
         // A legacy name equal to the fixed one is accepted and ignored; any other is refused.
@@ -579,5 +669,87 @@ mod tests {
         assert!(text.contains("미리 붙은 반응 하나를 눌러"), "{text}");
         assert!(text.contains("제한 시간: 30분"), "{text}");
         assert!(text.chars().count() < 600);
+    }
+
+    fn channel(timeout: Option<u64>, on_timeout: Option<TimeoutAction>) -> DecisionChannel {
+        DecisionChannel {
+            bot_token_env: None,
+            channel_id: None,
+            allowed_user_ids: Vec::new(),
+            timeout_seconds: timeout,
+            on_timeout,
+        }
+    }
+
+    #[test]
+    fn the_saved_mode_decides_the_no_reply_action() {
+        use NoReplyMode::{Auto, Independent, Manual};
+        use TimeoutAction::{IndependentWork, Pause};
+        // Auto (or nothing saved) uses the loop's own choice, else independent work.
+        for saved in [None, Some(Auto)] {
+            assert_eq!(
+                resolve_no_reply(&channel(None, Some(Pause)), saved, None).1,
+                Pause
+            );
+            assert_eq!(
+                resolve_no_reply(&channel(None, Some(IndependentWork)), saved, None).1,
+                IndependentWork
+            );
+            assert_eq!(
+                resolve_no_reply(&channel(None, None), saved, None).1,
+                IndependentWork
+            );
+            assert_eq!(resolve_no_reply(&channel(None, None), saved, None).2, Auto);
+        }
+        // Manual always pauses; independent always keeps working.
+        for own in [None, Some(Pause), Some(IndependentWork)] {
+            assert_eq!(
+                resolve_no_reply(&channel(None, own), Some(Manual), None).1,
+                Pause
+            );
+            assert_eq!(
+                resolve_no_reply(&channel(None, own), Some(Independent), None).1,
+                IndependentWork
+            );
+        }
+    }
+
+    #[test]
+    fn the_waiting_time_prefers_the_loop_value_and_the_saved_value_caps_it() {
+        let wait = |own, saved| resolve_no_reply(&channel(own, None), None, saved).0;
+        assert_eq!(wait(None, None), DEFAULT_DECISION_TIMEOUT_SECONDS);
+        assert_eq!(wait(None, Some(3600)), 3600);
+        assert_eq!(wait(Some(600), None), 600);
+        assert_eq!(wait(Some(600), Some(3600)), 600);
+        // A loop value longer than the saved maximum is cut to it.
+        assert_eq!(wait(Some(7200), Some(3600)), 3600);
+        assert!(channel(Some(59), None).validate().is_err());
+        assert!(channel(Some(86_401), None).validate().is_err());
+        assert!(channel(None, None).validate().is_ok());
+    }
+
+    #[test]
+    fn an_explicit_existing_channel_keeps_its_bytes_and_an_absent_one_writes_nothing() {
+        let stored = r#"{"channel_id":"333333333333333333","allowed_user_ids":["111111111111111111"],"timeout_seconds":1800,"on_timeout":"independent-work"}"#;
+        let parsed: DecisionChannel = serde_json::from_str(stored).unwrap();
+        assert_eq!(serde_json::to_string(&parsed).unwrap(), stored);
+        let empty: DecisionChannel = serde_json::from_str("{}").unwrap();
+        assert_eq!(serde_json::to_string(&empty).unwrap(), "{}");
+    }
+
+    #[test]
+    fn pause_requests_hold_work_only_while_waiting_and_session_choices_match_labels_or_emojis() {
+        let mut record = record();
+        assert!(!record.holds_work());
+        record.on_timeout = TimeoutAction::Pause;
+        assert!(record.holds_work());
+        assert_eq!(record.option_for("approve").unwrap().emoji, APPROVE_EMOJI);
+        assert_eq!(record.option_for(REJECT_EMOJI).unwrap().label, "reject");
+        assert!(record.option_for("maybe").is_none());
+        settle(&mut record, &PollOutcome::TimedOut, 2000);
+        assert!(!record.holds_work());
+        // Old records without the new fields read and write unchanged.
+        let json = serde_json::to_string(&record).unwrap();
+        assert!(!json.contains("no_reply_mode") && !json.contains("session_answer"));
     }
 }

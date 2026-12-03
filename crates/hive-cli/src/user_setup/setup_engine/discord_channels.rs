@@ -41,6 +41,8 @@ const REVIEW: &str = "discord-review";
 const USE_DEFAULT: &str = "default";
 const ENTER_ID: &str = "enter-id";
 const CONFIRM: &str = "confirm";
+/// The "When nobody answers" question (OV170-075).
+const NO_REPLY: &str = "discord-no-reply";
 
 /// The category a per-category channel question routes.
 pub(super) fn category(id: &str) -> Option<DiscordCategory> {
@@ -90,7 +92,7 @@ pub(super) fn settle(
     value: &Value,
 ) {
     match question.id.as_str() {
-        // Discord off: no channel ID or decision answerer may stay saved.
+        // Discord off: no channel ID, decision answerer or no-reply choice may stay saved.
         "discord-enabled" if value == &json!(false) => {
             drop_answer(answers, answered, "default_channel_id", DEFAULT);
             drop_answer(
@@ -98,6 +100,13 @@ pub(super) fn settle(
                 answered,
                 "allowed_user_ids",
                 super::discord_decision_user::ID,
+            );
+            drop_answer(answers, answered, "no_reply_mode", NO_REPLY);
+            drop_answer(
+                answers,
+                answered,
+                "decision_wait_seconds",
+                super::discord_decision_wait::ID,
             );
         }
         LAYOUT if value == &json!("single") => {}

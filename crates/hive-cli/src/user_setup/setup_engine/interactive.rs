@@ -1101,6 +1101,10 @@ impl Walk<'_> {
                 back,
                 terminal,
             )?
+        } else if question.id == super::discord_decision_wait::ID {
+            super::discord_decision_wait::ask(
+                self.store, progress, &question, step, back, terminal,
+            )?
         } else {
             ask_flow(self.store, progress, &question, step, back, terminal)?
         };
@@ -2193,7 +2197,7 @@ mod tests {
         progress.setup_mode = Some("custom".into());
         progress.selected_section = Some("notifications".into());
         let mut terminal = Terminal {
-            reader: Cursor::new(b"no\nyes\n1\n123456789012345678\n\n\n2\n1,5\n"),
+            reader: Cursor::new(b"no\nyes\n1\n123456789012345678\n\n\n\n\n2\n1,5\n"),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -2330,7 +2334,7 @@ mod tests {
         // fields.
         let (screen, answers) = decision_user(
             FAKE_BOT,
-            b"no\nyes\n1\n123456789012345678\n\n1\n1\n1\n",
+            b"no\nyes\n1\n123456789012345678\n\n1\n\n\n1\n1\n",
             InterfaceLanguage::Ko,
         );
         assert_eq!(
@@ -2347,6 +2351,87 @@ mod tests {
             answers["preference_decisions"]["/usage_guard/discord/allowed_user_ids"]["question_id"],
             "discord-decision-user"
         );
+        // Enter on the next two screens keeps the recommended choices (OV170-075).
+        assert_eq!(answers["usage_guard"]["discord"]["no_reply_mode"], "auto");
+        assert_eq!(
+            answers["usage_guard"]["discord"]["decision_wait_seconds"],
+            1800
+        );
+        assert_eq!(
+            answers["preference_decisions"]["/usage_guard/discord/no_reply_mode"]["origin"],
+            "accepted-default"
+        );
+    }
+
+    #[test]
+    fn no_reply_and_waiting_time_offer_their_choices_a_way_back_and_typed_minutes() {
+        // Popup no, Discord on, one channel by ID, confirm, skip the answerer; "When nobody
+        // answers": manual; "Waiting time": `<` back, independent; "Enter minutes", `<` back to
+        // the choices, "Enter minutes" again, a bad value, 90 minutes; privacy, fields.
+        let (screen, answers) = decision_user(
+            super::super::discord_decision_user::NO_TOKEN,
+            b"no\nyes\n1\n123456789012345678\n\n\n2\n<\n3\n5\n<\n5\n0\n90\n1\n1\n",
+            InterfaceLanguage::Ko,
+        );
+        let discord = &answers["usage_guard"]["discord"];
+        assert_eq!(discord["no_reply_mode"], "independent");
+        assert_eq!(discord["decision_wait_seconds"], 5400);
+        for (key, id) in [
+            ("/usage_guard/discord/no_reply_mode", "discord-no-reply"),
+            (
+                "/usage_guard/discord/decision_wait_seconds",
+                "discord-decision-wait",
+            ),
+        ] {
+            assert_eq!(answers["preference_decisions"][key]["question_id"], id);
+            assert_eq!(answers["preference_decisions"][key]["origin"], "explicit");
+        }
+        for text in [
+            "] 답이 없을 때",
+            "1. 자동(권장) (기본값)",
+            "2. 직접 승인",
+            "3. 독립 작업",
+            "4. 이전 질문으로 돌아가기 (<)",
+            "] 기다리는 시간",
+            "1. 30분 (기본값)",
+            "2. 1시간",
+            "3. 4시간",
+            "4. 24시간",
+            "5. 직접 입력(분)",
+            "6. 이전 질문으로 돌아가기 (<)",
+            "1부터 1440 사이",
+            "<. 이전 질문으로 돌아가기",
+        ] {
+            assert!(screen.contains(text), "{text}\n{screen}");
+        }
+        // Going back from the waiting time reopened "When nobody answers".
+        assert_eq!(screen.matches("] 답이 없을 때").count(), 2, "{screen}");
+        assert!(screen.contains("백그라운드 에이전트"), "{screen}");
+        // The pre-save summary shows both answers in words.
+        let mut terminal = Terminal {
+            reader: Cursor::new(Vec::new()),
+            writer: Vec::new(),
+            language: InterfaceLanguage::Ko,
+        };
+        display_preview(&answers, &mut terminal).unwrap();
+        let preview = String::from_utf8(terminal.writer).unwrap();
+        assert!(preview.contains("답이 없을 때"), "{preview}");
+        assert!(preview.contains("독립 작업"), "{preview}");
+        assert!(preview.contains("기다리는 시간"), "{preview}");
+        assert!(preview.contains("1시간 30분"), "{preview}");
+        // With Discord off neither question is asked nor saved.
+        let (screen, answers) = decision_user(
+            super::super::discord_decision_user::NO_TOKEN,
+            b"no\nno\n",
+            InterfaceLanguage::En,
+        );
+        assert!(!screen.contains("When nobody answers"), "{screen}");
+        assert!(answers["usage_guard"]["discord"]
+            .get("no_reply_mode")
+            .is_none());
+        assert!(answers["usage_guard"]["discord"]
+            .get("decision_wait_seconds")
+            .is_none());
     }
 
     #[test]
@@ -2355,7 +2440,7 @@ mod tests {
         // privacy and fields.
         let (screen, answers) = decision_user(
             super::super::discord_decision_user::NO_TOKEN,
-            b"no\nyes\n1\n123456789012345678\n\n<\n\n1\nabc\n111111111111111111, 222222222222222222\n1\n1\n",
+            b"no\nyes\n1\n123456789012345678\n\n<\n\n1\nabc\n111111111111111111, 222222222222222222\n\n\n1\n1\n",
             InterfaceLanguage::En,
         );
         assert_eq!(
@@ -2383,7 +2468,7 @@ mod tests {
         // Skipping saves nothing and still counts as answered.
         let (_, skipped) = decision_user(
             super::super::discord_decision_user::NO_TOKEN,
-            b"no\nyes\n1\n123456789012345678\n\n2\n1\n1\n",
+            b"no\nyes\n1\n123456789012345678\n\n2\n\n\n1\n1\n",
             InterfaceLanguage::En,
         );
         assert!(skipped["usage_guard"]["discord"]
@@ -2397,10 +2482,16 @@ mod tests {
     #[test]
     fn turning_discord_off_drops_the_saved_answerer() {
         let mut answers = json!({"usage_guard": {"discord": {
-            "enabled": true, "allowed_user_ids": [REGISTERED]}},
-            "preference_decisions": {"/usage_guard/discord/allowed_user_ids": {}}});
-        let mut answered =
-            std::collections::BTreeMap::from([("discord-decision-user".to_owned(), 1)]);
+            "enabled": true, "allowed_user_ids": [REGISTERED], "no_reply_mode": "manual",
+            "decision_wait_seconds": 3600}},
+            "preference_decisions": {"/usage_guard/discord/allowed_user_ids": {},
+                "/usage_guard/discord/no_reply_mode": {},
+                "/usage_guard/discord/decision_wait_seconds": {}}});
+        let mut answered = std::collections::BTreeMap::from([
+            ("discord-decision-user".to_owned(), 1),
+            ("discord-no-reply".to_owned(), 1),
+            ("discord-decision-wait".to_owned(), 1),
+        ]);
         let catalog = catalog().unwrap();
         let enabled = catalog
             .questions
@@ -2414,6 +2505,15 @@ mod tests {
         assert!(answers["preference_decisions"]
             .get("/usage_guard/discord/allowed_user_ids")
             .is_none());
+        for key in ["no_reply_mode", "decision_wait_seconds"] {
+            assert!(
+                answers["usage_guard"]["discord"].get(key).is_none(),
+                "{key}"
+            );
+            assert!(answers["preference_decisions"]
+                .get(format!("/usage_guard/discord/{key}"))
+                .is_none());
+        }
         assert!(answered.is_empty());
     }
 
@@ -2501,7 +2601,7 @@ mod tests {
             &mut progress,
             root.path(),
             five_channels,
-            "no\nyes\n1\n1\n\n\n1\n1\n",
+            "no\nyes\n1\n1\n\n\n\n\n1\n1\n",
         );
         save_transcript("single", &screen);
         assert!(screen.contains("1. #sessions (Home)"), "{screen}");
@@ -2529,7 +2629,7 @@ mod tests {
             &mut progress,
             root.path(),
             five_channels,
-            "no\nyes\n2\n1\n3\n\n\n\n\n\n1\n1\n",
+            "no\nyes\n2\n1\n3\n\n\n\n\n\n\n\n1\n1\n",
         );
         save_transcript("split-maintainer", &screen);
         assert!(
@@ -2603,7 +2703,7 @@ mod tests {
                 &mut progress,
                 root.path(),
                 five_channels,
-                &format!("no\nyes\n2\n1\n{picks}\n\n1\n1\n"),
+                &format!("no\nyes\n2\n1\n{picks}\n\n\n\n1\n1\n"),
             );
             save_transcript(name, &screen);
             assert!(screen.contains(summary), "{screen}");
@@ -2629,7 +2729,7 @@ mod tests {
             &mut progress,
             root.path(),
             unreachable_discord,
-            "no\nyes\n2\n100000000000000001\n2\n200000000000000002\n\n\n\n\n\n1\n1\n",
+            "no\nyes\n2\n100000000000000001\n2\n200000000000000002\n\n\n\n\n\n\n\n1\n1\n",
         );
         save_transcript("fallback", &screen);
         assert_eq!(
@@ -2666,7 +2766,7 @@ mod tests {
             &mut progress,
             root.path(),
             five_channels,
-            "no\nyes\n2\n1\n3\n\n\n\n2\n1\n\n\n\n1\n1\n",
+            "no\nyes\n2\n1\n3\n\n\n\n2\n1\n\n\n\n\n\n1\n1\n",
         );
         save_transcript("summary-back", &screen);
         assert_eq!(
@@ -2708,7 +2808,7 @@ mod tests {
             &mut progress,
             root.path(),
             five_channels,
-            "no\nyes\n1\n2\n<\n1\n\n\n1\n1\n",
+            "no\nyes\n1\n2\n<\n1\n\n\n\n\n1\n1\n",
         );
         save_transcript("back-default", &screen);
         assert_eq!(
@@ -2738,7 +2838,7 @@ mod tests {
             &mut progress,
             root.path(),
             five_channels,
-            "no\nyes\n2\n1\n<\n<\n1\n\n\n<\n2\n2\n\n3\n\n\n\n\n\n1\n1\n",
+            "no\nyes\n2\n1\n<\n<\n1\n\n\n<\n2\n2\n\n3\n\n\n\n\n\n\n\n1\n1\n",
         );
         save_transcript("back-layout", &screen);
         assert_eq!(
@@ -2774,7 +2874,7 @@ mod tests {
             &mut progress,
             root.path(),
             five_channels,
-            "no\nyes\n1\n6\n<\n1\n\n\n1\n1\n",
+            "no\nyes\n1\n6\n<\n1\n\n\n\n\n1\n1\n",
         );
         assert_eq!(
             screen
@@ -2829,7 +2929,7 @@ mod tests {
         options.discord_channels = five_channels;
         // On resume only unanswered questions are asked; `<` still reaches the one before.
         let mut terminal = Terminal {
-            reader: Cursor::new(b"no\n<\nyes\nyes\n1\n1\n\n\n1\n1\n".to_vec()),
+            reader: Cursor::new(b"no\n<\nyes\nyes\n1\n1\n\n\n\n\n1\n1\n".to_vec()),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };

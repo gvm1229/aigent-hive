@@ -449,6 +449,19 @@
                 "type": "string",
                 "pattern": "^[0-9]{17,20}$"
               }
+            },
+            "no_reply_mode": {
+              "type": "string",
+              "enum": [
+                "auto",
+                "manual",
+                "independent"
+              ]
+            },
+            "decision_wait_seconds": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 86400
             }
           },
           "allOf": [
@@ -483,6 +496,20 @@
                     "not": {
                       "required": [
                         "allowed_user_ids"
+                      ]
+                    }
+                  },
+                  {
+                    "not": {
+                      "required": [
+                        "no_reply_mode"
+                      ]
+                    }
+                  },
+                  {
+                    "not": {
+                      "required": [
+                        "decision_wait_seconds"
                       ]
                     }
                   }
@@ -801,6 +828,19 @@
                 "type": "string",
                 "pattern": "^[0-9]{17,20}$"
               }
+            },
+            "no_reply_mode": {
+              "type": "string",
+              "enum": [
+                "auto",
+                "manual",
+                "independent"
+              ]
+            },
+            "decision_wait_seconds": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 86400
             }
           },
           "allOf": [
@@ -835,6 +875,20 @@
                     "not": {
                       "required": [
                         "allowed_user_ids"
+                      ]
+                    }
+                  },
+                  {
+                    "not": {
+                      "required": [
+                        "no_reply_mode"
+                      ]
+                    }
+                  },
+                  {
+                    "not": {
+                      "required": [
+                        "decision_wait_seconds"
                       ]
                     }
                   }

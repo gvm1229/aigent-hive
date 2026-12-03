@@ -10,10 +10,10 @@ tags: [bootstrap, communication, onboarding]
 aliases: ["User contexts", "User profile"]
 sources:
   - "repo:README.md#sha256:1931d6cd4aa432347e6b08d9caed505ee5a0c684398a08e4f9c710ed514e79d0"
-  - "repo:crates/hive-cli/src/user_setup.rs#sha256:8d9743d678373e356ad8776344ca95e276351460ff1d56b3cae9434d333b22e1"
+  - "repo:crates/hive-cli/src/user_setup.rs#sha256:cfb48595f1091768dbf5bb987799556fe88885eabe5c0ffc3822379ce52cbd15"
   - "repo:harness/skills/user-setup/SKILL.md#sha256:005f05fa4631834f57fd4e8524e51a839d030e88ad1cf193c831a176fce03848"
   - "repo:harness/user-setup/catalog.yml#sha256:e1827279bb1021ca44a14d543d733b142be8c3a11462893a10405f0d683cf7f0"
-  - "repo:schemas/user-setup.schema.json#sha256:bde0e77e75402463c5ffe5f90f54f2a25c71ddbcabc06184089501ea5033f2db"
+  - "repo:schemas/user-setup.schema.json#sha256:4512fd486cee98122ad6f539fd670f5a29c5aa0dd0f8a7824ab24e138a1b3404"
 links: [global-onboarding, language-consistency]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active

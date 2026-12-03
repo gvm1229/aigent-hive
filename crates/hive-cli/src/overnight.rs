@@ -1,7 +1,8 @@
 //! `hive loop start|status|record|stop`: overnight loop records inside the pinned project.
 //!
 //! Hive prepares records and host continuation guidance only. It never launches a host or
-//! worker process, never waits and never calls a provider: Claude continues with its official
+//! worker process, never calls a provider and never waits, except `hive loop wait`, a model-free
+//! poll of one decision message (OV170-075): Claude continues with its official
 //! `/loop` or scheduled tasks inside the interactive host, and Codex runs as an official
 //! non-interactive worker through a host-owned handler. Antigravity and Gemini are never
 //! loop workers (Google's Antigravity terms). Each exit writes a morning report.
@@ -42,6 +43,8 @@ USAGE:
     hive loop stop --loop <id> [--cancel-receipt <host-receipt.json>] --target <dir> [--output json]
     hive loop ask --loop <id> --decision <id> --target <dir> [--output json]
     hive loop answer --loop <id> --decision <id> --target <dir> [--output json]
+    hive loop wait --loop <id> --decision <id> [--interval <seconds>] --target <dir> [--output json]
+    hive loop resume --loop <id> --decision <id> --choice <label-or-emoji> --target <dir> [--output json]
 
 scorecard.json holds {\"scorecard\":{\"items\":[...]},\"budget\":{...},\"decision_points\":[...]}.
 An event is one host report: continued, planned, receipt, receipt-missing, checked, critiqued,
@@ -61,6 +64,22 @@ ask reports channel-not-configured and never calls Discord.
 decision_channel.allowed_user_ids is optional too: without it, the people saved by
 hive discord register answer; with nobody saved, ask reports users-not-configured and
 never calls Discord.
+
+No answer in time (saved in setup as usage_guard.discord.no_reply_mode):
+  auto (default)  the agent that starts the loop chooses per loop with
+                  decision_channel.on_timeout: \"pause\" for important or irreversible
+                  decisions, \"independent-work\" otherwise (absent = independent-work).
+  manual          every request pauses: from ask until the answer, hold all work, start
+                  no background agents and run hive loop wait.
+  independent     every request keeps working on items that do not need the answer.
+While a \"pause\" request waits (manual, or auto with on_timeout \"pause\"), ask returns
+hold_work: true and record refuses continued, planned and critiqued events with
+hive.loop-decision-holding. wait polls only that message every --interval seconds
+(default 30, 10 to 300) with no model call and ends at the answer or the deadline.
+A loop paused by the deadline ignores later reactions; when the person answers in the AI
+agent session, resume records that answer and runs the loop again.
+decision_channel.timeout_seconds is optional: without it the saved decision_wait_seconds
+applies, else 1800; the saved value is the maximum, so a longer loop value is cut to it.
 A provider with overnight = \"deny\" in roster.toml [providers.<name>] gets no loop work.
 ";
 
@@ -104,7 +123,7 @@ fn now() -> u64 {
 pub(crate) fn handles(arguments: &[String]) -> bool {
     matches!(
         arguments.first().map(String::as_str),
-        Some("start" | "status" | "record" | "stop" | "ask" | "answer")
+        Some("start" | "status" | "record" | "stop" | "ask" | "answer" | "wait" | "resume")
     )
 }
 
@@ -114,7 +133,14 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let (value, code) = match execute(arguments) {
-        Ok(value) => (value, ExitCode::SUCCESS),
+        Ok(value) => {
+            // A refusal or an unreachable Discord reports its own non-zero exit code.
+            let code = value["exit_code"]
+                .as_u64()
+                .and_then(|code| u8::try_from(code).ok())
+                .unwrap_or(0);
+            (value, ExitCode::from(code))
+        }
         Err(message) => (
             json!({"schema_version":1,"action":"OvernightLoop","status":"error","exit_code":2,
                    "code":"hive.loop-invalid-input","message":message}),
@@ -141,6 +167,8 @@ fn execute(arguments: &[String]) -> Result<Value, String> {
             "--cancel-receipt",
             "--user-root",
             "--decision",
+            "--interval",
+            "--choice",
         ],
     )
     .map_err(|error| error.message().to_owned())?;
@@ -155,7 +183,11 @@ fn execute(arguments: &[String]) -> Result<Value, String> {
         "stop" => stop(&target, &options),
         "ask" => decision::ask(&target, &options),
         "answer" => decision::answer(&target, &options),
-        _ => Err("loop requires start, status, record, stop, ask or answer".to_owned()),
+        "wait" => decision::wait(&target, &options),
+        "resume" => decision::resume(&target, &options),
+        _ => {
+            Err("loop requires start, status, record, stop, ask, answer, wait or resume".to_owned())
+        }
     }
 }
 
@@ -436,6 +468,16 @@ fn record(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, Stri
     } else {
         let mut event: LoopEvent =
             serde_json::from_value(raw).map_err(|error| format!("invalid event: {error}"))?;
+        // OV170-075: while a "pause" decision request waits, no new work starts. Receipts and
+        // checks for work already in flight, the judge and a cancel still record.
+        if matches!(
+            event,
+            LoopEvent::Continued { .. } | LoopEvent::Planned { .. } | LoopEvent::Critiqued { .. }
+        ) {
+            if let Some(holding) = decision::holding(target, &run, &input) {
+                return Ok(decision::holding_refusal(&holding));
+            }
+        }
         // OV170-005: a provider with overnight = "deny" gets no iteration and no critique.
         let provider = match &event {
             LoopEvent::Continued { worker, .. } => Some(*worker),
