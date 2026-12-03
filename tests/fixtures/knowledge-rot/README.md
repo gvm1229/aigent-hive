@@ -3,7 +3,7 @@
 OV170-076 S1의 고정 자료. 실행기는 `scripts/benchmark-knowledge-rot.py`, 설계는 [`docs/research/overhaul/OV170-076.md`](../../../docs/research/overhaul/OV170-076.md) 6절.
 
 - 모든 사실은 가상의 노트 앱 "Lumen"에 관한 지어낸 내용. 실제 사용자 저장소의 claim을 복사하지 않음
-- 자료 지문: `sha256:b57f9f44e94b9b456f67974ad5755a2da69c9c6ea9eef555f10d664b1adbb8a3`
+- 자료 지문: `sha256:54d19158e143fd418632f8b55e0bb4dd2572e727f9a821d098ce6d840e712238`
 - 지문 범위: `events.jsonl`, `queries.jsonl`, `project/` 아래 모든 파일(경로와 내용, 줄 끝 CRLF는 LF로 바꿔 계산). 이 README는 제외
 - 자료를 고치면 `python scripts/benchmark-knowledge-rot.py --check-fixtures`가 새 지문을 알려 줌. 이 README의 지문도 함께 갱신
 

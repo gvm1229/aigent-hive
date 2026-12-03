@@ -70,7 +70,9 @@ def fixture_digest(fixture: Path) -> str:
     """Digest the answer key, events and fake project; line endings are normalized."""
     digest = hashlib.sha256()
     files = [fixture / "events.jsonl", fixture / "queries.jsonl"]
-    files += sorted(path for path in (fixture / "project").rglob("*") if path.is_file())
+    # Sort by the POSIX string: Path ordering ignores case on Windows but not elsewhere.
+    files += sorted((path for path in (fixture / "project").rglob("*") if path.is_file()),
+                    key=lambda path: path.relative_to(fixture).as_posix())
     for path in files:
         digest.update(path.relative_to(fixture).as_posix().encode("utf-8"))
         digest.update(b"\0")

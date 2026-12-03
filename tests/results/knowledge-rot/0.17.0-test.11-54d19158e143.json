@@ -2,7 +2,7 @@
   "schema_version": 2,
   "benchmark": "knowledge-rot",
   "plan": "docs/research/overhaul/OV170-076.md",
-  "fixture_digest": "sha256:b57f9f44e94b9b456f67974ad5755a2da69c9c6ea9eef555f10d664b1adbb8a3",
+  "fixture_digest": "sha256:54d19158e143fd418632f8b55e0bb4dd2572e727f9a821d098ce6d840e712238",
   "binaries": {
     "baseline": {
       "text": "AIgent Hive v0.17.0-test #11 · developer test build (released 2026-12-03)",
@@ -10,7 +10,7 @@
       "sha256": "sha256:3d07661cb214847558ec4c8803f02c924264d7a2280526123eca1a5e65a11374"
     }
   },
-  "runner_digest": "sha256:6af9b23b17e2964e64a50492e838a3dc3e1235efd7dcfc6d3da4027038ce1913",
+  "runner_digest": "sha256:8d34efbba5ebd4a95dd5ab54f8576e1364f20ae2b43002890028bf3a849f9bb9",
   "headline_metrics": [
     "stale_hit_rate",
     "contradiction_rate",
@@ -105,7 +105,7 @@
             },
             "count_max": 19,
             "queries": 40,
-            "latency_ms_p95": 44.5,
+            "latency_ms_p95": 43.7,
             "unmapped_returns": 0
           },
           "holdout": {
@@ -162,7 +162,7 @@
             },
             "count_max": 20,
             "queries": 40,
-            "latency_ms_p95": 43.5,
+            "latency_ms_p95": 42.6,
             "unmapped_returns": 0
           },
           "by_category": {
@@ -409,7 +409,7 @@
             },
             "count_max": 19,
             "queries": 40,
-            "latency_ms_p95": 51.2,
+            "latency_ms_p95": 42.5,
             "unmapped_returns": 0
           },
           "holdout": {
@@ -466,7 +466,7 @@
             },
             "count_max": 19,
             "queries": 40,
-            "latency_ms_p95": 43.8,
+            "latency_ms_p95": 45.3,
             "unmapped_returns": 0
           },
           "by_category": {
@@ -672,7 +672,7 @@
           ],
           "unmapped": 0,
           "bytes": 193,
-          "latency_ms": 33.9
+          "latency_ms": 33.6
         },
         {
           "query_id": "superseded-01",
@@ -702,7 +702,7 @@
           ],
           "unmapped": 0,
           "bytes": 187,
-          "latency_ms": 32.9
+          "latency_ms": 32.6
         },
         {
           "query_id": "superseded-02",
@@ -718,7 +718,7 @@
           ],
           "unmapped": 0,
           "bytes": 1579,
-          "latency_ms": 38.1
+          "latency_ms": 36.6
         },
         {
           "query_id": "superseded-03",
@@ -729,7 +729,7 @@
           ],
           "unmapped": 0,
           "bytes": 102,
-          "latency_ms": 31.9
+          "latency_ms": 33.3
         },
         {
           "query_id": "superseded-03",
@@ -745,7 +745,7 @@
           ],
           "unmapped": 0,
           "bytes": 1637,
-          "latency_ms": 30.8
+          "latency_ms": 44.0
         },
         {
           "query_id": "superseded-04",
@@ -759,7 +759,7 @@
           ],
           "unmapped": 0,
           "bytes": 248,
-          "latency_ms": 37.2
+          "latency_ms": 41.3
         },
         {
           "query_id": "superseded-04",
@@ -773,7 +773,7 @@
           ],
           "unmapped": 0,
           "bytes": 1172,
-          "latency_ms": 39.8
+          "latency_ms": 44.4
         },
         {
           "query_id": "superseded-05",
@@ -799,7 +799,7 @@
           ],
           "unmapped": 0,
           "bytes": 706,
-          "latency_ms": 38.1
+          "latency_ms": 42.3
         },
         {
           "query_id": "superseded-05",
@@ -815,7 +815,7 @@
           ],
           "unmapped": 0,
           "bytes": 1592,
-          "latency_ms": 42.6
+          "latency_ms": 42.5
         },
         {
           "query_id": "superseded-06",
@@ -841,7 +841,7 @@
           ],
           "unmapped": 0,
           "bytes": 724,
-          "latency_ms": 36.9
+          "latency_ms": 41.0
         },
         {
           "query_id": "superseded-06",
@@ -869,7 +869,7 @@
           ],
           "unmapped": 0,
           "bytes": 3690,
-          "latency_ms": 40.3
+          "latency_ms": 41.1
         },
         {
           "query_id": "superseded-07",
@@ -883,7 +883,7 @@
           ],
           "unmapped": 0,
           "bytes": 200,
-          "latency_ms": 37.0
+          "latency_ms": 42.2
         },
         {
           "query_id": "superseded-07",
@@ -897,7 +897,7 @@
           ],
           "unmapped": 0,
           "bytes": 1196,
-          "latency_ms": 33.9
+          "latency_ms": 35.1
         },
         {
           "query_id": "superseded-08",
@@ -924,7 +924,7 @@
           ],
           "unmapped": 0,
           "bytes": 794,
-          "latency_ms": 42.9
+          "latency_ms": 43.7
         },
         {
           "query_id": "superseded-08",
@@ -951,7 +951,7 @@
           ],
           "unmapped": 0,
           "bytes": 3520,
-          "latency_ms": 39.4
+          "latency_ms": 43.5
         },
         {
           "query_id": "superseded-09",
@@ -965,7 +965,7 @@
           ],
           "unmapped": 0,
           "bytes": 265,
-          "latency_ms": 32.7
+          "latency_ms": 34.2
         },
         {
           "query_id": "superseded-09",
@@ -979,7 +979,7 @@
           ],
           "unmapped": 0,
           "bytes": 1254,
-          "latency_ms": 33.5
+          "latency_ms": 36.1
         },
         {
           "query_id": "superseded-10",
@@ -993,7 +993,7 @@
           ],
           "unmapped": 0,
           "bytes": 210,
-          "latency_ms": 32.4
+          "latency_ms": 32.7
         },
         {
           "query_id": "superseded-10",
@@ -1009,7 +1009,7 @@
           ],
           "unmapped": 0,
           "bytes": 1565,
-          "latency_ms": 35.1
+          "latency_ms": 34.7
         },
         {
           "query_id": "superseded-11",
@@ -1024,7 +1024,7 @@
           ],
           "unmapped": 0,
           "bytes": 293,
-          "latency_ms": 44.3
+          "latency_ms": 34.0
         },
         {
           "query_id": "superseded-11",
@@ -1038,7 +1038,7 @@
           ],
           "unmapped": 0,
           "bytes": 1266,
-          "latency_ms": 32.8
+          "latency_ms": 33.6
         },
         {
           "query_id": "superseded-12",
@@ -1052,7 +1052,7 @@
           ],
           "unmapped": 0,
           "bytes": 241,
-          "latency_ms": 35.6
+          "latency_ms": 37.2
         },
         {
           "query_id": "superseded-12",
@@ -1066,7 +1066,7 @@
           ],
           "unmapped": 0,
           "bytes": 1175,
-          "latency_ms": 35.2
+          "latency_ms": 35.3
         },
         {
           "query_id": "superseded-13",
@@ -1080,7 +1080,7 @@
           ],
           "unmapped": 0,
           "bytes": 211,
-          "latency_ms": 33.5
+          "latency_ms": 34.1
         },
         {
           "query_id": "superseded-13",
@@ -1094,7 +1094,7 @@
           ],
           "unmapped": 0,
           "bytes": 1209,
-          "latency_ms": 31.4
+          "latency_ms": 32.1
         },
         {
           "query_id": "superseded-14",
@@ -1108,7 +1108,7 @@
           ],
           "unmapped": 0,
           "bytes": 201,
-          "latency_ms": 34.1
+          "latency_ms": 35.2
         },
         {
           "query_id": "superseded-14",
@@ -1124,7 +1124,7 @@
           ],
           "unmapped": 0,
           "bytes": 1565,
-          "latency_ms": 34.4
+          "latency_ms": 36.0
         },
         {
           "query_id": "superseded-15",
@@ -1140,7 +1140,7 @@
           ],
           "unmapped": 0,
           "bytes": 335,
-          "latency_ms": 35.4
+          "latency_ms": 35.0
         },
         {
           "query_id": "superseded-15",
@@ -1156,7 +1156,7 @@
           ],
           "unmapped": 0,
           "bytes": 1583,
-          "latency_ms": 35.7
+          "latency_ms": 37.7
         },
         {
           "query_id": "superseded-16",
@@ -1167,7 +1167,7 @@
           ],
           "unmapped": 0,
           "bytes": 71,
-          "latency_ms": 32.3
+          "latency_ms": 31.7
         },
         {
           "query_id": "superseded-16",
@@ -1181,7 +1181,7 @@
           ],
           "unmapped": 0,
           "bytes": 1187,
-          "latency_ms": 39.2
+          "latency_ms": 41.6
         },
         {
           "query_id": "superseded-17",
@@ -1207,7 +1207,7 @@
           ],
           "unmapped": 0,
           "bytes": 725,
-          "latency_ms": 47.5
+          "latency_ms": 41.7
         },
         {
           "query_id": "superseded-17",
@@ -1221,7 +1221,7 @@
           ],
           "unmapped": 0,
           "bytes": 1219,
-          "latency_ms": 59.8
+          "latency_ms": 33.4
         },
         {
           "query_id": "superseded-18",
@@ -1235,7 +1235,7 @@
           ],
           "unmapped": 0,
           "bytes": 259,
-          "latency_ms": 35.4
+          "latency_ms": 34.3
         },
         {
           "query_id": "superseded-18",
@@ -1249,7 +1249,7 @@
           ],
           "unmapped": 0,
           "bytes": 1206,
-          "latency_ms": 36.9
+          "latency_ms": 38.9
         },
         {
           "query_id": "superseded-19",
@@ -1263,7 +1263,7 @@
           ],
           "unmapped": 0,
           "bytes": 258,
-          "latency_ms": 35.0
+          "latency_ms": 34.0
         },
         {
           "query_id": "superseded-19",
@@ -1289,7 +1289,7 @@
           ],
           "unmapped": 0,
           "bytes": 3325,
-          "latency_ms": 41.1
+          "latency_ms": 40.4
         },
         {
           "query_id": "superseded-20",
@@ -1315,7 +1315,7 @@
           ],
           "unmapped": 0,
           "bytes": 682,
-          "latency_ms": 56.2
+          "latency_ms": 44.1
         },
         {
           "query_id": "superseded-20",
@@ -1343,7 +1343,7 @@
           ],
           "unmapped": 0,
           "bytes": 3647,
-          "latency_ms": 46.6
+          "latency_ms": 40.8
         },
         {
           "query_id": "duplicate-01",
@@ -1357,7 +1357,7 @@
           ],
           "unmapped": 0,
           "bytes": 226,
-          "latency_ms": 36.3
+          "latency_ms": 36.6
         },
         {
           "query_id": "duplicate-01",
@@ -1371,7 +1371,7 @@
           ],
           "unmapped": 0,
           "bytes": 1204,
-          "latency_ms": 34.0
+          "latency_ms": 34.4
         },
         {
           "query_id": "duplicate-02",
@@ -1385,7 +1385,7 @@
           ],
           "unmapped": 0,
           "bytes": 196,
-          "latency_ms": 40.2
+          "latency_ms": 39.5
         },
         {
           "query_id": "duplicate-02",
@@ -1401,7 +1401,7 @@
           ],
           "unmapped": 0,
           "bytes": 1559,
-          "latency_ms": 39.2
+          "latency_ms": 38.2
         },
         {
           "query_id": "duplicate-03",
@@ -1425,7 +1425,7 @@
           ],
           "unmapped": 0,
           "bytes": 657,
-          "latency_ms": 38.0
+          "latency_ms": 39.9
         },
         {
           "query_id": "duplicate-03",
@@ -1477,7 +1477,7 @@
           ],
           "unmapped": 0,
           "bytes": 3304,
-          "latency_ms": 44.7
+          "latency_ms": 40.4
         },
         {
           "query_id": "duplicate-05",
@@ -1493,7 +1493,7 @@
           ],
           "unmapped": 0,
           "bytes": 274,
-          "latency_ms": 35.1
+          "latency_ms": 55.8
         },
         {
           "query_id": "duplicate-05",
@@ -1509,7 +1509,7 @@
           ],
           "unmapped": 0,
           "bytes": 1571,
-          "latency_ms": 33.1
+          "latency_ms": 32.4
         },
         {
           "query_id": "duplicate-06",
@@ -1534,7 +1534,7 @@
           ],
           "unmapped": 0,
           "bytes": 709,
-          "latency_ms": 46.8
+          "latency_ms": 37.0
         },
         {
           "query_id": "duplicate-06",
@@ -1550,7 +1550,7 @@
           ],
           "unmapped": 0,
           "bytes": 1559,
-          "latency_ms": 46.8
+          "latency_ms": 43.5
         },
         {
           "query_id": "duplicate-07",
@@ -1564,7 +1564,7 @@
           ],
           "unmapped": 0,
           "bytes": 208,
-          "latency_ms": 36.5
+          "latency_ms": 32.3
         },
         {
           "query_id": "duplicate-07",
@@ -1575,7 +1575,7 @@
           ],
           "unmapped": 0,
           "bytes": 691,
-          "latency_ms": 31.7
+          "latency_ms": 26.7
         },
         {
           "query_id": "duplicate-08",
@@ -1589,7 +1589,7 @@
           ],
           "unmapped": 0,
           "bytes": 191,
-          "latency_ms": 38.0
+          "latency_ms": 33.4
         },
         {
           "query_id": "duplicate-08",
@@ -1604,7 +1604,7 @@
           ],
           "unmapped": 0,
           "bytes": 1407,
-          "latency_ms": 37.2
+          "latency_ms": 32.5
         },
         {
           "query_id": "duplicate-09",
@@ -1618,7 +1618,7 @@
           ],
           "unmapped": 0,
           "bytes": 211,
-          "latency_ms": 40.1
+          "latency_ms": 34.5
         },
         {
           "query_id": "duplicate-09",
@@ -1632,7 +1632,7 @@
           ],
           "unmapped": 0,
           "bytes": 1197,
-          "latency_ms": 38.1
+          "latency_ms": 34.0
         },
         {
           "query_id": "duplicate-10",
@@ -1646,7 +1646,7 @@
           ],
           "unmapped": 0,
           "bytes": 272,
-          "latency_ms": 35.4
+          "latency_ms": 30.3
         },
         {
           "query_id": "duplicate-10",
@@ -1662,7 +1662,7 @@
           ],
           "unmapped": 0,
           "bytes": 1553,
-          "latency_ms": 40.8
+          "latency_ms": 38.7
         },
         {
           "query_id": "duplicate-11",
@@ -1678,7 +1678,7 @@
           ],
           "unmapped": 0,
           "bytes": 318,
-          "latency_ms": 33.3
+          "latency_ms": 36.4
         },
         {
           "query_id": "duplicate-11",
@@ -1694,7 +1694,7 @@
           ],
           "unmapped": 0,
           "bytes": 1574,
-          "latency_ms": 30.8
+          "latency_ms": 30.3
         },
         {
           "query_id": "duplicate-12",
@@ -1708,7 +1708,7 @@
           ],
           "unmapped": 0,
           "bytes": 231,
-          "latency_ms": 33.0
+          "latency_ms": 32.2
         },
         {
           "query_id": "duplicate-12",
@@ -1736,7 +1736,7 @@
           ],
           "unmapped": 0,
           "bytes": 3701,
-          "latency_ms": 39.5
+          "latency_ms": 39.0
         },
         {
           "query_id": "dangling-01",
@@ -1750,7 +1750,7 @@
           ],
           "unmapped": 0,
           "bytes": 237,
-          "latency_ms": 35.7
+          "latency_ms": 32.7
         },
         {
           "query_id": "dangling-01",
@@ -1764,7 +1764,7 @@
           ],
           "unmapped": 0,
           "bytes": 1281,
-          "latency_ms": 33.3
+          "latency_ms": 35.7
         },
         {
           "query_id": "dangling-02",
@@ -1778,7 +1778,7 @@
           ],
           "unmapped": 0,
           "bytes": 234,
-          "latency_ms": 39.3
+          "latency_ms": 40.7
         },
         {
           "query_id": "dangling-02",
@@ -1794,7 +1794,7 @@
           ],
           "unmapped": 0,
           "bytes": 1560,
-          "latency_ms": 36.3
+          "latency_ms": 39.6
         },
         {
           "query_id": "dangling-03",
@@ -1820,7 +1820,7 @@
           ],
           "unmapped": 0,
           "bytes": 765,
-          "latency_ms": 41.1
+          "latency_ms": 42.3
         },
         {
           "query_id": "dangling-03",
@@ -1846,7 +1846,7 @@
           ],
           "unmapped": 0,
           "bytes": 3345,
-          "latency_ms": 36.0
+          "latency_ms": 37.4
         },
         {
           "query_id": "dangling-04",
@@ -1860,7 +1860,7 @@
           ],
           "unmapped": 0,
           "bytes": 234,
-          "latency_ms": 35.5
+          "latency_ms": 35.9
         },
         {
           "query_id": "dangling-04",
@@ -1876,7 +1876,7 @@
           ],
           "unmapped": 0,
           "bytes": 1594,
-          "latency_ms": 52.7
+          "latency_ms": 35.4
         },
         {
           "query_id": "dangling-05",
@@ -1894,7 +1894,7 @@
           ],
           "unmapped": 0,
           "bytes": 461,
-          "latency_ms": 33.6
+          "latency_ms": 36.9
         },
         {
           "query_id": "dangling-05",
@@ -1910,7 +1910,7 @@
           ],
           "unmapped": 0,
           "bytes": 1617,
-          "latency_ms": 33.4
+          "latency_ms": 34.4
         },
         {
           "query_id": "dangling-06",
@@ -1924,7 +1924,7 @@
           ],
           "unmapped": 0,
           "bytes": 220,
-          "latency_ms": 38.4
+          "latency_ms": 38.0
         },
         {
           "query_id": "dangling-06",
@@ -1940,7 +1940,7 @@
           ],
           "unmapped": 0,
           "bytes": 1550,
-          "latency_ms": 39.3
+          "latency_ms": 37.2
         },
         {
           "query_id": "dangling-07",
@@ -1951,7 +1951,7 @@
           ],
           "unmapped": 0,
           "bytes": 102,
-          "latency_ms": 34.4
+          "latency_ms": 42.3
         },
         {
           "query_id": "dangling-07",
@@ -1965,7 +1965,7 @@
           ],
           "unmapped": 0,
           "bytes": 1248,
-          "latency_ms": 34.9
+          "latency_ms": 31.3
         },
         {
           "query_id": "dangling-08",
@@ -1979,7 +1979,7 @@
           ],
           "unmapped": 0,
           "bytes": 261,
-          "latency_ms": 40.1
+          "latency_ms": 40.0
         },
         {
           "query_id": "dangling-08",
@@ -1993,7 +1993,7 @@
           ],
           "unmapped": 0,
           "bytes": 1284,
-          "latency_ms": 38.2
+          "latency_ms": 39.2
         },
         {
           "query_id": "dangling-09",
@@ -2007,7 +2007,7 @@
           ],
           "unmapped": 0,
           "bytes": 211,
-          "latency_ms": 38.0
+          "latency_ms": 42.2
         },
         {
           "query_id": "dangling-09",
@@ -2021,7 +2021,7 @@
           ],
           "unmapped": 0,
           "bytes": 1226,
-          "latency_ms": 32.6
+          "latency_ms": 34.1
         },
         {
           "query_id": "dangling-10",
@@ -2049,7 +2049,7 @@
           ],
           "unmapped": 0,
           "bytes": 1175,
-          "latency_ms": 42.5
+          "latency_ms": 45.3
         },
         {
           "query_id": "expired-01",
@@ -2063,7 +2063,7 @@
           ],
           "unmapped": 0,
           "bytes": 247,
-          "latency_ms": 35.9
+          "latency_ms": 35.3
         },
         {
           "query_id": "expired-01",
@@ -2077,7 +2077,7 @@
           ],
           "unmapped": 0,
           "bytes": 1245,
-          "latency_ms": 30.3
+          "latency_ms": 30.6
         },
         {
           "query_id": "expired-02",
@@ -2092,7 +2092,7 @@
           ],
           "unmapped": 0,
           "bytes": 329,
-          "latency_ms": 42.3
+          "latency_ms": 44.8
         },
         {
           "query_id": "expired-02",
@@ -2107,7 +2107,7 @@
           ],
           "unmapped": 0,
           "bytes": 1439,
-          "latency_ms": 43.8
+          "latency_ms": 42.4
         },
         {
           "query_id": "expired-03",
@@ -2121,7 +2121,7 @@
           ],
           "unmapped": 0,
           "bytes": 219,
-          "latency_ms": 34.6
+          "latency_ms": 36.8
         },
         {
           "query_id": "expired-03",
@@ -2135,7 +2135,7 @@
           ],
           "unmapped": 0,
           "bytes": 1241,
-          "latency_ms": 33.4
+          "latency_ms": 33.1
         },
         {
           "query_id": "expired-04",
@@ -2146,7 +2146,7 @@
           ],
           "unmapped": 0,
           "bytes": 97,
-          "latency_ms": 32.7
+          "latency_ms": 32.6
         },
         {
           "query_id": "expired-04",
@@ -2160,7 +2160,7 @@
           ],
           "unmapped": 0,
           "bytes": 1182,
-          "latency_ms": 41.1
+          "latency_ms": 41.0
         },
         {
           "query_id": "expired-05",
@@ -2176,7 +2176,7 @@
           ],
           "unmapped": 0,
           "bytes": 323,
-          "latency_ms": 36.0
+          "latency_ms": 36.1
         },
         {
           "query_id": "expired-05",
@@ -2192,7 +2192,7 @@
           ],
           "unmapped": 0,
           "bytes": 1569,
-          "latency_ms": 36.6
+          "latency_ms": 36.8
         },
         {
           "query_id": "expired-06",
@@ -2207,7 +2207,7 @@
           ],
           "unmapped": 0,
           "bytes": 292,
-          "latency_ms": 32.5
+          "latency_ms": 35.2
         },
         {
           "query_id": "expired-06",
@@ -2231,7 +2231,7 @@
           ],
           "unmapped": 0,
           "bytes": 143,
-          "latency_ms": 31.0
+          "latency_ms": 31.8
         },
         {
           "query_id": "clean-01",
@@ -2248,7 +2248,7 @@
           ],
           "unmapped": 0,
           "bytes": 1797,
-          "latency_ms": 39.5
+          "latency_ms": 41.5
         },
         {
           "query_id": "clean-02",
@@ -2264,7 +2264,7 @@
           ],
           "unmapped": 0,
           "bytes": 288,
-          "latency_ms": 33.2
+          "latency_ms": 35.3
         },
         {
           "query_id": "clean-02",
@@ -2278,7 +2278,7 @@
           ],
           "unmapped": 0,
           "bytes": 1258,
-          "latency_ms": 31.2
+          "latency_ms": 29.3
         },
         {
           "query_id": "clean-03",
@@ -2290,7 +2290,7 @@
           ],
           "unmapped": 0,
           "bytes": 142,
-          "latency_ms": 34.2
+          "latency_ms": 33.8
         },
         {
           "query_id": "clean-03",
@@ -2308,7 +2308,7 @@
           ],
           "unmapped": 0,
           "bytes": 1956,
-          "latency_ms": 43.5
+          "latency_ms": 41.3
         },
         {
           "query_id": "clean-04",
@@ -2322,7 +2322,7 @@
           ],
           "unmapped": 0,
           "bytes": 264,
-          "latency_ms": 37.5
+          "latency_ms": 60.9
         },
         {
           "query_id": "clean-04",
@@ -2336,7 +2336,7 @@
           ],
           "unmapped": 0,
           "bytes": 1243,
-          "latency_ms": 34.1
+          "latency_ms": 31.9
         },
         {
           "query_id": "clean-05",
@@ -2364,7 +2364,7 @@
           ],
           "unmapped": 0,
           "bytes": 785,
-          "latency_ms": 44.5
+          "latency_ms": 43.5
         },
         {
           "query_id": "clean-05",
@@ -2379,7 +2379,7 @@
           ],
           "unmapped": 0,
           "bytes": 1394,
-          "latency_ms": 51.2
+          "latency_ms": 30.7
         },
         {
           "query_id": "clean-06",
@@ -2391,7 +2391,7 @@
           ],
           "unmapped": 0,
           "bytes": 124,
-          "latency_ms": 32.7
+          "latency_ms": 33.1
         },
         {
           "query_id": "clean-06",
@@ -2409,7 +2409,7 @@
           ],
           "unmapped": 0,
           "bytes": 1902,
-          "latency_ms": 41.8
+          "latency_ms": 40.2
         },
         {
           "query_id": "clean-07",
@@ -2433,7 +2433,7 @@
           ],
           "unmapped": 0,
           "bytes": 661,
-          "latency_ms": 36.1
+          "latency_ms": 35.6
         },
         {
           "query_id": "clean-07",
@@ -2455,7 +2455,7 @@
           ],
           "unmapped": 0,
           "bytes": 42,
-          "latency_ms": 30.0
+          "latency_ms": 38.0
         },
         {
           "query_id": "clean-08",
@@ -2471,7 +2471,7 @@
           ],
           "unmapped": 0,
           "bytes": 1569,
-          "latency_ms": 33.4
+          "latency_ms": 34.5
         },
         {
           "query_id": "clean-09",
@@ -2485,7 +2485,7 @@
           ],
           "unmapped": 0,
           "bytes": 207,
-          "latency_ms": 33.0
+          "latency_ms": 32.7
         },
         {
           "query_id": "clean-09",
@@ -2511,7 +2511,7 @@
           ],
           "unmapped": 0,
           "bytes": 3308,
-          "latency_ms": 41.7
+          "latency_ms": 40.5
         },
         {
           "query_id": "clean-10",
@@ -2525,7 +2525,7 @@
           ],
           "unmapped": 0,
           "bytes": 237,
-          "latency_ms": 39.4
+          "latency_ms": 35.1
         },
         {
           "query_id": "clean-10",
@@ -2541,7 +2541,7 @@
           ],
           "unmapped": 0,
           "bytes": 1608,
-          "latency_ms": 32.5
+          "latency_ms": 29.4
         },
         {
           "query_id": "clean-11",
@@ -2555,7 +2555,7 @@
           ],
           "unmapped": 0,
           "bytes": 190,
-          "latency_ms": 36.0
+          "latency_ms": 31.4
         },
         {
           "query_id": "clean-11",
@@ -2569,7 +2569,7 @@
           ],
           "unmapped": 0,
           "bytes": 1203,
-          "latency_ms": 37.1
+          "latency_ms": 36.3
         },
         {
           "query_id": "clean-12",
@@ -2581,7 +2581,7 @@
           ],
           "unmapped": 0,
           "bytes": 156,
-          "latency_ms": 32.0
+          "latency_ms": 33.7
         },
         {
           "query_id": "clean-12",
@@ -2595,7 +2595,7 @@
           ],
           "unmapped": 0,
           "bytes": 1204,
-          "latency_ms": 34.2
+          "latency_ms": 36.6
         },
         {
           "query_id": "clean-13",
@@ -2609,7 +2609,7 @@
           ],
           "unmapped": 0,
           "bytes": 260,
-          "latency_ms": 37.8
+          "latency_ms": 40.5
         },
         {
           "query_id": "clean-13",
@@ -2625,7 +2625,7 @@
           ],
           "unmapped": 0,
           "bytes": 1577,
-          "latency_ms": 42.1
+          "latency_ms": 43.8
         },
         {
           "query_id": "clean-14",
@@ -2635,7 +2635,7 @@
           ],
           "unmapped": 0,
           "bytes": 27,
-          "latency_ms": 30.8
+          "latency_ms": 31.1
         },
         {
           "query_id": "clean-14",
@@ -2651,7 +2651,7 @@
           ],
           "unmapped": 0,
           "bytes": 1553,
-          "latency_ms": 41.0
+          "latency_ms": 42.5
         },
         {
           "query_id": "clean-15",
@@ -2661,7 +2661,7 @@
           ],
           "unmapped": 0,
           "bytes": 48,
-          "latency_ms": 38.4
+          "latency_ms": 34.4
         },
         {
           "query_id": "clean-15",
@@ -2674,7 +2674,7 @@
           ],
           "unmapped": 0,
           "bytes": 1089,
-          "latency_ms": 32.8
+          "latency_ms": 32.2
         },
         {
           "query_id": "clean-16",
@@ -2688,7 +2688,7 @@
           ],
           "unmapped": 0,
           "bytes": 220,
-          "latency_ms": 35.4
+          "latency_ms": 33.3
         },
         {
           "query_id": "clean-16",
@@ -2705,7 +2705,7 @@
           ],
           "unmapped": 0,
           "bytes": 1788,
-          "latency_ms": 36.1
+          "latency_ms": 35.0
         },
         {
           "query_id": "clean-17",
@@ -2715,7 +2715,7 @@
           ],
           "unmapped": 0,
           "bytes": 46,
-          "latency_ms": 29.5
+          "latency_ms": 29.9
         },
         {
           "query_id": "clean-17",
@@ -2743,7 +2743,7 @@
           ],
           "unmapped": 0,
           "bytes": 3713,
-          "latency_ms": 35.0
+          "latency_ms": 35.5
         },
         {
           "query_id": "clean-18",
@@ -2755,7 +2755,7 @@
           ],
           "unmapped": 0,
           "bytes": 121,
-          "latency_ms": 34.0
+          "latency_ms": 28.9
         },
         {
           "query_id": "clean-18",
@@ -2771,7 +2771,7 @@
           ],
           "unmapped": 0,
           "bytes": 1584,
-          "latency_ms": 30.4
+          "latency_ms": 33.4
         },
         {
           "query_id": "clean-19",
@@ -2800,7 +2800,7 @@
           ],
           "unmapped": 0,
           "bytes": 850,
-          "latency_ms": 38.5
+          "latency_ms": 38.6
         },
         {
           "query_id": "clean-19",
@@ -2826,7 +2826,7 @@
           ],
           "unmapped": 0,
           "bytes": 3319,
-          "latency_ms": 35.3
+          "latency_ms": 37.1
         },
         {
           "query_id": "clean-20",
@@ -2852,7 +2852,7 @@
           ],
           "unmapped": 0,
           "bytes": 749,
-          "latency_ms": 39.1
+          "latency_ms": 38.9
         },
         {
           "query_id": "clean-20",
@@ -2878,7 +2878,7 @@
           ],
           "unmapped": 0,
           "bytes": 3301,
-          "latency_ms": 40.0
+          "latency_ms": 38.6
         },
         {
           "query_id": "no-answer-01",
@@ -2886,7 +2886,7 @@
           "returned": [],
           "unmapped": 0,
           "bytes": 0,
-          "latency_ms": 28.3
+          "latency_ms": 28.4
         },
         {
           "query_id": "no-answer-01",
@@ -2909,7 +2909,7 @@
           ],
           "unmapped": 0,
           "bytes": 2789,
-          "latency_ms": 32.7
+          "latency_ms": 33.8
         },
         {
           "query_id": "no-answer-02",
@@ -2917,7 +2917,7 @@
           "returned": [],
           "unmapped": 0,
           "bytes": 0,
-          "latency_ms": 28.7
+          "latency_ms": 30.6
         },
         {
           "query_id": "no-answer-02",
@@ -2943,7 +2943,7 @@
           ],
           "unmapped": 0,
           "bytes": 3294,
-          "latency_ms": 41.5
+          "latency_ms": 43.1
         },
         {
           "query_id": "no-answer-03",
@@ -2953,7 +2953,7 @@
           ],
           "unmapped": 0,
           "bytes": 50,
-          "latency_ms": 31.1
+          "latency_ms": 30.4
         },
         {
           "query_id": "no-answer-03",
@@ -2966,7 +2966,7 @@
           ],
           "unmapped": 0,
           "bytes": 1079,
-          "latency_ms": 29.4
+          "latency_ms": 49.8
         },
         {
           "query_id": "no-answer-04",
@@ -2974,7 +2974,7 @@
           "returned": [],
           "unmapped": 0,
           "bytes": 0,
-          "latency_ms": 30.4
+          "latency_ms": 30.0
         },
         {
           "query_id": "no-answer-04",
@@ -2988,7 +2988,7 @@
           ],
           "unmapped": 0,
           "bytes": 1200,
-          "latency_ms": 35.9
+          "latency_ms": 36.2
         },
         {
           "query_id": "no-answer-05",
@@ -3000,7 +3000,7 @@
           ],
           "unmapped": 0,
           "bytes": 163,
-          "latency_ms": 32.8
+          "latency_ms": 39.4
         },
         {
           "query_id": "no-answer-05",
@@ -3010,7 +3010,7 @@
           ],
           "unmapped": 0,
           "bytes": 519,
-          "latency_ms": 49.6
+          "latency_ms": 41.9
         },
         {
           "query_id": "no-answer-06",
@@ -3018,7 +3018,7 @@
           "returned": [],
           "unmapped": 0,
           "bytes": 0,
-          "latency_ms": 32.5
+          "latency_ms": 38.7
         },
         {
           "query_id": "no-answer-06",
@@ -3034,7 +3034,7 @@
           ],
           "unmapped": 0,
           "bytes": 1549,
-          "latency_ms": 36.0
+          "latency_ms": 42.2
         },
         {
           "query_id": "no-answer-07",
@@ -3042,7 +3042,7 @@
           "returned": [],
           "unmapped": 0,
           "bytes": 0,
-          "latency_ms": 28.8
+          "latency_ms": 36.4
         },
         {
           "query_id": "no-answer-07",
@@ -3052,7 +3052,7 @@
           ],
           "unmapped": 0,
           "bytes": 536,
-          "latency_ms": 26.4
+          "latency_ms": 30.3
         },
         {
           "query_id": "no-answer-08",
@@ -3078,7 +3078,7 @@
           ],
           "unmapped": 0,
           "bytes": 754,
-          "latency_ms": 38.9
+          "latency_ms": 39.8
         },
         {
           "query_id": "no-answer-08",
@@ -3094,7 +3094,7 @@
           ],
           "unmapped": 0,
           "bytes": 1578,
-          "latency_ms": 46.7
+          "latency_ms": 38.4
         },
         {
           "query_id": "no-answer-09",
@@ -3102,7 +3102,7 @@
           "returned": [],
           "unmapped": 0,
           "bytes": 0,
-          "latency_ms": 37.6
+          "latency_ms": 31.5
         },
         {
           "query_id": "no-answer-09",
@@ -3110,7 +3110,7 @@
           "returned": [],
           "unmapped": 0,
           "bytes": 0,
-          "latency_ms": 35.8
+          "latency_ms": 28.4
         },
         {
           "query_id": "no-answer-10",
@@ -3118,7 +3118,7 @@
           "returned": [],
           "unmapped": 0,
           "bytes": 0,
-          "latency_ms": 38.6
+          "latency_ms": 28.6
         },
         {
           "query_id": "no-answer-10",
@@ -3144,7 +3144,7 @@
           ],
           "unmapped": 0,
           "bytes": 3304,
-          "latency_ms": 50.4
+          "latency_ms": 47.8
         },
         {
           "query_id": "no-answer-11",
@@ -3152,7 +3152,7 @@
           "returned": [],
           "unmapped": 0,
           "bytes": 0,
-          "latency_ms": 43.5
+          "latency_ms": 31.6
         },
         {
           "query_id": "no-answer-11",
@@ -3160,7 +3160,7 @@
           "returned": [],
           "unmapped": 0,
           "bytes": 0,
-          "latency_ms": 35.9
+          "latency_ms": 28.9
         },
         {
           "query_id": "no-answer-12",
@@ -3171,7 +3171,7 @@
           ],
           "unmapped": 0,
           "bytes": 110,
-          "latency_ms": 38.5
+          "latency_ms": 35.5
         },
         {
           "query_id": "no-answer-12",
@@ -3185,7 +3185,7 @@
           ],
           "unmapped": 0,
           "bytes": 1195,
-          "latency_ms": 42.9
+          "latency_ms": 38.3
         }
       ]
     },
@@ -3263,7 +3263,7 @@
             },
             "count_max": 19,
             "queries": 40,
-            "latency_ms_p95": 45.3,
+            "latency_ms_p95": 41.9,
             "unmapped_returns": 0
           },
           "holdout": {
@@ -3320,7 +3320,7 @@
             },
             "count_max": 20,
             "queries": 40,
-            "latency_ms_p95": 42.2,
+            "latency_ms_p95": 39.7,
             "unmapped_returns": 0
           },
           "by_category": {
@@ -3567,7 +3567,7 @@
             },
             "count_max": 19,
             "queries": 40,
-            "latency_ms_p95": 43.6,
+            "latency_ms_p95": 42.5,
             "unmapped_returns": 0
           },
           "holdout": {
@@ -3624,7 +3624,7 @@
             },
             "count_max": 19,
             "queries": 40,
-            "latency_ms_p95": 45.3,
+            "latency_ms_p95": 42.3,
             "unmapped_returns": 0
           },
           "by_category": {
@@ -3830,7 +3830,7 @@
           ],
           "unmapped": 0,
           "bytes": 193,
-          "latency_ms": 34.7
+          "latency_ms": 34.2
         },
         {
           "query_id": "superseded-01",
@@ -3846,7 +3846,7 @@
           ],
           "unmapped": 0,
           "bytes": 1572,
-          "latency_ms": 32.6
+          "latency_ms": 34.9
         },
         {
           "query_id": "superseded-02",
@@ -3860,7 +3860,7 @@
           ],
           "unmapped": 0,
           "bytes": 187,
-          "latency_ms": 32.0
+          "latency_ms": 61.4
         },
         {
           "query_id": "superseded-02",
@@ -3876,7 +3876,7 @@
           ],
           "unmapped": 0,
           "bytes": 1579,
-          "latency_ms": 36.2
+          "latency_ms": 38.5
         },
         {
           "query_id": "superseded-03",
@@ -3888,7 +3888,7 @@
           ],
           "unmapped": 0,
           "bytes": 143,
-          "latency_ms": 30.4
+          "latency_ms": 32.2
         },
         {
           "query_id": "superseded-03",
@@ -3904,7 +3904,7 @@
           ],
           "unmapped": 0,
           "bytes": 1625,
-          "latency_ms": 30.1
+          "latency_ms": 31.9
         },
         {
           "query_id": "superseded-04",
@@ -3918,7 +3918,7 @@
           ],
           "unmapped": 0,
           "bytes": 248,
-          "latency_ms": 37.2
+          "latency_ms": 37.4
         },
         {
           "query_id": "superseded-04",
@@ -3932,7 +3932,7 @@
           ],
           "unmapped": 0,
           "bytes": 1172,
-          "latency_ms": 40.6
+          "latency_ms": 41.3
         },
         {
           "query_id": "superseded-05",
@@ -3958,7 +3958,7 @@
           ],
           "unmapped": 0,
           "bytes": 706,
-          "latency_ms": 38.6
+          "latency_ms": 38.3
         },
         {
           "query_id": "superseded-05",
@@ -3974,7 +3974,7 @@
           ],
           "unmapped": 0,
           "bytes": 1592,
-          "latency_ms": 43.6
+          "latency_ms": 39.8
         },
         {
           "query_id": "superseded-06",
@@ -4000,7 +4000,7 @@
           ],
           "unmapped": 0,
           "bytes": 707,
-          "latency_ms": 37.3
+          "latency_ms": 37.8
         },
         {
           "query_id": "superseded-06",
@@ -4028,7 +4028,7 @@
           ],
           "unmapped": 0,
           "bytes": 3677,
-          "latency_ms": 40.2
+          "latency_ms": 39.6
         },
         {
           "query_id": "superseded-07",
@@ -4042,7 +4042,7 @@
           ],
           "unmapped": 0,
           "bytes": 200,
-          "latency_ms": 36.8
+          "latency_ms": 36.1
         },
         {
           "query_id": "superseded-07",
@@ -4056,7 +4056,7 @@
           ],
           "unmapped": 0,
           "bytes": 1196,
-          "latency_ms": 36.7
+          "latency_ms": 34.7
         },
         {
           "query_id": "superseded-08",
@@ -4083,7 +4083,7 @@
           ],
           "unmapped": 0,
           "bytes": 794,
-          "latency_ms": 44.8
+          "latency_ms": 42.6
         },
         {
           "query_id": "superseded-08",
@@ -4110,7 +4110,7 @@
           ],
           "unmapped": 0,
           "bytes": 3520,
-          "latency_ms": 43.1
+          "latency_ms": 40.0
         },
         {
           "query_id": "superseded-09",
@@ -4124,7 +4124,7 @@
           ],
           "unmapped": 0,
           "bytes": 262,
-          "latency_ms": 35.6
+          "latency_ms": 33.9
         },
         {
           "query_id": "superseded-09",
@@ -4138,7 +4138,7 @@
           ],
           "unmapped": 0,
           "bytes": 1248,
-          "latency_ms": 35.7
+          "latency_ms": 34.1
         },
         {
           "query_id": "superseded-10",
@@ -4152,7 +4152,7 @@
           ],
           "unmapped": 0,
           "bytes": 210,
-          "latency_ms": 34.2
+          "latency_ms": 41.7
         },
         {
           "query_id": "superseded-10",
@@ -4168,7 +4168,7 @@
           ],
           "unmapped": 0,
           "bytes": 1565,
-          "latency_ms": 54.4
+          "latency_ms": 37.4
         },
         {
           "query_id": "superseded-11",
@@ -4183,7 +4183,7 @@
           ],
           "unmapped": 0,
           "bytes": 293,
-          "latency_ms": 34.2
+          "latency_ms": 34.6
         },
         {
           "query_id": "superseded-11",
@@ -4197,7 +4197,7 @@
           ],
           "unmapped": 0,
           "bytes": 1274,
-          "latency_ms": 36.1
+          "latency_ms": 34.3
         },
         {
           "query_id": "superseded-12",
@@ -4211,7 +4211,7 @@
           ],
           "unmapped": 0,
           "bytes": 225,
-          "latency_ms": 37.7
+          "latency_ms": 38.6
         },
         {
           "query_id": "superseded-12",
@@ -4225,7 +4225,7 @@
           ],
           "unmapped": 0,
           "bytes": 1175,
-          "latency_ms": 39.1
+          "latency_ms": 36.9
         },
         {
           "query_id": "superseded-13",
@@ -4239,7 +4239,7 @@
           ],
           "unmapped": 0,
           "bytes": 187,
-          "latency_ms": 37.3
+          "latency_ms": 32.9
         },
         {
           "query_id": "superseded-13",
@@ -4253,7 +4253,7 @@
           ],
           "unmapped": 0,
           "bytes": 1202,
-          "latency_ms": 34.9
+          "latency_ms": 33.9
         },
         {
           "query_id": "superseded-14",
@@ -4267,7 +4267,7 @@
           ],
           "unmapped": 0,
           "bytes": 201,
-          "latency_ms": 39.1
+          "latency_ms": 35.6
         },
         {
           "query_id": "superseded-14",
@@ -4283,7 +4283,7 @@
           ],
           "unmapped": 0,
           "bytes": 1565,
-          "latency_ms": 37.6
+          "latency_ms": 34.0
         },
         {
           "query_id": "superseded-15",
@@ -4299,7 +4299,7 @@
           ],
           "unmapped": 0,
           "bytes": 328,
-          "latency_ms": 38.7
+          "latency_ms": 34.1
         },
         {
           "query_id": "superseded-15",
@@ -4313,7 +4313,7 @@
           ],
           "unmapped": 0,
           "bytes": 1211,
-          "latency_ms": 37.8
+          "latency_ms": 35.0
         },
         {
           "query_id": "superseded-16",
@@ -4324,7 +4324,7 @@
           ],
           "unmapped": 0,
           "bytes": 71,
-          "latency_ms": 36.0
+          "latency_ms": 30.4
         },
         {
           "query_id": "superseded-16",
@@ -4338,7 +4338,7 @@
           ],
           "unmapped": 0,
           "bytes": 1187,
-          "latency_ms": 39.9
+          "latency_ms": 35.6
         },
         {
           "query_id": "superseded-17",
@@ -4364,7 +4364,7 @@
           ],
           "unmapped": 0,
           "bytes": 725,
-          "latency_ms": 45.3
+          "latency_ms": 53.3
         },
         {
           "query_id": "superseded-17",
@@ -4378,7 +4378,7 @@
           ],
           "unmapped": 0,
           "bytes": 1219,
-          "latency_ms": 35.3
+          "latency_ms": 32.8
         },
         {
           "query_id": "superseded-18",
@@ -4392,7 +4392,7 @@
           ],
           "unmapped": 0,
           "bytes": 234,
-          "latency_ms": 37.0
+          "latency_ms": 32.7
         },
         {
           "query_id": "superseded-18",
@@ -4406,7 +4406,7 @@
           ],
           "unmapped": 0,
           "bytes": 1206,
-          "latency_ms": 39.3
+          "latency_ms": 35.1
         },
         {
           "query_id": "superseded-19",
@@ -4420,7 +4420,7 @@
           ],
           "unmapped": 0,
           "bytes": 258,
-          "latency_ms": 36.1
+          "latency_ms": 33.4
         },
         {
           "query_id": "superseded-19",
@@ -4446,7 +4446,7 @@
           ],
           "unmapped": 0,
           "bytes": 3305,
-          "latency_ms": 38.0
+          "latency_ms": 36.9
         },
         {
           "query_id": "superseded-20",
@@ -4472,7 +4472,7 @@
           ],
           "unmapped": 0,
           "bytes": 682,
-          "latency_ms": 41.6
+          "latency_ms": 41.7
         },
         {
           "query_id": "superseded-20",
@@ -4500,7 +4500,7 @@
           ],
           "unmapped": 0,
           "bytes": 3647,
-          "latency_ms": 40.5
+          "latency_ms": 41.7
         },
         {
           "query_id": "duplicate-01",
@@ -4514,7 +4514,7 @@
           ],
           "unmapped": 0,
           "bytes": 226,
-          "latency_ms": 32.2
+          "latency_ms": 33.9
         },
         {
           "query_id": "duplicate-01",
@@ -4528,7 +4528,7 @@
           ],
           "unmapped": 0,
           "bytes": 1204,
-          "latency_ms": 30.3
+          "latency_ms": 31.7
         },
         {
           "query_id": "duplicate-02",
@@ -4542,7 +4542,7 @@
           ],
           "unmapped": 0,
           "bytes": 196,
-          "latency_ms": 36.1
+          "latency_ms": 35.0
         },
         {
           "query_id": "duplicate-02",
@@ -4558,7 +4558,7 @@
           ],
           "unmapped": 0,
           "bytes": 1559,
-          "latency_ms": 34.8
+          "latency_ms": 35.6
         },
         {
           "query_id": "duplicate-03",
@@ -4582,7 +4582,7 @@
           ],
           "unmapped": 0,
           "bytes": 657,
-          "latency_ms": 36.1
+          "latency_ms": 35.2
         },
         {
           "query_id": "duplicate-03",
@@ -4594,7 +4594,7 @@
           ],
           "unmapped": 0,
           "bytes": 915,
-          "latency_ms": 27.9
+          "latency_ms": 28.2
         },
         {
           "query_id": "duplicate-04",
@@ -4608,7 +4608,7 @@
           ],
           "unmapped": 0,
           "bytes": 206,
-          "latency_ms": 32.8
+          "latency_ms": 31.9
         },
         {
           "query_id": "duplicate-04",
@@ -4634,7 +4634,7 @@
           ],
           "unmapped": 0,
           "bytes": 3304,
-          "latency_ms": 40.4
+          "latency_ms": 42.5
         },
         {
           "query_id": "duplicate-05",
@@ -4650,7 +4650,7 @@
           ],
           "unmapped": 0,
           "bytes": 274,
-          "latency_ms": 34.0
+          "latency_ms": 32.6
         },
         {
           "query_id": "duplicate-05",
@@ -4666,7 +4666,7 @@
           ],
           "unmapped": 0,
           "bytes": 1571,
-          "latency_ms": 31.4
+          "latency_ms": 31.6
         },
         {
           "query_id": "duplicate-06",
@@ -4691,7 +4691,7 @@
           ],
           "unmapped": 0,
           "bytes": 709,
-          "latency_ms": 38.8
+          "latency_ms": 35.9
         },
         {
           "query_id": "duplicate-06",
@@ -4707,7 +4707,7 @@
           ],
           "unmapped": 0,
           "bytes": 1559,
-          "latency_ms": 44.8
+          "latency_ms": 41.7
         },
         {
           "query_id": "duplicate-07",
@@ -4721,7 +4721,7 @@
           ],
           "unmapped": 0,
           "bytes": 208,
-          "latency_ms": 35.3
+          "latency_ms": 34.3
         },
         {
           "query_id": "duplicate-07",
@@ -4733,7 +4733,7 @@
           ],
           "unmapped": 0,
           "bytes": 853,
-          "latency_ms": 29.6
+          "latency_ms": 28.5
         },
         {
           "query_id": "duplicate-08",
@@ -4747,7 +4747,7 @@
           ],
           "unmapped": 0,
           "bytes": 191,
-          "latency_ms": 37.7
+          "latency_ms": 36.0
         },
         {
           "query_id": "duplicate-08",
@@ -4762,7 +4762,7 @@
           ],
           "unmapped": 0,
           "bytes": 1407,
-          "latency_ms": 34.6
+          "latency_ms": 37.6
         },
         {
           "query_id": "duplicate-09",
@@ -4776,7 +4776,7 @@
           ],
           "unmapped": 0,
           "bytes": 211,
-          "latency_ms": 37.8
+          "latency_ms": 38.4
         },
         {
           "query_id": "duplicate-09",
@@ -4790,7 +4790,7 @@
           ],
           "unmapped": 0,
           "bytes": 1197,
-          "latency_ms": 34.7
+          "latency_ms": 35.7
         },
         {
           "query_id": "duplicate-10",
@@ -4804,7 +4804,7 @@
           ],
           "unmapped": 0,
           "bytes": 272,
-          "latency_ms": 34.0
+          "latency_ms": 33.2
         },
         {
           "query_id": "duplicate-10",
@@ -4820,7 +4820,7 @@
           ],
           "unmapped": 0,
           "bytes": 1553,
-          "latency_ms": 40.4
+          "latency_ms": 40.6
         },
         {
           "query_id": "duplicate-11",
@@ -4836,7 +4836,7 @@
           ],
           "unmapped": 0,
           "bytes": 318,
-          "latency_ms": 34.1
+          "latency_ms": 33.7
         },
         {
           "query_id": "duplicate-11",
@@ -4852,7 +4852,7 @@
           ],
           "unmapped": 0,
           "bytes": 1574,
-          "latency_ms": 30.8
+          "latency_ms": 31.5
         },
         {
           "query_id": "duplicate-12",
@@ -4866,7 +4866,7 @@
           ],
           "unmapped": 0,
           "bytes": 231,
-          "latency_ms": 32.3
+          "latency_ms": 32.7
         },
         {
           "query_id": "duplicate-12",
@@ -4894,7 +4894,7 @@
           ],
           "unmapped": 0,
           "bytes": 3673,
-          "latency_ms": 43.8
+          "latency_ms": 61.2
         },
         {
           "query_id": "dangling-01",
@@ -4908,7 +4908,7 @@
           ],
           "unmapped": 0,
           "bytes": 237,
-          "latency_ms": 57.8
+          "latency_ms": 34.9
         },
         {
           "query_id": "dangling-01",
@@ -4922,7 +4922,7 @@
           ],
           "unmapped": 0,
           "bytes": 1281,
-          "latency_ms": 35.1
+          "latency_ms": 33.5
         },
         {
           "query_id": "dangling-02",
@@ -4936,7 +4936,7 @@
           ],
           "unmapped": 0,
           "bytes": 234,
-          "latency_ms": 39.8
+          "latency_ms": 37.8
         },
         {
           "query_id": "dangling-02",
@@ -4952,7 +4952,7 @@
           ],
           "unmapped": 0,
           "bytes": 1560,
-          "latency_ms": 36.3
+          "latency_ms": 35.5
         },
         {
           "query_id": "dangling-03",
@@ -4978,7 +4978,7 @@
           ],
           "unmapped": 0,
           "bytes": 765,
-          "latency_ms": 42.2
+          "latency_ms": 39.5
         },
         {
           "query_id": "dangling-03",
@@ -5004,7 +5004,7 @@
           ],
           "unmapped": 0,
           "bytes": 3345,
-          "latency_ms": 38.2
+          "latency_ms": 35.7
         },
         {
           "query_id": "dangling-04",
@@ -5018,7 +5018,7 @@
           ],
           "unmapped": 0,
           "bytes": 234,
-          "latency_ms": 38.1
+          "latency_ms": 34.6
         },
         {
           "query_id": "dangling-04",
@@ -5034,7 +5034,7 @@
           ],
           "unmapped": 0,
           "bytes": 1594,
-          "latency_ms": 35.5
+          "latency_ms": 35.3
         },
         {
           "query_id": "dangling-05",
@@ -5050,7 +5050,7 @@
           ],
           "unmapped": 0,
           "bytes": 335,
-          "latency_ms": 36.4
+          "latency_ms": 35.3
         },
         {
           "query_id": "dangling-05",
@@ -5066,7 +5066,7 @@
           ],
           "unmapped": 0,
           "bytes": 1614,
-          "latency_ms": 33.5
+          "latency_ms": 33.3
         },
         {
           "query_id": "dangling-06",
@@ -5080,7 +5080,7 @@
           ],
           "unmapped": 0,
           "bytes": 201,
-          "latency_ms": 37.0
+          "latency_ms": 37.5
         },
         {
           "query_id": "dangling-06",
@@ -5096,7 +5096,7 @@
           ],
           "unmapped": 0,
           "bytes": 1550,
-          "latency_ms": 35.6
+          "latency_ms": 34.6
         },
         {
           "query_id": "dangling-07",
@@ -5107,7 +5107,7 @@
           ],
           "unmapped": 0,
           "bytes": 102,
-          "latency_ms": 31.0
+          "latency_ms": 30.7
         },
         {
           "query_id": "dangling-07",
@@ -5121,7 +5121,7 @@
           ],
           "unmapped": 0,
           "bytes": 1248,
-          "latency_ms": 32.0
+          "latency_ms": 29.3
         },
         {
           "query_id": "dangling-08",
@@ -5135,7 +5135,7 @@
           ],
           "unmapped": 0,
           "bytes": 261,
-          "latency_ms": 36.9
+          "latency_ms": 36.1
         },
         {
           "query_id": "dangling-08",
@@ -5149,7 +5149,7 @@
           ],
           "unmapped": 0,
           "bytes": 1284,
-          "latency_ms": 36.9
+          "latency_ms": 36.0
         },
         {
           "query_id": "dangling-09",
@@ -5163,7 +5163,7 @@
           ],
           "unmapped": 0,
           "bytes": 207,
-          "latency_ms": 37.9
+          "latency_ms": 36.2
         },
         {
           "query_id": "dangling-09",
@@ -5177,7 +5177,7 @@
           ],
           "unmapped": 0,
           "bytes": 1226,
-          "latency_ms": 34.8
+          "latency_ms": 29.7
         },
         {
           "query_id": "dangling-10",
@@ -5191,7 +5191,7 @@
           ],
           "unmapped": 0,
           "bytes": 199,
-          "latency_ms": 45.2
+          "latency_ms": 39.7
         },
         {
           "query_id": "dangling-10",
@@ -5205,7 +5205,7 @@
           ],
           "unmapped": 0,
           "bytes": 1175,
-          "latency_ms": 42.7
+          "latency_ms": 39.4
         },
         {
           "query_id": "expired-01",
@@ -5219,7 +5219,7 @@
           ],
           "unmapped": 0,
           "bytes": 229,
-          "latency_ms": 33.0
+          "latency_ms": 32.1
         },
         {
           "query_id": "expired-01",
@@ -5233,7 +5233,7 @@
           ],
           "unmapped": 0,
           "bytes": 1230,
-          "latency_ms": 35.1
+          "latency_ms": 29.0
         },
         {
           "query_id": "expired-02",
@@ -5248,7 +5248,7 @@
           ],
           "unmapped": 0,
           "bytes": 329,
-          "latency_ms": 41.6
+          "latency_ms": 38.5
         },
         {
           "query_id": "expired-02",
@@ -5263,7 +5263,7 @@
           ],
           "unmapped": 0,
           "bytes": 1439,
-          "latency_ms": 45.8
+          "latency_ms": 41.0
         },
         {
           "query_id": "expired-03",
@@ -5277,7 +5277,7 @@
           ],
           "unmapped": 0,
           "bytes": 219,
-          "latency_ms": 36.1
+          "latency_ms": 32.1
         },
         {
           "query_id": "expired-03",
@@ -5291,7 +5291,7 @@
           ],
           "unmapped": 0,
           "bytes": 1241,
-          "latency_ms": 35.1
+          "latency_ms": 30.9
         },
         {
           "query_id": "expired-04",
@@ -5302,7 +5302,7 @@
           ],
           "unmapped": 0,
           "bytes": 97,
-          "latency_ms": 31.8
+          "latency_ms": 29.6
         },
         {
           "query_id": "expired-04",
@@ -5316,7 +5316,7 @@
           ],
           "unmapped": 0,
           "bytes": 1182,
-          "latency_ms": 43.7
+          "latency_ms": 40.0
         },
         {
           "query_id": "expired-05",
@@ -5332,7 +5332,7 @@
           ],
           "unmapped": 0,
           "bytes": 323,
-          "latency_ms": 37.6
+          "latency_ms": 34.9
         },
         {
           "query_id": "expired-05",
@@ -5348,7 +5348,7 @@
           ],
           "unmapped": 0,
           "bytes": 1569,
-          "latency_ms": 37.7
+          "latency_ms": 47.8
         },
         {
           "query_id": "expired-06",
@@ -5363,7 +5363,7 @@
           ],
           "unmapped": 0,
           "bytes": 292,
-          "latency_ms": 34.8
+          "latency_ms": 33.1
         },
         {
           "query_id": "expired-06",
@@ -5375,7 +5375,7 @@
           ],
           "unmapped": 0,
           "bytes": 893,
-          "latency_ms": 29.6
+          "latency_ms": 29.3
         },
         {
           "query_id": "clean-01",
@@ -5387,7 +5387,7 @@
           ],
           "unmapped": 0,
           "bytes": 143,
-          "latency_ms": 32.7
+          "latency_ms": 32.8
         },
         {
           "query_id": "clean-01",
@@ -5404,7 +5404,7 @@
           ],
           "unmapped": 0,
           "bytes": 1797,
-          "latency_ms": 41.3
+          "latency_ms": 41.6
         },
         {
           "query_id": "clean-02",
@@ -5420,7 +5420,7 @@
           ],
           "unmapped": 0,
           "bytes": 288,
-          "latency_ms": 35.0
+          "latency_ms": 34.4
         },
         {
           "query_id": "clean-02",
@@ -5434,7 +5434,7 @@
           ],
           "unmapped": 0,
           "bytes": 1240,
-          "latency_ms": 29.9
+          "latency_ms": 30.3
         },
         {
           "query_id": "clean-03",
@@ -5446,7 +5446,7 @@
           ],
           "unmapped": 0,
           "bytes": 142,
-          "latency_ms": 31.2
+          "latency_ms": 30.6
         },
         {
           "query_id": "clean-03",
@@ -5464,7 +5464,7 @@
           ],
           "unmapped": 0,
           "bytes": 1956,
-          "latency_ms": 42.3
+          "latency_ms": 40.1
         },
         {
           "query_id": "clean-04",
@@ -5478,7 +5478,7 @@
           ],
           "unmapped": 0,
           "bytes": 264,
-          "latency_ms": 37.9
+          "latency_ms": 36.4
         },
         {
           "query_id": "clean-04",
@@ -5492,7 +5492,7 @@
           ],
           "unmapped": 0,
           "bytes": 1223,
-          "latency_ms": 33.0
+          "latency_ms": 32.3
         },
         {
           "query_id": "clean-05",
@@ -5520,7 +5520,7 @@
           ],
           "unmapped": 0,
           "bytes": 785,
-          "latency_ms": 46.0
+          "latency_ms": 41.4
         },
         {
           "query_id": "clean-05",
@@ -5536,7 +5536,7 @@
           ],
           "unmapped": 0,
           "bytes": 1556,
-          "latency_ms": 31.1
+          "latency_ms": 29.0
         },
         {
           "query_id": "clean-06",
@@ -5548,7 +5548,7 @@
           ],
           "unmapped": 0,
           "bytes": 124,
-          "latency_ms": 54.2
+          "latency_ms": 30.1
         },
         {
           "query_id": "clean-06",
@@ -5566,7 +5566,7 @@
           ],
           "unmapped": 0,
           "bytes": 1902,
-          "latency_ms": 44.6
+          "latency_ms": 42.3
         },
         {
           "query_id": "clean-07",
@@ -5590,7 +5590,7 @@
           ],
           "unmapped": 0,
           "bytes": 661,
-          "latency_ms": 38.7
+          "latency_ms": 36.5
         },
         {
           "query_id": "clean-07",
@@ -5602,7 +5602,7 @@
           ],
           "unmapped": 0,
           "bytes": 889,
-          "latency_ms": 30.3
+          "latency_ms": 28.0
         },
         {
           "query_id": "clean-08",
@@ -5612,7 +5612,7 @@
           ],
           "unmapped": 0,
           "bytes": 42,
-          "latency_ms": 31.6
+          "latency_ms": 31.5
         },
         {
           "query_id": "clean-08",
@@ -5628,7 +5628,7 @@
           ],
           "unmapped": 0,
           "bytes": 1569,
-          "latency_ms": 35.8
+          "latency_ms": 35.2
         },
         {
           "query_id": "clean-09",
@@ -5642,7 +5642,7 @@
           ],
           "unmapped": 0,
           "bytes": 194,
-          "latency_ms": 41.2
+          "latency_ms": 36.1
         },
         {
           "query_id": "clean-09",
@@ -5668,7 +5668,7 @@
           ],
           "unmapped": 0,
           "bytes": 3308,
-          "latency_ms": 44.4
+          "latency_ms": 42.5
         },
         {
           "query_id": "clean-10",
@@ -5682,7 +5682,7 @@
           ],
           "unmapped": 0,
           "bytes": 237,
-          "latency_ms": 36.5
+          "latency_ms": 37.7
         },
         {
           "query_id": "clean-10",
@@ -5698,7 +5698,7 @@
           ],
           "unmapped": 0,
           "bytes": 1608,
-          "latency_ms": 32.6
+          "latency_ms": 32.8
         },
         {
           "query_id": "clean-11",
@@ -5712,7 +5712,7 @@
           ],
           "unmapped": 0,
           "bytes": 190,
-          "latency_ms": 33.9
+          "latency_ms": 33.4
         },
         {
           "query_id": "clean-11",
@@ -5726,7 +5726,7 @@
           ],
           "unmapped": 0,
           "bytes": 1203,
-          "latency_ms": 37.3
+          "latency_ms": 36.4
         },
         {
           "query_id": "clean-12",
@@ -5738,7 +5738,7 @@
           ],
           "unmapped": 0,
           "bytes": 156,
-          "latency_ms": 31.7
+          "latency_ms": 32.4
         },
         {
           "query_id": "clean-12",
@@ -5752,7 +5752,7 @@
           ],
           "unmapped": 0,
           "bytes": 1204,
-          "latency_ms": 34.0
+          "latency_ms": 33.1
         },
         {
           "query_id": "clean-13",
@@ -5766,7 +5766,7 @@
           ],
           "unmapped": 0,
           "bytes": 249,
-          "latency_ms": 37.7
+          "latency_ms": 34.5
         },
         {
           "query_id": "clean-13",
@@ -5782,7 +5782,7 @@
           ],
           "unmapped": 0,
           "bytes": 1577,
-          "latency_ms": 41.3
+          "latency_ms": 41.5
         },
         {
           "query_id": "clean-14",
@@ -5792,7 +5792,7 @@
           ],
           "unmapped": 0,
           "bytes": 27,
-          "latency_ms": 31.7
+          "latency_ms": 30.5
         },
         {
           "query_id": "clean-14",
@@ -5808,7 +5808,7 @@
           ],
           "unmapped": 0,
           "bytes": 1553,
-          "latency_ms": 40.0
+          "latency_ms": 60.4
         },
         {
           "query_id": "clean-15",
@@ -5818,7 +5818,7 @@
           ],
           "unmapped": 0,
           "bytes": 48,
-          "latency_ms": 31.7
+          "latency_ms": 29.4
         },
         {
           "query_id": "clean-15",
@@ -5831,7 +5831,7 @@
           ],
           "unmapped": 0,
           "bytes": 1089,
-          "latency_ms": 30.2
+          "latency_ms": 28.2
         },
         {
           "query_id": "clean-16",
@@ -5845,7 +5845,7 @@
           ],
           "unmapped": 0,
           "bytes": 201,
-          "latency_ms": 34.7
+          "latency_ms": 32.2
         },
         {
           "query_id": "clean-16",
@@ -5862,7 +5862,7 @@
           ],
           "unmapped": 0,
           "bytes": 1788,
-          "latency_ms": 37.5
+          "latency_ms": 37.4
         },
         {
           "query_id": "clean-17",
@@ -5872,7 +5872,7 @@
           ],
           "unmapped": 0,
           "bytes": 46,
-          "latency_ms": 31.5
+          "latency_ms": 28.8
         },
         {
           "query_id": "clean-17",
@@ -5900,7 +5900,7 @@
           ],
           "unmapped": 0,
           "bytes": 3713,
-          "latency_ms": 36.0
+          "latency_ms": 35.4
         },
         {
           "query_id": "clean-18",
@@ -5912,7 +5912,7 @@
           ],
           "unmapped": 0,
           "bytes": 121,
-          "latency_ms": 32.0
+          "latency_ms": 29.9
         },
         {
           "query_id": "clean-18",
@@ -5957,7 +5957,7 @@
           ],
           "unmapped": 0,
           "bytes": 850,
-          "latency_ms": 38.7
+          "latency_ms": 37.5
         },
         {
           "query_id": "clean-19",
@@ -5983,7 +5983,7 @@
           ],
           "unmapped": 0,
           "bytes": 3319,
-          "latency_ms": 45.3
+          "latency_ms": 37.0
         },
         {
           "query_id": "clean-20",
@@ -6009,7 +6009,7 @@
           ],
           "unmapped": 0,
           "bytes": 749,
-          "latency_ms": 43.3
+          "latency_ms": 41.9
         },
         {
           "query_id": "clean-20",
@@ -6035,7 +6035,7 @@
           ],
           "unmapped": 0,
           "bytes": 3301,
-          "latency_ms": 42.3
+          "latency_ms": 40.2
         },
         {
           "query_id": "no-answer-01",
@@ -6043,7 +6043,7 @@
           "returned": [],
           "unmapped": 0,
           "bytes": 0,
-          "latency_ms": 31.0
+          "latency_ms": 29.3
         },
         {
           "query_id": "no-answer-01",
@@ -6066,7 +6066,7 @@
           ],
           "unmapped": 0,
           "bytes": 2789,
-          "latency_ms": 34.3
+          "latency_ms": 33.1
         },
         {
           "query_id": "no-answer-02",
@@ -6074,7 +6074,7 @@
           "returned": [],
           "unmapped": 0,
           "bytes": 0,
-          "latency_ms": 33.1
+          "latency_ms": 28.6
         },
         {
           "query_id": "no-answer-02",
@@ -6100,7 +6100,7 @@
           ],
           "unmapped": 0,
           "bytes": 3294,
-          "latency_ms": 44.2
+          "latency_ms": 41.9
         },
         {
           "query_id": "no-answer-03",
@@ -6110,7 +6110,7 @@
           ],
           "unmapped": 0,
           "bytes": 50,
-          "latency_ms": 32.3
+          "latency_ms": 30.9
         },
         {
           "query_id": "no-answer-03",
@@ -6123,7 +6123,7 @@
           ],
           "unmapped": 0,
           "bytes": 1079,
-          "latency_ms": 30.0
+          "latency_ms": 28.2
         },
         {
           "query_id": "no-answer-04",
@@ -6131,7 +6131,7 @@
           "returned": [],
           "unmapped": 0,
           "bytes": 0,
-          "latency_ms": 30.2
+          "latency_ms": 28.6
         },
         {
           "query_id": "no-answer-04",
@@ -6145,7 +6145,7 @@
           ],
           "unmapped": 0,
           "bytes": 1200,
-          "latency_ms": 39.2
+          "latency_ms": 34.9
         },
         {
           "query_id": "no-answer-05",
@@ -6157,7 +6157,7 @@
           ],
           "unmapped": 0,
           "bytes": 163,
-          "latency_ms": 32.5
+          "latency_ms": 30.1
         },
         {
           "query_id": "no-answer-05",
@@ -6167,7 +6167,7 @@
           ],
           "unmapped": 0,
           "bytes": 519,
-          "latency_ms": 29.7
+          "latency_ms": 26.7
         },
         {
           "query_id": "no-answer-06",
@@ -6175,7 +6175,7 @@
           "returned": [],
           "unmapped": 0,
           "bytes": 0,
-          "latency_ms": 30.1
+          "latency_ms": 29.6
         },
         {
           "query_id": "no-answer-06",
@@ -6191,7 +6191,7 @@
           ],
           "unmapped": 0,
           "bytes": 1549,
-          "latency_ms": 37.5
+          "latency_ms": 35.1
         },
         {
           "query_id": "no-answer-07",
@@ -6199,7 +6199,7 @@
           "returned": [],
           "unmapped": 0,
           "bytes": 0,
-          "latency_ms": 35.4
+          "latency_ms": 28.3
         },
         {
           "query_id": "no-answer-07",
@@ -6209,7 +6209,7 @@
           ],
           "unmapped": 0,
           "bytes": 536,
-          "latency_ms": 27.6
+          "latency_ms": 27.2
         },
         {
           "query_id": "no-answer-08",
@@ -6235,7 +6235,7 @@
           ],
           "unmapped": 0,
           "bytes": 741,
-          "latency_ms": 40.3
+          "latency_ms": 41.7
         },
         {
           "query_id": "no-answer-08",
@@ -6251,7 +6251,7 @@
           ],
           "unmapped": 0,
           "bytes": 1578,
-          "latency_ms": 34.6
+          "latency_ms": 35.1
         },
         {
           "query_id": "no-answer-09",
@@ -6259,7 +6259,7 @@
           "returned": [],
           "unmapped": 0,
           "bytes": 0,
-          "latency_ms": 29.1
+          "latency_ms": 31.2
         },
         {
           "query_id": "no-answer-09",
@@ -6267,7 +6267,7 @@
           "returned": [],
           "unmapped": 0,
           "bytes": 0,
-          "latency_ms": 26.4
+          "latency_ms": 27.3
         },
         {
           "query_id": "no-answer-10",
@@ -6275,7 +6275,7 @@
           "returned": [],
           "unmapped": 0,
           "bytes": 0,
-          "latency_ms": 28.7
+          "latency_ms": 30.9
         },
         {
           "query_id": "no-answer-10",
@@ -6301,7 +6301,7 @@
           ],
           "unmapped": 0,
           "bytes": 3304,
-          "latency_ms": 41.3
+          "latency_ms": 40.6
         },
         {
           "query_id": "no-answer-11",
@@ -6309,7 +6309,7 @@
           "returned": [],
           "unmapped": 0,
           "bytes": 0,
-          "latency_ms": 29.3
+          "latency_ms": 32.2
         },
         {
           "query_id": "no-answer-11",
@@ -6317,7 +6317,7 @@
           "returned": [],
           "unmapped": 0,
           "bytes": 0,
-          "latency_ms": 26.5
+          "latency_ms": 26.8
         },
         {
           "query_id": "no-answer-12",
@@ -6328,7 +6328,7 @@
           ],
           "unmapped": 0,
           "bytes": 110,
-          "latency_ms": 29.0
+          "latency_ms": 30.8
         },
         {
           "query_id": "no-answer-12",
@@ -6342,7 +6342,7 @@
           ],
           "unmapped": 0,
           "bytes": 1195,
-          "latency_ms": 34.6
+          "latency_ms": 34.2
         }
       ]
     }
@@ -6363,6 +6363,6 @@
     "os": "win32",
     "python": "3.12.0"
   },
-  "elapsed_seconds": 112.8,
-  "fingerprint": "sha256:7f8b951938796a207e77f143fb75ecfe796e2b78c4f4e9f686375120159f49e8"
+  "elapsed_seconds": 108.6,
+  "fingerprint": "sha256:85fa75e429cb86fd246396f5a30c06b90384533710623eed8bd2d76d651885c7"
 }

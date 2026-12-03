@@ -50,6 +50,21 @@ class FixtureIntegrity(unittest.TestCase):
             problems = runner.check_fixture(copy)
             self.assertTrue(any("p99-new" in problem for problem in problems), problems)
 
+    def test_digest_orders_files_by_case_sensitive_path(self) -> None:
+        # Windows Path ordering ignores case; the digest must not depend on the platform.
+        with tempfile.TemporaryDirectory() as directory:
+            copy = Path(directory) / "knowledge-rot"
+            (copy / "project").mkdir(parents=True)
+            for name in ("events.jsonl", "queries.jsonl"):
+                (copy / name).write_bytes(b"{}\n")
+            (copy / "project/a.md").write_bytes(b"a\n")
+            (copy / "project/B.md").write_bytes(b"b\n")
+            expected = runner.hashlib.sha256()
+            for relative in ("events.jsonl", "queries.jsonl", "project/B.md", "project/a.md"):
+                expected.update(relative.encode("utf-8") + b"\0")
+                expected.update(runner.hashlib.sha256((copy / relative).read_bytes()).digest())
+            self.assertEqual(runner.fixture_digest(copy), "sha256:" + expected.hexdigest())
+
     def test_split_that_follows_language_is_reported(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             copy = Path(directory) / "knowledge-rot"
