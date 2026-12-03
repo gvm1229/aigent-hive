@@ -268,6 +268,8 @@ def aggregate(scores: list[dict], byte_counts: list[int], latencies: list[float]
         "contradiction_rate": rate(sum(item["contradiction"] for item in scores),
                                    sum(item["has_contradiction"] for item in scores)),
         "no_answer_injection_rate": rate(sum(1 for item in no_answer if item["returned"]), len(no_answer)),
+        # Reference: how much a no-answer question injects, not only whether it injects.
+        "no_answer_count_mean": mean([float(item["returned"]) for item in no_answer]),
         "recall_at_5": rate(sum(item["hit_at_5"] for item in answerable), len(answerable)),
         "precision_at_5": mean([item["precision_at_5"] for item in answerable]),
         "injection_precision": mean([item["gold_returned"] / item["returned"] for item in injected]),

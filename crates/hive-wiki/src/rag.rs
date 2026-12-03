@@ -4683,6 +4683,37 @@ fn partition_is_visible(
 /// A fixed grammatical list, matched longest first, so `글꼴이` also searches `글꼴` and
 /// `선호하는` also searches `선호`. It is deterministic and needs no model or index change.
 const KOREAN_ENDINGS: &[&str] = &[
+    // Stacked particles, plural and question endings: one removal covers them whole.
+    "으로는",
+    "으로도",
+    "까지도",
+    "부터도",
+    "에서만",
+    "이라도",
+    "인가요",
+    "하나요",
+    "할까요",
+    "했나요",
+    "되나요",
+    "입니까",
+    "합니까",
+    "하는지",
+    "에는",
+    "에도",
+    "에만",
+    "로는",
+    "로도",
+    "와도",
+    "과도",
+    "라도",
+    "들이",
+    "들을",
+    "들은",
+    "들의",
+    "들에",
+    "인지",
+    "한지",
+    "들",
     "했습니다",
     "에서부터",
     "으로부터",
@@ -4781,7 +4812,7 @@ fn build_fts_query(query: &str, expansions: &[String]) -> Result<String, RagErro
     let mut tokens = Vec::new();
     for value in std::iter::once(query).chain(expansions.iter().map(String::as_str)) {
         for token in search_tokens(value) {
-            // The stem joins the word itself, so an ending never costs a match it had before.
+            // The stem joins the word itself: every earlier match stays, but ranks may move.
             let stem = korean_stem(&token);
             for candidate in std::iter::once(token).chain(stem) {
                 if !tokens.contains(&candidate) {
@@ -6315,6 +6346,13 @@ mod tests {
         assert_eq!(korean_stem("선호하는").as_deref(), Some("선호"));
         assert_eq!(korean_stem("학교에서는").as_deref(), Some("학교"));
         assert_eq!(korean_stem("html에서").as_deref(), Some("html"));
+        assert_eq!(korean_stem("리눅스용으로는").as_deref(), Some("리눅스용"));
+        assert_eq!(korean_stem("파일들을").as_deref(), Some("파일"));
+        assert_eq!(korean_stem("배포하는지").as_deref(), Some("배포"));
+        // Accepted over-stripping of a final syllable in three-syllable nouns; the word itself
+        // is still searched, so this only adds a broader prefix.
+        assert_eq!(korean_stem("고양이").as_deref(), Some("고양"));
+        assert_eq!(korean_stem("디자인").as_deref(), Some("디자"));
         // Fewer than two characters left, no ending, or not Korean: no stem.
         assert_eq!(korean_stem("내가"), None);
         assert_eq!(korean_stem("뭐야"), None);
