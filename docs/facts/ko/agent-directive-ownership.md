@@ -11,7 +11,7 @@ aliases: ["Directive 최적화"]
 sources:
   - "repo:.agents/directives/01-behavior.md#sha256:54f993c4403e7de3612efa12f499bbf1c3a957ee5893875cb0c50204505b1f40"
   - "repo:.agents/directives/04-documentation-state.md#sha256:468031856977484a5c5c39e1af40f4efbe7c953ded7bfc6fa7e4bdabcbc00d82"
-  - "repo:AGENTS.md#sha256:d7a03ed00fe3a2ba654c82628db3a222b09cfd7cdd8a30295328976103f41dde"
+  - "repo:AGENTS.md#sha256:228a7cc44d2cf7f178ccf94158360a7950677874672877c13125efab635f0a0f"
   - "repo:docs/architecture/agent-directive-ownership.md#sha256:db0d5c52f75c5ce82354cde25673a5ff701bf99b3458f4f311b7844555b0df05"
   - "repo:harness/template/AGENTS.md.jinja#sha256:fe7f06cc88b566a9ab1ef2919d8ca43830aa963a98208c084c56b5c12f26c864"
   - "repo:scripts/check-agent-directives.py#sha256:a605050eb008a1d959dbd8c71cd9da6b216a3763db7b14d16b81edc0f13aa73e"
