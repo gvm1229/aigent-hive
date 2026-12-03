@@ -5,8 +5,9 @@ description: (knowledge-capture) At the end of a Wiki-enabled turn, keep the use
 
 # Capture Knowledge Claims (`knowledge-capture`)
 
-For each eligible turn, write every durable atomic knowledge claim the turn supports, at most
-eight, in one write. Never merge separate facts into one claim to save a write.
+Recording is off by default. For an eligible turn, write only the durable atomic claims that
+pass the gate below, at most eight, in one write. Never merge separate facts into one claim to
+save a write.
 
 In a consumer project, apply `.agents/directives/00-project-harness.md`'s availability gate
 before this command-backed workflow. Ordinary collaboration skips capture and leaves canonical
@@ -22,6 +23,19 @@ only after a new request receives fresh allowed usage; never write during the ha
 1. When Wiki is enabled, review every user turn and completed task before the final response.
    Select only a durable, reusable `preference`, `workflow`, `decision`, `convention`,
    `project-profile`, or verified `outcome`. A normal question or quick-answer is not a fact candidate.
+   Record a fact only when every condition holds: the user stated it or a completed, verified
+   outcome showed it; it will help a later task; the repository, its documents and the
+   instructions do not already say it; and it is not a one-time instruction (today only, this
+   time) or an opinion about one item. A lasting preference or rule (from now on, always, never,
+   remember) that meets these conditions is always recorded; off by default never means skipping
+   an explicit request. Before recording, check the stored facts on the same subject: the
+   turn-start retrieve is enough when it covered the subject; otherwise run `hive knowledge
+   subjects list` or one `hive knowledge retrieve` with the subject and key words, and read the
+   `subjects` advice in the write result. When the user
+   asks to forget a fact, record its replacement under the same `claim_key` if there is one;
+   otherwise tell the user that Hive has no retire command yet. Never edit or delete claim files
+   directly, and never record that a fact was forgotten. Record a correction only for the mistake
+   it corrects; never widen it into a broad permanent ban.
    The selected host's user-level guidance applies in every folder immediately after Hive
    installation. Project setup, a Hive harness, a project marker, or an attached collection is not
    a prerequisite. Never skip this gate only because the current project is unregistered. Store a
@@ -33,8 +47,12 @@ only after a new request receives fresh allowed usage; never write during the ha
    cache, database, and runtime content with canonical write count zero.
 4. For each safe explicit `user-root` user statement, normalize one atomic fact and use a stable
    `claim_key` plus `project-profile|decision|convention|preference|workflow`; do not create a
-   request JSON or a provenance digest. Use the strict request schema only for reviewed artifacts,
-   verified outcomes, replacements, or another supported scope. Do not retain the raw turn.
+   request JSON or a provenance digest. When a stored user-stated fact changed, record the new
+   fact under the same `claim_key` with the simple route: Hive replaces the old fact, keeps its
+   subject and kind when they are omitted, and reports it under `replaced`. Never create a new key
+   (such as `-v2`) to avoid a replacement. Use the strict request schema only for reviewed
+   artifacts, verified outcomes, replacing a verified, observed or scanned fact, or another
+   supported scope. Do not retain the raw turn.
    Give each fact one subject of one or two lowercase English levels, such as
    `design/visual-style`, even for a Korean fact. Facts that answer the same later question
    share a subject. Before choosing a new subject, read the existing ones once per turn with
