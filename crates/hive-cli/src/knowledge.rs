@@ -6132,8 +6132,16 @@ mod tests {
                     .to_owned()
             })
         };
-        // One shared word ("font") is not enough; two meaningful words are.
-        assert_eq!(context("Which font is that?"), None);
+        // A short question with one meaningful word needs only that word.
+        let short = context("Which font is that?").expect("short question");
+        assert!(short.contains("Pretendard"), "{short}");
+        // A longer question needs two meaningful words: one shared word is not enough.
+        assert_eq!(
+            context("Which font should the release checklist mention?"),
+            None
+        );
+        // Only grammar and request words: nothing is injected.
+        assert_eq!(context("What is that? 알려줘"), None);
         let related = context("What font do HTML pages use?").expect("related prompt");
         assert!(related.contains("Pretendard"), "{related}");
         // The lead hit brings at most three companions from its subject.
@@ -6145,8 +6153,8 @@ mod tests {
             4,
             "{related}"
         );
-        // A Korean word and its stem count once: a single word with an ending is not enough.
-        assert_eq!(context("글꼴이"), None);
+        // A Korean word and its stem count once, and a stem that is a request word is dropped.
+        assert_eq!(context("우리가 정한 출시 일정"), None);
     }
 
     #[test]

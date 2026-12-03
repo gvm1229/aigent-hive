@@ -1926,6 +1926,7 @@ impl RagStore {
         policy: crate::rag::RelevancePolicy,
     ) -> Result<RetrievalResult, WikiError> {
         self.with_retrieval_snapshot(|bytes, manifest, registry| {
+            // Same widening as `checked_retrieve`: fresh results fill places left by stale ones.
             let mut wider = request.clone();
             wider.top_k = request.top_k.saturating_mul(3).clamp(request.top_k, 100);
             wider.byte_budget = request

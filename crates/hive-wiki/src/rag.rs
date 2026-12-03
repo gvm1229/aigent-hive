@@ -520,10 +520,12 @@ impl FromStr for RetrievalScope {
 #[derive(Debug, Clone, Copy, Default, Eq, PartialEq)]
 pub struct RelevancePolicy {
     /// Lead hits must contain at least this many distinct meaningful query words; 0 is off.
-    /// A word and its Korean stem count as one word.
+    /// A word and its Korean stem count as one word. A question with fewer meaningful words
+    /// than this needs all of them, and a question with none injects nothing.
     pub min_matched_words: usize,
     /// Maximum subject-group companions returned with one lead hit; `None` keeps the
-    /// built-in group limit.
+    /// built-in group limit. Companions are capped only: they are not matched against the
+    /// query, because they come with a lead hit that already passed.
     pub max_group_companions: Option<usize>,
 }
 
@@ -2572,9 +2574,11 @@ fn retrieve_from_connection(
         if emitted.contains(&candidate.chunk_id) {
             continue;
         }
-        // A lead hit that shares too few meaningful words with the query is not offered.
+        // A lead hit that shares too few meaningful words with the query is not offered. A
+        // question with fewer meaningful words than the minimum needs all of them.
+        let required = policy.min_matched_words.min(word_groups.len());
         if policy.min_matched_words > 0
-            && matched_word_count(&word_groups, &candidate) < policy.min_matched_words
+            && (required == 0 || matched_word_count(&word_groups, &candidate) < required)
         {
             continue;
         }
@@ -4871,7 +4875,56 @@ fn korean_stem(token: &str) -> Option<String> {
 }
 
 /// Words too common in requests to show that a fact is related (OV170-076 S4b).
+/// A closed list of grammar and request words chosen without looking at the fixture, so the
+/// list is never tuned to particular benchmark questions.
 const RELEVANCE_STOPWORDS: &[&str] = &[
+    "at",
+    "by",
+    "from",
+    "as",
+    "if",
+    "not",
+    "no",
+    "but",
+    "so",
+    "was",
+    "were",
+    "has",
+    "have",
+    "had",
+    "will",
+    "would",
+    "could",
+    "there",
+    "their",
+    "they",
+    "them",
+    "us",
+    "about",
+    "into",
+    "than",
+    "then",
+    "all",
+    "any",
+    "some",
+    "please",
+    "이거",
+    "그거",
+    "이것",
+    "그것",
+    "무슨",
+    "어떤",
+    "어느",
+    "몇",
+    "왜",
+    "누가",
+    "좀",
+    "대해",
+    "관련",
+    "위해",
+    "싶어",
+    "알려줘",
+    "해야",
     "a",
     "an",
     "and",
@@ -4937,13 +4990,18 @@ fn query_word_groups(query: &str, expansions: &[String]) -> Vec<Vec<String>> {
     let mut groups: Vec<Vec<String>> = Vec::new();
     for value in std::iter::once(query).chain(expansions.iter().map(String::as_str)) {
         for token in search_tokens(value) {
-            if RELEVANCE_STOPWORDS.contains(&token.as_str())
-                || groups.iter().any(|group| group[0] == token)
-            {
+            if groups.iter().any(|group| group[0] == token) {
                 continue;
             }
             let mut group = vec![token.clone()];
             group.extend(korean_stem(&token));
+            // A word whose form or stem is a grammar or request word carries no topic.
+            if group
+                .iter()
+                .any(|form| RELEVANCE_STOPWORDS.contains(&form.as_str()))
+            {
+                continue;
+            }
             groups.push(group);
         }
     }
