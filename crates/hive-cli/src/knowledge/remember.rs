@@ -3,9 +3,9 @@
 use super::{
     advise_subject, ensure_rag_registry, json, map_rag_error, optional, parse_options,
     plan_remember, plan_remember_batch, read_json_bounded, require_shared_wiki_enabled, required,
-    sha256_digest, success, AssertionStatus, ClaimKind, ClaimProvenance, KnowledgeResult, Path,
-    PathBuf, RagStore, RagVisibility, RememberRequest, RememberSourceKind, WikiError,
-    SHARED_INDEX_RELATIVE, USER_ROOT_COLLECTION_ID,
+    same_key_replacements, sha256_digest, success, AssertionStatus, ClaimKind, ClaimProvenance,
+    KnowledgeResult, Path, PathBuf, RagStore, RagVisibility, RememberRequest, RememberSourceKind,
+    WikiError, SHARED_INDEX_RELATIVE, USER_ROOT_COLLECTION_ID,
 };
 
 /// Existing subjects offered with each recorded fact.
@@ -41,32 +41,10 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
         }
         return run_remember_batch(&user_root, Path::new(batch));
     }
-    let request = match (
-        optional(&options, "--request"),
-        optional(&options, "--user-statement"),
-    ) {
-        (Some(request), None) => {
-            for option in ["--claim-key", "--kind", "--subject"] {
-                if optional(&options, option).is_some() {
-                    return Err(WikiError::InvalidInput(format!(
-                        "{option} requires --user-statement, not --request"
-                    )));
-                }
-            }
-            read_json_bounded::<RememberRequest>(Path::new(request), "remember request")?
-        }
-        (None, Some(statement)) => user_statement_remember_request(&options, statement)?,
-        (Some(_), Some(_)) => {
-            return Err(WikiError::InvalidInput(
-                "remember accepts exactly one of --request or --user-statement".to_owned(),
-            ));
-        }
-        (None, None) => {
-            return Err(WikiError::InvalidInput(
-                "remember requires --request, --user-statement, or --batch".to_owned(),
-            ));
-        }
-    };
+    // The simple path replaces a changed fact under the same key (OV170-076 S2);
+    // a strict --request keeps naming its supersedes explicitly.
+    let simple = optional(&options, "--user-statement").is_some();
+    let mut request = single_request(&options)?;
     require_shared_wiki_enabled(&user_root)?;
 
     // Independent inserts can finish shape and secret validation before initialization.
@@ -81,6 +59,9 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
         .checked_add(1)
         .ok_or_else(|| WikiError::Conflict("RAG generation is exhausted".to_owned()))?;
     let snapshot = store.load_canonical_snapshot(revision)?;
+    if simple {
+        request.supersedes = same_key_replacements(&snapshot.claims, &request);
+    }
     let plan = plan_remember(&snapshot.claims, &request, revision).map_err(map_rag_error)?;
     let subjects = advise_subject(
         &snapshot.claims,
@@ -112,22 +93,59 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
         SHARED_INDEX_RELATIVE,
         &committed.manifest_digest,
         json!({"plan": plan, "store": committed, "graph_update": graph_update, "subjects": subjects,
-               "facts": [notice_fact(&request, plan.disposition)]}),
+               "facts": [notice_fact(&request, &plan)]}),
     ))
 }
 
+/// The one fact of a non-batch remember: a strict `--request` file or a `--user-statement`.
+fn single_request(options: &[(&str, &str)]) -> Result<RememberRequest, WikiError> {
+    match (
+        optional(options, "--request"),
+        optional(options, "--user-statement"),
+    ) {
+        (Some(request), None) => {
+            for option in ["--claim-key", "--kind", "--subject"] {
+                if optional(options, option).is_some() {
+                    return Err(WikiError::InvalidInput(format!(
+                        "{option} requires --user-statement, not --request"
+                    )));
+                }
+            }
+            read_json_bounded::<RememberRequest>(Path::new(request), "remember request")
+        }
+        (None, Some(statement)) => user_statement_remember_request(options, statement),
+        (Some(_), Some(_)) => Err(WikiError::InvalidInput(
+            "remember accepts exactly one of --request or --user-statement".to_owned(),
+        )),
+        (None, None) => Err(WikiError::InvalidInput(
+            "remember requires --request, --user-statement, or --batch".to_owned(),
+        )),
+    }
+}
+
 /// What the sub-function notice lists for one remembered fact (OV170-034).
+///
+/// `replaced` holds the earlier facts this fact superseded, so the result and the
+/// notice can show "old fact → new fact" (OV170-076 S2).
 fn notice_fact(
     request: &RememberRequest,
-    disposition: hive_wiki::rag::RememberDisposition,
+    plan: &hive_wiki::rag::RememberPlan,
 ) -> serde_json::Value {
-    json!({
+    let mut fact = json!({
         "kind": request.kind,
         "subject": request.subject,
         "normalized_fact": request.normalized_fact,
         "visibility": request.visibility,
-        "disposition": disposition,
-    })
+        "disposition": plan.disposition,
+    });
+    if !plan.superseded_claims.is_empty() {
+        fact["replaced"] = plan
+            .superseded_claims
+            .iter()
+            .map(|claim| json!({"claim_id": claim.claim_id, "normalized_fact": claim.normalized_fact}))
+            .collect();
+    }
+    fact
 }
 
 /// One user-root fact inside a `--batch` file.
@@ -157,7 +175,7 @@ fn run_remember_batch(user_root: &Path, path: &Path) -> Result<KnowledgeResult, 
             "remember batch schema_version must be 1".to_owned(),
         ));
     }
-    let requests = batch
+    let mut requests = batch
         .facts
         .iter()
         .map(|fact| {
@@ -179,6 +197,10 @@ fn run_remember_batch(user_root: &Path, path: &Path) -> Result<KnowledgeResult, 
         .checked_add(1)
         .ok_or_else(|| WikiError::Conflict("RAG generation is exhausted".to_owned()))?;
     let snapshot = store.load_canonical_snapshot(revision)?;
+    // A batch never repeats a key, so each fact resolves against the stored snapshot.
+    for request in &mut requests {
+        request.supersedes = same_key_replacements(&snapshot.claims, request);
+    }
     let plans =
         plan_remember_batch(&snapshot.claims, &requests, revision).map_err(map_rag_error)?;
     // Each fact is advised against the store plus the facts before it in this batch.
@@ -220,7 +242,7 @@ fn run_remember_batch(user_root: &Path, path: &Path) -> Result<KnowledgeResult, 
         &committed.manifest_digest,
         json!({"plans": plans, "store": committed, "graph_update": graph_update, "subjects": subjects,
                "facts": requests.iter().zip(&plans)
-                   .map(|(request, plan)| notice_fact(request, plan.disposition))
+                   .map(|(request, plan)| notice_fact(request, plan))
                    .collect::<Vec<_>>()}),
     ))
 }

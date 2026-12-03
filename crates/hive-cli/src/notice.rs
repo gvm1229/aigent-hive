@@ -255,7 +255,19 @@ fn knowledge_items(data: &Value) -> Vec<Item> {
         .map(|fact| {
             let kind = fact["kind"].as_str().unwrap_or("");
             let subject = fact["subject"].as_str().unwrap_or("");
-            let text = fact["normalized_fact"].as_str().unwrap_or("");
+            let new_text = fact["normalized_fact"].as_str().unwrap_or("");
+            // A replaced fact reads "old → new" so the change is visible (OV170-076 S2).
+            let replaced = fact["replaced"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|old| old["normalized_fact"].as_str())
+                .collect::<Vec<_>>();
+            let text = if replaced.is_empty() {
+                new_text.to_owned()
+            } else {
+                format!("{} → {new_text}", replaced.join(" / "))
+            };
             let target = if subject.is_empty() {
                 format!("[{kind}] {text}")
             } else {
@@ -700,6 +712,25 @@ mod tests {
              - [선호] hive/update: 전역 Hive만 업데이트하면 프로젝트가 따라옴\n\
              - [결정] hive/update: .hive/project.toml·.hive/project.lock 형식\n\
              결과: 새로 기록 3, 같은 내용 있음 0"
+        );
+    }
+
+    #[test]
+    fn replaced_knowledge_shows_old_and_new_fact() {
+        let mut replaced = fact(
+            "preference",
+            "report/theme",
+            "보고서는 밝은 테마",
+            "supersede",
+        );
+        replaced["replaced"] =
+            json!([{"claim_id": "claim-old", "normalized_fact": "보고서는 어두운 테마"}]);
+        let mut value = result("RememberKnowledge", json!({"facts": [replaced]}), &[]);
+        decorate(&mut value, "knowledge");
+        let rendered = render(&value, InterfaceLanguage::Ko).unwrap();
+        assert!(
+            rendered.contains("- [선호] report/theme: 보고서는 어두운 테마 → 보고서는 밝은 테마\n"),
+            "{rendered}"
         );
     }
 

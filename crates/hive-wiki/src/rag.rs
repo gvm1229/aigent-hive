@@ -3054,6 +3054,45 @@ pub fn plan_remember_batch(
     Ok(plans)
 }
 
+/// Active claims a changed simple-path fact replaces (OV170-076 S2).
+///
+/// Returns the IDs of active claims in the request's collection that share its
+/// current-truth key but state a different fact, sorted. The replacement applies only
+/// when every such claim has the request's kind and visibility; otherwise the result is
+/// empty so [`plan_remember`] keeps rejecting the divergent truth. A request that already
+/// names `supersedes` is returned unchanged in meaning: the result is empty.
+#[must_use]
+pub fn same_key_replacements(
+    existing: &[CanonicalClaim],
+    request: &RememberRequest,
+) -> Vec<String> {
+    if !request.supersedes.is_empty() {
+        return Vec::new();
+    }
+    let fact = request.normalized_fact.trim();
+    let divergent = existing
+        .iter()
+        .filter(|claim| {
+            claim.collection_id == request.collection_id
+                && claim.status != AssertionStatus::Superseded
+                && claim.claim_key == request.claim_key
+                && claim.normalized_fact != fact
+        })
+        .collect::<Vec<_>>();
+    if divergent
+        .iter()
+        .any(|claim| claim.kind != request.kind || claim.visibility != request.visibility)
+    {
+        return Vec::new();
+    }
+    let mut ids = divergent
+        .iter()
+        .map(|claim| claim.claim_id.clone())
+        .collect::<Vec<_>>();
+    ids.sort();
+    ids
+}
+
 /// One existing subject offered while recording a fact.
 #[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -6002,6 +6041,69 @@ mod tests {
             plan_remember(&existing, &verified, 2),
             Err(RagError::Conflict(_))
         ));
+    }
+
+    #[test]
+    fn same_key_replacement_supersedes_only_a_compatible_divergent_truth() {
+        let collection = USER_ROOT_COLLECTION_ID;
+        let first = plan_remember(&[], &remember_request(collection, "Use tabs."), 1)
+            .expect("insert")
+            .new_claim
+            .expect("claim");
+        let existing = vec![first.clone()];
+        // Same fact: nothing to replace, the plan stays a no-op.
+        let none = Vec::<String>::new();
+        assert_eq!(
+            same_key_replacements(&existing, &remember_request(collection, "Use tabs.")),
+            none
+        );
+        // Changed fact, same kind and visibility: the old claim is replaced.
+        let mut changed = remember_request(collection, "Use spaces.");
+        changed.supersedes = same_key_replacements(&existing, &changed);
+        assert_eq!(changed.supersedes, vec![first.claim_id.clone()]);
+        let plan = plan_remember(&existing, &changed, 2).expect("supersede");
+        assert_eq!(plan.disposition, RememberDisposition::Supersede);
+        let old = &plan.superseded_claims[0];
+        assert_eq!(old.status, AssertionStatus::Superseded);
+        assert_eq!(old.normalized_fact, "Use tabs.");
+        assert_eq!(
+            old.replacement.as_deref(),
+            plan.new_claim.as_ref().map(|claim| claim.claim_id.as_str())
+        );
+        // A different kind or visibility keeps the existing rejection.
+        let mut other_kind = remember_request(collection, "Use spaces.");
+        other_kind.kind = ClaimKind::Decision;
+        assert_eq!(
+            same_key_replacements(&existing, &other_kind),
+            Vec::<String>::new()
+        );
+        assert!(matches!(
+            plan_remember(&existing, &other_kind, 2),
+            Err(RagError::Conflict(_))
+        ));
+        let mut other_visibility = remember_request(collection, "Use spaces.");
+        other_visibility.visibility = RagVisibility::Shared;
+        assert_eq!(
+            same_key_replacements(&existing, &other_visibility),
+            Vec::<String>::new()
+        );
+        // Another collection, a superseded claim or explicit supersedes are never touched.
+        assert_eq!(
+            same_key_replacements(&existing, &remember_request("other", "Use spaces.")),
+            none
+        );
+        let mut retired = first.clone();
+        retired.status = AssertionStatus::Superseded;
+        assert_eq!(
+            same_key_replacements(&[retired], &remember_request(collection, "Use spaces.")),
+            none
+        );
+        let mut explicit = remember_request(collection, "Use spaces.");
+        explicit.supersedes = vec![first.claim_id];
+        assert_eq!(
+            same_key_replacements(&existing, &explicit),
+            Vec::<String>::new()
+        );
     }
 
     #[test]

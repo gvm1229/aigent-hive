@@ -34,9 +34,9 @@ use hive_wiki::notion::{
 };
 use hive_wiki::portable::{encode_bundle, BundleLimits, BundleScope};
 use hive_wiki::rag::{
-    advise_subject, plan_remember, plan_remember_batch, AssertionStatus, CanonicalClaim, ClaimKind,
-    ClaimProvenance, RagError, RagVisibility, RememberRequest, RememberSourceKind,
-    RetrievalRequest, RetrievalScope,
+    advise_subject, plan_remember, plan_remember_batch, same_key_replacements, AssertionStatus,
+    CanonicalClaim, ClaimKind, ClaimProvenance, RagError, RagVisibility, RememberRequest,
+    RememberSourceKind, RetrievalRequest, RetrievalScope,
 };
 use hive_wiki::scan::{validate_claims, ReviewedClaim, ScanInventory};
 use hive_wiki::shared::{
@@ -6944,10 +6944,11 @@ mod tests {
             "conflict.json",
             &json!([
                 {"normalized_fact": "Reports start with a one-line summary.", "claim_key": "report-summary"},
-                {"normalized_fact": "Reports use a light theme.", "claim_key": "report-theme"},
+                {"normalized_fact": "Reports use a light theme.", "claim_key": "report-theme", "kind": "decision"},
                 {"normalized_fact": "Reports cite every number.", "claim_key": "report-citations"}
             ]),
         );
+        // A changed fact of another kind is not a simple replacement: it still rejects.
         let Err(error) = run_remember(&batch_arguments(user.path(), &conflicting)) else {
             panic!("divergent current truth must reject the whole batch");
         };
@@ -6992,6 +6993,157 @@ mod tests {
             .expect("store")
             .validate_current()
             .expect("unchanged valid store");
+    }
+
+    fn statement_arguments(user: &Path, fact: &str, key: &str) -> Vec<String> {
+        [
+            "--user-root",
+            &user.to_string_lossy(),
+            "--user-statement",
+            fact,
+            "--claim-key",
+            key,
+            "--output",
+            "json",
+        ]
+        .map(str::to_owned)
+        .to_vec()
+    }
+
+    fn active_facts(user: &Path, key: &str) -> Vec<(String, AssertionStatus)> {
+        let snapshot = RagStore::open(user)
+            .expect("store")
+            .load_canonical_snapshot(u64::MAX)
+            .expect("snapshot");
+        let mut facts = snapshot
+            .claims
+            .into_iter()
+            .filter(|claim| claim.claim_key == key)
+            .map(|claim| (claim.normalized_fact, claim.status))
+            .collect::<Vec<_>>();
+        facts.sort_by(|left, right| left.0.cmp(&right.0));
+        facts
+    }
+
+    #[test]
+    fn simple_remember_replaces_a_changed_fact_under_the_same_key() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        run_remember(&statement_arguments(
+            user.path(),
+            "Reports use a dark theme.",
+            "report-theme",
+        ))
+        .expect("first fact");
+        let changed = run_remember(&statement_arguments(
+            user.path(),
+            "Reports use a light theme.",
+            "report-theme",
+        ))
+        .expect("changed fact replaces the old one");
+        let data = changed.data.expect("data");
+        assert_eq!(data["facts"][0]["disposition"], "supersede");
+        assert_eq!(
+            data["facts"][0]["replaced"][0]["normalized_fact"],
+            "Reports use a dark theme."
+        );
+        assert_eq!(
+            active_facts(user.path(), "report-theme"),
+            vec![
+                (
+                    "Reports use a dark theme.".to_owned(),
+                    AssertionStatus::Superseded
+                ),
+                (
+                    "Reports use a light theme.".to_owned(),
+                    AssertionStatus::UserStated
+                ),
+            ]
+        );
+        // Restating the current fact stays a no-op and replaces nothing.
+        let same = run_remember(&statement_arguments(
+            user.path(),
+            "Reports use a light theme.",
+            "report-theme",
+        ))
+        .expect("restatement");
+        let data = same.data.expect("data");
+        assert_eq!(data["facts"][0]["disposition"], "noop");
+        assert!(data["facts"][0].get("replaced").is_none());
+        // Retrieval no longer returns the old fact.
+        let hits = run_retrieve(&[
+            "--user-root".to_owned(),
+            user.path().to_string_lossy().into_owned(),
+            "--target".to_owned(),
+            user.path().to_string_lossy().into_owned(),
+            "--scope".to_owned(),
+            "auto".to_owned(),
+            "--query".to_owned(),
+            "report theme".to_owned(),
+            "--output".to_owned(),
+            "json".to_owned(),
+        ])
+        .expect("retrieve")
+        .data
+        .expect("data")["hits"]
+            .as_array()
+            .expect("hits")
+            .iter()
+            .map(|hit| hit["text"].as_str().expect("text").to_owned())
+            .collect::<Vec<_>>();
+        assert!(
+            hits.iter().any(|text| text.contains("light theme")),
+            "{hits:?}"
+        );
+        assert!(
+            !hits.iter().any(|text| text.contains("dark theme")),
+            "{hits:?}"
+        );
+        RagStore::open(user.path())
+            .expect("store")
+            .validate_current()
+            .expect("valid store");
+    }
+
+    #[test]
+    fn batch_remember_replaces_changed_facts_and_keeps_the_rest() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        run_remember(&statement_arguments(
+            user.path(),
+            "Reports use a dark theme.",
+            "report-theme",
+        ))
+        .expect("first fact");
+        let batch = write_remember_batch(
+            user.path(),
+            "replace.json",
+            &json!([
+                {"normalized_fact": "Reports use a light theme.", "claim_key": "report-theme"},
+                {"normalized_fact": "Reports cite every number.", "claim_key": "report-citations"}
+            ]),
+        );
+        let result = run_remember(&batch_arguments(user.path(), &batch)).expect("batch");
+        let data = result.data.expect("data");
+        assert_eq!(data["facts"][0]["disposition"], "supersede");
+        assert_eq!(
+            data["facts"][0]["replaced"][0]["normalized_fact"],
+            "Reports use a dark theme."
+        );
+        assert_eq!(data["facts"][1]["disposition"], "insert");
+        assert!(data["facts"][1].get("replaced").is_none());
+        assert_eq!(
+            active_facts(user.path(), "report-theme")
+                .into_iter()
+                .filter(|(_, status)| *status != AssertionStatus::Superseded)
+                .collect::<Vec<_>>(),
+            vec![(
+                "Reports use a light theme.".to_owned(),
+                AssertionStatus::UserStated
+            )]
+        );
     }
 
     #[test]
