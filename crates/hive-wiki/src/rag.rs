@@ -513,6 +513,20 @@ impl FromStr for RetrievalScope {
     }
 }
 
+/// Optional relevance rules for automatic prompt context (OV170-076 S4b).
+///
+/// The default applies no rule, so every caller that does not opt in keeps its exact
+/// result. The prompt hook opts in to keep weakly related facts out of a prompt.
+#[derive(Debug, Clone, Copy, Default, Eq, PartialEq)]
+pub struct RelevancePolicy {
+    /// Lead hits must contain at least this many distinct meaningful query words; 0 is off.
+    /// A word and its Korean stem count as one word.
+    pub min_matched_words: usize,
+    /// Maximum subject-group companions returned with one lead hit; `None` keeps the
+    /// built-in group limit.
+    pub max_group_companions: Option<usize>,
+}
+
 /// Bounded retrieval request. Query expansions must be supplied explicitly.
 #[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -1999,7 +2013,13 @@ impl PreparedRagIndex {
     /// or byte-budget constraints, or when the read-only `SQLite` query fails.
     pub fn retrieve(&self, request: &RetrievalRequest) -> Result<RetrievalResult, RagError> {
         validate_retrieval_request(request)?;
-        retrieve_from_connection(&self.connection, &self.manifest, &self.registry, request)
+        retrieve_from_connection(
+            &self.connection,
+            &self.manifest,
+            &self.registry,
+            request,
+            RelevancePolicy::default(),
+        )
     }
 
     /// Read authorized partition metadata from this already authenticated generation.
@@ -2069,7 +2089,38 @@ pub fn retrieve_serialized(
     validate_serialized_index(sqlite_bytes, expected_manifest)?;
     let connection = deserialize_connection(sqlite_bytes)?;
     let canonical_registry = verify_retrieval_snapshot(&connection, expected_manifest, registry)?;
-    retrieve_from_connection(&connection, expected_manifest, &canonical_registry, request)
+    retrieve_from_connection(
+        &connection,
+        expected_manifest,
+        &canonical_registry,
+        request,
+        RelevancePolicy::default(),
+    )
+}
+
+/// [`retrieve_serialized`] with explicit relevance rules for automatic prompt context.
+///
+/// # Errors
+///
+/// Returns the same errors as [`retrieve_serialized`].
+pub fn retrieve_serialized_with_policy(
+    sqlite_bytes: &[u8],
+    expected_manifest: &GenerationManifest,
+    registry: &CollectionRegistry,
+    request: &RetrievalRequest,
+    policy: RelevancePolicy,
+) -> Result<RetrievalResult, RagError> {
+    validate_retrieval_request(request)?;
+    validate_serialized_index(sqlite_bytes, expected_manifest)?;
+    let connection = deserialize_connection(sqlite_bytes)?;
+    let canonical_registry = verify_retrieval_snapshot(&connection, expected_manifest, registry)?;
+    retrieve_from_connection(
+        &connection,
+        expected_manifest,
+        &canonical_registry,
+        request,
+        policy,
+    )
 }
 
 const SEMANTIC_COLUMNS: &str = "c.chunk_id, c.item_kind, c.item_id, c.collection_id,
@@ -2438,9 +2489,11 @@ fn retrieve_from_connection(
     expected_manifest: &GenerationManifest,
     canonical_registry: &CollectionRegistry,
     request: &RetrievalRequest,
+    policy: RelevancePolicy,
 ) -> Result<RetrievalResult, RagError> {
     let resolved_scope = resolve_scope(canonical_registry, request)?;
     let fts_query = build_fts_query(&request.query, &request.query_expansions)?;
+    let word_groups = query_word_groups(&request.query, &request.query_expansions);
     let folded_query = folded_alias(&request.query);
     let mut statement = connection
         .prepare(
@@ -2519,6 +2572,12 @@ fn retrieve_from_connection(
         if emitted.contains(&candidate.chunk_id) {
             continue;
         }
+        // A lead hit that shares too few meaningful words with the query is not offered.
+        if policy.min_matched_words > 0
+            && matched_word_count(&word_groups, &candidate) < policy.min_matched_words
+        {
+            continue;
+        }
         if groups == request.top_k {
             insufficient_budget = true;
             break;
@@ -2550,7 +2609,10 @@ fn retrieve_from_connection(
                     continue;
                 }
                 if !member_claims.contains(&member.item_id) {
-                    if member_claims.len() == MAX_SUBJECT_GROUP {
+                    let limit = policy
+                        .max_group_companions
+                        .map_or(MAX_SUBJECT_GROUP, |cap| cap.min(MAX_SUBJECT_GROUP));
+                    if member_claims.len() == limit {
                         truncated = true;
                         continue;
                     }
@@ -4806,6 +4868,108 @@ fn korean_stem(token: &str) -> Option<String> {
         .max_by_key(|ending| ending.chars().count())?;
     let stem = &token[..token.len() - ending.len()];
     (stem.chars().count() >= 2).then(|| stem.to_owned())
+}
+
+/// Words too common in requests to show that a fact is related (OV170-076 S4b).
+const RELEVANCE_STOPWORDS: &[&str] = &[
+    "a",
+    "an",
+    "and",
+    "are",
+    "be",
+    "can",
+    "do",
+    "does",
+    "for",
+    "how",
+    "i",
+    "in",
+    "is",
+    "it",
+    "me",
+    "my",
+    "of",
+    "on",
+    "or",
+    "our",
+    "should",
+    "the",
+    "this",
+    "that",
+    "to",
+    "we",
+    "what",
+    "when",
+    "where",
+    "which",
+    "who",
+    "why",
+    "with",
+    "you",
+    "your",
+    "내가",
+    "나는",
+    "제가",
+    "우리",
+    "뭐야",
+    "뭐였지",
+    "무엇",
+    "어떻게",
+    "어디",
+    "언제",
+    "알려",
+    "줘",
+    "해줘",
+    "주세요",
+];
+
+/// Whether a query word also matches longer stored words, as in the full-text query.
+fn prefix_eligible(token: &str) -> bool {
+    if token.is_ascii() {
+        token.len() >= 4
+    } else {
+        token.chars().count() >= 2
+    }
+}
+
+/// Meaningful query words, each with its Korean stem when one exists.
+fn query_word_groups(query: &str, expansions: &[String]) -> Vec<Vec<String>> {
+    let mut groups: Vec<Vec<String>> = Vec::new();
+    for value in std::iter::once(query).chain(expansions.iter().map(String::as_str)) {
+        for token in search_tokens(value) {
+            if RELEVANCE_STOPWORDS.contains(&token.as_str())
+                || groups.iter().any(|group| group[0] == token)
+            {
+                continue;
+            }
+            let mut group = vec![token.clone()];
+            group.extend(korean_stem(&token));
+            groups.push(group);
+        }
+    }
+    groups
+}
+
+/// Distinct query word groups found in a candidate's title, text or aliases.
+fn matched_word_count(groups: &[Vec<String>], candidate: &Candidate) -> usize {
+    let words = search_tokens(&format!(
+        "{} {} {}",
+        candidate.title, candidate.text, candidate.aliases
+    ));
+    groups
+        .iter()
+        .filter(|group| {
+            group.iter().any(|form| {
+                words.iter().any(|word| {
+                    if prefix_eligible(form) {
+                        word.starts_with(form.as_str())
+                    } else {
+                        word == form
+                    }
+                })
+            })
+        })
+        .count()
 }
 
 fn build_fts_query(query: &str, expansions: &[String]) -> Result<String, RagError> {

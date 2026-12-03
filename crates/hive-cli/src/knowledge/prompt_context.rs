@@ -19,6 +19,10 @@ const MAX_STDIN_BYTES: u64 = 1024 * 1024;
 const MAX_QUERY_BYTES: usize = 2048;
 const TOP_K: usize = 5;
 const BYTE_BUDGET: usize = 4096;
+/// Lead hits must share this many distinct meaningful words with the prompt (OV170-076 S4b).
+const MIN_MATCHED_WORDS: usize = 2;
+/// Subject-group companions injected with one lead hit (OV170-076 S4b).
+const MAX_GROUP_COMPANIONS: usize = 3;
 /// The only host event this read-only knowledge-context hook answers.
 pub(super) const HOOK_EVENT: &str = "UserPromptSubmit";
 /// Environment switch that turns the hook off.
@@ -72,7 +76,12 @@ pub(super) fn prompt_context(input: &str, user_root: &Path) -> Option<String> {
         byte_budget: BYTE_BUDGET,
         confidential_collection_id: None,
     };
-    let result = serde_json::to_value(store.checked_retrieve(&request).ok()?).ok()?;
+    let policy = hive_wiki::rag::RelevancePolicy {
+        min_matched_words: MIN_MATCHED_WORDS,
+        max_group_companions: Some(MAX_GROUP_COMPANIONS),
+    };
+    let result =
+        serde_json::to_value(store.checked_retrieve_with_policy(&request, policy).ok()?).ok()?;
     let hits = result["hits"].as_array()?;
     if hits.is_empty() {
         return None;

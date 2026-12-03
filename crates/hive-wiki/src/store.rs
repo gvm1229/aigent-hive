@@ -1916,6 +1916,31 @@ impl RagStore {
         })
     }
 
+    /// [`Self::checked_retrieve`] with relevance rules for automatic prompt context.
+    ///
+    /// # Errors
+    /// Same as [`Self::checked_retrieve`].
+    pub fn checked_retrieve_with_policy(
+        &self,
+        request: &RetrievalRequest,
+        policy: crate::rag::RelevancePolicy,
+    ) -> Result<RetrievalResult, WikiError> {
+        self.with_retrieval_snapshot(|bytes, manifest, registry| {
+            let mut wider = request.clone();
+            wider.top_k = request.top_k.saturating_mul(3).clamp(request.top_k, 100);
+            wider.byte_budget = request
+                .byte_budget
+                .saturating_mul(3)
+                .clamp(request.byte_budget, 1024 * 1024);
+            let mut result = crate::rag::retrieve_serialized_with_policy(
+                bytes, manifest, registry, &wider, policy,
+            )?;
+            self.retain_current_hits(registry, &mut result);
+            crate::rag::limit_to_request(&mut result, request);
+            Ok(result)
+        })
+    }
+
     /// Fuse candidates in one current generation and verify every returned canonical item.
     ///
     /// # Errors

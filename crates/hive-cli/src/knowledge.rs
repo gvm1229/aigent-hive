@@ -6095,6 +6095,61 @@ mod tests {
     }
 
     #[test]
+    fn prompt_context_needs_two_shared_words_and_caps_subject_companions() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let mut facts = vec![
+            json!({"normalized_fact": "HTML pages use the Pretendard font by default.",
+                                    "claim_key": "html-font", "subject": "design/visual-style"}),
+        ];
+        for (index, fact) in [
+            "Section headings stay black.",
+            "Body text stays dark grey.",
+            "Borders use one thin line.",
+            "Buttons keep square corners.",
+            "Tables avoid tinted rows.",
+        ]
+        .iter()
+        .enumerate()
+        {
+            facts.push(
+                json!({"normalized_fact": fact, "claim_key": format!("style-{index}"),
+                              "subject": "design/visual-style"}),
+            );
+        }
+        let batch = write_remember_batch(user.path(), "style.json", &json!(facts[..5]));
+        run_remember(&batch_arguments(user.path(), &batch)).expect("first batch");
+        let batch = write_remember_batch(user.path(), "style2.json", &json!(facts[5..]));
+        run_remember(&batch_arguments(user.path(), &batch)).expect("second batch");
+        let context = |prompt: &str| {
+            let event = json!({"prompt": prompt, "cwd": user.path().to_string_lossy()}).to_string();
+            prompt_context::prompt_context(&event, user.path()).map(|output| {
+                serde_json::from_str::<serde_json::Value>(&output).expect("hook JSON")
+                    ["hookSpecificOutput"]["additionalContext"]
+                    .as_str()
+                    .expect("context")
+                    .to_owned()
+            })
+        };
+        // One shared word ("font") is not enough; two meaningful words are.
+        assert_eq!(context("Which font is that?"), None);
+        let related = context("What font do HTML pages use?").expect("related prompt");
+        assert!(related.contains("Pretendard"), "{related}");
+        // The lead hit brings at most three companions from its subject.
+        assert_eq!(
+            related
+                .lines()
+                .filter(|line| line.starts_with("- ["))
+                .count(),
+            4,
+            "{related}"
+        );
+        // A Korean word and its stem count once: a single word with an ending is not enough.
+        assert_eq!(context("글꼴이"), None);
+    }
+
+    #[test]
     fn unregistered_target_auto_retrieves_user_root_and_shared_only() {
         let (user, _project) = registered_roots(true);
         let unregistered = temp_root();
