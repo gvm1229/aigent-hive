@@ -630,6 +630,7 @@ mod tests {
             ko.contains("AI 에이전트 세션에서 답하면 이어서 진행합니다."),
             "{ko}"
         );
+        assert!(ko.contains("\n루프: `site` · 결정: `publish`\n"), "{ko}");
         let en = final_content(&paused, "Publish?", false).unwrap();
         assert!(
             en.contains("Answer in the AI agent session to continue."),
