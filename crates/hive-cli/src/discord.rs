@@ -67,6 +67,13 @@ who is not the bot to press it. That user ID is saved as
 usage_guard.discord.allowed_user_ids, which a loop uses when its scorecard lists no
 decision_channel.allowed_user_ids. Someone else in the channel could press first, so the
 found ID is always shown. With no saved channel it refuses before calling Discord.
+
+Setup also saves what a decision question does when nobody answers in time
+(usage_guard.discord.no_reply_mode: auto, manual or independent) and the longest wait
+(usage_guard.discord.decision_wait_seconds, 60 to 86400, default 1800). With manual,
+all loop work holds until the answer; hive loop wait watches the message without a
+model, and hive loop resume continues a loop paused by the deadline with the answer
+given in the AI agent session. See hive loop --help.
 ";
 
 /// The line that starts every Hive Discord message, so consecutive messages are easy to tell
@@ -297,6 +304,9 @@ pub(crate) struct DiscordRoutes {
     channels: BTreeMap<DiscordCategory, String>,
     /// Saved people whose reactions answer decision questions (OV170-074).
     allowed_user_ids: Vec<String>,
+    /// Saved no-reply mode and longest waiting time for decision questions (OV170-075).
+    no_reply_mode: Option<hive_core::overnight_decision::NoReplyMode>,
+    decision_wait_seconds: Option<u64>,
 }
 
 impl DiscordRoutes {
@@ -312,7 +322,19 @@ impl DiscordRoutes {
                 })
                 .collect(),
             allowed_user_ids: discord.allowed_user_ids.clone(),
+            no_reply_mode: discord.no_reply_mode,
+            decision_wait_seconds: discord.decision_wait_seconds,
         }
+    }
+
+    /// The saved no-reply mode for decision questions, only while Discord notices are on.
+    pub(crate) fn no_reply_mode(&self) -> Option<hive_core::overnight_decision::NoReplyMode> {
+        self.no_reply_mode.filter(|_| self.enabled)
+    }
+
+    /// The saved longest waiting time for decision questions, only while Discord notices are on.
+    pub(crate) fn decision_wait_seconds(&self) -> Option<u64> {
+        self.decision_wait_seconds.filter(|_| self.enabled)
     }
 
     /// The saved people who answer decision questions, only while Discord notices are on.

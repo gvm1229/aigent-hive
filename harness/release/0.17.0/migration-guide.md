@@ -245,6 +245,31 @@ check in order.
   the check-mark reaction is saved. The found ID is always shown so the user can check it is theirs.
 - Message separator: every Hive Discord message now starts with one heavy line
   (`━━━━━━━━━━━━━━━━━━━━━━━━`) so consecutive messages are easy to tell apart. Nothing to do.
+- No-reply choice and waiting time (OV170-075): two new optional user keys.
+  `usage_guard.discord.no_reply_mode` is `auto`, `manual` or `independent` (absent means
+  `auto`), and `usage_guard.discord.decision_wait_seconds` is 60 to 86400 (absent means 1800).
+  Both are removed when Discord is turned off. Setup asks them after "Decision answerer" as
+  "When nobody answers" and "Waiting time" (30 minutes, 1 hour, 4 hours, 24 hours or typed
+  minutes). An existing setup without them keeps the old behaviour: each loop's own
+  `on_timeout`, else independent work, and 30 minutes.
+  - `auto`: the agent that starts a loop sets `decision_channel.on_timeout` per loop: `pause`
+    for important or irreversible decisions, `independent-work` otherwise.
+  - `manual`: every decision request pauses. From `hive loop ask` until the answer, the agent
+    stops all work, starts no background agents and runs `hive loop wait --loop <id> --decision
+    <id> --target .` (a model-free poll every 30 seconds by default, 10 to 300). Meanwhile
+    `hive loop record` refuses `continued`, `planned` and `critiqued` events with
+    `hive.loop-decision-holding`. The same hold applies in `auto` when the loop chose `pause`.
+  - `independent`: every request keeps working on items that do not need the answer.
+  - The loop's `decision_channel.timeout_seconds` and `on_timeout` are now optional. Existing
+    loop records hold both values explicitly, so their fingerprint stays the same. A loop value
+    longer than the saved waiting time is cut to it.
+  - A loop paused by the deadline ignores later Discord reactions. When the user answers in the
+    AI agent session, the agent runs `hive loop resume --loop <id> --decision <id> --choice
+    <label-or-emoji> --target .`, which records the answer and runs the loop again.
+  - `hive loop` now exits with the result's `exit_code`. A refused or failed result such as
+    `hive.loop-decision-holding` (3) or `hive.loop-decision-unreachable` (5) no longer exits 0.
+  - Agent action: none required. To change the choice, point to
+    `hive setup --scope user --section notifications` in a terminal.
 
 ### 3.13 Sub-function names in data (OV170-072)
 
@@ -443,6 +468,9 @@ Other notes:
 | `hive.user-install-conflict` | An installed file lacks exact Hive ownership | Report the path. Do not delete it. |
 | `hive.user-install-verification-failed` | The installed files differ from the plan | Run the dry run of 3.1 and report. |
 | `hive.msg-flow-provider-refused` | A stored flow step uses Gemini or Antigravity | Tell the user; the user picks another provider (3.7). |
+| `hive.loop-decision-holding` | A decision request with `pause` is waiting, so no new loop work starts | Start no work and no background agents. Run `hive loop wait` until the answer or the deadline (3.12). |
+| `hive.loop-decision-not-paused` | `hive loop resume` named a loop that this decision's timeout did not pause | Check `hive loop status`; resume only the decision that paused the loop. |
+| `hive.loop-decision-invalid-choice` | The `--choice` is not one of the decision's options | Use an option label or its reaction emoji from `data.options`. |
 
 ## If something went wrong
 

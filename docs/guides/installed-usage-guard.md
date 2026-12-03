@@ -190,6 +190,12 @@ hive usage monitor disable --user-root <user-root>
 - Windows 예약 작업: `conhost.exe --headless`로 감시기를 창 없이 시작. `hive update`가 옛 `powershell.exe -WindowStyle Hidden` 예약 작업을 정확히 지우고 새 방식으로 등록
 - 결정 질문에 답할 사람: `usage_guard.discord.allowed_user_ids`(Discord 사용자 ID 0–8개). `hive discord register` 또는 설정의 "결정 질문에 답할 사람" 단계에서 봇 메시지의 ✅를 처음 누른 사람을 저장. 찾은 ID를 항상 표시. 반복 작업 scorecard의 `decision_channel.allowed_user_ids`가 있으면 그 목록 우선, 어디에도 없으면 `hive.loop-decision-users-not-configured`와 Discord 호출 0건([OV170-074](../research/overhaul/OV170-074.md))
 - 메시지 구분: 모든 Hive Discord 메시지 맨 앞에 굵은 구분선(`━━━━━━━━━━━━━━━━━━━━━━━━`) 한 줄
+- 답이 없을 때: `usage_guard.discord.no_reply_mode`(`auto`·`manual`·`independent`, 없으면 `auto`)와 기다리는 시간 `usage_guard.discord.decision_wait_seconds`(60–86400초, 없으면 1800초). 설정의 "답이 없을 때"·"기다리는 시간" 단계(30분·1시간·4시간·24시간·분 단위 직접 입력)에서 선택, Discord 알림을 끄면 함께 제거([OV170-075](../research/overhaul/OV170-075.md))
+  - 자동: 루프를 시작하는 AI 에이전트가 루프마다 `decision_channel.on_timeout`을 정함. 중요하거나 되돌릴 수 없는 결정은 `pause`, 나머지는 `independent-work`
+  - 직접 승인: 모든 질문에 `pause`. 질문부터 답까지 모든 작업 정지, 백그라운드 에이전트 실행 금지, `hive loop wait`(모델 호출 없는 감시, 기본 30초·10–300초 간격)로 대기. 대기 중 `hive loop record`의 `continued`·`planned`·`critiqued`는 `hive.loop-decision-holding`으로 거부. 자동에서 루프가 `pause`를 고른 질문도 같은 대기
+  - 독립 작업: 모든 질문에 `independent-work`
+  - 시간: 점수표의 `timeout_seconds`가 있으면 그 값, 없으면 저장 값, 둘 다 없으면 30분. 저장 값이 상한이라 더 긴 점수표 값은 저장 값으로 줄임
+  - 시간 초과로 멈춘 루프: 이후 Discord 반응 무시. AI 에이전트 세션에서 받은 답을 `hive loop resume --choice <선택지>`로 기록하고 재개
 - 실제 PC 확인 절차: [OV170-053 PC 확인](../research/overhaul/OV170-053-local.md)
 
 ## 개발0.13.1 보정

@@ -315,6 +315,15 @@ pub(crate) struct DiscordGuardPreferences {
     /// `hive discord register`. Absent while empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) allowed_user_ids: Vec<String>,
+    /// What a decision question with no answer in time does (OV170-075): `auto` lets the AI
+    /// agent choose per loop, `manual` always pauses and holds all work, `independent` always
+    /// keeps working. Absent means `auto`; written once setup asks it, removed with Discord off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) no_reply_mode: Option<hive_core::overnight_decision::NoReplyMode>,
+    /// The longest time a decision question waits, in seconds (60 to 86400, OV170-075). Absent
+    /// means 30 minutes. A loop's own shorter `timeout_seconds` still applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) decision_wait_seconds: Option<u64>,
 }
 
 impl DiscordGuardPreferences {
@@ -338,6 +347,8 @@ impl Default for DiscordGuardPreferences {
             request_privacy: DiscordRequestPrivacy::Summary,
             message_fields: default_discord_message_fields(),
             allowed_user_ids: Vec::new(),
+            no_reply_mode: None,
+            decision_wait_seconds: None,
         }
     }
 }
@@ -2361,7 +2372,31 @@ fn validate_discord_channels(config: &UserSetupConfig) -> Result<(), SetupError>
             category.as_str()
         ));
     }
-    validate_discord_allowed_users(discord)
+    validate_discord_allowed_users(discord)?;
+    validate_discord_no_reply(discord)
+}
+
+/// The saved no-reply mode and waiting time (OV170-075): only while Discord is on, and the
+/// waiting time from 60 seconds to 24 hours.
+fn validate_discord_no_reply(discord: &DiscordGuardPreferences) -> Result<(), SetupError> {
+    use hive_core::overnight_decision::{
+        MAX_DECISION_TIMEOUT_SECONDS, MIN_DECISION_TIMEOUT_SECONDS,
+    };
+    if !discord.enabled
+        && (discord.no_reply_mode.is_some() || discord.decision_wait_seconds.is_some())
+    {
+        return Err(SetupError::Input(
+            "Discord no_reply_mode and decision_wait_seconds must be absent while Discord notification is disabled".to_owned(),
+        ));
+    }
+    if discord.decision_wait_seconds.is_some_and(|seconds| {
+        !(MIN_DECISION_TIMEOUT_SECONDS..=MAX_DECISION_TIMEOUT_SECONDS).contains(&seconds)
+    }) {
+        return Err(SetupError::Input(format!(
+            "Discord decision_wait_seconds must be {MIN_DECISION_TIMEOUT_SECONDS} to {MAX_DECISION_TIMEOUT_SECONDS}"
+        )));
+    }
+    Ok(())
 }
 
 /// The saved decision answerers (OV170-074): 0 to 8 unique Discord user IDs, only while Discord
