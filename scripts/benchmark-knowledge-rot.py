@@ -602,6 +602,10 @@ def run_benchmark(args: argparse.Namespace) -> dict:
     for role, expected in (("baseline", args.expect_baseline), ("candidate", args.expect_candidate)):
         if expected and role in versions and expected not in versions[role]["text"]:
             raise RuntimeError(f"{role} version `{versions[role]['text']}` does not contain `{expected}`")
+    if args.candidate_commit and "candidate" in versions:
+        # An unreleased branch build prints a future test number; the commit says what it is.
+        versions["candidate"]["commit"] = args.candidate_commit
+        versions["candidate"]["unreleased_build"] = True
     started = time.perf_counter()
     runs = []
 
@@ -676,6 +680,24 @@ def run_benchmark(args: argparse.Namespace) -> dict:
     return result
 
 
+def dump_result(result: dict) -> str:
+    """Indented JSON with each per-query row and each claim map on one line, to keep results small."""
+    def render(value, depth: int, key: str | None = None) -> str:
+        pad, inner = "  " * depth, "  " * (depth + 1)
+        if key == "queries" and isinstance(value, list) and value:
+            rows = [inner + json.dumps(row, ensure_ascii=False) for row in value]
+            return "[\n" + ",\n".join(rows) + "\n" + pad + "]"
+        if key == "claims" or not isinstance(value, (dict, list)) or not value:
+            return json.dumps(value, ensure_ascii=False)
+        if isinstance(value, list):
+            items = [inner + render(item, depth + 1) for item in value]
+            return "[\n" + ",\n".join(items) + "\n" + pad + "]"
+        items = [inner + json.dumps(name, ensure_ascii=False) + ": " + render(item, depth + 1, name)
+                 for name, item in value.items()]
+        return "{\n" + ",\n".join(items) + "\n" + pad + "}"
+    return render(result, 0) + "\n"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--baseline", type=Path, help="baseline hive binary (for example the installed test.11)")
@@ -684,6 +706,7 @@ def main() -> int:
     parser.add_argument("--out", type=Path, help="folder for <version-slug>-<fixture-digest>.json")
     parser.add_argument("--expect-baseline", help="text the baseline --version must contain, such as 'test #11'")
     parser.add_argument("--expect-candidate", help="text the candidate --version must contain")
+    parser.add_argument("--candidate-commit", help="source commit of an unreleased candidate build, recorded in the result")
     parser.add_argument("--fixture", type=Path, default=FIXTURE)
     parser.add_argument("--check-fixtures", action="store_true", help="only check the fixture and answer key")
     args = parser.parse_args()
@@ -715,7 +738,7 @@ def main() -> int:
         slug += "-vs-" + result["binaries"]["candidate"]["slug"]
     args.out.mkdir(parents=True, exist_ok=True)
     output = args.out / f"{slug}-{result['fixture_digest'].split(':', 1)[1][:12]}.json"
-    output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    output.write_text(dump_result(result), encoding="utf-8", newline="\n")
     print("Headline metrics first: stale-fact hit rate, contradiction rate, no-answer injection rate, recall@5.\n")
     print(summary_table(result))
     print(f"\nresult: {output}\nfingerprint: {result['fingerprint']}")

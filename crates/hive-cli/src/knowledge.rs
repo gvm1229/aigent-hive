@@ -34,9 +34,9 @@ use hive_wiki::notion::{
 };
 use hive_wiki::portable::{encode_bundle, BundleLimits, BundleScope};
 use hive_wiki::rag::{
-    advise_subject, plan_remember, plan_remember_batch, same_key_replacements, AssertionStatus,
-    CanonicalClaim, ClaimKind, ClaimProvenance, RagError, RagVisibility, RememberRequest,
-    RememberSourceKind, RetrievalRequest, RetrievalScope,
+    advise_subject, plan_remember, plan_remember_batch, resolve_same_key_replacement,
+    AssertionStatus, CanonicalClaim, ClaimKind, ClaimProvenance, RagError, RagVisibility,
+    RememberRequest, RememberSourceKind, RetrievalRequest, RetrievalScope,
 };
 use hive_wiki::scan::{validate_claims, ReviewedClaim, ScanInventory};
 use hive_wiki::shared::{
@@ -7030,12 +7030,11 @@ mod tests {
         let user = temp_root();
         write_user_setup(user.path(), true);
         write_empty_knowledge(user.path());
-        run_remember(&statement_arguments(
-            user.path(),
-            "Reports use a dark theme.",
-            "report-theme",
-        ))
-        .expect("first fact");
+        // The stored fact carries a subject and a non-default kind.
+        let mut stored =
+            statement_arguments(user.path(), "Reports use a dark theme.", "report-theme");
+        stored.extend(["--subject", "design/report", "--kind", "decision"].map(str::to_owned));
+        run_remember(&stored).expect("first fact");
         let changed = run_remember(&statement_arguments(
             user.path(),
             "Reports use a light theme.",
@@ -7044,6 +7043,9 @@ mod tests {
         .expect("changed fact replaces the old one");
         let data = changed.data.expect("data");
         assert_eq!(data["facts"][0]["disposition"], "supersede");
+        // Without --subject and --kind the replacement keeps the stored subject and kind.
+        assert_eq!(data["facts"][0]["subject"], "design/report");
+        assert_eq!(data["facts"][0]["kind"], "decision");
         assert_eq!(
             data["facts"][0]["replaced"][0]["normalized_fact"],
             "Reports use a dark theme."
@@ -7111,12 +7113,11 @@ mod tests {
         let user = temp_root();
         write_user_setup(user.path(), true);
         write_empty_knowledge(user.path());
-        run_remember(&statement_arguments(
-            user.path(),
-            "Reports use a dark theme.",
-            "report-theme",
-        ))
-        .expect("first fact");
+        // The stored fact carries a subject and a non-default kind.
+        let mut stored =
+            statement_arguments(user.path(), "Reports use a dark theme.", "report-theme");
+        stored.extend(["--subject", "design/report", "--kind", "decision"].map(str::to_owned));
+        run_remember(&stored).expect("first fact");
         let batch = write_remember_batch(
             user.path(),
             "replace.json",
@@ -7128,6 +7129,8 @@ mod tests {
         let result = run_remember(&batch_arguments(user.path(), &batch)).expect("batch");
         let data = result.data.expect("data");
         assert_eq!(data["facts"][0]["disposition"], "supersede");
+        assert_eq!(data["facts"][0]["subject"], "design/report");
+        assert_eq!(data["facts"][0]["kind"], "decision");
         assert_eq!(
             data["facts"][0]["replaced"][0]["normalized_fact"],
             "Reports use a dark theme."

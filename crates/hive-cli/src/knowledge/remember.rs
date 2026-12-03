@@ -3,9 +3,9 @@
 use super::{
     advise_subject, ensure_rag_registry, json, map_rag_error, optional, parse_options,
     plan_remember, plan_remember_batch, read_json_bounded, require_shared_wiki_enabled, required,
-    same_key_replacements, sha256_digest, success, AssertionStatus, ClaimKind, ClaimProvenance,
-    KnowledgeResult, Path, PathBuf, RagStore, RagVisibility, RememberRequest, RememberSourceKind,
-    WikiError, SHARED_INDEX_RELATIVE, USER_ROOT_COLLECTION_ID,
+    resolve_same_key_replacement, sha256_digest, success, AssertionStatus, ClaimKind,
+    ClaimProvenance, KnowledgeResult, Path, PathBuf, RagError, RagStore, RagVisibility,
+    RememberRequest, RememberSourceKind, WikiError, SHARED_INDEX_RELATIVE, USER_ROOT_COLLECTION_ID,
 };
 
 /// Existing subjects offered with each recorded fact.
@@ -44,6 +44,7 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
     // The simple path replaces a changed fact under the same key (OV170-076 S2);
     // a strict --request keeps naming its supersedes explicitly.
     let simple = optional(&options, "--user-statement").is_some();
+    let kind_given = optional(&options, "--kind").is_some();
     let mut request = single_request(&options)?;
     require_shared_wiki_enabled(&user_root)?;
 
@@ -60,7 +61,8 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
         .ok_or_else(|| WikiError::Conflict("RAG generation is exhausted".to_owned()))?;
     let snapshot = store.load_canonical_snapshot(revision)?;
     if simple {
-        request.supersedes = same_key_replacements(&snapshot.claims, &request);
+        resolve_same_key_replacement(&snapshot.claims, &mut request, kind_given)
+            .map_err(map_rag_error)?;
     }
     let plan = plan_remember(&snapshot.claims, &request, revision).map_err(map_rag_error)?;
     let subjects = advise_subject(
@@ -198,8 +200,16 @@ fn run_remember_batch(user_root: &Path, path: &Path) -> Result<KnowledgeResult, 
         .ok_or_else(|| WikiError::Conflict("RAG generation is exhausted".to_owned()))?;
     let snapshot = store.load_canonical_snapshot(revision)?;
     // A batch never repeats a key, so each fact resolves against the stored snapshot.
-    for request in &mut requests {
-        request.supersedes = same_key_replacements(&snapshot.claims, request);
+    for (index, (request, fact)) in requests.iter_mut().zip(&batch.facts).enumerate() {
+        resolve_same_key_replacement(&snapshot.claims, request, fact.kind.is_some()).map_err(
+            |error| match error {
+                RagError::Conflict(message) => map_rag_error(RagError::Conflict(format!(
+                    "batch fact {}: {message}",
+                    index + 1
+                ))),
+                other => map_rag_error(other),
+            },
+        )?;
     }
     let plans =
         plan_remember_batch(&snapshot.claims, &requests, revision).map_err(map_rag_error)?;
