@@ -9,8 +9,8 @@ summary: "Hive user-level capture and recall apply in every selected-host projec
 tags: [capture, knowledge, retrieval, user-root]
 aliases: ["Setup-independent knowledge", "Unregistered project recall"]
 sources:
-  - "repo:crates/hive-cli/src/knowledge.rs#sha256:15c6c334a0506c9f44831e649482a5a70a8a70b13547fd5272d9c77d4fcc860b"
-  - "repo:crates/hive-cli/src/knowledge/remember.rs#sha256:94da60e9f65def03fb6d8f8e0a704763817158365edb34c08eeaa7daf123e4e6"
+  - "repo:crates/hive-cli/src/knowledge.rs#sha256:b4ce673b8d9d869179bfa9bcc6e9df15c773e0bc3fe20121dd6ccec3d76d6f34"
+  - "repo:crates/hive-cli/src/knowledge/remember.rs#sha256:21215a5abccfd0a9aeba83005d6bb4592e07cb16fe558a25fbeec1c8506f31f1"
   - "repo:crates/hive-cli/src/knowledge/retrieve.rs#sha256:4f3d3dbb7d7b4e456dfb827f116e5f68ce113834c28bfcaaec0fcd3e377ea1a3"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:7989109528365bf53863056eb55ea0b4e574d1dbb0d956ae9aee8ef9b0d85cce"
   - "repo:crates/hive-cli/src/user_install.rs#sha256:58720f34c2f6afa85ed2c7dfa84d1c0716ffc616c209400668deb9211817e4d0"
