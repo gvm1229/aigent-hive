@@ -26,10 +26,15 @@ only after a new request receives fresh allowed usage; never write during the ha
    Record a fact only when every condition holds: the user stated it or a completed, verified
    outcome showed it; it will help a later task; the repository, its documents and the
    instructions do not already say it; and it is not a one-time instruction (today only, this
-   time) or an opinion about one item. Before recording, check the stored facts on the same
-   subject. When the user asks to forget a fact, only remove it and never record that it was
-   removed. Record a correction only for the mistake it corrects; never widen it into a broad
-   permanent ban.
+   time) or an opinion about one item. A lasting preference or rule (from now on, always, never,
+   remember) that meets these conditions is always recorded; off by default never means skipping
+   an explicit request. Before recording, check the stored facts on the same subject: the
+   turn-start retrieve is enough when it covered the subject; otherwise run `hive knowledge
+   subjects list` or one `hive knowledge retrieve` with the subject and key words. When the user
+   asks to forget a fact, record its replacement under the same `claim_key` if there is one;
+   otherwise tell the user that Hive has no retire command yet. Never edit or delete claim files
+   directly, and never record that a fact was forgotten. Record a correction only for the mistake
+   it corrects; never widen it into a broad permanent ban.
    The selected host's user-level guidance applies in every folder immediately after Hive
    installation. Project setup, a Hive harness, a project marker, or an attached collection is not
    a prerequisite. Never skip this gate only because the current project is unregistered. Store a

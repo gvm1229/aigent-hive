@@ -13,10 +13,10 @@ sources:
   - "repo:crates/hive-cli/src/knowledge/remember.rs#sha256:21215a5abccfd0a9aeba83005d6bb4592e07cb16fe558a25fbeec1c8506f31f1"
   - "repo:crates/hive-cli/src/knowledge/retrieve.rs#sha256:4f3d3dbb7d7b4e456dfb827f116e5f68ce113834c28bfcaaec0fcd3e377ea1a3"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:7989109528365bf53863056eb55ea0b4e574d1dbb0d956ae9aee8ef9b0d85cce"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:bebdf8d70e1f2ac9087aa33fa9bbd08aebd58b6fbc6aaa9773a59368a6c7222d"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:1292ed066bee28014819cde48e0fd1eec6180e8e488e20b22ffc7286760f7f76"
   - "repo:docs/archive/facts/usage-guard-before-0.13.2.md#sha256:2932a83938b49c193b67e38ba1400c25d3890070dba480674284dc9e2dee07fa"
   - "repo:docs/archive/plans/releases/0.9.0/v0.9.0-knowledge-autocapture-regression.md#sha256:44fcfa9e2c19c626eb8a7885afcaeb6405b454748e62349c1459958d4180236c"
-  - "repo:harness/skills/knowledge-capture/SKILL.md#sha256:d37b2fbfd29c9f0989358652171513a66581c7f74ea67e4dc22d534175f6de63"
+  - "repo:harness/skills/knowledge-capture/SKILL.md#sha256:805105673b95379979316f1bd742abbd607d8c867d4697763744e188ea81d33d"
   - "repo:harness/skills/knowledge-recall/SKILL.md#sha256:d80f5871428941be1d05b12d488857f40bb894752c0c4354cee12f15a46578f6"
   - "repo:harness/skills/usage-guard/references/control.md#sha256:d263c84680b1b11fc49175ee181955a2b18fd90e819b1929212fd818b176e3fd"
 links: [global-knowledge-rag, knowledge-storage, shared-index]

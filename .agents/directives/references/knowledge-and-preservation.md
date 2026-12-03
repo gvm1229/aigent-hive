@@ -24,8 +24,10 @@ Chat history, runtime scratch state, issue drafts, and SQLite are not durable pr
   documents and instructions do not already say it, and it is not a one-time instruction or an
   opinion about one item. Check stored facts on the same subject first. A changed fact is recorded
   again under the same claim key, which replaces the old fact; never create a new key such as
-  `-v2` to avoid the replacement. A request to forget a fact only removes it and records no
-  tombstone. A correction stays scoped to the mistake it corrects.
+  `-v2` to avoid the replacement. An explicit lasting rule that meets the conditions is never
+  skipped. A request to forget a fact records its replacement under the same key, or else reports
+  that no retire command exists yet; never edit claim files directly or record a tombstone. A
+  correction stays scoped to the mistake it corrects.
 - Never capture credentials, unauthorized confidential content, private paths, ephemeral state,
   ambiguous inference, raw transcript, complete conversation, hook payload, tool output, hidden
   prompt, cache, database, or runtime state. Wiki disabled means no memory mutation.
