@@ -60,5 +60,7 @@ OV170-076 S1의 고정 자료. 실행기는 `scripts/benchmark-knowledge-rot.py`
 - 결과 JSON은 분할별 수치와 함께 두 분할을 합친 분류별(`by_category`)·언어별(`by_language`) 대표 지표를 기록
 - 답 없는 질문 주입률의 정의(계획 6.6)는 훅 주입. 명시적 조회의 값은 참고 값이며 결과의 `reference_metrics`와 표의 `ref`로 구분
 - 명시적 조회는 `--top-k 5`여도 주제 묶음 동반으로 5건을 넘게 반환할 수 있음. test.11 기준선의 최대 20건은 `writing/announcements` 묶음 13건이 함께 나온 결과
+- 미출시 브랜치 빌드를 후보로 잴 때는 `--candidate-commit <커밋>`으로 원본 커밋을 기록(`binaries.candidate.commit`, `unreleased_build: true`). 이런 빌드의 `--version`은 아직 없는 시험판 번호를 표시
+- 결과 파일은 질문별 행과 claim 대응표를 한 줄씩 기록해 크기를 줄임. 선택 항목 추가와 줄 배치 변경은 채점 규칙 변경이 아니므로 `SCHEMA_VERSION` 유지
 - 결과 JSON의 `runner_digest`는 실행기 파일 지문(줄 끝 LF 기준). 채점 규칙이나 결과 형식을 바꾸면 실행기의 `SCHEMA_VERSION`을 올림. 지문이나 `schema_version`이 다른 결과끼리는 같은 자로 비교했다고 볼 수 없음
 - 폐기 표시(S10)의 "이전(틀림)" 줄 채점은 그 출력 형식이 생기는 단계에서 추가

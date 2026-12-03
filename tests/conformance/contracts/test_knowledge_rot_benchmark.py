@@ -146,6 +146,15 @@ class MetricMath(unittest.TestCase):
         self.assertEqual(metrics["by_language"]["ko"]["recall_at_5"]["value"], 0.0)
         self.assertEqual(set(metrics["by_language"]["ko"]), {*runner.HEADLINE, "queries"})
 
+    def test_compact_result_round_trips(self) -> None:
+        result = {"schema_version": 2, "runs": [{"write": {"claims": {"a": "claim-1", "b": "claim-2"}},
+                                                 "queries": [{"query_id": "q1", "returned": ["a"]},
+                                                             {"query_id": "q2", "returned": []}]}]}
+        text = runner.dump_result(result)
+        self.assertEqual(json.loads(text), result)
+        self.assertIn('{"query_id": "q1", "returned": ["a"]}', text)
+        self.assertIn('"claims": {"a": "claim-1", "b": "claim-2"}', text)
+
     def test_empty_denominator_is_not_a_number(self) -> None:
         metrics = runner.aggregate([], [], [], [])
         self.assertIsNone(metrics["recall_at_5"]["value"])

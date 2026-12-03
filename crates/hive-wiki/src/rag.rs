@@ -3054,6 +3054,95 @@ pub fn plan_remember_batch(
     Ok(plans)
 }
 
+fn serde_label<T: Serialize>(value: &T) -> String {
+    serde_json::to_value(value)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// Turn a changed simple-path fact into a replacement of its key (OV170-076 S2).
+///
+/// Finds the active claims in the request's collection that share its current-truth key
+/// but state a different fact. When there are none, or the request already names
+/// `supersedes`, the request is left unchanged. Otherwise:
+///
+/// - an omitted kind (`kind_given == false`) takes the kind of the active claims under
+///   the key when they agree, also when the fact is unchanged;
+/// - every target must then have the request's kind and visibility, be `user-stated`
+///   and carry no scan metadata, or the call fails with a conflict that names the
+///   stored values, so a reviewed or differently classified truth is never replaced by
+///   one quick statement;
+/// - `supersedes` becomes the sorted target IDs;
+/// - an omitted subject takes the targets' subject when they agree.
+///
+/// # Errors
+///
+/// Returns [`RagError::Conflict`] when a target cannot be replaced automatically.
+pub fn resolve_same_key_replacement(
+    existing: &[CanonicalClaim],
+    request: &mut RememberRequest,
+    kind_given: bool,
+) -> Result<(), RagError> {
+    if !request.supersedes.is_empty() {
+        return Ok(());
+    }
+    let fact = request.normalized_fact.trim().to_owned();
+    let same_key = existing
+        .iter()
+        .filter(|claim| {
+            claim.collection_id == request.collection_id
+                && claim.status != AssertionStatus::Superseded
+                && claim.claim_key == request.claim_key
+        })
+        .collect::<Vec<_>>();
+    // An omitted kind follows the stored truth, so restating or changing a fact never
+    // fails only because the default kind differs.
+    if let Some(stored) = same_key.first() {
+        if !kind_given && same_key.iter().all(|claim| claim.kind == stored.kind) {
+            request.kind = stored.kind;
+        }
+    }
+    let targets = same_key
+        .into_iter()
+        .filter(|claim| claim.normalized_fact != fact)
+        .collect::<Vec<_>>();
+    let Some(first) = targets.first() else {
+        return Ok(());
+    };
+    for claim in &targets {
+        if claim.status != AssertionStatus::UserStated || claim.scan_metadata.is_some() {
+            return Err(RagError::Conflict(format!(
+                "current truth `{}` is held by `{}` claim `{}`; only user-stated claims are replaced automatically. Use a strict --request with supersedes",
+                request.claim_key,
+                serde_label(&claim.status),
+                claim.claim_id
+            )));
+        }
+        if claim.kind != request.kind || claim.visibility != request.visibility {
+            return Err(RagError::Conflict(format!(
+                "current truth `{}` already has an active `{}` claim with `{}` visibility; this fact is `{}` with `{}` visibility. Record it again with --kind {}, or use a strict --request with supersedes",
+                request.claim_key,
+                serde_label(&claim.kind),
+                serde_label(&claim.visibility),
+                serde_label(&request.kind),
+                serde_label(&request.visibility),
+                serde_label(&claim.kind)
+            )));
+        }
+    }
+    let mut ids = targets
+        .iter()
+        .map(|claim| claim.claim_id.clone())
+        .collect::<Vec<_>>();
+    ids.sort();
+    request.supersedes = ids;
+    if request.subject.is_none() && targets.iter().all(|claim| claim.subject == first.subject) {
+        request.subject.clone_from(&first.subject);
+    }
+    Ok(())
+}
+
 /// One existing subject offered while recording a fact.
 #[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -6002,6 +6091,96 @@ mod tests {
             plan_remember(&existing, &verified, 2),
             Err(RagError::Conflict(_))
         ));
+    }
+
+    #[test]
+    fn same_key_replacement_supersedes_only_a_compatible_divergent_truth() {
+        let collection = USER_ROOT_COLLECTION_ID;
+        let mut stored = remember_request(collection, "Use tabs.");
+        stored.subject = Some("tools/editor".to_owned());
+        let first = plan_remember(&[], &stored, 1)
+            .expect("insert")
+            .new_claim
+            .expect("claim");
+        let existing = vec![first.clone()];
+        let resolved = |request: &RememberRequest, kind_given: bool| {
+            let mut request = request.clone();
+            resolve_same_key_replacement(&existing, &mut request, kind_given).map(|()| request)
+        };
+        // Same fact: nothing to replace, the plan stays a no-op.
+        let same = resolved(&remember_request(collection, "Use tabs."), true).expect("same");
+        assert_eq!(same.supersedes, Vec::<String>::new());
+        // Restating without a kind follows the stored kind, so it stays a no-op.
+        let mut restated = remember_request(collection, "Use tabs.");
+        restated.kind = ClaimKind::Decision;
+        let restated = resolved(&restated, false).expect("restated");
+        assert_eq!(restated.kind, ClaimKind::Preference);
+        assert_eq!(
+            plan_remember(&existing, &restated, 2)
+                .expect("noop")
+                .disposition,
+            RememberDisposition::Noop
+        );
+        // Changed fact: the old claim is replaced and an omitted subject is inherited.
+        let changed =
+            resolved(&remember_request(collection, "Use spaces."), true).expect("changed");
+        assert_eq!(changed.supersedes, vec![first.claim_id.clone()]);
+        assert_eq!(changed.subject.as_deref(), Some("tools/editor"));
+        let plan = plan_remember(&existing, &changed, 2).expect("supersede");
+        assert_eq!(plan.disposition, RememberDisposition::Supersede);
+        let old = &plan.superseded_claims[0];
+        assert_eq!(old.status, AssertionStatus::Superseded);
+        assert_eq!(old.normalized_fact, "Use tabs.");
+        assert_eq!(
+            old.replacement.as_deref(),
+            plan.new_claim.as_ref().map(|claim| claim.claim_id.as_str())
+        );
+        // A subject given with the changed fact wins over the stored one.
+        let mut relabeled = remember_request(collection, "Use spaces.");
+        relabeled.subject = Some("tools/format".to_owned());
+        let relabeled = resolved(&relabeled, true).expect("relabeled");
+        assert_eq!(relabeled.subject.as_deref(), Some("tools/format"));
+        // An omitted kind takes the stored kind; a given different kind is refused by name.
+        let mut omitted = remember_request(collection, "Use spaces.");
+        omitted.kind = ClaimKind::Decision;
+        let omitted = resolved(&omitted, false).expect("kind inherited");
+        assert_eq!(omitted.kind, ClaimKind::Preference);
+        let mut other_kind = remember_request(collection, "Use spaces.");
+        other_kind.kind = ClaimKind::Decision;
+        let Err(RagError::Conflict(message)) = resolved(&other_kind, true) else {
+            panic!("a given different kind must be refused");
+        };
+        assert!(message.contains("`preference` claim"), "{message}");
+        assert!(message.contains("--kind preference"), "{message}");
+        let mut other_visibility = remember_request(collection, "Use spaces.");
+        other_visibility.visibility = RagVisibility::Shared;
+        assert!(matches!(
+            resolved(&other_visibility, true),
+            Err(RagError::Conflict(_))
+        ));
+        // A reviewed claim is never replaced by one quick statement.
+        let mut verified = first.clone();
+        verified.status = AssertionStatus::Verified;
+        let mut request = remember_request(collection, "Use spaces.");
+        let Err(RagError::Conflict(message)) =
+            resolve_same_key_replacement(&[verified], &mut request, true)
+        else {
+            panic!("a verified claim must not be replaced automatically");
+        };
+        assert!(message.contains("only user-stated claims"), "{message}");
+        // Another collection, a superseded claim or explicit supersedes are never touched.
+        let other = resolved(&remember_request("other", "Use spaces."), true).expect("other");
+        assert_eq!(other.supersedes, Vec::<String>::new());
+        let mut retired = first.clone();
+        retired.status = AssertionStatus::Superseded;
+        let mut request = remember_request(collection, "Use spaces.");
+        resolve_same_key_replacement(&[retired], &mut request, true).expect("retired");
+        assert_eq!(request.supersedes, Vec::<String>::new());
+        let mut explicit = remember_request(collection, "Use spaces.");
+        explicit.supersedes = vec!["claim-explicit".to_owned()];
+        let explicit = resolved(&explicit, true).expect("explicit");
+        assert_eq!(explicit.supersedes, vec!["claim-explicit".to_owned()]);
+        assert_eq!(explicit.subject, None);
     }
 
     #[test]
