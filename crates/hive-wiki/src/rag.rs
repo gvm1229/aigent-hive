@@ -4678,12 +4678,115 @@ fn partition_is_visible(
     }
 }
 
+/// Korean particles and verb or adjective endings removed from a query word (OV170-076 S4a).
+///
+/// A fixed grammatical list, matched longest first, so `글꼴이` also searches `글꼴` and
+/// `선호하는` also searches `선호`. It is deterministic and needs no model or index change.
+const KOREAN_ENDINGS: &[&str] = &[
+    "했습니다",
+    "에서부터",
+    "으로부터",
+    "해주세요",
+    "했었던",
+    "하였던",
+    "에게서",
+    "이라고",
+    "이라는",
+    "으로서",
+    "으로써",
+    "에서는",
+    "에서도",
+    "에게는",
+    "까지는",
+    "부터는",
+    "합니다",
+    "입니다",
+    "이에요",
+    "이었던",
+    "이랑",
+    "에서",
+    "에게",
+    "한테",
+    "까지",
+    "부터",
+    "처럼",
+    "보다",
+    "으로",
+    "이나",
+    "이든",
+    "라고",
+    "라는",
+    "과는",
+    "와는",
+    "해줘",
+    "해요",
+    "했던",
+    "했어",
+    "하는",
+    "하고",
+    "해서",
+    "하면",
+    "하게",
+    "하던",
+    "하지",
+    "하다",
+    "되는",
+    "되어",
+    "되면",
+    "이야",
+    "이다",
+    "였던",
+    "은",
+    "는",
+    "이",
+    "가",
+    "을",
+    "를",
+    "의",
+    "에",
+    "와",
+    "과",
+    "로",
+    "도",
+    "만",
+    "랑",
+    "할",
+    "한",
+    "해",
+    "된",
+    "인",
+    "야",
+    "요",
+];
+
+fn is_hangul(character: char) -> bool {
+    ('\u{ac00}'..='\u{d7a3}').contains(&character)
+}
+
+/// The stem of a Korean query word with one particle or ending removed, when at least two
+/// characters remain; `None` for any other word.
+fn korean_stem(token: &str) -> Option<String> {
+    if !token.chars().last().is_some_and(is_hangul) {
+        return None;
+    }
+    let ending = KOREAN_ENDINGS
+        .iter()
+        .filter(|ending| token.ends_with(**ending))
+        .max_by_key(|ending| ending.chars().count())?;
+    let stem = &token[..token.len() - ending.len()];
+    (stem.chars().count() >= 2).then(|| stem.to_owned())
+}
+
 fn build_fts_query(query: &str, expansions: &[String]) -> Result<String, RagError> {
     let mut tokens = Vec::new();
     for value in std::iter::once(query).chain(expansions.iter().map(String::as_str)) {
         for token in search_tokens(value) {
-            if !tokens.contains(&token) {
-                tokens.push(token);
+            // The stem joins the word itself, so an ending never costs a match it had before.
+            let stem = korean_stem(&token);
+            for candidate in std::iter::once(token).chain(stem) {
+                if !tokens.contains(&candidate) {
+                    tokens.push(candidate);
+                }
             }
         }
     }
@@ -6203,6 +6306,24 @@ mod tests {
         assert_eq!(
             query,
             "\"do\" OR \"is\" OR \"font\"* OR \"남색\"* OR \"색\""
+        );
+    }
+
+    #[test]
+    fn korean_query_words_also_search_their_stem() {
+        assert_eq!(korean_stem("글꼴이").as_deref(), Some("글꼴"));
+        assert_eq!(korean_stem("선호하는").as_deref(), Some("선호"));
+        assert_eq!(korean_stem("학교에서는").as_deref(), Some("학교"));
+        assert_eq!(korean_stem("html에서").as_deref(), Some("html"));
+        // Fewer than two characters left, no ending, or not Korean: no stem.
+        assert_eq!(korean_stem("내가"), None);
+        assert_eq!(korean_stem("뭐야"), None);
+        assert_eq!(korean_stem("남색"), None);
+        assert_eq!(korean_stem("font"), None);
+        let query = build_fts_query("내가 선호하는 글꼴이 뭐야", &[]).expect("query");
+        assert_eq!(
+            query,
+            "\"내가\"* OR \"선호하는\"* OR \"선호\"* OR \"글꼴이\"* OR \"글꼴\"* OR \"뭐야\"*"
         );
     }
 

@@ -3,14 +3,14 @@
 OV170-076 S1의 고정 자료. 실행기는 `scripts/benchmark-knowledge-rot.py`, 설계는 [`docs/research/overhaul/OV170-076.md`](../../../docs/research/overhaul/OV170-076.md) 6절.
 
 - 모든 사실은 가상의 노트 앱 "Lumen"에 관한 지어낸 내용. 실제 사용자 저장소의 claim을 복사하지 않음
-- 자료 지문: `sha256:54d19158e143fd418632f8b55e0bb4dd2572e727f9a821d098ce6d840e712238`
+- 자료 지문: `sha256:258c727201fd81aa512920ee91cd0ccde28613ca5956b4f598a998ac3938196d`
 - 지문 범위: `events.jsonl`, `queries.jsonl`, `project/` 아래 모든 파일(경로와 내용, 줄 끝 CRLF는 LF로 바꿔 계산). 이 README는 제외
 - 자료를 고치면 `python scripts/benchmark-knowledge-rot.py --check-fixtures`가 새 지문을 알려 줌. 이 README의 지문도 함께 갱신
 
 ## 파일
 
 - `events.jsonl`: 시간순 기록 사건 268건. 한 줄에 사건 1건
-- `queries.jsonl`: 질문 80개와 정답표. 조정용(dev) 40개, 보류용(holdout) 40개
+- `queries.jsonl`: 질문 100개와 정답표. 조정용(dev) 50개, 보류용(holdout) 50개
 - `project/`: 죽은 참조 판정용 가짜 프로젝트. 살아 있는 참조가 가리키는 파일만 존재
 
 ## 사건 구성
@@ -43,13 +43,13 @@ OV170-076 S1의 고정 자료. 실행기는 `scripts/benchmark-knowledge-rot.py`
 ## 질문 항목
 
 - `split`: 분류마다 언어(한국어·영어)별로 번갈아 `dev`·`holdout`. 분류·언어마다 두 분할의 수 차이는 1 이하이며 `--check-fixtures`가 검사. 언어는 `long`에 한글이 있으면 한국어. 임계값 조정은 `dev`로만, 보고는 `holdout`으로
-- `category`: `superseded` 20, `duplicate` 12, `dangling` 10, `expired` 6, `clean` 20, `no-answer` 12
+- `category`: `superseded` 20, `duplicate` 12, `dangling` 10, `expired` 6, `clean` 20, `no-answer` 12, `inflected` 12, `synonym` 8. 뒤의 두 분류는 2026-12-04 추가(결정 13·14)
 - `short`: 명시적 조회(`hive knowledge retrieve --query`)용 짧은 질의
 - `long`: 훅(`hive knowledge prompt-context`)에 넣는 실제 요청 같은 긴 문장
 - `gold`: 정답 사건. `duplicate`는 묶음 3건 전체이며 묶음 단위로 채점. `no-answer`는 빈 목록
 - `stale`: 그 질문에서 낡은 사실로 세는 사건(S(q))
 - `contradiction_pairs`: 함께 나오면 모순으로 세는 사건 쌍
-- `form`(`clean`만): `same-language` 또는 `cross-language`(한영 교차)
+- `form`: `clean`은 `same-language` 또는 `cross-language`(한영 교차). `inflected`는 조사·어미가 붙은 한국어 질의, `synonym`은 정답 사실과 낱말이 다른 동의어·외래어·한영 질의. 그 밖의 질문은 결과에서 `base`. 결과 JSON에 `by_form` 대표 지표 기록
 
 ## 채점 규칙
 
