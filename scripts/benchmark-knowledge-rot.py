@@ -24,7 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests/fixtures/knowledge-rot"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 # Composition fixed by OV170-076 section 6.2 and 6.4.
 EXPECTED_GROUPS = {"clean": 120, "superseded-pair": 60, "near-duplicate": 45, "dangling": 20,
@@ -43,11 +43,19 @@ RETRY_SUFFIX = "-v2"
 VOLATILE_KEYS = frozenset({"latency_ms", "latency_ms_p95", "elapsed_seconds", "generated_at",
                            "platform", "work", "out"})
 HEADLINE = ("stale_hit_rate", "contradiction_rate", "no_answer_injection_rate", "recall_at_5")
+# Section 6.6 defines no-answer injection for the hook only; the explicit-retrieve value is a reference.
+REFERENCE_METRICS = {"retrieve": ["no_answer_injection_rate"]}
+HANGUL = re.compile("[가-힣]")
 RETRIEVE_ARGS = ("--scope", "auto", "--top-k", "5", "--byte-budget", "16384", "--mode", "fts")
 CALL_TIMEOUT_SECONDS = 180
 
 
 # ----------------------------------------------------------------------------- fixture
+
+def query_language(query: dict) -> str:
+    """Korean when the hook form carries Hangul, otherwise English."""
+    return "ko" if HANGUL.search(query["long"]) else "en"
+
 
 def read_jsonl(path: Path) -> list[dict]:
     with path.open(encoding="utf-8") as handle:
@@ -172,6 +180,13 @@ def check_fixture(fixture: Path) -> list[str]:
         errors.append(f"query categories {categories} != {EXPECTED_CATEGORIES}")
     if splits != {"dev": 40, "holdout": 40}:
         errors.append(f"query splits {splits} are not 40 dev and 40 holdout")
+    balance: dict[tuple[str, str], dict[str, int]] = {}
+    for query in queries:
+        counts = balance.setdefault((query["category"], query_language(query)), {"dev": 0, "holdout": 0})
+        counts[query["split"]] = counts.get(query["split"], 0) + 1
+    for (category, language), counts in sorted(balance.items()):
+        if abs(counts["dev"] - counts["holdout"]) > 1:
+            errors.append(f"{category}/{language}: dev {counts['dev']} and holdout {counts['holdout']} differ by more than 1")
     readme = fixture / "README.md"
     digest = fixture_digest(fixture)
     if not readme.is_file() or digest not in readme.read_text(encoding="utf-8"):
@@ -501,6 +516,17 @@ def metrics_for(rows: list[dict], queries: list[dict], events: dict[str, dict]) 
                                 [by_id[row["query_id"]]["category"] for row in chosen])
             metrics["unmapped_returns"] = sum(row["unmapped"] for row in chosen)
             result[mode][split] = metrics
+        for axis, key_of in (("by_category", lambda query: query["category"]), ("by_language", query_language)):
+            groups: dict[str, list[dict]] = {}
+            for row in rows:
+                if row["mode"] == mode:
+                    groups.setdefault(key_of(by_id[row["query_id"]]), []).append(row)
+            result[mode][axis] = {}
+            for name, chosen in sorted(groups.items()):
+                scores = [score(by_id[row["query_id"]], row["returned"], events) for row in chosen]
+                full = aggregate(scores, [row["bytes"] for row in chosen], [row["latency_ms"] for row in chosen],
+                                 [by_id[row["query_id"]]["category"] for row in chosen])
+                result[mode][axis][name] = {key: full[key] for key in (*HEADLINE, "queries")}
     return result
 
 
@@ -534,9 +560,25 @@ def summary_table(result: dict) -> str:
         for mode in ("retrieve", "hook"):
             for split in ("dev", "holdout"):
                 metrics = run["metrics"][mode][split]
-                cells = " | ".join(format_cell(metrics[key]) for key, _ in columns)
+                cells = " | ".join(reference_cell(metrics[key], key, mode) for key, _ in columns)
                 lines.append(f"| {run['path']} | {run['role']} {run['version']} | {mode} | {split} | {cells} |")
+    headline = [(key, label) for key, label in columns if key in HEADLINE]
+    lines += ["", "Breakdown over both splits (ref = reference value outside section 6.6).", "",
+              "| path | binary | mode | group | queries | " + " | ".join(label for _, label in headline) + " |",
+              "| --- | --- | --- | --- | --- | " + " | ".join("---" for _ in headline) + " |"]
+    for run in result["runs"]:
+        for mode in ("retrieve", "hook"):
+            for axis in ("by_category", "by_language"):
+                for name, metrics in run["metrics"][mode][axis].items():
+                    cells = " | ".join(reference_cell(metrics[key], key, mode) for key, _ in headline)
+                    lines.append(f"| {run['path']} | {run['role']} {run['version']} | {mode} | {name} | "
+                                 f"{metrics['queries']} | {cells} |")
     return "\n".join(lines)
+
+
+def reference_cell(metric: dict | float | int | None, key: str, mode: str) -> str:
+    cell = format_cell(metric)
+    return f"{cell} ref" if key in REFERENCE_METRICS.get(mode, []) else cell
 
 
 def run_benchmark(args: argparse.Namespace) -> dict:
@@ -607,7 +649,9 @@ def run_benchmark(args: argparse.Namespace) -> dict:
         "plan": "docs/research/overhaul/OV170-076.md",
         "fixture_digest": digest,
         "binaries": versions,
+        "runner_digest": "sha256:" + hashlib.sha256(Path(__file__).read_bytes().replace(b"\r\n", b"\n")).hexdigest(),
         "headline_metrics": list(HEADLINE),
+        "reference_metrics": REFERENCE_METRICS,
         "commands": {
             "retrieve": "hive knowledge retrieve --user-root <root> --target <project> --query <short> "
                         + " ".join(RETRIEVE_ARGS) + " --output json",

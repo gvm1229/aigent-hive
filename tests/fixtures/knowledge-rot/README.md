@@ -3,7 +3,7 @@
 OV170-076 S1의 고정 자료. 실행기는 `scripts/benchmark-knowledge-rot.py`, 설계는 [`docs/research/overhaul/OV170-076.md`](../../../docs/research/overhaul/OV170-076.md) 6절.
 
 - 모든 사실은 가상의 노트 앱 "Lumen"에 관한 지어낸 내용. 실제 사용자 저장소의 claim을 복사하지 않음
-- 자료 지문: `sha256:77294c51cbc82982e75ffb9c32f47453c6db30db6f08ab3ec3c167ca7ae9df07`
+- 자료 지문: `sha256:b57f9f44e94b9b456f67974ad5755a2da69c9c6ea9eef555f10d664b1adbb8a3`
 - 지문 범위: `events.jsonl`, `queries.jsonl`, `project/` 아래 모든 파일(경로와 내용, 줄 끝 CRLF는 LF로 바꿔 계산). 이 README는 제외
 - 자료를 고치면 `python scripts/benchmark-knowledge-rot.py --check-fixtures`가 새 지문을 알려 줌. 이 README의 지문도 함께 갱신
 
@@ -42,7 +42,7 @@ OV170-076 S1의 고정 자료. 실행기는 `scripts/benchmark-knowledge-rot.py`
 
 ## 질문 항목
 
-- `split`: 묶음마다 번갈아 `dev`·`holdout`. 임계값 조정은 `dev`로만, 보고는 `holdout`으로
+- `split`: 분류마다 언어(한국어·영어)별로 번갈아 `dev`·`holdout`. 분류·언어마다 두 분할의 수 차이는 1 이하이며 `--check-fixtures`가 검사. 언어는 `long`에 한글이 있으면 한국어. 임계값 조정은 `dev`로만, 보고는 `holdout`으로
 - `category`: `superseded` 20, `duplicate` 12, `dangling` 10, `expired` 6, `clean` 20, `no-answer` 12
 - `short`: 명시적 조회(`hive knowledge retrieve --query`)용 짧은 질의
 - `long`: 훅(`hive knowledge prompt-context`)에 넣는 실제 요청 같은 긴 문장
@@ -57,4 +57,8 @@ OV170-076 S1의 고정 자료. 실행기는 `scripts/benchmark-knowledge-rot.py`
 - 낡은 사실 적중률은 질문별 `stale` 목록 기준. 낡은 사실 비중은 전체 반환 중 `stale-*`·`dangling` 표지 건의 비율
 - 중복률 = (반환 건수 − 서로 다른 단위 수) ÷ 반환 건수. 단위는 유사 중복 묶음 1개 또는 단독 사실 1건. 모든 질문을 합산
 - 주입 정밀도는 무엇이든 반환한 질문의 평균이며 `no-answer` 질문도 포함
+- 결과 JSON은 분할별 수치와 함께 두 분할을 합친 분류별(`by_category`)·언어별(`by_language`) 대표 지표를 기록
+- 답 없는 질문 주입률의 정의(계획 6.6)는 훅 주입. 명시적 조회의 값은 참고 값이며 결과의 `reference_metrics`와 표의 `ref`로 구분
+- 명시적 조회는 `--top-k 5`여도 주제 묶음 동반으로 5건을 넘게 반환할 수 있음. test.11 기준선의 최대 20건은 `writing/announcements` 묶음 13건이 함께 나온 결과
+- 결과 JSON의 `runner_digest`는 실행기 파일 지문(줄 끝 LF 기준). 채점 규칙이나 결과 형식을 바꾸면 실행기의 `SCHEMA_VERSION`을 올림. 지문이나 `schema_version`이 다른 결과끼리는 같은 자로 비교했다고 볼 수 없음
 - 폐기 표시(S10)의 "이전(틀림)" 줄 채점은 그 출력 형식이 생기는 단계에서 추가

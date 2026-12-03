@@ -50,6 +50,20 @@ class FixtureIntegrity(unittest.TestCase):
             problems = runner.check_fixture(copy)
             self.assertTrue(any("p99-new" in problem for problem in problems), problems)
 
+    def test_split_that_follows_language_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            copy = Path(directory) / "knowledge-rot"
+            shutil.copytree(FIXTURE, copy)
+            queries = runner.read_jsonl(copy / "queries.jsonl")
+            superseded = [query for query in queries if query["category"] == "superseded"]
+            for query in superseded:
+                query["split"] = "dev" if runner.query_language(query) == "ko" else "holdout"
+            with (copy / "queries.jsonl").open("w", encoding="utf-8", newline="\n") as handle:
+                for query in queries:
+                    handle.write(json.dumps(query, ensure_ascii=False) + "\n")
+            problems = runner.check_fixture(copy)
+            self.assertTrue(any(problem.startswith("superseded/ko:") for problem in problems), problems)
+
     def test_digest_ignores_line_endings(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             copy = Path(directory) / "knowledge-rot"
@@ -99,6 +113,23 @@ class MetricMath(unittest.TestCase):
         self.assertEqual(metrics["injection_precision"]["value"], round((1 / 3 + 2 / 3 + 0) / 3, 4))
         self.assertEqual(metrics["bytes_p95"], 100.0)
         self.assertEqual(metrics["count_max"], 3)
+
+    def test_breakdown_by_category_and_language(self) -> None:
+        queries = [
+            {"query_id": "q1", "split": "dev", "category": "superseded", "long": "머리글 색", "gold": ["new"],
+             "stale": ["old"], "contradiction_pairs": [["old", "new"]]},
+            {"query_id": "q2", "split": "holdout", "category": "no-answer", "long": "header colour", "gold": [],
+             "stale": [], "contradiction_pairs": []},
+        ]
+        rows = [{"query_id": query_id, "mode": mode, "returned": returned, "unmapped": 0, "bytes": 1,
+                 "latency_ms": 1.0}
+                for mode in ("retrieve", "hook") for query_id, returned in (("q1", ["old"]), ("q2", ["c"]))]
+        metrics = runner.metrics_for(rows, queries, self.EVENTS)["hook"]
+        self.assertEqual(sorted(metrics["by_category"]), ["no-answer", "superseded"])
+        self.assertEqual(metrics["by_category"]["superseded"]["stale_hit_rate"]["value"], 1.0)
+        self.assertEqual(metrics["by_language"]["en"]["no_answer_injection_rate"]["value"], 1.0)
+        self.assertEqual(metrics["by_language"]["ko"]["recall_at_5"]["value"], 0.0)
+        self.assertEqual(set(metrics["by_language"]["ko"]), {*runner.HEADLINE, "queries"})
 
     def test_empty_denominator_is_not_a_number(self) -> None:
         metrics = runner.aggregate([], [], [], [])
