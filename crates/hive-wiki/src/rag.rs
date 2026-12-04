@@ -688,6 +688,10 @@ pub struct RetrievalResult {
     /// them; zero is omitted from serialized output.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub stale_hits_dropped: usize,
+    /// Near-duplicate claims folded into a newer one (S6), so nothing disappears silently;
+    /// empty is omitted from serialized output.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub collapsed_claim_ids: Vec<String>,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -1268,6 +1272,7 @@ pub fn fuse_semantic_results_with_policy(
         returned_bytes: 0,
         insufficient_budget: false,
         stale_hits_dropped: 0,
+        collapsed_claim_ids: Vec::new(),
     };
     for (mut hit, score, mask) in ordered {
         if result.hits.len() == request.top_k {
@@ -2312,6 +2317,7 @@ fn semantic_matches_from_connection(
         returned_bytes,
         insufficient_budget,
         stale_hits_dropped: 0,
+        collapsed_claim_ids: Vec::new(),
     })
 }
 
@@ -2580,7 +2586,7 @@ fn retrieve_from_connection(
         relevant: &relevant,
     };
     candidates.sort_by(|left, right| order.compare(left, right));
-    let candidates = collapse_near_duplicates(candidates, &revisions);
+    let (candidates, collapsed_claim_ids) = collapse_near_duplicates(candidates, &revisions);
 
     // The top-k budget counts groups: an unsubjected hit is its own group, and a claim
     // hit with a subject brings every visible active claim of that subject with it.
@@ -2625,8 +2631,10 @@ fn retrieve_from_connection(
             // Filter by visibility first, then cap by claim, newest first.
             let mut member_claims = BTreeSet::new();
             for member in subject_group_candidates(connection, &candidate.collection_id, subject)? {
+                // A folded near duplicate stays folded inside its subject group too.
                 if member.item_id == candidate.item_id
                     || emitted.contains(&member.chunk_id)
+                    || collapsed_claim_ids.contains(&member.item_id)
                     || !is_visible(&member, collection, &resolved_scope, request)
                 {
                     continue;
@@ -2700,6 +2708,7 @@ fn retrieve_from_connection(
         returned_bytes,
         insufficient_budget,
         stale_hits_dropped: 0,
+        collapsed_claim_ids,
     })
 }
 
@@ -5310,8 +5319,12 @@ fn weak_status(candidate: &Candidate) -> bool {
 fn collapse_near_duplicates(
     candidates: Vec<Candidate>,
     revisions: &BTreeMap<String, i64>,
-) -> Vec<Candidate> {
+) -> (Vec<Candidate>, Vec<String>) {
     let revision = |candidate: &Candidate| revisions.get(&candidate.item_id).copied().unwrap_or(0);
+    let words = candidates
+        .iter()
+        .map(|candidate| crate::rule_gate::word_set(&candidate.text))
+        .collect::<Vec<_>>();
     let dropped = candidates
         .iter()
         .enumerate()
@@ -5324,17 +5337,32 @@ fn collapse_near_duplicates(
                     && other.collection_id == candidate.collection_id
                     && (revision(other), std::cmp::Reverse(other_index))
                         > (revision(candidate), std::cmp::Reverse(*index))
-                    && crate::rule_gate::near_duplicate(&other.text, &candidate.text)
+                    && crate::rule_gate::near_duplicate_words(
+                        &words[other_index],
+                        &other.text,
+                        &words[*index],
+                        &candidate.text,
+                    )
             })
         })
         .map(|(index, _)| index)
         .collect::<BTreeSet<_>>();
-    candidates
+    let mut collapsed = Vec::new();
+    let kept = candidates
         .into_iter()
         .enumerate()
-        .filter(|(index, _)| !dropped.contains(index))
-        .map(|(_, candidate)| candidate)
-        .collect()
+        .filter_map(|(index, candidate)| {
+            if dropped.contains(&index) {
+                collapsed.push(candidate.item_id);
+                None
+            } else {
+                Some(candidate)
+            }
+        })
+        .collect();
+    collapsed.sort();
+    collapsed.dedup();
+    (kept, collapsed)
 }
 
 fn candidate_boost(candidate: &Candidate, folded_query: &str, relevant: bool) -> u8 {
@@ -5889,6 +5917,7 @@ mod tests {
             insufficient_budget: false,
             stale_hits_dropped: 0,
             hits: vec![first.clone(), second],
+            collapsed_claim_ids: Vec::new(),
         };
         let mut low = first;
         low.score = 0.0;
@@ -5899,6 +5928,7 @@ mod tests {
             insufficient_budget: false,
             stale_hits_dropped: 0,
             hits: vec![extra, low],
+            collapsed_claim_ids: Vec::new(),
         };
         (request, lexical, semantic)
     }
@@ -6276,9 +6306,14 @@ mod tests {
             .into_iter()
             .map(|(id, revision)| (id.to_owned(), revision))
             .collect::<BTreeMap<_, _>>();
-        let kept = collapse_near_duplicates(vec![first, second, changed], &revisions);
+        let (kept, collapsed) = collapse_near_duplicates(vec![first, second, changed], &revisions);
         let ids = kept.iter().map(|c| c.item_id.as_str()).collect::<Vec<_>>();
         assert_eq!(ids, ["claim-b", "claim-c"]);
+        assert_eq!(
+            collapsed,
+            ["claim-a"],
+            "the folded claim is reported, not lost"
+        );
     }
 
     fn rule_claim(seed: &str, key: &str, fact: &str, subject: Option<&str>) -> CanonicalClaim {
