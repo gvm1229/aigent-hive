@@ -30,13 +30,19 @@ ROUTER_TARGETS = (
 
 # Words that mark a line deciding whether an action needs the user's approval or a question.
 # The check cannot judge a contradiction; it forces every such line to be reviewed together.
-APPROVAL_WORDS = re.compile(r"approv|without asking|\bask(?:s|ed|ing)?\b|승인|묻지|묻고", re.IGNORECASE)
+APPROVAL_WORDS = re.compile(
+    r"approv|authori|without asking|\bask(?:s|ed|ing)?\b|승인|묻지|묻고", re.IGNORECASE
+)
 APPROVAL_MENTIONS = ".agents/directives/approval-mentions.json"
 
 
 def approval_mention_lines(root: Path) -> list[dict[str, str]]:
-    """Return every source directive line that mentions approval or asking, in path order."""
-    paths = [root / "AGENTS.md", *sorted((root / ".agents/directives").rglob("*.md"))]
+    """Return every source directive or Skill line that mentions approval or asking."""
+    paths = [
+        root / "AGENTS.md",
+        *sorted((root / ".agents/directives").rglob("*.md")),
+        *sorted((root / ".agents/skills").rglob("SKILL.md")),
+    ]
     lines: list[dict[str, str]] = []
     for path in paths:
         if not path.is_file():

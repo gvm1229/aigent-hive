@@ -50,6 +50,17 @@ class ApprovalMentionTests(unittest.TestCase):
         self.assertEqual(len(failure["added"]), 1)
         self.assertEqual(len(failure["removed"]), 1)
 
+    def test_source_skills_and_authority_words_are_in_scope(self):
+        skill = self.root / ".agents/skills/demo/SKILL.md"
+        skill.parent.mkdir(parents=True)
+        skill.write_text("Never stop midway to ask.\n", encoding="utf-8")
+        failure = CHECK(self.root)[0]
+        self.assertEqual(failure["added"][0]["path"], ".agents/skills/demo/SKILL.md")
+        WRITE(self.root)
+        with self.agents.open("a", encoding="utf-8") as stream:
+            stream.write("- Branch exceptions need explicit authority.\n")
+        self.assertEqual(self.codes(), ["approval-mention-drift"])
+
     def test_korean_words_are_mentions(self):
         with self.reference.open("a", encoding="utf-8") as stream:
             stream.write("정식판은 승인 필요.\n")

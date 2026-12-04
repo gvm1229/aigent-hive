@@ -14,7 +14,11 @@ For any edit to `AGENTS.md`, `.agents/directives/` or another always-read instru
   always-read directives > reference files > stored knowledge and host memory. A lower layer
   never loosens a higher one.
 - Keep always-read text within `read-budgets.json`; too many rules get read and then ignored.
-- `approval-mentions.json` lists every directive line mentioning approval or asking. Adding or
+- `approval-mentions.json` lists every line of `AGENTS.md`, `.agents/directives/` and
+  `.agents/skills/*/SKILL.md` mentioning approval, authority or asking. Adding or
   rewording one fails `scripts/check-agent-directives.py` until all listed lines are reviewed
   together and `--update-approval-mentions` refreshes the list. The check cannot judge a
-  contradiction and misses rules worded without its `APPROVAL_WORDS`.
+  contradiction and misses rules worded without its `APPROVAL_WORDS`, such as "consent" or
+  "permission".
+- Precedence and ask/approval boundaries are behavior rules: shipped guidance keeps them in the
+  always-read block, not only in a writing reference (OV170-076 S14 phase 2).
