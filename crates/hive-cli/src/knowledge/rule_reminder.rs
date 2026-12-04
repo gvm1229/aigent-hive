@@ -121,12 +121,10 @@ fn pinned_rules(user_root: &Path) -> Vec<String> {
     let Ok(store) = hive_wiki::store::RagStore::open(user_root) else {
         return Vec::new();
     };
-    store
-        .load_canonical_snapshot(1)
-        .map(|snapshot| {
-            super::lifetime::pinned_rules(&snapshot.claims, super::USER_ROOT_COLLECTION_ID)
-        })
-        .unwrap_or_default()
+    store.load_canonical_snapshot(1).map_or_else(
+        |_| Vec::new(),
+        |snapshot| super::lifetime::pinned_rules(&snapshot.claims, super::USER_ROOT_COLLECTION_ID),
+    )
 }
 
 /// Add one to today's match count. Failures are ignored: the hook never blocks.

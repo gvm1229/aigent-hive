@@ -74,16 +74,14 @@ pub(super) fn parse_lifetime(
     aliases: Option<&str>,
     pinned: bool,
 ) -> Result<Option<ClaimLifetime>, WikiError> {
-    let aliases = aliases
-        .map(|value| {
-            value
-                .split(',')
-                .map(str::trim)
-                .filter(|alias| !alias.is_empty())
-                .map(str::to_owned)
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    let aliases = aliases.map_or_else(Vec::new, |value| {
+        value
+            .split(',')
+            .map(str::trim)
+            .filter(|alias| !alias.is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    });
     let lifetime = ClaimLifetime {
         recorded_at: None,
         review_after: review_after.map(str::to_owned),
@@ -178,7 +176,7 @@ pub(super) fn pinned_rules(claims: &[CanonicalClaim], collection_id: &str) -> Ve
                     .is_some_and(|lifetime| lifetime.pinned)
         })
         .collect::<Vec<_>>();
-    pinned.sort_by(|left, right| right.revision.cmp(&left.revision));
+    pinned.sort_by_key(|claim| std::cmp::Reverse(claim.revision));
     pinned
         .into_iter()
         .take(MAX_PINNED_CLAIMS)
