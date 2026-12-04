@@ -255,9 +255,28 @@ pub fn shared_meaningful_words(left: &str, right: &str) -> usize {
 
 /// Whether two texts say nearly the same thing with the same numbers and negation (S6).
 #[must_use]
-pub(crate) fn near_duplicate(left: &str, right: &str) -> bool {
-    let (permille, _) = overlap(&comparison_words(left), &comparison_words(right));
-    permille >= SIMILAR_OVERLAP_PERMILLE && !values_differ(left, right)
+pub fn near_duplicate(left: &str, right: &str) -> bool {
+    near_duplicate_words(
+        &comparison_words(left),
+        left,
+        &comparison_words(right),
+        right,
+    )
+}
+
+/// The meaningful word set used by the duplicate checks, computed once per text.
+pub(crate) fn word_set(text: &str) -> BTreeSet<String> {
+    comparison_words(text)
+}
+
+/// [`near_duplicate`] with precomputed word sets.
+pub(crate) fn near_duplicate_words(
+    left_words: &BTreeSet<String>,
+    left: &str,
+    right_words: &BTreeSet<String>,
+    right: &str,
+) -> bool {
+    overlap(left_words, right_words).0 >= SIMILAR_OVERLAP_PERMILLE && !values_differ(left, right)
 }
 
 /// Near-duplicate facts under other keys of the same collection (S5). Never blocks.

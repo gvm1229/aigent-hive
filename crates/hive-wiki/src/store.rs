@@ -4162,9 +4162,11 @@ fn advance_scan_promotion_status(
 }
 
 /// True when `relabeled` equals the active `existing` claim except subject, revision and digest.
+/// A relabel changes only the mutable labels: the subject and the S7 lifetime metadata.
 fn is_subject_relabel(existing: &CanonicalClaim, relabeled: &CanonicalClaim) -> bool {
     let mut expected = existing.clone();
     expected.subject.clone_from(&relabeled.subject);
+    expected.lifetime.clone_from(&relabeled.lifetime);
     expected.revision = relabeled.revision;
     expected.digest = claim_digest(&expected);
     existing.status != AssertionStatus::Superseded && expected == *relabeled
@@ -4183,13 +4185,15 @@ fn stage_remember_plan_writes(
         .collect::<Vec<_>>();
     rewritten_ids.sort();
     rewritten_ids.dedup();
+    // A relabel (Update) keeps the claim's own earlier supersedes and rewrites nothing.
     if rewritten_ids.len() != plan.superseded_claims.len()
-        || plan.new_claim.as_ref().is_some_and(|claim| {
-            let mut supersedes = claim.supersedes.clone();
-            supersedes.sort();
-            supersedes.dedup();
-            supersedes != rewritten_ids
-        })
+        || (plan.disposition != RememberDisposition::Update
+            && plan.new_claim.as_ref().is_some_and(|claim| {
+                let mut supersedes = claim.supersedes.clone();
+                supersedes.sort();
+                supersedes.dedup();
+                supersedes != rewritten_ids
+            }))
     {
         return Err(WikiError::InvalidInput(
             "remember plan supersedes do not match its rewritten claims".to_owned(),
