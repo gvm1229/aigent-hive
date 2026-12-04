@@ -689,6 +689,8 @@ class V09RuntimeBoundaryContract(unittest.TestCase):
             [
                 "hive project sync --hook claude --stdin-json 2>/dev/null || true",
                 "hive workspace hook session-start --stdin-json 2>/dev/null || true",
+                # Documented exception (OV170-076 S16): rule reminder after compaction only.
+                "hive knowledge rule-reminder --stdin-json 2>/dev/null || true",
             ],
         )
         sync = REPOSITORY_ROOT / "crates/hive-cli/src/project_upgrade/sync.rs"
@@ -709,11 +711,15 @@ class V09RuntimeBoundaryContract(unittest.TestCase):
             "Stop": "hive workspace hook stop --stdin-json 2>/dev/null || true",
             "SessionEnd": "hive workspace hook session-end --stdin-json 2>/dev/null || true",
         }
+        # Documented exception (OV170-076 S16): the rule reminder before the question tool.
+        reminder = "hive knowledge rule-reminder --stdin-json 2>/dev/null || true"
         for event, command in expected.items():
             with self.subTest(event=event):
                 commands = [hook["command"] for entry in hooks[event] for hook in entry["hooks"]]
-                self.assertEqual(commands, [command])
+                wanted = [command, reminder] if event == "PreToolUse" else [command]
+                self.assertEqual(commands, wanted)
         self.assertEqual(hooks["PreToolUse"][0]["matcher"], "Write|Edit|NotebookEdit")
+        self.assertEqual(hooks["PreToolUse"][1]["matcher"], "AskUserQuestion")
         text = (REPOSITORY_ROOT / "crates/hive-cli/src/workspace/hooks.rs").read_text(encoding="utf-8")
         self.assertIn("HIVE_WORKSPACE_GUARD", text)
         self.assertIn('"stop_hook_active"', text)
