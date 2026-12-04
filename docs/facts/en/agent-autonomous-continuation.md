@@ -11,7 +11,7 @@ aliases: ["No premature closure"]
 sources:
   - "repo:.agents/directives/01-behavior.md#sha256:54f993c4403e7de3612efa12f499bbf1c3a957ee5893875cb0c50204505b1f40"
   - "repo:AGENTS.md#sha256:228a7cc44d2cf7f178ccf94158360a7950677874672877c13125efab635f0a0f"
-  - "repo:crates/hive-cli/src/user_directives.rs#sha256:26340717077e1fcf0e8dd21b72428b491176a2d6255ce92467bd591b87403434"
+  - "repo:crates/hive-cli/src/user_directives.rs#sha256:bcdae5d8fe536f0e272c55cca99e90d7a09301453438a76dd17331605cd22b9e"
   - "repo:crates/hive-cli/src/user_install.rs#sha256:195bb32f11c03a91917aa2964ad45445cfd2b50a0b3bea2ba6928e98044d2861"
   - "repo:crates/hive-cli/src/user_setup.rs#sha256:7b65b005a33de9ba9651a90ae71034c8b5766c3f74b28da581c99ebf5f4f45df"
   - "repo:crates/hive-render/src/lib.rs#sha256:bdc99485c0ed38d9002b6574c02d9f40e5e795102500de9b51c47961c9d58461"

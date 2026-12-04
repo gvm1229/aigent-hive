@@ -1,9 +1,10 @@
 //! `hive knowledge rule-reminder`: decision-time reminder for Claude Code hooks (OV170-076 S16).
 //!
-//! Stored rules are easy to forget at the moment an agent asks the user something or right after
-//! a context compaction. This hook re-adds one short reminder at exactly those two moments:
-//! `PreToolUse` for the question tool (`AskUserQuestion`) and `SessionStart` with source
-//! `compact`. It only adds context: it never blocks or rewrites the question, never reads the
+//! Stored rules are easy to forget when an agent asks the user something or after a context
+//! compaction. This hook re-adds one short reminder at those two moments: `PreToolUse` for the
+//! question tool (`AskUserQuestion`) and `SessionStart` with source `compact`. Whether the host
+//! shows the added context before the pending question is answered is unverified; it reaches at
+//! least the agent's next decision. It only adds context: it never blocks or rewrites the question, never reads the
 //! transcript, never persists the hook payload, and prints nothing on any failure or other event.
 //! `HIVE_RULE_REMINDER=off` turns it off.
 
@@ -79,7 +80,12 @@ pub(super) fn rule_reminder(input: &str, language: ReminderLanguage) -> Option<S
     };
     let text = reminder_text(language, compacted);
     // Fail closed on an oversized reminder instead of injecting noise.
-    if text.len() > MAX_REMINDER_BYTES * 2 {
+    let limit = if language == ReminderLanguage::Both {
+        MAX_REMINDER_BYTES * 2
+    } else {
+        MAX_REMINDER_BYTES
+    };
+    if text.len() > limit {
         return None;
     }
     Some(

@@ -47,7 +47,8 @@ permission for an action that no instruction marks as needing approval.
 
 ## Limits autonomy does not remove
 
-- Approval-required actions stay approval-required: sending messages, publishing, purchases,
+- Approval-required actions stay approval-required: sending messages, publishing (except what an
+  instruction explicitly allows without asking, such as numbered test releases), purchases,
   moving money, account or security changes, permanent deletion, and anything the host or project
   marks as needing approval. Prepare them fully and list them at the end instead of doing them.
 - Stop immediately when going on is unsafe: usage halt, user cancel or interrupt, a login only the
