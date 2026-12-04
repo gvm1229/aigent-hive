@@ -190,7 +190,7 @@ Hook 금지 기능:
 
 - 동작: `hive knowledge rule-reminder`. 질문 도구 호출 때와 압축 뒤 세션 시작 때 승인 경계·자기완결 질문 한 줄과 고정 규칙을 `additionalContext`로 추가.
 - 새 세션 시작(`startup`)에는 호스트 메모리 질문이 남아 있을 때만 한 번 안내(OV170-076 S19)
-- 쓰기: 호스트 메모리 안내를 보였다는 표시 1건(`.hive/state/host-memory.json`). 질문 내용·대화 기록 미저장
+- 쓰기: 호스트 메모리 안내를 보였다는 표시 1건(`.hive/state/host-memory.json`). 고정 규칙이 질문과 낱말 2개 이상 겹칠 때 하루 단위 횟수(`.hive/state/rule-reminder-counts.json`, S7). 질문 내용·대화 기록 미저장
 - 금지 유지: 차단·거부(`permissionDecision`)·입력 변경, 요청 분류, Skill 실행, 다른 에이전트 CLI 호출
 - 동의: 기본 활성. `HIVE_RULE_REMINDER=off` 또는 플러그인 비활성화로 끄기
 - 근거: 규칙 부패 대책의 결정 시점 상기([OV170-076](../research/overhaul/OV170-076.md) 결정 18)
