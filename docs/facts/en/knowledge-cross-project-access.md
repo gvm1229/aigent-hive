@@ -9,10 +9,10 @@ summary: "Automatic retrieval stays isolated; explicit collection retrieval is d
 tags: [collection, knowledge, promotion, retrieval, v0-9-3]
 aliases: ["Automatic knowledge promotion", "Cross-project knowledge"]
 sources:
-  - "repo:crates/hive-cli/src/knowledge.rs#sha256:25ecf7c2898194b2151ab15a29b612944a413acb8c9aa08a1a999aaf98c0992a"
+  - "repo:crates/hive-cli/src/knowledge.rs#sha256:c280838317d91d57f655829989ceaba66a7632f7177e6a3e01095e22b82abdc2"
   - "repo:crates/hive-cli/src/knowledge/retrieve.rs#sha256:5230c44d7b22163f78d647ddee124eb5cd2953f84dbed3bf22413191d2ea8346"
-  - "repo:crates/hive-wiki/src/rag.rs#sha256:dcc48be70db03e83a1bc3b31da2d767bfd7f8a0dbc0d5c3945ab6695bb53257f"
-  - "repo:crates/hive-wiki/src/store.rs#sha256:400d2cf8a30b3c2de8e6c111e7621773f5f63bbb204be5b6e8b9277e194e08ea"
+  - "repo:crates/hive-wiki/src/rag.rs#sha256:2f7702c726e8fb710def78b1c78acfe17a88839967060187c2a943a1bb30f4cd"
+  - "repo:crates/hive-wiki/src/store.rs#sha256:2775fd62b352ae4d2bf6b83a46cf3564cff2005c1ea8580fdfb76de038bb21bb"
   - "repo:crates/hive-wiki/src/store/freshness.rs#sha256:aaea806d5543632cf6ebf6c9faee349e6d67a97f9b8c8bd753bd0da9e02582b7"
   - "repo:harness/skills/knowledge-capture/references/scan.md#sha256:83063c0c0a97e81bd71170c1325df6a118d21e0659a806eecd6723912c1b26f0"
   - "repo:harness/skills/knowledge-recall/SKILL.md#sha256:d80f5871428941be1d05b12d488857f40bb894752c0c4354cee12f15a46578f6"

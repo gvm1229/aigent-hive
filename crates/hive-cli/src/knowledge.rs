@@ -6632,6 +6632,71 @@ mod tests {
         );
     }
 
+    fn stored_lifetime(root: &Path, key: &str) -> Option<hive_wiki::rag::ClaimLifetime> {
+        let store = RagStore::open(root).expect("store");
+        store
+            .load_canonical_snapshot(1_000)
+            .expect("snapshot")
+            .claims
+            .into_iter()
+            .find(|claim| claim.claim_key == key && claim.status != AssertionStatus::Superseded)
+            .and_then(|claim| claim.lifetime)
+    }
+
+    #[test]
+    fn lifetime_options_patch_the_stored_values_and_survive_replacement() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        let fact = "Always review pull requests within a day";
+        run_remember(&statement(
+            root,
+            fact,
+            "review-speed",
+            "team/review",
+            &["--pin", "yes", "--expires-at", "2999-12-31"],
+        ))
+        .expect("pinned temporary");
+        run_remember(&statement(
+            root,
+            fact,
+            "review-speed",
+            "team/review",
+            &["--alias", "PR"],
+        ))
+        .expect("alias");
+        let lifetime = stored_lifetime(root, "review-speed").expect("lifetime");
+        assert!(lifetime.pinned, "adding an alias keeps the pin");
+        assert_eq!(
+            lifetime.expires_at.as_deref(),
+            Some("2999-12-31"),
+            "and the end date"
+        );
+        // Changing the text under the same key inherits the metadata.
+        run_remember(&statement(
+            root,
+            "Always review pull requests within two days",
+            "review-speed",
+            "team/review",
+            &[],
+        ))
+        .expect("replacement");
+        let replaced = stored_lifetime(root, "review-speed").expect("inherited");
+        assert!(replaced.pinned);
+        assert_eq!(replaced.aliases, ["PR"]);
+        // --pin no and none really clear.
+        run_remember(&statement(
+            root,
+            "Always review pull requests within two days",
+            "review-speed",
+            "team/review",
+            &["--pin", "no", "--expires-at", "none", "--alias", "none"],
+        ))
+        .expect("clear");
+        assert_eq!(stored_lifetime(root, "review-speed"), None);
+    }
+
     #[test]
     fn pinned_rules_are_limited_to_five() {
         let user = temp_root();

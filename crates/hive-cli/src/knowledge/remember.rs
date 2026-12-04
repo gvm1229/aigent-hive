@@ -25,6 +25,16 @@ const RULE_CONFLICT_CHOICES: [(&str, &str); 4] = [
     ("cancel", "record nothing"),
 ];
 
+/// Stored claims whose temporary end date has not passed: ended instructions are never offered
+/// as gate candidates, similar facts or pinned rules (decision 6-1).
+fn live_claims(claims: &[hive_wiki::rag::CanonicalClaim]) -> Vec<hive_wiki::rag::CanonicalClaim> {
+    claims
+        .iter()
+        .filter(|claim| !super::lifetime::ended(claim))
+        .cloned()
+        .collect()
+}
+
 /// What the save-time gate decided for one fact.
 enum Gate {
     /// No candidate, or the user's decision settled them.
@@ -204,6 +214,12 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
     let simple = optional(&options, "--user-statement").is_some();
     let kind_given = optional(&options, "--kind").is_some();
     let mut request = single_request(&options)?;
+    let patch = super::lifetime::parse_patch(
+        optional(&options, "--review-after"),
+        optional(&options, "--expires-at"),
+        optional(&options, "--alias"),
+        optional(&options, "--pin"),
+    )?;
     require_shared_wiki_enabled(&user_root)?;
 
     // Independent inserts can finish shape and secret validation before initialization.
@@ -221,7 +237,7 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
     let coexisting = load_coexistence(&user_root)?;
     let decision = optional(&options, "--rule-conflict");
     let (resolution, conflicts) = match rule_gate(
-        &snapshot.claims,
+        &live_claims(&snapshot.claims),
         &mut request,
         &coexisting,
         decision,
@@ -254,14 +270,22 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
         resolve_same_key_replacement(&snapshot.claims, &mut request, kind_given)
             .map_err(map_rag_error)?;
     }
+    // Lifetime fields not given are inherited from the stored claim, also across a same-key
+    // replacement, so a pin or an end date never disappears silently (S7).
+    let lifetime_before = super::lifetime::stored_for(&snapshot.claims, &request)
+        .and_then(|claim| claim.lifetime.clone());
+    if simple {
+        request.lifetime = super::lifetime::merge(lifetime_before.as_ref(), &patch)?;
+    }
+    let live = live_claims(&snapshot.claims);
     let similar = similar_claims(
-        &snapshot.claims,
+        &live,
         &request.collection_id,
         &request.claim_key,
         &request.normalized_fact,
     );
     let time_warning = super::lifetime::check_time_words(&request)?;
-    super::lifetime::check_pins(&snapshot.claims, &request)?;
+    super::lifetime::check_pins(&live, &request)?;
     let plan = plan_remember(&snapshot.claims, &request, revision).map_err(map_rag_error)?;
     let subjects = advise_subject(
         &snapshot.claims,
@@ -299,6 +323,8 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
         json!({"plan": plan, "store": committed, "graph_update": graph_update, "subjects": subjects,
                "similar_claims": similar,
                "time_warning": time_warning,
+               "lifetime_before": lifetime_before,
+               "lifetime_after": request.lifetime.as_ref().filter(|lifetime| !lifetime.is_unused()),
                "rule_conflict": resolution_json(resolution.as_ref(), &conflicts),
                "facts": [notice_fact(&request, &plan)]}),
     ))
@@ -382,9 +408,9 @@ struct BatchFact {
     #[serde(default)]
     expires_at: Option<String>,
     #[serde(default)]
-    aliases: Vec<String>,
+    aliases: Option<String>,
     #[serde(default)]
-    pinned: bool,
+    pinned: Option<String>,
 }
 
 /// Strict `--batch` file: several safe user-root facts from one turn.
@@ -403,7 +429,7 @@ fn run_remember_batch(user_root: &Path, path: &Path) -> Result<KnowledgeResult, 
             "remember batch schema_version must be 1".to_owned(),
         ));
     }
-    let mut requests = batch
+    let requests = batch
         .facts
         .iter()
         .map(|fact| {
@@ -413,18 +439,17 @@ fn run_remember_batch(user_root: &Path, path: &Path) -> Result<KnowledgeResult, 
                 fact.subject.as_deref(),
                 &fact.normalized_fact,
             )?;
-            request.lifetime = super::lifetime::parse_lifetime(
+            let fact_patch = super::lifetime::parse_patch(
                 fact.review_after.as_deref(),
                 fact.expires_at.as_deref(),
-                (!fact.aliases.is_empty())
-                    .then(|| fact.aliases.join(","))
-                    .as_deref(),
-                fact.pinned,
+                fact.aliases.as_deref(),
+                fact.pinned.as_deref(),
             )?;
-            super::lifetime::check_time_words(&request)?;
-            Ok(request)
+            request.lifetime = super::lifetime::merge(None, &fact_patch)?;
+            Ok((request, fact_patch))
         })
         .collect::<Result<Vec<_>, WikiError>>()?;
+    let (mut requests, patches): (Vec<_>, Vec<_>) = requests.into_iter().unzip();
     require_shared_wiki_enabled(user_root)?;
     // Shape, duplicate-key and secret validation finish before any initialization.
     plan_remember_batch(&[], &requests, 1).map_err(map_rag_error)?;
@@ -517,7 +542,14 @@ fn run_remember_batch(user_root: &Path, path: &Path) -> Result<KnowledgeResult, 
             },
         )?;
     }
-    let mut pin_view = snapshot.claims.clone();
+    // Inherit stored lifetime fields per fact, then check time words and pins (S7).
+    for (request, fact_patch) in requests.iter_mut().zip(&patches) {
+        let stored = super::lifetime::stored_for(&snapshot.claims, request)
+            .and_then(|claim| claim.lifetime.clone());
+        request.lifetime = super::lifetime::merge(stored.as_ref(), fact_patch)?;
+        super::lifetime::check_time_words(request)?;
+    }
+    let mut pin_view = live_claims(&snapshot.claims);
     for request in &requests {
         super::lifetime::check_pins(&pin_view, request)?;
         if let Ok(plan) = plan_remember(&pin_view, request, revision) {
@@ -596,24 +628,12 @@ fn user_statement_remember_request(
     options: &[(&str, &str)],
     normalized_fact: &str,
 ) -> Result<RememberRequest, WikiError> {
-    let mut request = user_statement_request(
+    user_statement_request(
         required(options, "--claim-key")?,
         optional(options, "--kind"),
         optional(options, "--subject"),
         normalized_fact,
-    )?;
-    let pinned = match optional(options, "--pin") {
-        None | Some("no") => false,
-        Some("yes") => true,
-        Some(_) => return Err(WikiError::InvalidInput("--pin takes yes or no".to_owned())),
-    };
-    request.lifetime = super::lifetime::parse_lifetime(
-        optional(options, "--review-after"),
-        optional(options, "--expires-at"),
-        optional(options, "--alias"),
-        pinned,
-    )?;
-    Ok(request)
+    )
 }
 
 fn user_statement_request(

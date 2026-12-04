@@ -67,38 +67,157 @@ fn recorded_at() -> String {
     )
 }
 
-/// Build lifetime metadata from remember options; `None` when nothing is set.
-pub(super) fn parse_lifetime(
+/// One lifetime field of a remember request: keep the stored value, clear it, or set it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) enum Field<T> {
+    #[default]
+    Keep,
+    Clear,
+    Set(T),
+}
+
+impl<T: Clone> Field<T> {
+    fn apply(&self, stored: Option<T>) -> Option<T> {
+        match self {
+            Self::Keep => stored,
+            Self::Clear => None,
+            Self::Set(value) => Some(value.clone()),
+        }
+    }
+}
+
+/// The lifetime options of one remember request (S7). A field that is not given keeps the
+/// stored value, so adding an alias never unpins a rule or drops an end date.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct LifetimePatch {
+    review_after: Field<String>,
+    expires_at: Field<String>,
+    aliases: Field<Vec<String>>,
+    pinned: Field<bool>,
+}
+
+fn date_field(name: &str, value: Option<&str>) -> Result<Field<String>, WikiError> {
+    match value {
+        None => Ok(Field::Keep),
+        Some("none") => Ok(Field::Clear),
+        Some(day) => {
+            let probe = ClaimLifetime {
+                review_after: Some(day.to_owned()),
+                ..ClaimLifetime::default()
+            };
+            hive_wiki::rag::validate_lifetime(&probe).map_err(|_| {
+                WikiError::InvalidInput(format!(
+                    "{name} takes a date such as 2026-12-31, or none to clear it"
+                ))
+            })?;
+            Ok(Field::Set(day.to_owned()))
+        }
+    }
+}
+
+/// Parse lifetime options: dates or `none`, aliases `a,b` or `none`, pin `yes` or `no`.
+pub(super) fn parse_patch(
     review_after: Option<&str>,
     expires_at: Option<&str>,
     aliases: Option<&str>,
-    pinned: bool,
-) -> Result<Option<ClaimLifetime>, WikiError> {
-    let aliases = aliases.map_or_else(Vec::new, |value| {
-        value
-            .split(',')
-            .map(str::trim)
-            .filter(|alias| !alias.is_empty())
-            .map(str::to_owned)
-            .collect::<Vec<_>>()
-    });
-    let lifetime = ClaimLifetime {
-        recorded_at: None,
-        review_after: review_after.map(str::to_owned),
-        expires_at: expires_at.map(str::to_owned),
-        pinned,
+    pinned: Option<&str>,
+) -> Result<LifetimePatch, WikiError> {
+    let aliases = match aliases {
+        None => Field::Keep,
+        Some("none") => Field::Clear,
+        Some(value) => Field::Set(
+            value
+                .split(',')
+                .map(str::trim)
+                .filter(|alias| !alias.is_empty())
+                .map(str::to_owned)
+                .collect(),
+        ),
+    };
+    let pinned = match pinned {
+        None => Field::Keep,
+        Some("yes") => Field::Set(true),
+        Some("no") => Field::Clear,
+        Some(_) => return Err(WikiError::InvalidInput("--pin takes yes or no".to_owned())),
+    };
+    Ok(LifetimePatch {
+        review_after: date_field("--review-after", review_after)?,
+        expires_at: date_field("--expires-at", expires_at)?,
         aliases,
+        pinned,
+    })
+}
+
+/// Apply a patch to the stored lifetime. Unchanged metadata is inherited as is (also by a
+/// same-key replacement); cleared metadata becomes an empty lifetime, which the planner reads
+/// as "remove". `None` means there is nothing to record or remove.
+pub(super) fn merge(
+    stored: Option<&ClaimLifetime>,
+    patch: &LifetimePatch,
+) -> Result<Option<ClaimLifetime>, WikiError> {
+    let base = stored.cloned().unwrap_or_default();
+    let mut next = ClaimLifetime {
+        recorded_at: base.recorded_at.clone(),
+        review_after: patch.review_after.apply(base.review_after.clone()),
+        expires_at: patch.expires_at.apply(base.expires_at.clone()),
+        aliases: patch
+            .aliases
+            .apply(Some(base.aliases.clone()))
+            .unwrap_or_default(),
+        pinned: patch.pinned.apply(Some(base.pinned)).unwrap_or(false),
     };
-    if lifetime.is_unused() {
-        return Ok(None);
+    if next.is_unused() {
+        return Ok(stored.map(|_| ClaimLifetime::default()));
     }
-    let lifetime = ClaimLifetime {
-        recorded_at: Some(recorded_at()),
-        ..lifetime
-    };
-    hive_wiki::rag::validate_lifetime(&lifetime)
+    if Some(&next) != stored {
+        next.recorded_at = Some(recorded_at());
+    }
+    hive_wiki::rag::validate_lifetime(&next)
         .map_err(|error| WikiError::InvalidInput(error.to_string()))?;
-    Ok(Some(lifetime))
+    Ok(Some(next))
+}
+
+/// The active stored claim a request restates or replaces, for lifetime inheritance.
+pub(super) fn stored_for<'a>(
+    claims: &'a [CanonicalClaim],
+    request: &RememberRequest,
+) -> Option<&'a CanonicalClaim> {
+    claims.iter().find(|claim| {
+        request.supersedes.contains(&claim.claim_id)
+            || (claim.collection_id == request.collection_id
+                && claim.status != AssertionStatus::Superseded
+                && claim.claim_key == request.claim_key)
+    })
+}
+
+/// Whether a claim's end date has passed. A day of slack keeps an end date valid until it has
+/// ended in every time zone, so a temporary instruction never ends early (decision 6-1).
+pub(super) fn ended(claim: &CanonicalClaim) -> bool {
+    let cutoff = cutoff_day();
+    claim
+        .lifetime
+        .as_ref()
+        .and_then(|lifetime| lifetime.expires_at.as_deref())
+        .is_some_and(|end| end < cutoff.as_str())
+}
+
+/// The last day that has ended everywhere: today (UTC, or the override) minus one day.
+pub(super) fn cutoff_day() -> String {
+    let today = today();
+    let days = days_from_civil(&today).unwrap_or(0);
+    hive_core::workspace::civil_date(days - 1)
+}
+
+fn days_from_civil(day: &str) -> Option<i64> {
+    let year: i64 = day.get(0..4)?.parse().ok()?;
+    let month: i64 = day.get(5..7)?.parse().ok()?;
+    let date: i64 = day.get(8..10)?.parse().ok()?;
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let year_of_era = year - era * 400;
+    let day_of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + date - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    Some(era * 146_097 + day_of_era - 719_468)
 }
 
 /// Refuse a one-time instruction without an end date; warn about an unanchored relative date.
@@ -197,7 +316,7 @@ fn hit_lifetime(user_root: &Path, locator: &str) -> Option<ClaimLifetime> {
 /// automatic context also drop facts past their review date, otherwise mark them `review_due`.
 /// Returns how many hits were dropped.
 pub(super) fn apply_to_hits(user_root: &Path, result: &mut Value, automatic: bool) -> usize {
-    let today = today();
+    let today = cutoff_day();
     let Some(hits) = result.get_mut("hits").and_then(Value::as_array_mut) else {
         return 0;
     };
@@ -240,7 +359,8 @@ pub(super) fn apply_to_hits(user_root: &Path, result: &mut Value, automatic: boo
 
 #[cfg(test)]
 mod tests {
-    use super::{check_time_words, parse_lifetime};
+    use super::{check_time_words, merge, parse_patch, LifetimePatch};
+    use hive_wiki::rag::ClaimLifetime;
     use hive_wiki::rag::RememberRequest;
 
     fn request(fact: &str, lifetime: Option<hive_wiki::rag::ClaimLifetime>) -> RememberRequest {
@@ -258,23 +378,59 @@ mod tests {
     }
 
     #[test]
-    fn lifetime_options_validate_dates_aliases_and_stay_absent_when_unused() {
-        assert_eq!(parse_lifetime(None, None, None, false).expect("none"), None);
-        let lifetime = parse_lifetime(Some("2027-01-31"), None, Some("폰트, font"), true)
-            .expect("ok")
+    fn patches_keep_unnamed_fields_and_clear_on_request() {
+        let pinned_ending = ClaimLifetime {
+            recorded_at: Some("2026-12-01T00:00:00Z".to_owned()),
+            expires_at: Some("2026-12-31".to_owned()),
+            pinned: true,
+            ..ClaimLifetime::default()
+        };
+        // Adding an alias keeps the pin and the end date.
+        let alias = parse_patch(None, None, Some("폰트"), None).expect("patch");
+        let merged = merge(Some(&pinned_ending), &alias)
+            .expect("merge")
             .expect("some");
-        assert_eq!(lifetime.aliases, ["폰트", "font"]);
-        assert!(lifetime.pinned);
-        assert!(lifetime.recorded_at.is_some());
-        assert!(parse_lifetime(Some("next month"), None, None, false).is_err());
-        assert!(parse_lifetime(None, None, Some("a,b,c,d"), false).is_err());
-        assert!(parse_lifetime(None, None, Some("a,A"), false).is_err());
+        assert!(merged.pinned);
+        assert_eq!(merged.expires_at.as_deref(), Some("2026-12-31"));
+        assert_eq!(merged.aliases, ["폰트"]);
+        // Nothing given inherits everything unchanged (also for a same-key replacement).
+        let keep = merge(Some(&pinned_ending), &LifetimePatch::default()).expect("keep");
+        assert_eq!(keep.as_ref(), Some(&pinned_ending));
+        // --pin no and a cleared date really remove them.
+        let unpin = parse_patch(None, Some("none"), None, Some("no")).expect("patch");
+        let cleared = merge(Some(&pinned_ending), &unpin)
+            .expect("clear")
+            .expect("signal");
+        assert!(
+            cleared.is_unused(),
+            "an empty lifetime asks the planner to remove it"
+        );
+        assert_eq!(merge(None, &LifetimePatch::default()).expect("none"), None);
+        assert!(parse_patch(Some("next month"), None, None, None).is_err());
+        assert!(merge(
+            None,
+            &parse_patch(None, None, Some("a,b,c,d"), None).expect("p")
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn cutoff_is_one_day_before_today_so_nothing_ends_early() {
+        assert_eq!(super::days_from_civil("1970-01-01"), Some(0));
+        assert_eq!(
+            hive_core::workspace::civil_date(super::days_from_civil("2026-03-01").expect("d") - 1),
+            "2026-02-28"
+        );
     }
 
     #[test]
     fn one_time_instructions_need_an_end_date_and_relative_dates_warn() {
         assert!(check_time_words(&request("Skip the tests today only", None)).is_err());
-        let ended = parse_lifetime(None, Some("2026-12-05"), None, false).expect("ok");
+        let ended = merge(
+            None,
+            &parse_patch(None, Some("2026-12-05"), None, None).expect("p"),
+        )
+        .expect("ok");
         assert_eq!(
             check_time_words(&request("Skip the tests today only", ended)).expect("dated"),
             None

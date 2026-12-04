@@ -2999,7 +2999,11 @@ pub fn plan_remember(
         observed_at: request.observed_at.clone(),
         verified_at: request.verified_at.clone(),
         digest: String::new(),
-        lifetime: request.lifetime.clone(),
+        // An empty lifetime is a removal request; a new claim never stores it.
+        lifetime: request
+            .lifetime
+            .clone()
+            .filter(|lifetime| !lifetime.is_unused()),
     };
     // The subject is a mutable label: it never changes a claim's identity.
     let mut identity_seed = seed.clone();
@@ -3041,7 +3045,7 @@ pub fn plan_remember(
             }
             // Same truth restated: no subject keeps the stored one, a new subject relabels it.
             // Lifetime metadata works the same way (S7): none keeps it, new metadata relabels.
-            let lifetime_same = seed.lifetime.is_none() || same.lifetime == seed.lifetime;
+            let lifetime_same = request.lifetime.is_none() || same.lifetime == seed.lifetime;
             if (seed.subject.is_none() || same.subject == seed.subject) && lifetime_same {
                 return Ok(RememberPlan {
                     disposition: RememberDisposition::Noop,
@@ -3053,7 +3057,7 @@ pub fn plan_remember(
             if seed.subject.is_some() {
                 relabeled.subject.clone_from(&seed.subject);
             }
-            if seed.lifetime.is_some() {
+            if request.lifetime.is_some() {
                 relabeled.lifetime.clone_from(&seed.lifetime);
             }
             relabeled.revision = revision;
