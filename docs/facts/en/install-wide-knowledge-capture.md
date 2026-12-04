@@ -9,14 +9,14 @@ summary: "Hive user-level capture and recall apply in every selected-host projec
 tags: [capture, knowledge, retrieval, user-root]
 aliases: ["Setup-independent knowledge", "Unregistered project recall"]
 sources:
-  - "repo:crates/hive-cli/src/knowledge.rs#sha256:34a2cb57736d223444d78f862768ef8b4a2a96a7b5d1a404d360176c621ff417"
-  - "repo:crates/hive-cli/src/knowledge/remember.rs#sha256:ebbd3774ca4fd97f2f1c15a933b8ad22dd40784936585e68663ff98d48e09a04"
+  - "repo:crates/hive-cli/src/knowledge.rs#sha256:13f0a5620077a2dc2e0137d0d477cff7f7e0ea69fca9c3a4385f380db4485d17"
+  - "repo:crates/hive-cli/src/knowledge/remember.rs#sha256:cd4823d7221f8ea4b5257862fcd7516c3d8809aff5bd1385128016b675c5bf29"
   - "repo:crates/hive-cli/src/knowledge/retrieve.rs#sha256:5230c44d7b22163f78d647ddee124eb5cd2953f84dbed3bf22413191d2ea8346"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:147a7ed9221cf914f57a7f9eb62f54bedd4ef5929a51c45d245d14b1e4b66ee0"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:6ec2e1daf52d6c9fad48f3ef0437c093bd98b915b284d3c101dde23ac185fb4a"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:e12b1ebd6f9d8b1b34b5390e11ed9bc8daf61b7258049013bccdb7798e14b18f"
   - "repo:docs/archive/facts/usage-guard-before-0.13.2.md#sha256:2932a83938b49c193b67e38ba1400c25d3890070dba480674284dc9e2dee07fa"
   - "repo:docs/archive/plans/releases/0.9.0/v0.9.0-knowledge-autocapture-regression.md#sha256:44fcfa9e2c19c626eb8a7885afcaeb6405b454748e62349c1459958d4180236c"
-  - "repo:harness/skills/knowledge-capture/SKILL.md#sha256:4881b99f2c722b6e82d647f2b00bb895b829a416a5aca7932ea287acdde708d3"
+  - "repo:harness/skills/knowledge-capture/SKILL.md#sha256:99366ef0f5a56a87c7ce58d6ebf115c2ce22287c8f7c851a6eb907a59b5acb5c"
   - "repo:harness/skills/knowledge-recall/SKILL.md#sha256:d80f5871428941be1d05b12d488857f40bb894752c0c4354cee12f15a46578f6"
   - "repo:harness/skills/usage-guard/references/control.md#sha256:d263c84680b1b11fc49175ee181955a2b18fd90e819b1929212fd818b176e3fd"
 links: [global-knowledge-rag, knowledge-storage, shared-index]

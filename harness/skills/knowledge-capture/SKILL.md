@@ -33,7 +33,8 @@ only after a new request receives fresh allowed usage; never write during the ha
    subjects list` or one `hive knowledge retrieve` with the subject and key words, and read the
    `subjects` advice in the write result. When the user
    asks to forget a fact, record its replacement under the same `claim_key` if there is one;
-   otherwise tell the user that Hive has no retire command yet. Never edit or delete claim files
+   otherwise retire it only after the user approves: a `deprecate` decision in a `hive knowledge
+   optimize apply` review file, then `adopt` the draft. Never edit or delete claim files
    directly, and never record that a fact was forgotten. Record a correction only for the mistake
    it corrects; never widen it into a broad permanent ban.
    The selected host's user-level guidance applies in every folder immediately after Hive
