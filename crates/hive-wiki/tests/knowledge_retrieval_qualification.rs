@@ -124,6 +124,7 @@ fn remember(
         expected_active_digest: None,
         observed_at: None,
         verified_at: None,
+        lifetime: None,
     };
     let plan = plan_remember(&snapshot.claims, &request, *generation + 1)
         .expect("plan durable memory write");
@@ -325,6 +326,7 @@ fn portarefolium_style_turn_keeps_global_background_and_rejects_unregistered_pro
         expected_active_digest: None,
         observed_at: None,
         verified_at: None,
+        lifetime: None,
     };
     let plan = plan_remember(&snapshot.claims, &ambiguous_project_request, generation + 1)
         .expect("plan remains structurally valid before registry authorization");
@@ -379,6 +381,7 @@ fn disabled_secret_and_ambiguous_paths_fail_closed_without_claim_mutation() {
         expected_active_digest: None,
         observed_at: None,
         verified_at: None,
+        lifetime: None,
     };
     assert!(plan_remember(&[], &secret_request, 1).is_err());
     assert!(!disabled_root.path().join(".hive").exists());

@@ -6,7 +6,8 @@
 //! shows the added context before the pending question is answered is unverified; it reaches at
 //! least the agent's next decision. It only adds context: it never blocks or rewrites the question, never reads the
 //! transcript, never persists the hook payload, and prints nothing on any failure or other event.
-//! Its only write: after showing the one-time host-memory notice it records that it was shown.
+//! Its only writes: after showing the one-time host-memory notice it records that it was shown,
+//! and when a pinned rule matches a question it adds one to a per-day count (no content).
 //! `HIVE_RULE_REMINDER=off` turns it off.
 
 use std::io::Read;
@@ -54,9 +55,18 @@ pub(super) fn run_rule_reminder(arguments: &[String]) -> ExitCode {
     let language = crate::user_install::resolve_user_root_path()
         .ok()
         .map_or(ReminderLanguage::Both, |root| interface_language(&root));
+    let pinned = crate::user_install::resolve_user_root_path()
+        .ok()
+        .map(|root| (pinned_rules(&root), root));
     let user_root = crate::user_install::resolve_user_root_path().ok();
-    if let Some(output) = rule_reminder(&input, language) {
+    let (rules, root) = pinned.map_or((Vec::new(), None), |(rules, root)| (rules, Some(root)));
+    if let Some((output, matched)) = rule_reminder_with_pins(&input, language, &rules) {
         println!("{output}");
+        if matched {
+            if let Some(root) = root {
+                count_pinned_match(&root);
+            }
+        }
     } else if let Some(root) =
         user_root.filter(|root| crate::user_setup::claude_memory::startup_notice_pending(root))
     {
@@ -101,6 +111,78 @@ fn interface_language(user_root: &Path) -> ReminderLanguage {
         },
         _ => ReminderLanguage::Both,
     }
+}
+
+/// File that counts, per day, how often a pinned rule matched a question (no content stored).
+const MATCH_COUNTS: &str = ".hive/state/rule-reminder-counts.json";
+
+/// Pinned rules of the user-root collection; empty on any read failure.
+fn pinned_rules(user_root: &Path) -> Vec<String> {
+    let Ok(store) = hive_wiki::store::RagStore::open(user_root) else {
+        return Vec::new();
+    };
+    store.load_canonical_snapshot(1).map_or_else(
+        |_| Vec::new(),
+        |snapshot| super::lifetime::pinned_rules(&snapshot.claims, super::USER_ROOT_COLLECTION_ID),
+    )
+}
+
+/// Add one to today's match count. Failures are ignored: the hook never blocks.
+fn count_pinned_match(user_root: &Path) {
+    let path = user_root.join(MATCH_COUNTS);
+    let mut counts = std::fs::read(&path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .filter(|value| value["schema_version"] == 1)
+        .unwrap_or_else(|| serde_json::json!({"schema_version": 1, "days": {}}));
+    let today = super::lifetime::today();
+    let current = counts["days"][&today].as_u64().unwrap_or(0);
+    counts["days"][&today] = serde_json::Value::from(current + 1);
+    if let Ok(bytes) = serde_json::to_vec_pretty(&counts) {
+        let _ = std::fs::create_dir_all(user_root.join(".hive/state"));
+        let _ = std::fs::write(path, bytes);
+    }
+}
+
+/// The reminder with the pinned rules appended, and whether a pinned rule matched the question
+/// text (two or more shared meaningful words). Matching is counted, never stored as content.
+pub(super) fn rule_reminder_with_pins(
+    input: &str,
+    language: ReminderLanguage,
+    pinned: &[String],
+) -> Option<(String, bool)> {
+    let output = rule_reminder(input, language)?;
+    if pinned.is_empty() {
+        return Some((output, false));
+    }
+    let mut value: serde_json::Value = serde_json::from_str(&output).ok()?;
+    let event: serde_json::Value = serde_json::from_str(input).ok()?;
+    let question = event["tool_input"].to_string();
+    let matched = pinned.iter().find(|rule| {
+        event["hook_event_name"] == "PreToolUse"
+            && hive_wiki::rule_gate::shared_meaningful_words(rule, &question) >= 2
+    });
+    let mut text = value["hookSpecificOutput"]["additionalContext"]
+        .as_str()?
+        .to_owned();
+    let (heading, applies) = match language {
+        ReminderLanguage::Ko => ("\n고정 규칙:", "\n이 질문에 해당할 수 있는 고정 규칙: "),
+        _ => (
+            "\nPinned rules:",
+            "\nA pinned rule that may apply to this question: ",
+        ),
+    };
+    text.push_str(heading);
+    for rule in pinned {
+        text.push_str("\n- ");
+        text.push_str(rule);
+    }
+    if let Some(rule) = matched {
+        text.push_str(applies);
+        text.push_str(rule);
+    }
+    value["hookSpecificOutput"]["additionalContext"] = serde_json::Value::String(text);
+    Some((value.to_string(), matched.is_some()))
 }
 
 /// Return the hook output JSON, or `None` when this event gets no reminder.
@@ -265,6 +347,35 @@ mod tests {
         assert!(memory_notice(&start, ReminderLanguage::Ko)
             .expect("ko")
             .contains("끄기(권장"));
+    }
+
+    #[test]
+    fn pinned_rules_are_appended_and_a_matching_question_is_flagged() {
+        let pinned = vec!["Numbered test releases proceed without asking".to_owned()];
+        let input = json!({
+            "hook_event_name": "PreToolUse",
+            "tool_name": QUESTION_TOOL,
+            "tool_input": {"questions": [{"question": "Build and publish the numbered test release?"}]},
+        })
+        .to_string();
+        let (output, matched) =
+            super::rule_reminder_with_pins(&input, ReminderLanguage::En, &pinned).expect("out");
+        assert!(matched);
+        let text = context(&output);
+        assert!(text.contains("Pinned rules:"));
+        assert!(text.contains("may apply to this question"));
+        let unrelated = json!({
+            "hook_event_name": "PreToolUse",
+            "tool_name": QUESTION_TOOL,
+            "tool_input": {"questions": [{"question": "Which font do you like?"}]},
+        })
+        .to_string();
+        let (_, matched) =
+            super::rule_reminder_with_pins(&unrelated, ReminderLanguage::En, &pinned).expect("out");
+        assert!(!matched);
+        let (_, matched) =
+            super::rule_reminder_with_pins(&input, ReminderLanguage::En, &[]).expect("no pins");
+        assert!(!matched);
     }
 
     #[test]

@@ -129,6 +129,7 @@ const UPDATE_OPTIONS: &[&str] = &[
     "--validate",
 ];
 const KNOWLEDGE_OPTIONS: &[&str] = &[
+    "--alias",
     "--answer",
     "--apply",
     "--authorization-id",
@@ -176,6 +177,7 @@ const KNOWLEDGE_OPTIONS: &[&str] = &[
     "--offset",
     "--operation",
     "--page-id",
+    "--pin",
     "--preview",
     "--preview-digest",
     "--prior-inventory",
@@ -191,6 +193,7 @@ const KNOWLEDGE_OPTIONS: &[&str] = &[
     "--request",
     "--request-digest",
     "--review",
+    "--review-after",
     "--review-digest",
     "--review-id",
     "--rule-conflict",

@@ -9,10 +9,10 @@ summary: "과거 기록의 무결성과 현재 원본의 일치 여부를 분리
 tags: [freshness, knowledge, portability]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/knowledge/retrieve.rs#sha256:4f3d3dbb7d7b4e456dfb827f116e5f68ce113834c28bfcaaec0fcd3e377ea1a3"
+  - "repo:crates/hive-cli/src/knowledge/retrieve.rs#sha256:5230c44d7b22163f78d647ddee124eb5cd2953f84dbed3bf22413191d2ea8346"
   - "repo:crates/hive-wiki/src/store/freshness.rs#sha256:aaea806d5543632cf6ebf6c9faee349e6d67a97f9b8c8bd753bd0da9e02582b7"
   - "repo:docs/decisions/ADR-0023-foundation-refactor.md#sha256:e609abd004c690bcdce2822313645ba7dd733fa9114e778c6305314c4ada0813"
-  - "repo:schemas/knowledge-retrieval-result.schema.json#sha256:82ca1a2b29ea8809ad55baf12fa0edb8762ec3f067d4e0f9322e3d309b6d6d0c"
+  - "repo:schemas/knowledge-retrieval-result.schema.json#sha256:b57bb4de85f0e851dabf1dc0a39ccc6992c608a9a06ae44e0404e0f433f4f32a"
 links: [foundation-refactor, knowledge-portability-scan]
 reviewed_revision: "git:1cdebf8aef9dde963f5aa88a36042186fbf37e80"
 status: active

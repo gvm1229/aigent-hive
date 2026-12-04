@@ -9,14 +9,14 @@ summary: "Hive user-level capture and recall apply in every selected-host projec
 tags: [capture, knowledge, retrieval, user-root]
 aliases: ["Setup-independent knowledge", "Unregistered project recall"]
 sources:
-  - "repo:crates/hive-cli/src/knowledge.rs#sha256:11de3c2cf546d65c7dd59312bcec755fd773d44120fcccbc37050c7643e21195"
-  - "repo:crates/hive-cli/src/knowledge/remember.rs#sha256:297595b66f5616e4e7d91c1d2d1d98cd44e0ebed7391d70b356a959d598a8424"
-  - "repo:crates/hive-cli/src/knowledge/retrieve.rs#sha256:4f3d3dbb7d7b4e456dfb827f116e5f68ce113834c28bfcaaec0fcd3e377ea1a3"
+  - "repo:crates/hive-cli/src/knowledge.rs#sha256:c280838317d91d57f655829989ceaba66a7632f7177e6a3e01095e22b82abdc2"
+  - "repo:crates/hive-cli/src/knowledge/remember.rs#sha256:ebbd3774ca4fd97f2f1c15a933b8ad22dd40784936585e68663ff98d48e09a04"
+  - "repo:crates/hive-cli/src/knowledge/retrieve.rs#sha256:5230c44d7b22163f78d647ddee124eb5cd2953f84dbed3bf22413191d2ea8346"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:147a7ed9221cf914f57a7f9eb62f54bedd4ef5929a51c45d245d14b1e4b66ee0"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:d2ce032d8801551a978306288cff7236af3a123105ae518f41edcc5d1cdea7ff"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:6ec2e1daf52d6c9fad48f3ef0437c093bd98b915b284d3c101dde23ac185fb4a"
   - "repo:docs/archive/facts/usage-guard-before-0.13.2.md#sha256:2932a83938b49c193b67e38ba1400c25d3890070dba480674284dc9e2dee07fa"
   - "repo:docs/archive/plans/releases/0.9.0/v0.9.0-knowledge-autocapture-regression.md#sha256:44fcfa9e2c19c626eb8a7885afcaeb6405b454748e62349c1459958d4180236c"
-  - "repo:harness/skills/knowledge-capture/SKILL.md#sha256:2636ed4bead159268071b4ea65ddf39071a2c61f91596752c0c626f8b71d84fa"
+  - "repo:harness/skills/knowledge-capture/SKILL.md#sha256:4881b99f2c722b6e82d647f2b00bb895b829a416a5aca7932ea287acdde708d3"
   - "repo:harness/skills/knowledge-recall/SKILL.md#sha256:d80f5871428941be1d05b12d488857f40bb894752c0c4354cee12f15a46578f6"
   - "repo:harness/skills/usage-guard/references/control.md#sha256:d263c84680b1b11fc49175ee181955a2b18fd90e819b1929212fd818b176e3fd"
 links: [global-knowledge-rag, knowledge-storage, shared-index]

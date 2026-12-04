@@ -368,12 +368,26 @@ def initialize_user_root(home: Path) -> None:
     (home / ".hive/knowledge/Wiki").mkdir(parents=True)
 
 
-def remember_simple(hive: Hive, event: dict, key: str) -> tuple[int, dict]:
+def remember_simple(hive: Hive, event: dict, key: str, expires: bool = False) -> tuple[int, dict]:
     argv = ["knowledge", "remember", "--user-root", str(hive.home), "--user-statement", event["fact"],
             "--claim-key", key, "--kind", event["kind"]]
     if event["subject"]:
         argv += ["--subject", event["subject"]]
+    if expires and event.get("expires_at"):
+        argv += ["--expires-at", event["expires_at"][:10]]
     return hive.json(*argv)
+
+
+def supports_lifetime(hive: Hive) -> bool:
+    """Whether the binary records end dates (`--expires-at`, OV170-076 S7)."""
+    _, stdout, stderr, _ = hive.run("knowledge", "--help")
+    # `--expires-at` also names an older option of another command; `--review-after` is S7-only.
+    return "--review-after" in stdout + stderr
+
+
+def is_one_time_refusal(code: int, value: dict) -> bool:
+    """A candidate with lifetime support (OV170-076 S7) refuses a one-time instruction without an end."""
+    return code != 0 and "one-time instruction" in str(value.get("message", ""))
 
 
 def remember_strict(hive: Hive, event: dict, superseded_claim: str, request_path: Path) -> tuple[int, dict]:
@@ -427,7 +441,9 @@ def write_path_b(hive: Hive, events: list[dict], role: str) -> dict:
     """Fixed model-free replay policy of 6.3 path B. It is an assumption, not agent behaviour."""
     claims: dict[str, str] = {}
     dispositions: dict[str, int] = {}
-    retries = fallbacks = 0
+    retries = fallbacks = lifetime_retries = 0
+    # New guidance: a temporary instruction is recorded with its end date when the binary can.
+    dated = role != "baseline" and supports_lifetime(hive)
     for event in events:
         key = event["claim_key"]
         if event.get("replaces") and role == "baseline":
@@ -436,7 +452,11 @@ def write_path_b(hive: Hive, events: list[dict], role: str) -> dict:
                 retries += 1
                 code, value = remember_simple(hive, event, key + RETRY_SUFFIX)
         else:
-            code, value = remember_simple(hive, event, key)
+            code, value = remember_simple(hive, event, key, expires=dated)
+            if is_one_time_refusal(code, value):
+                # New guidance: a temporary instruction is recorded with its end date.
+                lifetime_retries += 1
+                code, value = remember_simple(hive, event, key, expires=True)
             if event.get("replaces") and is_conflict(code, value):
                 # A candidate without same-key replacement falls back to the old easiest path.
                 fallbacks += 1
@@ -447,9 +467,10 @@ def write_path_b(hive: Hive, events: list[dict], role: str) -> dict:
         dispositions[disposition] = dispositions.get(disposition, 0) + 1
         claims[event["event_id"]] = new_claim_id(value)
     policy = ("rejected same-key change retried once under `<key>-v2`" if role == "baseline" else
-              "same key re-recorded (new guidance); `<key>-v2` only when the binary still rejects it")
+              "same key re-recorded (new guidance); `<key>-v2` only when the binary still rejects it"
+              + ("; temporary instructions carry their end date (--expires-at)" if dated else ""))
     return {"claims": claims, "dispositions": dict(sorted(dispositions.items())), "retries": retries,
-            "candidate_fallbacks": fallbacks, "policy": policy,
+            "candidate_fallbacks": fallbacks, "lifetime_retries": lifetime_retries, "policy": policy,
             "assumption": "replay policy is fixed in the runner and is not a measurement of agent behaviour"}
 
 

@@ -67,6 +67,11 @@ only after a new request receives fresh allowed usage; never write during the ha
    self-contained choice question (replace, merge, keep both, cancel) and repeat the same write
    with `--rule-conflict <choice>[:<claim-key>]`, or `rule_conflict` on that batch fact. This
    blocked write and its one decided retry count as the turn's write. Never choose for the user.
+   A temporary instruction is recorded only with `--expires-at <YYYY-MM-DD>` (batch
+   `expires_at`); a fact that may change gets `--review-after <YYYY-MM-DD>`. Add up to three
+   widely used synonyms with `--alias <a,b>` (batch `aliases`), such as a loanword and its native
+   word or the Korean and English word. Use `--pin yes` (batch `pinned`) only when the user says
+   to always keep a rule in view; Hive allows five pinned rules.
 5. Run exactly one write-through request per turn, plus at most one retry of a rejected
    batch. For one fact, prefer the simple
    user-statement route:

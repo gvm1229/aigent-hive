@@ -3887,6 +3887,7 @@ fn reviewed_to_claim(
         observed_at: None,
         verified_at: None,
         digest: String::new(),
+        lifetime: None,
     };
     claim.digest = claim_digest(&claim);
     render_claim_markdown(&claim).map_err(rag_error)?;
@@ -4142,6 +4143,7 @@ fn automatic_scan_promotion_request(source: &CanonicalClaim) -> Result<RememberR
         expected_active_digest: None,
         observed_at: source.observed_at.clone(),
         verified_at: source.verified_at.clone(),
+        lifetime: None,
     })
 }
 
@@ -4160,9 +4162,11 @@ fn advance_scan_promotion_status(
 }
 
 /// True when `relabeled` equals the active `existing` claim except subject, revision and digest.
+/// A relabel changes only the mutable labels: the subject and the S7 lifetime metadata.
 fn is_subject_relabel(existing: &CanonicalClaim, relabeled: &CanonicalClaim) -> bool {
     let mut expected = existing.clone();
     expected.subject.clone_from(&relabeled.subject);
+    expected.lifetime.clone_from(&relabeled.lifetime);
     expected.revision = relabeled.revision;
     expected.digest = claim_digest(&expected);
     existing.status != AssertionStatus::Superseded && expected == *relabeled
@@ -4181,13 +4185,15 @@ fn stage_remember_plan_writes(
         .collect::<Vec<_>>();
     rewritten_ids.sort();
     rewritten_ids.dedup();
+    // A relabel (Update) keeps the claim's own earlier supersedes and rewrites nothing.
     if rewritten_ids.len() != plan.superseded_claims.len()
-        || plan.new_claim.as_ref().is_some_and(|claim| {
-            let mut supersedes = claim.supersedes.clone();
-            supersedes.sort();
-            supersedes.dedup();
-            supersedes != rewritten_ids
-        })
+        || (plan.disposition != RememberDisposition::Update
+            && plan.new_claim.as_ref().is_some_and(|claim| {
+                let mut supersedes = claim.supersedes.clone();
+                supersedes.sort();
+                supersedes.dedup();
+                supersedes != rewritten_ids
+            }))
     {
         return Err(WikiError::InvalidInput(
             "remember plan supersedes do not match its rewritten claims".to_owned(),
@@ -5415,6 +5421,7 @@ mod tests {
                 expected_active_digest: None,
                 observed_at: None,
                 verified_at: None,
+                lifetime: None,
             },
             revision,
         )
@@ -7321,6 +7328,7 @@ mod tests {
             expected_active_digest: None,
             observed_at: None,
             verified_at: None,
+            lifetime: None,
         };
         let promoted = store
             .promote_reviewed_scan_claim_atomic(
