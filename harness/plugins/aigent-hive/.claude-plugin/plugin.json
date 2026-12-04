@@ -54,21 +54,21 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "AskUserQuestion",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "hive knowledge rule-reminder --stdin-json 2>/dev/null || true",
-            "timeout": 10
-          }
-        ]
-      },
-      {
         "matcher": "Write|Edit|NotebookEdit",
         "hooks": [
           {
             "type": "command",
             "command": "hive workspace hook pre-tool --stdin-json 2>/dev/null || true",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "hive knowledge rule-reminder --stdin-json 2>/dev/null || true",
             "timeout": 10
           }
         ]
