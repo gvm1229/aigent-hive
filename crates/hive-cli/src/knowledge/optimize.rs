@@ -1,11 +1,10 @@
 //! `hive knowledge optimize plan`: read-only knowledge optimization report (OV170-076 S8).
 
 use super::{
-    ensure_rag_registry, optional, parse_options, require_shared_wiki_enabled, required,
-    sha256_digest, success, KnowledgeResult, Path, PathBuf, RagStore, WikiError,
+    optional, parse_options, require_shared_wiki_enabled, required, sha256_digest, success,
+    KnowledgeResult, Path, PathBuf, RagStore, WikiError,
 };
 use hive_wiki::optimize::{normalize_documents, optimize_plan, PlanContext};
-use std::collections::BTreeSet;
 
 /// Most files walked in the target folder for path and document checks.
 const MAX_TARGET_FILES: usize = 20_000;
@@ -22,8 +21,8 @@ pub(super) fn run_optimize(arguments: &[String]) -> Result<KnowledgeResult, Wiki
     }
 }
 
-fn walk_target(target: &Path) -> (BTreeSet<String>, String) {
-    let mut paths = BTreeSet::new();
+/// The target's Markdown documents, normalized, up to the byte limit; and whether it was cut.
+fn read_documents(target: &Path) -> (String, bool) {
     let mut documents = String::new();
     let mut stack = vec![PathBuf::new()];
     let mut seen = 0_usize;
@@ -33,36 +32,42 @@ fn walk_target(target: &Path) -> (BTreeSet<String>, String) {
         };
         for entry in entries.filter_map(Result::ok) {
             seen += 1;
-            if seen > MAX_TARGET_FILES {
-                return (paths, documents);
+            if seen > MAX_TARGET_FILES || documents.len() >= MAX_DOCUMENT_BYTES {
+                return (documents, true);
             }
             let name = entry.file_name().to_string_lossy().into_owned();
-            let child = relative.join(&name);
-            let display = child.to_string_lossy().replace('\\', "/");
             let Ok(kind) = entry.file_type() else {
                 continue;
             };
-            if kind.is_symlink() {
-                continue;
-            }
-            if kind.is_dir() {
-                if !SKIPPED_DIRECTORIES.contains(&name.as_str()) {
-                    paths.insert(display);
-                    stack.push(child);
+            if kind.is_dir() && !SKIPPED_DIRECTORIES.contains(&name.as_str()) {
+                stack.push(relative.join(&name));
+            } else if kind.is_file() && name.to_ascii_lowercase().ends_with(".md") {
+                if let Ok(text) = std::fs::read_to_string(entry.path()) {
+                    documents.push_str(&normalize_documents(&text));
                 }
-            } else {
-                if name.to_ascii_lowercase().ends_with(".md")
-                    && documents.len() < MAX_DOCUMENT_BYTES
-                {
-                    if let Ok(text) = std::fs::read_to_string(entry.path()) {
-                        documents.push_str(&normalize_documents(&text));
-                    }
-                }
-                paths.insert(display);
             }
         }
     }
-    (paths, documents)
+    (documents, false)
+}
+
+fn empty_plan(as_of: &str) -> KnowledgeResult {
+    let plan = optimize_plan(
+        &[],
+        &PlanContext {
+            as_of: as_of.to_owned(),
+            ..PlanContext::default()
+        },
+    );
+    success(
+        "PlanKnowledgeOptimization",
+        "hive.knowledge-optimize-planned",
+        "knowledge store is not initialized yet; nothing to plan and nothing was changed",
+        Vec::new(),
+        ".hive/knowledge",
+        &sha256_digest(as_of.as_bytes()),
+        serde_json::json!({"plan": plan, "changed": false, "initialized": false}),
+    )
 }
 
 fn read_lines(
@@ -173,15 +178,27 @@ fn plan(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
         None => super::lifetime::today(),
     };
     let store = RagStore::open(&user_root)?;
-    // Only a first-use registry initialization may write; the plan itself changes nothing.
-    let initialized = ensure_rag_registry(&user_root, &store)?;
-    let snapshot = store.load_canonical_snapshot(initialized.generation.saturating_add(1))?;
-    let (existing_paths, documents_text) = optional(&options, "--target")
-        .map(|target| walk_target(Path::new(target)))
-        .map_or((None, None), |(paths, text)| (Some(paths), Some(text)));
+    // Read-only: an uninitialized store gets an empty plan instead of being initialized.
+    let Ok(registry) = store.load_registry() else {
+        return Ok(empty_plan(&as_of));
+    };
+    let snapshot = store.load_canonical_snapshot(1)?;
+    let target = optional(&options, "--target").map(PathBuf::from);
+    let target_collection = target.as_ref().and_then(|target| {
+        super::derive_optional_current_collection_authority(&registry, target)
+            .ok()
+            .and_then(|(_, collection)| collection)
+    });
+    let (documents_text, documents_truncated) = target.as_ref().map_or((None, false), |target| {
+        let (text, truncated) = read_documents(target);
+        (Some(text), truncated)
+    });
     let context = PlanContext {
+        cutoff: super::lifetime::day_before(&as_of),
         as_of,
-        existing_paths,
+        target,
+        target_collection,
+        documents_truncated,
         hive_commands: crate::cli_help::COMMANDS
             .iter()
             .map(|command| command.name.to_owned())
@@ -219,7 +236,7 @@ fn plan(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
         "PlanKnowledgeOptimization",
         "hive.knowledge-optimize-planned",
         "read-only knowledge optimization plan; nothing was changed",
-        initialized.changed_paths,
+        Vec::new(),
         ".hive/knowledge",
         &digest,
         serde_json::json!({"plan": plan, "plan_digest": digest, "changed": false}),

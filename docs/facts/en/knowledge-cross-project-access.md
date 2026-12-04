@@ -9,7 +9,7 @@ summary: "Automatic retrieval stays isolated; explicit collection retrieval is d
 tags: [collection, knowledge, promotion, retrieval, v0-9-3]
 aliases: ["Automatic knowledge promotion", "Cross-project knowledge"]
 sources:
-  - "repo:crates/hive-cli/src/knowledge.rs#sha256:0bf9dad0328a9f7ee8bf887f6ab7aa10002c04176fc31ca6614ff280aeeb41ef"
+  - "repo:crates/hive-cli/src/knowledge.rs#sha256:d330d96dd4d1c44d562bae73633b66f4cac11c561841e26fe47f126e2d007c1b"
   - "repo:crates/hive-cli/src/knowledge/retrieve.rs#sha256:5230c44d7b22163f78d647ddee124eb5cd2953f84dbed3bf22413191d2ea8346"
   - "repo:crates/hive-wiki/src/rag.rs#sha256:2f7702c726e8fb710def78b1c78acfe17a88839967060187c2a943a1bb30f4cd"
   - "repo:crates/hive-wiki/src/store.rs#sha256:2775fd62b352ae4d2bf6b83a46cf3564cff2005c1ea8580fdfb76de038bb21bb"

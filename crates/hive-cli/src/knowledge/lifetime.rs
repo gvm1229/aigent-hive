@@ -203,9 +203,12 @@ pub(super) fn ended(claim: &CanonicalClaim) -> bool {
 
 /// The last day that has ended everywhere: today (UTC, or the override) minus one day.
 pub(super) fn cutoff_day() -> String {
-    let today = today();
-    let days = days_from_civil(&today).unwrap_or(0);
-    hive_core::workspace::civil_date(days - 1)
+    day_before(&today())
+}
+
+/// The day before `day` (`YYYY-MM-DD`).
+pub(super) fn day_before(day: &str) -> String {
+    hive_core::workspace::civil_date(days_from_civil(day).unwrap_or(0) - 1)
 }
 
 fn days_from_civil(day: &str) -> Option<i64> {

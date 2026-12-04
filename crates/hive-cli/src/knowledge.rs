@@ -88,7 +88,7 @@ USAGE:
     hive knowledge retrieve --user-root <dir> --target <current-dir> (--request <request.json>|--query <text> [--scope <scope>] [--top-k <1..100>] [--byte-budget <bytes>] [--expansions \"<term,term>\"]) [--mode fts|semantic] [--authorization-id <id> --authorization-token <token> --capabilities <json> --usage <json>] [--output json]
     hive knowledge prompt-context --stdin-json
     hive knowledge rule-reminder --stdin-json
-    hive knowledge optimize plan --user-root <dir> [--target <dir>] [--as-of <YYYY-MM-DD>] [--rules yes [--host-memory <dir>]] [--output json]
+    hive knowledge optimize plan --user-root <dir> [--target <dir>] [--as-of <YYYY-MM-DD>] [--rules yes [--host-memory <dir>]] [--output json]   (dates before the day before --as-of count as passed)
     hive knowledge subjects list --user-root <dir> [--collection user-root] [--output json]
     hive knowledge subjects preview --user-root <dir> [--collection user-root] [--limit <0..1000>] [--offset <n>] [--output json]
     hive knowledge subjects apply --user-root <dir> --review <review.json> --confirm-subject-assignment yes [--output json]
@@ -6839,6 +6839,40 @@ mod tests {
             tree_digest(root),
             before,
             "canonical knowledge bytes unchanged"
+        );
+        // An uninitialized user root gets an empty plan and stays untouched.
+        let fresh = temp_root();
+        write_user_setup(fresh.path(), true);
+        let files = |root: &Path| {
+            let mut names = Vec::new();
+            let mut stack = vec![root.to_path_buf()];
+            while let Some(folder) = stack.pop() {
+                for entry in std::fs::read_dir(folder)
+                    .expect("dir")
+                    .filter_map(Result::ok)
+                {
+                    if entry.path().is_dir() {
+                        stack.push(entry.path());
+                    } else {
+                        names.push((entry.path(), std::fs::read(entry.path()).expect("read")));
+                    }
+                }
+            }
+            names.sort();
+            names
+        };
+        let untouched = files(fresh.path());
+        let empty = optimize::run_optimize(&[
+            "plan".to_owned(),
+            "--user-root".to_owned(),
+            fresh.path().to_string_lossy().into_owned(),
+        ])
+        .expect("empty plan");
+        assert_eq!(empty.data.expect("data")["initialized"], false);
+        assert_eq!(
+            files(fresh.path()),
+            untouched,
+            "the whole user root is unchanged"
         );
     }
 
