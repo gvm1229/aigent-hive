@@ -25,8 +25,8 @@ Chat history, runtime scratch state, issue drafts, and SQLite are not durable pr
   opinion about one item. Check stored facts on the same subject first. A changed fact is recorded
   again under the same claim key, which replaces the old fact; never create a new key such as
   `-v2` to avoid the replacement. An explicit lasting rule that meets the conditions is never
-  skipped. A request to forget a fact records its replacement under the same key, or else reports
-  that no retire command exists yet; never edit claim files directly or record a tombstone. A
+  skipped. A request to forget a fact records its replacement under the same key, or else drafts a
+  `deprecate` decision with `hive knowledge optimize apply` and adopts it after approval; never edit claim files directly or record a tombstone. A
   correction stays scoped to the mistake it corrects.
 - Never capture credentials, unauthorized confidential content, private paths, ephemeral state,
   ambiguous inference, raw transcript, complete conversation, hook payload, tool output, hidden

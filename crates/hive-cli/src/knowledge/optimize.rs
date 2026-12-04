@@ -1,10 +1,12 @@
 //! `hive knowledge optimize plan`: read-only knowledge optimization report (OV170-076 S8).
+//! `apply`, `adopt` and `restore` live in `optimize_apply` (S9).
 
 use super::{
     optional, parse_options, require_shared_wiki_enabled, required, sha256_digest, success,
     KnowledgeResult, Path, PathBuf, RagStore, WikiError,
 };
-use hive_wiki::optimize::{normalize_documents, optimize_plan, PlanContext};
+use hive_wiki::optimize::{normalize_documents, optimize_plan, OptimizePlan, PlanContext};
+use hive_wiki::rag::CanonicalClaim;
 
 /// Most files walked in the target folder for path and document checks.
 const MAX_TARGET_FILES: usize = 20_000;
@@ -15,8 +17,11 @@ const SKIPPED_DIRECTORIES: &[&str] = &[".git", "target", "node_modules", ".hive"
 pub(super) fn run_optimize(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
     match arguments.first().map(String::as_str) {
         Some("plan") => plan(&arguments[1..]),
+        Some("apply") => super::optimize_apply::apply(&arguments[1..]),
+        Some("adopt") => super::optimize_apply::adopt(&arguments[1..]),
+        Some("restore") => super::optimize_apply::restore(&arguments[1..]),
         _ => Err(WikiError::InvalidInput(
-            "knowledge optimize requires plan (apply arrives with OV170-076 S9)".to_owned(),
+            "knowledge optimize requires plan, apply, adopt or restore".to_owned(),
         )),
     }
 }
@@ -139,19 +144,48 @@ fn memory_lines(folder: &Path) -> Vec<hive_wiki::rule_check::RuleLine> {
     lines
 }
 
-#[allow(clippy::too_many_lines)]
+/// Options of `plan`; `apply` takes the same ones so it can recompute the identical plan.
+pub(super) const PLAN_OPTIONS: &[&str] = &[
+    "--user-root",
+    "--target",
+    "--as-of",
+    "--rules",
+    "--host-memory",
+    "--current-version",
+];
+
+/// A computed plan and what `apply` needs from the same read.
+pub(super) struct Computed {
+    pub(super) plan: OptimizePlan,
+    pub(super) digest: String,
+    pub(super) claims: Vec<CanonicalClaim>,
+    /// `None` when the knowledge store is not initialized.
+    pub(super) store: Option<RagStore>,
+    pub(super) user_root: PathBuf,
+}
+
 fn plan(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
-    let options = parse_options(
-        arguments,
-        &[
-            "--user-root",
-            "--target",
-            "--as-of",
-            "--rules",
-            "--host-memory",
-            "--current-version",
-        ],
-    )?;
+    let options = parse_options(arguments, PLAN_OPTIONS)?;
+    let computed = compute(&options)?;
+    if computed.store.is_none() && optional(&options, "--rules") != Some("yes") {
+        return Ok(empty_plan(&computed.plan.as_of));
+    }
+    let Computed { plan, digest, .. } = computed;
+    Ok(success(
+        "PlanKnowledgeOptimization",
+        "hive.knowledge-optimize-planned",
+        "read-only knowledge optimization plan; nothing was changed",
+        Vec::new(),
+        ".hive/knowledge",
+        &digest,
+        serde_json::json!({"plan": plan, "plan_digest": digest, "changed": false}),
+    ))
+}
+
+/// Compute the plan for parsed options. Read-only: an uninitialized store stays uninitialized.
+#[allow(clippy::too_many_lines)]
+pub(super) fn compute(options: &[(&str, &str)]) -> Result<Computed, WikiError> {
+    let options = options.to_vec();
     let rules = match optional(&options, "--rules") {
         None | Some("no") => false,
         Some("yes") => true,
@@ -189,7 +223,19 @@ fn plan(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
     // rule check of instruction files can report anything.
     let registry = store.load_registry().ok();
     if registry.is_none() && !rules {
-        return Ok(empty_plan(&as_of));
+        return Ok(Computed {
+            plan: optimize_plan(
+                &[],
+                &PlanContext {
+                    as_of: as_of.clone(),
+                    ..PlanContext::default()
+                },
+            ),
+            digest: sha256_digest(as_of.as_bytes()),
+            claims: Vec::new(),
+            store: None,
+            user_root,
+        });
     }
     let claims = match &registry {
         Some(_) => store.load_canonical_snapshot(1)?.claims,
@@ -248,13 +294,11 @@ fn plan(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
     }
     let value = serde_json::to_value(&plan).map_err(|error| WikiError::Io(error.to_string()))?;
     let digest = sha256_digest(value.to_string().as_bytes());
-    Ok(success(
-        "PlanKnowledgeOptimization",
-        "hive.knowledge-optimize-planned",
-        "read-only knowledge optimization plan; nothing was changed",
-        Vec::new(),
-        ".hive/knowledge",
-        &digest,
-        serde_json::json!({"plan": plan, "plan_digest": digest, "changed": false}),
-    ))
+    Ok(Computed {
+        plan,
+        digest,
+        claims,
+        store: registry.map(|_| store),
+        user_root,
+    })
 }

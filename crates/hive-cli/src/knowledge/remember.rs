@@ -78,7 +78,7 @@ fn rule_gate(
         // next to the replacement, so that case is refused with the way out.
         let own_key_active = claims.iter().any(|claim| {
             claim.collection_id == request.collection_id
-                && claim.status != AssertionStatus::Superseded
+                && !hive_wiki::rag::is_retired(claim)
                 && claim.claim_key == request.claim_key
         });
         if own_key_active && *key != request.claim_key {

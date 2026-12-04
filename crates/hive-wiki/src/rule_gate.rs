@@ -6,7 +6,7 @@
 //! cancel. Every check is deterministic word arithmetic; no model call and no inference. The
 //! candidates are only candidates: a paraphrase in other words or another language is missed.
 
-use crate::rag::{korean_stem, search_tokens, AssertionStatus, CanonicalClaim, ClaimKind};
+use crate::rag::{korean_stem, search_tokens, CanonicalClaim, ClaimKind};
 use crate::rag::{RememberRequest, RELEVANCE_STOPWORDS};
 use crate::WikiError;
 use serde::{Deserialize, Serialize};
@@ -230,7 +230,7 @@ fn active_in<'a>(
 ) -> impl Iterator<Item = &'a CanonicalClaim> {
     existing.iter().filter(move |claim| {
         claim.collection_id == collection_id
-            && claim.status != AssertionStatus::Superseded
+            && !crate::rag::is_retired(claim)
             && claim.claim_key != claim_key
     })
 }

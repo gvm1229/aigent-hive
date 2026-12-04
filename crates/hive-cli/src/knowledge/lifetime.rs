@@ -55,7 +55,7 @@ pub(super) fn today() -> String {
         })
 }
 
-fn recorded_at() -> String {
+pub(super) fn recorded_at() -> String {
     let seconds = now_seconds();
     let day = hive_core::workspace::civil_date(i64::try_from(seconds / 86_400).unwrap_or(0));
     let rest = seconds % 86_400;
@@ -165,6 +165,9 @@ pub(super) fn merge(
             .apply(Some(base.aliases.clone()))
             .unwrap_or_default(),
         pinned: patch.pinned.apply(Some(base.pinned)).unwrap_or(false),
+        // Recording the fact again confirms it and lifts any deprecation (S9).
+        reconfirmed_at: None,
+        deprecated: None,
     };
     if next.is_unused() {
         return Ok(stored.map(|_| ClaimLifetime::default()));
@@ -259,7 +262,7 @@ pub(super) fn check_pins(
         .iter()
         .filter(|claim| {
             claim.collection_id == request.collection_id
-                && claim.status != AssertionStatus::Superseded
+                && !hive_wiki::rag::is_retired(claim)
                 && claim.claim_key != request.claim_key
                 && claim
                     .lifetime
@@ -291,7 +294,7 @@ pub(super) fn pinned_rules(claims: &[CanonicalClaim], collection_id: &str) -> Ve
         .iter()
         .filter(|claim| {
             claim.collection_id == collection_id
-                && claim.status != AssertionStatus::Superseded
+                && !hive_wiki::rag::is_retired(claim)
                 && claim
                     .lifetime
                     .as_ref()

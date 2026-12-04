@@ -54,6 +54,25 @@ pub struct ClaimLifetime {
     /// Search aliases, such as a loanword or the other language's word.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub aliases: Vec<String>,
+    /// RFC 3339 time the fact was last confirmed as still true (S9 reconfirm).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reconfirmed_at: Option<String>,
+    /// Deprecation mark (S9): the claim file and fact stay, retrieval no longer returns it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deprecated: Option<ClaimDeprecation>,
+}
+
+/// Why and when a claim was retired without a replacement claim being created (OV170-076 S9).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ClaimDeprecation {
+    /// RFC 3339 time of the deprecation.
+    pub at: String,
+    /// Short reason, such as "exact duplicate" or "ended on 2026-12-01".
+    pub reason: String,
+    /// The claim that now carries the fact, when one does (merge or replace).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaced_by: Option<String>,
 }
 
 impl ClaimLifetime {
@@ -64,7 +83,20 @@ impl ClaimLifetime {
             && self.expires_at.is_none()
             && !self.pinned
             && self.aliases.is_empty()
+            && self.reconfirmed_at.is_none()
+            && self.deprecated.is_none()
     }
+}
+
+/// Whether a claim no longer takes part in retrieval, rule checks or optimization: superseded
+/// by another claim, or deprecated (S9).
+#[must_use]
+pub fn is_retired(claim: &CanonicalClaim) -> bool {
+    claim.status == AssertionStatus::Superseded
+        || claim
+            .lifetime
+            .as_ref()
+            .is_some_and(|lifetime| lifetime.deprecated.is_some())
 }
 /// Maximum bytes in one subject segment.
 pub const MAX_SUBJECT_SEGMENT_BYTES: usize = 40;
@@ -963,9 +995,7 @@ pub(crate) fn canonical_partition_digest(
         chunks.extend(document_chunks(document));
     }
     for claim in snapshot.claims.iter().filter(|item| {
-        item.collection_id == id
-            && item.visibility == visibility
-            && item.status != AssertionStatus::Superseded
+        item.collection_id == id && item.visibility == visibility && !is_retired(item)
     }) {
         validate_claim(claim)?;
         chunks.extend(claim_chunks(claim));
@@ -1815,7 +1845,7 @@ pub fn build_rag_index(snapshot: &RagSnapshot) -> Result<RagIndexArtifact, RagEr
         chunks.extend(document_chunks(document));
     }
     for claim in &canonical.claims {
-        if claim.status != AssertionStatus::Superseded {
+        if !is_retired(claim) {
             chunks.extend(claim_chunks(claim));
         }
     }
@@ -3368,9 +3398,11 @@ pub fn advise_subject(
     limit: usize,
 ) -> SubjectAdvice {
     let mut subjects: BTreeMap<&str, (usize, BTreeSet<String>)> = BTreeMap::new();
-    for claim in existing.iter().filter(|claim| {
-        claim.collection_id == collection_id && claim.status != AssertionStatus::Superseded
-    }) {
+    // Deprecated claims (S9) no longer count toward a subject.
+    for claim in existing
+        .iter()
+        .filter(|claim| claim.collection_id == collection_id && !is_retired(claim))
+    {
         if let Some(subject) = claim.subject.as_deref() {
             let entry = subjects.entry(subject).or_default();
             entry.0 += 1;
@@ -3454,9 +3486,7 @@ pub fn propose_subject(claim: &CanonicalClaim) -> Option<String> {
 pub fn current_truth(claims: &[CanonicalClaim], collection_id: &str) -> CurrentTruth {
     let mut active_claims = claims
         .iter()
-        .filter(|claim| {
-            claim.collection_id == collection_id && claim.status != AssertionStatus::Superseded
-        })
+        .filter(|claim| claim.collection_id == collection_id && !is_retired(claim))
         .cloned()
         .collect::<Vec<_>>();
     active_claims.sort_by(|left, right| {
@@ -5599,6 +5629,21 @@ pub fn validate_lifetime(lifetime: &ClaimLifetime) -> Result<(), RagError> {
     if let Some(recorded) = &lifetime.recorded_at {
         validate_bounded_text("recorded_at", recorded, 64)?;
     }
+    if let Some(reconfirmed) = &lifetime.reconfirmed_at {
+        validate_bounded_text("reconfirmed_at", reconfirmed, 64)?;
+    }
+    if let Some(deprecated) = &lifetime.deprecated {
+        validate_bounded_text("deprecated.at", &deprecated.at, 64)?;
+        validate_bounded_text("deprecated.reason", &deprecated.reason, 300)?;
+        if deprecated.reason.trim().is_empty() {
+            return Err(RagError::InvalidInput(
+                "a deprecation needs a reason".to_owned(),
+            ));
+        }
+        if let Some(replaced_by) = &deprecated.replaced_by {
+            validate_stable_id("deprecated.replaced_by", replaced_by, "claim-")?;
+        }
+    }
     if lifetime.aliases.len() > MAX_CLAIM_ALIASES {
         return Err(RagError::InvalidInput(format!(
             "a fact takes at most {MAX_CLAIM_ALIASES} search aliases; keep only widely used synonyms"
@@ -6371,6 +6416,7 @@ mod tests {
             expires_at: None,
             pinned: true,
             aliases: vec!["폰트".to_owned(), "font".to_owned()],
+            ..ClaimLifetime::default()
         });
         assert_eq!(
             claim_digest(&timed),
