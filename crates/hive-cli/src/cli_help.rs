@@ -152,6 +152,7 @@ const KNOWLEDGE_OPTIONS: &[&str] = &[
     "--confirm-subject-assignment",
     "--confirm-subject-restore",
     "--consent-digest",
+    "--current-version",
     "--dry-run",
     "--engine",
     "--exclude-conflicts",
