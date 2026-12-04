@@ -70,6 +70,7 @@
         "ReadKnowledge",
         "RememberKnowledge",
         "RetrieveKnowledge",
+        "PlanKnowledgeOptimization",
         "AuthorizeConfidentialKnowledge",
         "MapKnowledgeCollection",
         "NotionKnowledge",
