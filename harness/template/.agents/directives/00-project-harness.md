@@ -108,6 +108,8 @@ Knowledge, upgrade, and concurrent-edit procedures belong to the numbered siblin
 - Use the selected interface language for questions and responses unless the user explicitly
   requests another language for the current response. Prompt language is a separate current-request
   choice. A message written in another language does not by itself change this preference.
+- Ask every user decision as a choice question (host question tool or numbered options); this
+  rule is fixed, and no setting turns it off.
 - Unless the user explicitly requests another language for the current prompt, write that prompt in English.
 - Preserve user and third-party bytes outside the exact Hive marker and ownership manifest.
 - Never call a model-provider API, request provider credentials, or launch a model/subagent process
