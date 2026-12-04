@@ -139,6 +139,7 @@ fn memory_lines(folder: &Path) -> Vec<hive_wiki::rule_check::RuleLine> {
     lines
 }
 
+#[allow(clippy::too_many_lines)]
 fn plan(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
     let options = parse_options(
         arguments,
@@ -178,17 +179,26 @@ fn plan(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
         None => super::lifetime::today(),
     };
     let store = RagStore::open(&user_root)?;
-    // Read-only: an uninitialized store gets an empty plan instead of being initialized.
-    let Ok(registry) = store.load_registry() else {
+    // Read-only: an uninitialized store is never initialized. Without knowledge only the
+    // rule check of instruction files can report anything.
+    let registry = store.load_registry().ok();
+    if registry.is_none() && !rules {
         return Ok(empty_plan(&as_of));
+    }
+    let claims = match &registry {
+        Some(_) => store.load_canonical_snapshot(1)?.claims,
+        None => Vec::new(),
     };
-    let snapshot = store.load_canonical_snapshot(1)?;
     let target = optional(&options, "--target").map(PathBuf::from);
-    let target_collection = target.as_ref().and_then(|target| {
-        super::derive_optional_current_collection_authority(&registry, target)
-            .ok()
-            .and_then(|(_, collection)| collection)
-    });
+    let target_collection =
+        target
+            .as_ref()
+            .zip(registry.as_ref())
+            .and_then(|(target, registry)| {
+                super::derive_optional_current_collection_authority(registry, target)
+                    .ok()
+                    .and_then(|(_, collection)| collection)
+            });
     let (documents_text, documents_truncated) = target.as_ref().map_or((None, false), |target| {
         let (text, truncated) = read_documents(target);
         (Some(text), truncated)
@@ -205,7 +215,7 @@ fn plan(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
             .collect(),
         documents_text,
     };
-    let mut plan = optimize_plan(&snapshot.claims, &context);
+    let mut plan = optimize_plan(&claims, &context);
     if rules {
         // OV170-076 S15: instruction files of the target, and host memory only when named.
         let mut lines = optional(&options, "--target")
@@ -214,7 +224,7 @@ fn plan(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
             lines.extend(memory_lines(Path::new(memory)));
         }
         plan.findings.extend(hive_wiki::rule_check::rule_findings(
-            &snapshot.claims,
+            &claims,
             &lines,
             env!("CARGO_PKG_VERSION"),
         ));
