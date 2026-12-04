@@ -186,6 +186,15 @@ Hook 금지 기능:
 - 근거: 사용자 폴더 아래 작업 결과 누적 문제와 유지관리자 결정([0.17.0 세션 작업 폴더](../plans/active/0.17.0-home-workspace.md))
 - 계약 시험: 훅 명령 4개와 `PreToolUse` 대상 도구 고정, 이동·폴더 삭제 코드 0건
 
+명시 예외(0.17.0, OV170-076 S16): Claude 플러그인 선언의 규칙 상기 훅 2개(`PreToolUse` 대상 `AskUserQuestion`, `SessionStart` 대상 `compact`).
+
+- 동작: `hive knowledge rule-reminder`. 질문 도구 호출 때와 압축 뒤 세션 시작 때 승인 경계·자기완결 질문 한 줄과 고정 규칙을 `additionalContext`로 추가.
+- 쓰기 없음. 질문 내용·대화 기록 미저장
+- 금지 유지: 차단·거부(`permissionDecision`)·입력 변경, 요청 분류, Skill 실행, 다른 에이전트 CLI 호출
+- 동의: 기본 활성. `HIVE_RULE_REMINDER=off` 또는 플러그인 비활성화로 끄기
+- 근거: 규칙 부패 대책의 결정 시점 상기([OV170-076](../research/overhaul/OV170-076.md) 결정 18)
+- 계약 시험: 훅 명령과 대상 고정, `PreToolUse` 첫 항목은 작업 폴더 훅
+
 다른 하네스와의 공존: Claude Code는 여러 플러그인의 훅을 함께 실행. Hive는 다른 하네스의 제거를 요구하지 않고, 다른 하네스의 설정·훅 변경 0건.
 
 Wiki-enabled turn의 agent-reviewed memory gate: hook capability가 아닌 final response 전
