@@ -11,7 +11,7 @@ aliases: ["자동 지식 승격", "프로젝트 간 지식"]
 sources:
   - "repo:crates/hive-cli/src/knowledge.rs#sha256:f35334744aab8a857a2d334b74bb6aa262b449a9cbe3585da0d4455ae5f40cc3"
   - "repo:crates/hive-cli/src/knowledge/retrieve.rs#sha256:5230c44d7b22163f78d647ddee124eb5cd2953f84dbed3bf22413191d2ea8346"
-  - "repo:crates/hive-wiki/src/rag.rs#sha256:726962db509b8f2f939650d3b984f4df06b4e7e36759ec02b0494b7396cadbf3"
+  - "repo:crates/hive-wiki/src/rag.rs#sha256:c17175a1d8d5d36cfb59b5cb2fa84cd555840f208e00b7feff23b9198b87b276"
   - "repo:crates/hive-wiki/src/store.rs#sha256:2775fd62b352ae4d2bf6b83a46cf3564cff2005c1ea8580fdfb76de038bb21bb"
   - "repo:crates/hive-wiki/src/store/freshness.rs#sha256:aaea806d5543632cf6ebf6c9faee349e6d67a97f9b8c8bd753bd0da9e02582b7"
   - "repo:harness/skills/knowledge-capture/references/scan.md#sha256:83063c0c0a97e81bd71170c1325df6a118d21e0659a806eecd6723912c1b26f0"
