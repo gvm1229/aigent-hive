@@ -21,6 +21,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 
 const RESTORE_RELATIVE: &str = ".hive/backups/knowledge-optimize";
+/// Full copies of the knowledge store made before each commit (plan section 4, decision 3).
+const FULL_BACKUP_RELATIVE: &str = hive_core::workspace::BACKUP_DIR;
 const DRAFT_RELATIVE: &str = ".hive/state/knowledge-optimize/drafts";
 // A record costs about 2 KB per claim; this keeps it under the 4 MiB reader bound.
 const MAX_CHANGES: usize = 1000;
@@ -154,14 +156,118 @@ fn write_json(path: &Path, value: &impl Serialize, label: &str) -> Result<(), Wi
         .map_err(|error| WikiError::Io(format!("cannot publish {label}: {error}")))
 }
 
-/// Commit `(original, replacement)` pairs with a restore record written first, so an
-/// interrupted commit still has its exact originals.
+/// Whether `next` differs from `original` only in what optimization may change: the
+/// deprecation mark, the confirmation time and a passed review date (S9 review 189-2).
+/// Draft and restore files are agent-writable, so their claims are never trusted as is.
+fn only_optimize_fields(original: &CanonicalClaim, next: &CanonicalClaim) -> bool {
+    let strip = |claim: &CanonicalClaim| {
+        let mut claim = claim.clone();
+        if let Some(lifetime) = claim.lifetime.as_mut() {
+            lifetime.deprecated = None;
+            lifetime.reconfirmed_at = None;
+            lifetime.review_after = None;
+        }
+        claim.lifetime = claim.lifetime.filter(|lifetime| !lifetime.is_unused());
+        claim.revision = 0;
+        claim.digest = claim_digest(&claim);
+        claim
+    };
+    original.claim_id == next.claim_id
+        && original.claim_key == next.claim_key
+        && original.digest == claim_digest(original)
+        && next.digest == claim_digest(next)
+        && strip(original) == strip(next)
+        && next
+            .lifetime
+            .as_ref()
+            .is_none_or(|lifetime| hive_wiki::rag::validate_lifetime(lifetime).is_ok())
+}
+
+fn copy_tree(from: &Path, to: &Path) -> Result<(usize, u64), WikiError> {
+    fs::create_dir_all(to)
+        .map_err(|error| WikiError::Io(format!("cannot create backup folder: {error}")))?;
+    let mut files = 0_usize;
+    let mut bytes = 0_u64;
+    for entry in fs::read_dir(from)
+        .map_err(|error| WikiError::Io(format!("cannot read knowledge folder: {error}")))?
+    {
+        let entry = entry.map_err(|error| WikiError::Io(error.to_string()))?;
+        let kind = entry
+            .file_type()
+            .map_err(|error| WikiError::Io(error.to_string()))?;
+        let target = to.join(entry.file_name());
+        if kind.is_dir() {
+            let (more_files, more_bytes) = copy_tree(&entry.path(), &target)?;
+            files += more_files;
+            bytes += more_bytes;
+        } else if kind.is_file() {
+            bytes += fs::copy(entry.path(), &target)
+                .map_err(|error| WikiError::Io(format!("cannot back up knowledge: {error}")))?;
+            files += 1;
+        }
+    }
+    Ok((files, bytes))
+}
+
+/// Copy the whole knowledge store to `<user-root>/hive-backups/` and verify the copy by file
+/// count and bytes before anything is changed (plan section 4, decision 3).
+fn full_backup(user_root: &Path, operation_id: &str) -> Result<String, WikiError> {
+    let source = user_root.join(".hive/knowledge");
+    let relative = format!(
+        "{FULL_BACKUP_RELATIVE}/{}-knowledge-optimize-{operation_id}",
+        super::lifetime::today()
+    );
+    let target = user_root.join(&relative);
+    if target.exists() {
+        return Ok(relative);
+    }
+    let (files, bytes) = copy_tree(&source, &target)?;
+    let (check_files, check_bytes) = tree_size(&target)?;
+    if files == 0 || (files, bytes) != (check_files, check_bytes) {
+        return Err(WikiError::Io(
+            "the knowledge backup could not be verified; nothing was changed".to_owned(),
+        ));
+    }
+    Ok(relative)
+}
+
+fn tree_size(root: &Path) -> Result<(usize, u64), WikiError> {
+    let mut files = 0_usize;
+    let mut bytes = 0_u64;
+    for entry in fs::read_dir(root).map_err(|error| WikiError::Io(error.to_string()))? {
+        let entry = entry.map_err(|error| WikiError::Io(error.to_string()))?;
+        let metadata = entry
+            .metadata()
+            .map_err(|error| WikiError::Io(error.to_string()))?;
+        if metadata.is_dir() {
+            let (more_files, more_bytes) = tree_size(&entry.path())?;
+            files += more_files;
+            bytes += more_bytes;
+        } else {
+            files += 1;
+            bytes += metadata.len();
+        }
+    }
+    Ok((files, bytes))
+}
+
+/// Commit `(original, replacement)` pairs after a verified full backup, with a restore record
+/// written first, so an interrupted commit still has its exact originals.
 fn commit_with_record(
     store: &RagStore,
     user_root: &Path,
     label: &str,
     pairs: &[(CanonicalClaim, CanonicalClaim)],
-) -> Result<(String, Vec<String>, String), WikiError> {
+) -> Result<(String, Vec<String>, String, String), WikiError> {
+    if let Some((original, _)) = pairs
+        .iter()
+        .find(|(original, next)| !only_optimize_fields(original, next))
+    {
+        return Err(WikiError::InvalidInput(format!(
+            "claim `{}` would change more than its deprecation, confirmation or review date; nothing was written",
+            original.claim_id
+        )));
+    }
     let operation_id = short_id(
         label,
         &pairs
@@ -171,6 +277,7 @@ fn commit_with_record(
             })
             .collect::<Vec<_>>(),
     )?;
+    let backup = full_backup(user_root, &operation_id)?;
     let record_path = user_root
         .join(RESTORE_RELATIVE)
         .join(format!("{operation_id}.json"));
@@ -194,7 +301,8 @@ fn commit_with_record(
     };
     let mut changed = committed.changed_paths.clone();
     changed.push(format!("{RESTORE_RELATIVE}/{operation_id}.json"));
-    Ok((operation_id, changed, committed.manifest_digest))
+    changed.push(backup.clone());
+    Ok((operation_id, changed, committed.manifest_digest, backup))
 }
 
 fn restore_command(operation_id: &str) -> String {
@@ -254,13 +362,15 @@ fn review_pairs(
         .flat_map(|finding| finding.claim_ids.iter().map(String::as_str))
         .collect::<BTreeSet<_>>();
     let cutoff = super::lifetime::day_before(&plan.as_of);
-    let active = |id: &str| -> Result<&CanonicalClaim, WikiError> {
+    // `deprecate` also takes a claim outside the plan: a user's request to forget one fact
+    // that has no replacement goes through the same draft and approval.
+    let active = |id: &str, outside_plan: bool| -> Result<&CanonicalClaim, WikiError> {
         let claim = by_id
             .get(id)
             .copied()
             .filter(|claim| !is_retired(claim))
             .ok_or_else(|| WikiError::InvalidInput(format!("claim `{id}` is not active")))?;
-        if !in_plan.contains(id) {
+        if !outside_plan && !in_plan.contains(id) {
             return Err(WikiError::InvalidInput(format!(
                 "claim `{id}` is not in the reviewed plan"
             )));
@@ -279,7 +389,7 @@ fn review_pairs(
         let reason = action.reason.as_deref().map_or("", str::trim);
         let keep = match (action.action, action.keep.as_deref()) {
             (ActionKind::Merge | ActionKind::Replace, Some(keep)) => {
-                active(keep)?;
+                active(keep, false)?;
                 Some(keep)
             }
             (ActionKind::Merge | ActionKind::Replace, None) => {
@@ -307,7 +417,7 @@ fn review_pairs(
             ));
         }
         for id in &action.claim_ids {
-            let claim = active(id)?;
+            let claim = active(id, action.action == ActionKind::Deprecate)?;
             if Some(id.as_str()) == keep {
                 return Err(WikiError::InvalidInput(format!(
                     "claim `{id}` cannot be both kept and changed"
@@ -428,7 +538,7 @@ pub(super) fn apply(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
     let mut manifest = computed.digest.clone();
     let mut safe_report = json!({"applied": 0});
     if !safe.is_empty() {
-        let (operation_id, changed, digest) =
+        let (operation_id, changed, digest, backup) =
             commit_with_record(store, user_root, "optimize-safe-v1", &safe)?;
         changed_paths.extend(changed);
         manifest = digest;
@@ -437,6 +547,7 @@ pub(super) fn apply(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
             "operation_id": operation_id,
             "claim_ids": safe.iter().map(|(original, _)| &original.claim_id).collect::<Vec<_>>(),
             "restore": restore_command(&operation_id),
+            "backup": backup,
         });
     }
     let mut draft_report = Value::Null;
@@ -574,7 +685,7 @@ pub(super) fn adopt(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
         .cloned()
         .zip(draft.proposed.iter().cloned())
         .collect::<Vec<_>>();
-    let (operation_id, mut changed, manifest) =
+    let (operation_id, mut changed, manifest, backup) =
         commit_with_record(&store, &user_root, "optimize-adopt-v1", &pairs)?;
     let adopted = path.with_extension("adopted.json");
     fs::rename(&path, &adopted)
@@ -588,7 +699,7 @@ pub(super) fn adopt(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
         ".hive/knowledge",
         &manifest,
         json!({"draft_id": draft_id, "operation_id": operation_id, "changed_claims": pairs.len(),
-               "restore": restore_command(&operation_id)}),
+               "restore": restore_command(&operation_id), "backup": backup}),
     ))
 }
 
@@ -628,16 +739,46 @@ pub(super) fn restore(arguments: &[String]) -> Result<KnowledgeResult, WikiError
     let mut pairs = Vec::new();
     let mut drifted = Vec::new();
     for (applied, original) in record.applied.iter().zip(&record.originals) {
+        // The record is agent-writable: an original that differs from what was applied in
+        // more than the optimization fields is refused before anything is written (189-2).
+        if !only_optimize_fields(original, applied) {
+            return Err(WikiError::InvalidInput(format!(
+                "restore record for claim `{}` changes more than the optimization fields; nothing was written",
+                applied.claim_id
+            )));
+        }
         if current.get(applied.claim_id.as_str()) == Some(&applied) {
             pairs.push((applied.clone(), original.clone()));
         } else {
-            drifted.push(applied.claim_id.clone());
+            drifted.push((applied.clone(), original.clone()));
         }
     }
     let committed = store.replace_active_claims(&pairs)?;
-    fs::rename(&record_path, record_path.with_extension("restored.json")).map_err(|error| {
-        WikiError::Io(format!("cannot retire optimize restore record: {error}"))
-    })?;
+    if drifted.is_empty() {
+        fs::rename(&record_path, record_path.with_extension("restored.json")).map_err(|error| {
+            WikiError::Io(format!("cannot retire optimize restore record: {error}"))
+        })?;
+    } else {
+        // Skipped claims keep a record, so they can still be restored after the newer change
+        // is undone.
+        write_json(
+            &record_path,
+            &RestoreRecord {
+                schema_version: 1,
+                operation_id: operation.to_owned(),
+                originals: drifted
+                    .iter()
+                    .map(|(_, original)| original.clone())
+                    .collect(),
+                applied: drifted.iter().map(|(applied, _)| applied.clone()).collect(),
+            },
+            "optimize restore record",
+        )?;
+    }
+    let drifted = drifted
+        .iter()
+        .map(|(applied, _)| applied.claim_id.clone())
+        .collect::<Vec<_>>();
     Ok(success(
         "RestoreKnowledgeOptimization",
         "hive.knowledge-optimize-restored",

@@ -10,9 +10,7 @@ use super::{
     require_shared_wiki_enabled, required, sha256_digest, success, KnowledgeResult, Path, PathBuf,
     RagStore, WikiError, SHARED_INDEX_RELATIVE, USER_ROOT_COLLECTION_ID,
 };
-use hive_wiki::rag::{
-    claim_digest, propose_subject, validate_subject, AssertionStatus, CanonicalClaim,
-};
+use hive_wiki::rag::{claim_digest, propose_subject, validate_subject, CanonicalClaim};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -94,7 +92,7 @@ fn proposals(claims: &[CanonicalClaim], collection_id: &str) -> Vec<SubjectPropo
         .iter()
         .filter(|claim| {
             claim.collection_id == collection_id
-                && claim.status != AssertionStatus::Superseded
+                && !hive_wiki::rag::is_retired(claim)
                 && claim.subject.is_none()
         })
         .map(|claim| SubjectProposal {
@@ -141,9 +139,10 @@ fn list(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
     let (_store, claims, manifest_digest) = open_store(&user_root)?;
     let mut subjects = BTreeMap::<String, usize>::new();
     let mut without_subject = 0_usize;
-    for claim in claims.iter().filter(|claim| {
-        claim.collection_id == collection_id && claim.status != AssertionStatus::Superseded
-    }) {
+    for claim in claims
+        .iter()
+        .filter(|claim| claim.collection_id == collection_id && !hive_wiki::rag::is_retired(claim))
+    {
         match &claim.subject {
             Some(subject) => *subjects.entry(subject.clone()).or_default() += 1,
             None => without_subject += 1,

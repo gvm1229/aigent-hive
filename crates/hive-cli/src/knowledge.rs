@@ -6966,10 +6966,31 @@ mod tests {
             optimize::run_optimize(&arguments)
         };
         assert!(adopt(&[]).is_err(), "adopting needs explicit confirmation");
+        // A draft edited to change the fact itself is refused before anything is written.
+        let draft_path = root
+            .join(".hive/state/knowledge-optimize/drafts")
+            .join(format!("{draft}.json"));
+        let pristine = std::fs::read(&draft_path).expect("draft bytes");
+        let mut forged: Value = serde_json::from_slice(&pristine).expect("draft json");
+        forged["proposed"][0]["normalized_fact"] = json!("Use Comic Sans for Korean text.");
+        std::fs::write(&draft_path, serde_json::to_vec(&forged).expect("forged")).expect("write");
+        let before_forged = snapshot(root);
+        assert!(
+            adopt(&["--confirm-optimize-adopt", "yes"]).is_err(),
+            "a draft that changes more than the deprecation is refused"
+        );
+        assert_eq!(snapshot(root), before_forged, "nothing was written");
+        std::fs::write(&draft_path, &pristine).expect("restore draft");
         let adopted = adopt(&["--confirm-optimize-adopt", "yes"])
             .expect("adopt")
             .data
             .expect("data");
+        let backup = adopted["backup"].as_str().expect("backup path");
+        assert!(backup.starts_with("hive-backups/"), "{backup}");
+        assert!(
+            root.join(backup).join("Claims").is_dir(),
+            "a full copy of the knowledge store exists before the change"
+        );
         let merged = by_key(&snapshot(root), "font-a");
         let deprecation = merged
             .lifetime
@@ -7021,6 +7042,184 @@ mod tests {
             !hive_wiki::rag::is_retired(&by_key(&snapshot(root), "bucket")),
             "recording a fact again lifts its deprecation"
         );
+        // Restoring the safe step now skips the re-recorded claim and keeps its record.
+        let safe_operation = applied["safe"]["operation_id"]
+            .as_str()
+            .expect("safe operation")
+            .to_owned();
+        let restore_safe = || {
+            optimize::run_optimize(&[
+                "restore".to_owned(),
+                "--user-root".to_owned(),
+                root.to_string_lossy().into_owned(),
+                "--operation".to_owned(),
+                safe_operation.clone(),
+                "--confirm-optimize-restore".to_owned(),
+                "yes".to_owned(),
+            ])
+        };
+        let skipped = restore_safe().expect("restore safe").data.expect("data");
+        assert_eq!(skipped["restored"], 0);
+        assert_eq!(skipped["skipped_changed"].as_array().map(Vec::len), Some(1));
+        assert!(
+            root.join(".hive/backups/knowledge-optimize")
+                .join(format!("{safe_operation}.json"))
+                .is_file(),
+            "a skipped claim keeps its restore record"
+        );
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn deprecated_claims_leave_every_user_facing_path() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        let target = root.join("project");
+        std::fs::create_dir_all(&target).expect("target");
+        let remember = |fact: &str, key: &str, subject: &str, extra: &[&str]| {
+            run_remember(&statement(root, fact, key, subject, extra)).expect(key)
+        };
+        remember(
+            "Use Pretendard for Korean body text.",
+            "font-body",
+            "design/font",
+            &[],
+        );
+        remember(
+            "Always use Pretendard Bold for Korean headings.",
+            "font-heading",
+            "design/font",
+            &["--pin", "yes"],
+        );
+        let store = RagStore::open(root).expect("store");
+        let claims = store
+            .load_canonical_snapshot(1_000)
+            .expect("snapshot")
+            .claims;
+        let heading = claims
+            .iter()
+            .find(|claim| claim.claim_key == "font-heading")
+            .cloned()
+            .expect("heading");
+        // Deprecate directly through the store, as an adopted draft would.
+        let mut retired = heading.clone();
+        let mut lifetime = retired.lifetime.take().unwrap_or_default();
+        lifetime.deprecated = Some(hive_wiki::rag::ClaimDeprecation {
+            at: "2026-12-04T00:00:00Z".to_owned(),
+            reason: "the user retired it".to_owned(),
+            replaced_by: None,
+        });
+        retired.lifetime = Some(lifetime);
+        retired.digest = hive_wiki::rag::claim_digest(&retired);
+        store
+            .replace_active_claims(&[(heading.clone(), retired)])
+            .expect("deprecate");
+
+        // Retrieval hits, subject companions and folded ids, explicit and automatic.
+        {
+            let scope = "auto";
+            let data = run_retrieve(&[
+                "--user-root".to_owned(),
+                root.to_string_lossy().into_owned(),
+                "--target".to_owned(),
+                target.to_string_lossy().into_owned(),
+                "--scope".to_owned(),
+                scope.to_owned(),
+                "--query".to_owned(),
+                "Pretendard Korean headings bold".to_owned(),
+                "--output".to_owned(),
+                "json".to_owned(),
+            ])
+            .expect("retrieve")
+            .data
+            .expect("data");
+            assert!(
+                !data.to_string().contains(&heading.claim_id),
+                "{scope}: the deprecated claim is nowhere in the result"
+            );
+            assert!(
+                data["hits"].as_array().is_some_and(|hits| !hits.is_empty()),
+                "{scope}: the live claim is still found"
+            );
+        }
+        // Subject list and subject advice count only live claims.
+        let listed = subjects::run_subjects(&[
+            "list".to_owned(),
+            "--user-root".to_owned(),
+            root.to_string_lossy().into_owned(),
+        ])
+        .expect("list")
+        .data
+        .expect("data");
+        assert_eq!(listed["subjects"][0]["active_claims"], 1);
+        // Similar-fact notices and the rule gate ignore it.
+        let similar = remember(
+            "Always use Pretendard Bold for Korean headings in slides.",
+            "font-heading-slides",
+            "design/font",
+            &[],
+        );
+        let similar = similar.data.expect("data");
+        assert!(
+            !similar.to_string().contains(&heading.claim_id),
+            "neither a similar-fact notice nor a gate candidate"
+        );
+        // Pinned rules and the optimization plan skip it.
+        let snapshot = store.load_canonical_snapshot(1_000).expect("snapshot");
+        assert_eq!(
+            lifetime::pinned_rules(&snapshot.claims, USER_ROOT_COLLECTION_ID).len(),
+            0
+        );
+        let plan = optimize::run_optimize(&[
+            "plan".to_owned(),
+            "--user-root".to_owned(),
+            root.to_string_lossy().into_owned(),
+            "--as-of".to_owned(),
+            "2026-12-04".to_owned(),
+        ])
+        .expect("plan")
+        .data
+        .expect("data");
+        assert!(!plan["plan"]["findings"]
+            .to_string()
+            .contains(&heading.claim_id));
+        assert_eq!(plan["plan"]["volume"]["deprecated_claims"], 1);
+        // A forget request for a claim no finding names still goes through a draft.
+        let body = store
+            .load_canonical_snapshot(1_000)
+            .expect("snapshot")
+            .claims
+            .into_iter()
+            .find(|claim| claim.claim_key == "font-body")
+            .expect("body");
+        assert!(!plan["plan"]["findings"]
+            .to_string()
+            .contains(&body.claim_id));
+        let review = root.join("forget.json");
+        std::fs::write(
+            &review,
+            serde_json::to_vec(&json!({"schema_version": 1, "plan_digest": plan["plan_digest"],
+                "actions": [{"action": "deprecate", "claim_ids": [body.claim_id], "reason": "the user asked to forget it"}]}))
+            .expect("json"),
+        )
+        .expect("review");
+        let drafted = optimize::run_optimize(&[
+            "apply".to_owned(),
+            "--user-root".to_owned(),
+            root.to_string_lossy().into_owned(),
+            "--as-of".to_owned(),
+            "2026-12-04".to_owned(),
+            "--plan-digest".to_owned(),
+            plan["plan_digest"].as_str().expect("digest").to_owned(),
+            "--review".to_owned(),
+            review.to_string_lossy().into_owned(),
+        ])
+        .expect("forget draft")
+        .data
+        .expect("data");
+        assert_eq!(drafted["draft"]["decisions"][0]["action"], "deprecate");
     }
 
     #[test]

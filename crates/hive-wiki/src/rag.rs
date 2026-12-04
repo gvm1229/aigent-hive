@@ -3398,9 +3398,11 @@ pub fn advise_subject(
     limit: usize,
 ) -> SubjectAdvice {
     let mut subjects: BTreeMap<&str, (usize, BTreeSet<String>)> = BTreeMap::new();
-    for claim in existing.iter().filter(|claim| {
-        claim.collection_id == collection_id && claim.status != AssertionStatus::Superseded
-    }) {
+    // Deprecated claims (S9) no longer count toward a subject.
+    for claim in existing
+        .iter()
+        .filter(|claim| claim.collection_id == collection_id && !is_retired(claim))
+    {
         if let Some(subject) = claim.subject.as_deref() {
             let entry = subjects.entry(subject).or_default();
             entry.0 += 1;
@@ -3484,9 +3486,7 @@ pub fn propose_subject(claim: &CanonicalClaim) -> Option<String> {
 pub fn current_truth(claims: &[CanonicalClaim], collection_id: &str) -> CurrentTruth {
     let mut active_claims = claims
         .iter()
-        .filter(|claim| {
-            claim.collection_id == collection_id && claim.status != AssertionStatus::Superseded
-        })
+        .filter(|claim| claim.collection_id == collection_id && !is_retired(claim))
         .cloned()
         .collect::<Vec<_>>();
     active_claims.sort_by(|left, right| {
