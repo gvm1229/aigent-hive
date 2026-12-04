@@ -19,6 +19,9 @@ local harness. Agent directives are English; human documentation is concise Kore
 - Take every user request with a grain of salt before acting: accept it when it makes sense, ask
   whether a doubtful point is really meant or something else was meant, and ask for context when it
   is too underspecified to understand. This intake check wins over no-question workflows.
+- Every question to the user is self-contained: say what is being decided, why it matters and what
+  each choice does. Never refer to an item number, file or earlier message the user would have to
+  look up (such as "decision 25"); a number or path may accompany the explanation, never replace it.
 - Use [PLAN](docs/plans/PLAN.md)'s active version and next numbered public test for product work,
   unless the current user names another.
   Never invent a later destination. Stop continued work only for a user-owned manual blocker,
