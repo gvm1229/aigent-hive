@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "package_version": "0.17.0-test.12",
+  "product_digest": "sha256:61d1b9f7cb5170625c9fd71efbf5ebf4353b7a84878398b46314d3ef5a391426",
+  "os": "Windows 11",
+  "date": "2026-12-04",
+  "fresh_install": {
+    "result": "pass",
+    "exit_code": 0,
+    "code": "hive.user-setup-complete",
+    "unverified_hosts": [],
+    "unverified_reasons": {}
+  },
+  "hosts": {
+    "claude": {
+      "version": "2.1.332 (Claude Code)",
+      "result": "pass"
+    },
+    "codex": {
+      "version": "codex-cli 0.171.0",
+      "result": "pass"
+    },
+    "antigravity": {
+      "version": "1.5.21",
+      "result": "pass"
+    }
+  },
+  "update_from_previous": {
+    "result": "pass",
+    "exit_code": 0,
+    "code": "hive.update-complete",
+    "unverified_hosts": [],
+    "unverified_reasons": {},
+    "from_package_version": "binary",
+    "previous_install": {
+      "result": "pass",
+      "code": "hive.user-setup-complete",
+      "hosts": [
+        "claude",
+        "codex",
+        "antigravity"
+      ]
+    }
+  },
+  "usage_monitor": {
+    "result": "pass",
+    "scope": "real-installation-read-only",
+    "state": "running",
+    "version": "0.17.0-test.12"
+  },
+  "claude_session": {
+    "result": "pass",
+    "note": "2026-12-04 agent-run new Claude Code desktop session (local_d5a8ee55) on the real install updated to the test.12 candidate: 33 aigent-hive Skills incl. knowledge-capture, apollon, design-curate; UserPromptSubmit Hive context present; ~/.cla"
+  }
+}
