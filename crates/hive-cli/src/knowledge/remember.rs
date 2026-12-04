@@ -8,9 +8,126 @@ use super::{
     RememberRequest, RememberSourceKind, WikiError, SHARED_INDEX_RELATIVE, USER_ROOT_COLLECTION_ID,
 };
 
+use hive_wiki::rule_gate::{
+    load_coexistence, parse_rule_conflict_decision, record_coexistence, resolve_rule_conflicts,
+    rule_conflicts, similar_claims, RuleConflict, RuleConflictDecision, RuleConflictResolution,
+    RULE_COEXISTENCE_RELATIVE,
+};
+
 /// Existing subjects offered with each recorded fact.
 const SUBJECT_SUGGESTION_LIMIT: usize = 5;
 
+/// The four ways a user settles a rule conflict, shown with every blocked result (S18).
+const RULE_CONFLICT_CHOICES: [(&str, &str); 4] = [
+    ("replace", "record the new rule under the stored rule's key and retire the stored rule"),
+    ("merge", "record one merged sentence (exception and scope in the same rule) under the stored rule's key"),
+    ("keep-both", "not a real conflict: keep both rules and never ask about this pair again"),
+    ("cancel", "record nothing"),
+];
+
+/// What the save-time gate decided for one fact.
+enum Gate {
+    /// No candidate, or the user's decision settled them.
+    Proceed {
+        resolution: Option<RuleConflictResolution>,
+        conflicts: Vec<RuleConflict>,
+    },
+    /// Candidates and no decision: record nothing and ask the user.
+    Blocked(Vec<RuleConflict>),
+    /// The user chose to record nothing.
+    Cancelled(Vec<RuleConflict>),
+}
+
+/// Check one rule record against stored rules and apply the user's decision (OV170-076 S18).
+fn rule_gate(
+    claims: &[hive_wiki::rag::CanonicalClaim],
+    request: &mut RememberRequest,
+    coexisting: &std::collections::BTreeSet<(String, String)>,
+    decision: Option<&str>,
+    simple: bool,
+) -> Result<Gate, WikiError> {
+    let conflicts = rule_conflicts(claims, request, coexisting);
+    if conflicts.is_empty() {
+        return Ok(Gate::Proceed {
+            resolution: None,
+            conflicts,
+        });
+    }
+    let Some(decision) = decision else {
+        return Ok(Gate::Blocked(conflicts));
+    };
+    let choices = match parse_rule_conflict_decision(decision).map_err(WikiError::InvalidInput)? {
+        RuleConflictDecision::Cancel => return Ok(Gate::Cancelled(conflicts)),
+        RuleConflictDecision::Choices(choices) => choices,
+    };
+    let resolution =
+        resolve_rule_conflicts(&conflicts, &choices).map_err(WikiError::InvalidInput)?;
+    if let Some(key) = &resolution.replace_key {
+        // One current-truth key holds one rule, so a replacement takes the stored key and the
+        // same-key replacement retires the stored rule (S2).
+        request.claim_key.clone_from(key);
+        if !simple && request.supersedes.is_empty() {
+            request.supersedes = conflicts
+                .iter()
+                .filter(|conflict| &conflict.claim_key == key)
+                .map(|conflict| conflict.claim_id.clone())
+                .collect();
+        }
+    }
+    Ok(Gate::Proceed {
+        resolution: Some(resolution),
+        conflicts,
+    })
+}
+
+fn choices_json() -> serde_json::Value {
+    serde_json::Value::Array(
+        RULE_CONFLICT_CHOICES
+            .iter()
+            .map(|(id, effect)| json!({"id": id, "effect": effect}))
+            .collect(),
+    )
+}
+
+/// Nothing was recorded: the user must choose how to settle the rule conflict.
+fn blocked_result(facts: &serde_json::Value, changed_paths: Vec<String>) -> KnowledgeResult {
+    let data = json!({"recorded": false, "rule_conflicts": facts, "choices": choices_json()});
+    KnowledgeResult {
+        schema_version: 1,
+        action: "RememberKnowledge",
+        status: "blocked",
+        exit_code: 3,
+        code: "hive.knowledge-rule-conflict",
+        message: "a new rule may conflict with stored rules; nothing was recorded".to_owned(),
+        changed_paths,
+        evidence: vec![super::KnowledgeEvidence {
+            kind: "report",
+            locator: ".hive/knowledge".to_owned(),
+            digest: sha256_digest(data.to_string().as_bytes()),
+        }],
+        next_action: Some(
+            "show each conflicting rule's text to the user and ask one self-contained choice question (replace, merge, keep-both, cancel); then run the same command again with --rule-conflict <choice>[:<claim-key>], or `rule_conflict` per batch fact"
+                .to_owned(),
+        ),
+        data: Some(data),
+    }
+}
+
+fn resolution_json(
+    resolution: Option<&RuleConflictResolution>,
+    conflicts: &[RuleConflict],
+) -> serde_json::Value {
+    resolution.map_or(serde_json::Value::Null, |resolution| {
+        json!({
+            "replaced_key": resolution.replace_key,
+            "merged": resolution.merged,
+            "kept_both": resolution.keep_both,
+            "candidates": conflicts,
+        })
+    })
+}
+
+#[allow(clippy::too_many_lines)]
 pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
     let options = parse_options(
         arguments,
@@ -22,6 +139,7 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
             "--kind",
             "--subject",
             "--batch",
+            "--rule-conflict",
         ],
     )?;
     let user_root = PathBuf::from(required(&options, "--user-root")?);
@@ -32,6 +150,7 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
             "--claim-key",
             "--kind",
             "--subject",
+            "--rule-conflict",
         ] {
             if optional(&options, option).is_some() {
                 return Err(WikiError::InvalidInput(format!(
@@ -60,10 +179,48 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
         .checked_add(1)
         .ok_or_else(|| WikiError::Conflict("RAG generation is exhausted".to_owned()))?;
     let snapshot = store.load_canonical_snapshot(revision)?;
+    let coexisting = load_coexistence(&user_root)?;
+    let decision = optional(&options, "--rule-conflict");
+    let (resolution, conflicts) = match rule_gate(
+        &snapshot.claims,
+        &mut request,
+        &coexisting,
+        decision,
+        simple,
+    )? {
+        Gate::Blocked(conflicts) => {
+            return Ok(blocked_result(
+                &json!([{"fact": request.normalized_fact, "claim_key": request.claim_key,
+                        "candidates": conflicts}]),
+                initialized.changed_paths,
+            ));
+        }
+        Gate::Cancelled(conflicts) => {
+            return Ok(success(
+                "RememberKnowledge",
+                "hive.knowledge-remember-cancelled",
+                "the user cancelled recording a conflicting rule; nothing was recorded",
+                initialized.changed_paths,
+                ".hive/knowledge",
+                &sha256_digest(request.normalized_fact.as_bytes()),
+                json!({"recorded": false, "rule_conflicts": conflicts}),
+            ));
+        }
+        Gate::Proceed {
+            resolution,
+            conflicts,
+        } => (resolution, conflicts),
+    };
     if simple {
         resolve_same_key_replacement(&snapshot.claims, &mut request, kind_given)
             .map_err(map_rag_error)?;
     }
+    let similar = similar_claims(
+        &snapshot.claims,
+        &request.collection_id,
+        &request.claim_key,
+        &request.normalized_fact,
+    );
     let plan = plan_remember(&snapshot.claims, &request, revision).map_err(map_rag_error)?;
     let subjects = advise_subject(
         &snapshot.claims,
@@ -87,6 +244,16 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
     );
     let mut changed_paths = initialized.changed_paths;
     changed_paths.extend(committed.changed_paths.clone());
+    if let Some(resolution) = &resolution {
+        let pairs = resolution
+            .keep_both
+            .iter()
+            .map(|key| (request.claim_key.clone(), key.clone()))
+            .collect::<Vec<_>>();
+        if record_coexistence(&user_root, &pairs)? {
+            changed_paths.push(RULE_COEXISTENCE_RELATIVE.to_owned());
+        }
+    }
     Ok(success(
         "RememberKnowledge",
         "hive.knowledge-remembered",
@@ -95,6 +262,8 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
         SHARED_INDEX_RELATIVE,
         &committed.manifest_digest,
         json!({"plan": plan, "store": committed, "graph_update": graph_update, "subjects": subjects,
+               "similar_claims": similar,
+               "rule_conflict": resolution_json(resolution.as_ref(), &conflicts),
                "facts": [notice_fact(&request, &plan)]}),
     ))
 }
@@ -160,6 +329,9 @@ struct BatchFact {
     kind: Option<String>,
     #[serde(default)]
     subject: Option<String>,
+    /// The user's decision for this fact's rule conflict (S18), as in `--rule-conflict`.
+    #[serde(default)]
+    rule_conflict: Option<String>,
 }
 
 /// Strict `--batch` file: several safe user-root facts from one turn.
@@ -170,6 +342,7 @@ struct RememberBatch {
     facts: Vec<BatchFact>,
 }
 
+#[allow(clippy::too_many_lines)]
 fn run_remember_batch(user_root: &Path, path: &Path) -> Result<KnowledgeResult, WikiError> {
     let batch = read_json_bounded::<RememberBatch>(path, "remember batch")?;
     if batch.schema_version != 1 {
@@ -199,8 +372,66 @@ fn run_remember_batch(user_root: &Path, path: &Path) -> Result<KnowledgeResult, 
         .checked_add(1)
         .ok_or_else(|| WikiError::Conflict("RAG generation is exhausted".to_owned()))?;
     let snapshot = store.load_canonical_snapshot(revision)?;
-    // A batch never repeats a key, so each fact resolves against the stored snapshot.
+    // The save-time gate runs per fact against the stored rules before anything is written.
+    let coexisting = load_coexistence(user_root)?;
+    let mut blocked = Vec::new();
+    let mut cancelled = Vec::new();
+    let mut gated = Vec::with_capacity(requests.len());
     for (index, (request, fact)) in requests.iter_mut().zip(&batch.facts).enumerate() {
+        match rule_gate(
+            &snapshot.claims,
+            request,
+            &coexisting,
+            fact.rule_conflict.as_deref(),
+            true,
+        )? {
+            Gate::Blocked(conflicts) => blocked.push(json!({
+                "fact_index": index + 1,
+                "fact": request.normalized_fact,
+                "claim_key": request.claim_key,
+                "candidates": conflicts,
+            })),
+            Gate::Cancelled(_) => cancelled.push(index),
+            Gate::Proceed {
+                resolution,
+                conflicts,
+            } => gated.push((index, resolution, conflicts)),
+        }
+    }
+    if !blocked.is_empty() {
+        return Ok(blocked_result(
+            &serde_json::Value::Array(blocked),
+            initialized.changed_paths,
+        ));
+    }
+    if !cancelled.is_empty() {
+        let mut index = 0;
+        requests.retain(|_| {
+            let keep = !cancelled.contains(&index);
+            index += 1;
+            keep
+        });
+        if requests.is_empty() {
+            return Ok(success(
+                "RememberKnowledge",
+                "hive.knowledge-remember-cancelled",
+                "the user cancelled recording every conflicting rule; nothing was recorded",
+                initialized.changed_paths,
+                ".hive/knowledge",
+                &sha256_digest(b"cancelled"),
+                json!({"recorded": false, "cancelled_facts": cancelled.iter().map(|i| i + 1).collect::<Vec<_>>()}),
+            ));
+        }
+    }
+    let kept_facts = batch
+        .facts
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !cancelled.contains(index))
+        .map(|(_, fact)| fact)
+        .collect::<Vec<_>>();
+    // A batch never repeats a key, so each fact resolves against the stored snapshot.
+    for (index, (request, fact)) in requests.iter_mut().zip(kept_facts).enumerate() {
         resolve_same_key_replacement(&snapshot.claims, request, fact.kind.is_some()).map_err(
             |error| match error {
                 RagError::Conflict(message) => map_rag_error(RagError::Conflict(format!(
@@ -243,6 +474,33 @@ fn run_remember_batch(user_root: &Path, path: &Path) -> Result<KnowledgeResult, 
     );
     let mut changed_paths = initialized.changed_paths;
     changed_paths.extend(committed.changed_paths.clone());
+    let mut pairs = Vec::new();
+    let mut resolutions = Vec::new();
+    for ((_, resolution, conflicts), request) in gated.iter().zip(&requests) {
+        if let Some(resolution) = resolution {
+            pairs.extend(
+                resolution
+                    .keep_both
+                    .iter()
+                    .map(|key| (request.claim_key.clone(), key.clone())),
+            );
+        }
+        resolutions.push(resolution_json(resolution.as_ref(), conflicts));
+    }
+    if record_coexistence(user_root, &pairs)? {
+        changed_paths.push(RULE_COEXISTENCE_RELATIVE.to_owned());
+    }
+    let similar = requests
+        .iter()
+        .map(|request| {
+            similar_claims(
+                &snapshot.claims,
+                &request.collection_id,
+                &request.claim_key,
+                &request.normalized_fact,
+            )
+        })
+        .collect::<Vec<_>>();
     Ok(success(
         "RememberKnowledge",
         "hive.knowledge-remembered",
@@ -251,6 +509,8 @@ fn run_remember_batch(user_root: &Path, path: &Path) -> Result<KnowledgeResult, 
         SHARED_INDEX_RELATIVE,
         &committed.manifest_digest,
         json!({"plans": plans, "store": committed, "graph_update": graph_update, "subjects": subjects,
+               "similar_claims": similar, "rule_conflicts": resolutions,
+               "cancelled_facts": cancelled.iter().map(|i| i + 1).collect::<Vec<_>>(),
                "facts": requests.iter().zip(&plans)
                    .map(|(request, plan)| notice_fact(request, plan))
                    .collect::<Vec<_>>()}),

@@ -9,8 +9,8 @@ summary: "Enabled global·project Markdown의 user-root SQLite projection 1개."
 tags: [index, knowledge]
 aliases: ["Shared knowledge index"]
 sources:
-  - "repo:crates/hive-cli/src/knowledge.rs#sha256:49afdb951e9d75ae1ae545aa3cb9acaf6e2b949535724bb6861b5859a027bb46"
-  - "repo:crates/hive-wiki/src/lib.rs#sha256:7fa7b0f9b2b366fd3707ad7f25999b8a5c018ab2ddb9c134fd75969636352adc"
+  - "repo:crates/hive-cli/src/knowledge.rs#sha256:1df4a6b55310947bda700162d6dc7802d145ad1aff04035127c235fb9e3f7cad"
+  - "repo:crates/hive-wiki/src/lib.rs#sha256:1b342456b197c52504e411f26ba1c8d71a34556b4ccce4c8e2381ffba3b90ea7"
   - "repo:crates/hive-wiki/src/store.rs#sha256:a4d9d962a53e2e7b66e86a1ff0844f7d092563f10aabf30d19e47e2a3d6cc2ce"
   - "repo:docs/decisions/ADR-0012-global-onboarding-shared-index.md#sha256:dea6123b7b193eb760a37b198566f9318d868fd7035491ac10756de0d4315530"
 links: [knowledge-storage, project-onboarding]

@@ -10,6 +10,7 @@ pub mod graphify;
 pub mod notion;
 pub mod portable;
 pub mod rag;
+pub mod rule_gate;
 pub mod scan;
 pub mod semantic_graph;
 pub mod shared;
@@ -4629,7 +4630,7 @@ fn write_immutable(path: &Path, bytes: &[u8]) -> Result<bool, WikiError> {
     Ok(true)
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<bool, WikiError> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<bool, WikiError> {
     if fs::read(path).ok().as_deref() == Some(bytes) {
         return Ok(false);
     }

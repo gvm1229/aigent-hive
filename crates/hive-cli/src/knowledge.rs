@@ -82,7 +82,7 @@ USAGE:
     hive knowledge lint --target <dir> [--user-root <dir>] [--output json]
     hive knowledge delete --target <dir> --page-id <id> --reason <text> [--replacement <locator>] --timestamp <RFC3339> [--user-root <dir>] [--output json]
     hive knowledge suppress --target <dir> --fingerprint <sha256:...> --source-locator <locator> --reason <text> [--replacement <locator>] --timestamp <RFC3339> [--user-root <dir>] [--output json]
-    hive knowledge remember --user-root <dir> (--request <request.json>|--user-statement <normalized-fact> --claim-key <stable-key> [--kind project-profile|decision|convention|preference|workflow] [--subject <area/topic>]|--batch <facts.json>) [--output json]
+    hive knowledge remember --user-root <dir> (--request <request.json>|--user-statement <normalized-fact> --claim-key <stable-key> [--kind project-profile|decision|convention|preference|workflow] [--subject <area/topic>]|--batch <facts.json>) [--rule-conflict replace|merge|keep-both|cancel[:<claim-key>][,...]] [--output json]
     hive knowledge retrieve --user-root <dir> --target <current-dir> (--request <request.json>|--query <text> [--scope <scope>] [--top-k <1..100>] [--byte-budget <bytes>] [--expansions \"<term,term>\"]) [--mode fts|semantic] [--authorization-id <id> --authorization-token <token> --capabilities <json> --usage <json>] [--output json]
     hive knowledge prompt-context --stdin-json
     hive knowledge rule-reminder --stdin-json
@@ -6294,6 +6294,212 @@ mod tests {
 
         let repeated = run_remember(&arguments).expect("user statement no-op");
         assert_eq!(repeated.changed_paths.len(), 0);
+    }
+
+    fn statement(user: &Path, fact: &str, key: &str, subject: &str, extra: &[&str]) -> Vec<String> {
+        let mut arguments = vec![
+            "--user-root".to_owned(),
+            user.to_string_lossy().into_owned(),
+            "--user-statement".to_owned(),
+            fact.to_owned(),
+            "--claim-key".to_owned(),
+            key.to_owned(),
+            "--kind".to_owned(),
+            "preference".to_owned(),
+            "--subject".to_owned(),
+            subject.to_owned(),
+        ];
+        arguments.extend(extra.iter().map(|value| (*value).to_owned()));
+        arguments
+    }
+
+    fn active_rule_facts(user: &Path) -> Vec<String> {
+        let store = RagStore::open(user).expect("store");
+        let snapshot = store.load_canonical_snapshot(1_000).expect("snapshot");
+        let mut facts = snapshot
+            .claims
+            .iter()
+            .filter(|claim| claim.status != AssertionStatus::Superseded)
+            .map(|claim| format!("{}={}", claim.claim_key, claim.normalized_fact))
+            .collect::<Vec<_>>();
+        facts.sort();
+        facts
+    }
+
+    #[test]
+    fn conflicting_rule_is_not_recorded_until_the_user_chooses() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        let stored = "Numbered test releases always proceed without asking.";
+        run_remember(&statement(
+            root,
+            stored,
+            "release-test",
+            "release/approval",
+            &[],
+        ))
+        .expect("first rule");
+        let opposite = "Numbered test releases never proceed without asking the user.";
+
+        // No decision: nothing is written and the stored rule text comes back.
+        let blocked = run_remember(&statement(
+            root,
+            opposite,
+            "release-test-ask",
+            "release/approval",
+            &[],
+        ))
+        .expect("blocked result");
+        assert_eq!(blocked.status, "blocked");
+        assert_eq!(blocked.exit_code, 3);
+        assert_eq!(blocked.code, "hive.knowledge-rule-conflict");
+        let data = blocked.data.expect("data");
+        assert_eq!(data["recorded"], false);
+        assert_eq!(data["rule_conflicts"][0]["candidates"][0]["fact"], stored);
+        assert_eq!(data["choices"].as_array().expect("choices").len(), 4);
+        assert_eq!(active_rule_facts(root), [format!("release-test={stored}")]);
+
+        // Cancel records nothing.
+        let cancelled = run_remember(&statement(
+            root,
+            opposite,
+            "release-test-ask",
+            "release/approval",
+            &["--rule-conflict", "cancel"],
+        ))
+        .expect("cancel");
+        assert_eq!(cancelled.code, "hive.knowledge-remember-cancelled");
+        assert_eq!(active_rule_facts(root), [format!("release-test={stored}")]);
+
+        // Replace records the new rule under the stored key and retires the stored rule.
+        let replaced = run_remember(&statement(
+            root,
+            opposite,
+            "release-test-ask",
+            "release/approval",
+            &["--rule-conflict", "replace"],
+        ))
+        .expect("replace");
+        assert_eq!(replaced.status, "success");
+        let data = replaced.data.expect("data");
+        assert_eq!(data["rule_conflict"]["replaced_key"], "release-test");
+        assert_eq!(data["facts"][0]["replaced"][0]["normalized_fact"], stored);
+        assert_eq!(
+            active_rule_facts(root),
+            [format!("release-test={opposite}")]
+        );
+    }
+
+    #[test]
+    fn keep_both_remembers_the_pair_and_plain_facts_pass_unchanged() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        run_remember(&statement(
+            root,
+            "Stable releases always need explicit approval.",
+            "release-stable",
+            "release/approval",
+            &[],
+        ))
+        .expect("first");
+        let other = "Numbered test releases always run without asking.";
+        let kept = run_remember(&statement(
+            root,
+            other,
+            "release-test",
+            "release/approval",
+            &["--rule-conflict", "keep-both"],
+        ))
+        .expect("keep both");
+        assert!(kept
+            .changed_paths
+            .iter()
+            .any(|path| path == ".hive/config/rule-coexistence.json"));
+        assert_eq!(
+            kept.data.expect("data")["rule_conflict"]["kept_both"][0],
+            "release-stable"
+        );
+        // The same pair is never asked again: a restatement with another wording passes.
+        let again = run_remember(&statement(
+            root,
+            "Numbered test releases always run without asking anyone.",
+            "release-test",
+            "release/approval",
+            &[],
+        ))
+        .expect("pair kept");
+        assert_eq!(again.status, "success");
+
+        // A plain fact in the same subject is not a rule and is never gated.
+        let plain = run_remember(&statement(
+            root,
+            "The release train leaves on Fridays.",
+            "release-day",
+            "release/approval",
+            &[],
+        ))
+        .expect("plain fact");
+        assert_eq!(plain.status, "success");
+        assert!(plain.data.expect("data")["rule_conflict"].is_null());
+        // A choice that names a key that is not a candidate is refused.
+        let Err(error) = run_remember(&statement(
+            root,
+            "Hotfix releases never wait for approval.",
+            "release-hotfix",
+            "release/approval",
+            &["--rule-conflict", "replace:unknown-key"],
+        )) else {
+            panic!("unknown key accepted");
+        };
+        assert!(error
+            .to_string()
+            .contains("not one of the conflicting rules"));
+    }
+
+    #[test]
+    fn batch_with_an_unresolved_rule_conflict_writes_nothing() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        run_remember(&statement(
+            root,
+            "Always use Pretendard for Korean text.",
+            "font-korean",
+            "design/font",
+            &[],
+        ))
+        .expect("first");
+        let batch = write_remember_batch(
+            root,
+            "rules.json",
+            &json!([
+                {"normalized_fact": "Never use Pretendard for Korean text in code blocks.", "claim_key": "font-code", "kind": "preference", "subject": "design/font"},
+                {"normalized_fact": "The design files live in Figma.", "claim_key": "design-files", "kind": "project-profile"}
+            ]),
+        );
+        let blocked = run_remember(&batch_arguments(root, &batch)).expect("blocked");
+        assert_eq!(blocked.status, "blocked");
+        assert_eq!(
+            blocked.data.expect("data")["rule_conflicts"][0]["fact_index"],
+            1
+        );
+        assert_eq!(active_rule_facts(root).len(), 1);
+        let resolved = write_remember_batch(
+            root,
+            "resolved.json",
+            &json!([
+                {"normalized_fact": "Never use Pretendard for Korean text in code blocks.", "claim_key": "font-code", "kind": "preference", "subject": "design/font", "rule_conflict": "keep-both"},
+                {"normalized_fact": "The design files live in Figma.", "claim_key": "design-files", "kind": "project-profile"}
+            ]),
+        );
+        let written = run_remember(&batch_arguments(root, &resolved)).expect("written");
+        assert_eq!(written.status, "success");
+        assert_eq!(active_rule_facts(root).len(), 3);
     }
 
     fn write_remember_batch(root: &Path, name: &str, facts: &serde_json::Value) -> PathBuf {
