@@ -12,7 +12,7 @@ sources:
   - "repo:.agents/directives/01-behavior.md#sha256:54f993c4403e7de3612efa12f499bbf1c3a957ee5893875cb0c50204505b1f40"
   - "repo:crates/hive-cli/src/user_install.rs#sha256:6ec2e1daf52d6c9fad48f3ef0437c093bd98b915b284d3c101dde23ac185fb4a"
   - "repo:docs/guidance-schema.md#sha256:eae385d284f448a27a5243d8e7846aa69d9568e0849d3457147fb814229416ad"
-  - "repo:harness/template/AGENTS.md.jinja#sha256:fe7f06cc88b566a9ab1ef2919d8ca43830aa963a98208c084c56b5c12f26c864"
+  - "repo:harness/template/AGENTS.md.jinja#sha256:01a647f921a0db4d346c4f0304dbf8997c9c621f299f636873ca0253418366be"
 links: [language-consistency, release-verification]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
 status: active

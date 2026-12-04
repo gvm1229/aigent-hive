@@ -14,8 +14,8 @@ sources:
   - "repo:crates/hive-cli/src/user_setup.rs#sha256:60c97c79aac59191aa2c7f10ef1bf5685daac2f5d0828705e195984ace002526"
   - "repo:harness/project-bases/0.9.0/AGENTS.md.template#sha256:1aefece59d56d610227b64cfcfff8c634e47202f8e224916b248a8e8ecd9de51"
   - "repo:harness/skills/prompt-refine/SKILL.md#sha256:bbd9a76fed57e1276aa94266709d79f656eafebc98e58723c5f8286b979399ed"
-  - "repo:harness/skills/user-setup/SKILL.md#sha256:5178af8e3213190fa216ae878a50833246fe28b5673e0a376fc8d946a39899ec"
-  - "repo:harness/template/AGENTS.md.jinja#sha256:fe7f06cc88b566a9ab1ef2919d8ca43830aa963a98208c084c56b5c12f26c864"
+  - "repo:harness/skills/user-setup/SKILL.md#sha256:c766b4c74ad712a8a84c101db7cea358dddbd93e21d2b5a72e056ba677a9532f"
+  - "repo:harness/template/AGENTS.md.jinja#sha256:01a647f921a0db4d346c4f0304dbf8997c9c621f299f636873ca0253418366be"
 links: [global-onboarding, source-development]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
 status: active

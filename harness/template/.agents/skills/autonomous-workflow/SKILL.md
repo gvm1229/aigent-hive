@@ -40,6 +40,7 @@ permission for an action that no instruction marks as needing approval.
    `request_user_input`); otherwise write each question with numbered options the user can reply
    with by number. Give two to four concrete options per question, recommended option first and
    marked as recommended, each with a one-line effect. The user can always type their own answer.
+   This is a fixed Hive rule: no setting turns it off.
    Each question stands alone: say what is decided, why it matters and what each option does, and
    explain any unfamiliar term inside it. Never refer only to an item number, file or earlier
    message the user would have to look up, such as "decision 25". Work that does not depend on

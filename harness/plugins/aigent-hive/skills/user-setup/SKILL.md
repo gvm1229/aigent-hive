@@ -14,7 +14,8 @@ Global setup never authorizes project inspection or setup.
    `hive setup --scope user --user-root <user-root> --show --summary --output json`.
    For inspection-only requests, report this state without starting setup. For executable discovery
    problems only, read [workflow](references/workflow.md).
-2. Ask the needed choices in chat, one personal preference per message, starting with an unset
+2. Ask the needed choices in chat as choice questions (fixed rule, no setting turns it off), one
+   personal preference per message, starting with an unset
    interface language, then `selected_hosts` (offer the current host) and quick or custom setup.
    Use `--describe --question <question-id>` for exact options; skip saved choices. Always ask the
    interface language and `selected_hosts`; never invent them. Only after they are answered, an

@@ -6681,14 +6681,17 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(
             keys,
-            ["release.test", "release.stable"],
-            "likely conflict first; non-rule facts skipped"
+            ["release.test"],
+            "a shared subject alone never blocks; non-rule facts skipped"
         );
         assert!(conflicts[0].likely_conflict);
         assert!(conflicts[0].reasons.contains(&RuleConflictReason::Opposite));
-        assert!(conflicts[1]
-            .reasons
-            .contains(&RuleConflictReason::SameSubject));
+        assert!(
+            conflicts[0]
+                .reasons
+                .contains(&RuleConflictReason::SameSubject),
+            "the shared subject is reported next to the wording reason"
+        );
         assert_eq!(
             conflicts[0].fact,
             "Numbered test releases always proceed without asking"
@@ -6736,7 +6739,7 @@ mod tests {
     }
 
     #[test]
-    fn rule_gate_catches_a_mixed_language_pair_only_through_the_subject() {
+    fn rule_gate_leaves_a_mixed_language_pair_to_the_periodic_report() {
         use crate::rule_gate::{is_rule_record, rule_conflicts};
         let stored = vec![rule_claim(
             "k1",
@@ -6749,13 +6752,23 @@ mod tests {
             "Always check a request first and ask when its meaning is doubtful",
             Some("workflow/questions"),
         );
-        assert_eq!(rule_conflicts(&stored, &english, &BTreeSet::new()).len(), 1);
-        let mut elsewhere = english.clone();
-        elsewhere.subject = Some("workflow/intake".to_owned());
-        assert!(
-            rule_conflicts(&stored, &elsewhere, &BTreeSet::new()).is_empty(),
-            "known limit"
+        // Decision 31: no shared wording, so recording does not block even on the same
+        // subject; the periodic rule check reports the subject group (`rule-group`, S15).
+        assert_eq!(rule_conflicts(&stored, &english, &BTreeSet::new()).len(), 0);
+        let groups = crate::rule_check::rule_findings(
+            &[
+                stored[0].clone(),
+                rule_claim(
+                    "k2",
+                    &english.claim_key,
+                    &english.normalized_fact,
+                    english.subject.as_deref(),
+                ),
+            ],
+            &[],
+            None,
         );
+        assert!(groups.iter().any(|finding| finding.kind == "rule-group"));
         assert!(!is_rule_record(
             ClaimKind::Preference,
             "Commonly used fonts"

@@ -21,8 +21,8 @@ pub(super) const MAX_REMINDER_BYTES: usize = 900;
 pub(super) const QUESTION_TOOL: &str = "AskUserQuestion";
 const OFF_SWITCH: &str = "HIVE_RULE_REMINDER";
 
-const QUESTION_EN: &str = "Hive rule reminder before this question: ask for approval only for an action an instruction marks as needing approval, and then always ask (such as a stable release); otherwise proceed without asking and report. Make the question self-contained: what is decided, why it matters and what each option does, never only a number, file or earlier message the user must look up.";
-const QUESTION_KO: &str = "Hive 규칙 상기(질문 직전): 승인은 지침에 승인 필요로 적힌 행동만 묻고, 그런 행동(예: 정식판 출시)은 반드시 질문. 그 밖에는 묻지 않고 진행한 뒤 보고. 질문은 그 자체로 이해되게: 무엇을 정하는지·왜 중요한지·선택지마다 무엇을 하는지 적고, 사용자가 찾아봐야 하는 번호·파일·이전 메시지만 가리키기 금지.";
+const QUESTION_EN: &str = "Hive rule reminder before this question: offer selectable options (fixed rule). ask for approval only for an action an instruction marks as needing approval, and then always ask (such as a stable release); otherwise proceed without asking and report. Make the question self-contained: what is decided, why it matters and what each option does, never only a number, file or earlier message the user must look up.";
+const QUESTION_KO: &str = "Hive 규칙 상기(질문 직전): 선택지를 주는 질문(고정 규칙). 승인은 지침에 승인 필요로 적힌 행동만 묻고, 그런 행동(예: 정식판 출시)은 반드시 질문. 그 밖에는 묻지 않고 진행한 뒤 보고. 질문은 그 자체로 이해되게: 무엇을 정하는지·왜 중요한지·선택지마다 무엇을 하는지 적고, 사용자가 찾아봐야 하는 번호·파일·이전 메시지만 가리키기 금지.";
 const COMPACT_EN: &str = " This session was compacted; reread the always-on rules before deciding, and when the current unit of work is done, suggest starting a new session.";
 const COMPACT_KO: &str = " 이 세션은 압축을 거침: 결정 전에 항상 지킬 규칙을 다시 확인하고, 지금 단락의 일이 끝나면 새 세션 시작을 권장.";
 /// Once per pending answer at session start: the host-memory question (OV170-076 S19).
