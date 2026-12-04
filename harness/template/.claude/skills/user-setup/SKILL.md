@@ -38,6 +38,13 @@ Global setup never authorizes project inspection or setup.
    Use `--summary --output json` for file apply/validate results: status is at most 4KiB and
    completion at most 8KiB. An enabled saved flag is not proof of a running monitor. Pending or
    failed work stays incomplete. Read [recovery](references/recovery.md) only for that failure.
+6. When a setup result has `data.host_memory.question_pending: true`, ask once whether to turn
+   off Claude Code's own auto memory, as one self-contained choice question: "off" first and
+   marked recommended, then "keep", with the `reasons` in the interface language inside the
+   question. For off, run `hive setup --scope user --section tools --claude-memory-off preview`,
+   show the change with its `before_apply` advice (record memos to keep in Hive knowledge first),
+   and apply with its `--confirm` digest only after approval; for keep, run
+   `... --claude-memory-off decline`. Show the Codex and Antigravity lines as manual notes only.
 
 Do not keep a separate questionnaire, re-ask saved choices, repeatedly fetch a schema, or launch a
 Judge/subagent for ordinary setup. Explicit question explanations use
@@ -50,7 +57,8 @@ downloads, external delivery, hooks and monitor interruption retain separate exa
 Do not use a summary in place of a complete approval preview.
 
 Never call provider APIs, obtain credentials, read foreign runtime/session state or plugin caches,
-edit host-global configuration, install CodexBar without consent, or change host model/fast settings.
+edit host-global configuration outside the CLI's consented preview-apply actions, install
+CodexBar without consent, or change host model/fast settings.
 Direct CLI setup makes zero provider-model calls. Optional AI explanations can use a light model
 at normal speed. For model-choice advice in Codex, suggest available Luna medium for quick or
 custom global setup. Evidence covers setup accuracy, not measured speed or cost savings. Do not

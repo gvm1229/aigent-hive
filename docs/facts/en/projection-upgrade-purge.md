@@ -11,10 +11,10 @@ aliases: ["PUG93"]
 sources:
   - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:618333bb4467f6e1457fd410a0c4f730055180dc579841af5dfc47267472be23"
   - "repo:crates/hive-cli/src/user_install.rs#sha256:d2ce032d8801551a978306288cff7236af3a123105ae518f41edcc5d1cdea7ff"
-  - "repo:crates/hive-cli/src/user_setup.rs#sha256:7b65b005a33de9ba9651a90ae71034c8b5766c3f74b28da581c99ebf5f4f45df"
+  - "repo:crates/hive-cli/src/user_setup.rs#sha256:60c97c79aac59191aa2c7f10ef1bf5685daac2f5d0828705e195984ace002526"
   - "repo:crates/hive-update/src/merge.rs#sha256:f9c983dc6fb71aa50994332395faaa55058d8e95add818221bed9c8073510558"
   - "repo:harness/skills/project-refresh/SKILL.md#sha256:8c252fa5ef5c4c40647cc11127a404f0bac7c096648e8b3ca9f8af9655203067"
-  - "repo:harness/skills/user-setup/SKILL.md#sha256:005f05fa4631834f57fd4e8524e51a839d030e88ad1cf193c831a176fce03848"
+  - "repo:harness/skills/user-setup/SKILL.md#sha256:5178af8e3213190fa216ae878a50833246fe28b5673e0a376fc8d946a39899ec"
   - "repo:tests/conformance/contracts/test_static_contracts.py#sha256:aeb9d24f598e4fc67e59c29114714a7b4d8b77bdfc7b819b6a94762ef35cf195"
 links: [consumer-session-coordination, hive-preserving-uninstall]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"

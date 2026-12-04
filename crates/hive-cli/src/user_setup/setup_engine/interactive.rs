@@ -163,6 +163,10 @@ pub(in crate::user_setup) fn run(arguments: &[String], summary: bool) -> ExitCod
             if options.section.as_deref() == Some("tools") && result.exit_code == 0 {
                 crate::user_setup::claude_browser_deny::offer(&options.root, &mut result);
             }
+            // OV170-076 S19: full setup and the tools section ask the host-memory question.
+            if matches!(options.section.as_deref(), None | Some("tools")) && result.exit_code == 0 {
+                crate::user_setup::claude_memory::offer(&options.root, &mut result);
+            }
             Ok(result)
         })
         .unwrap_or_else(|error| super::messages::failure(&error, terminal.language));

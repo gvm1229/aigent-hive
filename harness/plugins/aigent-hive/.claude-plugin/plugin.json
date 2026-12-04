@@ -31,7 +31,7 @@
         ]
       },
       {
-        "matcher": "compact",
+        "matcher": "startup|compact",
         "hooks": [
           {
             "type": "command",
