@@ -186,10 +186,11 @@ Hook 금지 기능:
 - 근거: 사용자 폴더 아래 작업 결과 누적 문제와 유지관리자 결정([0.17.0 세션 작업 폴더](../plans/active/0.17.0-home-workspace.md))
 - 계약 시험: 훅 명령 4개와 `PreToolUse` 대상 도구 고정, 이동·폴더 삭제 코드 0건
 
-명시 예외(0.17.0, OV170-076 S16): Claude 플러그인 선언의 규칙 상기 훅 2개(`PreToolUse` 대상 `AskUserQuestion`, `SessionStart` 대상 `compact`).
+명시 예외(0.17.0, OV170-076 S16): Claude 플러그인 선언의 규칙 상기 훅 2개(`PreToolUse` 대상 `AskUserQuestion`, `SessionStart` 대상 `startup|compact`).
 
 - 동작: `hive knowledge rule-reminder`. 질문 도구 호출 때와 압축 뒤 세션 시작 때 승인 경계·자기완결 질문 한 줄과 고정 규칙을 `additionalContext`로 추가.
-- 쓰기 없음. 질문 내용·대화 기록 미저장
+- 새 세션 시작(`startup`)에는 호스트 메모리 질문이 남아 있을 때만 한 번 안내(OV170-076 S19)
+- 쓰기: 호스트 메모리 안내를 보였다는 표시 1건(`.hive/state/host-memory.json`). 질문 내용·대화 기록 미저장
 - 금지 유지: 차단·거부(`permissionDecision`)·입력 변경, 요청 분류, Skill 실행, 다른 에이전트 CLI 호출
 - 동의: 기본 활성. `HIVE_RULE_REMINDER=off` 또는 플러그인 비활성화로 끄기
 - 근거: 규칙 부패 대책의 결정 시점 상기([OV170-076](../research/overhaul/OV170-076.md) 결정 18)
