@@ -351,8 +351,11 @@ pub(super) fn apply_to_hits(user_root: &Path, result: &mut Value, automatic: boo
         true
     });
     let dropped = before - hits.len();
-    if let Some(object) = result.as_object_mut() {
-        object.insert("lifetime_hits_dropped".to_owned(), Value::from(dropped));
+    // Zero is omitted, like `stale_hits_dropped`, so unchanged results keep their bytes.
+    if dropped > 0 {
+        if let Some(object) = result.as_object_mut() {
+            object.insert("lifetime_hits_dropped".to_owned(), Value::from(dropped));
+        }
     }
     dropped
 }
