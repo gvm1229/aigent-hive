@@ -1,0 +1,470 @@
+{
+  "schema_version": 1,
+  "purpose": "Reviewed approval/asking lines; see .agents/directives/references/rule-writing.md",
+  "lines": [
+    {
+      "path": "AGENTS.md",
+      "text": "- `gate/release-approval`: Stable tags, protected main integration, stable publication and stable installation need current"
+    },
+    {
+      "path": "AGENTS.md",
+      "text": "version-specific maintainer approval. A numbered public test is built, published, accepted and"
+    },
+    {
+      "path": "AGENTS.md",
+      "text": "installed without asking when every check passes and no structural question needs the user; ask"
+    },
+    {
+      "path": "AGENTS.md",
+      "text": "- Take every user request with a grain of salt: accept it when it makes sense, ask whether a"
+    },
+    {
+      "path": "AGENTS.md",
+      "text": "doubtful point is really meant or something else was meant, and ask for context when it is too"
+    },
+    {
+      "path": "AGENTS.md",
+      "text": "- Verify completion with fresh evidence. Work on develop; branch exceptions need explicit authority."
+    },
+    {
+      "path": "AGENTS.md",
+      "text": "Only main, develop or approved work-class prefixes; never agent-name prefixes such as codex/."
+    },
+    {
+      "path": "AGENTS.md",
+      "text": "when authoring or revising a plan."
+    },
+    {
+      "path": "AGENTS.md",
+      "text": "are explicitly authorized nonshipping source-project Skills; no separate tracked Skill inventory beyond these exceptions."
+    },
+    {
+      "path": ".agents/directives/00-editing-discipline.md",
+      "text": "Within the user's authority:"
+    },
+    {
+      "path": ".agents/directives/00-editing-discipline.md",
+      "text": "Ask only for a material choice/new authority. Mention a simpler approach when appropriate;"
+    },
+    {
+      "path": ".agents/directives/00-editing-discipline.md",
+      "text": "disagree when warranted. Pause only dependent work; continue independent authorized steps."
+    },
+    {
+      "path": ".agents/directives/00-editing-discipline.md",
+      "text": "created (imports, variables, functions); leave pre-existing dead code unless asked."
+    },
+    {
+      "path": ".agents/directives/00-editing-discipline.md",
+      "text": "current-truth preservation procedure; this directive grants no knowledge deletion authority."
+    },
+    {
+      "path": ".agents/directives/01-behavior.md",
+      "text": "Preserve meaning, numbers, commands, conditions, exceptions, uncertainty, evidence and safety/approval"
+    },
+    {
+      "path": ".agents/directives/01-behavior.md",
+      "text": "a lookup. Follow AGENTS' current-version and authority boundaries; `03` owns post-test resets."
+    },
+    {
+      "path": ".agents/directives/01-behavior.md",
+      "text": "authoring. Resolve ambiguity with scoped evidence or a material question, not prompt approval."
+    },
+    {
+      "path": ".agents/directives/01-behavior.md",
+      "text": "Authority survives continuation/retries."
+    },
+    {
+      "path": ".agents/directives/01-behavior.md",
+      "text": "or deletion over new infrastructure. Finish safe in-scope work before asking for a material"
+    },
+    {
+      "path": ".agents/directives/01-behavior.md",
+      "text": "choice, credential, irreversible/publication authority or exact manual action."
+    },
+    {
+      "path": ".agents/directives/01-behavior.md",
+      "text": "All todos/until completion/continue: finish owned inspection, fixes, tests, commits, authorized pushes,"
+    },
+    {
+      "path": ".agents/directives/01-behavior.md",
+      "text": "Recover and continue independent authorized work, including around excluded protected actions."
+    },
+    {
+      "path": ".agents/directives/01-behavior.md",
+      "text": "Before final response classify remaining work: agent-owned, awaiting-user-authority,"
+    },
+    {
+      "path": ".agents/directives/01-behavior.md",
+      "text": "`03` distinguishes unrelated checks, `04` owns material handoff. Stable authority is version-specific."
+    },
+    {
+      "path": ".agents/directives/02-architecture.md",
+      "text": "single-action authority. Ambient session pointers are selectors, never authority."
+    },
+    {
+      "path": ".agents/directives/02-architecture.md",
+      "text": "- Optional host hooks need supported exact events, capability preview, scoped authority, exact"
+    },
+    {
+      "path": ".agents/directives/02-architecture.md",
+      "text": "revision, one-time binding, and explicit approval. A hook never derives authority from transcript,"
+    },
+    {
+      "path": ".agents/directives/02-architecture.md",
+      "text": "- Load only relevant approved Skills; none unrelated for simple questions."
+    },
+    {
+      "path": ".agents/directives/02-architecture.md",
+      "text": "- Tracked typed YAML/TOML owns setup, approval, and suppression authority."
+    },
+    {
+      "path": ".agents/directives/02-architecture.md",
+      "text": "Canonical FTS follows this rule. Optional derived vectors may use the approved local embedding"
+    },
+    {
+      "path": ".agents/directives/03-workflow.md",
+      "text": "Ordinary work stays on develop; branch exceptions need explicit authority."
+    },
+    {
+      "path": ".agents/directives/03-workflow.md",
+      "text": "remote and target ref before pushing. No history rewrite without explicit authority; use"
+    },
+    {
+      "path": ".agents/directives/03-workflow.md",
+      "text": "--force-with-lease, never plain --force, when authorized. Do not rewrite old commits just to apply"
+    },
+    {
+      "path": ".agents/directives/04-documentation-state.md",
+      "text": "At closure reconcile request, criteria, worktree, evidence and authorized remote actions. Record"
+    },
+    {
+      "path": ".agents/directives/05-security-safety.md",
+      "text": "- Project-local host configuration remains foreign-owned by default. The only exception is an exact Hive-namespaced data-integrity hook projection when the host-native hook surface is supported, no explicit external compatibility owner is active, the user has approved the displayed events/capabilities/paths/digest, and the ownership manifest authorizes a non-clobbering structured merge."
+    },
+    {
+      "path": ".agents/directives/06-session-coordination.md",
+      "text": "overlapping writes only and continue independent work. Ask only when the evidence cannot be resolved."
+    },
+    {
+      "path": ".agents/directives/06-session-coordination.md",
+      "text": "Worktree authority, lifecycle, cleanup and commit sequencing: `03-workflow.md` and its Worktrees"
+    },
+    {
+      "path": ".agents/directives/06-session-coordination.md",
+      "text": "- `awaiting-user-authority`/`awaiting-external-evidence`: exact owner and expected proof."
+    },
+    {
+      "path": ".agents/directives/07-installed-usage-guard.md",
+      "text": "Evaluation grants no dispatch or policy-change authority; retain v1 safeguards."
+    },
+    {
+      "path": ".agents/directives/07-installed-usage-guard.md",
+      "text": "- Dated approvals: `docs/decisions/usage-guard-approvals.md`. Synthetic data: debug fixtures"
+    },
+    {
+      "path": ".agents/directives/08-human-documentation-style.md",
+      "text": "prose span; a remaining unapproved ending or stale exception is incomplete work."
+    },
+    {
+      "path": ".agents/directives/references/agent-delegation.md",
+      "text": "- **Maintainer PC:** launch Codex through `python C:/Users/hojin/.claude/scripts/codex-run.py --brief <file> --workdir <dir> --log <log> --report <report>`; its default model is `gpt-6.1-terra` at medium effort (Plus plan: lower tier first, `gpt-6.2-sol` only when needed, never Astra) and it never sets a fast or priority tier. The watchdog runs `codex exec -m <model> --dangerously-bypass-approvals-and-sandbox`. The default sandbox cannot read its own PID for 07 or write `.agents/work/active-sessions/`."
+    },
+    {
+      "path": ".agents/directives/references/agent-delegation.md",
+      "text": "- Review as codebase owner beyond diffs: product purpose and architecture are the advisor's call. It may propose large edits/restructuring toward the goal and concrete tasks for the orchestrator to delegate (e.g. to Codex). The orchestrator records proposals in review evidence and routes accepted ones to the owning plan or a new stage item; never silently drop them. Advisor stays read-only; executors edit. AGENTS always-on boundaries, 05 safety, no provider API calls, plan ownership and version-specific stable/publication approvals remain unchanged."
+    },
+    {
+      "path": ".agents/directives/references/agent-delegation.md",
+      "text": "- Product stage order: fix -> tests -> notes -> stage review -> develop merge -> test.1 from develop (public-test workflows require develop) -> stable via develop-to-main PR -> **maintainer PC** update. Existing [release qualification](release-qualification.md) and version-specific approval boundaries still apply."
+    },
+    {
+      "path": ".agents/directives/references/agent-delegation.md",
+      "text": "- For npm dist-tag lag, re-dispatch `release-publish.yml` with the same inputs plus `recover_published_packages=true`; recovery grants no new publication authority."
+    },
+    {
+      "path": ".agents/directives/references/agent-delegation.md",
+      "text": "- Overhaul-scoped approval and stage-review rules remain in [the owning plan](../../../docs/plans/overhaul/README.md#브랜치-규칙); do not copy those approvals here."
+    },
+    {
+      "path": ".agents/directives/references/ci-and-candidates.md",
+      "text": "- Numbered tests follow AGENTS `gate/release-approval`, created once per completed"
+    },
+    {
+      "path": ".agents/directives/references/ci-and-candidates.md",
+      "text": "user-authorized product milestone. Intermediate commits never publish."
+    },
+    {
+      "path": ".agents/directives/references/ci-and-candidates.md",
+      "text": "scope or evidence instead of asking the user to approve a release bypass."
+    },
+    {
+      "path": ".agents/directives/references/documentation-verification.md",
+      "text": "compiled product, package/installer, signature/ownership enforcement, release-authority registries,"
+    },
+    {
+      "path": ".agents/directives/references/follow-up-instructions.md",
+      "text": "earlier goals, constraints, approvals, and compatible instructions; recency alone does not cancel them."
+    },
+    {
+      "path": ".agents/directives/references/follow-up-instructions.md",
+      "text": "two requirements and ask which to keep. Even an obvious contradiction requires this question;"
+    },
+    {
+      "path": ".agents/directives/references/follow-up-instructions.md",
+      "text": "identified conflict; preserve other instructions and approvals."
+    },
+    {
+      "path": ".agents/directives/references/follow-up-instructions.md",
+      "text": "recover it or ask before the affected action; never invent consent. Do not store raw transcripts."
+    },
+    {
+      "path": ".agents/directives/references/follow-up-instructions.md",
+      "text": "higher-priority host instructions and existing authority boundaries."
+    },
+    {
+      "path": ".agents/directives/references/git-branches.md",
+      "text": "Use `release/staging` only with explicit user approval and a release-plan need. Require PRs,"
+    },
+    {
+      "path": ".agents/directives/references/git-branches.md",
+      "text": "- Stable authority approves only the final `develop → main` integration."
+    },
+    {
+      "path": ".agents/directives/references/git-branches.md",
+      "text": "- Create another branch only when the user explicitly authorizes that exception for a specific task."
+    },
+    {
+      "path": ".agents/directives/references/git-branches.md",
+      "text": "- An authorized non-default branch name must start with its work class: `feature/`, `fix/`,"
+    },
+    {
+      "path": ".agents/directives/references/git-branches.md",
+      "text": "- Use `scripts/branch-policy.py` for authorized branch creation and rename; see the guide below."
+    },
+    {
+      "path": ".agents/directives/references/git-commits.md",
+      "text": "implement through multiple milestones authorizes the local commits required by this directive"
+    },
+    {
+      "path": ".agents/directives/references/git-worktrees.md",
+      "text": "- A temporary worktree or clean-context clone isolates an authorized branch, protected-target PR or exact-ref qualification; it does not replace ordinary commit splitting or grant branch authority."
+    },
+    {
+      "path": ".agents/directives/references/knowledge-and-preservation.md",
+      "text": "- Never capture credentials, unauthorized confidential content, private paths, ephemeral state,"
+    },
+    {
+      "path": ".agents/directives/references/knowledge-and-preservation.md",
+      "text": "replacement. Use Git history for normal recovery. History erasure requires exceptional authority."
+    },
+    {
+      "path": ".agents/directives/references/planning-contract.md",
+      "text": "they need not reload this authoring guide on each step."
+    },
+    {
+      "path": ".agents/directives/references/planning-contract.md",
+      "text": "authority already granted, and actions needing separate approval."
+    },
+    {
+      "path": ".agents/directives/references/planning-contract.md",
+      "text": "check or reinterpret approval to make progress. Report the discrepancy and evidence to the plan owner before dependent edits. Mechanical path"
+    },
+    {
+      "path": ".agents/directives/references/planning-contract.md",
+      "text": "not an unapproved worker redesign. Continue independent planned steps. Ask the user only for"
+    },
+    {
+      "path": ".agents/directives/references/planning-contract.md",
+      "text": "a new material choice or authority, not for already authorized implementation."
+    },
+    {
+      "path": ".agents/directives/references/release-notes.md",
+      "text": "- Before delivery, ask whether a person unfamiliar with Hive's design understands why to update"
+    },
+    {
+      "path": ".agents/directives/references/release-qualification.md",
+      "text": "overrides earlier overhaul pre-approvals). This covers the stable candidate, the `main` merge, the"
+    },
+    {
+      "path": ".agents/directives/references/rule-writing.md",
+      "text": "approval; numbered tests proceed without asking\" in one item."
+    },
+    {
+      "path": ".agents/directives/references/rule-writing.md",
+      "text": "- Boundary IDs mark only rules deciding whether an action needs the user's approval or a question,"
+    },
+    {
+      "path": ".agents/directives/references/rule-writing.md",
+      "text": "such as `gate/release-approval`. Cite the ID instead of copying the wording; ordinary guidance"
+    },
+    {
+      "path": ".agents/directives/references/rule-writing.md",
+      "text": "- `approval-mentions.json` lists every line of `AGENTS.md`, `.agents/directives/` and"
+    },
+    {
+      "path": ".agents/directives/references/rule-writing.md",
+      "text": "`.agents/skills/*/SKILL.md` mentioning approval, authority or asking. Adding or"
+    },
+    {
+      "path": ".agents/directives/references/rule-writing.md",
+      "text": "together and `--update-approval-mentions` refreshes the list. The check cannot judge a"
+    },
+    {
+      "path": ".agents/directives/references/rule-writing.md",
+      "text": "contradiction and misses rules worded without its `APPROVAL_WORDS`, such as \"consent\" or"
+    },
+    {
+      "path": ".agents/directives/references/rule-writing.md",
+      "text": "- Precedence and ask/approval boundaries are behavior rules: shipped guidance keeps them in the"
+    },
+    {
+      "path": ".agents/directives/references/run-closure.md",
+      "text": "1. Reconcile the request, owning checklist, worktree, evidence, and authorized remote actions."
+    },
+    {
+      "path": ".agents/directives/references/run-closure.md",
+      "text": "2. Record remaining `agent-owned`, `awaiting-user-authority`, `awaiting-external-evidence`, and"
+    },
+    {
+      "path": ".agents/directives/references/run-closure.md",
+      "text": "Cancellation is not success; `global_block_permitted` is not authority. Recover the same run and"
+    },
+    {
+      "path": ".agents/directives/references/run-closure.md",
+      "text": "continue authorized work without claiming verified activation."
+    },
+    {
+      "path": ".agents/directives/references/session-manifest.md",
+      "text": "- Status: active | awaiting-user-authority | awaiting-external-evidence | blocked | complete"
+    },
+    {
+      "path": ".agents/directives/references/update-and-removal.md",
+      "text": "- Documentation simplification, consolidation, or README streamlining is not deletion authority."
+    },
+    {
+      "path": ".agents/directives/references/update-and-removal.md",
+      "text": "- Hard history erasure, branch deletion, force-push, release deletion, and key rotation require explicit user authority."
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "description: \"(autonomous-workflow) Get the work done without stopping to ask about every small thing. Decide trivial choices yourself, keep going until everything doable is done, and ask only the questions you truly cannot answer, once, at the end. Use when the user asks to work autonomously, not to stop midway, to just get it done, or to save questions for the end.\""
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "back. **Do not halt and ask midway.** Decide, keep going, and ask at the end."
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "1. **Never stop midway to ask.** Work until every step you can finish alone is finished. A progress"
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "material product choice, information you cannot find, or an action needing their authority."
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "4. **Ask once, at the end.** Finish with:"
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "5. **Ask as choices, not as a list.** Put every parked question to the user as a real question the"
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "the answers keeps going; start it before asking when the question tool waits for the answer."
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "- Approval-required actions stay approval-required: sending messages, publishing, purchases,"
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "marks as needing approval. Prepare them fully and list them at the end instead of doing them."
+    },
+    {
+      "path": ".agents/skills/draft-devlog/SKILL.md",
+      "text": "## Authority"
+    },
+    {
+      "path": ".agents/skills/draft-devlog/SKILL.md",
+      "text": "- The token authorizes MCP authentication only. It does not authorize publication or modification"
+    },
+    {
+      "path": ".agents/skills/draft-devlog/SKILL.md",
+      "text": "- If preflight returns HTTP `401` or MCP `-32001`, stop and ask the user for a new temporary token."
+    },
+    {
+      "path": ".agents/skills/draft-devlog/SKILL.md",
+      "text": "state. Never report the token or an Authorization header."
+    },
+    {
+      "path": ".agents/skills/draft-devlog/SKILL.md",
+      "text": "- Missing token: ask the user before network access."
+    },
+    {
+      "path": ".agents/skills/draft-devlog/SKILL.md",
+      "text": "- Expired, revoked, or invalid token: ask for a new token; the server intentionally returns the"
+    },
+    {
+      "path": ".agents/skills/draft-devlog/SKILL.md",
+      "text": "- Slug collision: do not overwrite. Ask whether to update the existing slug or create another."
+    },
+    {
+      "path": ".agents/skills/draft-devlog/SKILL.md",
+      "text": "- Mutation completed but read-back authorization expired: preserve the token-free mutation receipt,"
+    },
+    {
+      "path": ".agents/skills/draft-devlog/SKILL.md",
+      "text": "ask for a new token, and resume verification only."
+    },
+    {
+      "path": ".agents/skills/update-summary/SKILL.md",
+      "text": "5. Measure the exact final Unicode character count after normalizing line endings to `\\n` and trimming outer whitespace, as the delivery tool does. If it is at most 2,000 characters, do not summarize, shorten, or rephrase it because of length. If it exceeds 2,000, automatically revise and recount until it fits; never stop just to ask the maintainer how to handle the limit. Remove repetition and internal detail first, shorten overlapping examples next, and combine child bullets only when their meaning stays clear. Preserve the title, every distinct user-facing change, feature classification and core technical names, verified numbers, material costs, user choices, and compatibility or safety limits. Never truncate text mechanically, hide a feature, drop a warning, split the payload, or weaken factual accuracy to fit."
+    },
+    {
+      "path": ".agents/skills/update-summary/SKILL.md",
+      "text": "8. Before stable approval, that path may hold review or wording-approved copy. State its unissued status in the accompanying response or project state, outside the sendable payload. Wording approval never authorizes release or delivery; do not describe unverified work as released."
+    },
+    {
+      "path": ".agents/skills/update-summary/SKILL.md",
+      "text": "9. Save the exact copy's byte digest in `docs/releases/<current>.subscriber.ko.sha256` as `sha256:<digest> <current>.subscriber.ko.md`. Submit both files through the normal reviewed develop-to-protected-main PR. That reviewed PR is subscriber-copy approval; no per-release GitHub secret registration is required."
+    },
+    {
+      "path": ".agents/skills/update-summary/SKILL.md",
+      "text": "10. Delivery requires the version-independent `release-publication` environment variable `AIGENT_HIVE_SUBSCRIBER_APPROVAL` to equal `main-pr`. Any other value or absence blocks delivery. Configure it once; do not change GitHub settings for each release. The old per-release digest secret can be deleted. Delivery reads the notice and its matching one-line digest only from the released source commit, without rewriting either file. Changed copy requires another reviewed PR and a new release source; recovery sends only the original released copy. PR review does not itself publish or send messages."
+    },
+    {
+      "path": ".agents/skills/update-summary/SKILL.md",
+      "text": "11. For an explicitly approved correction, keep normal recovery unchanged. Bind the old published"
+    },
+    {
+      "path": ".agents/skills/update-summary/SKILL.md",
+      "text": "## Approved reference (required)"
+    },
+    {
+      "path": ".agents/skills/update-summary/SKILL.md",
+      "text": "Also read the [maintainer-approved 0.10.0 example](../../../docs/releases/0.10.0.subscriber.ko.md),"
+    },
+    {
+      "path": ".agents/skills/update-summary/SKILL.md",
+      "text": "approved on 2026-09-01, for feature positioning and core technical names. Do not copy its"
+    },
+    {
+      "path": ".agents/skills/update-summary/SKILL.md",
+      "text": "new release claim. Preserve this approved example unless the maintainer explicitly revises it."
+    },
+    {
+      "path": ".agents/skills/update-summary/SKILL.md",
+      "text": "The stable delivery tool checks this exact file against its sibling approval digest before sending"
+    },
+    {
+      "path": ".agents/skills/update-summary/SKILL.md",
+      "text": "and engineering detail first. Keep the existing title, approval digest and reviewed-PR delivery"
+    },
+    {
+      "path": ".agents/skills/update-summary/SKILL.md",
+      "text": "treat a wording change as release/delivery authority."
+    }
+  ]
+}

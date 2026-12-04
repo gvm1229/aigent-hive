@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check active Agent directive ownership, size budgets, and projection parity."""
+"""Check active Agent directive ownership, size budgets, approval mentions and projection parity."""
 
 from __future__ import annotations
 
@@ -26,6 +26,70 @@ ROUTER_TARGETS = (
     ".agents/directives/07-installed-usage-guard.md",
     ".agents/directives/08-human-documentation-style.md",
 )
+
+
+# Words that mark a line deciding whether an action needs the user's approval or a question.
+# The check cannot judge a contradiction; it forces every such line to be reviewed together.
+APPROVAL_WORDS = re.compile(
+    r"approv|authori|without asking|\bask(?:s|ed|ing)?\b|승인|묻지|묻고", re.IGNORECASE
+)
+APPROVAL_MENTIONS = ".agents/directives/approval-mentions.json"
+
+
+def approval_mention_lines(root: Path) -> list[dict[str, str]]:
+    """Return every source directive or Skill line that mentions approval or asking."""
+    paths = [
+        root / "AGENTS.md",
+        *sorted((root / ".agents/directives").rglob("*.md")),
+        *sorted((root / ".agents/skills").rglob("SKILL.md")),
+    ]
+    lines: list[dict[str, str]] = []
+    for path in paths:
+        if not path.is_file():
+            continue
+        relative = path.relative_to(root).as_posix()
+        for raw in path.read_text(encoding="utf-8").splitlines():
+            if APPROVAL_WORDS.search(raw):
+                lines.append({"path": relative, "text": " ".join(raw.split())})
+    return lines
+
+
+def check_approval_mentions(root: Path) -> list[dict[str, object]]:
+    """Fail when approval-mention lines differ from the reviewed list."""
+    try:
+        data = json.loads((root / APPROVAL_MENTIONS).read_text(encoding="utf-8"))
+        if data.get("schema_version") != 1 or not isinstance(data.get("lines"), list):
+            raise ValueError("invalid approval mention list")
+        expected = [(item["path"], item["text"]) for item in data["lines"]]
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+        return [{"code": "invalid-approval-mentions", "reason": str(error)}]
+    actual = [(item["path"], item["text"]) for item in approval_mention_lines(root)]
+    remaining = list(expected)
+    added = []
+    for item in actual:
+        if item in remaining:
+            remaining.remove(item)
+        else:
+            added.append(item)
+    if not added and not remaining:
+        return []
+    return [{
+        "code": "approval-mention-drift",
+        "added": [{"path": path, "text": text} for path, text in added],
+        "removed": [{"path": path, "text": text} for path, text in remaining],
+        "fix": "review every listed approval line together, then run "
+               "scripts/check-agent-directives.py --update-approval-mentions",
+    }]
+
+
+def write_approval_mentions(root: Path) -> None:
+    data = {
+        "schema_version": 1,
+        "purpose": "Reviewed approval/asking lines; see .agents/directives/references/rule-writing.md",
+        "lines": approval_mention_lines(root),
+    }
+    with (root / APPROVAL_MENTIONS).open("w", encoding="utf-8", newline="\n") as stream:
+        stream.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
 
 
 def normalized_bullets(path: Path) -> list[str]:
@@ -150,6 +214,7 @@ def run() -> dict[str, object]:
         failures.append({"code": "source-directive-budget", "actual": source_bytes})
     read_sets, read_failures = check_read_budgets(ROOT)
     failures.extend(read_failures)
+    failures.extend(check_approval_mentions(ROOT))
     reference_bytes = sum(path.stat().st_size for path in
                           (ROOT / ".agents/directives/references").rglob("*.md"))
     metrics.update(source_reference_bytes=reference_bytes,
@@ -198,7 +263,11 @@ def run() -> dict[str, object]:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", choices=("json",), default="json")
-    parser.parse_args()
+    parser.add_argument("--update-approval-mentions", action="store_true",
+                        help="rewrite the reviewed approval-mention list from current lines")
+    args = parser.parse_args()
+    if args.update_approval_mentions:
+        write_approval_mentions(ROOT)
     result = run()
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 1 if result["failure_count"] else 0

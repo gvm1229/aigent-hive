@@ -10,6 +10,7 @@ Within the user's authority:
 - Match existing style. Do not polish adjacent code/comments/formatting, refactor unbroken code
   or delete unrelated dead code; mention that code instead. Remove only orphans your changes
   created (imports, variables, functions); leave pre-existing dead code unless asked.
+- Before editing any directive or rule, follow [rule writing](references/rule-writing.md).
 - Every changed line must serve this request. Documentation simplification follows 04's
   current-truth preservation procedure; this directive grants no knowledge deletion authority.
 - Define success criteria and verify reproducibly. Material multi-step work uses the saved plan.
