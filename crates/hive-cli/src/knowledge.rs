@@ -3,6 +3,7 @@ mod remember;
 pub(crate) mod semantic_graph;
 use remember::run_remember;
 mod lifetime;
+mod optimize;
 mod prompt_context;
 mod retrieve;
 mod rule_reminder;
@@ -87,6 +88,7 @@ USAGE:
     hive knowledge retrieve --user-root <dir> --target <current-dir> (--request <request.json>|--query <text> [--scope <scope>] [--top-k <1..100>] [--byte-budget <bytes>] [--expansions \"<term,term>\"]) [--mode fts|semantic] [--authorization-id <id> --authorization-token <token> --capabilities <json> --usage <json>] [--output json]
     hive knowledge prompt-context --stdin-json
     hive knowledge rule-reminder --stdin-json
+    hive knowledge optimize plan --user-root <dir> [--target <dir>] [--as-of <YYYY-MM-DD>] [--output json]   (dates before the day before --as-of count as passed)
     hive knowledge subjects list --user-root <dir> [--collection user-root] [--output json]
     hive knowledge subjects preview --user-root <dir> [--collection user-root] [--limit <0..1000>] [--offset <n>] [--output json]
     hive knowledge subjects apply --user-root <dir> --review <review.json> --confirm-subject-assignment yes [--output json]
@@ -273,6 +275,8 @@ pub(crate) fn run_knowledge(arguments: &[String]) -> ExitCode {
                 .unwrap_or_else(|error| failure("RetrieveKnowledge", &error)),
             Some("subjects") => run_subjects(&arguments[1..])
                 .unwrap_or_else(|error| failure("KnowledgeSubjects", &error)),
+            Some("optimize") => optimize::run_optimize(&arguments[1..])
+                .unwrap_or_else(|error| failure("PlanKnowledgeOptimization", &error)),
             #[cfg(feature = "notion-preview")]
             Some("notion") => run_notion(&arguments[1..])
                 .unwrap_or_else(|error| failure("NotionKnowledge", &error)),
@@ -6725,6 +6729,105 @@ mod tests {
         assert!(error
             .to_string()
             .contains("ask the user which one to unpin"));
+    }
+
+    fn tree_digest(root: &Path) -> Vec<(String, Vec<u8>)> {
+        let mut files = Vec::new();
+        let mut stack = vec![root.join(".hive/knowledge")];
+        while let Some(folder) = stack.pop() {
+            for entry in std::fs::read_dir(folder)
+                .expect("read dir")
+                .filter_map(Result::ok)
+            {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else {
+                    files.push((
+                        path.to_string_lossy().into_owned(),
+                        std::fs::read(&path).expect("read"),
+                    ));
+                }
+            }
+        }
+        files.sort();
+        files
+    }
+
+    #[test]
+    fn optimize_plan_reports_without_changing_canonical_knowledge() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        run_remember(&statement(
+            root,
+            "Use Pretendard for Korean text.",
+            "font-a",
+            "design/font",
+            &[],
+        ))
+        .expect("a");
+        run_remember(&statement(
+            root,
+            "use pretendard for korean text",
+            "font-b",
+            "design/font-b",
+            &[],
+        ))
+        .expect("b");
+        let before = tree_digest(root);
+        let result = optimize::run_optimize(&[
+            "plan".to_owned(),
+            "--user-root".to_owned(),
+            root.to_string_lossy().into_owned(),
+            "--as-of".to_owned(),
+            "2026-12-04".to_owned(),
+        ])
+        .expect("plan");
+        assert_eq!(result.code, "hive.knowledge-optimize-planned");
+        let data = result.data.expect("data");
+        assert_eq!(data["plan"]["counts"]["exact-duplicate"], 1);
+        assert_eq!(data["changed"], false);
+        assert_eq!(
+            tree_digest(root),
+            before,
+            "canonical knowledge bytes unchanged"
+        );
+        // An uninitialized user root gets an empty plan and stays untouched.
+        let fresh = temp_root();
+        write_user_setup(fresh.path(), true);
+        let files = |root: &Path| {
+            let mut names = Vec::new();
+            let mut stack = vec![root.to_path_buf()];
+            while let Some(folder) = stack.pop() {
+                for entry in std::fs::read_dir(folder)
+                    .expect("dir")
+                    .filter_map(Result::ok)
+                {
+                    if entry.path().is_dir() {
+                        stack.push(entry.path());
+                    } else {
+                        names.push((entry.path(), std::fs::read(entry.path()).expect("read")));
+                    }
+                }
+            }
+            names.sort();
+            names
+        };
+        let untouched = files(fresh.path());
+        let empty = optimize::run_optimize(&[
+            "plan".to_owned(),
+            "--user-root".to_owned(),
+            fresh.path().to_string_lossy().into_owned(),
+        ])
+        .expect("empty plan");
+        assert_eq!(empty.data.expect("data")["initialized"], false);
+        assert_eq!(
+            files(fresh.path()),
+            untouched,
+            "the whole user root is unchanged"
+        );
     }
 
     #[test]

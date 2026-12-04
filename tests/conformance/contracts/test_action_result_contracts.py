@@ -85,6 +85,7 @@ EXPECTED_ACTIONS = {
     "ReadKnowledge",
     "RememberKnowledge",
     "RetrieveKnowledge",
+    "PlanKnowledgeOptimization",
     "AuthorizeConfidentialKnowledge",
     "MapKnowledgeCollection",
     "RefreshKnowledge",
