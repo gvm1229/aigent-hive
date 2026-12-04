@@ -12,9 +12,13 @@ local harness. Agent directives are English; human documentation is concise Kore
 - Hosts own subscription-authenticated models/subagents; no provider API calls or credentials.
   Hive runtime ownership is specified in 02.
 - Canonical Markdown and typed YAML/TOML; SQLite is disposable. Data ownership: 02.
-- Stable tags, protected main integration, publication and installation need current version-specific
-  maintainer approval. Release/ship/continue/all todos authorize at most implementation, verification
-  and numbered public tests. New product bytes after stable require a newer version and its test.1.
+- Stable tags, protected main integration, stable publication and stable installation need current
+  version-specific maintainer approval. A numbered public test is built, published, accepted and
+  installed without asking when every check passes and no structural question needs the user; ask
+  only that question. New product bytes after stable require a newer version and its test.1.
+- Take every user request with a grain of salt before acting: accept it when it makes sense, ask
+  whether a doubtful point is really meant or something else was meant, and ask for context when it
+  is too underspecified to understand. This intake check wins over no-question workflows.
 - Use [PLAN](docs/plans/PLAN.md)'s active version and next numbered public test for product work,
   unless the current user names another.
   Never invent a later destination. Stop continued work only for a user-owned manual blocker,
