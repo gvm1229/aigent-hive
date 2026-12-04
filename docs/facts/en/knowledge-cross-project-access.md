@@ -11,7 +11,7 @@ aliases: ["Automatic knowledge promotion", "Cross-project knowledge"]
 sources:
   - "repo:crates/hive-cli/src/knowledge.rs#sha256:25ecf7c2898194b2151ab15a29b612944a413acb8c9aa08a1a999aaf98c0992a"
   - "repo:crates/hive-cli/src/knowledge/retrieve.rs#sha256:5230c44d7b22163f78d647ddee124eb5cd2953f84dbed3bf22413191d2ea8346"
-  - "repo:crates/hive-wiki/src/rag.rs#sha256:14de990198eb1467ebcd36d4f4a67656cddf3e9741dcbe5b8bd08b958e8889af"
+  - "repo:crates/hive-wiki/src/rag.rs#sha256:dcc48be70db03e83a1bc3b31da2d767bfd7f8a0dbc0d5c3945ab6695bb53257f"
   - "repo:crates/hive-wiki/src/store.rs#sha256:400d2cf8a30b3c2de8e6c111e7621773f5f63bbb204be5b6e8b9277e194e08ea"
   - "repo:crates/hive-wiki/src/store/freshness.rs#sha256:aaea806d5543632cf6ebf6c9faee349e6d67a97f9b8c8bd753bd0da9e02582b7"
   - "repo:harness/skills/knowledge-capture/references/scan.md#sha256:83063c0c0a97e81bd71170c1325df6a118d21e0659a806eecd6723912c1b26f0"
