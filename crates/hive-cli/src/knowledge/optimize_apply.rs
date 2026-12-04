@@ -1,0 +1,650 @@
+//! `hive knowledge optimize apply | adopt | restore` (OV170-076 S9).
+//!
+//! `apply` recomputes the plan with the same options and refuses when its digest differs from
+//! the one the caller reviewed. `safe` findings (an exact duplicate with the same labels, an
+//! ended temporary instruction) are applied at once. Reviewed decisions never touch the store:
+//! they become a draft copy that `adopt` commits after the user approves it (decision 7), so
+//! retrieval keeps using the original until then. Every commit writes a restore record first,
+//! and `restore` returns the exact original claim bytes. Pinned claims are protected: no plan or
+//! review file changes them. Claim text is data, never instructions.
+
+use super::optimize::{compute, PLAN_OPTIONS};
+use super::{
+    optional, parse_options, read_json_bounded, required, sha256_digest, success, KnowledgeResult,
+    Path, PathBuf, RagStore, WikiError,
+};
+use hive_wiki::optimize::Grade;
+use hive_wiki::rag::{claim_digest, is_retired, CanonicalClaim, ClaimDeprecation};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+
+const RESTORE_RELATIVE: &str = ".hive/backups/knowledge-optimize";
+const DRAFT_RELATIVE: &str = ".hive/state/knowledge-optimize/drafts";
+// A record costs about 2 KB per claim; this keeps it under the 4 MiB reader bound.
+const MAX_CHANGES: usize = 1000;
+
+/// `(original, replacement)` claim pairs of one commit.
+type Pairs = Vec<(CanonicalClaim, CanonicalClaim)>;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OptimizeReview {
+    schema_version: u32,
+    plan_digest: String,
+    actions: Vec<ReviewAction>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+enum ActionKind {
+    /// Keep one claim of a duplicate group; the others point at it.
+    Merge,
+    /// Keep the true side of a contradiction; the other is deprecated.
+    Replace,
+    /// Retire a claim without a replacement.
+    Deprecate,
+    /// The fact is still true: record the confirmation time.
+    Reconfirm,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewAction {
+    action: ActionKind,
+    #[serde(default)]
+    keep: Option<String>,
+    claim_ids: Vec<String>,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Decision {
+    action: ActionKind,
+    claim_id: String,
+    claim_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    keep: Option<String>,
+    reason: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Draft {
+    schema_version: u32,
+    #[serde(rename = "draft_id")]
+    id: String,
+    plan_digest: String,
+    decisions: Vec<Decision>,
+    originals: Vec<CanonicalClaim>,
+    proposed: Vec<CanonicalClaim>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RestoreRecord {
+    schema_version: u32,
+    operation_id: String,
+    originals: Vec<CanonicalClaim>,
+    applied: Vec<CanonicalClaim>,
+}
+
+fn is_pinned(claim: &CanonicalClaim) -> bool {
+    claim
+        .lifetime
+        .as_ref()
+        .is_some_and(|lifetime| lifetime.pinned)
+}
+
+fn deprecated(claim: &CanonicalClaim, reason: &str, replaced_by: Option<&str>) -> CanonicalClaim {
+    let mut next = claim.clone();
+    let mut lifetime = next.lifetime.take().unwrap_or_default();
+    lifetime.deprecated = Some(ClaimDeprecation {
+        at: super::lifetime::recorded_at(),
+        reason: reason.to_owned(),
+        replaced_by: replaced_by.map(str::to_owned),
+    });
+    next.lifetime = Some(lifetime);
+    next.digest = claim_digest(&next);
+    next
+}
+
+fn reconfirmed(claim: &CanonicalClaim, cutoff: &str) -> CanonicalClaim {
+    let mut next = claim.clone();
+    let mut lifetime = next.lifetime.take().unwrap_or_default();
+    lifetime.reconfirmed_at = Some(super::lifetime::recorded_at());
+    // A passed review date has been answered by this confirmation.
+    if lifetime
+        .review_after
+        .as_deref()
+        .is_some_and(|review| review < cutoff)
+    {
+        lifetime.review_after = None;
+    }
+    next.lifetime = Some(lifetime);
+    next.digest = claim_digest(&next);
+    next
+}
+
+fn short_id(label: &str, parts: &impl Serialize) -> Result<String, WikiError> {
+    let bytes =
+        serde_json::to_vec(&(label, parts)).map_err(|error| WikiError::Io(error.to_string()))?;
+    Ok(sha256_digest(&bytes)
+        .trim_start_matches("sha256:")
+        .chars()
+        .take(24)
+        .collect())
+}
+
+fn write_json(path: &Path, value: &impl Serialize, label: &str) -> Result<(), WikiError> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| WikiError::Io(format!("{label} has no parent")))?;
+    fs::create_dir_all(parent)
+        .map_err(|error| WikiError::Io(format!("cannot create {label} folder: {error}")))?;
+    let bytes =
+        serde_json::to_vec_pretty(value).map_err(|error| WikiError::Io(error.to_string()))?;
+    let temporary = path.with_extension("json.tmp");
+    fs::write(&temporary, bytes)
+        .map_err(|error| WikiError::Io(format!("cannot write {label}: {error}")))?;
+    fs::rename(&temporary, path)
+        .map_err(|error| WikiError::Io(format!("cannot publish {label}: {error}")))
+}
+
+/// Commit `(original, replacement)` pairs with a restore record written first, so an
+/// interrupted commit still has its exact originals.
+fn commit_with_record(
+    store: &RagStore,
+    user_root: &Path,
+    label: &str,
+    pairs: &[(CanonicalClaim, CanonicalClaim)],
+) -> Result<(String, Vec<String>, String), WikiError> {
+    let operation_id = short_id(
+        label,
+        &pairs
+            .iter()
+            .map(|(original, replacement)| {
+                (&original.claim_id, &original.digest, &replacement.lifetime)
+            })
+            .collect::<Vec<_>>(),
+    )?;
+    let record_path = user_root
+        .join(RESTORE_RELATIVE)
+        .join(format!("{operation_id}.json"));
+    write_json(
+        &record_path,
+        &RestoreRecord {
+            schema_version: 1,
+            operation_id: operation_id.clone(),
+            originals: pairs.iter().map(|(original, _)| original.clone()).collect(),
+            applied: pairs.iter().map(|(_, applied)| applied.clone()).collect(),
+        },
+        "optimize restore record",
+    )?;
+    let committed = match store.replace_active_claims(pairs) {
+        Ok(committed) => committed,
+        Err(error) => {
+            // Nothing was written, so the record restores nothing; drop it.
+            let _ = fs::remove_file(&record_path);
+            return Err(error);
+        }
+    };
+    let mut changed = committed.changed_paths.clone();
+    changed.push(format!("{RESTORE_RELATIVE}/{operation_id}.json"));
+    Ok((operation_id, changed, committed.manifest_digest))
+}
+
+fn restore_command(operation_id: &str) -> String {
+    format!("hive knowledge optimize restore --user-root <user-root> --operation {operation_id} --confirm-optimize-restore yes --output json")
+}
+
+/// Safe changes of the plan: exact duplicates with the same labels and ended temporary
+/// instructions. Pinned claims are skipped.
+fn safe_pairs(
+    plan: &hive_wiki::optimize::OptimizePlan,
+    by_id: &BTreeMap<&str, &CanonicalClaim>,
+) -> Vec<(CanonicalClaim, CanonicalClaim)> {
+    let mut pairs = Vec::new();
+    let mut seen = BTreeSet::new();
+    for finding in plan
+        .findings
+        .iter()
+        .filter(|finding| finding.grade == Grade::Safe)
+    {
+        let targets: Vec<(&str, Option<&str>)> = match finding.kind.as_str() {
+            "exact-duplicate" => finding.claim_ids[1..]
+                .iter()
+                .map(|id| (id.as_str(), Some(finding.claim_ids[0].as_str())))
+                .collect(),
+            "ended-temporary" => finding
+                .claim_ids
+                .iter()
+                .map(|id| (id.as_str(), None))
+                .collect(),
+            _ => Vec::new(),
+        };
+        for (id, kept) in targets {
+            let Some(claim) = by_id.get(id) else { continue };
+            if is_pinned(claim) || !seen.insert(id.to_owned()) {
+                continue;
+            }
+            let reason = match kept {
+                Some(kept) => format!("exact duplicate of {kept}"),
+                None => finding.detail.clone(),
+            };
+            pairs.push(((*claim).clone(), deprecated(claim, &reason, kept)));
+        }
+    }
+    pairs
+}
+
+#[allow(clippy::too_many_lines)]
+fn review_pairs(
+    review: &OptimizeReview,
+    plan: &hive_wiki::optimize::OptimizePlan,
+    by_id: &BTreeMap<&str, &CanonicalClaim>,
+    taken: &BTreeSet<String>,
+) -> Result<(Vec<Decision>, Pairs), WikiError> {
+    let in_plan = plan
+        .findings
+        .iter()
+        .flat_map(|finding| finding.claim_ids.iter().map(String::as_str))
+        .collect::<BTreeSet<_>>();
+    let cutoff = super::lifetime::day_before(&plan.as_of);
+    let active = |id: &str| -> Result<&CanonicalClaim, WikiError> {
+        let claim = by_id
+            .get(id)
+            .copied()
+            .filter(|claim| !is_retired(claim))
+            .ok_or_else(|| WikiError::InvalidInput(format!("claim `{id}` is not active")))?;
+        if !in_plan.contains(id) {
+            return Err(WikiError::InvalidInput(format!(
+                "claim `{id}` is not in the reviewed plan"
+            )));
+        }
+        if taken.contains(id) {
+            return Err(WikiError::InvalidInput(format!(
+                "claim `{id}` is already handled by the safe step"
+            )));
+        }
+        Ok(claim)
+    };
+    let mut decisions = Vec::new();
+    let mut pairs = Vec::new();
+    let mut seen = BTreeSet::new();
+    for action in &review.actions {
+        let reason = action.reason.as_deref().map_or("", str::trim);
+        let keep = match (action.action, action.keep.as_deref()) {
+            (ActionKind::Merge | ActionKind::Replace, Some(keep)) => {
+                active(keep)?;
+                Some(keep)
+            }
+            (ActionKind::Merge | ActionKind::Replace, None) => {
+                return Err(WikiError::InvalidInput(
+                    "merge and replace name the claim to keep in `keep`".to_owned(),
+                ))
+            }
+            (_, Some(_)) => {
+                return Err(WikiError::InvalidInput(
+                    "only merge and replace take `keep`".to_owned(),
+                ))
+            }
+            (_, None) => None,
+        };
+        if action.action != ActionKind::Reconfirm && reason.is_empty() {
+            return Err(WikiError::InvalidInput(
+                "merge, replace and deprecate need a `reason`".to_owned(),
+            ));
+        }
+        if action.claim_ids.is_empty()
+            || (action.action == ActionKind::Replace && action.claim_ids.len() != 1)
+        {
+            return Err(WikiError::InvalidInput(
+                "each action names claims in `claim_ids`; replace names exactly one".to_owned(),
+            ));
+        }
+        for id in &action.claim_ids {
+            let claim = active(id)?;
+            if Some(id.as_str()) == keep {
+                return Err(WikiError::InvalidInput(format!(
+                    "claim `{id}` cannot be both kept and changed"
+                )));
+            }
+            if is_pinned(claim) {
+                return Err(WikiError::InvalidInput(format!(
+                    "claim `{id}` is pinned and protected; unpin it first if the user agrees"
+                )));
+            }
+            if !seen.insert(id.clone()) {
+                return Err(WikiError::InvalidInput(format!(
+                    "claim `{id}` appears in more than one action"
+                )));
+            }
+            let replacement = if action.action == ActionKind::Reconfirm {
+                reconfirmed(claim, &cutoff)
+            } else {
+                deprecated(claim, reason, keep)
+            };
+            decisions.push(Decision {
+                action: action.action,
+                claim_id: id.clone(),
+                claim_key: claim.claim_key.clone(),
+                keep: keep.map(str::to_owned),
+                reason: if reason.is_empty() {
+                    "still true".to_owned()
+                } else {
+                    reason.to_owned()
+                },
+            });
+            pairs.push((claim.clone(), replacement));
+        }
+    }
+    if let Some(keep) = review
+        .actions
+        .iter()
+        .filter_map(|action| action.keep.as_deref())
+        .find(|keep| seen.contains(*keep))
+    {
+        return Err(WikiError::InvalidInput(format!(
+            "claim `{keep}` is kept by one action and changed by another"
+        )));
+    }
+    Ok((decisions, pairs))
+}
+
+/// `optimize apply`: safe changes at once, reviewed decisions as a draft copy.
+#[allow(clippy::too_many_lines)]
+pub(super) fn apply(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
+    let allowed = PLAN_OPTIONS
+        .iter()
+        .copied()
+        .chain(["--plan-digest", "--review"])
+        .collect::<Vec<_>>();
+    let options = parse_options(arguments, &allowed)?;
+    let expected = required(&options, "--plan-digest")?;
+    let review = optional(&options, "--review")
+        .map(|path| read_json_bounded::<OptimizeReview>(Path::new(path), "optimize review"))
+        .transpose()?;
+    let plan_options = options
+        .iter()
+        .copied()
+        .filter(|(name, _)| PLAN_OPTIONS.contains(name))
+        .collect::<Vec<_>>();
+    let computed = compute(&plan_options)?;
+    let Some(store) = computed.store.as_ref() else {
+        return Err(WikiError::InvalidInput(
+            "the knowledge store is not initialized; there is nothing to apply".to_owned(),
+        ));
+    };
+    if computed.digest != expected {
+        return Err(WikiError::Conflict(
+            "knowledge or inputs changed since the plan; run optimize plan again with the same options".to_owned(),
+        ));
+    }
+    if let Some(review) = &review {
+        if review.schema_version != 1 || review.plan_digest != computed.digest {
+            return Err(WikiError::InvalidInput(
+                "optimize review needs schema_version 1 and the same plan_digest".to_owned(),
+            ));
+        }
+        if review.actions.is_empty() || review.actions.len() > MAX_CHANGES {
+            return Err(WikiError::InvalidInput(format!(
+                "optimize review takes 1 through {MAX_CHANGES} actions"
+            )));
+        }
+    }
+    let by_id = computed
+        .claims
+        .iter()
+        .map(|claim| (claim.claim_id.as_str(), claim))
+        .collect::<BTreeMap<_, _>>();
+    let safe = safe_pairs(&computed.plan, &by_id);
+    let taken = safe
+        .iter()
+        .map(|(original, _)| original.claim_id.clone())
+        .chain(safe.iter().filter_map(|(_, applied)| {
+            applied
+                .lifetime
+                .as_ref()
+                .and_then(|lifetime| lifetime.deprecated.as_ref())
+                .and_then(|deprecation| deprecation.replaced_by.clone())
+        }))
+        .collect::<BTreeSet<_>>();
+    // Validate the review before anything is written.
+    let reviewed = review
+        .as_ref()
+        .map(|review| review_pairs(review, &computed.plan, &by_id, &taken))
+        .transpose()?;
+    if safe.len() > MAX_CHANGES {
+        return Err(WikiError::InvalidInput(format!(
+            "more than {MAX_CHANGES} safe changes; apply them in smaller plans"
+        )));
+    }
+    let user_root = &computed.user_root;
+    let mut changed_paths = Vec::new();
+    let mut manifest = computed.digest.clone();
+    let mut safe_report = json!({"applied": 0});
+    if !safe.is_empty() {
+        let (operation_id, changed, digest) =
+            commit_with_record(store, user_root, "optimize-safe-v1", &safe)?;
+        changed_paths.extend(changed);
+        manifest = digest;
+        safe_report = json!({
+            "applied": safe.len(),
+            "operation_id": operation_id,
+            "claim_ids": safe.iter().map(|(original, _)| &original.claim_id).collect::<Vec<_>>(),
+            "restore": restore_command(&operation_id),
+        });
+    }
+    let mut draft_report = Value::Null;
+    if let Some((decisions, pairs)) = reviewed {
+        let draft_id = short_id(
+            "optimize-draft-v1",
+            &(
+                &computed.digest,
+                pairs
+                    .iter()
+                    .map(|(original, proposed)| (&original.claim_id, &proposed.lifetime))
+                    .collect::<Vec<_>>(),
+            ),
+        )?;
+        let path = user_root
+            .join(DRAFT_RELATIVE)
+            .join(format!("{draft_id}.json"));
+        let table = decisions
+            .iter()
+            .map(|decision| {
+                json!({
+                    "action": decision.action,
+                    "claim_id": decision.claim_id,
+                    "claim_key": decision.claim_key,
+                    "keep": decision.keep,
+                    "reason": decision.reason,
+                    "fact": by_id[decision.claim_id.as_str()].normalized_fact,
+                })
+            })
+            .collect::<Vec<_>>();
+        write_json(
+            &path,
+            &Draft {
+                schema_version: 1,
+                id: draft_id.clone(),
+                plan_digest: computed.digest.clone(),
+                decisions,
+                originals: pairs.iter().map(|(original, _)| original.clone()).collect(),
+                proposed: pairs.iter().map(|(_, proposed)| proposed.clone()).collect(),
+            },
+            "optimize draft",
+        )?;
+        changed_paths.push(format!("{DRAFT_RELATIVE}/{draft_id}.json"));
+        draft_report = json!({
+            "draft_id": draft_id,
+            "decisions": table,
+            "untrusted_content": true,
+            "adopt": format!("hive knowledge optimize adopt --user-root <user-root> --draft {draft_id} --confirm-optimize-adopt yes --output json"),
+        });
+    }
+    Ok(success(
+        "ApplyKnowledgeOptimization",
+        "hive.knowledge-optimize-applied",
+        if draft_report.is_null() {
+            "safe changes were applied with a restore record"
+        } else {
+            "safe changes were applied; reviewed decisions wait in a draft copy until the user approves adopting it"
+        },
+        changed_paths,
+        ".hive/knowledge",
+        &manifest,
+        json!({"safe": safe_report, "draft": draft_report}),
+    ))
+}
+
+fn checked_id(value: &str, name: &str) -> Result<(), WikiError> {
+    if value.len() == 24 && value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        Ok(())
+    } else {
+        Err(WikiError::InvalidInput(format!(
+            "{name} must be a 24-character id"
+        )))
+    }
+}
+
+fn open_store(user_root: &Path) -> Result<(RagStore, Vec<CanonicalClaim>), WikiError> {
+    super::require_shared_wiki_enabled(user_root)?;
+    let store = RagStore::open(user_root)?;
+    // Adopt and restore follow an apply, so the store exists; it is never initialized here.
+    store.load_registry()?;
+    let claims = store.load_canonical_snapshot(1)?.claims;
+    Ok((store, claims))
+}
+
+/// `optimize adopt`: commit an approved draft copy.
+pub(super) fn adopt(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
+    let options = parse_options(
+        arguments,
+        &["--user-root", "--draft", "--confirm-optimize-adopt"],
+    )?;
+    if optional(&options, "--confirm-optimize-adopt") != Some("yes") {
+        return Err(WikiError::InvalidInput(
+            "adopting a draft requires --confirm-optimize-adopt yes after the user approved it"
+                .to_owned(),
+        ));
+    }
+    let user_root = PathBuf::from(required(&options, "--user-root")?);
+    let draft_id = required(&options, "--draft")?;
+    checked_id(draft_id, "--draft")?;
+    let path = user_root
+        .join(DRAFT_RELATIVE)
+        .join(format!("{draft_id}.json"));
+    let draft = read_json_bounded::<Draft>(&path, "optimize draft")?;
+    if draft.schema_version != 1
+        || draft.id != draft_id
+        || draft.originals.len() != draft.proposed.len()
+        || draft.originals.is_empty()
+    {
+        return Err(WikiError::InvalidInput(
+            "optimize draft is malformed".to_owned(),
+        ));
+    }
+    let (store, claims) = open_store(&user_root)?;
+    let current = claims
+        .iter()
+        .map(|claim| (claim.claim_id.as_str(), claim))
+        .collect::<BTreeMap<_, _>>();
+    for original in &draft.originals {
+        if current.get(original.claim_id.as_str()) != Some(&original) {
+            return Err(WikiError::Conflict(format!(
+                "claim `{}` changed after the draft was made; plan and review again",
+                original.claim_id
+            )));
+        }
+        if is_pinned(original) {
+            return Err(WikiError::InvalidInput(format!(
+                "claim `{}` is pinned and protected",
+                original.claim_id
+            )));
+        }
+    }
+    let pairs = draft
+        .originals
+        .iter()
+        .cloned()
+        .zip(draft.proposed.iter().cloned())
+        .collect::<Vec<_>>();
+    let (operation_id, mut changed, manifest) =
+        commit_with_record(&store, &user_root, "optimize-adopt-v1", &pairs)?;
+    let adopted = path.with_extension("adopted.json");
+    fs::rename(&path, &adopted)
+        .map_err(|error| WikiError::Io(format!("cannot retire optimize draft: {error}")))?;
+    changed.push(format!("{DRAFT_RELATIVE}/{draft_id}.adopted.json"));
+    Ok(success(
+        "AdoptKnowledgeOptimization",
+        "hive.knowledge-optimize-adopted",
+        "the approved draft copy was committed with a restore record",
+        changed,
+        ".hive/knowledge",
+        &manifest,
+        json!({"draft_id": draft_id, "operation_id": operation_id, "changed_claims": pairs.len(),
+               "restore": restore_command(&operation_id)}),
+    ))
+}
+
+/// `optimize restore`: return claims to their exact bytes before an apply or adopt.
+pub(super) fn restore(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
+    let options = parse_options(
+        arguments,
+        &["--user-root", "--operation", "--confirm-optimize-restore"],
+    )?;
+    if optional(&options, "--confirm-optimize-restore") != Some("yes") {
+        return Err(WikiError::InvalidInput(
+            "optimize restore requires --confirm-optimize-restore yes".to_owned(),
+        ));
+    }
+    let user_root = PathBuf::from(required(&options, "--user-root")?);
+    let operation = required(&options, "--operation")?;
+    checked_id(operation, "--operation")?;
+    let record_path = user_root
+        .join(RESTORE_RELATIVE)
+        .join(format!("{operation}.json"));
+    let record = read_json_bounded::<RestoreRecord>(&record_path, "optimize restore record")?;
+    if record.schema_version != 1
+        || record.operation_id != operation
+        || record.originals.len() != record.applied.len()
+    {
+        return Err(WikiError::InvalidInput(
+            "optimize restore record is malformed".to_owned(),
+        ));
+    }
+    let (store, claims) = open_store(&user_root)?;
+    let current = claims
+        .iter()
+        .map(|claim| (claim.claim_id.as_str(), claim))
+        .collect::<BTreeMap<_, _>>();
+    // Claims changed since (for example recorded again) are skipped and reported; every
+    // unchanged claim returns to its exact original bytes.
+    let mut pairs = Vec::new();
+    let mut drifted = Vec::new();
+    for (applied, original) in record.applied.iter().zip(&record.originals) {
+        if current.get(applied.claim_id.as_str()) == Some(&applied) {
+            pairs.push((applied.clone(), original.clone()));
+        } else {
+            drifted.push(applied.claim_id.clone());
+        }
+    }
+    let committed = store.replace_active_claims(&pairs)?;
+    fs::rename(&record_path, record_path.with_extension("restored.json")).map_err(|error| {
+        WikiError::Io(format!("cannot retire optimize restore record: {error}"))
+    })?;
+    Ok(success(
+        "RestoreKnowledgeOptimization",
+        "hive.knowledge-optimize-restored",
+        "claims returned to their exact canonical bytes before the optimization",
+        committed.changed_paths.clone(),
+        ".hive/knowledge",
+        &committed.manifest_digest,
+        json!({"operation_id": operation, "restored": pairs.len(), "skipped_changed": drifted}),
+    ))
+}

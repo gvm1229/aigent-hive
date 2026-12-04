@@ -86,6 +86,11 @@ pub struct Finding {
     pub detail: String,
 }
 
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_zero(value: &usize) -> bool {
+    *value == 0
+}
+
 /// Store size numbers.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -96,6 +101,9 @@ pub struct Volume {
     pub active_fact_bytes: usize,
     /// Superseded claims kept for history.
     pub superseded_claims: usize,
+    /// Deprecated claims kept for history (S9).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub deprecated_claims: usize,
     /// Active claims without a subject.
     pub unsubjected_claims: usize,
 }
@@ -123,7 +131,7 @@ pub struct OptimizePlan {
 fn active(claims: &[CanonicalClaim]) -> Vec<&CanonicalClaim> {
     claims
         .iter()
-        .filter(|claim| claim.status != AssertionStatus::Superseded)
+        .filter(|claim| !crate::rag::is_retired(claim))
         .collect()
 }
 
@@ -534,7 +542,16 @@ pub fn optimize_plan(claims: &[CanonicalClaim], context: &PlanContext) -> Optimi
         volume: Volume {
             active_claims: live.len(),
             active_fact_bytes: live.iter().map(|claim| claim.normalized_fact.len()).sum(),
-            superseded_claims: claims.len() - live.len(),
+            superseded_claims: claims
+                .iter()
+                .filter(|claim| claim.status == AssertionStatus::Superseded)
+                .count(),
+            deprecated_claims: claims.len()
+                - live.len()
+                - claims
+                    .iter()
+                    .filter(|claim| claim.status == AssertionStatus::Superseded)
+                    .count(),
             unsubjected_claims: live.iter().filter(|claim| claim.subject.is_none()).count(),
         },
         findings,

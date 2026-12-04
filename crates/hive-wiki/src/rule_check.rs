@@ -5,7 +5,7 @@
 //! suggested edit location only; host memory findings carry file name and line, never text.
 
 use crate::optimize::{Finding, Grade};
-use crate::rag::{AssertionStatus, CanonicalClaim};
+use crate::rag::CanonicalClaim;
 use crate::rule_gate::OPPOSITE_OVERLAP_PERMILLE;
 use crate::rule_gate::{
     is_rule_record, overlap_permille, shared_meaningful_words, values_differ_pub,
@@ -305,7 +305,7 @@ pub fn rule_findings(
     let current = current_version.and_then(parse_version);
     let rules = claims
         .iter()
-        .filter(|claim| claim.status != AssertionStatus::Superseded)
+        .filter(|claim| !crate::rag::is_retired(claim))
         .filter(|claim| is_rule_record(claim.kind, &claim.normalized_fact))
         .collect::<Vec<_>>();
     let mut findings = Vec::new();

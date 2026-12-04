@@ -4,6 +4,7 @@ pub(crate) mod semantic_graph;
 use remember::run_remember;
 mod lifetime;
 mod optimize;
+mod optimize_apply;
 mod prompt_context;
 mod retrieve;
 mod rule_reminder;
@@ -89,6 +90,9 @@ USAGE:
     hive knowledge prompt-context --stdin-json
     hive knowledge rule-reminder --stdin-json
     hive knowledge optimize plan --user-root <dir> [--target <dir>] [--as-of <YYYY-MM-DD>] [--rules yes [--host-memory <dir>] [--current-version <x.y.z>]] [--output json]   (dates before the day before --as-of count as passed)
+    hive knowledge optimize apply <plan options> --plan-digest <digest> [--review <review.json>] [--output json]   (safe findings now; reviewed decisions become a draft)
+    hive knowledge optimize adopt --user-root <dir> --draft <id> --confirm-optimize-adopt yes [--output json]
+    hive knowledge optimize restore --user-root <dir> --operation <id> --confirm-optimize-restore yes [--output json]
     hive knowledge subjects list --user-root <dir> [--collection user-root] [--output json]
     hive knowledge subjects preview --user-root <dir> [--collection user-root] [--limit <0..1000>] [--offset <n>] [--output json]
     hive knowledge subjects apply --user-root <dir> --review <review.json> --confirm-subject-assignment yes [--output json]
@@ -6797,6 +6801,225 @@ mod tests {
         assert!(
             base(&["--host-memory", "x"]).is_err(),
             "memory needs --rules yes"
+        );
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn optimize_apply_drafts_reviewed_changes_adopts_and_restores_exact_bytes() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        let target = root.join("project");
+        std::fs::create_dir_all(&target).expect("target");
+        let remember = |fact: &str, key: &str, subject: &str, extra: &[&str]| {
+            run_remember(&statement(root, fact, key, subject, extra)).expect(key);
+        };
+        remember(
+            "Use Pretendard for Korean text.",
+            "font-a",
+            "design/font",
+            &[],
+        );
+        remember(
+            "use pretendard for korean text",
+            "font-b",
+            "design/font-b",
+            &[],
+        );
+        remember(
+            "Use the staging bucket for uploads until the migration ends.",
+            "bucket",
+            "infra/storage",
+            &["--expires-at", "2026-12-01"],
+        );
+        remember(
+            "Keep the release freeze notice at the top until the freeze ends.",
+            "freeze",
+            "release/freeze",
+            &["--expires-at", "2026-12-01", "--pin", "yes"],
+        );
+        let snapshot = |root: &Path| {
+            RagStore::open(root)
+                .expect("store")
+                .load_canonical_snapshot(1_000)
+                .expect("snapshot")
+                .claims
+        };
+        let by_key = |claims: &[CanonicalClaim], key: &str| {
+            claims
+                .iter()
+                .find(|claim| claim.claim_key == key && claim.status != AssertionStatus::Superseded)
+                .cloned()
+                .expect(key)
+        };
+        let base = || {
+            vec![
+                "--user-root".to_owned(),
+                root.to_string_lossy().into_owned(),
+                "--as-of".to_owned(),
+                "2026-12-04".to_owned(),
+            ]
+        };
+        let run = |verb: &str, extra: &[&str]| {
+            let mut arguments = vec![verb.to_owned()];
+            arguments.extend(base());
+            arguments.extend(extra.iter().map(|value| (*value).to_owned()));
+            optimize::run_optimize(&arguments)
+        };
+        let plan = run("plan", &[]).expect("plan").data.expect("data");
+        let digest = plan["plan_digest"].as_str().expect("digest").to_owned();
+        assert!(
+            run("apply", &["--plan-digest", "sha256:0"]).is_err(),
+            "a different plan digest is refused"
+        );
+        let before = snapshot(root);
+        let font_a = by_key(&before, "font-a");
+        let font_b = by_key(&before, "font-b");
+        let review = root.join("review.json");
+        std::fs::write(
+            &review,
+            serde_json::to_vec(&json!({
+                "schema_version": 1,
+                "plan_digest": digest,
+                "actions": [{"action": "merge", "keep": font_b.claim_id, "claim_ids": [font_a.claim_id], "reason": "same font rule"}]
+            }))
+            .expect("review json"),
+        )
+        .expect("review");
+        let applied = run(
+            "apply",
+            &[
+                "--plan-digest",
+                &digest,
+                "--review",
+                review.to_str().expect("path"),
+            ],
+        )
+        .expect("apply")
+        .data
+        .expect("data");
+        assert_eq!(
+            applied["safe"]["applied"], 1,
+            "only the unpinned ended instruction"
+        );
+        let after_apply = snapshot(root);
+        assert!(hive_wiki::rag::is_retired(&by_key(&after_apply, "bucket")));
+        assert!(
+            !hive_wiki::rag::is_retired(&by_key(&after_apply, "freeze")),
+            "a pinned claim is protected"
+        );
+        assert_eq!(
+            by_key(&after_apply, "font-a"),
+            font_a,
+            "a reviewed decision waits in the draft; the original stays in use"
+        );
+        assert_eq!(
+            after_apply.len(),
+            before.len(),
+            "deprecation creates no new claim"
+        );
+        // Returned or folded into a near duplicate: either way the claim takes part in retrieval.
+        let seen_ids = |claim_id: &str| {
+            let data = run_retrieve(&[
+                "--user-root".to_owned(),
+                root.to_string_lossy().into_owned(),
+                "--target".to_owned(),
+                target.to_string_lossy().into_owned(),
+                "--scope".to_owned(),
+                "auto".to_owned(),
+                "--query".to_owned(),
+                "pretendard korean text".to_owned(),
+                "--output".to_owned(),
+                "json".to_owned(),
+            ])
+            .expect("retrieve")
+            .data
+            .expect("data");
+            let hit = data["hits"]
+                .as_array()
+                .is_some_and(|hits| hits.iter().any(|hit| hit["item_id"] == claim_id));
+            let folded = data["collapsed_claim_ids"]
+                .as_array()
+                .is_some_and(|ids| ids.iter().any(|id| id == claim_id));
+            hit || folded
+        };
+        assert!(
+            seen_ids(&font_a.claim_id),
+            "before adopt the original is in use"
+        );
+        let draft = applied["draft"]["draft_id"]
+            .as_str()
+            .expect("draft")
+            .to_owned();
+        assert_eq!(applied["draft"]["untrusted_content"], true);
+        let adopt = |extra: &[&str]| {
+            let mut arguments = vec![
+                "adopt".to_owned(),
+                "--user-root".to_owned(),
+                root.to_string_lossy().into_owned(),
+                "--draft".to_owned(),
+                draft.clone(),
+            ];
+            arguments.extend(extra.iter().map(|value| (*value).to_owned()));
+            optimize::run_optimize(&arguments)
+        };
+        assert!(adopt(&[]).is_err(), "adopting needs explicit confirmation");
+        let adopted = adopt(&["--confirm-optimize-adopt", "yes"])
+            .expect("adopt")
+            .data
+            .expect("data");
+        let merged = by_key(&snapshot(root), "font-a");
+        let deprecation = merged
+            .lifetime
+            .as_ref()
+            .and_then(|lifetime| lifetime.deprecated.as_ref())
+            .expect("deprecated");
+        assert_eq!(
+            deprecation.replaced_by.as_deref(),
+            Some(font_b.claim_id.as_str())
+        );
+        assert_eq!(
+            merged.normalized_fact, font_a.normalized_fact,
+            "the fact stays"
+        );
+        assert!(
+            !seen_ids(&font_a.claim_id),
+            "deprecated facts are neither returned nor folded"
+        );
+        let operation = adopted["operation_id"]
+            .as_str()
+            .expect("operation")
+            .to_owned();
+        optimize::run_optimize(&[
+            "restore".to_owned(),
+            "--user-root".to_owned(),
+            root.to_string_lossy().into_owned(),
+            "--operation".to_owned(),
+            operation,
+            "--confirm-optimize-restore".to_owned(),
+            "yes".to_owned(),
+        ])
+        .expect("restore");
+        assert_eq!(
+            by_key(&snapshot(root), "font-a"),
+            font_a,
+            "restore returns the exact original claim"
+        );
+        assert!(
+            adopt(&["--confirm-optimize-adopt", "yes"]).is_err(),
+            "an adopted draft cannot be adopted twice"
+        );
+        remember(
+            "Use the staging bucket for uploads until the migration ends.",
+            "bucket",
+            "infra/storage",
+            &[],
+        );
+        assert!(
+            !hive_wiki::rag::is_retired(&by_key(&snapshot(root), "bucket")),
+            "recording a fact again lifts its deprecation"
         );
     }
 
