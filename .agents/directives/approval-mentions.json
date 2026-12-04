@@ -356,6 +356,22 @@
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "Accept the request as is when it makes sense. When a point is doubtful, ask whether the user really"
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "fully, ask for more context. Ask once, as choice questions, and start right away any part that does"
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "not depend on the answer. This check asks only about meaning: once the meaning is clear, never ask"
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "permission for an action that no instruction marks as needing approval."
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
       "text": "1. **Never stop midway to ask.** Work until every step you can finish alone is finished. A progress"
     },
     {
@@ -376,7 +392,11 @@
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "- Approval-required actions stay approval-required: sending messages, publishing, purchases,"
+      "text": "- Approval-required actions stay approval-required: sending messages, publishing (except what an"
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "instruction explicitly allows without asking, such as numbered test releases), purchases,"
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
