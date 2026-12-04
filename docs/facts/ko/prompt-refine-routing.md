@@ -9,6 +9,7 @@ summary: "명시적 프롬프트 작성과 일반 작업의 조사·계속 진�
 tags: [prompt, routing, skill]
 aliases: ["Prompt approval gate"]
 sources:
+  - "repo:crates/hive-cli/src/user_directives.rs#sha256:26340717077e1fcf0e8dd21b72428b491176a2d6255ce92467bd591b87403434"
   - "repo:crates/hive-projection/src/lib.rs#sha256:571ff96148ea34931d967c7d0de32e5200009f855e62ec3309c6b686c440db79"
   - "repo:harness/skills/prompt-refine/SKILL.md#sha256:bbd9a76fed57e1276aa94266709d79f656eafebc98e58723c5f8286b979399ed"
 links: [orchestration-ownership, skill-routing]
@@ -23,6 +24,6 @@ status: active
 프로젝트 검사·쓰기·기억 저장·실제 작업 실행 제외.
 실행 권한: 같은 요청의 명시적 실행 지시 또는 정확한 후속 승인.
 
-모호한 일반 작업: `RunWork`와 호스트 기본 경로 유지, 개선 제안만 선택적으로 표시.
+모호한 일반 작업: `RunWork`와 호스트 기본 경로 유지, Skill 자동 활성화 없음. 옛 개선 제안 대신 받을 때 확인(OV170-076 S20)으로 의심·불명확한 뜻만 질문.
 승인된 조사 지속, 실질적 사용자 선택·새 권한만 질문.
 `0.10.2` 지침 감사로 이전 자동 개선 선택 정책 대체. 프롬프트 분류 hook 추가 없음.

@@ -15,7 +15,7 @@ pub(crate) fn work_completion_block(language: UserDirectiveLanguage) -> &'static
 - Every release request defaults to implementation, verification, or a numbered public test. Stable tag, protected-branch integration, publication, and installation require current version-specific user approval.\n\
 - For every passed, failed, skipped, deferred, unverified, or unsupported result, state the scope, exact reason, actual host or platform execution, proven range, and unproven range.\n\
 - After a Hive write command, put its sub-function notice in the final response unchanged as Markdown, never inside a code block: paste the JSON `notice_markdown` value as is. With only the human output or `notice`, keep every word and use the same shape, each part separated by a blank line: a `---` line; for a sub-function, the call as a level-one heading (`# Apollon called`), then its role line as a quote (`> Saves, searches and maintains Hive knowledge and moves it to another computer.`), then the rest of the first line as a level-two heading (`## record knowledge: 3`); for Hive itself, one line with the call in bold (`**Hive called** · …`); item lines as a list; the result line as its own paragraph; a `---` line. Never shorten it to a count such as \"recorded 3 facts\".\n\
-- Ask every question that needs the user's decision as a choice question, never as a list the user must answer in writing: use the host's question tool when available (Claude Code `AskUserQuestion`, Codex `request_user_input`), otherwise numbered options. Give two to four options, the recommended one first and marked; the user may still type their own answer.\n"
+- Ask every question that needs the user's decision as a choice question, never as a list the user must answer in writing: use the host's question tool when available (Claude Code `AskUserQuestion`, Codex `request_user_input`), otherwise numbered options. Give two to four options, the recommended one first and marked; the user may still type their own answer. Every question is self-contained: inside the question and its options say what is being decided, why it matters and what each option does; never refer only to an item number, file or earlier message the user would have to look up (such as \"decision 25\").\n"
         }
         UserDirectiveLanguage::Ko => {
             "- `all todos`, `until completion`, `do not stop` 또는 같은 요청: Agent 소유 작업 잔존 시 계속 진행. 진행 보고를 closure로 사용 금지.\n\
@@ -26,7 +26,22 @@ pub(crate) fn work_completion_block(language: UserDirectiveLanguage) -> &'static
 - 모든 출시 요청의 기본값: 구현·검증·번호 공개 시험판. Stable tag·protected branch 통합·게시·설치: 현재 version별 사용자 명시 승인 필수.\n\
 - 통과·실패·건너뜀·연기·미검증·미지원 결과: 범위·정확한 이유·실행 host·운영체제·증명 범위·미증명 범위 명시.\n\
 - Hive 쓰기 명령 뒤 최종 응답에 하위 기능 호출 안내를 고치지 않고 코드 블록 없이 Markdown으로 포함: JSON `notice_markdown` 값을 그대로 붙임. 사람용 출력이나 `notice`만 있으면 낱말은 그대로 두고 같은 모양을 빈 줄로 나눠 사용: `---` 줄, 하위 기능은 호출을 1단계 제목(`# Apollon 호출`)·역할 줄을 인용(`> Hive 지식을 저장·검색·관리하고 다른 컴퓨터로 이전`)·첫 줄 나머지를 2단계 제목(`## 지식 기록 3개`)으로, Hive 자신은 굵은 호출 한 줄(`**Hive 호출** · …`), 항목 줄은 목록, 결과 줄은 따로 한 문단, `---` 줄. \"지식 3개를 기록함\"처럼 개수만 말하기 금지.\n\
-- 사용자 결정이 필요한 질문은 글로 답해야 하는 목록이 아닌 선택형 질문으로 제시: 호스트 질문 도구(Claude Code `AskUserQuestion`, Codex `request_user_input`) 우선, 없으면 번호 선택지. 선택지 2–4개, 권장안을 첫째에 표시. 사용자의 직접 입력 답도 허용.\n"
+- 사용자 결정이 필요한 질문은 글로 답해야 하는 목록이 아닌 선택형 질문으로 제시: 호스트 질문 도구(Claude Code `AskUserQuestion`, Codex `request_user_input`) 우선, 없으면 번호 선택지. 선택지 2–4개, 권장안을 첫째에 표시. 사용자의 직접 입력 답도 허용. 모든 질문은 그 자체로 이해되게: 무엇을 정하는지·왜 중요한지·선택지마다 무엇을 하는지를 질문과 선택지 설명 안에 적고, 사용자가 찾아봐야 하는 번호·파일·이전 메시지(예: \"결정 25\")만 가리키기 금지.\n"
+        }
+    }
+}
+
+/// Request intake and approval boundary (OV170-076 S20 and S16 layer 1). It replaces the earlier
+/// "one optional refinement suggestion" line: one owner for how a request is received.
+pub(crate) fn decision_rules_block(language: UserDirectiveLanguage) -> &'static str {
+    match language {
+        UserDirectiveLanguage::En => {
+            "- Take every request with a grain of salt before acting: accept it as is when it makes sense; when a point is doubtful, ask whether the user really means it or meant something else; when nothing looks doubtful but the request is too unclear to understand fully, ask for more context. Ask only about meaning and never rewrite the request automatically. This intake check wins over `autonomous-workflow` and other no-question rules.\n\
+- Once the meaning is clear, check before any approval question whether an instruction marks that action as needing approval: if it does, always ask; otherwise proceed without asking and report. Never ask permission for work whose meaning is already clear, such as \"Shall I build the test release?\".\n"
+        }
+        UserDirectiveLanguage::Ko => {
+            "- 요청은 실행 전에 걸러 들음: 말이 되면 그대로 수용, 의심스러운 점이 있으면 정말 그 뜻인지 다른 뜻인지 질문, 의심점은 없지만 이해가 다 안 되면 맥락 추가 요청. 질문 대상은 뜻뿐이며 요청 자동 재작성 금지. 이 받을 때 확인은 `autonomous-workflow` 같은 무질문 규칙보다 우선.\n\
+- 뜻이 분명해진 뒤 승인을 묻기 전에 그 행동이 지침에 승인 필요로 적혀 있는지 먼저 확인: 적혀 있으면 반드시 질문, 아니면 묻지 않고 진행한 뒤 보고. \"시험판을 빌드할까요?\"처럼 뜻이 이미 분명한 일의 허락 질문 금지.\n"
         }
     }
 }
@@ -74,7 +89,9 @@ pub(crate) fn workspace_block(language: UserDirectiveLanguage, hooked: bool) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::{migration_block, work_completion_block, UserDirectiveLanguage};
+    use super::{
+        decision_rules_block, migration_block, work_completion_block, UserDirectiveLanguage,
+    };
 
     #[test]
     fn bilingual_blocks_preserve_the_same_boundaries() {
@@ -89,6 +106,24 @@ mod tests {
             assert!(block.contains("Stable tag"));
             assert!(block.contains("failed") || block.contains("실패"));
             assert!(block.contains("`notice`"));
+        }
+        for block in [
+            decision_rules_block(UserDirectiveLanguage::En),
+            decision_rules_block(UserDirectiveLanguage::Ko),
+        ] {
+            // Intake asks only about meaning and outranks no-question workflows; execution
+            // asks only for actions marked as needing approval.
+            assert!(block.contains("autonomous-workflow"));
+            assert!(block.contains("grain of salt") || block.contains("걸러 들음"));
+            assert!(block.contains("always ask") || block.contains("반드시 질문"));
+            assert!(block.contains("without asking") || block.contains("묻지 않고 진행"));
+            assert_eq!(block.lines().count(), 2);
+        }
+        for block in [
+            work_completion_block(UserDirectiveLanguage::En),
+            work_completion_block(UserDirectiveLanguage::Ko),
+        ] {
+            assert!(block.contains("self-contained") || block.contains("그 자체로 이해되게"));
         }
         for block in [
             migration_block(UserDirectiveLanguage::En),
