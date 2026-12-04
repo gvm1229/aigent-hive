@@ -381,7 +381,8 @@ def remember_simple(hive: Hive, event: dict, key: str, expires: bool = False) ->
 def supports_lifetime(hive: Hive) -> bool:
     """Whether the binary records end dates (`--expires-at`, OV170-076 S7)."""
     _, stdout, stderr, _ = hive.run("knowledge", "--help")
-    return "--expires-at" in stdout + stderr
+    # `--expires-at` also names an older option of another command; `--review-after` is S7-only.
+    return "--review-after" in stdout + stderr
 
 
 def is_one_time_refusal(code: int, value: dict) -> bool:
