@@ -146,7 +146,7 @@ pub struct SimilarClaim {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Eq, PartialEq, Ord, PartialOrd)]
 #[serde(rename_all = "kebab-case")]
 pub enum RuleConflictReason {
-    /// Same subject: rules on one subject are reviewed together, whatever their wording.
+    /// Same subject, reported only next to a wording reason (decision 31).
     SameSubject,
     /// Shared words with a different number or negation.
     Opposite,
@@ -365,8 +365,9 @@ pub fn coexistence_pair(left: &str, right: &str) -> (String, String) {
 ///
 /// Only a rule record is checked, and only against stored rule records of the same collection
 /// under other keys. A pair the user already kept both of is skipped. Candidates: every rule of
-/// the same subject, an opposite rule (shared words with a different number or negation), a
-/// near duplicate, and a stored rule the new record only makes an exception to.
+/// an opposite rule (shared words with a different number or negation; a shared subject lowers
+/// the overlap it needs), a near duplicate, and a stored rule the new record only makes an
+/// exception to. A shared subject alone is never a candidate (decision 31).
 #[must_use]
 pub fn rule_conflicts(
     existing: &[CanonicalClaim],
@@ -420,7 +421,13 @@ pub fn rule_conflicts_counted(
             if exception && shared >= 2 {
                 reasons.push(RuleConflictReason::ExceptionOnly);
             }
-            (!reasons.is_empty()).then(|| RuleConflict {
+            // A shared subject label alone never blocks (decision 31): the wording has to
+            // overlap the stored rule on the same point. The label still lowers the overlap an
+            // opposite rule needs and is reported next to the real reason.
+            let wording = reasons
+                .iter()
+                .any(|reason| *reason != RuleConflictReason::SameSubject);
+            wording.then(|| RuleConflict {
                 claim_id: claim.claim_id.clone(),
                 claim_key: claim.claim_key.clone(),
                 fact: claim.normalized_fact.clone(),

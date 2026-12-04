@@ -44,6 +44,36 @@ const WITHDRAWAL_WORDS: &[&str] = &[
     "취소함",
     "폐지",
 ];
+/// Words that make a rule about asking the user.
+const QUESTION_WORDS: &[&str] = &["question", "ask", "질문", "묻"];
+/// Wording that would weaken the fixed choice-question rule (decision 32).
+const CHOICE_WEAKENERS: &[&str] = &[
+    "plain text",
+    "plain-text",
+    "free text",
+    "free-text",
+    "free-form",
+    "open-ended",
+    "without options",
+    "no options",
+    "without choices",
+    "글로만",
+    "선택지 없이",
+    "서술형",
+];
+
+/// Whether a rule would weaken the fixed choice-question rule: every user decision is asked
+/// with selectable options, and no setting turns that off (decision 32). Known limit: a
+/// sentence with "never" or "금지" is skipped as a prohibition, so an inverted sentence such
+/// as "never give options" is missed; findings are only `review` candidates.
+fn weakens_choice_rule(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    QUESTION_WORDS.iter().any(|word| lower.contains(word))
+        && CHOICE_WEAKENERS.iter().any(|phrase| lower.contains(phrase))
+        && !lower.contains("never")
+        && !lower.contains("금지")
+}
+
 const SCOPE_UPPER: &[&str] = &[" ONLY", "ONLY:"];
 const SCOPE_WORDS: &[&str] = &["this time only", "just this once", "이번만", "이번 한 번"];
 const RULE_LINE_WORDS: &[&str] = &[
@@ -415,6 +445,15 @@ pub fn rule_findings(
                 detail,
             ));
         }
+        if weakens_choice_rule(&line.text) {
+            findings.push(finding(
+                "fixed-rule-weakened",
+                Grade::Review,
+                &[],
+                vec![location(line)],
+                "asks for questions without selectable options; the fixed choice-question rule always wins, so reword or remove this line".to_owned(),
+            ));
+        }
         let lower = line.text.to_lowercase();
         if WITHDRAWAL_WORDS.iter().any(|word| lower.contains(word)) {
             findings.push(finding(
@@ -434,6 +473,15 @@ pub fn rule_findings(
                 &[claim],
                 Vec::new(),
                 detail,
+            ));
+        }
+        if weakens_choice_rule(&claim.normalized_fact) {
+            findings.push(finding(
+                "fixed-rule-weakened",
+                Grade::Review,
+                &[claim],
+                Vec::new(),
+                "asks for questions without selectable options; the fixed choice-question rule always wins, so retire or rewrite this fact".to_owned(),
             ));
         }
         let lower = claim.normalized_fact.to_lowercase();
@@ -534,6 +582,29 @@ mod tests {
         ]
         .concat();
         assert!(kinds(&rule_findings(&[], &lines, None)).contains(&"rule-conflict-always-read"));
+    }
+
+    #[test]
+    fn a_rule_that_weakens_the_fixed_choice_rule_is_reported() {
+        let lines = rule_lines(
+            "AGENTS.md",
+            "- Always ask the user as a plain text question without options.
+- Never ask a plain text question without options.
+- Ask every decision as a choice question.
+",
+            &RuleOrigin::AlwaysRead,
+        );
+        let findings = rule_findings(&[], &lines, None);
+        let weakened = findings
+            .iter()
+            .filter(|f| f.kind == "fixed-rule-weakened")
+            .collect::<Vec<_>>();
+        assert_eq!(
+            weakened.len(),
+            1,
+            "only the weakening line, not the one that forbids it"
+        );
+        assert_eq!(weakened[0].locations, ["AGENTS.md:1"]);
     }
 
     #[test]

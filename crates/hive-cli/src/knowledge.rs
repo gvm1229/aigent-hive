@@ -6480,7 +6480,7 @@ mod tests {
         let root = user.path();
         run_remember(&statement(
             root,
-            "Numbered test releases always proceed without asking.",
+            "Stable releases always need approval.",
             "release-test",
             "release/approval",
             &[],

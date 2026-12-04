@@ -9,7 +9,7 @@ summary: "candidate·apply 공통 credential 검증과 사람용 review ID 오�
 tags: [knowledge, scan, source, v0-9-4, validation]
 aliases: ["검토 source 가져오기", "스캔 검증 정합성"]
 sources:
-  - "repo:crates/hive-cli/src/knowledge.rs#sha256:13f0a5620077a2dc2e0137d0d477cff7f7e0ea69fca9c3a4385f380db4485d17"
+  - "repo:crates/hive-cli/src/knowledge.rs#sha256:cf828c086c74ee5c2008f20f1ff74b1fa048034b6c7765f8bc713a3e603f4019"
   - "repo:crates/hive-wiki/src/store.rs#sha256:2775fd62b352ae4d2bf6b83a46cf3564cff2005c1ea8580fdfb76de038bb21bb"
 links: [knowledge-cross-project-access, knowledge-portability-scan, source-development]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
