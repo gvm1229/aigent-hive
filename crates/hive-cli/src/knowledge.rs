@@ -88,7 +88,7 @@ USAGE:
     hive knowledge retrieve --user-root <dir> --target <current-dir> (--request <request.json>|--query <text> [--scope <scope>] [--top-k <1..100>] [--byte-budget <bytes>] [--expansions \"<term,term>\"]) [--mode fts|semantic] [--authorization-id <id> --authorization-token <token> --capabilities <json> --usage <json>] [--output json]
     hive knowledge prompt-context --stdin-json
     hive knowledge rule-reminder --stdin-json
-    hive knowledge optimize plan --user-root <dir> [--target <dir>] [--as-of <YYYY-MM-DD>] [--output json]   (dates before the day before --as-of count as passed)
+    hive knowledge optimize plan --user-root <dir> [--target <dir>] [--as-of <YYYY-MM-DD>] [--rules yes [--host-memory <dir>] [--current-version <x.y.z>]] [--output json]   (dates before the day before --as-of count as passed)
     hive knowledge subjects list --user-root <dir> [--collection user-root] [--output json]
     hive knowledge subjects preview --user-root <dir> [--collection user-root] [--limit <0..1000>] [--offset <n>] [--output json]
     hive knowledge subjects apply --user-root <dir> --review <review.json> --confirm-subject-assignment yes [--output json]
@@ -6752,6 +6752,52 @@ mod tests {
         }
         files.sort();
         files
+    }
+
+    #[test]
+    fn optimize_rules_read_instruction_files_and_host_memory_only_on_request() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        let target = root.join("project");
+        std::fs::create_dir_all(target.join(".agents/directives/references")).expect("dirs");
+        std::fs::write(
+            target.join("AGENTS.md"),
+            "- Publication always needs maintainer approval.
+",
+        )
+        .expect("agents");
+        std::fs::write(
+            target.join(".agents/directives/references/ci.md"),
+            "- Publication of numbered tests never needs maintainer approval.
+",
+        )
+        .expect("reference");
+        let base = |extra: &[&str]| {
+            let mut arguments = vec![
+                "plan".to_owned(),
+                "--user-root".to_owned(),
+                root.to_string_lossy().into_owned(),
+                "--target".to_owned(),
+                target.to_string_lossy().into_owned(),
+            ];
+            arguments.extend(extra.iter().map(|value| (*value).to_owned()));
+            optimize::run_optimize(&arguments)
+        };
+        let plain = base(&[]).expect("plain").data.expect("data");
+        assert!(plain["plan"]["counts"]
+            .get("rule-conflict-always-read")
+            .is_none());
+        let rules = base(&["--rules", "yes"])
+            .expect("rules")
+            .data
+            .expect("data");
+        assert_eq!(rules["plan"]["counts"]["rule-conflict-always-read"], 1);
+        assert!(
+            base(&["--host-memory", "x"]).is_err(),
+            "memory needs --rules yes"
+        );
     }
 
     #[test]

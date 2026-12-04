@@ -79,6 +79,9 @@ pub struct Finding {
     pub claim_ids: Vec<String>,
     /// Claim keys in the same order.
     pub claim_keys: Vec<String>,
+    /// File locations (`path:line`) for findings outside Hive knowledge (S15).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locations: Vec<String>,
     /// Short reason, such as the missing path or the end date.
     pub detail: String,
 }
@@ -161,6 +164,7 @@ fn finding(kind: &str, grade: Grade, claims: &[&CanonicalClaim], detail: String)
         grade,
         claim_ids: claims.iter().map(|claim| claim.claim_id.clone()).collect(),
         claim_keys: claims.iter().map(|claim| claim.claim_key.clone()).collect(),
+        locations: Vec::new(),
         detail,
     }
 }
@@ -459,6 +463,7 @@ fn structure(claims: &[&CanonicalClaim], all: &[CanonicalClaim], findings: &mut 
                     grade: Grade::Review,
                     claim_ids: Vec::new(),
                     claim_keys: Vec::new(),
+                    locations: Vec::new(),
                     detail: format!("`{name}` and `{other}` look like one subject"),
                 });
             }
@@ -471,6 +476,7 @@ fn structure(claims: &[&CanonicalClaim], all: &[CanonicalClaim], findings: &mut 
                 grade: Grade::Review,
                 claim_ids: Vec::new(),
                 claim_keys: Vec::new(),
+                locations: Vec::new(),
                 detail: format!(
                     "`{name}` holds {} claims; consider subtopics",
                     members.len()

@@ -70,8 +70,107 @@ fn empty_plan(as_of: &str) -> KnowledgeResult {
     )
 }
 
+fn read_lines(
+    path: &Path,
+    shown: &str,
+    origin: &hive_wiki::rule_check::RuleOrigin,
+) -> Vec<hive_wiki::rule_check::RuleLine> {
+    std::fs::read_to_string(path).map_or_else(
+        |_| Vec::new(),
+        |text| hive_wiki::rule_check::rule_lines(shown, &text, origin),
+    )
+}
+
+/// Rule lines of the target's instruction files: always-read entry files and references.
+fn instruction_lines(target: &Path) -> Vec<hive_wiki::rule_check::RuleLine> {
+    use hive_wiki::rule_check::RuleOrigin;
+    let mut lines = Vec::new();
+    for name in ["AGENTS.md", "CLAUDE.md", "GEMINI.md"] {
+        lines.extend(read_lines(
+            &target.join(name),
+            name,
+            &RuleOrigin::AlwaysRead,
+        ));
+    }
+    let mut stack = vec![
+        PathBuf::from(".agents/directives"),
+        PathBuf::from(".agents/skills"),
+    ];
+    while let Some(relative) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(target.join(&relative)) else {
+            continue;
+        };
+        for entry in entries.filter_map(Result::ok) {
+            let child = relative.join(entry.file_name());
+            let shown = child.to_string_lossy().replace('\\', "/");
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => stack.push(child),
+                Ok(kind) if kind.is_file() && shown.to_ascii_lowercase().ends_with(".md") => {
+                    lines.extend(read_lines(&entry.path(), &shown, &RuleOrigin::Reference));
+                }
+                _ => {}
+            }
+        }
+    }
+    lines.sort_by(|left, right| left.path.cmp(&right.path).then(left.line.cmp(&right.line)));
+    lines
+}
+
+/// Rule lines of a host memory folder, read only on request; findings name file and line only.
+fn memory_lines(folder: &Path) -> Vec<hive_wiki::rule_check::RuleLine> {
+    use hive_wiki::rule_check::RuleOrigin;
+    let mut lines = Vec::new();
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return lines;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.to_ascii_lowercase().ends_with(".md")
+            && entry.file_type().is_ok_and(|kind| kind.is_file())
+        {
+            lines.extend(read_lines(
+                &entry.path(),
+                &format!("memory/{name}"),
+                &RuleOrigin::HostMemory,
+            ));
+        }
+    }
+    lines.sort_by(|left, right| left.path.cmp(&right.path).then(left.line.cmp(&right.line)));
+    lines
+}
+
+#[allow(clippy::too_many_lines)]
 fn plan(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
-    let options = parse_options(arguments, &["--user-root", "--target", "--as-of"])?;
+    let options = parse_options(
+        arguments,
+        &[
+            "--user-root",
+            "--target",
+            "--as-of",
+            "--rules",
+            "--host-memory",
+            "--current-version",
+        ],
+    )?;
+    let rules = match optional(&options, "--rules") {
+        None | Some("no") => false,
+        Some("yes") => true,
+        Some(_) => {
+            return Err(WikiError::InvalidInput(
+                "--rules takes yes or no".to_owned(),
+            ))
+        }
+    };
+    if optional(&options, "--host-memory").is_some() && !rules {
+        return Err(WikiError::InvalidInput(
+            "--host-memory is read only together with --rules yes".to_owned(),
+        ));
+    }
+    if optional(&options, "--current-version").is_some() && !rules {
+        return Err(WikiError::InvalidInput(
+            "--current-version is used only together with --rules yes".to_owned(),
+        ));
+    }
     let user_root = PathBuf::from(required(&options, "--user-root")?);
     require_shared_wiki_enabled(&user_root)?;
     let as_of = match optional(&options, "--as-of") {
@@ -86,17 +185,26 @@ fn plan(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
         None => super::lifetime::today(),
     };
     let store = RagStore::open(&user_root)?;
-    // Read-only: an uninitialized store gets an empty plan instead of being initialized.
-    let Ok(registry) = store.load_registry() else {
+    // Read-only: an uninitialized store is never initialized. Without knowledge only the
+    // rule check of instruction files can report anything.
+    let registry = store.load_registry().ok();
+    if registry.is_none() && !rules {
         return Ok(empty_plan(&as_of));
+    }
+    let claims = match &registry {
+        Some(_) => store.load_canonical_snapshot(1)?.claims,
+        None => Vec::new(),
     };
-    let snapshot = store.load_canonical_snapshot(1)?;
     let target = optional(&options, "--target").map(PathBuf::from);
-    let target_collection = target.as_ref().and_then(|target| {
-        super::derive_optional_current_collection_authority(&registry, target)
-            .ok()
-            .and_then(|(_, collection)| collection)
-    });
+    let target_collection =
+        target
+            .as_ref()
+            .zip(registry.as_ref())
+            .and_then(|(target, registry)| {
+                super::derive_optional_current_collection_authority(registry, target)
+                    .ok()
+                    .and_then(|(_, collection)| collection)
+            });
     let (documents_text, documents_truncated) = target.as_ref().map_or((None, false), |target| {
         let (text, truncated) = read_documents(target);
         (Some(text), truncated)
@@ -113,7 +221,31 @@ fn plan(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
             .collect(),
         documents_text,
     };
-    let plan = optimize_plan(&snapshot.claims, &context);
+    let mut plan = optimize_plan(&claims, &context);
+    if rules {
+        // OV170-076 S15: instruction files of the target, and host memory only when named.
+        let mut lines = optional(&options, "--target")
+            .map_or_else(Vec::new, |target| instruction_lines(Path::new(target)));
+        if let Some(memory) = optional(&options, "--host-memory") {
+            lines.extend(memory_lines(Path::new(memory)));
+        }
+        plan.findings.extend(hive_wiki::rule_check::rule_findings(
+            &claims,
+            &lines,
+            optional(&options, "--current-version"),
+        ));
+        plan.findings.sort_by(|left, right| {
+            left.grade
+                .cmp(&right.grade)
+                .then_with(|| left.kind.cmp(&right.kind))
+                .then_with(|| left.claim_ids.cmp(&right.claim_ids))
+                .then_with(|| left.locations.cmp(&right.locations))
+        });
+        plan.counts.clear();
+        for finding in &plan.findings {
+            *plan.counts.entry(finding.kind.clone()).or_insert(0) += 1;
+        }
+    }
     let value = serde_json::to_value(&plan).map_err(|error| WikiError::Io(error.to_string()))?;
     let digest = sha256_digest(value.to_string().as_bytes());
     Ok(success(
