@@ -9,9 +9,9 @@ use super::{
 };
 
 use hive_wiki::rule_gate::{
-    load_coexistence, parse_rule_conflict_decision, record_coexistence, resolve_rule_conflicts,
-    rule_conflicts, similar_claims, RuleConflict, RuleConflictDecision, RuleConflictResolution,
-    RULE_COEXISTENCE_RELATIVE,
+    coexistence_pair, load_coexistence, parse_rule_conflict_decision, record_coexistence,
+    resolve_rule_conflicts, rule_conflicts_counted, rule_identity, similar_claims, RuleConflict,
+    RuleConflictDecision, RuleConflictResolution, RULE_COEXISTENCE_RELATIVE,
 };
 
 /// Existing subjects offered with each recorded fact.
@@ -32,8 +32,9 @@ enum Gate {
         resolution: Option<RuleConflictResolution>,
         conflicts: Vec<RuleConflict>,
     },
-    /// Candidates and no decision: record nothing and ask the user.
-    Blocked(Vec<RuleConflict>),
+    /// Candidates and no decision: record nothing and ask the user. The count is how many more
+    /// candidates the limit left out.
+    Blocked(Vec<RuleConflict>, usize),
     /// The user chose to record nothing.
     Cancelled(Vec<RuleConflict>),
 }
@@ -46,7 +47,7 @@ fn rule_gate(
     decision: Option<&str>,
     simple: bool,
 ) -> Result<Gate, WikiError> {
-    let conflicts = rule_conflicts(claims, request, coexisting);
+    let (conflicts, omitted) = rule_conflicts_counted(claims, request, coexisting);
     if conflicts.is_empty() {
         return Ok(Gate::Proceed {
             resolution: None,
@@ -54,7 +55,7 @@ fn rule_gate(
         });
     }
     let Some(decision) = decision else {
-        return Ok(Gate::Blocked(conflicts));
+        return Ok(Gate::Blocked(conflicts, omitted));
     };
     let choices = match parse_rule_conflict_decision(decision).map_err(WikiError::InvalidInput)? {
         RuleConflictDecision::Cancel => return Ok(Gate::Cancelled(conflicts)),
@@ -63,6 +64,19 @@ fn rule_gate(
     let resolution =
         resolve_rule_conflicts(&conflicts, &choices).map_err(WikiError::InvalidInput)?;
     if let Some(key) = &resolution.replace_key {
+        // Moving to the stored key would leave a rule already under the requested key alive
+        // next to the replacement, so that case is refused with the way out.
+        let own_key_active = claims.iter().any(|claim| {
+            claim.collection_id == request.collection_id
+                && claim.status != AssertionStatus::Superseded
+                && claim.claim_key == request.claim_key
+        });
+        if own_key_active && *key != request.claim_key {
+            return Err(WikiError::InvalidInput(format!(
+                "`{}` already holds an active rule, so replacing `{key}` would leave both alive; record under `{}` with keep-both:{key}, or settle `{key}` in a separate write",
+                request.claim_key, request.claim_key
+            )));
+        }
         // One current-truth key holds one rule, so a replacement takes the stored key and the
         // same-key replacement retires the stored rule (S2).
         request.claim_key.clone_from(key);
@@ -111,6 +125,23 @@ fn blocked_result(facts: &serde_json::Value, changed_paths: Vec<String>) -> Know
         ),
         data: Some(data),
     }
+}
+
+/// Rule pairs the user kept both of, by the exact texts they saw (a later edit asks again).
+fn kept_pairs(
+    request: &RememberRequest,
+    resolution: Option<&RuleConflictResolution>,
+    conflicts: &[RuleConflict],
+) -> Vec<(String, String)> {
+    let Some(resolution) = resolution else {
+        return Vec::new();
+    };
+    let own = rule_identity(&request.claim_key, &request.normalized_fact);
+    conflicts
+        .iter()
+        .filter(|conflict| resolution.keep_both.contains(&conflict.claim_key))
+        .map(|conflict| coexistence_pair(&own, &rule_identity(&conflict.claim_key, &conflict.fact)))
+        .collect()
 }
 
 fn resolution_json(
@@ -188,10 +219,10 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
         decision,
         simple,
     )? {
-        Gate::Blocked(conflicts) => {
+        Gate::Blocked(conflicts, omitted) => {
             return Ok(blocked_result(
                 &json!([{"fact": request.normalized_fact, "claim_key": request.claim_key,
-                        "candidates": conflicts}]),
+                        "candidates": conflicts, "omitted_candidates": omitted}]),
                 initialized.changed_paths,
             ));
         }
@@ -244,15 +275,9 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
     );
     let mut changed_paths = initialized.changed_paths;
     changed_paths.extend(committed.changed_paths.clone());
-    if let Some(resolution) = &resolution {
-        let pairs = resolution
-            .keep_both
-            .iter()
-            .map(|key| (request.claim_key.clone(), key.clone()))
-            .collect::<Vec<_>>();
-        if record_coexistence(&user_root, &pairs)? {
-            changed_paths.push(RULE_COEXISTENCE_RELATIVE.to_owned());
-        }
+    let pairs = kept_pairs(&request, resolution.as_ref(), &conflicts);
+    if record_coexistence(&user_root, &pairs)? {
+        changed_paths.push(RULE_COEXISTENCE_RELATIVE.to_owned());
     }
     Ok(success(
         "RememberKnowledge",
@@ -377,19 +402,31 @@ fn run_remember_batch(user_root: &Path, path: &Path) -> Result<KnowledgeResult, 
     let mut blocked = Vec::new();
     let mut cancelled = Vec::new();
     let mut gated = Vec::with_capacity(requests.len());
+    // Each fact is checked against the store plus the batch facts before it, so two opposite
+    // rules in one batch are caught too.
+    let mut seen_rules = snapshot.claims.clone();
     for (index, (request, fact)) in requests.iter_mut().zip(&batch.facts).enumerate() {
-        match rule_gate(
-            &snapshot.claims,
+        let gate = rule_gate(
+            &seen_rules,
             request,
             &coexisting,
             fact.rule_conflict.as_deref(),
             true,
-        )? {
-            Gate::Blocked(conflicts) => blocked.push(json!({
+        )?;
+        if !matches!(gate, Gate::Cancelled(_)) {
+            if let Ok(plan) = plan_remember(&seen_rules, request, revision) {
+                if let Some(claim) = plan.new_claim {
+                    seen_rules.push(claim);
+                }
+            }
+        }
+        match gate {
+            Gate::Blocked(conflicts, omitted) => blocked.push(json!({
                 "fact_index": index + 1,
                 "fact": request.normalized_fact,
                 "claim_key": request.claim_key,
                 "candidates": conflicts,
+                "omitted_candidates": omitted,
             })),
             Gate::Cancelled(_) => cancelled.push(index),
             Gate::Proceed {
@@ -477,14 +514,7 @@ fn run_remember_batch(user_root: &Path, path: &Path) -> Result<KnowledgeResult, 
     let mut pairs = Vec::new();
     let mut resolutions = Vec::new();
     for ((_, resolution, conflicts), request) in gated.iter().zip(&requests) {
-        if let Some(resolution) = resolution {
-            pairs.extend(
-                resolution
-                    .keep_both
-                    .iter()
-                    .map(|key| (request.claim_key.clone(), key.clone())),
-            );
-        }
+        pairs.extend(kept_pairs(request, resolution.as_ref(), conflicts));
         resolutions.push(resolution_json(resolution.as_ref(), conflicts));
     }
     if record_coexistence(user_root, &pairs)? {

@@ -118,6 +118,8 @@ const RULE_WORDS: &[&str] = &[
     "하지 않",
     "묻지 않",
 ];
+/// Rule words that also match their inflected forms.
+const RULE_STEMS: &[&str] = &["forbid", "prohibit", "require"];
 const NEGATION_TOKENS: &[&str] = &[
     "not", "never", "no", "don't", "dont", "without", "nor", "cannot", "can't",
 ];
@@ -280,19 +282,32 @@ pub fn is_rule_record(kind: ClaimKind, fact: &str) -> bool {
     let lower = fact.to_lowercase();
     let tokens = search_tokens(&lower);
     RULE_WORDS.iter().any(|word| {
-        // A single English word must match a whole word: `only` is not `commonly`.
+        // A single English word must match a whole word (`only` is not `commonly`); a stem such
+        // as `require` also matches its forms (`requires`, `required`).
         if word
             .chars()
             .all(|character| character.is_ascii_alphabetic())
         {
-            tokens.iter().any(|token| token == word)
+            tokens.iter().any(|token| {
+                token == word || (RULE_STEMS.contains(word) && token.starts_with(word))
+            })
         } else {
             lower.contains(word)
         }
     })
 }
 
-/// The order-independent key of two rules the user said may both stay ("keep both").
+/// One rule as the user saw it when keeping both: its key and the digest of its exact text. A
+/// later change to either rule's text makes the pair unknown again, so it is asked again.
+#[must_use]
+pub fn rule_identity(claim_key: &str, fact: &str) -> String {
+    format!(
+        "{claim_key}#{}",
+        hive_core::sha256_digest(fact.trim().as_bytes())
+    )
+}
+
+/// The order-independent key of two rule identities the user said may both stay.
 #[must_use]
 pub fn coexistence_pair(left: &str, right: &str) -> (String, String) {
     if left <= right {
@@ -314,9 +329,20 @@ pub fn rule_conflicts(
     request: &RememberRequest,
     coexisting: &BTreeSet<(String, String)>,
 ) -> Vec<RuleConflict> {
+    rule_conflicts_counted(existing, request, coexisting).0
+}
+
+/// [`rule_conflicts`] plus how many further candidates the limit left out.
+#[must_use]
+pub fn rule_conflicts_counted(
+    existing: &[CanonicalClaim],
+    request: &RememberRequest,
+    coexisting: &BTreeSet<(String, String)>,
+) -> (Vec<RuleConflict>, usize) {
     if !is_rule_record(request.kind, &request.normalized_fact) {
-        return Vec::new();
+        return (Vec::new(), 0);
     }
+    let own = rule_identity(&request.claim_key, &request.normalized_fact);
     let wanted = comparison_words(&request.normalized_fact);
     let lower = request.normalized_fact.to_lowercase();
     let exception = EXCEPTION_FRAGMENTS
@@ -326,7 +352,10 @@ pub fn rule_conflicts(
         .filter(|claim| !request.supersedes.contains(&claim.claim_id))
         .filter(|claim| is_rule_record(claim.kind, &claim.normalized_fact))
         .filter(|claim| {
-            !coexisting.contains(&coexistence_pair(&request.claim_key, &claim.claim_key))
+            !coexisting.contains(&coexistence_pair(
+                &own,
+                &rule_identity(&claim.claim_key, &claim.normalized_fact),
+            ))
         })
         .filter_map(|claim| {
             let (permille, shared) = overlap(&wanted, &comparison_words(&claim.normalized_fact));
@@ -370,8 +399,9 @@ pub fn rule_conflicts(
             .then_with(|| right.overlap_permille.cmp(&left.overlap_permille))
             .then_with(|| left.claim_id.cmp(&right.claim_id))
     });
+    let omitted = conflicts.len().saturating_sub(CANDIDATE_LIMIT);
     conflicts.truncate(CANDIDATE_LIMIT);
-    conflicts
+    (conflicts, omitted)
 }
 
 /// What the user chose for one conflict candidate.

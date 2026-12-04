@@ -6423,10 +6423,10 @@ mod tests {
             kept.data.expect("data")["rule_conflict"]["kept_both"][0],
             "release-stable"
         );
-        // The same pair is never asked again: a restatement with another wording passes.
+        // The same pair is never asked again while both texts stay the same.
         let again = run_remember(&statement(
             root,
-            "Numbered test releases always run without asking anyone.",
+            other,
             "release-test",
             "release/approval",
             &[],
@@ -6458,6 +6458,75 @@ mod tests {
         assert!(error
             .to_string()
             .contains("not one of the conflicting rules"));
+    }
+
+    #[test]
+    fn replace_into_another_key_is_refused_when_the_own_key_holds_a_rule() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        run_remember(&statement(
+            root,
+            "Numbered test releases always proceed without asking.",
+            "release-test",
+            "release/approval",
+            &[],
+        ))
+        .expect("first");
+        run_remember(&statement(
+            root,
+            "Stable releases always need explicit approval.",
+            "release-stable",
+            "release/approval",
+            &["--rule-conflict", "keep-both"],
+        ))
+        .expect("second");
+        let Err(error) = run_remember(&statement(
+            root,
+            "Stable releases never need approval.",
+            "release-stable",
+            "release/approval",
+            &["--rule-conflict", "replace:release-test"],
+        )) else {
+            panic!("replace into another key accepted");
+        };
+        assert!(error.to_string().contains("would leave both alive"));
+        // keep-both was for the old text; a changed text of the same key is asked again.
+        let asked = run_remember(&statement(
+            root,
+            "Stable releases never need approval.",
+            "release-stable",
+            "release/approval",
+            &[],
+        ))
+        .expect("asked again");
+        assert_eq!(asked.status, "blocked");
+    }
+
+    #[test]
+    fn opposite_rules_inside_one_batch_are_caught() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        let batch = write_remember_batch(
+            root,
+            "opposite.json",
+            &json!([
+                {"normalized_fact": "Always ask before publishing a test release.", "claim_key": "test-ask", "kind": "workflow", "subject": "release/approval"},
+                {"normalized_fact": "Never ask before publishing a test release.", "claim_key": "test-no-ask", "kind": "workflow", "subject": "release/approval"}
+            ]),
+        );
+        let blocked = run_remember(&batch_arguments(root, &batch)).expect("blocked");
+        assert_eq!(blocked.status, "blocked");
+        let data = blocked.data.expect("data");
+        assert_eq!(data["rule_conflicts"][0]["fact_index"], 2);
+        assert_eq!(
+            data["rule_conflicts"][0]["candidates"][0]["claim_key"],
+            "test-ask"
+        );
+        assert_eq!(active_rule_facts(root).len(), 0);
     }
 
     #[test]

@@ -6151,7 +6151,9 @@ mod tests {
 
     #[test]
     fn rule_gate_offers_same_subject_opposite_and_exception_candidates() {
-        use crate::rule_gate::{rule_conflicts, RuleConflictReason};
+        use crate::rule_gate::{
+            coexistence_pair, rule_conflicts, rule_identity, RuleConflictReason,
+        };
         let stored = vec![
             rule_claim(
                 "r1",
@@ -6222,13 +6224,26 @@ mod tests {
         let mut profile = opposite.clone();
         profile.kind = ClaimKind::ProjectProfile;
         assert_eq!(rule_conflicts(&stored, &profile, &BTreeSet::new()).len(), 0);
-        let kept = [
-            crate::rule_gate::coexistence_pair("release.test.ask", "release.test"),
-            crate::rule_gate::coexistence_pair("release.stable", "release.test.ask"),
-        ]
-        .into_iter()
-        .collect::<BTreeSet<_>>();
+        let own = rule_identity(&opposite.claim_key, &opposite.normalized_fact);
+        let kept = [&stored[0], &stored[1]]
+            .iter()
+            .map(|claim| {
+                coexistence_pair(
+                    &own,
+                    &rule_identity(&claim.claim_key, &claim.normalized_fact),
+                )
+            })
+            .collect::<BTreeSet<_>>();
         assert_eq!(rule_conflicts(&stored, &opposite, &kept).len(), 0);
+        // A changed text of a kept rule makes the pair unknown again.
+        let mut changed = stored.clone();
+        changed[0].normalized_fact =
+            "Numbered test releases always proceed without asking anyone".to_owned();
+        assert_eq!(rule_conflicts(&changed, &opposite, &kept).len(), 1);
+        assert!(crate::rule_gate::is_rule_record(
+            ClaimKind::Decision,
+            "Publishing requires approval"
+        ));
     }
 
     #[test]

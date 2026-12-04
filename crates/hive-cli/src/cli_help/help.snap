@@ -220,7 +220,8 @@ export, import, transfer, scan, graph, vector
         <request.json>|--user-statement <normalized-fact> --claim-key
         <stable-key> [--kind
         project-profile|decision|convention|preference|workflow] [--subject
-        <area/topic>]|--batch <facts.json>) [--output json]
+        <area/topic>]|--batch <facts.json>) [--rule-conflict
+        replace|merge|keep-both|cancel[:<claim-key>][,...]] [--output json]
     hive knowledge retrieve --user-root <dir> --target <current-dir> (--request
         <request.json>|--query <text> [--scope <scope>] [--top-k <1..100>]
         [--byte-budget <bytes>] [--expansions "<term,term>"]) [--mode
@@ -609,7 +610,8 @@ Full syntax
         <request.json>|--user-statement <normalized-fact> --claim-key
         <stable-key> [--kind
         project-profile|decision|convention|preference|workflow] [--subject
-        <area/topic>]|--batch <facts.json>) [--output json]
+        <area/topic>]|--batch <facts.json>) [--rule-conflict
+        replace|merge|keep-both|cancel[:<claim-key>][,...]] [--output json]
     hive knowledge retrieve --user-root <dir> --target <current-dir> (--request
         <request.json>|--query <text> [--scope <scope>] [--top-k <1..100>]
         [--byte-budget <bytes>] [--expansions "<term,term>"]) [--mode
