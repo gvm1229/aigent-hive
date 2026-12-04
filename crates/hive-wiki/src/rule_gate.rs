@@ -235,6 +235,13 @@ fn active_in<'a>(
     })
 }
 
+/// Whether two texts say nearly the same thing with the same numbers and negation (S6).
+#[must_use]
+pub(crate) fn near_duplicate(left: &str, right: &str) -> bool {
+    let (permille, _) = overlap(&comparison_words(left), &comparison_words(right));
+    permille >= SIMILAR_OVERLAP_PERMILLE && !values_differ(left, right)
+}
+
 /// Near-duplicate facts under other keys of the same collection (S5). Never blocks.
 #[must_use]
 pub fn similar_claims(

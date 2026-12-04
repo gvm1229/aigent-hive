@@ -2561,7 +2561,26 @@ fn retrieve_from_connection(
             candidates.push(candidate);
         }
     }
-    candidates.sort_by(|left, right| compare_candidates(left, right, &folded_query));
+    // OV170-076 S6: newer revisions win ties, weak statuses yield at equal relevance, the
+    // preference bonus needs real relevance, and near duplicates collapse to the newest.
+    let revisions = claim_revisions(connection, &candidates)?;
+    let relevant = candidates
+        .iter()
+        .map(|candidate| {
+            let needed = PREFERENCE_BONUS_MIN_WORDS.min(word_groups.len());
+            (
+                candidate.chunk_id.clone(),
+                needed > 0 && matched_word_count(&word_groups, candidate) >= needed,
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    let order = RankContext {
+        folded_query: &folded_query,
+        revisions: &revisions,
+        relevant: &relevant,
+    };
+    candidates.sort_by(|left, right| order.compare(left, right));
+    let candidates = collapse_near_duplicates(candidates, &revisions);
 
     // The top-k budget counts groups: an unsubjected hit is its own group, and a claim
     // hit with a subject brings every visible active claim of that subject with it.
@@ -2588,7 +2607,7 @@ fn retrieve_from_connection(
         }
         groups += 1;
         let matched_field = matched_field(&candidate, &folded_query);
-        let rank_score = candidate_score(&candidate, &folded_query);
+        let rank_score = order.score(&candidate);
         let subject = if candidate.item_kind == "claim" {
             claim_subject(connection, &candidate.item_id)?
         } else {
@@ -5211,20 +5230,114 @@ fn wiki_page_candidate_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Wik
     })
 }
 
-fn compare_candidates(left: &Candidate, right: &Candidate, folded_query: &str) -> Ordering {
-    let left_boost = candidate_boost(left, folded_query);
-    let right_boost = candidate_boost(right, folded_query);
-    right_boost
-        .cmp(&left_boost)
-        .then_with(|| {
-            left.rank
-                .partial_cmp(&right.rank)
-                .unwrap_or(Ordering::Equal)
-        })
-        .then_with(|| left.chunk_id.cmp(&right.chunk_id))
+/// Meaningful query words a preference must share before it gets its ranking bonus (S6).
+const PREFERENCE_BONUS_MIN_WORDS: usize = 2;
+
+/// Revision of each claim candidate, by claim ID; other items are absent.
+fn claim_revisions(
+    connection: &Connection,
+    candidates: &[Candidate],
+) -> Result<BTreeMap<String, i64>, RagError> {
+    let mut statement = connection
+        .prepare("SELECT revision FROM claims WHERE claim_id = ?1")
+        .map_err(sqlite_error)?;
+    let mut revisions = BTreeMap::new();
+    for candidate in candidates
+        .iter()
+        .filter(|candidate| candidate.item_kind == "claim")
+    {
+        if revisions.contains_key(&candidate.item_id) {
+            continue;
+        }
+        let revision = statement
+            .query_row([&candidate.item_id], |row| row.get::<_, i64>(0))
+            .optional()
+            .map_err(sqlite_error)?;
+        if let Some(revision) = revision {
+            revisions.insert(candidate.item_id.clone(), revision);
+        }
+    }
+    Ok(revisions)
 }
 
-fn candidate_boost(candidate: &Candidate, folded_query: &str) -> u8 {
+/// Ordering inputs that do not live on a candidate row.
+struct RankContext<'a> {
+    folded_query: &'a str,
+    revisions: &'a BTreeMap<String, i64>,
+    relevant: &'a BTreeMap<String, bool>,
+}
+
+impl RankContext<'_> {
+    fn boost(&self, candidate: &Candidate) -> u8 {
+        let relevant = self
+            .relevant
+            .get(&candidate.chunk_id)
+            .copied()
+            .unwrap_or(false);
+        candidate_boost(candidate, self.folded_query, relevant)
+    }
+
+    fn score(&self, candidate: &Candidate) -> f64 {
+        f64::from(self.boost(candidate)) * 1000.0 - candidate.rank
+    }
+
+    fn compare(&self, left: &Candidate, right: &Candidate) -> Ordering {
+        let revision = |candidate: &Candidate| self.revisions.get(&candidate.item_id).copied();
+        self.boost(right)
+            .cmp(&self.boost(left))
+            .then_with(|| {
+                left.rank
+                    .partial_cmp(&right.rank)
+                    .unwrap_or(Ordering::Equal)
+            })
+            .then_with(|| weak_status(left).cmp(&weak_status(right)))
+            .then_with(|| revision(right).cmp(&revision(left)))
+            .then_with(|| left.chunk_id.cmp(&right.chunk_id))
+    }
+}
+
+/// Conflicted or inferred claims yield to others at equal relevance (S6).
+fn weak_status(candidate: &Candidate) -> bool {
+    matches!(
+        candidate.assertion_status,
+        Some(AssertionStatus::Conflicted | AssertionStatus::Inferred)
+    )
+}
+
+/// Keep only the newest of near-duplicate claims in the same collection (S6). Order is kept;
+/// a dropped claim never displaces another. Facts with different numbers or negation are not
+/// duplicates and both stay.
+fn collapse_near_duplicates(
+    candidates: Vec<Candidate>,
+    revisions: &BTreeMap<String, i64>,
+) -> Vec<Candidate> {
+    let revision = |candidate: &Candidate| revisions.get(&candidate.item_id).copied().unwrap_or(0);
+    let dropped = candidates
+        .iter()
+        .enumerate()
+        .filter(|(_, candidate)| candidate.item_kind == "claim")
+        .filter(|(index, candidate)| {
+            candidates.iter().enumerate().any(|(other_index, other)| {
+                other_index != *index
+                    && other.item_kind == "claim"
+                    && other.item_id != candidate.item_id
+                    && other.collection_id == candidate.collection_id
+                    && (revision(other), std::cmp::Reverse(other_index))
+                        > (revision(candidate), std::cmp::Reverse(*index))
+                    && crate::rule_gate::near_duplicate(&other.text, &candidate.text)
+            })
+        })
+        .map(|(index, _)| index)
+        .collect::<BTreeSet<_>>();
+    candidates
+        .into_iter()
+        .enumerate()
+        .filter(|(index, _)| !dropped.contains(index))
+        .map(|(_, candidate)| candidate)
+        .collect()
+}
+
+fn candidate_boost(candidate: &Candidate, folded_query: &str, relevant: bool) -> u8 {
     if candidate
         .aliases
         .split_whitespace()
@@ -5238,12 +5351,8 @@ fn candidate_boost(candidate: &Candidate, folded_query: &str) -> u8 {
     {
         2
     } else {
-        u8::from(candidate.claim_kind == Some(ClaimKind::Preference))
+        u8::from(relevant && candidate.claim_kind == Some(ClaimKind::Preference))
     }
-}
-
-fn candidate_score(candidate: &Candidate, folded_query: &str) -> f64 {
-    f64::from(candidate_boost(candidate, folded_query)) * 1000.0 - candidate.rank
 }
 
 fn matched_field(candidate: &Candidate, folded_query: &str) -> String {
@@ -6076,6 +6185,100 @@ mod tests {
             locator: format!("request:{seed}"),
             digest: digest(seed),
         }
+    }
+
+    fn ranking_candidate(id: &str, text: &str, rank: f64) -> Candidate {
+        Candidate {
+            chunk_id: format!("chunk-{id}"),
+            item_kind: "claim".to_owned(),
+            item_id: format!("claim-{id}"),
+            collection_id: "user-root".to_owned(),
+            title: String::new(),
+            text: text.to_owned(),
+            locator: String::new(),
+            digest: String::new(),
+            visibility: RagVisibility::Shared,
+            language: RagLanguage::En,
+            tags: String::new(),
+            aliases: String::new(),
+            claim_kind: Some(ClaimKind::Convention),
+            assertion_status: Some(AssertionStatus::UserStated),
+            scan_metadata: None,
+            replacement: None,
+            rank,
+        }
+    }
+
+    #[test]
+    fn ranking_prefers_newer_revisions_and_strong_statuses_at_equal_relevance() {
+        let old = ranking_candidate("old", "Deploys run on Fridays", -1.0);
+        let new = ranking_candidate("new", "Deploys run on Mondays", -1.0);
+        let mut inferred = ranking_candidate("inferred", "Deploys run on Tuesdays", -1.0);
+        inferred.assertion_status = Some(AssertionStatus::Inferred);
+        let mut preference = ranking_candidate("pref", "Deploys run on Sundays", -0.5);
+        preference.claim_kind = Some(ClaimKind::Preference);
+        let revisions = [
+            ("claim-old", 1),
+            ("claim-new", 5),
+            ("claim-inferred", 9),
+            ("claim-pref", 1),
+        ]
+        .into_iter()
+        .map(|(id, revision)| (id.to_owned(), revision))
+        .collect::<BTreeMap<_, _>>();
+        let irrelevant = BTreeMap::new();
+        let order = RankContext {
+            folded_query: "deploys",
+            revisions: &revisions,
+            relevant: &irrelevant,
+        };
+        let mut sorted = [old, inferred, preference, new];
+        sorted.sort_by(|left, right| order.compare(left, right));
+        let ids = sorted
+            .iter()
+            .map(|c| c.item_id.as_str())
+            .collect::<Vec<_>>();
+        // Equal FTS rank: newer first, inferred after both. The irrelevant preference gets no
+        // bonus, so its weaker FTS rank keeps it last.
+        assert_eq!(
+            ids,
+            ["claim-new", "claim-old", "claim-inferred", "claim-pref"]
+        );
+        let relevant = [("chunk-pref".to_owned(), true)]
+            .into_iter()
+            .collect::<BTreeMap<_, _>>();
+        let order = RankContext {
+            folded_query: "deploys",
+            revisions: &revisions,
+            relevant: &relevant,
+        };
+        sorted.sort_by(|left, right| order.compare(left, right));
+        assert_eq!(
+            sorted[0].item_id, "claim-pref",
+            "a relevant preference keeps its bonus"
+        );
+    }
+
+    #[test]
+    fn near_duplicate_claims_collapse_to_the_newest_but_value_changes_stay() {
+        let first = ranking_candidate("a", "Use Pretendard for Korean body text in designs", -2.0);
+        let second = ranking_candidate(
+            "b",
+            "Use Pretendard for Korean body text in all designs",
+            -1.0,
+        );
+        let changed = ranking_candidate(
+            "c",
+            "Use Pretendard 16 for Korean body text in designs",
+            -1.0,
+        );
+        let revisions = [("claim-a", 1), ("claim-b", 3), ("claim-c", 2)]
+            .into_iter()
+            .map(|(id, revision)| (id.to_owned(), revision))
+            .collect::<BTreeMap<_, _>>();
+        let kept = collapse_near_duplicates(vec![first, second, changed], &revisions);
+        let ids = kept.iter().map(|c| c.item_id.as_str()).collect::<Vec<_>>();
+        assert_eq!(ids, ["claim-b", "claim-c"]);
     }
 
     fn rule_claim(seed: &str, key: &str, fact: &str, subject: Option<&str>) -> CanonicalClaim {
