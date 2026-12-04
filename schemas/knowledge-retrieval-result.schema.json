@@ -31,6 +31,13 @@
     },
     "insufficient_budget": { "type": "boolean" },
     "stale_hits_dropped": { "type": "integer", "minimum": 1, "maximum": 1700 },
+    "collapsed_claim_ids": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1700,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^claim-[0-9a-f]{64}$" }
+    },
     "search": {
       "type": "object",
       "additionalProperties": false,

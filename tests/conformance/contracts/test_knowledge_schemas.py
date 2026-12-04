@@ -414,6 +414,7 @@ class KnowledgeSchemaConformanceTests(unittest.TestCase):
                 "returned_bytes",
                 "insufficient_budget",
                 "stale_hits_dropped",
+                "collapsed_claim_ids",
                 "search",
             },
             "knowledge-bundle-manifest.schema.json": {
