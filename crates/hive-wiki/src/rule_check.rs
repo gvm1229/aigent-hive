@@ -63,7 +63,9 @@ const CHOICE_WEAKENERS: &[&str] = &[
 ];
 
 /// Whether a rule would weaken the fixed choice-question rule: every user decision is asked
-/// with selectable options, and no setting turns that off (decision 32).
+/// with selectable options, and no setting turns that off (decision 32). Known limit: a
+/// sentence with "never" or "금지" is skipped as a prohibition, so an inverted sentence such
+/// as "never give options" is missed; findings are only `review` candidates.
 fn weakens_choice_rule(text: &str) -> bool {
     let lower = text.to_lowercase();
     QUESTION_WORDS.iter().any(|word| lower.contains(word))
