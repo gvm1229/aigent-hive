@@ -8,10 +8,11 @@
 //! is `review`.
 
 use crate::rag::{AssertionStatus, CanonicalClaim};
-use crate::rule_gate::{near_duplicate, shared_meaningful_words};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Word overlap, per mille, a same-subject pair needs to be a contradiction candidate.
+pub const SAME_SUBJECT_OVERLAP_PERMILLE: u16 = 150;
 /// Subject size above which the plan suggests splitting it (decision table, S11).
 pub const OVERSIZED_SUBJECT: usize = 12;
 const TOMBSTONE_WORDS: &[&str] = &[
@@ -41,8 +42,15 @@ const ONE_TIME_WORDS: &[&str] = &[
 pub struct PlanContext {
     /// Day the plan is evaluated on, `YYYY-MM-DD`.
     pub as_of: String,
-    /// Relative paths that exist in the target folder, when a target was given.
-    pub existing_paths: Option<BTreeSet<String>>,
+    /// Last day that has ended in every time zone (the day before `as_of`). End and review
+    /// dates before it count as passed, the same rule lookups use (decision 6-1).
+    pub cutoff: String,
+    /// Target folder whose paths are checked directly, when a target was given.
+    pub target: Option<std::path::PathBuf>,
+    /// Collection of the target folder: only its claims are about the target's paths.
+    pub target_collection: Option<String>,
+    /// Whether the document text was cut at its byte limit.
+    pub documents_truncated: bool,
     /// First words of the commands the running `hive` accepts.
     pub hive_commands: BTreeSet<String>,
     /// Normalized text of the target's documents, for "can be read again" checks.
@@ -95,6 +103,12 @@ pub struct Volume {
 pub struct OptimizePlan {
     /// Evaluation day.
     pub as_of: String,
+    /// References that could not be checked (another collection's paths, no target).
+    #[serde(default)]
+    pub unverifiable_references: usize,
+    /// Whether the document check read only part of the target's documents.
+    #[serde(default)]
+    pub documents_truncated: bool,
     /// Findings, `safe` first, then by kind and claim ID.
     pub findings: Vec<Finding>,
     /// Count per finding kind.
@@ -110,11 +124,35 @@ fn active(claims: &[CanonicalClaim]) -> Vec<&CanonicalClaim> {
         .collect()
 }
 
+/// Text compared for "same apart from spacing, case or punctuation": letters and digits, with
+/// separators inside numbers kept, so `10.00` and `1000` or `v1.2` and `v12` stay different.
 fn exact_text(fact: &str) -> String {
-    fact.chars()
-        .filter(|character| character.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
+    let characters = fact.chars().collect::<Vec<_>>();
+    let mut out = String::new();
+    for (index, character) in characters.iter().enumerate() {
+        let between_digits = index > 0
+            && characters[index - 1].is_ascii_digit()
+            && characters.get(index + 1).is_some_and(char::is_ascii_digit);
+        if character.is_alphanumeric() {
+            out.extend(character.to_lowercase());
+        } else if matches!(character, '.' | ',' | ':' | '/') && between_digits {
+            out.push(*character);
+        } else if *character == '-' && characters.get(index + 1).is_some_and(char::is_ascii_digit) {
+            out.push('-');
+        } else {
+            out.push(' ');
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A duplicate group is `safe` only when kind, subject and lifetime are the same too.
+fn same_labels(group: &[&CanonicalClaim]) -> bool {
+    group.windows(2).all(|pair| {
+        pair[0].kind == pair[1].kind
+            && pair[0].subject == pair[1].subject
+            && pair[0].lifetime == pair[1].lifetime
+    })
 }
 
 fn finding(kind: &str, grade: Grade, claims: &[&CanonicalClaim], detail: String) -> Finding {
@@ -153,22 +191,37 @@ fn duplicates(claims: &[&CanonicalClaim], findings: &mut Vec<Finding>) -> BTreeS
     for group in exact.into_values().filter(|group| group.len() > 1) {
         let group = newest_first(group);
         grouped.extend(group.iter().map(|claim| claim.claim_id.clone()));
-        findings.push(finding(
-            "exact-duplicate",
-            Grade::Safe,
-            &group,
-            "same text apart from spacing, case or punctuation".to_owned(),
-        ));
+        let (grade, detail) = if same_labels(&group) {
+            (
+                Grade::Safe,
+                "same text apart from spacing, case or punctuation",
+            )
+        } else {
+            (
+                Grade::Review,
+                "same text, but kind, subject or lifetime differ",
+            )
+        };
+        findings.push(finding("exact-duplicate", grade, &group, detail.to_owned()));
     }
+    let words = claims
+        .iter()
+        .map(|claim| crate::rule_gate::word_set(&claim.normalized_fact))
+        .collect::<Vec<_>>();
     for (index, claim) in claims.iter().enumerate() {
         if grouped.contains(&claim.claim_id) {
             continue;
         }
         let mut group = vec![*claim];
-        for other in &claims[index + 1..] {
+        for (offset, other) in claims[index + 1..].iter().enumerate() {
             if other.collection_id == claim.collection_id
                 && !grouped.contains(&other.claim_id)
-                && near_duplicate(&claim.normalized_fact, &other.normalized_fact)
+                && crate::rule_gate::near_duplicate_words(
+                    &words[index],
+                    &claim.normalized_fact,
+                    &words[index + 1 + offset],
+                    &other.normalized_fact,
+                )
             {
                 group.push(other);
             }
@@ -187,30 +240,43 @@ fn duplicates(claims: &[&CanonicalClaim], findings: &mut Vec<Finding>) -> BTreeS
 }
 
 fn contradictions(claims: &[&CanonicalClaim], findings: &mut Vec<Finding>) {
-    use crate::rule_gate::{overlap_permille, values_differ_pub, OPPOSITE_OVERLAP_PERMILLE};
+    use crate::rule_gate::{overlap, values_differ_pub, word_set, OPPOSITE_OVERLAP_PERMILLE};
+    let words = claims
+        .iter()
+        .map(|claim| word_set(&claim.normalized_fact))
+        .collect::<Vec<_>>();
+    let mut candidates = Vec::new();
     for (index, claim) in claims.iter().enumerate() {
-        for other in &claims[index + 1..] {
+        for (offset, other) in claims[index + 1..].iter().enumerate() {
             if other.collection_id != claim.collection_id || other.claim_key == claim.claim_key {
                 continue;
             }
             // The same gate rule as S18: same subject, or a real word overlap.
             let same_subject = claim.subject.is_some() && claim.subject == other.subject;
-            let shared = shared_meaningful_words(&claim.normalized_fact, &other.normalized_fact);
-            let related = same_subject
-                || overlap_permille(&claim.normalized_fact, &other.normalized_fact)
-                    >= OPPOSITE_OVERLAP_PERMILLE;
-            if related
+            let (permille, shared) = overlap(&words[index], &words[index + 1 + offset]);
+            // Same subject needs a smaller overlap, but not none: unrelated rules of one
+            // subject differ in negation all the time.
+            if (permille >= OPPOSITE_OVERLAP_PERMILLE
+                || (same_subject && permille >= SAME_SUBJECT_OVERLAP_PERMILLE))
                 && shared >= 2
                 && values_differ_pub(&claim.normalized_fact, &other.normalized_fact)
             {
-                findings.push(finding(
-                    "contradiction-candidate",
-                    Grade::Review,
-                    &newest_first(vec![*claim, *other]),
-                    "shared words with a different number or negation".to_owned(),
-                ));
+                candidates.push((same_subject, permille, *claim, *other));
             }
         }
+    }
+    // Most likely first: same subject, then the larger overlap.
+    candidates.sort_by(|left, right| right.0.cmp(&left.0).then(right.1.cmp(&left.1)));
+    for (same_subject, permille, claim, other) in candidates {
+        findings.push(finding(
+            "contradiction-candidate",
+            Grade::Review,
+            &newest_first(vec![claim, other]),
+            format!(
+                "shared words with a different number or negation (overlap {permille}‰{})",
+                if same_subject { ", same subject" } else { "" }
+            ),
+        ));
     }
 }
 
@@ -263,7 +329,12 @@ fn references(fact: &str) -> (Vec<String>, Vec<String>) {
     (paths, commands)
 }
 
-fn dead_references(claims: &[&CanonicalClaim], context: &PlanContext, findings: &mut Vec<Finding>) {
+fn dead_references(
+    claims: &[&CanonicalClaim],
+    context: &PlanContext,
+    findings: &mut Vec<Finding>,
+) -> usize {
+    let mut unverifiable = 0_usize;
     for claim in claims {
         let (paths, commands) = references(&claim.normalized_fact);
         for command in commands {
@@ -276,31 +347,42 @@ fn dead_references(claims: &[&CanonicalClaim], context: &PlanContext, findings: 
                 ));
             }
         }
-        if let Some(existing) = &context.existing_paths {
-            for path in paths {
-                let relative = path.trim_end_matches('/');
-                if !relative.starts_with('~')
-                    && !relative.starts_with('/')
-                    && !relative.contains(':')
-                    && !existing.contains(relative)
+        // A path is checked only for claims of the target's collection, directly on disk;
+        // anything else is counted as unverifiable instead of being called dead.
+        let checkable = context
+            .target
+            .as_ref()
+            .filter(|_| context.target_collection.as_deref() == Some(claim.collection_id.as_str()));
+        for path in paths {
+            let relative = path.trim_end_matches('/');
+            match checkable {
+                Some(target)
+                    if !relative.starts_with('~')
+                        && !relative.starts_with('/')
+                        && !relative.contains(':')
+                        && !relative.contains("..") =>
                 {
-                    findings.push(finding(
-                        "dead-reference",
-                        Grade::Review,
-                        &[*claim],
-                        format!("`{relative}` does not exist in the target folder"),
-                    ));
+                    if !target.join(relative).exists() {
+                        findings.push(finding(
+                            "dead-reference",
+                            Grade::Review,
+                            &[*claim],
+                            format!("`{relative}` does not exist in the target folder"),
+                        ));
+                    }
                 }
+                _ => unverifiable += 1,
             }
         }
     }
+    unverifiable
 }
 
 fn ended(claims: &[&CanonicalClaim], context: &PlanContext, findings: &mut Vec<Finding>) {
     for claim in claims {
         let lifetime = claim.lifetime.as_ref();
         if let Some(end) = lifetime.and_then(|lifetime| lifetime.expires_at.as_deref()) {
-            if end < context.as_of.as_str() {
+            if end < context.cutoff.as_str() {
                 findings.push(finding(
                     "ended-temporary",
                     Grade::Safe,
@@ -311,7 +393,7 @@ fn ended(claims: &[&CanonicalClaim], context: &PlanContext, findings: &mut Vec<F
             }
         }
         if let Some(review) = lifetime.and_then(|lifetime| lifetime.review_after.as_deref()) {
-            if review < context.as_of.as_str() {
+            if review < context.cutoff.as_str() {
                 findings.push(finding(
                     "review-due",
                     Grade::Review,
@@ -426,15 +508,14 @@ pub fn optimize_plan(claims: &[CanonicalClaim], context: &PlanContext) -> Optimi
     let mut findings = Vec::new();
     duplicates(&live, &mut findings);
     contradictions(&live, &mut findings);
-    dead_references(&live, context, &mut findings);
+    let unverifiable_references = dead_references(&live, context, &mut findings);
     ended(&live, context, &mut findings);
     structure(&live, claims, &mut findings);
+    // Stable sort: within a kind the producers' order (most likely first) is kept.
     findings.sort_by(|left, right| {
         left.grade
             .cmp(&right.grade)
             .then_with(|| left.kind.cmp(&right.kind))
-            .then_with(|| left.claim_ids.cmp(&right.claim_ids))
-            .then_with(|| left.detail.cmp(&right.detail))
     });
     let mut counts = BTreeMap::new();
     for finding in &findings {
@@ -442,6 +523,8 @@ pub fn optimize_plan(claims: &[CanonicalClaim], context: &PlanContext) -> Optimi
     }
     OptimizePlan {
         as_of: context.as_of.clone(),
+        unverifiable_references,
+        documents_truncated: context.documents_truncated,
         volume: Volume {
             active_claims: live.len(),
             active_fact_bytes: live.iter().map(|claim| claim.normalized_fact.len()).sum(),
@@ -485,6 +568,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn plan_reports_each_finding_kind_with_its_grade() {
         let mut ended = claim("e", "freeze", "Deploy freeze for payments", None, 1);
         ended.lifetime = Some(ClaimLifetime {
@@ -519,9 +603,14 @@ mod tests {
             claim("h", "units", "Wait `0.2초` at `200cm/s`", None, 1),
             ended,
         ];
+        let target = std::env::temp_dir().join("hive-optimize-plan-test");
+        std::fs::create_dir_all(target.join("scripts")).expect("target");
         let context = PlanContext {
             as_of: "2026-12-04".to_owned(),
-            existing_paths: Some(BTreeSet::from(["scripts".to_owned()])),
+            cutoff: "2026-12-03".to_owned(),
+            target: Some(target),
+            target_collection: Some("user-root".to_owned()),
+            documents_truncated: false,
             hive_commands: BTreeSet::from(["knowledge".to_owned()]),
             documents_text: None,
         };
@@ -551,6 +640,50 @@ mod tests {
         assert_eq!(plan.findings[0].grade, Grade::Safe, "safe findings first");
         assert_eq!(optimize_plan(&claims, &context), plan, "deterministic");
         assert_eq!(optimize_plan(&[], &context).findings.len(), 0);
+        // Numbers are not squashed, and different labels make an exact duplicate a review item.
+        let money = vec![
+            claim("m1", "fee-a", "The fee is 10.00 per seat", None, 1),
+            claim("m2", "fee-b", "The fee is 1000 per seat", None, 2),
+            claim("v1", "ver-a", "Pin version v1.2 for the CLI", None, 1),
+            claim("v2", "ver-b", "Pin version v12 for the CLI", None, 2),
+        ];
+        assert_eq!(
+            optimize_plan(&money, &context)
+                .counts
+                .get("exact-duplicate"),
+            None
+        );
+        let mut labeled = claim(
+            "l2",
+            "font-c",
+            "Use Pretendard for Korean text.",
+            Some("design/font"),
+            4,
+        );
+        labeled.lifetime = Some(ClaimLifetime {
+            pinned: true,
+            ..ClaimLifetime::default()
+        });
+        let mixed = vec![claims[0].clone(), labeled];
+        let review = optimize_plan(&mixed, &context);
+        let dup = review
+            .findings
+            .iter()
+            .find(|f| f.kind == "exact-duplicate")
+            .expect("dup");
+        assert_eq!(dup.grade, Grade::Review);
+        // Another collection's paths are unverifiable, never dead.
+        let elsewhere = PlanContext {
+            target_collection: Some("other".to_owned()),
+            ..context.clone()
+        };
+        let plan = optimize_plan(&claims, &elsewhere);
+        assert_eq!(
+            plan.counts.get("dead-reference").copied().unwrap_or(0),
+            1,
+            "only the command"
+        );
+        assert_eq!(plan.unverifiable_references, 1);
     }
 
     #[test]
