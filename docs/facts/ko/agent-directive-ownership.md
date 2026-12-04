@@ -11,10 +11,10 @@ aliases: ["Directive 최적화"]
 sources:
   - "repo:.agents/directives/01-behavior.md#sha256:54f993c4403e7de3612efa12f499bbf1c3a957ee5893875cb0c50204505b1f40"
   - "repo:.agents/directives/04-documentation-state.md#sha256:468031856977484a5c5c39e1af40f4efbe7c953ded7bfc6fa7e4bdabcbc00d82"
-  - "repo:AGENTS.md#sha256:18ca0bb915d8a2dba2b348cd3aa74fcb77092178d1979a8396c10d8487e5b5ae"
-  - "repo:docs/architecture/agent-directive-ownership.md#sha256:db0d5c52f75c5ce82354cde25673a5ff701bf99b3458f4f311b7844555b0df05"
+  - "repo:AGENTS.md#sha256:6385f5f22634a8e51134d7310f4b5416820ed27f9419a9de206c97be26733861"
+  - "repo:docs/architecture/agent-directive-ownership.md#sha256:c9ba6d31d4274da731672541cee9360104cb1d4e2ffd4d5e4eb09ab54714cab7"
   - "repo:harness/template/AGENTS.md.jinja#sha256:fe7f06cc88b566a9ab1ef2919d8ca43830aa963a98208c084c56b5c12f26c864"
-  - "repo:scripts/check-agent-directives.py#sha256:a605050eb008a1d959dbd8c71cd9da6b216a3763db7b14d16b81edc0f13aa73e"
+  - "repo:scripts/check-agent-directives.py#sha256:fcf63ab3dc8a839ed7ea5f778af5be7832cc6dd445e0bd47bb5568c274516896"
 links: [agent-autonomous-continuation, artifact-boundaries, historical-project-base-coverage]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
 status: active
@@ -24,7 +24,7 @@ status: active
 
 - 소스·소비자 `AGENTS.md`: 짧은 경로 안내, 세부 규칙군별 정본 하나
 - 생성 진입점: 허용된 요약만 유지
-- 정적 검사: 바이트 예산·대상 경로·현재 투영 일치·비허용 정규화 중복
+- 정적 검사: 바이트 예산·대상 경로·현재 투영 일치·검토된 승인 언급 줄 목록·비허용 정규화 중복
 - 과거 프로젝트·사용자 기준본: 바이트 불변
 - 안정판 게시: 버전명을 포함한 명시 승인 필수
 - 새 버전 미지정 개발: 활성 계획의 제품 버전·다음 번호 시험판 사용, 임의의 미래 버전 금지

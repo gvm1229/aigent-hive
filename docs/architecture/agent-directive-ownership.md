@@ -63,5 +63,7 @@
 - 계획 작성: [인계 계약](../../.agents/directives/references/planning-contract.md). 구현자: 현재 소유 단계·선행 조건·검증만 확인, 계획 작성 설명의 반복 로드 제외
 - Git·출시·작업 복제본, 지식·실행 종료, 문체 예시·설치/삭제는 각 조건에서만 참조
 - [읽기 목록과 상한](../../.agents/directives/read-budgets.json)은 검사기용 자료. 에이전트가 매번 읽을 추가 지침은 아닌 구분
+- 규칙 작성 규약: [rule writing](../../.agents/directives/references/rule-writing.md). 예외는 같은 항목, 참조는 좁히기만, 주인 파일 하나, 승인 경계 규칙에만 ID(`gate/release-approval`)
+- [승인 언급 줄 목록](../../.agents/directives/approval-mentions.json): 승인·질문 낱말이 든 지침 줄 전체. 실제 줄과 다르면 `check-agent-directives.py` 실패, 목록 갱신 때 모든 줄을 함께 검토하는 장치. 모순 판단은 불가, 낱말 목록 밖 표현은 미탐(OV170-076 S14)
 - 바이트 수는 선언된 파일 묶음 전체로 계산. 참조 저장량도 별도 집계, 실제 과금 토큰·모델 추론 비용과 구분
 - 비파괴 소스 문서/검사기 변경은 관련 문서·정적 계약·검사기 시험으로 검증. 제품·설치·서명·소유권 강제·출시 권한·배포 흐름은 기존 제품/출시 검증 유지

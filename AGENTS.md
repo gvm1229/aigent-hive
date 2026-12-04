@@ -12,7 +12,7 @@ local harness. Agent directives are English; human documentation is concise Kore
 - Hosts own subscription-authenticated models/subagents; no provider API calls or credentials.
   Hive runtime ownership is specified in 02.
 - Canonical Markdown and typed YAML/TOML; SQLite is disposable. Data ownership: 02.
-- Stable tags, protected main integration, stable publication and stable installation need current
+- `gate/release-approval`: Stable tags, protected main integration, stable publication and stable installation need current
   version-specific maintainer approval. A numbered public test is built, published, accepted and
   installed without asking when every check passes and no structural question needs the user; ask
   only that question. New product bytes after stable require a newer version and its test.1.

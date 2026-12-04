@@ -9,7 +9,7 @@ summary: "완료된 승인 제품 milestone의 시험판 자동 게시·수용, 
 tags: [automation, product, release]
 aliases: ["번호 공개 시험 gate"]
 sources:
-  - "repo:.agents/directives/references/ci-and-candidates.md#sha256:e0eab7173172c0b85ce3fd9eb430104466eb3ea4206fb9c4c81f08451e4b1b69"
+  - "repo:.agents/directives/references/ci-and-candidates.md#sha256:92d7bcb7c62d0e86e4903e48196fe7d0af5a9e1ecb602621193b6a7255b93c2c"
   - "repo:.github/workflows/release.yml#sha256:acb99c819b60e353f5f2a11520f23fb66ff3c78bf08c6812b2f33fa04b630674"
   - "repo:docs/public-test-product.json#sha256:5b06c1f6a99ee71b9cd6eda8c04cdfa90ab91b9b222645b2d2305d905b8fe017"
   - "repo:scripts/check-test-release-gate.py#sha256:c87d3f321eff85f7d68c7b67d6ebc2aad2bae44aa9815f106e416c06518e8996"
