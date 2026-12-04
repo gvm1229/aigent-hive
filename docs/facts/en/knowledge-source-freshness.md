@@ -12,7 +12,7 @@ sources:
   - "repo:crates/hive-cli/src/knowledge/retrieve.rs#sha256:5230c44d7b22163f78d647ddee124eb5cd2953f84dbed3bf22413191d2ea8346"
   - "repo:crates/hive-wiki/src/store/freshness.rs#sha256:aaea806d5543632cf6ebf6c9faee349e6d67a97f9b8c8bd753bd0da9e02582b7"
   - "repo:docs/decisions/ADR-0023-foundation-refactor.md#sha256:e609abd004c690bcdce2822313645ba7dd733fa9114e778c6305314c4ada0813"
-  - "repo:schemas/knowledge-retrieval-result.schema.json#sha256:533b476a4e51769311dd24fd4561daf6de358eeb4e0f5b3a35cbc5dfbcc7c8e4"
+  - "repo:schemas/knowledge-retrieval-result.schema.json#sha256:82ca1a2b29ea8809ad55baf12fa0edb8762ec3f067d4e0f9322e3d309b6d6d0c"
 links: [foundation-refactor, knowledge-portability-scan]
 reviewed_revision: "git:1cdebf8aef9dde963f5aa88a36042186fbf37e80"
 status: active
