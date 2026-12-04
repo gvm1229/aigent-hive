@@ -67,6 +67,7 @@ current catalog.
 | [ADR-0019](decisions/ADR-0019-hive-native-iterative-execution.md) | Hive-native 반복 실행 소유권 |
 | [ADR-0020](decisions/ADR-0020-0.10.0-product-scope.md) | `0.10.0` 최종 제품 범위 |
 | [ADR-0023](decisions/ADR-0023-foundation-refactor.md) | 기존 기능 유지·핵심 흐름 우선 리팩터링 |
+| [호스트 메모리 끄기](decisions/host-memory-off.md) | 호스트 자체 메모리 끄기 권장과 이유(OV170-076 S19) |
 
 ## Guides
 

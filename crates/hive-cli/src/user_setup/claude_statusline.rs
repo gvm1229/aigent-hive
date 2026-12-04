@@ -498,6 +498,16 @@ pub(crate) fn offer(root: &Path, result: &mut ActionResult) {
 
 /// Replace, insert or remove only the top-level `statusLine` member of a JSON object text.
 fn splice_status_line(text: &str, value: Option<&Value>) -> Result<String, String> {
+    splice_member(text, "statusLine", value)
+}
+
+/// Replace, insert or remove only one top-level member of a JSON object text; every other
+/// member keeps its bytes.
+pub(super) fn splice_member(
+    text: &str,
+    key: &str,
+    value: Option<&Value>,
+) -> Result<String, String> {
     let members = top_level_members(text)?;
     let rendered = value
         .map(|value| {
@@ -506,7 +516,7 @@ fn splice_status_line(text: &str, value: Option<&Value>) -> Result<String, Strin
                 .map_err(|error| error.to_string())
         })
         .transpose()?;
-    let existing = members.iter().find(|member| member.key == "statusLine");
+    let existing = members.iter().find(|member| member.key == key);
     let output = match (existing, rendered) {
         (Some(member), Some(rendered)) => format!(
             "{}{}{}",
@@ -526,7 +536,7 @@ fn splice_status_line(text: &str, value: Option<&Value>) -> Result<String, Strin
             let close = members.close;
             if members.is_empty() {
                 format!(
-                    "{}\n  \"statusLine\": {}\n{}",
+                    "{}\n  \"{key}\": {}\n{}",
                     &text[..=members.open],
                     rendered,
                     &text[close..]
@@ -534,7 +544,7 @@ fn splice_status_line(text: &str, value: Option<&Value>) -> Result<String, Strin
             } else {
                 let last_end = members.last().map_or(close, |member| member.value_end);
                 format!(
-                    "{},\n  \"statusLine\": {}{}",
+                    "{},\n  \"{key}\": {}{}",
                     &text[..last_end],
                     rendered,
                     &text[last_end..]
@@ -546,24 +556,18 @@ fn splice_status_line(text: &str, value: Option<&Value>) -> Result<String, Strin
     // The spliced text must stay valid JSON with every other member unchanged.
     let before = serde_json::from_str::<Value>(text).map_err(|error| error.to_string())?;
     let after = serde_json::from_str::<Value>(&output)
-        .map_err(|_| "the status-line change would break settings.json".to_owned())?;
+        .map_err(|_| format!("the `{key}` change would break settings.json"))?;
     let (Some(before), Some(after)) = (before.as_object(), after.as_object()) else {
         return Err("Claude settings.json is not a JSON object".to_owned());
     };
     let others_same = before
         .iter()
-        .filter(|(key, _)| key.as_str() != "statusLine")
-        .all(|(key, old)| after.get(key) == Some(old))
-        && after
-            .keys()
-            .filter(|key| key.as_str() != "statusLine")
-            .count()
-            == before
-                .keys()
-                .filter(|key| key.as_str() != "statusLine")
-                .count();
-    if !others_same || after.get("statusLine") != value {
-        return Err("the status-line change would alter other settings".to_owned());
+        .filter(|(name, _)| name.as_str() != key)
+        .all(|(name, old)| after.get(name) == Some(old))
+        && after.keys().filter(|name| name.as_str() != key).count()
+            == before.keys().filter(|name| name.as_str() != key).count();
+    if !others_same || after.get(key) != value {
+        return Err(format!("the `{key}` change would alter other settings"));
     }
     Ok(output)
 }

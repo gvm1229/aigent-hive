@@ -68,6 +68,7 @@ const SETUP_OPTIONS: &[&str] = &[
     "--apply",
     "--capabilities",
     "--claude-browser-deny",
+    "--claude-memory-off",
     "--claude-statusline",
     "--confirm",
     "--describe",
