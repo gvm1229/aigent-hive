@@ -9,11 +9,11 @@ summary: "Hive 사용자 범위 수집·조회는 프로젝트 설정 없이 설
 tags: [capture, knowledge, retrieval, user-root]
 aliases: ["미등록 프로젝트 조회", "설정 독립 지식"]
 sources:
-  - "repo:crates/hive-cli/src/knowledge.rs#sha256:a534cd87dbe522dd0519bf4fc3261a9059a2733ff2c0ad884b129665a05ac39b"
+  - "repo:crates/hive-cli/src/knowledge.rs#sha256:49afdb951e9d75ae1ae545aa3cb9acaf6e2b949535724bb6861b5859a027bb46"
   - "repo:crates/hive-cli/src/knowledge/remember.rs#sha256:21215a5abccfd0a9aeba83005d6bb4592e07cb16fe558a25fbeec1c8506f31f1"
   - "repo:crates/hive-cli/src/knowledge/retrieve.rs#sha256:4f3d3dbb7d7b4e456dfb827f116e5f68ce113834c28bfcaaec0fcd3e377ea1a3"
-  - "repo:crates/hive-cli/src/user_directives.rs#sha256:7989109528365bf53863056eb55ea0b4e574d1dbb0d956ae9aee8ef9b0d85cce"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:1292ed066bee28014819cde48e0fd1eec6180e8e488e20b22ffc7286760f7f76"
+  - "repo:crates/hive-cli/src/user_directives.rs#sha256:bcdae5d8fe536f0e272c55cca99e90d7a09301453438a76dd17331605cd22b9e"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:195bb32f11c03a91917aa2964ad45445cfd2b50a0b3bea2ba6928e98044d2861"
   - "repo:docs/archive/facts/usage-guard-before-0.13.2.md#sha256:2932a83938b49c193b67e38ba1400c25d3890070dba480674284dc9e2dee07fa"
   - "repo:docs/archive/plans/releases/0.9.0/v0.9.0-knowledge-autocapture-regression.md#sha256:44fcfa9e2c19c626eb8a7885afcaeb6405b454748e62349c1459958d4180236c"
   - "repo:harness/skills/knowledge-capture/SKILL.md#sha256:4d766a834101cda36dc53196f4c8015aad0dea7798c28dd797db1293fc1e59a8"

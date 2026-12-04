@@ -4,6 +4,7 @@ pub(crate) mod semantic_graph;
 use remember::run_remember;
 mod prompt_context;
 mod retrieve;
+mod rule_reminder;
 mod subjects;
 use crate::knowledge_scan::scan_directory;
 use retrieve::{parse_retrieval_request, resolve_retrieval_collection, run_retrieve};
@@ -84,6 +85,7 @@ USAGE:
     hive knowledge remember --user-root <dir> (--request <request.json>|--user-statement <normalized-fact> --claim-key <stable-key> [--kind project-profile|decision|convention|preference|workflow] [--subject <area/topic>]|--batch <facts.json>) [--output json]
     hive knowledge retrieve --user-root <dir> --target <current-dir> (--request <request.json>|--query <text> [--scope <scope>] [--top-k <1..100>] [--byte-budget <bytes>] [--expansions \"<term,term>\"]) [--mode fts|semantic] [--authorization-id <id> --authorization-token <token> --capabilities <json> --usage <json>] [--output json]
     hive knowledge prompt-context --stdin-json
+    hive knowledge rule-reminder --stdin-json
     hive knowledge subjects list --user-root <dir> [--collection user-root] [--output json]
     hive knowledge subjects preview --user-root <dir> [--collection user-root] [--limit <0..1000>] [--offset <n>] [--output json]
     hive knowledge subjects apply --user-root <dir> --review <review.json> --confirm-subject-assignment yes [--output json]
@@ -226,6 +228,9 @@ pub(crate) fn run_knowledge(arguments: &[String]) -> ExitCode {
     }
     if arguments.first().map(String::as_str) == Some("prompt-context") {
         return prompt_context::run_prompt_context(&arguments[1..]);
+    }
+    if arguments.first().map(String::as_str) == Some("rule-reminder") {
+        return rule_reminder::run_rule_reminder(&arguments[1..]);
     }
     if is_help(arguments) {
         print!("{KNOWLEDGE_USAGE}");

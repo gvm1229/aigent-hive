@@ -8,6 +8,15 @@ description: "(autonomous-workflow) Get the work done without stopping to ask ab
 The user wants the work finished while they do something else. Every mid-task question pulls them
 back. **Do not halt and ask midway.** Decide, keep going, and ask at the end.
 
+## Before starting: check the request
+
+Autonomy starts after the request is understood, and this check wins over every rule below.
+Accept the request as is when it makes sense. When a point is doubtful, ask whether the user really
+means it or meant something else. When nothing looks doubtful but it is too unclear to understand
+fully, ask for more context. Ask once, as choice questions, and start right away any part that does
+not depend on the answer. This check asks only about meaning: once the meaning is clear, never ask
+permission for an action that no instruction marks as needing approval.
+
 ## Rules
 
 1. **Never stop midway to ask.** Work until every step you can finish alone is finished. A progress
@@ -31,12 +40,15 @@ back. **Do not halt and ask midway.** Decide, keep going, and ask at the end.
    `request_user_input`); otherwise write each question with numbered options the user can reply
    with by number. Give two to four concrete options per question, recommended option first and
    marked as recommended, each with a one-line effect. The user can always type their own answer.
-   Explain any unfamiliar term inside the question so it stands alone. Work that does not depend on
+   Each question stands alone: say what is decided, why it matters and what each option does, and
+   explain any unfamiliar term inside it. Never refer only to an item number, file or earlier
+   message the user would have to look up, such as "decision 25". Work that does not depend on
    the answers keeps going; start it before asking when the question tool waits for the answer.
 
 ## Limits autonomy does not remove
 
-- Approval-required actions stay approval-required: sending messages, publishing, purchases,
+- Approval-required actions stay approval-required: sending messages, publishing (except what an
+  instruction explicitly allows without asking, such as numbered test releases), purchases,
   moving money, account or security changes, permanent deletion, and anything the host or project
   marks as needing approval. Prepare them fully and list them at the end instead of doing them.
 - Stop immediately when going on is unsafe: usage halt, user cancel or interrupt, a login only the
