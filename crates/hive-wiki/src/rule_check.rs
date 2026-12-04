@@ -65,22 +65,169 @@ const RULE_LINE_WORDS: &[&str] = &[
     "묻지",
 ];
 
-/// Lines of `text` that state a rule (a rule word is present).
+/// Whether a line continues the Markdown item above it (indented, not a new item or block).
+fn continues_item(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    if trimmed.is_empty() || trimmed.len() == line.len() {
+        return false;
+    }
+    let starts_new = trimmed.starts_with(['-', '*', '+', '#', '|', '>', '`'])
+        || trimmed.split_once(['.', ')']).is_some_and(|(number, _)| {
+            !number.is_empty() && number.chars().all(|c| c.is_ascii_digit())
+        });
+    !starts_new
+}
+
+/// Rule items of `text`: a Markdown item wrapped over several lines is one item reported at
+/// its first line, so a rule split by line wrapping is compared whole (S15 review 188-1).
 #[must_use]
 pub fn rule_lines(path: &str, text: &str, origin: &RuleOrigin) -> Vec<RuleLine> {
-    text.lines()
-        .enumerate()
-        .filter(|(_, line)| {
-            let lower = line.to_lowercase();
-            line.trim().len() > 12 && RULE_LINE_WORDS.iter().any(|word| lower.contains(word))
+    let mut items: Vec<(usize, String)> = Vec::new();
+    let mut previous_blank = true;
+    for (index, line) in text.lines().enumerate() {
+        match items.last_mut() {
+            Some((_, item)) if !previous_blank && continues_item(line) => {
+                item.push(' ');
+                item.push_str(line.trim());
+            }
+            _ => items.push((index + 1, line.trim().to_owned())),
+        }
+        previous_blank = line.trim().is_empty();
+    }
+    items
+        .into_iter()
+        .filter(|(_, item)| {
+            let lower = item.to_lowercase();
+            item.len() > 12 && RULE_LINE_WORDS.iter().any(|word| lower.contains(word))
         })
-        .map(|(index, line)| RuleLine {
+        .map(|(line, item)| RuleLine {
             path: path.to_owned(),
-            line: index + 1,
-            text: line.trim().to_owned(),
+            line,
+            text: item,
             origin: origin.clone(),
         })
         .collect()
+}
+
+const APPROVAL_WAIVED: &[&str] = &[
+    "without approval",
+    "without another approval",
+    "without further approval",
+    "without any approval",
+    "without asking",
+    "no approval",
+    "승인 없이",
+    "묻지 않고",
+    "묻지 않음",
+];
+const APPROVAL_WORDS: &[&str] = &["approval", "approve", "승인"];
+const NEED_WORDS: &[&str] = &["need", "require", "must", "필요", "받아", "받을"];
+/// Action stems an approval rule governs; a shared stem ties two approval rules together
+/// even when their other words differ (`publication` and `publish`).
+const APPROVAL_ACTIONS: &[(&str, &str)] = &[
+    ("publi", "publish"),
+    ("instal", "install"),
+    ("releas", "release"),
+    ("merg", "merge"),
+    ("deploy", "deploy"),
+    ("tag", "tag"),
+    ("게시", "publish"),
+    ("공개", "publish"),
+    ("설치", "install"),
+    ("출시", "release"),
+    ("배포", "deploy"),
+    ("병합", "merge"),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ApprovalStance {
+    Required,
+    Waived,
+}
+
+/// Text without inline code spans: identifiers such as `gate/release-approval` are names,
+/// not actions or approval statements.
+fn prose(text: &str) -> String {
+    text.split('`')
+        .enumerate()
+        .filter(|(index, _)| index % 2 == 0)
+        .map(|(_, part)| part)
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// Whether a need word governs an approval word: up to six words before it, or directly
+/// after it (`approval-required`); Korean `승인` followed closely by `필요` or `받`.
+fn requires_approval(lower: &str) -> bool {
+    let words = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>();
+    let is_need = |word: &str| NEED_WORDS.iter().any(|need| word.starts_with(need));
+    let english = words.iter().enumerate().any(|(index, word)| {
+        APPROVAL_WORDS
+            .iter()
+            .any(|approval| word.starts_with(approval))
+            && (words[index.saturating_sub(6)..index]
+                .iter()
+                .any(|word| is_need(word))
+                || words.get(index + 1).is_some_and(|word| is_need(word)))
+    });
+    english
+        || lower.match_indices("승인").any(|(start, _)| {
+            let after = lower[start..].chars().take(12).collect::<String>();
+            after.contains("필요") || after.contains("받")
+        })
+}
+
+/// The approval stance of one rule. A rule that both requires approval and waives it already
+/// names its own exception, so it takes no side.
+fn approval_stance(text: &str) -> Option<ApprovalStance> {
+    let lower = prose(text);
+    let waived = APPROVAL_WAIVED.iter().any(|phrase| lower.contains(phrase));
+    match (waived, requires_approval(&lower)) {
+        (true, false) => Some(ApprovalStance::Waived),
+        (false, true) => Some(ApprovalStance::Required),
+        _ => None,
+    }
+}
+
+fn approval_actions(text: &str) -> Vec<&'static str> {
+    let lower = prose(text);
+    let words = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>();
+    let mut actions = APPROVAL_ACTIONS
+        .iter()
+        .filter(|(stem, _)| {
+            if stem.is_ascii() {
+                words.iter().any(|word| word.starts_with(stem))
+            } else {
+                lower.contains(stem)
+            }
+        })
+        .map(|(_, action)| *action)
+        .collect::<Vec<_>>();
+    actions.sort_unstable();
+    actions.dedup();
+    actions
+}
+
+/// Actions one text requires approval for and the other waives approval for (S15: the
+/// 2026-12-04 case of an always-read approval rule and a reference rule that skipped it).
+fn approval_conflict(left: &str, right: &str) -> Vec<&'static str> {
+    match (approval_stance(left), approval_stance(right)) {
+        (Some(a), Some(b)) if a != b => {
+            let right_actions = approval_actions(right);
+            approval_actions(left)
+                .into_iter()
+                .filter(|action| right_actions.contains(action))
+                .collect()
+        }
+        _ => Vec::new(),
+    }
 }
 
 fn location(line: &RuleLine) -> String {
@@ -151,9 +298,11 @@ fn finding(
 pub fn rule_findings(
     claims: &[CanonicalClaim],
     lines: &[RuleLine],
-    current_version: &str,
+    current_version: Option<&str>,
 ) -> Vec<Finding> {
-    let current = parse_version(current_version);
+    // A version in a user's rule usually names their own project or another tool, so versions
+    // are compared only against a version the caller names (S15 review 188-2).
+    let current = current_version.and_then(parse_version);
     let rules = claims
         .iter()
         .filter(|claim| claim.status != AssertionStatus::Superseded)
@@ -190,6 +339,27 @@ pub fn rule_findings(
     // Instruction line against instruction line, and against Hive rule claims.
     for (index, line) in lines.iter().enumerate() {
         for other in &lines[index + 1..] {
+            let tier = matches!(
+                (&line.origin, &other.origin),
+                (RuleOrigin::AlwaysRead, RuleOrigin::Reference)
+                    | (RuleOrigin::Reference, RuleOrigin::AlwaysRead)
+            );
+            let actions = approval_conflict(&line.text, &other.text);
+            if !actions.is_empty() {
+                findings.push(finding(
+                    "rule-approval-scope",
+                    Grade::Review,
+                    &[],
+                    vec![location(line), location(other)],
+                    format!(
+                        "one rule requires approval and the other waives it for `{}`{}; make the narrower rule name its exception in the owning file",
+                        actions.join("`, `"),
+                        if tier { " (always-read against reference)" } else { "" }
+                    ),
+                ));
+            }
+            // Within one file the owner already reads both lines together; the word-overlap
+            // conflict check compares across files only.
             if line.path == other.path {
                 continue;
             }
@@ -198,11 +368,6 @@ pub fn rule_findings(
                 && shared_meaningful_words(&line.text, &other.text) >= 2
                 && values_differ_pub(&line.text, &other.text)
             {
-                let tier = matches!(
-                    (&line.origin, &other.origin),
-                    (RuleOrigin::AlwaysRead, RuleOrigin::Reference)
-                        | (RuleOrigin::Reference, RuleOrigin::AlwaysRead)
-                );
                 findings.push(finding(
                     if tier { "rule-conflict-always-read" } else { "rule-conflict" },
                     Grade::Review,
@@ -213,6 +378,19 @@ pub fn rule_findings(
             }
         }
         for claim in &rules {
+            let actions = approval_conflict(&line.text, &claim.normalized_fact);
+            if !actions.is_empty() {
+                findings.push(finding(
+                    "rule-approval-scope",
+                    Grade::Review,
+                    &[claim],
+                    vec![location(line)],
+                    format!(
+                        "an instruction line and a stored rule disagree on approval for `{}`; decide which one wins",
+                        actions.join("`, `")
+                    ),
+                ));
+            }
             if overlap_permille(&line.text, &claim.normalized_fact) >= OPPOSITE_OVERLAP_PERMILLE
                 && shared_meaningful_words(&line.text, &claim.normalized_fact) >= 2
                 && values_differ_pub(&line.text, &claim.normalized_fact)
@@ -227,16 +405,15 @@ pub fn rule_findings(
                 ));
             }
         }
-        if line.origin != RuleOrigin::HostMemory {
-            if let Some(detail) = scope_detail(&line.text, current) {
-                findings.push(finding(
-                    "stale-scope",
-                    Grade::Review,
-                    &[],
-                    vec![location(line)],
-                    detail,
-                ));
-            }
+        // Host memory lines are checked too: the detail is fixed wording, never their text.
+        if let Some(detail) = scope_detail(&line.text, current) {
+            findings.push(finding(
+                "stale-scope",
+                Grade::Review,
+                &[],
+                vec![location(line)],
+                detail,
+            ));
         }
         let lower = line.text.to_lowercase();
         if WITHDRAWAL_WORDS.iter().any(|word| lower.contains(word)) {
@@ -278,35 +455,119 @@ pub fn rule_findings(
 mod tests {
     use super::{rule_findings, rule_lines, RuleOrigin};
 
+    /// `AGENTS.md` and the CI reference before PR #177, wrapped exactly as they were.
+    const AGENTS_BEFORE_177: &str = "- Stable tags, protected main integration, publication and installation need current version-specific\n  maintainer approval. Release/ship/continue/all todos authorize at most implementation, verification\n  and numbered public tests. New product bytes after stable require a newer version and its test.1.\n- Use the active version for product work.\n";
+    const REFERENCE_BEFORE_177: &str = "- At a completed user-authorized product milestone, automatically create, publish, and accept one\n  next numbered test without another approval; intermediate commits never publish. Stable remains\n  version-specific and explicit.\n";
+
+    fn kinds(findings: &[crate::optimize::Finding]) -> Vec<&str> {
+        findings.iter().map(|f| f.kind.as_str()).collect()
+    }
+
     #[test]
-    fn rule_findings_mark_tiers_scope_withdrawal_and_never_copy_memory_text() {
-        let agents = rule_lines(
+    fn wrapped_items_are_one_rule_at_their_first_line() {
+        let lines = rule_lines("AGENTS.md", AGENTS_BEFORE_177, &RuleOrigin::AlwaysRead);
+        assert_eq!(lines.len(), 1, "the unwrapped second item has no rule word");
+        assert_eq!(lines[0].line, 1);
+        assert!(lines[0]
+            .text
+            .contains("need current version-specific maintainer approval"));
+    }
+
+    #[test]
+    fn the_2026_12_04_approval_case_is_caught() {
+        let lines = [
+            rule_lines("AGENTS.md", AGENTS_BEFORE_177, &RuleOrigin::AlwaysRead),
+            rule_lines(
+                ".agents/directives/references/ci-and-candidates.md",
+                REFERENCE_BEFORE_177,
+                &RuleOrigin::Reference,
+            ),
+        ]
+        .concat();
+        let findings = rule_findings(&[], &lines, None);
+        let found = findings
+            .iter()
+            .find(|f| f.kind == "rule-approval-scope")
+            .expect("the incident shape is reported");
+        assert_eq!(
+            found.locations,
+            [
+                "AGENTS.md:1",
+                ".agents/directives/references/ci-and-candidates.md:1"
+            ]
+        );
+        assert!(found.detail.contains("`publish`"));
+        assert!(found.detail.contains("always-read against reference"));
+    }
+
+    #[test]
+    fn a_rule_naming_its_own_exception_and_code_names_take_no_side() {
+        let lines = [
+            rule_lines(
+                "AGENTS.md",
+                "- Stable publication needs maintainer approval. A numbered test is published\n  without asking when every check passes.\n",
+                &RuleOrigin::AlwaysRead,
+            ),
+            rule_lines(
+                "references/rules.md",
+                "- Boundary IDs such as `gate/release-approval` mark rules that need the user's approval.\n- Publish numbered tests without approval.\n",
+                &RuleOrigin::Reference,
+            ),
+        ]
+        .concat();
+        assert!(!kinds(&rule_findings(&[], &lines, None)).contains(&"rule-approval-scope"));
+    }
+
+    #[test]
+    fn negation_conflict_marks_the_always_read_tier() {
+        let lines = [
+            rule_lines(
+                "AGENTS.md",
+                "- Publication and installation always need maintainer approval.\n",
+                &RuleOrigin::AlwaysRead,
+            ),
+            rule_lines(
+                "references/ci.md",
+                "- Publication of numbered tests never needs maintainer approval.\n",
+                &RuleOrigin::Reference,
+            ),
+        ]
+        .concat();
+        assert!(kinds(&rule_findings(&[], &lines, None)).contains(&"rule-conflict-always-read"));
+    }
+
+    #[test]
+    fn versions_are_compared_only_against_a_named_version() {
+        let lines = rule_lines(
             "AGENTS.md",
-            "- Publication and installation always need maintainer approval.\n",
+            "- Always use library 0.9.1 for parsing.\n",
             &RuleOrigin::AlwaysRead,
         );
-        let reference = rule_lines(
-            "references/ci.md",
-            "- Publication of numbered tests never needs maintainer approval.\n- OVERHAUL ONLY: ask before each stage for 0.16.0.\n",
-            &RuleOrigin::Reference,
-        );
+        assert!(!kinds(&rule_findings(&[], &lines, None)).contains(&"stale-scope"));
+        assert!(kinds(&rule_findings(&[], &lines, Some("0.17.0"))).contains(&"stale-scope"));
+    }
+
+    #[test]
+    fn host_memory_findings_never_copy_text() {
         let memory = rule_lines(
             "memory/approvals.md",
-            "Pre-approval for overhaul releases was withdrawn on 2026-11-29.\n",
+            "Pre-approval for overhaul releases was withdrawn on 2026-11-29.\nOVERHAUL ONLY: ask before each stage.\n",
             &RuleOrigin::HostMemory,
         );
-        let lines = [agents, reference, memory].concat();
-        let findings = rule_findings(&[], &lines, "0.17.0");
-        let kinds = findings.iter().map(|f| f.kind.as_str()).collect::<Vec<_>>();
-        assert!(kinds.contains(&"rule-conflict-always-read"));
-        assert!(kinds.contains(&"stale-scope"));
-        assert!(kinds.contains(&"withdrawal"));
-        let memory_finding = findings.iter().find(|f| f.kind == "withdrawal").expect("w");
-        assert_eq!(memory_finding.locations, ["memory/approvals.md:1"]);
-        assert!(
-            !memory_finding.detail.contains("overhaul"),
-            "memory text is never copied"
-        );
-        assert_eq!(rule_findings(&[], &[], "0.17.0").len(), 0);
+        let findings = rule_findings(&[], &memory, None);
+        let withdrawal = findings.iter().find(|f| f.kind == "withdrawal").expect("w");
+        assert_eq!(withdrawal.locations, ["memory/approvals.md:1"]);
+        let scope = findings
+            .iter()
+            .find(|f| f.kind == "stale-scope")
+            .expect("s");
+        assert_eq!(scope.locations, ["memory/approvals.md:2"]);
+        for finding in &findings {
+            assert!(
+                !finding.detail.to_lowercase().contains("overhaul"),
+                "memory text is never copied"
+            );
+        }
+        assert_eq!(rule_findings(&[], &[], None).len(), 0);
     }
 }

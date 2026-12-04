@@ -149,6 +149,7 @@ fn plan(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
             "--as-of",
             "--rules",
             "--host-memory",
+            "--current-version",
         ],
     )?;
     let rules = match optional(&options, "--rules") {
@@ -163,6 +164,11 @@ fn plan(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
     if optional(&options, "--host-memory").is_some() && !rules {
         return Err(WikiError::InvalidInput(
             "--host-memory is read only together with --rules yes".to_owned(),
+        ));
+    }
+    if optional(&options, "--current-version").is_some() && !rules {
+        return Err(WikiError::InvalidInput(
+            "--current-version is used only together with --rules yes".to_owned(),
         ));
     }
     let user_root = PathBuf::from(required(&options, "--user-root")?);
@@ -226,7 +232,7 @@ fn plan(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
         plan.findings.extend(hive_wiki::rule_check::rule_findings(
             &claims,
             &lines,
-            env!("CARGO_PKG_VERSION"),
+            optional(&options, "--current-version"),
         ));
         plan.findings.sort_by(|left, right| {
             left.grade
