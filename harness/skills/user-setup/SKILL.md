@@ -42,7 +42,8 @@ Global setup never authorizes project inspection or setup.
    off Claude Code's own auto memory, as one self-contained choice question: "off" first and
    marked recommended, then "keep", with the `reasons` in the interface language inside the
    question. For off, run `hive setup --scope user --section tools --claude-memory-off preview`,
-   show the change, and apply with its `--confirm` digest only after approval; for keep, run
+   show the change with its `before_apply` advice (record memos to keep in Hive knowledge first),
+   and apply with its `--confirm` digest only after approval; for keep, run
    `... --claude-memory-off decline`. Show the Codex and Antigravity lines as manual notes only.
 
 Do not keep a separate questionnaire, re-ask saved choices, repeatedly fetch a schema, or launch a

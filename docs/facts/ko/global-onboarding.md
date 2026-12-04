@@ -18,7 +18,7 @@ sources:
   - "repo:docs/archive/plans/foundations/windows-global-setup-hardening.md#sha256:422649ef3ca475aca9e3a86a2ddd2bbbb3895221d7bc39fe4417010664dee47f"
   - "repo:docs/decisions/ADR-0012-global-onboarding-shared-index.md#sha256:dea6123b7b193eb760a37b198566f9318d868fd7035491ac10756de0d4315530"
   - "repo:docs/decisions/product-release-decisions.md#sha256:3620f38dc575abdd65508175d3a33b7e998b957d70b05c8c807337eafa5a0321"
-  - "repo:harness/skills/user-setup/SKILL.md#sha256:bdfe9d191cdf0835539ad01146ac9fc0f95d51582a039634a38c26a9949be299"
+  - "repo:harness/skills/user-setup/SKILL.md#sha256:5178af8e3213190fa216ae878a50833246fe28b5673e0a376fc8d946a39899ec"
   - "repo:harness/user-setup/catalog.yml#sha256:e1827279bb1021ca44a14d543d733b142be8c3a11462893a10405f0d683cf7f0"
   - "repo:schemas/user-setup.schema.json#sha256:4512fd486cee98122ad6f539fd670f5a29c5aa0dd0f8a7824ab24e138a1b3404"
 links: [project-onboarding, test-distribution, usage-guard-thresholds]

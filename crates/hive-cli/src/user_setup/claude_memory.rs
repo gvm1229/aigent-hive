@@ -47,7 +47,10 @@ pub(crate) const REASONS_KO: [&str; 5] = [
 ];
 /// Documented manual steps for hosts Hive does not change automatically.
 pub(crate) const CODEX_MANUAL: &str =
-    "Codex: in ~/.codex/config.toml set [memories] use_memories = false and generate_memories = false (or turn off Settings > Personalization > Enable Codex memories). Hive does not change Codex settings automatically.";
+    "Codex (per its documentation, not run by Hive): in ~/.codex/config.toml set [memories] use_memories = false and generate_memories = false, or turn off Settings > Personalization > Enable Codex memories. Hive does not change Codex settings automatically.";
+/// What to do before turning memory off: memories that only Claude holds stop being read.
+const BEFORE_APPLY: &str = "Before applying: Claude stops reading its existing memory files. Record any memo you want to keep in Hive knowledge first; Claude's memory lives in .claude/projects/<project>/memory/.";
+const MEMORY_DIR: &str = ".claude/projects";
 pub(crate) const ANTIGRAVITY_MANUAL: &str =
     "Antigravity: no documented memory setting was found; Hive reports it as unsupported.";
 
@@ -437,6 +440,8 @@ fn execute(arguments: &Arguments) -> Result<ActionResult, Failure> {
         "revert_command": format!("{COMMAND} revert"),
         "backup_root": "hive-backups",
         "reasons": reasons(),
+        "before_apply": BEFORE_APPLY,
+        "memory_files_to_review": memory_file_count(&root),
     });
     let confirmed = arguments.action == Action::Apply
         || (arguments.action == Action::Revert && arguments.confirm.is_some());
@@ -538,16 +543,65 @@ pub(crate) fn revert_for_uninstall(user_root: &Path) -> Result<bool, String> {
 /// Whether the user still has to answer the host-memory question: Claude is installed, its auto
 /// memory is not off, and no answer is saved. Any read failure counts as "not pending".
 pub(crate) fn question_pending(user_root: &Path) -> bool {
+    matches!(answer_state(user_root), Answer::Open(answer) if !matches!(answer.as_deref(), Some("off" | "keep")))
+}
+
+/// Whether the one session-start notice for existing installs is still due: nothing answered and
+/// not yet announced. After [`mark_announced`] only setup or `status` brings the question back.
+pub(crate) fn startup_notice_pending(user_root: &Path) -> bool {
+    matches!(answer_state(user_root), Answer::Open(None))
+}
+
+/// Record that the session-start notice was shown, so it is shown only once (decision 27).
+pub(crate) fn mark_announced(user_root: &Path) {
+    if let Ok(root) = open_user_root_for_setup(user_root) {
+        let _ = write_decision(&root, "asked");
+    }
+}
+
+/// Whether the question applies, and the saved answer when it does.
+enum Answer {
+    /// No Claude install, memory already off, or an unreadable state.
+    NotApplicable,
+    /// Claude memory is on; the saved answer, if any.
+    Open(Option<String>),
+}
+
+fn answer_state(user_root: &Path) -> Answer {
     let Ok(root) = open_user_root_for_setup(user_root) else {
-        return false;
+        return Answer::NotApplicable;
     };
     if !root.is_dir(".claude") {
-        return false;
+        return Answer::NotApplicable;
     }
     let (Ok(settings), Ok((_, decision))) = (read_settings(&root), read_decision(&root)) else {
-        return false;
+        return Answer::NotApplicable;
     };
-    decision.claude.is_none() && !is_off(settings.value.as_ref())
+    if is_off(settings.value.as_ref()) {
+        Answer::NotApplicable
+    } else {
+        Answer::Open(decision.claude)
+    }
+}
+
+/// How many Claude memory files exist, by file name only (bodies are never read).
+fn memory_file_count(root: &cap_std::fs::Dir) -> usize {
+    let Ok(projects) = root.read_dir(MEMORY_DIR) else {
+        return 0;
+    };
+    projects
+        .filter_map(Result::ok)
+        .filter_map(|project| {
+            let name = project.file_name().to_string_lossy().into_owned();
+            root.read_dir(format!("{MEMORY_DIR}/{name}/memory")).ok()
+        })
+        .map(|files| {
+            files
+                .filter_map(Result::ok)
+                .filter(|file| file.file_name().to_string_lossy().ends_with(".md"))
+                .count()
+        })
+        .sum()
 }
 
 /// Add the recommended host-memory question to a completed setup result (decision 27).
@@ -568,6 +622,8 @@ pub(crate) fn offer(root: &Path, result: &mut ActionResult) {
             json!({
                 "question_pending": pending,
                 "claude_auto_memory_off": is_off(settings.value.as_ref()),
+                "before_apply": BEFORE_APPLY,
+                "memory_files_to_review": memory_file_count(&dir),
                 "choices": [
                     {"id": "off", "recommended": true, "command": format!("{COMMAND} preview")},
                     {"id": "keep", "recommended": false, "command": format!("{COMMAND} decline")},
@@ -663,6 +719,96 @@ mod tests {
             !question_pending(root.path()),
             "revert counts as keeping it"
         );
+    }
+
+    #[test]
+    fn startup_notice_is_due_once_and_setup_still_asks() {
+        let root = user_root();
+        fs::write(root.path().join(".claude/settings.json"), "{}\n").expect("settings");
+        fs::create_dir_all(root.path().join(".claude/projects/demo/memory")).expect("memory");
+        fs::write(
+            root.path().join(".claude/projects/demo/memory/MEMORY.md"),
+            "x",
+        )
+        .expect("memo");
+        assert!(super::startup_notice_pending(root.path()));
+        super::mark_announced(root.path());
+        assert!(
+            !super::startup_notice_pending(root.path()),
+            "announced once"
+        );
+        assert!(
+            question_pending(root.path()),
+            "setup still asks until off or keep"
+        );
+        let preview = execute(&args(root.path(), Action::Preview, None)).expect("preview");
+        let data = preview.data.expect("data");
+        assert_eq!(data["memory_files_to_review"], 1);
+        assert!(data["before_apply"]
+            .as_str()
+            .expect("text")
+            .contains("Hive knowledge first"));
+    }
+
+    #[test]
+    fn revert_restores_an_explicit_true_and_a_missing_file() {
+        for original in [
+            None,
+            Some("{\"autoMemoryEnabled\": true, \"model\": \"opus\"}\n"),
+        ] {
+            let root = user_root();
+            if let Some(text) = original {
+                fs::write(root.path().join(".claude/settings.json"), text).expect("settings");
+            }
+            let preview = execute(&args(root.path(), Action::Preview, None)).expect("preview");
+            let digest = preview.data.as_ref().expect("data")["approval_digest"]
+                .as_str()
+                .expect("digest")
+                .to_owned();
+            execute(&args(root.path(), Action::Apply, Some(digest))).expect("apply");
+            let revert = execute(&args(root.path(), Action::Revert, None)).expect("revert preview");
+            let digest = revert.data.as_ref().expect("data")["approval_digest"]
+                .as_str()
+                .expect("digest")
+                .to_owned();
+            execute(&args(root.path(), Action::Revert, Some(digest))).expect("revert");
+            let path = root.path().join(".claude/settings.json");
+            match original {
+                None => assert!(!path.exists(), "a file Hive created is removed again"),
+                Some(text) => assert_eq!(fs::read_to_string(path).expect("read"), text),
+            }
+        }
+    }
+
+    #[test]
+    fn revert_after_another_edit_restores_only_the_memory_member() {
+        let root = user_root();
+        fs::write(
+            root.path().join(".claude/settings.json"),
+            "{\"model\": \"opus\"}\n",
+        )
+        .expect("settings");
+        let preview = execute(&args(root.path(), Action::Preview, None)).expect("preview");
+        let digest = preview.data.as_ref().expect("data")["approval_digest"]
+            .as_str()
+            .expect("digest")
+            .to_owned();
+        execute(&args(root.path(), Action::Apply, Some(digest))).expect("apply");
+        let path = root.path().join(".claude/settings.json");
+        let edited = fs::read_to_string(&path)
+            .expect("read")
+            .replace("\"opus\"", "\"sonnet\"");
+        fs::write(&path, edited).expect("user edit");
+        let revert = execute(&args(root.path(), Action::Revert, None)).expect("revert preview");
+        let digest = revert.data.as_ref().expect("data")["approval_digest"]
+            .as_str()
+            .expect("digest")
+            .to_owned();
+        execute(&args(root.path(), Action::Revert, Some(digest))).expect("revert");
+        let value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).expect("read")).expect("json");
+        assert_eq!(value["model"], "sonnet", "the user's later edit stays");
+        assert!(value.get("autoMemoryEnabled").is_none());
     }
 
     #[test]

@@ -21,7 +21,8 @@
 - 끄기 선택: Hive가 `~/.claude/settings.json`의 `autoMemoryEnabled`를 `false`로 바꿈. 다른 설정 바이트는 그대로. 미리 보기 지문 승인 뒤에만 적용하고, 적용 전 `hive-backups`에 검증된 사본, 호스트 설정 기록(`.hive/state/host-settings.json`)에 되돌릴 편집 보관
 - 그대로 두기 선택: 설정 파일 변경 없음. 답만 `.hive/state/host-memory.json`에 저장해 재질문 없음
 - 되돌리기: `revert`가 Hive의 편집 하나만 정확히 되돌림. 그 뒤 사용자가 바꾼 값은 그대로 두고 손 수정 안내
-- 기존 설치: 답이 없고 메모리가 켜져 있으면 Claude Code 새 세션 시작 때 한 번 안내. 답 없이 변경 금지
+- 기존 설치: 답이 없고 메모리가 켜져 있으면 Claude Code 새 세션 시작 때 한 번만 안내(보였다는 표시 `asked`를 답 파일에 기록, 훅의 유일한 쓰기). 에이전트는 첫 요청을 먼저 처리하고 그 턴 끝에 질문. 그 뒤에는 설정 실행이나 `status`로만 다시 확인. 답 없이 변경 금지
+- 끄기 전 안내: 미리 보기가 "남길 메모는 먼저 Hive 지식에 기록"과 위치(`.claude/projects/<프로젝트>/memory/`), 메모리 파일 수(이름만 셈, 본문 미열람)를 보여 줌. 끄면 Claude가 그 파일을 더는 읽지 않기 때문
 - 기존 메모리 파일: Hive의 읽기·삭제 없음. 옮길 항목 고르기는 S15(호스트 메모리 옵션)와 S18(기록 관문) 뒤의 후속 범위
 - `hive uninstall`: Hive가 바꾼 값만 되돌림
 
@@ -38,4 +39,6 @@
 - 출처: Claude Code 문서의 memory·env-vars·settings 쪽과 Codex 문서의 memories·config-reference 쪽(2026-12-04, 문서 조회 하위 에이전트의 확인)
 - Claude Code에서 설정 변경이 적용되는 시점은 문서에 따로 적혀 있지 않아 새 세션 시작을 안내
 - 끈 뒤 기존 메모리 파일이 디스크에 남는다는 점은 문서의 "새로 만들거나 불러오지 않음"에서 읽은 해석. 삭제 여부를 직접 적은 문장은 없음
+- 관찰 1건(2026-12-04, Windows 11, Claude 데스크톱 앱 Code 탭): 유지관리자가 메모리를 끈 뒤 진행 중 세션에 "Instructions no longer present: …memory\MEMORY.md" 호스트 알림. 이 호스트에서 끈 뒤 기존 메모리 색인을 더는 읽지 않는 동작 확인. CLI는 미관찰
+- `status`·미리 보기의 끄기 상태 판정은 사용자 설정 파일만 확인. 프로젝트·로컬·관리 설정이나 환경 변수가 덮어쓰면 표시와 실제가 다를 가능성
 - Codex 자동 변경과 Antigravity 지원은 실제 실행으로 미확인
