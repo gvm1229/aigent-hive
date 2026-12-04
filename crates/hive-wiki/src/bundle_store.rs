@@ -3754,6 +3754,7 @@ mod tests {
             observed_at: Some("2026-08-01T00:00:00Z".to_owned()),
             verified_at: Some("2026-08-01T00:01:00Z".to_owned()),
             digest: String::new(),
+            lifetime: None,
         };
         claim.digest = claim_digest(&claim);
         claim

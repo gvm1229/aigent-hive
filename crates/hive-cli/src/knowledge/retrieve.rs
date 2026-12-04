@@ -83,12 +83,14 @@ pub(super) fn run_retrieve(arguments: &[String]) -> Result<KnowledgeResult, Wiki
         request.confidential_collection_id = Some(consumption.collection_id);
         changed_paths.push(consumption.changed_path);
     }
-    let result = if mode == "semantic" {
+    let mut result = if mode == "semantic" {
         vector::retrieve(&user_root, &store, &request)?
     } else {
         serde_json::to_value(store.checked_retrieve(&request)?)
             .map_err(|error| WikiError::Io(error.to_string()))?
     };
+    // OV170-076 S7: ended temporary instructions never return; review-due facts are marked.
+    super::lifetime::apply_to_hits(&user_root, &mut result, false);
     let digest = result["manifest_digest"]
         .as_str()
         .ok_or_else(|| WikiError::Verification("retrieval manifest is absent".to_owned()))?

@@ -171,6 +171,10 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
             "--subject",
             "--batch",
             "--rule-conflict",
+            "--review-after",
+            "--expires-at",
+            "--alias",
+            "--pin",
         ],
     )?;
     let user_root = PathBuf::from(required(&options, "--user-root")?);
@@ -182,6 +186,10 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
             "--kind",
             "--subject",
             "--rule-conflict",
+            "--review-after",
+            "--expires-at",
+            "--alias",
+            "--pin",
         ] {
             if optional(&options, option).is_some() {
                 return Err(WikiError::InvalidInput(format!(
@@ -252,6 +260,8 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
         &request.claim_key,
         &request.normalized_fact,
     );
+    let time_warning = super::lifetime::check_time_words(&request)?;
+    super::lifetime::check_pins(&snapshot.claims, &request)?;
     let plan = plan_remember(&snapshot.claims, &request, revision).map_err(map_rag_error)?;
     let subjects = advise_subject(
         &snapshot.claims,
@@ -288,6 +298,7 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
         &committed.manifest_digest,
         json!({"plan": plan, "store": committed, "graph_update": graph_update, "subjects": subjects,
                "similar_claims": similar,
+               "time_warning": time_warning,
                "rule_conflict": resolution_json(resolution.as_ref(), &conflicts),
                "facts": [notice_fact(&request, &plan)]}),
     ))
@@ -300,7 +311,15 @@ fn single_request(options: &[(&str, &str)]) -> Result<RememberRequest, WikiError
         optional(options, "--user-statement"),
     ) {
         (Some(request), None) => {
-            for option in ["--claim-key", "--kind", "--subject"] {
+            for option in [
+                "--claim-key",
+                "--kind",
+                "--subject",
+                "--review-after",
+                "--expires-at",
+                "--alias",
+                "--pin",
+            ] {
                 if optional(options, option).is_some() {
                     return Err(WikiError::InvalidInput(format!(
                         "{option} requires --user-statement, not --request"
@@ -357,6 +376,15 @@ struct BatchFact {
     /// The user's decision for this fact's rule conflict (S18), as in `--rule-conflict`.
     #[serde(default)]
     rule_conflict: Option<String>,
+    /// Lifetime metadata (S7), as in `--review-after`, `--expires-at`, `--alias`, `--pin`.
+    #[serde(default)]
+    review_after: Option<String>,
+    #[serde(default)]
+    expires_at: Option<String>,
+    #[serde(default)]
+    aliases: Vec<String>,
+    #[serde(default)]
+    pinned: bool,
 }
 
 /// Strict `--batch` file: several safe user-root facts from one turn.
@@ -379,14 +407,24 @@ fn run_remember_batch(user_root: &Path, path: &Path) -> Result<KnowledgeResult, 
         .facts
         .iter()
         .map(|fact| {
-            user_statement_request(
+            let mut request = user_statement_request(
                 &fact.claim_key,
                 fact.kind.as_deref(),
                 fact.subject.as_deref(),
                 &fact.normalized_fact,
-            )
+            )?;
+            request.lifetime = super::lifetime::parse_lifetime(
+                fact.review_after.as_deref(),
+                fact.expires_at.as_deref(),
+                (!fact.aliases.is_empty())
+                    .then(|| fact.aliases.join(","))
+                    .as_deref(),
+                fact.pinned,
+            )?;
+            super::lifetime::check_time_words(&request)?;
+            Ok(request)
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect::<Result<Vec<_>, WikiError>>()?;
     require_shared_wiki_enabled(user_root)?;
     // Shape, duplicate-key and secret validation finish before any initialization.
     plan_remember_batch(&[], &requests, 1).map_err(map_rag_error)?;
@@ -479,6 +517,13 @@ fn run_remember_batch(user_root: &Path, path: &Path) -> Result<KnowledgeResult, 
             },
         )?;
     }
+    let mut pin_view = snapshot.claims.clone();
+    for request in &requests {
+        super::lifetime::check_pins(&pin_view, request)?;
+        if let Ok(plan) = plan_remember(&pin_view, request, revision) {
+            pin_view.extend(plan.new_claim);
+        }
+    }
     let plans =
         plan_remember_batch(&snapshot.claims, &requests, revision).map_err(map_rag_error)?;
     // Each fact is advised against the store plus the facts before it in this batch.
@@ -551,12 +596,24 @@ fn user_statement_remember_request(
     options: &[(&str, &str)],
     normalized_fact: &str,
 ) -> Result<RememberRequest, WikiError> {
-    user_statement_request(
+    let mut request = user_statement_request(
         required(options, "--claim-key")?,
         optional(options, "--kind"),
         optional(options, "--subject"),
         normalized_fact,
-    )
+    )?;
+    let pinned = match optional(options, "--pin") {
+        None | Some("no") => false,
+        Some("yes") => true,
+        Some(_) => return Err(WikiError::InvalidInput("--pin takes yes or no".to_owned())),
+    };
+    request.lifetime = super::lifetime::parse_lifetime(
+        optional(options, "--review-after"),
+        optional(options, "--expires-at"),
+        optional(options, "--alias"),
+        pinned,
+    )?;
+    Ok(request)
 }
 
 fn user_statement_request(
@@ -599,5 +656,6 @@ fn user_statement_request(
         expected_active_digest: None,
         observed_at: None,
         verified_at: None,
+        lifetime: None,
     })
 }

@@ -12,7 +12,7 @@ sources:
   - "repo:.agents/directives/01-behavior.md#sha256:54f993c4403e7de3612efa12f499bbf1c3a957ee5893875cb0c50204505b1f40"
   - "repo:AGENTS.md#sha256:6385f5f22634a8e51134d7310f4b5416820ed27f9419a9de206c97be26733861"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:147a7ed9221cf914f57a7f9eb62f54bedd4ef5929a51c45d245d14b1e4b66ee0"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:d2ce032d8801551a978306288cff7236af3a123105ae518f41edcc5d1cdea7ff"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:6ec2e1daf52d6c9fad48f3ef0437c093bd98b915b284d3c101dde23ac185fb4a"
   - "repo:crates/hive-cli/src/user_setup.rs#sha256:60c97c79aac59191aa2c7f10ef1bf5685daac2f5d0828705e195984ace002526"
   - "repo:crates/hive-render/src/lib.rs#sha256:bdc99485c0ed38d9002b6574c02d9f40e5e795102500de9b51c47961c9d58461"
   - "repo:harness/directives/00-project-harness.md#sha256:2745a3b014401254f4188ce8eff69270453fd3a9fc22e12c0b1ecf285f989559"

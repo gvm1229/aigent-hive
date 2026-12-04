@@ -235,6 +235,12 @@ fn active_in<'a>(
     })
 }
 
+/// Distinct meaningful words two texts share (Korean stems folded), for deterministic matching.
+#[must_use]
+pub fn shared_meaningful_words(left: &str, right: &str) -> usize {
+    overlap(&comparison_words(left), &comparison_words(right)).1
+}
+
 /// Whether two texts say nearly the same thing with the same numbers and negation (S6).
 #[must_use]
 pub(crate) fn near_duplicate(left: &str, right: &str) -> bool {

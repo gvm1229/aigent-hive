@@ -3887,6 +3887,7 @@ fn reviewed_to_claim(
         observed_at: None,
         verified_at: None,
         digest: String::new(),
+        lifetime: None,
     };
     claim.digest = claim_digest(&claim);
     render_claim_markdown(&claim).map_err(rag_error)?;
@@ -4142,6 +4143,7 @@ fn automatic_scan_promotion_request(source: &CanonicalClaim) -> Result<RememberR
         expected_active_digest: None,
         observed_at: source.observed_at.clone(),
         verified_at: source.verified_at.clone(),
+        lifetime: None,
     })
 }
 
@@ -5415,6 +5417,7 @@ mod tests {
                 expected_active_digest: None,
                 observed_at: None,
                 verified_at: None,
+                lifetime: None,
             },
             revision,
         )
@@ -7321,6 +7324,7 @@ mod tests {
             expected_active_digest: None,
             observed_at: None,
             verified_at: None,
+            lifetime: None,
         };
         let promoted = store
             .promote_reviewed_scan_claim_atomic(

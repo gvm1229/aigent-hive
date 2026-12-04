@@ -24,6 +24,48 @@ pub const RAG_SCHEMA_VERSION: u32 = 6;
 pub const CLAIM_SCHEMA_VERSION: u32 = 1;
 /// Canonical claim Markdown schema for a claim that declares a subject.
 pub const CLAIM_SUBJECT_SCHEMA_VERSION: u32 = 2;
+/// Canonical claim Markdown schema for a claim that carries lifetime metadata (OV170-076 S7).
+/// Only claims that actually use it get this version, so older binaries keep reading the rest.
+pub const CLAIM_LIFETIME_SCHEMA_VERSION: u32 = 3;
+/// Most search aliases one claim may carry (decision 14).
+pub const MAX_CLAIM_ALIASES: usize = 3;
+/// Most pinned rules per collection and their combined bytes (decision 19).
+pub const MAX_PINNED_CLAIMS: usize = 5;
+/// Combined UTF-8 bytes of all pinned rule texts in one collection.
+pub const MAX_PINNED_BYTES: usize = 600;
+
+/// Optional lifetime and recall metadata of a claim (OV170-076 S7). It is a mutable label like
+/// the subject: it never changes the claim's identity digest.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ClaimLifetime {
+    /// RFC 3339 time the claim was recorded with this metadata.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recorded_at: Option<String>,
+    /// Date (YYYY-MM-DD) after which the fact should be confirmed again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_after: Option<String>,
+    /// Date (YYYY-MM-DD) after which a temporary instruction no longer applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
+    /// The user asked to always keep this rule in view.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
+    /// Search aliases, such as a loanword or the other language's word.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
+}
+
+impl ClaimLifetime {
+    /// Whether nothing beyond the record time is set.
+    #[must_use]
+    pub fn is_unused(&self) -> bool {
+        self.review_after.is_none()
+            && self.expires_at.is_none()
+            && !self.pinned
+            && self.aliases.is_empty()
+    }
+}
 /// Maximum bytes in one subject segment.
 pub const MAX_SUBJECT_SEGMENT_BYTES: usize = 40;
 
@@ -388,6 +430,9 @@ pub struct CanonicalClaim {
     pub verified_at: Option<String>,
     /// Digest returned by [`claim_digest`].
     pub digest: String,
+    /// Optional lifetime metadata (S7), excluded from the digest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifetime: Option<ClaimLifetime>,
 }
 
 /// Complete canonical input for one disposable index generation.
@@ -1393,6 +1438,9 @@ pub struct RememberRequest {
     /// RFC 3339 verification time, if declared.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verified_at: Option<String>,
+    /// Optional lifetime metadata (S7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifetime: Option<ClaimLifetime>,
 }
 
 /// Outcome class of a pure remember plan.
@@ -1563,6 +1611,8 @@ struct ClaimMarkdownEnvelope {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     verified_at: Option<String>,
     digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lifetime: Option<ClaimLifetime>,
 }
 
 /// Compute the canonical digest for a document's retrieval-bearing content.
@@ -1657,11 +1707,7 @@ pub fn claim_digest(claim: &CanonicalClaim) -> String {
 pub fn render_claim_markdown(claim: &CanonicalClaim) -> Result<String, RagError> {
     validate_claim(claim)?;
     let envelope = ClaimMarkdownEnvelope {
-        schema_version: if claim.subject.is_some() {
-            CLAIM_SUBJECT_SCHEMA_VERSION
-        } else {
-            CLAIM_SCHEMA_VERSION
-        },
+        schema_version: claim_schema_version(claim.subject.is_some(), claim.lifetime.is_some()),
         claim_id: claim.claim_id.clone(),
         claim_key: claim.claim_key.clone(),
         collection_id: claim.collection_id.clone(),
@@ -1679,6 +1725,7 @@ pub fn render_claim_markdown(claim: &CanonicalClaim) -> Result<String, RagError>
         observed_at: claim.observed_at.clone(),
         verified_at: claim.verified_at.clone(),
         digest: claim.digest.clone(),
+        lifetime: claim.lifetime.clone(),
     };
     let frontmatter = serde_yaml::to_string(&envelope)
         .map_err(|error| RagError::InvalidInput(format!("serialize claim Markdown: {error}")))?;
@@ -1705,11 +1752,8 @@ pub fn parse_claim_markdown(locator: &str, markdown: &str) -> Result<CanonicalCl
     })?;
     let envelope: ClaimMarkdownEnvelope = serde_yaml::from_str(frontmatter)
         .map_err(|error| RagError::InvalidInput(format!("parse claim frontmatter: {error}")))?;
-    let expected_schema = if envelope.subject.is_some() {
-        CLAIM_SUBJECT_SCHEMA_VERSION
-    } else {
-        CLAIM_SCHEMA_VERSION
-    };
+    let expected_schema =
+        claim_schema_version(envelope.subject.is_some(), envelope.lifetime.is_some());
     if envelope.schema_version != expected_schema {
         return Err(RagError::InvalidInput(format!(
             "unsupported claim schema_version {}",
@@ -1736,9 +1780,21 @@ pub fn parse_claim_markdown(locator: &str, markdown: &str) -> Result<CanonicalCl
         observed_at: envelope.observed_at,
         verified_at: envelope.verified_at,
         digest: envelope.digest,
+        lifetime: envelope.lifetime,
     };
     validate_claim(&claim)?;
     Ok(claim)
+}
+
+/// Schema version for a claim's optional parts: the lifetime version wins, then the subject.
+const fn claim_schema_version(subject: bool, lifetime: bool) -> u32 {
+    if lifetime {
+        CLAIM_LIFETIME_SCHEMA_VERSION
+    } else if subject {
+        CLAIM_SUBJECT_SCHEMA_VERSION
+    } else {
+        CLAIM_SCHEMA_VERSION
+    }
 }
 
 /// Build and serialize a disposable `SQLite` projection from canonical data.
@@ -2934,6 +2990,7 @@ pub fn plan_remember(
         observed_at: request.observed_at.clone(),
         verified_at: request.verified_at.clone(),
         digest: String::new(),
+        lifetime: request.lifetime.clone(),
     };
     // The subject is a mutable label: it never changes a claim's identity.
     let mut identity_seed = seed.clone();
@@ -2974,7 +3031,9 @@ pub fn plan_remember(
                 )));
             }
             // Same truth restated: no subject keeps the stored one, a new subject relabels it.
-            if seed.subject.is_none() || same.subject == seed.subject {
+            // Lifetime metadata works the same way (S7): none keeps it, new metadata relabels.
+            let lifetime_same = seed.lifetime.is_none() || same.lifetime == seed.lifetime;
+            if (seed.subject.is_none() || same.subject == seed.subject) && lifetime_same {
                 return Ok(RememberPlan {
                     disposition: RememberDisposition::Noop,
                     new_claim: None,
@@ -2982,7 +3041,12 @@ pub fn plan_remember(
                 });
             }
             let mut relabeled = (*same).clone();
-            relabeled.subject.clone_from(&seed.subject);
+            if seed.subject.is_some() {
+                relabeled.subject.clone_from(&seed.subject);
+            }
+            if seed.lifetime.is_some() {
+                relabeled.lifetime.clone_from(&seed.lifetime);
+            }
             relabeled.revision = revision;
             relabeled.digest = claim_digest(&relabeled);
             validate_claim(&relabeled)?;
@@ -4238,7 +4302,7 @@ fn claim_chunks(claim: &CanonicalClaim) -> Vec<IndexedChunk> {
                 visibility: claim.visibility,
                 language: RagLanguage::Und,
                 tags: claim_chunk_tags(claim),
-                aliases: claim.claim_key.clone(),
+                aliases: claim_chunk_aliases(claim),
                 claim_kind: Some(claim.kind),
                 assertion_status: Some(claim.status),
                 scan_metadata: claim.scan_metadata.clone(),
@@ -4247,6 +4311,16 @@ fn claim_chunks(claim: &CanonicalClaim) -> Vec<IndexedChunk> {
             }
         })
         .collect()
+}
+
+/// The claim key plus any search aliases (S7), as the searchable alias field.
+fn claim_chunk_aliases(claim: &CanonicalClaim) -> String {
+    let mut aliases = claim.claim_key.clone();
+    for alias in claim.lifetime.iter().flat_map(|lifetime| &lifetime.aliases) {
+        aliases.push(' ');
+        aliases.push_str(alias);
+    }
+    aliases
 }
 
 fn split_text_chunks(text: &str) -> Vec<String> {
@@ -5459,6 +5533,61 @@ fn validate_document(
     Ok(())
 }
 
+fn is_plain_date(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 10
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes
+            .iter()
+            .enumerate()
+            .all(|(index, byte)| index == 4 || index == 7 || byte.is_ascii_digit())
+        && (1..=12).contains(&value[5..7].parse::<u8>().unwrap_or(0))
+        && (1..=31).contains(&value[8..10].parse::<u8>().unwrap_or(0))
+}
+
+/// Validate S7 lifetime metadata: plain dates, bounded distinct aliases, a record time.
+///
+/// # Errors
+///
+/// Returns an error for a malformed date, too many aliases, or a duplicate or empty alias.
+pub fn validate_lifetime(lifetime: &ClaimLifetime) -> Result<(), RagError> {
+    for (name, value) in [
+        ("review_after", &lifetime.review_after),
+        ("expires_at", &lifetime.expires_at),
+    ] {
+        if let Some(value) = value {
+            if !is_plain_date(value) {
+                return Err(RagError::InvalidInput(format!(
+                    "{name} must be a date such as 2026-12-31"
+                )));
+            }
+        }
+    }
+    if let Some(recorded) = &lifetime.recorded_at {
+        validate_bounded_text("recorded_at", recorded, 64)?;
+    }
+    if lifetime.aliases.len() > MAX_CLAIM_ALIASES {
+        return Err(RagError::InvalidInput(format!(
+            "a fact takes at most {MAX_CLAIM_ALIASES} search aliases; keep only widely used synonyms"
+        )));
+    }
+    let mut seen = BTreeSet::new();
+    for alias in &lifetime.aliases {
+        if alias.trim().is_empty()
+            || alias.trim() != alias
+            || alias.chars().count() > 40
+            || alias.chars().any(char::is_control)
+            || !seen.insert(alias.to_lowercase())
+        {
+            return Err(RagError::InvalidInput(
+                "each alias must be distinct, trimmed and at most 40 characters".to_owned(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn validate_claim(claim: &CanonicalClaim) -> Result<(), RagError> {
     validate_stable_id("claim_id", &claim.claim_id, "claim-")?;
     validate_bounded_text("claim_key", &claim.claim_key, 256)?;
@@ -5480,6 +5609,9 @@ fn validate_claim(claim: &CanonicalClaim) -> Result<(), RagError> {
     }
     if let Some(subject) = &claim.subject {
         validate_subject(subject)?;
+    }
+    if let Some(lifetime) = &claim.lifetime {
+        validate_lifetime(lifetime)?;
     }
     validate_provenance(&claim.provenance)?;
     if let Some(metadata) = &claim.scan_metadata {
@@ -6187,6 +6319,75 @@ mod tests {
         }
     }
 
+    #[test]
+    fn lifetime_metadata_uses_schema_three_only_when_present_and_keeps_the_digest() {
+        let plain = claim(
+            "user-root",
+            "life",
+            "font.korean",
+            "Use Pretendard for Korean text",
+            RagVisibility::Shared,
+        );
+        let plain_markdown = render_claim_markdown(&plain).expect("plain");
+        assert!(plain_markdown.contains("schema_version: 1\n"));
+        let mut timed = plain.clone();
+        timed.lifetime = Some(ClaimLifetime {
+            recorded_at: Some("2026-12-04T00:00:00Z".to_owned()),
+            review_after: Some("2027-06-01".to_owned()),
+            expires_at: None,
+            pinned: true,
+            aliases: vec!["폰트".to_owned(), "font".to_owned()],
+        });
+        assert_eq!(
+            claim_digest(&timed),
+            plain.digest,
+            "lifetime is not identity"
+        );
+        let markdown = render_claim_markdown(&timed).expect("timed");
+        assert!(markdown.contains("schema_version: 3\n"));
+        let parsed = parse_claim_markdown(&timed.locator, &markdown).expect("round trip");
+        assert_eq!(parsed, timed);
+        // A smuggled lifetime under the old schema number is refused.
+        let smuggled = markdown.replacen("schema_version: 3\n", "schema_version: 1\n", 1);
+        assert!(parse_claim_markdown(&timed.locator, &smuggled).is_err());
+        let aliases = claim_chunks(&timed)[0].aliases.clone();
+        assert!(aliases.contains("폰트") && aliases.contains("font.korean"));
+        let mut bad = timed.clone();
+        bad.lifetime.as_mut().expect("lifetime").review_after = Some("June".to_owned());
+        assert!(render_claim_markdown(&bad).is_err());
+    }
+
+    #[test]
+    fn restating_a_fact_with_new_lifetime_relabels_it_in_place() {
+        let mut request = remember_request("user-root", "Use Pretendard for Korean text");
+        let first = plan_remember(&[], &request, 1)
+            .expect("insert")
+            .new_claim
+            .expect("claim");
+        request.lifetime = Some(ClaimLifetime {
+            aliases: vec!["폰트".to_owned()],
+            ..ClaimLifetime::default()
+        });
+        let plan = plan_remember(std::slice::from_ref(&first), &request, 2).expect("update");
+        assert_eq!(plan.disposition, RememberDisposition::Update);
+        let updated = plan.new_claim.expect("claim");
+        assert_eq!(updated.claim_id, first.claim_id);
+        assert_eq!(updated.lifetime.expect("lifetime").aliases, ["폰트"]);
+        request.lifetime = None;
+        let mut stored = first;
+        stored.lifetime = Some(ClaimLifetime {
+            pinned: true,
+            ..ClaimLifetime::default()
+        });
+        assert_eq!(
+            plan_remember(&[stored], &request, 3)
+                .expect("noop")
+                .disposition,
+            RememberDisposition::Noop,
+            "no lifetime keeps the stored one"
+        );
+    }
+
     fn ranking_candidate(id: &str, text: &str, rank: f64) -> Candidate {
         Candidate {
             chunk_id: format!("chunk-{id}"),
@@ -6544,6 +6745,7 @@ mod tests {
             expected_active_digest: None,
             observed_at: None,
             verified_at: None,
+            lifetime: None,
         }
     }
 
@@ -6574,6 +6776,7 @@ mod tests {
             observed_at: None,
             verified_at: None,
             digest: String::new(),
+            lifetime: None,
         };
         claim.digest = claim_digest(&claim);
         claim

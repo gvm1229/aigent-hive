@@ -80,8 +80,10 @@ pub(super) fn prompt_context(input: &str, user_root: &Path) -> Option<String> {
         min_matched_words: MIN_MATCHED_WORDS,
         max_group_companions: Some(MAX_GROUP_COMPANIONS),
     };
-    let result =
+    let mut result =
         serde_json::to_value(store.checked_retrieve_with_policy(&request, policy).ok()?).ok()?;
+    // OV170-076 S7: ended or review-due facts stay out of the automatic context.
+    super::lifetime::apply_to_hits(user_root, &mut result, true);
     let hits = result["hits"].as_array()?;
     if hits.is_empty() {
         return None;

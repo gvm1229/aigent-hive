@@ -2,6 +2,7 @@ mod auto_register;
 mod remember;
 pub(crate) mod semantic_graph;
 use remember::run_remember;
+mod lifetime;
 mod prompt_context;
 mod retrieve;
 mod rule_reminder;
@@ -82,7 +83,7 @@ USAGE:
     hive knowledge lint --target <dir> [--user-root <dir>] [--output json]
     hive knowledge delete --target <dir> --page-id <id> --reason <text> [--replacement <locator>] --timestamp <RFC3339> [--user-root <dir>] [--output json]
     hive knowledge suppress --target <dir> --fingerprint <sha256:...> --source-locator <locator> --reason <text> [--replacement <locator>] --timestamp <RFC3339> [--user-root <dir>] [--output json]
-    hive knowledge remember --user-root <dir> (--request <request.json>|--user-statement <normalized-fact> --claim-key <stable-key> [--kind project-profile|decision|convention|preference|workflow] [--subject <area/topic>]|--batch <facts.json>) [--rule-conflict replace|merge|keep-both|cancel[:<claim-key>][,...]] [--output json]
+    hive knowledge remember --user-root <dir> (--request <request.json>|--user-statement <normalized-fact> --claim-key <stable-key> [--kind project-profile|decision|convention|preference|workflow] [--subject <area/topic>]|--batch <facts.json>) [--review-after <YYYY-MM-DD>] [--expires-at <YYYY-MM-DD>] [--alias <a,b,c>] [--pin yes|no] [--rule-conflict replace|merge|keep-both|cancel[:<claim-key>][,...]] [--output json]
     hive knowledge retrieve --user-root <dir> --target <current-dir> (--request <request.json>|--query <text> [--scope <scope>] [--top-k <1..100>] [--byte-budget <bytes>] [--expansions \"<term,term>\"]) [--mode fts|semantic] [--authorization-id <id> --authorization-token <token> --capabilities <json> --usage <json>] [--output json]
     hive knowledge prompt-context --stdin-json
     hive knowledge rule-reminder --stdin-json
@@ -3779,6 +3780,7 @@ fn build_scan_promotion_request(source: &CanonicalClaim) -> Result<RememberReque
         expected_active_digest: None,
         observed_at: source.observed_at.clone(),
         verified_at: source.verified_at.clone(),
+        lifetime: None,
     })
 }
 
@@ -4759,6 +4761,7 @@ mod tests {
             expected_active_digest: None,
             observed_at: None,
             verified_at: None,
+            lifetime: None,
         };
         fs::write(&path, serde_json::to_vec(&request).expect("remember JSON"))
             .expect("remember request");
@@ -4796,6 +4799,7 @@ mod tests {
             expected_active_digest: None,
             observed_at: None,
             verified_at: Some("2026-08-01T00:00:00Z".to_owned()),
+            lifetime: None,
         };
         fs::write(&path, serde_json::to_vec(&request).expect("remember JSON"))
             .expect("remember request");
@@ -6529,6 +6533,135 @@ mod tests {
         assert_eq!(active_rule_facts(root).len(), 0);
     }
 
+    fn retrieve_texts(user: &Path, query: &str) -> serde_json::Value {
+        run_retrieve(&[
+            "--user-root".to_owned(),
+            user.to_string_lossy().into_owned(),
+            "--target".to_owned(),
+            user.to_string_lossy().into_owned(),
+            "--query".to_owned(),
+            query.to_owned(),
+            "--output".to_owned(),
+            "json".to_owned(),
+        ])
+        .expect("retrieve")
+        .data
+        .expect("data")
+    }
+
+    #[test]
+    fn lifetime_ends_temporary_facts_marks_review_and_aliases_find_synonyms() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        let plain = |fact: &str, key: &str, extra: &[&str]| {
+            let mut arguments = vec![
+                "--user-root".to_owned(),
+                root.to_string_lossy().into_owned(),
+                "--user-statement".to_owned(),
+                fact.to_owned(),
+                "--claim-key".to_owned(),
+                key.to_owned(),
+                "--kind".to_owned(),
+                "project-profile".to_owned(),
+            ];
+            arguments.extend(extra.iter().map(|value| (*value).to_owned()));
+            run_remember(&arguments)
+        };
+        plain(
+            "Deploy freeze for the payment service",
+            "freeze-ended",
+            &["--expires-at", "2000-01-01"],
+        )
+        .expect("ended temporary");
+        plain(
+            "Deploy freeze for the search service",
+            "freeze-active",
+            &["--expires-at", "2999-12-31"],
+        )
+        .expect("active temporary");
+        plain(
+            "Deploy window is Friday for the payment service",
+            "window-review",
+            &["--review-after", "2000-01-01"],
+        )
+        .expect("review due");
+        plain(
+            "Body text uses Pretendard typeface",
+            "typeface",
+            &["--alias", "글꼴,font"],
+        )
+        .expect("alias");
+
+        let freeze = retrieve_texts(root, "deploy freeze service");
+        let texts = freeze["hits"]
+            .as_array()
+            .expect("hits")
+            .iter()
+            .map(|hit| hit["text"].as_str().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>();
+        assert!(texts.iter().any(|text| text.contains("search service")));
+        assert!(
+            !texts
+                .iter()
+                .any(|text| text.contains("freeze for the payment")),
+            "ended"
+        );
+        assert_eq!(freeze["lifetime_hits_dropped"], 1);
+        let window = retrieve_texts(root, "deploy window payment");
+        let due = window["hits"]
+            .as_array()
+            .expect("hits")
+            .iter()
+            .find(|hit| hit["text"].as_str().unwrap_or_default().contains("window"))
+            .expect("review-due fact still searchable");
+        assert_eq!(due["review_due"], true);
+        let alias = retrieve_texts(root, "글꼴");
+        assert!(alias["hits"]
+            .as_array()
+            .expect("hits")
+            .iter()
+            .any(|hit| hit["text"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Pretendard")));
+        assert!(
+            plain("Skip reviews just this once", "once", &[]).is_err(),
+            "one-time needs an end"
+        );
+    }
+
+    #[test]
+    fn pinned_rules_are_limited_to_five() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        for index in 0..5 {
+            run_remember(&statement(
+                root,
+                &format!("Pinned project rule number {index} stays in view"),
+                &format!("pin-{index}"),
+                &format!("pins/r{index}"),
+                &["--pin", "yes"],
+            ))
+            .expect("pin");
+        }
+        let Err(error) = run_remember(&statement(
+            root,
+            "A sixth pinned rule",
+            "pin-6",
+            "pins/r6",
+            &["--pin", "yes"],
+        )) else {
+            panic!("sixth pin accepted");
+        };
+        assert!(error
+            .to_string()
+            .contains("ask the user which one to unpin"));
+    }
+
     #[test]
     fn batch_with_an_unresolved_rule_conflict_writes_nothing() {
         let user = temp_root();
@@ -6797,6 +6930,7 @@ mod tests {
                 expected_active_digest: None,
                 observed_at: None,
                 verified_at: None,
+                lifetime: None,
             };
             let plan = plan_remember(&working, &request, generation).expect("plan");
             working.push(plan.new_claim.clone().expect("new claim"));
@@ -7148,6 +7282,7 @@ mod tests {
             expected_active_digest: None,
             observed_at: None,
             verified_at: None,
+            lifetime: None,
         };
         let plan = plan_remember(&snapshot.claims, &request, generation).expect("plan");
         store
