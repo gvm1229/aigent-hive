@@ -192,6 +192,7 @@ const KNOWLEDGE_OPTIONS: &[&str] = &[
     "--review",
     "--review-digest",
     "--review-id",
+    "--rule-conflict",
     "--scope",
     "--snapshot",
     "--source",

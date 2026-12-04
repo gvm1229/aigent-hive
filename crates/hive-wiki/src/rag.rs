@@ -4862,7 +4862,7 @@ fn is_hangul(character: char) -> bool {
 
 /// The stem of a Korean query word with one particle or ending removed, when at least two
 /// characters remain; `None` for any other word.
-fn korean_stem(token: &str) -> Option<String> {
+pub(crate) fn korean_stem(token: &str) -> Option<String> {
     if !token.chars().last().is_some_and(is_hangul) {
         return None;
     }
@@ -4877,7 +4877,7 @@ fn korean_stem(token: &str) -> Option<String> {
 /// Words too common in requests to show that a fact is related (OV170-076 S4b).
 /// A closed list of grammar and request words chosen without looking at the fixture, so the
 /// list is never tuned to particular benchmark questions.
-const RELEVANCE_STOPWORDS: &[&str] = &[
+pub(crate) const RELEVANCE_STOPWORDS: &[&str] = &[
     "at",
     "by",
     "from",
@@ -5085,7 +5085,7 @@ fn build_wiki_fts_query(query: &str) -> Result<String, RagError> {
         .join(" AND "))
 }
 
-fn search_tokens(value: &str) -> Vec<String> {
+pub(crate) fn search_tokens(value: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut current = String::new();
     for character in value.chars().flat_map(char::to_lowercase) {
@@ -6076,6 +6076,252 @@ mod tests {
             locator: format!("request:{seed}"),
             digest: digest(seed),
         }
+    }
+
+    fn rule_claim(seed: &str, key: &str, fact: &str, subject: Option<&str>) -> CanonicalClaim {
+        let mut stored = claim("user-root", seed, key, fact, RagVisibility::Shared);
+        stored.kind = ClaimKind::Preference;
+        stored.subject = subject.map(str::to_owned);
+        stored.digest = claim_digest(&stored);
+        stored
+    }
+
+    fn rule_request(key: &str, fact: &str, subject: Option<&str>) -> RememberRequest {
+        let mut request = remember_request("user-root", fact);
+        request.claim_key = key.to_owned();
+        request.visibility = RagVisibility::Shared;
+        request.subject = subject.map(str::to_owned);
+        request
+    }
+
+    #[test]
+    fn similar_claims_flag_near_duplicates_and_value_differences() {
+        use crate::rule_gate::similar_claims;
+        let stored = vec![
+            rule_claim(
+                "a",
+                "font.korean",
+                "Use Pretendard for Korean body text in designs",
+                None,
+            ),
+            rule_claim(
+                "b",
+                "font.size",
+                "Use Pretendard 16 for Korean body text in designs",
+                None,
+            ),
+            rule_claim("c", "editor.theme", "The editor theme is dark", None),
+        ];
+        let same = similar_claims(
+            &stored,
+            "user-root",
+            "font.body",
+            "Use Pretendard for Korean body text in designs",
+        );
+        assert_eq!(same.len(), 2);
+        assert_eq!(same[0].claim_key, "font.korean");
+        assert!(!same[0].value_difference);
+        assert!(same[1].value_difference, "a number differs");
+        assert!(
+            similar_claims(
+                &stored,
+                "user-root",
+                "font.korean",
+                "Use Pretendard for Korean body text in designs"
+            )
+            .iter()
+            .all(|similar| similar.claim_key != "font.korean"),
+            "the same key is S2's job"
+        );
+        assert_eq!(
+            similar_claims(&stored, "user-root", "x", "Deploy on Fridays").len(),
+            0
+        );
+        assert_eq!(
+            similar_claims(
+                &stored,
+                "user-root",
+                "font.body",
+                "Use Pretendard for Korean body text in designs"
+            ),
+            same,
+            "deterministic"
+        );
+    }
+
+    #[test]
+    fn rule_gate_offers_same_subject_opposite_and_exception_candidates() {
+        use crate::rule_gate::{
+            coexistence_pair, rule_conflicts, rule_identity, RuleConflictReason,
+        };
+        let stored = vec![
+            rule_claim(
+                "r1",
+                "release.test",
+                "Numbered test releases always proceed without asking",
+                Some("release/approval"),
+            ),
+            rule_claim(
+                "r2",
+                "release.stable",
+                "Stable releases always need explicit approval",
+                Some("release/approval"),
+            ),
+            rule_claim(
+                "r3",
+                "font.korean",
+                "Always use Pretendard for Korean text",
+                Some("design/font"),
+            ),
+            rule_claim(
+                "r4",
+                "editor.note",
+                "The editor is VS Code",
+                Some("release/approval"),
+            ),
+        ];
+        let opposite = rule_request(
+            "release.test.ask",
+            "Numbered test releases never proceed without asking the user",
+            Some("release/approval"),
+        );
+        let conflicts = rule_conflicts(&stored, &opposite, &BTreeSet::new());
+        let keys = conflicts
+            .iter()
+            .map(|c| c.claim_key.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            keys,
+            ["release.test", "release.stable"],
+            "likely conflict first; non-rule facts skipped"
+        );
+        assert!(conflicts[0].likely_conflict);
+        assert!(conflicts[0].reasons.contains(&RuleConflictReason::Opposite));
+        assert!(conflicts[1]
+            .reasons
+            .contains(&RuleConflictReason::SameSubject));
+        assert_eq!(
+            conflicts[0].fact,
+            "Numbered test releases always proceed without asking"
+        );
+
+        let exception = rule_request(
+            "font.code",
+            "Never use Pretendard for code blocks; this is an exception to the Korean text rule",
+            Some("design/code"),
+        );
+        let found = rule_conflicts(&stored, &exception, &BTreeSet::new());
+        assert!(found.iter().any(|c| c.claim_key == "font.korean"
+            && c.reasons.contains(&RuleConflictReason::ExceptionOnly)));
+
+        // A plain fact, a non-rule kind, and a pair already kept both are never gated.
+        let fact = rule_request(
+            "release.note",
+            "Releases happen on Fridays",
+            Some("release/approval"),
+        );
+        assert_eq!(rule_conflicts(&stored, &fact, &BTreeSet::new()).len(), 0);
+        let mut profile = opposite.clone();
+        profile.kind = ClaimKind::ProjectProfile;
+        assert_eq!(rule_conflicts(&stored, &profile, &BTreeSet::new()).len(), 0);
+        let own = rule_identity(&opposite.claim_key, &opposite.normalized_fact);
+        let kept = [&stored[0], &stored[1]]
+            .iter()
+            .map(|claim| {
+                coexistence_pair(
+                    &own,
+                    &rule_identity(&claim.claim_key, &claim.normalized_fact),
+                )
+            })
+            .collect::<BTreeSet<_>>();
+        assert_eq!(rule_conflicts(&stored, &opposite, &kept).len(), 0);
+        // A changed text of a kept rule makes the pair unknown again.
+        let mut changed = stored.clone();
+        changed[0].normalized_fact =
+            "Numbered test releases always proceed without asking anyone".to_owned();
+        assert_eq!(rule_conflicts(&changed, &opposite, &kept).len(), 1);
+        assert!(crate::rule_gate::is_rule_record(
+            ClaimKind::Decision,
+            "Publishing requires approval"
+        ));
+    }
+
+    #[test]
+    fn rule_gate_catches_a_mixed_language_pair_only_through_the_subject() {
+        use crate::rule_gate::{is_rule_record, rule_conflicts};
+        let stored = vec![rule_claim(
+            "k1",
+            "autonomy.no-questions",
+            "사소한 질문으로 멈추지 않고 질문은 마지막에 모아서 묻기, 항상",
+            Some("workflow/questions"),
+        )];
+        let english = rule_request(
+            "intake.check",
+            "Always check a request first and ask when its meaning is doubtful",
+            Some("workflow/questions"),
+        );
+        assert_eq!(rule_conflicts(&stored, &english, &BTreeSet::new()).len(), 1);
+        let mut elsewhere = english.clone();
+        elsewhere.subject = Some("workflow/intake".to_owned());
+        assert!(
+            rule_conflicts(&stored, &elsewhere, &BTreeSet::new()).is_empty(),
+            "known limit"
+        );
+        assert!(!is_rule_record(
+            ClaimKind::Preference,
+            "Commonly used fonts"
+        ));
+        assert!(is_rule_record(
+            ClaimKind::Workflow,
+            "Only main and develop are protected"
+        ));
+    }
+
+    #[test]
+    fn rule_conflict_decisions_cover_every_candidate_and_replace_one() {
+        use crate::rule_gate::{
+            parse_rule_conflict_decision, resolve_rule_conflicts, RuleConflict,
+            RuleConflictDecision,
+        };
+        let candidate = |key: &str| RuleConflict {
+            claim_id: format!("claim-{key}"),
+            claim_key: key.to_owned(),
+            fact: String::new(),
+            subject: None,
+            reasons: Vec::new(),
+            likely_conflict: false,
+            overlap_permille: 0,
+        };
+        let two = [candidate("a"), candidate("b")];
+        let choices = |value: &str| match parse_rule_conflict_decision(value).expect(value) {
+            RuleConflictDecision::Choices(choices) => choices,
+            RuleConflictDecision::Cancel => panic!("cancel"),
+        };
+        assert_eq!(
+            parse_rule_conflict_decision("cancel"),
+            Ok(RuleConflictDecision::Cancel)
+        );
+        assert!(parse_rule_conflict_decision("cancel,keep-both").is_err());
+        assert!(parse_rule_conflict_decision("ignore").is_err());
+        assert!(parse_rule_conflict_decision("replace:").is_err());
+        let kept = resolve_rule_conflicts(&two, &choices("keep-both")).expect("keep both");
+        assert_eq!(kept.keep_both, ["a", "b"]);
+        assert!(
+            resolve_rule_conflicts(&two, &choices("replace")).is_err(),
+            "two replaces"
+        );
+        let mixed = resolve_rule_conflicts(&two, &choices("merge:b,keep-both:a")).expect("mixed");
+        assert_eq!(mixed.replace_key.as_deref(), Some("b"));
+        assert!(mixed.merged);
+        assert_eq!(mixed.keep_both, ["a"]);
+        assert!(
+            resolve_rule_conflicts(&two, &choices("replace:a")).is_err(),
+            "b undecided"
+        );
+        assert!(resolve_rule_conflicts(&two, &choices("replace:z,keep-both")).is_err());
+        let one = resolve_rule_conflicts(&[candidate("a")], &choices("replace")).expect("one");
+        assert_eq!(one.replace_key.as_deref(), Some("a"));
+        assert!(!one.merged);
     }
 
     fn remember_request(collection_id: &str, fact: &str) -> RememberRequest {
