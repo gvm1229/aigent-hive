@@ -235,6 +235,18 @@ fn active_in<'a>(
     })
 }
 
+/// Whether numbers or negation differ between two texts (S8 contradiction candidates).
+#[must_use]
+pub fn values_differ_pub(left: &str, right: &str) -> bool {
+    values_differ(left, right)
+}
+
+/// Word overlap (Jaccard) of two texts, per mille.
+#[must_use]
+pub fn overlap_permille(left: &str, right: &str) -> u16 {
+    overlap(&comparison_words(left), &comparison_words(right)).0
+}
+
 /// Distinct meaningful words two texts share (Korean stems folded), for deterministic matching.
 #[must_use]
 pub fn shared_meaningful_words(left: &str, right: &str) -> usize {

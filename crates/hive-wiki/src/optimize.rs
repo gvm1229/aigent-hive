@@ -1,0 +1,572 @@
+//! Read-only knowledge optimization plan (OV170-076 S8).
+//!
+//! The plan is the "one decision table" of the memory-rot article: what is duplicated, what may
+//! contradict, what points at things that no longer exist, what has ended, what can be read
+//! again from the project, what only records a deletion, and how the store is organized. Every
+//! finding is a deterministic candidate; nothing is changed. A finding is `safe` only when no
+//! judgment is needed (an exact duplicate or an ended temporary instruction); everything else
+//! is `review`.
+
+use crate::rag::{AssertionStatus, CanonicalClaim};
+use crate::rule_gate::{near_duplicate, shared_meaningful_words};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Subject size above which the plan suggests splitting it (decision table, S11).
+pub const OVERSIZED_SUBJECT: usize = 12;
+const TOMBSTONE_WORDS: &[&str] = &[
+    "deleted",
+    "removed",
+    "no longer",
+    "was dropped",
+    "삭제함",
+    "삭제했",
+    "제거함",
+    "제거했",
+    "더 이상 안",
+    "더는 안",
+];
+const ONE_TIME_WORDS: &[&str] = &[
+    "today only",
+    "this time only",
+    "just this once",
+    "for now",
+    "오늘만",
+    "이번만",
+    "당분간",
+];
+
+/// Inputs that do not live in the claims.
+#[derive(Debug, Clone, Default)]
+pub struct PlanContext {
+    /// Day the plan is evaluated on, `YYYY-MM-DD`.
+    pub as_of: String,
+    /// Relative paths that exist in the target folder, when a target was given.
+    pub existing_paths: Option<BTreeSet<String>>,
+    /// First words of the commands the running `hive` accepts.
+    pub hive_commands: BTreeSet<String>,
+    /// Normalized text of the target's documents, for "can be read again" checks.
+    pub documents_text: Option<String>,
+}
+
+/// How much judgment a finding needs.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Eq, PartialEq, Ord, PartialOrd)]
+#[serde(rename_all = "kebab-case")]
+pub enum Grade {
+    /// No judgment needed; the S9/S10 apply step may act without a review file.
+    Safe,
+    /// A person or host decides.
+    Review,
+}
+
+/// One finding of the optimization plan.
+#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Finding {
+    /// Finding class, such as `exact-duplicate` or `dead-reference`.
+    pub kind: String,
+    /// Required judgment.
+    pub grade: Grade,
+    /// Claim IDs involved, the kept one first for duplicates.
+    pub claim_ids: Vec<String>,
+    /// Claim keys in the same order.
+    pub claim_keys: Vec<String>,
+    /// Short reason, such as the missing path or the end date.
+    pub detail: String,
+}
+
+/// Store size numbers.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Volume {
+    /// Active claims.
+    pub active_claims: usize,
+    /// UTF-8 bytes of active facts.
+    pub active_fact_bytes: usize,
+    /// Superseded claims kept for history.
+    pub superseded_claims: usize,
+    /// Active claims without a subject.
+    pub unsubjected_claims: usize,
+}
+
+/// The whole read-only plan.
+#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct OptimizePlan {
+    /// Evaluation day.
+    pub as_of: String,
+    /// Findings, `safe` first, then by kind and claim ID.
+    pub findings: Vec<Finding>,
+    /// Count per finding kind.
+    pub counts: BTreeMap<String, usize>,
+    /// Store size numbers.
+    pub volume: Volume,
+}
+
+fn active(claims: &[CanonicalClaim]) -> Vec<&CanonicalClaim> {
+    claims
+        .iter()
+        .filter(|claim| claim.status != AssertionStatus::Superseded)
+        .collect()
+}
+
+fn exact_text(fact: &str) -> String {
+    fact.chars()
+        .filter(|character| character.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn finding(kind: &str, grade: Grade, claims: &[&CanonicalClaim], detail: String) -> Finding {
+    Finding {
+        kind: kind.to_owned(),
+        grade,
+        claim_ids: claims.iter().map(|claim| claim.claim_id.clone()).collect(),
+        claim_keys: claims.iter().map(|claim| claim.claim_key.clone()).collect(),
+        detail,
+    }
+}
+
+/// Newest first: the kept claim of a duplicate group is the most recent statement.
+fn newest_first(mut group: Vec<&CanonicalClaim>) -> Vec<&CanonicalClaim> {
+    group.sort_by(|left, right| {
+        right
+            .revision
+            .cmp(&left.revision)
+            .then_with(|| left.claim_id.cmp(&right.claim_id))
+    });
+    group
+}
+
+fn duplicates(claims: &[&CanonicalClaim], findings: &mut Vec<Finding>) -> BTreeSet<String> {
+    let mut exact: BTreeMap<(String, String), Vec<&CanonicalClaim>> = BTreeMap::new();
+    for claim in claims {
+        exact
+            .entry((
+                claim.collection_id.clone(),
+                exact_text(&claim.normalized_fact),
+            ))
+            .or_default()
+            .push(claim);
+    }
+    let mut grouped = BTreeSet::new();
+    for group in exact.into_values().filter(|group| group.len() > 1) {
+        let group = newest_first(group);
+        grouped.extend(group.iter().map(|claim| claim.claim_id.clone()));
+        findings.push(finding(
+            "exact-duplicate",
+            Grade::Safe,
+            &group,
+            "same text apart from spacing, case or punctuation".to_owned(),
+        ));
+    }
+    for (index, claim) in claims.iter().enumerate() {
+        if grouped.contains(&claim.claim_id) {
+            continue;
+        }
+        let mut group = vec![*claim];
+        for other in &claims[index + 1..] {
+            if other.collection_id == claim.collection_id
+                && !grouped.contains(&other.claim_id)
+                && near_duplicate(&claim.normalized_fact, &other.normalized_fact)
+            {
+                group.push(other);
+            }
+        }
+        if group.len() > 1 {
+            grouped.extend(group.iter().map(|claim| claim.claim_id.clone()));
+            findings.push(finding(
+                "near-duplicate",
+                Grade::Review,
+                &newest_first(group),
+                "nearly the same words with the same numbers and negation".to_owned(),
+            ));
+        }
+    }
+    grouped
+}
+
+fn contradictions(claims: &[&CanonicalClaim], findings: &mut Vec<Finding>) {
+    use crate::rule_gate::{overlap_permille, values_differ_pub, OPPOSITE_OVERLAP_PERMILLE};
+    for (index, claim) in claims.iter().enumerate() {
+        for other in &claims[index + 1..] {
+            if other.collection_id != claim.collection_id || other.claim_key == claim.claim_key {
+                continue;
+            }
+            // The same gate rule as S18: same subject, or a real word overlap.
+            let same_subject = claim.subject.is_some() && claim.subject == other.subject;
+            let shared = shared_meaningful_words(&claim.normalized_fact, &other.normalized_fact);
+            let related = same_subject
+                || overlap_permille(&claim.normalized_fact, &other.normalized_fact)
+                    >= OPPOSITE_OVERLAP_PERMILLE;
+            if related
+                && shared >= 2
+                && values_differ_pub(&claim.normalized_fact, &other.normalized_fact)
+            {
+                findings.push(finding(
+                    "contradiction-candidate",
+                    Grade::Review,
+                    &newest_first(vec![*claim, *other]),
+                    "shared words with a different number or negation".to_owned(),
+                ));
+            }
+        }
+    }
+}
+
+/// File extensions that make a backtick token a file path.
+const PATH_EXTENSIONS: &[&str] = &[
+    ".rs", ".md", ".json", ".toml", ".yml", ".yaml", ".py", ".ts", ".js", ".sh", ".ps1", ".html",
+    ".css", ".txt", ".jinja",
+];
+
+/// A backtick token that names a project path: no spaces or URL, not a number or unit, and
+/// either a folder path with a letter in its first segment or a known file extension.
+fn looks_like_path(token: &str) -> bool {
+    if token.contains(' ') || token.contains("://") || token.starts_with('-') {
+        return false;
+    }
+    let first = token.trim_start_matches("./");
+    if first
+        .chars()
+        .next()
+        .is_none_or(|character| character.is_ascii_digit())
+    {
+        return false;
+    }
+    let segment_has_letter = first
+        .split('/')
+        .next()
+        .is_some_and(|segment| segment.chars().any(char::is_alphabetic));
+    (first.contains('/') && segment_has_letter)
+        || PATH_EXTENSIONS
+            .iter()
+            .any(|extension| first.ends_with(extension))
+}
+
+/// Backtick-quoted paths and `hive <command>` mentions in a fact.
+fn references(fact: &str) -> (Vec<String>, Vec<String>) {
+    let mut paths = Vec::new();
+    let mut commands = Vec::new();
+    for (index, quoted) in fact.split('`').enumerate() {
+        if index % 2 == 0 || quoted.is_empty() {
+            continue;
+        }
+        if let Some(rest) = quoted.strip_prefix("hive ") {
+            if let Some(command) = rest.split_whitespace().next() {
+                commands.push(command.to_owned());
+            }
+        } else if looks_like_path(quoted) {
+            paths.push(quoted.trim_start_matches("./").to_owned());
+        }
+    }
+    (paths, commands)
+}
+
+fn dead_references(claims: &[&CanonicalClaim], context: &PlanContext, findings: &mut Vec<Finding>) {
+    for claim in claims {
+        let (paths, commands) = references(&claim.normalized_fact);
+        for command in commands {
+            if !context.hive_commands.is_empty() && !context.hive_commands.contains(&command) {
+                findings.push(finding(
+                    "dead-reference",
+                    Grade::Review,
+                    &[*claim],
+                    format!("`hive {command}` is not a current command"),
+                ));
+            }
+        }
+        if let Some(existing) = &context.existing_paths {
+            for path in paths {
+                let relative = path.trim_end_matches('/');
+                if !relative.starts_with('~')
+                    && !relative.starts_with('/')
+                    && !relative.contains(':')
+                    && !existing.contains(relative)
+                {
+                    findings.push(finding(
+                        "dead-reference",
+                        Grade::Review,
+                        &[*claim],
+                        format!("`{relative}` does not exist in the target folder"),
+                    ));
+                }
+            }
+        }
+    }
+}
+
+fn ended(claims: &[&CanonicalClaim], context: &PlanContext, findings: &mut Vec<Finding>) {
+    for claim in claims {
+        let lifetime = claim.lifetime.as_ref();
+        if let Some(end) = lifetime.and_then(|lifetime| lifetime.expires_at.as_deref()) {
+            if end < context.as_of.as_str() {
+                findings.push(finding(
+                    "ended-temporary",
+                    Grade::Safe,
+                    &[*claim],
+                    format!("temporary instruction ended on {end}"),
+                ));
+                continue;
+            }
+        }
+        if let Some(review) = lifetime.and_then(|lifetime| lifetime.review_after.as_deref()) {
+            if review < context.as_of.as_str() {
+                findings.push(finding(
+                    "review-due",
+                    Grade::Review,
+                    &[*claim],
+                    format!("confirm again: review date {review} has passed"),
+                ));
+            }
+        }
+        let lower = claim.normalized_fact.to_lowercase();
+        if lifetime
+            .and_then(|lifetime| lifetime.expires_at.as_ref())
+            .is_none()
+            && ONE_TIME_WORDS.iter().any(|word| lower.contains(word))
+        {
+            findings.push(finding(
+                "possibly-temporary",
+                Grade::Review,
+                &[*claim],
+                "one-time wording without an end date".to_owned(),
+            ));
+        }
+        if TOMBSTONE_WORDS.iter().any(|word| lower.contains(word)) {
+            findings.push(finding(
+                "tombstone",
+                Grade::Review,
+                &[*claim],
+                "records only that something was deleted or stopped".to_owned(),
+            ));
+        }
+        if let Some(documents) = &context.documents_text {
+            let fact = exact_text(&claim.normalized_fact);
+            if fact.chars().count() >= 24 && documents.contains(&fact) {
+                findings.push(finding(
+                    "readable-from-project",
+                    Grade::Review,
+                    &[*claim],
+                    "the target's documents already say this".to_owned(),
+                ));
+            }
+        }
+    }
+}
+
+fn structure(claims: &[&CanonicalClaim], all: &[CanonicalClaim], findings: &mut Vec<Finding>) {
+    let mut subjects: BTreeMap<&str, Vec<&CanonicalClaim>> = BTreeMap::new();
+    for claim in claims {
+        if let Some(subject) = claim.subject.as_deref() {
+            subjects.entry(subject).or_default().push(claim);
+        }
+    }
+    let compact = |subject: &str| -> String {
+        subject
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect()
+    };
+    let names = subjects.keys().copied().collect::<Vec<_>>();
+    for (index, name) in names.iter().enumerate() {
+        for other in &names[index + 1..] {
+            if compact(name) == compact(other) {
+                findings.push(Finding {
+                    kind: "subject-spelling".to_owned(),
+                    grade: Grade::Review,
+                    claim_ids: Vec::new(),
+                    claim_keys: Vec::new(),
+                    detail: format!("`{name}` and `{other}` look like one subject"),
+                });
+            }
+        }
+    }
+    for (name, members) in &subjects {
+        if members.len() > OVERSIZED_SUBJECT {
+            findings.push(Finding {
+                kind: "oversized-subject".to_owned(),
+                grade: Grade::Review,
+                claim_ids: Vec::new(),
+                claim_keys: Vec::new(),
+                detail: format!(
+                    "`{name}` holds {} claims; consider subtopics",
+                    members.len()
+                ),
+            });
+        }
+    }
+    let ids = all
+        .iter()
+        .map(|claim| claim.claim_id.as_str())
+        .collect::<BTreeSet<_>>();
+    for claim in all
+        .iter()
+        .filter(|claim| claim.status == AssertionStatus::Superseded)
+    {
+        if claim
+            .replacement
+            .as_deref()
+            .is_none_or(|replacement| !ids.contains(replacement))
+        {
+            findings.push(finding(
+                "broken-supersede-chain",
+                Grade::Review,
+                &[claim],
+                "superseded claim without an existing replacement".to_owned(),
+            ));
+        }
+    }
+}
+
+/// Build the read-only optimization plan for `claims`.
+#[must_use]
+pub fn optimize_plan(claims: &[CanonicalClaim], context: &PlanContext) -> OptimizePlan {
+    let live = active(claims);
+    let mut findings = Vec::new();
+    duplicates(&live, &mut findings);
+    contradictions(&live, &mut findings);
+    dead_references(&live, context, &mut findings);
+    ended(&live, context, &mut findings);
+    structure(&live, claims, &mut findings);
+    findings.sort_by(|left, right| {
+        left.grade
+            .cmp(&right.grade)
+            .then_with(|| left.kind.cmp(&right.kind))
+            .then_with(|| left.claim_ids.cmp(&right.claim_ids))
+            .then_with(|| left.detail.cmp(&right.detail))
+    });
+    let mut counts = BTreeMap::new();
+    for finding in &findings {
+        *counts.entry(finding.kind.clone()).or_insert(0) += 1;
+    }
+    OptimizePlan {
+        as_of: context.as_of.clone(),
+        volume: Volume {
+            active_claims: live.len(),
+            active_fact_bytes: live.iter().map(|claim| claim.normalized_fact.len()).sum(),
+            superseded_claims: claims.len() - live.len(),
+            unsubjected_claims: live.iter().filter(|claim| claim.subject.is_none()).count(),
+        },
+        findings,
+        counts,
+    }
+}
+
+/// Normalized document text used by the "can be read again" check.
+#[must_use]
+pub fn normalize_documents(text: &str) -> String {
+    exact_text(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{looks_like_path, optimize_plan, Grade, PlanContext};
+    use crate::rag::{CanonicalClaim, ClaimLifetime};
+    use std::collections::BTreeSet;
+
+    fn claim(
+        id: &str,
+        key: &str,
+        fact: &str,
+        subject: Option<&str>,
+        revision: u64,
+    ) -> CanonicalClaim {
+        serde_json::from_value(serde_json::json!({
+            "claim_id": format!("claim-{id}"), "claim_key": key, "collection_id": "user-root",
+            "locator": format!(".hive/knowledge/Claims/user-root/claim-{id}.md"),
+            "kind": "convention", "status": "user-stated", "visibility": "shared",
+            "normalized_fact": fact, "subject": subject,
+            "provenance": {"source_kind": "user-statement", "summary": "s", "locator": "l",
+                "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"},
+            "revision": revision, "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        }))
+        .expect("claim")
+    }
+
+    #[test]
+    fn plan_reports_each_finding_kind_with_its_grade() {
+        let mut ended = claim("e", "freeze", "Deploy freeze for payments", None, 1);
+        ended.lifetime = Some(ClaimLifetime {
+            expires_at: Some("2026-01-01".to_owned()),
+            ..ClaimLifetime::default()
+        });
+        let claims = vec![
+            claim("a", "font-a", "Use Pretendard for Korean text.", None, 1),
+            claim("b", "font-b", "use pretendard for korean text", None, 3),
+            claim(
+                "c",
+                "tabs",
+                "Use 2 spaces for indentation in Python",
+                Some("code/style"),
+                1,
+            ),
+            claim(
+                "d",
+                "tabs-4",
+                "Use 4 spaces for indentation in Python",
+                Some("code/style"),
+                2,
+            ),
+            claim(
+                "f",
+                "old-script",
+                "Run `scripts/missing.py` before `hive nonexistent` checks",
+                None,
+                1,
+            ),
+            claim("g", "gone", "The old dashboard was deleted", None, 1),
+            claim("h", "units", "Wait `0.2초` at `200cm/s`", None, 1),
+            ended,
+        ];
+        let context = PlanContext {
+            as_of: "2026-12-04".to_owned(),
+            existing_paths: Some(BTreeSet::from(["scripts".to_owned()])),
+            hive_commands: BTreeSet::from(["knowledge".to_owned()]),
+            documents_text: None,
+        };
+        let plan = optimize_plan(&claims, &context);
+        let kinds = plan
+            .findings
+            .iter()
+            .map(|f| (f.kind.as_str(), f.grade))
+            .collect::<Vec<_>>();
+        assert!(kinds.contains(&("exact-duplicate", Grade::Safe)));
+        assert!(kinds.contains(&("ended-temporary", Grade::Safe)));
+        assert!(kinds.contains(&("contradiction-candidate", Grade::Review)));
+        assert!(kinds.contains(&("tombstone", Grade::Review)));
+        assert_eq!(
+            plan.counts["dead-reference"], 2,
+            "missing script and command, not units"
+        );
+        let duplicate = plan
+            .findings
+            .iter()
+            .find(|f| f.kind == "exact-duplicate")
+            .expect("dup");
+        assert_eq!(
+            duplicate.claim_keys[0], "font-b",
+            "the newest statement is kept"
+        );
+        assert_eq!(plan.findings[0].grade, Grade::Safe, "safe findings first");
+        assert_eq!(optimize_plan(&claims, &context), plan, "deterministic");
+        assert_eq!(optimize_plan(&[], &context).findings.len(), 0);
+    }
+
+    #[test]
+    fn path_detection_skips_numbers_units_and_urls() {
+        for path in ["scripts/a.py", "docs/x", "README.md", "./crates/hive/"] {
+            assert!(looks_like_path(path), "{path}");
+        }
+        for value in [
+            "0.2초",
+            "200cm/s",
+            "https://x.y/z",
+            "a b/c",
+            "--flag",
+            "1.2.3",
+        ] {
+            assert!(!looks_like_path(value), "{value}");
+        }
+    }
+}
