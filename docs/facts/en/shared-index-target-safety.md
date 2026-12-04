@@ -9,7 +9,7 @@ summary: "Shared knowledge commands reject linked consumer targets before canoni
 tags: [index, security, symlink]
 aliases: ["legacy stale marker", "shared knowledge target guard"]
 sources:
-  - "repo:crates/hive-cli/src/knowledge.rs#sha256:d7e95bc0b53d736ad80c43011da6226fda1af7249113b9390e0135de83b0911d"
+  - "repo:crates/hive-cli/src/knowledge.rs#sha256:0bf9dad0328a9f7ee8bf887f6ab7aa10002c04176fc31ca6614ff280aeeb41ef"
 links: [knowledge-storage, shared-index]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active

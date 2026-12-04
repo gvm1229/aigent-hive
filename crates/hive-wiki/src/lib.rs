@@ -11,6 +11,7 @@ pub mod notion;
 pub mod optimize;
 pub mod portable;
 pub mod rag;
+pub mod rule_check;
 pub mod rule_gate;
 pub mod scan;
 pub mod semantic_graph;
