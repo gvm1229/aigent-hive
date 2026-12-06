@@ -5,6 +5,12 @@ use serde::{Deserialize, Serialize};
 
 pub(super) const POLL_SECONDS: u64 = 15;
 pub(super) const BLIND_SECONDS: u64 = 60;
+/// A controller loop pause this long means the computer slept or the process was frozen.
+pub(super) const STALL_SECONDS: u64 = 30;
+/// After such a pause the host app needs time to come back before readings count again.
+pub(super) const RESUME_GRACE_SECONDS: u64 = 120;
+/// A sensor incident that stopped no turn is not repeated within this window (OV170-078).
+pub(super) const SENSOR_REPEAT_SECONDS: u64 = 1800;
 
 /// Monotonic controller deadlines, independent of the sensor worker and wall clock.
 pub(super) struct Cadence {
@@ -36,6 +42,13 @@ impl Cadence {
         } else {
             self.next_sample = at + std::time::Duration::from_secs(2);
         }
+    }
+    /// Re-arm after a sleep or freeze: the pause is not an observation gap, and the host
+    /// app gets a grace window to answer again (OV170-078).
+    pub fn resume(&mut self, at: std::time::Duration) {
+        self.last_good = at + std::time::Duration::from_secs(RESUME_GRACE_SECONDS);
+        self.prior_gap = std::time::Duration::ZERO;
+        self.next_sample = at;
     }
     pub fn idle(&mut self, at: std::time::Duration) {
         self.last_good = at;
@@ -490,15 +503,38 @@ impl MonitorState {
         Ok(())
     }
 
+    /// A blind sensor matters only while a turn runs. With no running turn there is
+    /// nothing to protect, and a sensor incident that stopped nothing is not repeated
+    /// for a while (OV170-078).
+    fn sensor_alert_due(&self, at: u64) -> bool {
+        self.active_turns > 0
+            && !self.incident.as_ref().is_some_and(|incident| {
+                incident.reason == "sensor-unresponsive"
+                    && incident.targeted_turns == 0
+                    && at.saturating_sub(incident.detected_at) < SENSOR_REPEAT_SECONDS
+            })
+    }
+
+    /// Forget the pause after a sleep or freeze so the next gap starts now.
+    pub fn rearm_after_stall(&mut self, at: u64, uptime: Option<u64>) {
+        self.observation_watch_started_at = Some(at);
+        if uptime.is_some() {
+            self.watch_started_uptime_ms = uptime;
+        }
+    }
+
     pub fn observation_blind(&mut self, at: u64) {
-        if self.sensor_outage_stopped_at.is_none() {
+        if self.sensor_outage_stopped_at.is_none() && self.sensor_alert_due(at) {
             self.halt("sensor-unresponsive", at);
             self.sensor_outage_stopped_at = Some(at);
         }
     }
 
     pub fn observation_warning(&mut self, at: u64) {
-        if self.sensor_outage_stopped_at.is_none() && self.observation_outage_noticed_at.is_none() {
+        if self.sensor_outage_stopped_at.is_none()
+            && self.observation_outage_noticed_at.is_none()
+            && self.sensor_alert_due(at)
+        {
             self.halt("sensor-unresponsive", at);
             self.observation_outage_noticed_at = Some(at);
             self.suppress_pending();
@@ -832,8 +868,67 @@ mod tests {
         assert_eq!(s.last_success, Some(100));
     }
     #[test]
+    fn blind_sensor_without_a_running_turn_neither_halts_nor_alerts() {
+        let mut s = MonitorState::new();
+        s.active_turns = 0;
+        s.observation_blind(160);
+        s.observation_warning(170);
+        assert!(s.incident.is_none());
+        assert_eq!(s.generation, 0);
+        assert_eq!(s.sensor_outage_stopped_at, None);
+        assert_eq!(s.observation_outage_noticed_at, None);
+    }
+
+    #[test]
+    fn a_sensor_incident_that_stopped_nothing_is_sent_once() {
+        let mut s = MonitorState::new();
+        s.active_turns = 1;
+        s.observation_blind(160);
+        let digest = s.incident.as_ref().unwrap().digest.clone();
+        // The stop could not run: zero targeted turns. The sensor then flaps.
+        s.observe(&sample(90.0, 200, 900), 200).unwrap();
+        s.observation_blind(320);
+        s.observe(&sample(90.0, 330, 900), 330).unwrap();
+        s.observation_warning(400);
+        assert_eq!(s.generation, 1);
+        assert_eq!(s.incident.as_ref().unwrap().digest, digest);
+        // After the repeat window a new outage is a new incident again.
+        s.observe(&sample(90.0, 410, 900), 410).unwrap();
+        s.observation_blind(160 + SENSOR_REPEAT_SECONDS);
+        assert_eq!(s.generation, 2);
+    }
+
+    #[test]
+    fn a_sleep_pause_is_not_an_observation_gap() {
+        use std::time::Duration;
+        let mut cadence = Cadence::new();
+        cadence.complete(Duration::from_secs(10), true);
+        // The computer slept for hours: the loop sees one huge jump.
+        let woke = Duration::from_secs(10 + 70_000);
+        assert!(cadence.blind(woke));
+        cadence.resume(woke);
+        assert!(!cadence.blind(woke));
+        // Failed readings during the grace window do not count.
+        let in_grace = woke + Duration::from_secs(RESUME_GRACE_SECONDS + BLIND_SECONDS - 1);
+        cadence.complete(in_grace, false);
+        assert!(!cadence.blind(in_grace));
+        // A sensor that stays silent past the grace window still counts as blind.
+        let after = woke + Duration::from_secs(RESUME_GRACE_SECONDS + BLIND_SECONDS);
+        assert!(cadence.blind(after));
+        let mut s = MonitorState::new();
+        s.watch_started_uptime_ms = Some(1_000);
+        s.last_success_uptime_ms = Some(2_000);
+        s.rearm_after_stall(80_000, Some(70_000_000));
+        assert_eq!(
+            s.observation_gap_monotonic(true, 80_000, Some(70_000_000)),
+            Duration::ZERO
+        );
+    }
+
+    #[test]
     fn continuous_sensor_outage_stops_once_until_fresh_recovery() {
         let mut s = MonitorState::new();
+        s.active_turns = 1;
         s.observation_blind(160);
         let digest = s.incident.as_ref().unwrap().digest.clone();
         let saved = serde_json::to_vec(&s).unwrap();
@@ -841,6 +936,7 @@ mod tests {
         s.observation_blind(300);
         assert_eq!(s.generation, 1);
         assert_eq!(s.incident.as_ref().unwrap().digest, digest);
+        s.incident.as_mut().unwrap().targeted_turns = 1;
         s.observe(&sample(90.0, 301, 900), 301).unwrap();
         s.observation_blind(361);
         assert_eq!(s.generation, 2);

@@ -205,6 +205,7 @@ mod tests {
     #[test]
     fn warning_failures_never_claim_a_stop_and_recovery_rearms_the_episode() {
         let mut state = MonitorState::new();
+        state.active_turns = 1;
         state.observation_warning(100);
         let digest = state.incident.as_ref().unwrap().digest.clone();
         assert!(state.incident.as_ref().unwrap().policy_suppressed);

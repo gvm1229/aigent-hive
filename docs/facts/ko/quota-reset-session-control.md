@@ -10,8 +10,8 @@ tags: [reset, session, usage]
 aliases: []
 sources:
   - "repo:crates/hive-cli/src/usage_control.rs#sha256:ecad8e40e1f1d5971e2660bf3b5030b50259b5ca2e19cf35aa4525c859a47953"
-  - "repo:crates/hive-cli/src/usage_monitor.rs#sha256:b785696a13ee65dccb05518dbcfba67b68f818420339f249ba0bc76b5b85379b"
-  - "repo:crates/hive-cli/src/usage_monitor/state.rs#sha256:3efacf3bad00c70e5d7059c91cfcd215bb00c1bf8d215091541f339e0bc27528"
+  - "repo:crates/hive-cli/src/usage_monitor.rs#sha256:bd4b3250ddbf81e05cb3a2455b1fc2d10b750a84991993d56b9a6f1ca92ac0d4"
+  - "repo:crates/hive-cli/src/usage_monitor/state.rs#sha256:c71d3057de90f710b13fd629298dccad1029c426180ac3e63c4d13fae5ffcccd"
   - "repo:crates/hive-core/src/usage_guard.rs#sha256:d292bfa14d8366b658c2c8ef5abb03900b8a869f66e8de3c14e714783fc34626"
   - "repo:docs/decisions/reset-stop-boundary.md#sha256:f8b3f933a7275d5375d60aa08b30e1434e2a9c5037125708d5627269b78b210a"
   - "repo:docs/guides/installed-usage-guard.md#sha256:53a7bb07113ca930d28b1e2af8c92817ac17780875330ee33d7e966c43488fdc"
