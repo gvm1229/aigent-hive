@@ -117,22 +117,53 @@ pub(crate) fn preview_browser(raw: Option<&str>) -> KnownBrowser {
         .unwrap_or(CHROME)
 }
 
-/// Run one read-only query command and return its standard output, or `None`.
+/// Longest wait for one query command; a hung command must not stall setup or update.
+#[cfg(not(test))]
+const QUERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+/// Environment switch that turns the operating system query off (`off`), for tests and CI
+/// runs that must not depend on the default browser of the machine they run on.
+#[cfg(not(test))]
+const DETECT_SWITCH: &str = "HIVE_BROWSER_DETECT";
+
+/// Run one read-only query command and return its standard output, or `None` on failure or
+/// after [`QUERY_TIMEOUT`] (the command is then stopped).
 #[cfg(not(test))]
 fn query(program: &str, arguments: &[&str]) -> Option<String> {
-    let output = std::process::Command::new(program)
+    use std::io::Read;
+    let mut child = std::process::Command::new(program)
         .args(arguments)
         .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
-        .output()
+        .spawn()
         .ok()?;
-    output
-        .status
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut text = Vec::new();
+        stdout.read_to_end(&mut text).map(|_| text)
+    });
+    let started = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() < QUERY_TIMEOUT => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    let text = reader.join().ok()?.ok()?;
+    status
         .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+        .then(|| String::from_utf8_lossy(&text).into_owned())
 }
 
 /// The `ProgId` value of a `reg query` answer.
+#[cfg(any(test, windows))]
 fn parse_reg_query(output: &str) -> Option<String> {
     output.lines().find_map(|line| {
         let mut fields = line.split_whitespace();
@@ -143,6 +174,7 @@ fn parse_reg_query(output: &str) -> Option<String> {
 }
 
 /// The `https` handler of a `defaults read ... LSHandlers` answer.
+#[cfg(any(test, target_os = "macos"))]
 fn parse_launch_services(output: &str) -> Option<String> {
     let mut scheme = None;
     let mut role = None;
@@ -176,13 +208,27 @@ fn parse_launch_services(output: &str) -> Option<String> {
 }
 
 /// Read the operating system's default browser without changing anything. `None` when the
-/// query is unavailable; tests never query the machine they run on.
+/// query is unavailable or switched off (`HIVE_BROWSER_DETECT=off`); tests never query the
+/// machine they run on. One run queries at most once and reuses the answer. The answer is
+/// not stored: after the user changes the default browser, the next update writes the new name.
 pub(crate) fn detect_default() -> Option<String> {
     #[cfg(test)]
     {
         None
     }
-    #[cfg(all(not(test), windows))]
+    #[cfg(not(test))]
+    {
+        static DETECTED: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+        DETECTED.get_or_init(query_default).clone()
+    }
+}
+
+#[cfg(not(test))]
+fn query_default() -> Option<String> {
+    if std::env::var(DETECT_SWITCH).is_ok_and(|value| value.eq_ignore_ascii_case("off")) {
+        return None;
+    }
+    #[cfg(windows)]
     {
         query(
             "reg",
@@ -196,7 +242,7 @@ pub(crate) fn detect_default() -> Option<String> {
         .as_deref()
         .and_then(parse_reg_query)
     }
-    #[cfg(all(not(test), target_os = "macos"))]
+    #[cfg(target_os = "macos")]
     {
         query(
             "defaults",
@@ -209,7 +255,7 @@ pub(crate) fn detect_default() -> Option<String> {
         .as_deref()
         .and_then(parse_launch_services)
     }
-    #[cfg(all(not(test), not(windows), not(target_os = "macos")))]
+    #[cfg(all(not(windows), not(target_os = "macos")))]
     {
         query("xdg-settings", &["get", "default-web-browser"])
             .map(|value| value.trim().to_owned())
