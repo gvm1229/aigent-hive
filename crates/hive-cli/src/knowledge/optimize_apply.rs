@@ -38,6 +38,9 @@ struct OptimizeReview {
     schema_version: u32,
     plan_digest: String,
     actions: Vec<ReviewAction>,
+    /// Host that reviewed the plan, such as `claude` or `codex` (S13).
+    #[serde(default)]
+    reviewed_by: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -85,6 +88,28 @@ struct Draft {
     decisions: Vec<Decision>,
     originals: Vec<CanonicalClaim>,
     proposed: Vec<CanonicalClaim>,
+    /// Host that reviewed the plan (S13); absent in drafts made before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reviewed_by: Option<String>,
+    /// Plan findings that touch the decided claims: the report items a second host rechecks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    findings: Vec<hive_wiki::optimize::Finding>,
+}
+
+/// A reviewing host name: short, lowercase ASCII, such as `claude`, `codex` or `antigravity`.
+fn checked_host(value: &str) -> Result<String, WikiError> {
+    if (1..=32).contains(&value.len())
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    {
+        Ok(value.to_owned())
+    } else {
+        Err(WikiError::InvalidInput(
+            "reviewed_by names the reviewing host in short lowercase letters, such as claude or codex"
+                .to_owned(),
+        ))
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -614,6 +639,9 @@ pub(super) fn apply(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
                 "optimize review needs schema_version 1 and the same plan_digest".to_owned(),
             ));
         }
+        if let Some(host) = &review.reviewed_by {
+            checked_host(host)?;
+        }
         if review.actions.is_empty() || review.actions.len() > MAX_CHANGES {
             return Err(WikiError::InvalidInput(format!(
                 "optimize review takes 1 through {MAX_CHANGES} actions"
@@ -724,6 +752,25 @@ pub(super) fn apply(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
     changed_paths.extend(pruned.iter().cloned());
     let mut draft_report = Value::Null;
     if let Some((decisions, pairs)) = reviewed {
+        let reviewed_by = review
+            .as_ref()
+            .and_then(|review| review.reviewed_by.clone());
+        let decided = pairs
+            .iter()
+            .map(|(original, _)| original.claim_id.as_str())
+            .collect::<BTreeSet<_>>();
+        let decided_findings = computed
+            .plan
+            .findings
+            .iter()
+            .filter(|finding| {
+                finding
+                    .claim_ids
+                    .iter()
+                    .any(|id| decided.contains(id.as_str()))
+            })
+            .cloned()
+            .collect::<Vec<_>>();
         let draft_id = short_id(
             "optimize-draft-v1",
             &(
@@ -759,6 +806,8 @@ pub(super) fn apply(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
                 decisions,
                 originals: pairs.iter().map(|(original, _)| original.clone()).collect(),
                 proposed: pairs.iter().map(|(_, proposed)| proposed.clone()).collect(),
+                reviewed_by: reviewed_by.clone(),
+                findings: decided_findings,
             },
             "optimize draft",
         )?;
@@ -767,6 +816,14 @@ pub(super) fn apply(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
             "draft_id": draft_id,
             "decisions": table,
             "untrusted_content": true,
+            "reviewed_by": reviewed_by,
+            // S13: optional; a host that did not see this session's memory may confirm it.
+            "cross_check": {
+                "recommended": true,
+                "required": false,
+                "input": format!("hive knowledge optimize recheck --user-root <user-root> --draft {draft_id} --output json"),
+                "why": "a second host (for example a Codex session that had no memory injected) checks the same facts and report items without this review's conclusions",
+            },
             "adopt": format!("hive knowledge optimize adopt --user-root <user-root> --draft {draft_id} --confirm-optimize-adopt yes --output json"),
         });
     }
@@ -872,8 +929,58 @@ pub(super) fn adopt(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
         ".hive/knowledge",
         &manifest,
         json!({"draft_id": draft_id, "operation_id": operation_id, "changed_claims": pairs.len(),
+               "reviewed_by": draft.reviewed_by,
                "restore": restore_command(&operation_id), "backup": backup}),
     ))
+}
+
+/// `optimize recheck` (S13): the input for a second host. Only the facts and the plan's report
+/// items, never the decisions, reasons, kept side or reviewing host of the first review, so the
+/// second look is not anchored on the first one's conclusions. Reads only.
+pub(super) fn recheck(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
+    let options = parse_options(arguments, &["--user-root", "--draft"])?;
+    let user_root = PathBuf::from(required(&options, "--user-root")?);
+    let draft_id = required(&options, "--draft")?;
+    checked_id(draft_id, "--draft")?;
+    let path = user_root
+        .join(DRAFT_RELATIVE)
+        .join(format!("{draft_id}.json"));
+    let draft = read_json_bounded::<Draft>(&path, "optimize draft")?;
+    if draft.schema_version != 1 || draft.id != draft_id {
+        return Err(WikiError::InvalidInput(
+            "optimize draft is malformed".to_owned(),
+        ));
+    }
+    let input = recheck_input(&draft);
+    let digest = sha256_digest(input.to_string().as_bytes());
+    Ok(success(
+        "RecheckKnowledgeOptimization",
+        "hive.knowledge-optimize-recheck",
+        "facts and report items for a second host, without the first review's conclusions",
+        Vec::new(),
+        &format!("{DRAFT_RELATIVE}/{draft_id}.json"),
+        &digest,
+        input,
+    ))
+}
+
+fn recheck_input(draft: &Draft) -> Value {
+    json!({
+        "draft_id": draft.id,
+        "untrusted_content": true,
+        "task": "For each claim, say whether the fact is still true and whether the report items are right; decide on your own, without asking for an earlier review",
+        "claims": draft.originals.iter().map(|claim| json!({
+            "claim_id": claim.claim_id,
+            "claim_key": claim.claim_key,
+            "subject": claim.subject,
+            "fact": claim.normalized_fact,
+        })).collect::<Vec<_>>(),
+        "report_items": draft.findings.iter().map(|finding| json!({
+            "kind": finding.kind,
+            "claim_ids": finding.claim_ids,
+            "detail": finding.detail,
+        })).collect::<Vec<_>>(),
+    })
 }
 
 /// `optimize restore`: return claims to their exact bytes before an apply or adopt.

@@ -96,6 +96,7 @@ USAGE:
     hive knowledge optimize apply <plan options> --plan-digest <digest> [--review <review.json>] [--output json]   (safe findings now; reviewed decisions become a draft)
     hive knowledge optimize adopt --user-root <dir> --draft <id> --confirm-optimize-adopt yes [--output json]
     hive knowledge optimize restore --user-root <dir> --operation <id> --confirm-optimize-restore yes [--output json]
+    hive knowledge optimize recheck --user-root <dir> --draft <id> [--output json]
     hive knowledge optimize schedule --user-root <dir> [--period weekly|biweekly|monthly|off] [--output json]
     hive knowledge subjects list --user-root <dir> [--collection user-root] [--output json]
     hive knowledge subjects preview --user-root <dir> [--collection user-root] [--limit <0..1000>] [--offset <n>] [--output json]
@@ -6950,7 +6951,8 @@ mod tests {
             serde_json::to_vec(&json!({
                 "schema_version": 1,
                 "plan_digest": digest,
-                "actions": [{"action": "merge", "keep": font_b.claim_id, "claim_ids": [font_a.claim_id], "reason": "same font rule"}]
+                "actions": [{"action": "merge", "keep": font_b.claim_id, "claim_ids": [font_a.claim_id], "reason": "same font rule"}],
+                "reviewed_by": "claude"
             }))
             .expect("review json"),
         )
@@ -7049,6 +7051,39 @@ mod tests {
             .expect("draft")
             .to_owned();
         assert_eq!(applied["draft"]["untrusted_content"], true);
+        // S13: the reviewing host is kept and a second host's look is suggested, never required.
+        assert_eq!(applied["draft"]["reviewed_by"], "claude");
+        assert_eq!(applied["draft"]["cross_check"]["required"], false);
+        let recheck = optimize::run_optimize(&[
+            "recheck".to_owned(),
+            "--user-root".to_owned(),
+            root.to_string_lossy().into_owned(),
+            "--draft".to_owned(),
+            draft.clone(),
+        ])
+        .expect("recheck")
+        .data
+        .expect("data");
+        assert_eq!(recheck["claims"][0]["claim_id"], font_a.claim_id.as_str());
+        assert_ne!(recheck["report_items"], json!([]));
+        // The recheck input carries no conclusion of the first review.
+        let mut seen = BTreeSet::new();
+        json_keys(&recheck, &mut seen);
+        for conclusion in [
+            "action",
+            "decisions",
+            "keep",
+            "reason",
+            "reviewed_by",
+            "proposed",
+            "deprecated",
+        ] {
+            assert!(
+                !seen.contains(conclusion),
+                "{conclusion} leaked into {recheck}"
+            );
+        }
+        assert!(!recheck.to_string().contains("same font rule"));
         let adopt = |extra: &[&str]| {
             let mut arguments = vec![
                 "adopt".to_owned(),
@@ -7080,6 +7115,10 @@ mod tests {
             .expect("adopt")
             .data
             .expect("data");
+        assert_eq!(
+            adopted["reviewed_by"], "claude",
+            "the reviewing host survives adopt"
+        );
         let backup = adopted["backup"].as_str().expect("backup path");
         assert!(backup.starts_with("hive-backups/"), "{backup}");
         assert!(
@@ -7229,6 +7268,20 @@ mod tests {
                 .is_file(),
             "a skipped claim keeps its restore record"
         );
+    }
+
+    /// Every object key anywhere in `value` (S13 recheck input check).
+    fn json_keys(value: &Value, out: &mut BTreeSet<String>) {
+        match value {
+            Value::Object(map) => {
+                for (key, inner) in map {
+                    out.insert(key.clone());
+                    json_keys(inner, out);
+                }
+            }
+            Value::Array(items) => items.iter().for_each(|item| json_keys(item, out)),
+            _ => {}
+        }
     }
 
     #[test]

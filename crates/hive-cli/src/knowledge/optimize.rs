@@ -41,8 +41,10 @@ pub(super) fn run_optimize(arguments: &[String]) -> Result<KnowledgeResult, Wiki
         Some("adopt") => super::optimize_apply::adopt(&arguments[1..]),
         Some("restore") => super::optimize_apply::restore(&arguments[1..]),
         Some("schedule") => super::schedule::run(&arguments[1..]),
+        Some("recheck") => super::optimize_apply::recheck(&arguments[1..]),
         _ => Err(WikiError::InvalidInput(
-            "knowledge optimize requires plan, apply, adopt, restore or schedule".to_owned(),
+            "knowledge optimize requires plan, apply, adopt, recheck, restore or schedule"
+                .to_owned(),
         )),
     }
 }
