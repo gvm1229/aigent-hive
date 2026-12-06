@@ -7179,6 +7179,127 @@ mod tests {
 
     #[test]
     #[allow(clippy::too_many_lines)]
+    fn ended_duplicates_are_deleted_and_the_store_refuses_unsafe_deletions() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        for (fact, key) in [
+            (
+                "Use the staging bucket until the migration ends.",
+                "bucket-a",
+            ),
+            (
+                "use the staging bucket until the migration ends",
+                "bucket-b",
+            ),
+        ] {
+            run_remember(&statement(
+                root,
+                fact,
+                key,
+                "infra/storage",
+                &["--expires-at", "2026-12-01"],
+            ))
+            .expect(key);
+        }
+        run_remember(&statement(
+            root,
+            "Keep backups for 90 days.",
+            "keep",
+            "ops/backup",
+            &[],
+        ))
+        .expect("keep");
+        let arguments = |verb: &str, extra: &[&str]| {
+            let mut arguments = vec![
+                verb.to_owned(),
+                "--user-root".to_owned(),
+                root.to_string_lossy().into_owned(),
+                "--as-of".to_owned(),
+                "2026-12-04".to_owned(),
+            ];
+            arguments.extend(extra.iter().map(|value| (*value).to_owned()));
+            arguments
+        };
+        let plan = optimize::run_optimize(&arguments("plan", &[]))
+            .expect("plan")
+            .data
+            .expect("data");
+        let digest = plan["plan_digest"].as_str().expect("digest").to_owned();
+        // The same two claims are an exact duplicate and ended instructions (193-1).
+        let applied = optimize::run_optimize(&arguments("apply", &["--plan-digest", &digest]))
+            .expect("apply succeeds")
+            .data
+            .expect("data");
+        assert_eq!(applied["ended"]["deleted"], 2);
+        assert_eq!(
+            applied["safe"]["applied"], 0,
+            "nothing is deprecated toward a deleted claim"
+        );
+        let store = RagStore::open(root).expect("store");
+        let claims = store
+            .load_canonical_snapshot(1_000)
+            .expect("snapshot")
+            .claims;
+        assert_eq!(
+            claims
+                .iter()
+                .map(|claim| claim.claim_key.as_str())
+                .collect::<Vec<_>>(),
+            ["keep"]
+        );
+        // Store-level refusals: a claim without an end date, a stale copy, the same claim twice.
+        let keep = claims[0].clone();
+        assert!(matches!(
+            store.delete_ended_claims(std::slice::from_ref(&keep)),
+            Err(WikiError::InvalidInput(_))
+        ));
+        let mut dated = keep.clone();
+        dated.lifetime = Some(hive_wiki::rag::ClaimLifetime {
+            expires_at: Some("2026-12-01".to_owned()),
+            ..hive_wiki::rag::ClaimLifetime::default()
+        });
+        assert!(matches!(
+            store.delete_ended_claims(std::slice::from_ref(&dated)),
+            Err(WikiError::Conflict(_))
+        ));
+        run_remember(&statement(
+            root,
+            "Pause deploys until the freeze ends.",
+            "freeze",
+            "release/freeze",
+            &["--expires-at", "2026-12-01"],
+        ))
+        .expect("freeze");
+        let freeze = store
+            .load_canonical_snapshot(1_000)
+            .expect("snapshot")
+            .claims
+            .into_iter()
+            .find(|claim| claim.claim_key == "freeze")
+            .expect("freeze claim");
+        assert!(matches!(
+            store.delete_ended_claims(&[freeze.clone(), freeze.clone()]),
+            Err(WikiError::InvalidInput(_))
+        ));
+        assert_eq!(
+            store
+                .load_canonical_snapshot(1_000)
+                .expect("snapshot")
+                .claims
+                .len(),
+            2,
+            "a refused deletion deletes nothing"
+        );
+        store
+            .delete_ended_claims(std::slice::from_ref(&freeze))
+            .expect("exact ended claim is deleted");
+        assert!(!root.join(&freeze.locator).exists());
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
     fn deprecated_claims_leave_every_user_facing_path() {
         let user = temp_root();
         write_user_setup(user.path(), true);

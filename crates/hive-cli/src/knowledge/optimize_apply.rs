@@ -320,6 +320,7 @@ fn restore_command(operation_id: &str) -> String {
 fn safe_pairs(
     plan: &hive_wiki::optimize::OptimizePlan,
     by_id: &BTreeMap<&str, &CanonicalClaim>,
+    deleted: &BTreeSet<String>,
 ) -> Vec<(CanonicalClaim, CanonicalClaim)> {
     let mut pairs = Vec::new();
     let mut seen = BTreeSet::new();
@@ -329,6 +330,9 @@ fn safe_pairs(
         .filter(|finding| finding.grade == Grade::Safe)
     {
         let targets: Vec<(&str, Option<&str>)> = match finding.kind.as_str() {
+            // A group whose kept claim is deleted as an ended instruction is deleted, not
+            // deprecated; no deprecation may point at a deleted claim (193-1).
+            "exact-duplicate" if deleted.contains(&finding.claim_ids[0]) => Vec::new(),
             "exact-duplicate" => finding.claim_ids[1..]
                 .iter()
                 .map(|id| (id.as_str(), Some(finding.claim_ids[0].as_str())))
@@ -337,7 +341,7 @@ fn safe_pairs(
         };
         for (id, kept) in targets {
             let Some(claim) = by_id.get(id) else { continue };
-            if is_pinned(claim) || !seen.insert(id.to_owned()) {
+            if is_pinned(claim) || deleted.contains(id) || !seen.insert(id.to_owned()) {
                 continue;
             }
             let reason = match kept {
@@ -382,6 +386,20 @@ fn older_than(path: &Path, days: i64) -> bool {
     i64::try_from(age.as_secs() / 86_400).unwrap_or(i64::MAX) > days
 }
 
+/// Whether a folder name is a full optimization backup: `YYYY-MM-DD-knowledge-optimize-<id>`.
+fn is_optimize_backup(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    bytes.len() > 29
+        && bytes[..10].iter().enumerate().all(|(index, byte)| {
+            if index == 4 || index == 7 {
+                *byte == b'-'
+            } else {
+                byte.is_ascii_digit()
+            }
+        })
+        && name[10..].starts_with("-knowledge-optimize-")
+}
+
 /// Remove restore records and drafts past the retention period, and full optimization backups
 /// past it except the newest few (S10). Returns the removed paths, relative to the user root.
 fn prune_old_records(user_root: &Path, today: &str) -> Vec<String> {
@@ -395,7 +413,11 @@ fn prune_old_records(user_root: &Path, today: &str) -> Vec<String> {
             let is_record = path
                 .file_name()
                 .and_then(|name| name.to_str())
-                .is_some_and(|name| name.ends_with(".json"));
+                .is_some_and(|name| {
+                    Path::new(name)
+                        .extension()
+                        .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+                });
             if is_record
                 && path.is_file()
                 && older_than(&path, RETENTION_DAYS)
@@ -413,11 +435,7 @@ fn prune_old_records(user_root: &Path, today: &str) -> Vec<String> {
         let mut folders = entries
             .flatten()
             .filter(|entry| {
-                entry
-                    .file_name()
-                    .to_str()
-                    .is_some_and(|name| name.contains("-knowledge-optimize-"))
-                    && entry.path().is_dir()
+                entry.file_name().to_str().is_some_and(is_optimize_backup) && entry.path().is_dir()
             })
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
             .collect::<Vec<_>>();
@@ -602,8 +620,12 @@ pub(super) fn apply(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
         .iter()
         .map(|claim| (claim.claim_id.as_str(), claim))
         .collect::<BTreeMap<_, _>>();
-    let safe = safe_pairs(&computed.plan, &by_id);
     let ended = ended_claims(&computed.plan, &by_id);
+    let deleted_ids = ended
+        .iter()
+        .map(|claim| claim.claim_id.clone())
+        .collect::<BTreeSet<_>>();
+    let safe = safe_pairs(&computed.plan, &by_id, &deleted_ids);
     let taken = safe
         .iter()
         .map(|(original, _)| original.claim_id.clone())
@@ -671,11 +693,11 @@ pub(super) fn apply(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
                 "expires_at": claim.lifetime.as_ref().and_then(|lifetime| lifetime.expires_at.clone()),
             })).collect::<Vec<_>>(),
             "backup": backup,
+            "undo": "deleted files have no restore record; copy them back from the backup folder",
         });
     }
-    if !safe.is_empty() || !ended.is_empty() {
-        super::retired::refresh_from_store(store, user_root);
-    }
+    // Always rewritten, so a list lost by a transfer or a restore from backup comes back.
+    super::retired::refresh_from_store(store, user_root);
     let pruned = prune_old_records(user_root, &super::lifetime::today());
     changed_paths.extend(pruned.iter().cloned());
     let mut draft_report = Value::Null;
@@ -928,7 +950,7 @@ mod tests {
     #[test]
     fn old_records_and_backups_are_pruned_but_the_newest_backups_stay() {
         let root = tempfile::tempdir().expect("root");
-        let old = SystemTime::now() - Duration::from_secs(100 * 86_400);
+        let old = SystemTime::now() - Duration::from_hours(100 * 24);
         for relative in [RESTORE_RELATIVE, DRAFT_RELATIVE] {
             let folder = root.path().join(relative);
             std::fs::create_dir_all(&folder).expect("folder");
@@ -952,6 +974,7 @@ mod tests {
             "2026-01-04-knowledge-optimize-d",
             "2026-12-06-knowledge-optimize-e",
             "2026-01-01-other-backup",
+            "old-knowledge-optimize-copy",
         ];
         for name in names {
             std::fs::create_dir_all(backups.join(name)).expect("backup");

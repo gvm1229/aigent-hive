@@ -97,8 +97,7 @@ fn read_list(user_root: &Path) -> Vec<Entry> {
         .ok()
         .and_then(|bytes| serde_json::from_slice::<DeprecatedList>(&bytes).ok())
         .filter(|list| list.schema_version == 1)
-        .map(|list| list.entries)
-        .unwrap_or_default()
+        .map_or_else(Vec::new, |list| list.entries)
 }
 
 fn read_claim(user_root: &Path, locator: &str) -> Option<CanonicalClaim> {
