@@ -9083,6 +9083,7 @@ mod tests {
             "run/references/policy-review.md",
             "judge/references/adversarial.md",
             "judge/references/evidence.md",
+            "amend-directive/references/rule-writing.md",
             "amend-directive/references/transplant.md",
             "team-execution/references/mediation.md",
             "ai-slop-cleaner/references/code.md",
