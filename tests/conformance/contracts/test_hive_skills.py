@@ -59,6 +59,13 @@ def skill_names(root: Path) -> set[str]:
     return {path.parent.name for path in root.glob("*/SKILL.md")}
 
 
+
+def upstream_source_path(source_root: Path, relative: Path) -> Path:
+    """The vendored source of a shipped upstream file; `UPSTREAM-SKILL.md` ships `SKILL.md`."""
+    if relative.name == "UPSTREAM-SKILL.md":
+        relative = relative.with_name("SKILL.md")
+    return source_root / relative
+
 class V09HiveSkillProjectionTests(unittest.TestCase):
     def test_current_product_inventory_is_exact_with_source_only_exceptions(self) -> None:
         self.assertEqual(skill_names(SKILL_ROOT), EXPECTED_SKILLS)
@@ -249,7 +256,8 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             for path in projected.rglob("*"):
                 if path.is_file():
                     relative = path.relative_to(projected)
-                    self.assertEqual(path.read_bytes(), (upstream / vendored / relative).read_bytes(), str(relative))
+                    source = upstream_source_path(upstream / vendored, relative)
+                    self.assertEqual(path.read_bytes(), source.read_bytes(), str(relative))
                     for destination in (PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
                         copy = destination / "ai-slop-cleaner/references/upstream" / vendored / relative
                         self.assertEqual(copy.read_bytes(), path.read_bytes(), str(copy))
@@ -270,13 +278,16 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
         for name in bundled:
             self.assertIn(f"`{name}`", body)
             projected = skill / "references/upstream" / name
-            self.assertTrue((projected / "SKILL.md").is_file())
+            # OV170-079: the vendored Skill file ships renamed so hosts never list it as a Skill.
+            self.assertTrue((projected / "UPSTREAM-SKILL.md").is_file())
+            self.assertFalse((projected / "SKILL.md").exists())
             licenses = [path.name for path in projected.iterdir() if path.name.startswith("LICENSE")]
             self.assertTrue(licenses, name)
             for path in projected.rglob("*"):
                 if path.is_file():
                     relative = path.relative_to(projected)
-                    self.assertEqual(path.read_bytes(), (ROOT / "harness/upstream" / name / relative).read_bytes())
+                    source = upstream_source_path(ROOT / "harness/upstream" / name, relative)
+                    self.assertEqual(path.read_bytes(), source.read_bytes())
                     for destination in (PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
                         copy = destination / "design-curate/references/upstream" / name / relative
                         self.assertEqual(copy.read_bytes(), path.read_bytes(), str(copy))
