@@ -154,6 +154,7 @@ mod tests {
         for (mode, threshold) in [("five", 5), ("zero", 0), ("reset", 0)] {
             let account = sha256_digest(b"isolated-account");
             let mut state = super::super::MonitorState::new();
+            state.active_turns = 1;
             let mut sample = UsageSnapshot {
                 schema_version: 1,
                 sensor_id: "codex-app-server".into(),

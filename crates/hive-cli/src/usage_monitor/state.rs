@@ -471,7 +471,11 @@ impl MonitorState {
             });
             if rollover || detect_usage_reset(current, &self.baseline).is_some() {
                 self.threshold_receipts.clear();
-                self.halt("usage-reset", now);
+                // A reset only needs a stop while a turn runs; with none there is
+                // nothing to protect and no notice to send (OV170-078).
+                if self.active_turns > 0 {
+                    self.halt("usage-reset", now);
+                }
             }
         }
         self.account_digest = Some(first.account_scope_digest.clone());
@@ -655,6 +659,7 @@ mod tests {
     #[test]
     fn expired_balance_increase_is_not_a_refill_but_next_fresh_increase_is() {
         let mut state = MonitorState::new();
+        state.active_turns = 1;
         state.observe(&sample(30.0, 100, 500), 100).unwrap();
         state.observe(&sample(60.0, 161, 500), 161).unwrap();
         assert!(state.incident.is_none());
@@ -795,6 +800,7 @@ mod tests {
     #[test]
     fn countdown_rounding_is_fresh_but_cannot_drift_the_period_anchor() {
         let mut state = MonitorState::new();
+        state.active_turns = 1;
         state.observe(&sample(80.0, 100, 200), 100).unwrap();
         for (measured, reset) in [(115, 199), (130, 201), (145, 198)] {
             state
@@ -811,6 +817,7 @@ mod tests {
     #[test]
     fn refill_history_does_not_latch_and_a_new_refill_creates_a_new_event() {
         let mut s = MonitorState::new();
+        s.active_turns = 1;
         s.observe(&sample(1.0, 100, 200), 100).unwrap();
         assert!(s.incident.is_none());
         s.observe(&sample(99.0, 115, 300), 115).unwrap();
@@ -841,6 +848,7 @@ mod tests {
     #[test]
     fn rollover_detects_reset_even_when_new_quota_already_spent() {
         let mut s = MonitorState::new();
+        s.active_turns = 1;
         s.observe(&sample(80.0, 100, 110), 100).unwrap();
         s.observe(&sample(70.0, 115, 300), 115).unwrap();
         assert!(s.incident.is_some());
@@ -877,6 +885,18 @@ mod tests {
         assert_eq!(s.generation, 0);
         assert_eq!(s.sensor_outage_stopped_at, None);
         assert_eq!(s.observation_outage_noticed_at, None);
+    }
+
+    #[test]
+    fn a_reset_without_a_running_turn_neither_halts_nor_alerts() {
+        let mut state = MonitorState::new();
+        state.observe(&sample(30.0, 100, 500), 100).unwrap();
+        state.observe(&sample(60.0, 161, 500), 161).unwrap();
+        state.observe(&sample(70.0, 176, 500), 176).unwrap();
+        assert!(state.incident.is_none());
+        assert_eq!(state.generation, 0);
+        // The baseline still moves on, so a later reset is judged from the new period.
+        assert_eq!(state.last_success, Some(176));
     }
 
     #[test]
