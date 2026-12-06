@@ -7232,6 +7232,79 @@ mod tests {
     }
 
     #[test]
+    fn a_lookup_between_plan_and_apply_keeps_the_plan_digest() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        run_remember(&statement(
+            root,
+            "Keep backups for 90 days.",
+            "keep",
+            "ops/backup",
+            &[],
+        ))
+        .expect("keep");
+        // Counting started long ago and the claim was never retrieved: an `unused` candidate.
+        std::fs::create_dir_all(root.join(".hive/state")).expect("state");
+        std::fs::write(
+            root.join(usage_log::USAGE_RELATIVE),
+            br#"{"schema_version":1,"started":"2026-01-01","claims":{}}"#,
+        )
+        .expect("usage");
+        let arguments = |verb: &str, extra: &[&str]| {
+            let mut arguments = vec![
+                verb.to_owned(),
+                "--user-root".to_owned(),
+                root.to_string_lossy().into_owned(),
+                "--as-of".to_owned(),
+                "2027-06-01".to_owned(),
+            ];
+            arguments.extend(extra.iter().map(|value| (*value).to_owned()));
+            arguments
+        };
+        let plan = optimize::run_optimize(&arguments("plan", &[]))
+            .expect("plan")
+            .data
+            .expect("data");
+        let digest = plan["plan_digest"].as_str().expect("digest").to_owned();
+        let finding = plan["plan"]["findings"]
+            .as_array()
+            .expect("findings")
+            .iter()
+            .find(|finding| finding["kind"] == "unused")
+            .expect("unused candidate")
+            .clone();
+        let id = finding["claim_ids"][0].as_str().expect("id").to_owned();
+        // The agent's own lookup or the prompt hook retrieves the candidate before apply.
+        usage_log::record(root, [id.as_str()], "2027-06-01");
+        let review = root.join("review.json");
+        std::fs::write(
+            &review,
+            serde_json::to_vec(&json!({
+                "schema_version": 1,
+                "plan_digest": digest,
+                "actions": [{"action": "reconfirm", "claim_ids": [id], "reason": "still true"}]
+            }))
+            .expect("review json"),
+        )
+        .expect("review");
+        let applied = optimize::run_optimize(&arguments(
+            "apply",
+            &[
+                "--plan-digest",
+                &digest,
+                "--review",
+                review.to_str().expect("path"),
+            ],
+        ))
+        .expect("the lookup does not change the plan digest")
+        .data
+        .expect("data");
+        assert_eq!(applied["draft"]["decisions"][0]["action"], "reconfirm");
+    }
+
+    #[test]
     #[allow(clippy::too_many_lines)]
     fn ended_duplicates_are_deleted_and_the_store_refuses_unsafe_deletions() {
         let user = temp_root();

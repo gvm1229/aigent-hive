@@ -526,7 +526,12 @@ fn review_pairs(
             ));
         }
         for id in &action.claim_ids {
-            let claim = active(id, action.action == ActionKind::Deprecate)?;
+            // Reconfirming is as safe as retiring outside the plan: an `unused` finding vanishes
+            // when the claim is retrieved between `plan` and `apply` (S11).
+            let claim = active(
+                id,
+                matches!(action.action, ActionKind::Deprecate | ActionKind::Reconfirm),
+            )?;
             if Some(id.as_str()) == keep {
                 return Err(WikiError::InvalidInput(format!(
                     "claim `{id}` cannot be both kept and changed"
