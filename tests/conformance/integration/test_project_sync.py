@@ -287,7 +287,14 @@ class ProjectSyncConformance(Phase1CliTestCase):
                                   "--target", str(folder)], check=False, text=True,
                                  capture_output=True, env={**os.environ, "HIVE_PROJECT_SYNC": ""})
         self.assertEqual(process.returncode, 0, process.stderr)
-        return process.stdout.strip()
+        if not process.stdout.strip():
+            return ""
+        # OV170-080: Codex shows `systemMessage` to the user; plain text only reached the model.
+        payload = json.loads(process.stdout)
+        line = payload["systemMessage"]
+        self.assertEqual(payload["hookSpecificOutput"],
+                         {"hookEventName": "SessionStart", "additionalContext": line})
+        return line
 
     def test_session_start_reports_failures_once_and_finds_the_project_from_a_subfolder(self) -> None:
         """OV170-039 and OV170-044: failures are no longer silent, and repeats stay quiet."""
