@@ -745,12 +745,8 @@ else:
                 self.assertFalse((user_root / ".hive/knowledge").exists())
                 self.assertIn("State / 상태: `setup-required`", installed)
                 if host == "antigravity":
-                    self.assertTrue(
-                        (
-                            user_root
-                            / ".gemini/config/skills/user-setup/SKILL.md"
-                        ).is_file()
-                    )
+                    # OV170-083: the plugin is the only Skill source, no second copy.
+                    self.assertFalse((user_root / ".gemini/config/skills").exists())
                     self.assertEqual(
                         json.loads(
                             (
@@ -1109,7 +1105,7 @@ else:
             "knowledge-recall/SKILL.md",
             "claude": ".hive/marketplaces/claude/plugins/aigent-hive/skills/"
             "knowledge-recall/SKILL.md",
-            "antigravity": ".gemini/config/skills/"
+            "antigravity": ".hive/marketplaces/antigravity/plugins/aigent-hive/skills/"
             "knowledge-recall/SKILL.md",
         }
         for path in host_skill_paths.values():

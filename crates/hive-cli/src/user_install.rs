@@ -3411,20 +3411,15 @@ fn build_desired_user_files(
                 let Some(skill_path) = strip_project_skill_prefix(&path) else {
                     continue;
                 };
+                // Antigravity loads Skills from the registered plugin only. A second copy in
+                // `.gemini/config/skills/` listed every Skill twice (OV170-083); an update
+                // retires the copies earlier releases wrote there.
                 files.insert(
                     plugin_relative.join(&skill_path),
                     PlannedFile {
-                        bytes: bytes.clone(),
-                        executable: false,
-                        ownership: "immutable-plugin-package",
-                    },
-                );
-                files.insert(
-                    Path::new(".gemini/config").join(skill_path),
-                    PlannedFile {
                         bytes,
                         executable: false,
-                        ownership: "host-skill-projection",
+                        ownership: "immutable-plugin-package",
                     },
                 );
             }
@@ -11231,6 +11226,48 @@ mod tests {
                 .bytes,
             CODEX_PLUGIN_LOGO
         );
+    }
+
+    #[test]
+    fn one_antigravity_install_exposes_each_skill_once() {
+        let temporary = tempdir().expect("tempdir");
+        let plan = build_plan(&args(
+            temporary.path(),
+            UserHost::Antigravity,
+            UserMode::DryRun,
+        ))
+        .expect("Antigravity plan");
+        // OV170-083: the registered plugin is Antigravity's only Skill source.
+        assert!(
+            !plan
+                .files
+                .keys()
+                .any(|path| path.starts_with(".gemini/config/skills")),
+            "no second copy outside the plugin"
+        );
+        let mut seen = BTreeMap::new();
+        for path in plan.files.keys() {
+            if path.file_name().and_then(|name| name.to_str()) == Some("SKILL.md") {
+                let skill = path
+                    .parent()
+                    .and_then(Path::file_name)
+                    .and_then(|name| name.to_str())
+                    .expect("Skill folder")
+                    .to_owned();
+                *seen.entry(skill).or_insert(0_usize) += 1;
+            }
+        }
+        assert!(seen.contains_key("user-setup"), "{seen:?}");
+        assert!(seen.values().all(|count| *count == 1), "{seen:?}");
+        // Copies earlier releases wrote there are retired by the next update.
+        let stale = UserOwnershipEntry {
+            path: ".gemini/config/skills/athena/SKILL.md".to_owned(),
+            digest: sha256_digest(b"x"),
+            executable: false,
+            unix_mode: installed_unix_mode(false),
+            ownership: "host-skill-projection".to_owned(),
+        };
+        assert!(retirable_hive_tree_entry(&stale));
     }
 
     #[test]
