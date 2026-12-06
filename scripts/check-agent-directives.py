@@ -34,15 +34,36 @@ APPROVAL_WORDS = re.compile(
     r"approv|authori|without asking|\bask(?:s|ed|ing)?\b|승인|묻지|묻고", re.IGNORECASE
 )
 APPROVAL_MENTIONS = ".agents/directives/approval-mentions.json"
+# OV170-076 S14 phase 2: the same reviewed list for the guidance Hive ships to users. Skill
+# copies under harness/plugins and harness/template are byte copies of harness/skills.
+SHIPPED_APPROVAL_MENTIONS = "harness/approval-mentions.json"
+MENTION_LISTS = {
+    "source": (APPROVAL_MENTIONS, "approval-mention-drift",
+               "Reviewed approval/asking lines; see .agents/directives/references/rule-writing.md"),
+    "shipped": (SHIPPED_APPROVAL_MENTIONS, "shipped-approval-mention-drift",
+                "Reviewed approval/asking lines of shipped guidance; see "
+                "harness/skills/amend-directive/references/rule-writing.md"),
+}
 
 
-def approval_mention_lines(root: Path) -> list[dict[str, str]]:
-    """Return every source directive or Skill line that mentions approval or asking."""
-    paths = [
+def mention_paths(root: Path, scope: str) -> list[Path]:
+    if scope == "shipped":
+        return [
+            *sorted((root / "harness/directives").glob("*.md")),
+            root / "harness/template/AGENTS.md.jinja",
+            *sorted((root / "harness/skills").glob("*/SKILL.md")),
+            *sorted((root / "harness/skills").glob("*/references/rule-writing.md")),
+        ]
+    return [
         root / "AGENTS.md",
         *sorted((root / ".agents/directives").rglob("*.md")),
         *sorted((root / ".agents/skills").rglob("SKILL.md")),
     ]
+
+
+def approval_mention_lines(root: Path, scope: str = "source") -> list[dict[str, str]]:
+    """Return every directive or Skill line of the scope that mentions approval or asking."""
+    paths = mention_paths(root, scope)
     lines: list[dict[str, str]] = []
     for path in paths:
         if not path.is_file():
@@ -54,16 +75,17 @@ def approval_mention_lines(root: Path) -> list[dict[str, str]]:
     return lines
 
 
-def check_approval_mentions(root: Path) -> list[dict[str, object]]:
+def check_approval_mentions(root: Path, scope: str = "source") -> list[dict[str, object]]:
     """Fail when approval-mention lines differ from the reviewed list."""
+    list_path, drift_code, _ = MENTION_LISTS[scope]
     try:
-        data = json.loads((root / APPROVAL_MENTIONS).read_text(encoding="utf-8"))
+        data = json.loads((root / list_path).read_text(encoding="utf-8"))
         if data.get("schema_version") != 1 or not isinstance(data.get("lines"), list):
             raise ValueError("invalid approval mention list")
         expected = [(item["path"], item["text"]) for item in data["lines"]]
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
-        return [{"code": "invalid-approval-mentions", "reason": str(error)}]
-    actual = [(item["path"], item["text"]) for item in approval_mention_lines(root)]
+        return [{"code": "invalid-approval-mentions", "list": list_path, "reason": str(error)}]
+    actual = [(item["path"], item["text"]) for item in approval_mention_lines(root, scope)]
     remaining = list(expected)
     added = []
     for item in actual:
@@ -74,7 +96,7 @@ def check_approval_mentions(root: Path) -> list[dict[str, object]]:
     if not added and not remaining:
         return []
     return [{
-        "code": "approval-mention-drift",
+        "code": drift_code,
         "added": [{"path": path, "text": text} for path, text in added],
         "removed": [{"path": path, "text": text} for path, text in remaining],
         "fix": "review every listed approval line together, then run "
@@ -82,13 +104,14 @@ def check_approval_mentions(root: Path) -> list[dict[str, object]]:
     }]
 
 
-def write_approval_mentions(root: Path) -> None:
+def write_approval_mentions(root: Path, scope: str = "source") -> None:
+    list_path, _, purpose = MENTION_LISTS[scope]
     data = {
         "schema_version": 1,
-        "purpose": "Reviewed approval/asking lines; see .agents/directives/references/rule-writing.md",
-        "lines": approval_mention_lines(root),
+        "purpose": purpose,
+        "lines": approval_mention_lines(root, scope),
     }
-    with (root / APPROVAL_MENTIONS).open("w", encoding="utf-8", newline="\n") as stream:
+    with (root / list_path).open("w", encoding="utf-8", newline="\n") as stream:
         stream.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
 
 
@@ -215,6 +238,7 @@ def run() -> dict[str, object]:
     read_sets, read_failures = check_read_budgets(ROOT)
     failures.extend(read_failures)
     failures.extend(check_approval_mentions(ROOT))
+    failures.extend(check_approval_mentions(ROOT, "shipped"))
     reference_bytes = sum(path.stat().st_size for path in
                           (ROOT / ".agents/directives/references").rglob("*.md"))
     metrics.update(source_reference_bytes=reference_bytes,
@@ -264,10 +288,12 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", choices=("json",), default="json")
     parser.add_argument("--update-approval-mentions", action="store_true",
-                        help="rewrite the reviewed approval-mention list from current lines")
+                        help="rewrite both reviewed approval-mention lists (source and shipped) "
+                             "from current lines")
     args = parser.parse_args()
     if args.update_approval_mentions:
         write_approval_mentions(ROOT)
+        write_approval_mentions(ROOT, "shipped")
     result = run()
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 1 if result["failure_count"] else 0
