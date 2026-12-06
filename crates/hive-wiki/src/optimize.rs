@@ -469,6 +469,20 @@ fn unused(claims: &[&CanonicalClaim], context: &PlanContext, findings: &mut Vec<
         return;
     };
     for claim in claims.iter().filter(|claim| !pinned(claim)) {
+        let lifetime = claim.lifetime.as_ref();
+        // Recorded or reconfirmed since the cutoff: too new to call unused. Ended temporary
+        // instructions are deleted by the safe step anyway.
+        let recent = lifetime
+            .into_iter()
+            .flat_map(|lifetime| [&lifetime.recorded_at, &lifetime.reconfirmed_at])
+            .flatten()
+            .any(|day| day.get(..10).unwrap_or(day) >= before.as_str());
+        let ended = lifetime
+            .and_then(|lifetime| lifetime.expires_at.as_deref())
+            .is_some_and(|end| end < context.cutoff.as_str());
+        if recent || ended {
+            continue;
+        }
         let detail = match context.last_used.get(&claim.claim_id) {
             Some(last) if last < before => {
                 format!("not retrieved since {last}; confirm it is still useful")
@@ -770,6 +784,24 @@ mod tests {
             pinned: true,
             ..ClaimLifetime::default()
         });
+        // Recorded after the cutoff: too new to call unused, even never retrieved.
+        let mut fresh = claim(
+            "f",
+            "fresh",
+            "Name branches feature/x",
+            Some("git/branch"),
+            1,
+        );
+        fresh.lifetime = Some(ClaimLifetime {
+            recorded_at: Some("2026-12-01T09:00:00Z".to_owned()),
+            ..ClaimLifetime::default()
+        });
+        // Ended temporary instructions are deleted by the safe step, never asked about.
+        let mut ended = claim("e", "ended", "Skip the lint today", Some("ci/lint"), 1);
+        ended.lifetime = Some(ClaimLifetime {
+            expires_at: Some("2026-11-01".to_owned()),
+            ..ClaimLifetime::default()
+        });
         let claims = vec![
             claim("u", "used", "Use pnpm for installs", Some("tools/node"), 1),
             claim("o", "old", "Use yarn for workspaces", Some("tools/node"), 1),
@@ -782,6 +814,8 @@ mod tests {
             ),
             claim("s", "nosubject", "Keep commits small", None, 1),
             pinned,
+            fresh,
+            ended,
         ];
         let base = PlanContext {
             as_of: "2026-12-07".to_owned(),

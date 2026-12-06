@@ -7,6 +7,7 @@ use super::{
 };
 use hive_wiki::optimize::{normalize_documents, optimize_plan, OptimizePlan, PlanContext};
 use hive_wiki::rag::CanonicalClaim;
+use serde_json::Value;
 
 /// Most files walked in the target folder for path and document checks.
 const MAX_TARGET_FILES: usize = 20_000;
@@ -15,6 +16,23 @@ const UNUSED_DAYS: i64 = 90;
 /// Most document bytes read for the "can be read again" check.
 const MAX_DOCUMENT_BYTES: usize = 8 * 1024 * 1024;
 const SKIPPED_DIRECTORIES: &[&str] = &[".git", "target", "node_modules", ".hive"];
+
+/// The plan as the digest sees it: without the usage-dependent `unused` findings (S11). Every
+/// retrieval updates the usage log, so a lookup between `plan` and `apply` (an agent's own
+/// lookup, or the prompt hook on the user's answer) must not make the plan look changed.
+/// `groups` (S12) are derived from the findings and leave too.
+fn stable_plan(mut value: Value) -> Value {
+    if let Some(findings) = value.get_mut("findings").and_then(Value::as_array_mut) {
+        findings.retain(|finding| finding["kind"] != "unused");
+    }
+    if let Some(counts) = value.get_mut("counts").and_then(Value::as_object_mut) {
+        counts.remove("unused");
+    }
+    if let Some(plan) = value.as_object_mut() {
+        plan.remove("groups");
+    }
+    value
+}
 
 pub(super) fn run_optimize(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
     match arguments.first().map(String::as_str) {
@@ -307,7 +325,7 @@ pub(super) fn compute(options: &[(&str, &str)]) -> Result<Computed, WikiError> {
         }
     }
     let value = serde_json::to_value(&plan).map_err(|error| WikiError::Io(error.to_string()))?;
-    let digest = sha256_digest(value.to_string().as_bytes());
+    let digest = sha256_digest(stable_plan(value).to_string().as_bytes());
     Ok(Computed {
         plan,
         digest,

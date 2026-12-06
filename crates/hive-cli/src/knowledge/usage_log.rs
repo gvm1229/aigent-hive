@@ -3,7 +3,10 @@
 //! Lookups add one to the count of every returned claim and remember the day. The request text
 //! is never stored: only claim IDs, counts and dates. The file is derived state of this PC: it
 //! is not canonical knowledge, it is not moved by a knowledge transfer, and losing it only
-//! loses the counts. A failure to record never stops a lookup.
+//! loses the counts. A failure to record never stops a lookup. Sessions update the file without
+//! a lock, so two lookups at the same moment may lose one count (the file itself stays whole);
+//! the counts are an approximation for cleanup suggestions. Companion hits count too, so a claim
+//! shown with its subject is not called unused. `HIVE_KNOWLEDGE_USAGE=off` stops recording.
 
 use super::Path;
 use serde::{Deserialize, Serialize};
@@ -14,6 +17,8 @@ use std::collections::BTreeMap;
 pub(super) const USAGE_RELATIVE: &str = ".hive/state/knowledge-usage.json";
 /// Largest usage file that is read; a larger one is treated as absent.
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
+/// Environment switch that stops recording (`off`), for read-only environments.
+const OFF_SWITCH: &str = "HIVE_KNOWLEDGE_USAGE";
 /// Most claims the file keeps; the least recently used drop out first.
 const MAX_CLAIMS: usize = 20_000;
 
@@ -64,6 +69,9 @@ fn save(user_root: &Path, log: &UsageLog) {
 
 /// Count one retrieval of each claim ID on `today`. Errors are ignored.
 pub(super) fn record<'a>(user_root: &Path, ids: impl IntoIterator<Item = &'a str>, today: &str) {
+    if std::env::var(OFF_SWITCH).is_ok_and(|value| value.eq_ignore_ascii_case("off")) {
+        return;
+    }
     let mut ids = ids.into_iter().peekable();
     if ids.peek().is_none() {
         return;
