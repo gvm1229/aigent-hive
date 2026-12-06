@@ -226,6 +226,93 @@ pub fn utc_today() -> String {
     civil_date(i64::try_from(seconds / 86_400).unwrap_or(0))
 }
 
+/// Today's date in the computer's local time zone as `YYYY-MM-DD` (OV170-082).
+///
+/// Users read the workspace folder date as their own calendar date, so a session that starts
+/// at 07:25 in Seoul on 12-07 gets `2026-12-07-…`, not the UTC date `2026-12-06`. The offset
+/// comes from the operating system: on Windows the registry value `ActiveTimeBias` (daylight
+/// saving included), elsewhere `date +%z`. When the offset cannot be read the date is UTC.
+#[must_use]
+pub fn local_today() -> String {
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
+    local_date_at(seconds, local_offset_minutes().unwrap_or(0))
+}
+
+/// `YYYY-MM-DD` of a Unix time seen from a time zone `offset_minutes` east of UTC.
+#[must_use]
+pub fn local_date_at(unix_seconds: u64, offset_minutes: i64) -> String {
+    let local = i64::try_from(unix_seconds)
+        .unwrap_or(i64::MAX)
+        .saturating_add(offset_minutes.saturating_mul(60));
+    civil_date(local.div_euclid(86_400))
+}
+
+/// Minutes east of UTC for the computer's current local time, if the system tells.
+fn local_offset_minutes() -> Option<i64> {
+    let mut command = if cfg!(windows) {
+        let mut command = std::process::Command::new("reg");
+        command.args([
+            "query",
+            r"HKLM\SYSTEM\CurrentControlSet\Control\TimeZoneInformation",
+            "/v",
+            "ActiveTimeBias",
+        ]);
+        command
+    } else {
+        let mut command = std::process::Command::new("date");
+        command.arg("+%z");
+        command
+    };
+    command
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW: a hook must never flash a console window.
+        command.creation_flags(0x0800_0000);
+    }
+    let output = command.output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    if cfg!(windows) {
+        parse_active_time_bias(&text)
+    } else {
+        parse_numeric_offset(&text)
+    }
+}
+
+/// `ActiveTimeBias` is UTC minus local time in minutes, a 32-bit two's complement DWORD.
+fn parse_active_time_bias(text: &str) -> Option<i64> {
+    let line = text
+        .lines()
+        .find(|line| line.contains("ActiveTimeBias") && line.contains("REG_DWORD"))?;
+    let value = line.split_whitespace().last()?;
+    let raw = u32::from_str_radix(value.strip_prefix("0x")?, 16).ok()?;
+    let bias = i64::from(i32::from_ne_bytes(raw.to_ne_bytes()));
+    (bias.abs() <= 24 * 60).then_some(-bias)
+}
+
+/// `date +%z` prints `+0900` or `-0430`.
+fn parse_numeric_offset(text: &str) -> Option<i64> {
+    let text = text.trim();
+    let (sign, digits) = match text.as_bytes().first()? {
+        b'+' => (1, &text[1..]),
+        b'-' => (-1, &text[1..]),
+        _ => return None,
+    };
+    if digits.len() != 4 || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let hours: i64 = digits[..2].parse().ok()?;
+    let minutes: i64 = digits[2..].parse().ok()?;
+    (hours <= 24 && minutes < 60).then_some(sign * (hours * 60 + minutes))
+}
+
 /// `YYYY-MM-DD` of a day count since 1970-01-01 (proleptic Gregorian).
 #[must_use]
 pub fn civil_date(days: i64) -> String {
@@ -638,6 +725,47 @@ pub fn is_cleanup_excluded(name: &str) -> bool {
         || EXCLUDED_HOME_PREFIXES
             .iter()
             .any(|prefix| lower.starts_with(prefix))
+}
+
+#[cfg(test)]
+mod local_date_tests {
+    use super::{local_date_at, parse_active_time_bias, parse_numeric_offset};
+    #[cfg(windows)]
+    use super::local_offset_minutes;
+
+    #[test]
+    fn the_local_date_crosses_midnight_with_the_time_zone() {
+        // 2026-12-06 22:25 UTC is 2026-12-07 07:25 in Seoul (+09:00).
+        let evening_utc = 1_796_595_900;
+        assert_eq!(local_date_at(evening_utc, 0), "2026-12-06");
+        assert_eq!(local_date_at(evening_utc, 540), "2026-12-07");
+        // 2026-12-07 03:00 UTC is still 2026-12-06 in New York (-05:00).
+        let night_utc = 1_796_612_400;
+        assert_eq!(local_date_at(night_utc, 0), "2026-12-07");
+        assert_eq!(local_date_at(night_utc, -300), "2026-12-06");
+        assert_eq!(local_date_at(night_utc, 330), "2026-12-07");
+    }
+
+    #[test]
+    fn system_offsets_parse_on_every_os() {
+        let seoul = "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\TimeZoneInformation\r\n    ActiveTimeBias    REG_DWORD    0xfffffde4\r\n";
+        assert_eq!(parse_active_time_bias(seoul), Some(540));
+        assert_eq!(parse_active_time_bias("    ActiveTimeBias    REG_DWORD    0x12c\n"), Some(-300));
+        assert_eq!(parse_active_time_bias("    ActiveTimeBias    REG_DWORD    0x0\n"), Some(0));
+        assert_eq!(parse_active_time_bias("nothing"), None);
+        assert_eq!(parse_numeric_offset("+0900\n"), Some(540));
+        assert_eq!(parse_numeric_offset("-0430"), Some(-270));
+        assert_eq!(parse_numeric_offset("+0000"), Some(0));
+        assert_eq!(parse_numeric_offset("KST"), None);
+        assert_eq!(parse_numeric_offset("+9"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_reports_a_local_offset() {
+        let offset = local_offset_minutes().expect("ActiveTimeBias");
+        assert!(offset.abs() <= 24 * 60);
+    }
 }
 
 #[cfg(test)]
