@@ -594,7 +594,7 @@ impl FromStr for RetrievalScope {
 ///
 /// The default applies no rule, so every caller that does not opt in keeps its exact
 /// result. The prompt hook opts in to keep weakly related facts out of a prompt.
-#[derive(Debug, Clone, Copy, Default, Eq, PartialEq)]
+#[derive(Debug, Clone, Default, Eq, PartialEq)]
 pub struct RelevancePolicy {
     /// Lead hits must contain at least this many distinct meaningful query words; 0 is off.
     /// A word and its Korean stem count as one word. A question with fewer meaningful words
@@ -604,6 +604,10 @@ pub struct RelevancePolicy {
     /// built-in group limit. Companions are capped only: they are not matched against the
     /// query, because they come with a lead hit that already passed.
     pub max_group_companions: Option<usize>,
+    /// Last retrieval day per claim ID (OV170-076 S11). When given, subject-group companions
+    /// used more recently come first, so the companion cap keeps them; otherwise the newest
+    /// revision comes first as before.
+    pub companion_recency: Option<std::sync::Arc<BTreeMap<String, String>>>,
 }
 
 /// Bounded retrieval request. Query expansions must be supplied explicitly.
@@ -2111,7 +2115,7 @@ impl PreparedRagIndex {
             &self.manifest,
             &self.registry,
             request,
-            RelevancePolicy::default(),
+            &RelevancePolicy::default(),
         )
     }
 
@@ -2187,7 +2191,7 @@ pub fn retrieve_serialized(
         expected_manifest,
         &canonical_registry,
         request,
-        RelevancePolicy::default(),
+        &RelevancePolicy::default(),
     )
 }
 
@@ -2201,7 +2205,7 @@ pub fn retrieve_serialized_with_policy(
     expected_manifest: &GenerationManifest,
     registry: &CollectionRegistry,
     request: &RetrievalRequest,
-    policy: RelevancePolicy,
+    policy: &RelevancePolicy,
 ) -> Result<RetrievalResult, RagError> {
     validate_retrieval_request(request)?;
     validate_serialized_index(sqlite_bytes, expected_manifest)?;
@@ -2583,7 +2587,7 @@ fn retrieve_from_connection(
     expected_manifest: &GenerationManifest,
     canonical_registry: &CollectionRegistry,
     request: &RetrievalRequest,
-    policy: RelevancePolicy,
+    policy: &RelevancePolicy,
 ) -> Result<RetrievalResult, RagError> {
     let resolved_scope = resolve_scope(canonical_registry, request)?;
     let fts_query = build_fts_query(&request.query, &request.query_expansions)?;
@@ -2716,7 +2720,15 @@ fn retrieve_from_connection(
             })?;
             // Filter by visibility first, then cap by claim, newest first.
             let mut member_claims = BTreeSet::new();
-            for member in subject_group_candidates(connection, &candidate.collection_id, subject)? {
+            let mut group =
+                subject_group_candidates(connection, &candidate.collection_id, subject)?;
+            if let Some(recency) = &policy.companion_recency {
+                // Stable: claims used on the same day (or never) keep the newest-revision order.
+                group.sort_by(|left, right| {
+                    recency.get(&right.item_id).cmp(&recency.get(&left.item_id))
+                });
+            }
+            for member in group {
                 // A folded near duplicate stays folded inside its subject group too.
                 if member.item_id == candidate.item_id
                     || emitted.contains(&member.chunk_id)

@@ -55,6 +55,12 @@ pub struct PlanContext {
     pub hive_commands: BTreeSet<String>,
     /// Normalized text of the target's documents, for "can be read again" checks.
     pub documents_text: Option<String>,
+    /// Day counting of retrievals started on this PC (S11), when it has.
+    pub usage_started: Option<String>,
+    /// Last retrieval day per claim ID (S11).
+    pub last_used: BTreeMap<String, String>,
+    /// Claims not retrieved since before this day are reconfirmation candidates (S11).
+    pub unused_before: Option<String>,
 }
 
 /// How much judgment a finding needs.
@@ -449,6 +455,49 @@ fn ended(claims: &[&CanonicalClaim], context: &PlanContext, findings: &mut Vec<F
     }
 }
 
+fn pinned(claim: &CanonicalClaim) -> bool {
+    claim
+        .lifetime
+        .as_ref()
+        .is_some_and(|lifetime| lifetime.pinned)
+}
+
+/// S11: claims nobody retrieved for a long time become reconfirmation candidates, never
+/// automatic deprecations. Without a usage log, or before it is old enough, nothing is reported.
+fn unused(claims: &[&CanonicalClaim], context: &PlanContext, findings: &mut Vec<Finding>) {
+    let (Some(before), Some(started)) = (&context.unused_before, &context.usage_started) else {
+        return;
+    };
+    for claim in claims.iter().filter(|claim| !pinned(claim)) {
+        let lifetime = claim.lifetime.as_ref();
+        // Recorded or reconfirmed since the cutoff: too new to call unused. Ended temporary
+        // instructions are deleted by the safe step anyway.
+        let recent = lifetime
+            .into_iter()
+            .flat_map(|lifetime| [&lifetime.recorded_at, &lifetime.reconfirmed_at])
+            .flatten()
+            .any(|day| day.get(..10).unwrap_or(day) >= before.as_str());
+        let ended = lifetime
+            .and_then(|lifetime| lifetime.expires_at.as_deref())
+            .is_some_and(|end| end < context.cutoff.as_str());
+        if recent || ended {
+            continue;
+        }
+        let detail = match context.last_used.get(&claim.claim_id) {
+            Some(last) if last < before => {
+                format!("not retrieved since {last}; confirm it is still useful")
+            }
+            None if started <= before => {
+                format!(
+                    "not retrieved since counting started on {started}; confirm it is still useful"
+                )
+            }
+            _ => continue,
+        };
+        findings.push(finding("unused", Grade::Review, &[*claim], detail));
+    }
+}
+
 fn structure(claims: &[&CanonicalClaim], all: &[CanonicalClaim], findings: &mut Vec<Finding>) {
     let mut subjects: BTreeMap<&str, Vec<&CanonicalClaim>> = BTreeMap::new();
     for claim in claims {
@@ -476,6 +525,23 @@ fn structure(claims: &[&CanonicalClaim], all: &[CanonicalClaim], findings: &mut 
                 });
             }
         }
+    }
+    let unsubjected = claims
+        .iter()
+        .filter(|claim| claim.subject.is_none())
+        .count();
+    if unsubjected > 0 {
+        // S11: subjects are proposed and applied in one reviewed step by the subjects command.
+        findings.push(Finding {
+            kind: "unsubjected".to_owned(),
+            grade: Grade::Review,
+            claim_ids: Vec::new(),
+            claim_keys: Vec::new(),
+            locations: Vec::new(),
+            detail: format!(
+                "{unsubjected} claims have no subject; propose subjects with `hive knowledge subjects preview`"
+            ),
+        });
     }
     for (name, members) in &subjects {
         if members.len() > OVERSIZED_SUBJECT {
@@ -524,6 +590,7 @@ pub fn optimize_plan(claims: &[CanonicalClaim], context: &PlanContext) -> Optimi
     contradictions(&live, &mut findings);
     let unverifiable_references = dead_references(&live, context, &mut findings);
     ended(&live, context, &mut findings);
+    unused(&live, context, &mut findings);
     structure(&live, claims, &mut findings);
     // Stable sort: within a kind the producers' order (most likely first) is kept.
     findings.sort_by(|left, right| {
@@ -636,6 +703,7 @@ mod tests {
             documents_truncated: false,
             hive_commands: BTreeSet::from(["knowledge".to_owned()]),
             documents_text: None,
+            ..PlanContext::default()
         };
         let plan = optimize_plan(&claims, &context);
         let kinds = plan
@@ -707,6 +775,101 @@ mod tests {
             "only the command"
         );
         assert_eq!(plan.unverifiable_references, 1);
+    }
+
+    #[test]
+    fn unused_claims_need_an_old_enough_usage_log_and_pinned_rules_stay_out() {
+        let mut pinned = claim("p", "pin", "Always answer in Korean", Some("lang/reply"), 1);
+        pinned.lifetime = Some(ClaimLifetime {
+            pinned: true,
+            ..ClaimLifetime::default()
+        });
+        // Recorded after the cutoff: too new to call unused, even never retrieved.
+        let mut fresh = claim(
+            "f",
+            "fresh",
+            "Name branches feature/x",
+            Some("git/branch"),
+            1,
+        );
+        fresh.lifetime = Some(ClaimLifetime {
+            recorded_at: Some("2026-12-01T09:00:00Z".to_owned()),
+            ..ClaimLifetime::default()
+        });
+        // Ended temporary instructions are deleted by the safe step, never asked about.
+        let mut ended = claim("e", "ended", "Skip the lint today", Some("ci/lint"), 1);
+        ended.lifetime = Some(ClaimLifetime {
+            expires_at: Some("2026-11-01".to_owned()),
+            ..ClaimLifetime::default()
+        });
+        let claims = vec![
+            claim("u", "used", "Use pnpm for installs", Some("tools/node"), 1),
+            claim("o", "old", "Use yarn for workspaces", Some("tools/node"), 1),
+            claim(
+                "n",
+                "never",
+                "Prefer tabs in Makefiles",
+                Some("tools/make"),
+                1,
+            ),
+            claim("s", "nosubject", "Keep commits small", None, 1),
+            pinned,
+            fresh,
+            ended,
+        ];
+        let base = PlanContext {
+            as_of: "2026-12-07".to_owned(),
+            cutoff: "2026-12-06".to_owned(),
+            ..PlanContext::default()
+        };
+        let plan = optimize_plan(&claims, &base);
+        assert_eq!(
+            plan.counts.get("unused"),
+            None,
+            "no usage log, no candidates"
+        );
+        assert_eq!(plan.counts["unsubjected"], 1);
+        let recent = PlanContext {
+            usage_started: Some("2026-11-01".to_owned()),
+            unused_before: Some("2026-09-08".to_owned()),
+            ..base.clone()
+        };
+        assert_eq!(
+            optimize_plan(&claims, &recent).counts.get("unused"),
+            None,
+            "counting started too recently to call anything unused"
+        );
+        let old = PlanContext {
+            usage_started: Some("2026-06-01".to_owned()),
+            unused_before: Some("2026-09-08".to_owned()),
+            last_used: [
+                ("claim-u".to_owned(), "2026-12-01".to_owned()),
+                ("claim-o".to_owned(), "2026-07-01".to_owned()),
+            ]
+            .into_iter()
+            .collect(),
+            ..base
+        };
+        let plan = optimize_plan(&claims, &old);
+        let mut unused = plan
+            .findings
+            .iter()
+            .filter(|finding| finding.kind == "unused")
+            .map(|finding| {
+                assert_eq!(
+                    finding.grade,
+                    Grade::Review,
+                    "never deprecated automatically"
+                );
+                finding.claim_keys[0].as_str()
+            })
+            .collect::<Vec<_>>();
+        unused.sort_unstable();
+        assert_eq!(
+            unused,
+            ["never", "nosubject", "old"],
+            "pinned and recently used stay out"
+        );
     }
 
     #[test]

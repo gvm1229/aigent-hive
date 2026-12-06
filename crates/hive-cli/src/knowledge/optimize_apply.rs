@@ -526,7 +526,12 @@ fn review_pairs(
             ));
         }
         for id in &action.claim_ids {
-            let claim = active(id, action.action == ActionKind::Deprecate)?;
+            // Reconfirming is as safe as retiring outside the plan: an `unused` finding vanishes
+            // when the claim is retrieved between `plan` and `apply` (S11).
+            let claim = active(
+                id,
+                matches!(action.action, ActionKind::Deprecate | ActionKind::Reconfirm),
+            )?;
             if Some(id.as_str()) == keep {
                 return Err(WikiError::InvalidInput(format!(
                     "claim `{id}` cannot be both kept and changed"
@@ -698,6 +703,15 @@ pub(super) fn apply(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
     }
     // Always rewritten, so a list lost by a transfer or a restore from backup comes back.
     super::retired::refresh_from_store(store, user_root);
+    if !ended.is_empty() {
+        let remaining = computed
+            .claims
+            .iter()
+            .map(|claim| claim.claim_id.as_str())
+            .filter(|id| !deleted_ids.contains(*id))
+            .collect::<BTreeSet<_>>();
+        super::usage_log::forget_missing(user_root, &remaining);
+    }
     let pruned = prune_old_records(user_root, &super::lifetime::today());
     changed_paths.extend(pruned.iter().cloned());
     let mut draft_report = Value::Null;
