@@ -11,10 +11,10 @@ aliases: []
 sources:
   - "repo:crates/hive-cli/src/usage_control.rs#sha256:ecad8e40e1f1d5971e2660bf3b5030b50259b5ca2e19cf35aa4525c859a47953"
   - "repo:crates/hive-cli/src/usage_monitor.rs#sha256:bd4b3250ddbf81e05cb3a2455b1fc2d10b750a84991993d56b9a6f1ca92ac0d4"
-  - "repo:crates/hive-cli/src/usage_monitor/state.rs#sha256:5a8ad301046fd6b336db74ee899e66e0365ee163c7544480364e564c393ae987"
+  - "repo:crates/hive-cli/src/usage_monitor/state.rs#sha256:4e7579e754e55a3eefa13a90a7f787444d2380bd86287bd895f7f2fd1fe70d62"
   - "repo:crates/hive-core/src/usage_guard.rs#sha256:d292bfa14d8366b658c2c8ef5abb03900b8a869f66e8de3c14e714783fc34626"
   - "repo:docs/decisions/reset-stop-boundary.md#sha256:f8b3f933a7275d5375d60aa08b30e1434e2a9c5037125708d5627269b78b210a"
-  - "repo:docs/guides/installed-usage-guard.md#sha256:5a4d04b02587cc082171dd06f3105d8ae261701367fbf11349d6834f93ce0331"
+  - "repo:docs/guides/installed-usage-guard.md#sha256:4ada50d674599c1cc0a2d42bfba935f6f4e392eb6ced8395a343d7f255ce836f"
   - "repo:docs/research/public-test-0.13.0.md#sha256:c831b239c282a19ee42a0cbf9779484f044bd973425d61f319e9c9947de7a2f9"
   - "repo:docs/research/release-0.13.0.md#sha256:6b143f2aa5a5a0f4f6a484412470eef818af07151a983edfab5c3988e5cf7840"
   - "repo:docs/research/session-stop-0.12.1.md#sha256:50b5ba7baa1b9c2ed7bf96669115860655bb2fe0b7b5d7df7ac5fa628c650437"

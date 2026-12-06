@@ -471,9 +471,9 @@ impl MonitorState {
             });
             if rollover || detect_usage_reset(current, &self.baseline).is_some() {
                 self.threshold_receipts.clear();
-                // A reset only needs a stop while a turn runs; with none there is
+                // A reset only needs a stop while a turn may run; with none known there is
                 // nothing to protect and no notice to send (OV170-078).
-                if self.active_turns > 0 {
+                if self.turns_may_be_running() {
                     self.halt("usage-reset", now);
                 }
             }
@@ -507,11 +507,18 @@ impl MonitorState {
         Ok(())
     }
 
+    /// `active_turns` is refreshed only while the app control link is up; when the link is
+    /// down or not yet known the last value is stale (0 at monitor start), so an unknown turn
+    /// count is treated as possibly running and alerts once (OV170-078 review).
+    fn turns_may_be_running(&self) -> bool {
+        !self.control_connected || self.active_turns > 0
+    }
+
     /// A blind sensor matters only while a turn runs. With no running turn there is
     /// nothing to protect, and a sensor incident that stopped nothing is not repeated
     /// for a while (OV170-078).
     fn sensor_alert_due(&self, at: u64) -> bool {
-        self.active_turns > 0
+        self.turns_may_be_running()
             && !self.incident.as_ref().is_some_and(|incident| {
                 incident.reason == "sensor-unresponsive"
                     && incident.targeted_turns == 0
@@ -878,6 +885,7 @@ mod tests {
     #[test]
     fn blind_sensor_without_a_running_turn_neither_halts_nor_alerts() {
         let mut s = MonitorState::new();
+        s.control_connected = true;
         s.active_turns = 0;
         s.observation_blind(160);
         s.observation_warning(170);
@@ -890,6 +898,7 @@ mod tests {
     #[test]
     fn a_reset_without_a_running_turn_neither_halts_nor_alerts() {
         let mut state = MonitorState::new();
+        state.control_connected = true;
         state.observe(&sample(30.0, 100, 500), 100).unwrap();
         state.observe(&sample(60.0, 161, 500), 161).unwrap();
         state.observe(&sample(70.0, 176, 500), 176).unwrap();
@@ -897,6 +906,30 @@ mod tests {
         assert_eq!(state.generation, 0);
         // The baseline still moves on, so a later reset is judged from the new period.
         assert_eq!(state.last_success, Some(176));
+    }
+
+    #[test]
+    fn an_unknown_turn_count_alerts_once_while_control_is_disconnected() {
+        // Control link down: the stored 0 is stale, so the blind sensor still alerts once.
+        let mut s = MonitorState::new();
+        assert!(!s.control_connected);
+        s.active_turns = 0;
+        s.observation_blind(160);
+        let first = s.incident.clone().expect("alert while turns are unknown");
+        s.observation_blind(170);
+        assert_eq!(
+            s.incident.as_ref().map(|i| i.detected_at),
+            Some(first.detected_at)
+        );
+        // The same holds for a usage reset.
+        let mut reset = MonitorState::new();
+        reset.observe(&sample(30.0, 100, 500), 100).unwrap();
+        reset.observe(&sample(60.0, 161, 500), 161).unwrap();
+        reset.observe(&sample(70.0, 176, 500), 176).unwrap();
+        assert!(
+            reset.incident.is_some(),
+            "reset alerts while turns are unknown"
+        );
     }
 
     #[test]
