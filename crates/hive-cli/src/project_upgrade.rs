@@ -584,8 +584,14 @@ fn prepare_candidate(
         {
             return Err(UpdateError::Conflict(format!("requested settings conflict with preserved local changes: {path}; original files were not changed")));
         }
-        let final_full = materialize_final(target, &path, merged.bytes.as_deref())?;
         let local_full = read_full_optional(target, Path::new(&path))?;
+        let final_full = materialize_final(target, &path, merged.bytes.as_deref())?;
+        // A CRLF checkout keeps CRLF, so an unchanged file stays byte-equal (OV170-081).
+        let final_full = if local_full.as_deref().is_some_and(crlf_only) {
+            final_full.map(|bytes| crlf_line_ends(&lf_line_ends(bytes)))
+        } else {
+            final_full
+        };
         let changed = local_full.as_deref() != final_full.as_deref();
         if changed {
             final_files.insert(path.clone(), final_full);
@@ -882,7 +888,9 @@ fn read_base_ledger(
             "project base digest is invalid".to_owned(),
         ));
     }
-    if bytes != canonical_json(&ledger)? {
+    // Git for Windows checks text out with CRLF line ends when `core.autocrlf=true` (its
+    // default); the ledger is the same canonical record either way (OV170-081).
+    if lf_line_ends(bytes) != canonical_json(&ledger)? {
         return Err(UpdateError::Verification(
             "project base bytes are not canonical".to_owned(),
         ));
@@ -1255,13 +1263,64 @@ fn materialize_final(
         )));
     };
     let current = read_full_optional(target, Path::new(path))?.unwrap_or_default();
+    let current = if crlf_only(&current) {
+        lf_line_ends(current)
+    } else {
+        current
+    };
     replace_marker(path, &current, marker).map(Some)
+}
+
+/// Every line ends with CRLF: what `git checkout` writes with `core.autocrlf=true`.
+fn crlf_only(bytes: &[u8]) -> bool {
+    let mut saw_crlf = false;
+    for (index, byte) in bytes.iter().enumerate() {
+        if *byte == b'\n' {
+            if index == 0 || bytes[index - 1] != b'\r' {
+                return false;
+            }
+            saw_crlf = true;
+        }
+    }
+    saw_crlf
+}
+
+fn crlf_line_ends(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len() + bytes.len() / 16);
+    for byte in bytes {
+        if *byte == b'\n' {
+            out.push(b'\r');
+        }
+        out.push(*byte);
+    }
+    out
+}
+
+/// Hive renders LF line ends. A checkout with `core.autocrlf=true` turns them into CRLF, which
+/// is the same text, so comparisons and merges read every managed file with LF and a CRLF file
+/// is written back with CRLF (OV170-081).
+fn lf_line_ends(bytes: Vec<u8>) -> Vec<u8> {
+    if !bytes.windows(2).any(|pair| pair == b"\r\n") {
+        return bytes;
+    }
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'\r' && bytes.get(index + 1) == Some(&b'\n') {
+            index += 1;
+            continue;
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    out
 }
 
 fn read_mergeable(target: &Dir, path: &str) -> Result<Option<Vec<u8>>, UpdateError> {
     let Some(bytes) = read_full_optional(target, Path::new(path))? else {
         return Ok(None);
     };
+    let bytes = lf_line_ends(bytes);
     if is_shared(path) {
         if path == FORMATTER_IGNORE_PATH
             && !bytes
@@ -4402,6 +4461,61 @@ mod tests {
             read_base_ledger(&target_dir(temporary.path()), Some(&incoming)),
             Err(UpdateError::Verification(_))
         ));
+    }
+
+    #[test]
+    fn a_crlf_checkout_keeps_the_project_base_and_unchanged_files() {
+        let temporary = tempdir().expect("temporary target");
+        let config = temporary.path().join(".hive/config");
+        fs::create_dir_all(&config).expect("config");
+        let content = "# directive\nsecond line\n";
+        let mut unsigned = json!({
+            "schema_version": 1,
+            "product_version": env!("CARGO_PKG_VERSION"),
+            "files": [{
+                "path": ".agents/directives/test.md",
+                "kind": "directive",
+                "content_digest": sha256_digest(content.as_bytes()),
+                "content": content
+            }]
+        });
+        let digest = sha256_digest(
+            &serde_json_canonicalizer::to_vec(&unsigned).expect("canonical unsigned ledger"),
+        );
+        unsigned
+            .as_object_mut()
+            .expect("object")
+            .insert("ledger_digest".to_owned(), Value::String(digest));
+        let mut bytes =
+            serde_json_canonicalizer::to_vec(&unsigned).expect("canonical signed ledger");
+        // What `git checkout` writes with core.autocrlf=true.
+        bytes.extend_from_slice(b"\r\n");
+        fs::write(config.join("project-base.json"), &bytes).expect("base ledger");
+        let directives = temporary.path().join(".agents/directives");
+        fs::create_dir_all(&directives).expect("directives");
+        fs::write(directives.join("test.md"), content.replace('\n', "\r\n")).expect("file");
+        let incoming = BTreeMap::from([(
+            ".agents/directives/test.md".to_owned(),
+            content.as_bytes().to_vec(),
+        )]);
+        let target = target_dir(temporary.path());
+        let ledger = read_base_ledger(&target, Some(&incoming))
+            .expect("CRLF base is accepted")
+            .expect("base ledger");
+        assert_eq!(ledger.files.len(), 1);
+        assert_eq!(
+            read_mergeable(&target, ".agents/directives/test.md")
+                .expect("read")
+                .as_deref(),
+            Some(content.as_bytes())
+        );
+        // Reading changed nothing on disk.
+        assert_eq!(fs::read(config.join("project-base.json")).expect("base"), bytes);
+        assert_eq!(lf_line_ends(b"a\r\nb\rc\n".to_vec()), b"a\nb\rc\n".to_vec());
+        assert!(crlf_only(b"a\r\nb\r\n"));
+        assert!(!crlf_only(b"a\r\nb\n"));
+        assert!(!crlf_only(b"no line end"));
+        assert_eq!(crlf_line_ends(b"a\nb\n"), b"a\r\nb\r\n".to_vec());
     }
 
     #[test]

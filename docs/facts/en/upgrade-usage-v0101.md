@@ -9,7 +9,7 @@ summary: "0.10.1 authenticates historical project state before migration and rec
 tags: [migration, project-upgrade, usage, v0-10-1]
 aliases: ["0.10.1 upgrade repair"]
 sources:
-  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:618333bb4467f6e1457fd410a0c4f730055180dc579841af5dfc47267472be23"
+  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:066df3f27383b73e510c257ff576f3eedb06a79927ae7607f55774d4c12c99c9"
   - "repo:crates/hive-cli/src/usage_control.rs#sha256:ecad8e40e1f1d5971e2660bf3b5030b50259b5ca2e19cf35aa4525c859a47953"
   - "repo:crates/hive-cli/src/user_install.rs#sha256:286e8c19b55ec042fd70b4680d6efb75152d5f89eaf75981182f3a5b492387c4"
   - "repo:crates/hive-projection/src/lib.rs#sha256:571ff96148ea34931d967c7d0de32e5200009f855e62ec3309c6b686c440db79"
