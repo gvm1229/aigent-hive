@@ -10,6 +10,7 @@ mod retired;
 mod retrieve;
 mod rule_reminder;
 mod subjects;
+mod usage_log;
 use crate::knowledge_scan::scan_directory;
 use retrieve::{parse_retrieval_request, resolve_retrieval_collection, run_retrieve};
 use subjects::run_subjects;
@@ -6173,6 +6174,34 @@ mod tests {
         );
         // A Korean word and its stem count once, and a stem that is a request word is dropped.
         assert_eq!(context("우리가 정한 출시 일정"), None);
+        // S11: a companion used recently is kept under the cap ahead of newer revisions.
+        let usage = user.path().join(usage_log::USAGE_RELATIVE);
+        std::fs::remove_file(&usage).expect("hook calls counted their hits");
+        let plain = context("What font do HTML pages use?").expect("related prompt");
+        std::fs::remove_file(&usage).expect("counted again");
+        let left_out = [
+            "Section headings stay black.",
+            "Body text stays dark grey.",
+            "Borders use one thin line.",
+            "Buttons keep square corners.",
+            "Tables avoid tinted rows.",
+        ]
+        .into_iter()
+        .find(|fact| !plain.contains(fact))
+        .expect("the cap leaves one companion out");
+        let claims = RagStore::open(user.path())
+            .expect("store")
+            .load_canonical_snapshot(1_000)
+            .expect("snapshot")
+            .claims;
+        let id = claims
+            .iter()
+            .find(|claim| claim.normalized_fact == left_out)
+            .map(|claim| claim.claim_id.clone())
+            .expect("left-out claim");
+        usage_log::record(user.path(), [id.as_str()], "2026-12-01");
+        let preferred = context("What font do HTML pages use?").expect("related prompt");
+        assert!(preferred.contains(left_out), "{preferred}");
     }
 
     #[test]

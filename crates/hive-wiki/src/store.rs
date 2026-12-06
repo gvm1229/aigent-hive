@@ -1980,7 +1980,7 @@ impl RagStore {
     pub fn checked_retrieve_with_policy(
         &self,
         request: &RetrievalRequest,
-        policy: crate::rag::RelevancePolicy,
+        policy: &crate::rag::RelevancePolicy,
     ) -> Result<RetrievalResult, WikiError> {
         self.with_retrieval_snapshot(|bytes, manifest, registry| {
             // Same widening as `checked_retrieve`: fresh results fill places left by stale ones.

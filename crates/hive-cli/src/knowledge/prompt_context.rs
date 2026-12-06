@@ -4,7 +4,8 @@
 //! The hook reads the host-owned JSON on stdin, runs one bounded retrieval with the prompt as
 //! the query, and prints the hits as `hookSpecificOutput.additionalContext`. It never blocks the
 //! prompt: every failure, a disabled Wiki, an empty prompt, or zero hits prints nothing and
-//! exits 0. Nothing is written, and the prompt is never persisted. It never classifies or
+//! exits 0. The only write is the retrieval count and day of each injected claim (OV170-076
+//! S11, decision 9); the prompt itself is never persisted. It never classifies or
 //! rewrites the prompt and never activates a Skill. `HIVE_KNOWLEDGE_PROMPT_CONTEXT=off` turns it off.
 
 use super::{
@@ -76,16 +77,27 @@ pub(super) fn prompt_context(input: &str, user_root: &Path) -> Option<String> {
         byte_budget: BYTE_BUDGET,
         confidential_collection_id: None,
     };
+    // OV170-076 S11: recently used companions are kept first under the companion cap.
+    let recency = super::usage_log::load(user_root).map(|log| {
+        std::sync::Arc::new(
+            log.claims
+                .into_iter()
+                .map(|(id, entry)| (id, entry.last))
+                .collect(),
+        )
+    });
     let policy = hive_wiki::rag::RelevancePolicy {
         min_matched_words: MIN_MATCHED_WORDS,
         max_group_companions: Some(MAX_GROUP_COMPANIONS),
+        companion_recency: recency,
     };
     let mut result =
-        serde_json::to_value(store.checked_retrieve_with_policy(&request, policy).ok()?).ok()?;
+        serde_json::to_value(store.checked_retrieve_with_policy(&request, &policy).ok()?).ok()?;
     // OV170-076 S7: ended or review-due facts stay out of the automatic context.
     super::lifetime::apply_to_hits(user_root, &mut result, true);
     // OV170-076 S10: the memory a hit replaced goes with it as one "now wrong" line.
     super::retired::annotate_hits(user_root, &mut result);
+    super::usage_log::record_hits(user_root, &result, &super::lifetime::today());
     let hits = result["hits"].as_array()?;
     if hits.is_empty() {
         return None;

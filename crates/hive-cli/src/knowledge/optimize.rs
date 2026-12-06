@@ -10,6 +10,8 @@ use hive_wiki::rag::CanonicalClaim;
 
 /// Most files walked in the target folder for path and document checks.
 const MAX_TARGET_FILES: usize = 20_000;
+/// Days without a retrieval after which a claim is a reconfirmation candidate (S11).
+const UNUSED_DAYS: i64 = 90;
 /// Most document bytes read for the "can be read again" check.
 const MAX_DOCUMENT_BYTES: usize = 8 * 1024 * 1024;
 const SKIPPED_DIRECTORIES: &[&str] = &[".git", "target", "node_modules", ".hive"];
@@ -255,7 +257,7 @@ pub(super) fn compute(options: &[(&str, &str)]) -> Result<Computed, WikiError> {
         let (text, truncated) = read_documents(target);
         (Some(text), truncated)
     });
-    let context = PlanContext {
+    let mut context = PlanContext {
         cutoff: super::lifetime::day_before(&as_of),
         as_of,
         target,
@@ -266,7 +268,19 @@ pub(super) fn compute(options: &[(&str, &str)]) -> Result<Computed, WikiError> {
             .map(|command| command.name.to_owned())
             .collect(),
         documents_text,
+        ..PlanContext::default()
     };
+    // OV170-076 S11: claims not retrieved for UNUSED_DAYS are reconfirmation candidates.
+    if let Some(log) = super::usage_log::load(&user_root) {
+        context.unused_before = super::lifetime::days_from_civil(&context.as_of)
+            .map(|day| hive_core::workspace::civil_date(day - UNUSED_DAYS));
+        context.usage_started = Some(log.started);
+        context.last_used = log
+            .claims
+            .into_iter()
+            .map(|(id, entry)| (id, entry.last))
+            .collect();
+    }
     let mut plan = optimize_plan(&claims, &context);
     if rules {
         // OV170-076 S15: instruction files of the target, and host memory only when named.
