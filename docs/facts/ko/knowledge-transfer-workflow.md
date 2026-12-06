@@ -9,7 +9,7 @@ summary: "단일·여러 묶음의 입력·대상·검토 지문과 벡터 지�
 tags: [knowledge, portability]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/knowledge.rs#sha256:480e2dd9a6be4489847fbd06c8bee0460642079847e82d100e1d7256f2833e4e"
+  - "repo:crates/hive-cli/src/knowledge.rs#sha256:8633d1a7082f296808e559e578bf225a26b0256d7e224bebb26d6c5de94976e9"
   - "repo:crates/hive-cli/src/knowledge_transfer.rs#sha256:d1a6df6babfbed54b46bb505889921a30fe86fd14fbd4cc0230d51bf7a99de92"
   - "repo:crates/hive-wiki/src/bundle_store.rs#sha256:b1372edda7ae587922517840281da6cf63a6f4e2d6a3a072d02bc9714ee619af"
   - "repo:docs/guides/knowledge-transfer.md#sha256:f0f48767f5fcb83450853ddf95d0c9f3f573b3c2fb3e0b626adb5af5ed742bf1"

@@ -9,7 +9,7 @@ summary: "One user-root SQLite index projects enabled global and project Markdow
 tags: [index, knowledge]
 aliases: ["Shared knowledge index"]
 sources:
-  - "repo:crates/hive-cli/src/knowledge.rs#sha256:480e2dd9a6be4489847fbd06c8bee0460642079847e82d100e1d7256f2833e4e"
+  - "repo:crates/hive-cli/src/knowledge.rs#sha256:8633d1a7082f296808e559e578bf225a26b0256d7e224bebb26d6c5de94976e9"
   - "repo:crates/hive-wiki/src/lib.rs#sha256:66f2899b25596b55e372b9d15127874e2b35ba86f7f73ef8477c030c1900fdc6"
   - "repo:crates/hive-wiki/src/store.rs#sha256:37da8fb25aa4e463b419d7df0b57b64de984760f102def28c526e1ec7288168e"
   - "repo:docs/decisions/ADR-0012-global-onboarding-shared-index.md#sha256:dea6123b7b193eb760a37b198566f9318d868fd7035491ac10756de0d4315530"

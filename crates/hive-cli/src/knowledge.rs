@@ -2,6 +2,7 @@ mod auto_register;
 mod remember;
 pub(crate) mod semantic_graph;
 use remember::run_remember;
+mod host_memory;
 mod lifetime;
 mod optimize;
 mod optimize_apply;
@@ -98,6 +99,7 @@ USAGE:
     hive knowledge optimize restore --user-root <dir> --operation <id> --confirm-optimize-restore yes [--output json]
     hive knowledge optimize recheck --user-root <dir> --draft <id> [--output json]
     hive knowledge optimize schedule --user-root <dir> [--period weekly|biweekly|monthly|off] [--output json]
+    hive knowledge host-memory list --user-root <dir> [--output json]
     hive knowledge subjects list --user-root <dir> [--collection user-root] [--output json]
     hive knowledge subjects preview --user-root <dir> [--collection user-root] [--limit <0..1000>] [--offset <n>] [--output json]
     hive knowledge subjects apply --user-root <dir> --review <review.json> --confirm-subject-assignment yes [--output json]
@@ -307,6 +309,8 @@ pub(crate) fn run_knowledge(arguments: &[String]) -> ExitCode {
                 .unwrap_or_else(|error| failure("RetrieveKnowledge", &error)),
             Some("subjects") => run_subjects(&arguments[1..])
                 .unwrap_or_else(|error| failure("KnowledgeSubjects", &error)),
+            Some("host-memory") => host_memory::run(&arguments[1..])
+                .unwrap_or_else(|error| failure("ListHostMemory", &error)),
             Some("optimize") => optimize::run_optimize(&arguments[1..])
                 .unwrap_or_else(|error| failure("PlanKnowledgeOptimization", &error)),
             #[cfg(feature = "notion-preview")]

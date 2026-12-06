@@ -49,7 +49,7 @@ pub(crate) const REASONS_KO: [&str; 5] = [
 pub(crate) const CODEX_MANUAL: &str =
     "Codex (per its documentation, not run by Hive): in ~/.codex/config.toml set [memories] use_memories = false and generate_memories = false, or turn off Settings > Personalization > Enable Codex memories. Hive does not change Codex settings automatically.";
 /// What to do before turning memory off: memories that only Claude holds stop being read.
-const BEFORE_APPLY: &str = "Before applying: Claude stops reading its existing memory files. Record any memo you want to keep in Hive knowledge first; Claude's memory lives in .claude/projects/<project>/memory/.";
+const BEFORE_APPLY: &str = "Before applying: Claude stops reading its existing memory files. Record any memo you want to keep in Hive knowledge first (`hive knowledge host-memory list` names the files; move only the memos the user picks); Claude's memory lives in .claude/projects/<project>/memory/.";
 const MEMORY_DIR: &str = ".claude/projects";
 pub(crate) const ANTIGRAVITY_MANUAL: &str =
     "Antigravity: no documented memory setting was found; Hive reports it as unsupported.";
