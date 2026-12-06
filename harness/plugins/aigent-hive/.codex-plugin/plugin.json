@@ -11,6 +11,21 @@
   "license": "Apache-2.0",
   "keywords": ["agent-harness", "codex", "knowledge", "skills"],
   "skills": "./skills/",
+  "hooks": {
+    "hooks": {
+      "SessionStart": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "hive project sync --hook codex --stdin-json",
+              "timeout": 60
+            }
+          ]
+        }
+      ]
+    }
+  },
   "interface": {
     "displayName": "Aigent Hive",
     "shortDescription": "Initialize and upgrade local agent harnesses.",
