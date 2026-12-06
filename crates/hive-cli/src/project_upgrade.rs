@@ -4510,7 +4510,10 @@ mod tests {
             Some(content.as_bytes())
         );
         // Reading changed nothing on disk.
-        assert_eq!(fs::read(config.join("project-base.json")).expect("base"), bytes);
+        assert_eq!(
+            fs::read(config.join("project-base.json")).expect("base"),
+            bytes
+        );
         assert_eq!(lf_line_ends(b"a\r\nb\rc\n".to_vec()), b"a\nb\rc\n".to_vec());
         assert!(crlf_only(b"a\r\nb\r\n"));
         assert!(!crlf_only(b"a\r\nb\n"));
