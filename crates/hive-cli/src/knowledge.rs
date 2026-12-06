@@ -9,6 +9,7 @@ mod prompt_context;
 mod retired;
 mod retrieve;
 mod rule_reminder;
+mod schedule;
 mod subjects;
 mod usage_log;
 use crate::knowledge_scan::scan_directory;
@@ -95,6 +96,7 @@ USAGE:
     hive knowledge optimize apply <plan options> --plan-digest <digest> [--review <review.json>] [--output json]   (safe findings now; reviewed decisions become a draft)
     hive knowledge optimize adopt --user-root <dir> --draft <id> --confirm-optimize-adopt yes [--output json]
     hive knowledge optimize restore --user-root <dir> --operation <id> --confirm-optimize-restore yes [--output json]
+    hive knowledge optimize schedule --user-root <dir> [--period weekly|biweekly|monthly|off] [--output json]
     hive knowledge subjects list --user-root <dir> [--collection user-root] [--output json]
     hive knowledge subjects preview --user-root <dir> [--collection user-root] [--limit <0..1000>] [--offset <n>] [--output json]
     hive knowledge subjects apply --user-root <dir> --review <review.json> --confirm-subject-assignment yes [--output json]
@@ -229,6 +231,29 @@ struct KnowledgeEvidence {
     kind: &'static str,
     locator: String,
     digest: String,
+}
+
+/// The due knowledge-optimization instruction for the daily update check, at most once a day
+/// across this check and session start (OV170-076 S12).
+pub(crate) fn optimization_reminder(user_root: &Path) -> Option<String> {
+    schedule::reminder(user_root, &lifetime::today())
+}
+
+/// Add the cleanup-period question to a setup result (decision 29): asked once, recommended
+/// answer first. Nothing is shown before the knowledge store exists.
+pub(crate) fn optimization_offer(user_root: &Path, data: &mut Option<serde_json::Value>) {
+    if !user_root.join(".hive/knowledge").is_dir() {
+        return;
+    }
+    if let Some(data) = data
+        .get_or_insert_with(|| serde_json::json!({}))
+        .as_object_mut()
+    {
+        data.insert(
+            "knowledge_optimization".to_owned(),
+            schedule::setup_offer(user_root),
+        );
+    }
 }
 
 pub(crate) fn run_knowledge(arguments: &[String]) -> ExitCode {
@@ -7262,6 +7287,14 @@ mod tests {
             .data
             .expect("data");
         assert_eq!(applied["ended"]["deleted"], 2);
+        // A finished run restarts the cleanup period (S12).
+        let schedule: Value = serde_json::from_slice(
+            &std::fs::read(root.join(".hive/state/knowledge-optimize/schedule.json"))
+                .expect("schedule written by apply"),
+        )
+        .expect("schedule json");
+        assert_eq!(schedule["last_run"], Value::String(lifetime::today()));
+        assert_eq!(schedule["period"], "weekly");
         assert_eq!(
             applied["safe"]["applied"], 0,
             "nothing is deprecated toward a deleted claim"

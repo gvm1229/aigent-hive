@@ -132,6 +132,135 @@ pub struct OptimizePlan {
     pub counts: BTreeMap<String, usize>,
     /// Store size numbers.
     pub volume: Volume,
+    /// Review findings gathered into groups that share a claim, most likely real conflicts
+    /// first (decision 30): all are asked in one round, a group at a time.
+    #[serde(default)]
+    pub groups: Vec<ReviewGroup>,
+}
+
+/// Review findings that touch the same claims, asked together (decision 30).
+#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewGroup {
+    /// Positions in `findings`, in plan order.
+    pub findings: Vec<usize>,
+    /// Every claim ID the group touches, sorted.
+    pub claim_ids: Vec<String>,
+    /// Kind of the most likely real conflict in the group; groups are ordered by it.
+    pub lead_kind: String,
+}
+
+/// Rank of a review kind: lower is more likely a real conflict the user must settle.
+fn conflict_rank(kind: &str) -> usize {
+    const ORDER: &[&str] = &[
+        "rule-conflict-always-read",
+        "rule-conflict",
+        "rule-conflict-knowledge",
+        "contradiction-candidate",
+        "rule-approval-scope",
+        "near-duplicate",
+        "exact-duplicate",
+        "broken-supersede-chain",
+        "dead-reference",
+        "review-due",
+        "possibly-temporary",
+        "readable-from-project",
+        "rule-group",
+        "unused",
+        "subject-spelling",
+        "oversized-subject",
+        "unsubjected",
+    ];
+    ORDER
+        .iter()
+        .position(|known| *known == kind)
+        .unwrap_or(ORDER.len())
+}
+
+/// Root of `index` in the union-find forest, halving paths on the way.
+fn root(parent: &mut [usize], mut index: usize) -> usize {
+    while parent[index] != index {
+        parent[index] = parent[parent[index]];
+        index = parent[index];
+    }
+    index
+}
+
+/// Review kinds that never link to other findings.
+const STANDALONE_KINDS: &[&str] = &[
+    "rule-group",
+    "subject-spelling",
+    "oversized-subject",
+    "unsubjected",
+];
+
+/// Gather the review findings into groups linked by shared claim IDs (or, for findings
+/// outside Hive knowledge, shared file locations) and order them most likely conflict first,
+/// then larger groups, then plan order.
+#[must_use]
+pub fn review_groups(findings: &[Finding]) -> Vec<ReviewGroup> {
+    let review = findings
+        .iter()
+        .enumerate()
+        .filter(|(_, finding)| finding.grade == Grade::Review)
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    let mut parent = (0..findings.len()).collect::<Vec<_>>();
+    let mut owner = BTreeMap::<&str, usize>::new();
+    for &index in &review {
+        let finding = &findings[index];
+        // Subject and grouping notes list many claims for another reason; they stand alone
+        // so they do not pull unrelated decisions into one group.
+        if STANDALONE_KINDS.contains(&finding.kind.as_str()) {
+            continue;
+        }
+        for key in finding.claim_ids.iter().chain(&finding.locations) {
+            match owner.get(key.as_str()) {
+                Some(&other) => {
+                    let (left, right) = (root(&mut parent, index), root(&mut parent, other));
+                    parent[left.max(right)] = left.min(right);
+                }
+                None => {
+                    owner.insert(key.as_str(), index);
+                }
+            }
+        }
+    }
+    let mut members = BTreeMap::<usize, Vec<usize>>::new();
+    for &index in &review {
+        members
+            .entry(root(&mut parent, index))
+            .or_default()
+            .push(index);
+    }
+    let mut groups = members
+        .into_values()
+        .map(|indexes| {
+            let lead = indexes
+                .iter()
+                .copied()
+                .min_by_key(|index| (conflict_rank(&findings[*index].kind), *index))
+                .unwrap_or(indexes[0]);
+            let mut claim_ids = indexes
+                .iter()
+                .flat_map(|index| findings[*index].claim_ids.iter().cloned())
+                .collect::<Vec<_>>();
+            claim_ids.sort();
+            claim_ids.dedup();
+            ReviewGroup {
+                lead_kind: findings[lead].kind.clone(),
+                findings: indexes,
+                claim_ids,
+            }
+        })
+        .collect::<Vec<_>>();
+    groups.sort_by(|left, right| {
+        conflict_rank(&left.lead_kind)
+            .cmp(&conflict_rank(&right.lead_kind))
+            .then_with(|| right.findings.len().cmp(&left.findings.len()))
+            .then_with(|| left.findings.cmp(&right.findings))
+    });
+    groups
 }
 
 fn active(claims: &[CanonicalClaim]) -> Vec<&CanonicalClaim> {
@@ -607,6 +736,7 @@ pub fn optimize_plan(claims: &[CanonicalClaim], context: &PlanContext) -> Optimi
                     .count(),
             unsubjected_claims: live.iter().filter(|claim| claim.subject.is_none()).count(),
         },
+        groups: review_groups(&findings),
         findings,
         counts,
     }
@@ -761,6 +891,35 @@ mod tests {
             "only the command"
         );
         assert_eq!(plan.unverifiable_references, 1);
+    }
+
+    #[test]
+    fn review_findings_are_grouped_by_shared_claims_most_likely_conflict_first() {
+        use super::{review_groups, Finding};
+        let make = |kind: &str, grade: Grade, ids: &[&str]| Finding {
+            kind: kind.to_owned(),
+            grade,
+            claim_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
+            claim_keys: ids.iter().map(|id| (*id).to_owned()).collect(),
+            locations: Vec::new(),
+            detail: String::new(),
+        };
+        let findings = vec![
+            make("exact-duplicate", Grade::Safe, &["a", "z"]),
+            make("dead-reference", Grade::Review, &["d"]),
+            make("near-duplicate", Grade::Review, &["a", "b"]),
+            make("review-due", Grade::Review, &["b"]),
+            make("contradiction-candidate", Grade::Review, &["b", "c"]),
+            make("unsubjected", Grade::Review, &["a", "c", "d"]),
+        ];
+        let groups = review_groups(&findings);
+        // Safe findings are not asked; the unsubjected note links nothing.
+        assert_eq!(groups.len(), 3, "{groups:?}");
+        assert_eq!(groups[0].lead_kind, "contradiction-candidate");
+        assert_eq!(groups[0].findings, vec![2, 3, 4]);
+        assert_eq!(groups[0].claim_ids, vec!["a", "b", "c"]);
+        assert_eq!(groups[1].lead_kind, "dead-reference");
+        assert_eq!(groups[2].lead_kind, "unsubjected");
     }
 
     #[test]
