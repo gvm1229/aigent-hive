@@ -1,6 +1,6 @@
 # Code checklist
 
-Read only when the target is code. Bundled detail: `upstream/omc-ai-slop-cleaner/SKILL.md`
+Read only when the target is code. Bundled detail: `upstream/omc-ai-slop-cleaner/UPSTREAM-SKILL.md`
 (workflow and slop classes), with [hive-overrides.md](hive-overrides.md) applied.
 
 ## Baseline

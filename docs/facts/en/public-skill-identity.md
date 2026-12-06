@@ -9,7 +9,7 @@ summary: "Aigent Hive has 28 product Skills, direct rename aliases, and separate
 tags: [localization, migration, plugin, skill]
 aliases: ["Skill naming"]
 sources:
-  - "repo:crates/hive-projection/src/lib.rs#sha256:571ff96148ea34931d967c7d0de32e5200009f855e62ec3309c6b686c440db79"
+  - "repo:crates/hive-projection/src/lib.rs#sha256:c8669cffa2d695afd978d98fb5f003b918485817c26f49d5d0485237c7366979"
   - "repo:docs/archive/plans/foundations/knowledge-skill-display-names-next-release.md#sha256:517f1f10a17537698d1e4e1a30b59bda9fd2488e3062576d01b4cf641dea0e76"
   - "repo:docs/skills.md#sha256:942baaadf72de638ce910ce95325c94a7a4fbaccda4cc8d04e68e7b84deb8b96"
   - "repo:harness/skills/catalog.yml#sha256:f9e32797f70670ddf4ce4c0bffdc7bdebbc84f4004af1b2c72a91e7d94e256d4"

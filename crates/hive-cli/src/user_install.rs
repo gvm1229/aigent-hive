@@ -4657,18 +4657,21 @@ fn hive_exclusive_entry(host: UserHost, entry: &UserOwnershipEntry) -> bool {
     if entry.path.starts_with(&marketplace) || entry.path.starts_with(".hive/plugins/") {
         return true;
     }
-    host == UserHost::Antigravity
-        && entry
-            .path
-            .strip_prefix(".gemini/config/skills/")
-            .and_then(|rest| rest.split_once('/'))
-            .is_some_and(|(name, rest)| {
-                !rest.is_empty()
-                    && hive_projection::canonical_builtin_skill_name(name)
-                        .ok()
-                        .flatten()
-                        .is_some()
-            })
+    host == UserHost::Antigravity && antigravity_builtin_skill_entry(&entry.path)
+}
+
+/// A file inside `.gemini/config/skills/<name>/` where `<name>` is a current or retired
+/// built-in Skill: only Hive writes there.
+fn antigravity_builtin_skill_entry(path: &str) -> bool {
+    path.strip_prefix(".gemini/config/skills/")
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(name, rest)| {
+            !rest.is_empty()
+                && hive_projection::canonical_builtin_skill_name(name)
+                    .ok()
+                    .flatten()
+                    .is_some()
+        })
 }
 
 /// Last authentication branch (OV170-024, old OV160-014b): location-based ownership instead of
@@ -4761,10 +4764,13 @@ fn developer_authenticated_user_inventory(
 fn retirable_hive_tree_entry(entry: &UserOwnershipEntry) -> bool {
     let path = Path::new(&entry.path);
     is_managed_ownership(&entry.ownership)
-        && path.starts_with(".hive")
-        && !path.starts_with(".hive/knowledge")
-        && !path.starts_with(".hive/config")
         && !entry.path.contains("..")
+        && ((path.starts_with(".hive")
+            && !path.starts_with(".hive/knowledge")
+            && !path.starts_with(".hive/config"))
+            // A built-in Skill file the running product no longer ships, such as a vendored
+            // upstream `SKILL.md` renamed to `UPSTREAM-SKILL.md` (OV170-079).
+            || antigravity_builtin_skill_entry(&entry.path))
 }
 
 fn same_product_package_inventory(

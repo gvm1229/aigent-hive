@@ -148,6 +148,19 @@ def upstream_projection(source: dict, skill: str) -> list[str]:
     return [name for name in files if any(fnmatch.fnmatchcase(name, pattern) for pattern in patterns)]
 
 
+# Hosts scan Skill folders recursively and load every file named exactly SKILL.md as a Skill.
+# A vendored upstream SKILL.md is reference text, so it travels under this name (OV170-079).
+UPSTREAM_SKILL_NAME = "UPSTREAM-SKILL.md"
+
+
+def projected_name(relative: str) -> str:
+    """Return the projected path of one vendored file; only the file name SKILL.md changes."""
+    parts = PurePosixPath(relative).parts
+    if parts[-1] == "SKILL.md":
+        parts = (*parts[:-1], UPSTREAM_SKILL_NAME)
+    return PurePosixPath(*parts).as_posix()
+
+
 def is_utf8(path: Path) -> bool:
     try:
         path.read_bytes().decode("utf-8")
@@ -171,10 +184,11 @@ def project_upstream_sources() -> list[tuple[str, str]]:
             if destination.exists():
                 shutil.rmtree(destination)
             for relative in upstream_projection(source, skill):
-                target = destination.joinpath(*PurePosixPath(relative).parts)
+                projected = projected_name(relative)
+                target = destination.joinpath(*PurePosixPath(projected).parts)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes((UPSTREAM / source["name"]).joinpath(*PurePosixPath(relative).parts).read_bytes())
-                resources.append((skill, f"references/upstream/{source['name']}/{relative}"))
+                resources.append((skill, f"references/upstream/{source['name']}/{projected}"))
     for skill_root in SOURCE.iterdir():
         upstream_root = skill_root / "references" / "upstream"
         if upstream_root.is_dir():

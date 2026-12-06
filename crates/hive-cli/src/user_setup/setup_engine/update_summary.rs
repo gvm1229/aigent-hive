@@ -245,8 +245,10 @@ mod tests {
         let mut paths = vec![
             ".agents/skills/ai-slop-cleaner/SKILL.md".to_owned(),
             ".agents/skills/ai-slop-cleaner/references/upstream/hallmark/LICENSE".to_owned(),
-            ".agents/skills/ai-slop-cleaner/references/upstream/hallmark/SKILL.md".to_owned(),
-            ".agents/skills/design-curate/references/upstream/hallmark/SKILL.md".to_owned(),
+            ".agents/skills/ai-slop-cleaner/references/upstream/hallmark/UPSTREAM-SKILL.md"
+                .to_owned(),
+            ".agents/skills/design-curate/references/upstream/hallmark/UPSTREAM-SKILL.md"
+                .to_owned(),
             ".agents/skills/design-curate/references/conflicts.md".to_owned(),
         ];
         compact_vendored_paths(&mut paths);
