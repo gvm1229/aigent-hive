@@ -107,6 +107,10 @@ class ProjectSyncConformance(Phase1CliTestCase):
         code, result = self.sync(target)
         self.assertEqual((code, result["code"]), (0, "hive.project-sync-out-of-range"))
         self.assertEqual(result["data"]["range"], "0.16")
+        # OV170-052: a pre-0.17.0 project is pointed at the guide part that moves one project.
+        self.assertEqual(result["data"]["migration_guide"]["section"], "4.3")
+        self.assertEqual(result["data"]["migration_guide"]["command"],
+                         "hive migration guide")
         self.assertEqual(snapshot_tree(target), before, "outside the range nothing changes")
 
         self.accept_range(target, "0.17")
