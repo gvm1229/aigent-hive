@@ -10,8 +10,8 @@ tags: [consumer-harness, preservation, skills, upgrade]
 aliases: ["PUG93"]
 sources:
   - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:618333bb4467f6e1457fd410a0c4f730055180dc579841af5dfc47267472be23"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:2c1e7c733bea4901edf175cb3852eb5dec5c60c7f3e451189882aaf40ff88f4e"
-  - "repo:crates/hive-cli/src/user_setup.rs#sha256:5ab7abb8e90d5841d0e778bee12a6114587fcd64553495833b77a1ab1e6507c4"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:3728e3513f938ec8ad4e870bb47d91d0d616266c36e997f16c97dc5ef8b554a6"
+  - "repo:crates/hive-cli/src/user_setup.rs#sha256:1921ee03225fe9e8a02dddffbf404f521666df13903819b6b3133c46ef3535af"
   - "repo:crates/hive-update/src/merge.rs#sha256:f9c983dc6fb71aa50994332395faaa55058d8e95add818221bed9c8073510558"
   - "repo:harness/skills/project-refresh/SKILL.md#sha256:8c252fa5ef5c4c40647cc11127a404f0bac7c096648e8b3ca9f8af9655203067"
   - "repo:harness/skills/user-setup/SKILL.md#sha256:c766b4c74ad712a8a84c101db7cea358dddbd93e21d2b5a72e056ba677a9532f"
