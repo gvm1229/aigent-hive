@@ -4242,8 +4242,12 @@ fn browser_rules(browser: &crate::user_setup::BrowserPreferences, ko: bool) -> S
             "- Always open web and localhost previews in the app's built-in browser.\n"
         }),
         crate::user_setup::BrowserTarget::DefaultBrowser => {
-            let browser_name =
-                crate::browser::preview_browser(browser.detected_default.as_deref()).name;
+            // A setup in a terminal or an update records no answer: read the OS (OV170-022).
+            let detected = browser
+                .detected_default
+                .clone()
+                .or_else(crate::browser::detect_default);
+            let browser_name = crate::browser::preview_browser(detected.as_deref()).name;
             let _ = if ko {
                 writeln!(rules, "- 웹·localhost 미리 보기는 항상 {browser_name}에서 열기(기본 브라우저가 Chromium 계열이 아니거나 확인되지 않으면 Chrome).")
             } else {

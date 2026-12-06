@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+# Tests must not depend on the default browser of the runner (OV170-022).
+env:
+  HIVE_BROWSER_DETECT: "off"
+
 # Pull requests and branch pushes get separate groups: a develop-to-main PR must not
 # cancel the develop push run that feeds the Develop push gate. Only superseded PR
 # runs are cancelled; every push keeps its own verification.
