@@ -46,3 +46,11 @@
 - 멈춘 초안 정리 뒤 `browser.detected_default: WhaleHTM` 적용 성공. Claude·Codex·Antigravity 전역 지침 모두 "항상 Whale에서 열기", Whale의 Claude in Chrome 안내 한 줄 포함
 - 남은 범위: 사람이 터미널에서 설정할 때의 기본 브라우저 판별(`winreg` 결정 대기), 새 세션에서 실제 미리 보기 요청 확인
 
+
+## 터미널 설정·갱신의 기본 브라우저 판별(2026-12-07, local)
+
+- 결정(구현 세션, 남은 결정 대기 항목 처리): 레지스트리 라이브러리(`winreg`) 같은 새 의존성 없이, 설정에 판별 값이 없으면 지침을 쓸 때 운영체제의 읽기 전용 명령을 실행해 같은 값을 읽음. Windows `reg query HKCU\...\UrlAssociations\https\UserChoice /v ProgId`, macOS `defaults read com.apple.LaunchServices/com.apple.launchservices.secure LSHandlers`의 `https` 처리기, Linux `xdg-settings get default-web-browser`. 바꾸는 것 없음, 실패하면 지금처럼 Chrome
+- 적용 범위: `user-setup` Skill이 기록한 `browser.detected_default`가 있으면 그 값이 우선. 없을 때(터미널 설정, `hive update`, 설치)만 운영체제 조회
+- 시험: `reg query`·`defaults read` 출력 해석 단위 시험(시험 중에는 실제 기계를 조회하지 않음), 기존 지침 문구 시험 그대로 통과
+- 실측(Windows 11 이 PC, 2026-12-07): 실제 `reg query` 출력이 `ProgId    REG_SZ    WhaleHTM`으로 해석 형식과 일치. 판별 값을 지운 설정으로 임시 사용자 루트에 설치하니 Claude 전역 지침이 "항상 Whale에서 열기"와 Whale 안내 한 줄을 씀(이전에는 Chrome)
+- 미확인: macOS·Linux 실제 기계 조회(해석 시험만), 새 세션에서 실제 미리 보기 요청을 Whale로 여는지는 최종 시험판 뒤 이 PC 확인 묶음에서
