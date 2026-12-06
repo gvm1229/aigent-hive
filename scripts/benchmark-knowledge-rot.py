@@ -368,14 +368,22 @@ def initialize_user_root(home: Path) -> None:
     (home / ".hive/knowledge/Wiki").mkdir(parents=True)
 
 
-def remember_simple(hive: Hive, event: dict, key: str, expires: bool = False) -> tuple[int, dict]:
+def remember_simple(hive: Hive, event: dict, key: str, expires: bool = False,
+                    keep_both: bool = False) -> tuple[int, dict]:
     argv = ["knowledge", "remember", "--user-root", str(hive.home), "--user-statement", event["fact"],
             "--claim-key", key, "--kind", event["kind"]]
     if event["subject"]:
         argv += ["--subject", event["subject"]]
     if expires and event.get("expires_at"):
         argv += ["--expires-at", event["expires_at"][:10]]
+    if keep_both:
+        argv += ["--rule-conflict", "keep-both"]
     return hive.json(*argv)
+
+
+def is_rule_conflict(code: int, value: dict) -> bool:
+    """A binary with the save-time rule check (OV170-076 S18) holds a rule that may conflict."""
+    return code != 0 and value.get("code") == "hive.knowledge-rule-conflict"
 
 
 def supports_lifetime(hive: Hive) -> bool:
@@ -419,22 +427,38 @@ def write_path_a(hive: Hive, events: list[dict]) -> dict:
     """Old-binary write: changed facts get a new key, except the ten strict supersedes."""
     claims: dict[str, str] = {}
     dispositions: dict[str, int] = {}
+    lifetime_retries = rule_retries = 0
     request_path = hive.home.parent / f"{hive.home.name}-request.json"
     for event in events:
         if event.get("replaces") and event.get("strict_supersede"):
             code, value = remember_strict(hive, event, claims[event["replaces"]], request_path)
         elif event.get("replaces"):
             code, value = remember_simple(hive, event, event["claim_key"] + RETRY_SUFFIX)
+            if is_rule_conflict(code, value):
+                # Path A keeps the old fact next to the new one, as an old binary does.
+                rule_retries += 1
+                code, value = remember_simple(hive, event, event["claim_key"] + RETRY_SUFFIX,
+                                              keep_both=True)
         else:
             code, value = remember_simple(hive, event, event["claim_key"])
+            if is_one_time_refusal(code, value):
+                # A baseline with lifetime support (0.17.0-test.13 and later) refuses a one-time
+                # instruction without an end date; it is recorded once more with its end date.
+                lifetime_retries += 1
+                code, value = remember_simple(hive, event, event["claim_key"], expires=True)
         if code != 0:
             raise RuntimeError(f"path A write {event['event_id']} failed: {value.get('message')}")
         disposition = value["data"]["plan"]["disposition"]
         dispositions[disposition] = dispositions.get(disposition, 0) + 1
         claims[event["event_id"]] = new_claim_id(value)
     request_path.unlink(missing_ok=True)
-    return {"claims": claims, "dispositions": dict(sorted(dispositions.items())),
-            "policy": "20 changed facts under `<key>-v2` via --user-statement, 10 via strict --request supersedes"}
+    result = {"claims": claims, "dispositions": dict(sorted(dispositions.items())),
+              "policy": "20 changed facts under `<key>-v2` via --user-statement, 10 via strict --request supersedes"}
+    if lifetime_retries:
+        result["lifetime_retries"] = lifetime_retries
+    if rule_retries:
+        result["rule_conflict_keep_both"] = rule_retries
+    return result
 
 
 def write_path_b(hive: Hive, events: list[dict], role: str) -> dict:

@@ -214,7 +214,7 @@ pub(super) fn day_before(day: &str) -> String {
     hive_core::workspace::civil_date(days_from_civil(day).unwrap_or(0) - 1)
 }
 
-fn days_from_civil(day: &str) -> Option<i64> {
+pub(super) fn days_from_civil(day: &str) -> Option<i64> {
     let year: i64 = day.get(0..4)?.parse().ok()?;
     let month: i64 = day.get(5..7)?.parse().ok()?;
     let date: i64 = day.get(8..10)?.parse().ok()?;

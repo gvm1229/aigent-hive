@@ -169,6 +169,7 @@ const KNOWLEDGE_OPTIONS: &[&str] = &[
     "--host",
     "--host-memory",
     "--id",
+    "--include-deprecated",
     "--include-untracked",
     "--input",
     "--inventory",

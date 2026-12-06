@@ -227,8 +227,9 @@ export, import, transfer, scan, graph, vector
     hive knowledge retrieve --user-root <dir> --target <current-dir> (--request
         <request.json>|--query <text> [--scope <scope>] [--top-k <1..100>]
         [--byte-budget <bytes>] [--expansions "<term,term>"]) [--mode
-        fts|semantic] [--authorization-id <id> --authorization-token <token>
-        --capabilities <json> --usage <json>] [--output json]
+        fts|semantic] [--include-deprecated yes|no] [--authorization-id <id>
+        --authorization-token <token> --capabilities <json> --usage <json>]
+        [--output json]
     hive knowledge prompt-context --stdin-json
     hive knowledge rule-reminder --stdin-json
     hive knowledge optimize plan --user-root <dir> [--target <dir>] [--as-of
@@ -307,8 +308,9 @@ hive knowledge retrieve
     hive knowledge retrieve --user-root <dir> --target <current-dir> (--request
         <request.json>|--query <text> [--scope <scope>] [--top-k <1..100>]
         [--byte-budget <bytes>] [--expansions "<term,term>"]) [--mode
-        fts|semantic] [--authorization-id <id> --authorization-token <token>
-        --capabilities <json> --usage <json>] [--output json]
+        fts|semantic] [--include-deprecated yes|no] [--authorization-id <id>
+        --authorization-token <token> --capabilities <json> --usage <json>]
+        [--output json]
 
 예시
   hive knowledge retrieve --user-root <user-root> --target . --query build
@@ -630,8 +632,9 @@ Full syntax
     hive knowledge retrieve --user-root <dir> --target <current-dir> (--request
         <request.json>|--query <text> [--scope <scope>] [--top-k <1..100>]
         [--byte-budget <bytes>] [--expansions "<term,term>"]) [--mode
-        fts|semantic] [--authorization-id <id> --authorization-token <token>
-        --capabilities <json> --usage <json>] [--output json]
+        fts|semantic] [--include-deprecated yes|no] [--authorization-id <id>
+        --authorization-token <token> --capabilities <json> --usage <json>]
+        [--output json]
     hive knowledge prompt-context --stdin-json
     hive knowledge rule-reminder --stdin-json
     hive knowledge optimize plan --user-root <dir> [--target <dir>] [--as-of
@@ -710,8 +713,9 @@ Syntax
     hive knowledge retrieve --user-root <dir> --target <current-dir> (--request
         <request.json>|--query <text> [--scope <scope>] [--top-k <1..100>]
         [--byte-budget <bytes>] [--expansions "<term,term>"]) [--mode
-        fts|semantic] [--authorization-id <id> --authorization-token <token>
-        --capabilities <json> --usage <json>] [--output json]
+        fts|semantic] [--include-deprecated yes|no] [--authorization-id <id>
+        --authorization-token <token> --capabilities <json> --usage <json>]
+        [--output json]
 
 Example
   hive knowledge retrieve --user-root <user-root> --target . --query build

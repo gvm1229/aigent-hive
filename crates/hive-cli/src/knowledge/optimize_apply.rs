@@ -1,8 +1,10 @@
 //! `hive knowledge optimize apply | adopt | restore` (OV170-076 S9).
 //!
 //! `apply` recomputes the plan with the same options and refuses when its digest differs from
-//! the one the caller reviewed. `safe` findings (an exact duplicate with the same labels, an
-//! ended temporary instruction) are applied at once. Reviewed decisions never touch the store:
+//! the one the caller reviewed. `safe` findings are applied at once: an exact duplicate with the
+//! same labels is deprecated, and an ended temporary instruction is deleted after the full
+//! backup, without a tombstone (S10). Restore records, drafts and full backups past their
+//! retention period are removed in the same run. Reviewed decisions never touch the store:
 //! they become a draft copy that `adopt` commits after the user approves it (decision 7), so
 //! retrieval keeps using the original until then. Every commit writes a restore record first,
 //! and `restore` returns the exact original claim bytes. Pinned claims are protected: no plan or
@@ -141,7 +143,11 @@ fn short_id(label: &str, parts: &impl Serialize) -> Result<String, WikiError> {
         .collect())
 }
 
-fn write_json(path: &Path, value: &impl Serialize, label: &str) -> Result<(), WikiError> {
+pub(super) fn write_json(
+    path: &Path,
+    value: &impl Serialize,
+    label: &str,
+) -> Result<(), WikiError> {
     let parent = path
         .parent()
         .ok_or_else(|| WikiError::Io(format!("{label} has no parent")))?;
@@ -309,11 +315,12 @@ fn restore_command(operation_id: &str) -> String {
     format!("hive knowledge optimize restore --user-root <user-root> --operation {operation_id} --confirm-optimize-restore yes --output json")
 }
 
-/// Safe changes of the plan: exact duplicates with the same labels and ended temporary
-/// instructions. Pinned claims are skipped.
+/// Safe changes of the plan: exact duplicates with the same labels. Pinned claims are skipped.
+/// Ended temporary instructions are deleted instead (see [`ended_claims`]).
 fn safe_pairs(
     plan: &hive_wiki::optimize::OptimizePlan,
     by_id: &BTreeMap<&str, &CanonicalClaim>,
+    deleted: &BTreeSet<String>,
 ) -> Vec<(CanonicalClaim, CanonicalClaim)> {
     let mut pairs = Vec::new();
     let mut seen = BTreeSet::new();
@@ -323,20 +330,18 @@ fn safe_pairs(
         .filter(|finding| finding.grade == Grade::Safe)
     {
         let targets: Vec<(&str, Option<&str>)> = match finding.kind.as_str() {
+            // A group whose kept claim is deleted as an ended instruction is deleted, not
+            // deprecated; no deprecation may point at a deleted claim (193-1).
+            "exact-duplicate" if deleted.contains(&finding.claim_ids[0]) => Vec::new(),
             "exact-duplicate" => finding.claim_ids[1..]
                 .iter()
                 .map(|id| (id.as_str(), Some(finding.claim_ids[0].as_str())))
-                .collect(),
-            "ended-temporary" => finding
-                .claim_ids
-                .iter()
-                .map(|id| (id.as_str(), None))
                 .collect(),
             _ => Vec::new(),
         };
         for (id, kept) in targets {
             let Some(claim) = by_id.get(id) else { continue };
-            if is_pinned(claim) || !seen.insert(id.to_owned()) {
+            if is_pinned(claim) || deleted.contains(id) || !seen.insert(id.to_owned()) {
                 continue;
             }
             let reason = match kept {
@@ -347,6 +352,110 @@ fn safe_pairs(
         }
     }
     pairs
+}
+
+/// Ended temporary instructions of the plan, deleted after a full backup (S10, decision 6-1).
+/// Pinned claims are protected and stay.
+fn ended_claims(
+    plan: &hive_wiki::optimize::OptimizePlan,
+    by_id: &BTreeMap<&str, &CanonicalClaim>,
+) -> Vec<CanonicalClaim> {
+    let mut seen = BTreeSet::new();
+    plan.findings
+        .iter()
+        .filter(|finding| finding.grade == Grade::Safe && finding.kind == "ended-temporary")
+        .flat_map(|finding| finding.claim_ids.iter())
+        .filter_map(|id| by_id.get(id.as_str()).copied())
+        .filter(|claim| !is_pinned(claim) && seen.insert(claim.claim_id.clone()))
+        .cloned()
+        .collect()
+}
+
+/// Days a restore record, an adopted or unused draft, or a full optimization backup is kept.
+const RETENTION_DAYS: i64 = 90;
+/// Full optimization backups always kept, however old.
+const KEPT_BACKUPS: usize = 3;
+
+fn older_than(path: &Path, days: i64) -> bool {
+    let Ok(modified) = fs::metadata(path).and_then(|metadata| metadata.modified()) else {
+        return false;
+    };
+    let Ok(age) = std::time::SystemTime::now().duration_since(modified) else {
+        return false;
+    };
+    i64::try_from(age.as_secs() / 86_400).unwrap_or(i64::MAX) > days
+}
+
+/// Whether a folder name is a full optimization backup: `YYYY-MM-DD-knowledge-optimize-<id>`.
+fn is_optimize_backup(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    bytes.len() > 29
+        && bytes[..10].iter().enumerate().all(|(index, byte)| {
+            if index == 4 || index == 7 {
+                *byte == b'-'
+            } else {
+                byte.is_ascii_digit()
+            }
+        })
+        && name[10..].starts_with("-knowledge-optimize-")
+}
+
+/// Remove restore records and drafts past the retention period, and full optimization backups
+/// past it except the newest few (S10). Returns the removed paths, relative to the user root.
+fn prune_old_records(user_root: &Path, today: &str) -> Vec<String> {
+    let mut removed = Vec::new();
+    for relative in [RESTORE_RELATIVE, DRAFT_RELATIVE] {
+        let Ok(entries) = fs::read_dir(user_root.join(relative)) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let is_record = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| {
+                    Path::new(name)
+                        .extension()
+                        .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+                });
+            if is_record
+                && path.is_file()
+                && older_than(&path, RETENTION_DAYS)
+                && fs::remove_file(&path).is_ok()
+            {
+                removed.push(format!(
+                    "{relative}/{}",
+                    entry.file_name().to_string_lossy()
+                ));
+            }
+        }
+    }
+    let backups = user_root.join(FULL_BACKUP_RELATIVE);
+    if let Ok(entries) = fs::read_dir(&backups) {
+        let mut folders = entries
+            .flatten()
+            .filter(|entry| {
+                entry.file_name().to_str().is_some_and(is_optimize_backup) && entry.path().is_dir()
+            })
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        // Names start with the date, so the newest sort last.
+        folders.sort();
+        let keep_from = folders.len().saturating_sub(KEPT_BACKUPS);
+        let today = super::lifetime::days_from_civil(today);
+        for name in &folders[..keep_from] {
+            let path = backups.join(name);
+            // The folder name starts with the day it was made.
+            let made = name.get(..10).and_then(super::lifetime::days_from_civil);
+            let old =
+                matches!((today, made), (Some(today), Some(made)) if today - made > RETENTION_DAYS);
+            if old && fs::remove_dir_all(&path).is_ok() {
+                removed.push(format!("{FULL_BACKUP_RELATIVE}/{name}"));
+            }
+        }
+    }
+    removed.sort();
+    removed
 }
 
 #[allow(clippy::too_many_lines)]
@@ -511,10 +620,16 @@ pub(super) fn apply(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
         .iter()
         .map(|claim| (claim.claim_id.as_str(), claim))
         .collect::<BTreeMap<_, _>>();
-    let safe = safe_pairs(&computed.plan, &by_id);
+    let ended = ended_claims(&computed.plan, &by_id);
+    let deleted_ids = ended
+        .iter()
+        .map(|claim| claim.claim_id.clone())
+        .collect::<BTreeSet<_>>();
+    let safe = safe_pairs(&computed.plan, &by_id, &deleted_ids);
     let taken = safe
         .iter()
         .map(|(original, _)| original.claim_id.clone())
+        .chain(ended.iter().map(|claim| claim.claim_id.clone()))
         .chain(safe.iter().filter_map(|(_, applied)| {
             applied
                 .lifetime
@@ -528,7 +643,7 @@ pub(super) fn apply(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
         .as_ref()
         .map(|review| review_pairs(review, &computed.plan, &by_id, &taken))
         .transpose()?;
-    if safe.len() > MAX_CHANGES {
+    if safe.len() > MAX_CHANGES || ended.len() > MAX_CHANGES {
         return Err(WikiError::InvalidInput(format!(
             "more than {MAX_CHANGES} safe changes; apply them in smaller plans"
         )));
@@ -537,9 +652,11 @@ pub(super) fn apply(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
     let mut changed_paths = Vec::new();
     let mut manifest = computed.digest.clone();
     let mut safe_report = json!({"applied": 0});
+    let mut taken_backup = None;
     if !safe.is_empty() {
         let (operation_id, changed, digest, backup) =
             commit_with_record(store, user_root, "optimize-safe-v1", &safe)?;
+        taken_backup = Some(backup.clone());
         changed_paths.extend(changed);
         manifest = digest;
         safe_report = json!({
@@ -550,6 +667,39 @@ pub(super) fn apply(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
             "backup": backup,
         });
     }
+    let mut deleted_report = json!({"deleted": 0});
+    if !ended.is_empty() {
+        let operation_id = short_id(
+            "optimize-delete-v1",
+            &ended
+                .iter()
+                .map(|claim| (&claim.claim_id, &claim.digest))
+                .collect::<Vec<_>>(),
+        )?;
+        // The backup made before the safe changes already holds these files.
+        let backup = match taken_backup {
+            Some(backup) => backup,
+            None => full_backup(user_root, &operation_id)?,
+        };
+        let committed = store.delete_ended_claims(&ended)?;
+        changed_paths.extend(committed.changed_paths);
+        changed_paths.push(backup.clone());
+        manifest = committed.manifest_digest;
+        // Only the key and the end date are reported; no tombstone claim is written.
+        deleted_report = json!({
+            "deleted": ended.len(),
+            "claims": ended.iter().map(|claim| json!({
+                "claim_key": claim.claim_key,
+                "expires_at": claim.lifetime.as_ref().and_then(|lifetime| lifetime.expires_at.clone()),
+            })).collect::<Vec<_>>(),
+            "backup": backup,
+            "undo": "deleted files have no restore record; copy them back from the backup folder",
+        });
+    }
+    // Always rewritten, so a list lost by a transfer or a restore from backup comes back.
+    super::retired::refresh_from_store(store, user_root);
+    let pruned = prune_old_records(user_root, &super::lifetime::today());
+    changed_paths.extend(pruned.iter().cloned());
     let mut draft_report = Value::Null;
     if let Some((decisions, pairs)) = reviewed {
         let draft_id = short_id(
@@ -609,7 +759,7 @@ pub(super) fn apply(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
         changed_paths,
         ".hive/knowledge",
         &manifest,
-        json!({"safe": safe_report, "draft": draft_report}),
+        json!({"safe": safe_report, "ended": deleted_report, "pruned": pruned, "draft": draft_report}),
     ))
 }
 
@@ -691,6 +841,7 @@ pub(super) fn adopt(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
     fs::rename(&path, &adopted)
         .map_err(|error| WikiError::Io(format!("cannot retire optimize draft: {error}")))?;
     changed.push(format!("{DRAFT_RELATIVE}/{draft_id}.adopted.json"));
+    super::retired::refresh_from_store(&store, &user_root);
     Ok(success(
         "AdoptKnowledgeOptimization",
         "hive.knowledge-optimize-adopted",
@@ -754,6 +905,7 @@ pub(super) fn restore(arguments: &[String]) -> Result<KnowledgeResult, WikiError
         }
     }
     let committed = store.replace_active_claims(&pairs)?;
+    super::retired::refresh_from_store(&store, &user_root);
     if drifted.is_empty() {
         fs::rename(&record_path, record_path.with_extension("restored.json")).map_err(|error| {
             WikiError::Io(format!("cannot retire optimize restore record: {error}"))
@@ -788,4 +940,58 @@ pub(super) fn restore(arguments: &[String]) -> Result<KnowledgeResult, WikiError
         &committed.manifest_digest,
         json!({"operation_id": operation, "restored": pairs.len(), "skipped_changed": drifted}),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{prune_old_records, DRAFT_RELATIVE, FULL_BACKUP_RELATIVE, RESTORE_RELATIVE};
+    use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn old_records_and_backups_are_pruned_but_the_newest_backups_stay() {
+        let root = tempfile::tempdir().expect("root");
+        let old = SystemTime::now() - Duration::from_hours(100 * 24);
+        for relative in [RESTORE_RELATIVE, DRAFT_RELATIVE] {
+            let folder = root.path().join(relative);
+            std::fs::create_dir_all(&folder).expect("folder");
+            for (name, aged) in [("old.json", true), ("new.json", false), ("old.txt", true)] {
+                let path = folder.join(name);
+                std::fs::write(&path, b"{}").expect("write");
+                if aged {
+                    std::fs::File::options()
+                        .write(true)
+                        .open(&path)
+                        .and_then(|file| file.set_modified(old))
+                        .expect("age");
+                }
+            }
+        }
+        let backups = root.path().join(FULL_BACKUP_RELATIVE);
+        let names = [
+            "2026-01-01-knowledge-optimize-a",
+            "2026-01-02-knowledge-optimize-b",
+            "2026-01-03-knowledge-optimize-c",
+            "2026-01-04-knowledge-optimize-d",
+            "2026-12-06-knowledge-optimize-e",
+            "2026-01-01-other-backup",
+            "old-knowledge-optimize-copy",
+        ];
+        for name in names {
+            std::fs::create_dir_all(backups.join(name)).expect("backup");
+        }
+        let removed = prune_old_records(root.path(), "2026-12-07");
+        assert_eq!(
+            removed,
+            [
+                format!("{RESTORE_RELATIVE}/old.json"),
+                format!("{DRAFT_RELATIVE}/old.json"),
+                format!("{FULL_BACKUP_RELATIVE}/2026-01-01-knowledge-optimize-a"),
+                format!("{FULL_BACKUP_RELATIVE}/2026-01-02-knowledge-optimize-b"),
+            ]
+        );
+        for kept in &names[2..] {
+            assert!(backups.join(kept).is_dir(), "{kept}");
+        }
+        assert!(root.path().join(RESTORE_RELATIVE).join("old.txt").is_file());
+    }
 }
