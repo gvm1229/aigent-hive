@@ -1006,6 +1006,63 @@ impl RagStore {
         self.commit_canonical_writes_locked(writes.into_iter().collect())
     }
 
+    /// Delete claim files whose current canonical value is exactly known (OV170-076 S10).
+    ///
+    /// Only ended temporary instructions are deleted; the caller decides which ones and makes
+    /// the full backup first. No tombstone claim is written. Any stale claim deletes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a stale or missing claim, a claim without an end date, a dirty
+    /// store, failed publication, or failed rollback.
+    pub fn delete_ended_claims(
+        &self,
+        expected: &[CanonicalClaim],
+    ) -> Result<StoreCommit, WikiError> {
+        let _lock = crate::CapabilityKnowledgeLock::acquire(&self.root)?;
+        self.reject_dirty_mutation()?;
+        if expected.is_empty() {
+            return self.current_commit();
+        }
+        let registry = self.load_registry()?;
+        let current = self
+            .load_claims(&registry)?
+            .into_iter()
+            .map(|claim| (claim.claim_id.clone(), claim))
+            .collect::<BTreeMap<_, _>>();
+        let mut writes = BTreeMap::new();
+        for claim in expected {
+            let stored = current.get(&claim.claim_id).ok_or_else(|| {
+                WikiError::Conflict(format!("claim `{}` no longer exists", claim.claim_id))
+            })?;
+            if stored != claim {
+                return Err(WikiError::Conflict(format!(
+                    "claim `{}` changed after review",
+                    claim.claim_id
+                )));
+            }
+            if claim
+                .lifetime
+                .as_ref()
+                .and_then(|lifetime| lifetime.expires_at.as_ref())
+                .is_none()
+            {
+                return Err(WikiError::InvalidInput(format!(
+                    "claim `{}` has no end date and cannot be deleted",
+                    claim.claim_id
+                )));
+            }
+            let path = PathBuf::from(claim_locator(&claim.collection_id, &claim.claim_id));
+            if writes.insert(path, Vec::new()).is_some() {
+                return Err(WikiError::InvalidInput(format!(
+                    "claim `{}` is deleted more than once",
+                    claim.claim_id
+                )));
+            }
+        }
+        self.commit_canonical_writes_locked(writes.into_iter().collect())
+    }
+
     /// Persist the complete agent-reviewed scan claim set without mutating the scanned root.
     ///
     /// Active scan-owned claims absent from the new set are source-invalidated and removed
@@ -2992,6 +3049,7 @@ impl RagStore {
         self.commit_scoped_canonical_writes_locked(writes, None)
     }
 
+    #[allow(clippy::too_many_lines)]
     fn commit_scoped_canonical_writes_locked(
         &self,
         mut writes: Vec<(PathBuf, Vec<u8>)>,
@@ -3027,7 +3085,13 @@ impl RagStore {
             }
             let mut changed = Vec::new();
             for (index, (path, bytes)) in writes.iter().enumerate() {
-                if snapshots[index + 1].install_staged(&self.root, bytes)? {
+                // An empty write deletes the file, the same rule as the dirty journal.
+                let landed = if bytes.is_empty() {
+                    snapshots[index + 1].remove(&self.root)?
+                } else {
+                    snapshots[index + 1].install_staged(&self.root, bytes)?
+                };
+                if landed {
                     changed.push(path_to_locator(path));
                 }
             }

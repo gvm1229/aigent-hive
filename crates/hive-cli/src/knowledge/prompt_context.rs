@@ -84,6 +84,8 @@ pub(super) fn prompt_context(input: &str, user_root: &Path) -> Option<String> {
         serde_json::to_value(store.checked_retrieve_with_policy(&request, policy).ok()?).ok()?;
     // OV170-076 S7: ended or review-due facts stay out of the automatic context.
     super::lifetime::apply_to_hits(user_root, &mut result, true);
+    // OV170-076 S10: the memory a hit replaced goes with it as one "now wrong" line.
+    super::retired::annotate_hits(user_root, &mut result);
     let hits = result["hits"].as_array()?;
     if hits.is_empty() {
         return None;
@@ -102,6 +104,9 @@ pub(super) fn prompt_context(input: &str, user_root: &Path) -> Option<String> {
         let body = hit["text"].as_str().unwrap_or_default().replace('\n', " ");
         let locator = hit["locator"].as_str().unwrap_or_default();
         let _ = writeln!(text, "- [{kind}] {} ({locator})", body.trim());
+        if let Some(line) = super::retired::note_line(hit) {
+            let _ = writeln!(text, "  - {line}");
+        }
     }
     Some(
         serde_json::json!({

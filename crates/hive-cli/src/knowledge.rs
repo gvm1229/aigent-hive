@@ -6,6 +6,7 @@ mod lifetime;
 mod optimize;
 mod optimize_apply;
 mod prompt_context;
+mod retired;
 mod retrieve;
 mod rule_reminder;
 mod subjects;
@@ -86,7 +87,7 @@ USAGE:
     hive knowledge delete --target <dir> --page-id <id> --reason <text> [--replacement <locator>] --timestamp <RFC3339> [--user-root <dir>] [--output json]
     hive knowledge suppress --target <dir> --fingerprint <sha256:...> --source-locator <locator> --reason <text> [--replacement <locator>] --timestamp <RFC3339> [--user-root <dir>] [--output json]
     hive knowledge remember --user-root <dir> (--request <request.json>|--user-statement <normalized-fact> --claim-key <stable-key> [--kind project-profile|decision|convention|preference|workflow] [--subject <area/topic>]|--batch <facts.json>) [--review-after <YYYY-MM-DD>] [--expires-at <YYYY-MM-DD>] [--alias <a,b,c>] [--pin yes|no] [--rule-conflict replace|merge|keep-both|cancel[:<claim-key>][,...]] [--output json]
-    hive knowledge retrieve --user-root <dir> --target <current-dir> (--request <request.json>|--query <text> [--scope <scope>] [--top-k <1..100>] [--byte-budget <bytes>] [--expansions \"<term,term>\"]) [--mode fts|semantic] [--authorization-id <id> --authorization-token <token> --capabilities <json> --usage <json>] [--output json]
+    hive knowledge retrieve --user-root <dir> --target <current-dir> (--request <request.json>|--query <text> [--scope <scope>] [--top-k <1..100>] [--byte-budget <bytes>] [--expansions \"<term,term>\"]) [--mode fts|semantic] [--include-deprecated yes|no] [--authorization-id <id> --authorization-token <token> --capabilities <json> --usage <json>] [--output json]
     hive knowledge prompt-context --stdin-json
     hive knowledge rule-reminder --stdin-json
     hive knowledge optimize plan --user-root <dir> [--target <dir>] [--as-of <YYYY-MM-DD>] [--rules yes [--host-memory <dir>] [--current-version <x.y.z>]] [--output json]   (dates before the day before --as-of count as passed)
@@ -6840,6 +6841,18 @@ mod tests {
             "release/freeze",
             &["--expires-at", "2026-12-01", "--pin", "yes"],
         );
+        remember(
+            "Run cargo fmt before every commit.",
+            "fmt-a",
+            "tools/format",
+            &[],
+        );
+        remember(
+            "run cargo fmt before every commit",
+            "fmt-b",
+            "tools/format",
+            &[],
+        );
         let snapshot = |root: &Path| {
             RagStore::open(root)
                 .expect("store")
@@ -6900,16 +6913,44 @@ mod tests {
         .expect("apply")
         .data
         .expect("data");
+        assert_eq!(applied["safe"]["applied"], 1, "the exact duplicate");
         assert_eq!(
-            applied["safe"]["applied"], 1,
+            applied["ended"]["deleted"], 1,
             "only the unpinned ended instruction"
         );
+        assert_eq!(applied["ended"]["claims"][0]["claim_key"], "bucket");
+        assert_eq!(applied["ended"]["claims"][0]["expires_at"], "2026-12-01");
         let after_apply = snapshot(root);
-        assert!(hive_wiki::rag::is_retired(&by_key(&after_apply, "bucket")));
+        assert!(
+            !after_apply.iter().any(|claim| claim.claim_key == "bucket"),
+            "an ended temporary instruction is deleted"
+        );
+        let ended_backup = applied["ended"]["backup"].as_str().expect("backup");
+        assert_eq!(
+            Some(ended_backup),
+            applied["safe"]["backup"].as_str(),
+            "one full backup made before any change serves both steps"
+        );
+        let bucket = by_key(&before, "bucket");
+        assert!(
+            root.join(ended_backup)
+                .join(bucket.locator.trim_start_matches(".hive/knowledge/"))
+                .is_file(),
+            "the deleted file is in the backup"
+        );
         assert!(
             !hive_wiki::rag::is_retired(&by_key(&after_apply, "freeze")),
             "a pinned claim is protected"
         );
+        let duplicate_id = applied["safe"]["claim_ids"][0]
+            .as_str()
+            .expect("duplicate id")
+            .to_owned();
+        let duplicate = after_apply
+            .iter()
+            .find(|claim| claim.claim_id == duplicate_id)
+            .expect("duplicate stays as a file");
+        assert!(hive_wiki::rag::is_retired(duplicate));
         assert_eq!(
             by_key(&after_apply, "font-a"),
             font_a,
@@ -6917,8 +6958,8 @@ mod tests {
         );
         assert_eq!(
             after_apply.len(),
-            before.len(),
-            "deprecation creates no new claim"
+            before.len() - 1,
+            "deprecation creates no new claim and deletion writes no tombstone"
         );
         // Returned or folded into a near duplicate: either way the claim takes part in retrieval.
         let seen_ids = |claim_id: &str| {
@@ -7009,6 +7050,72 @@ mod tests {
             !seen_ids(&font_a.claim_id),
             "deprecated facts are neither returned nor folded"
         );
+        // S10: the replacing claim carries the replaced memory as one "now wrong" note.
+        let lookup = |extra: &[&str]| {
+            let mut arguments = vec![
+                "--user-root".to_owned(),
+                root.to_string_lossy().into_owned(),
+                "--target".to_owned(),
+                target.to_string_lossy().into_owned(),
+                "--scope".to_owned(),
+                "auto".to_owned(),
+                "--query".to_owned(),
+                "pretendard korean text".to_owned(),
+            ];
+            arguments.extend(extra.iter().map(|value| (*value).to_owned()));
+            run_retrieve(&arguments)
+                .expect("retrieve")
+                .data
+                .expect("data")
+        };
+        let noted = lookup(&[]);
+        let font_hit = noted["hits"]
+            .as_array()
+            .and_then(|hits| {
+                hits.iter()
+                    .find(|hit| hit["item_id"] == font_b.claim_id.as_str())
+            })
+            .expect("replacing claim hit");
+        assert_eq!(
+            font_hit["deprecated_note"]["claim_id"],
+            font_a.claim_id.as_str()
+        );
+        assert_eq!(font_hit["deprecated_note"]["replaced"], true);
+        assert_eq!(
+            font_hit["deprecated_note"]["fact"],
+            font_a.normalized_fact.as_str()
+        );
+        assert!(noted.get("deprecated").is_none(), "the full list is opt-in");
+        let listed = lookup(&["--include-deprecated", "yes"]);
+        let listed_ids = listed["deprecated"]
+            .as_array()
+            .expect("deprecated list")
+            .iter()
+            .map(|entry| entry["claim_id"].as_str().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>();
+        assert!(listed_ids.contains(&font_a.claim_id), "{listed_ids:?}");
+        assert!(listed_ids.contains(&duplicate_id), "{listed_ids:?}");
+        assert!(run_retrieve(&[
+            "--user-root".to_owned(),
+            root.to_string_lossy().into_owned(),
+            "--target".to_owned(),
+            target.to_string_lossy().into_owned(),
+            "--query".to_owned(),
+            "pretendard".to_owned(),
+            "--include-deprecated".to_owned(),
+            "maybe".to_owned(),
+        ])
+        .is_err());
+        let hook = prompt_context::prompt_context(
+            &json!({"prompt": "pretendard korean text font", "cwd": target}).to_string(),
+            root,
+        )
+        .expect("hook output");
+        assert!(
+            hook.contains("previously (now wrong): use pretendard for korean text")
+                || hook.contains("previously (now wrong): Use Pretendard for Korean text."),
+            "{hook}"
+        );
         let operation = adopted["operation_id"]
             .as_str()
             .expect("operation")
@@ -7032,14 +7139,15 @@ mod tests {
             adopt(&["--confirm-optimize-adopt", "yes"]).is_err(),
             "an adopted draft cannot be adopted twice"
         );
+        let duplicate_key = duplicate.claim_key.clone();
         remember(
-            "Use the staging bucket for uploads until the migration ends.",
-            "bucket",
-            "infra/storage",
+            &duplicate.normalized_fact,
+            &duplicate_key,
+            "tools/format",
             &[],
         );
         assert!(
-            !hive_wiki::rag::is_retired(&by_key(&snapshot(root), "bucket")),
+            !hive_wiki::rag::is_retired(&by_key(&snapshot(root), &duplicate_key)),
             "recording a fact again lifts its deprecation"
         );
         // Restoring the safe step now skips the re-recorded claim and keeps its record.
@@ -7142,6 +7250,46 @@ mod tests {
             assert!(
                 data["hits"].as_array().is_some_and(|hits| !hits.is_empty()),
                 "{scope}: the live claim is still found"
+            );
+        }
+        // S10: once the derived list is written, the same-subject hit carries the retired
+        // memory as one "deprecated" note; it is still never a hit of its own.
+        retired::refresh(
+            root,
+            &store
+                .load_canonical_snapshot(1_000)
+                .expect("snapshot")
+                .claims,
+        );
+        {
+            let data = run_retrieve(&[
+                "--user-root".to_owned(),
+                root.to_string_lossy().into_owned(),
+                "--target".to_owned(),
+                target.to_string_lossy().into_owned(),
+                "--query".to_owned(),
+                "Pretendard Korean body text".to_owned(),
+            ])
+            .expect("retrieve")
+            .data
+            .expect("data");
+            let hits = data["hits"].as_array().expect("hits");
+            assert!(hits
+                .iter()
+                .all(|hit| hit["item_id"] != heading.claim_id.as_str()));
+            let body = hits
+                .iter()
+                .find(|hit| hit["title"] == "font-body")
+                .expect("body hit");
+            assert_eq!(body["deprecated_note"]["replaced"], false);
+            assert_eq!(
+                body["deprecated_note"]["fact"],
+                heading.normalized_fact.as_str()
+            );
+            assert_eq!(body["deprecated_note"]["reason"], "the user retired it");
+            assert_eq!(
+                retired::note_line(body).as_deref(),
+                Some("deprecated: Always use Pretendard Bold for Korean headings. · reason: the user retired it")
             );
         }
         // Subject list and subject advice count only live claims.

@@ -26,8 +26,18 @@ pub(super) fn run_retrieve(arguments: &[String]) -> Result<KnowledgeResult, Wiki
             "--authorization-token",
             "--capabilities",
             "--usage",
+            "--include-deprecated",
         ],
     )?;
+    let include_deprecated = match optional(&options, "--include-deprecated") {
+        None | Some("no") => false,
+        Some("yes") => true,
+        Some(_) => {
+            return Err(WikiError::InvalidInput(
+                "--include-deprecated takes yes or no".to_owned(),
+            ))
+        }
+    };
     let mode = optional(&options, "--mode").unwrap_or("fts");
     if !["fts", "semantic"].contains(&mode) {
         return Err(WikiError::InvalidInput(
@@ -91,6 +101,19 @@ pub(super) fn run_retrieve(arguments: &[String]) -> Result<KnowledgeResult, Wiki
     };
     // OV170-076 S7: ended temporary instructions never return; review-due facts are marked.
     super::lifetime::apply_to_hits(&user_root, &mut result, false);
+    // OV170-076 S10: a replaced or same-subject deprecated memory goes with its hit as one line.
+    super::retired::annotate_hits(&user_root, &mut result);
+    if include_deprecated {
+        let mut collections = BTreeSet::from([USER_ROOT_COLLECTION_ID.to_owned()]);
+        collections.extend(current_collection_id.clone());
+        let claims = store.load_canonical_snapshot(1)?.claims;
+        if let Some(object) = result.as_object_mut() {
+            object.insert(
+                "deprecated".to_owned(),
+                super::retired::list_all(&claims, &collections),
+            );
+        }
+    }
     let digest = result["manifest_digest"]
         .as_str()
         .ok_or_else(|| WikiError::Verification("retrieval manifest is absent".to_owned()))?
