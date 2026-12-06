@@ -10,7 +10,7 @@ tags: [release, test, update]
 aliases: ["장애 주입 범위"]
 sources:
   - "repo:crates/hive-render/src/activation.rs#sha256:33b2d062ff0344069aff6fe9bf682f3fd1f69043903a3a5755649df729d9e18f"
-  - "repo:crates/hive-render/src/lib.rs#sha256:bdc99485c0ed38d9002b6574c02d9f40e5e795102500de9b51c47961c9d58461"
+  - "repo:crates/hive-render/src/lib.rs#sha256:9792cc97243db339cd1c13bd859d8347f752b29aceae81319a71e5a56293ada2"
   - "repo:crates/hive-update/src/transaction.rs#sha256:d8d1fd405b2f31295465e6f0aab57c926d1cb86391654c9a093a39328beee84e"
 links: [test-distribution]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
