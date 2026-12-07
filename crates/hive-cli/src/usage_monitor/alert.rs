@@ -195,6 +195,21 @@ fn cause(reason: &str, korean: bool) -> &'static str {
 }
 
 fn stop_status(notice: &Notice, korean: bool) -> String {
+    // Without desktop control Hive can neither stop nor verify; never claim a stop.
+    if !notice.stop_confirmed && notice.stop_error.as_deref() == Some("desktop-control-unavailable")
+    {
+        return if korean {
+            format!(
+                "데스크톱 제어 연결이 없어 확인·중단 불가. {}에서 작업 상태를 직접 확인해 주세요.",
+                notice.host.name()
+            )
+        } else {
+            format!(
+                "can't verify or stop (desktop control unavailable); check {} manually.",
+                notice.host.name()
+            )
+        };
+    }
     match (notice.stage, notice.stop_confirmed, korean) {
         (_, true, true) => "중단 확인됨".to_owned(),
         (_, true, false) => "stop confirmed".to_owned(),
@@ -460,6 +475,20 @@ pub(super) fn session_line(notice: &UndeliveredNotice, korean: bool) -> (String,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn without_desktop_control_the_notice_asks_for_a_manual_check() {
+        for stage in [Stage::Requested, Stage::Result] {
+            let mut unavailable = notice("sensor-unresponsive", stage, false);
+            unavailable.stop_error = Some("desktop-control-unavailable".to_owned());
+            let english = content(&unavailable, false);
+            assert!(english.contains("can't verify or stop"), "{english}");
+            assert!(english.contains("check Codex manually"), "{english}");
+            assert!(!english.contains("a second notice follows"), "{english}");
+            let korean = content(&unavailable, true);
+            assert!(korean.contains("확인·중단 불가"), "{korean}");
+        }
+    }
 
     fn notice(reason: &str, stage: Stage, stopped: bool) -> Notice {
         Notice {

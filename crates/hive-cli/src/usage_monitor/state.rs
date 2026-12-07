@@ -108,6 +108,12 @@ pub(super) struct MonitorState {
     pub query_elapsed_ms: Option<u64>,
     #[serde(default)]
     pub control_connected: bool,
+    /// When an alert was last raised while the control link was down (one per episode).
+    #[serde(default)]
+    pub unavailable_alerted_at: Option<u64>,
+    /// Wall time of the last detected sleep/freeze resume.
+    #[serde(default)]
+    pub resumed_at: Option<u64>,
     #[serde(default)]
     pub desktop_version: Option<String>,
     #[serde(default)]
@@ -357,7 +363,7 @@ impl MonitorState {
             notification: "pending".to_owned(),
             policy_suppressed: false,
             stop_confirmed: false,
-            stop_error: None,
+            stop_error: (!self.control_connected).then(|| "desktop-control-unavailable".to_owned()),
             targeted_turns: 0,
             confirmed_turns: 0,
             confirmed_stop: None,
@@ -473,8 +479,9 @@ impl MonitorState {
                 self.threshold_receipts.clear();
                 // A reset only needs a stop while a turn may run; with none known there is
                 // nothing to protect and no notice to send (OV170-078).
-                if self.turns_may_be_running() {
+                if self.alert_due(now) {
                     self.halt("usage-reset", now);
+                    self.mark_unavailable_alert(now);
                 }
             }
         }
@@ -496,6 +503,9 @@ impl MonitorState {
         self.baseline = next;
         self.sensor_outage_stopped_at = None;
         self.observation_outage_noticed_at = None;
+        if self.control_connected {
+            self.unavailable_alerted_at = None;
+        }
         self.last_success = Some(now);
         if self
             .observation_watch_started_at
@@ -507,18 +517,37 @@ impl MonitorState {
         Ok(())
     }
 
-    /// `active_turns` is refreshed only while the app control link is up; when the link is
-    /// down or not yet known the last value is stale (0 at monitor start), so an unknown turn
-    /// count is treated as possibly running and alerts once (OV170-078 review).
-    fn turns_may_be_running(&self) -> bool {
-        !self.control_connected || self.active_turns > 0
+    /// Whether a reset or blind-sensor alert is due (OV170-078).
+    ///
+    /// `active_turns` is refreshed only while the app control link is up, so with the link down
+    /// the turn count is unknown and may be running. Hive can then neither verify nor stop, so
+    /// it sends one "check manually" alert per continuous unavailable episode: again only after
+    /// a healthy observation with control reconnected, or on a new UTC day. With control up,
+    /// an alert needs a running turn.
+    fn alert_due(&self, at: u64) -> bool {
+        if !self.control_connected {
+            return self
+                .unavailable_alerted_at
+                .is_none_or(|sent| sent / 86_400 != at / 86_400);
+        }
+        self.active_turns > 0
     }
 
-    /// A blind sensor matters only while a turn runs. With no running turn there is
-    /// nothing to protect, and a sensor incident that stopped nothing is not repeated
-    /// for a while (OV170-078).
+    fn mark_unavailable_alert(&mut self, at: u64) {
+        if !self.control_connected {
+            self.unavailable_alerted_at = Some(at);
+        }
+    }
+
+    /// A blind sensor matters only while a turn may run. Sensor timeouts right after a
+    /// sleep/wake are the host waking up, not an outage, and a sensor incident that stopped
+    /// nothing is not repeated for a while (OV170-078).
     fn sensor_alert_due(&self, at: u64) -> bool {
-        self.turns_may_be_running()
+        let waking = self
+            .resumed_at
+            .is_some_and(|resumed| at < resumed.saturating_add(RESUME_GRACE_SECONDS));
+        !waking
+            && self.alert_due(at)
             && !self.incident.as_ref().is_some_and(|incident| {
                 incident.reason == "sensor-unresponsive"
                     && incident.targeted_turns == 0
@@ -528,6 +557,7 @@ impl MonitorState {
 
     /// Forget the pause after a sleep or freeze so the next gap starts now.
     pub fn rearm_after_stall(&mut self, at: u64, uptime: Option<u64>) {
+        self.resumed_at = Some(at);
         self.observation_watch_started_at = Some(at);
         if uptime.is_some() {
             self.watch_started_uptime_ms = uptime;
@@ -537,6 +567,7 @@ impl MonitorState {
     pub fn observation_blind(&mut self, at: u64) {
         if self.sensor_outage_stopped_at.is_none() && self.sensor_alert_due(at) {
             self.halt("sensor-unresponsive", at);
+            self.mark_unavailable_alert(at);
             self.sensor_outage_stopped_at = Some(at);
         }
     }
@@ -547,6 +578,7 @@ impl MonitorState {
             && self.sensor_alert_due(at)
         {
             self.halt("sensor-unresponsive", at);
+            self.mark_unavailable_alert(at);
             self.observation_outage_noticed_at = Some(at);
             self.suppress_pending();
         }
@@ -667,6 +699,7 @@ mod tests {
     fn expired_balance_increase_is_not_a_refill_but_next_fresh_increase_is() {
         let mut state = MonitorState::new();
         state.active_turns = 1;
+        state.control_connected = true;
         state.observe(&sample(30.0, 100, 500), 100).unwrap();
         state.observe(&sample(60.0, 161, 500), 161).unwrap();
         assert!(state.incident.is_none());
@@ -808,6 +841,7 @@ mod tests {
     fn countdown_rounding_is_fresh_but_cannot_drift_the_period_anchor() {
         let mut state = MonitorState::new();
         state.active_turns = 1;
+        state.control_connected = true;
         state.observe(&sample(80.0, 100, 200), 100).unwrap();
         for (measured, reset) in [(115, 199), (130, 201), (145, 198)] {
             state
@@ -825,6 +859,7 @@ mod tests {
     fn refill_history_does_not_latch_and_a_new_refill_creates_a_new_event() {
         let mut s = MonitorState::new();
         s.active_turns = 1;
+        s.control_connected = true;
         s.observe(&sample(1.0, 100, 200), 100).unwrap();
         assert!(s.incident.is_none());
         s.observe(&sample(99.0, 115, 300), 115).unwrap();
@@ -856,6 +891,7 @@ mod tests {
     fn rollover_detects_reset_even_when_new_quota_already_spent() {
         let mut s = MonitorState::new();
         s.active_turns = 1;
+        s.control_connected = true;
         s.observe(&sample(80.0, 100, 110), 100).unwrap();
         s.observe(&sample(70.0, 115, 300), 115).unwrap();
         assert!(s.incident.is_some());
@@ -909,33 +945,66 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_turn_count_alerts_once_while_control_is_disconnected() {
-        // Control link down: the stored 0 is stale, so the blind sensor still alerts once.
+    fn hours_without_control_plus_a_wake_and_three_sensor_timeouts_alert_once() {
+        // This PC (OV170-078 review): desktop control unavailable for hours, stale turns 0.
         let mut s = MonitorState::new();
         assert!(!s.control_connected);
         s.active_turns = 0;
-        s.observation_blind(160);
-        let first = s.incident.clone().expect("alert while turns are unknown");
-        s.observation_blind(170);
+        let day = 1_796_601_600; // 2026-12-07 00:00 UTC
+        s.observation_blind(day + 100);
+        let first = s
+            .incident
+            .clone()
+            .expect("one alert while turns are unknown");
         assert_eq!(
-            s.incident.as_ref().map(|i| i.detected_at),
-            Some(first.detected_at)
+            first.stop_error.as_deref(),
+            Some("desktop-control-unavailable")
         );
-        // The same holds for a usage reset.
-        let mut reset = MonitorState::new();
-        reset.observe(&sample(30.0, 100, 500), 100).unwrap();
-        reset.observe(&sample(60.0, 161, 500), 161).unwrap();
-        reset.observe(&sample(70.0, 176, 500), 176).unwrap();
-        assert!(
-            reset.incident.is_some(),
-            "reset alerts while turns are unknown"
+        // The sensor recovers without control, then the computer sleeps and wakes.
+        s.observe(&sample(70.0, day + 200, 1_796_691_600), day + 200)
+            .unwrap();
+        s.rearm_after_stall(day + 7_200, None);
+        // Timeouts inside the wake grace are ignored, later ones belong to the same episode.
+        s.observation_blind(day + 7_230);
+        s.observation_warning(day + 7_300);
+        s.sensor_outage_stopped_at = None;
+        s.observation_blind(day + 7_200 + RESUME_GRACE_SECONDS + 3_600);
+        assert_eq!(
+            s.incident.as_ref().map(|i| i.digest.clone()),
+            Some(first.digest.clone())
         );
+        assert_eq!(s.generation, 1, "exactly one alert");
+        // A usage reset in the same episode does not add a second alert.
+        s.observe(&sample(95.0, day + 9_000, 1_796_691_600), day + 9_000)
+            .unwrap();
+        assert_eq!(s.generation, 1);
+        // A new UTC day starts a new episode.
+        s.sensor_outage_stopped_at = None;
+        s.observation_blind(day + 86_400 + 100);
+        assert_eq!(s.generation, 2);
+    }
+
+    #[test]
+    fn reconnecting_with_a_healthy_observation_rearms_the_unavailable_alert() {
+        let mut s = MonitorState::new();
+        s.observation_blind(160);
+        assert_eq!(s.unavailable_alerted_at, Some(160));
+        s.observe(&sample(70.0, 200, 900), 200).unwrap();
+        assert_eq!(
+            s.unavailable_alerted_at,
+            Some(160),
+            "recovery without control keeps it"
+        );
+        s.control_connected = true;
+        s.observe(&sample(70.0, 215, 900), 215).unwrap();
+        assert_eq!(s.unavailable_alerted_at, None);
     }
 
     #[test]
     fn a_sensor_incident_that_stopped_nothing_is_sent_once() {
         let mut s = MonitorState::new();
         s.active_turns = 1;
+        s.control_connected = true;
         s.observation_blind(160);
         let digest = s.incident.as_ref().unwrap().digest.clone();
         // The stop could not run: zero targeted turns. The sensor then flaps.
@@ -982,6 +1051,7 @@ mod tests {
     fn continuous_sensor_outage_stops_once_until_fresh_recovery() {
         let mut s = MonitorState::new();
         s.active_turns = 1;
+        s.control_connected = true;
         s.observation_blind(160);
         let digest = s.incident.as_ref().unwrap().digest.clone();
         let saved = serde_json::to_vec(&s).unwrap();

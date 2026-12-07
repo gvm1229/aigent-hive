@@ -155,6 +155,7 @@ mod tests {
             let account = sha256_digest(b"isolated-account");
             let mut state = super::super::MonitorState::new();
             state.active_turns = 1;
+            state.control_connected = true;
             let mut sample = UsageSnapshot {
                 schema_version: 1,
                 sensor_id: "codex-app-server".into(),

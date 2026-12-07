@@ -1409,6 +1409,7 @@ mod tests {
         state.watch_started_uptime_ms = Some(90_000);
         state.last_success_uptime_ms = Some(100_000);
         state.active_turns = 1;
+        state.control_connected = true;
         state.observation_blind(101);
         // This earlier incident stopped a turn, so a later outage is not a repeat of it.
         state.incident.as_mut().unwrap().targeted_turns = 1;
