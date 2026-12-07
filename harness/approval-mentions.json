@@ -271,6 +271,14 @@
       "text": "For an explicitly selected source or a source created by the authorized task, read [source ingest](references/ingest.md). Ordinary turn capture does not load that procedure."
     },
     {
+      "path": "harness/skills/knowledge-capture/SKILL.md",
+      "text": "When the user asks to move a host's own memory into Hive, or before turning host memory off,"
+    },
+    {
+      "path": "harness/skills/knowledge-capture/SKILL.md",
+      "text": "propose the memos worth keeping as atomic facts, and ask once, as a choice question, which to"
+    },
+    {
       "path": "harness/skills/knowledge-manage/SKILL.md",
       "text": "When the user asks to clean up knowledge now (also with the period `off`), use the same order as"
     },
