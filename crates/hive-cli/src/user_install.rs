@@ -10869,7 +10869,10 @@ mod tests {
     /// Always-read user guidance budget (OV170-076 S14): too many rules get read and ignored.
     /// Largest measured 2026-12-04 after S16/S20: 15,441 bytes (Korean, Claude, two hosts, Wiki on).
     /// The S12 lines (deprecated notes, cleanup notice; 2026-12-07) were cut to fit under it.
-    const MAX_USER_GUIDANCE_BYTES: usize = 17_000;
+    /// Raised to 17,400 for the S14 phase 2 precedence line (about 230 bytes in Korean), the one
+    /// behavior rule the plan requires in the always-read block. Next time a line is added,
+    /// shorten another line instead of raising this budget again.
+    const MAX_USER_GUIDANCE_BYTES: usize = 17_400;
 
     #[test]
     fn user_guidance_stays_within_the_always_read_budget_and_keeps_decision_rules() {
