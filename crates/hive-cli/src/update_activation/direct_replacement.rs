@@ -711,6 +711,33 @@ mod tests {
         assert!(load(&executable, None).unwrap().is_none());
     }
 
+    /// OV170-085 B6 check: a retired image another process still holds stays pending without an
+    /// error, and the next run finishes it once the holder lets go.
+    #[cfg(windows)]
+    #[test]
+    fn a_held_retired_image_stays_pending_and_finishes_after_release() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (temp, executable, record) = fixture();
+        let backup = temp.path().join("bin").join(&record.backup_name);
+        let holder = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&backup)
+            .unwrap();
+        let pending = finish_loaded(load(&executable, None).unwrap(), false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(pending["state"], "after-process-exit");
+        assert!(backup.exists());
+        drop(holder);
+        let finished = finish_loaded(load(&executable, None).unwrap(), false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(finished["state"], "complete");
+        assert!(!backup.exists());
+        assert!(!temp.path().join(RECORD).exists());
+    }
+
     /// Upgrade contract U1 (OV170-090): a pending replacement whose retired image another
     /// process still holds, or a record that cannot be read, never stops `hive update` before
     /// the handoff. The record stays for a later retry.

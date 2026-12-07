@@ -10,7 +10,7 @@ tags: [bootstrap, onboarding, setup]
 aliases: ["User setup"]
 sources:
   - "repo:README.md#sha256:1931d6cd4aa432347e6b08d9caed505ee5a0c684398a08e4f9c710ed514e79d0"
-  - "repo:crates/hive-cli/src/user_setup.rs#sha256:29b993b9da4446c58fd0acf812b73e2e9ef8f3466e338d743fd1dd7452ce9c12"
+  - "repo:crates/hive-cli/src/user_setup.rs#sha256:7bda1601f7afd11c1d616372462815b86d7da7bbb5d7cd2e81dabebba2ca840c"
   - "repo:crates/hive-core/src/preferences.rs#sha256:6ec5ee3711750ed82cd015e412ade49185152bec1831dbcbf077e52f122cce3b"
   - "repo:docs/archive/plans/foundations/native-usage-sensor.md#sha256:231e96967c32029d539eb82f245399e37156a43c2028be8a01a51215a5455807"
   - "repo:docs/archive/plans/foundations/usage-guard-policy.md#sha256:4b99d1f046ff56eeb9102b99dec4e88226ca2cdfa4947bb233c9a5c541a19172"
