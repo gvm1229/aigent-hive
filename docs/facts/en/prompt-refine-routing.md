@@ -9,7 +9,7 @@ summary: "Explicit prompt authoring requires execution approval; ambiguous work 
 tags: [prompt, routing, skill]
 aliases: ["Prompt approval gate"]
 sources:
-  - "repo:crates/hive-cli/src/user_directives.rs#sha256:dd921ac4600d457aa3e82ef965d2c6848a449c4af6f2689c73b5902423a6c1b2"
+  - "repo:crates/hive-cli/src/user_directives.rs#sha256:55f9c057bb781b320b4c53e10055e305231e050a4790ab37e3279d77114afd27"
   - "repo:crates/hive-projection/src/lib.rs#sha256:01111aab85042b1b1e0d86a60347c087834dd449b3c176c3fb40a193b088aa67"
   - "repo:harness/skills/prompt-refine/SKILL.md#sha256:bbd9a76fed57e1276aa94266709d79f656eafebc98e58723c5f8286b979399ed"
 links: [orchestration-ownership, skill-routing]
