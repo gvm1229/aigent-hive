@@ -10,9 +10,9 @@ tags: [agent, completion, regression]
 aliases: ["성급한 작업 종료 방지"]
 sources:
   - "repo:.agents/directives/01-behavior.md#sha256:54f993c4403e7de3612efa12f499bbf1c3a957ee5893875cb0c50204505b1f40"
-  - "repo:AGENTS.md#sha256:6385f5f22634a8e51134d7310f4b5416820ed27f9419a9de206c97be26733861"
-  - "repo:crates/hive-cli/src/user_directives.rs#sha256:55f9c057bb781b320b4c53e10055e305231e050a4790ab37e3279d77114afd27"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:b025c8ec0f7ad2372d6b6fb5449686ba631a8b89e061fd25ee20ed896b9d2995"
+  - "repo:AGENTS.md#sha256:70e732280677a588fee6c8ad4bc691c470345c9f87bd86956e56ed762654abba"
+  - "repo:crates/hive-cli/src/user_directives.rs#sha256:065aec8c612d17267583b0b612b447545aa0d4c5c0449d316ddf7859392197d5"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:e40a9017759beee3030f2d5174e310b9116f73a328a8907ec537873a70a3fd3e"
   - "repo:crates/hive-cli/src/user_setup.rs#sha256:21e9b47fc66c28c638f37920c15d9786981898a446e10635f72729473224679c"
   - "repo:crates/hive-render/src/lib.rs#sha256:fa47d8f3c0de333f8cfc43bf4552b61a9dd77966daf3962bdc8565c263ba59c8"
   - "repo:harness/directives/00-project-harness.md#sha256:209a6b7dcad0a3a26ec8c97ae1c411d0b855df1d84021e4552e24ae9c8cf4371"
