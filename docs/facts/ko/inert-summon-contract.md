@@ -9,7 +9,7 @@ summary: "실행 활성화 없는 서명 Prepare와 호스트 기능 자료의 �
 tags: [orchestration, roster]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/orchestration.rs#sha256:bd252c5454ed7a152bab69ab0f06a1f094ac1c8505ae73d3b7e99000de22a086"
+  - "repo:crates/hive-cli/src/orchestration.rs#sha256:ae7315022399d15a240b624944c6bf52408549fd0cc1b08f362e893b10be5789"
   - "repo:crates/hive-cli/src/summon.rs#sha256:0e89c820eb9c36a936be236abc2bb74bb64340d1465b18527b101a43a6b11250"
   - "repo:crates/hive-core/src/roster.rs#sha256:b1df0ba77c41031d917eecfaff0cf667c418644c9b65dfd2f9c95cb9bc75ecf2"
   - "repo:docs/decisions/ADR-0026-official-cli-extension-points.md#sha256:40bf30a6e861a873f542dbe30e61d96574a955ceafa30c39d3d7891489796634"

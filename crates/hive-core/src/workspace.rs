@@ -451,19 +451,32 @@ pub fn folder_key(folder: &Path) -> String {
 /// Largest Hive source marker read while deciding the workspace rule.
 const MAX_SOURCE_MARKER_BYTES: u64 = 4096;
 
+/// Folders from `start` upward that may hold a project marker or a saved answer.
+///
+/// The home folder itself never counts. When `start` lies inside the home folder the walk
+/// stops at the home folder, so a `.hive/` above it never makes the home folder's subfolders a
+/// project. This also keeps a home folder made inside the real user folder (a test home under
+/// the real temporary folder) from seeing the real `~/.hive/` (OV170-091).
+fn folders_below_home<'a>(start: &'a Path, home: &'a Path) -> impl Iterator<Item = &'a Path> {
+    let inside_home = start.ancestors().any(|folder| same_folder(folder, home));
+    start
+        .ancestors()
+        .take_while(move |folder| !(inside_home && same_folder(folder, home)))
+        .filter(move |folder| !same_folder(folder, home))
+}
+
 /// Nearest folder at or above `cwd` with a `.hive/` folder or the Hive source marker
-/// (`hive-source.json`), never the home folder itself.
+/// (`hive-source.json`), never the home folder itself nor a folder above it.
 #[must_use]
 pub fn hive_project_root(cwd: &Path, home: &Path) -> Option<PathBuf> {
     let start = fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
-    start
-        .ancestors()
-        .filter(|folder| !same_folder(folder, home))
+    let root = folders_below_home(&start, home)
         .find(|folder| {
             fs::symlink_metadata(folder.join(".hive")).is_ok_and(|meta| meta.is_dir())
                 || is_hive_source_root(folder)
         })
-        .map(Path::to_path_buf)
+        .map(Path::to_path_buf);
+    root
 }
 
 /// `folder` holds a regular `hive-source.json` whose `kind` names the Hive source workspace.
@@ -556,10 +569,7 @@ pub fn decide(cwd: &Path, home: &Path, choices: &FolderChoices) -> Decision {
         return Decision::InsideWorkspace;
     }
     let start = fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
-    for folder in start
-        .ancestors()
-        .filter(|folder| !same_folder(folder, home))
-    {
+    for folder in folders_below_home(&start, home) {
         if let Some((key, choice)) = choices.exact(folder) {
             return Decision::Recorded {
                 folder: PathBuf::from(key),
@@ -955,6 +965,34 @@ mod tests {
         let inside = home.join("hive-workspace/2026-11-29-x");
         fs::create_dir_all(&inside).unwrap();
         assert_eq!(decide(&inside, &home, &none), Decision::InsideWorkspace);
+    }
+
+    #[test]
+    fn a_hive_folder_above_the_home_folder_never_makes_its_subfolders_a_project() {
+        // OV170-091: a home folder inside another folder that holds `.hive/` (a test home under
+        // the real user folder's temporary folder) must not see that outer `.hive/`.
+        let root = tempfile::tempdir().unwrap();
+        let outer = root.path().join("outer");
+        let home = outer.join("Temp/home");
+        let plain = home.join("Documents/notes");
+        fs::create_dir_all(outer.join(".hive/config")).unwrap();
+        fs::create_dir_all(&plain).unwrap();
+        let none = FolderChoices::new();
+        assert_eq!(hive_project_root(&plain, &home), None);
+        assert!(matches!(decide(&plain, &home, &none), Decision::Ask { .. }));
+        let mut choices = FolderChoices::new();
+        choices.set(&outer, FolderChoice::Direct);
+        assert!(matches!(
+            decide(&plain, &home, &choices),
+            Decision::Ask { .. }
+        ));
+        // Outside the home folder the walk still reaches every folder above.
+        let elsewhere = outer.join("elsewhere");
+        fs::create_dir_all(&elsewhere).unwrap();
+        assert_eq!(
+            hive_project_root(&elsewhere, &home),
+            Some(fs::canonicalize(&outer).unwrap())
+        );
     }
 
     #[test]
