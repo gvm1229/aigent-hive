@@ -1,7 +1,7 @@
 # 갱신 행렬(OV170-089 출시 관문)
 
 - 쉬운 요약: 0.17.0 미만 정식판 25개 각각을 진짜로 설치하고, 그 버전으로 사용자 설정과 프로젝트 하나를 만든 뒤, 후보 버전으로 갱신해 보는 GitHub Actions 작업. 갱신 뒤에 "종료 0, 질문 0, 사용자 파일 그대로, 호스트 작동, 0.17.0 구조만 존재" 다섯 가지를 칸마다 확인
-- 설계: OV170-089 5장(PR #218의 `docs/research/overhaul/OV170-089.md`), 계약: OV170-090 U2·U9
+- 설계: [OV170-089](../research/overhaul/OV170-089.md) 5장, 계약: [업그레이드 계약](upgrade-contract.md) U2·U9
 - 작업 파일: [`.github/workflows/update-matrix.yml`](../../.github/workflows/update-matrix.yml), 도구 [`scripts/update-matrix/`](../../scripts/update-matrix/)
 - 메타데이터 관문: [`scripts/check-npm-metadata.py`](../../scripts/check-npm-metadata.py), 게시 작업(`release-publish.yml`)의 npm 게시 직전 단계. 1 MiB 클라이언트 한도(`update_discovery.rs` `MAX_METADATA_BYTES`)의 50%에서 경고, 90%에서 게시 금지(OV170-089 3.6), 버전마다 `aigentHive.productVersion` 없으면 실패
 

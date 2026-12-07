@@ -38,6 +38,7 @@ current catalog.
 | [Skill consent](architecture/skill-consent.md) | Optional Skill approval |
 | [Hook consent](architecture/hook-consent.md) | Fallback hook approval |
 | [Judge trust](architecture/judge-trust-boundary.md) | Clean-context Ed25519 quorum |
+| [업그레이드 계약](architecture/upgrade-contract.md) | 어떤 옛 버전에서도 갱신 한 번(U1–U9) |
 | [Release·update trust](architecture/release-update-trust-boundary.md) | Attestation·local integrity·migration·recovery |
 
 ## Decisions
