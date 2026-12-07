@@ -736,8 +736,157 @@ pub(super) fn sync(target: &Path) -> Result<ProjectResult, UpdateError> {
 }
 
 /// `sync` as the given running package; tests use it to act as another package of this product.
-#[allow(clippy::too_many_lines)]
 pub(super) fn sync_as(target: &Path, to_package: &str) -> Result<ProjectResult, UpdateError> {
+    sync_with(target, to_package, None)
+}
+
+/// What the first-run migration did with one registered project (OV170-089 U2).
+#[derive(Debug)]
+pub(crate) enum FirstRun {
+    /// The folder has no `.hive/`: not a Hive project, never written.
+    NotHive,
+    /// Already on this Hive's structure: nothing to do.
+    Current,
+    /// Moved to this Hive's structure after a backup.
+    Migrated,
+    /// Still on an older structure; the reason and the command that continues.
+    Remaining { reason: String, next: String },
+}
+
+/// OV170-089 U2: move one registered project to this Hive's structure.
+///
+/// The project is backed up under `backup_root` first. A project without `project.toml` gets
+/// this Hive's range (the 2026-12-08 decision: an update leaves no old structure behind), and
+/// the same sync a session start runs does the rest. Every safety stop of that sync still
+/// holds: uncommitted Hive edits, a merge in progress and protected changes that need the
+/// user's approval leave the project as it was and are reported.
+pub(crate) fn first_run(target: &Path, backup_root: &Path) -> FirstRun {
+    let next = format!(
+        "hive project upgrade --target {} --dry-run",
+        target.display()
+    );
+    let remaining = |reason: String| FirstRun::Remaining {
+        reason,
+        next: next.clone(),
+    };
+    if !has_hive(target) {
+        return FirstRun::NotHive;
+    }
+    let inspected = (|| {
+        let dir = open_target_capability(target)?;
+        let ledger = read_base_ledger(&dir, None)?;
+        let settings = read_text(&dir, PROJECT_TOML)?;
+        let lock = read_text(&dir, PROJECT_LOCK)?
+            .filter(|text| !has_conflict_markers(text))
+            .and_then(|text| parse_lock(&text).ok())
+            .and_then(|lock| version(&lock.hive_version));
+        let old_files = STORED
+            .iter()
+            .any(|entry| std::fs::symlink_metadata(target.join(entry.path)).is_ok());
+        Ok::<_, UpdateError>((ledger, settings.is_some(), lock, old_files))
+    })();
+    let (ledger, settings_present, lock_version, old_files) = match inspected {
+        Ok(found) => found,
+        Err(error) => return remaining(error.to_string()),
+    };
+    let Some(ledger) = ledger else {
+        return remaining("the project has no Hive base ledger".to_owned());
+    };
+    let Some(global) = version(env!("CARGO_PKG_VERSION")) else {
+        return remaining("product version is invalid".to_owned());
+    };
+    let recorded = version(&ledger.product_version)
+        .map(|ledger| lock_version.map_or(ledger, |lock| lock.max(ledger)));
+    if settings_present && !old_files && recorded.is_some_and(|recorded| recorded >= global) {
+        return FirstRun::Current;
+    }
+    let managed: Vec<String> = ledger.files.iter().map(|file| file.path.clone()).collect();
+    if let Err(error) = back_up_project(target, &managed, backup_root) {
+        return remaining(format!("backup failed, nothing changed: {error}"));
+    }
+    match sync_with(
+        target,
+        env!("HIVE_PACKAGE_VERSION"),
+        Some(Range::of(global)),
+    ) {
+        Ok(result)
+            if matches!(
+                result.code,
+                "hive.project-synced" | "hive.project-sync-current" | "hive.project-sync-recorded"
+            ) =>
+        {
+            FirstRun::Migrated
+        }
+        Ok(result) => FirstRun::Remaining {
+            reason: format!("{}: {}", result.code, result.message),
+            next: result.next_action.unwrap_or(next),
+        },
+        Err(error) => remaining(error.to_string()),
+    }
+}
+
+/// Copy the project's `.hive/` and its Hive-managed files, byte for byte, before any change.
+fn back_up_project(
+    target: &Path,
+    managed: &[String],
+    backup_root: &Path,
+) -> Result<(), std::io::Error> {
+    let name = target.file_name().map_or_else(
+        || "project".to_owned(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    let digest = sha256_digest(target.to_string_lossy().as_bytes());
+    let destination = backup_root.join(format!("{name}-{}", &digest["sha256:".len()..][..12]));
+    copy_tree(&target.join(".hive"), &destination.join(".hive"))?;
+    for path in managed {
+        let relative = Path::new(path);
+        if relative.is_absolute()
+            || relative
+                .components()
+                .any(|part| !matches!(part, std::path::Component::Normal(_)))
+            || relative.starts_with(".hive")
+        {
+            continue;
+        }
+        let source = target.join(relative);
+        if std::fs::symlink_metadata(&source).is_ok_and(|meta| meta.is_file()) {
+            let copy = destination.join(relative);
+            if let Some(parent) = copy.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::copy(&source, &copy)?;
+        }
+    }
+    Ok(())
+}
+
+/// Regular files only; symlinks and the disposable `runtime`/`index` folders are skipped.
+fn copy_tree(source: &Path, destination: &Path) -> Result<(), std::io::Error> {
+    std::fs::create_dir_all(destination)?;
+    for entry in std::fs::read_dir(source)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let name = entry.file_name();
+        if kind.is_dir() {
+            if name == "runtime" || name == "index" {
+                continue;
+            }
+            copy_tree(&entry.path(), &destination.join(&name))?;
+        } else if kind.is_file() {
+            std::fs::copy(entry.path(), destination.join(&name))?;
+        }
+    }
+    Ok(())
+}
+
+/// `sync_as`, with the range a project without `project.toml` takes (the first-run migration
+/// passes this Hive's range; a session start passes `None` and keeps the base's range).
+#[allow(clippy::too_many_lines)]
+fn sync_with(
+    target: &Path,
+    to_package: &str,
+    range_when_missing: Option<Range>,
+) -> Result<ProjectResult, UpdateError> {
     let dir = open_target_capability(target)?;
     ensure_pinned_consumer_target(&dir)?;
     if read_bounded_optional(&dir, Path::new(JOURNAL_PATH), MAX_LEDGER_BYTES)?.is_some() {
@@ -791,7 +940,7 @@ pub(super) fn sync_as(target: &Path, to_package: &str) -> Result<ProjectResult, 
     let range = match settings_text.as_deref() {
         Some(text) => parse_settings(text)
             .map_err(|error| UpdateError::Input(format!("{PROJECT_TOML} is invalid: {error}")))?,
-        None => Range::of(ledger_version),
+        None => range_when_missing.unwrap_or_else(|| Range::of(ledger_version)),
     };
     let lock_text = read_text(&dir, PROJECT_LOCK)?;
     let lock_version = lock_text

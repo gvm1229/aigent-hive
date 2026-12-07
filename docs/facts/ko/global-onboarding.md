@@ -9,8 +9,8 @@ summary: "신규0.14.0 자동 중단 비활성과 기존 선택 재검토, 사�
 tags: [bootstrap, onboarding, setup]
 aliases: ["User setup"]
 sources:
-  - "repo:README.md#sha256:1931d6cd4aa432347e6b08d9caed505ee5a0c684398a08e4f9c710ed514e79d0"
-  - "repo:crates/hive-cli/src/user_setup.rs#sha256:574870058f477842826af2105bac10863d016b61b2b604bada3f8773256cbf1a"
+  - "repo:README.md#sha256:7b9b44ca4d58bd1b3cd9e7c76d3ffe58cdf7689406a6ff278ffd9c708104bc55"
+  - "repo:crates/hive-cli/src/user_setup.rs#sha256:1d422bc3974d211deaa8628e6ab7f2297ffff14e5fc5e93dfe88cdaa4fc27a0b"
   - "repo:crates/hive-core/src/preferences.rs#sha256:6ec5ee3711750ed82cd015e412ade49185152bec1831dbcbf077e52f122cce3b"
   - "repo:docs/archive/plans/foundations/native-usage-sensor.md#sha256:231e96967c32029d539eb82f245399e37156a43c2028be8a01a51215a5455807"
   - "repo:docs/archive/plans/foundations/usage-guard-policy.md#sha256:4b99d1f046ff56eeb9102b99dec4e88226ca2cdfa4947bb233c9a5c541a19172"

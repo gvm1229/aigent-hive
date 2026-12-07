@@ -1,4 +1,6 @@
 # Canonical exact role models; no host execution or automatic fallback.
+schema_version = 1
+
 [workspace]
 provider = "codex"
 

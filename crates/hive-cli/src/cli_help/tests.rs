@@ -180,6 +180,8 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     (&["roster.rs"], &["roster"], &["--unknown"]),
     (&["design.rs"], &["design"], &[]),
     (&["migration.rs"], &["migration"], &["--to"]),
+    // First-run migration reads commands, never parses options of its own (OV170-089).
+    (&["upgrade.rs", "upgrade"], &[], &[]),
     (&["run.rs", "run"], &["run"], &[]),
     (&["session.rs"], &["session"], &[]),
     (&["storage.rs"], &["storage", "prune"], &[]),

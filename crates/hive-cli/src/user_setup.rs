@@ -40,6 +40,25 @@ pub(crate) fn run_update_completion(arguments: &[String]) -> ExitCode {
     setup_engine::run_update_completion(arguments)
 }
 
+/// OV170-089 U2: finish an older user installation on the first command of this Hive.
+pub(crate) fn first_run_update(root: &Path) -> ActionResult {
+    setup_engine::first_run_update(root)
+}
+
+/// U3: whether a `user-feature-answers.yml` sample reads in this Hive.
+#[cfg(test)]
+pub(crate) fn reads_feature_answers(bytes: &[u8]) -> Result<u32, String> {
+    serde_yaml::from_slice::<UserFeatureAnswers>(bytes)
+        .map(|answers| answers.schema_version)
+        .map_err(|error| error.to_string())
+}
+
+/// U7: whether a historical `__complete-user-update` handoff still parses.
+#[cfg(test)]
+pub(crate) fn accepts_completion_handoff(arguments: &[String]) -> Result<(), String> {
+    setup_engine::accepts_completion_handoff(arguments)
+}
+
 pub(crate) fn run_project_setup(arguments: &[String]) -> ExitCode {
     setup_engine::run_project(arguments)
 }
