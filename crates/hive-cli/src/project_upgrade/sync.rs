@@ -18,7 +18,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{ExitCode, Stdio};
 
 pub(super) const PROJECT_TOML: &str = ".hive/project.toml";
 pub(super) const PROJECT_LOCK: &str = ".hive/project.lock";
@@ -464,7 +464,7 @@ fn has_hive(target: &Path) -> bool {
 }
 
 fn git(target: &Path, arguments: &[&str]) -> Option<String> {
-    let output = Command::new("git")
+    let output = crate::user_install::git_command()
         .arg("-C")
         .arg(target)
         .args(arguments)

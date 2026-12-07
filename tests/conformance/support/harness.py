@@ -153,6 +153,20 @@ def assert_home_is_isolated(test: unittest.TestCase, work_root: Path) -> None:
         )
 
 
+def isolate_user_folder(test: unittest.TestCase, work_root: Path) -> Path:
+    """Point the user folder at `work_root/home` for the rest of `test` and return it.
+
+    Every Hive child process inherits this environment, so a command run without
+    `--user-root` reads an empty disposable home instead of the real user folder.
+    """
+    home = work_root / "home"
+    home.mkdir()
+    home.joinpath(".gitconfig").write_text("", encoding="utf-8")
+    test.enterContext(mock.patch.dict(os.environ, isolated_home_environment(home)))
+    assert_home_is_isolated(test, work_root)
+    return home
+
+
 def snapshot_tree(root: Path) -> dict[str, tuple[str, bytes | str]]:
     snapshot: dict[str, tuple[str, bytes | str]] = {}
     if not root.exists():
@@ -238,15 +252,7 @@ class Phase1CliTestCase(unittest.TestCase):
         self.work_root = Path(self.temporary_directory.name).resolve()
         self.setup_user_root = self.work_root / "user-root"
         write_operational_user_setup(self.setup_user_root)
-        # Every Hive child process inherits this environment, so a command run without
-        # `--user-root` reads an empty disposable home instead of the real user folder.
-        self.isolated_home = self.work_root / "home"
-        self.isolated_home.mkdir()
-        self.isolated_home.joinpath(".gitconfig").write_text("", encoding="utf-8")
-        self.enterContext(
-            mock.patch.dict(os.environ, isolated_home_environment(self.isolated_home))
-        )
-        assert_home_is_isolated(self, self.work_root)
+        self.isolated_home = isolate_user_folder(self, self.work_root)
 
     def tearDown(self) -> None:
         self.temporary_directory.cleanup()

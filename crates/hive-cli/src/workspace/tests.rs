@@ -122,7 +122,7 @@ fn workspace_choice_excludes_the_folder_in_git_only() {
     let repository = f.home.join("repo");
     let folder = repository.join("docs");
     fs::create_dir_all(&folder).unwrap();
-    let initialized = Command::new("git")
+    let initialized = crate::user_install::git_command()
         .arg("init")
         .arg("-q")
         .arg(&repository)

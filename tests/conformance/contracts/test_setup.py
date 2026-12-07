@@ -16,7 +16,11 @@ from pathlib import Path
 
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker
-from tests.conformance.support.harness import write_operational_user_setup, assert_initial_file_provenance
+from tests.conformance.support.harness import (
+    assert_initial_file_provenance,
+    isolate_user_folder,
+    write_operational_user_setup,
+)
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
@@ -90,6 +94,7 @@ class Phase1SetupConformance(unittest.TestCase):
         self.work_root = Path(self.temporary_directory.name).resolve()
         self.setup_user_root = self.work_root / "user-root"
         write_operational_user_setup(self.setup_user_root)
+        self.isolated_home = isolate_user_folder(self, self.work_root)
 
     def tearDown(self) -> None:
         self.temporary_directory.cleanup()
