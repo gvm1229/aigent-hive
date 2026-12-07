@@ -184,6 +184,7 @@ const KNOWLEDGE_OPTIONS: &[&str] = &[
     "--offset",
     "--operation",
     "--page-id",
+    "--period",
     "--pin",
     "--plan-digest",
     "--preview",
