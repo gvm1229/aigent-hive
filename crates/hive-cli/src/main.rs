@@ -53,6 +53,7 @@ mod update;
 mod update_activation;
 mod update_bridge;
 mod update_discovery;
+mod upgrade;
 mod usage;
 mod usage_control;
 mod usage_install;
@@ -261,7 +262,10 @@ fn main() -> ExitCode {
         return user_setup::run_apply_worker();
     }
     if arguments.first().map(String::as_str) == Some("__complete-user-update") {
-        return user_setup::run_update_completion(&arguments[1..]);
+        let code = user_setup::run_update_completion(&arguments[1..]);
+        // OV170-089 U2: the handoff finished the user level; move the registered projects too.
+        upgrade::first_run::after_command(&arguments, code == ExitCode::SUCCESS);
+        return code;
     }
     if arguments.first().map(String::as_str) == Some("__cleanup-direct-replacement") {
         return update_activation::run_replacement_cleanup(&arguments[1..]);
@@ -280,7 +284,11 @@ fn main() -> ExitCode {
     if arguments.first().map(String::as_str) == Some("__usage-monitor-qualification") {
         return usage_monitor::run_qualification(&arguments[1..]);
     }
-    dispatch(arguments)
+    // OV170-089 U2: the first command of this Hive finishes an older installation.
+    upgrade::first_run::before_command(&arguments);
+    let code = dispatch(arguments.clone());
+    upgrade::first_run::after_command(&arguments, code == ExitCode::SUCCESS);
+    code
 }
 
 #[allow(clippy::too_many_lines)]

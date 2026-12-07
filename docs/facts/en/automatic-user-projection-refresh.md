@@ -9,9 +9,9 @@ summary: "The 0.9.5 direct update validates the mode-specific user-install actio
 tags: [installation, migration, projection, update]
 aliases: ["Post-update projection refresh"]
 sources:
-  - "repo:crates/hive-cli/src/update_activation.rs#sha256:550cb3fb71ad6f3e4060262bf2788fa6efbd675d054b84e4d0b3168f9816da95"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:feb674db167cd8a7db3ca4c4e30a367a04f3dddef62f881497069136ab391e9d"
-  - "repo:crates/hive-cli/src/user_setup.rs#sha256:fb969f7b1fdc069f5030516ebe53a5bef3996507f589d22893ef0397bf6dd3ca"
+  - "repo:crates/hive-cli/src/update_activation.rs#sha256:6e102bbb6584b2dc1bcfeb16ab2c98c109dfa17fdba4b041c02e22c8344da988"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:1e60d3baf3c26e2fc565a0dc9bf940e23f11397babf9091ecddbcab39fc60817"
+  - "repo:crates/hive-cli/src/user_setup.rs#sha256:f4db938dd2837aabc9b5989a73257bf8c24e6f48504d44e271b0fb738ac4c468"
   - "repo:docs/research/usage-upgrade-0.13.1.md#sha256:34eef7d725766ab1de07923d443623df1dd10b4e681950db813488249db2ace4"
   - "repo:scripts/accept-public-hive.py#sha256:b951e079d0974d4bf2a80e37337f2acf95d03e2e42a4bc428dd9fbde89a538a3"
 links: [interactive-binary-update, multi-host-user-install, projection-upgrade-purge]

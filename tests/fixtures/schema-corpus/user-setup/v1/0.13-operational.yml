@@ -1,0 +1,22 @@
+schema_version: 1
+interface_language: en
+wiki:
+  enabled: true
+  language: both
+profile:
+  contexts:
+  - web-developer
+persona:
+  id: balanced
+selected_hosts:
+- codex
+- claude
+- antigravity
+skills:
+  mode: all
+usage_guard:
+  enabled: true
+  stop_remaining_percent: 20
+  codexbar_fallback_enabled: true
+  discord:
+    enabled: false
