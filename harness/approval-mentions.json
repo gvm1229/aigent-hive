@@ -272,6 +272,18 @@
     },
     {
       "path": "harness/skills/knowledge-manage/SKILL.md",
+      "text": "When the user asks to clean up knowledge now (also with the period `off`), use the same order as"
+    },
+    {
+      "path": "harness/skills/knowledge-manage/SKILL.md",
+      "text": "`optimize apply --plan-digest <digest>` (safe items apply at once), then ask every review decision"
+    },
+    {
+      "path": "harness/skills/knowledge-manage/SKILL.md",
+      "text": "`optimize adopt` for the approved draft, and report the result as an Apollon call. To change the"
+    },
+    {
+      "path": "harness/skills/knowledge-manage/SKILL.md",
       "text": "- Require explicit intent for each mutation. Lint or rebuild intent never authorizes deletion,"
     },
     {
@@ -549,6 +561,10 @@
     {
       "path": "harness/skills/user-setup/SKILL.md",
       "text": "and apply with its `--confirm` digest only after approval; for keep, run"
+    },
+    {
+      "path": "harness/skills/user-setup/SKILL.md",
+      "text": "7. When a setup result has `data.knowledge_optimization.question_pending: true`, ask once how"
     },
     {
       "path": "harness/skills/user-setup/SKILL.md",
