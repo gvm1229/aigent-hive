@@ -61,6 +61,9 @@ pub(super) struct UndeliveredNotice {
     /// `not-configured`, `invalid-channel-id`, `invalid-bot-token` or `delivery-failed`.
     pub outcome: String,
     pub recorded_at: u64,
+    /// The stop was not sent because desktop control was unavailable (absent in older state).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub control_unavailable: bool,
 }
 
 /// One threshold line: window, remaining percent, floor percent.
@@ -446,6 +449,7 @@ pub(super) fn record(
             detected_at: notice.detected_at,
             outcome: outcome_word(outcome).to_owned(),
             recorded_at: at,
+            control_unavailable: control_unavailable(notice),
         });
     }
 }
@@ -475,12 +479,13 @@ pub(super) fn session_line(notice: &UndeliveredNotice, korean: bool) -> (String,
         "usage-guard-undelivered:{}:{}",
         notice.incident, notice.stage
     );
-    let what = headline(
-        &notice.reason,
-        notice.stop_confirmed,
-        korean,
-        Host::from_scope(MONITOR_SCOPE),
-    );
+    let host = Host::from_scope(MONITOR_SCOPE);
+    // Same headline as the Discord notice: never claim a stop request that was not sent.
+    let what = if notice.control_unavailable && !notice.stop_confirmed {
+        unavailable_headline(korean, host)
+    } else {
+        headline(&notice.reason, notice.stop_confirmed, korean, host)
+    };
     let when = utc_time(notice.detected_at);
     let text = match (notice.outcome.as_str(), korean) {
         (NOT_CONFIGURED, true) => format!("Aigent Hive 사용량 보호 · {when} {what} Discord 사용량 알림이 설정되지 않아 이 알림을 보내지 못함(창은 더 이상 띄우지 않음). 연결: `hive setup --scope user --section notifications`, 기록: `hive usage monitor status --user-root <user-root>`"),
@@ -515,6 +520,21 @@ mod tests {
                 let text = content(&unavailable, true);
                 assert!(text.contains("요청하지 못했습니다"), "{text}");
                 assert!(!text.contains("요청했습니다"), "{text}");
+                // The session-start line of an undelivered notice uses the same headline.
+                let saved = UndeliveredNotice {
+                    incident: "i".to_owned(),
+                    reason: unavailable.reason.clone(),
+                    stage: unavailable.stage.as_str().to_owned(),
+                    stop_confirmed: false,
+                    detected_at: 0,
+                    outcome: NOT_CONFIGURED.to_owned(),
+                    recorded_at: 0,
+                    control_unavailable: control_unavailable(&unavailable),
+                };
+                let (_, line) = session_line(&saved, false);
+                assert!(line.contains("no stop was sent"), "{line}");
+                let (_, line) = session_line(&saved, true);
+                assert!(line.contains("요청하지 못했습니다"), "{line}");
                 let korean = stop_status(&unavailable, true);
                 assert!(korean.contains("확인·중단 불가"), "{korean}");
                 assert!(korean.contains(&format!("{}에서", host.name())), "{korean}");
