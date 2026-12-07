@@ -191,6 +191,39 @@ class ProjectSyncConformance(Phase1CliTestCase):
             schema = json.loads((REPOSITORY_ROOT / f"schemas/{name}.schema.json").read_text(encoding="utf-8"))
             Draft202012Validator(schema, format_checker=FormatChecker()).validate(document)
 
+    def test_crlf_checkout_syncs_like_an_lf_checkout(self) -> None:
+        """OV170-084: a `core.autocrlf=true` clone of a 0.16.1 project syncs to the same text."""
+        source = self.predecessor("crlf-source")
+        self.accept_range(source, "0.17")
+
+        def clone(name: str, autocrlf: str) -> Path:
+            target = self.work_root / name
+            subprocess.run(["git", "clone", "--quiet", "-c", f"core.autocrlf={autocrlf}",
+                            str(source), str(target)], check=True, capture_output=True,
+                           env={**os.environ, **GIT_ENV})
+            return target
+
+        def text_tree(root: Path) -> dict[str, bytes]:
+            return {path.relative_to(root).as_posix(): path.read_bytes().replace(b"\r\n", b"\n")
+                    for path in sorted(root.rglob("*"))
+                    if path.is_file() and path.relative_to(root).parts[:1] != (".git",)
+                    and path.relative_to(root).parts[:2] != (".hive", "backups")}
+
+        lf = clone("lf", "false")
+        crlf = clone("crlf", "true")
+        provider = (crlf / ".hive/config/skill-providers.json").read_bytes()
+        self.assertTrue(provider.endswith(b"\r\n"), "the clone checks records out with CRLF")
+        for target in (lf, crlf):
+            code, result = self.sync(target)
+            self.assertEqual((code, result["code"]), (0, "hive.project-synced"), result)
+        self.assertEqual(text_tree(crlf), text_tree(lf))
+
+        self.commit(crlf, "sync")
+        code, again = self.sync(crlf)
+        self.assertEqual((code, again["code"], again["changed_paths"]),
+                         (0, "hive.project-sync-current", []))
+        self.assertEqual(self.git(crlf, "status", "--porcelain"), "")
+
     def test_older_global_hive_never_rewrites_a_newer_project(self) -> None:
         target = self.predecessor("forward-only")
         self.accept_range(target, "0.17")

@@ -209,6 +209,28 @@ pub fn toml_string(content: &str) -> String {
     text
 }
 
+/// Hive writes its project records with LF line ends. A checkout with
+/// `core.autocrlf=true` turns them into CRLF, which is the same record, so every reader
+/// compares them with LF line ends (OV170-084). Other project files are returned as they are.
+#[must_use]
+pub fn record_line_ends(relative: &Path, bytes: Vec<u8>) -> Vec<u8> {
+    let name = relative.to_str().map(|path| path.replace('\\', "/"));
+    let record = name.as_deref().is_some_and(|path| {
+        path == SETTINGS_PATH || path == LOCK_PATH || STORED.iter().any(|entry| entry.path == path)
+    });
+    if !record || !bytes.windows(2).any(|pair| pair == b"\r\n") {
+        return bytes;
+    }
+    let mut out = Vec::with_capacity(bytes.len());
+    for (index, byte) in bytes.iter().enumerate() {
+        if *byte == b'\r' && bytes.get(index + 1) == Some(&b'\n') {
+            continue;
+        }
+        out.push(*byte);
+    }
+    out
+}
+
 /// Read a moved setting from its new home. `Ok(None)` means it has not moved (or does not
 /// exist); the caller then reads the old file. `read` returns the bytes of a project file.
 ///
@@ -230,6 +252,7 @@ pub fn read_stored<E>(
     let Some(bytes) = read(Path::new(home))? else {
         return Ok(None);
     };
+    let bytes = record_line_ends(Path::new(home), bytes);
     let text = String::from_utf8(bytes).map_err(|_| invalid(format!("{home} is not UTF-8")))?;
     if entry.home == Home::Lock && !text.contains("[[stored]]") {
         return Ok(None);
@@ -266,6 +289,28 @@ pub fn has_conflict_markers(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// OV170-084: Hive records compare with LF line ends; other project files stay as they are.
+    #[test]
+    fn records_read_with_lf_line_ends_and_other_files_stay() {
+        let crlf = b"{\"a\":1}\r\n".to_vec();
+        for record in [
+            ".hive/config/skill-providers.json",
+            ".hive/config/active-skills.yml",
+            ".hive\\config\\project-overrides.json",
+            SETTINGS_PATH,
+            LOCK_PATH,
+        ] {
+            assert_eq!(
+                record_line_ends(Path::new(record), crlf.clone()),
+                b"{\"a\":1}\n".to_vec(),
+                "{record}"
+            );
+        }
+        assert_eq!(record_line_ends(Path::new("AGENTS.md"), crlf.clone()), crlf);
+        let lone = b"a\rb\n".to_vec();
+        assert_eq!(record_line_ends(Path::new(LOCK_PATH), lone.clone()), lone);
+    }
 
     #[test]
     fn toml_strings_round_trip_exactly() {

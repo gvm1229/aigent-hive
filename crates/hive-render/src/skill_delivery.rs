@@ -293,6 +293,9 @@ pub fn covered(
     let Some(bytes) = bytes else {
         return Ok(BTreeSet::new());
     };
+    // A CRLF checkout of the same record compares as its LF bytes (OV170-084).
+    let bytes =
+        &hive_core::project_store::record_line_ends(Path::new(PROVIDERS_PATH), bytes.to_vec())[..];
     let ledger: SkillProviders = serde_json::from_slice(bytes).map_err(|error| {
         RenderError::Verification(format!("invalid Skill provider ledger: {error}"))
     })?;

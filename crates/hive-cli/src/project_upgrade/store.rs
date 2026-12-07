@@ -34,6 +34,12 @@ pub(super) struct Snapshot {
     files: Vec<(&'static str, Option<Vec<u8>>)>,
 }
 
+/// The same bytes with LF line ends when they are a Hive record: a CRLF checkout of a record
+/// holds the same record (OV170-084). The snapshot itself keeps the exact bytes for restore.
+fn lf(path: &str, bytes: Option<&[u8]>) -> Option<Vec<u8>> {
+    bytes.map(|bytes| project_store::record_line_ends(Path::new(path), bytes.to_vec()))
+}
+
 fn snapshot(dir: &Dir) -> Result<Snapshot, UpdateError> {
     let files = STORED
         .iter()
@@ -158,12 +164,12 @@ fn guarded(
 }
 
 fn stored_in(snapshot: &Snapshot) -> Result<(Contents, Contents), UpdateError> {
-    let settings = match snapshot.settings.as_deref() {
+    let settings = match lf(SETTINGS_PATH, snapshot.settings.as_deref()).as_deref() {
         Some(bytes) => project_store::settings_contents(&text(bytes, SETTINGS_PATH)?)
             .map_err(UpdateError::Input)?,
         None => Contents::new(),
     };
-    let lock = match snapshot.lock.as_deref() {
+    let lock = match lf(LOCK_PATH, snapshot.lock.as_deref()).as_deref() {
         Some(bytes) => {
             let lock = text(bytes, LOCK_PATH)?;
             if has_conflict_markers(&lock) {
@@ -408,7 +414,8 @@ pub(super) fn record(dir: &Dir, range: Range) -> Result<Recorded, UpdateError> {
             Home::Settings => settings_stored.get(entry.path),
             Home::Lock => lock_stored.get(entry.path),
         };
-        let content = match (physical, stored) {
+        let physical = lf(entry.path, physical.as_deref());
+        let content = match (&physical, stored) {
             (Some(bytes), Some(stored)) if bytes != stored.as_bytes() => {
                 differing.push(entry.path);
                 continue;
@@ -438,17 +445,19 @@ pub(super) fn record(dir: &Dir, range: Range) -> Result<Recorded, UpdateError> {
     })?;
     let ledger: BaseLedger = serde_json::from_str(ledger_text)
         .map_err(|error| UpdateError::Verification(format!("invalid project base: {error}")))?;
-    let settings = match snapshot.settings.as_deref() {
+    let settings_now = lf(SETTINGS_PATH, snapshot.settings.as_deref());
+    let lock_now = lf(LOCK_PATH, snapshot.lock.as_deref());
+    let settings = match settings_now.as_deref() {
         Some(bytes) => replace_region(&text(bytes, SETTINGS_PATH)?, &settings_contents)?,
         None => render_settings_head(range) + "\n" + &render_region(&settings_contents),
     };
     let range = super::sync::parse_settings(&settings).map_err(UpdateError::Input)?;
     let lock = expected_lock(&ledger, range, &lock_contents);
     let mut changed = Vec::new();
-    if snapshot.settings.as_deref() != Some(settings.as_bytes()) {
+    if settings_now.as_deref() != Some(settings.as_bytes()) {
         changed.push(SETTINGS_PATH.to_owned());
     }
-    if snapshot.lock.as_deref() != Some(lock.as_bytes()) {
+    if lock_now.as_deref() != Some(lock.as_bytes()) {
         changed.push(LOCK_PATH.to_owned());
     }
     let moved: Vec<&str> = snapshot

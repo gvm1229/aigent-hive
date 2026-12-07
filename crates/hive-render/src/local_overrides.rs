@@ -33,6 +33,8 @@ fn read<T: TargetRead + ?Sized>(
     let Some(bytes) = read_target_optional(target, Path::new(PROJECT_OVERRIDES_PATH))? else {
         return Ok(None);
     };
+    let bytes =
+        hive_core::project_store::record_line_ends(Path::new(PROJECT_OVERRIDES_PATH), bytes);
     let ledger: ProjectOverrideLedger = serde_json::from_slice(&bytes).map_err(|error| {
         RenderError::Verification(format!("invalid project override ledger: {error}"))
     })?;
