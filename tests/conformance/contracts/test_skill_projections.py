@@ -241,6 +241,44 @@ class Phase3HostProjection(Phase3ProjectionTestCase):
                 for alias in aliases:
                     self.assertNotIn(alias.encode("utf-8"), canonical)
 
+    def test_every_shipped_skill_tree_has_one_skill_file_per_skill_folder(self) -> None:
+        # Hosts scan Skill folders recursively and load every file named exactly SKILL.md as a
+        # Skill, so a vendored reference must never use that name (OV170-079).
+        roots = [
+            REPOSITORY_ROOT / "harness/skills",
+            REPOSITORY_ROOT / "harness/plugins/aigent-hive/skills",
+            REPOSITORY_ROOT / "harness/template/.agents/skills",
+            REPOSITORY_ROOT / "harness/template/.claude/skills",
+        ]
+        for skills_root in roots:
+            with self.subTest(root=str(skills_root.relative_to(REPOSITORY_ROOT))):
+                self.assertTrue(skills_root.is_dir())
+                nested = [
+                    path.relative_to(skills_root).as_posix()
+                    for path in skills_root.rglob("SKILL.md")
+                    if len(path.relative_to(skills_root).parts) != 2
+                ]
+                self.assertEqual(nested, [])
+        vendored = [
+            path.as_posix()
+            for path in (REPOSITORY_ROOT / "harness/skills").rglob("UPSTREAM-SKILL.md")
+        ]
+        self.assertNotEqual(vendored, [], "vendored upstream Skill files keep their text")
+
+    def test_each_host_projection_has_one_skill_file_per_skill_folder(self) -> None:
+        for host in ("codex", "claude", "antigravity"):
+            with self.subTest(host=host):
+                target = self.install_host(host)
+                for skills_root in {self.discovery_root(target, host), target / ".agents/skills"}:
+                    if not skills_root.is_dir():
+                        continue
+                    nested = [
+                        path.relative_to(skills_root).as_posix()
+                        for path in skills_root.rglob("SKILL.md")
+                        if len(path.relative_to(skills_root).parts) != 2
+                    ]
+                    self.assertEqual(nested, [])
+
     def test_projection_reapply_is_byte_identical_for_each_host(self) -> None:
         for host in ("codex", "claude", "antigravity"):
             with self.subTest(host=host):

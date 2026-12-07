@@ -131,6 +131,27 @@ class Phase3SchemaContract(unittest.TestCase):
         self.assertEqual(logo[:8], b"\x89PNG\r\n\x1a\n")
         self.assertEqual(struct.unpack(">II", logo[16:24]), (512, 512))
 
+    def test_codex_plugin_declares_one_project_sync_session_hook(self) -> None:
+        manifest = json.loads(
+            (
+                ROOT / "harness/plugins/aigent-hive/.codex-plugin/plugin.json"
+            ).read_text(encoding="utf-8")
+        )
+        events = manifest["hooks"]["hooks"]
+        self.assertEqual(set(events), {"SessionStart"})
+        groups = events["SessionStart"]
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(
+            groups[0]["hooks"],
+            [
+                {
+                    "type": "command",
+                    "command": "hive project sync --hook codex --stdin-json",
+                    "timeout": 60,
+                }
+            ],
+        )
+
     def test_current_catalog_is_machine_readable_and_exact(self) -> None:
         catalog = yaml.safe_load((SKILLS / "catalog.yml").read_text(encoding="utf-8"))
         self.assertEqual(catalog["schema_version"], 1)

@@ -1289,28 +1289,43 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
             ExitCode::from(result.exit_code)
         }
         // Hooks never block a session: the line is the whole output.
-        Hook::Claude => {
+        Hook::Claude | Hook::Codex => {
             if let Some(line) = hook_line(&parsed.target, &result) {
-                println!(
-                    "{}",
-                    json!({"systemMessage": line, "hookSpecificOutput": {
-                    "hookEventName": "SessionStart", "additionalContext": line}})
-                );
-            }
-            ExitCode::SUCCESS
-        }
-        Hook::Codex => {
-            if let Some(line) = hook_line(&parsed.target, &result) {
-                println!("{line}");
+                println!("{}", session_start_output(&line));
             }
             ExitCode::SUCCESS
         }
     }
 }
 
+/// The `SessionStart` hook output both hosts read (Claude Code and Codex 0.174 share the schema):
+/// `systemMessage` is shown to the user and `additionalContext` reaches the model. Plain text
+/// from a Codex hook only reached the model, so the user never saw the notice (OV170-080).
+fn session_start_output(line: &str) -> Value {
+    json!({"systemMessage": line, "hookSpecificOutput": {
+        "hookEventName": "SessionStart", "additionalContext": line}})
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_session_start_notice_reaches_the_user_and_the_model() {
+        let output = session_start_output("Eileithyia 호출 · 프로젝트 Hive 0.16.1 → 0.17.0");
+        assert_eq!(
+            output,
+            json!({
+                "systemMessage": "Eileithyia 호출 · 프로젝트 Hive 0.16.1 → 0.17.0",
+                "hookSpecificOutput": {
+                    "hookEventName": "SessionStart",
+                    "additionalContext": "Eileithyia 호출 · 프로젝트 Hive 0.16.1 → 0.17.0"
+                }
+            })
+        );
+        let keys: Vec<_> = output.as_object().unwrap().keys().cloned().collect();
+        assert_eq!(keys, ["hookSpecificOutput", "systemMessage"]);
+    }
 
     #[test]
     fn range_accepts_major_minor_only() {
