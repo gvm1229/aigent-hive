@@ -7,8 +7,10 @@
 //! least the agent's next decision. It only adds context: it never blocks or rewrites the question, never reads the
 //! transcript, never persists the hook payload, and prints nothing on any failure or other event.
 //! Its only writes: after showing the one-time host-memory notice it records that it was shown,
-//! and when a pinned rule matches a question it adds one to a per-day count (no content).
-//! `HIVE_RULE_REMINDER=off` turns it off.
+//! and when a pinned rule matches a question it adds one to a per-day count (no content). At a
+//! fresh start it also shows the due knowledge-optimization line (S12), which records the day it
+//! was shown in the schedule state; `HIVE_RULE_REMINDER=off` does not turn that line off.
+//! `HIVE_RULE_REMINDER=off` turns the rule reminders off.
 
 use std::io::Read;
 use std::path::Path;
@@ -41,9 +43,8 @@ pub(super) fn run_rule_reminder(arguments: &[String]) -> ExitCode {
         eprintln!("usage: hive knowledge rule-reminder --stdin-json");
         return ExitCode::from(2);
     }
-    if switched_off(std::env::var(OFF_SWITCH).ok().as_deref()) {
-        return ExitCode::SUCCESS;
-    }
+    // The off switch covers the rule reminders; the optimization notice below is separate.
+    let off = switched_off(std::env::var(OFF_SWITCH).ok().as_deref());
     let mut input = String::new();
     if std::io::stdin()
         .take(MAX_STDIN_BYTES)
@@ -60,38 +61,77 @@ pub(super) fn run_rule_reminder(arguments: &[String]) -> ExitCode {
         .map(|root| (pinned_rules(&root), root));
     let user_root = crate::user_install::resolve_user_root_path().ok();
     let (rules, root) = pinned.map_or((Vec::new(), None), |(rules, root)| (rules, Some(root)));
-    if let Some((output, matched)) = rule_reminder_with_pins(&input, language, &rules) {
+    if let Some((output, matched)) = (!off)
+        .then(|| rule_reminder_with_pins(&input, language, &rules))
+        .flatten()
+    {
         println!("{output}");
         if matched {
             if let Some(root) = root {
                 count_pinned_match(&root);
             }
         }
-    } else if let Some(root) =
-        user_root.filter(|root| crate::user_setup::claude_memory::startup_notice_pending(root))
-    {
-        if let Some(output) = memory_notice(&input, language) {
+    } else if let Some(root) = user_root.filter(|_| is_fresh_start(&input)) {
+        let memory = !off && crate::user_setup::claude_memory::startup_notice_pending(&root);
+        // Shown at most once a day when the chosen cleanup period has passed (OV170-076 S12).
+        let optimize = super::schedule::reminder(&root, &super::lifetime::today()).is_some();
+        if let Some(output) = startup_notice(&input, language, memory, optimize) {
             println!("{output}");
-            // The notice is shown once; setup and `status` keep the question available.
-            crate::user_setup::claude_memory::mark_announced(&root);
+            if memory {
+                // The notice is shown once; setup and `status` keep the question available.
+                crate::user_setup::claude_memory::mark_announced(&root);
+            }
         }
     }
     ExitCode::SUCCESS
 }
 
+fn is_fresh_start(input: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(input).is_ok_and(|event| {
+        event["hook_event_name"].as_str() == Some("SessionStart")
+            && event["source"].as_str() == Some("startup")
+    })
+}
+
 /// At a fresh session start, the pending host-memory question; `None` for any other event.
+#[cfg(test)]
 pub(super) fn memory_notice(input: &str, language: ReminderLanguage) -> Option<String> {
-    let event: serde_json::Value = serde_json::from_str(input).ok()?;
-    if event["hook_event_name"].as_str() != Some("SessionStart")
-        || event["source"].as_str() != Some("startup")
-    {
+    startup_notice(input, language, true, false)
+}
+
+/// At a fresh session start, the pending host-memory question and the due optimization
+/// notice, as one hook answer; `None` for any other event or when neither is pending.
+pub(super) fn startup_notice(
+    input: &str,
+    language: ReminderLanguage,
+    memory: bool,
+    optimize: bool,
+) -> Option<String> {
+    if !is_fresh_start(input) || !(memory || optimize) {
         return None;
     }
-    let text = match language {
-        ReminderLanguage::En => MEMORY_EN.to_owned(),
-        ReminderLanguage::Ko => MEMORY_KO.to_owned(),
-        ReminderLanguage::Both => format!("{MEMORY_EN}\n{MEMORY_KO}"),
+    let pick = |en: &str, ko: &str| match language {
+        ReminderLanguage::En => en.to_owned(),
+        ReminderLanguage::Ko => ko.to_owned(),
+        ReminderLanguage::Both => format!(
+            "{en}
+{ko}"
+        ),
     };
+    let mut parts = Vec::new();
+    if memory {
+        parts.push(pick(MEMORY_EN, MEMORY_KO));
+    }
+    if optimize {
+        parts.push(pick(
+            super::schedule::REMINDER,
+            super::schedule::REMINDER_KO,
+        ));
+    }
+    let text = parts.join(
+        "
+",
+    );
     Some(
         serde_json::json!({
             "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}
@@ -347,6 +387,29 @@ mod tests {
         assert!(memory_notice(&start, ReminderLanguage::Ko)
             .expect("ko")
             .contains("끄기(권장"));
+    }
+
+    #[test]
+    fn the_due_optimization_line_joins_the_startup_notice_only_at_a_fresh_start() {
+        let start = json!({"hook_event_name": "SessionStart", "source": "startup"}).to_string();
+        let compact = json!({"hook_event_name": "SessionStart", "source": "compact"}).to_string();
+        assert_eq!(
+            super::startup_notice(&start, ReminderLanguage::En, false, false),
+            None
+        );
+        assert_eq!(
+            super::startup_notice(&compact, ReminderLanguage::En, false, true),
+            None
+        );
+        let alone = context(
+            &super::startup_notice(&start, ReminderLanguage::En, false, true).expect("due"),
+        );
+        assert!(alone.contains("optimize plan") && alone.contains("plan.groups"));
+        assert!(!alone.contains("claude-memory-off"));
+        let both = context(
+            &super::startup_notice(&start, ReminderLanguage::Ko, true, true).expect("both"),
+        );
+        assert!(both.contains("끄기(권장") && both.contains("지식 정리 기한 도래"));
     }
 
     #[test]
