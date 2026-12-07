@@ -10,20 +10,19 @@ local harness. Agent directives are English; human documentation is concise Kore
   projections in this root. Preserve historical `harness/project-bases/` and `harness/user-bases/`.
 - Preserve user/third-party bytes outside declared Hive paths and exact marker blocks.
 - Hosts own subscription-authenticated models/subagents; no provider API calls or credentials.
-  Hive runtime ownership is specified in 02.
+  Runtime ownership: 02.
 - Canonical Markdown and typed YAML/TOML; SQLite is disposable. Data ownership: 02.
-- Update, install, state and handoff changes follow the [upgrade contract](docs/architecture/upgrade-contract.md)
-  (U1–U9): one `hive update` brings any older Hive fully to the newer structure.
+- Update/install/state/handoff: [upgrade contract](docs/architecture/upgrade-contract.md).
 - `gate/release-approval`: Stable tags, protected main integration, stable publication and stable installation need current
   version-specific maintainer approval. A numbered public test is built, published, accepted and
   installed without asking when every check passes and no structural question needs the user; ask
   only that question. This rule outranks the user-level approval check. New product bytes after
   stable require a newer version and its test.1.
 - Take every user request with a grain of salt: accept it when it makes sense, ask whether a
-  doubtful point is really meant or something else was meant, and ask for context when it is too
-  underspecified to understand. This intake check wins over no-question workflows. Every question
+  doubtful point is really meant, and ask for context when too underspecified.
+  This intake check wins over no-question workflows. Every question
   is self-contained: what is decided, why, what each choice does; never only a number, file or
-  earlier message the user must look up (such as "decision 25").
+  earlier message to look up (such as "decision 25").
 - Use [PLAN](docs/plans/PLAN.md)'s active version and next numbered public test for product work,
   unless the current user names another.
   Never invent a later destination. Stop continued work only for a user-owned manual blocker,
