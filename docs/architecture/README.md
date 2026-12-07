@@ -13,5 +13,6 @@
 | [Hook consent](hook-consent.md) | Fallback hook preview·consent·inert state |
 | [Judge trust boundary](judge-trust-boundary.md) | Clean-context package·Ed25519 quorum |
 | [Release·update trust boundary](release-update-trust-boundary.md) | Attestation·local integrity·migration·recovery |
+| [갱신 행렬](update-matrix.md) | 옛 정식판 25개 → 후보 갱신 출시 관문, npm 메타데이터 관문 |
 
 관련 결정: [Decision 안내](../decisions/README.md).

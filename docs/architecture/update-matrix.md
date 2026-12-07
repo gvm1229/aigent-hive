@@ -1,0 +1,104 @@
+# 갱신 행렬(OV170-089 출시 관문)
+
+- 쉬운 요약: 0.17.0 미만 정식판 25개 각각을 진짜로 설치하고, 그 버전으로 사용자 설정과 프로젝트 하나를 만든 뒤, 후보 버전으로 갱신해 보는 GitHub Actions 작업. 갱신 뒤에 "종료 0, 질문 0, 사용자 파일 그대로, 호스트 작동, 0.17.0 구조만 존재" 다섯 가지를 칸마다 확인
+- 설계: OV170-089 5장(PR #218의 `docs/research/overhaul/OV170-089.md`), 계약: OV170-090 U2·U9
+- 작업 파일: [`.github/workflows/update-matrix.yml`](../../.github/workflows/update-matrix.yml), 도구 [`scripts/update-matrix/`](../../scripts/update-matrix/)
+- 메타데이터 관문: [`scripts/check-npm-metadata.py`](../../scripts/check-npm-metadata.py), 게시 작업(`release-publish.yml`)의 npm 게시 직전 단계
+
+## 1. 칸 하나가 하는 일
+
+| 순서 | 내용 |
+| --- | --- |
+| 준비 | 임시 사용자 루트(`HOME`)와 npm 접두 폴더 생성. 옛 버전을 공개 npm에서 설치(npm 전역 또는 그 버전 패키지의 직접 설치 스크립트) |
+| 옛 상태 | 옛 버전으로 사용자 설정(`--quick-answers`)과 프로젝트 하나 설정, `~/.hive/config/projects.yml` 등록 확인 |
+| 낡은 상태 | 아래 2장의 상태 하나 적용 |
+| 갱신 | npm을 후보 저장소로 돌린 뒤 경로 하나 실행. 모든 명령은 터미널 없이, 입력을 닫은 채 실행 |
+| 판정 | 아래 3장의 다섯 가지 확인, 결과를 JSON 영수증으로 저장 |
+
+- 경로 네 가지
+  - `old-update`: 옛 `hive update --confirm`(0.9.5부터 `--channel`·`--confirm` 있음)
+  - `agent-replay`: 그 버전의 `product-update` Skill(0.8.0은 `hive-update`)이 시키는 `hive update`를 에이전트처럼 실행. 실패하면 Hive 출력의 `next_action`이나 구조 줄, 없으면 npm README의 구조 줄을 따라감. 같은 명령 반복은 실패(U8). 모델 호출 없음
+  - `rescue-npx`: `npx -y aigent-hive@<태그> update`
+  - `npm-first-run`: `npm install -g aigent-hive@<태그>` 뒤 아무 명령 하나(U2 첫 실행 이전)
+- 설계상 막히는 옛 갱신: 묶음 A 전부, 묶음 D의 진행 기록 변조 상태. 옛 갱신이 실패하면 사용자 파일이 그대로인지 확인한 뒤 같은 칸에서 구조 경로를 실행하고, 그 결과로 판정
+- 호스트: Antigravity 대역(`tests/fixtures/native-orchestration/agy-stub.py`). 실제 호스트 앱 없음
+
+## 2. 낡은 상태 묶음
+
+| 상태 | 만드는 법 | 해당 없음이 되는 경우 |
+| --- | --- | --- |
+| `tampered-progress` | 설정 진행 기록의 `binding.target_id` 변경(장치 번호·inode가 바뀐 경우와 같은 모양) | 0.14.0 미만(지문 칸 없음) |
+| `completed-progress` | 진행 기록을 `phase: complete`, 답 없음으로 둠(0.15.2 macOS 보고와 같은 모양) | `phase` 칸 없는 형식 |
+| `crash-leftovers` | 옛 버전의 사용자 설정 쓰기를 실행 시간의 20·50·80% 지점에서 강제 종료 | 세 번 모두 강제 종료 전 완료 |
+| `host-lock` | 호스트 플러그인 파일을 공유 없이 열어 둔 채 갱신 | Windows 밖(강제 잠금 없음) |
+| `crlf-checkout` | 프로젝트 글 파일 줄 끝을 CRLF로 | LF 글 파일 없음 |
+| `host-removed` | 호스트 대역 실행 파일 삭제 | 없음 |
+
+- 진행 기록이 없으면 옛 버전 자신의 `hive setup --progress save`(0.11.0부터)로 먼저 만듦
+- 해당 없음: 정확한 이유와 함께 영수증에 기록, 판정에서 실패로 세지 않는 상태
+
+## 3. 합격 기준(칸마다)
+
+- 갱신 경로 종료 0. `host-lock`·`host-removed`에서도 종료 0이 기준이고, 호스트 작동 확인만 뺌
+- 질문 0: 입력을 닫은 실행이라 질문은 곧 실패나 시간 초과. 미룬 질문 파일(`pending-questions.yml`) 존재는 기록만
+- 사용자 파일 바이트 보존: 사용자 루트의 일반 파일·지식 파일, 프로젝트의 일반 파일·역할 메모, 프로젝트 답 파일(`role-seeds.yml`·`knowledge-scope.yml`)의 내용이 `project.toml`에 그대로
+- 설치된 프로그램이 후보(`hive --version`에 `v<제품 버전>`, npm 설치는 전역 패키지 버전까지), 사용자 설정 표시 성공과 선택 값 유지
+- 호스트 작동: 대역에 Hive 플러그인과 `product-update` Skill, 플러그인 버전이 후보
+- 0.17.0 구조만: 사용자 루트에 `~/.hive/migrations/<제품 버전>.done`, 옛 진행 기록 위치 없음. 등록된 모든 프로젝트에 `.hive/project.toml`·`.hive/project.lock`이 있고 `project_store.rs` `STORED`의 옛 설정 파일 0
+
+## 4. 저장소 방식 두 가지
+
+| 방식 | 후보 위치 | 증명하는 경로 | 쓰는 때 |
+| --- | --- | --- | --- |
+| `public-test` | 공개 npm의 `test` 태그에 게시된 번호 시험판 | 네 경로 전부 | 정식판 관문과 밤·시험판 단계 |
+| `verdaccio` | Release candidate 실행의 npm 묶음을 로컬 Verdaccio에 `latest`로 게시 | `rescue-npx`, `npm-first-run` | 게시 전 빠른 확인 |
+
+- 이유: 옛 정식판 실행 파일은 `https://registry.npmjs.org/aigent-hive`를 코드에 박힌 주소로, 실행 파일에 내장된 인증서 목록(`ureq` + `webpki-roots`)으로 직접 조회. npm 설정이나 프록시로 로컬 저장소를 보게 할 방법 없음(v0.9.0–v0.16.1 태그와 develop에서 확인)
+- 그래서 `verdaccio` 방식의 `old-update`·`agent-replay` 칸은 `unprovable`로 기록하고 판정에서 실패로 셈. 정식판 관문은 마지막 번호 시험판(정식판과 같은 제품 바이트)을 `public-test`로 돌림
+- 로컬 저장소는 `aigent-hive`·`@aigent-hive/*`에 위쪽 저장소가 없어 후보만 보유. 옛 버전은 언제나 공개 npm에서 설치한 뒤 npm을 돌림
+
+## 5. 단계별 범위와 예상 시간
+
+| 단계 | 작업·실행 수 | 예상 벽시계(추정) |
+| --- | --- | --- |
+| `pr` | Linux 5작업 10실행: 묶음 대표 4개(0.9.4·0.10.1·0.12.0·0.15.2) 깨끗한 상태 1회씩, 0.16.1 낡은 상태 6종 | 약 15분 |
+| `nightly` | 33작업 429실행: Linux 25개 전체, Windows·macOS 대표 4개 전체 | 약 60분(Windows 대표 작업 13실행 × 4분이 가장 김) |
+| `test-release` | `nightly` + 직전 시험판 세 운영체제 5실행씩, 36작업 444실행 | 약 60분 |
+| `stable-full` | 75작업 975실행: 25개 × 세 운영체제 전체(0.17.0에서 한 번) | 약 3.5시간(macOS 동시 5작업 제한) |
+
+- 전체 작업 하나: 깨끗한 상태 7실행(세 경로 × 설치 2 + 첫 실행 1) + 낡은 상태 6실행 = 13실행
+- 1실행 추정: Linux 2분, macOS 3분, Windows 4분(OV170-089 5.3, 캐시 따뜻할 때)
+- 옛 버전 목록: 계획 작업이 `npm view aigent-hive versions --json`에서 0.17.0 미만 `X.Y.Z`만 선택. npm을 못 읽으면 [`stable-versions.json`](../../scripts/update-matrix/stable-versions.json). npm 목록에서 고정 목록의 버전이 빠지면 오류. 0.8.0은 Git 태그 없음(npm에만 있음)
+
+## 6. 실행 방법
+
+- GitHub Actions의 `Update matrix` 수동 실행(`workflow_dispatch`)
+  - `scope`: `pr`·`nightly`·`test-release`·`stable-full`
+  - `registry`: `public-test`(기본) 또는 `verdaccio`
+  - `package_version`: 후보 npm 버전. `public-test`는 지금 `test` 태그와 같아야 함
+  - `candidate_run_id`: `verdaccio`일 때 성공한 Release candidate 실행 번호
+  - `previous_test_version`: `test-release`일 때 직전 번호 시험판
+  - `versions`: 일부 옛 버전만 돌릴 때 쉼표 목록
+- 로컬 확인: `python scripts/update-matrix/matrix.py plan --scope nightly --registry public-test`로 계획만 출력. `run_cell.py --plan-only`로 작업 하나의 실행 목록 출력. 실제 실행은 GitHub 호스트 실행기 밖에서 거부(실제 공개 실행 파일이 사용자 루트·예약 작업을 건드릴 수 있어서)
+
+## 7. 결과 읽기
+
+- `Update matrix verdict` 작업의 요약 표: 운영체제·옛 버전별 실행 결과 수와 통과하지 못한 실행 목록
+- 실행 상태
+  - `pass`: 다섯 가지 모두 통과
+  - `fail`: 판정 실패. 영수증 `violations`에 이유
+  - `arrange-failed`: 옛 버전 설치나 옛 상태 만들기 실패. 그 버전을 지원한다고 말할 수 없으므로 실패로 셈
+  - `not-applicable`: 그 버전에 없는 상태(2장 표의 이유)
+  - `unprovable`: 그 저장소 방식으로 증명할 수 없는 경로(4장)
+- 칸별 영수증: `update-matrix-receipt-<운영체제>-<버전>` 묶음의 JSON. 명령마다 종료 번호, 걸린 시간, 출력 끝 2,000자, 에이전트 흉내 단계 기록
+- 판정 통과 조건: 계획한 모든 작업의 영수증이 있고 모든 실행이 `pass` 또는 `not-applicable`
+
+## 8. 지금 실패가 정상인 칸
+
+- 첫 실행 이전 표시(`~/.hive/migrations/0.17.0.done`), 등록 프로젝트 같은 실행 안 변환, Windows 옛 부모 조용한 자체 마무리, `npx` 구조 경로의 전역 설치 교체, npm README 맨 위 구조 줄은 OV170-089 구현 전이라 해당 칸 실패가 정상
+- 기준 완화 금지. 구현이 들어오면 같은 기준으로 통과가 목표
+
+## 9. 증명 범위
+
+- 로컬 확인(Windows 11): Python 단위·계약 시험, 작업 파일 YAML 읽기, 계획 출력, 가짜 후보 묶음을 로컬 Verdaccio 6.11.4에 게시해 `latest`가 후보만 가리키는지 확인
+- 미증명: 실제 칸 실행 전부(GitHub 호스트 실행기 필요), macOS·Windows 실행기 동작, 각 옛 버전의 `--quick-answers` 형식 수용(0.13.1·0.16.1만 기존 공개 갱신 시험에서 확인), 1실행 시간

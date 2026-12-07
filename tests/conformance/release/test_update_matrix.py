@@ -1,0 +1,297 @@
+"""Pure helpers and workflow shape of the OV170-089 update matrix."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[3]
+HERE = ROOT / "scripts/update-matrix"
+
+
+def load(name: str):
+    if str(HERE) not in sys.path:
+        sys.path.insert(0, str(HERE))
+    spec = importlib.util.spec_from_file_location(f"update_matrix_{name}", HERE / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+matrix = load("matrix")
+stale = load("stale_state")
+structure = load("structure")
+replay = load("agent_replay")
+aggregate = load("aggregate")
+
+
+class VersionPlan(unittest.TestCase):
+    def test_fallback_lists_the_25_stable_versions_below_0_17_0(self):
+        versions = matrix.load_fallback()
+        self.assertEqual(len(versions), 25)
+        self.assertEqual((versions[0], versions[-1]), ("0.8.0", "0.16.1"))
+        data = json.loads((HERE / "stable-versions.json").read_text(encoding="utf-8"))
+        self.assertEqual(data["untagged"], ["0.8.0"])
+
+    def test_npm_list_is_filtered_to_older_stable_versions(self):
+        published = ["0.7.0-test.1", "0.8.0", "0.9.0-test.3", *matrix.load_fallback()[1:], "0.17.0-test.14", "0.17.0"]
+
+        def runner(*_args, **_kwargs):
+            return subprocess.CompletedProcess([], 0, stdout=json.dumps(published), stderr="")
+
+        versions, origin = matrix.load_versions("npm", runner)
+        self.assertEqual((versions, origin), (matrix.load_fallback(), "npm"))
+
+    def test_npm_list_losing_a_version_is_refused_and_npm_failure_falls_back(self):
+        def short(*_args, **_kwargs):
+            return subprocess.CompletedProcess([], 0, stdout=json.dumps(["0.9.0"]), stderr="")
+
+        with self.assertRaises(SystemExit):
+            matrix.load_versions("npm", short)
+
+        def broken(*_args, **_kwargs):
+            raise OSError("npm missing")
+
+        versions, origin = matrix.load_versions("npm", broken)
+        self.assertEqual(versions, matrix.load_fallback())
+        self.assertTrue(origin.startswith("fallback"))
+
+    def test_bundles_follow_the_design_table(self):
+        groups = {v: matrix.bundle(v) for v in matrix.load_fallback()}
+        self.assertEqual([v for v, g in groups.items() if g == "A"], ["0.8.0", "0.9.0", "0.9.1", "0.9.2", "0.9.3", "0.9.4"])
+        self.assertEqual([v for v, g in groups.items() if g == "B"], ["0.9.5", "0.10.0", "0.10.1"])
+        self.assertEqual(groups["0.10.2"], "C")
+        self.assertEqual(groups["0.13.1"], "C")
+        self.assertEqual(groups["0.14.0"], "D")
+        self.assertEqual(matrix.bundle("0.17.0-test.13"), "T")
+        for group, version in matrix.REPRESENTATIVES.items():
+            self.assertEqual(matrix.bundle(version), group)
+
+    def test_design_blocks_are_limited_to_bundle_a_and_bundle_d_progress(self):
+        self.assertIsNotNone(matrix.expected_old_update_block("0.9.4", "clean"))
+        self.assertIsNotNone(matrix.expected_old_update_block("0.15.2", "tampered-progress"))
+        self.assertIsNone(matrix.expected_old_update_block("0.15.2", "clean"))
+        self.assertIsNone(matrix.expected_old_update_block("0.12.0", "tampered-progress"))
+        self.assertFalse(matrix.supports_channel("0.9.4"))
+        self.assertTrue(matrix.supports_channel("0.9.5"))
+
+    def test_local_registry_cannot_prove_old_release_binaries(self):
+        self.assertFalse(matrix.provable("old-update", "verdaccio"))
+        self.assertFalse(matrix.provable("agent-replay", "verdaccio"))
+        self.assertTrue(matrix.provable("rescue-npx", "verdaccio"))
+        self.assertTrue(all(matrix.provable(path, "public-test") for path in matrix.PATHS))
+        discovery = (ROOT / "crates/hive-cli/src/update_discovery.rs").read_text(encoding="utf-8")
+        self.assertIn('REGISTRY_METADATA_URL: &str = "https://registry.npmjs.org/aigent-hive"', discovery)
+
+    def test_tier_sizes(self):
+        versions = matrix.load_fallback()
+
+        def plan(scope, previous=None):
+            jobs = matrix.jobs(scope, "public-test", versions, previous)
+            return len(jobs), sum(job["runs"] for job in jobs), {job["os"] for job in jobs}
+
+        self.assertEqual(plan("pr"), (5, 10, {"linux"}))
+        self.assertEqual(plan("nightly"), (25 + 4 + 4, 33 * 13, {"linux", "windows", "macos"}))
+        jobs, runs, _ = plan("test-release", "0.17.0-test.13")
+        self.assertEqual((jobs, runs), (36, 33 * 13 + 3 * 5))
+        self.assertEqual(plan("stable-full"), (75, 75 * 13, {"linux", "windows", "macos"}))
+        with self.assertRaises(SystemExit):
+            matrix.jobs("test-release", "public-test", versions)
+
+    def test_full_job_covers_every_path_install_and_stale_state(self):
+        runs = matrix.full_runs("public-test", "0.15.2")
+        clean = {(r.path, r.install) for r in runs if r.state == "clean"}
+        self.assertEqual(clean, {(p, i) for p in ("old-update", "agent-replay", "rescue-npx") for i in matrix.INSTALLS}
+                         | {("npm-first-run", "npm")})
+        self.assertEqual({r.state for r in runs if r.state != "clean"}, set(matrix.STALE_STATES))
+        self.assertTrue(all(r.path == "old-update" and r.install == "npm" for r in runs if r.state != "clean"))
+        self.assertTrue(all(r.path == "rescue-npx" for r in matrix.full_runs("verdaccio", "0.15.2") if r.state != "clean"))
+
+
+class StaleStateHelpers(unittest.TestCase):
+    def test_target_id_tamper_keeps_shape_and_changes_value(self):
+        value = "sha256:" + "0123456789abcdef" * 4
+        changed = stale.tamper_target_id(value)
+        self.assertNotEqual(changed, value)
+        self.assertTrue(changed.startswith("sha256:"))
+        self.assertEqual(len(changed), len(value))
+        document = {"phase": "collecting", "binding": {"target_id": value, "scope": "user"}}
+        tampered = stale.tamper_progress(document)
+        self.assertEqual(tampered["binding"]["scope"], "user")
+        self.assertNotEqual(tampered["binding"]["target_id"], value)
+        self.assertEqual(document["binding"]["target_id"], value)
+        self.assertIsNone(stale.tamper_progress({"step": "language"}))
+
+    def test_completed_progress_matches_the_macos_report(self):
+        completed = stale.complete_progress({"phase": "collecting", "answers": {"language": "ko"}})
+        self.assertEqual(completed, {"phase": "complete", "answers": {}})
+        self.assertIsNone(stale.complete_progress({"step": "language"}))
+
+    def test_crlf_is_single_and_binary_is_left_alone(self):
+        self.assertEqual(stale.to_crlf(b"a\nb\r\nc"), b"a\r\nb\r\nc")
+        self.assertTrue(stale.is_text("한국어\n".encode()))
+        self.assertFalse(stale.is_text(b"\x00\x01"))
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            (project / "AGENTS.md").write_bytes(b"one\ntwo\n")
+            (project / "image.bin").write_bytes(b"\x00\n")
+            self.assertIsNone(stale.apply_crlf(project))
+            self.assertEqual((project / "AGENTS.md").read_bytes(), b"one\r\ntwo\r\n")
+            self.assertEqual((project / "image.bin").read_bytes(), b"\x00\n")
+
+    def test_progress_rewrite_reports_absence_exactly(self):
+        with tempfile.TemporaryDirectory() as directory:
+            user = Path(directory)
+            self.assertEqual(stale.rewrite_progress(user, stale.complete_progress),
+                             "this version left no setup progress record")
+            path = user / stale.PROGRESS_PATHS[0]
+            path.parent.mkdir(parents=True)
+            path.write_text(yaml.safe_dump({"phase": "collecting", "binding": {"target_id": "sha256:aa"}}), encoding="utf-8")
+            self.assertIsNone(stale.rewrite_progress(user, stale.tamper_progress))
+            self.assertNotEqual(yaml.safe_load(path.read_text(encoding="utf-8"))["binding"]["target_id"], "sha256:aa")
+
+    def test_kill_points_spread_over_the_measured_write(self):
+        self.assertEqual(stale.kill_delays(10), [2.0, 5.0, 8.0])
+        self.assertEqual(stale.kill_delays(0), [0.06, 0.15, 0.24])
+
+    def test_host_removed_deletes_only_the_host_launchers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fake = Path(directory)
+            for name in ("agy", "agy.cmd", "agy.py", "other"):
+                (fake / name).write_text("", encoding="utf-8")
+            self.assertIsNone(stale.apply_host_removed(fake))
+            self.assertEqual(sorted(p.name for p in fake.iterdir()), ["other"])
+            self.assertEqual(stale.apply_host_removed(fake), "host stand-in was not installed")
+
+
+class StructureHelpers(unittest.TestCase):
+    def test_old_paths_come_from_the_product_table(self):
+        paths = structure.stored_paths()
+        self.assertIn(".hive/config/project-base.json", paths)
+        self.assertIn(".hive/config/role-seeds.yml", paths)
+        self.assertEqual(len(structure.stored_entries()), len(paths))
+        self.assertEqual(structure.user_answer_paths(), [".hive/config/role-seeds.yml", ".hive/config/knowledge-scope.yml"])
+
+    def test_old_and_new_project_layouts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            user, project = Path(directory) / "home", Path(directory) / "project"
+            (project / ".hive/config").mkdir(parents=True)
+            (project / ".hive/config/project-base.json").write_text("{}", encoding="utf-8")
+            (user / ".hive/config").mkdir(parents=True)
+            (user / structure.REGISTRY).write_text(yaml.safe_dump({"schema_version": 1, "projects": [
+                {"id": "p", "root": str(project), "enabled": True, "language": "en", "visibility": "private"}]}),
+                encoding="utf-8")
+            found = structure.violations(user, "0.17.0")
+            self.assertIn("missing first-run migration marker: .hive/migrations/0.17.0.done", found["user-root"])
+            self.assertIn("old settings file remains: .hive/config/project-base.json", found[str(project)])
+            self.assertIn("missing 0.17.0 file: .hive/project.toml", found[str(project)])
+            (project / ".hive/config/project-base.json").unlink()
+            (project / structure.SETTINGS).write_text(
+                "[sections.roles]\ncontent = '''\nroles: []\n'''\n", encoding="utf-8")
+            (project / structure.LOCK).write_text(
+                "[[stored]]\npath = \".hive/config/project-base.json\"\ncontent = \"{}\"\n", encoding="utf-8")
+            (user / ".hive/migrations").mkdir(parents=True)
+            (user / structure.migration_marker("0.17.0")).write_text("", encoding="utf-8")
+            self.assertEqual(structure.violations(user, "0.17.0"), {})
+            before = {".hive/config/role-seeds.yml": b"roles: []\r\n"}
+            self.assertEqual(structure.moved_settings_differences(before, project, normalize_newlines=True), [])
+            self.assertEqual(structure.moved_settings_differences(before, project, normalize_newlines=False),
+                             [".hive/config/role-seeds.yml"])
+
+
+class AgentReplay(unittest.TestCase):
+    def test_every_historical_skill_names_one_global_update_command(self):
+        for version in matrix.load_fallback():
+            path = replay.skill_path(version)
+            self.assertIsNotNone(path, version)
+            self.assertEqual(replay.global_update_commands(path.read_text(encoding="utf-8")), ["hive update"], version)
+
+    def test_followup_prefers_next_action_and_finds_rescue_lines(self):
+        self.assertEqual(replay.find_followup('{"code":"x","next_action":"hive setup --progress clear"}'),
+                         "hive setup --progress clear")
+        self.assertEqual(replay.find_followup("Run `npx -y aigent-hive@latest update`."), "npx -y aigent-hive@latest update")
+        self.assertIsNone(replay.find_followup("nothing to do"))
+
+    def test_channelize_targets_the_candidate_tag(self):
+        self.assertEqual(replay.channelize("npx -y aigent-hive@latest update", "test", ["--channel", "test"]),
+                         ["npx", "-y", "aigent-hive@test", "update", "--channel", "test"])
+        self.assertEqual(replay.channelize("hive update", "latest", []), ["hive", "update"])
+
+    def test_replay_follows_readme_once_and_never_repeats(self):
+        calls = []
+
+        def run(argv):
+            calls.append(argv)
+            return (0, "") if argv[0] == "npx" else (2, "refused: interactive terminal required")
+
+        receipt = replay.replay("1. run only `hive update` in the terminal", run, tag="latest", channel_args=[],
+                                readme=lambda: "# Hive\n\n`npx -y aigent-hive@latest update`\n")
+        self.assertEqual(receipt["exit_code"], 0)
+        self.assertEqual([s["source"] for s in receipt["steps"]], ["skill", "npm-readme"])
+        calls.clear()
+        receipt = replay.replay("`hive update`", run, tag="test", channel_args=[], readme=lambda: "`npx -y aigent-hive@latest update`",
+                                followup_channel_args=["--channel", "test"])
+        self.assertEqual(calls, [["hive", "update"], ["npx", "-y", "aigent-hive@test", "update", "--channel", "test"]])
+
+        def loop(argv):
+            return 2, '{"next_action":"hive update"}'
+
+        receipt = replay.replay("`hive update`", loop, tag="latest", channel_args=[], readme=lambda: "")
+        self.assertIn("repeat", receipt["steps"][-1]["error"])
+
+        receipt = replay.replay("`hive update`", lambda argv: (2, "no"), tag="latest", channel_args=[], readme=lambda: "")
+        self.assertEqual(receipt["steps"][-1]["source"], "none")
+
+
+class Verdict(unittest.TestCase):
+    def test_unprovable_missing_and_failed_runs_fail_the_verdict(self):
+        planned = [{"os": "linux", "version": "0.16.1", "bundle": "D", "runs": 2},
+                   {"os": "linux", "version": "0.15.2", "bundle": "D", "runs": 1}]
+        receipts = [{"os": "linux", "version": "0.16.1", "verdict": "pass",
+                     "runs": [{"id": "a", "status": "pass"}, {"id": "b", "status": "not-applicable", "reason": "x"}]}]
+        passed, text = aggregate.summarize(planned, receipts)
+        self.assertFalse(passed)
+        self.assertIn("영수증 없음", text)
+        receipts.append({"os": "linux", "version": "0.15.2", "verdict": "fail",
+                         "runs": [{"id": "c", "status": "unprovable", "reason": "registry"}]})
+        self.assertFalse(aggregate.summarize(planned, receipts)[0])
+        receipts[-1] = {"os": "linux", "version": "0.15.2", "verdict": "pass", "runs": [{"id": "c", "status": "pass"}]}
+        self.assertTrue(aggregate.summarize(planned, receipts)[0])
+
+
+class Workflow(unittest.TestCase):
+    def test_dispatch_inputs_jobs_and_strict_cells(self):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/update-matrix.yml").read_text(encoding="utf-8"))
+        trigger = workflow.get("on") or workflow.get(True)
+        inputs = trigger["workflow_dispatch"]["inputs"]
+        self.assertEqual(inputs["scope"]["options"], list(matrix.SCOPES))
+        self.assertEqual(sorted(inputs["registry"]["options"]), sorted(matrix.REGISTRIES))
+        self.assertEqual(set(workflow["jobs"]), {"plan", "candidate", "cell", "verdict"})
+        cell = workflow["jobs"]["cell"]
+        self.assertFalse(cell["strategy"]["fail-fast"])
+        self.assertNotIn("continue-on-error", cell)
+        run_step = next(s for s in cell["steps"] if s.get("name") == "Run every planned update path")
+        self.assertIn("scripts/update-matrix/run_cell.py", run_step["run"])
+        self.assertNotIn("${{", run_step["run"])
+        verdict = workflow["jobs"]["verdict"]["steps"][-1]["run"]
+        self.assertIn("scripts/update-matrix/aggregate.py", verdict)
+
+    def test_cell_driver_refuses_to_run_outside_a_hosted_runner(self):
+        result = subprocess.run([sys.executable, str(HERE / "run_cell.py"), "--scope", "pr", "--registry", "public-test",
+                                 "--os", "linux", "--version", "0.16.1", "--package-version", "0.17.0-test.14",
+                                 "--product-version", "0.17.0"], capture_output=True, text=True, check=False,
+                                env={"PATH": "", "SYSTEMROOT": __import__("os").environ.get("SYSTEMROOT", "")})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("GitHub-hosted runner", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
