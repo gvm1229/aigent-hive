@@ -10,7 +10,7 @@ tags: [bootstrap, communication, onboarding]
 aliases: ["User contexts", "User profile"]
 sources:
   - "repo:README.md#sha256:1931d6cd4aa432347e6b08d9caed505ee5a0c684398a08e4f9c710ed514e79d0"
-  - "repo:crates/hive-cli/src/user_setup.rs#sha256:fb969f7b1fdc069f5030516ebe53a5bef3996507f589d22893ef0397bf6dd3ca"
+  - "repo:crates/hive-cli/src/user_setup.rs#sha256:284eb62048baa4857dc57196a5a783c51400c34f4369900f0bb90d041487be9a"
   - "repo:harness/skills/user-setup/SKILL.md#sha256:a1ff37ac4c6e7dcfbe2c536f385b80d4c58b03fb9506a1fe905acbe6f46fa15a"
   - "repo:harness/user-setup/catalog.yml#sha256:e1827279bb1021ca44a14d543d733b142be8c3a11462893a10405f0d683cf7f0"
   - "repo:schemas/user-setup.schema.json#sha256:4512fd486cee98122ad6f539fd670f5a29c5aa0dd0f8a7824ab24e138a1b3404"

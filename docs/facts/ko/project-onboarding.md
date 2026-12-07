@@ -9,7 +9,7 @@ summary: "refresh의 감지 사실 갱신과 기록된 종류 선택 보존."
 tags: [onboarding, project]
 aliases: ["프로젝트 설정"]
 sources:
-  - "repo:crates/hive-render/src/lib.rs#sha256:46fc8f3a537f294ae0415811634c1368024f142d18691d2fb9e1e3ed99063e9e"
+  - "repo:crates/hive-render/src/lib.rs#sha256:e5f70273a8d0c7bf9e09f76c802d7ef08277f6fb05e307a9cb96c2865f296601"
   - "repo:docs/decisions/ADR-0009-user-plugin-project-knowledge-boundary.md#sha256:68d3ff4ada0f4f64af24a1f11b881c51ae650de438af02c7bf0b84a459c5cc0f"
   - "repo:docs/research/overhaul/OV151-007.md#sha256:69efaab07a728c908284c141ffa519f5fcf2b313a8cb0ec23d486e4bc489ff55"
 links: [global-onboarding, shared-index]
