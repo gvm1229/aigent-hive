@@ -847,6 +847,13 @@ pub(super) fn sync_as(target: &Path, to_package: &str) -> Result<ProjectResult, 
             } else {
                 format!("raise [hive] range in {PROJECT_TOML} to accept it")
             };
+            // OV170-052: a project from before 0.17.0 meets this result first, so it carries the
+            // migration guide pointer to the part that moves one project (4.3).
+            let extra = if recorded < (0, 17, 0) {
+                json!({"migration_guide": crate::migration::project_pointer("4.3")})
+            } else {
+                json!({})
+            };
             return Ok(result(
                 "hive.project-sync-out-of-range",
                 format!(
@@ -854,7 +861,7 @@ pub(super) fn sync_as(target: &Path, to_package: &str) -> Result<ProjectResult, 
                     range.render()
                 ),
                 Vec::new(),
-                data(json!({})),
+                data(extra),
             ));
         }
         Gate::Current | Gate::Upgrade => {}
