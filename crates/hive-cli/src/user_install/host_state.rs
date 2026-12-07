@@ -1076,6 +1076,34 @@ pub(super) fn resolve_pending_host_transition(
         persist_backup(arguments, backup_relative, backup)?;
         return Ok(());
     }
+    // A refresh reinstalls the same Hive plugin, so its recorded before and after match
+    // and the observed state cannot tell whether it ran. While the host still shows that
+    // registered state, nothing needs compensation: the next update repeats the refresh.
+    if explicit_recovery
+        && pending.phase == HostTransitionPhase::Forward
+        && is_refresh(pending.mutation)
+        && pending.before == pending.after
+        && probe_host_snapshot(arguments.host, executable, runner)
+            .is_ok_and(|observed| observed == pending.before)
+    {
+        backup.pending_host_transition = None;
+        persist_backup(arguments, backup_relative, backup)?;
+        return Ok(());
+    }
+    // OV170-085: a compensation step starts from Hive's own confirmed state. When the host
+    // still shows exactly that state, the step did not take effect, so dropping the pending
+    // record lets reconciliation repeat it. Its target state is never adopted here: another
+    // actor could have produced it, so that case stays preserved for the user.
+    if explicit_recovery
+        && pending.phase == HostTransitionPhase::Compensation
+        && backup.host_owned_state.as_ref() == Some(&pending.before)
+        && probe_host_snapshot(arguments.host, executable, runner)
+            .is_ok_and(|observed| observed == pending.before)
+    {
+        backup.pending_host_transition = None;
+        persist_backup(arguments, backup_relative, backup)?;
+        return Ok(());
+    }
     if explicit_recovery && is_recoverable_dangling_codex_marketplace(arguments, backup)? {
         let probe_error = probe_host_snapshot(arguments.host, executable, runner)
             .err()
@@ -1123,6 +1151,16 @@ pub(super) fn resolve_pending_host_transition(
         "unresolved {:?} host transition {:?} cannot be attributed during recovery; external state was preserved",
         pending.phase, pending.mutation
     )))
+}
+
+fn is_refresh(mutation: HostMutation) -> bool {
+    matches!(
+        mutation,
+        HostMutation::CodexPluginRefreshed
+            | HostMutation::ClaudeMarketplaceRefreshed
+            | HostMutation::ClaudePluginRefreshed
+            | HostMutation::AntigravityPluginRefreshed
+    )
 }
 
 pub(super) fn is_recoverable_dangling_codex_marketplace(
