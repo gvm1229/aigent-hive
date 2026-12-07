@@ -46,6 +46,10 @@ Global setup never authorizes project inspection or setup.
    show the change with its `before_apply` advice (record memos to keep in Hive knowledge first),
    and apply with its `--confirm` digest only after approval; for keep, run
    `... --claude-memory-off decline`. Show the Codex and Antigravity lines as manual notes only.
+7. When a setup result has `data.knowledge_optimization.question_pending: true`, ask once how
+   often Hive knowledge cleanup is due, as one self-contained choice question: the recommended
+   `weekly` first, then `biweekly`, `monthly` and `off`, each with its `effect` in the interface
+   language. Run the chosen choice's `command` (`hive knowledge optimize schedule --period ...`).
 
 Do not keep a separate questionnaire, re-ask saved choices, repeatedly fetch a schema, or launch a
 Judge/subagent for ordinary setup. Explicit question explanations use

@@ -167,6 +167,10 @@ pub(in crate::user_setup) fn run(arguments: &[String], summary: bool) -> ExitCod
             if matches!(options.section.as_deref(), None | Some("tools")) && result.exit_code == 0 {
                 crate::user_setup::claude_memory::offer(&options.root, &mut result);
             }
+            // OV170-076 S12 (decision 29): full setup and the wiki section ask the cleanup period.
+            if matches!(options.section.as_deref(), None | Some("wiki")) && result.exit_code == 0 {
+                crate::knowledge::optimization_offer(&options.root, &mut result.data);
+            }
             Ok(result)
         })
         .unwrap_or_else(|error| super::messages::failure(&error, terminal.language));

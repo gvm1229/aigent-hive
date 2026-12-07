@@ -712,7 +712,15 @@ pub(super) fn apply(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
             .collect::<BTreeSet<_>>();
         super::usage_log::forget_missing(user_root, &remaining);
     }
-    let pruned = prune_old_records(user_root, &super::lifetime::today());
+    let today = super::lifetime::today();
+    // A finished run restarts the cleanup period (S12); the reminder stays quiet until then.
+    super::schedule::record_run(
+        user_root,
+        &today,
+        computed.claims.len().saturating_sub(ended.len()),
+        &computed.digest,
+    );
+    let pruned = prune_old_records(user_root, &today);
     changed_paths.extend(pruned.iter().cloned());
     let mut draft_report = Value::Null;
     if let Some((decisions, pairs)) = reviewed {
