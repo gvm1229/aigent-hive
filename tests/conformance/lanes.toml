@@ -126,4 +126,6 @@ modules = [
   "tests.conformance.release.test_stable_skill_ledger",
   "tests.conformance.release.test_fixture_product_version",
   "tests.conformance.release.test_update_discovery",
+  "tests.conformance.release.test_update_matrix",
+  "tests.conformance.release.test_npm_metadata",
 ]
