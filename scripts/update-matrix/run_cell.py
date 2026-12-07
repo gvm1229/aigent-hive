@@ -335,10 +335,19 @@ class Cell:
                 problems.append(f"npm global package is {installed}, expected {self.args.package_version}")
             entry = [self.node, self.npm_root(ctx["prefix"]) / "aigent-hive/bin/hive.cjs"]
             locked_version, locked_integrity = identity.lockfile_integrity(self.npm_root(ctx["prefix"]))
-            record["installed_package_version"], record["installed_integrity"] = locked_version, locked_integrity
-            if (locked_version, locked_integrity) != (self.candidate["package_version"], self.candidate["umbrella_integrity"]):
-                problems.append(f"installed npm package {locked_version} {locked_integrity} is not the candidate "
-                                f"{self.candidate['package_version']} {self.candidate['umbrella_integrity']}")
+            tree = identity.installed_tree_sha256(self.npm_root(ctx["prefix"]) / "aigent-hive")
+            record["installed_package_version"] = locked_version or installed
+            record["installed_integrity"] = locked_integrity
+            record["installed_tree_sha256"] = tree
+            if record["installed_package_version"] != self.candidate["package_version"]:
+                problems.append(f"installed npm package {record['installed_package_version']} is not the candidate "
+                                f"{self.candidate['package_version']}")
+            if locked_integrity is not None and locked_integrity != self.candidate["umbrella_integrity"]:
+                problems.append(f"installed npm integrity {locked_integrity} is not the candidate "
+                                f"{self.candidate['umbrella_integrity']}")
+            if tree != self.candidate["umbrella_tree_sha256"]:
+                problems.append(f"installed npm package files {tree} are not the candidate tarball files "
+                                f"{self.candidate['umbrella_tree_sha256']}")
             native = (self.npm_root(ctx["prefix"]) / "aigent-hive/node_modules/@aigent-hive" / self.platform_package
                       / "bin" / self.executable)
         else:

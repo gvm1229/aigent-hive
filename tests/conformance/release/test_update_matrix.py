@@ -286,6 +286,21 @@ class Verdict(unittest.TestCase):
         self.assertTrue(passed, text)
         self.assertIn(INTEGRITY, text)
 
+    def test_newest_attempt_receipt_wins_and_earlier_jobs_are_kept(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            def put(name, data):
+                (root / name).mkdir()
+                (root / name / f"receipt-linux-{data['version']}.json").write_text(json.dumps(data), encoding="utf-8")
+            put("update-matrix-receipt-linux-0.15.2-attempt-1", receipt("0.15.2", [passing("c")]))
+            put("update-matrix-receipt-linux-0.16.1-attempt-1", receipt("0.16.1", [passing("a")], verdict="fail"))
+            put("update-matrix-receipt-linux-0.16.1-attempt-2", receipt("0.16.1", [passing("a"), passing("b")]))
+            loaded = aggregate.load(root)
+        self.assertEqual([(r["version"], r["run_attempt"]) for r in loaded], [("0.15.2", 1), ("0.16.1", 2)])
+        passed, text = aggregate.summarize(self.planned, loaded, INTEGRITY)
+        self.assertTrue(passed, text)
+        self.assertIn("| linux | 0.16.1 | D | pass 2 | pass | 2 |", text)
+
     def test_moved_tag_or_other_bytes_cannot_pass(self):
         mixed = [receipt("0.16.1", [passing("a"), passing("b")]),
                  receipt("0.15.2", [passing("c", OTHER)], integrity=OTHER, package="0.17.0-test.16")]
@@ -340,6 +355,31 @@ class CandidateIdentity(unittest.TestCase):
             (root / ".package-lock.json").write_text(json.dumps({"packages": {"node_modules/aigent-hive": {
                 "version": "0.17.0-test.15", "integrity": INTEGRITY}}}), encoding="utf-8")
             self.assertEqual(identity.lockfile_integrity(root), ("0.17.0-test.15", INTEGRITY))
+
+    def test_installed_files_are_compared_with_the_candidate_tarball(self):
+        files = {"package.json": b'{"version": "0.17.0-test.15"}', "bin/hive.cjs": b"entry"}
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+            for name, data in files.items():
+                info = tarfile.TarInfo("package/" + name)
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+        expected = identity.tarball_tree_sha256(buffer.getvalue())
+        with tempfile.TemporaryDirectory() as directory:
+            package = Path(directory) / "aigent-hive"
+            self.assertIsNone(identity.installed_tree_sha256(package))
+            for name, data in files.items():
+                (package / name).parent.mkdir(parents=True, exist_ok=True)
+                (package / name).write_bytes(data)
+            (package / "node_modules/@aigent-hive/linux-x64").mkdir(parents=True)
+            (package / "node_modules/@aigent-hive/linux-x64/hive").write_bytes(b"native")
+            self.assertEqual(identity.installed_tree_sha256(package), expected)
+            (package / "bin/hive.cjs").write_bytes(b"other")
+            self.assertNotEqual(identity.installed_tree_sha256(package), expected)
+        tree = receipt("0.16.1", [{**passing("a"), "installed_tree_sha256": "other"}])
+        tree["candidate"]["umbrella_tree_sha256"] = expected
+        errors, _ = aggregate.integrity_gate([tree], None, require_expected=False)
+        self.assertTrue(any("npm 패키지 파일" in error for error in errors))
 
 
 class Workflow(unittest.TestCase):

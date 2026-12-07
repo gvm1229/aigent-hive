@@ -220,7 +220,8 @@ jobs:
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:
-          name: update-matrix-receipt-${{ matrix.os }}-${{ matrix.version }}
+          # The attempt keeps a rerun's receipt apart from the earlier one; the verdict uses the newest.
+          name: update-matrix-receipt-${{ matrix.os }}-${{ matrix.version }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/receipts/
           if-no-files-found: warn
 
@@ -255,7 +256,6 @@ jobs:
         with:
           pattern: update-matrix-receipt-*
           path: receipts
-          merge-multiple: true
       - name: Download the release receipt tarball
         if: needs.plan.outputs.release_run_id != '' || needs.plan.outputs.candidate_run_id != ''
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7

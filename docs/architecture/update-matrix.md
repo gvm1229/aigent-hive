@@ -83,6 +83,13 @@
   - `expected_integrity`: 출시 영수증의 umbrella 묶음 sha512 값
   - `release_run_id`: 이 Release candidate 실행의 `release-npm-umbrella` 묶음에서 기대 integrity 계산(`verdaccio`는 `candidate_run_id`가 기본)
   - `stable-full`은 둘 중 하나가 없으면 계획 단계에서 실패
+- push 요청 실행: GitHub은 기본 브랜치(`main`)에 있는 작업 파일만 수동 실행. 이 작업 파일이 `main`에 들어가기 전에는 이 방법 사용
+  - develop에서 `test/update-matrix-run/<이름>` 브랜치를 만들고 `.github/update-matrix-request.json`을 커밋해 푸시
+  - 요청 파일: 수동 입력과 같은 키만 허용하는 JSON 객체, 값은 모두 문자열. 예: `{"scope": "pr", "package_version": "0.17.0-test.14", "versions": "0.15.2,0.16.1"}`. `registry`를 빼면 `public-test`
+  - [`request.py`](../../scripts/update-matrix/request.py)가 수동 입력과 같은 규칙으로 검사. 모르는 키, 문자열이 아닌 값, 허용 밖 값, 다른 브랜치의 push는 칸 시작 전에 실패
+  - 판정 요약에 시작 방식(`push`·`workflow_dispatch`), 요청 커밋, 요청 파일 sha256, 실행 시도 번호 기록. 정식판 관문의 기대 integrity 검사는 시작 방식과 무관하게 같음
+  - push 실행은 저장소 비밀값을 쓰지 않음
+  - 판정을 기록한 뒤 그 브랜치 삭제(`git push origin --delete test/update-matrix-run/<이름>`)
 - 로컬 확인: `python scripts/update-matrix/matrix.py plan --scope nightly --registry public-test`로 계획만 출력. `run_cell.py --plan-only`로 작업 하나의 실행 목록 출력. 실제 실행은 GitHub 호스트 실행기 밖에서 거부(실제 공개 실행 파일이 사용자 루트·예약 작업을 건드릴 수 있어서)
 
 ## 7. 결과 읽기

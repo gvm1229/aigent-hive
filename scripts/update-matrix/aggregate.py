@@ -26,9 +26,25 @@ PASSING = {"pass", "not-applicable"}
 SRI = re.compile(r"^sha512-[A-Za-z0-9+/]{86}==$")
 
 
+ATTEMPT = re.compile(r"-attempt-([1-9][0-9]*)$")
+
+
 def load(receipts: Path) -> list[dict]:
-    return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(receipts.rglob("*.json"))
-            if p.name.startswith("receipt-")]
+    """One receipt per job: the one from the newest run attempt.
+
+    A rerun of failed jobs uploads a new artifact per attempt, and the verdict downloads the
+    artifacts of every attempt of the run, so an earlier passing job keeps its receipt.
+    """
+    newest: dict[tuple[str, str], tuple[int, dict]] = {}
+    for path in sorted(receipts.rglob("receipt-*.json")):
+        match = ATTEMPT.search(path.parent.name)
+        attempt = int(match.group(1)) if match else 0
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["run_attempt"] = attempt
+        key = (data["os"], data["version"])
+        if key not in newest or attempt > newest[key][0]:
+            newest[key] = (attempt, data)
+    return [data for _, data in sorted(newest.values(), key=lambda item: (item[1]["os"], item[1]["version"]))]
 
 
 def tarball_integrity(path: Path) -> str:
@@ -70,6 +86,8 @@ def integrity_gate(receipts: list[dict], expected: str | None, *, require_expect
         for run in receipt.get("runs", []):
             if run.get("installed_integrity") not in (None, candidate["umbrella_integrity"]):
                 errors.append(f"- {label} `{run['id']}`: 설치된 integrity {run['installed_integrity']} ≠ 후보")
+            if "installed_tree_sha256" in run and run["installed_tree_sha256"] != candidate.get("umbrella_tree_sha256"):
+                errors.append(f"- {label} `{run['id']}`: 설치된 npm 패키지 파일이 후보 묶음과 다름")
             if "installed_binary_sha256" in run and run["installed_binary_sha256"] != candidate.get("binary_sha256"):
                 errors.append(f"- {label} `{run['id']}`: 설치된 실행 파일이 후보 실행 파일과 다름")
     distinct = set(candidates.values())
@@ -92,7 +110,7 @@ def summarize(planned: list[dict], receipts: list[dict], expected: str | None = 
         receipt = by_job.get((job["os"], job["version"]))
         if receipt is None:
             counts["missing"] += job["runs"]
-            rows.append(f"| {job['os']} | {job['version']} | {job['bundle']} | 영수증 없음 | - |")
+            rows.append(f"| {job['os']} | {job['version']} | {job['bundle']} | 영수증 없음 | - | - |")
             failures.append(f"- {job['os']} {job['version']}: 영수증 없음(작업 실패 또는 취소)")
             continue
         statuses = Counter(run["status"] for run in receipt["runs"])
@@ -101,7 +119,8 @@ def summarize(planned: list[dict], receipts: list[dict], expected: str | None = 
             counts["missing"] += abs(job["runs"] - len(receipt["runs"]))
             failures.append(f"- {job['os']} {job['version']}: 실행 {len(receipt['runs'])}개, 계획 {job['runs']}개")
         cells = ", ".join(f"{status} {count}" for status, count in sorted(statuses.items())) or "실행 없음"
-        rows.append(f"| {job['os']} | {job['version']} | {job['bundle']} | {cells} | {receipt['verdict']} |")
+        rows.append(f"| {job['os']} | {job['version']} | {job['bundle']} | {cells} | {receipt['verdict']} "
+                    f"| {receipt.get('run_attempt') or '-'} |")
         for run in receipt["runs"]:
             if run["status"] not in PASSING:
                 detail = run.get("reason") or "; ".join(run.get("violations", [])[:4])
@@ -115,7 +134,7 @@ def summarize(planned: list[dict], receipts: list[dict], expected: str | None = 
              f"- 출시 영수증 기대 integrity: {candidate['expected_integrity'] or '지정 안 함'}",
              *origin_lines(origin),
              "- 실행 수: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())), "",
-             "| 운영체제 | 옛 버전 | 묶음 | 실행 결과 | 작업 판정 |", "| --- | --- | --- | --- | --- |", *rows]
+             "| 운영체제 | 옛 버전 | 묶음 | 실행 결과 | 작업 판정 | 시도 |", "| --- | --- | --- | --- | --- | --- |", *rows]
     if failures:
         lines += ["", "### 통과하지 못한 항목", "", *failures[:200]]
     return passed, "\n".join(lines) + "\n"
