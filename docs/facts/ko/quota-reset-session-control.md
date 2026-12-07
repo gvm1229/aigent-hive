@@ -10,7 +10,7 @@ tags: [reset, session, usage]
 aliases: []
 sources:
   - "repo:crates/hive-cli/src/usage_control.rs#sha256:ecad8e40e1f1d5971e2660bf3b5030b50259b5ca2e19cf35aa4525c859a47953"
-  - "repo:crates/hive-cli/src/usage_monitor.rs#sha256:ac3c1970dd987d637bc8154bf8ba11e4778767b7493f0dbee579752a2be910cb"
+  - "repo:crates/hive-cli/src/usage_monitor.rs#sha256:811e28fa855a4aeac97eb7d13d490cd990d137a838823d017a20ed9d84fc3ba6"
   - "repo:crates/hive-cli/src/usage_monitor/state.rs#sha256:b10a472a2a706ca4b0af197abd70966dc9c7e8cfbd16926396fb172c89810daa"
   - "repo:crates/hive-core/src/usage_guard.rs#sha256:d292bfa14d8366b658c2c8ef5abb03900b8a869f66e8de3c14e714783fc34626"
   - "repo:docs/decisions/reset-stop-boundary.md#sha256:f8b3f933a7275d5375d60aa08b30e1434e2a9c5037125708d5627269b78b210a"
