@@ -10,8 +10,8 @@
 
 use super::{exclude_workspace_in_git, parse, read_choices, write_user_file};
 use hive_core::workspace::{
-    decide, home_write_verdict, is_user_home_session, reportable_new_items, top_level_names,
-    utc_today, workspace_dir, Decision, FolderChoice, WriteVerdict, WORKSPACE_DIR,
+    decide, home_write_verdict, is_user_home_session, local_today, reportable_new_items,
+    top_level_names, workspace_dir, Decision, FolderChoice, WriteVerdict, WORKSPACE_DIR,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -48,7 +48,17 @@ pub(super) fn run_hook(arguments: &[String]) -> ExitCode {
     let Ok(input) = serde_json::from_str::<Value>(&text) else {
         return ExitCode::SUCCESS;
     };
-    let today = utc_today();
+    // The folder date is the user's own calendar date (OV170-082). Reading the local offset
+    // starts a short system command, so a tool call that writes nothing skips it.
+    let writes = matches!(
+        input["tool_name"].as_str(),
+        Some("Write" | "Edit" | "NotebookEdit")
+    );
+    let today = if event != "pre-tool" || writes {
+        local_today()
+    } else {
+        String::new()
+    };
     let output = match event.as_str() {
         "session-start" => session_start(&input, &options.user_root, &today),
         "pre-tool" => pre_tool(&input, &options.user_root, &today),

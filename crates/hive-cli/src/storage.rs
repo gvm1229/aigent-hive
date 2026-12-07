@@ -326,7 +326,7 @@ fn parse_home(arguments: &[String]) -> Result<HomeOptions, String> {
     if confirm && moves.is_empty() {
         return Err("--confirm needs at least one --move <name>".to_owned());
     }
-    let date = date.unwrap_or_else(hive_core::workspace::utc_today);
+    let date = date.unwrap_or_else(hive_core::workspace::local_today);
     hive_core::workspace::archive_dir(&home, &date)?;
     Ok(HomeOptions {
         home,

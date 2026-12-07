@@ -3361,6 +3361,30 @@ description: Inspect one local file without changing it.
                     .files
                     .contains_key(&format!("{}/{skill}/SKILL.md", host.skill_root())));
             }
+            // Hosts load every file named exactly SKILL.md under a Skill folder as a Skill, so
+            // each Skill folder carries exactly one, at its top (OV170-079).
+            let prefix = format!("{}/", host.skill_root());
+            let nested: Vec<&String> = first
+                .files
+                .keys()
+                .filter(|path| {
+                    path.strip_prefix(&prefix).is_some_and(|rest| {
+                        rest.ends_with("/SKILL.md") && rest.matches('/').count() != 1
+                    })
+                })
+                .collect();
+            assert!(nested.is_empty(), "{host:?}: {nested:?}");
+        }
+    }
+
+    #[test]
+    fn vendored_upstream_files_never_use_the_skill_file_name() {
+        for (skill, relative, _) in upstream_resources::UPSTREAM_RESOURCES {
+            assert_ne!(
+                relative.rsplit('/').next(),
+                Some("SKILL.md"),
+                "{skill}/{relative}"
+            );
         }
     }
 
