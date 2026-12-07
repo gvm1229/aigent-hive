@@ -1769,22 +1769,12 @@ fn execute_answers(
                     &resolved_skills,
                 ) {
                     Ok(result) => changed_paths.extend(result.changed_paths),
-                    // OV170-068: a preview changes nothing, so an unusable host without an
-                    // open transaction is previewed as unverified instead of failing.
-                    Err(error)
-                        if super::user_install::configured_host_has_open_transaction(
-                            &arguments.user_root,
-                            *host,
-                        ) == Ok(false) =>
-                    {
+                    // OV170-068: a preview changes nothing, so an unusable host is previewed
+                    // as unverified instead of failing. OV170-085: that includes a host whose
+                    // earlier transaction is still open; the apply recovers or isolates it.
+                    Err(error) => {
                         unverified_hosts
                             .push((*host, host_failure_reason(&arguments.user_root, &error)));
-                    }
-                    Err(error) => {
-                        return Err(SetupError::Verification(format!(
-                            "{} host preview failed after user setup validation: {error}",
-                            host.as_str()
-                        )));
                     }
                 }
             }
@@ -1852,11 +1842,7 @@ fn execute_answers(
                     Ok(_) => {}
                     Err(error)
                         if skippable_unresponsive_host(&arguments.user_root, *host, &error)
-                            || (isolated.contains(host)
-                                && super::user_install::configured_host_has_open_transaction(
-                                    &arguments.user_root,
-                                    *host,
-                                ) == Ok(false)) =>
+                            || isolated.contains(host) =>
                     {
                         unverified_hosts
                             .push((*host, host_failure_reason(&arguments.user_root, &error)));
@@ -1885,7 +1871,6 @@ fn execute_answers(
             Ok(result)
         }
         SetupMode::Apply => {
-            let projection = AppliedProjection::default();
             let mut host_changed_paths = Vec::new();
             let mut activated_hosts = Vec::new();
             let mut unverified_hosts = Vec::new();
@@ -1926,32 +1911,25 @@ fn execute_answers(
                             unverified_hosts
                                 .push((*host, host_failure_reason(&arguments.user_root, &primary)));
                         }
+                        // OV170-085: recovery of this host failed but preserved its external
+                        // state and its own transaction, which stays open for the next update.
+                        // The other hosts do not depend on it, so they still finish.
                         Err(risk) => {
-                            let host_rollback =
-                                rollback_activated_hosts(&arguments.user_root, &activated_hosts);
-                            let projection_rollback =
-                                rollback_user_projection(&arguments.root_cap, &projection);
-                            if let Err(rollback) = host_rollback {
-                                return Err(SetupError::Conflict(format!(
-                                    "host activation failed ({primary}; {risk}); prior host rollback also failed ({rollback})"
-                                )));
-                            }
-                            if let Err(rollback) = projection_rollback {
-                                return Err(SetupError::Conflict(format!(
-                                    "host activation failed ({primary}; {risk}); user projection rollback also failed ({rollback})"
-                                )));
-                            }
-                            return Err(SetupError::Verification(format!(
-                                "{} host activation failed after user setup validation: {primary}; {risk}",
-                                host.as_str()
-                            )));
+                            apply_failed = true;
+                            unverified_hosts.push((
+                                *host,
+                                host_failure_reason(
+                                    &arguments.user_root,
+                                    &format!("{primary}; {risk}"),
+                                ),
+                            ));
                         }
                     },
                 }
             }
             if apply_failed && unverified_hosts.len() == config.selected_hosts.len() {
                 // Nothing to isolate from: no selected host is usable, so the update did not
-                // complete. Every host is already back where it was.
+                // complete. Every host is back where it was or keeps its own open transaction.
                 let (host, reason) = &unverified_hosts[0];
                 return Err(SetupError::Verification(format!(
                     "no selected host could be updated; {} host activation failed after user setup validation: {reason}",
@@ -2062,7 +2040,8 @@ fn skippable_unresponsive_host(user_root: &Path, host: SelectedHost, message: &s
 /// A failed host apply already rolls itself back and closes its transaction. Only a host whose
 /// own transaction is still open is recovered, through that journal. A host without an open
 /// transaction is never "recovered": recovery would restore its last backup and could remove
-/// the user's earlier working install. `Err` means a real data risk that fails the setup.
+/// the user's earlier working install. `Err` means this host's transaction stays open with its
+/// external state preserved; the caller keeps the host unverified and finishes the others.
 fn isolate_failed_host(user_root: &Path, host: SelectedHost) -> Result<(), String> {
     isolate_failed_host_using(
         host,

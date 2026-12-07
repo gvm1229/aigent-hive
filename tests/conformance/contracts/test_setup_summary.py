@@ -141,6 +141,47 @@ class SetupSummaryConformance(Phase1CliTestCase):
         self.assertFalse((root / ".hive/install/claude.json").exists())
         self.assertEqual(read_yaml(root / ".hive/config/user-setup.yml")["selected_hosts"], ["codex", "claude"])
 
+    def test_a_host_whose_recovery_fails_stays_open_while_the_other_host_completes(self):
+        """OV170-085: an unrecoverable open transaction stays with its host instead of undoing the rest."""
+        from tests.conformance.integration.test_project_lifecycle import ProjectLifecycleConformance
+        choices = json.loads((REPOSITORY_ROOT / "tests/fixtures/interactive-cli/model-fixed-choices.json").read_text(encoding="utf-8"))["user-quick"]
+        choices = {**choices, "selected_hosts": ["codex", "claude"]}
+        root = self.work_root / "open-transaction-user"
+        root.mkdir()
+        journal = root / ".hive/install-transactions/claude.json"
+        journal.parent.mkdir(parents=True)
+        journal.write_text(json.dumps({"schema_version": 1, "host": "claude",
+            "plan_digest": "sha256:" + "0" * 64,
+            "backup": ".hive/backups/user-install/claude/missing"}, indent=2) + "\n", encoding="utf-8")
+        journal_bytes = journal.read_bytes()
+        fake = ProjectLifecycleConformance()
+        fake.work_root = self.work_root
+        fake.fake_bin = self.work_root / "open-transaction-host"
+        fake.fake_bin.mkdir()
+        fake.host_log = self.work_root / "open-transaction-host.jsonl"
+        fake._write_fake_host("codex")  # Claude is absent, so its recovery cannot finish.
+        environment = {**os.environ, "PATH": str(fake.fake_bin),
+                       "HIVE_TEST_HOST_LOG": str(fake.host_log), "HIVE_TEST_USER_ROOT": str(root)}
+
+        def invoke(*flags):
+            process = subprocess.run([str(self.hive_binary), "setup", "--scope", "user", "--user-root", str(root),
+                *map(str, flags), "--output", "json"], input="", capture_output=True, text=True,
+                encoding="utf-8", timeout=45, env=environment)
+            self.assertEqual(process.returncode, 0, (process.stdout, process.stderr))
+            return json.loads(process.stdout)
+
+        document = invoke("--show", "--summary")["data"]["answer_patch_template"]
+        document["answers"] = choices
+        patch = self.work_root / "open-transaction-user.json"
+        patch.write_text(json.dumps(document), encoding="utf-8")
+        invoke("--answers", patch, "--input-channel", "agent", "--dry-run")
+        result = invoke("--answers", patch, "--input-channel", "agent", "--apply", "--summary")
+        self.assertTrue(result["data"]["completion_verified"], result)
+        self.assertEqual(result["data"]["unverified_hosts"], ["claude"])
+        self.assertNotIn(str(root), json.dumps(result["data"]["unverified_reasons"]))
+        self.assertTrue((root / ".hive/install/codex.json").is_file())
+        self.assertEqual(journal.read_bytes(), journal_bytes)
+
     def test_minimal_new_project_patch_applies_shared_defaults_without_invented_choices(self):
         config = self.setup_user_root / ".hive/config/user-setup.yml"
         global_settings = read_yaml(config)
