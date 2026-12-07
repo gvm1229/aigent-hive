@@ -1610,10 +1610,18 @@ fn add_skill_resources(files: &mut BTreeMap<String, Vec<u8>>, host: Host, name: 
                 ),
             ),
         ],
-        "amend-directive" => &[(
-            "references/transplant.md",
-            include_bytes!("../../../harness/skills/amend-directive/references/transplant.md"),
-        )],
+        "amend-directive" => &[
+            (
+                "references/rule-writing.md",
+                include_bytes!(
+                    "../../../harness/skills/amend-directive/references/rule-writing.md"
+                ),
+            ),
+            (
+                "references/transplant.md",
+                include_bytes!("../../../harness/skills/amend-directive/references/transplant.md"),
+            ),
+        ],
         "usage-guard" => &[
             (
                 "references/control.md",
@@ -3334,7 +3342,7 @@ description: Inspect one local file without changing it.
                 .iter()
                 .filter(|(skill, _, _)| first.active_skills.skills.iter().any(|s| s.name == *skill))
                 .count();
-            let expected_file_count = upstream + if host == Host::Claude { 51 } else { 80 };
+            let expected_file_count = upstream + if host == Host::Claude { 52 } else { 81 };
             assert_eq!(first.files.len(), expected_file_count);
             for skill in [
                 "ai-slop-cleaner",
