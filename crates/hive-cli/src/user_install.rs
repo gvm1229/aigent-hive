@@ -3411,20 +3411,15 @@ fn build_desired_user_files(
                 let Some(skill_path) = strip_project_skill_prefix(&path) else {
                     continue;
                 };
+                // Antigravity loads Skills from the registered plugin only. A second copy in
+                // `.gemini/config/skills/` listed every Skill twice (OV170-083); an update
+                // retires the copies earlier releases wrote there.
                 files.insert(
                     plugin_relative.join(&skill_path),
                     PlannedFile {
-                        bytes: bytes.clone(),
-                        executable: false,
-                        ownership: "immutable-plugin-package",
-                    },
-                );
-                files.insert(
-                    Path::new(".gemini/config").join(skill_path),
-                    PlannedFile {
                         bytes,
                         executable: false,
-                        ownership: "host-skill-projection",
+                        ownership: "immutable-plugin-package",
                     },
                 );
             }
@@ -4657,18 +4652,21 @@ fn hive_exclusive_entry(host: UserHost, entry: &UserOwnershipEntry) -> bool {
     if entry.path.starts_with(&marketplace) || entry.path.starts_with(".hive/plugins/") {
         return true;
     }
-    host == UserHost::Antigravity
-        && entry
-            .path
-            .strip_prefix(".gemini/config/skills/")
-            .and_then(|rest| rest.split_once('/'))
-            .is_some_and(|(name, rest)| {
-                !rest.is_empty()
-                    && hive_projection::canonical_builtin_skill_name(name)
-                        .ok()
-                        .flatten()
-                        .is_some()
-            })
+    host == UserHost::Antigravity && antigravity_builtin_skill_entry(&entry.path)
+}
+
+/// A file inside `.gemini/config/skills/<name>/` where `<name>` is a current or retired
+/// built-in Skill: only Hive writes there.
+fn antigravity_builtin_skill_entry(path: &str) -> bool {
+    path.strip_prefix(".gemini/config/skills/")
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(name, rest)| {
+            !rest.is_empty()
+                && hive_projection::canonical_builtin_skill_name(name)
+                    .ok()
+                    .flatten()
+                    .is_some()
+        })
 }
 
 /// Last authentication branch (OV170-024, old OV160-014b): location-based ownership instead of
@@ -4761,10 +4759,13 @@ fn developer_authenticated_user_inventory(
 fn retirable_hive_tree_entry(entry: &UserOwnershipEntry) -> bool {
     let path = Path::new(&entry.path);
     is_managed_ownership(&entry.ownership)
-        && path.starts_with(".hive")
-        && !path.starts_with(".hive/knowledge")
-        && !path.starts_with(".hive/config")
         && !entry.path.contains("..")
+        && ((path.starts_with(".hive")
+            && !path.starts_with(".hive/knowledge")
+            && !path.starts_with(".hive/config"))
+            // A built-in Skill file the running product no longer ships, such as a vendored
+            // upstream `SKILL.md` renamed to `UPSTREAM-SKILL.md` (OV170-079).
+            || antigravity_builtin_skill_entry(&entry.path))
 }
 
 fn same_product_package_inventory(
@@ -11232,6 +11233,48 @@ mod tests {
     }
 
     #[test]
+    fn one_antigravity_install_exposes_each_skill_once() {
+        let temporary = tempdir().expect("tempdir");
+        let plan = build_plan(&args(
+            temporary.path(),
+            UserHost::Antigravity,
+            UserMode::DryRun,
+        ))
+        .expect("Antigravity plan");
+        // OV170-083: the registered plugin is Antigravity's only Skill source.
+        assert!(
+            !plan
+                .files
+                .keys()
+                .any(|path| path.starts_with(".gemini/config/skills")),
+            "no second copy outside the plugin"
+        );
+        let mut seen = BTreeMap::new();
+        for path in plan.files.keys() {
+            if path.file_name().and_then(|name| name.to_str()) == Some("SKILL.md") {
+                let skill = path
+                    .parent()
+                    .and_then(Path::file_name)
+                    .and_then(|name| name.to_str())
+                    .expect("Skill folder")
+                    .to_owned();
+                *seen.entry(skill).or_insert(0_usize) += 1;
+            }
+        }
+        assert!(seen.contains_key("user-setup"), "{seen:?}");
+        assert!(seen.values().all(|count| *count == 1), "{seen:?}");
+        // Copies earlier releases wrote there are retired by the next update.
+        let stale = UserOwnershipEntry {
+            path: ".gemini/config/skills/athena/SKILL.md".to_owned(),
+            digest: sha256_digest(b"x"),
+            executable: false,
+            unix_mode: installed_unix_mode(false),
+            ownership: "host-skill-projection".to_owned(),
+        };
+        assert!(retirable_hive_tree_entry(&stale));
+    }
+
+    #[test]
     fn user_plugin_plan_keeps_only_the_selected_host_skill_projection() {
         for host in [UserHost::Codex, UserHost::Claude, UserHost::Antigravity] {
             let temporary = tempdir().expect("tempdir");
@@ -12870,15 +12913,18 @@ mod tests {
 
         let second = tempdir().expect("second");
         let outside = tempdir().expect("outside");
-        fs::create_dir_all(second.path().join(".gemini")).expect("gemini");
+        // OV170-083: Antigravity Skills live only in the registered plugin, so
+        // swap an ancestor of that plugin copy.
+        fs::create_dir_all(second.path().join(".hive")).expect("hive");
         let arguments = args(second.path(), UserHost::Antigravity, UserMode::Apply);
         let mut plan = build_plan(&arguments).expect("plan");
-        symlink(outside.path(), second.path().join(".gemini/config")).expect("ancestor symlink");
+        symlink(outside.path(), second.path().join(".hive/marketplaces"))
+            .expect("ancestor symlink");
         let error = apply_plan(&arguments, &mut plan, None, None, None)
             .err()
             .expect("ancestor swap conflict");
         assert!(matches!(error, InstallError::Conflict(_)));
-        assert!(!outside.path().join("plugins").exists());
+        assert!(!outside.path().join("antigravity").exists());
     }
 
     #[test]
