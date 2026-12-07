@@ -2,6 +2,7 @@ mod auto_register;
 mod remember;
 pub(crate) mod semantic_graph;
 use remember::run_remember;
+mod host_memory;
 mod lifetime;
 mod optimize;
 mod optimize_apply;
@@ -9,6 +10,7 @@ mod prompt_context;
 mod retired;
 mod retrieve;
 mod rule_reminder;
+mod schedule;
 mod subjects;
 mod usage_log;
 use crate::knowledge_scan::scan_directory;
@@ -95,6 +97,9 @@ USAGE:
     hive knowledge optimize apply <plan options> --plan-digest <digest> [--review <review.json>] [--output json]   (safe findings now; reviewed decisions become a draft)
     hive knowledge optimize adopt --user-root <dir> --draft <id> --confirm-optimize-adopt yes [--output json]
     hive knowledge optimize restore --user-root <dir> --operation <id> --confirm-optimize-restore yes [--output json]
+    hive knowledge optimize recheck --user-root <dir> --draft <id> [--output json]
+    hive knowledge optimize schedule --user-root <dir> [--period weekly|biweekly|monthly|off] [--output json]
+    hive knowledge host-memory list --user-root <dir> [--output json]
     hive knowledge subjects list --user-root <dir> [--collection user-root] [--output json]
     hive knowledge subjects preview --user-root <dir> [--collection user-root] [--limit <0..1000>] [--offset <n>] [--output json]
     hive knowledge subjects apply --user-root <dir> --review <review.json> --confirm-subject-assignment yes [--output json]
@@ -231,6 +236,29 @@ struct KnowledgeEvidence {
     digest: String,
 }
 
+/// The due knowledge-optimization instruction for the daily update check, at most once a day
+/// across this check and session start (OV170-076 S12).
+pub(crate) fn optimization_reminder(user_root: &Path) -> Option<String> {
+    schedule::reminder(user_root, &lifetime::today())
+}
+
+/// Add the cleanup-period question to a setup result (decision 29): asked once, recommended
+/// answer first. Nothing is shown before the knowledge store exists.
+pub(crate) fn optimization_offer(user_root: &Path, data: &mut Option<serde_json::Value>) {
+    if !user_root.join(".hive/knowledge").is_dir() {
+        return;
+    }
+    if let Some(data) = data
+        .get_or_insert_with(|| serde_json::json!({}))
+        .as_object_mut()
+    {
+        data.insert(
+            "knowledge_optimization".to_owned(),
+            schedule::setup_offer(user_root),
+        );
+    }
+}
+
 pub(crate) fn run_knowledge(arguments: &[String]) -> ExitCode {
     if arguments.first().map(String::as_str) == Some("vector") {
         return vector::run(&arguments[1..], false);
@@ -281,6 +309,8 @@ pub(crate) fn run_knowledge(arguments: &[String]) -> ExitCode {
                 .unwrap_or_else(|error| failure("RetrieveKnowledge", &error)),
             Some("subjects") => run_subjects(&arguments[1..])
                 .unwrap_or_else(|error| failure("KnowledgeSubjects", &error)),
+            Some("host-memory") => host_memory::run(&arguments[1..])
+                .unwrap_or_else(|error| failure("ListHostMemory", &error)),
             Some("optimize") => optimize::run_optimize(&arguments[1..])
                 .unwrap_or_else(|error| failure("PlanKnowledgeOptimization", &error)),
             #[cfg(feature = "notion-preview")]
@@ -6925,7 +6955,8 @@ mod tests {
             serde_json::to_vec(&json!({
                 "schema_version": 1,
                 "plan_digest": digest,
-                "actions": [{"action": "merge", "keep": font_b.claim_id, "claim_ids": [font_a.claim_id], "reason": "same font rule"}]
+                "actions": [{"action": "merge", "keep": font_b.claim_id, "claim_ids": [font_a.claim_id], "reason": "same font rule"}],
+                "reviewed_by": "claude"
             }))
             .expect("review json"),
         )
@@ -7024,6 +7055,57 @@ mod tests {
             .expect("draft")
             .to_owned();
         assert_eq!(applied["draft"]["untrusted_content"], true);
+        // S13: the reviewing host is kept and a second host's look is suggested, never required.
+        assert_eq!(applied["draft"]["reviewed_by"], "claude");
+        assert_eq!(applied["draft"]["cross_check"]["required"], false);
+        let recheck = optimize::run_optimize(&[
+            "recheck".to_owned(),
+            "--user-root".to_owned(),
+            root.to_string_lossy().into_owned(),
+            "--draft".to_owned(),
+            draft.clone(),
+        ])
+        .expect("recheck")
+        .data
+        .expect("data");
+        assert_ne!(recheck["report_items"], json!([]));
+        // Review 197: every claim a report item names is there, in ID order, so the kept side
+        // of a pair is visible and nothing marks which side the first review changes.
+        let listed = recheck["claims"]
+            .as_array()
+            .expect("claims")
+            .iter()
+            .map(|claim| claim["claim_id"].as_str().expect("id").to_owned())
+            .collect::<Vec<_>>();
+        let mut named = recheck["report_items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .flat_map(|item| item["claim_ids"].as_array().expect("ids").clone())
+            .map(|id| id.as_str().expect("id").to_owned())
+            .collect::<BTreeSet<_>>();
+        named.insert(font_a.claim_id.clone());
+        assert_eq!(listed, named.into_iter().collect::<Vec<_>>());
+        assert!(listed.len() >= 2, "both sides of the pair: {recheck}");
+        assert!(listed.contains(&font_a.claim_id));
+        // The recheck input carries no conclusion of the first review.
+        let mut seen = BTreeSet::new();
+        json_keys(&recheck, &mut seen);
+        for conclusion in [
+            "action",
+            "decisions",
+            "keep",
+            "reason",
+            "reviewed_by",
+            "proposed",
+            "deprecated",
+        ] {
+            assert!(
+                !seen.contains(conclusion),
+                "{conclusion} leaked into {recheck}"
+            );
+        }
+        assert!(!recheck.to_string().contains("same font rule"));
         let adopt = |extra: &[&str]| {
             let mut arguments = vec![
                 "adopt".to_owned(),
@@ -7055,6 +7137,10 @@ mod tests {
             .expect("adopt")
             .data
             .expect("data");
+        assert_eq!(
+            adopted["reviewed_by"], "claude",
+            "the reviewing host survives adopt"
+        );
         let backup = adopted["backup"].as_str().expect("backup path");
         assert!(backup.starts_with("hive-backups/"), "{backup}");
         assert!(
@@ -7206,6 +7292,20 @@ mod tests {
         );
     }
 
+    /// Every object key anywhere in `value` (S13 recheck input check).
+    fn json_keys(value: &Value, out: &mut BTreeSet<String>) {
+        match value {
+            Value::Object(map) => {
+                for (key, inner) in map {
+                    out.insert(key.clone());
+                    json_keys(inner, out);
+                }
+            }
+            Value::Array(items) => items.iter().for_each(|item| json_keys(item, out)),
+            _ => {}
+        }
+    }
+
     #[test]
     fn a_lookup_between_plan_and_apply_keeps_the_plan_digest() {
         let user = temp_root();
@@ -7335,6 +7435,14 @@ mod tests {
             .data
             .expect("data");
         assert_eq!(applied["ended"]["deleted"], 2);
+        // A finished run restarts the cleanup period (S12).
+        let schedule: Value = serde_json::from_slice(
+            &std::fs::read(root.join(".hive/state/knowledge-optimize/schedule.json"))
+                .expect("schedule written by apply"),
+        )
+        .expect("schedule json");
+        assert_eq!(schedule["last_run"], Value::String(lifetime::today()));
+        assert_eq!(schedule["period"], "weekly");
         assert_eq!(
             applied["safe"]["applied"], 0,
             "nothing is deprecated toward a deleted claim"
