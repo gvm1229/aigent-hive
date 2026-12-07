@@ -10,7 +10,7 @@ tags: [agent, completion, regression]
 aliases: ["No premature closure"]
 sources:
   - "repo:.agents/directives/01-behavior.md#sha256:54f993c4403e7de3612efa12f499bbf1c3a957ee5893875cb0c50204505b1f40"
-  - "repo:AGENTS.md#sha256:c5ccc6393c65155cb45d728422bb7d522a95666b282ebeaa9b22cf380d3ba565"
+  - "repo:AGENTS.md#sha256:0ed9ceba9600c6ce98df84f6a559c53ac40bd34d2ff5654872e3f083fd5ddbd5"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:065aec8c612d17267583b0b612b447545aa0d4c5c0449d316ddf7859392197d5"
   - "repo:crates/hive-cli/src/user_install.rs#sha256:8de55f48c9be2b89e220e789408b24ab78e35c237e59522b5f8de3548ac6dc8b"
   - "repo:crates/hive-cli/src/user_setup.rs#sha256:29b993b9da4446c58fd0acf812b73e2e9ef8f3466e338d743fd1dd7452ce9c12"
