@@ -1914,6 +1914,9 @@ fn push_user_host(
     Ok(())
 }
 
+/// The user folder Hive uses when no `--user-root` is given: `USERPROFILE` on Windows and
+/// `HOME` elsewhere. Black-box tests point that one variable at a disposable folder.
+#[cfg(not(test))]
 fn resolve_user_root() -> Result<PathBuf, InstallError> {
     let value = if cfg!(windows) {
         env::var_os("USERPROFILE")
@@ -1922,6 +1925,26 @@ fn resolve_user_root() -> Result<PathBuf, InstallError> {
     }
     .ok_or_else(|| InstallError::Input("cannot resolve the user home directory".to_owned()))?;
     Ok(PathBuf::from(value))
+}
+
+/// In-process unit tests never resolve the real user folder: every test without its own
+/// `--user-root` shares one disposable folder made for this test process (OV170-091).
+#[cfg(test)]
+#[allow(clippy::unnecessary_wraps)] // same signature as the real lookup
+fn resolve_user_root() -> Result<PathBuf, InstallError> {
+    Ok(unit_test_user_root().to_path_buf())
+}
+
+#[cfg(test)]
+pub(crate) fn unit_test_user_root() -> &'static Path {
+    static ROOT: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| {
+        tempfile::Builder::new()
+            .prefix("hive-unit-test-home-")
+            .tempdir()
+            .expect("disposable unit-test user root")
+    })
+    .path()
 }
 
 pub(crate) fn resolve_user_root_path() -> Result<PathBuf, String> {
