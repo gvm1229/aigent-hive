@@ -5,6 +5,14 @@ use serde::{Deserialize, Serialize};
 
 pub(super) const POLL_SECONDS: u64 = 15;
 pub(super) const BLIND_SECONDS: u64 = 60;
+/// A controller loop pause this long means the computer slept or the process was frozen.
+pub(super) const STALL_SECONDS: u64 = 30;
+/// After such a pause the host app needs time to come back before readings count again.
+pub(super) const RESUME_GRACE_SECONDS: u64 = 120;
+/// A sensor incident that stopped no turn is not repeated within this window (OV170-078).
+pub(super) const SENSOR_REPEAT_SECONDS: u64 = 1800;
+/// Without desktop control an outage is reported once, then again at most daily.
+pub(super) const UNAVAILABLE_REPEAT_SECONDS: u64 = 86_400;
 
 /// Monotonic controller deadlines, independent of the sensor worker and wall clock.
 pub(super) struct Cadence {
@@ -36,6 +44,13 @@ impl Cadence {
         } else {
             self.next_sample = at + std::time::Duration::from_secs(2);
         }
+    }
+    /// Re-arm after a sleep or freeze: the pause is not an observation gap, and the host
+    /// app gets a grace window to answer again (OV170-078).
+    pub fn resume(&mut self, at: std::time::Duration) {
+        self.last_good = at + std::time::Duration::from_secs(RESUME_GRACE_SECONDS);
+        self.prior_gap = std::time::Duration::ZERO;
+        self.next_sample = at;
     }
     pub fn idle(&mut self, at: std::time::Duration) {
         self.last_good = at;
@@ -95,6 +110,12 @@ pub(super) struct MonitorState {
     pub query_elapsed_ms: Option<u64>,
     #[serde(default)]
     pub control_connected: bool,
+    /// When an alert was last raised while the control link was down (one per episode).
+    #[serde(default)]
+    pub unavailable_alerted_at: Option<u64>,
+    /// Wall time of the last detected sleep/freeze resume.
+    #[serde(default)]
+    pub resumed_at: Option<u64>,
     #[serde(default)]
     pub desktop_version: Option<String>,
     #[serde(default)]
@@ -344,7 +365,7 @@ impl MonitorState {
             notification: "pending".to_owned(),
             policy_suppressed: false,
             stop_confirmed: false,
-            stop_error: None,
+            stop_error: (!self.control_connected).then(|| "desktop-control-unavailable".to_owned()),
             targeted_turns: 0,
             confirmed_turns: 0,
             confirmed_stop: None,
@@ -458,7 +479,12 @@ impl MonitorState {
             });
             if rollover || detect_usage_reset(current, &self.baseline).is_some() {
                 self.threshold_receipts.clear();
-                self.halt("usage-reset", now);
+                // A reset only needs a stop while a turn may run; with none known there is
+                // nothing to protect and no notice to send (OV170-078).
+                if self.alert_due(now) {
+                    self.halt("usage-reset", now);
+                    self.mark_unavailable_alert(now);
+                }
             }
         }
         self.account_digest = Some(first.account_scope_digest.clone());
@@ -479,6 +505,9 @@ impl MonitorState {
         self.baseline = next;
         self.sensor_outage_stopped_at = None;
         self.observation_outage_noticed_at = None;
+        if self.control_connected {
+            self.unavailable_alerted_at = None;
+        }
         self.last_success = Some(now);
         if self
             .observation_watch_started_at
@@ -490,16 +519,69 @@ impl MonitorState {
         Ok(())
     }
 
+    /// Whether a reset or blind-sensor alert is due (OV170-078).
+    ///
+    /// `active_turns` is refreshed only while the app control link is up, so with the link down
+    /// the turn count is unknown and may be running. Hive can then neither verify nor stop, so
+    /// it sends one "check manually" alert per continuous unavailable episode: again only after
+    /// a healthy observation with control reconnected, or 24 hours after the last one (a fixed
+    /// interval, so no time zone decides when a reminder lands). With control up, an alert
+    /// needs a running turn.
+    fn alert_due(&self, at: u64) -> bool {
+        if !self.control_connected {
+            return self
+                .unavailable_alerted_at
+                .is_none_or(|sent| at.saturating_sub(sent) >= UNAVAILABLE_REPEAT_SECONDS);
+        }
+        self.active_turns > 0
+    }
+
+    fn mark_unavailable_alert(&mut self, at: u64) {
+        if !self.control_connected {
+            self.unavailable_alerted_at = Some(at);
+        }
+    }
+
+    /// A blind sensor matters only while a turn may run. Sensor timeouts right after a
+    /// sleep/wake are the host waking up, not an outage, and a sensor incident that stopped
+    /// nothing is not repeated for a while (OV170-078).
+    fn sensor_alert_due(&self, at: u64) -> bool {
+        let waking = self
+            .resumed_at
+            .is_some_and(|resumed| at < resumed.saturating_add(RESUME_GRACE_SECONDS));
+        !waking
+            && self.alert_due(at)
+            && !self.incident.as_ref().is_some_and(|incident| {
+                incident.reason == "sensor-unresponsive"
+                    && incident.targeted_turns == 0
+                    && at.saturating_sub(incident.detected_at) < SENSOR_REPEAT_SECONDS
+            })
+    }
+
+    /// Forget the pause after a sleep or freeze so the next gap starts now.
+    pub fn rearm_after_stall(&mut self, at: u64, uptime: Option<u64>) {
+        self.resumed_at = Some(at);
+        self.observation_watch_started_at = Some(at);
+        if uptime.is_some() {
+            self.watch_started_uptime_ms = uptime;
+        }
+    }
+
     pub fn observation_blind(&mut self, at: u64) {
-        if self.sensor_outage_stopped_at.is_none() {
+        if self.sensor_outage_stopped_at.is_none() && self.sensor_alert_due(at) {
             self.halt("sensor-unresponsive", at);
+            self.mark_unavailable_alert(at);
             self.sensor_outage_stopped_at = Some(at);
         }
     }
 
     pub fn observation_warning(&mut self, at: u64) {
-        if self.sensor_outage_stopped_at.is_none() && self.observation_outage_noticed_at.is_none() {
+        if self.sensor_outage_stopped_at.is_none()
+            && self.observation_outage_noticed_at.is_none()
+            && self.sensor_alert_due(at)
+        {
             self.halt("sensor-unresponsive", at);
+            self.mark_unavailable_alert(at);
             self.observation_outage_noticed_at = Some(at);
             self.suppress_pending();
         }
@@ -619,6 +701,8 @@ mod tests {
     #[test]
     fn expired_balance_increase_is_not_a_refill_but_next_fresh_increase_is() {
         let mut state = MonitorState::new();
+        state.active_turns = 1;
+        state.control_connected = true;
         state.observe(&sample(30.0, 100, 500), 100).unwrap();
         state.observe(&sample(60.0, 161, 500), 161).unwrap();
         assert!(state.incident.is_none());
@@ -759,6 +843,8 @@ mod tests {
     #[test]
     fn countdown_rounding_is_fresh_but_cannot_drift_the_period_anchor() {
         let mut state = MonitorState::new();
+        state.active_turns = 1;
+        state.control_connected = true;
         state.observe(&sample(80.0, 100, 200), 100).unwrap();
         for (measured, reset) in [(115, 199), (130, 201), (145, 198)] {
             state
@@ -775,6 +861,8 @@ mod tests {
     #[test]
     fn refill_history_does_not_latch_and_a_new_refill_creates_a_new_event() {
         let mut s = MonitorState::new();
+        s.active_turns = 1;
+        s.control_connected = true;
         s.observe(&sample(1.0, 100, 200), 100).unwrap();
         assert!(s.incident.is_none());
         s.observe(&sample(99.0, 115, 300), 115).unwrap();
@@ -805,6 +893,8 @@ mod tests {
     #[test]
     fn rollover_detects_reset_even_when_new_quota_already_spent() {
         let mut s = MonitorState::new();
+        s.active_turns = 1;
+        s.control_connected = true;
         s.observe(&sample(80.0, 100, 110), 100).unwrap();
         s.observe(&sample(70.0, 115, 300), 115).unwrap();
         assert!(s.incident.is_some());
@@ -832,8 +922,141 @@ mod tests {
         assert_eq!(s.last_success, Some(100));
     }
     #[test]
+    fn blind_sensor_without_a_running_turn_neither_halts_nor_alerts() {
+        let mut s = MonitorState::new();
+        s.control_connected = true;
+        s.active_turns = 0;
+        s.observation_blind(160);
+        s.observation_warning(170);
+        assert!(s.incident.is_none());
+        assert_eq!(s.generation, 0);
+        assert_eq!(s.sensor_outage_stopped_at, None);
+        assert_eq!(s.observation_outage_noticed_at, None);
+    }
+
+    #[test]
+    fn a_reset_without_a_running_turn_neither_halts_nor_alerts() {
+        let mut state = MonitorState::new();
+        state.control_connected = true;
+        state.observe(&sample(30.0, 100, 500), 100).unwrap();
+        state.observe(&sample(60.0, 161, 500), 161).unwrap();
+        state.observe(&sample(70.0, 176, 500), 176).unwrap();
+        assert!(state.incident.is_none());
+        assert_eq!(state.generation, 0);
+        // The baseline still moves on, so a later reset is judged from the new period.
+        assert_eq!(state.last_success, Some(176));
+    }
+
+    #[test]
+    fn hours_without_control_plus_a_wake_and_three_sensor_timeouts_alert_once() {
+        // This PC (OV170-078 review): desktop control unavailable for hours, stale turns 0.
+        let mut s = MonitorState::new();
+        assert!(!s.control_connected);
+        s.active_turns = 0;
+        let day = 1_796_601_600; // 2026-12-07 00:00 UTC
+        s.observation_blind(day + 100);
+        let first = s
+            .incident
+            .clone()
+            .expect("one alert while turns are unknown");
+        assert_eq!(
+            first.stop_error.as_deref(),
+            Some("desktop-control-unavailable")
+        );
+        // The sensor recovers without control, then the computer sleeps and wakes.
+        s.observe(&sample(70.0, day + 200, 1_796_691_600), day + 200)
+            .unwrap();
+        s.rearm_after_stall(day + 7_200, None);
+        // Timeouts inside the wake grace are ignored, later ones belong to the same episode.
+        s.observation_blind(day + 7_230);
+        s.observation_warning(day + 7_300);
+        s.sensor_outage_stopped_at = None;
+        s.observation_blind(day + 7_200 + RESUME_GRACE_SECONDS + 3_600);
+        assert_eq!(
+            s.incident.as_ref().map(|i| i.digest.clone()),
+            Some(first.digest.clone())
+        );
+        assert_eq!(s.generation, 1, "exactly one alert");
+        // A usage reset in the same episode does not add a second alert.
+        s.observe(&sample(95.0, day + 9_000, 1_796_691_600), day + 9_000)
+            .unwrap();
+        assert_eq!(s.generation, 1);
+        // Just under 24 hours later it is still the same episode; at 24 hours one reminder.
+        s.sensor_outage_stopped_at = None;
+        s.observation_blind(day + 100 + 86_399);
+        assert_eq!(s.generation, 1);
+        s.observation_blind(day + 100 + 86_400);
+        assert_eq!(s.generation, 2);
+    }
+
+    #[test]
+    fn reconnecting_with_a_healthy_observation_rearms_the_unavailable_alert() {
+        let mut s = MonitorState::new();
+        s.observation_blind(160);
+        assert_eq!(s.unavailable_alerted_at, Some(160));
+        s.observe(&sample(70.0, 200, 900), 200).unwrap();
+        assert_eq!(
+            s.unavailable_alerted_at,
+            Some(160),
+            "recovery without control keeps it"
+        );
+        s.control_connected = true;
+        s.observe(&sample(70.0, 215, 900), 215).unwrap();
+        assert_eq!(s.unavailable_alerted_at, None);
+    }
+
+    #[test]
+    fn a_sensor_incident_that_stopped_nothing_is_sent_once() {
+        let mut s = MonitorState::new();
+        s.active_turns = 1;
+        s.control_connected = true;
+        s.observation_blind(160);
+        let digest = s.incident.as_ref().unwrap().digest.clone();
+        // The stop could not run: zero targeted turns. The sensor then flaps.
+        s.observe(&sample(90.0, 200, 900), 200).unwrap();
+        s.observation_blind(320);
+        s.observe(&sample(90.0, 330, 900), 330).unwrap();
+        s.observation_warning(400);
+        assert_eq!(s.generation, 1);
+        assert_eq!(s.incident.as_ref().unwrap().digest, digest);
+        // After the repeat window a new outage is a new incident again.
+        s.observe(&sample(90.0, 410, 900), 410).unwrap();
+        s.observation_blind(160 + SENSOR_REPEAT_SECONDS);
+        assert_eq!(s.generation, 2);
+    }
+
+    #[test]
+    fn a_sleep_pause_is_not_an_observation_gap() {
+        use std::time::Duration;
+        let mut cadence = Cadence::new();
+        cadence.complete(Duration::from_secs(10), true);
+        // The computer slept for hours: the loop sees one huge jump.
+        let woke = Duration::from_secs(10 + 70_000);
+        assert!(cadence.blind(woke));
+        cadence.resume(woke);
+        assert!(!cadence.blind(woke));
+        // Failed readings during the grace window do not count.
+        let in_grace = woke + Duration::from_secs(RESUME_GRACE_SECONDS + BLIND_SECONDS - 1);
+        cadence.complete(in_grace, false);
+        assert!(!cadence.blind(in_grace));
+        // A sensor that stays silent past the grace window still counts as blind.
+        let after = woke + Duration::from_secs(RESUME_GRACE_SECONDS + BLIND_SECONDS);
+        assert!(cadence.blind(after));
+        let mut s = MonitorState::new();
+        s.watch_started_uptime_ms = Some(1_000);
+        s.last_success_uptime_ms = Some(2_000);
+        s.rearm_after_stall(80_000, Some(70_000_000));
+        assert_eq!(
+            s.observation_gap_monotonic(true, 80_000, Some(70_000_000)),
+            Duration::ZERO
+        );
+    }
+
+    #[test]
     fn continuous_sensor_outage_stops_once_until_fresh_recovery() {
         let mut s = MonitorState::new();
+        s.active_turns = 1;
+        s.control_connected = true;
         s.observation_blind(160);
         let digest = s.incident.as_ref().unwrap().digest.clone();
         let saved = serde_json::to_vec(&s).unwrap();
@@ -841,6 +1064,7 @@ mod tests {
         s.observation_blind(300);
         assert_eq!(s.generation, 1);
         assert_eq!(s.incident.as_ref().unwrap().digest, digest);
+        s.incident.as_mut().unwrap().targeted_turns = 1;
         s.observe(&sample(90.0, 301, 900), 301).unwrap();
         s.observation_blind(361);
         assert_eq!(s.generation, 2);
