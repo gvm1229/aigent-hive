@@ -21,6 +21,8 @@ below must be concrete. Length and step count are not quality measures.
   behavior, concurrency/atomicity when applicable, and what must remain unchanged.
 - Identify the smallest files/symbols to change or create, reusable helpers, and prohibited edits.
   Links alone are not decisions: name the relevant section and what the implementer needs from it.
+- Shape execution to the [token budget](token-budget.md): serial PRs, one delegate at a time,
+  summary-first check reading.
 
 ## Each implementation step
 
