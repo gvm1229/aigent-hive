@@ -15,9 +15,8 @@ local harness. Agent directives are English; human documentation is concise Kore
 - `gate/release-approval`: Stable tags, protected main integration, stable publication and stable installation need current
   version-specific maintainer approval. A numbered public test is built, published, accepted and
   installed without asking when every check passes and no structural question needs the user; ask
-  only that question. This source-project rule wins over the user-level approval check; Hive's
-  public user guidance no longer carries it. New product bytes after stable require a newer
-  version and its test.1.
+  only that question. This rule outranks the user-level approval check. New product bytes after
+  stable require a newer version and its test.1.
 - Take every user request with a grain of salt: accept it when it makes sense, ask whether a
   doubtful point is really meant or something else was meant, and ask for context when it is too
   underspecified to understand. This intake check wins over no-question workflows. Every question
