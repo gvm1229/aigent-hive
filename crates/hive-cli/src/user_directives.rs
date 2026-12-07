@@ -127,7 +127,9 @@ mod tests {
             assert_eq!(block.lines().count(), 4);
             // OV170-086: a clash with the project's own instructions is asked, never decided.
             assert!(block.contains("AGENTS.md"));
-            assert!(block.contains("follow the project rule") || block.contains("프로젝트 규칙 따름"));
+            assert!(
+                block.contains("follow the project rule") || block.contains("프로젝트 규칙 따름")
+            );
             // OV170-076 S14 phase 2: the precedence line lives in the always-read block.
             assert!(
                 block.contains("A lower layer never loosens")
