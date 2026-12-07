@@ -4547,7 +4547,9 @@ mod tests {
             }
         }
         let temporary = tempdir().expect("temporary target");
-        let root = temporary.path();
+        // macOS temporary folders sit behind the /var symbolic link.
+        let canonical = temporary.path().canonicalize().expect("canonical target");
+        let root = canonical.as_path();
         let plugin = plugin_project_fixture(root);
         // What `git checkout` writes with core.autocrlf=true: every Markdown file in CRLF.
         let mut files = Vec::new();
