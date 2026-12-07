@@ -3,7 +3,7 @@
 - 쉬운 요약: 0.17.0 미만 정식판 25개 각각을 진짜로 설치하고, 그 버전으로 사용자 설정과 프로젝트 하나를 만든 뒤, 후보 버전으로 갱신해 보는 GitHub Actions 작업. 갱신 뒤에 "종료 0, 질문 0, 사용자 파일 그대로, 호스트 작동, 0.17.0 구조만 존재" 다섯 가지를 칸마다 확인
 - 설계: OV170-089 5장(PR #218의 `docs/research/overhaul/OV170-089.md`), 계약: OV170-090 U2·U9
 - 작업 파일: [`.github/workflows/update-matrix.yml`](../../.github/workflows/update-matrix.yml), 도구 [`scripts/update-matrix/`](../../scripts/update-matrix/)
-- 메타데이터 관문: [`scripts/check-npm-metadata.py`](../../scripts/check-npm-metadata.py), 게시 작업(`release-publish.yml`)의 npm 게시 직전 단계
+- 메타데이터 관문: [`scripts/check-npm-metadata.py`](../../scripts/check-npm-metadata.py), 게시 작업(`release-publish.yml`)의 npm 게시 직전 단계. 1 MiB 클라이언트 한도(`update_discovery.rs` `MAX_METADATA_BYTES`)의 50%에서 경고, 90%에서 게시 금지(OV170-089 3.6), 버전마다 `aigentHive.productVersion` 없으면 실패
 
 ## 1. 칸 하나가 하는 일
 
@@ -43,6 +43,7 @@
 - 질문 0: 입력을 닫은 실행이라 질문은 곧 실패나 시간 초과. 미룬 질문 파일(`pending-questions.yml`) 존재는 기록만
 - 사용자 파일 바이트 보존: 사용자 루트의 일반 파일·지식 파일, 프로젝트의 일반 파일·역할 메모, 프로젝트 답 파일(`role-seeds.yml`·`knowledge-scope.yml`)의 내용이 `project.toml`에 그대로
 - 설치된 프로그램이 후보(`hive --version`에 `v<제품 버전>`, npm 설치는 전역 패키지 버전까지), 사용자 설정 표시 성공과 선택 값 유지
+- 설치된 바이트가 후보: 작업 시작 때 저장소에서 받은 후보 묶음의 sha512(`dist.integrity`)를 직접 검증해 기록. 실행마다 npm 숨은 잠금 파일(`.package-lock.json`)의 버전·integrity와 설치된 실행 파일 SHA-256을 후보와 대조
 - 호스트 작동: 대역에 Hive 플러그인과 `product-update` Skill, 플러그인 버전이 후보
 - 0.17.0 구조만: 사용자 루트에 `~/.hive/migrations/<제품 버전>.done`, 옛 진행 기록 위치 없음. 등록된 모든 프로젝트에 `.hive/project.toml`·`.hive/project.lock`이 있고 `project_store.rs` `STORED`의 옛 설정 파일 0
 
@@ -79,6 +80,9 @@
   - `candidate_run_id`: `verdaccio`일 때 성공한 Release candidate 실행 번호
   - `previous_test_version`: `test-release`일 때 직전 번호 시험판
   - `versions`: 일부 옛 버전만 돌릴 때 쉼표 목록
+  - `expected_integrity`: 출시 영수증의 umbrella 묶음 sha512 값
+  - `release_run_id`: 이 Release candidate 실행의 `release-npm-umbrella` 묶음에서 기대 integrity 계산(`verdaccio`는 `candidate_run_id`가 기본)
+  - `stable-full`은 둘 중 하나가 없으면 계획 단계에서 실패
 - 로컬 확인: `python scripts/update-matrix/matrix.py plan --scope nightly --registry public-test`로 계획만 출력. `run_cell.py --plan-only`로 작업 하나의 실행 목록 출력. 실제 실행은 GitHub 호스트 실행기 밖에서 거부(실제 공개 실행 파일이 사용자 루트·예약 작업을 건드릴 수 있어서)
 
 ## 7. 결과 읽기
@@ -90,8 +94,12 @@
   - `arrange-failed`: 옛 버전 설치나 옛 상태 만들기 실패. 그 버전을 지원한다고 말할 수 없으므로 실패로 셈
   - `not-applicable`: 그 버전에 없는 상태(2장 표의 이유)
   - `unprovable`: 그 저장소 방식으로 증명할 수 없는 경로(4장)
-- 칸별 영수증: `update-matrix-receipt-<운영체제>-<버전>` 묶음의 JSON. 명령마다 종료 번호, 걸린 시간, 출력 끝 2,000자, 에이전트 흉내 단계 기록
-- 판정 통과 조건: 계획한 모든 작업의 영수증이 있고 모든 실행이 `pass` 또는 `not-applicable`
+- 칸별 영수증: `update-matrix-receipt-<운영체제>-<버전>` 묶음의 JSON. 후보 칸(`candidate`: 정확한 패키지 버전, umbrella·플랫폼 묶음 integrity, 실행 파일 SHA-256, 작업 시작·끝의 `test` 태그), 명령마다 종료 번호, 걸린 시간, 출력 끝 2,000자, 에이전트 흉내 단계 기록
+- 판정 통과 조건
+  - 계획한 모든 작업의 영수증이 있고 모든 실행이 `pass` 또는 `not-applicable`
+  - 모든 영수증의 후보 버전·integrity가 하나, 모든 실행의 설치 바이트가 그 값과 일치
+  - 기대 integrity가 있으면 그 값과 일치. `stable-full`은 기대 integrity 필수
+  - 작업 중 `test` 태그가 옮겨지면 그 작업은 실패. 다른 바이트를 시험한 행렬은 통과 불가
 
 ## 8. 지금 실패가 정상인 칸
 

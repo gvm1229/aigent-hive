@@ -3,17 +3,27 @@
 
 The verdict passes only when every planned job left a receipt and every run is `pass` or
 `not-applicable`. `unprovable`, `arrange-failed`, `fail`, and a missing receipt all fail.
+
+Byte gate: every receipt must name the same candidate package version and npm integrity
+(sha512 of the umbrella tarball), every run must have installed exactly those bytes, and,
+when an expected integrity is given (or required for the stable gate), it must equal the
+release receipt's tarball integrity. A moved `test` tag therefore cannot let a matrix of other
+bytes pass.
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
 import json
+import re
 import sys
 from collections import Counter
 from pathlib import Path
 
 PASSING = {"pass", "not-applicable"}
+SRI = re.compile(r"^sha512-[A-Za-z0-9+/]{86}==$")
 
 
 def load(receipts: Path) -> list[dict]:
@@ -21,7 +31,60 @@ def load(receipts: Path) -> list[dict]:
             if p.name.startswith("receipt-")]
 
 
-def summarize(planned: list[dict], receipts: list[dict]) -> tuple[bool, str]:
+def tarball_integrity(path: Path) -> str:
+    return "sha512-" + base64.b64encode(hashlib.sha512(path.read_bytes()).digest()).decode()
+
+
+def expected_integrity(value: str | None = None, tarball: Path | None = None, receipt: Path | None = None) -> str | None:
+    """One expected integrity from every given source; sources that disagree are an error."""
+    found = []
+    if value:
+        found.append(value.strip())
+    if tarball:
+        found.append(tarball_integrity(tarball))
+    if receipt:
+        data = json.loads(receipt.read_text(encoding="utf-8"))
+        found.append(data.get("integrity") or (data.get("candidate") or {}).get("umbrella_integrity"))
+    if not found:
+        return None
+    if any(not isinstance(item, str) or not SRI.match(item) for item in found):
+        raise SystemExit(f"expected integrity is not a sha512 SRI value: {found}")
+    if len(set(found)) != 1:
+        raise SystemExit(f"expected integrity sources disagree: {found}")
+    return found[0]
+
+
+def integrity_gate(receipts: list[dict], expected: str | None, *, require_expected: bool) -> tuple[list[str], dict]:
+    """Errors when the receipts do not all prove the same, expected candidate bytes."""
+    errors: list[str] = []
+    candidates = {}
+    for receipt in receipts:
+        label = f"{receipt['os']} {receipt['version']}"
+        candidate = receipt.get("candidate") or {}
+        if not candidate.get("umbrella_integrity") or not candidate.get("package_version"):
+            errors.append(f"- {label}: 영수증에 후보 버전·integrity 없음")
+            continue
+        candidates[label] = (candidate["package_version"], candidate["umbrella_integrity"])
+        for problem in receipt.get("problems", []):
+            errors.append(f"- {label}: {problem}")
+        for run in receipt.get("runs", []):
+            if run.get("installed_integrity") not in (None, candidate["umbrella_integrity"]):
+                errors.append(f"- {label} `{run['id']}`: 설치된 integrity {run['installed_integrity']} ≠ 후보")
+            if "installed_binary_sha256" in run and run["installed_binary_sha256"] != candidate.get("binary_sha256"):
+                errors.append(f"- {label} `{run['id']}`: 설치된 실행 파일이 후보 실행 파일과 다름")
+    distinct = set(candidates.values())
+    if len(distinct) > 1:
+        errors.append("- 작업마다 다른 후보 바이트: " + "; ".join(f"{k} {v[0]} {v[1]}" for k, v in sorted(candidates.items())))
+    if require_expected and expected is None:
+        errors.append("- 정식판 관문에는 출시 영수증의 기대 integrity 필요(--expected-integrity, --release-tarball, --release-receipt)")
+    if expected is not None and any(integrity != expected for _, integrity in distinct):
+        errors.append(f"- 설치된 후보 integrity가 출시 영수증 {expected}와 다름")
+    version, integrity = next(iter(distinct)) if len(distinct) == 1 else (None, None)
+    return errors, {"package_version": version, "integrity": integrity, "expected_integrity": expected}
+
+
+def summarize(planned: list[dict], receipts: list[dict], expected: str | None = None,
+              require_expected: bool = False) -> tuple[bool, str]:
     by_job = {(r["os"], r["version"]): r for r in receipts}
     counts: Counter[str] = Counter()
     rows, failures = [], []
@@ -37,19 +100,23 @@ def summarize(planned: list[dict], receipts: list[dict]) -> tuple[bool, str]:
         if len(receipt["runs"]) != job["runs"]:
             counts["missing"] += abs(job["runs"] - len(receipt["runs"]))
             failures.append(f"- {job['os']} {job['version']}: 실행 {len(receipt['runs'])}개, 계획 {job['runs']}개")
-        cells = ", ".join(f"{status} {count}" for status, count in sorted(statuses.items()))
+        cells = ", ".join(f"{status} {count}" for status, count in sorted(statuses.items())) or "실행 없음"
         rows.append(f"| {job['os']} | {job['version']} | {job['bundle']} | {cells} | {receipt['verdict']} |")
         for run in receipt["runs"]:
             if run["status"] not in PASSING:
                 detail = run.get("reason") or "; ".join(run.get("violations", [])[:4])
                 failures.append(f"- {job['os']} {job['version']} `{run['id']}`: {run['status']} — {detail}")
+    byte_errors, candidate = integrity_gate(receipts, expected, require_expected=require_expected)
+    failures += byte_errors
     passed = not failures and bool(planned)
     lines = ["## 갱신 행렬 결과", "",
              f"- 판정: {'통과' if passed else '실패'}",
+             f"- 후보: {candidate['package_version'] or '하나로 정해지지 않음'}, integrity {candidate['integrity'] or '-'}",
+             f"- 출시 영수증 기대 integrity: {candidate['expected_integrity'] or '지정 안 함'}",
              "- 실행 수: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())), "",
              "| 운영체제 | 옛 버전 | 묶음 | 실행 결과 | 작업 판정 |", "| --- | --- | --- | --- | --- |", *rows]
     if failures:
-        lines += ["", "### 통과하지 못한 실행", "", *failures[:200]]
+        lines += ["", "### 통과하지 못한 항목", "", *failures[:200]]
     return passed, "\n".join(lines) + "\n"
 
 
@@ -58,9 +125,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--plan", type=Path, required=True, help="matrix.py plan output")
     parser.add_argument("--receipts", type=Path, required=True)
     parser.add_argument("--summary", type=Path)
+    parser.add_argument("--expected-integrity", help="sha512 SRI of the released umbrella tarball")
+    parser.add_argument("--release-tarball", type=Path, help="umbrella tarball from the release candidate run")
+    parser.add_argument("--release-receipt", type=Path, help="JSON with integrity or candidate.umbrella_integrity")
+    parser.add_argument("--require-expected", action="store_true", help="stable gate: an expected integrity is mandatory")
     args = parser.parse_args(argv)
     planned = json.loads(args.plan.read_text(encoding="utf-8"))["include"]
-    passed, text = summarize(planned, load(args.receipts))
+    expected = expected_integrity(args.expected_integrity, args.release_tarball, args.release_receipt)
+    passed, text = summarize(planned, load(args.receipts), expected, args.require_expected)
     print(text)
     if args.summary:
         with args.summary.open("a", encoding="utf-8") as summary:

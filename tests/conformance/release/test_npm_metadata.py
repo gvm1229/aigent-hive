@@ -72,11 +72,19 @@ class NpmMetadataGate(unittest.TestCase):
         self.assertEqual(result["status"], "fail")
         self.assertIn("dist-tags.latest", result["errors"][0])
 
-    def test_half_of_the_limit_warns_and_the_full_limit_fails(self):
+    def test_half_of_the_limit_warns_and_ninety_percent_fails(self):
+        self.assertEqual((self.module.WARN_PERCENT, self.module.FAIL_PERCENT), (50, 90))
+        ninety = LIMIT * 9 // 10  # 943,718 bytes is just below 90%; one more byte reaches it
         self.assertEqual(self.module.check(padded(LIMIT // 2 - 1), LIMIT)["status"], "pass")
         self.assertEqual(self.module.check(padded(LIMIT // 2), LIMIT)["status"], "warn")
-        self.assertEqual(self.module.check(padded(LIMIT - 1), LIMIT)["status"], "warn")
+        self.assertEqual(self.module.check(padded(ninety), LIMIT)["status"], "warn")
+        self.assertEqual(self.module.check(padded(ninety + 1), LIMIT)["status"], "fail")
         self.assertEqual(self.module.check(padded(LIMIT), LIMIT)["status"], "fail")
+        # Saved documents at 3,686 and 3,687 bytes sit on either side of 90% of a 4,096-byte limit.
+        self.assertEqual(self.module.check((FIXTURES / "limit-4096-warn.json").read_bytes(), 4096)["status"], "warn")
+        failed = self.module.check((FIXTURES / "limit-4096-fail.json").read_bytes(), 4096)
+        self.assertEqual(failed["status"], "fail")
+        self.assertIn("90.0% of the 4096-byte client limit", failed["errors"][0])
 
     def test_incoming_package_is_projected_and_bound(self):
         raw = padded(LIMIT // 2 - 1000)

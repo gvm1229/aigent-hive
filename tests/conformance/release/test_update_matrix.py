@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
+import io
 import json
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -31,6 +34,7 @@ stale = load("stale_state")
 structure = load("structure")
 replay = load("agent_replay")
 aggregate = load("aggregate")
+identity = load("identity")
 
 
 class VersionPlan(unittest.TestCase):
@@ -251,20 +255,90 @@ class AgentReplay(unittest.TestCase):
         self.assertEqual(receipt["steps"][-1]["source"], "none")
 
 
+INTEGRITY = "sha512-" + "A" * 86 + "=="
+OTHER = "sha512-" + "B" * 86 + "=="
+BINARY = "a" * 64
+
+
+def receipt(version, runs, *, integrity=INTEGRITY, package="0.17.0-test.15", verdict="pass", problems=()):
+    return {"os": "linux", "version": version, "verdict": verdict, "problems": list(problems), "runs": runs,
+            "candidate": {"package_version": package, "umbrella_integrity": integrity, "binary_sha256": BINARY}}
+
+
+def passing(run_id, integrity=INTEGRITY, binary=BINARY):
+    return {"id": run_id, "status": "pass", "installed_integrity": integrity, "installed_binary_sha256": binary}
+
+
 class Verdict(unittest.TestCase):
+    planned = [{"os": "linux", "version": "0.16.1", "bundle": "D", "runs": 2},
+               {"os": "linux", "version": "0.15.2", "bundle": "D", "runs": 1}]
+
     def test_unprovable_missing_and_failed_runs_fail_the_verdict(self):
-        planned = [{"os": "linux", "version": "0.16.1", "bundle": "D", "runs": 2},
-                   {"os": "linux", "version": "0.15.2", "bundle": "D", "runs": 1}]
-        receipts = [{"os": "linux", "version": "0.16.1", "verdict": "pass",
-                     "runs": [{"id": "a", "status": "pass"}, {"id": "b", "status": "not-applicable", "reason": "x"}]}]
-        passed, text = aggregate.summarize(planned, receipts)
+        receipts = [receipt("0.16.1", [passing("a"), {"id": "b", "status": "not-applicable", "reason": "x"}])]
+        passed, text = aggregate.summarize(self.planned, receipts)
         self.assertFalse(passed)
         self.assertIn("영수증 없음", text)
-        receipts.append({"os": "linux", "version": "0.15.2", "verdict": "fail",
-                         "runs": [{"id": "c", "status": "unprovable", "reason": "registry"}]})
-        self.assertFalse(aggregate.summarize(planned, receipts)[0])
-        receipts[-1] = {"os": "linux", "version": "0.15.2", "verdict": "pass", "runs": [{"id": "c", "status": "pass"}]}
-        self.assertTrue(aggregate.summarize(planned, receipts)[0])
+        receipts.append(receipt("0.15.2", [{"id": "c", "status": "unprovable", "reason": "registry"}], verdict="fail"))
+        self.assertFalse(aggregate.summarize(self.planned, receipts)[0])
+        receipts[-1] = receipt("0.15.2", [passing("c")])
+        passed, text = aggregate.summarize(self.planned, receipts, INTEGRITY, True)
+        self.assertTrue(passed, text)
+        self.assertIn(INTEGRITY, text)
+
+    def test_moved_tag_or_other_bytes_cannot_pass(self):
+        mixed = [receipt("0.16.1", [passing("a"), passing("b")]),
+                 receipt("0.15.2", [passing("c", OTHER)], integrity=OTHER, package="0.17.0-test.16")]
+        passed, text = aggregate.summarize(self.planned, mixed)
+        self.assertFalse(passed)
+        self.assertIn("작업마다 다른 후보 바이트", text)
+        same = [receipt("0.16.1", [passing("a"), passing("b")]), receipt("0.15.2", [passing("c")])]
+        self.assertTrue(aggregate.summarize(self.planned, same)[0])
+        self.assertFalse(aggregate.summarize(self.planned, same, OTHER)[0])
+        self.assertFalse(aggregate.summarize(self.planned, same, None, True)[0])
+        installed_other = [receipt("0.16.1", [passing("a"), passing("b", OTHER)]), receipt("0.15.2", [passing("c")])]
+        self.assertFalse(aggregate.summarize(self.planned, installed_other, INTEGRITY)[0])
+        other_binary = [receipt("0.16.1", [passing("a"), passing("b", binary="b" * 64)]), receipt("0.15.2", [passing("c")])]
+        self.assertFalse(aggregate.summarize(self.planned, other_binary, INTEGRITY)[0])
+        tag_moved = [receipt("0.16.1", [passing("a"), passing("b")],
+                             problems=["npm test tag moved from 0.17.0-test.15 to 0.17.0-test.16 during the job"]),
+                     receipt("0.15.2", [passing("c")])]
+        passed, text = aggregate.summarize(self.planned, tag_moved, INTEGRITY)
+        self.assertFalse(passed)
+        self.assertIn("tag moved", text)
+        no_candidate = [dict(receipt("0.16.1", [passing("a"), passing("b")]), candidate=None), receipt("0.15.2", [passing("c")])]
+        self.assertFalse(aggregate.summarize(self.planned, no_candidate, INTEGRITY)[0])
+
+    def test_expected_integrity_comes_from_one_agreeing_release_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tarball = Path(directory) / "aigent-hive-0.17.0.tgz"
+            tarball.write_bytes(b"release bytes")
+            computed = aggregate.tarball_integrity(tarball)
+            self.assertEqual(computed, identity.sri(b"release bytes"))
+            saved = Path(directory) / "release.json"
+            saved.write_text(json.dumps({"candidate": {"umbrella_integrity": computed}}), encoding="utf-8")
+            self.assertEqual(aggregate.expected_integrity(computed, tarball, saved), computed)
+            self.assertIsNone(aggregate.expected_integrity())
+            with self.assertRaises(SystemExit):
+                aggregate.expected_integrity(INTEGRITY, tarball)
+            with self.assertRaises(SystemExit):
+                aggregate.expected_integrity("sha256-abc")
+
+
+class CandidateIdentity(unittest.TestCase):
+    def test_binary_digest_and_lockfile_integrity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive = root / "platform.tgz"
+            with tarfile.open(archive, "w:gz") as tar:
+                data = b"native binary"
+                info = tarfile.TarInfo("package/bin/hive")
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+            self.assertEqual(identity.binary_sha256(archive.read_bytes(), "hive"), hashlib.sha256(b"native binary").hexdigest())
+            self.assertEqual(identity.lockfile_integrity(root), (None, None))
+            (root / ".package-lock.json").write_text(json.dumps({"packages": {"node_modules/aigent-hive": {
+                "version": "0.17.0-test.15", "integrity": INTEGRITY}}}), encoding="utf-8")
+            self.assertEqual(identity.lockfile_integrity(root), ("0.17.0-test.15", INTEGRITY))
 
 
 class Workflow(unittest.TestCase):
@@ -283,6 +357,12 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("${{", run_step["run"])
         verdict = workflow["jobs"]["verdict"]["steps"][-1]["run"]
         self.assertIn("scripts/update-matrix/aggregate.py", verdict)
+        self.assertIn("--require-expected", verdict)
+        self.assertIn("--release-tarball", verdict)
+        self.assertIn("--expected-integrity", verdict)
+        self.assertTrue({"expected_integrity", "release_run_id"} <= set(inputs))
+        plan_check = workflow["jobs"]["plan"]["steps"][3]["run"]
+        self.assertIn("stable-full needs expected_integrity or release_run_id", plan_check)
 
     def test_cell_driver_refuses_to_run_outside_a_hosted_runner(self):
         result = subprocess.run([sys.executable, str(HERE / "run_cell.py"), "--scope", "pr", "--registry", "public-test",

@@ -39,6 +39,14 @@ on:
         description: Optional comma list limiting the old stable versions
         required: false
         type: string
+      expected_integrity:
+        description: sha512 SRI of the released umbrella tarball (release receipt); required for stable-full unless a release run id is given
+        required: false
+        type: string
+      release_run_id:
+        description: Release candidate run whose aigent-hive umbrella tarball sets the expected integrity (verdaccio defaults to candidate_run_id)
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -65,6 +73,8 @@ jobs:
       CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
       PREVIOUS_TEST_VERSION: ${{ inputs.previous_test_version }}
       VERSIONS: ${{ inputs.versions }}
+      EXPECTED_INTEGRITY: ${{ inputs.expected_integrity }}
+      RELEASE_RUN_ID: ${{ inputs.release_run_id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -83,6 +93,12 @@ jobs:
           if [[ -n "$VERSIONS" ]]; then [[ "$VERSIONS" =~ ^[0-9.,\ ]+$ ]]; fi
           if [[ -n "$PREVIOUS_TEST_VERSION" ]]; then
             [[ "$PREVIOUS_TEST_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-test\.[1-9][0-9]*$ ]]
+          fi
+          if [[ -n "$EXPECTED_INTEGRITY" ]]; then [[ "$EXPECTED_INTEGRITY" =~ ^sha512-[A-Za-z0-9+/]{86}==$ ]]; fi
+          if [[ -n "$RELEASE_RUN_ID" ]]; then [[ "$RELEASE_RUN_ID" =~ ^[1-9][0-9]*$ ]]; fi
+          if [[ "$SCOPE" == stable-full && -z "$EXPECTED_INTEGRITY$RELEASE_RUN_ID" && "$REGISTRY" != verdaccio ]]; then
+            echo "stable-full needs expected_integrity or release_run_id (the release receipt bytes)" >&2
+            exit 1
           fi
           if [[ "$REGISTRY" == verdaccio ]]; then
             [[ "$CANDIDATE_RUN_ID" =~ ^[1-9][0-9]*$ ]]
@@ -213,6 +229,14 @@ jobs:
     needs: [plan, cell]
     if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    env:
+      SCOPE: ${{ inputs.scope }}
+      PACKAGE_VERSION: ${{ inputs.package_version }}
+      EXPECTED_INTEGRITY: ${{ inputs.expected_integrity }}
+      RELEASE_RUN: ${{ inputs.release_run_id || inputs.candidate_run_id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -229,8 +253,19 @@ jobs:
           pattern: update-matrix-receipt-*
           path: receipts
           merge-multiple: true
-      - name: Judge every planned job and run
+      - name: Download the release receipt tarball
+        if: inputs.release_run_id != '' || inputs.candidate_run_id != ''
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.release_run_id || inputs.candidate_run_id }}
+          name: release-npm-umbrella
+          path: release
+      - name: Judge every planned job, run, and installed byte
         shell: bash
         run: |
-          python scripts/update-matrix/aggregate.py --plan plan/update-matrix-plan.json \
-            --receipts receipts --summary "$GITHUB_STEP_SUMMARY"
+          args=(--plan plan/update-matrix-plan.json --receipts receipts --summary "$GITHUB_STEP_SUMMARY")
+          if [[ -n "$EXPECTED_INTEGRITY" ]]; then args+=(--expected-integrity "$EXPECTED_INTEGRITY"); fi
+          if [[ -n "$RELEASE_RUN" ]]; then args+=(--release-tarball "release/aigent-hive-$PACKAGE_VERSION.tgz"); fi
+          if [[ "$SCOPE" == stable-full ]]; then args+=(--require-expected); fi
+          python scripts/update-matrix/aggregate.py "${args[@]}"

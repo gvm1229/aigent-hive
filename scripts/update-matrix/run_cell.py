@@ -33,6 +33,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import agent_replay  # noqa: E402
+import identity  # noqa: E402
 import matrix  # noqa: E402
 import registry as local_registry  # noqa: E402
 import stale_state  # noqa: E402
@@ -87,6 +88,7 @@ class Cell:
         self.npm_js, self.npx_js = npm_bin / "npm-cli.js", npm_bin / "npx-cli.js"
         self.tag = "latest" if args.registry == "verdaccio" else "test"
         self.registry_url = local_registry.URL if args.registry == "verdaccio" else PUBLIC
+        self.candidate: dict = {}
 
     # ---- environment -------------------------------------------------------------------
     def environment(self, work: Path) -> dict:
@@ -332,8 +334,20 @@ class Cell:
             if installed != self.args.package_version:
                 problems.append(f"npm global package is {installed}, expected {self.args.package_version}")
             entry = [self.node, self.npm_root(ctx["prefix"]) / "aigent-hive/bin/hive.cjs"]
+            locked_version, locked_integrity = identity.lockfile_integrity(self.npm_root(ctx["prefix"]))
+            record["installed_package_version"], record["installed_integrity"] = locked_version, locked_integrity
+            if (locked_version, locked_integrity) != (self.candidate["package_version"], self.candidate["umbrella_integrity"]):
+                problems.append(f"installed npm package {locked_version} {locked_integrity} is not the candidate "
+                                f"{self.candidate['package_version']} {self.candidate['umbrella_integrity']}")
+            native = (self.npm_root(ctx["prefix"]) / "aigent-hive/node_modules/@aigent-hive" / self.platform_package
+                      / "bin" / self.executable)
         else:
             entry = [ctx["native"]]
+            native = ctx["native"]
+        record["installed_binary_sha256"] = sha(native) if native.is_file() else None
+        if record["installed_binary_sha256"] != self.candidate["binary_sha256"]:
+            problems.append(f"installed binary {record['installed_binary_sha256']} is not the candidate binary "
+                            f"{self.candidate['binary_sha256']}")
         version_code, version_text, _ = self.invoke(record, [*entry, "--version"], env, work)
         if version_code != 0 or f"v{product}" not in version_text:
             problems.append(f"installed program reports {version_text.strip()[:200]!r}, expected v{product}")
@@ -461,19 +475,40 @@ def main(argv=None) -> int:
         registry_context = local_registry.Verdaccio(args.work / "verdaccio", args.verdaccio_bin, cell.node, cell.npm_js, env)
         registry_context.__enter__()
         registry_context.publish(archives, "latest", args.package_version)
+    candidate, problems = None, []
     try:
-        for index, run in enumerate(runs):
-            record = cell.run_one(run, index)
-            records.append(record)
-            print(f"{run.id}: {record['status']} {record.get('reason') or ''} {record['violations'][:3]}", flush=True)
+        test_tag = (lambda: identity.fetch_json(PUBLIC + "/-/package/aigent-hive/dist-tags").get("test")
+                    if args.registry == "public-test" else None)
+        tag_at_start = test_tag()
+        if args.registry == "public-test" and tag_at_start != args.package_version:
+            problems.append(f"npm test tag is {tag_at_start}, not the candidate {args.package_version}")
+        candidate = identity.candidate_identity(cell.registry_url, args.package_version, cell.platform_package,
+                                                cell.executable)
+        if candidate["product_version"] != args.product_version:
+            problems.append(f"candidate product {candidate['product_version']} is not {args.product_version}")
+        cell.candidate = candidate
+        if not problems:
+            for index, run in enumerate(runs):
+                record = cell.run_one(run, index)
+                records.append(record)
+                print(f"{run.id}: {record['status']} {record.get('reason') or ''} {record['violations'][:3]}", flush=True)
+        tag_at_end = test_tag()
+        if args.registry == "public-test" and tag_at_end != tag_at_start:
+            problems.append(f"npm test tag moved from {tag_at_start} to {tag_at_end} during the job")
+        if candidate:
+            candidate.update(test_tag_at_start=tag_at_start, test_tag_at_end=tag_at_end)
+    except Exception as error:  # noqa: BLE001 - the receipt must say why no run was judged
+        problems.append(f"candidate identity failed: {type(error).__name__}: {error}"[:TAIL])
     finally:
         if registry_context:
             registry_context.__exit__(None, None, None)
-    verdict = "pass" if records and all(r["status"] in {"pass", "not-applicable"} for r in records) else "fail"
-    receipt = {"schema_version": 1, "scope": args.scope, "registry": args.registry, "os": args.os,
+    verdict = ("pass" if records and not problems and all(r["status"] in {"pass", "not-applicable"} for r in records)
+               else "fail")
+    receipt = {"schema_version": 2, "scope": args.scope, "registry": args.registry, "os": args.os,
                "platform_package": cell.platform_package, "version": args.version,
                "bundle": matrix.bundle(args.version), "package_version": args.package_version,
-               "product_version": args.product_version, "runs": records, "verdict": verdict}
+               "product_version": args.product_version, "candidate": candidate, "problems": problems,
+               "runs": records, "verdict": verdict}
     args.receipt.parent.mkdir(parents=True, exist_ok=True)
     args.receipt.write_text(json.dumps(receipt, indent=2, ensure_ascii=False), encoding="utf-8")
     return 0 if verdict == "pass" else 1

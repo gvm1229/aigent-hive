@@ -6,7 +6,7 @@
 Hive loses update discovery. The document also has to deserialize in the Rust client: a
 `dist-tags.latest` string and an `aigentHive.productVersion` string in every version.
 
-Warns at 50% of the limit and fails at 100%. With --incoming-tarball the check projects the
+Warns at 50% of the limit and fails at 90% (OV170-089 3.6). With --incoming-tarball the check projects the
 size after publishing that package: the largest existing version entry (or the incoming
 manifest, if larger) is added, and a larger README replaces the current one.
 """
@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DISCOVERY = ROOT / "crates/hive-cli/src/update_discovery.rs"
 URL = "https://registry.npmjs.org/aigent-hive"
 WARN_PERCENT = 50
-FAIL_PERCENT = 100
+FAIL_PERCENT = 90
 # Fields npm adds to a published version entry beyond package.json (dist, _npmUser, etc.).
 ENTRY_OVERHEAD = 2048
 
