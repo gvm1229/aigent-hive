@@ -31,6 +31,9 @@ non-installation. Source-workspace and already activated user-level contracts re
    A claim hit with a `subject` arrives with up to 16 more facts of that subject, newest
    first; `top-k` counts these subject groups. `subject_truncated=true` on the group's first
    hit means more facts exist: run one follow-up with the subject's words when they matter.
+   A hit may carry a `deprecated_note` (`previously (now wrong): ...` or `deprecated: ...`):
+   that is a retired, wrong record kept only so you recognize it. Never follow it; use the
+   current facts of the subject. `--include-deprecated yes` lists every retired record.
    If the hits do not cover what the task needs, run at most two follow-up lookups with
    different key words or expansions, never the same query again. Stop when hits repeat or a
    lookup returns nothing new.

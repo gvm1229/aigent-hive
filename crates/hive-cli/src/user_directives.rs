@@ -38,12 +38,14 @@ pub(crate) fn decision_rules_block(language: UserDirectiveLanguage) -> &'static 
         UserDirectiveLanguage::En => {
             "- Take every request with a grain of salt before acting: accept it as is when it makes sense; when a point is doubtful, ask whether the user really means it or meant something else; when nothing looks doubtful but the request is too unclear to understand fully, ask for more context. Ask only about meaning and never rewrite the request automatically. This intake check wins over `autonomous-workflow` and other no-question rules.\n\
 - Once the meaning is clear, check before any approval question whether an instruction marks that action as needing approval: if it does, always ask; otherwise proceed without asking and report. Never ask permission for work whose meaning is already clear, such as \"Shall I build the test release?\".\n\
-- When a request goes against a stored rule, neither follow it literally nor silently ignore the rule: name the rule and offer the closest way that fits it. If the user still wants the request, let them choose once between an exception just this time and changing the rule, recorded through Hive. For a fixed safety rule offer only the alternative.\n"
+- When a request goes against a stored rule, neither follow it literally nor silently ignore the rule: name the rule and offer the closest way that fits it. If the user still wants the request, let them choose once between an exception just this time and changing the rule, recorded through Hive. For a fixed safety rule offer only the alternative.\n\
+- When rules disagree: fixed safety and secret rules > the user's current words > these always-read rules > reference files > stored knowledge and host memory. A lower layer never loosens a higher one.\n"
         }
         UserDirectiveLanguage::Ko => {
             "- 요청은 실행 전에 걸러 들음: 말이 되면 그대로 수용, 의심스러운 점이 있으면 정말 그 뜻인지 다른 뜻인지 질문, 의심점은 없지만 이해가 다 안 되면 맥락 추가 요청. 질문 대상은 뜻뿐이며 요청 자동 재작성 금지. 이 받을 때 확인은 `autonomous-workflow` 같은 무질문 규칙보다 우선.\n\
 - 뜻이 분명해진 뒤 승인을 묻기 전에 그 행동이 지침에 승인 필요로 적혀 있는지 먼저 확인: 적혀 있으면 반드시 질문, 아니면 묻지 않고 진행한 뒤 보고. \"시험판을 빌드할까요?\"처럼 뜻이 이미 분명한 일의 허락 질문 금지.\n\
-- 요청이 저장된 규칙과 어긋나면 글자 그대로 따르지도 조용히 무시하지도 말고, 어긋나는 규칙을 말한 뒤 규칙 안에서 가장 가까운 대안 제시. 그래도 원하면 \"이번만 예외\"와 \"규칙 변경\"(Hive 기록 경유) 중 한 번 고르게 함. 불변 안전 규칙은 대안만 제시.\n"
+- 요청이 저장된 규칙과 어긋나면 글자 그대로 따르지도 조용히 무시하지도 말고, 어긋나는 규칙을 말한 뒤 규칙 안에서 가장 가까운 대안 제시. 그래도 원하면 \"이번만 예외\"와 \"규칙 변경\"(Hive 기록 경유) 중 한 번 고르게 함. 불변 안전 규칙은 대안만 제시.\n\
+- 규칙이 어긋나면 불변 안전·비밀 규칙 > 사용자의 지금 말 > 항상 읽는 지침 > 참조 파일 > 저장된 지식·메모리 순으로 이김. 아래가 위를 느슨하게 못 함.\n"
         }
     }
 }
@@ -122,7 +124,12 @@ mod tests {
             assert!(block.contains("grain of salt") || block.contains("걸러 들음"));
             assert!(block.contains("always ask") || block.contains("반드시 질문"));
             assert!(block.contains("without asking") || block.contains("묻지 않고 진행"));
-            assert_eq!(block.lines().count(), 3);
+            assert_eq!(block.lines().count(), 4);
+            // OV170-076 S14 phase 2: the precedence line lives in the always-read block.
+            assert!(
+                block.contains("A lower layer never loosens")
+                    || block.contains("아래가 위를 느슨하게 못 함")
+            );
             assert!(block.contains("exception just this time") || block.contains("이번만 예외"));
         }
         for block in [

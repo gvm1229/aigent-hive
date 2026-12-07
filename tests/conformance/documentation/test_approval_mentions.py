@@ -84,5 +84,51 @@ class ApprovalMentionTests(unittest.TestCase):
         self.assertEqual(self.codes(), ["invalid-approval-mentions"])
 
 
+class ShippedApprovalMentionTests(unittest.TestCase):
+    """OV170-076 S14 phase 2: the same reviewed list for guidance Hive ships to users."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        (self.root / "harness/directives").mkdir(parents=True)
+        (self.root / "harness/template").mkdir(parents=True)
+        (self.root / "harness/directives/00-project-harness.md").write_text(
+            "# Harness\n- Ask before an optional integration is activated.\n", encoding="utf-8")
+        (self.root / "harness/template/AGENTS.md.jinja").write_text("# Router\n", encoding="utf-8")
+        self.skill = self.root / "harness/skills/demo/SKILL.md"
+        self.skill.parent.mkdir(parents=True)
+        self.skill.write_text("Proceed without asking for numbered tests.\n", encoding="utf-8")
+        WRITE(self.root, "shipped")
+
+    def codes(self):
+        return [failure["code"] for failure in CHECK(self.root, "shipped")]
+
+    def test_reviewed_shipped_list_passes_and_names_shipped_files(self):
+        self.assertEqual(CHECK(self.root, "shipped"), [])
+        data = json.loads((self.root / "harness/approval-mentions.json").read_text(encoding="utf-8"))
+        self.assertEqual([line["path"] for line in data["lines"]],
+                         ["harness/directives/00-project-harness.md", "harness/skills/demo/SKILL.md"])
+
+    def test_new_shipped_mention_fails_until_the_list_is_updated(self):
+        with self.skill.open("a", encoding="utf-8") as stream:
+            stream.write("정식판은 승인 필요.\n")
+        self.assertEqual(self.codes(), ["shipped-approval-mention-drift"])
+        WRITE(self.root, "shipped")
+        self.assertEqual(CHECK(self.root, "shipped"), [])
+
+    def test_rule_writing_reference_is_in_scope_and_other_text_is_not(self):
+        reference = self.root / "harness/skills/demo/references/rule-writing.md"
+        reference.parent.mkdir(parents=True)
+        reference.write_text("Stable needs approval.\n", encoding="utf-8")
+        self.assertEqual(self.codes(), ["shipped-approval-mention-drift"])
+        WRITE(self.root, "shipped")
+        other = self.root / "harness/skills/demo/references/notes.md"
+        other.write_text("Ask the user.\n", encoding="utf-8")
+        with self.skill.open("a", encoding="utf-8") as stream:
+            stream.write("Keep the task small.\n")
+        self.assertEqual(CHECK(self.root, "shipped"), [])
+
+
 if __name__ == "__main__":
     unittest.main()
