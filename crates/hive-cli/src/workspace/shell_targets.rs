@@ -13,8 +13,11 @@ use std::path::{Path, PathBuf};
 pub(super) fn created_paths(command: &str, cwd: &Path, home: &Path) -> Vec<PathBuf> {
     let mut directory = cwd.to_path_buf();
     let mut paths = Vec::new();
-    for segment in segments(command) {
-        let words = words(&segment);
+    for segment in segments(&without_here_documents(command)) {
+        let tokens = words(&segment);
+        // A word that starts inside quotes is never an operator: `git commit -m "> b"`.
+        let operators: Vec<bool> = tokens.iter().map(|token| !token.quoted_start).collect();
+        let words: Vec<String> = tokens.into_iter().map(|token| token.text).collect();
         let Some(first) = words.first() else {
             continue;
         };
@@ -28,7 +31,7 @@ pub(super) fn created_paths(command: &str, cwd: &Path, home: &Path) -> Vec<PathB
             }
             continue;
         }
-        for target in targets(&verb, &words) {
+        for target in targets(&verb, &words, &operators) {
             if !is_null_device(&target) {
                 paths.push(resolve(&directory, &target, home));
             }
@@ -37,8 +40,8 @@ pub(super) fn created_paths(command: &str, cwd: &Path, home: &Path) -> Vec<PathB
     paths
 }
 
-fn targets(verb: &str, words: &[String]) -> Vec<String> {
-    let mut found = redirections(words);
+fn targets(verb: &str, words: &[String], operators: &[bool]) -> Vec<String> {
+    let mut found = redirections(words, operators);
     let arguments = &words[1..];
     match verb {
         "touch" | "mkdir" | "md" | "tee" => {
@@ -116,10 +119,14 @@ fn repository_folder(source: &str) -> Option<String> {
 }
 
 /// Targets after `>`, `>>`, `2>`, `&>` or `*>`, attached or as the next word.
-fn redirections(words: &[String]) -> Vec<String> {
+fn redirections(words: &[String], operators: &[bool]) -> Vec<String> {
     let mut found = Vec::new();
     let mut index = 0;
     while index < words.len() {
+        if !operators.get(index).copied().unwrap_or(true) {
+            index += 1;
+            continue;
+        }
         let word = words[index].as_str();
         let operator_end = word
             .char_indices()
@@ -282,31 +289,125 @@ fn segments(command: &str) -> Vec<String> {
 }
 
 /// Words of one segment, with quotes removed.
-fn words(segment: &str) -> Vec<String> {
+struct Word {
+    text: String,
+    /// The first character came from inside quotes.
+    quoted_start: bool,
+}
+
+fn words(segment: &str) -> Vec<Word> {
     let mut found = Vec::new();
     let mut current = String::new();
     let mut quote: Option<char> = None;
     let mut started = false;
+    let mut quoted_start = false;
     for character in segment.chars() {
         match (quote, character) {
             (Some(open), _) if character == open => quote = None,
             (None, '\'' | '"') => {
+                if !started && current.is_empty() {
+                    quoted_start = true;
+                }
                 quote = Some(character);
                 started = true;
             }
             (None, c) if c.is_whitespace() => {
                 if started || !current.is_empty() {
-                    found.push(std::mem::take(&mut current));
+                    found.push(Word {
+                        text: std::mem::take(&mut current),
+                        quoted_start,
+                    });
                     started = false;
+                    quoted_start = false;
                 }
             }
             _ => current.push(character),
         }
     }
     if started || !current.is_empty() {
-        found.push(current);
+        found.push(Word {
+            text: current,
+            quoted_start,
+        });
     }
     found
+}
+
+/// Drops here-document bodies (`<<WORD`, `<<'WORD'`, `<<-WORD`) and PowerShell here-strings
+/// (`@'` ... `'@`, `@"` ... `"@`), so their lines are never read as commands. The line that
+/// opens them stays, so `cat > notes.md <<EOF` still names `notes.md`.
+fn without_here_documents(command: &str) -> String {
+    let mut kept = String::new();
+    let mut pending: Vec<String> = Vec::new();
+    let mut here_string: Option<&str> = None;
+    for line in command.split('\n') {
+        if let Some(end) = here_string {
+            if line.trim_start().starts_with(end) {
+                here_string = None;
+            }
+            continue;
+        }
+        if let Some(delimiter) = pending.first() {
+            if line.trim() == delimiter {
+                pending.remove(0);
+            }
+            continue;
+        }
+        kept.push_str(line);
+        kept.push('\n');
+        pending = here_document_delimiters(line);
+        let trimmed = line.trim_end();
+        if trimmed.ends_with("@'") {
+            here_string = Some("'@");
+        } else if trimmed.ends_with("@\"") {
+            here_string = Some("\"@");
+        }
+    }
+    kept
+}
+
+/// Delimiters of the `<<` here-documents opened on one line, outside quotes.
+fn here_document_delimiters(line: &str) -> Vec<String> {
+    let characters: Vec<char> = line.chars().collect();
+    let mut delimiters = Vec::new();
+    let mut quote: Option<char> = None;
+    let mut index = 0;
+    while index < characters.len() {
+        let character = characters[index];
+        match quote {
+            Some(open) if character == open => quote = None,
+            None if character == '\'' || character == '"' => quote = Some(character),
+            None if character == '<'
+                && characters.get(index + 1) == Some(&'<')
+                && characters.get(index + 2) != Some(&'<') =>
+            {
+                index += 2;
+                if characters.get(index) == Some(&'-') {
+                    index += 1;
+                }
+                while characters.get(index).is_some_and(|c| c.is_whitespace()) {
+                    index += 1;
+                }
+                let mut word = String::new();
+                while let Some(&c) = characters.get(index) {
+                    if c.is_whitespace() || matches!(c, ';' | '|' | '&' | '>' | '<' | ')') {
+                        break;
+                    }
+                    if c != '\'' && c != '"' {
+                        word.push(c);
+                    }
+                    index += 1;
+                }
+                if !word.is_empty() {
+                    delimiters.push(word);
+                }
+                continue;
+            }
+            Some(_) | None => {}
+        }
+        index += 1;
+    }
+    delimiters
 }
 
 fn unquote(text: &str) -> String {
@@ -357,6 +458,76 @@ mod tests {
                 "{command}: {found:?}"
             );
         }
+    }
+
+    #[test]
+    fn quoted_operators_and_here_document_bodies_are_not_commands() {
+        let none = Vec::<PathBuf>::new();
+        assert_eq!(paths("git commit -m \"fix: a > b\""), none);
+        assert_eq!(paths("git commit -m \"> b\""), none);
+        assert_eq!(paths("echo 'x > y'"), none);
+        assert_eq!(paths("echo '>y'"), none);
+        assert_eq!(
+            paths(
+                "python - <<'EOF'
+print(1 > 0)
+EOF"
+            ),
+            none
+        );
+        assert_eq!(
+            paths(
+                "python - <<EOF
+mkdir x
+touch y
+EOF
+git status"
+            ),
+            none
+        );
+        assert_eq!(
+            paths(
+                "cat <<-END
+	echo a > b
+	END"
+            ),
+            none
+        );
+        assert_eq!(
+            paths(
+                "$s = @'
+mkdir x > y
+'@
+Write-Output $s"
+            ),
+            none
+        );
+        assert_eq!(
+            paths(
+                "$s = @\"
+New-Item z
+\"@"
+            ),
+            none
+        );
+        assert_eq!(
+            paths(
+                "cat > notes.md <<EOF
+hello > world
+EOF"
+            ),
+            vec![PathBuf::from("/home/u/notes.md")]
+        );
+        assert_eq!(
+            paths(
+                "python - <<'EOF'
+print(1)
+EOF
+mkdir after"
+            ),
+            vec![PathBuf::from("/home/u/after")]
+        );
+        assert_eq!(paths("cat <<< 'a > b'"), none);
     }
 
     #[test]

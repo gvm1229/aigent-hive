@@ -183,6 +183,11 @@ pub(crate) fn session_start(input: &Value, user_root: &Path, today: &str) -> Opt
 /// `PreToolUse` for `Write|Edit|NotebookEdit|Bash|PowerShell`: rule 1 only.
 pub(crate) fn pre_tool(input: &Value, user_root: &Path, today: &str) -> Option<Value> {
     let cwd = cwd(input)?;
+    // Decide the session kind before reading the command: every shell call runs this hook, and
+    // outside a home session there is nothing to check.
+    if !is_user_home_session(&cwd, user_root) {
+        return None;
+    }
     let tool_input = &input["tool_input"];
     let targets: Vec<PathBuf> = match input["tool_name"].as_str()? {
         "Write" | "Edit" | "NotebookEdit" => vec![PathBuf::from(
@@ -195,9 +200,6 @@ pub(crate) fn pre_tool(input: &Value, user_root: &Path, today: &str) -> Option<V
         }
         _ => return None,
     };
-    if !is_user_home_session(&cwd, user_root) {
-        return None;
-    }
     let name =
         targets
             .iter()
