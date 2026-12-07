@@ -586,12 +586,7 @@ fn prepare_candidate(
         }
         let local_full = read_full_optional(target, Path::new(&path))?;
         let final_full = materialize_final(target, &path, merged.bytes.as_deref())?;
-        // A CRLF checkout keeps CRLF, so an unchanged file stays byte-equal (OV170-081).
-        let final_full = if local_full.as_deref().is_some_and(crlf_only) {
-            final_full.map(|bytes| crlf_line_ends(&lf_line_ends(bytes)))
-        } else {
-            final_full
-        };
+        let final_full = keep_local_line_ends(local_full.as_deref(), final_full);
         let changed = local_full.as_deref() != final_full.as_deref();
         if changed {
             final_files.insert(path.clone(), final_full);
@@ -1283,6 +1278,16 @@ fn crlf_only(bytes: &[u8]) -> bool {
         }
     }
     saw_crlf
+}
+
+/// A CRLF checkout keeps CRLF, so an unchanged file stays byte-equal and a changed one is
+/// written back in CRLF. Any other local file gets the final bytes as they are (OV170-081).
+fn keep_local_line_ends(local: Option<&[u8]>, final_full: Option<Vec<u8>>) -> Option<Vec<u8>> {
+    if local.is_some_and(crlf_only) {
+        final_full.map(|bytes| crlf_line_ends(&lf_line_ends(bytes)))
+    } else {
+        final_full
+    }
 }
 
 fn crlf_line_ends(bytes: &[u8]) -> Vec<u8> {
@@ -4519,6 +4524,93 @@ mod tests {
         assert!(!crlf_only(b"a\r\nb\n"));
         assert!(!crlf_only(b"no line end"));
         assert_eq!(crlf_line_ends(b"a\nb\n"), b"a\r\nb\r\n".to_vec());
+    }
+
+    /// Write path of a CRLF checkout (review 203): an unchanged tree writes nothing, a changed
+    /// file is written back with CRLF, and a mixed shared file keeps its user bytes.
+    #[test]
+    fn a_crlf_checkout_writes_nothing_when_unchanged_and_keeps_crlf_when_changed() {
+        fn to_crlf(path: &Path) {
+            let bytes = fs::read(path).expect("file");
+            if !bytes.contains(&b'\r') && bytes.contains(&b'\n') {
+                fs::write(path, crlf_line_ends(&bytes)).expect("crlf");
+            }
+        }
+        fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+            for entry in fs::read_dir(dir).expect("dir").flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if path.extension().is_some_and(|ext| ext == "md") {
+                    out.push(path);
+                }
+            }
+        }
+        let temporary = tempdir().expect("temporary target");
+        let root = temporary.path();
+        let plugin = plugin_project_fixture(root);
+        // What `git checkout` writes with core.autocrlf=true: every Markdown file in CRLF.
+        let mut files = Vec::new();
+        walk(&root.join(".agents"), &mut files);
+        for name in ["AGENTS.md", "CLAUDE.md"] {
+            if root.join(name).is_file() {
+                files.push(root.join(name));
+            }
+        }
+        assert_ne!(files.len(), 0);
+        for file in &files {
+            to_crlf(file);
+        }
+        let target = target_dir(root);
+        // (a) Same content: no file changes.
+        let plan = prepare_with_plugin(&target, &plugin).expect("plan");
+        assert!(plan.changed_paths.is_empty(), "{:?}", plan.changed_paths);
+
+        // (c) A shared file with mixed line ends: bytes outside the Hive block stay as they are.
+        let agents = root.join("AGENTS.md");
+        let mut mixed = fs::read(&agents).expect("AGENTS.md");
+        mixed.extend_from_slice(b"user line with LF\nuser line with CRLF\r\n");
+        fs::write(&agents, &mixed).expect("mixed");
+        let plan = prepare_with_plugin(&target, &plugin).expect("plan");
+        if let Some(Some(bytes)) = plan.final_files.get("AGENTS.md") {
+            assert!(bytes.ends_with(b"user line with LF\nuser line with CRLF\r\n"));
+        }
+        assert_eq!(
+            fs::read(&agents).expect("AGENTS.md"),
+            mixed,
+            "planning writes nothing"
+        );
+
+        // (b) Changed content: a CRLF local file gets the new text in CRLF, and a local file
+        // that is not CRLF-only gets the final bytes unchanged. A same-version base cannot be
+        // faked in a fixture, so the write-back step is checked on its own.
+        let incoming = b"# new Hive text\nsecond line\n".to_vec();
+        let crlf_local = b"# old Hive text\r\nsecond line\r\n";
+        let written =
+            keep_local_line_ends(Some(crlf_local), Some(incoming.clone())).expect("bytes");
+        assert!(crlf_only(&written));
+        assert_eq!(lf_line_ends(written), incoming);
+        let same = keep_local_line_ends(Some(&crlf_line_ends(&incoming)), Some(incoming.clone()));
+        assert_eq!(
+            same.as_deref(),
+            Some(crlf_line_ends(&incoming).as_slice()),
+            "unchanged stays byte-equal"
+        );
+        let mixed_local = b"# old\r\nuser line\n";
+        assert_eq!(
+            keep_local_line_ends(Some(mixed_local), Some(incoming.clone())),
+            Some(incoming.clone()),
+            "a mixed file is not rewritten to CRLF"
+        );
+        assert_eq!(
+            keep_local_line_ends(None, Some(incoming.clone())),
+            Some(incoming)
+        );
+        assert_eq!(
+            keep_local_line_ends(Some(crlf_local), None),
+            None,
+            "a removal stays a removal"
+        );
     }
 
     #[test]
