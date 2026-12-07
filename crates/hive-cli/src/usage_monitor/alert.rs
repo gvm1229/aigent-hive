@@ -181,6 +181,18 @@ fn headline(reason: &str, stopped: bool, korean: bool, host: Host) -> String {
     template.replace("{host}", host.name())
 }
 
+/// Headline when the stop could not be sent: matches the "can't verify or stop" status.
+fn unavailable_headline(korean: bool, host: Host) -> String {
+    if korean {
+        format!("사용량 보호가 {} 작업 중단을 시도했지만 데스크톱 제어 연결이 없어 요청하지 못했습니다.", host.name())
+    } else {
+        format!(
+            "Usage guard tried to stop {} work, but desktop control is unavailable, so no stop was sent.",
+            host.name()
+        )
+    }
+}
+
 fn cause(reason: &str, korean: bool) -> &'static str {
     match (reason, korean) {
         ("usage-threshold", true) => "설정한 사용량 하한 도달",
@@ -194,10 +206,13 @@ fn cause(reason: &str, korean: bool) -> &'static str {
     }
 }
 
+/// Without desktop control Hive can neither stop nor verify; never claim a stop.
+fn control_unavailable(notice: &Notice) -> bool {
+    !notice.stop_confirmed && notice.stop_error.as_deref() == Some("desktop-control-unavailable")
+}
+
 fn stop_status(notice: &Notice, korean: bool) -> String {
-    // Without desktop control Hive can neither stop nor verify; never claim a stop.
-    if !notice.stop_confirmed && notice.stop_error.as_deref() == Some("desktop-control-unavailable")
-    {
+    if control_unavailable(notice) {
         return if korean {
             format!(
                 "데스크톱 제어 연결이 없어 확인·중단 불가. {}에서 작업 상태를 직접 확인해 주세요.",
@@ -258,7 +273,11 @@ pub(super) fn content(notice: &Notice, korean: bool) -> String {
         } else {
             "🛑 **Aigent Hive usage guard**".to_owned()
         },
-        headline(&notice.reason, stopped, korean, notice.host),
+        if control_unavailable(notice) {
+            unavailable_headline(korean, notice.host)
+        } else {
+            headline(&notice.reason, stopped, korean, notice.host)
+        },
         String::new(),
         if korean {
             "📊 **원인**".to_owned()
@@ -490,6 +509,12 @@ mod tests {
                     "{english}"
                 );
                 assert!(!english.contains("a second notice follows"), "{english}");
+                let text = content(&unavailable, false);
+                assert!(text.contains("no stop was sent"), "{text}");
+                assert!(!text.contains("asked"), "{text}");
+                let text = content(&unavailable, true);
+                assert!(text.contains("요청하지 못했습니다"), "{text}");
+                assert!(!text.contains("요청했습니다"), "{text}");
                 let korean = stop_status(&unavailable, true);
                 assert!(korean.contains("확인·중단 불가"), "{korean}");
                 assert!(korean.contains(&format!("{}에서", host.name())), "{korean}");
