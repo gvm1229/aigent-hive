@@ -16,10 +16,20 @@ belongs to `knowledge-capture`; finding knowledge belongs to `knowledge-recall`.
 | Check, rebuild the index, rescan, delete, suppress, assign subjects, or maintain vector search | [maintenance](references/maintenance.md) | `hive knowledge lint`, `hive index rebuild`, `hive knowledge scan --apply`, `hive knowledge delete`, `hive knowledge suppress`, `hive knowledge subjects`, `hive knowledge vector` |
 | Share a reviewed fact, preference, or workflow from one project with the user's other work | [promotion](references/promote.md) | `hive knowledge promote` |
 | Move or merge existing portable knowledge between computers | [transfer](references/transfer.md) | `hive knowledge transfer` |
+| Run knowledge cleanup (optimization) now, or change how often it is due | this Skill, [cleanup on request](#cleanup-on-request) | `hive knowledge optimize plan`, `hive knowledge optimize apply`, `hive knowledge optimize adopt`, `hive knowledge optimize schedule` |
 
 The former names select areas of this Skill: `knowledge-maintain` is maintenance,
 `knowledge-promote` is promotion, and `knowledge-transfer` is transfer. When the user names a
 former name, say the new name `knowledge-manage` and its area once, then continue.
+
+## Cleanup on request
+
+When the user asks to clean up knowledge now (also with the period `off`), use the same order as
+the periodic reminder: `hive knowledge optimize plan --user-root <user-root> --output json`, then
+`optimize apply --plan-digest <digest>` (safe items apply at once), then ask every review decision
+of `plan.groups` together as choice questions in one round, most likely conflicts first, then
+`optimize adopt` for the approved draft, and report the result as an Apollon call. To change the
+period, run `hive knowledge optimize schedule --user-root <user-root> --period <weekly|biweekly|monthly|off>`.
 
 ## Shared rules
 
