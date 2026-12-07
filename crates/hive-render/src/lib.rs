@@ -171,20 +171,21 @@ impl Display for RenderError {
 
 impl Error for RenderError {}
 
-/// `current` is `expected` with every LF written as CRLF: the same text a `core.autocrlf=true`
-/// checkout holds, and what `hive project upgrade` writes back for a CRLF file (OV170-081).
+/// `current` has only CRLF line ends and is `expected` once both use LF: the same text a
+/// `core.autocrlf=true` checkout holds, and what `hive project upgrade` writes back for a CRLF
+/// file (OV170-081). `expected` may already hold CRLF lines kept from the user's file, such as
+/// a role body (OV170-091).
 fn is_crlf_copy(current: &[u8], expected: &[u8]) -> bool {
-    if expected.contains(&b'\r') {
-        return false;
-    }
-    let mut crlf = Vec::with_capacity(current.len());
-    for byte in expected {
+    let mut saw_crlf = false;
+    for (index, byte) in current.iter().enumerate() {
         if *byte == b'\n' {
-            crlf.push(b'\r');
+            if index == 0 || current[index - 1] != b'\r' {
+                return false;
+            }
+            saw_crlf = true;
         }
-        crlf.push(*byte);
     }
-    crlf == current
+    saw_crlf && normalize_line_endings(current) == normalize_line_endings(expected)
 }
 
 /// Successful setup evidence returned to the CLI.
@@ -8109,7 +8110,9 @@ mod tests {
         assert!(super::is_crlf_copy(b"a\r\nb\r\n", b"a\nb\n"));
         assert!(!super::is_crlf_copy(b"a\r\nb\n", b"a\nb\n"));
         assert!(!super::is_crlf_copy(b"a\r\nc\r\n", b"a\nb\n"));
-        assert!(!super::is_crlf_copy(b"a\r\r\n", b"a\r\n"));
+        // A role body kept with CRLF inside an LF frontmatter is still the same text.
+        assert!(super::is_crlf_copy(b"---\r\nx\r\n", b"---\nx\r\n"));
+        assert!(!super::is_crlf_copy(b"a\nb\n", b"a\nb\n"));
     }
 
     #[test]
