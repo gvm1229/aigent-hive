@@ -9,11 +9,11 @@ summary: "0.10.1 authenticates historical project state before migration and rec
 tags: [migration, project-upgrade, usage, v0-10-1]
 aliases: ["0.10.1 upgrade repair"]
 sources:
-  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:431f6c1fcff475bfd3659d6333d3447ebfb0a19a6c69fbd7c11e22a62ddfb58a"
+  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:fdcb6af6ca4927e786dcfb20f359c7ba2a13480e93bdcc173897a5cfeb0bf21a"
   - "repo:crates/hive-cli/src/usage_control.rs#sha256:ecad8e40e1f1d5971e2660bf3b5030b50259b5ca2e19cf35aa4525c859a47953"
   - "repo:crates/hive-cli/src/user_install.rs#sha256:56e95d22d0b9423964c0df40f9d58b87f599c8763a30d7550ce7141c34ced36c"
   - "repo:crates/hive-projection/src/lib.rs#sha256:01111aab85042b1b1e0d86a60347c087834dd449b3c176c3fb40a193b088aa67"
-  - "repo:crates/hive-render/src/lib.rs#sha256:c3e25af4f0cbd57a59652af1350c2545afcd0f12489475301492adc4f1388a05"
+  - "repo:crates/hive-render/src/lib.rs#sha256:fa47d8f3c0de333f8cfc43bf4552b61a9dd77966daf3962bdc8565c263ba59c8"
   - "repo:docs/guides/installed-usage-guard.md#sha256:df936efdba635a3c0bd6d6d3f095d9997f0e67e2fda5e539585ebbad800db0b0"
   - "repo:docs/releases/0.10.3.md#sha256:94a75051e50352ff04de8e649b8382db81ee5b6b2ea95276203bdddeedcc2ea8"
   - "repo:harness/project-bases/registry.yml#sha256:6e9425b04b25538acca9e51671d3218789a5d42a44c89a79d9e97c69f06246d3"

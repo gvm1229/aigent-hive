@@ -6346,6 +6346,7 @@ fn validate_projection_ownership<T: TargetRead + ?Sized>(
 ) -> Result<ValidatedProjectionOwnership, RenderError> {
     let active_path = Path::new(".hive/config/active-skills.yml");
     let active_bytes = read_target_required(target, active_path, "active Skill projection ledger")?;
+    let active_bytes = hive_core::project_store::record_line_ends(active_path, active_bytes);
     let harness = read_installed_harness(target)?;
     let effective_preferences = effective_preferences_from_harness(&harness)?;
     let providers =
@@ -6394,6 +6395,7 @@ fn validate_release_projection_ownership<T: TargetRead + ?Sized>(
     }
     let active_path = Path::new(".hive/config/active-skills.yml");
     let active_bytes = read_target_required(target, active_path, "active Skill projection ledger")?;
+    let active_bytes = hive_core::project_store::record_line_ends(active_path, active_bytes);
     let effective_preferences = effective_preferences_from_harness(&harness)?;
     reproduce_projection_ownership(
         Some(target),

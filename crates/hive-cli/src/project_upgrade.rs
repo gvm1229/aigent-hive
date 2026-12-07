@@ -1237,7 +1237,10 @@ fn insert_exact_if_changed(
     bytes: Vec<u8>,
 ) -> Result<bool, UpdateError> {
     validate_mutation_path(Path::new(&path))?;
-    if read_full_optional(target, Path::new(&path))?.as_deref() != Some(bytes.as_slice()) {
+    let local = read_full_optional(target, Path::new(&path))?;
+    // A CRLF checkout of the same text is unchanged and a changed file keeps CRLF (OV170-084).
+    let bytes = keep_local_line_ends(local.as_deref(), Some(bytes)).unwrap_or_default();
+    if local.as_deref() != Some(bytes.as_slice()) {
         final_files.insert(path, Some(bytes));
         return Ok(true);
     }
