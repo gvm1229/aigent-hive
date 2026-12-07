@@ -200,7 +200,8 @@ def sync(root: Path, *, check: bool, only: set[str] | None = None, today: str | 
         with tempfile.TemporaryDirectory(prefix="hive-upstream-") as temporary:
             checkout = Path(temporary) / "checkout"
             try:
-                git("clone", "--quiet", "--depth", "1", "--branch", source["ref"], repository_url(source), str(checkout))
+                git("clone", "-c", "core.autocrlf=false", "--quiet", "--depth", "1", "--branch", source["ref"],
+                    repository_url(source), str(checkout))
                 commit = git("rev-parse", "HEAD", cwd=checkout)
                 files = expected_files(checkout, source)
             except (RuntimeError, FileNotFoundError, subprocess.TimeoutExpired) as error:
