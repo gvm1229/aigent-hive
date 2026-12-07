@@ -1,0 +1,376 @@
+//! Paths a shell command (Claude Code `Bash` or `PowerShell`) would create (OV170-087).
+//!
+//! Rule 1 also covers files and folders a shell command makes directly under the home folder.
+//! This reads the command text only; nothing runs. It recognizes common create forms: output
+//! redirection, `touch`, `mkdir`, `New-Item`, `Set-Content`, `Out-File`, `tee`, copy and move
+//! destinations, `git clone`, download output flags and archive destinations. Each segment's
+//! directory follows earlier `cd`, `Set-Location` and `pushd` segments. A form it does not know
+//! is allowed: the turn-end listing still reports the new item so the agent asks the user.
+
+use std::path::{Path, PathBuf};
+
+/// Every path the command would create, resolved against `cwd` and the `cd` segments before it.
+pub(super) fn created_paths(command: &str, cwd: &Path, home: &Path) -> Vec<PathBuf> {
+    let mut directory = cwd.to_path_buf();
+    let mut paths = Vec::new();
+    for segment in segments(command) {
+        let words = words(&segment);
+        let Some(first) = words.first() else {
+            continue;
+        };
+        let verb = first.to_ascii_lowercase();
+        if matches!(
+            verb.as_str(),
+            "cd" | "set-location" | "sl" | "pushd" | "chdir"
+        ) {
+            if let Some(target) = positional(&words[1..], &["-path", "-literalpath"]).first() {
+                directory = resolve(&directory, target, home);
+            }
+            continue;
+        }
+        for target in targets(&verb, &words) {
+            if !is_null_device(&target) {
+                paths.push(resolve(&directory, &target, home));
+            }
+        }
+    }
+    paths
+}
+
+fn targets(verb: &str, words: &[String]) -> Vec<String> {
+    let mut found = redirections(words);
+    let arguments = &words[1..];
+    match verb {
+        "touch" | "mkdir" | "md" | "tee" => {
+            found.extend(positional(arguments, &[]));
+        }
+        "new-item" | "ni" => {
+            let names = named(arguments, &["-name"]);
+            let mut bases = named(arguments, &["-path", "-literalpath"]);
+            if bases.is_empty() {
+                bases = positional(arguments, &["-name", "-itemtype", "-type", "-value"]);
+            }
+            match (bases.is_empty(), names.first()) {
+                (true, Some(name)) => found.push(name.clone()),
+                (false, Some(name)) => {
+                    found.extend(bases.iter().map(|base| format!("{base}/{name}")));
+                }
+                (_, None) => found.extend(bases),
+            }
+        }
+        "set-content" | "add-content" | "out-file" | "sc" | "ac" => {
+            let mut paths = named(arguments, &["-path", "-filepath", "-literalpath"]);
+            if paths.is_empty() {
+                paths = positional(arguments, &["-value", "-encoding", "-inputobject"])
+                    .into_iter()
+                    .take(1)
+                    .collect();
+            }
+            found.extend(paths);
+        }
+        "cp" | "copy" | "copy-item" | "cpi" | "mv" | "move" | "move-item" | "mi" | "rsync"
+        | "robocopy" | "xcopy" => {
+            let named_destination = named(arguments, &["-destination", "-t", "--target-directory"]);
+            if named_destination.is_empty() {
+                let mut positions = positional(arguments, &["-path", "-literalpath"]);
+                if verb == "robocopy" && positions.len() >= 2 {
+                    found.push(positions.swap_remove(1));
+                } else if positions.len() >= 2 {
+                    found.extend(positions.pop());
+                }
+            } else {
+                found.extend(named_destination);
+            }
+        }
+        "git" => {
+            if arguments.first().is_some_and(|word| word == "clone") {
+                let positions = positional(
+                    &arguments[1..],
+                    &["-b", "--branch", "--depth", "-o", "--origin"],
+                );
+                match positions.as_slice() {
+                    [_, destination, ..] => found.push(destination.clone()),
+                    [source] => found.extend(repository_folder(source)),
+                    [] => {}
+                }
+            }
+        }
+        "curl" => found.extend(named(arguments, &["-o", "--output"])),
+        "wget" => found.extend(named(arguments, &["-o", "--output-document"])),
+        "invoke-webrequest" | "iwr" | "invoke-restmethod" | "irm" => {
+            found.extend(named(arguments, &["-outfile"]));
+        }
+        "unzip" => found.extend(named(arguments, &["-d"])),
+        "expand-archive" => found.extend(named(arguments, &["-destinationpath"])),
+        _ => {}
+    }
+    found
+}
+
+/// `git clone <url>` without a folder makes the repository's last path segment.
+fn repository_folder(source: &str) -> Option<String> {
+    let trimmed = source.trim_end_matches(['/', '\\']);
+    let last = trimmed.rsplit(['/', '\\', ':']).next()?;
+    let name = last.strip_suffix(".git").unwrap_or(last);
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+/// Targets after `>`, `>>`, `2>`, `&>` or `*>`, attached or as the next word.
+fn redirections(words: &[String]) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut index = 0;
+    while index < words.len() {
+        let word = words[index].as_str();
+        let operator_end = word
+            .char_indices()
+            .find(|(_, character)| {
+                *character != '>'
+                    && !character.is_ascii_digit()
+                    && *character != '&'
+                    && *character != '*'
+            })
+            .map_or(word.len(), |(position, _)| position);
+        let operator = &word[..operator_end];
+        if operator.contains('>') && !operator.contains(">&") {
+            let rest = &word[operator_end..];
+            if rest.is_empty() {
+                if let Some(next) = words.get(index + 1) {
+                    found.push(next.clone());
+                    index += 1;
+                }
+            } else if !rest.starts_with('&') {
+                found.push(rest.to_owned());
+            }
+        }
+        index += 1;
+    }
+    found
+}
+
+/// Values of the named options (`-Path X`, `--output=X`), case-insensitive.
+fn named(arguments: &[String], options: &[&str]) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut index = 0;
+    while index < arguments.len() {
+        let lower = arguments[index].to_ascii_lowercase();
+        if let Some((option, value)) = lower.split_once(['=', ':']) {
+            if options.contains(&option) {
+                let start = arguments[index].len() - value.len();
+                found.push(unquote(&arguments[index][start..]));
+            }
+        } else if options.contains(&lower.as_str()) {
+            if let Some(value) = arguments.get(index + 1) {
+                found.push(value.clone());
+                index += 1;
+            }
+        }
+        index += 1;
+    }
+    found
+}
+
+/// Arguments that are not options, skipping the values of `value_options`.
+fn positional(arguments: &[String], value_options: &[&str]) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut index = 0;
+    while index < arguments.len() {
+        let word = &arguments[index];
+        if is_redirection(word) {
+            let attached = !word
+                .trim_start_matches(|c: char| {
+                    c == '>' || c.is_ascii_digit() || c == '&' || c == '*'
+                })
+                .is_empty();
+            index += if attached { 1 } else { 2 };
+            continue;
+        }
+        if word.starts_with('-') && word.len() > 1 {
+            if value_options.contains(&word.to_ascii_lowercase().as_str()) {
+                index += 1;
+            }
+        } else {
+            found.push(word.clone());
+        }
+        index += 1;
+    }
+    found
+}
+
+fn is_redirection(word: &str) -> bool {
+    let operator: String = word
+        .chars()
+        .take_while(|c| *c == '>' || c.is_ascii_digit() || *c == '&' || *c == '*')
+        .collect();
+    operator.contains('>')
+}
+
+fn is_null_device(target: &str) -> bool {
+    let lower = target.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "/dev/null" | "$null" | "nul" | "nul:" | "&1" | "&2"
+    )
+}
+
+/// Expands `~`, `$HOME`, `${HOME}`, `$env:USERPROFILE`, `$env:HOME` and `%USERPROFILE%`, then
+/// joins a relative path to `directory`. Other variables are left as text, so they never match
+/// the home folder.
+fn resolve(directory: &Path, target: &str, home: &Path) -> PathBuf {
+    let home_text = home.to_string_lossy();
+    let mut text = target.to_owned();
+    for variable in [
+        "${HOME}",
+        "$HOME",
+        "$env:USERPROFILE",
+        "$env:HOME",
+        "%USERPROFILE%",
+        "%HOMEDRIVE%%HOMEPATH%",
+    ] {
+        if let Some(prefix) = text.get(..variable.len()) {
+            if prefix.eq_ignore_ascii_case(variable) {
+                text = format!("{home_text}{}", &text[variable.len()..]);
+                break;
+            }
+        }
+    }
+    if text == "~" {
+        return home.to_path_buf();
+    }
+    if let Some(rest) = text.strip_prefix("~/").or_else(|| text.strip_prefix("~\\")) {
+        return home.join(rest);
+    }
+    let path = PathBuf::from(&text);
+    if path.is_absolute() {
+        path
+    } else {
+        directory.join(path)
+    }
+}
+
+/// Splits on `&&`, `||`, `;`, `|` and new lines outside quotes.
+fn segments(command: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    let mut characters = command.chars().peekable();
+    while let Some(character) = characters.next() {
+        match (quote, character) {
+            (Some(open), _) if character == open => {
+                quote = None;
+                current.push(character);
+            }
+            (None, '\'' | '"') => {
+                quote = Some(character);
+                current.push(character);
+            }
+            (None, ';' | '\n') => parts.push(std::mem::take(&mut current)),
+            (None, '|') => {
+                if characters.peek() == Some(&'|') {
+                    characters.next();
+                }
+                parts.push(std::mem::take(&mut current));
+            }
+            (None, '&') if characters.peek() == Some(&'&') => {
+                characters.next();
+                parts.push(std::mem::take(&mut current));
+            }
+            _ => current.push(character),
+        }
+    }
+    parts.push(current);
+    parts
+}
+
+/// Words of one segment, with quotes removed.
+fn words(segment: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    let mut started = false;
+    for character in segment.chars() {
+        match (quote, character) {
+            (Some(open), _) if character == open => quote = None,
+            (None, '\'' | '"') => {
+                quote = Some(character);
+                started = true;
+            }
+            (None, c) if c.is_whitespace() => {
+                if started || !current.is_empty() {
+                    found.push(std::mem::take(&mut current));
+                    started = false;
+                }
+            }
+            _ => current.push(character),
+        }
+    }
+    if started || !current.is_empty() {
+        found.push(current);
+    }
+    found
+}
+
+fn unquote(text: &str) -> String {
+    text.trim_matches(['"', '\'']).to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::created_paths;
+    use std::path::{Path, PathBuf};
+
+    fn paths(command: &str) -> Vec<PathBuf> {
+        created_paths(command, Path::new("/home/u"), Path::new("/home/u"))
+    }
+
+    #[test]
+    fn recognizes_common_create_forms() {
+        let home = Path::new("/home/u");
+        for (command, expected) in [
+            ("echo hi > notes.txt", "notes.txt"),
+            ("echo hi >>log.txt", "log.txt"),
+            ("touch a.md", "a.md"),
+            ("mkdir -p project/src", "project/src"),
+            ("New-Item -ItemType Directory -Path report", "report"),
+            ("New-Item -Path . -Name plan.ps1 -ItemType File", "plan.ps1"),
+            ("ni draft.md", "draft.md"),
+            ("Set-Content -Path out.txt -Value x", "out.txt"),
+            ("'x' | Out-File result.txt", "result.txt"),
+            ("cp ~/Documents/a.md copy.md", "copy.md"),
+            ("Copy-Item a.md -Destination $HOME/b.md", "b.md"),
+            ("git clone https://example.com/team/tool.git", "tool"),
+            (
+                "git clone https://example.com/team/tool.git mytool",
+                "mytool",
+            ),
+            ("curl -o page.html https://example.com", "page.html"),
+            (
+                "Invoke-WebRequest https://example.com -OutFile page.html",
+                "page.html",
+            ),
+            ("Expand-Archive a.zip -DestinationPath unpacked", "unpacked"),
+        ] {
+            let found = paths(command);
+            assert!(
+                found
+                    .iter()
+                    .any(|path| path == &home.join(expected) || path.ends_with(expected)),
+                "{command}: {found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn follows_cd_and_ignores_reads_and_null_devices() {
+        let found = paths("cd Documents && mkdir x");
+        assert_eq!(found, vec![PathBuf::from("/home/u/Documents/x")]);
+        assert_eq!(
+            paths("ls -la; cat notes.md | grep x"),
+            Vec::<PathBuf>::new()
+        );
+        assert_eq!(paths("cargo test 2>&1"), Vec::<PathBuf>::new());
+        assert_eq!(paths("echo x > /dev/null"), Vec::<PathBuf>::new());
+        assert_eq!(paths("Write-Output x > $null"), Vec::<PathBuf>::new());
+        assert_eq!(paths("echo 'a > b.txt'"), Vec::<PathBuf>::new());
+        assert_eq!(paths("git status"), Vec::<PathBuf>::new());
+    }
+}
