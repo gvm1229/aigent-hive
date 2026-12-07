@@ -206,8 +206,8 @@ class ProjectSyncConformance(Phase1CliTestCase):
         def text_tree(root: Path) -> dict[str, bytes]:
             return {path.relative_to(root).as_posix(): path.read_bytes().replace(b"\r\n", b"\n")
                     for path in sorted(root.rglob("*"))
-                    if path.is_file() and ".git" not in path.relative_to(root).parts
-                    and "backups" not in path.relative_to(root).parts}
+                    if path.is_file() and path.relative_to(root).parts[:1] != (".git",)
+                    and path.relative_to(root).parts[:2] != (".hive", "backups")}
 
         lf = clone("lf", "false")
         crlf = clone("crlf", "true")
