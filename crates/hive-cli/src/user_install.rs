@@ -12909,15 +12909,18 @@ mod tests {
 
         let second = tempdir().expect("second");
         let outside = tempdir().expect("outside");
-        fs::create_dir_all(second.path().join(".gemini")).expect("gemini");
+        // OV170-083: Antigravity Skills live only in the registered plugin, so
+        // swap an ancestor of that plugin copy.
+        fs::create_dir_all(second.path().join(".hive")).expect("hive");
         let arguments = args(second.path(), UserHost::Antigravity, UserMode::Apply);
         let mut plan = build_plan(&arguments).expect("plan");
-        symlink(outside.path(), second.path().join(".gemini/config")).expect("ancestor symlink");
+        symlink(outside.path(), second.path().join(".hive/marketplaces"))
+            .expect("ancestor symlink");
         let error = apply_plan(&arguments, &mut plan, None, None, None)
             .err()
             .expect("ancestor swap conflict");
         assert!(matches!(error, InstallError::Conflict(_)));
-        assert!(!outside.path().join("plugins").exists());
+        assert!(!outside.path().join("antigravity").exists());
     }
 
     #[test]
