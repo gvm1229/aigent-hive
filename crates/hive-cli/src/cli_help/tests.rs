@@ -183,7 +183,9 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     (&["run.rs", "run"], &["run"], &[]),
     (&["session.rs"], &["session"], &[]),
     (&["storage.rs"], &["storage", "prune"], &[]),
-    (&["workspace.rs", "workspace"], &["workspace"], &["--git-path", "--show-prefix"]),
+    // shell_targets.rs reads shell commands (git, curl, wget, cp) for the rule 1 hook.
+    (&["workspace.rs", "workspace"], &["workspace"], &["--git-path", "--show-prefix", "--branch",
+       "--depth", "--origin", "--output", "--output-document", "--target-directory"]),
     (&["summon.rs"], &["summon"], &[]),
     (&["msg.rs", "msg"], &["msg", "stop"], &[]),
     // The usage provider adapters call codexbar and host CLIs, not Hive parsers.

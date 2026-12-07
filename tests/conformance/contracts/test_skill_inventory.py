@@ -718,7 +718,9 @@ class V09RuntimeBoundaryContract(unittest.TestCase):
                 commands = [hook["command"] for entry in hooks[event] for hook in entry["hooks"]]
                 wanted = [command, reminder] if event == "PreToolUse" else [command]
                 self.assertEqual(commands, wanted)
-        self.assertEqual(hooks["PreToolUse"][0]["matcher"], "Write|Edit|NotebookEdit")
+        self.assertEqual(
+            hooks["PreToolUse"][0]["matcher"], "Write|Edit|NotebookEdit|Bash|PowerShell"
+        )
         self.assertEqual(hooks["PreToolUse"][1]["matcher"], "AskUserQuestion")
         text = (REPOSITORY_ROOT / "crates/hive-cli/src/workspace/hooks.rs").read_text(encoding="utf-8")
         self.assertIn("HIVE_WORKSPACE_GUARD", text)

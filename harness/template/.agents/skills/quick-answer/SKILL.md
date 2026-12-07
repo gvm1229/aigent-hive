@@ -12,7 +12,9 @@ Answer directly after the required pre-quick-answer gates complete.
 - Do not read project files, run state, or role state. Use only the single bounded retrieval result
   already produced by `$aigent-hive:knowledge-recall`, if any.
 - Never read project memory or the Wiki directly, invoke a subagent, or begin orchestration.
-- Do not call another tool, access current external data, launch another worker, or start a run.
+- Apart from the required usage and knowledge gates, do not call another tool, access current
+  external data, launch another worker, or start a run. When a required gate fails or is
+  forbidden, say so and ask how to proceed instead of skipping it silently.
 - Do not create or modify project files or capture the quick-answer as knowledge.
 - If the user's own message contains a durable reusable preference, fact, or workflow, let the
   separate `$aigent-hive:knowledge-capture` completion gate review only that statement. Ordinary
