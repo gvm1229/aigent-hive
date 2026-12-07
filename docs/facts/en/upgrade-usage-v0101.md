@@ -14,7 +14,7 @@ sources:
   - "repo:crates/hive-cli/src/user_install.rs#sha256:6f7af6aa7e0d40d8f5c8b9ff6a7c762999636d1b6c40fcbdb07d2af8d921a934"
   - "repo:crates/hive-projection/src/lib.rs#sha256:910b25970db6a5834fb00d1094c8120e91705b06594feea6900e6d5e0898a205"
   - "repo:crates/hive-render/src/lib.rs#sha256:c3e25af4f0cbd57a59652af1350c2545afcd0f12489475301492adc4f1388a05"
-  - "repo:docs/guides/installed-usage-guard.md#sha256:53a7bb07113ca930d28b1e2af8c92817ac17780875330ee33d7e966c43488fdc"
+  - "repo:docs/guides/installed-usage-guard.md#sha256:df936efdba635a3c0bd6d6d3f095d9997f0e67e2fda5e539585ebbad800db0b0"
   - "repo:docs/releases/0.10.3.md#sha256:94a75051e50352ff04de8e649b8382db81ee5b6b2ea95276203bdddeedcc2ea8"
   - "repo:harness/project-bases/registry.yml#sha256:6e9425b04b25538acca9e51671d3218789a5d42a44c89a79d9e97c69f06246d3"
 links: [historical-project-base-coverage, installed-usage-guard, skill-retirement-migration, usage-guard-thresholds]

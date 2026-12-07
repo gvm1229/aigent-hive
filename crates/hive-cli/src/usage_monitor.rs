@@ -533,7 +533,7 @@ fn monitor_status(root: &PinnedTarget) -> Result<Value, AdapterError> {
         "selection_error":selection.as_ref().err().map(AdapterError::message),
         "disable":load::<Value>(root, transition::JOURNAL)?,
         "usage_guard_notice":alert::status(&state),
-        "scope":"local-windows-codex","resume_lock":false,"server_billing_interruption_verified":false,
+        "scope":alert::MONITOR_SCOPE,"resume_lock":false,"server_billing_interruption_verified":false,
         "usage_windows":codex_usage_windows(root)}),
     )
 }
@@ -895,6 +895,7 @@ fn controller_scoped(
                     detected_at: now(),
                     app_alive: active,
                     floors: Vec::new(),
+                    host: alert::Host::from_scope(alert::MONITOR_SCOPE),
                 };
                 let receiver = alert::send(selected.alert.clone(), &notice);
                 fault_delivery = Some((notice, receiver));
@@ -1169,8 +1170,25 @@ fn controller_loop(
     let mut last_publish = started
         .checked_sub(Duration::from_secs(2))
         .unwrap_or(started);
+    let mut last_tick = started;
+    let mut last_wall = now();
     loop {
         let tick = Instant::now();
+        // A long pause in this 50 ms loop means the computer slept or the process froze.
+        // The pause is not an observation gap; re-arm and give the host app a grace window
+        // to come back (OV170-078).
+        let wall = now();
+        if tick.duration_since(last_tick).as_secs() >= state::STALL_SECONDS
+            || wall.saturating_sub(last_wall) >= state::STALL_SECONDS
+        {
+            cadence.resume(tick.duration_since(started));
+            with_state(root, |s| {
+                s.rearm_after_stall(wall, sensor::uptime_ms());
+                Ok(())
+            })?;
+        }
+        last_tick = tick;
+        last_wall = wall;
         if usage_policy_disabled(root)? {
             return Ok(json!({"stopped":true,"reason":"usage-policy-disabled"}));
         }
@@ -1390,7 +1408,11 @@ mod tests {
         state.observation_count = 3;
         state.watch_started_uptime_ms = Some(90_000);
         state.last_success_uptime_ms = Some(100_000);
+        state.active_turns = 1;
+        state.control_connected = true;
         state.observation_blind(101);
+        // This earlier incident stopped a turn, so a later outage is not a repeat of it.
+        state.incident.as_mut().unwrap().targeted_turns = 1;
         let incident = serde_json::to_value(&state.incident).unwrap();
         prepare_activation(&mut state);
         assert_eq!(state.observation_count, 0);
