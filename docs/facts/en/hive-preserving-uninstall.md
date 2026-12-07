@@ -9,8 +9,8 @@ summary: "Confirmed removal stops the owned monitor and preserves settings, know
 tags: [bootstrap, onboarding, preservation, uninstall]
 aliases: ["clean reinstall", "hive uninstall"]
 sources:
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:a7ea1769db9ea430a7f8ad042358fc5dbb0905cc8ed69e2473e02926d8d18857"
-  - "repo:crates/hive-cli/src/user_setup.rs#sha256:1d422bc3974d211deaa8628e6ab7f2297ffff14e5fc5e93dfe88cdaa4fc27a0b"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:fac275930ada072edffbe60597a0a6dfa33b50a35e7684ab908661f60e7ce309"
+  - "repo:crates/hive-cli/src/user_setup.rs#sha256:fcea7777b8d66f3117f6ecf0a062d90b1f3d10eaffa454bd98ef86707834ee81"
   - "repo:docs/archive/plans/cli-uninstall-0.14.0.md#sha256:db50bb091eff11cd8ee1ee39667b992ac7a947a3ea7b0e7d3d74c020f41956d0"
   - "repo:docs/archive/plans/foundations/user-onboarding-shared-index.md#sha256:2253508f42511c793d5e96739eb3316d149e8112736926e6c04199232cf7326a"
   - "repo:docs/archive/plans/foundations/windows-global-setup-hardening.md#sha256:422649ef3ca475aca9e3a86a2ddd2bbbb3895221d7bc39fe4417010664dee47f"
