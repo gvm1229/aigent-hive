@@ -1,7 +1,8 @@
 //! Claude Code plugin hooks for the session workspace rules (0.17.0, OV170-048, OV170-049).
 //!
 //! - `session-start`: rule 1 context, rule 2 question or reminder, and a listing of the folder.
-//! - `pre-tool` (`Write|Edit|NotebookEdit`): rule 1 refuses a new item directly under home.
+//! - `pre-tool` (`Write|Edit|NotebookEdit|Bash|PowerShell`): rule 1 refuses a new item directly
+//!   under home, including one a shell command would create (OV170-087).
 //! - `stop`: new items since session start are reported once so the agent asks the user.
 //! - `session-end`: the listing is removed.
 //!
@@ -20,6 +21,9 @@ use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+
+#[path = "shell_targets.rs"]
+mod shell_targets;
 
 const OFF_SWITCH: &str = "HIVE_WORKSPACE_GUARD";
 const MAX_STDIN_BYTES: u64 = 1024 * 1024;
@@ -176,25 +180,33 @@ pub(crate) fn session_start(input: &Value, user_root: &Path, today: &str) -> Opt
     Some(hook_context("SessionStart", &text))
 }
 
-/// `PreToolUse` for `Write|Edit|NotebookEdit`: rule 1 only.
+/// `PreToolUse` for `Write|Edit|NotebookEdit|Bash|PowerShell`: rule 1 only.
 pub(crate) fn pre_tool(input: &Value, user_root: &Path, today: &str) -> Option<Value> {
     let cwd = cwd(input)?;
-    if !matches!(
-        input["tool_name"].as_str()?,
-        "Write" | "Edit" | "NotebookEdit"
-    ) {
-        return None;
-    }
-    let tool_input = &input["tool_input"];
-    let target = tool_input["file_path"]
-        .as_str()
-        .or_else(|| tool_input["notebook_path"].as_str())?;
+    // Decide the session kind before reading the command: every shell call runs this hook, and
+    // outside a home session there is nothing to check.
     if !is_user_home_session(&cwd, user_root) {
         return None;
     }
-    let WriteVerdict::Deny { name } = home_write_verdict(&cwd, Path::new(target), user_root) else {
-        return None;
+    let tool_input = &input["tool_input"];
+    let targets: Vec<PathBuf> = match input["tool_name"].as_str()? {
+        "Write" | "Edit" | "NotebookEdit" => vec![PathBuf::from(
+            tool_input["file_path"]
+                .as_str()
+                .or_else(|| tool_input["notebook_path"].as_str())?,
+        )],
+        "Bash" | "PowerShell" => {
+            shell_targets::created_paths(tool_input["command"].as_str()?, &cwd, user_root)
+        }
+        _ => return None,
     };
+    let name =
+        targets
+            .iter()
+            .find_map(|target| match home_write_verdict(&cwd, target, user_root) {
+                WriteVerdict::Deny { name } => Some(name),
+                WriteVerdict::Allow => None,
+            })?;
     let stem = Path::new(&name)
         .file_stem()
         .map_or_else(|| name.clone(), |stem| stem.to_string_lossy().into_owned());

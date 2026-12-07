@@ -16,6 +16,10 @@
     },
     {
       "path": "AGENTS.md",
+      "text": "only that question. This rule outranks the user-level approval check. New product bytes after"
+    },
+    {
+      "path": "AGENTS.md",
       "text": "- Take every user request with a grain of salt: accept it when it makes sense, ask whether a"
     },
     {
