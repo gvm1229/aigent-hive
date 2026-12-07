@@ -31,6 +31,7 @@ BUILTIN_REFERENCE_PATHS = (
     "project-setup/references/advanced-setup.md",
     "project-setup/references/directive-recovery.md",
     "project-setup/references/structured-choices.md",
+    "amend-directive/references/rule-writing.md",
     "amend-directive/references/transplant.md",
     "knowledge-capture/references/ingest.md",
     "knowledge-capture/references/scan.md",
