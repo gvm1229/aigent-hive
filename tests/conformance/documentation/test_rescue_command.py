@@ -10,6 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 FULL = "npx -y aigent-hive@latest update --confirm"
+SELF = "tests/conformance/documentation/test_rescue_command.py"
 MENTION = re.compile(r"aigent-hive@latest update(?! --confirm)")
 
 
@@ -21,7 +22,8 @@ class RescueCommandTests(unittest.TestCase):
         missing = []
         for name in filter(None, tracked):
             path = ROOT / name
-            if name.startswith("vendor/") or not path.is_file():
+            # This file names the pattern it looks for.
+            if name.startswith("vendor/") or name == SELF or not path.is_file():
                 continue
             try:
                 text = path.read_text(encoding="utf-8")
