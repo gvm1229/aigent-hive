@@ -9127,8 +9127,7 @@ mod tests {
             if arguments.len() == 3 && arguments[0] == "plugin" && arguments[1] == "install" {
                 if *self.deny_install.lock().expect("deny install") {
                     return Ok(CommandOutput {
-                        stderr: b"Access is denied. (os error 5)
-".to_vec(),
+                        stderr: b"Access is denied. (os error 5)\n".to_vec(),
                         exit_code: Some(1),
                         success: false,
                         stdout: Vec::new(),
@@ -13693,7 +13692,11 @@ mod tests {
         let error = execute(UserOperation::Update, &install, &runner)
             .err()
             .expect("the host refuses the refresh");
-        assert!(error.message().contains("exit-code=1"), "{}", error.message());
+        assert!(
+            error.message().contains("exit-code=1"),
+            "{}",
+            error.message()
+        );
 
         *runner.deny_install.lock().expect("deny install") = false;
         let recover_args = args(temporary.path(), UserHost::Antigravity, UserMode::Recover);
@@ -15168,15 +15171,14 @@ mod tests {
             .path()
             .join(".hive/install-transactions/codex.json")
             .is_file());
-        let retry = recover(&arguments, &runner)
-            .err()
-            .expect("retry remains manual");
-        assert!(matches!(retry, InstallError::Conflict(_)));
-        assert_eq!(runner.external_state(), (true, true));
-        assert!(temporary
+        // OV170-085: the failed inverse left Hive's own confirmed state in place, so explicit
+        // recovery repeats it instead of staying stuck.
+        recover(&arguments, &runner).expect("recovery repeats the failed inverse");
+        assert_eq!(runner.external_state(), (false, false));
+        assert!(!temporary
             .path()
             .join(".hive/install-transactions/codex.json")
-            .is_file());
+            .exists());
     }
 
     #[test]
