@@ -1892,8 +1892,8 @@ fn recover(target: &Dir) -> Result<ProjectResult, UpdateError> {
         } else if cleanup_unauthenticated_empty_claim(target, journal_path)? {
             return Ok(orphaned_journal_cleanup_result());
         } else {
-            return Err(UpdateError::RecoveryRequired(format!(
-                "no project upgrade journal; checked canonical path and {}",
+            return Err(UpdateError::Input(format!(
+                "no project upgrade journal to recover; checked canonical path and {}",
                 recovery_path.display()
             )));
         }
@@ -2597,7 +2597,12 @@ fn claim_destination(
 
 fn create_claim_quarantine(parent: &Dir, relative: &Path) -> Result<(Dir, OsString), UpdateError> {
     let name = claim_quarantine_name(relative)?;
-    parent.create_dir(&name).map_err(|error| {
+    let mut created = parent.create_dir(&name);
+    if matches!(&created, Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists) {
+        retire_leftover_claim(parent, &name, relative)?;
+        created = parent.create_dir(&name);
+    }
+    created.map_err(|error| {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
             UpdateError::RecoveryRequired(format!(
                 "a prior project upgrade claim requires recovery at {}",
@@ -2622,6 +2627,44 @@ fn create_claim_quarantine(parent: &Dir, relative: &Path) -> Result<(Dir, OsStri
             Err(io_error(error))
         }
     }
+}
+
+/// OV170-085 B8: a claim folder an older interrupted change left behind. When it holds only
+/// `claimed.bin` and those bytes equal the current file, it is a redundant copy and is removed.
+/// Anything else is preserved byte for byte and reported as a conflict for this project alone,
+/// without pointing at `--recover`, which has no journal to work from.
+fn retire_leftover_claim(parent: &Dir, name: &OsStr, relative: &Path) -> Result<(), UpdateError> {
+    let preserved = || {
+        UpdateError::Conflict(format!(
+            "an older interrupted Hive change left a copy of {} that differs from the current file; every byte is preserved at {}; compare the two, keep what you want, then delete that folder and run the upgrade again",
+            relative.display(),
+            claim_directory_path(relative).map_or_else(
+                |_| relative.display().to_string(),
+                |path| path.display().to_string(),
+            )
+        ))
+    };
+    let quarantine = parent.open_dir_nofollow(name).map_err(io_error)?;
+    let entries = quarantine
+        .entries()
+        .map_err(io_error)?
+        .map(|entry| entry.map(|entry| entry.file_name()))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(io_error)?;
+    if entries != [OsString::from("claimed.bin")] {
+        return Err(preserved());
+    }
+    let file_name = relative
+        .file_name()
+        .ok_or_else(|| UpdateError::Input("project upgrade path has no file name".to_owned()))?;
+    let claimed = read_full_optional(&quarantine, Path::new("claimed.bin"))?;
+    let current = read_full_optional(parent, Path::new(file_name))?;
+    if claimed.is_none() || claimed != current {
+        return Err(preserved());
+    }
+    quarantine.remove_file("claimed.bin").map_err(io_error)?;
+    drop(quarantine);
+    parent.remove_dir(name).map_err(io_error)
 }
 
 fn claim_quarantine_name(relative: &Path) -> Result<OsString, UpdateError> {
@@ -3810,6 +3853,68 @@ mod tests {
                 .count(),
             0
         );
+    }
+
+    /// OV170-085 B8: a claim folder left without any journal must not send --apply and
+    /// --recover to each other forever.
+    #[test]
+    fn a_journal_less_leftover_claim_never_loops_between_apply_and_recover() {
+        for (claimed, stale) in [
+            (b"expected\n".as_slice(), true),
+            (b"older\n".as_slice(), false),
+        ] {
+            let temporary = tempdir().expect("temporary target");
+            let relative = Path::new(".agents/directives/test.md");
+            let active = temporary.path().join(relative);
+            fs::create_dir_all(active.parent().expect("active parent")).expect("active parent");
+            fs::write(&active, b"expected\n").expect("expected bytes");
+            let claim = temporary
+                .path()
+                .join(claim_directory_path(relative).expect("claim directory"));
+            fs::create_dir_all(&claim).expect("leftover claim");
+            fs::write(claim.join("claimed.bin"), claimed).expect("leftover claimed bytes");
+            let target = target_dir(temporary.path());
+
+            let applied = cas_activate_path(
+                &target,
+                relative,
+                Some(&sha256_digest(b"expected\n")),
+                Some(b"incoming\n"),
+                None,
+                None,
+                None,
+            );
+            if stale {
+                applied.expect("a copy equal to the current file is cleaned up");
+                assert_eq!(fs::read(&active).expect("active"), b"incoming\n");
+                assert!(!claim.exists());
+                continue;
+            }
+            let error = applied.expect_err("a differing copy is preserved");
+            assert!(matches!(error, UpdateError::Conflict(_)), "{error:?}");
+            let report = failure(&error);
+            assert!(report.next_action.is_none(), "{:?}", report.next_action);
+            assert!(
+                report.message.contains("every byte is preserved"),
+                "{}",
+                report.message
+            );
+            assert_eq!(fs::read(claim.join("claimed.bin")).expect("kept"), claimed);
+            assert_eq!(fs::read(&active).expect("active"), b"expected\n");
+
+            let Err(error) = recover(&target) else {
+                panic!("no journal to recover");
+            };
+            let report = failure(&error);
+            assert!(
+                !report
+                    .next_action
+                    .as_deref()
+                    .is_some_and(|action| action.contains("--recover")),
+                "{:?}",
+                report.next_action
+            );
+        }
     }
 
     #[test]

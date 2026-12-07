@@ -1922,20 +1922,39 @@ pub(crate) fn resolve_user_root_path() -> Result<PathBuf, String> {
 
 /// Return the configured hosts whose installed user projections are provably owned by the
 /// currently running Hive product. This deliberately has no default-host behavior: a missing
-/// host manifest produces no refresh scope, while a malformed, forged, or drifted manifest is a
-/// hard error before an updater can mutate anything.
+/// host manifest produces no refresh scope. A malformed, forged, or drifted manifest leaves that
+/// host out of the scope (OV170-085 B7: one broken host record must not stop the others); when
+/// no host authenticates and at least one was rejected, the rejection is a hard error before an
+/// updater can mutate anything.
 pub(crate) fn authenticated_saved_projection_hosts(
     user_root: &Path,
 ) -> Result<Vec<String>, String> {
+    let (hosts, rejected) = saved_projection_scope(user_root)?;
+    if hosts.is_empty() && !rejected.is_empty() {
+        return Err(rejected.join("; "));
+    }
+    for reason in &rejected {
+        eprintln!(
+            "warning: this host's saved Hive record failed its check and is left out of the update; the rest continue: {reason}"
+        );
+    }
+    Ok(hosts)
+}
+
+/// The authenticated hosts and, per rejected host, `"<host>: <reason>"`.
+pub(crate) fn saved_projection_scope(
+    user_root: &Path,
+) -> Result<(Vec<String>, Vec<String>), String> {
     let (canonical_root, root_cap) =
         open_canonical_user_root(user_root).map_err(|error| error.message().to_owned())?;
     let Some(operational) = crate::user_setup::resolved_operational_skills(&root_cap)
         .map_err(|error| error.message().to_owned())?
     else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     };
 
     let mut hosts = Vec::new();
+    let mut rejected = Vec::new();
     for selected in &operational.0.selected_hosts {
         let host = match selected {
             crate::user_setup::SelectedHost::Codex => UserHost::Codex,
@@ -1943,10 +1962,13 @@ pub(crate) fn authenticated_saved_projection_hosts(
             crate::user_setup::SelectedHost::Antigravity => UserHost::Antigravity,
         };
         let manifest_relative = PathBuf::from(format!(".hive/install/{}.json", host.as_str()));
-        let Some(manifest) = read_installed_manifest(&root_cap, &manifest_relative, host)
-            .map_err(|error| error.message().to_owned())?
-        else {
-            continue;
+        let manifest = match read_installed_manifest(&root_cap, &manifest_relative, host) {
+            Ok(Some(manifest)) => manifest,
+            Ok(None) => continue,
+            Err(error) => {
+                rejected.push(format!("{}: {}", host.as_str(), error.message()));
+                continue;
+            }
         };
         let (_, host_root_cap) = open_canonical_user_root(&canonical_root)
             .map_err(|error| error.message().to_owned())?;
@@ -1957,11 +1979,12 @@ pub(crate) fn authenticated_saved_projection_hosts(
             root_cap: host_root_cap,
             setup_override: Some(operational.clone()),
         };
-        authenticate_saved_projection_host(&arguments, &manifest)
-            .map_err(|error| error.message().to_owned())?;
-        hosts.push(host.as_str().to_owned());
+        match authenticate_saved_projection_host(&arguments, &manifest) {
+            Ok(()) => hosts.push(host.as_str().to_owned()),
+            Err(error) => rejected.push(format!("{}: {}", host.as_str(), error.message())),
+        }
     }
-    Ok(hosts)
+    Ok((hosts, rejected))
 }
 
 /// Authenticate a projection written by an earlier Hive release with the same release inventory
@@ -6315,7 +6338,7 @@ fn recover(
         }
     }
     validate_host_recovery_preconditions(arguments, &backup)?;
-    let executable = qualify_recovery_host(arguments, &backup, runner)?;
+    let qualified = qualify_recovery_host(arguments, &backup, runner);
     if journal.is_none()
         && (!backup.host_mutations.is_empty() || backup.pending_host_transition.is_some())
     {
@@ -6334,6 +6357,18 @@ fn recover(
             None,
         )?;
     }
+    let executable = match qualified {
+        Ok(executable) => executable,
+        Err(InstallError::Unsupported(reason)) => {
+            return Err(recover_hive_files_without_host(
+                arguments,
+                &backup_relative,
+                &backup,
+                &reason,
+            ));
+        }
+        Err(error) => return Err(error),
+    };
     restore_missing_codex_marketplace_manifest(arguments, &backup)?;
     if backup.pending_host_transition.is_some() {
         let executable = executable.as_ref().ok_or_else(|| {
@@ -6387,6 +6422,34 @@ fn recover(
         )),
         data: Some(json!({"host": arguments.host.as_str()})),
     })
+}
+
+/// OV170-085 B5: the host program is gone or outside the supported version range, so its
+/// state can be neither checked nor compensated. Hive still puts its own files back from the
+/// backup, keeps the transaction open (the host state stays unknown and is never adopted), and
+/// fails with a host-specific message so a multi-host update reports only this host.
+fn recover_hive_files_without_host(
+    arguments: &UserArguments,
+    backup_relative: &Path,
+    backup: &UserBackupManifest,
+    reason: &str,
+) -> InstallError {
+    let host = arguments.host.as_str();
+    if let Err(error) = restore_backup_files(arguments, backup_relative, backup) {
+        return InstallError::Unsupported(format!(
+            "{reason}; restoring Hive's own files also failed: {}",
+            error.message()
+        ));
+    }
+    if let Err(error) = restore_root_index_after_rollback(arguments, backup_relative, backup) {
+        return InstallError::Unsupported(format!(
+            "{reason}; Hive's own files were restored but the root index was not: {}",
+            error.message()
+        ));
+    }
+    InstallError::Unsupported(format!(
+        "{reason}; Hive's own files were restored from the backup and the {host} transaction stays open until {host} works again; then run hive install --scope user --host {host} --recover --output json"
+    ))
 }
 
 fn validate_host_recovery_preconditions(
@@ -9019,6 +9082,8 @@ mod tests {
         plugin_probe_count: Mutex<usize>,
         stage_drift_on_probe: Option<usize>,
         deny_install: Mutex<bool>,
+        program_missing: Mutex<bool>,
+        old_version: Mutex<bool>,
     }
 
     impl AntigravityRunner {
@@ -9032,6 +9097,8 @@ mod tests {
                 plugin_probe_count: Mutex::new(0),
                 stage_drift_on_probe: None,
                 deny_install: Mutex::new(false),
+                program_missing: Mutex::new(false),
+                old_version: Mutex::new(false),
             }
         }
 
@@ -9068,6 +9135,9 @@ mod tests {
                 .lock()
                 .expect("calls")
                 .push(format!("qualify:{program}"));
+            if *self.program_missing.lock().expect("program missing") {
+                return Err(SensorError::Failed);
+            }
             Ok(QualifiedExecutable::synthetic(program))
         }
 
@@ -9085,7 +9155,11 @@ mod tests {
                     stderr: Vec::new(),
                     exit_code: None,
                     success: true,
-                    stdout: b"1.1.7\n".to_vec(),
+                    stdout: if *self.old_version.lock().expect("old version") {
+                        b"1.0.0\n".to_vec()
+                    } else {
+                        b"1.1.7\n".to_vec()
+                    },
                 });
             }
             if arguments == ["plugin", "list"] {
@@ -10003,6 +10077,38 @@ mod tests {
         fs::write(&manifest_path, b"not JSON\n").expect("malformed manifest");
         let error = authenticated_saved_projection_hosts(temporary.path()).expect_err("malformed");
         assert!(error.contains("installed ownership manifest is malformed"));
+    }
+
+    #[test]
+    fn one_broken_host_record_leaves_the_other_hosts_in_the_update_scope() {
+        let temporary = tempdir().expect("tempdir");
+        write_operational_setup(temporary.path(), &["codex", "claude"]);
+        let runner = StatefulHostRunner::new(temporary.path(), HostSabotage::None);
+        for host in [UserHost::Codex, UserHost::Claude] {
+            let install = args(temporary.path(), host, UserMode::Apply);
+            execute(UserOperation::Install, &install, &runner).expect("install selected host");
+        }
+        fs::write(
+            temporary.path().join(".hive/install/claude.json"),
+            b"not JSON\n",
+        )
+        .expect("corrupt one host record");
+
+        let (hosts, rejected) = saved_projection_scope(temporary.path()).expect("scope");
+        assert_eq!(hosts, ["codex"]);
+        assert_eq!(rejected.len(), 1);
+        assert!(rejected[0].starts_with("claude: "), "{rejected:?}");
+        assert_eq!(
+            authenticated_saved_projection_hosts(temporary.path()).expect("the rest continue"),
+            ["codex"]
+        );
+
+        fs::write(
+            temporary.path().join(".hive/install/codex.json"),
+            b"not JSON\n",
+        )
+        .expect("corrupt the last host record");
+        assert!(authenticated_saved_projection_hosts(temporary.path()).is_err());
     }
 
     #[test]
@@ -13713,6 +13819,52 @@ mod tests {
                 .plugin,
             Some(expected_antigravity_plugin_state())
         );
+    }
+
+    #[test]
+    fn recovery_without_a_working_host_restores_hive_files_and_keeps_the_host_open() {
+        for missing in [true, false] {
+            let temporary = tempdir().expect("tempdir");
+            let runner = AntigravityRunner::new(temporary.path());
+            let install = args(temporary.path(), UserHost::Antigravity, UserMode::Apply);
+            execute(UserOperation::Install, &install, &runner).expect("initial install");
+            *runner.deny_install.lock().expect("deny install") = true;
+            execute(UserOperation::Update, &install, &runner)
+                .err()
+                .expect("the host refuses the refresh");
+            let journal = temporary
+                .path()
+                .join(".hive/install-transactions/antigravity.json");
+            assert!(journal.exists());
+            *runner.deny_install.lock().expect("deny install") = false;
+            if missing {
+                *runner.program_missing.lock().expect("program missing") = true;
+            } else {
+                *runner.old_version.lock().expect("old version") = true;
+            }
+
+            let recover_args = args(temporary.path(), UserHost::Antigravity, UserMode::Recover);
+            let error = recover(&recover_args, &runner)
+                .err()
+                .expect("the host state cannot be checked");
+            assert!(matches!(error, InstallError::Unsupported(_)), "{error:?}");
+            assert!(
+                error
+                    .message()
+                    .contains("Hive's own files were restored from the backup"),
+                "{}",
+                error.message()
+            );
+            assert!(journal.exists(), "the unknown host state is never adopted");
+            assert!(*runner.plugin_installed.lock().expect("plugin"));
+
+            *runner.program_missing.lock().expect("program missing") = false;
+            *runner.old_version.lock().expect("old version") = false;
+            recover(&recover_args, &runner).expect("recovery finishes once the host works");
+            assert!(!journal.exists());
+            execute(UserOperation::Update, &install, &runner)
+                .expect("the next update repeats the refresh");
+        }
     }
 
     #[test]
