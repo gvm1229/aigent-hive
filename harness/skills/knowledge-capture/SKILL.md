@@ -151,6 +151,15 @@ not permission to read confidential knowledge.
 
 For an explicitly selected source or a source created by the authorized task, read [source ingest](references/ingest.md). Ordinary turn capture does not load that procedure.
 
+## Moving host memory
+
+When the user asks to move a host's own memory into Hive, or before turning host memory off,
+run `hive knowledge host-memory list --user-root <user-root> --output json`. It lists the memory
+files (path, size) without copying their text and changes nothing. Read the files yourself,
+propose the memos worth keeping as atomic facts, and ask once, as a choice question, which to
+move. Record only the picked facts through the gate above with one `--batch` write. Never edit
+or delete the memory files; name the files that held moved memos so the user can clean them.
+
 ## Explicit repository scan
 
 When the user explicitly selects one repository or folder to scan, read
