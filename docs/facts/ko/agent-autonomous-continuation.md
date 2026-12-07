@@ -10,7 +10,7 @@ tags: [agent, completion, regression]
 aliases: ["성급한 작업 종료 방지"]
 sources:
   - "repo:.agents/directives/01-behavior.md#sha256:54f993c4403e7de3612efa12f499bbf1c3a957ee5893875cb0c50204505b1f40"
-  - "repo:AGENTS.md#sha256:70e732280677a588fee6c8ad4bc691c470345c9f87bd86956e56ed762654abba"
+  - "repo:AGENTS.md#sha256:c5ccc6393c65155cb45d728422bb7d522a95666b282ebeaa9b22cf380d3ba565"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:065aec8c612d17267583b0b612b447545aa0d4c5c0449d316ddf7859392197d5"
   - "repo:crates/hive-cli/src/user_install.rs#sha256:3f4f06771e16f670fee5ade5d077132f9424a5a1614278d42e62ca72ec355402"
   - "repo:crates/hive-cli/src/user_setup.rs#sha256:574870058f477842826af2105bac10863d016b61b2b604bada3f8773256cbf1a"
