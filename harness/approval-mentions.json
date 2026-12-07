@@ -488,6 +488,10 @@
     },
     {
       "path": "harness/skills/quick-answer/SKILL.md",
+      "text": "forbidden, say so and ask how to proceed instead of skipping it silently."
+    },
+    {
+      "path": "harness/skills/quick-answer/SKILL.md",
       "text": "2. Continue with relevant read-only investigation already authorized by the user's request."
     },
     {

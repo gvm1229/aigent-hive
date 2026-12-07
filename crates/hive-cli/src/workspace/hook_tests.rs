@@ -242,3 +242,40 @@ fn hook_input_without_a_safe_session_id_keeps_no_record() {
     assert!(!f.home.join(".hive/runtime/escape.json").exists());
     assert!(session_start(&json!({"cwd": "relative"}), &f.home, TODAY).is_none());
 }
+
+fn shell_input(cwd: &Path, tool: &str, command: &str) -> Value {
+    json!({"session_id": "s", "cwd": cwd, "hook_event_name": "PreToolUse",
+           "tool_name": tool, "tool_input": {"command": command}})
+}
+
+#[test]
+fn home_session_refuses_shell_commands_that_create_items_directly_under_home() {
+    let f = fixture();
+    let run =
+        |tool: &str, command: &str| pre_tool(&shell_input(&f.home, tool, command), &f.home, TODAY);
+    let refused = run("Bash", "mkdir report && echo ok").unwrap();
+    let reason = refused["hookSpecificOutput"]["permissionDecisionReason"]
+        .as_str()
+        .unwrap();
+    assert!(reason.contains("`report`"), "{reason}");
+    assert!(run("Bash", "echo hi > summary.txt").is_some());
+    assert!(run("PowerShell", "New-Item -ItemType File -Path $HOME/plan.ps1").is_some());
+    assert!(run("Bash", "git clone https://example.com/team/tool.git").is_some());
+    for allowed in [
+        "cd Documents && mkdir x",
+        "echo more >> notes.md",
+        "mkdir -p hive-workspace/2026-11-29-x",
+        "mkdir ~/.cache-tool",
+        "ls; cat notes.md",
+        "cargo test 2>&1",
+    ] {
+        assert!(run("Bash", allowed).is_none(), "{allowed}");
+    }
+    let documents = f.home.join("Documents");
+    let elsewhere = pre_tool(
+        &shell_input(&documents, "Bash", "mkdir report"),
+        &f.home,
+        TODAY,
+    );
+    assert!(elsewhere.is_none());
+}

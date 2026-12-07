@@ -179,7 +179,7 @@ Hook 금지 기능:
 
 명시 예외(0.17.0, OV170-048·049): Claude 플러그인 선언의 세션 작업 폴더 훅 4개(`SessionStart`, `PreToolUse`, `Stop`, `SessionEnd`).
 
-- 동작: `hive workspace hook <event>`. 세션 시작에 규칙 1 안내 또는 규칙 2 질문 안내를 `additionalContext`로 전달하고 폴더 바로 아래 이름 목록을 `~/.hive/runtime/workspace-sessions/<세션>.json`에 기록. `Write|Edit|NotebookEdit` 직전에는 사용자 폴더 세션의 사용자 폴더 바로 아래 새 항목만 거부
+- 동작: `hive workspace hook <event>`. 세션 시작에 규칙 1 안내 또는 규칙 2 질문 안내를 `additionalContext`로 전달하고 폴더 바로 아래 이름 목록을 `~/.hive/runtime/workspace-sessions/<세션>.json`에 기록. `Write|Edit|NotebookEdit|Bash|PowerShell` 직전에는 사용자 폴더 세션의 사용자 폴더 바로 아래 새 항목만 거부(셸 명령은 명령 글자에서 만들어질 경로로 판단, OV170-087)
 - 턴 끝(`Stop`): 시작 목록에 없던 새 항목이 있을 때만 1회 계속시켜 사용자에게 알리고 옮길지 질문하게 함. 같은 항목 재알림 없음, `stop_hook_active`이면 동작 없음. `SessionEnd`는 그 세션 기록만 삭제
 - 승인: 세션 끝 질문용 1회 `Stop` 계속(`decision: block`)은 유지관리자 승인(2026-11-29) 예외([OV170-049](../research/overhaul/OV170-049.md)). 위 `Stop` 빠른 경로의 금지 결과는 이 1회 질문 외에 그대로 유지
 - 금지 유지: 항목 이동·삭제, `direct`·`project`·`.hive/` 프로젝트 폴더의 차단·안내·기록, 요청 분류·문장 변경·Skill 실행·다른 에이전트 CLI 호출
