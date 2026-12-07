@@ -240,7 +240,8 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
                         return Err(UpdateError::Conflict("Codex plugin changed after the project cleanup preview; no project files changed".to_owned()));
                     }
                 }
-                let mut applied = apply(&target_dir, &plan)?;
+                let mut applied =
+                    apply_retiring_leftover_claims(&target_dir, &target, &plan, user_root.as_deref())?;
                 for path in record_settings(&target_dir)? {
                     if !applied.changed_paths.contains(&path) {
                         applied.changed_paths.push(path);
@@ -1892,8 +1893,8 @@ fn recover(target: &Dir) -> Result<ProjectResult, UpdateError> {
         } else if cleanup_unauthenticated_empty_claim(target, journal_path)? {
             return Ok(orphaned_journal_cleanup_result());
         } else {
-            return Err(UpdateError::RecoveryRequired(format!(
-                "no project upgrade journal; checked canonical path and {}",
+            return Err(UpdateError::Input(format!(
+                "no project upgrade journal to recover; checked canonical path and {}",
                 recovery_path.display()
             )));
         }
@@ -2622,6 +2623,129 @@ fn create_claim_quarantine(parent: &Dir, relative: &Path) -> Result<(Dir, OsStri
             Err(io_error(error))
         }
     }
+}
+
+fn apply_retiring_leftover_claims(
+    target_dir: &Dir,
+    target: &Path,
+    plan: &UpgradePlan,
+    user_root: Option<&Path>,
+) -> Result<ProjectResult, UpdateError> {
+    let moved = retire_leftover_claims(target_dir, target, &plan.changed_paths, user_root)?;
+    let mut applied = apply(target_dir, plan)?;
+    for line in &moved {
+        applied.message.push_str("; ");
+        applied.message.push_str(line);
+    }
+    if !moved.is_empty() {
+        if let Some(data) = applied.data.as_mut() {
+            data["claim_backups"] = json!(moved);
+        }
+    }
+    Ok(applied)
+}
+
+/// OV170-085 B8: claim folders an older interrupted change left behind for the paths this
+/// upgrade is about to change. Without a journal nothing can replay them, and they are Hive's
+/// own temporary copies. One that holds only `claimed.bin` equal to the current file is a
+/// redundant copy and is removed. Any other is moved whole, every byte kept, to
+/// `<user-root>/hive-backups/<date>/project-claims/<project>/<claim path>`, and the upgrade
+/// continues from the current file. Each move returns one report line.
+fn retire_leftover_claims(
+    target: &Dir,
+    target_path: &Path,
+    paths: &[String],
+    user_root: Option<&Path>,
+) -> Result<Vec<String>, UpdateError> {
+    let mut moved = Vec::new();
+    for path in paths {
+        let relative = Path::new(path);
+        let Some((parent, file_name)) = capability_parent(target, relative, false)? else {
+            continue;
+        };
+        let name = claim_quarantine_name(relative)?;
+        let quarantine = match parent.open_dir_nofollow(&name) {
+            Ok(directory) => directory,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(io_error(error)),
+        };
+        let mut files = Vec::new();
+        for entry in quarantine.entries().map_err(io_error)? {
+            let entry = entry.map_err(io_error)?;
+            if !entry.file_type().map_err(io_error)?.is_file() {
+                return Err(UpdateError::RecoveryRequired(format!(
+                    "an older interrupted Hive change left a folder that is not a plain copy; every byte is preserved at {}",
+                    claim_directory_path(relative)?.display()
+                )));
+            }
+            let entry_name = entry.file_name();
+            let bytes =
+                read_full_optional(&quarantine, Path::new(&entry_name))?.unwrap_or_default();
+            files.push((entry_name, bytes));
+        }
+        files.sort_by(|left, right| left.0.cmp(&right.0));
+        let current = read_full_optional(&parent, Path::new(&file_name))?;
+        let redundant = files.len() == 1
+            && files[0].0 == OsStr::new("claimed.bin")
+            && current.as_deref() == Some(files[0].1.as_slice());
+        if !redundant {
+            let root = match user_root {
+                Some(root) => root.to_path_buf(),
+                None => {
+                    crate::user_install::resolve_user_root_path().map_err(UpdateError::Input)?
+                }
+            };
+            let destination = claim_backup_destination(&root, target_path, relative)?;
+            for (entry_name, bytes) in &files {
+                let copy = destination.join(entry_name);
+                std::fs::write(&copy, bytes).map_err(io_error)?;
+                if std::fs::read(&copy).map_err(io_error)? != *bytes {
+                    return Err(UpdateError::RecoveryRequired(format!(
+                        "the backup copy of an older interrupted Hive change does not match; every byte is preserved at {}",
+                        claim_directory_path(relative)?.display()
+                    )));
+                }
+            }
+            moved.push(format!(
+                "an older interrupted Hive change left a copy of {path}; it was moved to {}",
+                destination.display()
+            ));
+        }
+        for (entry_name, _) in &files {
+            quarantine.remove_file(entry_name).map_err(io_error)?;
+        }
+        drop(quarantine);
+        parent.remove_dir(&name).map_err(io_error)?;
+    }
+    Ok(moved)
+}
+
+fn claim_backup_destination(
+    user_root: &Path,
+    target_path: &Path,
+    relative: &Path,
+) -> Result<PathBuf, UpdateError> {
+    let project = target_path
+        .canonicalize()
+        .unwrap_or_else(|_| target_path.to_path_buf());
+    let fingerprint = sha256_digest(project.to_string_lossy().as_bytes());
+    let fingerprint = &fingerprint.trim_start_matches("sha256:")[..16];
+    let base = user_root
+        .join("hive-backups")
+        .join(hive_core::workspace::local_today())
+        .join("project-claims")
+        .join(fingerprint)
+        .join(claim_directory_path(relative)?);
+    let mut destination = base.clone();
+    let mut counter = 1;
+    while destination.exists() {
+        counter += 1;
+        let mut name = base.as_os_str().to_owned();
+        name.push(format!("-{counter}"));
+        destination = PathBuf::from(name);
+    }
+    std::fs::create_dir_all(&destination).map_err(io_error)?;
+    Ok(destination)
 }
 
 fn claim_quarantine_name(relative: &Path) -> Result<OsString, UpdateError> {
@@ -3810,6 +3934,84 @@ mod tests {
                 .count(),
             0
         );
+    }
+
+    /// OV170-085 B8: a claim folder left without any journal never stops the upgrade and never
+    /// sends --apply and --recover to each other.
+    #[test]
+    fn a_journal_less_leftover_claim_is_retired_and_the_upgrade_continues() {
+        for (claimed, stale) in [
+            (b"expected\n".as_slice(), true),
+            (b"older\n".as_slice(), false),
+        ] {
+            let temporary = tempdir().expect("temporary target");
+            let user = tempdir().expect("temporary user root");
+            let relative = Path::new(".agents/directives/test.md");
+            let active = temporary.path().join(relative);
+            fs::create_dir_all(active.parent().expect("active parent")).expect("active parent");
+            fs::write(&active, b"expected\n").expect("expected bytes");
+            let claim = temporary
+                .path()
+                .join(claim_directory_path(relative).expect("claim directory"));
+            fs::create_dir_all(&claim).expect("leftover claim");
+            fs::write(claim.join("claimed.bin"), claimed).expect("leftover claimed bytes");
+            let target = target_dir(temporary.path());
+
+            let Err(error) = recover(&target) else {
+                panic!("no journal to recover");
+            };
+            assert!(
+                !failure(&error)
+                    .next_action
+                    .as_deref()
+                    .is_some_and(|action| action.contains("--recover")),
+                "{error:?}"
+            );
+
+            let moved = retire_leftover_claims(
+                &target,
+                temporary.path(),
+                &[relative.to_string_lossy().into_owned()],
+                Some(user.path()),
+            )
+            .expect("leftover claim retired");
+            assert!(!claim.exists());
+            if stale {
+                assert!(moved.is_empty(), "{moved:?}");
+                assert!(!user.path().join("hive-backups").exists());
+            } else {
+                assert_eq!(moved.len(), 1, "{moved:?}");
+                let backup = fs::read_dir(user.path().join("hive-backups"))
+                    .expect("dated backup")
+                    .next()
+                    .expect("one dated folder")
+                    .expect("dated entry")
+                    .path()
+                    .join("project-claims");
+                let project = fs::read_dir(&backup)
+                    .expect("project folder")
+                    .next()
+                    .expect("one project")
+                    .expect("project entry")
+                    .path();
+                let copy = project
+                    .join(claim_directory_path(relative).expect("claim path"))
+                    .join("claimed.bin");
+                assert_eq!(fs::read(copy).expect("backup copy"), claimed);
+                assert!(moved[0].contains("it was moved to"), "{}", moved[0]);
+            }
+            cas_activate_path(
+                &target,
+                relative,
+                Some(&sha256_digest(b"expected\n")),
+                Some(b"incoming\n"),
+                None,
+                None,
+                None,
+            )
+            .expect("the upgrade continues from the current file");
+            assert_eq!(fs::read(&active).expect("active"), b"incoming\n");
+        }
     }
 
     #[test]
