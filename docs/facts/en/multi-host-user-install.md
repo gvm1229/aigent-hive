@@ -10,7 +10,7 @@ tags: [installation, multi-host, user-setup]
 aliases: ["multi-host Hive install", "repeatable host flag"]
 sources:
   - "repo:crates/hive-cli/src/main.rs#sha256:c7991b71b7a686dad7b3d188f1f5e005b2924fd57021334b762122a7832533b2"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:cc7a8ad6a3a16fb929e67803c42cd6f55318de4784ee28c7a97d575c56cda8fe"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:33af66c04fa1412e975e3d4f1d10653587fda17c427e774d54917c1f85f07e6a"
   - "repo:docs/archive/plans/foundations/multi-host-user-install.md#sha256:048a38d199eb35e838d0772e8162537708f0a006de50614992cd88be49bbb820"
 links: [global-onboarding, supported-hosts]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
