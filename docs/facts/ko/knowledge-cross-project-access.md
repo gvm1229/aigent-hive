@@ -9,13 +9,13 @@ summary: "자동 조회 격리, 명시 collection 직접 조회, 검토된 일�
 tags: [collection, knowledge, promotion, retrieval, v0-9-3]
 aliases: ["자동 지식 승격", "프로젝트 간 지식"]
 sources:
-  - "repo:crates/hive-cli/src/knowledge.rs#sha256:b14fd80dd508f3bd6bc9508207d17f25efc05a859b52b61fbf201100e779c1f0"
-  - "repo:crates/hive-cli/src/knowledge/retrieve.rs#sha256:152dbdab8c28f52d7446de4ac03a554b1b81d4525dcab8037c0ed7698d4f69c9"
-  - "repo:crates/hive-wiki/src/rag.rs#sha256:08fc08caf7c5e77910f5d81596a42c32b302f1ce1dd6837b700977c791c21546"
-  - "repo:crates/hive-wiki/src/store.rs#sha256:a6067dff476b619d2dcbcd8869c5f72374bc83aef0deb6e154601cfcacc34727"
+  - "repo:crates/hive-cli/src/knowledge.rs#sha256:f5b5d655d1a78123551e7e686cef16ed3545871168d0cfdc51eb92f4f52e85fc"
+  - "repo:crates/hive-cli/src/knowledge/retrieve.rs#sha256:2ff79ccccc8f40997431da1bebe9bc0054d4de2a06dc09c88a4eb4777e693217"
+  - "repo:crates/hive-wiki/src/rag.rs#sha256:3fe4e9de4c00e73c84ac8eb10f9e51b691ce5db57204daeedb7cb87b2eddf8e4"
+  - "repo:crates/hive-wiki/src/store.rs#sha256:37da8fb25aa4e463b419d7df0b57b64de984760f102def28c526e1ec7288168e"
   - "repo:crates/hive-wiki/src/store/freshness.rs#sha256:aaea806d5543632cf6ebf6c9faee349e6d67a97f9b8c8bd753bd0da9e02582b7"
   - "repo:harness/skills/knowledge-capture/references/scan.md#sha256:83063c0c0a97e81bd71170c1325df6a118d21e0659a806eecd6723912c1b26f0"
-  - "repo:harness/skills/knowledge-recall/SKILL.md#sha256:d80f5871428941be1d05b12d488857f40bb894752c0c4354cee12f15a46578f6"
+  - "repo:harness/skills/knowledge-recall/SKILL.md#sha256:479c090ba8898c3f1f565004dcd4ac23577c87d8060f4c4ce11a241891b03044"
 links: [global-knowledge-rag, knowledge-portability-scan, shared-index]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active

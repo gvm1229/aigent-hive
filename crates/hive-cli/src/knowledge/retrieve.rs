@@ -103,6 +103,8 @@ pub(super) fn run_retrieve(arguments: &[String]) -> Result<KnowledgeResult, Wiki
     super::lifetime::apply_to_hits(&user_root, &mut result, false);
     // OV170-076 S10: a replaced or same-subject deprecated memory goes with its hit as one line.
     super::retired::annotate_hits(&user_root, &mut result);
+    // OV170-076 S11: count the returned claims; the request itself is never stored.
+    super::usage_log::record_hits(&user_root, &result, &super::lifetime::today());
     if include_deprecated {
         let mut collections = BTreeSet::from([USER_ROOT_COLLECTION_ID.to_owned()]);
         collections.extend(current_collection_id.clone());

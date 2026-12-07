@@ -2,6 +2,7 @@ mod auto_register;
 mod remember;
 pub(crate) mod semantic_graph;
 use remember::run_remember;
+mod host_memory;
 mod lifetime;
 mod optimize;
 mod optimize_apply;
@@ -9,7 +10,9 @@ mod prompt_context;
 mod retired;
 mod retrieve;
 mod rule_reminder;
+mod schedule;
 mod subjects;
+mod usage_log;
 use crate::knowledge_scan::scan_directory;
 use retrieve::{parse_retrieval_request, resolve_retrieval_collection, run_retrieve};
 use subjects::run_subjects;
@@ -94,6 +97,9 @@ USAGE:
     hive knowledge optimize apply <plan options> --plan-digest <digest> [--review <review.json>] [--output json]   (safe findings now; reviewed decisions become a draft)
     hive knowledge optimize adopt --user-root <dir> --draft <id> --confirm-optimize-adopt yes [--output json]
     hive knowledge optimize restore --user-root <dir> --operation <id> --confirm-optimize-restore yes [--output json]
+    hive knowledge optimize recheck --user-root <dir> --draft <id> [--output json]
+    hive knowledge optimize schedule --user-root <dir> [--period weekly|biweekly|monthly|off] [--output json]
+    hive knowledge host-memory list --user-root <dir> [--output json]
     hive knowledge subjects list --user-root <dir> [--collection user-root] [--output json]
     hive knowledge subjects preview --user-root <dir> [--collection user-root] [--limit <0..1000>] [--offset <n>] [--output json]
     hive knowledge subjects apply --user-root <dir> --review <review.json> --confirm-subject-assignment yes [--output json]
@@ -230,6 +236,29 @@ struct KnowledgeEvidence {
     digest: String,
 }
 
+/// The due knowledge-optimization instruction for the daily update check, at most once a day
+/// across this check and session start (OV170-076 S12).
+pub(crate) fn optimization_reminder(user_root: &Path) -> Option<String> {
+    schedule::reminder(user_root, &lifetime::today())
+}
+
+/// Add the cleanup-period question to a setup result (decision 29): asked once, recommended
+/// answer first. Nothing is shown before the knowledge store exists.
+pub(crate) fn optimization_offer(user_root: &Path, data: &mut Option<serde_json::Value>) {
+    if !user_root.join(".hive/knowledge").is_dir() {
+        return;
+    }
+    if let Some(data) = data
+        .get_or_insert_with(|| serde_json::json!({}))
+        .as_object_mut()
+    {
+        data.insert(
+            "knowledge_optimization".to_owned(),
+            schedule::setup_offer(user_root),
+        );
+    }
+}
+
 pub(crate) fn run_knowledge(arguments: &[String]) -> ExitCode {
     if arguments.first().map(String::as_str) == Some("vector") {
         return vector::run(&arguments[1..], false);
@@ -280,6 +309,8 @@ pub(crate) fn run_knowledge(arguments: &[String]) -> ExitCode {
                 .unwrap_or_else(|error| failure("RetrieveKnowledge", &error)),
             Some("subjects") => run_subjects(&arguments[1..])
                 .unwrap_or_else(|error| failure("KnowledgeSubjects", &error)),
+            Some("host-memory") => host_memory::run(&arguments[1..])
+                .unwrap_or_else(|error| failure("ListHostMemory", &error)),
             Some("optimize") => optimize::run_optimize(&arguments[1..])
                 .unwrap_or_else(|error| failure("PlanKnowledgeOptimization", &error)),
             #[cfg(feature = "notion-preview")]
@@ -6173,6 +6204,34 @@ mod tests {
         );
         // A Korean word and its stem count once, and a stem that is a request word is dropped.
         assert_eq!(context("우리가 정한 출시 일정"), None);
+        // S11: a companion used recently is kept under the cap ahead of newer revisions.
+        let usage = user.path().join(usage_log::USAGE_RELATIVE);
+        std::fs::remove_file(&usage).expect("hook calls counted their hits");
+        let plain = context("What font do HTML pages use?").expect("related prompt");
+        std::fs::remove_file(&usage).expect("counted again");
+        let left_out = [
+            "Section headings stay black.",
+            "Body text stays dark grey.",
+            "Borders use one thin line.",
+            "Buttons keep square corners.",
+            "Tables avoid tinted rows.",
+        ]
+        .into_iter()
+        .find(|fact| !plain.contains(fact))
+        .expect("the cap leaves one companion out");
+        let claims = RagStore::open(user.path())
+            .expect("store")
+            .load_canonical_snapshot(1_000)
+            .expect("snapshot")
+            .claims;
+        let id = claims
+            .iter()
+            .find(|claim| claim.normalized_fact == left_out)
+            .map(|claim| claim.claim_id.clone())
+            .expect("left-out claim");
+        usage_log::record(user.path(), [id.as_str()], "2026-12-01");
+        let preferred = context("What font do HTML pages use?").expect("related prompt");
+        assert!(preferred.contains(left_out), "{preferred}");
     }
 
     #[test]
@@ -6896,7 +6955,8 @@ mod tests {
             serde_json::to_vec(&json!({
                 "schema_version": 1,
                 "plan_digest": digest,
-                "actions": [{"action": "merge", "keep": font_b.claim_id, "claim_ids": [font_a.claim_id], "reason": "same font rule"}]
+                "actions": [{"action": "merge", "keep": font_b.claim_id, "claim_ids": [font_a.claim_id], "reason": "same font rule"}],
+                "reviewed_by": "claude"
             }))
             .expect("review json"),
         )
@@ -6995,6 +7055,57 @@ mod tests {
             .expect("draft")
             .to_owned();
         assert_eq!(applied["draft"]["untrusted_content"], true);
+        // S13: the reviewing host is kept and a second host's look is suggested, never required.
+        assert_eq!(applied["draft"]["reviewed_by"], "claude");
+        assert_eq!(applied["draft"]["cross_check"]["required"], false);
+        let recheck = optimize::run_optimize(&[
+            "recheck".to_owned(),
+            "--user-root".to_owned(),
+            root.to_string_lossy().into_owned(),
+            "--draft".to_owned(),
+            draft.clone(),
+        ])
+        .expect("recheck")
+        .data
+        .expect("data");
+        assert_ne!(recheck["report_items"], json!([]));
+        // Review 197: every claim a report item names is there, in ID order, so the kept side
+        // of a pair is visible and nothing marks which side the first review changes.
+        let listed = recheck["claims"]
+            .as_array()
+            .expect("claims")
+            .iter()
+            .map(|claim| claim["claim_id"].as_str().expect("id").to_owned())
+            .collect::<Vec<_>>();
+        let mut named = recheck["report_items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .flat_map(|item| item["claim_ids"].as_array().expect("ids").clone())
+            .map(|id| id.as_str().expect("id").to_owned())
+            .collect::<BTreeSet<_>>();
+        named.insert(font_a.claim_id.clone());
+        assert_eq!(listed, named.into_iter().collect::<Vec<_>>());
+        assert!(listed.len() >= 2, "both sides of the pair: {recheck}");
+        assert!(listed.contains(&font_a.claim_id));
+        // The recheck input carries no conclusion of the first review.
+        let mut seen = BTreeSet::new();
+        json_keys(&recheck, &mut seen);
+        for conclusion in [
+            "action",
+            "decisions",
+            "keep",
+            "reason",
+            "reviewed_by",
+            "proposed",
+            "deprecated",
+        ] {
+            assert!(
+                !seen.contains(conclusion),
+                "{conclusion} leaked into {recheck}"
+            );
+        }
+        assert!(!recheck.to_string().contains("same font rule"));
         let adopt = |extra: &[&str]| {
             let mut arguments = vec![
                 "adopt".to_owned(),
@@ -7026,6 +7137,10 @@ mod tests {
             .expect("adopt")
             .data
             .expect("data");
+        assert_eq!(
+            adopted["reviewed_by"], "claude",
+            "the reviewing host survives adopt"
+        );
         let backup = adopted["backup"].as_str().expect("backup path");
         assert!(backup.starts_with("hive-backups/"), "{backup}");
         assert!(
@@ -7177,6 +7292,93 @@ mod tests {
         );
     }
 
+    /// Every object key anywhere in `value` (S13 recheck input check).
+    fn json_keys(value: &Value, out: &mut BTreeSet<String>) {
+        match value {
+            Value::Object(map) => {
+                for (key, inner) in map {
+                    out.insert(key.clone());
+                    json_keys(inner, out);
+                }
+            }
+            Value::Array(items) => items.iter().for_each(|item| json_keys(item, out)),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn a_lookup_between_plan_and_apply_keeps_the_plan_digest() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        run_remember(&statement(
+            root,
+            "Keep backups for 90 days.",
+            "keep",
+            "ops/backup",
+            &[],
+        ))
+        .expect("keep");
+        // Counting started long ago and the claim was never retrieved: an `unused` candidate.
+        std::fs::create_dir_all(root.join(".hive/state")).expect("state");
+        std::fs::write(
+            root.join(usage_log::USAGE_RELATIVE),
+            br#"{"schema_version":1,"started":"2026-01-01","claims":{}}"#,
+        )
+        .expect("usage");
+        let arguments = |verb: &str, extra: &[&str]| {
+            let mut arguments = vec![
+                verb.to_owned(),
+                "--user-root".to_owned(),
+                root.to_string_lossy().into_owned(),
+                "--as-of".to_owned(),
+                "2027-06-01".to_owned(),
+            ];
+            arguments.extend(extra.iter().map(|value| (*value).to_owned()));
+            arguments
+        };
+        let plan = optimize::run_optimize(&arguments("plan", &[]))
+            .expect("plan")
+            .data
+            .expect("data");
+        let digest = plan["plan_digest"].as_str().expect("digest").to_owned();
+        let finding = plan["plan"]["findings"]
+            .as_array()
+            .expect("findings")
+            .iter()
+            .find(|finding| finding["kind"] == "unused")
+            .expect("unused candidate")
+            .clone();
+        let id = finding["claim_ids"][0].as_str().expect("id").to_owned();
+        // The agent's own lookup or the prompt hook retrieves the candidate before apply.
+        usage_log::record(root, [id.as_str()], "2027-06-01");
+        let review = root.join("review.json");
+        std::fs::write(
+            &review,
+            serde_json::to_vec(&json!({
+                "schema_version": 1,
+                "plan_digest": digest,
+                "actions": [{"action": "reconfirm", "claim_ids": [id], "reason": "still true"}]
+            }))
+            .expect("review json"),
+        )
+        .expect("review");
+        let applied = optimize::run_optimize(&arguments(
+            "apply",
+            &[
+                "--plan-digest",
+                &digest,
+                "--review",
+                review.to_str().expect("path"),
+            ],
+        ))
+        .expect("the lookup does not change the plan digest")
+        .data
+        .expect("data");
+        assert_eq!(applied["draft"]["decisions"][0]["action"], "reconfirm");
+    }
+
     #[test]
     #[allow(clippy::too_many_lines)]
     fn ended_duplicates_are_deleted_and_the_store_refuses_unsafe_deletions() {
@@ -7233,6 +7435,14 @@ mod tests {
             .data
             .expect("data");
         assert_eq!(applied["ended"]["deleted"], 2);
+        // A finished run restarts the cleanup period (S12).
+        let schedule: Value = serde_json::from_slice(
+            &std::fs::read(root.join(".hive/state/knowledge-optimize/schedule.json"))
+                .expect("schedule written by apply"),
+        )
+        .expect("schedule json");
+        assert_eq!(schedule["last_run"], Value::String(lifetime::today()));
+        assert_eq!(schedule["period"], "weekly");
         assert_eq!(
             applied["safe"]["applied"], 0,
             "nothing is deprecated toward a deleted claim"

@@ -55,6 +55,12 @@ pub struct PlanContext {
     pub hive_commands: BTreeSet<String>,
     /// Normalized text of the target's documents, for "can be read again" checks.
     pub documents_text: Option<String>,
+    /// Day counting of retrievals started on this PC (S11), when it has.
+    pub usage_started: Option<String>,
+    /// Last retrieval day per claim ID (S11).
+    pub last_used: BTreeMap<String, String>,
+    /// Claims not retrieved since before this day are reconfirmation candidates (S11).
+    pub unused_before: Option<String>,
 }
 
 /// How much judgment a finding needs.
@@ -126,6 +132,135 @@ pub struct OptimizePlan {
     pub counts: BTreeMap<String, usize>,
     /// Store size numbers.
     pub volume: Volume,
+    /// Review findings gathered into groups that share a claim, most likely real conflicts
+    /// first (decision 30): all are asked in one round, a group at a time.
+    #[serde(default)]
+    pub groups: Vec<ReviewGroup>,
+}
+
+/// Review findings that touch the same claims, asked together (decision 30).
+#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewGroup {
+    /// Positions in `findings`, in plan order.
+    pub findings: Vec<usize>,
+    /// Every claim ID the group touches, sorted.
+    pub claim_ids: Vec<String>,
+    /// Kind of the most likely real conflict in the group; groups are ordered by it.
+    pub lead_kind: String,
+}
+
+/// Rank of a review kind: lower is more likely a real conflict the user must settle.
+fn conflict_rank(kind: &str) -> usize {
+    const ORDER: &[&str] = &[
+        "rule-conflict-always-read",
+        "rule-conflict",
+        "rule-conflict-knowledge",
+        "contradiction-candidate",
+        "rule-approval-scope",
+        "near-duplicate",
+        "exact-duplicate",
+        "broken-supersede-chain",
+        "dead-reference",
+        "review-due",
+        "possibly-temporary",
+        "readable-from-project",
+        "rule-group",
+        "unused",
+        "subject-spelling",
+        "oversized-subject",
+        "unsubjected",
+    ];
+    ORDER
+        .iter()
+        .position(|known| *known == kind)
+        .unwrap_or(ORDER.len())
+}
+
+/// Root of `index` in the union-find forest, halving paths on the way.
+fn root(parent: &mut [usize], mut index: usize) -> usize {
+    while parent[index] != index {
+        parent[index] = parent[parent[index]];
+        index = parent[index];
+    }
+    index
+}
+
+/// Review kinds that never link to other findings.
+const STANDALONE_KINDS: &[&str] = &[
+    "rule-group",
+    "subject-spelling",
+    "oversized-subject",
+    "unsubjected",
+];
+
+/// Gather the review findings into groups linked by shared claim IDs (or, for findings
+/// outside Hive knowledge, shared file locations) and order them most likely conflict first,
+/// then larger groups, then plan order.
+#[must_use]
+pub fn review_groups(findings: &[Finding]) -> Vec<ReviewGroup> {
+    let review = findings
+        .iter()
+        .enumerate()
+        .filter(|(_, finding)| finding.grade == Grade::Review)
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    let mut parent = (0..findings.len()).collect::<Vec<_>>();
+    let mut owner = BTreeMap::<&str, usize>::new();
+    for &index in &review {
+        let finding = &findings[index];
+        // Subject and grouping notes list many claims for another reason; they stand alone
+        // so they do not pull unrelated decisions into one group.
+        if STANDALONE_KINDS.contains(&finding.kind.as_str()) {
+            continue;
+        }
+        for key in finding.claim_ids.iter().chain(&finding.locations) {
+            match owner.get(key.as_str()) {
+                Some(&other) => {
+                    let (left, right) = (root(&mut parent, index), root(&mut parent, other));
+                    parent[left.max(right)] = left.min(right);
+                }
+                None => {
+                    owner.insert(key.as_str(), index);
+                }
+            }
+        }
+    }
+    let mut members = BTreeMap::<usize, Vec<usize>>::new();
+    for &index in &review {
+        members
+            .entry(root(&mut parent, index))
+            .or_default()
+            .push(index);
+    }
+    let mut groups = members
+        .into_values()
+        .map(|indexes| {
+            let lead = indexes
+                .iter()
+                .copied()
+                .min_by_key(|index| (conflict_rank(&findings[*index].kind), *index))
+                .unwrap_or(indexes[0]);
+            let mut claim_ids = indexes
+                .iter()
+                .flat_map(|index| findings[*index].claim_ids.iter().cloned())
+                .collect::<Vec<_>>();
+            claim_ids.sort();
+            claim_ids.dedup();
+            ReviewGroup {
+                lead_kind: findings[lead].kind.clone(),
+                findings: indexes,
+                claim_ids,
+            }
+        })
+        .collect::<Vec<_>>();
+    groups.sort_by(|left, right| {
+        conflict_rank(&left.lead_kind)
+            .cmp(&conflict_rank(&right.lead_kind))
+            .then_with(|| right.findings.len().cmp(&left.findings.len()))
+            .then_with(|| left.findings.cmp(&right.findings))
+    });
+    groups
 }
 
 fn active(claims: &[CanonicalClaim]) -> Vec<&CanonicalClaim> {
@@ -449,6 +584,49 @@ fn ended(claims: &[&CanonicalClaim], context: &PlanContext, findings: &mut Vec<F
     }
 }
 
+fn pinned(claim: &CanonicalClaim) -> bool {
+    claim
+        .lifetime
+        .as_ref()
+        .is_some_and(|lifetime| lifetime.pinned)
+}
+
+/// S11: claims nobody retrieved for a long time become reconfirmation candidates, never
+/// automatic deprecations. Without a usage log, or before it is old enough, nothing is reported.
+fn unused(claims: &[&CanonicalClaim], context: &PlanContext, findings: &mut Vec<Finding>) {
+    let (Some(before), Some(started)) = (&context.unused_before, &context.usage_started) else {
+        return;
+    };
+    for claim in claims.iter().filter(|claim| !pinned(claim)) {
+        let lifetime = claim.lifetime.as_ref();
+        // Recorded or reconfirmed since the cutoff: too new to call unused. Ended temporary
+        // instructions are deleted by the safe step anyway.
+        let recent = lifetime
+            .into_iter()
+            .flat_map(|lifetime| [&lifetime.recorded_at, &lifetime.reconfirmed_at])
+            .flatten()
+            .any(|day| day.get(..10).unwrap_or(day) >= before.as_str());
+        let ended = lifetime
+            .and_then(|lifetime| lifetime.expires_at.as_deref())
+            .is_some_and(|end| end < context.cutoff.as_str());
+        if recent || ended {
+            continue;
+        }
+        let detail = match context.last_used.get(&claim.claim_id) {
+            Some(last) if last < before => {
+                format!("not retrieved since {last}; confirm it is still useful")
+            }
+            None if started <= before => {
+                format!(
+                    "not retrieved since counting started on {started}; confirm it is still useful"
+                )
+            }
+            _ => continue,
+        };
+        findings.push(finding("unused", Grade::Review, &[*claim], detail));
+    }
+}
+
 fn structure(claims: &[&CanonicalClaim], all: &[CanonicalClaim], findings: &mut Vec<Finding>) {
     let mut subjects: BTreeMap<&str, Vec<&CanonicalClaim>> = BTreeMap::new();
     for claim in claims {
@@ -476,6 +654,23 @@ fn structure(claims: &[&CanonicalClaim], all: &[CanonicalClaim], findings: &mut 
                 });
             }
         }
+    }
+    let unsubjected = claims
+        .iter()
+        .filter(|claim| claim.subject.is_none())
+        .count();
+    if unsubjected > 0 {
+        // S11: subjects are proposed and applied in one reviewed step by the subjects command.
+        findings.push(Finding {
+            kind: "unsubjected".to_owned(),
+            grade: Grade::Review,
+            claim_ids: Vec::new(),
+            claim_keys: Vec::new(),
+            locations: Vec::new(),
+            detail: format!(
+                "{unsubjected} claims have no subject; propose subjects with `hive knowledge subjects preview`"
+            ),
+        });
     }
     for (name, members) in &subjects {
         if members.len() > OVERSIZED_SUBJECT {
@@ -524,6 +719,7 @@ pub fn optimize_plan(claims: &[CanonicalClaim], context: &PlanContext) -> Optimi
     contradictions(&live, &mut findings);
     let unverifiable_references = dead_references(&live, context, &mut findings);
     ended(&live, context, &mut findings);
+    unused(&live, context, &mut findings);
     structure(&live, claims, &mut findings);
     // Stable sort: within a kind the producers' order (most likely first) is kept.
     findings.sort_by(|left, right| {
@@ -554,6 +750,7 @@ pub fn optimize_plan(claims: &[CanonicalClaim], context: &PlanContext) -> Optimi
                     .count(),
             unsubjected_claims: live.iter().filter(|claim| claim.subject.is_none()).count(),
         },
+        groups: review_groups(&findings),
         findings,
         counts,
     }
@@ -636,6 +833,7 @@ mod tests {
             documents_truncated: false,
             hive_commands: BTreeSet::from(["knowledge".to_owned()]),
             documents_text: None,
+            ..PlanContext::default()
         };
         let plan = optimize_plan(&claims, &context);
         let kinds = plan
@@ -707,6 +905,130 @@ mod tests {
             "only the command"
         );
         assert_eq!(plan.unverifiable_references, 1);
+    }
+
+    #[test]
+    fn review_findings_are_grouped_by_shared_claims_most_likely_conflict_first() {
+        use super::{review_groups, Finding};
+        let make = |kind: &str, grade: Grade, ids: &[&str]| Finding {
+            kind: kind.to_owned(),
+            grade,
+            claim_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
+            claim_keys: ids.iter().map(|id| (*id).to_owned()).collect(),
+            locations: Vec::new(),
+            detail: String::new(),
+        };
+        let findings = vec![
+            make("exact-duplicate", Grade::Safe, &["a", "z"]),
+            make("dead-reference", Grade::Review, &["d"]),
+            make("near-duplicate", Grade::Review, &["a", "b"]),
+            make("review-due", Grade::Review, &["b"]),
+            make("contradiction-candidate", Grade::Review, &["b", "c"]),
+            make("unsubjected", Grade::Review, &["a", "c", "d"]),
+        ];
+        let groups = review_groups(&findings);
+        // Safe findings are not asked; the unsubjected note links nothing.
+        assert_eq!(groups.len(), 3, "{groups:?}");
+        assert_eq!(groups[0].lead_kind, "contradiction-candidate");
+        assert_eq!(groups[0].findings, vec![2, 3, 4]);
+        assert_eq!(groups[0].claim_ids, vec!["a", "b", "c"]);
+        assert_eq!(groups[1].lead_kind, "dead-reference");
+        assert_eq!(groups[2].lead_kind, "unsubjected");
+    }
+
+    #[test]
+    fn unused_claims_need_an_old_enough_usage_log_and_pinned_rules_stay_out() {
+        let mut pinned = claim("p", "pin", "Always answer in Korean", Some("lang/reply"), 1);
+        pinned.lifetime = Some(ClaimLifetime {
+            pinned: true,
+            ..ClaimLifetime::default()
+        });
+        // Recorded after the cutoff: too new to call unused, even never retrieved.
+        let mut fresh = claim(
+            "f",
+            "fresh",
+            "Name branches feature/x",
+            Some("git/branch"),
+            1,
+        );
+        fresh.lifetime = Some(ClaimLifetime {
+            recorded_at: Some("2026-12-01T09:00:00Z".to_owned()),
+            ..ClaimLifetime::default()
+        });
+        // Ended temporary instructions are deleted by the safe step, never asked about.
+        let mut ended = claim("e", "ended", "Skip the lint today", Some("ci/lint"), 1);
+        ended.lifetime = Some(ClaimLifetime {
+            expires_at: Some("2026-11-01".to_owned()),
+            ..ClaimLifetime::default()
+        });
+        let claims = vec![
+            claim("u", "used", "Use pnpm for installs", Some("tools/node"), 1),
+            claim("o", "old", "Use yarn for workspaces", Some("tools/node"), 1),
+            claim(
+                "n",
+                "never",
+                "Prefer tabs in Makefiles",
+                Some("tools/make"),
+                1,
+            ),
+            claim("s", "nosubject", "Keep commits small", None, 1),
+            pinned,
+            fresh,
+            ended,
+        ];
+        let base = PlanContext {
+            as_of: "2026-12-07".to_owned(),
+            cutoff: "2026-12-06".to_owned(),
+            ..PlanContext::default()
+        };
+        let plan = optimize_plan(&claims, &base);
+        assert_eq!(
+            plan.counts.get("unused"),
+            None,
+            "no usage log, no candidates"
+        );
+        assert_eq!(plan.counts["unsubjected"], 1);
+        let recent = PlanContext {
+            usage_started: Some("2026-11-01".to_owned()),
+            unused_before: Some("2026-09-08".to_owned()),
+            ..base.clone()
+        };
+        assert_eq!(
+            optimize_plan(&claims, &recent).counts.get("unused"),
+            None,
+            "counting started too recently to call anything unused"
+        );
+        let old = PlanContext {
+            usage_started: Some("2026-06-01".to_owned()),
+            unused_before: Some("2026-09-08".to_owned()),
+            last_used: [
+                ("claim-u".to_owned(), "2026-12-01".to_owned()),
+                ("claim-o".to_owned(), "2026-07-01".to_owned()),
+            ]
+            .into_iter()
+            .collect(),
+            ..base
+        };
+        let plan = optimize_plan(&claims, &old);
+        let mut unused = plan
+            .findings
+            .iter()
+            .filter(|finding| finding.kind == "unused")
+            .map(|finding| {
+                assert_eq!(
+                    finding.grade,
+                    Grade::Review,
+                    "never deprecated automatically"
+                );
+                finding.claim_keys[0].as_str()
+            })
+            .collect::<Vec<_>>();
+        unused.sort_unstable();
+        assert_eq!(
+            unused,
+            ["never", "nosubject", "old"],
+            "pinned and recently used stay out"
+        );
     }
 
     #[test]

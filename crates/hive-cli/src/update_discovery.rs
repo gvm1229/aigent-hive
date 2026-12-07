@@ -86,7 +86,18 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     }
     let result = parse_arguments(arguments).and_then(|arguments| {
         let now = current_unix_time()?;
-        check(&arguments, now, &RegistryClient)
+        let mut result = check(&arguments, now, &RegistryClient)?;
+        // The daily check also carries the due knowledge-optimization line (OV170-076 S12).
+        if let (Some(instruction), Some(serde_json::Value::Object(data))) = (
+            crate::knowledge::optimization_reminder(&arguments.user_root),
+            result.data.as_mut(),
+        ) {
+            data.insert(
+                "knowledge_optimization".to_owned(),
+                serde_json::json!({"due": true, "instruction": instruction}),
+            );
+        }
+        Ok(result)
     });
     emit_action_result(&result.unwrap_or_else(failure))
 }
