@@ -28,9 +28,6 @@ HANDOFF = "update_flow_with_projection_channel("
 
 ALLOWED_CRATE_PATHS = {
     "crate::user_install::resolve_user_root_path": "finds the user root folder; reads no state",
-    "crate::user_setup::resume_pending_update":
-        "finishes an approved interrupted setup; damaged progress is quarantined and any failure "
-        "is reported without blocking (moving it after the handoff is remaining OV170-088 work)",
 }
 # Local helpers called before the handoff, checked for forbidden readers.
 HELPERS = ("resume_direct_replacement", "selected_language", "pre_handoff_notice")

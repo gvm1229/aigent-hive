@@ -39,7 +39,6 @@ mod terminal;
 mod update;
 mod update_summary;
 mod worker;
-pub(super) use interactive::resume_pending_update;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(super) use interactive::update_with_terminal;
 pub(super) use interactive::{handles, run};

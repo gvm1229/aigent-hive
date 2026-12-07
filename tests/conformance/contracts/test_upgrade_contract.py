@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -75,6 +76,48 @@ class StaticUpgradeContract(unittest.TestCase):
         self.assertFalse(check.covered(".hive/unregistered.json", entries))
         missing = [item for item in check.constants(ROOT) if not check.covered(item["path"], entries)]
         self.assertEqual(missing, [])
+
+
+INSTALLER_FUNCTIONS = r"""
+$errors = $null
+$tokens = $null
+$ast = [Management.Automation.Language.Parser]::ParseFile($env:HIVE_INSTALLER_PATH, [ref]$tokens, [ref]$errors)
+if ($errors.Count -ne 0) { throw ($errors | Out-String) }
+foreach ($name in @("Assert-SafeDirectoryChain", "Move-PendingReplacementRecord")) {
+    $function = $ast.Find({ param($node)
+        $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
+    if ($null -eq $function) { throw "installer function missing: $name" }
+    Invoke-Expression $function.Extent.Text
+}
+Move-PendingReplacementRecord -SharePath $env:HIVE_SHARE
+Move-PendingReplacementRecord -SharePath $env:HIVE_SHARE
+"""
+
+
+class InstallerPendingReplacement(unittest.TestCase):
+    """U1: a pending replacement whose retired image is locked never blocks a newer install."""
+
+    def test_pending_record_is_set_aside_instead_of_refusing_the_install(self) -> None:
+        shell = shutil.which("powershell.exe") or shutil.which("pwsh.exe") or shutil.which("pwsh")
+        if shell is None:
+            self.skipTest("PowerShell is not available on this host")
+        installer = (ROOT / "scripts/install.ps1").read_text(encoding="utf-8")
+        self.assertNotIn("finish the previous replacement with hive update first", installer)
+        with tempfile.TemporaryDirectory() as directory:
+            share = Path(directory) / "share/aigent-hive"
+            share.mkdir(parents=True)
+            record = b'{"schema_version":1,"backup_name":".hive-replace-backup-locked"}'
+            (share / "replacement-pending.json").write_bytes(record)
+            process = subprocess.run(
+                [shell, "-NoProfile", "-NonInteractive", "-Command", INSTALLER_FUNCTIONS],
+                env={**os.environ, "HIVE_INSTALLER_PATH": str(ROOT / "scripts/install.ps1"),
+                     "HIVE_SHARE": str(share)},
+                check=False, capture_output=True, text=True,
+            )
+            self.assertEqual(process.returncode, 0, process.stderr)
+            self.assertFalse((share / "replacement-pending.json").exists())
+            retired = list((share / "replacement-retired").iterdir())
+            self.assertEqual([path.read_bytes() for path in retired], [record])
 
 
 class EscapeCommandsOnDamagedState(Phase1CliTestCase):

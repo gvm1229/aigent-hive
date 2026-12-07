@@ -182,69 +182,6 @@ pub(in crate::user_setup) fn run(arguments: &[String], summary: bool) -> ExitCod
     crate::emit_action_result(&result)
 }
 
-pub(in crate::user_setup) fn resume_pending_update(
-    root: &Path,
-    interactive: bool,
-    confirmed_only: bool,
-) -> Result<Option<crate::ActionResult>, SetupError> {
-    let store = ProgressStore::open(root, None)?;
-    let Some(progress) = store
-        .load()?
-        .progress
-        .filter(|progress| progress.phase != ProgressPhase::Complete)
-    else {
-        return Ok(None);
-    };
-    if !matches!(
-        progress.phase,
-        ProgressPhase::Applying | ProgressPhase::RecoverableFailure
-    ) && progress.legacy_migration.is_none()
-        && progress.base_config_digest != user_setup::progress_store::optional_digest(None)
-    {
-        // An unconfirmed personal reconfiguration must not block a software update.
-        return Ok(None);
-    }
-    if confirmed_only
-        && !matches!(
-            progress.phase,
-            ProgressPhase::Applying | ProgressPhase::RecoverableFailure
-        )
-    {
-        let mut result = pending(
-            super::messages::language_at(root, None),
-            "hive.update-input-pending",
-        );
-        result.action = "UpdateHiveUser";
-        result.next_action = Some(crate::update_bridge::resume_command(root));
-        return Ok(Some(result));
-    }
-    let mode = if interactive {
-        InteractionMode::Terminal
-    } else {
-        InteractionMode::NonInteractive
-    };
-    let mut terminal = Terminal {
-        reader: io::stdin().lock(),
-        writer: io::stderr().lock(),
-        language: InterfaceLanguage::En,
-    };
-    let mut result = super::update::complete(root, mode, &mut terminal)
-        .unwrap_or_else(|error| super::messages::failure(&error, terminal.language));
-    result.action = "UpdateHiveUser";
-    if result.exit_code != 0 {
-        result.next_action = Some(crate::update_bridge::resume_command(root));
-    }
-    let data = result.data.get_or_insert_with(|| json!({}));
-    if !data["steps"].is_object() {
-        data["steps"] = json!({});
-    }
-    data["steps"]["core"] = json!("not-run");
-    data["from_version"] = Value::Null;
-    data["to_version"] = json!(env!("CARGO_PKG_VERSION"));
-    data["resume_command"] = json!(result.next_action);
-    Ok(Some(result))
-}
-
 pub(super) fn execute_update<R: BufRead, W: Write>(
     root: &Path,
     mode: InteractionMode,
@@ -2111,61 +2048,6 @@ mod tests {
         .is_err());
         assert_eq!(terminal.writer, Vec::<u8>::new());
         assert!(!root.path().join(".hive").exists());
-    }
-
-    #[test]
-    fn update_resume_does_not_create_progress_or_consume_noninteractive_answers() {
-        let root = tempfile::tempdir().unwrap();
-        assert!(resume_pending_update(root.path(), false, true)
-            .unwrap()
-            .is_none());
-        assert!(!root.path().join(".hive").exists());
-        let store = ProgressStore::open(root.path(), None).unwrap();
-        let progress = store
-            .new_progress("user-language".into(), fresh_answers())
-            .unwrap();
-        store.save(&store.load().unwrap(), &progress).unwrap();
-        let before = std::fs::read(root.path().join(&store.relative)).unwrap();
-        let result = resume_pending_update(root.path(), false, false)
-            .unwrap()
-            .unwrap();
-        assert_eq!(result.action, "UpdateHiveUser");
-        assert_eq!(result.code, "hive.update-input-pending");
-        assert!(result
-            .next_action
-            .unwrap()
-            .starts_with("hive update --user-root"));
-        assert_eq!(
-            std::fs::read(root.path().join(&store.relative)).unwrap(),
-            before
-        );
-        assert!(!root.path().join(user_setup::USER_SETUP_RELATIVE).exists());
-        let unconfirmed = resume_pending_update(root.path(), false, true)
-            .unwrap()
-            .unwrap();
-        assert_eq!(unconfirmed.code, "hive.update-input-pending");
-        assert_eq!(
-            std::fs::read(root.path().join(&store.relative)).unwrap(),
-            before
-        );
-        assert!(!root.path().join(user_setup::USER_SETUP_RELATIVE).exists());
-    }
-
-    #[test]
-    fn optional_existing_setup_does_not_become_an_update_input_requirement() {
-        let root = tempfile::tempdir().unwrap();
-        let mut settings = fresh_answers();
-        settings["interface_language"] = json!("en");
-        let config = root.path().join(user_setup::USER_SETUP_RELATIVE);
-        std::fs::create_dir_all(config.parent().unwrap()).unwrap();
-        std::fs::write(&config, serde_json::to_vec(&settings).unwrap()).unwrap();
-        let store = ProgressStore::open(root.path(), None).unwrap();
-        let progress = store.new_progress("user-persona".into(), settings).unwrap();
-        store.save(&store.load().unwrap(), &progress).unwrap();
-        assert!(resume_pending_update(root.path(), false, true)
-            .unwrap()
-            .is_none());
-        assert_eq!(store.load().unwrap().progress.unwrap(), progress);
     }
 
     fn options(root: &Path) -> Options {

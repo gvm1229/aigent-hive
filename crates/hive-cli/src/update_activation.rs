@@ -391,20 +391,10 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
             return output::emit(json_output, &result);
         }
     }
-    // Finish an approved interrupted setup before registry lookup or another binary install.
-    // Software --confirm never supplies answers to the setup engine. A damaged record is
-    // quarantined by the progress store; any other failure is reported and does not block.
-    match crate::user_setup::resume_pending_update(
-        &user_root,
-        interactive,
-        !interactive && !arguments.confirm,
-    ) {
-        Ok(Some(result)) => {
-            return output::emit(json_output, &result);
-        }
-        Ok(None) => {}
-        Err(message) => pre_handoff_notice("pending setup was not resumed", &message),
-    }
+    // An interrupted setup is finished after the handoff: the newest program's update
+    // completion (`__complete-user-update`) routes Applying or RecoverableFailure progress to
+    // recovery and asks for missing input there (U1). Software --confirm never supplies
+    // answers to the setup engine.
     if !interactive && !arguments.confirm {
         return output::needs_input(json_output,
             "Software update approval is required. Run in a terminal or pass --confirm; no update was installed.");

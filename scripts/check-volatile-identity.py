@@ -34,14 +34,11 @@ VOLATILE_READ = re.compile(
 SINK = re.compile(r"\bsha256_digest\s*\(|serde_json::to_vec|serde_json::to_string")
 
 # (file, function or Struct.field): reason. Same-run comparisons need no entry because they
-# never reach a fingerprint or serializer. Each entry is a documented remaining site.
+# never reach a fingerprint or serializer. Each entry states why nothing is stored.
 ALLOW = {
-    ("crates/hive-cli/src/update_activation/direct_replacement.rs", "prefix_identity"):
-        "remaining OV170-088 site: scripts/install.ps1 writes this into a short-lived record; "
-        "changing it needs the installer and old records together (OV170-088.md 7)",
-    ("crates/hive-cli/src/user_install/uninstall.rs", "Preview.root_identity"):
-        "remaining OV170-088 site: uninstall preview kept between preview and apply and in the "
-        "removal receipt (OV170-088.md 7)",
+    ("crates/hive-cli/src/update_activation/direct_replacement.rs", "legacy_prefix_identity"):
+        "read-only compatibility: recomputed inside one run to accept a record that a 0.16 or "
+        "earlier installer wrote; the value is never written (OV170-088.md 8)",
 }
 VOLATILE_TYPE = re.compile(r"^\(\s*u64\s*,\s*u64\s*\)$")
 

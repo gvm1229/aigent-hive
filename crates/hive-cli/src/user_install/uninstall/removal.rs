@@ -6,7 +6,7 @@ use super::super::{
     remove_regular_if_exists, replace_user_setup_file, valid_sha256, validate_relative,
     write_atomic, InstallError, UserUninstallArguments, UNINSTALL_FILES, UNINSTALL_TREES,
 };
-use super::{digest, root_identity, tree, verify, Preview, MONITOR_VOLATILE, PRESERVED};
+use super::{digest, tree, verify, Preview, MONITOR_VOLATILE, PRESERVED};
 use crate::{usage::SystemCommandRunner, ActionResult};
 use hive_core::sha256_digest;
 use serde::{Deserialize, Serialize};
@@ -60,7 +60,6 @@ fn validate(target: &UserUninstallArguments, receipt: &Receipt) -> Result<(), In
     if receipt.schema_version != 1
         || receipt.product_version != env!("CARGO_PKG_VERSION")
         || receipt.plan.root != target.user_root
-        || receipt.plan.root_identity != root_identity(&target.root_cap)?
         || receipt.preview_digest != digest(&receipt.plan)?
         || receipt.plan.entries.len() > 16_384
     {
