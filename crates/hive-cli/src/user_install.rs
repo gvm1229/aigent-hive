@@ -9018,6 +9018,7 @@ mod tests {
         plugin_installed: Mutex<bool>,
         plugin_probe_count: Mutex<usize>,
         stage_drift_on_probe: Option<usize>,
+        deny_install: Mutex<bool>,
     }
 
     impl AntigravityRunner {
@@ -9030,6 +9031,7 @@ mod tests {
                 plugin_installed: Mutex::new(false),
                 plugin_probe_count: Mutex::new(0),
                 stage_drift_on_probe: None,
+                deny_install: Mutex::new(false),
             }
         }
 
@@ -9123,6 +9125,15 @@ mod tests {
                 return Ok(successful_output());
             }
             if arguments.len() == 3 && arguments[0] == "plugin" && arguments[1] == "install" {
+                if *self.deny_install.lock().expect("deny install") {
+                    return Ok(CommandOutput {
+                        stderr: b"Access is denied. (os error 5)
+".to_vec(),
+                        exit_code: Some(1),
+                        success: false,
+                        stdout: Vec::new(),
+                    });
+                }
                 Self::copy_tree(
                     Path::new(arguments[2]),
                     &self.root.join(ANTIGRAVITY_STAGE_RELATIVE),
@@ -13668,6 +13679,36 @@ mod tests {
                     .join("skills/user-setup/SKILL.md")
             )
             .expect("staged Skill")
+        );
+    }
+
+    #[test]
+    fn antigravity_failed_refresh_does_not_block_the_next_update() {
+        let temporary = tempdir().expect("tempdir");
+        let runner = AntigravityRunner::new(temporary.path());
+        let install = args(temporary.path(), UserHost::Antigravity, UserMode::Apply);
+        execute(UserOperation::Install, &install, &runner).expect("initial install");
+
+        *runner.deny_install.lock().expect("deny install") = true;
+        let error = execute(UserOperation::Update, &install, &runner)
+            .err()
+            .expect("the host refuses the refresh");
+        assert!(error.message().contains("exit-code=1"), "{}", error.message());
+
+        *runner.deny_install.lock().expect("deny install") = false;
+        let recover_args = args(temporary.path(), UserHost::Antigravity, UserMode::Recover);
+        recover(&recover_args, &runner).expect("recovery drops the unconfirmed refresh");
+        execute(UserOperation::Update, &install, &runner)
+            .expect("the next update repeats the refresh");
+        assert!(!temporary
+            .path()
+            .join(".hive/install-transactions/antigravity.json")
+            .exists());
+        assert_eq!(
+            probe_antigravity_state(&QualifiedExecutable::synthetic("agy"), &runner)
+                .expect("registered state")
+                .plugin,
+            Some(expected_antigravity_plugin_state())
         );
     }
 
