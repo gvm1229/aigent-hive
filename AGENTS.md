@@ -24,7 +24,7 @@ local harness. Agent directives are English; human documentation is concise Kore
   is self-contained: what is decided, why, what each choice does; never only a number, file or
   earlier message to look up (such as "decision 25").
 - Use [PLAN](docs/plans/PLAN.md)'s active version and next numbered public test for product work,
-  unless the user names another.
+  unless the current user names another.
   Never invent a later destination. Stop continued work only for a user-owned manual blocker,
   required Codex restart, completed criteria or user interruption; otherwise continue safe work.
 - Verify completion with fresh evidence. Work on develop; branch exceptions need explicit authority.
