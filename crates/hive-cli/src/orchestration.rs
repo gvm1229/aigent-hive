@@ -2279,6 +2279,36 @@ mod tests {
         assert_summon_signed_prepare(true);
     }
 
+    /// Interpreter for the host-handler fixture, which needs Python 3.9 or newer
+    /// (`Path.is_relative_to`). `Command::new("python")` on Windows runs the first `python.exe`
+    /// on `PATH` and skips `.bat` shims such as pyenv-win's, so it can reach an old Microsoft
+    /// Store alias instead of the Python the shell would run (OV170-091). `HIVE_TEST_PYTHON`
+    /// names one interpreter explicitly; otherwise the first new-enough candidate wins.
+    fn fixture_python() -> std::process::Command {
+        if let Some(program) = std::env::var_os("HIVE_TEST_PYTHON") {
+            return std::process::Command::new(program);
+        }
+        let candidates: &[(&str, &[&str])] = if cfg!(windows) {
+            &[("python", &[]), ("py", &["-3"]), ("python3", &[])]
+        } else {
+            &[("python3", &[]), ("python", &[])]
+        };
+        let new_enough = |program: &str, prefix: &[&str]| {
+            std::process::Command::new(program)
+                .args(prefix)
+                .args(["-c", "import sys; sys.exit(sys.version_info < (3, 9))"])
+                .output()
+                .is_ok_and(|output| output.status.success())
+        };
+        let (program, prefix) = candidates
+            .iter()
+            .find(|(program, prefix)| new_enough(program, prefix))
+            .unwrap_or(&candidates[0]);
+        let mut command = std::process::Command::new(program);
+        command.args(*prefix);
+        command
+    }
+
     #[allow(clippy::too_many_lines)]
     fn assert_summon_signed_prepare(crash_then_head_advance: bool) {
         let temporary = tempfile::tempdir().expect("temporary directory");
@@ -2610,7 +2640,7 @@ mod tests {
         .unwrap();
         let script = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/fixtures/host-handler/consume_fixture.py");
-        let output = std::process::Command::new(if cfg!(windows) { "python" } else { "python3" })
+        let output = fixture_python()
             .arg(script)
             .arg(target.requested_path())
             .arg(context_path)

@@ -1661,6 +1661,7 @@ fn parse(arguments: &[String]) -> Result<Arguments, SetupError> {
     })
 }
 
+#[cfg(not(test))]
 fn resolve_user_root() -> Result<PathBuf, SetupError> {
     let value = if cfg!(windows) {
         env::var_os("USERPROFILE")
@@ -1669,6 +1670,13 @@ fn resolve_user_root() -> Result<PathBuf, SetupError> {
     }
     .ok_or_else(|| SetupError::Input("cannot resolve the user home directory".to_owned()))?;
     Ok(PathBuf::from(value))
+}
+
+/// Unit tests share the disposable user root, never the real user folder (OV170-091).
+#[cfg(test)]
+#[allow(clippy::unnecessary_wraps)] // same signature as the real lookup
+fn resolve_user_root() -> Result<PathBuf, SetupError> {
+    Ok(crate::user_install::unit_test_user_root().to_path_buf())
 }
 
 #[cfg(test)]

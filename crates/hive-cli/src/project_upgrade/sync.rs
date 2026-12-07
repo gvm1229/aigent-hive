@@ -430,6 +430,9 @@ pub(crate) fn lock_issues(
     issues
 }
 
+/// Reads `project.toml` or `project.lock` for parsing and comparison only, with LF line ends:
+/// a `core.autocrlf=true` checkout holds the same text with CRLF, which `sync` already treats as
+/// current, so `sync --check` must not call it stale (OV170-084, OV170-091).
 fn read_text(dir: &Dir, relative: &str) -> Result<Option<String>, UpdateError> {
     let limit = if relative == PROJECT_LOCK {
         MAX_LOCK_BYTES
@@ -437,6 +440,7 @@ fn read_text(dir: &Dir, relative: &str) -> Result<Option<String>, UpdateError> {
         store::MAX_SETTINGS_BYTES
     };
     read_bounded_optional(dir, Path::new(relative), limit)?
+        .map(|bytes| hive_core::project_store::record_line_ends(Path::new(relative), bytes))
         .map(|bytes| {
             String::from_utf8(bytes)
                 .map_err(|_| UpdateError::Verification(format!("{relative} is not UTF-8")))
