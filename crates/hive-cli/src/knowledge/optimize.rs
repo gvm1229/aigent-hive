@@ -40,8 +40,9 @@ pub(super) fn run_optimize(arguments: &[String]) -> Result<KnowledgeResult, Wiki
         Some("apply") => super::optimize_apply::apply(&arguments[1..]),
         Some("adopt") => super::optimize_apply::adopt(&arguments[1..]),
         Some("restore") => super::optimize_apply::restore(&arguments[1..]),
+        Some("schedule") => super::schedule::run(&arguments[1..]),
         _ => Err(WikiError::InvalidInput(
-            "knowledge optimize requires plan, apply, adopt or restore".to_owned(),
+            "knowledge optimize requires plan, apply, adopt, restore or schedule".to_owned(),
         )),
     }
 }
@@ -323,6 +324,7 @@ pub(super) fn compute(options: &[(&str, &str)]) -> Result<Computed, WikiError> {
         for finding in &plan.findings {
             *plan.counts.entry(finding.kind.clone()).or_insert(0) += 1;
         }
+        plan.groups = hive_wiki::optimize::review_groups(&plan.findings);
     }
     let value = serde_json::to_value(&plan).map_err(|error| WikiError::Io(error.to_string()))?;
     let digest = sha256_digest(stable_plan(value).to_string().as_bytes());
