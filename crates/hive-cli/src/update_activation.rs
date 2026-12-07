@@ -4,6 +4,7 @@ mod output;
 #[cfg(debug_assertions)]
 pub(crate) mod qualification;
 mod removal;
+mod rescue;
 pub(crate) use direct_replacement::run_scope as run_replacement_scope;
 pub(crate) use direct_replacement::run_worker as run_replacement_cleanup;
 pub(crate) use removal::remove_owned_core;
@@ -810,7 +811,9 @@ fn update_flow_with_projection_channel(
     }
     let mut hosts = refresher.authenticated_hosts(context.user_root)?;
     let bootstrap = hosts.is_empty();
-    if target <= *owner.package_version() {
+    // OV170-089 3.4: from an `npx` cache, the global install is the one to replace.
+    let rescue = rescue::global_owner(context.executable, &target);
+    if target <= *owner.package_version() && rescue.is_none() {
         core_update.status = "unchanged";
         if !bootstrap {
             refresher
@@ -848,7 +851,7 @@ fn update_flow_with_projection_channel(
     }
     core_update.status = "unverified";
     core_update.to_version = None;
-    installer.install(&owner, &target)?;
+    installer.install(rescue.as_ref().unwrap_or(&owner), &target)?;
     let activated_owner = discover_owner(context.executable, target.product)?;
     if activated_owner.label() != owner.label() || activated_owner.package_version() != &target {
         return Err("the install owner did not activate the exact requested package".to_owned());

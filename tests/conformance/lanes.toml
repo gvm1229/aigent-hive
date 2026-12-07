@@ -44,6 +44,7 @@ modules = [
   "tests.conformance.contracts.test_setup_summary",
   "tests.conformance.contracts.test_uninstall_interaction",
   "tests.conformance.contracts.test_update_interaction",
+  "tests.conformance.contracts.test_upgrade_contract",
   "tests.conformance.contracts.test_windows_update_console",
   "tests.conformance.contracts.test_capabilities",
   "tests.conformance.contracts.test_cli_exit_contract",

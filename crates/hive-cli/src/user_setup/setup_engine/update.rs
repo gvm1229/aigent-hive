@@ -33,6 +33,14 @@ pub(in crate::user_setup) fn run(arguments: &[String]) -> ExitCode {
     crate::emit_action_result(&result)
 }
 
+/// U7: whether a historical `__complete-user-update` handoff still parses.
+#[cfg(test)]
+pub(in crate::user_setup) fn accepts_handoff(arguments: &[String]) -> Result<(), String> {
+    parse(arguments)
+        .map(|_| ())
+        .map_err(|error| error.message().to_owned())
+}
+
 fn parse(arguments: &[String]) -> Result<(PathBuf, InteractionRequest), SetupError> {
     let mut root = None;
     let mut mode = None;
@@ -81,7 +89,7 @@ enum Route {
 fn route(
     config: Option<&UserSetupConfig>,
     phase: Option<ProgressPhase>,
-    transition: bool,
+    _transition: bool,
     mode: InteractionMode,
 ) -> Route {
     if mode == InteractionMode::NeedsInput {
@@ -95,23 +103,18 @@ fn route(
     }) {
         return Route::Recover;
     }
-    if phase.is_some_and(|phase| phase != ProgressPhase::Complete) {
-        if mode == InteractionMode::Terminal && (transition || config.is_none()) {
-            return Route::Questions;
-        }
-        return if config.is_some() {
-            Route::PreserveDraft
+    // OV170-089 3.3: an update asks no preference question. Saved settings keep their values,
+    // new preferences keep their defaults, and the questions wait for the next
+    // `hive setup --scope user`. Only a user root without any settings needs the setup itself.
+    if config.is_none() {
+        return if mode == InteractionMode::Terminal {
+            Route::Questions
         } else {
             Route::NeedsInput
         };
     }
-    if config.is_none_or(|config| !user_setup::migration::pending_questions(config).is_empty()) {
-        if mode == InteractionMode::Terminal {
-            return Route::Questions;
-        }
-        if config.is_none() {
-            return Route::NeedsInput;
-        }
+    if phase.is_some_and(|phase| phase != ProgressPhase::Complete) {
+        return Route::PreserveDraft;
     }
     Route::ApplySaved
 }
@@ -150,6 +153,22 @@ pub(in crate::user_setup) fn legacy_noninteractive(
     if result.exit_code != 0 {
         result.next_action = Some(crate::update_bridge::resume_command(root));
     }
+    result
+}
+
+/// OV170-089 U2: the first command of a newer Hive finishes the user-level update the same way
+/// a handoff does, without a terminal and without questions. A verified backup comes first.
+pub(in crate::user_setup) fn first_run(root: &Path) -> ActionResult {
+    let mut terminal = Terminal {
+        reader: io::empty(),
+        writer: io::sink(),
+        language: super::messages::language_at(root, None),
+    };
+    let mut result = crate::user_install::backup::before_update(root)
+        .map_err(SetupError::Conflict)
+        .and_then(|_| complete(root, InteractionMode::NonInteractive, &mut terminal))
+        .unwrap_or_else(|error| super::messages::failure(&error, terminal.language));
+    result.action = "UpdateHiveUser";
     result
 }
 
@@ -253,7 +272,6 @@ fn complete_bound<R: BufRead, W: Write>(
     finish_result(
         &root,
         selected,
-        mode,
         terminal,
         (before.as_ref(), prior_version.as_deref()),
         application,
@@ -409,7 +427,6 @@ fn stale_monitor_candidate<'a>(
 fn finish_result<R: BufRead, W: Write>(
     root: &Path,
     selected: Route,
-    mode: InteractionMode,
     terminal: &mut Terminal<R, W>,
     (before, prior_version): (Option<&serde_json::Value>, Option<&str>),
     application: Result<ActionResult, SetupError>,
@@ -428,9 +445,6 @@ fn finish_result<R: BufRead, W: Write>(
             .ok_or_else(|| SetupError::Verification("updated settings are missing".into()))?;
         terminal.language = saved.interface_language;
         let pending = user_setup::migration::pending_questions(&saved);
-        if selected == Route::Recover && mode == InteractionMode::Terminal && !pending.is_empty() {
-            return complete(root, mode, terminal);
-        }
         result.code = if pending.is_empty() {
             "hive.user-update-complete"
         } else {
@@ -586,9 +600,10 @@ mod tests {
             route(Some(&old), None, false, InteractionMode::NonInteractive),
             Route::ApplySaved
         );
+        // OV170-089 3.3: a terminal update defers the questions too.
         assert_eq!(
             route(Some(&old), None, false, InteractionMode::Terminal),
-            Route::Questions
+            Route::ApplySaved
         );
         assert_eq!(
             route(
@@ -606,7 +621,7 @@ mod tests {
                 true,
                 InteractionMode::Terminal
             ),
-            Route::Questions
+            Route::PreserveDraft
         );
         assert_eq!(
             route(

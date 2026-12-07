@@ -9,9 +9,9 @@ summary: "Hive removes retired Skills and replaces direct safety or ownership co
 tags: [consumer-harness, preservation, skills, upgrade]
 aliases: ["PUG93"]
 sources:
-  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:fd2f79e9cf8da05b7334c18a43270037aaf9b361de01577c3fa78b4a3dadbe69"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:1d202c42bab118759d2c6a9d629c5ea9642c602a9a203bc284c91ff98af5bee0"
-  - "repo:crates/hive-cli/src/user_setup.rs#sha256:9cf1f15bf58153bf4ed5b40d8f0f0fdaa8b898125a66dab727a25c315d1e0391"
+  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:9e2260e77460da2ebb1efe1cccea8d74b27753b7d75f40f2d8abd00c082fed86"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:65f3813f34dbcab57208206f0af7276a309c1d67ed6a5dd75fc2cb1c59ef7da9"
+  - "repo:crates/hive-cli/src/user_setup.rs#sha256:dfa7b3f934e0c01c766b946f1138bcb9430ba304ddf8c2123586a80690a7dc69"
   - "repo:crates/hive-update/src/merge.rs#sha256:f9c983dc6fb71aa50994332395faaa55058d8e95add818221bed9c8073510558"
   - "repo:harness/skills/project-refresh/SKILL.md#sha256:8c252fa5ef5c4c40647cc11127a404f0bac7c096648e8b3ca9f8af9655203067"
   - "repo:harness/skills/user-setup/SKILL.md#sha256:a1ff37ac4c6e7dcfbe2c536f385b80d4c58b03fb9506a1fe905acbe6f46fa15a"

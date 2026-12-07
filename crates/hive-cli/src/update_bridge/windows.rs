@@ -65,7 +65,9 @@ pub(super) fn connect(root: &Path, budget: LegacyBudget) -> Result<Option<Connec
     let parent: Parent =
         serde_json::from_value(reply).map_err(|_| "invalid legacy parent proof")?;
     let executable = std::env::current_exe().map_err(|_| "current executable is unavailable")?;
-    let interactive = interactive_parent(&parent, root, &executable)?;
+    // Only the 0.13.1 family proves a console it may share. Every other verified parent, and a
+    // 0.13.1 parent with another argument shape, finishes without a console (OV170-089 3.1).
+    let interactive = interactive_parent(&parent, root, &executable).unwrap_or(false);
     let opened = session.exchange(
         &json!({"operation":if interactive {"open"} else {"watch"}}),
         Instant::now() + Duration::from_secs(10),

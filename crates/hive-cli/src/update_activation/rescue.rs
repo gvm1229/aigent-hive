@@ -1,0 +1,93 @@
+//! OV170-089 3.4: `npx -y aigent-hive@latest update` replaces the global install.
+//!
+//! An older Hive can stop before it downloads anything (0.8.0–0.9.4 accept only a person's
+//! terminal; 0.14.0–0.16.1 read setup progress first). `npx` runs the newest program from its
+//! cache instead. That program must not treat the cache as its install: it updates the global
+//! install (a direct install found on `PATH`, otherwise the global npm package) and then
+//! finishes the user level like any update.
+use super::{InstallOwner, PackageVersion};
+use std::path::{Component, Path, PathBuf};
+
+/// True when the running program sits in an `npx` cache (`…/_npx/<hash>/…`).
+pub(super) fn in_npx_cache(executable: &Path) -> bool {
+    let resolved = executable
+        .canonicalize()
+        .unwrap_or_else(|_| executable.to_path_buf());
+    resolved
+        .components()
+        .any(|part| matches!(part, Component::Normal(name) if name == "_npx"))
+}
+
+/// The global install an `npx` run replaces: a direct install on `PATH`, otherwise npm.
+pub(super) fn global_owner(executable: &Path, version: &PackageVersion) -> Option<InstallOwner> {
+    if !in_npx_cache(executable) {
+        return None;
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let folders: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    Some(owner_on_path(&folders, version))
+}
+
+fn owner_on_path(folders: &[PathBuf], version: &PackageVersion) -> InstallOwner {
+    let name = if cfg!(windows) { "hive.exe" } else { "hive" };
+    folders
+        .iter()
+        .filter(|folder| !in_npx_cache(folder))
+        .filter(|folder| folder.join(name).is_file())
+        .find_map(|folder| {
+            let prefix = folder.parent()?;
+            (folder.file_name()? == "bin"
+                && prefix
+                    .join("share/aigent-hive/install-receipt.json")
+                    .is_file())
+            .then(|| InstallOwner::Direct {
+                package_version: version.clone(),
+                prefix: prefix.to_path_buf(),
+            })
+        })
+        .unwrap_or_else(|| InstallOwner::Npm {
+            package_version: version.clone(),
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn version() -> PackageVersion {
+        super::super::parse_package_version("0.17.0").unwrap()
+    }
+
+    #[test]
+    fn an_npx_cache_is_recognised_and_a_global_install_is_not() {
+        assert!(in_npx_cache(Path::new(
+            "/home/u/.npm/_npx/1a2b/node_modules/@aigent-hive/linux-x64/bin/hive"
+        )));
+        assert!(!in_npx_cache(Path::new(
+            "/usr/lib/node_modules/aigent-hive/node_modules/@aigent-hive/linux-x64/bin/hive"
+        )));
+        assert!(global_owner(Path::new("/usr/local/bin/hive"), &version()).is_none());
+    }
+
+    #[test]
+    fn a_direct_install_on_path_wins_and_npm_is_the_fallback() {
+        let temporary = tempfile::tempdir().unwrap();
+        let name = if cfg!(windows) { "hive.exe" } else { "hive" };
+        let npx = temporary.path().join("_npx/abc/node_modules/.bin");
+        std::fs::create_dir_all(&npx).unwrap();
+        std::fs::write(npx.join(name), b"cache").unwrap();
+        assert!(matches!(
+            owner_on_path(std::slice::from_ref(&npx), &version()),
+            InstallOwner::Npm { .. }
+        ));
+        let prefix = temporary.path().join("direct");
+        std::fs::create_dir_all(prefix.join("bin")).unwrap();
+        std::fs::create_dir_all(prefix.join("share/aigent-hive")).unwrap();
+        std::fs::write(prefix.join("bin").join(name), b"direct").unwrap();
+        std::fs::write(prefix.join("share/aigent-hive/install-receipt.json"), b"{}").unwrap();
+        match owner_on_path(&[npx, prefix.join("bin")], &version()) {
+            InstallOwner::Direct { prefix: found, .. } => assert_eq!(found, prefix),
+            InstallOwner::Npm { .. } => panic!("the direct install on PATH is the owner"),
+        }
+    }
+}

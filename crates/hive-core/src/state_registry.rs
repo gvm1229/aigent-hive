@@ -172,6 +172,13 @@ pub const STATE_REGISTRY: &[StateEntry] = &[
     ),
     // Derived and temporary state.
     derived(".hive/config/setup-progress/", StartEmpty, "setup progress"),
+    // First-run migration markers, lock and retry records; a lost marker reruns the idempotent
+    // conversion on the next command.
+    derived(
+        ".hive/migrations/",
+        StartEmpty,
+        "first-run migration markers",
+    ),
     derived(
         ".hive/config/user-setup-progress.yml",
         StartEmpty,

@@ -9,7 +9,7 @@ summary: "The public aigent-hive npm package derives its README from the root En
 tags: [distribution, npm, readme]
 aliases: ["npm README", "package README"]
 sources:
-  - "repo:scripts/package-npm.mjs#sha256:94aa95c81a3a694e44ede1f1189ffb9588c70b6246d06d07ad0c177dba3783b9"
+  - "repo:scripts/package-npm.mjs#sha256:e231898441645e7ed35a273678b289538650538f3ec7b8ca750d1be0cce05271"
 links: [release-verification, test-distribution]
 reviewed_revision: "git:dbba8080101fe7b01168c49bee35228d0278b239"
 status: active
