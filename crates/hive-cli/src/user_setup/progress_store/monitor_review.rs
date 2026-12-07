@@ -241,7 +241,9 @@ mod tests {
                 "enabled" => {
                     handoff.replacement.answers["usage_guard"]["midway"]["enabled"] = json!(true);
                 }
-                "scope" => handoff.binding.target_id = "outside-target".into(),
+                "scope" => {
+                    handoff.binding.path_digest = hive_core::sha256_digest(b"outside-target");
+                }
                 _ => {}
             }
             let encoded = serde_json::to_vec(&handoff).unwrap();

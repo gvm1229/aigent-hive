@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Upgrade contract U1, U4, U5 and U8 (docs/architecture/upgrade-contract.md, OV170-088).
+
+Every run uses a disposable user root. No real home folder, host or provider is touched.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from tests.conformance.support.harness import Phase1CliTestCase
+
+ROOT = Path(__file__).resolve().parents[3]
+PROGRESS = ".hive/config/setup-progress/user.yml"
+DAMAGED = {
+    "broken-bytes": b"{{{ not yaml",
+    "foreign-document": b"not: a-progress-record\n",
+    "other-schema": (
+        b"schema_version: 9\nanswer_schema_version: 2\nquestion_revision: 1\n"
+        b"catalog_digest: sha256:0\nbinding: {scope: user, target_id: x, path_digest: y}\n"
+    ),
+}
+
+
+def load_script(name: str):
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), ROOT / "scripts" / name)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+class StaticUpgradeContract(unittest.TestCase):
+    def test_volatile_identity_check_rejects_a_stored_inode(self) -> None:
+        check = load_script("check-volatile-identity.py")
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "crates/sample/src/lib.rs"
+            source.parent.mkdir(parents=True)
+            source.write_text(
+                "#[derive(Serialize)]\nstruct Record {\n    name: String,\n    ino: u64,\n"
+                "    root_identity: (u64, u64),\n}\n"
+                "fn identity(m: &M) -> String { sha256_digest(&m.dev().to_le_bytes()) }\n",
+                encoding="utf-8",
+            )
+            names = {finding["name"] for finding in check.scan(Path(directory))}
+        self.assertEqual(names, {"Record.ino", "Record.root_identity", "identity"})
+
+    def test_update_first_check_rejects_state_reads_before_the_handoff(self) -> None:
+        check = load_script("check-update-first.py")
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / check.SOURCE
+            target.parent.mkdir(parents=True)
+            text = (ROOT / check.SOURCE).read_text(encoding="utf-8")
+            tampered = text.replace(
+                "    let language = selected_language(&user_root);",
+                "    let _store = crate::user_setup::ProgressStore::open(&user_root, None);\n"
+                "    let language = selected_language(&user_root);",
+                1,
+            )
+            self.assertNotEqual(tampered, text)
+            target.write_text(tampered, encoding="utf-8")
+            problems = check.check(Path(directory))
+        self.assertTrue(any("ProgressStore" in problem for problem in problems), problems)
+
+    def test_every_state_file_is_registered(self) -> None:
+        check = load_script("check-state-registry.py")
+        entries = check.registry_entries(ROOT)
+        self.assertTrue(check.covered(".hive/config/setup-progress/user.yml", entries))
+        self.assertFalse(check.covered(".hive/unregistered.json", entries))
+        missing = [item for item in check.constants(ROOT) if not check.covered(item["path"], entries)]
+        self.assertEqual(missing, [])
+
+
+class EscapeCommandsOnDamagedState(Phase1CliTestCase):
+    def progress(self, action: str) -> tuple[list[str], subprocess.CompletedProcess[str], dict]:
+        command = [
+            str(self.hive_binary), "setup", "--progress", action, "--scope", "user",
+            "--user-root", str(self.setup_user_root), "--output", "json",
+        ]
+        process = subprocess.run(command, cwd=ROOT, check=False, capture_output=True, text=True)
+        return command, process, json.loads(process.stdout)
+
+    def assert_no_repeat(self, command: list[str], result: dict) -> None:
+        """U8: a failure never sends the user back to the command that just failed."""
+        repeated = {" ".join(command), " ".join(["hive", *command[1:]])}
+        self.assertNotIn(result.get("next_action"), repeated, result)
+
+    def plant(self, data: bytes) -> Path:
+        path = self.setup_user_root / PROGRESS
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return path
+
+    def test_escape_commands_work_on_damaged_state(self) -> None:
+        for name, data in DAMAGED.items():
+            with self.subTest(case=name):
+                path = self.plant(data)
+                command, process, result = self.progress("clear")
+                self.assert_no_repeat(command, result)
+                self.assertEqual(process.returncode, 0, result)
+                self.assertFalse(path.exists())
+                backup = self.setup_user_root / result["data"]["backup"] / "files" / PROGRESS
+                self.assertEqual(backup.read_bytes(), data)
+                shutil.rmtree(self.setup_user_root / "hive-backups")
+
+    def test_damaged_derived_state_is_quarantined(self) -> None:
+        expected_field = {"broken-bytes": "document", "foreign-document": "document",
+                          "other-schema": "document"}
+        for name, data in DAMAGED.items():
+            with self.subTest(case=name):
+                path = self.plant(data)
+                command, process, result = self.progress("status")
+                self.assert_no_repeat(command, result)
+                self.assertEqual(process.returncode, 0, result)
+                item = result["data"]["quarantined"][0]
+                self.assertEqual(item["path"], PROGRESS)
+                self.assertEqual(item["field"], expected_field[name])
+                self.assertIn(item["field"], result["message"])
+                self.assertFalse(path.exists())
+                self.assertEqual((self.setup_user_root / item["moved_to"]).read_bytes(), data)
+                self.assertEqual(
+                    (self.setup_user_root / item["backup"] / "files" / PROGRESS).read_bytes(), data
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()

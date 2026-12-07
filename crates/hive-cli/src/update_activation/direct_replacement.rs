@@ -628,6 +628,41 @@ mod tests {
         assert!(load(&executable, None).unwrap().is_none());
     }
 
+    /// Upgrade contract U1 (OV170-090): a pending replacement whose retired image another
+    /// process still holds, or a record that cannot be read, never stops `hive update` before
+    /// the handoff. The record stays for a later retry.
+    #[cfg(windows)]
+    #[test]
+    fn update_continues_with_a_pending_direct_replacement_record() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (temp, executable, record) = fixture();
+        let user = crate::test_tempdir();
+        let backup = temp.path().join("bin").join(&record.backup_name);
+        let holder = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&backup)
+            .unwrap();
+        assert!(crate::update_activation::resume_direct_replacement(
+            &executable,
+            user.path(),
+            false
+        )
+        .is_none());
+        assert!(temp.path().join(RECORD).exists());
+        assert!(backup.exists());
+        drop(holder);
+        fs::write(temp.path().join(RECORD), b"{broken").unwrap();
+        assert!(crate::update_activation::resume_direct_replacement(
+            &executable,
+            user.path(),
+            false
+        )
+        .is_none());
+        assert_eq!(fs::read(temp.path().join(RECORD)).unwrap(), b"{broken");
+        assert!(!user.path().join(".hive").exists());
+    }
+
     #[test]
     fn changed_backup_scope_active_image_or_confirmation_is_preserved() {
         for change in ["backup", "active", "scope", "confirmation", "root"] {

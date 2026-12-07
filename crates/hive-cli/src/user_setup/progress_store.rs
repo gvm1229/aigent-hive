@@ -23,12 +23,41 @@ const LEGACY_PROGRESS: &str = ".hive/config/user-setup-progress.yml";
 const USER_PROGRESS: &str = ".hive/config/setup-progress/user.yml";
 const QUESTION_REVISION: u32 = 1;
 
+/// The setup target a record belongs to. `target_id` is derived from `scope` and
+/// `path_digest` only (upgrade contract U5): device and inode numbers change after an
+/// operating system update or a restore, so they are never stored. A record written by an
+/// earlier version with such a `target_id` is re-bound on read when its scope and path match.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(from = "StoredBinding")]
 pub(super) struct TargetBinding {
     pub scope: PreferenceScope,
     pub target_id: String,
     pub path_digest: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredBinding {
+    scope: PreferenceScope,
+    #[allow(dead_code)]
+    target_id: String,
+    path_digest: String,
+}
+
+impl From<StoredBinding> for TargetBinding {
+    fn from(stored: StoredBinding) -> Self {
+        Self::new(stored.scope, stored.path_digest)
+    }
+}
+
+impl TargetBinding {
+    fn new(scope: PreferenceScope, path_digest: String) -> Self {
+        Self {
+            scope,
+            target_id: sha256_digest(format!("setup-target-v2:{scope:?}:{path_digest}").as_bytes()),
+            path_digest,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -120,6 +149,8 @@ pub(super) struct ProgressSnapshot {
     pub progress: Option<SetupProgress>,
     expected: Option<Vec<u8>>,
     legacy: Option<Vec<u8>>,
+    /// Damaged progress that this load set aside instead of stopping (OV170-088).
+    pub quarantined: Vec<crate::user_install::backup::Quarantined>,
 }
 
 #[derive(Debug)]
@@ -176,10 +207,6 @@ impl ProgressStore {
         };
         // Canonical path bytes avoid lossy display strings and contain no persisted private path.
         let path_digest = sha256_digest(path.as_os_str().as_encoded_bytes());
-        let identity = directory_identity(&config_root)?;
-        let target_id = sha256_digest(
-            format!("{scope:?}:{path_digest}:{}:{}", identity.0, identity.1).as_bytes(),
-        );
         let relative = match scope {
             PreferenceScope::User => PathBuf::from(USER_PROGRESS),
             PreferenceScope::Project => Path::new(".hive/config/setup-progress/projects")
@@ -191,11 +218,7 @@ impl ProgressStore {
             config_root,
             config_path: path,
             config_relative,
-            binding: TargetBinding {
-                scope,
-                target_id,
-                path_digest,
-            },
+            binding: TargetBinding::new(scope, path_digest),
             relative,
             base_config_digest: optional_digest(base.as_deref()),
             base_config_mode,
@@ -203,32 +226,157 @@ impl ProgressStore {
         })
     }
 
+    /// Progress is derived state (upgrade contract U4): a record that cannot be read, has
+    /// another schema, or belongs to another target is backed up, moved to
+    /// `.hive/quarantine/`, and reported in `quarantined`; setup then starts fresh.
     pub fn load(&self) -> Result<ProgressSnapshot, SetupError> {
         self.verify_directory_binding()?;
-        let expected = self.read(&self.relative)?;
-        let legacy = if self.binding.scope == PreferenceScope::User {
+        let mut quarantined = Vec::new();
+        let mut expected = self.read(&self.relative)?;
+        let mut legacy = if self.binding.scope == PreferenceScope::User {
             self.read(Path::new(LEGACY_PROGRESS))?
         } else {
             None
         };
-        let progress = if let Some(bytes) = &expected {
-            let progress: SetupProgress = serde_yaml::from_slice(bytes).map_err(|error| {
-                SetupError::Verification(format!("invalid scoped setup progress: {error}"))
-            })?;
-            self.validate(&progress)?;
-            Some(progress)
-        } else if let Some(bytes) = &legacy {
-            let old = parse_progress_file(bytes)?;
-            // Read compatibility only: the predecessor is retained until an explicit clear.
-            Some(self.new_progress(old.step, old.answers)?)
-        } else {
-            None
-        };
+        let mut progress = None;
+        if let Some(bytes) = &expected {
+            match self.parse_scoped(bytes) {
+                Ok(parsed) => progress = Some(parsed),
+                Err((field, reason)) => {
+                    quarantined.extend(self.quarantine(&self.relative, field, &reason)?);
+                    expected = None;
+                }
+            }
+        }
+        if progress.is_none() && expected.is_none() {
+            if let Some(bytes) = &legacy {
+                match parse_progress_file(bytes) {
+                    // Read compatibility only: the predecessor is retained until an explicit clear.
+                    Ok(old) => progress = Some(self.new_progress(old.step, old.answers)?),
+                    Err(error) => {
+                        quarantined.extend(self.quarantine(
+                            Path::new(LEGACY_PROGRESS),
+                            "document",
+                            error.message(),
+                        )?);
+                        legacy = None;
+                    }
+                }
+            }
+        }
         Ok(ProgressSnapshot {
             progress,
             expected,
             legacy,
+            quarantined,
         })
+    }
+
+    /// Saved answers for display choices such as the interface language. Read-only: it never
+    /// quarantines or fails, so choosing a language cannot change state.
+    pub fn peek_answers(&self) -> Option<Value> {
+        if let Some(bytes) = self.read(&self.relative).ok().flatten() {
+            return self
+                .parse_scoped(&bytes)
+                .ok()
+                .map(|progress| progress.answers);
+        }
+        if self.binding.scope != PreferenceScope::User {
+            return None;
+        }
+        let bytes = self.read(Path::new(LEGACY_PROGRESS)).ok().flatten()?;
+        parse_progress_file(&bytes).ok().map(|old| old.answers)
+    }
+
+    fn parse_scoped(&self, bytes: &[u8]) -> Result<SetupProgress, (&'static str, String)> {
+        let progress: SetupProgress = serde_yaml::from_slice(bytes).map_err(|error| {
+            (
+                "document",
+                format!("invalid scoped setup progress: {error}"),
+            )
+        })?;
+        if let Some(field) = self.mismatched_field(&progress) {
+            return Err((
+                field,
+                format!("setup progress field `{field}` does not match this target or version"),
+            ));
+        }
+        self.validate(&progress)
+            .map_err(|error| ("content", error.message().to_owned()))?;
+        Ok(progress)
+    }
+
+    /// The first stored field that disagrees with this target and product.
+    fn mismatched_field(&self, progress: &SetupProgress) -> Option<&'static str> {
+        [
+            ("schema_version", progress.schema_version != 2),
+            ("answer_schema_version", progress.answer_schema_version != 2),
+            ("question_revision", progress.question_revision == 0),
+            (
+                "binding.scope",
+                progress.binding.scope != self.binding.scope,
+            ),
+            (
+                "binding.path_digest",
+                progress.binding.path_digest != self.binding.path_digest,
+            ),
+            ("catalog_digest", !valid_hash(&progress.catalog_digest)),
+            (
+                "base_config_digest",
+                !valid_hash(&progress.base_config_digest),
+            ),
+            (
+                "operation_id",
+                progress.operation_id.len() != 64
+                    || !progress
+                        .operation_id
+                        .bytes()
+                        .all(|byte| byte.is_ascii_hexdigit()),
+            ),
+            (
+                "base_config_mode",
+                progress.base_config_mode.is_some_and(|mode| mode > 0o7777),
+            ),
+            (
+                "setup_mode",
+                progress
+                    .setup_mode
+                    .as_deref()
+                    .is_some_and(|mode| !matches!(mode, "expedited" | "custom")),
+            ),
+        ]
+        .into_iter()
+        .find_map(|(field, differs)| differs.then_some(field))
+    }
+
+    fn quarantine(
+        &self,
+        relative: &Path,
+        field: &str,
+        reason: &str,
+    ) -> Result<Option<crate::user_install::backup::Quarantined>, SetupError> {
+        let _lease =
+            crate::user_install::lock_setup_state(&self.root, &self.binding.target_id[7..])
+                .map_err(SetupError::Conflict)?;
+        crate::user_install::backup::quarantine(&self.root, relative, field, reason)
+            .map_err(SetupError::Conflict)
+    }
+
+    /// `hive setup --progress clear`: back up and remove this target's progress without
+    /// reading or validating it, so damaged progress can always be cleared (upgrade contract
+    /// U8). Returns the backup folder and the removed paths.
+    pub fn clear_unchecked(&self) -> Result<(Option<String>, Vec<String>), SetupError> {
+        self.verify_directory_binding()?;
+        let _lease =
+            crate::user_install::lock_setup_state(&self.root, &self.binding.target_id[7..])
+                .map_err(SetupError::Conflict)?;
+        let mut paths = vec![self.relative.clone()];
+        if self.binding.scope == PreferenceScope::User {
+            // Clear the fallback too, so a successful clear cannot resurrect old answers.
+            paths.insert(0, PathBuf::from(LEGACY_PROGRESS));
+        }
+        crate::user_install::backup::backup_then_remove(&self.root, "setup-progress-clear", &paths)
+            .map_err(SetupError::Conflict)
     }
 
     pub fn new_progress(&self, step: String, answers: Value) -> Result<SetupProgress, SetupError> {
@@ -311,6 +459,7 @@ impl ProgressStore {
             progress: Some(progress.clone()),
             expected: Some(desired.into_bytes()),
             legacy: snapshot.legacy.clone(),
+            quarantined: Vec::new(),
         })
     }
 
@@ -623,9 +772,10 @@ impl ProgressStore {
                 .bytes()
                 .all(|byte| byte.is_ascii_hexdigit())
         {
-            return Err(SetupError::Verification(
-                "setup progress has an invalid scope or revision".to_owned(),
-            ));
+            let field = self.mismatched_field(progress).unwrap_or("binding");
+            return Err(SetupError::Verification(format!(
+                "setup progress field `{field}` does not match this target or version"
+            )));
         }
         super::validate_progress_step(&progress.step)?;
         if let Some(section) = &progress.selected_section {
@@ -643,6 +793,8 @@ impl ProgressStore {
     }
 }
 
+/// Same-run check only (upgrade contract U5): compares an opened directory with a reopened
+/// one inside one command. Never stored.
 fn directory_identity(directory: &Dir) -> Result<(u64, u64), SetupError> {
     let metadata = directory
         .dir_metadata()
@@ -1017,12 +1169,18 @@ mod tests {
         fs::rename(&original, &moved).unwrap();
         let b = ProgressStore::open(root.path(), Some(&moved)).unwrap();
         assert!(b.load().unwrap().progress.is_none());
-        fs::copy(root.path().join(a_relative), root.path().join(&b.relative)).unwrap();
-        assert!(b.load().is_err());
+        fs::copy(root.path().join(&a_relative), root.path().join(&b.relative)).unwrap();
+        // Progress is derived state: another target's record is set aside, not adopted.
+        let snapshot = b.load().unwrap();
+        assert!(snapshot.progress.is_none());
+        assert_eq!(snapshot.quarantined.len(), 1);
+        assert_eq!(snapshot.quarantined[0].field, "binding.path_digest");
+        assert!(!root.path().join(&b.relative).exists());
+        assert!(root.path().join(&a_relative).exists());
     }
 
     #[test]
-    fn another_directory_at_the_same_project_path_cannot_reuse_saved_answers() {
+    fn a_directory_recreated_at_the_same_project_path_rebinds_saved_answers() {
         let user = crate::test_tempdir();
         let projects = crate::test_tempdir();
         let path = projects.path().join("project");
@@ -1054,16 +1212,17 @@ mod tests {
             assert!(store.save(&snapshot, &progress).is_err());
             assert!(store.clear(&snapshot).is_err());
         }
+        // Upgrade contract U5: a later run identifies the target by scope and path only.
+        // Same-run replacement is still refused above.
         let replacement = ProgressStore::open(user.path(), Some(&path)).unwrap();
-        assert_eq!(replacement.binding.path_digest, binding.path_digest);
-        assert_ne!(replacement.binding.target_id, binding.target_id);
-        assert!(replacement.load().is_err());
+        assert_eq!(replacement.binding, binding);
+        assert_eq!(replacement.load().unwrap().progress, Some(progress));
         assert_eq!(fs::read(&progress_path).unwrap(), prior);
         assert!(!path.join(".hive").exists());
     }
 
     #[test]
-    fn copied_user_progress_at_the_same_path_is_not_a_resume_authority() {
+    fn user_progress_at_the_same_path_survives_a_recreated_user_root() {
         let parent = crate::test_tempdir();
         let path = parent.path().join("user");
         fs::create_dir(&path).unwrap();
@@ -1085,8 +1244,101 @@ mod tests {
         fs::write(path.join(USER_PROGRESS), &original).unwrap();
         #[cfg(not(windows))]
         assert!(store.load().is_err());
-        assert!(ProgressStore::open(&path, None).unwrap().load().is_err());
+        // Device and inode numbers are not identity (U5): the same path resumes.
+        assert!(ProgressStore::open(&path, None)
+            .unwrap()
+            .load()
+            .unwrap()
+            .progress
+            .is_some());
         assert_eq!(fs::read(path.join(USER_PROGRESS)).unwrap(), original);
+    }
+
+    #[test]
+    fn a_record_with_an_old_device_bound_target_id_is_rebound_silently() {
+        let root = crate::test_tempdir();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let progress = save_answer(&store, json!({"interface_language":"ko"}));
+        let path = root.path().join(&store.relative);
+        let text = fs::read_to_string(&path).unwrap();
+        let old_id = sha256_digest(b"user:digest:66306:1234567");
+        fs::write(&path, text.replace(&store.binding.target_id, &old_id)).unwrap();
+        let snapshot = store.load().unwrap();
+        assert!(snapshot.quarantined.is_empty());
+        assert_eq!(snapshot.progress.as_ref(), Some(&progress));
+        store.save(&snapshot, &progress).unwrap();
+        let rewritten = fs::read_to_string(&path).unwrap();
+        assert!(rewritten.contains(&store.binding.target_id));
+        assert!(!rewritten.contains(&old_id));
+    }
+
+    #[test]
+    fn damaged_progress_is_backed_up_quarantined_and_cleared_without_validation() {
+        for (bytes, field) in [
+            ("not: a-progress-record\n", "document"),
+            ("{{{ broken", "document"),
+        ] {
+            let root = crate::test_tempdir();
+            let store = ProgressStore::open(root.path(), None).unwrap();
+            let path = root.path().join(&store.relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, bytes).unwrap();
+            let snapshot = store.load().unwrap();
+            assert!(snapshot.progress.is_none());
+            let item = &snapshot.quarantined[0];
+            assert_eq!(item.field, field);
+            assert_eq!(item.path, ".hive/config/setup-progress/user.yml");
+            assert!(item.backup.starts_with("hive-backups/"), "{}", item.backup);
+            assert!(item.moved_to.starts_with(".hive/quarantine/"));
+            assert_eq!(
+                fs::read_to_string(
+                    root.path()
+                        .join(&item.backup)
+                        .join("files/.hive/config/setup-progress/user.yml")
+                )
+                .unwrap(),
+                bytes
+            );
+            assert_eq!(
+                fs::read_to_string(root.path().join(&item.moved_to)).unwrap(),
+                bytes
+            );
+            assert!(!path.exists());
+
+            // Clear never validates: damaged bytes are backed up and removed.
+            fs::write(&path, bytes).unwrap();
+            let (backup, removed) = store.clear_unchecked().unwrap();
+            assert_eq!(removed, vec![".hive/config/setup-progress/user.yml"]);
+            let backup = backup.unwrap();
+            assert_eq!(
+                fs::read_to_string(
+                    root.path()
+                        .join(backup)
+                        .join("files/.hive/config/setup-progress/user.yml")
+                )
+                .unwrap(),
+                bytes
+            );
+            assert!(!path.exists());
+            assert_eq!(store.clear_unchecked().unwrap(), (None, Vec::new()));
+        }
+    }
+
+    #[test]
+    fn a_progress_record_from_another_scope_names_the_mismatched_field() {
+        let root = crate::test_tempdir();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        save_answer(&store, json!({"interface_language":"ko"}));
+        let path = root.path().join(&store.relative);
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(
+            &path,
+            text.replace("schema_version: 2\n", "schema_version: 9\n"),
+        )
+        .unwrap();
+        let snapshot = store.load().unwrap();
+        assert_eq!(snapshot.quarantined[0].field, "schema_version");
+        assert!(snapshot.progress.is_none());
     }
 
     #[test]
@@ -1154,9 +1406,11 @@ mod tests {
             .is_err());
         let path = root.path().join(&store.relative);
         fs::write(&path, "not: a-progress-record\n").unwrap();
-        assert!(store.load().is_err());
+        // Evidence is kept: a verified backup and the quarantined copy.
+        let snapshot = store.load().unwrap();
+        assert!(snapshot.progress.is_none());
         assert_eq!(
-            fs::read_to_string(path).unwrap(),
+            fs::read_to_string(root.path().join(&snapshot.quarantined[0].moved_to)).unwrap(),
             "not: a-progress-record\n"
         );
     }
