@@ -9,7 +9,7 @@ summary: "선언된 프로젝트 갱신 source range와 exact full 기준본·ma
 tags: [migration, project-upgrade, regression, release]
 aliases: ["과거 기준본 정합성"]
 sources:
-  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:066df3f27383b73e510c257ff576f3eedb06a79927ae7607f55774d4c12c99c9"
+  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:b6f5a61095ced432586a42ba0125a56da7ebd57516c30f892e626abb6edddc8e"
   - "repo:crates/hive-cli/tests/historical_project_upgrade.rs#sha256:f8096590a888502df3e3dd588b0ed869184392488e04988b8374a6e814f8d7be"
   - "repo:crates/hive-render/src/lib.rs#sha256:bdc99485c0ed38d9002b6574c02d9f40e5e795102500de9b51c47961c9d58461"
   - "repo:docs/archive/plans/releases/0.9.5/release-0.9.5-stable-publication.md#sha256:70ed823701fa0ae8be728d97b8705846f0eaa50e6e8758425d439bfee4d1334c"
