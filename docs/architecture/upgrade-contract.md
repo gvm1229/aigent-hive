@@ -19,7 +19,7 @@
 - 뜻 주의: "갱신이 Hive 기록을 고치지 않음"이 아님. 기록 변환과 구조 변경(예: 0.17.0의 `.hive/project.toml`·`project.lock`)은 같은 `hive update` 실행 안에서 새 프로그램이 반드시 끝냄(U2)
 - 이유: 갱신 단계가 상태를 읽으면, 상태가 망가졌을 때 그 상태를 고칠 새 프로그램도 못 받는 막다른 길. 0.15.2 macOS 사용자 사례
 - 허용: 사용자 루트 위치 찾기, 네트워크·설치 주인 판단, 언어 같은 표시 선택(읽기 실패 시 기본값)
-- 강제: 정적 검사 `scripts/check-update-first.py`. 넘김 전 함수(`update_activation::run`에서 넘김까지)가 부를 수 있는 모듈 허용 목록을 두고, `user_setup`·`progress_store`·`user_install` 상태 읽기 함수가 호출 그래프에 나오면 실패. 적합성 시험 `tests/conformance/contracts/test_upgrade_contract.py::test_update_reaches_handoff_with_broken_state`: 망가진 진행 기록·설정·거래 기록을 심어도 넘김까지 도달
+- 강제: 정적 검사 `scripts/check-update-first.py`. 넘김 전 함수(`update_activation::run`에서 넘김까지)가 부를 수 있는 모듈 허용 목록을 두고, `user_setup`·`progress_store`·`user_install` 상태 읽기 함수가 호출 그래프에 나오면 실패. 적합성 시험 `tests/conformance/contracts/test_upgrade_contract.py::test_update_reaches_handoff_with_broken_state`: 망가진 진행 기록·설정·거래 기록을 심어도 넘김까지 도달. `test_upgrade_contract.py::test_update_continues_with_pending_direct_replacement`: 직접 설치 교체 기록이 남아 있고 옛 실행 파일이 아직 잠겨 있어도 갱신 계속, 정리는 나중 재시도
 
 ## U2 기록 변환은 새 프로그램이 같은 실행 안에서 끝까지
 
