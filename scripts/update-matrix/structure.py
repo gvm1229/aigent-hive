@@ -1,0 +1,117 @@
+"""What "only the 0.17.0 structure remains" means for the update matrix (upgrade contract U2).
+
+Project paths come from the product itself: every old settings file listed in
+crates/hive-core/src/project_store.rs `STORED` must be gone after the update, and
+`.hive/project.toml` plus `.hive/project.lock` must exist. The user root must carry the
+first-run migration marker (OV170-089 3.2). When the OV170-088 state registry
+(crates/hive-core/src/state_registry.rs) lands, add its legacy entries to LEGACY_USER_PATHS.
+"""
+
+from __future__ import annotations
+
+import re
+import tomllib
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+PROJECT_STORE = ROOT / "crates/hive-core/src/project_store.rs"
+SETTINGS = ".hive/project.toml"
+LOCK = ".hive/project.lock"
+REGISTRY = ".hive/config/projects.yml"
+# Pre-0.14 user setup progress location; 0.14.0 moved it under setup-progress/.
+LEGACY_USER_PATHS = (".hive/config/user-setup-progress.yml",)
+
+
+def stored_paths(source: str | None = None) -> list[str]:
+    """Old project settings paths from the `STORED` table, in source order."""
+    text = PROJECT_STORE.read_text(encoding="utf-8") if source is None else source
+    table = text.split("pub const STORED", 1)
+    if len(table) != 2:
+        raise ValueError("project_store.rs has no STORED table")
+    body = table[1].split("];", 1)[0]
+    paths = re.findall(r'path:\s*"([^"]+)"', body)
+    if not paths:
+        raise ValueError("STORED table lists no path")
+    return paths
+
+
+def migration_marker(product_version: str) -> str:
+    return f".hive/migrations/{product_version}.done"
+
+
+def project_violations(project: Path, legacy: list[str] | None = None) -> list[str]:
+    found = [f"old settings file remains: {p}" for p in (legacy or stored_paths()) if (project / p).exists()]
+    found += [f"missing 0.17.0 file: {p}" for p in (SETTINGS, LOCK) if not (project / p).is_file()]
+    return found
+
+
+def user_violations(user_root: Path, product_version: str) -> list[str]:
+    found = [f"old user file remains: {p}" for p in LEGACY_USER_PATHS if (user_root / p).exists()]
+    if not (user_root / migration_marker(product_version)).is_file():
+        found.append(f"missing first-run migration marker: {migration_marker(product_version)}")
+    return found
+
+
+def registered_projects(user_root: Path) -> list[Path]:
+    path = user_root / REGISTRY
+    if not path.is_file():
+        return []
+    document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return [Path(entry["root"]) for entry in document.get("projects", []) if isinstance(entry, dict) and entry.get("root")]
+
+
+def violations(user_root: Path, product_version: str) -> dict[str, list[str]]:
+    """Every old-structure finding for the user root and each registered project."""
+    result = {"user-root": user_violations(user_root, product_version)}
+    legacy = stored_paths()
+    for project in registered_projects(user_root):
+        result[str(project)] = project_violations(project, legacy) if project.is_dir() else ["registered project folder is missing"]
+    return {key: value for key, value in result.items() if value}
+
+
+ENTRY = re.compile(r'name:\s*"([^"]+)",\s*path:\s*"([^"]+)",\s*home:\s*Home::(\w+),\s*protection:\s*"([^"]+)"')
+
+
+def stored_entries(source: str | None = None) -> list[tuple[str, str, str, str]]:
+    """(name, old path, home, protection) for each `STORED` entry."""
+    text = PROJECT_STORE.read_text(encoding="utf-8") if source is None else source
+    return ENTRY.findall(text.split("pub const STORED", 1)[-1].split("];", 1)[0])
+
+
+def user_answer_paths(source: str | None = None) -> list[str]:
+    """Moved settings that hold the user's own answers; their bytes must survive unchanged.
+    Consent lists and Hive-generated records may be rewritten by a migration."""
+    return [path for _, path, _, protection in stored_entries(source) if protection == "user-answer-protected"]
+
+
+def stored_contents(project: Path) -> dict[str, str]:
+    """Old path to stored text from project.toml sections and project.lock entries."""
+    contents: dict[str, str] = {}
+    settings = project / SETTINGS
+    if settings.is_file():
+        table = tomllib.loads(settings.read_text(encoding="utf-8"))
+        names = {name: path for name, path, _, _ in stored_entries()}
+        for name, section in (table.get("sections") or {}).items():
+            if isinstance(section, dict) and isinstance(section.get("content"), str) and name in names:
+                contents[names[name]] = section["content"]
+    lock = project / LOCK
+    if lock.is_file():
+        for entry in tomllib.loads(lock.read_text(encoding="utf-8")).get("stored", []):
+            contents[entry["path"]] = entry["content"]
+    return contents
+
+
+def moved_settings_differences(before: dict[str, bytes], project: Path, *, normalize_newlines: bool) -> list[str]:
+    """Old settings bytes captured before the update that are not carried unchanged."""
+    after = stored_contents(project)
+    differences = []
+    for path, data in before.items():
+        expected = data.decode("utf-8")
+        actual = after.get(path)
+        if normalize_newlines and actual is not None:
+            expected, actual = expected.replace("\r\n", "\n"), actual.replace("\r\n", "\n")
+        if actual != expected:
+            differences.append(path)
+    return differences
