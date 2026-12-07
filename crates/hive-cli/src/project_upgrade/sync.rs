@@ -377,6 +377,12 @@ pub(crate) fn file_states(
         .collect()
 }
 
+/// U3 corpus: the `schema_version` of a `project.lock` this Hive reads.
+#[cfg(test)]
+pub(super) fn lock_schema_version(text: &str) -> Result<u32, String> {
+    parse_lock(text).map(|lock| lock.schema_version)
+}
+
 fn parse_lock(text: &str) -> Result<Lock, String> {
     let lock: Lock = toml::from_str(text).map_err(|error| error.message().to_owned())?;
     if lock.schema_version != 1 || version(&lock.hive_version).is_none() {
@@ -737,7 +743,7 @@ pub(super) fn sync(target: &Path) -> Result<ProjectResult, UpdateError> {
 
 /// `sync` as the given running package; tests use it to act as another package of this product.
 pub(super) fn sync_as(target: &Path, to_package: &str) -> Result<ProjectResult, UpdateError> {
-    sync_with(target, to_package, None)
+    sync_with(target, to_package, None, false)
 }
 
 /// What the first-run migration did with one registered project (OV170-089 U2).
@@ -749,29 +755,35 @@ pub(crate) enum FirstRun {
     Current,
     /// Moved to this Hive's structure after a backup.
     Migrated,
-    /// Still on an older structure; the reason and the command that continues.
-    Remaining { reason: String, next: String },
+    /// Rebuilt as a fresh structure after a backup, the user's bytes kept (0.8.0–0.9.4 shapes).
+    Rebuilt,
+    /// A merge, rebase or cherry-pick is in progress: nothing touched. The next Hive run after
+    /// it finishes converts the project without asking anything.
+    WaitsForMerge,
+    /// Conversion failed after the backup; the reason. The next run tries again.
+    Failed { reason: String },
 }
 
 /// OV170-089 U2: move one registered project to this Hive's structure.
 ///
-/// The project is backed up under `backup_root` first. A project without `project.toml` gets
-/// this Hive's range (the 2026-12-08 decision: an update leaves no old structure behind), and
-/// the same sync a session start runs does the rest. Every safety stop of that sync still
-/// holds: uncommitted Hive edits, a merge in progress and protected changes that need the
-/// user's approval leave the project as it was and are reported.
-pub(crate) fn first_run(target: &Path, backup_root: &Path) -> FirstRun {
-    let next = format!(
-        "hive project upgrade --target {} --dry-run",
-        target.display()
-    );
-    let remaining = |reason: String| FirstRun::Remaining {
-        reason,
-        next: next.clone(),
-    };
+/// Rules (reviewer decision a, 2026-12-08): always back up first, convert silently, leave no
+/// old structure. A project without `project.toml` gets this Hive's range. Uncommitted Hive
+/// edits and changed protected answer or approval files never stop the conversion: edits are
+/// carried into the new files and protected bytes stay exactly as they are. Only a merge,
+/// rebase or cherry-pick in progress waits. A project the ordinary sync cannot move (no base
+/// ledger, an unreadable or unauthenticated old base) is rebuilt from the backup.
+pub(crate) fn first_run(target: &Path, user_root: &Path, backup_root: &Path) -> FirstRun {
     if !has_hive(target) {
         return FirstRun::NotHive;
     }
+    if merge_in_progress(target) {
+        return FirstRun::WaitsForMerge;
+    }
+    let Some(global) = version(env!("CARGO_PKG_VERSION")) else {
+        return FirstRun::Failed {
+            reason: "product version is invalid".to_owned(),
+        };
+    };
     let inspected = (|| {
         let dir = open_target_capability(target)?;
         let ledger = read_base_ledger(&dir, None)?;
@@ -780,35 +792,52 @@ pub(crate) fn first_run(target: &Path, backup_root: &Path) -> FirstRun {
             .filter(|text| !has_conflict_markers(text))
             .and_then(|text| parse_lock(&text).ok())
             .and_then(|lock| version(&lock.hive_version));
-        let old_files = STORED
-            .iter()
-            .any(|entry| std::fs::symlink_metadata(target.join(entry.path)).is_ok());
-        Ok::<_, UpdateError>((ledger, settings.is_some(), lock, old_files))
+        Ok::<_, UpdateError>((ledger, settings.is_some(), lock))
     })();
-    let (ledger, settings_present, lock_version, old_files) = match inspected {
-        Ok(found) => found,
-        Err(error) => return remaining(error.to_string()),
-    };
-    let Some(ledger) = ledger else {
-        return remaining("the project has no Hive base ledger".to_owned());
-    };
-    let Some(global) = version(env!("CARGO_PKG_VERSION")) else {
-        return remaining("product version is invalid".to_owned());
-    };
-    let recorded = version(&ledger.product_version)
-        .map(|ledger| lock_version.map_or(ledger, |lock| lock.max(ledger)));
+    let old_files = STORED
+        .iter()
+        .any(|entry| std::fs::symlink_metadata(target.join(entry.path)).is_ok());
+    let (ledger, settings_present, lock_version) = inspected.unwrap_or_default();
+    let recorded = ledger.as_ref().and_then(|ledger| {
+        version(&ledger.product_version)
+            .map(|ledger| lock_version.map_or(ledger, |lock| lock.max(ledger)))
+    });
     if settings_present && !old_files && recorded.is_some_and(|recorded| recorded >= global) {
         return FirstRun::Current;
     }
-    let managed: Vec<String> = ledger.files.iter().map(|file| file.path.clone()).collect();
-    if let Err(error) = back_up_project(target, &managed, backup_root) {
-        return remaining(format!("backup failed, nothing changed: {error}"));
+    let managed: Vec<String> = ledger.as_ref().map_or_else(Vec::new, |ledger| {
+        ledger.files.iter().map(|file| file.path.clone()).collect()
+    });
+    match back_up_project(target, &managed, backup_root) {
+        Ok(_) => {}
+        Err(error) => {
+            return FirstRun::Failed {
+                reason: format!("backup failed, nothing changed: {error}"),
+            }
+        }
     }
-    match sync_with(
+    if ledger.is_none() {
+        return rebuild(target, user_root, global);
+    }
+    let mut outcome = sync_with(
         target,
         env!("HIVE_PACKAGE_VERSION"),
         Some(Range::of(global)),
-    ) {
+        true,
+    );
+    if matches!(outcome, Err(UpdateError::RecoveryRequired(_))) {
+        // A journal left by an interrupted project upgrade: finish it, then convert.
+        let recovered = open_target_capability(target).and_then(|dir| super::recover(&dir));
+        if recovered.is_ok() {
+            outcome = sync_with(
+                target,
+                env!("HIVE_PACKAGE_VERSION"),
+                Some(Range::of(global)),
+                true,
+            );
+        }
+    }
+    match outcome {
         Ok(result)
             if matches!(
                 result.code,
@@ -817,20 +846,50 @@ pub(crate) fn first_run(target: &Path, backup_root: &Path) -> FirstRun {
         {
             FirstRun::Migrated
         }
-        Ok(result) => FirstRun::Remaining {
-            reason: format!("{}: {}", result.code, result.message),
-            next: result.next_action.unwrap_or(next),
+        Ok(result) if result.code == "hive.project-sync-skipped" => FirstRun::WaitsForMerge,
+        Ok(result) if result.code == "hive.project-sync-older-hive" => FirstRun::Current,
+        Ok(_) | Err(UpdateError::Verification(_) | UpdateError::Input(_)) => {
+            rebuild(target, user_root, global)
+        }
+        Err(error) => FirstRun::Failed {
+            reason: error.to_string(),
         },
-        Err(error) => remaining(error.to_string()),
     }
 }
 
-/// Copy the project's `.hive/` and its Hive-managed files, byte for byte, before any change.
+/// A merge, rebase, cherry-pick or revert in progress in the project's Git repository.
+fn merge_in_progress(target: &Path) -> bool {
+    git(target, &["rev-parse", "--absolute-git-dir"]).is_some_and(|git_dir| {
+        let git_dir = PathBuf::from(git_dir);
+        [
+            "rebase-merge",
+            "rebase-apply",
+            "MERGE_HEAD",
+            "CHERRY_PICK_HEAD",
+            "REVERT_HEAD",
+        ]
+        .iter()
+        .any(|marker| git_dir.join(marker).exists())
+    })
+}
+
+/// Top-level host files a project setup writes; backed up even without a base ledger.
+const HOST_FILES: [&str; 6] = [
+    "AGENTS.md",
+    "CLAUDE.md",
+    "GEMINI.md",
+    ".agents",
+    ".claude",
+    ".codex",
+];
+
+/// Copy the project's `.hive/`, its Hive-managed files and its host files, byte for byte,
+/// before any change. Returns the backup folder.
 fn back_up_project(
     target: &Path,
     managed: &[String],
     backup_root: &Path,
-) -> Result<(), std::io::Error> {
+) -> Result<PathBuf, std::io::Error> {
     let name = target.file_name().map_or_else(
         || "project".to_owned(),
         |name| name.to_string_lossy().into_owned(),
@@ -838,8 +897,9 @@ fn back_up_project(
     let digest = sha256_digest(target.to_string_lossy().as_bytes());
     let destination = backup_root.join(format!("{name}-{}", &digest["sha256:".len()..][..12]));
     copy_tree(&target.join(".hive"), &destination.join(".hive"))?;
-    for path in managed {
-        let relative = Path::new(path);
+    let extra = HOST_FILES.iter().map(|path| (*path).to_owned());
+    for path in managed.iter().cloned().chain(extra) {
+        let relative = Path::new(&path);
         if relative.is_absolute()
             || relative
                 .components()
@@ -849,12 +909,207 @@ fn back_up_project(
             continue;
         }
         let source = target.join(relative);
-        if std::fs::symlink_metadata(&source).is_ok_and(|meta| meta.is_file()) {
-            let copy = destination.join(relative);
+        let Ok(meta) = std::fs::symlink_metadata(&source) else {
+            continue;
+        };
+        let copy = destination.join(relative);
+        if meta.is_dir() {
+            copy_tree(&source, &copy)?;
+        } else if meta.is_file() {
             if let Some(parent) = copy.parent() {
                 std::fs::create_dir_all(parent)?;
             }
             std::fs::copy(&source, &copy)?;
+        }
+    }
+    Ok(destination)
+}
+
+/// OV170-089 (reviewer decision b): rebuild a project the ordinary sync cannot move.
+///
+/// 0.8.0–0.9.4 projects have no authenticated stable base, so no migration link exists. After
+/// the byte-for-byte backup this Hive renders a fresh project from the project's own saved
+/// answers in a disposable folder, then merges it in:
+/// - a file the old Hive wrote and nobody changed (its bytes match the old base ledger) takes
+///   the fresh bytes; a Hive file the old base listed that the fresh render no longer has is
+///   removed (the backup keeps it);
+/// - every other existing file is the user's: its bytes stay exactly as they are;
+/// - files only the fresh render has are added, and the fresh base ledger replaces the old one.
+///
+/// Then the first-run sync moves the settings into `project.toml` and `project.lock` and
+/// records the kept user bytes as local overrides.
+fn rebuild(target: &Path, user_root: &Path, global: (u64, u64, u64)) -> FirstRun {
+    match render_fresh(target, user_root).and_then(|stage| merge_fresh(target, stage.path())) {
+        Ok(()) => {}
+        Err(reason) => return FirstRun::Failed { reason },
+    }
+    match sync_with(
+        target,
+        env!("HIVE_PACKAGE_VERSION"),
+        Some(Range::of(global)),
+        true,
+    ) {
+        Ok(result) if result.code == "hive.project-sync-skipped" => FirstRun::WaitsForMerge,
+        Ok(result) if result.status == "success" => FirstRun::Rebuilt,
+        Ok(result) => FirstRun::Failed {
+            reason: format!("{}: {}", result.code, result.message),
+        },
+        Err(error) => FirstRun::Failed {
+            reason: error.to_string(),
+        },
+    }
+}
+
+const DEFAULT_USER_SETTINGS: &str = r"schema_version: 1
+interface_language: en
+wiki:
+  enabled: true
+  language: both
+profile:
+  contexts: []
+  description: Hive user
+persona:
+  id: balanced
+selected_hosts: [codex]
+skills:
+  mode: all
+usage_guard:
+  enabled: true
+  stop_remaining_percent: 20
+  codexbar_fallback_enabled: true
+  discord:
+    enabled: false
+";
+
+/// Minimal answers for a project whose saved answers this Hive cannot read (0.8.0 shapes).
+fn default_answers(target: &Path) -> String {
+    let name: String = target
+        .file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().to_lowercase())
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let name = name.trim_matches('-');
+    let name = if name.is_empty() { "project" } else { name };
+    format!(
+        "schema_version: 1\nproject_name: \"{name}\"\nproject_identity: \"{name}\"\n\
+         setup_mode: \"expedited\"\nproject_kind: \"general\"\nprimary_host: \"codex\"\n"
+    )
+}
+
+/// Render this Hive's project files into a disposable folder from the project's own answers.
+/// The render uses a disposable user root holding only a copy of the user's settings, so the
+/// disposable folder is never registered as a project.
+fn render_fresh(target: &Path, user_root: &Path) -> Result<tempfile::TempDir, String> {
+    let scratch = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let stage = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let settings = scratch.path().join(".hive/config");
+    std::fs::create_dir_all(&settings).map_err(|error| error.to_string())?;
+    // A user who never ran this Hive's user setup still converts: the disposable copy gets the
+    // smallest valid settings, and the real user folder stays untouched.
+    let user_settings = std::fs::read(user_root.join(".hive/config/user-setup.yml"))
+        .unwrap_or_else(|_| DEFAULT_USER_SETTINGS.as_bytes().to_vec());
+    std::fs::write(settings.join("user-setup.yml"), user_settings)
+        .map_err(|error| error.to_string())?;
+    let saved = std::fs::read(target.join(".hive/setup-answers.yml")).ok();
+    let mut attempts = Vec::new();
+    if let Some(saved) = saved {
+        attempts.push(saved);
+    }
+    attempts.push(default_answers(target).into_bytes());
+    let mut last = String::from("no answers");
+    for answers in attempts {
+        let file = scratch.path().join("answers.yml");
+        std::fs::write(&file, &answers).map_err(|error| error.to_string())?;
+        let arguments = crate::SetupArguments {
+            target: stage.path().to_path_buf(),
+            answers: file,
+            capabilities: None,
+            user_root: scratch.path().to_path_buf(),
+            mode: hive_render::SetupMode::Apply,
+            reconfigure_roles: std::collections::BTreeSet::new(),
+            input_channel: hive_core::preferences::PreferenceInput::AnswersFile,
+        };
+        match crate::user_setup::execute_project_file(&arguments) {
+            Ok(_) => return Ok(stage),
+            Err(error) => last = error.to_string(),
+        }
+        let _ = std::fs::remove_dir_all(stage.path());
+        std::fs::create_dir_all(stage.path()).map_err(|error| error.to_string())?;
+    }
+    Err(format!("fresh project render failed: {last}"))
+}
+
+fn relative_files(root: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let mut folders = vec![PathBuf::new()];
+    while let Some(folder) = folders.pop() {
+        let Ok(entries) = std::fs::read_dir(root.join(&folder)) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let relative = folder.join(entry.file_name());
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => folders.push(relative),
+                Ok(kind) if kind.is_file() => files.push(relative),
+                _ => {}
+            }
+        }
+    }
+    files
+}
+
+/// Old base ledger entries as (portable path, recorded digest); empty when unreadable.
+fn old_ledger_digests(target: &Path) -> std::collections::BTreeMap<String, String> {
+    std::fs::read(target.join(BASE_PATH))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|ledger| {
+            ledger["files"].as_array().map(|files| {
+                files
+                    .iter()
+                    .filter_map(|file| {
+                        Some((
+                            file["path"].as_str()?.to_owned(),
+                            file["content_digest"].as_str()?.to_owned(),
+                        ))
+                    })
+                    .collect()
+            })
+        })
+        .unwrap_or_default()
+}
+
+fn merge_fresh(target: &Path, stage: &Path) -> Result<(), String> {
+    let old = old_ledger_digests(target);
+    let untouched_hive_file = |portable: &str| {
+        old.get(portable).is_some_and(|digest| {
+            std::fs::read(target.join(portable)).is_ok_and(|bytes| &sha256_digest(&bytes) == digest)
+        })
+    };
+    let fresh: Vec<PathBuf> = relative_files(stage);
+    let fresh_set: std::collections::BTreeSet<String> = fresh
+        .iter()
+        .map(|path| path.to_string_lossy().replace('\\', "/"))
+        .collect();
+    for relative in &fresh {
+        let portable = relative.to_string_lossy().replace('\\', "/");
+        let destination = target.join(relative);
+        let exists = std::fs::symlink_metadata(&destination).is_ok();
+        let take_fresh = portable == BASE_PATH || !exists || untouched_hive_file(&portable);
+        if take_fresh {
+            if let Some(parent) = destination.parent() {
+                std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+            }
+            std::fs::copy(stage.join(relative), &destination)
+                .map_err(|error| format!("{portable}: {error}"))?;
+        }
+    }
+    // Hive files the old base listed, unchanged by anyone, that this Hive no longer writes.
+    for portable in old.keys() {
+        if !fresh_set.contains(portable) && untouched_hive_file(portable) {
+            std::fs::remove_file(target.join(portable))
+                .map_err(|error| format!("{portable}: {error}"))?;
         }
     }
     Ok(())
@@ -879,6 +1134,23 @@ fn copy_tree(source: &Path, destination: &Path) -> Result<(), std::io::Error> {
     Ok(())
 }
 
+/// OV170-089 (reviewer decision a): a path the review gate would stop on (a changed protected
+/// answer or approval file, or a user edit that overlaps an incoming change) keeps its current
+/// bytes exactly; everything around it converts. The backup already holds the same bytes.
+fn keep_user_bytes(dir: &Dir, plan: &mut super::UpgradePlan) -> Result<(), UpdateError> {
+    let needs = plan.review_needs();
+    for path in needs.protected.iter().chain(&needs.overlapping) {
+        let current = super::read_full_optional(dir, Path::new(path))?;
+        let incoming = plan.final_files.get(path).cloned().flatten();
+        if incoming != current {
+            plan.changed_paths.retain(|changed| changed != path);
+            plan.final_files.remove(path);
+            plan.expected_before.remove(path);
+        }
+    }
+    Ok(())
+}
+
 /// `sync_as`, with the range a project without `project.toml` takes (the first-run migration
 /// passes this Hive's range; a session start passes `None` and keeps the base's range).
 #[allow(clippy::too_many_lines)]
@@ -886,7 +1158,12 @@ fn sync_with(
     target: &Path,
     to_package: &str,
     range_when_missing: Option<Range>,
+    convert_anyway: bool,
 ) -> Result<ProjectResult, UpdateError> {
+    // OV170-089 (reviewer decision a): the first-run migration converts after its backup even
+    // with uncommitted Hive edits or changed protected files. Only a merge, rebase or
+    // cherry-pick in progress waits, because the tree is not the user's settled state.
+    let waits = |reason: &str| !convert_anyway || reason == "rebase-or-merge";
     let dir = open_target_capability(target)?;
     ensure_pinned_consumer_target(&dir)?;
     if read_bounded_optional(&dir, Path::new(JOURNAL_PATH), MAX_LEDGER_BYTES)?.is_some() {
@@ -900,7 +1177,7 @@ fn sync_with(
     let mut resolved = false;
     if conflicted {
         if let Some((chosen, managed)) = store::choose_conflicted_lock(&dir)? {
-            if let Some(reason) = skip_reason(target, &managed) {
+            if let Some(reason) = skip_reason(target, &managed).filter(|reason| waits(reason)) {
                 return Ok(result(
                     "hive.project-sync-skipped",
                     format!("project sync waits for a later session: {reason}"),
@@ -923,7 +1200,11 @@ fn sync_with(
     };
     let managed: Vec<String> = ledger.files.iter().map(|file| file.path.clone()).collect();
     // The lock just resolved from a conflict is this run's own change, already checked above.
-    if let Some(reason) = (!resolved).then(|| skip_reason(target, &managed)).flatten() {
+    if let Some(reason) = (!resolved)
+        .then(|| skip_reason(target, &managed))
+        .flatten()
+        .filter(|reason| waits(reason))
+    {
         return Ok(result(
             "hive.project-sync-skipped",
             format!("project sync waits for a later session: {reason}"),
@@ -1035,20 +1316,24 @@ fn sync_with(
         protected: protected.clone(),
         overlapping: Vec::new(),
     };
-    if let Some(review) = needs_review(&needs, &json!(classes), target, data) {
-        return Ok(review);
+    if !convert_anyway {
+        if let Some(review) = needs_review(&needs, &json!(classes), target, data) {
+            return Ok(review);
+        }
     }
     let mut changed = Vec::new();
     if gate(range, recorded, global_version) == Gate::Upgrade
         || package_changed
         || !unrecorded.is_empty()
     {
-        let plan = prepare_with_reviewed_skills(
+        let mut plan = prepare_with_reviewed_skills(
             &dir,
             &hive_render::skill_delivery::VerifiedPlugins::default(),
             None,
         )?;
-        if let Some(review) = gate_review(&plan, target, data) {
+        if convert_anyway {
+            keep_user_bytes(&dir, &mut plan)?;
+        } else if let Some(review) = gate_review(&plan, target, data) {
             return Ok(review);
         }
         if !plan.changed_paths.is_empty() {

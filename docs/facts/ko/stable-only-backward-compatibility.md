@@ -9,7 +9,7 @@ summary: "전체 출처 인증의 안정판 호환과0.14.0의 정확한 공개0
 tags: [compatibility, provenance, release, v0-12-0]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:24bd5ef215075d3876418559295da83f93172d2baac0b01ce6fe712624567cd8"
+  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:c72d75bf4d0e5295b0d5c10ec7769cbc02d382716b9f077bef283328335d028f"
   - "repo:crates/hive-render/src/lib.rs#sha256:fa47d8f3c0de333f8cfc43bf4552b61a9dd77966daf3962bdc8565c263ba59c8"
   - "repo:docs/decisions/ADR-0025-0.11.2-scope.md#sha256:958df30cdb8c19d4591eed2324587cd0cdb3fb90a30da8ef01daee015efc150e"
   - "repo:tests/results/acceptance-0.12.0-test.3.json#sha256:56a95cce7790c624305121943ac216f2651350f2b9325b8f61a24db566b89304"

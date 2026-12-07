@@ -487,6 +487,10 @@ Other notes:
   Git: `git checkout -- .hive/` returns the last committed state; ask the user before you
   discard anything.
 - An interrupted project upgrade: `hive project upgrade --target . --recover`.
+- The first-run migration keeps failing on one machine and blocks other work: set
+  `HIVE_FIRST_RUN_MIGRATION=off` for that one command to run it without the migration, then
+  report the migration line (it names the backup under `~/hive-backups/<date>/first-run-0.17.0/`).
+  Remove the setting afterwards; the next Hive run tries the migration again.
 - An interrupted user installation: `hive install --scope user --hosts <hosts> --recover`.
 - An interrupted uninstall: `hive uninstall --user-root <home> --resume <operation-id>`.
 
