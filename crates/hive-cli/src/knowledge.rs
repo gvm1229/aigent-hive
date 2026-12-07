@@ -7064,8 +7064,26 @@ mod tests {
         .expect("recheck")
         .data
         .expect("data");
-        assert_eq!(recheck["claims"][0]["claim_id"], font_a.claim_id.as_str());
         assert_ne!(recheck["report_items"], json!([]));
+        // Review 197: every claim a report item names is there, in ID order, so the kept side
+        // of a pair is visible and nothing marks which side the first review changes.
+        let listed = recheck["claims"]
+            .as_array()
+            .expect("claims")
+            .iter()
+            .map(|claim| claim["claim_id"].as_str().expect("id").to_owned())
+            .collect::<Vec<_>>();
+        let mut named = recheck["report_items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .flat_map(|item| item["claim_ids"].as_array().expect("ids").clone())
+            .map(|id| id.as_str().expect("id").to_owned())
+            .collect::<BTreeSet<_>>();
+        named.insert(font_a.claim_id.clone());
+        assert_eq!(listed, named.into_iter().collect::<Vec<_>>());
+        assert!(listed.len() >= 2, "both sides of the pair: {recheck}");
+        assert!(listed.contains(&font_a.claim_id));
         // The recheck input carries no conclusion of the first review.
         let mut seen = BTreeSet::new();
         json_keys(&recheck, &mut seen);

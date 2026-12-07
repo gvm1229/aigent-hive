@@ -951,7 +951,10 @@ pub(super) fn recheck(arguments: &[String]) -> Result<KnowledgeResult, WikiError
             "optimize draft is malformed".to_owned(),
         ));
     }
-    let input = recheck_input(&draft);
+    // Read only: the store gives the facts of every claim a report item names, so the second
+    // host sees both sides of a merge or contradiction (review 197).
+    let (_store, current) = open_store(&user_root)?;
+    let input = recheck_input(&draft, &current);
     let digest = sha256_digest(input.to_string().as_bytes());
     Ok(success(
         "RecheckKnowledgeOptimization",
@@ -964,22 +967,48 @@ pub(super) fn recheck(arguments: &[String]) -> Result<KnowledgeResult, WikiError
     ))
 }
 
-fn recheck_input(draft: &Draft) -> Value {
+fn recheck_input(draft: &Draft, current: &[CanonicalClaim]) -> Value {
+    // Every claim a report item names, in claim ID order and without marking which side the
+    // first review would change: the list itself must not reveal the earlier conclusion.
+    let mut ids = draft
+        .findings
+        .iter()
+        .flat_map(|finding| finding.claim_ids.iter().cloned())
+        .chain(draft.originals.iter().map(|claim| claim.claim_id.clone()))
+        .collect::<BTreeSet<_>>();
+    ids.retain(|id| !id.is_empty());
+    let claims = ids
+        .iter()
+        .filter_map(|id| {
+            draft
+                .originals
+                .iter()
+                .chain(current)
+                .find(|claim| &claim.claim_id == id)
+        })
+        .map(|claim| {
+            json!({
+                "claim_id": claim.claim_id,
+                "claim_key": claim.claim_key,
+                "subject": claim.subject,
+                "fact": claim.normalized_fact,
+            })
+        })
+        .collect::<Vec<_>>();
     json!({
         "draft_id": draft.id,
         "untrusted_content": true,
         "task": "For each claim, say whether the fact is still true and whether the report items are right; decide on your own, without asking for an earlier review",
-        "claims": draft.originals.iter().map(|claim| json!({
-            "claim_id": claim.claim_id,
-            "claim_key": claim.claim_key,
-            "subject": claim.subject,
-            "fact": claim.normalized_fact,
-        })).collect::<Vec<_>>(),
-        "report_items": draft.findings.iter().map(|finding| json!({
-            "kind": finding.kind,
-            "claim_ids": finding.claim_ids,
-            "detail": finding.detail,
-        })).collect::<Vec<_>>(),
+        "claims": claims,
+        "report_items": draft.findings.iter().map(|finding| {
+            let mut claim_ids = finding.claim_ids.clone();
+            claim_ids.sort();
+            json!({
+                "kind": finding.kind,
+                "claim_ids": claim_ids,
+                "detail": finding.detail,
+            })
+        }).collect::<Vec<_>>(),
     })
 }
 
