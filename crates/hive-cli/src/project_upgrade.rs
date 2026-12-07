@@ -48,6 +48,13 @@ mod store;
 mod sync;
 pub(crate) use reconfiguration::prepare as prepare_reconfiguration;
 pub(crate) use registry::registration as project_registration;
+pub(crate) use sync::{first_run as first_run_project, FirstRun as FirstRunProject};
+
+/// U3: whether a `project.toml` sample reads in this Hive (its `[hive] range`).
+#[cfg(test)]
+pub(crate) fn reads_project_settings(text: &str) -> Result<(), String> {
+    sync::parse_settings(text).map(|_| ())
+}
 use skill_merge::SkillMergeRequest;
 const CLAIMED_JOURNAL_LOCATOR_MARKER: &str = "; claimed journal retained at ";
 

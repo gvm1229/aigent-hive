@@ -9,9 +9,9 @@ summary: "0.9.5 직접 설치 갱신의 mode별 사용자 설치 action 검증�
 tags: [installation, migration, projection, update]
 aliases: ["갱신 뒤 투영 refresh"]
 sources:
-  - "repo:crates/hive-cli/src/update_activation.rs#sha256:550cb3fb71ad6f3e4060262bf2788fa6efbd675d054b84e4d0b3168f9816da95"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:d5933e9a335454a7683cf869ee96dac839f036f8baa1cfd8937abbb3800dee1c"
-  - "repo:crates/hive-cli/src/user_setup.rs#sha256:284eb62048baa4857dc57196a5a783c51400c34f4369900f0bb90d041487be9a"
+  - "repo:crates/hive-cli/src/update_activation.rs#sha256:6e102bbb6584b2dc1bcfeb16ab2c98c109dfa17fdba4b041c02e22c8344da988"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:883ac8d5c7758e0ef6e02a6431095a5ca3ca5321ec70c5620aa0278b80a12b91"
+  - "repo:crates/hive-cli/src/user_setup.rs#sha256:86c355b2dfb6724578c2a7bf8f3896e2bb5b4a3df14cf990e19330f3b671cfec"
   - "repo:docs/research/usage-upgrade-0.13.1.md#sha256:34eef7d725766ab1de07923d443623df1dd10b4e681950db813488249db2ace4"
   - "repo:scripts/accept-public-hive.py#sha256:b951e079d0974d4bf2a80e37337f2acf95d03e2e42a4bc428dd9fbde89a538a3"
 links: [interactive-binary-update, multi-host-user-install, projection-upgrade-purge]

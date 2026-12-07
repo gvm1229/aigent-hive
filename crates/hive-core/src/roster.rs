@@ -91,6 +91,10 @@ pub struct Role {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Roster {
+    /// U3: `1` from 0.17.0. A roster without it is the unversioned format before 0.17.0 and
+    /// reads the same way; people may add it, and Hive never needs it to read the file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema_version: Option<u32>,
     pub workspace: Workspace,
     pub providers: BTreeMap<String, Provider>,
     pub roles: BTreeMap<String, Role>,
