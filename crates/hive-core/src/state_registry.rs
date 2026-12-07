@@ -123,6 +123,11 @@ pub const STATE_REGISTRY: &[StateEntry] = &[
     ),
     derived(".hive/config/update-state.json", StartEmpty, "update state"),
     derived(
+        ".hive/config/user-active-skills.yml",
+        Recompute,
+        "active Skill list",
+    ),
+    derived(
         ".hive/config/setup-apply.lock",
         StartEmpty,
         "setup apply lock",
