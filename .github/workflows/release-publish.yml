@@ -425,6 +425,12 @@ jobs:
             --channel test \
             --registry-latest-file "$RUNNER_TEMP/latest-before.tsv" \
             --output json
+      - name: Check npm registry metadata against the update client limit
+        # Every installed Hive reads this document and stops at 1 MiB (OV170-089 3.6).
+        run: |
+          python3 scripts/check-npm-metadata.py \
+            --incoming-tarball "dist/aigent-hive-$PACKAGE_VERSION.tgz" \
+            --output json
       - name: Publish npm package family through trusted publishing
         env:
           NPM_TAG: ${{ steps.contract.outputs.npm_tag }}
