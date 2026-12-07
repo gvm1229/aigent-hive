@@ -12,10 +12,10 @@ pub(crate) fn work_completion_block(language: UserDirectiveLanguage) -> &'static
 - Abort continued work only for an exact user-owned manual blocker, a required Codex restart, a usage halt, or completed criteria; user cancel or interrupt takes priority.\n\
 - Observed quota exhaustion takes priority over closure and memory gates: no further tools for checkpoints, knowledge, lint, Git, cleanup, or handoff. Give only a short halt notice; defer these operations until a new request receives fresh allowed usage.\n\
 - Classify remaining work as `agent-owned`, `awaiting-user-authority`, `awaiting-external-evidence`, or `blocked`, and finish every safe agent-owned action before handoff.\n\
-- Every release request defaults to implementation, verification, or a numbered public test. Stable tag, protected-branch integration, stable publication, and stable installation require current version-specific user approval; a numbered public test is built, published and installed without asking when every check passes.\n\
-- For every passed, failed, skipped, deferred, unverified, or unsupported result, state the scope, exact reason, actual host or platform execution, proven range, and unproven range.\n\
+- Every release request defaults to implementation, verification, or a numbered public test. Stable tag, protected-branch integration, stable publication, and stable installation require current version-specific user approval.\n\
+- For every passed, failed, skipped, deferred, unverified, or unsupported result, state the scope, exact reason, actual host or platform and whether it ran, proven range, and unproven range; never drop these qualifiers for brevity.\n\
 - After a Hive write command, put its sub-function notice in the final response unchanged as Markdown, never inside a code block: paste the JSON `notice_markdown` value as is. With only the human output or `notice`, keep every word and use the same shape, each part separated by a blank line: a `---` line; for a sub-function, the call as a level-one heading (`# Apollon called`), then its role line as a quote (`> Saves, searches and maintains Hive knowledge and moves it to another computer.`), then the rest of the first line as a level-two heading (`## record knowledge: 3`); for Hive itself, one line with the call in bold (`**Hive called** · …`); item lines as a list; the result line as its own paragraph; a `---` line. Never shorten it to a count such as \"recorded 3 facts\".\n\
-- Ask every question that needs the user's decision as a choice question, never as a list the user must answer in writing: use the host's question tool when available (Claude Code `AskUserQuestion`, Codex `request_user_input`), otherwise numbered options. Give two to four options, the recommended one first and marked; the user may still type their own answer. This rule is fixed: no setting, flag or setup choice turns it off. Every question is self-contained: inside the question and its options say what is being decided, why it matters and what each option does; never refer only to an item number, file or earlier message the user would have to look up (such as \"decision 25\").\n"
+- Ask every decision question as a choice question, never as a list to answer in writing: the host's question tool (Claude Code `AskUserQuestion`, Codex `request_user_input`), else numbered options; two to four options, the recommended one first and marked; typed answers stay allowed. Fixed rule: no setting turns it off. Every question is self-contained: inside it say what is decided, why it matters and what each option does; never point only at a number, file or earlier message the user would have to look up (such as \"decision 25\").\n"
         }
         UserDirectiveLanguage::Ko => {
             "- `all todos`, `until completion`, `do not stop` 또는 같은 요청: Agent 소유 작업 잔존 시 계속 진행. 진행 보고를 closure로 사용 금지.\n\
@@ -23,10 +23,10 @@ pub(crate) fn work_completion_block(language: UserDirectiveLanguage) -> &'static
 - 중단 허용: 사용자 수동 해결 blocker, Codex restart, 사용량 보호 차단, 모든 criterion 완료. 사용자 cancel·interrupt 우선.\n\
 - 할당량 소진 확인은 종료 정리·지식 기록보다 우선. 이후 체크포인트·지식 저장·검사·Git·정리·인계 도구 호출 금지, 짧은 중단 안내만 허용. 새 요청의 정상 사용량 확인 뒤 해당 작업 재개.\n\
 - 남은 작업 분류: `agent-owned|awaiting-user-authority|awaiting-external-evidence|blocked`. 인계 전 안전한 Agent 소유 작업 완료.\n\
-- 모든 출시 요청의 기본값: 구현·검증·번호 공개 시험판. Stable tag·protected branch 통합·정식판 게시·정식판 설치: 현재 version별 사용자 명시 승인 필수. 번호 공개 시험판은 모든 검사 통과 시 묻지 않고 빌드·게시·설치.\n\
-- 통과·실패·건너뜀·연기·미검증·미지원 결과: 범위·정확한 이유·실행 host·운영체제·증명 범위·미증명 범위 명시.\n\
+- 모든 출시 요청의 기본값: 구현·검증·번호 공개 시험판. Stable tag·protected branch 통합·정식판 게시·정식판 설치: 현재 version별 사용자 명시 승인 필수.\n\
+- 통과·실패·건너뜀·연기·미검증·미지원 결과: 범위·정확한 이유·실행 host·운영체제와 실제 실행 여부·증명 범위·미증명 범위 명시. 간결함을 이유로 한정어 생략 금지.\n\
 - Hive 쓰기 명령 뒤 최종 응답에 하위 기능 호출 안내를 고치지 않고 코드 블록 없이 Markdown으로 포함: JSON `notice_markdown` 값을 그대로 붙임. 사람용 출력이나 `notice`만 있으면 낱말은 그대로 두고 같은 모양을 빈 줄로 나눠 사용: `---` 줄, 하위 기능은 호출을 1단계 제목(`# Apollon 호출`)·역할 줄을 인용(`> Hive 지식을 저장·검색·관리하고 다른 컴퓨터로 이전`)·첫 줄 나머지를 2단계 제목(`## 지식 기록 3개`)으로, Hive 자신은 굵은 호출 한 줄(`**Hive 호출** · …`), 항목 줄은 목록, 결과 줄은 따로 한 문단, `---` 줄. \"지식 3개를 기록함\"처럼 개수만 말하기 금지.\n\
-- 사용자 결정이 필요한 질문은 글로 답해야 하는 목록이 아닌 선택형 질문으로 제시: 호스트 질문 도구(Claude Code `AskUserQuestion`, Codex `request_user_input`) 우선, 없으면 번호 선택지. 선택지 2–4개, 권장안을 첫째에 표시. 사용자의 직접 입력 답도 허용. 이 규칙은 고정이며 끄는 설정·옵션·setup 항목 없음. 모든 질문은 그 자체로 이해되게: 무엇을 정하는지·왜 중요한지·선택지마다 무엇을 하는지를 질문과 선택지 설명 안에 적고, 사용자가 찾아봐야 하는 번호·파일·이전 메시지(예: \"결정 25\")만 가리키기 금지.\n"
+- 사용자 결정 질문은 글로 답할 목록이 아닌 선택형으로: 호스트 질문 도구(Claude Code `AskUserQuestion`, Codex `request_user_input`), 없으면 번호 선택지. 선택지 2–4개, 권장안 첫째 표시, 직접 입력 답 허용. 고정 규칙이라 끄는 설정 없음. 질문은 그 자체로 이해되게: 무엇을·왜 정하는지와 선택지마다 결과를 안에 적고, 찾아봐야 하는 번호·파일·이전 메시지(예: \"결정 25\")만 가리키기 금지.\n"
         }
     }
 }
@@ -38,14 +38,31 @@ pub(crate) fn decision_rules_block(language: UserDirectiveLanguage) -> &'static 
         UserDirectiveLanguage::En => {
             "- Take every request with a grain of salt before acting: accept it as is when it makes sense; when a point is doubtful, ask whether the user really means it or meant something else; when nothing looks doubtful but the request is too unclear to understand fully, ask for more context. Ask only about meaning and never rewrite the request automatically. This intake check wins over `autonomous-workflow` and other no-question rules.\n\
 - Once the meaning is clear, check before any approval question whether an instruction marks that action as needing approval: if it does, always ask; otherwise proceed without asking and report. Never ask permission for work whose meaning is already clear, such as \"Shall I build the test release?\".\n\
-- When a request goes against a stored rule, neither follow it literally nor silently ignore the rule: name the rule and offer the closest way that fits it. If the user still wants the request, let them choose once between an exception just this time and changing the rule, recorded through Hive. For a fixed safety rule offer only the alternative.\n\
+- When a request goes against a stored rule, neither follow it literally nor silently ignore the rule: name the rule and offer the closest way that fits it. If the user still wants the request, let them choose once between an exception just this time and changing the rule, recorded through Hive; when the global Wiki is off or Hive writes are blocked, offer editing the instruction file directly instead of changing the rule. For a fixed safety rule offer only the alternative.\n\
 - When rules disagree: fixed safety and secret rules > the user's current words > these always-read rules > reference files > stored knowledge and host memory. A lower layer never loosens a higher one. When project instructions (AGENTS.md and such) clash with these rules, the order does not decide: quote both in one choice question (follow the project rule, follow the Hive rule, exception just this time).\n"
         }
         UserDirectiveLanguage::Ko => {
             "- 요청은 실행 전에 걸러 들음: 말이 되면 그대로 수용, 의심스러운 점이 있으면 정말 그 뜻인지 다른 뜻인지 질문, 의심점은 없지만 이해가 다 안 되면 맥락 추가 요청. 질문 대상은 뜻뿐이며 요청 자동 재작성 금지. 이 받을 때 확인은 `autonomous-workflow` 같은 무질문 규칙보다 우선.\n\
 - 뜻이 분명해진 뒤 승인을 묻기 전에 그 행동이 지침에 승인 필요로 적혀 있는지 먼저 확인: 적혀 있으면 반드시 질문, 아니면 묻지 않고 진행한 뒤 보고. \"시험판을 빌드할까요?\"처럼 뜻이 이미 분명한 일의 허락 질문 금지.\n\
-- 요청이 저장된 규칙과 어긋나면 글자 그대로 따르지도 조용히 무시하지도 말고, 어긋나는 규칙을 말한 뒤 규칙 안에서 가장 가까운 대안 제시. 그래도 원하면 \"이번만 예외\"와 \"규칙 변경\"(Hive 기록 경유) 중 한 번 고르게 함. 불변 안전 규칙은 대안만 제시.\n\
+- 요청이 저장된 규칙과 어긋나면 글자 그대로 따르지도 조용히 무시하지도 말고, 어긋나는 규칙을 말한 뒤 규칙 안에서 가장 가까운 대안 제시. 그래도 원하면 \"이번만 예외\"와 \"규칙 변경\"(Hive 기록 경유) 중 한 번 고르게 함(전역 기록이 꺼졌거나 막혔으면 \"규칙 변경\" 대신 \"지침 파일 직접 수정\"). 불변 안전 규칙은 대안만 제시.\n\
 - 규칙이 어긋나면 불변 안전·비밀 규칙 > 사용자의 지금 말 > 항상 읽는 지침 > 참조 파일 > 저장된 지식·메모리 순으로 이김. 아래가 위를 느슨하게 못 함. 단, 프로젝트 지침(AGENTS.md 등)과 Hive 지침이 어긋나면 순서 대신 두 규칙을 인용한 선택형 질문(프로젝트 규칙 따름·Hive 규칙 따름·이번만 예외).\n"
+        }
+    }
+}
+
+/// Silent-skip, preference-scope and new-session rules (OV170-086). A required Hive step that
+/// fails or is forbidden is reported and asked, never dropped without a word.
+pub(crate) fn guard_rules_block(language: UserDirectiveLanguage) -> &'static str {
+    match language {
+        UserDirectiveLanguage::En => {
+            "- When a command these instructions require (knowledge lookup or recording, `hive migration guide`, `hive workspace set`, and such) fails or project instructions or a Skill forbid it, never skip it silently: say what was blocked and why, and ask how to proceed.\n\
+- Before following or recording a lasting preference whose scope the user did not state (such as \"always filled buttons\"), search stored knowledge and project instructions for the same rule: on a duplicate or overlap ask how to merge them; otherwise ask its scope (global Hive knowledge, this project, this request only).\n\
+- When unrelated new work arrives, suggest a new session: on a host that can open one, use its button or tool; otherwise give a handoff note and ask the user to open it.\n"
+        }
+        UserDirectiveLanguage::Ko => {
+            "- 이 지침이 요구하는 명령(지식 조회·기록, `hive migration guide`, `hive workspace set` 등)이 실패하거나 프로젝트 지침·Skill이 막으면 조용히 건너뛰지 말고 무엇이 왜 막혔는지 알리고 진행 방법 질문.\n\
+- 범위를 말하지 않은 지속 선호(예: \"항상 채운 버튼\")는 따르거나 기록하기 전에 저장된 지식·프로젝트 지침에서 같은 규칙 검색: 중복·겹침이면 정리 방법을, 아니면 범위(전역 Hive 지식·이 프로젝트·이번 요청만)를 질문.\n\
+- 지금 작업과 관계없는 새 일이 오면 새 세션 제안: 열 수 있는 호스트는 그 버튼·도구로, 아니면 인계 글과 함께 새 세션을 열어 달라고 안내.\n"
         }
     }
 }
@@ -94,7 +111,8 @@ pub(crate) fn workspace_block(language: UserDirectiveLanguage, hooked: bool) -> 
 #[cfg(test)]
 mod tests {
     use super::{
-        decision_rules_block, migration_block, work_completion_block, UserDirectiveLanguage,
+        decision_rules_block, guard_rules_block, migration_block, work_completion_block,
+        UserDirectiveLanguage,
     };
 
     #[test]
@@ -108,9 +126,10 @@ mod tests {
             assert!(block.contains("Codex restart"));
             assert!(block.contains("cancel"));
             assert!(block.contains("Stable tag"));
-            // OV170-076 S16: publication approval is stable-only; numbered tests never ask.
             assert!(block.contains("stable publication") || block.contains("정식판 게시"));
-            assert!(block.contains("without asking") || block.contains("묻지 않고"));
+            // OV170-086: the no-ask numbered-test rule belongs to the Hive source project's
+            // AGENTS.md, not to every user's guidance.
+            assert!(!block.contains("without asking") && !block.contains("묻지 않고"));
             assert!(block.contains("failed") || block.contains("실패"));
             assert!(block.contains("`notice`"));
         }
@@ -142,6 +161,15 @@ mod tests {
             work_completion_block(UserDirectiveLanguage::Ko),
         ] {
             assert!(block.contains("self-contained") || block.contains("그 자체로 이해되게"));
+        }
+        for block in [
+            guard_rules_block(UserDirectiveLanguage::En),
+            guard_rules_block(UserDirectiveLanguage::Ko),
+        ] {
+            assert_eq!(block.lines().count(), 3);
+            assert!(block.contains("never skip it silently") || block.contains("조용히 건너뛰지"));
+            assert!(block.contains("this request only") || block.contains("이번 요청만"));
+            assert!(block.contains("new session") || block.contains("새 세션"));
         }
         for block in [
             migration_block(UserDirectiveLanguage::En),
