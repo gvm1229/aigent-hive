@@ -50,6 +50,6 @@
   },
   "claude_session": {
     "result": "unverified",
-    "note": "Not checked before publication: a new Claude Code session cannot be opened from this agent session; the parent session re-checks Skills and hooks after installing test.14 on this PC."
+    "reason": "Not checked before publication: a new Claude Code session cannot be opened from this agent session; the parent session re-checks Skills and hooks after installing test.14 on this PC."
   }
 }
