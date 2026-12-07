@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""Plan the OV170-089 update matrix: old stable versions, bundles, tiers, and runs per job.
+
+Pure planning only. A job is one (operating system, old version) pair; inside a job the cell
+driver (`run_cell.py`) runs every planned (path, install kind, state) in its own temporary
+user root. The design is docs/research/overhaul/OV170-089.md section 5 and the how-to is
+docs/architecture/update-matrix.md.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+FALLBACK = HERE / "stable-versions.json"
+TARGET_PRODUCT = "0.17.0"
+STABLE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
+NUMBERED_TEST = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-test\.[1-9][0-9]*$")
+
+SCOPES = ("pr", "nightly", "test-release", "stable-full")
+REGISTRIES = ("public-test", "verdaccio")
+RUNNERS = {"linux": "ubuntu-24.04", "windows": "windows-latest", "macos": "macos-15"}
+PATHS = ("old-update", "agent-replay", "rescue-npx", "npm-first-run")
+INSTALLS = ("npm", "direct")
+CLEAN = "clean"
+STALE_STATES = (
+    "tampered-progress",
+    "completed-progress",
+    "crash-leftovers",
+    "host-lock",
+    "crlf-checkout",
+    "host-removed",
+)
+# One representative per bundle. C avoids 0.13.1 on purpose: 0.13.1 is the only C parent the
+# Windows bridge already proves, so another C parent exercises the silent self-finish.
+REPRESENTATIVES = {"A": "0.9.4", "B": "0.10.1", "C": "0.12.0", "D": "0.15.2"}
+# The PR tier applies the stale-state set to the newest stable only (OV170-089 5.4).
+STALE_PROBE = "0.16.1"
+# Old updaters accept `--channel` and `--confirm` from 0.9.5 (checked in git tags).
+FIRST_CHANNEL_VERSION = (0, 9, 5)
+
+
+def parse(version: str) -> tuple[int, int, int]:
+    match = STABLE.match(version) or NUMBERED_TEST.match(version)
+    if not match:
+        raise ValueError(f"not a stable or numbered test version: {version}")
+    return tuple(int(part) for part in match.groups())  # type: ignore[return-value]
+
+
+def stable_below(versions: list[str], target: str = TARGET_PRODUCT) -> list[str]:
+    """Stable X.Y.Z versions strictly older than the target, oldest first."""
+    ceiling = parse(target)
+    return sorted({v for v in versions if STABLE.match(v) and parse(v) < ceiling}, key=parse)
+
+
+def load_fallback() -> list[str]:
+    data = json.loads(FALLBACK.read_text(encoding="utf-8"))
+    return stable_below(data["versions"])
+
+
+def load_versions(source: str = "npm", runner=subprocess.run) -> tuple[list[str], str]:
+    """The old stable list from npm, or the checked-in fallback when npm is unavailable.
+
+    Returns (versions, origin). An npm list missing a fallback version is an error: npm never
+    loses a published version, so that means the wrong registry or package was queried."""
+    fallback = load_fallback()
+    if source == "fallback":
+        return fallback, "fallback"
+    npm = "npm.cmd" if os.name == "nt" else "npm"
+    try:
+        result = runner([npm, "view", "aigent-hive", "versions", "--json",
+                         "--registry", "https://registry.npmjs.org"],
+                        capture_output=True, text=True, timeout=60, check=False)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return fallback, f"fallback (npm unavailable: {error})"
+    if result.returncode != 0:
+        return fallback, f"fallback (npm exit {result.returncode})"
+    versions = stable_below(json.loads(result.stdout))
+    missing = sorted(set(fallback) - set(versions), key=parse)
+    if missing:
+        raise SystemExit(f"npm stable list lacks checked-in versions {missing}; wrong registry?")
+    return versions, "npm"
+
+
+def bundle(version: str) -> str:
+    """Updater bundle from OV170-089 section 1; T is a numbered test of the new line."""
+    if NUMBERED_TEST.match(version):
+        return "T"
+    v = parse(version)
+    if v <= (0, 9, 4):
+        return "A"
+    if v <= (0, 10, 1):
+        return "B"
+    if v <= (0, 13, 1):
+        return "C"
+    if v < parse(TARGET_PRODUCT):
+        return "D"
+    raise ValueError(f"{version} is not older than {TARGET_PRODUCT}")
+
+
+def supports_channel(version: str) -> bool:
+    return bundle(version) == "T" or parse(version) >= FIRST_CHANNEL_VERSION
+
+
+def expected_old_update_block(version: str, state: str) -> str | None:
+    """Why the old updater is designed to stop before download, if it is (OV170-089 4)."""
+    group = bundle(version)
+    if group == "A":
+        return "bundle A old updater refuses non-terminal use and has no handoff; rescue required"
+    if group == "D" and state == "tampered-progress":
+        return "bundle D reads the setup progress record before download; rescue required"
+    return None
+
+
+def provable(path: str, registry: str) -> bool:
+    """Old release binaries read https://registry.npmjs.org directly over bundled TLS roots
+    (update_discovery.rs REGISTRY_METADATA_URL, ureq + webpki-roots), so a local registry can
+    never reach them. Only paths whose package resolution goes through npm can use Verdaccio."""
+    return registry == "public-test" or path in {"rescue-npx", "npm-first-run"}
+
+
+def stale_path(registry: str) -> str:
+    return "old-update" if registry == "public-test" else "rescue-npx"
+
+
+def primary_path(registry: str) -> str:
+    return stale_path(registry)
+
+
+@dataclass(frozen=True)
+class Run:
+    path: str
+    install: str
+    state: str
+
+    @property
+    def id(self) -> str:
+        return f"{self.path}.{self.install}.{self.state}"
+
+
+def full_runs(registry: str, version: str) -> list[Run]:
+    paths = ["old-update", "rescue-npx"] if bundle(version) == "T" else ["old-update", "agent-replay", "rescue-npx"]
+    runs = [Run(path, install, CLEAN) for path in paths for install in INSTALLS]
+    runs.append(Run("npm-first-run", "npm", CLEAN))
+    if bundle(version) != "T":
+        runs += [Run(stale_path(registry), "npm", state) for state in STALE_STATES]
+    return runs
+
+
+def runs_for(scope: str, os_name: str, version: str, registry: str) -> list[Run]:
+    if scope not in SCOPES or registry not in REGISTRIES or os_name not in RUNNERS:
+        raise ValueError((scope, os_name, registry))
+    if scope == "pr":
+        if os_name != "linux":
+            return []
+        runs = []
+        if version in REPRESENTATIVES.values():
+            runs.append(Run(primary_path(registry), "npm", CLEAN))
+        if version == STALE_PROBE:
+            runs += [Run(stale_path(registry), "npm", state) for state in STALE_STATES]
+        return runs
+    if scope in {"nightly", "test-release"}:
+        if os_name == "linux" or version in REPRESENTATIVES.values() or bundle(version) == "T":
+            return full_runs(registry, version)
+        return []
+    return full_runs(registry, version)
+
+
+def jobs(scope: str, registry: str, versions: list[str], previous_test: str | None = None) -> list[dict]:
+    selected = list(versions)
+    if scope == "test-release":
+        if not previous_test or not NUMBERED_TEST.match(previous_test):
+            raise SystemExit("test-release scope needs --previous-test X.Y.Z-test.N")
+        selected.append(previous_test)
+    elif previous_test:
+        raise SystemExit("--previous-test applies only to the test-release scope")
+    result = []
+    for os_name, runner in RUNNERS.items():
+        for version in selected:
+            runs = runs_for(scope, os_name, version, registry)
+            if runs:
+                result.append({"os": os_name, "runner": runner, "version": version,
+                               "bundle": bundle(version), "runs": len(runs)})
+    return result
+
+
+def select(versions: list[str], override: str | None) -> list[str]:
+    if not override:
+        return versions
+    wanted = [part.strip() for part in override.split(",") if part.strip()]
+    unknown = [v for v in wanted if v not in versions]
+    if unknown:
+        raise SystemExit(f"unknown old stable versions: {unknown}")
+    return [v for v in versions if v in wanted]
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    plan = sub.add_parser("plan", help="GitHub matrix of jobs")
+    runs = sub.add_parser("runs", help="runs inside one job")
+    for each in (plan, runs):
+        each.add_argument("--scope", choices=SCOPES, required=True)
+        each.add_argument("--registry", choices=REGISTRIES, required=True)
+    plan.add_argument("--versions", help="comma list limiting the old stable versions")
+    plan.add_argument("--previous-test")
+    plan.add_argument("--version-source", choices=("npm", "fallback"), default="npm")
+    plan.add_argument("--github-output", type=Path)
+    runs.add_argument("--os", choices=tuple(RUNNERS), required=True)
+    runs.add_argument("--version", required=True)
+    args = parser.parse_args(argv)
+    if args.command == "runs":
+        print(json.dumps([{**asdict(run), "id": run.id} for run in
+                          runs_for(args.scope, args.os, args.version, args.registry)], indent=2))
+        return 0
+    versions, origin = load_versions(args.version_source)
+    planned = jobs(args.scope, args.registry, select(versions, args.versions), args.previous_test)
+    document = {"origin": origin, "old_versions": versions, "include": planned,
+                "total_runs": sum(job["runs"] for job in planned)}
+    print(json.dumps(document, indent=2))
+    if args.github_output:
+        with args.github_output.open("a", encoding="utf-8") as output:
+            output.write("matrix=" + json.dumps({"include": planned}, separators=(",", ":")) + "\n")
+            output.write(f"total_runs={document['total_runs']}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
