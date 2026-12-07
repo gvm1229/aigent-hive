@@ -143,7 +143,10 @@ fn run_with(
     if record.phase == Phase::Configured {
         verify(root, &store, &record)?;
         verify_config(root, &record)?;
-        require_desktop_inspection(&call(&json!({"operation":"inspect"}), timeout(5))?)?;
+        require_desktop_inspection(&call(
+            &json!({"operation":"inspect"}),
+            timeout(INSPECT_SECONDS),
+        )?)?;
         if let Some(old) = previous(&record)? {
             if (old.task_name != record.desired.task_name
                 || old.executable != record.desired.executable
@@ -158,7 +161,10 @@ fn run_with(
     if record.phase == Phase::Registering {
         verify(root, &store, &record)?;
         verify_config(root, &record)?;
-        let status = call(&task_request(&record.desired, "inspect-task"), timeout(5))?;
+        let status = call(
+            &task_request(&record.desired, "inspect-task"),
+            timeout(INSPECT_SECONDS),
+        )?;
         if status["present"].as_bool().is_none() {
             return Err(error("monitor registration state is unknown"));
         }
@@ -213,7 +219,10 @@ fn run_with(
     }
     verify(root, &latest, &saved)?;
     verify_config(root, &saved)?;
-    let task = call(&task_request(&saved.desired, "inspect-task"), timeout(5))?;
+    let task = call(
+        &task_request(&saved.desired, "inspect-task"),
+        timeout(INSPECT_SECONDS),
+    )?;
     if task["present"] != true || task["owned"] != true || task["enabled"] != true {
         return Err(error(
             "monitor registration changed during readiness check; preserved",
@@ -287,6 +296,14 @@ fn verify_config(root: &PinnedTarget, record: &Record) -> Result<(), AdapterErro
     }
     Ok(())
 }
+/// Read-only adapter calls start PowerShell and load the `ScheduledTasks` module. A cold
+/// Windows start can exceed 5 s (seen on hosted runners), so reads get the same budget as
+/// registration instead of failing setup with a timeout.
+const INSPECT_SECONDS: u64 = 15;
+const _: () = assert!(
+    INSPECT_SECONDS >= 15,
+    "read-only adapter calls keep the registration budget"
+);
 fn timeout(seconds: u64) -> Duration {
     crate::user_setup::command_timeout(Duration::from_secs(seconds))
 }
