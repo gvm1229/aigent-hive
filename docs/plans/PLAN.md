@@ -17,6 +17,7 @@
 - [하위 기능 호출 안내](active/0.17.0-subfunction-notices.md): Hive가 무엇을 바꿨는지 하위 기능 이름·대상 목록·결과로 항상 표시
 - [단계 7 검토 수정](active/0.17.0-review-fixes.md): 병합 뒤 Fable 사후 검토 REQUEST CHANGES 반영, test.4 전에 완료
 - [세션 작업 폴더](active/0.17.0-home-workspace.md): 사용자 폴더 세션은 묻지 않고 전용 작업 폴더 사용, 그 밖의 폴더는 작업 폴더 사용 여부를 한 번 질문
+- [정식판 전 수정](active/0.17.0-prerelease-fixes.md): 이 PC 확인에서 나온 잠자기 알림·중첩 Skill·Codex 훅·CRLF·날짜·Antigravity 중복 수정
 - 시작 승인: 유지관리자 2026-11-28 "yes, I approve of the version 0.17.0". 행동 기준은 `autonomous-workflow`. 정식·main 통합·게시·PC 설치는 0.17.0에 대한 별도 명시 승인 필요
 - [실행 장소 규칙](overhaul/venue.md): 실제 호스트·PC 설치·자격 증명 단계는 local
 
@@ -25,14 +26,15 @@
 <!-- HIVE:PLAN-STATE:START -->
 | 범위 | 완료 | 미완료 | 진행률 |
 | --- | ---: | ---: | ---: |
-| 야간 루프와 넘어온 항목 | 31 | 11 | 73.8% |
+| 야간 루프와 넘어온 항목 | 32 | 7 | 82.1% |
 | 하위 기능 역할 재배치 | 6 | 0 | 100.0% |
 | 자율 진행·정리 Skill·브라우저 | 3 | 1 | 75.0% |
 | 전역 업데이트로 프로젝트 맞추기 | 4 | 3 | 57.1% |
 | 하위 기능 호출 안내 | 6 | 0 | 100.0% |
 | 단계 7 검토 수정 | 9 | 0 | 100.0% |
 | 세션 작업 폴더 | 5 | 1 | 83.3% |
-| **현재 범위 합계** | **64** | **16** | **80.0%** |
+| 정식판 전 수정 | 0 | 6 | 0.0% |
+| **현재 범위 합계** | **65** | **18** | **78.3%** |
 <!-- HIVE:PLAN-STATE:END -->
 
 ## Active fragments
@@ -46,6 +48,7 @@
 | [0.17.0-subfunction-notices.md](active/0.17.0-subfunction-notices.md) | `OV170-034–035`, `OV170-069–071` | 하위 기능 호출 안내 |
 | [0.17.0-review-fixes.md](active/0.17.0-review-fixes.md) | `OV170-037–045` | 단계 7 검토 수정 |
 | [0.17.0-home-workspace.md](active/0.17.0-home-workspace.md) | `OV170-046–051` | 세션 작업 폴더 |
+| [0.17.0-prerelease-fixes.md](active/0.17.0-prerelease-fixes.md) | `OV170-078–083` | 정식판 전 수정 |
 
 ## 이전 근거
 
