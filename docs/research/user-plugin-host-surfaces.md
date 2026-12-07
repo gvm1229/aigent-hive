@@ -45,7 +45,7 @@
 - Discovery proof: `agy plugin list`의 `imports[].name == "aigent-hive"`
 - Rollback: 신규 등록은 `agy plugin uninstall aigent-hive`, 기존 등록 갱신은
   복구된 이전 source package 재설치
-- Compatibility projection: `~/.gemini/config/skills/`
+- Compatibility projection: 없음(0.17.0, OV170-083). 등록한 플러그인이 유일한 Skill 출처. 이전 판이 `~/.gemini/config/skills/`에 쓴 Hive 소유 사본은 업데이트가 복구 사본을 남기고 치움
 - Guidance target: `~/.gemini/GEMINI.md`
 - Ownership exclusion: `~/.gemini/config/import_manifest.json`과 staging package는
   `agy` 소유, Hive ownership manifest 제외
