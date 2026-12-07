@@ -100,6 +100,11 @@
   - 모든 영수증의 후보 버전·integrity가 하나, 모든 실행의 설치 바이트가 그 값과 일치
   - 기대 integrity가 있으면 그 값과 일치. `stable-full`은 기대 integrity 필수
   - 작업 중 `test` 태그가 옮겨지면 그 작업은 실패. 다른 바이트를 시험한 행렬은 통과 불가
+- 취소된 작업(2026-12-08 조사, PR CI 실행 40여 개)
+  - macOS 작업만 따로 취소: GitHub 호스트 macOS arm64 실행기 부족. 주석 `The job was not acquired by Runner of type hosted even after multiple attempts`, 실행기 이름 비어 있음. 시간 제한 초과 아님(이 행렬 `timeout-minutes` 240)
+  - 세 운영체제 작업이 같은 시각에 함께 취소: 같은 PR의 새 푸시가 `ci.yml` 동시성 그룹으로 옛 실행을 끊은 것. 의도된 동작. 이 행렬 작업 파일은 `cancel-in-progress: false`
+  - 대처: 작업 파일·기준 변경 없이 `gh run rerun <실행 번호> --failed`로 영수증 없는 작업과 판정 작업만 다시 실행. PR CI의 `Protected merge gate`도 같은 방법
+  - 영수증 없는 작업은 계속 실패로 셈(완화 금지). `stable-full`은 macOS 다시 실행 시간 여유 필요
 
 ## 8. 지금 실패가 정상인 칸
 
@@ -109,4 +114,4 @@
 ## 9. 증명 범위
 
 - 로컬 확인(Windows 11): Python 단위·계약 시험, 작업 파일 YAML 읽기, 계획 출력, 가짜 후보 묶음을 로컬 Verdaccio 6.11.4에 게시해 `latest`가 후보만 가리키는지 확인
-- 미증명: 실제 칸 실행 전부(GitHub 호스트 실행기 필요), macOS·Windows 실행기 동작, 각 옛 버전의 `--quick-answers` 형식 수용(0.13.1·0.16.1만 기존 공개 갱신 시험에서 확인), 1실행 시간
+- 미증명: `--failed` 다시 실행 때 판정 작업이 이전 시도의 영수증까지 모으는지, 실제 칸 실행 전부(GitHub 호스트 실행기 필요), macOS·Windows 실행기 동작, 각 옛 버전의 `--quick-answers` 형식 수용(0.13.1·0.16.1만 기존 공개 갱신 시험에서 확인), 1실행 시간
