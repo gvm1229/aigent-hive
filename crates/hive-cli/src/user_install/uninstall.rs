@@ -635,6 +635,26 @@ mod tests {
     }
 
     #[test]
+    fn a_legacy_plan_with_a_device_identity_keeps_its_digest_and_new_plans_omit_it() {
+        let root = tempfile::tempdir().unwrap();
+        let req = request(root.path(), &["--dry-run"]);
+        let absent = root.path().join("no-program");
+        let plan = preview(&req.target, &absent).unwrap();
+        let fresh = serde_json::to_vec(&plan).unwrap();
+        assert!(!String::from_utf8_lossy(&fresh).contains("root_identity"));
+        // A 0.16 receipt stored device and inode numbers. It still parses, and writing it
+        // back yields the same bytes, so `preview_digest` keeps matching (upgrade contract U5).
+        let mut legacy = plan.clone();
+        legacy.legacy_root_identity = Some(json!([66_311, 4_194_305]));
+        let stored = serde_json::to_vec(&legacy).unwrap();
+        let parsed: Preview = serde_json::from_slice(&stored).unwrap();
+        assert_eq!(serde_json::to_vec(&parsed).unwrap(), stored);
+        assert_eq!(digest(&parsed).unwrap(), sha256_digest(&stored));
+        // A same-path check never compares the old identity.
+        verify(&req.target, &absent, &plan).unwrap();
+    }
+
+    #[test]
     fn confirmed_uninstall_reverts_both_host_settings_owners_and_clears_the_ledger() {
         let root = tempfile::tempdir().unwrap();
         crate::user_setup::host_settings_ledger::seed_both_owners_for_test(root.path());

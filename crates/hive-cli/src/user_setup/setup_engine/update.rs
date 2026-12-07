@@ -280,6 +280,8 @@ fn retire_unresumable(
 }
 
 /// An interrupted update recorded by an earlier product binds that product's question catalog.
+/// The same holds when the operation's lifecycle record is damaged (OV170-088): it can never
+/// complete, so it is retired and the damaged record is quarantined as evidence.
 /// The new executable can neither resume it (`setup recovery inputs changed`) nor discard it (a
 /// confirmed setup must be resumed), so the user would be stuck forever. Retire it as a
 /// recoverable failure and keep the saved settings exactly as they are: they already passed
@@ -295,7 +297,7 @@ fn retire_other_catalog_progress(
             matches!(
                 progress.phase,
                 ProgressPhase::Applying | ProgressPhase::RecoverableFailure
-            ) && !store.questions_match(progress)
+            ) && (!store.questions_match(progress) || store.lifecycle_damaged(progress))
         })
     };
     if !stale(snapshot) {
@@ -802,6 +804,42 @@ mod tests {
             !retire_other_catalog_progress(&cap, &current, &current.load().unwrap(), true).unwrap()
         );
         assert!(current.load().unwrap().progress.is_some());
+    }
+
+    #[test]
+    fn update_retires_progress_whose_lifecycle_record_is_damaged() {
+        let root = tempfile::tempdir().unwrap();
+        let config = existing();
+        let path = root.path().join(user_setup::USER_SETUP_RELATIVE);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let original = user_setup::canonical_config(&config).unwrap();
+        std::fs::write(&path, &original).unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = legacy::transition_progress(root.path(), &store, &config).unwrap();
+        progress.phase = ProgressPhase::Applying;
+        store.save(&store.load().unwrap(), &progress).unwrap();
+        store.record_applying(&progress).unwrap();
+        let receipt = root.path().join(format!(
+            ".hive/history/lifecycle/{}.json",
+            progress.operation_id
+        ));
+        std::fs::write(&receipt, b"{damaged").unwrap();
+        let cap = crate::user_install::open_user_root_for_setup(root.path()).unwrap();
+
+        assert!(retire_other_catalog_progress(&cap, &store, &store.load().unwrap(), true).unwrap());
+
+        // The operation can never complete, so it is retired; settings stay exactly as saved
+        // and the damaged record is kept in quarantine (OV170-088, U4).
+        let snapshot = store.load().unwrap();
+        assert!(snapshot.progress.is_none());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        assert!(!receipt.exists());
+        let item = &snapshot.quarantined[0];
+        assert_eq!(item.field, "document");
+        assert_eq!(
+            std::fs::read(root.path().join(&item.moved_to)).unwrap(),
+            b"{damaged"
+        );
     }
 
     #[test]

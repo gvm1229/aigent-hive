@@ -9,7 +9,7 @@ summary: "검증한 갱신 완료와 정확한 옛 사본의 제한된 정리"
 tags: [installation, update, windows]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/update_activation/direct_replacement.rs#sha256:b56924ab1fd479afff7ed429824b4976c26bf3fae0f6d71d02696f774c87a7bd"
+  - "repo:crates/hive-cli/src/update_activation/direct_replacement.rs#sha256:0ceb4315c5d1c0c2cb2377e28b238c0075bb2a77ee1ad8c9b9a51601776f13a3"
   - "repo:tests/results/runs/20261028T145420-9c52bbfb7ef7.md#sha256:7b3faecc2237ab66cb606251706dbb748dd8b76e4be09d677587827623463e1d"
   - "repo:tests/results/runs/20261028T150434-59ea1195546c.md#sha256:57e83b84a6f8abb170de3c9fdc4cb1bdc8946b1640cc65ab023aac810824dc0b"
 links: [interactive-binary-update]

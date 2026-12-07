@@ -165,6 +165,8 @@ pub(super) struct ProgressStore {
     base_config_digest: String,
     base_config_mode: Option<u32>,
     catalog_digest: String,
+    /// Derived files set aside during this store's life (OV170-088); `load()` reports them.
+    set_aside: std::cell::RefCell<Vec<crate::user_install::backup::Quarantined>>,
 }
 
 impl ProgressStore {
@@ -223,6 +225,7 @@ impl ProgressStore {
             base_config_digest: optional_digest(base.as_deref()),
             base_config_mode,
             catalog_digest: catalog_digest(scope),
+            set_aside: std::cell::RefCell::new(Vec::new()),
         })
     }
 
@@ -231,13 +234,13 @@ impl ProgressStore {
     /// `.hive/quarantine/`, and reported in `quarantined`; setup then starts fresh.
     pub fn load(&self) -> Result<ProgressSnapshot, SetupError> {
         self.verify_directory_binding()?;
-        let mut quarantined = Vec::new();
         let mut expected = self.read(&self.relative)?;
         let mut legacy = if self.binding.scope == PreferenceScope::User {
             self.read(Path::new(LEGACY_PROGRESS))?
         } else {
             None
         };
+        let mut quarantined = self.set_aside.take();
         let mut progress = None;
         if let Some(bytes) = &expected {
             match self.parse_scoped(bytes) {
@@ -275,7 +278,13 @@ impl ProgressStore {
     /// Saved answers for display choices such as the interface language. Read-only: it never
     /// quarantines or fails, so choosing a language cannot change state.
     pub fn peek_answers(&self) -> Option<Value> {
-        if let Some(bytes) = self.read(&self.relative).ok().flatten() {
+        // The published file only: an interrupted write is never recovered or set aside here.
+        let read = |path: &Path| {
+            read_user_setup_file(&self.root, path, MAX_USER_SETUP_BYTES)
+                .ok()
+                .flatten()
+        };
+        if let Some(bytes) = read(&self.relative) {
             return self
                 .parse_scoped(&bytes)
                 .ok()
@@ -284,7 +293,7 @@ impl ProgressStore {
         if self.binding.scope != PreferenceScope::User {
             return None;
         }
-        let bytes = self.read(Path::new(LEGACY_PROGRESS)).ok().flatten()?;
+        let bytes = read(Path::new(LEGACY_PROGRESS))?;
         parse_progress_file(&bytes).ok().map(|old| old.answers)
     }
 
@@ -347,6 +356,11 @@ impl ProgressStore {
         ]
         .into_iter()
         .find_map(|(field, differs)| differs.then_some(field))
+    }
+
+    /// Remember derived files set aside outside `load()` so the next load reports them.
+    fn remember_set_aside(&self, items: Vec<crate::user_install::backup::Quarantined>) {
+        self.set_aside.borrow_mut().extend(items);
     }
 
     fn quarantine(
@@ -611,6 +625,12 @@ impl ProgressStore {
     pub fn questions_match(&self, progress: &SetupProgress) -> bool {
         progress.catalog_digest == self.catalog_digest
             && progress.question_revision == QUESTION_REVISION
+    }
+
+    /// The operation's lifecycle record exists but cannot be read for this target, so the
+    /// operation can never complete. Such progress is retired instead of blocking (U4).
+    pub fn lifecycle_damaged(&self, progress: &SetupProgress) -> bool {
+        history::damaged(self, progress)
     }
 
     fn read(&self, path: &Path) -> Result<Option<Vec<u8>>, SetupError> {

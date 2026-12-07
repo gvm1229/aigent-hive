@@ -128,7 +128,11 @@ impl ProgressStore {
             serde_json::to_vec(&handoff).map_err(|e| SetupError::Internal(e.to_string()))?;
         validate_scope(self, &bytes)?;
         self.write_state(Path::new(PATH), None, Some(&bytes))?;
-        self.recover_monitor_handoff_locked()?;
+        if !self.recover_monitor_handoff_locked()? {
+            return Err(SetupError::Conflict(
+                "monitor setup handoff was set aside before it applied".into(),
+            ));
+        }
         Ok(handoff.replacement)
     }
 
@@ -146,12 +150,55 @@ impl ProgressStore {
         self.recover_monitor_handoff_locked()
     }
 
+    /// A handoff that no longer fits before anything was cancelled is stale derived state: it is
+    /// backed up, quarantined and reported, and `Ok(false)` lets setup continue (U4).
+    fn set_aside_handoff(&self, error: &SetupError) -> Result<bool, SetupError> {
+        let moved = self.quarantine(Path::new(PATH), "monitor_handoff", error.message())?;
+        self.remember_set_aside(moved.into_iter().collect());
+        Ok(false)
+    }
+
     pub(in crate::user_setup) fn recover_monitor_handoff_locked(&self) -> Result<bool, SetupError> {
         self.recover_pending_state()?;
         let Some(bytes) = self.read_state(Path::new(PATH), MAX_USER_SETUP_BYTES)? else {
             return Ok(true);
         };
-        let handoff = validate_scope(self, &bytes)?;
+        let (handoff, snapshot) = match self.stale_handoff_check(&bytes) {
+            Ok(checked) => checked,
+            Err(error) => return self.set_aside_handoff(&error),
+        };
+        let current = snapshot
+            .progress
+            .as_ref()
+            .expect("checked handoff has a current operation");
+        if current.operation_id == handoff.old_operation_id {
+            history::cancel_for_monitor_review(self, current, &handoff.replacement)?;
+            #[cfg(test)]
+            fault("cancelled")?;
+            self.save(&snapshot, &handoff.replacement)?;
+            #[cfg(test)]
+            fault("replacement")?;
+        }
+        history::verify_monitor_replacement(
+            self,
+            &handoff.old_operation_id,
+            &handoff.old_intent_digest,
+            &handoff.replacement,
+        )?;
+        self.record_applying(&handoff.replacement)?;
+        #[cfg(test)]
+        fault("applying")?;
+        history::retain_completed(self, &handoff.old_operation_id)?;
+        self.write_state(Path::new(PATH), Some(&bytes), None)?;
+        Ok(true)
+    }
+
+    /// Checks that change nothing. Any failure here means the handoff is stale.
+    fn stale_handoff_check(
+        &self,
+        bytes: &[u8],
+    ) -> Result<(MonitorHandoff, super::ProgressSnapshot), SetupError> {
+        let handoff = validate_scope(self, bytes)?;
         let config = crate::user_install::read_user_setup_file(
             &self.config_root,
             &self.config_relative,
@@ -189,29 +236,12 @@ impl ProgressStore {
                 ));
             }
             unchanged_choices(current, &handoff.replacement)?;
-            history::cancel_for_monitor_review(self, current, &handoff.replacement)?;
-            #[cfg(test)]
-            fault("cancelled")?;
-            self.save(&snapshot, &handoff.replacement)?;
-            #[cfg(test)]
-            fault("replacement")?;
         } else if current != &handoff.replacement {
             return Err(SetupError::Conflict(
                 "current setup differs from the monitor handoff; preserved".into(),
             ));
         }
-        history::verify_monitor_replacement(
-            self,
-            &handoff.old_operation_id,
-            &handoff.old_intent_digest,
-            &handoff.replacement,
-        )?;
-        self.record_applying(&handoff.replacement)?;
-        #[cfg(test)]
-        fault("applying")?;
-        history::retain_completed(self, &handoff.old_operation_id)?;
-        self.write_state(Path::new(PATH), Some(&bytes), None)?;
-        Ok(true)
+        Ok((handoff, snapshot))
     }
 }
 
@@ -234,7 +264,7 @@ mod tests {
     use crate::user_setup::{self, InterfaceLanguage};
 
     #[test]
-    fn monitor_handoff_rejects_reactivation_other_scopes_and_changed_config_before_cancelling() {
+    fn monitor_handoff_rejects_reactivation_other_scopes_and_sets_aside_changed_config() {
         for change in ["enabled", "scope", "settings"] {
             let (root, store, old, mut handoff) = fixture();
             match change {
@@ -255,7 +285,9 @@ mod tests {
                 let mut changed = std::fs::read(&file).unwrap();
                 changed.extend_from_slice(b"\n# outside edit\n");
                 std::fs::write(&file, &changed).unwrap();
-                assert!(store.recover_monitor_handoff().is_err());
+                // Stale before anything was cancelled: set aside, and setup continues (U4).
+                assert!(!store.recover_monitor_handoff().unwrap());
+                assert!(!root.path().join(PATH).exists());
                 let receipt: Value = serde_json::from_slice(
                     &std::fs::read(
                         root.path()
@@ -355,19 +387,27 @@ mod tests {
     }
 
     #[test]
-    fn monitor_handoff_rejects_other_settings_and_a_changed_replacement_after_cancellation() {
-        let (_root, store, old, mut handoff) = fixture();
+    fn monitor_handoff_sets_aside_other_settings_and_rejects_a_changed_replacement_after_cancellation(
+    ) {
+        let (root, store, old, mut handoff) = fixture();
         handoff.replacement.answers["persona"]["id"] = json!("friendly");
         let encoded = serde_json::to_vec(&handoff).unwrap();
         store
             .write_state(Path::new(PATH), None, Some(&encoded))
             .unwrap();
-        assert!(store.recover_monitor_handoff().is_err());
-        assert_eq!(store.load().unwrap().progress.as_ref(), Some(&old));
+        assert!(!store.recover_monitor_handoff().unwrap());
+        let snapshot = store.load().unwrap();
+        assert_eq!(snapshot.progress.as_ref(), Some(&old));
+        let set_aside = &snapshot.quarantined[0];
+        assert_eq!(set_aside.field, "monitor_handoff");
+        assert_eq!(
+            std::fs::read(root.path().join(&set_aside.moved_to)).unwrap(),
+            encoded
+        );
         handoff.replacement.answers["persona"]["id"] = old.answers["persona"]["id"].clone();
         let valid = serde_json::to_vec(&handoff).unwrap();
         store
-            .write_state(Path::new(PATH), Some(&encoded), Some(&valid))
+            .write_state(Path::new(PATH), None, Some(&valid))
             .unwrap();
         STOP_AT.with(|cell| cell.set(Some("cancelled")));
         assert!(store.recover_monitor_handoff().is_err());

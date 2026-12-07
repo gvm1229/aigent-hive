@@ -89,7 +89,11 @@ fn sweep_retired(root: &Dir) {
     };
     for entry in entries.flatten() {
         let name = entry.file_name();
-        let Some(name) = name.to_str().filter(|name| name.ends_with(".json")) else {
+        let Some(name) = name.to_str().filter(|name| {
+            Path::new(name)
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+        }) else {
             continue;
         };
         let relative = Path::new(RETIRED).join(name);

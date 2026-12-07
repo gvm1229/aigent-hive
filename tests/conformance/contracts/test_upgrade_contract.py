@@ -6,6 +6,7 @@ Every run uses a disposable user root. No real home folder, host or provider is 
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -170,6 +171,78 @@ class EscapeCommandsOnDamagedState(Phase1CliTestCase):
                 self.assertEqual(
                     (self.setup_user_root / item["backup"] / "files" / PROGRESS).read_bytes(), data
                 )
+
+
+def claim_folder(relative: str) -> str:
+    """The claim folder an interrupted write leaves beside `relative`."""
+    digest = hashlib.sha256(relative.encode("utf-8")).hexdigest()
+    return f"{relative.rsplit('/', 1)[0]}/.hive-user-claim-{digest}"
+
+
+# Damaged derived state around setup progress (OV170-088 item d): every file at once.
+DAMAGED_AROUND_PROGRESS = {
+    PROGRESS: b"{{{ not yaml",
+    f"{claim_folder(PROGRESS)}/claimed.bin": b"orphan claim",
+    ".hive/config/setup-progress/writes/" + "a" * 64 + ".json": b"{broken",
+    ".hive/config/setup-progress/monitor-handoff.json": b"[]",
+    ".hive/config/setup-progress/abandoned/" + "c" * 64 + ".yml": b"not: a-draft\n",
+    ".hive/history/lifecycle/" + "b" * 64 + ".json": b"not json",
+}
+
+# Escape commands (U8): each must finish on damaged state without validating it first.
+ESCAPE_COMMANDS = (
+    ("setup", "--progress", "status", "--scope", "user"),
+    ("setup", "--progress", "clear", "--scope", "user"),
+    ("setup", "--discard-pending", "--scope", "user"),
+    ("storage",),
+    ("storage", "backup", "list"),
+    ("prune", "--dry-run"),
+    ("uninstall", "--dry-run"),
+)
+
+
+class EscapeCommandTable(Phase1CliTestCase):
+    def plant(self) -> None:
+        for relative, data in DAMAGED_AROUND_PROGRESS.items():
+            path = self.setup_user_root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+
+    def test_every_escape_command_finishes_on_damaged_state(self) -> None:
+        for arguments in ESCAPE_COMMANDS:
+            with self.subTest(command=" ".join(arguments)):
+                self.plant()
+                command = [
+                    str(self.hive_binary), *arguments,
+                    "--user-root", str(self.setup_user_root), "--output", "json",
+                ]
+                process = subprocess.run(
+                    command, cwd=ROOT, check=False, capture_output=True, text=True,
+                    encoding="utf-8",
+                )
+                result = json.loads(process.stdout)
+                self.assertEqual(process.returncode, 0, result)
+                repeated = {" ".join(command), " ".join(["hive", *arguments])}
+                self.assertNotIn(result.get("next_action"), repeated, result)
+                for relative in (".hive", "hive-backups"):
+                    shutil.rmtree(self.setup_user_root / relative, ignore_errors=True)
+
+    def test_status_sets_aside_an_orphan_claim_and_reports_it(self) -> None:
+        relative = f"{claim_folder(PROGRESS)}/claimed.bin"
+        path = self.setup_user_root / relative
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"orphan claim")
+        process = subprocess.run(
+            [str(self.hive_binary), "setup", "--progress", "status", "--scope", "user",
+             "--user-root", str(self.setup_user_root), "--output", "json"],
+            cwd=ROOT, check=False, capture_output=True, text=True, encoding="utf-8",
+        )
+        result = json.loads(process.stdout)
+        self.assertEqual(process.returncode, 0, result)
+        item = result["data"]["quarantined"][0]
+        self.assertEqual((item["path"], item["field"]), (relative, "interrupted_write"))
+        self.assertFalse(path.parent.exists())
+        self.assertEqual((self.setup_user_root / item["moved_to"]).read_bytes(), b"orphan claim")
 
 
 if __name__ == "__main__":

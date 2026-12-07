@@ -2248,6 +2248,45 @@ pub(crate) fn lock_setup_state(root: &Dir, scope: &str) -> Result<std::fs::File,
     Ok(file)
 }
 
+/// Set aside an interrupted write's claim objects (OV170-088, upgrade contract U4).
+/// Each retained object is backed up and moved to `.hive/quarantine/`; the empty claim
+/// folder is then removed. Callers must hold their scope lock. Only registered derived
+/// paths are accepted, so user data is never moved.
+pub(crate) fn quarantine_setup_write_claim(
+    root: &Dir,
+    relative: &Path,
+    reason: &str,
+) -> Result<Vec<backup::Quarantined>, String> {
+    let Some((parent, _)) =
+        capability_parent(root, relative, false).map_err(|error| error.message().to_owned())?
+    else {
+        return Ok(Vec::new());
+    };
+    let name = claim_name(relative);
+    match parent.open_dir_nofollow(&name) {
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.to_string()),
+    }
+    let folder = relative
+        .parent()
+        .unwrap_or_else(|| Path::new(""))
+        .join(&name);
+    let mut moved = Vec::new();
+    for object in ["claimed.bin", "replacement.bin"] {
+        moved.extend(backup::quarantine(
+            root,
+            &folder.join(object),
+            "interrupted_write",
+            reason,
+        )?);
+    }
+    parent
+        .remove_dir(&name)
+        .map_err(|error| format!("cannot remove the emptied setup state claim: {error}"))?;
+    Ok(moved)
+}
+
 /// Read retained objects only; callers must hold their scope lock before recovery.
 pub(crate) struct SetupWriteClaim {
     pub before: Option<Vec<u8>>,
