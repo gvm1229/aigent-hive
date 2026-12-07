@@ -1,0 +1,271 @@
+name: Update matrix
+
+# Release-gate update matrix (OV170-089). Every old stable version updates to one candidate
+# in a disposable user root with a registered project. How to run and read results:
+# docs/architecture/update-matrix.md.
+on:
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: "Tier: pr | nightly | test-release | stable-full"
+        required: true
+        type: choice
+        options:
+          - pr
+          - nightly
+          - test-release
+          - stable-full
+      registry:
+        description: "public-test: candidate is the published numbered test under the npm test tag (all paths). verdaccio: candidate from a Release candidate run, published as latest on a local registry (npm-resolved paths only)."
+        required: true
+        type: choice
+        default: public-test
+        options:
+          - public-test
+          - verdaccio
+      package_version:
+        description: Candidate npm package version (X.Y.Z or X.Y.Z-test.N)
+        required: true
+        type: string
+      candidate_run_id:
+        description: Successful Release candidate run id (verdaccio registry only)
+        required: false
+        type: string
+      previous_test_version:
+        description: Previous numbered test X.Y.Z-test.N (test-release scope only)
+        required: false
+        type: string
+      versions:
+        description: Optional comma list limiting the old stable versions
+        required: false
+        type: string
+      expected_integrity:
+        description: sha512 SRI of the released umbrella tarball (release receipt); required for stable-full unless a release run id is given
+        required: false
+        type: string
+      release_run_id:
+        description: Release candidate run whose aigent-hive umbrella tarball sets the expected integrity (verdaccio defaults to candidate_run_id)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-matrix-${{ inputs.package_version }}-${{ inputs.scope }}-${{ inputs.registry }}
+  cancel-in-progress: false
+
+env:
+  HIVE_BROWSER_DETECT: "off"
+  VERDACCIO_VERSION: "6.11.4"
+
+jobs:
+  plan:
+    name: Plan update matrix
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      product_version: ${{ steps.inputs.outputs.product_version }}
+    env:
+      SCOPE: ${{ inputs.scope }}
+      REGISTRY: ${{ inputs.registry }}
+      PACKAGE_VERSION: ${{ inputs.package_version }}
+      CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+      PREVIOUS_TEST_VERSION: ${{ inputs.previous_test_version }}
+      VERSIONS: ${{ inputs.versions }}
+      EXPECTED_INTEGRITY: ${{ inputs.expected_integrity }}
+      RELEASE_RUN_ID: ${{ inputs.release_run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "24"
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+      - name: Validate untrusted dispatch inputs
+        id: inputs
+        shell: bash
+        run: |
+          [[ "$PACKAGE_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-test\.[1-9][0-9]*)?$ ]]
+          product="${PACKAGE_VERSION%%-*}"
+          echo "product_version=$product" >>"$GITHUB_OUTPUT"
+          if [[ -n "$VERSIONS" ]]; then [[ "$VERSIONS" =~ ^[0-9.,\ ]+$ ]]; fi
+          if [[ -n "$PREVIOUS_TEST_VERSION" ]]; then
+            [[ "$PREVIOUS_TEST_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-test\.[1-9][0-9]*$ ]]
+          fi
+          if [[ -n "$EXPECTED_INTEGRITY" ]]; then [[ "$EXPECTED_INTEGRITY" =~ ^sha512-[A-Za-z0-9+/]{86}==$ ]]; fi
+          if [[ -n "$RELEASE_RUN_ID" ]]; then [[ "$RELEASE_RUN_ID" =~ ^[1-9][0-9]*$ ]]; fi
+          if [[ "$SCOPE" == stable-full && -z "$EXPECTED_INTEGRITY$RELEASE_RUN_ID" && "$REGISTRY" != verdaccio ]]; then
+            echo "stable-full needs expected_integrity or release_run_id (the release receipt bytes)" >&2
+            exit 1
+          fi
+          if [[ "$REGISTRY" == verdaccio ]]; then
+            [[ "$CANDIDATE_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          else
+            test -z "$CANDIDATE_RUN_ID"
+            [[ "$PACKAGE_VERSION" == *-test.* ]]
+            # Old updaters resolve `--channel test` to the npm test tag, so the candidate must hold it.
+            test "$(npm view aigent-hive dist-tags.test --registry https://registry.npmjs.org)" = "$PACKAGE_VERSION"
+          fi
+      - name: Plan jobs from the npm stable list
+        id: plan
+        shell: bash
+        run: |
+          args=(plan --scope "$SCOPE" --registry "$REGISTRY" --github-output "$GITHUB_OUTPUT")
+          if [[ -n "$VERSIONS" ]]; then args+=(--versions "$VERSIONS"); fi
+          if [[ -n "$PREVIOUS_TEST_VERSION" ]]; then args+=(--previous-test "$PREVIOUS_TEST_VERSION"); fi
+          python scripts/update-matrix/matrix.py "${args[@]}" >"$RUNNER_TEMP/update-matrix-plan.json"
+          cat "$RUNNER_TEMP/update-matrix-plan.json"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: update-matrix-plan
+          path: ${{ runner.temp }}/update-matrix-plan.json
+          if-no-files-found: error
+
+  candidate:
+    name: Collect candidate npm archives
+    needs: plan
+    if: inputs.registry == 'verdaccio'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    env:
+      PACKAGE_VERSION: ${{ inputs.package_version }}
+      PRODUCT_VERSION: ${{ needs.plan.outputs.product_version }}
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.candidate_run_id }}
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - name: Keep only the exact candidate npm family
+        shell: bash
+        run: |
+          mkdir candidate
+          for name in darwin-arm64 darwin-x64 linux-arm64 linux-x64 win32-x64; do
+            cp "dist/aigent-hive-$name-$PACKAGE_VERSION.tgz" candidate/
+          done
+          cp "dist/aigent-hive-$PACKAGE_VERSION.tgz" candidate/
+          manifest=$(tar -xOf "candidate/aigent-hive-$PACKAGE_VERSION.tgz" package/package.json)
+          test "$(jq -r .version <<<"$manifest")" = "$PACKAGE_VERSION"
+          test "$(jq -r .aigentHive.productVersion <<<"$manifest")" = "$PRODUCT_VERSION"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: update-matrix-candidate
+          path: candidate/*.tgz
+          if-no-files-found: error
+
+  cell:
+    name: ${{ matrix.os }} ${{ matrix.version }} (${{ matrix.bundle }}, ${{ matrix.runs }} runs)
+    needs: [plan, candidate]
+    if: always() && needs.plan.result == 'success' && (needs.candidate.result == 'success' || needs.candidate.result == 'skipped')
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      SCOPE: ${{ inputs.scope }}
+      REGISTRY: ${{ inputs.registry }}
+      PACKAGE_VERSION: ${{ inputs.package_version }}
+      PRODUCT_VERSION: ${{ needs.plan.outputs.product_version }}
+      CELL_OS: ${{ matrix.os }}
+      OLD_VERSION: ${{ matrix.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "24"
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-conformance.txt
+      - name: Install pinned conformance dependencies
+        shell: bash
+        run: python -m pip install --disable-pip-version-check -r requirements-conformance.txt
+      - name: Reuse the old-version npm cache
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/npm-cache
+          key: update-matrix-npm-${{ matrix.os }}-${{ matrix.version }}-v1
+      - name: Download the candidate npm family
+        if: inputs.registry == 'verdaccio'
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: update-matrix-candidate
+          path: ${{ runner.temp }}/candidate
+      - name: Install the local registry
+        if: inputs.registry == 'verdaccio'
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/verdaccio" --no-audit --no-fund \
+            --registry https://registry.npmjs.org "verdaccio@$VERDACCIO_VERSION"
+      - name: Run every planned update path
+        shell: bash
+        run: |
+          args=(--scope "$SCOPE" --registry "$REGISTRY" --os "$CELL_OS" --version "$OLD_VERSION"
+            --package-version "$PACKAGE_VERSION" --product-version "$PRODUCT_VERSION"
+            --work "$RUNNER_TEMP/matrix-work" --npm-cache "$RUNNER_TEMP/npm-cache"
+            --receipt "$RUNNER_TEMP/receipts/receipt-$CELL_OS-$OLD_VERSION.json")
+          if [[ "$REGISTRY" == verdaccio ]]; then
+            args+=(--candidate-dir "$RUNNER_TEMP/candidate"
+              --verdaccio-bin "$RUNNER_TEMP/verdaccio/node_modules/verdaccio/bin/verdaccio")
+          fi
+          python scripts/update-matrix/run_cell.py "${args[@]}"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: update-matrix-receipt-${{ matrix.os }}-${{ matrix.version }}
+          path: ${{ runner.temp }}/receipts/
+          if-no-files-found: warn
+
+  verdict:
+    name: Update matrix verdict
+    needs: [plan, cell]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    env:
+      SCOPE: ${{ inputs.scope }}
+      PACKAGE_VERSION: ${{ inputs.package_version }}
+      EXPECTED_INTEGRITY: ${{ inputs.expected_integrity }}
+      RELEASE_RUN: ${{ inputs.release_run_id || inputs.candidate_run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: update-matrix-plan
+          path: plan
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        # A missing receipt is judged below as a failed job; the download itself must not stop it.
+        continue-on-error: true
+        with:
+          pattern: update-matrix-receipt-*
+          path: receipts
+          merge-multiple: true
+      - name: Download the release receipt tarball
+        if: inputs.release_run_id != '' || inputs.candidate_run_id != ''
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.release_run_id || inputs.candidate_run_id }}
+          name: release-npm-umbrella
+          path: release
+      - name: Judge every planned job, run, and installed byte
+        shell: bash
+        run: |
+          args=(--plan plan/update-matrix-plan.json --receipts receipts --summary "$GITHUB_STEP_SUMMARY")
+          if [[ -n "$EXPECTED_INTEGRITY" ]]; then args+=(--expected-integrity "$EXPECTED_INTEGRITY"); fi
+          if [[ -n "$RELEASE_RUN" ]]; then args+=(--release-tarball "release/aigent-hive-$PACKAGE_VERSION.tgz"); fi
+          if [[ "$SCOPE" == stable-full ]]; then args+=(--require-expected); fi
+          python scripts/update-matrix/aggregate.py "${args[@]}"
