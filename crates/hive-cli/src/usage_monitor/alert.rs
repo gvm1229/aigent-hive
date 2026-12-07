@@ -61,6 +61,9 @@ pub(super) struct UndeliveredNotice {
     /// `not-configured`, `invalid-channel-id`, `invalid-bot-token` or `delivery-failed`.
     pub outcome: String,
     pub recorded_at: u64,
+    /// The stop was not sent because desktop control was unavailable (absent in older state).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub control_unavailable: bool,
 }
 
 /// One threshold line: window, remaining percent, floor percent.
@@ -69,6 +72,36 @@ pub(super) struct Floor {
     pub window: &'static str,
     pub remaining_percent: f64,
     pub threshold_percent: u8,
+}
+
+/// The scope the usage monitor protects. Its last segment names the host app.
+pub(super) const MONITOR_SCOPE: &str = "local-windows-codex";
+
+/// The host app a notice talks about, taken from the monitor scope (OV170-078).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum Host {
+    #[default]
+    Codex,
+    Claude,
+    Antigravity,
+}
+
+impl Host {
+    pub(super) fn from_scope(scope: &str) -> Self {
+        match scope.rsplit('-').next() {
+            Some("claude") => Self::Claude,
+            Some("antigravity") => Self::Antigravity,
+            _ => Self::Codex,
+        }
+    }
+
+    pub(super) const fn name(self) -> &'static str {
+        match self {
+            Self::Codex => "Codex",
+            Self::Claude => "Claude",
+            Self::Antigravity => "Antigravity",
+        }
+    }
 }
 
 /// Every fact the removed window showed, without session text or paths.
@@ -82,6 +115,7 @@ pub(super) struct Notice {
     pub detected_at: u64,
     pub app_alive: bool,
     pub floors: Vec<Floor>,
+    pub host: Host,
 }
 
 impl Notice {
@@ -94,6 +128,7 @@ impl Notice {
             stop_error: incident.stop_error.clone(),
             detected_at: incident.detected_at,
             app_alive,
+            host: Host::from_scope(MONITOR_SCOPE),
             floors: incident
                 .threshold_details
                 .iter()
@@ -127,24 +162,37 @@ pub(super) fn event(reason: &str, stopped: bool) -> &'static str {
 }
 
 /// The headline: the same sentences the removed window and its fallback text used.
-fn headline(reason: &str, stopped: bool, korean: bool) -> &'static str {
-    match (reason, stopped, korean) {
-        ("usage-threshold", false, true) => "설정한 사용량 하한에 도달해 해당 Codex 작업의 중단을 요청했습니다.",
-        ("usage-threshold", false, false) => "The usage floor you set was reached, so Hive asked Codex to stop that task.",
-        ("usage-threshold", true, true) => "설정한 사용량 하한에 도달해 해당 Codex 작업을 중단했습니다.",
-        ("usage-threshold", true, false) => "The usage floor you set was reached, so Hive stopped that Codex task.",
-        ("sensor-unresponsive", false, true) => "사용량 감지기가 60초 동안 응답하지 않아 사용량 한도 보호를 우선해 작업 중단을 요청했습니다.",
-        ("sensor-unresponsive", false, false) => "The usage sensor did not answer for 60 seconds, so Hive put usage-limit protection first and asked Codex to stop work.",
-        ("sensor-unresponsive", true, true) => "사용량 감지기가 60초 동안 응답하지 않아 사용량 한도 보호를 우선해 Codex 작업을 중단했습니다.",
-        ("sensor-unresponsive", true, false) => "The usage sensor did not answer for 60 seconds, so Hive put usage-limit protection first and stopped Codex work.",
-        ("usage-reset", false, true) => "사용량 초기화를 감지해 새 할당량 보호를 위해 Codex 작업 중단을 요청했습니다.",
-        ("usage-reset", false, false) => "A usage reset was detected, so Hive asked Codex to stop work to protect the new quota.",
-        ("usage-reset", true, true) => "사용량 초기화를 감지해 새 할당량 보호를 위해 Codex 작업을 중단했습니다.",
-        ("usage-reset", true, false) => "A usage reset was detected, so Hive stopped Codex work to protect the new quota.",
-        (_, false, true) => "사용량 감시기 상태를 확인할 수 없어 사용량 한도 보호를 우선해 작업 중단을 요청했습니다.",
-        (_, false, false) => "The usage monitor state could not be verified, so Hive put usage-limit protection first and asked Codex to stop work.",
-        (_, true, true) => "사용량 감시기 상태 오류로 사용량 한도 보호를 우선해 Codex 작업을 중단했습니다.",
-        (_, true, false) => "A usage monitor fault made Hive put usage-limit protection first and stop Codex work.",
+fn headline(reason: &str, stopped: bool, korean: bool, host: Host) -> String {
+    let template = match (reason, stopped, korean) {
+        ("usage-threshold", false, true) => "설정한 사용량 하한에 도달해 해당 {host} 작업의 중단을 요청했습니다.",
+        ("usage-threshold", false, false) => "The usage floor you set was reached, so Hive asked {host} to stop that task.",
+        ("usage-threshold", true, true) => "설정한 사용량 하한에 도달해 해당 {host} 작업을 중단했습니다.",
+        ("usage-threshold", true, false) => "The usage floor you set was reached, so Hive stopped that {host} task.",
+        ("sensor-unresponsive", false, true) => "사용량 감지기가 60초 동안 응답하지 않아 사용량 한도 보호를 우선해 {host} 작업 중단을 요청했습니다.",
+        ("sensor-unresponsive", false, false) => "The usage sensor did not answer for 60 seconds, so Hive put usage-limit protection first and asked {host} to stop work.",
+        ("sensor-unresponsive", true, true) => "사용량 감지기가 60초 동안 응답하지 않아 사용량 한도 보호를 우선해 {host} 작업을 중단했습니다.",
+        ("sensor-unresponsive", true, false) => "The usage sensor did not answer for 60 seconds, so Hive put usage-limit protection first and stopped {host} work.",
+        ("usage-reset", false, true) => "사용량 초기화를 감지해 새 할당량 보호를 위해 {host} 작업 중단을 요청했습니다.",
+        ("usage-reset", false, false) => "A usage reset was detected, so Hive asked {host} to stop work to protect the new quota.",
+        ("usage-reset", true, true) => "사용량 초기화를 감지해 새 할당량 보호를 위해 {host} 작업을 중단했습니다.",
+        ("usage-reset", true, false) => "A usage reset was detected, so Hive stopped {host} work to protect the new quota.",
+        (_, false, true) => "사용량 감시기 상태를 확인할 수 없어 사용량 한도 보호를 우선해 {host} 작업 중단을 요청했습니다.",
+        (_, false, false) => "The usage monitor state could not be verified, so Hive put usage-limit protection first and asked {host} to stop work.",
+        (_, true, true) => "사용량 감시기 상태 오류로 사용량 한도 보호를 우선해 {host} 작업을 중단했습니다.",
+        (_, true, false) => "A usage monitor fault made Hive put usage-limit protection first and stop {host} work.",
+    };
+    template.replace("{host}", host.name())
+}
+
+/// Headline when the stop could not be sent: matches the "can't verify or stop" status.
+fn unavailable_headline(korean: bool, host: Host) -> String {
+    if korean {
+        format!("사용량 보호가 {} 작업 중단을 시도했지만 데스크톱 제어 연결이 없어 요청하지 못했습니다.", host.name())
+    } else {
+        format!(
+            "Usage guard tried to stop {} work, but desktop control is unavailable, so no stop was sent.",
+            host.name()
+        )
     }
 }
 
@@ -161,7 +209,25 @@ fn cause(reason: &str, korean: bool) -> &'static str {
     }
 }
 
+/// Without desktop control Hive can neither stop nor verify; never claim a stop.
+fn control_unavailable(notice: &Notice) -> bool {
+    !notice.stop_confirmed && notice.stop_error.as_deref() == Some("desktop-control-unavailable")
+}
+
 fn stop_status(notice: &Notice, korean: bool) -> String {
+    if control_unavailable(notice) {
+        return if korean {
+            format!(
+                "데스크톱 제어 연결이 없어 확인·중단 불가. {}에서 작업 상태를 직접 확인해 주세요.",
+                notice.host.name()
+            )
+        } else {
+            format!(
+                "can't verify or stop (desktop control unavailable); check {} manually.",
+                notice.host.name()
+            )
+        };
+    }
     match (notice.stage, notice.stop_confirmed, korean) {
         (_, true, true) => "중단 확인됨".to_owned(),
         (_, true, false) => "stop confirmed".to_owned(),
@@ -172,12 +238,14 @@ fn stop_status(notice: &Notice, korean: bool) -> String {
             "checking the stop result; a second notice follows".to_owned()
         }
         (Stage::Result, false, true) => format!(
-            "중단 확인 못함({}). Codex에서 작업 상태를 직접 확인해 주세요.",
-            notice.stop_error.as_deref().unwrap_or("unconfirmed")
+            "중단 확인 못함({}). {}에서 작업 상태를 직접 확인해 주세요.",
+            notice.stop_error.as_deref().unwrap_or("unconfirmed"),
+            notice.host.name()
         ),
         (Stage::Result, false, false) => format!(
-            "stop not confirmed ({}). Check the task in Codex.",
-            notice.stop_error.as_deref().unwrap_or("unconfirmed")
+            "stop not confirmed ({}). Check the task in {}.",
+            notice.stop_error.as_deref().unwrap_or("unconfirmed"),
+            notice.host.name()
         ),
     }
 }
@@ -208,7 +276,11 @@ pub(super) fn content(notice: &Notice, korean: bool) -> String {
         } else {
             "🛑 **Aigent Hive usage guard**".to_owned()
         },
-        headline(&notice.reason, stopped, korean).to_owned(),
+        if control_unavailable(notice) {
+            unavailable_headline(korean, notice.host)
+        } else {
+            headline(&notice.reason, stopped, korean, notice.host)
+        },
         String::new(),
         if korean {
             "📊 **원인**".to_owned()
@@ -257,7 +329,8 @@ pub(super) fn content(notice: &Notice, korean: bool) -> String {
             "📋 **상태**".to_owned(),
             format!("중단: {}", stop_status(notice, true)),
             format!(
-                "Codex 앱: {}",
+                "{} 앱: {}",
+                notice.host.name(),
                 if notice.app_alive {
                     "열려 있음(앱은 종료하지 않음)"
                 } else {
@@ -268,7 +341,7 @@ pub(super) fn content(notice: &Notice, korean: bool) -> String {
             format!("사건: `{short}`"),
             String::new(),
             "▶️ **다음 단계**".to_owned(),
-            "Codex에서 원하는 대화를 재개하거나 새 메시지를 보내세요. 별도의 확인이나 해제 절차는 없습니다.".to_owned(),
+            format!("{}에서 원하는 대화를 재개하거나 새 메시지를 보내세요. 별도의 확인이나 해제 절차는 없습니다.", notice.host.name()),
             "이전 작업은 자동으로 다시 시작하지 않습니다. 이미 시작한 일반 외부 명령은 계속 실행될 수 있습니다.".to_owned(),
         ]);
     } else {
@@ -277,7 +350,8 @@ pub(super) fn content(notice: &Notice, korean: bool) -> String {
             "📋 **Status**".to_owned(),
             format!("stop: {}", stop_status(notice, false)),
             format!(
-                "Codex app: {}",
+                "{} app: {}",
+                notice.host.name(),
                 if notice.app_alive {
                     "open (the app is never closed)"
                 } else {
@@ -288,7 +362,7 @@ pub(super) fn content(notice: &Notice, korean: bool) -> String {
             format!("incident: `{short}`"),
             String::new(),
             "▶️ **Next**".to_owned(),
-            "Resume the conversation you want in Codex or send a new message. There is no unlock step.".to_owned(),
+            format!("Resume the conversation you want in {} or send a new message. There is no unlock step.", notice.host.name()),
             "Earlier work does not restart by itself. Ordinary external commands that already started may keep running.".to_owned(),
         ]);
     }
@@ -375,6 +449,7 @@ pub(super) fn record(
             detected_at: notice.detected_at,
             outcome: outcome_word(outcome).to_owned(),
             recorded_at: at,
+            control_unavailable: control_unavailable(notice),
         });
     }
 }
@@ -404,7 +479,13 @@ pub(super) fn session_line(notice: &UndeliveredNotice, korean: bool) -> (String,
         "usage-guard-undelivered:{}:{}",
         notice.incident, notice.stage
     );
-    let what = headline(&notice.reason, notice.stop_confirmed, korean);
+    let host = Host::from_scope(MONITOR_SCOPE);
+    // Same headline as the Discord notice: never claim a stop request that was not sent.
+    let what = if notice.control_unavailable && !notice.stop_confirmed {
+        unavailable_headline(korean, host)
+    } else {
+        headline(&notice.reason, notice.stop_confirmed, korean, host)
+    };
     let when = utc_time(notice.detected_at);
     let text = match (notice.outcome.as_str(), korean) {
         (NOT_CONFIGURED, true) => format!("Aigent Hive 사용량 보호 · {when} {what} Discord 사용량 알림이 설정되지 않아 이 알림을 보내지 못함(창은 더 이상 띄우지 않음). 연결: `hive setup --scope user --section notifications`, 기록: `hive usage monitor status --user-root <user-root>`"),
@@ -419,6 +500,54 @@ pub(super) fn session_line(notice: &UndeliveredNotice, korean: bool) -> (String,
 mod tests {
     use super::*;
 
+    #[test]
+    fn without_desktop_control_the_notice_asks_for_a_manual_check() {
+        for host in [Host::Codex, Host::Claude, Host::Antigravity] {
+            for stage in [Stage::Requested, Stage::Result] {
+                let mut unavailable = notice("sensor-unresponsive", stage, false);
+                unavailable.host = host;
+                unavailable.stop_error = Some("desktop-control-unavailable".to_owned());
+                let english = stop_status(&unavailable, false);
+                assert!(english.contains("can't verify or stop"), "{english}");
+                assert!(
+                    english.contains(&format!("check {} manually", host.name())),
+                    "{english}"
+                );
+                assert!(!english.contains("a second notice follows"), "{english}");
+                let text = content(&unavailable, false);
+                assert!(text.contains("no stop was sent"), "{text}");
+                assert!(!text.contains("asked"), "{text}");
+                let text = content(&unavailable, true);
+                assert!(text.contains("요청하지 못했습니다"), "{text}");
+                assert!(!text.contains("요청했습니다"), "{text}");
+                // The session-start line of an undelivered notice uses the same headline.
+                let saved = UndeliveredNotice {
+                    incident: "i".to_owned(),
+                    reason: unavailable.reason.clone(),
+                    stage: unavailable.stage.as_str().to_owned(),
+                    stop_confirmed: false,
+                    detected_at: 0,
+                    outcome: NOT_CONFIGURED.to_owned(),
+                    recorded_at: 0,
+                    control_unavailable: control_unavailable(&unavailable),
+                };
+                let (_, line) = session_line(&saved, false);
+                assert!(line.contains("no stop was sent"), "{line}");
+                let (_, line) = session_line(&saved, true);
+                assert!(line.contains("요청하지 못했습니다"), "{line}");
+                let korean = stop_status(&unavailable, true);
+                assert!(korean.contains("확인·중단 불가"), "{korean}");
+                assert!(korean.contains(&format!("{}에서", host.name())), "{korean}");
+                for other in [Host::Codex, Host::Claude, Host::Antigravity] {
+                    if other != host {
+                        assert!(!english.contains(other.name()), "{english}");
+                        assert!(!korean.contains(other.name()), "{korean}");
+                    }
+                }
+            }
+        }
+    }
+
     fn notice(reason: &str, stage: Stage, stopped: bool) -> Notice {
         Notice {
             incident: "sha256:0123456789abcdef0123".to_owned(),
@@ -429,6 +558,7 @@ mod tests {
                 .then(|| "session-stop-unconfirmed".to_owned()),
             detected_at: 1_700_000_000,
             app_alive: true,
+            host: Host::Codex,
             floors: if reason == "usage-threshold" {
                 vec![Floor {
                     window: "weekly",
@@ -492,7 +622,10 @@ mod tests {
                     let payload: serde_json::Value = serde_json::from_slice(&sent[0]).unwrap();
                     let text = payload["content"].as_str().unwrap();
                     assert_eq!(payload["allowed_mentions"]["parse"], serde_json::json!([]));
-                    assert!(text.contains(headline(reason, stopped, korean)), "{text}");
+                    assert!(
+                        text.contains(&headline(reason, stopped, korean, Host::Codex)),
+                        "{text}"
+                    );
                     assert!(text.contains(cause(reason, korean)));
                     assert!(text.contains("<t:1700000000:F>"));
                     assert!(text.contains("0123456789ab"));
@@ -512,6 +645,41 @@ mod tests {
             }
         }
         assert_eq!(events.len(), 8);
+    }
+
+    #[test]
+    fn notice_names_the_monitored_host_in_both_languages() {
+        assert_eq!(Host::from_scope(MONITOR_SCOPE), Host::Codex);
+        assert_eq!(Host::from_scope("local-windows-claude"), Host::Claude);
+        assert_eq!(
+            Host::from_scope("local-macos-antigravity"),
+            Host::Antigravity
+        );
+        for host in [Host::Codex, Host::Claude, Host::Antigravity] {
+            let others: Vec<&str> = [Host::Codex, Host::Claude, Host::Antigravity]
+                .into_iter()
+                .filter(|other| *other != host)
+                .map(Host::name)
+                .collect();
+            for reason in [
+                "usage-threshold",
+                "sensor-unresponsive",
+                "usage-reset",
+                "monitor-fault",
+            ] {
+                for stage in [Stage::Requested, Stage::Result] {
+                    for korean in [true, false] {
+                        let mut item = notice(reason, stage, false);
+                        item.host = host;
+                        let text = content(&item, korean);
+                        assert!(text.contains(host.name()), "{text}");
+                        for other in &others {
+                            assert!(!text.contains(other), "{other} in {text}");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

@@ -62,8 +62,8 @@ For ordinary global preference setup, use user-setup's single status/CLI/result 
 this Skill into another questionnaire or infer an opt-out from a setup/resume request.
 When a user asks to change which limits are guarded, route to
 `hive setup --scope user --section usage`: it asks each selected app once, in app order, whether
-its subscription has a 5-hour limit, then which limits to guard (5-hour, weekly, or both; weekly
-only without a 5-hour limit), then one threshold per guarded limit. Antigravity reports only
+its subscription has a 5-hour limit, then, only after yes, which limits to guard (5-hour only,
+weekly only, or both; without a 5-hour limit, weekly only and no question), then one threshold per guarded limit. Antigravity reports only
 provider quota pools, so it is asked one threshold that applies to every pool. A guarded limit is
 checked against its own threshold; an unguarded limit never blocks. `threshold_remaining_percent`
 reports the strictest guarded threshold and `guarded_windows` lists each one. A `hive.usage-unknown` result names
