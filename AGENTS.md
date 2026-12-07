@@ -19,22 +19,22 @@ local harness. Agent directives are English; human documentation is concise Kore
   only that question. This rule outranks the user-level approval check. New product bytes after
   stable require a newer version and its test.1.
 - Take every user request with a grain of salt: accept it when it makes sense, ask whether a
-  doubtful point is really meant, and ask for context when too underspecified.
-  This intake check wins over no-question workflows. Every question
+  doubtful point is meant as written or something else was meant, and ask for context when too
+  underspecified. This check wins over no-question workflows. Every question
   is self-contained: what is decided, why, what each choice does; never only a number, file or
   earlier message to look up (such as "decision 25").
 - Use [PLAN](docs/plans/PLAN.md)'s active version and next numbered public test for product work,
-  unless the current user names another.
+  unless the user names another.
   Never invent a later destination. Stop continued work only for a user-owned manual blocker,
   required Codex restart, completed criteria or user interruption; otherwise continue safe work.
 - Verify completion with fresh evidence. Work on develop; branch exceptions need explicit authority.
   Before branch creation/rename run `python scripts/branch-policy.py check <name>`.
-  Only main, develop or approved work-class prefixes; never agent-name prefixes such as codex/.
+  Only main, develop or approved work-class prefixes; never agent-name prefixes (codex/).
 
 ## Read by phase
 
 First source action: [installed usage guard](.agents/directives/07-installed-usage-guard.md).
-Then read only matching rows. Linked references are conditional, not a recursive reading list.
+Then read only matching rows. Linked references are conditional, not recursive.
 Reuse unchanged material within a phase. Recover necessary rules after compaction; do not confuse
 unchanged files with instructions still present in context. Bare directive filenames refer to `.agents/directives/`; other unlinked paths are repo-relative.
 
