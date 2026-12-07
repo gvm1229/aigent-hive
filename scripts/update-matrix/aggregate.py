@@ -84,7 +84,7 @@ def integrity_gate(receipts: list[dict], expected: str | None, *, require_expect
 
 
 def summarize(planned: list[dict], receipts: list[dict], expected: str | None = None,
-              require_expected: bool = False) -> tuple[bool, str]:
+              require_expected: bool = False, origin: dict | None = None) -> tuple[bool, str]:
     by_job = {(r["os"], r["version"]): r for r in receipts}
     counts: Counter[str] = Counter()
     rows, failures = [], []
@@ -113,11 +113,24 @@ def summarize(planned: list[dict], receipts: list[dict], expected: str | None = 
              f"- 판정: {'통과' if passed else '실패'}",
              f"- 후보: {candidate['package_version'] or '하나로 정해지지 않음'}, integrity {candidate['integrity'] or '-'}",
              f"- 출시 영수증 기대 integrity: {candidate['expected_integrity'] or '지정 안 함'}",
+             *origin_lines(origin),
              "- 실행 수: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())), "",
              "| 운영체제 | 옛 버전 | 묶음 | 실행 결과 | 작업 판정 |", "| --- | --- | --- | --- | --- |", *rows]
     if failures:
         lines += ["", "### 통과하지 못한 항목", "", *failures[:200]]
     return passed, "\n".join(lines) + "\n"
+
+
+def origin_lines(origin: dict | None) -> list[str]:
+    """How the run was started. The byte gate above does not depend on it."""
+    if not origin:
+        return []
+    lines = [f"- 시작: {origin.get('trigger') or '-'}, 요청 커밋 {origin.get('request_commit') or '-'}"]
+    if origin.get("request_sha256"):
+        lines.append(f"- 요청 파일 sha256: {origin['request_sha256']}")
+    if origin.get("run_attempt"):
+        lines.append(f"- 실행 시도: {origin['run_attempt']}")
+    return lines
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -129,10 +142,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--release-tarball", type=Path, help="umbrella tarball from the release candidate run")
     parser.add_argument("--release-receipt", type=Path, help="JSON with integrity or candidate.umbrella_integrity")
     parser.add_argument("--require-expected", action="store_true", help="stable gate: an expected integrity is mandatory")
+    parser.add_argument("--trigger", help="workflow_dispatch or push")
+    parser.add_argument("--request-commit", help="commit whose request started the run")
+    parser.add_argument("--request-sha256", help="sha256 of the push request file")
+    parser.add_argument("--run-attempt", help="GitHub run attempt number")
     args = parser.parse_args(argv)
     planned = json.loads(args.plan.read_text(encoding="utf-8"))["include"]
     expected = expected_integrity(args.expected_integrity, args.release_tarball, args.release_receipt)
-    passed, text = summarize(planned, load(args.receipts), expected, args.require_expected)
+    origin = {"trigger": args.trigger, "request_commit": args.request_commit,
+              "request_sha256": args.request_sha256, "run_attempt": args.run_attempt}
+    origin = origin if any(origin.values()) else None
+    passed, text = summarize(planned, load(args.receipts), expected, args.require_expected, origin)
     print(text)
     if args.summary:
         with args.summary.open("a", encoding="utf-8") as summary:

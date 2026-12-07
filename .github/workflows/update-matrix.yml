@@ -4,6 +4,13 @@ name: Update matrix
 # in a disposable user root with a registered project. How to run and read results:
 # docs/architecture/update-matrix.md.
 on:
+  # GitHub dispatches only workflows on the default branch. Until this file is on main, a run
+  # starts by pushing a test/update-matrix-run/** branch with .github/update-matrix-request.json;
+  # scripts/update-matrix/request.py applies the dispatch rules to that file. Delete the branch
+  # after its verdict is recorded. Push runs use no repository secrets.
+  push:
+    branches:
+      - "test/update-matrix-run/**"
   workflow_dispatch:
     inputs:
       scope:
@@ -52,7 +59,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: update-matrix-${{ inputs.package_version }}-${{ inputs.scope }}-${{ inputs.registry }}
+  group: update-matrix-${{ github.event_name == 'push' && github.ref || format('{0}-{1}-{2}', inputs.package_version, inputs.scope, inputs.registry) }}
   cancel-in-progress: false
 
 env:
@@ -65,16 +72,16 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
-      product_version: ${{ steps.inputs.outputs.product_version }}
-    env:
-      SCOPE: ${{ inputs.scope }}
-      REGISTRY: ${{ inputs.registry }}
-      PACKAGE_VERSION: ${{ inputs.package_version }}
-      CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
-      PREVIOUS_TEST_VERSION: ${{ inputs.previous_test_version }}
-      VERSIONS: ${{ inputs.versions }}
-      EXPECTED_INTEGRITY: ${{ inputs.expected_integrity }}
-      RELEASE_RUN_ID: ${{ inputs.release_run_id }}
+      product_version: ${{ steps.request.outputs.product_version }}
+      scope: ${{ steps.request.outputs.scope }}
+      registry: ${{ steps.request.outputs.registry }}
+      package_version: ${{ steps.request.outputs.package_version }}
+      candidate_run_id: ${{ steps.request.outputs.candidate_run_id }}
+      expected_integrity: ${{ steps.request.outputs.expected_integrity }}
+      release_run_id: ${{ steps.request.outputs.release_run_id }}
+      trigger: ${{ steps.request.outputs.trigger }}
+      request_commit: ${{ steps.request.outputs.request_commit }}
+      request_sha256: ${{ steps.request.outputs.request_sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -83,34 +90,27 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.13"
-      - name: Validate untrusted dispatch inputs
-        id: inputs
+      - name: Resolve and validate the request
+        id: request
         shell: bash
-        run: |
-          [[ "$PACKAGE_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-test\.[1-9][0-9]*)?$ ]]
-          product="${PACKAGE_VERSION%%-*}"
-          echo "product_version=$product" >>"$GITHUB_OUTPUT"
-          if [[ -n "$VERSIONS" ]]; then [[ "$VERSIONS" =~ ^[0-9.,\ ]+$ ]]; fi
-          if [[ -n "$PREVIOUS_TEST_VERSION" ]]; then
-            [[ "$PREVIOUS_TEST_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-test\.[1-9][0-9]*$ ]]
-          fi
-          if [[ -n "$EXPECTED_INTEGRITY" ]]; then [[ "$EXPECTED_INTEGRITY" =~ ^sha512-[A-Za-z0-9+/]{86}==$ ]]; fi
-          if [[ -n "$RELEASE_RUN_ID" ]]; then [[ "$RELEASE_RUN_ID" =~ ^[1-9][0-9]*$ ]]; fi
-          if [[ "$SCOPE" == stable-full && -z "$EXPECTED_INTEGRITY$RELEASE_RUN_ID" && "$REGISTRY" != verdaccio ]]; then
-            echo "stable-full needs expected_integrity or release_run_id (the release receipt bytes)" >&2
-            exit 1
-          fi
-          if [[ "$REGISTRY" == verdaccio ]]; then
-            [[ "$CANDIDATE_RUN_ID" =~ ^[1-9][0-9]*$ ]]
-          else
-            test -z "$CANDIDATE_RUN_ID"
-            [[ "$PACKAGE_VERSION" == *-test.* ]]
-            # Old updaters resolve `--channel test` to the npm test tag, so the candidate must hold it.
-            test "$(npm view aigent-hive dist-tags.test --registry https://registry.npmjs.org)" = "$PACKAGE_VERSION"
-          fi
+        env:
+          INPUT_SCOPE: ${{ inputs.scope }}
+          INPUT_REGISTRY: ${{ inputs.registry }}
+          INPUT_PACKAGE_VERSION: ${{ inputs.package_version }}
+          INPUT_CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+          INPUT_PREVIOUS_TEST_VERSION: ${{ inputs.previous_test_version }}
+          INPUT_VERSIONS: ${{ inputs.versions }}
+          INPUT_EXPECTED_INTEGRITY: ${{ inputs.expected_integrity }}
+          INPUT_RELEASE_RUN_ID: ${{ inputs.release_run_id }}
+        run: python scripts/update-matrix/request.py --event "$GITHUB_EVENT_NAME" --github-output "$GITHUB_OUTPUT"
       - name: Plan jobs from the npm stable list
         id: plan
         shell: bash
+        env:
+          SCOPE: ${{ steps.request.outputs.scope }}
+          REGISTRY: ${{ steps.request.outputs.registry }}
+          VERSIONS: ${{ steps.request.outputs.versions }}
+          PREVIOUS_TEST_VERSION: ${{ steps.request.outputs.previous_test_version }}
         run: |
           args=(plan --scope "$SCOPE" --registry "$REGISTRY" --github-output "$GITHUB_OUTPUT")
           if [[ -n "$VERSIONS" ]]; then args+=(--versions "$VERSIONS"); fi
@@ -126,19 +126,19 @@ jobs:
   candidate:
     name: Collect candidate npm archives
     needs: plan
-    if: inputs.registry == 'verdaccio'
+    if: needs.plan.outputs.registry == 'verdaccio'
     runs-on: ubuntu-24.04
     permissions:
       actions: read
       contents: read
     env:
-      PACKAGE_VERSION: ${{ inputs.package_version }}
+      PACKAGE_VERSION: ${{ needs.plan.outputs.package_version }}
       PRODUCT_VERSION: ${{ needs.plan.outputs.product_version }}
     steps:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ inputs.candidate_run_id }}
+          run-id: ${{ needs.plan.outputs.candidate_run_id }}
           pattern: release-*
           path: dist
           merge-multiple: true
@@ -169,9 +169,9 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
-      SCOPE: ${{ inputs.scope }}
-      REGISTRY: ${{ inputs.registry }}
-      PACKAGE_VERSION: ${{ inputs.package_version }}
+      SCOPE: ${{ needs.plan.outputs.scope }}
+      REGISTRY: ${{ needs.plan.outputs.registry }}
+      PACKAGE_VERSION: ${{ needs.plan.outputs.package_version }}
       PRODUCT_VERSION: ${{ needs.plan.outputs.product_version }}
       CELL_OS: ${{ matrix.os }}
       OLD_VERSION: ${{ matrix.version }}
@@ -194,13 +194,13 @@ jobs:
           path: ${{ runner.temp }}/npm-cache
           key: update-matrix-npm-${{ matrix.os }}-${{ matrix.version }}-v1
       - name: Download the candidate npm family
-        if: inputs.registry == 'verdaccio'
+        if: needs.plan.outputs.registry == 'verdaccio'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: update-matrix-candidate
           path: ${{ runner.temp }}/candidate
       - name: Install the local registry
-        if: inputs.registry == 'verdaccio'
+        if: needs.plan.outputs.registry == 'verdaccio'
         shell: bash
         run: |
           npm install --prefix "$RUNNER_TEMP/verdaccio" --no-audit --no-fund \
@@ -233,10 +233,13 @@ jobs:
       actions: read
       contents: read
     env:
-      SCOPE: ${{ inputs.scope }}
-      PACKAGE_VERSION: ${{ inputs.package_version }}
-      EXPECTED_INTEGRITY: ${{ inputs.expected_integrity }}
-      RELEASE_RUN: ${{ inputs.release_run_id || inputs.candidate_run_id }}
+      SCOPE: ${{ needs.plan.outputs.scope }}
+      PACKAGE_VERSION: ${{ needs.plan.outputs.package_version }}
+      EXPECTED_INTEGRITY: ${{ needs.plan.outputs.expected_integrity }}
+      RELEASE_RUN: ${{ needs.plan.outputs.release_run_id || needs.plan.outputs.candidate_run_id }}
+      TRIGGER: ${{ needs.plan.outputs.trigger }}
+      REQUEST_COMMIT: ${{ needs.plan.outputs.request_commit }}
+      REQUEST_SHA256: ${{ needs.plan.outputs.request_sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -254,17 +257,19 @@ jobs:
           path: receipts
           merge-multiple: true
       - name: Download the release receipt tarball
-        if: inputs.release_run_id != '' || inputs.candidate_run_id != ''
+        if: needs.plan.outputs.release_run_id != '' || needs.plan.outputs.candidate_run_id != ''
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ inputs.release_run_id || inputs.candidate_run_id }}
+          run-id: ${{ needs.plan.outputs.release_run_id || needs.plan.outputs.candidate_run_id }}
           name: release-npm-umbrella
           path: release
       - name: Judge every planned job, run, and installed byte
         shell: bash
         run: |
-          args=(--plan plan/update-matrix-plan.json --receipts receipts --summary "$GITHUB_STEP_SUMMARY")
+          args=(--plan plan/update-matrix-plan.json --receipts receipts --summary "$GITHUB_STEP_SUMMARY"
+            --trigger "$TRIGGER" --request-commit "$REQUEST_COMMIT" --run-attempt "$GITHUB_RUN_ATTEMPT")
+          if [[ -n "$REQUEST_SHA256" ]]; then args+=(--request-sha256 "$REQUEST_SHA256"); fi
           if [[ -n "$EXPECTED_INTEGRITY" ]]; then args+=(--expected-integrity "$EXPECTED_INTEGRITY"); fi
           if [[ -n "$RELEASE_RUN" ]]; then args+=(--release-tarball "release/aigent-hive-$PACKAGE_VERSION.tgz"); fi
           if [[ "$SCOPE" == stable-full ]]; then args+=(--require-expected); fi

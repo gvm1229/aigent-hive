@@ -35,6 +35,7 @@ structure = load("structure")
 replay = load("agent_replay")
 aggregate = load("aggregate")
 identity = load("identity")
+request = load("request")
 
 
 class VersionPlan(unittest.TestCase):
@@ -361,8 +362,16 @@ class Workflow(unittest.TestCase):
         self.assertIn("--release-tarball", verdict)
         self.assertIn("--expected-integrity", verdict)
         self.assertTrue({"expected_integrity", "release_run_id"} <= set(inputs))
-        plan_check = workflow["jobs"]["plan"]["steps"][3]["run"]
-        self.assertIn("stable-full needs expected_integrity or release_run_id", plan_check)
+        plan_check = workflow["jobs"]["plan"]["steps"][3]
+        self.assertEqual(plan_check["id"], "request")
+        self.assertIn("scripts/update-matrix/request.py", plan_check["run"])
+        self.assertEqual(trigger["push"]["branches"], ["test/update-matrix-run/**"])
+        text = (ROOT / ".github/workflows/update-matrix.yml").read_text(encoding="utf-8")
+        self.assertNotRegex(text, r"\$\{\{[^}]*secrets\.")
+        later = {name: job for name, job in workflow["jobs"].items() if name != "plan"}
+        self.assertNotIn("inputs.", yaml.safe_dump(later))
+        self.assertIn("--trigger", verdict)
+        self.assertIn("--request-commit", verdict)
 
     def test_cell_driver_refuses_to_run_outside_a_hosted_runner(self):
         result = subprocess.run([sys.executable, str(HERE / "run_cell.py"), "--scope", "pr", "--registry", "public-test",
@@ -371,6 +380,62 @@ class Workflow(unittest.TestCase):
                                 env={"PATH": "", "SYSTEMROOT": __import__("os").environ.get("SYSTEMROOT", "")})
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("GitHub-hosted runner", result.stderr)
+
+
+TAG = "0.17.0-test.14"
+
+
+class Request(unittest.TestCase):
+    ok = {"scope": "pr", "package_version": TAG}
+
+    def write(self, root: Path, data) -> Path:
+        path = root / "request.json"
+        path.write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
+        return path
+
+    def push(self, root: Path, data, ref="refs/heads/test/update-matrix-run/a"):
+        env = {"GITHUB_REF": ref, "GITHUB_SHA": "abc123"}
+        return request.resolve("push", self.write(root, data), env, lambda: TAG)
+
+    def test_push_file_resolves_like_dispatch_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pushed = self.push(Path(tmp), {**self.ok, "versions": "0.15.2,0.16.1"})
+        env = {"INPUT_SCOPE": "pr", "INPUT_REGISTRY": "public-test", "INPUT_PACKAGE_VERSION": TAG,
+               "INPUT_VERSIONS": "0.15.2,0.16.1", "GITHUB_SHA": "abc123"}
+        dispatched = request.resolve("workflow_dispatch", Path("unused"), env, lambda: TAG)
+        same = [k for k in request.KEYS + ("product_version",)]
+        self.assertEqual({k: pushed[k] for k in same}, {k: dispatched[k] for k in same})
+        self.assertEqual(pushed["registry"], "public-test")
+        self.assertEqual((pushed["trigger"], pushed["request_commit"]), ("push", "abc123"))
+        self.assertEqual(len(pushed["request_sha256"]), 64)
+        self.assertEqual(dispatched["trigger"], "workflow_dispatch")
+
+    def test_unknown_keys_bad_values_and_wrong_branch_are_refused(self):
+        bad = [{**self.ok, "secret": "x"}, {**self.ok, "scope": "all"}, {**self.ok, "registry": "npm"},
+               {**self.ok, "package_version": "0.17"}, {**self.ok, "versions": "0.16.1;rm"},
+               {**self.ok, "runs": 3}, {"package_version": TAG}, [self.ok], "{not json",
+               {**self.ok, "package_version": "0.17.0-test.15"}, {**self.ok, "candidate_run_id": "5"},
+               {"scope": "stable-full", "package_version": TAG},
+               {**self.ok, "expected_integrity": "sha512-short"}]
+        with tempfile.TemporaryDirectory() as tmp:
+            for data in bad:
+                with self.subTest(data=data), self.assertRaises(request.RequestError):
+                    self.push(Path(tmp), data)
+            with self.assertRaises(request.RequestError):
+                self.push(Path(tmp), self.ok, ref="refs/heads/develop")
+            with self.assertRaises(request.RequestError):
+                request.resolve("push", Path(tmp) / "missing.json",
+                                {"GITHUB_REF": "refs/heads/test/update-matrix-run/a"}, lambda: TAG)
+
+    def test_stable_gate_still_needs_release_bytes_whatever_the_trigger(self):
+        full = {"scope": "stable-full", "package_version": TAG, "expected_integrity": INTEGRITY}
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self.push(Path(tmp), full)["expected_integrity"], INTEGRITY)
+        passed, text = aggregate.summarize(Verdict.planned, [receipt("0.16.1", [passing("a"), passing("b")]),
+                                                             receipt("0.15.2", [passing("c")])],
+                                           None, True, {"trigger": "push", "request_commit": "abc123"})
+        self.assertFalse(passed)
+        self.assertIn("시작: push, 요청 커밋 abc123", text)
 
 
 if __name__ == "__main__":
