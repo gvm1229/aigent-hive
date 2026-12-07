@@ -11,6 +11,8 @@ pub(super) const STALL_SECONDS: u64 = 30;
 pub(super) const RESUME_GRACE_SECONDS: u64 = 120;
 /// A sensor incident that stopped no turn is not repeated within this window (OV170-078).
 pub(super) const SENSOR_REPEAT_SECONDS: u64 = 1800;
+/// Without desktop control an outage is reported once, then again at most daily.
+pub(super) const UNAVAILABLE_REPEAT_SECONDS: u64 = 86_400;
 
 /// Monotonic controller deadlines, independent of the sensor worker and wall clock.
 pub(super) struct Cadence {
@@ -522,13 +524,14 @@ impl MonitorState {
     /// `active_turns` is refreshed only while the app control link is up, so with the link down
     /// the turn count is unknown and may be running. Hive can then neither verify nor stop, so
     /// it sends one "check manually" alert per continuous unavailable episode: again only after
-    /// a healthy observation with control reconnected, or on a new UTC day. With control up,
-    /// an alert needs a running turn.
+    /// a healthy observation with control reconnected, or 24 hours after the last one (a fixed
+    /// interval, so no time zone decides when a reminder lands). With control up, an alert
+    /// needs a running turn.
     fn alert_due(&self, at: u64) -> bool {
         if !self.control_connected {
             return self
                 .unavailable_alerted_at
-                .is_none_or(|sent| sent / 86_400 != at / 86_400);
+                .is_none_or(|sent| at.saturating_sub(sent) >= UNAVAILABLE_REPEAT_SECONDS);
         }
         self.active_turns > 0
     }
@@ -978,9 +981,11 @@ mod tests {
         s.observe(&sample(95.0, day + 9_000, 1_796_691_600), day + 9_000)
             .unwrap();
         assert_eq!(s.generation, 1);
-        // A new UTC day starts a new episode.
+        // Just under 24 hours later it is still the same episode; at 24 hours one reminder.
         s.sensor_outage_stopped_at = None;
-        s.observation_blind(day + 86_400 + 100);
+        s.observation_blind(day + 100 + 86_399);
+        assert_eq!(s.generation, 1);
+        s.observation_blind(day + 100 + 86_400);
         assert_eq!(s.generation, 2);
     }
 

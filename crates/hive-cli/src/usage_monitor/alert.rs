@@ -478,15 +478,28 @@ mod tests {
 
     #[test]
     fn without_desktop_control_the_notice_asks_for_a_manual_check() {
-        for stage in [Stage::Requested, Stage::Result] {
-            let mut unavailable = notice("sensor-unresponsive", stage, false);
-            unavailable.stop_error = Some("desktop-control-unavailable".to_owned());
-            let english = content(&unavailable, false);
-            assert!(english.contains("can't verify or stop"), "{english}");
-            assert!(english.contains("check Codex manually"), "{english}");
-            assert!(!english.contains("a second notice follows"), "{english}");
-            let korean = content(&unavailable, true);
-            assert!(korean.contains("확인·중단 불가"), "{korean}");
+        for host in [Host::Codex, Host::Claude, Host::Antigravity] {
+            for stage in [Stage::Requested, Stage::Result] {
+                let mut unavailable = notice("sensor-unresponsive", stage, false);
+                unavailable.host = host;
+                unavailable.stop_error = Some("desktop-control-unavailable".to_owned());
+                let english = stop_status(&unavailable, false);
+                assert!(english.contains("can't verify or stop"), "{english}");
+                assert!(
+                    english.contains(&format!("check {} manually", host.name())),
+                    "{english}"
+                );
+                assert!(!english.contains("a second notice follows"), "{english}");
+                let korean = stop_status(&unavailable, true);
+                assert!(korean.contains("확인·중단 불가"), "{korean}");
+                assert!(korean.contains(&format!("{}에서", host.name())), "{korean}");
+                for other in [Host::Codex, Host::Claude, Host::Antigravity] {
+                    if other != host {
+                        assert!(!english.contains(other.name()), "{english}");
+                        assert!(!korean.contains(other.name()), "{korean}");
+                    }
+                }
+            }
         }
     }
 
