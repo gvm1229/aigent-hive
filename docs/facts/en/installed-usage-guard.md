@@ -10,7 +10,7 @@ tags: [guard, source, usage]
 aliases: ["Installed usage policy"]
 sources:
   - "repo:crates/hive-cli/src/usage_control.rs#sha256:ecad8e40e1f1d5971e2660bf3b5030b50259b5ca2e19cf35aa4525c859a47953"
-  - "repo:docs/guides/installed-usage-guard.md#sha256:53a7bb07113ca930d28b1e2af8c92817ac17780875330ee33d7e966c43488fdc"
+  - "repo:docs/guides/installed-usage-guard.md#sha256:df936efdba635a3c0bd6d6d3f095d9997f0e67e2fda5e539585ebbad800db0b0"
 links: [automatic-dispatch-guard, source-development, usage-guard-thresholds]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active
