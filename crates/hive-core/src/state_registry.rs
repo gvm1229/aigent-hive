@@ -31,6 +31,21 @@ pub enum Rebuild {
     StartEmpty,
 }
 
+/// How a stored format is versioned (upgrade contract U3). Every user-data entry declares one,
+/// so a reader can tell an old format from damage; `scripts/check-state-registry.py` fails when
+/// a user-data entry has none.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Schema {
+    /// The file carries a top-level `schema_version` that its reader checks.
+    Field,
+    /// A folder of records; each record carries its own `schema_version` or manifest.
+    PerRecord,
+    /// Free-form user files (such as Markdown knowledge) with no format version.
+    Unversioned,
+    /// Derived state: rebuilt instead of migrated, so no version is tracked.
+    NotTracked,
+}
+
 /// One registered path. A `path` that ends with `/` covers everything below it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StateEntry {
@@ -40,15 +55,18 @@ pub struct StateEntry {
     pub class: StateClass,
     /// What happens after quarantine.
     pub rebuild: Rebuild,
+    /// How the stored format is versioned.
+    pub schema: Schema,
     /// The name reports use for this file.
     pub report_name: &'static str,
 }
 
-const fn user(path: &'static str, report_name: &'static str) -> StateEntry {
+const fn user(path: &'static str, schema: Schema, report_name: &'static str) -> StateEntry {
     StateEntry {
         path,
         class: StateClass::UserData,
         rebuild: Rebuild::Keep,
+        schema,
         report_name,
     }
 }
@@ -58,57 +76,100 @@ const fn derived(path: &'static str, rebuild: Rebuild, report_name: &'static str
         path,
         class: StateClass::Derived,
         rebuild,
+        schema: Schema::NotTracked,
         report_name,
     }
 }
 
 use Rebuild::{Recompute, StartEmpty};
+use Schema::{Field, PerRecord, Unversioned};
 
 /// Every Hive state path. The longest matching entry decides.
 pub const STATE_REGISTRY: &[StateEntry] = &[
     // User data.
-    user(".hive/knowledge/", "knowledge"),
-    user(".hive/config/user-setup.yml", "user settings"),
-    user(".hive/config/user-feature-answers.yml", "feature answers"),
-    user(".hive/config/user-preferences.json", "user preferences"),
-    user(".hive/config/projects.yml", "project registry"),
-    user(".hive/config/collections.yml", "knowledge collections"),
+    user(".hive/knowledge/", Unversioned, "knowledge"),
+    user(".hive/config/user-setup.yml", Field, "user settings"),
+    user(
+        ".hive/config/user-feature-answers.yml",
+        Field,
+        "feature answers",
+    ),
+    user(
+        ".hive/config/user-preferences.json",
+        Field,
+        "user preferences",
+    ),
+    user(".hive/config/projects.yml", Field, "project registry"),
+    user(
+        ".hive/config/collections.yml",
+        Field,
+        "knowledge collections",
+    ),
     user(
         ".hive/config/folder-workspaces.toml",
+        Field,
         "folder workspace choices",
     ),
-    user(".hive/config/custom-subagents/", "custom agents"),
+    user(".hive/config/custom-subagents/", PerRecord, "custom agents"),
     user(
         ".hive/config/graphify-code-consent.json",
+        Field,
         "code graph consent",
     ),
-    user(".hive/config/rag-trust.json", "retrieval trust"),
-    user(".hive/config/rule-coexistence.json", "rule coexistence"),
-    user(".hive/config/skill-providers.json", "Skill providers"),
-    user(".hive/config/harness.toml", "project harness"),
+    user(".hive/config/rag-trust.json", Field, "retrieval trust"),
+    user(
+        ".hive/config/rule-coexistence.json",
+        Field,
+        "rule coexistence",
+    ),
+    user(
+        ".hive/config/skill-providers.json",
+        Field,
+        "Skill providers",
+    ),
+    user(".hive/config/harness.toml", Field, "project harness"),
     user(
         ".hive/config/capability-resolution.yml",
+        Field,
         "capability choices",
     ),
-    user(".hive/config/project-overrides.json", "project overrides"),
-    user(".hive/roster.toml", "roster"),
-    user(".hive/team/", "team roles"),
-    user(".hive/runs/", "run records"),
-    user(".hive/setup-answers.yml", "project setup answers"),
-    user(".hive/project.toml", "project settings"),
-    user(".hive/backups/", "backups"),
-    user(".hive/state/host-settings.json", "host settings record"),
-    user(".hive/state/host-memory.json", "host memory record"),
+    user(
+        ".hive/config/project-overrides.json",
+        Field,
+        "project overrides",
+    ),
+    user(".hive/roster.toml", Field, "roster"),
+    user(".hive/team/", PerRecord, "team roles"),
+    user(".hive/runs/", PerRecord, "run records"),
+    user(".hive/setup-answers.yml", Field, "project setup answers"),
+    user(".hive/project.toml", Field, "project settings"),
+    user(".hive/backups/", PerRecord, "backups"),
+    user(
+        ".hive/state/host-settings.json",
+        Field,
+        "host settings record",
+    ),
+    user(".hive/state/host-memory.json", Field, "host memory record"),
     user(
         ".hive/state/claude-browser-deny.json",
+        Field,
         "Claude browser record",
     ),
-    user(".hive/state/claude-memory-off.json", "Claude memory record"),
+    user(
+        ".hive/state/claude-memory-off.json",
+        Field,
+        "Claude memory record",
+    ),
     user(
         ".hive/state/claude-statusline.json",
+        Field,
         "Claude status line record",
     ),
-    user(".hive/state/knowledge-optimize/", "knowledge review drafts"),
+    user(
+        ".hive/state/knowledge-optimize/",
+        PerRecord,
+        "knowledge review drafts",
+    ),
     // Derived and temporary state.
     derived(".hive/config/setup-progress/", StartEmpty, "setup progress"),
     derived(
@@ -183,6 +244,20 @@ pub fn may_quarantine(relative: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_user_data_entry_declares_its_schema_and_derived_state_tracks_none() {
+        for entry in STATE_REGISTRY {
+            match entry.class {
+                StateClass::UserData => {
+                    assert_ne!(entry.schema, Schema::NotTracked, "{}", entry.path);
+                }
+                StateClass::Derived => {
+                    assert_eq!(entry.schema, Schema::NotTracked, "{}", entry.path);
+                }
+            }
+        }
+    }
 
     #[test]
     fn longest_entry_decides_and_user_data_is_never_quarantined() {

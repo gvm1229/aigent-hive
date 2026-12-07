@@ -53,6 +53,22 @@ class StaticUpgradeContract(unittest.TestCase):
             names = {finding["name"] for finding in check.scan(Path(directory))}
         self.assertEqual(names, {"Record.ino", "Record.root_identity", "identity"})
 
+    def test_state_registry_check_rejects_user_data_without_a_schema(self) -> None:
+        check = load_script("check-state-registry.py")
+        with tempfile.TemporaryDirectory() as directory:
+            registry = Path(directory) / check.REGISTRY
+            registry.parent.mkdir(parents=True)
+            registry.write_text(
+                "pub const STATE_REGISTRY: &[StateEntry] = &[\n"
+                '    user(".hive/a.json", Field, "a"),\n'
+                '    user(".hive/b/", PerRecord, "b"),\n'
+                '    user(".hive/c.yml", "c"),\n'
+                '    derived(".hive/d/", StartEmpty, "d"),\n];\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(check.missing_schema(Path(directory)), [".hive/c.yml"])
+        self.assertEqual(check.missing_schema(ROOT), [])
+
     def test_update_first_check_rejects_state_reads_before_the_handoff(self) -> None:
         check = load_script("check-update-first.py")
         with tempfile.TemporaryDirectory() as directory:

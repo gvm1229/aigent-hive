@@ -18,6 +18,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = Path("crates/hive-core/src/state_registry.rs")
 ENTRY = re.compile(r'\b(user|derived)\(\s*"([^"]+)"')
+USER_ENTRY = re.compile(r'\buser\(\s*"([^"]+)"\s*,\s*([A-Za-z_][A-Za-z0-9_:]*)?')
+SCHEMAS = {"Field", "PerRecord", "Unversioned"}
 CONSTANT = re.compile(r'const\s+([A-Z][A-Z0-9_]*)\s*:\s*&(?:\'static\s+)?str\s*=\s*"(\.hive/[^"]*)"')
 
 
@@ -25,6 +27,16 @@ def registry_entries(root: Path) -> list[tuple[str, str]]:
     text = (root / REGISTRY).read_text(encoding="utf-8")
     body = text.split("pub const STATE_REGISTRY", 1)[1].split("];", 1)[0]
     return [(path, kind) for kind, path in ENTRY.findall(body)]
+
+
+def missing_schema(root: Path) -> list[str]:
+    """User-data entries that declare no schema (upgrade contract U3)."""
+    text = (root / REGISTRY).read_text(encoding="utf-8")
+    body = text.split("pub const STATE_REGISTRY", 1)[1].split("];", 1)[0]
+    return [
+        path for path, schema in USER_ENTRY.findall(body)
+        if schema.rsplit("::", 1)[-1] not in SCHEMAS
+    ]
 
 
 def covered(path: str, entries: list[tuple[str, str]]) -> bool:
@@ -56,13 +68,15 @@ def main() -> int:
     entries = registry_entries(args.root)
     found = constants(args.root)
     missing = [item for item in found if not covered(item["path"], entries)]
+    unversioned = missing_schema(args.root)
     print(json.dumps({
-        "status": "invalid" if missing else "valid",
+        "status": "invalid" if missing or unversioned else "valid",
+        "missing_schema": unversioned,
         "entries": len(entries),
         "constants": len(found),
         "unregistered": missing,
     }, ensure_ascii=False))
-    return 1 if missing else 0
+    return 1 if missing or unversioned else 0
 
 
 if __name__ == "__main__":
