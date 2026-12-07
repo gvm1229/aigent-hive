@@ -171,6 +171,22 @@ impl Display for RenderError {
 
 impl Error for RenderError {}
 
+/// `current` is `expected` with every LF written as CRLF: the same text a `core.autocrlf=true`
+/// checkout holds, and what `hive project upgrade` writes back for a CRLF file (OV170-081).
+fn is_crlf_copy(current: &[u8], expected: &[u8]) -> bool {
+    if expected.contains(&b'\r') {
+        return false;
+    }
+    let mut crlf = Vec::with_capacity(current.len());
+    for byte in expected {
+        if *byte == b'\n' {
+            crlf.push(b'\r');
+        }
+        crlf.push(*byte);
+    }
+    crlf == current
+}
+
 /// Successful setup evidence returned to the CLI.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct SetupOutcome {
@@ -7522,7 +7538,7 @@ fn validate_installed_against(
         let matches_expected = if is_shared_marker_path(relative) {
             shared_marker_matches(relative, &current, expected).map_err(as_verification)?
         } else {
-            current == *expected
+            current == *expected || is_crlf_copy(&current, expected)
         };
         if !matches_expected && !local_preserved.contains(relative) {
             return Err(RenderError::Verification(format!(
@@ -8087,6 +8103,15 @@ fn io_internal(error: io::Error) -> RenderError {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_crlf_copy_of_managed_output_is_the_same_text() {
+        // OV170-091: `hive project upgrade` keeps CRLF for a CRLF file; setup validation agrees.
+        assert!(super::is_crlf_copy(b"a\r\nb\r\n", b"a\nb\n"));
+        assert!(!super::is_crlf_copy(b"a\r\nb\n", b"a\nb\n"));
+        assert!(!super::is_crlf_copy(b"a\r\nc\r\n", b"a\nb\n"));
+        assert!(!super::is_crlf_copy(b"a\r\r\n", b"a\r\n"));
+    }
+
     #[test]
     fn frozen_answers_accept_schema_two_only_from_0_14_0() {
         assert!(super::historical_answers_schema_supported("0.13.1", 1));
