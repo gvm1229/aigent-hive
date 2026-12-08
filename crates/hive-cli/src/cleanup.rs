@@ -1,0 +1,599 @@
+//! Hades cleanup: Hive removes every temporary item it created once its use is over, on its own
+//! and by default, with no separate cleanup command.
+//!
+//! The rules live in `hive_core::state_registry::CLEANUP_TARGETS`. User data, user-facing
+//! backups, items inside their retention window, unfinished records a recovery may need and
+//! items another process has locked always stay. One engine serves both callers:
+//! [`before_command`] runs it before ordinary commands (bounded, best effort, never failing the
+//! command) and the command's result names every removed item in a Hades notice; `hive storage`
+//! lists what is still waiting and why, and `hive prune` previews and runs the same rules.
+use hive_core::state_registry::{
+    Base, Cleanup, CleanupTarget, CLEANUP_TARGETS, REPLACEMENT_RETIRED, STALE_AFTER_DAYS,
+};
+use serde_json::{json, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const DAY: u64 = 86_400;
+/// At most this many removals per automatic run; the rest wait for the next command.
+const MAX_AUTOMATIC: usize = 100;
+const MAX_RECORD_BYTES: u64 = 1024 * 1024;
+
+/// What the automatic run before this command removed, for the command's result.
+static AUTOMATIC: Mutex<Option<Value>> = Mutex::new(None);
+
+/// The folders the rules apply to.
+pub(crate) struct Roots {
+    /// User root and project roots that already hold `.hive/`.
+    pub(crate) hive: Vec<PathBuf>,
+    /// The Windows direct-install prefix, when this program runs from one.
+    pub(crate) prefix: Option<PathBuf>,
+    /// The temporary folder, only alongside a direct-install prefix.
+    pub(crate) temp: Option<PathBuf>,
+}
+
+impl Roots {
+    pub(crate) fn for_user_root(user_root: &Path) -> Self {
+        let prefix = install_prefix();
+        Self {
+            hive: vec![user_root.to_path_buf()],
+            temp: prefix.as_ref().map(|_| std::env::temp_dir()),
+            prefix,
+        }
+    }
+
+    fn of(&self, base: Base) -> Vec<&Path> {
+        match base {
+            Base::HiveRoot => self.hive.iter().map(PathBuf::as_path).collect(),
+            Base::InstallPrefix => self.prefix.as_deref().into_iter().collect(),
+            Base::TempDir => self.temp.as_deref().into_iter().collect(),
+        }
+    }
+}
+
+/// `<prefix>` when this program is `<prefix>/bin/hive.exe` of a direct install.
+fn install_prefix() -> Option<PathBuf> {
+    let executable = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let bin = executable.parent()?;
+    if bin.file_name()? != "bin" {
+        return None;
+    }
+    let prefix = bin.parent()?;
+    prefix
+        .join("share/aigent-hive")
+        .is_dir()
+        .then(|| prefix.to_path_buf())
+}
+
+/// Result of one pass over the rules.
+#[derive(Debug, Default)]
+pub(crate) struct Report {
+    /// Would be removed (preview only).
+    pub(crate) candidates: Vec<Value>,
+    /// Removed, as exact paths.
+    pub(crate) removed: Vec<String>,
+    /// Removal was attempted and failed.
+    pub(crate) skipped: Vec<Value>,
+    /// Still waiting: in use, locked, unfinished or inside a retention window.
+    pub(crate) pending: Vec<Value>,
+    /// Folders that could not be read.
+    pub(crate) errors: Vec<String>,
+}
+
+fn product() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+/// `base` joined with a `/`-separated relative path, one component at a time, so reported
+/// paths use the platform separator throughout.
+fn under(base: &Path, relative: &str) -> PathBuf {
+    relative
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .fold(base.to_path_buf(), |path, part| path.join(part))
+}
+
+fn show(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+fn pending(path: &Path, target: &CleanupTarget, reason: &str, at: Option<u64>) -> Value {
+    json!({
+        "path": show(path),
+        "kind": target.report_name,
+        "reason": reason,
+        "removable_after_unix": at,
+        "removable_on": at.map(|seconds| hive_core::workspace::civil_date(
+            i64::try_from(seconds / DAY).unwrap_or(i64::MAX))),
+    })
+}
+
+/// A folder that exists, or any other entry, counts; an empty folder does not.
+fn present(path: &Path) -> bool {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_dir() => {
+            fs::read_dir(path).map_or(true, |mut entries| entries.next().is_some())
+        }
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+/// `Ok(None)`: no lock file. `Ok(Some)`: held by us until dropped. `Err`: another process.
+fn try_lock(path: &Path) -> Result<Option<fs::File>, ()> {
+    match fs::OpenOptions::new().read(true).write(true).open(path) {
+        Ok(file) => match file.try_lock() {
+            Ok(()) => Ok(Some(file)),
+            Err(_) => Err(()),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        // A lease opened without sharing, such as the direct-install replacement lease.
+        Err(_) => Err(()),
+    }
+}
+
+fn unix(time: SystemTime) -> u64 {
+    time.duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
+}
+
+fn finished(path: &Path, field: &str, value: &str) -> bool {
+    fs::metadata(path).is_ok_and(|metadata| metadata.len() <= MAX_RECORD_BYTES)
+        && fs::read(path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .is_some_and(|record| record[field] == value)
+}
+
+fn remove(path: &Path, directory: bool) -> std::io::Result<()> {
+    // `remove_dir_all` removes links inside the folder without following them.
+    if directory {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    }
+}
+
+/// Apply every rule once. With `apply` false nothing changes and removable items are listed as
+/// candidates. At most `limit` items are removed.
+pub(crate) fn run(roots: &Roots, now: SystemTime, apply: bool, limit: usize) -> Report {
+    let mut report = Report::default();
+    for target in CLEANUP_TARGETS {
+        if target.cleanup == Cleanup::Keep {
+            continue;
+        }
+        for base in roots.of(target.base) {
+            scan(target, base, now, apply, limit, &mut report);
+        }
+    }
+    report
+}
+
+#[allow(clippy::too_many_lines)]
+fn scan(
+    target: &CleanupTarget,
+    base: &Path,
+    now: SystemTime,
+    apply: bool,
+    limit: usize,
+    report: &mut Report,
+) {
+    let folder = under(base, target.folder);
+    let entries = match fs::read_dir(&folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) => {
+            report
+                .errors
+                .push(format!("cannot list {}: {error}", folder.display()));
+            return;
+        }
+    };
+    let own_markers = format!("{}.", product());
+    let mut names: Vec<String> = entries
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with(target.prefix))
+        .filter(|name| target.folder != ".hive/migrations" || !name.starts_with(&own_markers))
+        .collect();
+    names.sort();
+    if names.is_empty() {
+        return;
+    }
+    let all_pending = |report: &mut Report, reason: &str| {
+        for name in &names {
+            report
+                .pending
+                .push(pending(&folder.join(name), target, reason, None));
+        }
+    };
+    if target.cleanup == Cleanup::OnSuccess {
+        all_pending(
+            report,
+            "its operation has not finished; that operation removes it when it succeeds",
+        );
+        return;
+    }
+    if let Some(blocker) = target
+        .kept_while
+        .iter()
+        .map(|path| under(base, path))
+        .find(|path| present(path))
+    {
+        all_pending(
+            report,
+            &format!(
+                "a recovery may still need it while {} exists",
+                blocker.display()
+            ),
+        );
+        return;
+    }
+    let Ok(_guard) = target
+        .lock
+        .map_or(Ok(None), |lock| try_lock(&under(base, lock)))
+    else {
+        all_pending(report, "in use: another Hive process holds its lock");
+        return;
+    };
+    let keep_days = match target.cleanup {
+        Cleanup::RetainDays(days) => days,
+        _ => STALE_AFTER_DAYS,
+    };
+    let keep = u64::from(keep_days) * DAY;
+    let mut sweep_retired = false;
+    for name in names {
+        let path = folder.join(&name);
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) => {
+                report
+                    .skipped
+                    .push(json!({"path": show(&path), "reason": error.to_string()}));
+                continue;
+            }
+        };
+        if metadata.file_type().is_symlink() {
+            report.pending.push(pending(
+                &path,
+                target,
+                "a link; Hive never follows or removes links here",
+                None,
+            ));
+            continue;
+        }
+        let at = metadata
+            .modified()
+            .map_or(u64::MAX, unix)
+            .saturating_add(keep);
+        if unix(now) < at {
+            let reason = if matches!(target.cleanup, Cleanup::RetainDays(_)) {
+                format!("kept for {keep_days} day(s) after it was made")
+            } else {
+                format!("may still be in use until it is {keep_days} day(s) old")
+            };
+            report
+                .pending
+                .push(pending(&path, target, &reason, Some(at)));
+            continue;
+        }
+        if let Some((field, value)) = target.finished {
+            if !finished(&path, field, value) {
+                report.pending.push(pending(
+                    &path,
+                    target,
+                    "not finished; a recovery may still need it",
+                    None,
+                ));
+                continue;
+            }
+        }
+        if !apply {
+            report
+                .candidates
+                .push(json!({"path": show(&path), "kind": target.report_name,
+                "bytes": if metadata.is_file() { metadata.len() } else { 0 }}));
+            continue;
+        }
+        if target.base == Base::InstallPrefix && target.folder == REPLACEMENT_RETIRED {
+            // Retired images are checked against their recorded digest before removal.
+            sweep_retired = true;
+            continue;
+        }
+        if report.removed.len() >= limit {
+            report
+                .pending
+                .push(pending(&path, target, "waits for the next run", None));
+            continue;
+        }
+        match remove(&path, metadata.is_dir()) {
+            Ok(()) => report.removed.push(show(&path)),
+            Err(error) => report
+                .skipped
+                .push(json!({"path": show(&path), "reason": error.to_string()})),
+        }
+    }
+    if sweep_retired {
+        let minimum = Duration::from_secs(keep);
+        for relative in crate::update_activation::sweep_retired_replacements(base, minimum) {
+            let relative = relative.to_string_lossy().replace('\\', "/");
+            report.removed.push(show(&under(base, &relative)));
+        }
+    }
+}
+
+/// Before an ordinary command: run the cleanup for the user root (and a `--target` project
+/// that already holds `.hive/`). Never fails; what it did waits for the command's result.
+pub(crate) fn before_command(arguments: &[String]) {
+    if !crate::upgrade::first_run::is_ordinary(arguments)
+        || matches!(
+            arguments.first().map(String::as_str),
+            Some("storage" | "prune" | "hades")
+        )
+    {
+        return;
+    }
+    let Some(user_root) = crate::upgrade::first_run::user_root(arguments) else {
+        return;
+    };
+    let mut roots = Roots::for_user_root(&user_root);
+    if let Some(project) = arguments
+        .windows(2)
+        .find(|pair| pair[0] == "--target")
+        .map(|pair| PathBuf::from(&pair[1]))
+        .filter(|path| path.is_absolute() && *path != user_root)
+    {
+        roots.hive.push(project);
+    }
+    // Never create `.hive/` where it is absent.
+    roots.hive.retain(|root| root.join(".hive").is_dir());
+    record(&run(&roots, SystemTime::now(), true, MAX_AUTOMATIC));
+}
+
+/// Keep an automatic run's outcome for the command's result when it did anything.
+fn record(report: &Report) {
+    if report.removed.is_empty() && report.skipped.is_empty() && report.errors.is_empty() {
+        return;
+    }
+    if let Ok(mut slot) = AUTOMATIC.lock() {
+        *slot = Some(json!({
+            "removed": report.removed,
+            "skipped": report.skipped,
+            "errors": report.errors,
+        }));
+    }
+}
+
+/// The automatic run's outcome, handed to the first result this command prints.
+pub(crate) fn take_automatic() -> Option<Value> {
+    AUTOMATIC.lock().ok().and_then(|mut slot| slot.take())
+}
+
+/// The Hades notice for an automatic run, naming every removed and skipped item, or `None`
+/// when nothing was removed or attempted.
+pub(crate) fn notice_text(outcome: &Value, ko: bool) -> Option<String> {
+    use crate::notice::{Item, Outcome};
+    let mut items: Vec<Item> = outcome["removed"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|path| Item::new(crate::notice::display_path(path), Outcome::Done))
+        .collect();
+    for skipped in outcome["skipped"].as_array().into_iter().flatten() {
+        let item = Item::new(
+            crate::notice::display_path(skipped["path"].as_str().unwrap_or("")),
+            Outcome::Skipped,
+        );
+        items.push(match skipped["reason"].as_str() {
+            Some(reason) => item.because(reason),
+            None => item,
+        });
+    }
+    (!items.is_empty()).then(|| crate::notice::cleanup_notice(&items, ko))
+}
+
+impl Report {
+    /// The fields `hive prune` and `hive storage` add to their reports.
+    pub(crate) fn merge_into(self, report: &mut Value) {
+        let extend = |report: &mut Value, key: &str, values: Vec<Value>| {
+            if !report[key].is_array() {
+                report[key] = json!([]);
+            }
+            if let Some(list) = report[key].as_array_mut() {
+                list.extend(values);
+            }
+        };
+        extend(report, "candidates", self.candidates);
+        extend(
+            report,
+            "removed",
+            self.removed.into_iter().map(Value::from).collect(),
+        );
+        extend(report, "skipped", self.skipped);
+        report["pending"] = Value::from(self.pending);
+        report["cleanup_errors"] = json!(self.errors);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OLD: Duration = Duration::from_secs(40 * DAY);
+
+    fn write(root: &Path, relative: &str) -> PathBuf {
+        let path = root.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, b"{\"phase\":\"complete\"}").unwrap();
+        path
+    }
+
+    fn roots(root: &Path) -> Roots {
+        Roots {
+            hive: vec![root.to_path_buf()],
+            prefix: None,
+            temp: None,
+        }
+    }
+
+    fn removed(report: &Report, root: &Path, relative: &str) -> bool {
+        report.removed.contains(&show(&under(root, relative)))
+    }
+
+    #[test]
+    fn each_removal_rule_removes_after_its_trigger_and_keeps_the_rest() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path();
+        let current = format!(".hive/migrations/{}.done", product());
+        for relative in [
+            ".hive/backups/project-upgrade/txn-a/files/0000.bin",
+            ".hive/quarantine/2026-01-01/x.json",
+            ".hive/mediation/quarantine/m-0123.result",
+            ".hive/mediation/archive/a1/manifest.json",
+            ".hive/config/setup-progress/abandoned/a.yml",
+            ".hive/config/setup-progress/cancelled-monitor/op/write.json",
+            ".hive/runtime/usage-monitor/upgrade.json",
+            ".hive/runtime/usage-monitor/disable.json",
+            ".hive/language-packs/.tmpabc/pack.json",
+            ".hive/migrations/0.16.0.done",
+            current.as_str(),
+            ".hive/config/setup-progress/recovery/a.projection.json",
+            ".hive/runtime/update-journal.json",
+            ".hive/knowledge/Claims/a.md",
+            ".hive/backups/user-install/keep.tar",
+            "hive-backups/2026-01-01/a.bin",
+        ] {
+            write(root, relative);
+        }
+        // Just made: every item is inside its window and stays.
+        let early = run(&roots(root), SystemTime::now(), true, 100);
+        assert_eq!(early.removed, Vec::<String>::new());
+        assert!(early
+            .pending
+            .iter()
+            .any(|item| item["path"].as_str().unwrap().ends_with("txn-a")
+                && item["removable_on"].is_string()));
+        // After every window has passed.
+        let report = run(&roots(root), SystemTime::now() + OLD, true, 100);
+        for relative in [
+            ".hive/backups/project-upgrade/txn-a",
+            ".hive/quarantine/2026-01-01",
+            ".hive/mediation/quarantine/m-0123.result",
+            ".hive/mediation/archive/a1",
+            ".hive/config/setup-progress/abandoned/a.yml",
+            ".hive/config/setup-progress/cancelled-monitor/op",
+            ".hive/runtime/usage-monitor/upgrade.json",
+            ".hive/runtime/usage-monitor/disable.json",
+            ".hive/language-packs/.tmpabc",
+            ".hive/migrations/0.16.0.done",
+        ] {
+            assert!(removed(&report, root, relative), "{relative}");
+            assert!(!root.join(relative).exists(), "{relative}");
+        }
+        for kept in [
+            current.as_str(),
+            ".hive/config/setup-progress/recovery/a.projection.json",
+            ".hive/runtime/update-journal.json",
+            ".hive/knowledge/Claims/a.md",
+            ".hive/backups/user-install/keep.tar",
+            "hive-backups/2026-01-01/a.bin",
+        ] {
+            assert!(root.join(kept).exists(), "{kept}");
+        }
+        assert!(report.pending.iter().any(|item| item["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("update-journal.json")));
+    }
+
+    #[test]
+    fn unfinished_locked_or_recovering_items_stay_pending() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path();
+        let record = root.join(".hive/runtime/usage-monitor/upgrade.json");
+        fs::create_dir_all(record.parent().unwrap()).unwrap();
+        fs::write(&record, b"{\"phase\":\"stopping\"}").unwrap();
+        write(
+            root,
+            ".hive/config/setup-progress/cancelled-monitor/op/write.json",
+        );
+        write(root, ".hive/config/setup-progress/monitor-activation.json");
+        let pack = write(root, ".hive/language-packs/.tmpxyz");
+        let lock = root.join(".hive/language-packs/.lock");
+        fs::write(&lock, b"").unwrap();
+        let held = fs::OpenOptions::new().write(true).open(&lock).unwrap();
+        held.lock().unwrap();
+        let report = run(&roots(root), SystemTime::now() + OLD, true, 100);
+        assert_eq!(report.removed, Vec::<String>::new());
+        assert!(record.exists() && pack.exists());
+        let reason = |suffix: &str| {
+            report
+                .pending
+                .iter()
+                .find(|item| item["path"].as_str().unwrap().ends_with(suffix))
+                .map(|item| item["reason"].as_str().unwrap().to_owned())
+                .unwrap()
+        };
+        assert!(reason("upgrade.json").contains("not finished"));
+        assert!(reason("op").contains("recovery"));
+        assert!(reason(".tmpxyz").contains("lock"));
+        drop(held);
+        let report = run(&roots(root), SystemTime::now() + OLD, true, 100);
+        assert!(removed(&report, root, ".hive/language-packs/.tmpxyz"));
+    }
+
+    #[test]
+    fn preview_changes_nothing_and_lists_candidates() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path();
+        write(root, ".hive/quarantine/2026-01-01/x.json");
+        let report = run(&roots(root), SystemTime::now() + OLD, false, 100);
+        assert_eq!(report.removed, Vec::<String>::new());
+        assert_eq!(report.candidates.len(), 1);
+        assert!(root.join(".hive/quarantine/2026-01-01/x.json").exists());
+    }
+
+    #[test]
+    fn automatic_removal_produces_a_hades_notice_naming_every_path() {
+        let paths: Vec<String> = (0..12)
+            .map(|index| format!("/r/.hive/quarantine/2026-01-{index:02}"))
+            .collect();
+        let outcome = json!({"removed": paths, "skipped":
+            [{"path": "/r/.hive/mediation/archive/a", "reason": "busy"}], "errors": []});
+        let text = notice_text(&outcome, true).unwrap();
+        assert!(text.starts_with("Hades 호출 · 정리 13개\n> "), "{text}");
+        for path in &paths {
+            assert!(text.contains(&format!("- {path}\n")), "{path}: {text}");
+        }
+        assert!(text.contains("- /r/.hive/mediation/archive/a (건너뜀: busy)"));
+        assert!(text.ends_with("결과: 삭제 12, 건너뜀 1"), "{text}");
+        let markdown = crate::notice::markdown(&text);
+        assert!(markdown.contains("# Hades 호출\n\n> "), "{markdown}");
+        assert!(markdown.contains("## 정리 13개"), "{markdown}");
+        assert!(notice_text(
+            &json!({"removed": [], "skipped": [], "errors": ["x"]}),
+            true
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn a_cleanup_failure_is_reported_and_never_stops_the_pass() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path();
+        // A file where a folder is expected cannot be listed; the other rules still run.
+        fs::create_dir_all(root.join(".hive/backups")).unwrap();
+        fs::write(root.join(".hive/backups/project-upgrade"), b"x").unwrap();
+        write(root, ".hive/quarantine/2026-01-01/x.json");
+        let report = run(&roots(root), SystemTime::now() + OLD, true, 100);
+        assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
+        assert!(removed(&report, root, ".hive/quarantine/2026-01-01"));
+        record(&report);
+        let outcome = take_automatic().unwrap();
+        assert_eq!(outcome["errors"].as_array().unwrap().len(), 1);
+        assert!(take_automatic().is_none());
+    }
+}

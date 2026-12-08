@@ -1,5 +1,7 @@
-//! Read-only storage report, a preview-first cleanup of retired monitor executables, and a
-//! preview-first move of old items directly under the home folder (OV170-050).
+//! Read-only storage report, a preview-first cleanup of retired monitor executables and of the
+//! temporary items Hive left behind (the same rules its automatic cleanup applies, see
+//! `crate::cleanup`), and a preview-first move of old items directly under the home folder
+//! (OV170-050).
 
 use crate::{emit_action_result, ActionResult};
 use serde_json::{json, Value};
@@ -160,7 +162,7 @@ fn failure(action: &'static str, message: String) -> ExitCode {
     })
 }
 
-pub(crate) const STORAGE_USAGE: &str = "Usage:\n  hive storage [--user-root <path>] [--output json]\n  hive prune --dry-run|--confirm [--user-root <path>] [--output json]\n  hive storage backup list [--user-root <path>] [--output json]\n  hive storage backup restore --id <backup> [--path <file>] [--confirm <sha256>] [--user-root <path>] [--output json]\n  hive storage home [--move <name>]... [--confirm] [--date <YYYY-MM-DD>] [--user-root <path>] [--output json]\n\nstorage reports Hive file bytes by category and changes nothing.\nprune lists or removes monitor executables that the saved monitor records do not use.\nstorage backup lists or restores the copies that Hive keeps in hive-backups, outside .hive.\nstorage home lists items directly under the home folder that could be tidied; with --move and\n--confirm it moves only the named items to ~/hive-workspace/_archive-<date>/. Nothing is deleted.\n";
+pub(crate) const STORAGE_USAGE: &str = "Usage:\n  hive storage [--user-root <path>] [--output json]\n  hive prune --dry-run|--confirm [--user-root <path>] [--output json]\n  hive storage backup list [--user-root <path>] [--output json]\n  hive storage backup restore --id <backup> [--path <file>] [--confirm <sha256>] [--user-root <path>] [--output json]\n  hive storage home [--move <name>]... [--confirm] [--date <YYYY-MM-DD>] [--user-root <path>] [--output json]\n\nstorage reports Hive file bytes by category and changes nothing.\nprune lists or removes monitor executables that the saved monitor records do not use and the\ntemporary items Hive left behind; Hive also removes those on its own before ordinary commands.\nstorage also lists cleanup items still waiting (in use, locked or inside a retention window).\nstorage backup lists or restores the copies that Hive keeps in hive-backups, outside .hive.\nstorage home lists items directly under the home folder that could be tidied; with --move and\n--confirm it moves only the named items to ~/hive-workspace/_archive-<date>/. Nothing is deleted.\n";
 
 fn is_help(arguments: &[String]) -> bool {
     arguments
@@ -191,12 +193,21 @@ pub(crate) fn run_storage(arguments: &[String]) -> ExitCode {
         .iter()
         .map(|(name, bytes, files)| json!({"category":name,"bytes":bytes,"files":files}))
         .collect();
+    // Hades: what the automatic cleanup will remove next, and what still waits and why.
+    let cleanup = crate::cleanup::run(
+        &crate::cleanup::Roots::for_user_root(&options.user_root),
+        std::time::SystemTime::now(),
+        false,
+        usize::MAX,
+    );
     emit_action_result(&result(
         "ReportStorage",
         "hive.storage-reported",
         format!("{PREFIX} Hive storage measured without changes"),
         Vec::new(),
-        json!({"user_root":options.user_root,"categories":rows,"total_bytes":total}),
+        json!({"user_root":options.user_root,"categories":rows,"total_bytes":total,
+            "cleanup_candidates":cleanup.candidates,"pending":cleanup.pending,
+            "cleanup_errors":cleanup.errors}),
     ))
 }
 
@@ -440,7 +451,7 @@ pub(crate) fn run_prune(arguments: &[String]) -> ExitCode {
         Err(message) => return failure("PruneStorage", message),
     };
     let confirm = options.mode == Some("confirm");
-    let report = match crate::usage_monitor::prune_unused(&options.user_root, confirm) {
+    let mut report = match crate::usage_monitor::prune_unused(&options.user_root, confirm) {
         Ok(report) => report,
         Err(error) => {
             return emit_action_result(&ActionResult {
@@ -457,6 +468,14 @@ pub(crate) fn run_prune(arguments: &[String]) -> ExitCode {
             });
         }
     };
+    // The same rules the automatic cleanup applies before ordinary commands.
+    crate::cleanup::run(
+        &crate::cleanup::Roots::for_user_root(&options.user_root),
+        std::time::SystemTime::now(),
+        confirm,
+        usize::MAX,
+    )
+    .merge_into(&mut report);
     let list = |key: &str| report[key].as_array().cloned().unwrap_or_default();
     let (candidates, removed, skipped) = (list("candidates"), list("removed"), list("skipped"));
     let changed = removed
@@ -478,7 +497,7 @@ pub(crate) fn run_prune(arguments: &[String]) -> ExitCode {
             )
         } else {
             format!(
-                "{PREFIX} {} unused monitor executable(s) listed; nothing changed",
+                "{PREFIX} {} cleanup candidate(s) listed; nothing changed",
                 candidates.len()
             )
         },

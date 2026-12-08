@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Fail when a `.hive/` path constant in product code is missing from the state registry.
+"""Fail when a `.hive/` path constant in product code is missing from the state registry,
+when an entry declares no cleanup rule, or when an installer staging name has no cleanup target.
 
 Upgrade contract U4 (OV170-088): every Hive state file is classified once, as user data or
 derived state, in crates/hive-core/src/state_registry.rs. This check reads the registry
@@ -21,6 +22,13 @@ ENTRY = re.compile(r'\b(user|derived)\(\s*"([^"]+)"')
 USER_ENTRY = re.compile(r'\buser\(\s*"([^"]+)"\s*,\s*([A-Za-z_][A-Za-z0-9_:]*)?')
 SCHEMAS = {"Field", "PerRecord", "Unversioned"}
 CONSTANT = re.compile(r'const\s+([A-Z][A-Z0-9_]*)\s*:\s*&(?:\'static\s+)?str\s*=\s*"(\.hive/[^"]*)"')
+# Self-cleanup: every entry declares when Hive removes it, and every staging name the installers
+# create outside `.hive/` has a cleanup target.
+CLEANUP_ARG = re.compile(r'\b(?:user|derived)\(\s*"([^"]+)"\s*,\s*\w+\s*,\s*([A-Za-z]+(?:\(\d+\))?)\s*,')
+CLEANUP_RULE = re.compile(r"Keep|OnSuccess|StaleUnlocked|RetainDays\(\d+\)")
+TARGET = re.compile(r'\btarget\(\s*Base::\w+\s*,\s*(?:"[^"]*"|[A-Z_]+)\s*,\s*"([^"]*)"')
+INSTALLERS = (Path("scripts/install.ps1"), Path("scripts/install.cmd"))
+STAGED = re.compile(r"""['"](\.?[A-Za-z][A-Za-z0-9.-]*-)['"]\s*\+\s*\[Guid\]|%TEMP%\\([A-Za-z][A-Za-z0-9-]*-)%RANDOM%""")
 
 
 def registry_entries(root: Path) -> list[tuple[str, str]]:
@@ -37,6 +45,34 @@ def missing_schema(root: Path) -> list[str]:
         path for path, schema in USER_ENTRY.findall(body)
         if schema.rsplit("::", 1)[-1] not in SCHEMAS
     ]
+
+
+def missing_cleanup(root: Path) -> list[str]:
+    """Entries whose cleanup rule is missing or unknown (self-cleanup)."""
+    text = (root / REGISTRY).read_text(encoding="utf-8")
+    body = text.split("pub const STATE_REGISTRY", 1)[1].split("];", 1)[0]
+    declared = dict(CLEANUP_ARG.findall(body))
+    return [
+        path for path, _ in registry_entries(root)
+        if not CLEANUP_RULE.fullmatch(declared.get(path, ""))
+    ]
+
+
+def uncovered_staging(root: Path) -> list[dict[str, str]]:
+    """Installer staging names that no cleanup target's name prefix covers."""
+    text = (root / REGISTRY).read_text(encoding="utf-8")
+    body = text.split("pub const CLEANUP_TARGETS", 1)[1].split("];", 1)[0]
+    prefixes = [prefix for prefix in TARGET.findall(body) if prefix]
+    found = []
+    for installer in INSTALLERS:
+        source = root / installer
+        if not source.is_file():
+            continue
+        for match in STAGED.finditer(source.read_text(encoding="utf-8")):
+            name = match.group(1) or match.group(2)
+            if not any(name.startswith(prefix) for prefix in prefixes):
+                found.append({"file": installer.as_posix(), "name": name})
+    return found
 
 
 def covered(path: str, entries: list[tuple[str, str]]) -> bool:
@@ -69,14 +105,19 @@ def main() -> int:
     found = constants(args.root)
     missing = [item for item in found if not covered(item["path"], entries)]
     unversioned = missing_schema(args.root)
+    no_cleanup = missing_cleanup(args.root)
+    staging = uncovered_staging(args.root)
+    invalid = bool(missing or unversioned or no_cleanup or staging)
     print(json.dumps({
-        "status": "invalid" if missing or unversioned else "valid",
+        "status": "invalid" if invalid else "valid",
         "missing_schema": unversioned,
+        "missing_cleanup": no_cleanup,
+        "uncovered_staging": staging,
         "entries": len(entries),
         "constants": len(found),
         "unregistered": missing,
     }, ensure_ascii=False))
-    return 1 if missing or unversioned else 0
+    return 1 if invalid else 0
 
 
 if __name__ == "__main__":

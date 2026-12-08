@@ -115,6 +115,14 @@ const PRUNE: Words = Words {
     skipped: ("건너뜀", "skipped"),
     nothing: ("삭제할 파일 없음", "nothing to remove"),
 };
+/// Hades automatic cleanup: what Hive removed on its own before a command.
+const CLEANUP: Words = Words {
+    operation: ("정리", "cleanup"),
+    planned: ("삭제 예정", "planned removal"),
+    done: ("삭제", "removed"),
+    skipped: ("건너뜀", "skipped"),
+    nothing: ("정리할 항목 없음", "nothing to clean up"),
+};
 const CHANGE: Words = Words {
     operation: ("파일 변경", "change files"),
     planned: ("변경 예정", "planned file changes"),
@@ -294,7 +302,7 @@ fn prune_items(data: &Value, planned: bool) -> Vec<Item> {
     if planned {
         return paths("candidates")
             .iter()
-            .filter_map(Value::as_str)
+            .filter_map(|candidate| candidate.as_str().or_else(|| candidate["path"].as_str()))
             .map(|path| Item::new(display_path(path), Outcome::Planned))
             .collect();
     }
@@ -406,10 +414,40 @@ pub(crate) fn json_line(
     family: &str,
 ) -> serde_json::Result<String> {
     let json = serde_json::to_string(result)?;
+    let automatic = crate::cleanup::take_automatic();
     let mut value: Value = serde_json::from_str(&json)?;
-    if !decorate(&mut value, family) {
+    let decorated = decorate(&mut value, family);
+    if !decorated && automatic.is_none() {
         return Ok(json);
     }
+    let mut extra = if decorated {
+        decorated_fields(&value)
+    } else {
+        json!({})
+    };
+    if let Some(outcome) = automatic {
+        // What Hades removed on its own before this command, as its own notice (self-cleanup).
+        let ko = crate::human_output::language() == InterfaceLanguage::Ko;
+        if let Some(text) = crate::cleanup::notice_text(&outcome, ko) {
+            let joined = |extra: &Value, key: &str, addition: String| match extra[key].as_str() {
+                Some(existing) => format!("{existing}\n\n{addition}"),
+                None => addition,
+            };
+            extra["notice_markdown"] = json!(joined(&extra, "notice_markdown", markdown(&text)));
+            extra["notice"] = json!(joined(&extra, "notice", text));
+        }
+        extra["hades_cleanup"] = outcome;
+    }
+    let extra = serde_json::to_string(&extra)?;
+    let mut spliced = json;
+    spliced.pop();
+    spliced.push(',');
+    spliced.push_str(&extra[1..]);
+    Ok(spliced)
+}
+
+/// `actor`, `items` and the notice of a decorated result.
+fn decorated_fields(value: &Value) -> Value {
     let mut extra = json!({"actor": value["actor"]});
     // Generic file actions list exactly `changed_paths`; repeating them would double large
     // update results past their output budget, so the JSON keeps only actor and notice.
@@ -420,7 +458,7 @@ pub(crate) fn json_line(
     if !repeats_paths {
         extra["items"] = value["items"].clone();
     }
-    if let Some(text) = render(&value, crate::human_output::language()) {
+    if let Some(text) = render(value, crate::human_output::language()) {
         // The exact text a session copies into its final response (OV170-035). For file
         // actions the path list stays in `changed_paths`; the notice keeps its first and
         // last lines (and the sub-function's role line) so large update results stay inside their
@@ -445,12 +483,7 @@ pub(crate) fn json_line(
         extra["notice_markdown"] = json!(markdown(&text));
         extra["notice"] = json!(text);
     }
-    let extra = serde_json::to_string(&extra)?;
-    let mut spliced = json;
-    spliced.pop();
-    spliced.push(',');
-    spliced.push_str(&extra[1..]);
-    Ok(spliced)
+    extra
 }
 
 /// The notice as a Markdown block a session pastes unchanged, never inside a code fence
@@ -608,7 +641,7 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage) -> Option<Strin
     } else {
         format!("{called} · {operation}: {total}")
     };
-    push_items(&mut out, &items, action, ko);
+    push_items(&mut out, &items, action, ko, MAX_SHOWN);
     if total > MAX_SHOWN {
         let rest = total - MAX_SHOWN;
         if ko {
@@ -637,10 +670,38 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage) -> Option<Strin
     Some(with_role(out, role))
 }
 
-/// One line per shown item; skipped and failed items carry their reason.
-fn push_items(out: &mut String, items: &[Item], action: &str, ko: bool) {
+/// The Hades notice for an automatic cleanup. Unlike action notices it never folds items: every
+/// removed and skipped path is named.
+pub(crate) fn cleanup_notice(items: &[Item], ko: bool) -> String {
     let pick = |pair: (&'static str, &'static str)| if ko { pair.0 } else { pair.1 };
-    for item in items.iter().take(MAX_SHOWN) {
+    let actor = hive_core::sub_functions::SUB_FUNCTIONS
+        .iter()
+        .find(|sub_function| sub_function.name == "hades")
+        .map_or("Hades", |sub_function| sub_function.display_name);
+    let total = items.len();
+    let mut out = if ko {
+        format!("{actor} 호출 · {} {total}개", pick(CLEANUP.operation))
+    } else {
+        format!("{actor} called · {}: {total}", pick(CLEANUP.operation))
+    };
+    push_items(&mut out, items, "", ko, usize::MAX);
+    write!(
+        out,
+        "\n{} {} {}, {} {}",
+        pick(("결과:", "Result:")),
+        pick(CLEANUP.done),
+        count(items, Outcome::Done),
+        pick(CLEANUP.skipped),
+        count(items, Outcome::Skipped)
+    )
+    .expect("formatting a String");
+    with_role(out, role_of(actor, ko))
+}
+
+/// One line per shown item; skipped and failed items carry their reason.
+fn push_items(out: &mut String, items: &[Item], action: &str, ko: bool, limit: usize) {
+    let pick = |pair: (&'static str, &'static str)| if ko { pair.0 } else { pair.1 };
+    for item in items.iter().take(limit) {
         let target = if item.secret {
             pick(("비밀 정보라 표시 안 함", "hidden: secret")).to_owned()
         } else if action == "RememberKnowledge" {
@@ -767,7 +828,7 @@ mod tests {
         decorate(&mut value, "storage");
         assert_eq!(
             render(&value, InterfaceLanguage::Ko).unwrap(),
-            "Hades 호출 · 오래된 파일 삭제 3개\n> Hive 저장 공간을 측정하고 정리할 파일을 미리 보여 줌\n- docs/plan/00.md\n- docs/plan/02.md\n\
+            "Hades 호출 · 오래된 파일 삭제 3개\n> Hive가 만든 임시 파일을 알아서 정리하고 저장 공간을 측정하며 정리할 파일을 미리 보여 줌\n- docs/plan/00.md\n- docs/plan/02.md\n\
              - docs/plan/03.md (건너뜀: in use)\n결과: 삭제 2, 건너뜀 1"
         );
     }
@@ -784,7 +845,7 @@ mod tests {
         decorate(&mut value, "prune");
         assert_eq!(
             render(&value, InterfaceLanguage::Ko).unwrap(),
-            "Hades 호출 · 삭제 예정 1개\n> Hive 저장 공간을 측정하고 정리할 파일을 미리 보여 줌\n- a.exe\n결과: 삭제 예정 1, 건너뜀 0"
+            "Hades 호출 · 삭제 예정 1개\n> Hive가 만든 임시 파일을 알아서 정리하고 저장 공간을 측정하며 정리할 파일을 미리 보여 줌\n- a.exe\n결과: 삭제 예정 1, 건너뜀 0"
         );
     }
 

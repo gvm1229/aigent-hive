@@ -22,6 +22,7 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod browser;
+mod cleanup;
 mod cli_help;
 mod custom_agent_cli;
 mod design;
@@ -286,6 +287,8 @@ fn main() -> ExitCode {
     }
     // OV170-089 U2: the first command of this Hive finishes an older installation.
     upgrade::first_run::before_command(&arguments);
+    // Hades removes what Hive left behind; the command's result names every removed item.
+    cleanup::before_command(&arguments);
     let code = dispatch(arguments.clone());
     upgrade::first_run::after_command(&arguments, code == ExitCode::SUCCESS);
     code

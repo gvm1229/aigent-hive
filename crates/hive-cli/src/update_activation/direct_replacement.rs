@@ -79,15 +79,31 @@ fn retire_record(root: &Dir, bytes: &[u8]) {
 
 /// Best effort: remove retired images whose bytes still match their set-aside record, then the
 /// record. A locked or changed image is kept for a later run. Errors are ignored by design.
-fn sweep_retired(root: &Dir) {
+/// Only records at least `min_age` old are touched; the removed paths are returned relative to
+/// the prefix so the Hades cleanup can name every one.
+fn sweep_retired(root: &Dir, min_age: Duration) -> Vec<PathBuf> {
     use cap_fs_ext::DirExt;
+    let mut removed = Vec::new();
     let Ok(directory) = root.open_dir_nofollow(RETIRED) else {
-        return;
+        return removed;
     };
     let Ok(entries) = directory.entries() else {
-        return;
+        return removed;
     };
     for entry in entries.flatten() {
+        let old_enough = min_age.is_zero()
+            || entry
+                .metadata()
+                .and_then(|metadata| metadata.modified())
+                .is_ok_and(|modified| {
+                    modified
+                        .into_std()
+                        .elapsed()
+                        .is_ok_and(|age| age >= min_age)
+                });
+        if !old_enough {
+            continue;
+        }
         let name = entry.file_name();
         let Some(name) = name.to_str().filter(|name| {
             Path::new(name)
@@ -110,11 +126,22 @@ fn sweep_retired(root: &Dir) {
                 if remove(root, &backup, &image).is_err() {
                     continue;
                 }
+                removed.push(backup);
             }
             _ => continue,
         }
-        let _ = remove(root, &relative, &bytes);
+        if remove(root, &relative, &bytes).is_ok() {
+            removed.push(relative);
+        }
     }
+    removed
+}
+
+/// Hades automatic cleanup: sweep retired images under `prefix` whose records are at least
+/// `min_age` old. Returns the removed paths relative to the prefix.
+pub(crate) fn sweep_retired_at(prefix: &Path, min_age: Duration) -> Vec<PathBuf> {
+    crate::user_install::open_user_root_for_setup(prefix)
+        .map_or_else(|_| Vec::new(), |root| sweep_retired(&root, min_age))
 }
 
 pub(crate) fn run_scope(arguments: &[String]) -> ExitCode {
@@ -366,7 +393,7 @@ fn load(executable: &Path, confirmation: Option<&str>) -> Result<Option<Pending>
         .ok_or("replacement prefix missing")?
         .to_path_buf();
     let root = crate::user_install::open_user_root_for_setup(&prefix)?;
-    sweep_retired(&root);
+    sweep_retired(&root, Duration::ZERO);
     if peek(&root, Path::new(RECORD), LIMIT)?.is_none() {
         return Ok(None);
     }
