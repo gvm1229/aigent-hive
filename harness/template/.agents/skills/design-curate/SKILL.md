@@ -40,10 +40,7 @@ able to read the page easily. Every rule below serves it.
    background, so they stand apart from the rest of the page. When a box needs a separate title
    and description, use two tones: one fill for the title area and another for the description
    area. Neither area is transparent: a description on the bare page background reads worse.
-4. Buttons and boxes cast one small shadow below them (for example `0 1px 2px rgb(0 0 0 / 12%),
-   0 2px 6px rgb(0 0 0 / 6%)`) so they lift off the page and are easy to recognize. Keep it small
-   and downward; no large or stacked shadows.
-5. Colors are limited to primary, secondary, background and accent, plus the three status colors:
+4. Colors are limited to primary, secondary, background and accent, plus the three status colors:
    green (good), yellow (warning) and red (error, critical or an irreversible action button).
    Text and lines use shades of these; add no other hue. More colors confuse the reader.
 
