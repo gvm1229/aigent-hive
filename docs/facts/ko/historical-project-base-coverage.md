@@ -9,9 +9,9 @@ summary: "선언된 프로젝트 갱신 source range와 exact full 기준본·ma
 tags: [migration, project-upgrade, regression, release]
 aliases: ["과거 기준본 정합성"]
 sources:
-  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:9e2260e77460da2ebb1efe1cccea8d74b27753b7d75f40f2d8abd00c082fed86"
+  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:d92dd7ebfcc40015aa633ef1151e2fc8f26ee943ea06876dc05ec27e5a8aaf98"
   - "repo:crates/hive-cli/tests/historical_project_upgrade.rs#sha256:f8096590a888502df3e3dd588b0ed869184392488e04988b8374a6e814f8d7be"
-  - "repo:crates/hive-render/src/lib.rs#sha256:46fc8f3a537f294ae0415811634c1368024f142d18691d2fb9e1e3ed99063e9e"
+  - "repo:crates/hive-render/src/lib.rs#sha256:e5f70273a8d0c7bf9e09f76c802d7ef08277f6fb05e307a9cb96c2865f296601"
   - "repo:docs/archive/plans/releases/0.9.5/release-0.9.5-stable-publication.md#sha256:70ed823701fa0ae8be728d97b8705846f0eaa50e6e8758425d439bfee4d1334c"
   - "repo:scripts/accept-public-hive.py#sha256:b951e079d0974d4bf2a80e37337f2acf95d03e2e42a4bc428dd9fbde89a538a3"
   - "repo:scripts/check-project-base-coverage.py#sha256:9fb5bf18a2bc89f0f990c89d5dda633455e22fa5e3fbf527f83f08ae0519dff2"

@@ -10,6 +10,8 @@ import subprocess
 import tempfile
 import unittest
 
+from tests.conformance.support.harness import isolate_user_folder
+
 ROOT = Path(__file__).resolve().parents[3]
 SPEC = importlib.util.spec_from_file_location("sync_upstream", ROOT / "scripts/sync-upstream.py")
 sync_upstream = importlib.util.module_from_spec(SPEC)
@@ -26,7 +28,9 @@ def git(*args: str, cwd: Path) -> str:
 class SyncUpstreamContract(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
-        self.base = Path(self.temporary.name)
+        self.base = Path(self.temporary.name).resolve()
+        # Git here must not read this machine's settings, such as `core.autocrlf` (OV170-091).
+        isolate_user_folder(self, self.base)
         self.remotes = self.base / "remotes"
         self.root = self.base / "hive"
         (self.root / "harness/upstream").mkdir(parents=True)

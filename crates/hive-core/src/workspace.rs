@@ -1001,6 +1001,92 @@ mod tests {
     }
 
     #[test]
+    fn outside_the_home_folder_the_walk_reaches_the_root() {
+        // OV170-091: stopping at the home folder applies only when it is an ancestor of the
+        // session folder. A project elsewhere, or in another user's folder, still finds a
+        // `.hive/` any number of folders above.
+        let root = tempfile::tempdir().unwrap();
+        let top = fs::canonicalize(root.path()).unwrap();
+        let home = top.join("users/me");
+        let other_user = top.join("users/other/code/app/src");
+        let project = top.join("proj/deep/er/src");
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(&other_user).unwrap();
+        fs::create_dir_all(&project).unwrap();
+        fs::create_dir_all(top.join(".hive")).unwrap();
+        let none = FolderChoices::new();
+        for folder in [&project, &other_user] {
+            assert_eq!(hive_project_root(folder, &home), Some(top.clone()));
+            assert_eq!(
+                decide(folder, &home, &none),
+                Decision::HiveProject { root: top.clone() }
+            );
+        }
+    }
+
+    #[test]
+    fn the_walk_lists_every_ancestor_unless_the_home_folder_is_one() {
+        let collect = |start: &str, home: &str| {
+            folders_below_home(Path::new(start), Path::new(home))
+                .map(|folder| folder.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+        if cfg!(windows) {
+            assert_eq!(
+                collect(r"D:\proj\src", r"C:\Users\me"),
+                [r"D:\proj\src", r"D:\proj", r"D:\"]
+            );
+            assert_eq!(
+                collect(r"C:\Users\other\code", r"C:\Users\me"),
+                [
+                    r"C:\Users\other\code",
+                    r"C:\Users\other",
+                    r"C:\Users",
+                    r"C:\"
+                ]
+            );
+            assert_eq!(
+                collect(r"C:\Users\me\code\app", r"C:\Users\me"),
+                [r"C:\Users\me\code\app", r"C:\Users\me\code"]
+            );
+            assert_eq!(
+                collect(r"C:\Users\me", r"C:\Users\me"),
+                Vec::<String>::new()
+            );
+        } else {
+            assert_eq!(
+                collect("/opt/proj/src", "/home/me"),
+                ["/opt/proj/src", "/opt/proj", "/opt", "/"]
+            );
+            assert_eq!(
+                collect("/home/other/code", "/home/me"),
+                ["/home/other/code", "/home/other", "/home", "/"]
+            );
+            assert_eq!(
+                collect("/home/me/code/app", "/home/me"),
+                ["/home/me/code/app", "/home/me/code"]
+            );
+            assert_eq!(collect("/home/me", "/home/me"), Vec::<String>::new());
+        }
+    }
+
+    #[test]
+    fn the_home_folders_own_hive_is_never_a_project() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        fs::create_dir_all(home.join(".hive/config")).unwrap();
+        fs::create_dir_all(home.join("a/b")).unwrap();
+        let none = FolderChoices::new();
+        assert_eq!(hive_project_root(&home, &home), None);
+        assert_eq!(hive_project_root(&home.join("a/b"), &home), None);
+        assert_eq!(decide(&home, &home, &none), Decision::Home);
+        assert!(matches!(
+            decide(&home.join("a/b"), &home, &none),
+            Decision::Ask { .. }
+        ));
+    }
+
+    #[test]
     fn hive_source_workspace_is_a_project_but_other_markers_are_not() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().join("home");

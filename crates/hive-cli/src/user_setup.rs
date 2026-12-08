@@ -1695,7 +1695,7 @@ fn resolve_user_root() -> Result<PathBuf, SetupError> {
 #[cfg(test)]
 #[allow(clippy::unnecessary_wraps)] // same signature as the real lookup
 fn resolve_user_root() -> Result<PathBuf, SetupError> {
-    Ok(crate::user_install::unit_test_user_root().to_path_buf())
+    Ok(crate::user_install::unit_test_user_root())
 }
 
 #[cfg(test)]
