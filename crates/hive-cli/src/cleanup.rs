@@ -162,6 +162,7 @@ fn present(path: &Path) -> bool {
 /// `Ok(None)`: no lock file. `Ok(Some)`: held by us until dropped. `Err`: another process.
 fn try_lock(path: &Path) -> Result<Option<fs::File>, ()> {
     match fs::OpenOptions::new().read(true).write(true).open(path) {
+        // Unix flock: a forked child shares the open file description until exec; tests retry.
         Ok(file) => match file.try_lock() {
             Ok(()) => Ok(Some(file)),
             Err(_) => Err(()),
