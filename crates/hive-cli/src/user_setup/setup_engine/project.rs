@@ -674,8 +674,8 @@ fn unfold_settings(options: &Options) -> Result<(), SetupError> {
         .map_err(|error| SetupError::Conflict(error.to_string()))
 }
 
-/// After setup (or its failure and rollback), move old settings files back into
-/// project.toml/project.lock when the project has project.toml.
+/// After setup (or its failure and rollback), move old settings files into
+/// project.toml/project.lock, creating the pair on a fresh setup (0.17.0 leaves no old layout).
 fn record_settings<T>(options: &Options, outcome: Result<T, SetupError>) -> Result<T, SetupError> {
     let recorded = if options.target.join(".hive").is_dir() {
         crate::project_upgrade::record_project_settings(&options.target)

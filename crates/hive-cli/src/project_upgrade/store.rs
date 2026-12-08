@@ -140,6 +140,8 @@ fn backup(dir: &Dir, snapshot: &Snapshot) -> Result<String, UpdateError> {
 fn remove_backup(dir: &Dir, root: &str) {
     let _ = dir.remove_dir_all(root);
     let _ = dir.remove_dir(BACKUP_ROOT);
+    // Leave no empty `.hive/backups/` behind; `remove_dir` keeps it when other backups exist.
+    let _ = dir.remove_dir(".hive/backups");
 }
 
 /// Run `change`; on failure restore the snapshot. The backup is removed only after success or

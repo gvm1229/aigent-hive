@@ -14,6 +14,7 @@ from tests.conformance.support.harness import (
     FIXTURE_ROOT,
     Phase1CliTestCase,
     snapshot_tree,
+    write_project_setting,
 )
 
 
@@ -121,8 +122,9 @@ class Phase1CliExitConformance(Phase1CliTestCase):
             answers=FIXTURE_ROOT / "answers-approved-skill.yml",
         )
         self.assertEqual(first_process.returncode, 0)
-        ledger = target / ".hive/config/approved-skills.yml"
-        ledger.write_text("skills: [malformed\n", encoding="utf-8")
+        write_project_setting(
+            target, ".hive/config/approved-skills.yml", "skills: [malformed\n"
+        )
         before = snapshot_tree(target)
 
         process, result = self.invoke_setup(

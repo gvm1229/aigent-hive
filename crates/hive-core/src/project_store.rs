@@ -286,6 +286,36 @@ pub fn has_conflict_markers(text: &str) -> bool {
     })
 }
 
+/// Every stored settings file of a project as `old path → exact text`, read from where it lives
+/// now: `project.toml`/`project.lock` sections, or an old file a pre-0.17.0 project still has
+/// (an old file wins, as in the move). Tests and diagnostics read setup results through this
+/// instead of the removed `.hive/config/*` paths. Unreadable or invalid files read as empty.
+#[must_use]
+pub fn read_project_settings(root: &Path) -> BTreeMap<String, String> {
+    let read = |relative: &str| std::fs::read_to_string(root.join(relative)).ok();
+    let mut settings = BTreeMap::new();
+    if let Some(contents) = read(SETTINGS_PATH).and_then(|text| settings_contents(&text).ok()) {
+        settings.extend(
+            contents
+                .into_iter()
+                .map(|(path, text)| (path.to_owned(), text)),
+        );
+    }
+    if let Some(contents) = read(LOCK_PATH).and_then(|text| lock_contents(&text).ok()) {
+        settings.extend(
+            contents
+                .into_iter()
+                .map(|(path, text)| (path.to_owned(), text)),
+        );
+    }
+    for entry in STORED {
+        if let Some(text) = read(entry.path) {
+            settings.insert(entry.path.to_owned(), text);
+        }
+    }
+    settings
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
