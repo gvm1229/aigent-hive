@@ -55,6 +55,9 @@ The policy file names the message and, under `policy`, binds the role, provider,
   refuses them; the person uses Antigravity directly.
 - `{target}` in `writable_roots` is the task worktree. Score and check files pinned by
   `msg flow start --check` stay outside it and read-only; `.hive/` is never writable by a worker.
+- When a lane ends (its result is handed back, or it is cancelled or expired), remove its
+  worktree with `git worktree remove <worktree>` and then run `git worktree prune`. Hive cleans
+  up what it creates; a lane worktree stays only while its lane runs.
 
 ## Flows and decisions
 
