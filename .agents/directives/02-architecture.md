@@ -1,6 +1,6 @@
 # 02. Architecture Directive
 
-Runtime, orchestration, artifacts, Skills and data. Filesystem/credentials: `05-security-safety.md`.
+Filesystem/credentials: `05-security-safety.md`.
 
 ## Artifact boundary
 
@@ -40,10 +40,9 @@ Project setup stays manual forever: no automatic path may create, restore, promp
 ## External-owner compatibility
 
 - Do not select, invoke, install, or configure OMX/OMC for a new workflow.
-- Preserve legacy `.omx/.omc` bytes and pinned owner metadata as foreign read-only provenance.
+- Keep legacy `.omx/.omc` bytes and owner pins read-only.
 - Migrate legacy work only through an explicit validated action that creates a new Hive-native run
-  identity and leaves the old owner and bytes unchanged.
-- Never switch an existing run owner or silently substitute another runtime.
+  identity and leaves the old owner and bytes unchanged; never silently switch owner or runtime.
 
 ## CLI display
 
@@ -63,6 +62,8 @@ Project setup stays manual forever: no automatic path may create, restore, promp
 - Apply a Skill rename through the complete current inventory and transitive rename ledger in one
   reviewed migration. Historical release bases remain immutable.
 - Load only relevant approved Skills; none unrelated for simple questions.
+- New user-facing features go in the fitting sub-function (`harness/subfunctions.toml`);
+  cleanup and deletion in Hades.
 
 ## Canonical data
 

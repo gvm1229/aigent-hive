@@ -378,6 +378,7 @@ fn notice_fact(
         "normalized_fact": request.normalized_fact,
         "visibility": request.visibility,
         "disposition": plan.disposition,
+        "scope": stored_scope(request),
     });
     if !plan.superseded_claims.is_empty() {
         fact["replaced"] = plan
@@ -387,6 +388,19 @@ fn notice_fact(
             .collect();
     }
     fact
+}
+
+/// Where a remembered fact was stored, for the Apollon notice's sub-headings: `user-root` (global
+/// Hive knowledge), `project` (this project only) or `both` (a project fact shared across
+/// collections).
+fn stored_scope(request: &RememberRequest) -> &'static str {
+    if request.collection_id == hive_wiki::collection::USER_ROOT_COLLECTION_ID {
+        "user-root"
+    } else if matches!(request.visibility, hive_wiki::rag::RagVisibility::Shared) {
+        "both"
+    } else {
+        "project"
+    }
 }
 
 /// One user-root fact inside a `--batch` file.

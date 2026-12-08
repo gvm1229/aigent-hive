@@ -6458,6 +6458,8 @@ mod tests {
         let data = replaced.data.expect("data");
         assert_eq!(data["rule_conflict"]["replaced_key"], "release-test");
         assert_eq!(data["facts"][0]["replaced"][0]["normalized_fact"], stored);
+        // A user-root fact is shown under "saved to global Hive knowledge".
+        assert_eq!(data["facts"][0]["scope"], "user-root");
         assert_eq!(
             active_rule_facts(root),
             [format!("release-test={opposite}")]

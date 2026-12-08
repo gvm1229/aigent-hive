@@ -51,6 +51,9 @@ pub(crate) struct Item {
     pub(crate) outcome: Outcome,
     pub(crate) reason: Option<String>,
     pub(crate) secret: bool,
+    /// Where the item belongs when a notice groups its items under sub-headings: for a
+    /// remembered fact, where it was stored (`user-root`, `project` or `both`).
+    pub(crate) group: Option<String>,
 }
 
 impl Item {
@@ -60,6 +63,7 @@ impl Item {
             outcome,
             reason: None,
             secret: false,
+            group: None,
         }
     }
 
@@ -79,6 +83,9 @@ impl Item {
         if self.secret {
             value["secret"] = json!(true);
         }
+        if let Some(group) = &self.group {
+            value["group"] = json!(group);
+        }
         value
     }
 
@@ -88,6 +95,7 @@ impl Item {
             outcome: Outcome::parse(value["outcome"].as_str()?)?,
             reason: value["reason"].as_str().map(str::to_owned),
             secret: value["secret"] == true,
+            group: value["group"].as_str().map(str::to_owned),
         })
     }
 }
@@ -283,6 +291,7 @@ fn knowledge_items(data: &Value) -> Vec<Item> {
                 outcome,
                 reason: None,
                 secret: fact["visibility"] == "confidential",
+                group: fact["scope"].as_str().map(str::to_owned),
             }
         })
         .collect()
@@ -492,6 +501,10 @@ pub(crate) fn markdown(text: &str) -> String {
             blocks.push(list.join("\n"));
             list.clear();
         }
+        if sub_function && is_group_heading(line) {
+            blocks.push(format!("### {}", heading(line)));
+            continue;
+        }
         if !line.trim().is_empty() {
             blocks.push(escape_start(&escape(line)));
         }
@@ -637,10 +650,52 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage) -> Option<Strin
     Some(with_role(out, role))
 }
 
-/// One line per shown item; skipped and failed items carry their reason.
+/// Where a remembered fact was stored, in the order its sub-headings appear (maintainer
+/// choice, 2026-12-08): global Hive knowledge, this project only, both.
+const KNOWLEDGE_GROUPS: [(&str, (&str, &str)); 3] = [
+    (
+        "user-root",
+        ("전역 Hive 지식에 저장", "Saved to global Hive knowledge"),
+    ),
+    (
+        "project",
+        ("이 프로젝트에만 저장", "Saved only for this project"),
+    ),
+    ("both", ("둘 다", "Saved to both")),
+];
+
+/// Whether a plain notice line is a knowledge group sub-heading.
+fn is_group_heading(line: &str) -> bool {
+    KNOWLEDGE_GROUPS
+        .iter()
+        .any(|(_, (ko, en))| line == *ko || line == *en)
+}
+
+/// One line per shown item; skipped and failed items carry their reason. Remembered facts
+/// that say where they were stored are grouped under one sub-heading line per place, shown
+/// even when every fact went to the same place.
 fn push_items(out: &mut String, items: &[Item], action: &str, ko: bool) {
     let pick = |pair: (&'static str, &'static str)| if ko { pair.0 } else { pair.1 };
-    for item in items.iter().take(MAX_SHOWN) {
+    let rank = |item: &Item| {
+        KNOWLEDGE_GROUPS
+            .iter()
+            .position(|(group, _)| item.group.as_deref() == Some(*group))
+            .unwrap_or(KNOWLEDGE_GROUPS.len())
+    };
+    let mut shown: Vec<&Item> = items.iter().collect();
+    if action == "RememberKnowledge" {
+        shown.sort_by_key(|item| rank(item));
+    }
+    let mut current = None;
+    for item in shown.into_iter().take(MAX_SHOWN) {
+        if action == "RememberKnowledge" {
+            let place = KNOWLEDGE_GROUPS.get(rank(item));
+            if let Some((group, label)) = place.filter(|(group, _)| current != Some(*group)) {
+                current = Some(*group);
+                out.push('\n');
+                out.push_str(pick(*label));
+            }
+        }
         let target = if item.secret {
             pick(("비밀 정보라 표시 안 함", "hidden: secret")).to_owned()
         } else if action == "RememberKnowledge" {
@@ -696,23 +751,77 @@ mod tests {
         let mut value = result(
             "RememberKnowledge",
             json!({"facts": [
-                fact("decision", "hive/setup", "Hive가 없는 프로젝트에는 .hive/를 만들지 않음", "insert"),
-                fact("preference", "hive/update", "전역 Hive만 업데이트하면 프로젝트가 따라옴", "insert"),
-                fact("decision", "hive/update", ".hive/project.toml·.hive/project.lock 형식", "insert"),
+                scoped(fact("decision", "hive/setup", "Hive가 없는 프로젝트에는 .hive/를 만들지 않음", "insert"), "user-root"),
+                scoped(fact("preference", "hive/update", "전역 Hive만 업데이트하면 프로젝트가 따라옴", "insert"), "user-root"),
+                scoped(fact("decision", "hive/update", ".hive/project.toml·.hive/project.lock 형식", "insert"), "user-root"),
             ]}),
             &[],
         );
         assert!(decorate(&mut value, "knowledge"));
         assert_eq!(value["actor"], "Apollon");
+        // One place only: its sub-heading still shows (maintainer choice, 2026-12-08).
         assert_eq!(
             render(&value, InterfaceLanguage::Ko).unwrap(),
             "Apollon 호출 · 지식 기록 3개\n\
              > Hive 지식을 저장·검색·관리하고 다른 컴퓨터로 이전\n\
+             전역 Hive 지식에 저장\n\
              - [결정] hive/setup: Hive가 없는 프로젝트에는 .hive/를 만들지 않음\n\
              - [선호] hive/update: 전역 Hive만 업데이트하면 프로젝트가 따라옴\n\
              - [결정] hive/update: .hive/project.toml·.hive/project.lock 형식\n\
              결과: 새로 기록 3, 같은 내용 있음 0"
         );
+    }
+
+    fn scoped(mut fact: Value, scope: &str) -> Value {
+        fact["scope"] = json!(scope);
+        fact
+    }
+
+    /// Apollon groups facts by where they were stored, in a fixed order, under level-three
+    /// sub-headings in the Markdown notice (maintainer choice, 2026-12-08).
+    #[test]
+    fn knowledge_notice_groups_facts_by_where_they_were_stored() {
+        let mut value = result(
+            "RememberKnowledge",
+            json!({"facts": [
+                scoped(fact("decision", "a", "project fact", "insert"), "project"),
+                scoped(fact("decision", "b", "shared fact", "insert"), "both"),
+                scoped(fact("decision", "c", "global fact", "insert"), "user-root"),
+                scoped(fact("decision", "d", "second project fact", "insert"), "project"),
+            ]}),
+            &[],
+        );
+        assert!(decorate(&mut value, "knowledge"));
+        let ko = render(&value, InterfaceLanguage::Ko).unwrap();
+        assert_eq!(
+            ko,
+            "Apollon 호출 · 지식 기록 4개\n\
+             > Hive 지식을 저장·검색·관리하고 다른 컴퓨터로 이전\n\
+             전역 Hive 지식에 저장\n\
+             - [결정] c: global fact\n\
+             이 프로젝트에만 저장\n\
+             - [결정] a: project fact\n\
+             - [결정] d: second project fact\n\
+             둘 다\n\
+             - [결정] b: shared fact\n\
+             결과: 새로 기록 4, 같은 내용 있음 0"
+        );
+        let en = render(&value, InterfaceLanguage::En).unwrap();
+        for label in [
+            "Saved to global Hive knowledge",
+            "Saved only for this project",
+            "Saved to both",
+        ] {
+            assert!(en.contains(&format!("\n{label}\n")), "{en}");
+        }
+        let block = markdown(&ko);
+        assert!(
+            block.contains(
+                "### 전역 Hive 지식에 저장\n\n- [결정] c: global fact\n\n### 이 프로젝트에만 저장"
+            ),
+            "{block}"
+        );
+        assert!(block.contains("\n\n### 둘 다\n\n"), "{block}");
     }
 
     #[test]
