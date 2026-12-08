@@ -365,6 +365,45 @@ class UpgradeContract(Phase1CliTestCase):
         for project in projects:
             self.assertEqual(snapshot_tree(project), before[project], "a second run changes nothing")
 
+    def test_lost_markers_rerun_changes_nothing(self) -> None:
+        """`.hive/migrations/` is rebuildable: after a finished conversion, losing it (deleted or
+        quarantined) makes the next command redo nothing to the user root or any project."""
+        projects = [self.predecessor("0.16.1", "lost-0161"), self.predecessor("0.9.1", "lost-091")]
+        root = self.user_root(*projects)
+        self.start_pending(root)
+        first = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertTrue(self.marker(root, "done").is_file(), first.stderr)
+
+        shutil.rmtree(root / ".hive/migrations")
+        # Worst case: the loss leaves a `pending` marker, which forces a full redo.
+        self.start_pending(root)
+        markers = ".hive/migrations"
+        before_root = {path: entry for path, entry in snapshot_tree(root).items()
+                       if not path.startswith(markers)}
+        before = {project: snapshot_tree(project) for project in projects}
+        again = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        json.loads(again.stdout)
+        self.assertNotIn(f"Hive {PRODUCT_VERSION}", again.stderr, "nothing to convert is reported")
+        after_root = {path: entry for path, entry in snapshot_tree(root).items()
+                      if not path.startswith(markers)}
+        self.assertEqual(sorted(after_root), sorted(before_root), "no new backup or user-root file")
+        self.assertEqual(after_root, before_root, "user-root bytes unchanged")
+        for project in projects:
+            self.assertEqual(snapshot_tree(project), before[project], f"{project.name} unchanged")
+
+    def test_damaged_pending_marker_never_skips_the_conversion(self) -> None:
+        """A quarantined or damaged `pending` marker mid-conversion leads to a redo, never a skip."""
+        project = self.predecessor("0.16.1", "damaged-pending")
+        root = self.user_root(project)
+        pending = self.start_pending(root)
+        pending.write_bytes(b"\x00{{ not json")
+        result = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.marker(root, "done").is_file(), result.stderr)
+        self.assert_current_structure(project)
+
     def start_pending(self, root: Path) -> Path:
         pending = self.marker(root, "pending")
         pending.parent.mkdir(parents=True, exist_ok=True)
