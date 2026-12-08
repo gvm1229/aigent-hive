@@ -16,6 +16,10 @@ from jsonschema import Draft202012Validator, FormatChecker
 
 from tests.conformance.support.harness import (
     ACTION_RESULT_SCHEMA,
+    delete_project_setting,
+    read_project_json,
+    read_project_settings,
+    write_project_setting,
     FIXTURE_ROOT,
     Phase1CliTestCase,
     REPOSITORY_ROOT,
@@ -79,7 +83,7 @@ class ProjectLifecycleConformance(Phase1CliTestCase):
             self.invoke("session", "close", *session)
         self.assertEqual(skill.read_bytes(), combined.encode("utf-8"))
         self.assertIn(guard, skill.read_bytes())
-        base = json.loads((target / ".hive/config/project-base.json").read_bytes())
+        base = read_project_json(target, ".hive/config/project-base.json")
         upstream = next(item for item in base["files"] if item["path"] == skill_path)
         self.assertEqual(upstream["content"], source["incoming_content"])
         process, validated = self.invoke("project", "upgrade", *identity, "--validate")
@@ -323,8 +327,8 @@ class ProjectLifecycleConformance(Phase1CliTestCase):
         target.mkdir()
         process, result = self.invoke_setup(target)
         self.assertEqual(process.returncode, 0, result)
-        ledger_path = target / ".hive/config/project-base.json"
-        ledger = json.loads(ledger_path.read_bytes())
+        ledger_path = ".hive/config/project-base.json"
+        ledger = read_project_json(target, ledger_path)
         version = subprocess.check_output([str(self.hive_binary), "--version"], text=True)
         if "developer test build" in version:
             import re
@@ -334,7 +338,11 @@ class ProjectLifecycleConformance(Phase1CliTestCase):
         else:
             self.assertNotIn("package_version", ledger)
         ledger["package_version"] = "0.11.0-test.6"
-        ledger_path.write_bytes(json.dumps(ledger, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode() + b"\n")
+        write_project_setting(
+            target,
+            ledger_path,
+            json.dumps(ledger, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n",
+        )
         before = snapshot_tree(target)
         process, result = self.invoke("project", "upgrade", "--target", str(target), "--apply")
         self.assertNotEqual(process.returncode, 0, result)
@@ -1182,8 +1190,11 @@ else:
                     self.assertTrue(
                         (target / ".agents/skills" / skill / "SKILL.md").is_file()
                     )
-                self.assertTrue(
-                    (target / ".hive/config/project-base.json").is_file()
+                self.assertIn(
+                    ".hive/config/project-base.json", read_project_settings(target)
+                )
+                self.assertFalse(
+                    (target / ".hive/config/project-base.json").exists()
                 )
                 self.assertFalse(
                     (target / ".hive/index/hive.sqlite3").exists()
@@ -1473,11 +1484,7 @@ else:
             generated_config.read_text(encoding="utf-8"),
         )
         self.assertNotIn(b"<<<<<<<", skill.read_bytes())
-        overrides = json.loads(
-            (
-                target / ".hive/config/project-overrides.json"
-            ).read_text(encoding="utf-8")
-        )
+        overrides = read_project_json(target, ".hive/config/project-overrides.json")
         self.assertEqual(
             [entry["path"] for entry in overrides["files"]],
             [".agents/skills/quick-answer/SKILL.md"],
@@ -1501,11 +1508,12 @@ else:
         self.assertEqual(valid.returncode, 0, valid.stderr)
         self.assertEqual(valid_result["code"], "hive.project-upgrade-current")
 
-        overrides["files"][0]["local_digest"] = "sha256:" + "0" * 64
-        (target / ".hive/config/project-overrides.json").write_text(
-            json.dumps(overrides, separators=(",", ":"), sort_keys=True) + "\n",
-            encoding="utf-8",
-        )
+        # 0.17.0 keeps the override ledger in project.lock: forge it there.
+        lock = target / ".hive/project.lock"
+        digest = overrides["files"][0]["local_digest"].removeprefix("sha256:")
+        lock_text = lock.read_text(encoding="utf-8")
+        self.assertEqual(lock_text.count(digest), 1)
+        lock.write_text(lock_text.replace(digest, "0" * 64), encoding="utf-8")
         forged, forged_result = self.invoke_setup(
             target,
             mode="--validate",
@@ -1524,16 +1532,19 @@ else:
                     skill.read_text(encoding="utf-8") + "\nUser change.\n",
                     encoding="utf-8",
                 )
-                base = target / ".hive/config/project-base.json"
+                # 0.17.0 keeps the base ledger in project.lock: remove or forge it there.
+                base = ".hive/config/project-base.json"
+                self.assertFalse((target / base).exists())
                 if case == "missing":
-                    base.unlink()
+                    delete_project_setting(target, base)
                 else:
-                    payload = json.loads(base.read_text(encoding="utf-8"))
+                    payload = read_project_json(target, base)
                     payload["files"][0]["content"] += "tampered"
-                    base.write_text(
+                    write_project_setting(
+                        target,
+                        base,
                         json.dumps(payload, separators=(",", ":"), sort_keys=True)
                         + "\n",
-                        encoding="utf-8",
                     )
                 before = snapshot_tree(target)
                 process, result = self.invoke(

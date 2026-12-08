@@ -75,6 +75,124 @@ def read_yaml(path: Path) -> dict[str, object]:
     return value
 
 
+# Stored settings that 0.17.0 keeps in .hive/project.toml (settings home) or .hive/project.lock
+# (lock home) instead of their old .hive/config/* files. Mirrors hive_core::project_store::STORED.
+PROJECT_SETTINGS_SECTIONS = {
+    "roles": ".hive/config/role-seeds.yml",
+    "knowledge": ".hive/config/knowledge-scope.yml",
+    "skills": ".hive/config/approved-skills.yml",
+    "hooks": ".hive/config/approved-hooks.yml",
+}
+PROJECT_LOCK_STORED = (
+    ".hive/config/project-base.json",
+    ".hive/config/update-state.json",
+    ".hive/config/active-skills.yml",
+    ".hive/config/skill-providers.json",
+    ".hive/config/project-overrides.json",
+)
+OLD_PROJECT_SETTINGS = (*PROJECT_SETTINGS_SECTIONS.values(), *PROJECT_LOCK_STORED)
+
+
+def read_project_settings(root: Path) -> dict[str, str]:
+    """Every stored project settings file as ``old path -> exact text``.
+
+    Reads project.toml/project.lock sections, and an old file a pre-0.17.0 layout still has
+    (an old file wins, as in Hive's move). Mirrors ``hive_core::project_store::read_project_settings``.
+    """
+    root = Path(root)
+    settings: dict[str, str] = {}
+    toml_path = root / ".hive/project.toml"
+    if toml_path.is_file():
+        sections = tomllib.loads(toml_path.read_text(encoding="utf-8")).get("sections", {})
+        for name, path in PROJECT_SETTINGS_SECTIONS.items():
+            content = sections.get(name, {}).get("content")
+            if isinstance(content, str):
+                settings[path] = content
+    lock_path = root / ".hive/project.lock"
+    if lock_path.is_file():
+        for entry in tomllib.loads(lock_path.read_text(encoding="utf-8")).get("stored", []):
+            if entry.get("path") in PROJECT_LOCK_STORED and isinstance(entry.get("content"), str):
+                settings[entry["path"]] = entry["content"]
+    for path in OLD_PROJECT_SETTINGS:
+        old = root / path
+        if old.is_file():
+            settings[path] = old.read_text(encoding="utf-8")
+    return settings
+
+
+def read_project_setting(root: Path, path: str) -> str:
+    """One stored project settings file's text; KeyError when the project has none."""
+    return read_project_settings(root)[path]
+
+
+def read_project_yaml(root: Path, path: str) -> dict[str, object]:
+    value = yaml.safe_load(read_project_setting(root, path))
+    if not isinstance(value, dict):
+        raise AssertionError(f"{path} must be a YAML mapping")
+    return value
+
+
+def read_project_json(root: Path, path: str) -> dict[str, object]:
+    return json.loads(read_project_setting(root, path))
+
+
+def project_toml_string(content: str) -> str:
+    """Mirror of ``hive_core::project_store::toml_string``: how Hive writes stored text."""
+    literal_safe = (
+        "'''" not in content
+        and not content.endswith("'")
+        and all(c in "\n\t" or not (ord(c) < 0x20 or 0x7F <= ord(c) <= 0x9F) for c in content)
+    )
+    if literal_safe:
+        return f"'''\n{content}'''"
+    escapes = {'"': '\\"', "\\": "\\\\", "\n": "\\n", "\r": "\\r", "\t": "\\t"}
+    text = '"'
+    for c in content:
+        if c in escapes:
+            text += escapes[c]
+        elif ord(c) < 0x20 or 0x7F <= ord(c) <= 0x9F:
+            text += f"\\u{ord(c):04X}"
+        else:
+            text += c
+    return text + '"'
+
+
+def _project_setting_home(root: Path, path: str) -> tuple[Path, str, str]:
+    home = Path(root) / (
+        ".hive/project.toml" if path in PROJECT_SETTINGS_SECTIONS.values() else ".hive/project.lock"
+    )
+    text = home.read_text(encoding="utf-8")
+    entry = "content = " + project_toml_string(read_project_setting(root, path)) + "\n"
+    if path in PROJECT_LOCK_STORED:
+        entry = f'[[stored]]\npath = "{path}"\n' + entry
+    if text.count(entry) != 1:
+        raise AssertionError(f"{path} is not stored exactly once in {home}")
+    return home, text, entry
+
+
+def write_project_setting(root: Path, path: str, content: str) -> None:
+    """Replace one stored setting's text inside project.toml/project.lock (e.g. to tamper)."""
+    home, text, entry = _project_setting_home(root, path)
+    old = "content = " + project_toml_string(read_project_setting(root, path)) + "\n"
+    new = entry.replace(old, "content = " + project_toml_string(content) + "\n")
+    home.write_bytes(text.replace(entry, new).encode("utf-8"))
+
+
+def delete_project_setting(root: Path, path: str) -> None:
+    """Remove one stored setting from project.toml/project.lock, as deleting its old file did."""
+    home, text, entry = _project_setting_home(root, path)
+    home.write_bytes(text.replace(entry, "").encode("utf-8"))
+
+
+def write_project_yaml(root: Path, path: str, value: object) -> None:
+    write_project_setting(root, path, yaml.safe_dump(value, allow_unicode=True, sort_keys=False))
+
+
+def old_project_layout(root: Path) -> list[str]:
+    """Old .hive/config/* settings files a project still has; empty in the 0.17.0 layout."""
+    return [path for path in OLD_PROJECT_SETTINGS if (Path(root) / path).exists()]
+
+
 def write_yaml(path: Path, value: object) -> None:
     path.write_text(
         yaml.safe_dump(value, allow_unicode=True, sort_keys=False),

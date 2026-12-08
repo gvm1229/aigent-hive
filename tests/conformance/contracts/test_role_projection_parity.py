@@ -15,6 +15,7 @@ import sysconfig
 from pathlib import Path
 
 from jsonschema import Draft202012Validator
+import yaml
 
 from tests.validate_scaffold import validate_render
 
@@ -23,12 +24,27 @@ from tests.conformance.support.harness import (
     BUILTIN_REFERENCE_PATHS,
     EXPECTED_ROOT,
     FIXTURE_ROOT,
+    OLD_PROJECT_SETTINGS,
     REPOSITORY_ROOT,
     Phase1CliTestCase,
+    read_project_setting,
+    read_project_settings,
     read_yaml,
     snapshot_tree,
     write_yaml,
 )
+
+
+# 0.17.0 Rust setup keeps the stored settings in project.toml/project.lock while the legacy
+# Copier renderer still writes the old .hive/config/* files: those are compared through
+# normalized_copier_settings instead of as raw tree entries.
+STORED_SETTINGS_HOMES = (".hive/project.toml", ".hive/project.lock")
+
+
+def normalized_copier_settings(root: Path) -> dict[str, str]:
+    settings = read_project_settings(root)
+    settings.pop(".hive/config/project-base.json", None)
+    return settings
 
 
 def normalized_copier_tree(
@@ -36,7 +52,11 @@ def normalized_copier_tree(
 ) -> dict[str, tuple[str, bytes | str]]:
     snapshot = snapshot_tree(root)
     for path in tuple(snapshot):
-        if path == ".copier-answers.yml" or path == ".hive/config/project-base.json":
+        if (
+            path == ".copier-answers.yml"
+            or path in OLD_PROJECT_SETTINGS
+            or path in STORED_SETTINGS_HOMES
+        ):
             snapshot.pop(path)
         elif path == ".hive/index" or path.startswith(".hive/index/"):
             snapshot.pop(path)
@@ -100,6 +120,10 @@ class Phase1CopierParity(Phase1CliTestCase):
         rust_target: Path,
         copier_target: Path,
     ) -> None:
+        self.assertEqual(
+            normalized_copier_settings(rust_target),
+            normalized_copier_settings(copier_target),
+        )
         rust_tree = normalized_copier_tree(rust_target)
         copier_tree = normalized_copier_tree(copier_target)
         key = ".hive/setup-answers.yml"
@@ -170,8 +194,9 @@ class Phase1CopierParity(Phase1CliTestCase):
         projection_roots = [".agents"]
         if host == "claude":
             projection_roots.append(".claude")
-        active_ledger_path = target / ".hive/config/active-skills.yml"
-        active_ledger = read_yaml(active_ledger_path)
+        active_ledger_path = ".hive/config/active-skills.yml"
+        active_ledger_text = read_project_setting(target, active_ledger_path)
+        active_ledger = yaml.safe_load(active_ledger_text)
         skills = active_ledger["skills"]
         self.assertIsInstance(skills, list)
         suites = read_yaml(REPOSITORY_ROOT / "harness/project-setup/skill-suites.yml")
@@ -224,7 +249,7 @@ class Phase1CopierParity(Phase1CliTestCase):
                         expected_entries,
                     )
         self.assertEqual((target / ".claude").exists(), host == "claude")
-        ledger_bytes = active_ledger_path.read_bytes()
+        ledger_bytes = active_ledger_text.encode("utf-8")
         self.assertNotIn(b".agents", ledger_bytes)
         self.assertNotIn(b".claude", ledger_bytes)
 
