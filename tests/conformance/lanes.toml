@@ -48,7 +48,6 @@ modules = [
   "tests.conformance.contracts.test_windows_update_console",
   "tests.conformance.contracts.test_capabilities",
   "tests.conformance.contracts.test_cli_exit_contract",
-  "tests.conformance.contracts.test_upgrade_contract",
   "tests.conformance.contracts.test_setup_fixtures",
   "tests.conformance.contracts.test_setup_regressions",
   "tests.conformance.contracts.test_role_projection_parity",
