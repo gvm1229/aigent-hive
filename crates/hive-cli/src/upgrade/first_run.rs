@@ -2,12 +2,12 @@
 //!
 //! An older Hive reaches this program three ways: a handoff from the old `hive update`, a plain
 //! `npm install -g`, or `npx`. Whichever command runs first finds the older installation (an
-//! installed host manifest older than this product, or a `pending` marker from an interrupted
-//! run), finishes the user-level update without questions, then moves every project registered
+//! installed host manifest older than this product, a `pending` marker from an interrupted
+//! run, or old structure left in a registered project after the markers were lost), finishes the user-level update without questions, then moves every project registered
 //! in `~/.hive/config/projects.yml` to this Hive's structure. `~/.hive/migrations/<version>.done`
 //! is written only after everything succeeded; until then the `pending` marker makes the next
 //! command resume. Output is one short line on stderr, so JSON on stdout stays unchanged.
-use crate::project_upgrade::{first_run_project, FirstRunProject};
+use crate::project_upgrade::{first_run_project, needs_first_run, FirstRunProject};
 use crate::user_setup::InterfaceLanguage;
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -119,7 +119,20 @@ pub(crate) fn before_command(arguments: &[String]) {
     let older = older_installation(&root);
     let pending = marker(&root, "pending");
     if older.is_none() && !pending.exists() {
-        return;
+        // The markers are derived state: if they were lost, leftover old project structure
+        // still starts the conversion. With nothing left, nothing is written.
+        if !registered_projects(&root)
+            .iter()
+            .any(|project| needs_first_run(project))
+        {
+            return;
+        }
+        let _ = write_marker(
+            &root,
+            "pending",
+            &json!({"schema_version": 1, "to_version": product(),
+                "status": "started", "reason": "old project structure left"}),
+        );
     }
     if let Some(from) = &older {
         if !pending.exists() {
@@ -244,7 +257,10 @@ struct Outcome {
     user_updated: bool,
     user_failure: Option<String>,
     migrated: Vec<PathBuf>,
-    remaining: Vec<(PathBuf, String, String)>,
+    /// A merge, rebase or cherry-pick is in progress; converts on a later run by itself.
+    waiting: Vec<PathBuf>,
+    /// Conversion failed after the backup; retried on a later run.
+    failed: Vec<(PathBuf, String)>,
     backup: Option<PathBuf>,
 }
 
@@ -253,12 +269,8 @@ fn run(root: &Path, user_level: bool, report_always: bool) {
         return;
     };
     let outcome = migrate(root, user_level);
-    let complete = outcome.user_failure.is_none() && outcome.remaining.is_empty();
-    let remaining: Vec<_> = outcome
-        .remaining
-        .iter()
-        .map(|(path, reason, next)| json!({"project": path, "reason": reason, "next_action": next}))
-        .collect();
+    let complete =
+        outcome.user_failure.is_none() && outcome.failed.is_empty() && outcome.waiting.is_empty();
     if complete {
         let written = write_marker(
             root,
@@ -270,11 +282,23 @@ fn run(root: &Path, user_level: bool, report_always: bool) {
             let _ = std::fs::remove_file(marker(root, "pending"));
         }
     } else {
+        // Only a failure waits before the next try; a merge in progress is checked every run.
+        let status = if outcome.user_failure.is_some() || !outcome.failed.is_empty() {
+            "failed"
+        } else {
+            "waiting"
+        };
+        let failed: Vec<_> = outcome
+            .failed
+            .iter()
+            .map(|(path, reason)| json!({"project": path, "reason": reason}))
+            .collect();
         let _ = write_marker(
             root,
             "pending",
-            &json!({"schema_version": 1, "to_version": product(), "status": "failed",
-                "user_failure": outcome.user_failure, "remaining": remaining}),
+            &json!({"schema_version": 1, "to_version": product(), "status": status,
+                "user_failure": outcome.user_failure, "failed": failed,
+                "waiting_for_merge": outcome.waiting}),
         );
     }
     if let Some(line) = report(&outcome, crate::human_output::language(), report_always) {
@@ -297,56 +321,41 @@ fn migrate(root: &Path, user_level: bool) -> Outcome {
         .join(today())
         .join(format!("first-run-{}", product()));
     for project in registered_projects(root) {
-        match first_run_project(&project, &backup_root) {
+        match first_run_project(&project, root, &backup_root) {
             FirstRunProject::NotHive | FirstRunProject::Current => {}
-            FirstRunProject::Migrated => {
-                outcome.backup = Some(backup_root.clone());
+            FirstRunProject::Migrated | FirstRunProject::Rebuilt => {
                 outcome.migrated.push(project);
             }
-            FirstRunProject::Remaining { reason, next } => {
-                if backup_root.exists() {
-                    outcome.backup = Some(backup_root.clone());
-                }
-                outcome.remaining.push((project, reason, next));
-            }
+            FirstRunProject::WaitsForMerge => outcome.waiting.push(project),
+            FirstRunProject::Failed { reason } => outcome.failed.push((project, reason)),
         }
+    }
+    if backup_root.exists() {
+        outcome.backup = Some(backup_root);
     }
     outcome
 }
 
-/// One short line, or nothing when an update finished with nothing more to move.
+/// One short line, or nothing when an update finished with nothing more to move. No line asks
+/// the user to do anything except the rescue command when the user level itself failed.
 fn report(outcome: &Outcome, language: InterfaceLanguage, always: bool) -> Option<String> {
     let ko = language == InterfaceLanguage::Ko;
     let version = product();
-    let backup = outcome
-        .backup
-        .as_ref()
-        .map(|path| path.display().to_string());
+    let rescue = super::RESCUE_COMMAND;
     if let Some(failure) = &outcome.user_failure {
         return Some(if ko {
-            format!("Hive {version} 첫 실행 이전 미완료: 사용자 설정 갱신 실패({failure}). 다음: hive update")
+            format!("Hive {version} 첫 실행 이전 미완료: 사용자 설정 갱신 실패({failure}). 다음: {rescue}")
         } else {
-            format!("Hive {version} first-run migration incomplete: the user update failed ({failure}). Next: hive update")
+            format!("Hive {version} first-run migration incomplete: the user update failed ({failure}). Next: {rescue}")
         });
     }
-    if let Some((project, reason, next)) = outcome.remaining.first() {
-        let count = outcome.remaining.len();
-        return Some(if ko {
-            format!(
-                "Hive {version} 첫 실행 이전 미완료: 프로젝트 {count}개 남음({}: {reason}). 다음: {next}",
-                project.display()
-            )
+    let backup = outcome.backup.as_ref().map_or_else(String::new, |path| {
+        if ko {
+            format!("(백업: {})", path.display())
         } else {
-            format!(
-                "Hive {version} first-run migration incomplete: {count} project(s) remain ({}: {reason}). Next: {next}",
-                project.display()
-            )
-        });
-    }
-    let migrated = outcome.migrated.len();
-    if !always && migrated == 0 {
-        return None;
-    }
+            format!(" (backup: {})", path.display())
+        }
+    });
     let mut parts = Vec::new();
     if outcome.user_updated {
         parts.push(if ko {
@@ -355,6 +364,7 @@ fn report(outcome: &Outcome, language: InterfaceLanguage, always: bool) -> Optio
             "user settings updated".to_owned()
         });
     }
+    let migrated = outcome.migrated.len();
     if migrated > 0 {
         parts.push(if ko {
             format!("프로젝트 {migrated}개 변환")
@@ -362,24 +372,42 @@ fn report(outcome: &Outcome, language: InterfaceLanguage, always: bool) -> Optio
             format!("{migrated} project(s) moved")
         });
     }
-    if parts.is_empty() {
+    if let Some(project) = outcome.waiting.first() {
+        parts.push(if ko {
+            format!(
+                "{}은 진행 중인 병합이 끝나면 다음 Hive 실행 때 자동 변환",
+                project.display()
+            )
+        } else {
+            format!(
+                "{} converts by itself on the next Hive run after its merge finishes",
+                project.display()
+            )
+        });
+    }
+    if let Some((project, reason)) = outcome.failed.first() {
+        parts.push(if ko {
+            format!(
+                "{} 변환 실패({reason}), 다음 Hive 실행 때 다시 시도",
+                project.display()
+            )
+        } else {
+            format!(
+                "{} did not convert ({reason}); the next Hive run tries again",
+                project.display()
+            )
+        });
+    }
+    if parts.is_empty()
+        || (!always && migrated == 0 && outcome.waiting.is_empty() && outcome.failed.is_empty())
+    {
         return None;
     }
-    let backup = backup.map_or_else(String::new, |path| {
-        if ko {
-            format!("(백업: {path})")
-        } else {
-            format!(" (backup: {path})")
-        }
-    });
     Some(if ko {
-        format!(
-            "Hive {version} 첫 실행 이전 완료: {}{backup}",
-            parts.join(", ")
-        )
+        format!("Hive {version} 첫 실행 이전: {}{backup}", parts.join(", "))
     } else {
         format!(
-            "Hive {version} first-run migration done: {}{backup}",
+            "Hive {version} first-run migration: {}{backup}",
             parts.join(", ")
         )
     })
@@ -490,13 +518,18 @@ mod tests {
         assert!(line.starts_with("Hive "), "{line}");
         assert!(!line.contains('\n'));
         assert!(report(&outcome, InterfaceLanguage::En, false).is_none());
-        outcome.remaining.push((
-            PathBuf::from("/p"),
-            "hive.project-sync-skipped: uncommitted".to_owned(),
-            "hive project upgrade --target /p --dry-run".to_owned(),
-        ));
+        outcome.waiting.push(PathBuf::from("/p"));
         let line = report(&outcome, InterfaceLanguage::En, false).unwrap();
-        assert!(line.contains("1 project(s) remain"), "{line}");
-        assert!(line.contains("Next: hive project upgrade"), "{line}");
+        assert!(line.contains("after its merge finishes"), "{line}");
+        assert!(
+            !line.contains("Next:"),
+            "a merge in progress asks nothing: {line}"
+        );
+        outcome.user_failure = Some("broken".to_owned());
+        let line = report(&outcome, InterfaceLanguage::En, false).unwrap();
+        assert!(
+            line.ends_with("Next: npx -y aigent-hive@latest update --confirm"),
+            "{line}"
+        );
     }
 }

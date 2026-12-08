@@ -7,11 +7,10 @@
     {"name": "project-registry", "path": "~/.hive/config/projects.yml", "current": 1, "versions": [1]},
     {"name": "folder-workspaces", "path": "~/.hive/config/folder-workspaces.toml", "current": 1, "versions": [1]},
     {"name": "roster", "path": ".hive/roster.toml (user root and project)", "current": 1, "versions": [0, 1]},
-    {"name": "project-settings", "path": "<project>/.hive/project.toml", "current": 1, "versions": [1]}
+    {"name": "project-settings", "path": "<project>/.hive/project.toml", "current": 1, "versions": [1]},
+    {"name": "project-lock", "path": "<project>/.hive/project.lock", "current": 1, "versions": [1]},
+    {"name": "collections", "path": "~/.hive/config/collections.yml", "current": 1, "versions": [1]},
+    {"name": "knowledge-page", "path": "wiki/**/*.md frontmatter", "current": 1, "versions": [1]}
   ],
-  "pending": [
-    {"name": "knowledge-page", "path": "wiki/**/*.md frontmatter", "reason": "already carries schema_version: 1; samples come from tests/fixtures/knowledge and a corpus copy is still to add"},
-    {"name": "collections", "path": "~/.hive/config/collections.yml", "reason": "already carries schema_version: 1; sample and reader hook still to add"},
-    {"name": "project-lock", "path": "<project>/.hive/project.lock", "reason": "already carries schema_version: 1; its reader needs an authenticated base ledger, so the sample waits for the 25-version matrix output"}
-  ]
+  "pending": []
 }

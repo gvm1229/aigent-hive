@@ -221,12 +221,13 @@ class AgentReplay(unittest.TestCase):
     def test_followup_prefers_next_action_and_finds_rescue_lines(self):
         self.assertEqual(replay.find_followup('{"code":"x","next_action":"hive setup --progress clear"}'),
                          "hive setup --progress clear")
-        self.assertEqual(replay.find_followup("Run `npx -y aigent-hive@latest update`."), "npx -y aigent-hive@latest update")
+        self.assertEqual(replay.find_followup("Run `npx -y aigent-hive@latest update --confirm`."),
+                         "npx -y aigent-hive@latest update --confirm")
         self.assertIsNone(replay.find_followup("nothing to do"))
 
     def test_channelize_targets_the_candidate_tag(self):
-        self.assertEqual(replay.channelize("npx -y aigent-hive@latest update", "test", ["--channel", "test"]),
-                         ["npx", "-y", "aigent-hive@test", "update", "--channel", "test"])
+        self.assertEqual(replay.channelize("npx -y aigent-hive@latest update --confirm", "test", ["--channel", "test"]),
+                         ["npx", "-y", "aigent-hive@test", "update", "--confirm", "--channel", "test"])
         self.assertEqual(replay.channelize("hive update", "latest", []), ["hive", "update"])
 
     def test_replay_follows_readme_once_and_never_repeats(self):
@@ -237,13 +238,13 @@ class AgentReplay(unittest.TestCase):
             return (0, "") if argv[0] == "npx" else (2, "refused: interactive terminal required")
 
         receipt = replay.replay("1. run only `hive update` in the terminal", run, tag="latest", channel_args=[],
-                                readme=lambda: "# Hive\n\n`npx -y aigent-hive@latest update`\n")
+                                readme=lambda: "# Hive\n\n`npx -y aigent-hive@latest update --confirm`\n")
         self.assertEqual(receipt["exit_code"], 0)
         self.assertEqual([s["source"] for s in receipt["steps"]], ["skill", "npm-readme"])
         calls.clear()
-        receipt = replay.replay("`hive update`", run, tag="test", channel_args=[], readme=lambda: "`npx -y aigent-hive@latest update`",
+        receipt = replay.replay("`hive update`", run, tag="test", channel_args=[], readme=lambda: "`npx -y aigent-hive@latest update --confirm`",
                                 followup_channel_args=["--channel", "test"])
-        self.assertEqual(calls, [["hive", "update"], ["npx", "-y", "aigent-hive@test", "update", "--channel", "test"]])
+        self.assertEqual(calls, [["hive", "update"], ["npx", "-y", "aigent-hive@test", "update", "--confirm", "--channel", "test"]])
 
         def loop(argv):
             return 2, '{"next_action":"hive update"}'

@@ -1,4 +1,4 @@
-//! OV170-089 3.4: `npx -y aigent-hive@latest update` replaces the global install.
+//! OV170-089 3.4: `npx -y aigent-hive@latest update --confirm` replaces the global install.
 //!
 //! An older Hive can stop before it downloads anything (0.8.0–0.9.4 accept only a person's
 //! terminal; 0.14.0–0.16.1 read setup progress first). `npx` runs the newest program from its

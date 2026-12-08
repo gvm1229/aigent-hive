@@ -365,32 +365,180 @@ class UpgradeContract(Phase1CliTestCase):
         for project in projects:
             self.assertEqual(snapshot_tree(project), before[project], "a second run changes nothing")
 
-    def test_unsettled_project_keeps_the_migration_pending(self) -> None:
-        """U2: uncommitted Hive edits stop that project, the line names it, and no done marker."""
+    def test_lost_markers_rerun_changes_nothing(self) -> None:
+        """`.hive/migrations/` is rebuildable: after a finished conversion, losing it (deleted or
+        quarantined) makes the next command redo nothing to the user root or any project."""
+        projects = [self.predecessor("0.16.1", "lost-0161"), self.predecessor("0.9.1", "lost-091")]
+        root = self.user_root(*projects)
+        self.start_pending(root)
+        first = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertTrue(self.marker(root, "done").is_file(), first.stderr)
+
+        shutil.rmtree(root / ".hive/migrations")
+        # Worst case: the loss leaves a `pending` marker, which forces a full redo.
+        self.start_pending(root)
+        markers = ".hive/migrations"
+        before_root = {path: entry for path, entry in snapshot_tree(root).items()
+                       if not path.startswith(markers)}
+        before = {project: snapshot_tree(project) for project in projects}
+        again = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        json.loads(again.stdout)
+        self.assertNotIn(f"Hive {PRODUCT_VERSION}", again.stderr, "nothing to convert is reported")
+        after_root = {path: entry for path, entry in snapshot_tree(root).items()
+                      if not path.startswith(markers)}
+        self.assertEqual(sorted(after_root), sorted(before_root), "no new backup or user-root file")
+        self.assertEqual(after_root, before_root, "user-root bytes unchanged")
+        for project in projects:
+            self.assertEqual(snapshot_tree(project), before[project], f"{project.name} unchanged")
+
+    def test_half_converted_installation_finishes_after_the_markers_are_lost(self) -> None:
+        """A conversion stopped after its first project, then `.hive/migrations/` lost (deleted or
+        quarantined): leftover old structure alone restarts the conversion and nothing old stays."""
+        converted = self.predecessor("0.16.1", "half-first")
+        stopped = self.predecessor("0.9.1", "half-second")
+        root = self.user_root(converted, stopped)
+        self.start_pending(root)
+        # Stop the run after the first project: the second one waits for a merge in progress.
+        merge_head = stopped / ".git/MERGE_HEAD"
+        merge_head.write_text(subprocess.run(["git", "rev-parse", "HEAD"], cwd=stopped, check=True,
+                                             capture_output=True, text=True).stdout, encoding="utf-8")
+        first = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assert_current_structure(converted)
+        self.assertTrue((stopped / OLD_SETTINGS[0]).exists(), "the second project is still old")
+        self.assertFalse(self.marker(root, "done").exists())
+
+        shutil.rmtree(root / ".hive/migrations")
+        merge_head.unlink()
+        again = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertTrue(self.marker(root, "done").is_file(), again.stderr)
+        for project in (converted, stopped):
+            self.assert_current_structure(project)
+
+    def test_damaged_pending_marker_never_skips_the_conversion(self) -> None:
+        """A quarantined or damaged `pending` marker mid-conversion leads to a redo, never a skip."""
+        project = self.predecessor("0.16.1", "damaged-pending")
+        root = self.user_root(project)
+        pending = self.start_pending(root)
+        pending.write_bytes(b"\x00{{ not json")
+        result = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.marker(root, "done").is_file(), result.stderr)
+        self.assert_current_structure(project)
+
+    def start_pending(self, root: Path) -> Path:
+        pending = self.marker(root, "pending")
+        pending.parent.mkdir(parents=True, exist_ok=True)
+        pending.write_text('{"schema_version":1,"status":"started"}\n', encoding="utf-8")
+        return pending
+
+    def stored_settings(self, project: Path) -> dict[str, str]:
+        """Old settings files moved into project.toml (answers) and project.lock (records)."""
+        stored: dict[str, str] = {}
+        settings = tomllib.loads((project / ".hive/project.toml").read_text(encoding="utf-8"))
+        for section in settings.get("sections", {}).values():
+            if "content" in section:
+                stored[section["path"]] = section["content"]
+        lock = tomllib.loads((project / ".hive/project.lock").read_text(encoding="utf-8"))
+        for entry in lock.get("stored", []):
+            stored[entry["path"]] = entry["content"]
+        return stored
+
+    def test_uncommitted_edits_are_converted_and_carried(self) -> None:
+        """Decision a: uncommitted Hive edits are backed up, converted and kept in the new files."""
         project = self.predecessor("0.16.1", "dirty")
         seeds = project / ".hive/config/role-seeds.yml"
-        seeds.write_bytes(seeds.read_bytes() + b"\n# local edit\n")
+        edited = seeds.read_bytes() + b"\n# local edit\n"
+        seeds.write_bytes(edited)
+        agents = project / "AGENTS.md"
+        agents_edited = agents.read_bytes() + b"\n<!-- my own note -->\n"
+        agents.write_bytes(agents_edited)
         root = self.user_root(project)
-        pending = self.marker(root, "pending")
-        pending.parent.mkdir(parents=True)
-        pending.write_text('{"schema_version":1,"status":"started"}\n', encoding="utf-8")
+        pending = self.start_pending(root)
 
         result = self.run_hive(root, "migration", "guide", "--output", "json")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("dirty", result.stderr)
-        self.assertIn("hive project upgrade --target", result.stderr)
+        self.assertNotIn("Next:", result.stderr, "nothing is asked of the user")
+        self.assertTrue(self.marker(root, "done").is_file(), result.stderr)
+        self.assertFalse(pending.exists())
+        self.assert_current_structure(project)
+        self.assertEqual(self.stored_settings(project)[".hive/config/role-seeds.yml"].encode(), edited)
+        self.assertIn(b"<!-- my own note -->", agents.read_bytes(), "a user edit is never discarded")
+        backups = list((root / "hive-backups").rglob("dirty-*/.hive/config/role-seeds.yml"))
+        self.assertEqual([path.read_bytes() for path in backups], [edited])
+        self.assertEqual([path.read_bytes() for path in (root / "hive-backups").rglob("dirty-*/AGENTS.md")],
+                         [agents_edited])
+
+    def test_changed_protected_answers_keep_their_bytes(self) -> None:
+        """Decision a: a changed approval file keeps its exact bytes; everything around converts."""
+        project = self.predecessor("0.16.1", "approved")
+        approvals = project / ".hive/config/approved-skills.yml"
+        changed = approvals.read_bytes().rstrip(b"\n") + b"\n# approved by me\n"
+        approvals.write_bytes(changed)
+        self.git(project, "add", "-A")
+        self.git(project, "commit", "--quiet", "-m", "my approval")
+        root = self.user_root(project)
+        self.start_pending(root)
+
+        result = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.marker(root, "done").is_file(), result.stderr)
+        self.assert_current_structure(project)
+        self.assertEqual(self.stored_settings(project)[".hive/config/approved-skills.yml"].encode(), changed)
+
+    def test_merge_in_progress_waits_and_converts_after_it_finishes(self) -> None:
+        """Decision a: a merge in progress is not touched; the next run after it converts silently."""
+        project = self.predecessor("0.16.1", "merging")
+        git_dir = project / ".git"
+        (git_dir / "MERGE_HEAD").write_text(
+            subprocess.run(["git", "rev-parse", "HEAD"], cwd=project, check=True, text=True,
+                           capture_output=True).stdout, encoding="utf-8")
+        root = self.user_root(project)
+        pending = self.start_pending(root)
+        before = snapshot_tree(project)
+
+        waiting = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(waiting.returncode, 0, waiting.stderr)
+        self.assertIn("merge finishes", waiting.stderr)
+        self.assertNotIn("Next:", waiting.stderr)
+        self.assertEqual(snapshot_tree(project), before, "the tree is not touched during a merge")
+        self.assertEqual(json.loads(pending.read_text(encoding="utf-8"))["status"], "waiting")
         self.assertFalse(self.marker(root, "done").exists())
-        self.assertEqual(json.loads(pending.read_text(encoding="utf-8"))["status"], "failed")
-        self.assertTrue(seeds.read_bytes().endswith(b"# local edit\n"), "the local edit stays")
+
+        (git_dir / "MERGE_HEAD").unlink()
+        after = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(after.returncode, 0, after.stderr)
+        self.assert_current_structure(project)
+        self.assertTrue(self.marker(root, "done").is_file(), after.stderr)
+
+    def test_090_project_reaches_the_current_structure(self) -> None:
+        """Decision b: a real 0.9.0 project (captured with the v0.9.0 release binary) converts."""
+        project = self.predecessor("0.9.0", "project-090")
+        original = (project / ".hive/config/project-base.json").read_bytes()
+        root = self.user_root(project)
+        self.start_pending(root)
+        result = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.marker(root, "done").is_file(), result.stderr)
+        self.assert_current_structure(project)
+        copies = list((root / "hive-backups").rglob("project-090-*/.hive/config/project-base.json"))
+        self.assertEqual([path.read_bytes() for path in copies], [original])
 
     def test_current_installation_is_never_touched(self) -> None:
-        """U2: without an older installation or a pending marker nothing is read or written."""
+        """U2: a converted installation (done marker) is neither read nor written again. Old
+        project structure left without any marker is converted; see the half-converted test."""
         project = self.predecessor("0.16.1", "untouched")
         root = self.user_root(project)
-        before = snapshot_tree(project)
+        self.start_pending(root)
+        converted = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(converted.returncode, 0, converted.stderr)
+        before_root, before = snapshot_tree(root), snapshot_tree(project)
         result = self.run_hive(root, "migration", "guide", "--output", "json")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertFalse((root / ".hive/migrations").exists())
+        self.assertEqual(snapshot_tree(root), before_root)
         self.assertEqual(snapshot_tree(project), before)
 
     def test_every_historical_handoff_form_is_listed(self) -> None:

@@ -32,6 +32,9 @@ REQUIRED_SAMPLES = {
     ("roster", 0),
     ("roster", 1),
     ("project-settings", 1),
+    ("project-lock", 1),
+    ("collections", 1),
+    ("knowledge-page", 1),
 }
 # Append only (U7).
 REQUIRED_HANDOFF_FORMS = {

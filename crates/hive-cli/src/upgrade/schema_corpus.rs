@@ -65,6 +65,29 @@ fn read(kind: &str, version: u64, text: &str, scratch: &Path) -> Result<(), Stri
                     .map_or(0, |value| u64::try_from(value).unwrap_or(u64::MAX)),
             )
         }
+        "project-lock" => versioned(u64::from(crate::project_upgrade::reads_project_lock(
+            &text,
+        )?)),
+        "collections" => {
+            let config = scratch.join(".hive/config");
+            std::fs::create_dir_all(&config).map_err(|error| error.to_string())?;
+            // The user-root locator must be the store's own native root path.
+            let native = hive_wiki::shared::canonical_root(scratch)
+                .map_err(|error| error.to_string())?
+                .to_string_lossy()
+                .into_owned();
+            let text = text.replace(&root, &native);
+            std::fs::write(config.join("collections.yml"), &text).map_err(|e| e.to_string())?;
+            let registry = hive_wiki::store::RagStore::open(scratch)
+                .and_then(|store| store.load_registry())
+                .map_err(|error| error.to_string())?;
+            versioned(u64::from(registry.schema_version))
+        }
+        "knowledge-page" => {
+            let page = hive_wiki::parse_page_bytes(text.as_bytes(), "wiki/concept-page.md")
+                .map_err(|error| error.to_string())?;
+            versioned(u64::from(page.frontmatter.schema_version))
+        }
         other => Err(format!("no reader for {other}")),
     }
 }
@@ -94,5 +117,5 @@ fn every_old_user_data_sample_reads_in_this_hive() {
             }
         }
     }
-    assert!(read_count >= 10, "{read_count}");
+    assert!(read_count >= 13, "{read_count}");
 }

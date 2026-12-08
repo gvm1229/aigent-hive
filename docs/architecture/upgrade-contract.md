@@ -27,9 +27,14 @@
   - 넘김을 받은 새 프로그램이 같은 `hive update` 실행 안에서 사용자 루트와 등록된 모든 프로젝트의 기록 변환·구조 변경을 끝냄. 옛 프로그램은 미래 형식을 알 필요 없음
   - 넘김 없이 올라온 경우(`npm install -g` 직접 실행, 에이전트가 다른 명령부터 부름)는 새 프로그램의 첫 실행(어떤 명령이든)에서 같은 변환
   - 이전 완료는 `~/.hive/migrations/<버전>.done`(파생 상태)로 표시
+  - 표시 폴더 분실에도 변환 완료: 등록 프로젝트에 남은 옛 구조만으로 다음 명령이 변환 재시작. 남은 옛 구조가 없으면 쓰기 0
   - 합격 기준: 갱신 뒤 현재 버전 구조만 존재. 옛 구조 파일 0(등록된 모든 프로젝트 포함). 옛 구조가 하나라도 남으면 실패
+  - 건너뛰고 보고하기 금지. 언제나 먼저 바이트 그대로 백업, 그다음 조용히 변환
+    - 커밋 안 된 Hive 수정: 작업 트리 그대로 백업 뒤 작업 트리 위에서 변환. 사용자 수정은 새 구조로 옮기고 버리는 수정 0. 옮길 자리가 없는 수정은 백업에 남기고 같은 바이트를 짝이 되는 새 파일에 기록
+    - 바뀐 보호 답·승인 파일: 그 바이트 그대로 유지, 주변만 변환
+    - 병합·리베이스·체리픽 진행 중: 작업 트리 쓰기 0. `pending` 표시를 남기고, 그 작업이 끝난 뒤 다음 Hive 실행에서 조용히 변환. 보고 줄은 "병합이 끝나면 자동 변환"만 말하고 사용자 행동 요구 0
 - 이유: 새 기능이 실제로 적용되어야 갱신의 의미가 있음. 옛 구조를 남긴 갱신은 다음 갱신의 함정
-- 강제: 적합성 시험 `test_upgrade_contract.py::test_update_leaves_only_current_structure`(옛 견본 사용자 루트와 등록 프로젝트 → `hive update` 뒤 옛 구조 파일 0), `test_upgrade_contract.py::test_first_command_migrates_once`(넘김 없이 올라온 경우 아무 명령 하나 → 이전 완료, 두 번째 실행 변경 0)
+- 강제: 적합성 시험 `test_upgrade_contract.py::test_update_leaves_only_current_structure`(옛 견본 사용자 루트와 등록 프로젝트 → `hive update` 뒤 옛 구조 파일 0), `test_upgrade_contract.py::test_first_command_migrates_once`(넘김 없이 올라온 경우 아무 명령 하나 → 이전 완료, 두 번째 실행 변경 0), `test_uncommitted_edits_are_converted_and_carried`·`test_changed_protected_answers_keep_their_bytes`·`test_merge_in_progress_waits_and_converts_after_it_finishes`(위 세 경우)
 
 ## U3 사용자 자료는 버전 붙은 이전 사슬로
 
@@ -39,6 +44,8 @@
   - 고리마다 실제 옛 버전이 만든 고정 견본 파일(`tests/fixtures/state-corpus/<자료 이름>/v<N>/`)
   - 현재보다 새 버전 파일은 건드리지 않고 읽기 전용(알 수 없는 칸 보존). 옛 버전 파일은 `~/hive-backups/`에 백업 뒤 이전
   - 자동 변환 고리가 없는 옛 형식(예: 0.8.0·0.9.0 프로젝트): 옛 구조 남기기 금지. 백업 뒤 사용자 자료(지식·설정 답·사용자 수정)를 보존해 현재 구조로 새로 만듦
+    - 방법: 프로젝트의 저장된 답(읽을 수 없으면 폴더 이름으로 만든 최소 답)으로 버려도 되는 폴더에 새 구조를 만들고 합침. 옛 기준 장부와 바이트가 같은 파일(아무도 안 고친 Hive 파일)은 새 바이트, 그 밖의 기존 파일은 사용자 것으로 보고 바이트 유지, 새 구조에만 있는 파일은 추가
+    - 강제: `test_upgrade_contract.py::test_090_project_reaches_the_current_structure`(v0.9.0 정식판 실행 파일로 만든 견본 `tests/fixtures/project-predecessors/0.9.0/`)
   - 0.17.0 뒤 깨지는 변경 금지: 모든 형식 변경은 새 고리와 견본으로만
   - 사슬의 출발점: 0.17.0부터 모든 사용자 자료 파일에 `schema_version`과 현재 버전 견본 폴더. 레지스트리의 사용자 자료 항목에 `schema_version`이 없으면 `scripts/check-schema-corpus.py` 실패
   - 옛 프로그램이 더 새 파일을 읽을 수 있는 자리(넘김 전 갱신 경로, 오래 도는 예약 작업, 훅)는 알 수 없는 칸을 오류 대신 무시
