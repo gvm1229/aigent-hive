@@ -11,6 +11,7 @@ use crate::ActionResult;
 use cap_fs_ext::DirExt;
 use cap_std::fs::Dir;
 use hive_core::sha256_digest;
+use hive_core::state_registry::{Rebuild, StateClass, StateEntry};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeSet;
@@ -247,14 +248,28 @@ pub(super) fn create(
         return Ok(None);
     }
 
+    let created_at = unix_seconds()?;
+    let directory = Path::new(ROOT).join(format!("{operation}-{created_at}-{}", nonce()?));
+    publish(root, &directory, operation, created_at, copies, skipped)?;
+    Ok(Some(directory))
+}
+
+fn nonce() -> Result<String, InstallError> {
     let mut nonce = [0_u8; 8];
     getrandom::fill(&mut nonce)
         .map_err(|error| InstallError::Internal(format!("cannot name the backup: {error}")))?;
-    let created_at = unix_seconds()?;
-    let directory = Path::new(ROOT).join(format!(
-        "{operation}-{created_at}-{}",
-        &sha256_digest(&nonce)["sha256:".len()..][..16]
-    ));
+    Ok(sha256_digest(&nonce)["sha256:".len()..][..16].to_owned())
+}
+
+/// Write verified copies and, last, the manifest that makes the folder restorable.
+fn publish(
+    root: &Dir,
+    directory: &Path,
+    operation: &str,
+    created_at: u64,
+    copies: Vec<(PathBuf, Vec<u8>, bool)>,
+    skipped: Vec<String>,
+) -> Result<(), InstallError> {
     let mut entries = Vec::new();
     for (path, bytes, executable) in copies {
         let copy = directory.join("files").join(&path);
@@ -283,8 +298,162 @@ pub(super) fn create(
             entries,
             skipped,
         })?,
+    )
+}
+
+/// Derived state that Hive set aside instead of stopping (OV170-088, upgrade contract U4).
+/// Paths are relative to the user root and contain no private path.
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct Quarantined {
+    /// The file that did not match.
+    pub(crate) path: String,
+    /// The field that did not match, such as `binding.path_digest`, or `document`.
+    pub(crate) field: String,
+    /// Why it did not match, without file contents.
+    pub(crate) reason: String,
+    /// The verified copy under `hive-backups/`.
+    pub(crate) backup: String,
+    /// Where the file now lives under `.hive/quarantine/`.
+    pub(crate) moved_to: String,
+    /// What Hive does instead, from the state registry.
+    pub(crate) rebuild: &'static str,
+}
+
+fn registered_derived(relative: &Path) -> Result<&'static StateEntry, InstallError> {
+    let path = portable(relative);
+    match hive_core::state_registry::classify(&path) {
+        Some(entry) if entry.class == StateClass::Derived => Ok(entry),
+        _ => Err(InstallError::Conflict(format!(
+            "{path} is not registered derived state; it was preserved"
+        ))),
+    }
+}
+
+fn utc_date(seconds: u64) -> String {
+    hive_core::workspace::civil_date(i64::try_from(seconds / 86_400).unwrap_or(i64::MAX))
+}
+
+fn remove_exact(root: &Dir, relative: &Path, bytes: &[u8]) -> Result<(), InstallError> {
+    let Some((parent, name)) = super::capability_parent(root, relative, false)? else {
+        return Ok(());
+    };
+    // Re-read under the caller's lock: a file another writer replaced is not removed.
+    if read_optional_regular(root, relative, FILE_LIMIT)?.as_deref() != Some(bytes) {
+        return Err(InstallError::Conflict(format!(
+            "{} changed while it was set aside; it was preserved",
+            portable(relative)
+        )));
+    }
+    parent
+        .remove_file(&name)
+        .map_err(|error| io_internal("remove", relative, error))
+}
+
+/// Copy derived files to one verified backup, then remove them. Returns the backup folder
+/// and the removed paths. Nothing is validated: this is the escape hatch that must work on
+/// damaged state (upgrade contract U8). User data is refused.
+pub(crate) fn backup_then_remove(
+    root: &Dir,
+    operation: &str,
+    paths: &[PathBuf],
+) -> Result<(Option<String>, Vec<String>), String> {
+    backup_then_remove_inner(root, operation, paths).map_err(|error| error.message().to_owned())
+}
+
+fn backup_then_remove_inner(
+    root: &Dir,
+    operation: &str,
+    paths: &[PathBuf],
+) -> Result<(Option<String>, Vec<String>), InstallError> {
+    let mut copies = Vec::new();
+    for path in paths {
+        registered_derived(path)?;
+        if let Some(bytes) = read_optional_regular(root, path, FILE_LIMIT)? {
+            copies.push((path.clone(), bytes, false));
+        }
+    }
+    if copies.is_empty() {
+        return Ok((None, Vec::new()));
+    }
+    let created_at = unix_seconds()?;
+    let directory =
+        Path::new(ROOT).join(format!("{}-{operation}-{}", utc_date(created_at), nonce()?));
+    publish(
+        root,
+        &directory,
+        operation,
+        created_at,
+        copies.clone(),
+        Vec::new(),
     )?;
-    Ok(Some(directory))
+    let mut removed = Vec::new();
+    for (path, bytes, _) in &copies {
+        remove_exact(root, path, bytes)?;
+        removed.push(portable(path));
+    }
+    Ok((Some(portable(&directory)), removed))
+}
+
+/// Back up one derived file, move it to `.hive/quarantine/<date>/`, and report it. `None`
+/// when the file is already gone. The caller holds the lock that guards the file.
+pub(crate) fn quarantine(
+    root: &Dir,
+    relative: &Path,
+    field: &str,
+    reason: &str,
+) -> Result<Option<Quarantined>, String> {
+    quarantine_inner(root, relative, field, reason).map_err(|error| error.message().to_owned())
+}
+
+fn quarantine_inner(
+    root: &Dir,
+    relative: &Path,
+    field: &str,
+    reason: &str,
+) -> Result<Option<Quarantined>, InstallError> {
+    let entry = registered_derived(relative)?;
+    let Some(bytes) = read_optional_regular(root, relative, FILE_LIMIT)? else {
+        return Ok(None);
+    };
+    let created_at = unix_seconds()?;
+    let date = utc_date(created_at);
+    let backup = Path::new(ROOT).join(format!("{date}-quarantine-{}", nonce()?));
+    publish(
+        root,
+        &backup,
+        "quarantine",
+        created_at,
+        vec![(relative.to_path_buf(), bytes.clone(), false)],
+        Vec::new(),
+    )?;
+    let inner = relative.strip_prefix(".hive").unwrap_or(relative);
+    let mut target = Path::new(".hive/quarantine").join(&date).join(inner);
+    if read_optional_regular(root, &target, FILE_LIMIT)?.is_some() {
+        let name = target
+            .file_name()
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+        target.set_file_name(format!("{name}.{}", nonce()?));
+    }
+    write_private(root, &target, &bytes)?;
+    if read_optional_regular(root, &target, FILE_LIMIT)?.as_deref() != Some(bytes.as_slice()) {
+        return Err(InstallError::Verification(format!(
+            "quarantine copy does not match {}; it was preserved",
+            portable(relative)
+        )));
+    }
+    remove_exact(root, relative, &bytes)?;
+    Ok(Some(Quarantined {
+        path: portable(relative),
+        field: field.to_owned(),
+        reason: reason.to_owned(),
+        backup: portable(&backup),
+        moved_to: portable(&target),
+        rebuild: match entry.rebuild {
+            Rebuild::Keep => "keep",
+            Rebuild::Recompute => "recompute",
+            Rebuild::StartEmpty => "start-empty",
+        },
+    }))
 }
 
 fn valid_id(id: &str) -> bool {

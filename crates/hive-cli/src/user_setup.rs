@@ -73,15 +73,6 @@ pub(crate) fn command_timeout(requested: std::time::Duration) -> std::time::Dura
     setup_engine::command_timeout(requested)
 }
 
-pub(crate) fn resume_pending_update(
-    root: &Path,
-    interactive: bool,
-    confirmed_only: bool,
-) -> Result<Option<ActionResult>, String> {
-    setup_engine::resume_pending_update(root, interactive, confirmed_only)
-        .map_err(|error| error.message().to_owned())
-}
-
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) fn update_without_terminal(
     root: &Path,
@@ -1369,6 +1360,9 @@ fn parse_progress(arguments: &[String]) -> Result<ProgressArguments, SetupError>
 
 fn execute_progress(arguments: ProgressArguments) -> Result<ActionResult, SetupError> {
     let store = arguments.store;
+    if matches!(arguments.action, ProgressAction::Clear) {
+        return clear_progress(&store);
+    }
     let snapshot = store.load()?;
     let result = match arguments.action {
         ProgressAction::Save { step, answers } => {
@@ -1403,15 +1397,7 @@ fn execute_progress(arguments: ProgressArguments) -> Result<ActionResult, SetupE
             Vec::new(),
             snapshot.progress.as_ref(),
         ),
-        ProgressAction::Clear => progress_result(
-            "ClearUserSetupProgress",
-            "success",
-            0,
-            "hive.user-setup-progress-cleared",
-            "setup progress cleared",
-            store.clear(&snapshot)?,
-            None,
-        ),
+        ProgressAction::Clear => unreachable!("clear never loads progress"),
     };
     let mut result = result;
     if store.binding.scope == hive_core::preferences::PreferenceScope::Project {
@@ -1436,6 +1422,50 @@ fn execute_progress(arguments: ProgressArguments) -> Result<ActionResult, SetupE
             .progress
             .as_ref()
             .is_none_or(|p| store.resume_ready(p)));
+        data["quarantined"] = json!(snapshot.quarantined);
+    }
+    if !snapshot.quarantined.is_empty() {
+        let fields: Vec<_> = snapshot
+            .quarantined
+            .iter()
+            .map(|item| format!("{} `{}`", item.path, item.field))
+            .collect();
+        result.message = format!(
+            "{}; damaged setup progress was set aside ({}) with a copy in {}",
+            result.message,
+            fields.join(", "),
+            snapshot.quarantined[0].backup
+        );
+    }
+    Ok(result)
+}
+
+/// Clear works on damaged progress: it backs up and removes the files without reading them
+/// as progress (upgrade contract U8).
+fn clear_progress(store: &progress_store::ProgressStore) -> Result<ActionResult, SetupError> {
+    let (backup, changed) = store.clear_unchecked()?;
+    let project = store.binding.scope == hive_core::preferences::PreferenceScope::Project;
+    let mut result = progress_result(
+        if project {
+            "ClearProjectSetupProgress"
+        } else {
+            "ClearUserSetupProgress"
+        },
+        "success",
+        0,
+        if project {
+            "hive.project-setup-progress-cleared"
+        } else {
+            "hive.user-setup-progress-cleared"
+        },
+        "setup progress cleared",
+        changed,
+        None,
+    );
+    if let Some(data) = result.data.as_mut() {
+        data["binding"] = json!(store.binding);
+        data["resume_ready"] = json!(true);
+        data["backup"] = json!(backup);
     }
     Ok(result)
 }
