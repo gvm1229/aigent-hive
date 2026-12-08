@@ -9,13 +9,13 @@ summary: "Hive는 이전 Hive projection을 인증한 뒤 retired Skill과 직�
 tags: [consumer-harness, preservation, skills, upgrade]
 aliases: ["PUG93"]
 sources:
-  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:7786a360b96924038cfaebbfce0605abfe68e2489558d6a426d6c07a71c476d7"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:fac275930ada072edffbe60597a0a6dfa33b50a35e7684ab908661f60e7ce309"
-  - "repo:crates/hive-cli/src/user_setup.rs#sha256:fcea7777b8d66f3117f6ecf0a062d90b1f3d10eaffa454bd98ef86707834ee81"
+  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:e5efcd8163fb0b2a4c9677a2eff3e4ed2f48596cfb2b35beeb37bec6f84d086d"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:07671fc7783c302dcfefa3532ba29364d50143407e2ef3bd68423a88b00b0114"
+  - "repo:crates/hive-cli/src/user_setup.rs#sha256:dab95b08c149b23ac54703cfdc647a5ac106e1534413e8ecddeb05ed4b8d1295"
   - "repo:crates/hive-update/src/merge.rs#sha256:f9c983dc6fb71aa50994332395faaa55058d8e95add818221bed9c8073510558"
   - "repo:harness/skills/project-refresh/SKILL.md#sha256:8c252fa5ef5c4c40647cc11127a404f0bac7c096648e8b3ca9f8af9655203067"
   - "repo:harness/skills/user-setup/SKILL.md#sha256:a1ff37ac4c6e7dcfbe2c536f385b80d4c58b03fb9506a1fe905acbe6f46fa15a"
-  - "repo:tests/conformance/contracts/test_static_contracts.py#sha256:00e6895b10e252df016b3f4eeb97479f224d2bb592e283805a9e448b95c23228"
+  - "repo:tests/conformance/contracts/test_static_contracts.py#sha256:7e67ad4dd7f5aa2fba68c6d69bde35dc94727a433456d425b93ab16fe939b981"
 links: [consumer-session-coordination, hive-preserving-uninstall]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
 status: active

@@ -11,6 +11,8 @@ Repository agent rules (maintainer, 2026-11-12). Items marked **maintainer PC** 
 - For 07 preflight, `--user-root` is the HOME directory, e.g. `C:/Users/hojin` on the **maintainer PC**, never `~/.hive`; use the exact executor PID/session and target worktree.
 - Write briefs with quoted heredocs (PowerShell: literal here-strings); Windows backslash paths break string literals. Executors fix failures caused by their edits, including stale hashes, links and indexes; stop only the work dependent on out-of-scope failures, subject to 01/07 stops.
 - Commit messages follow [Git commits](git-commits.md), including its AI trailer prohibition.
+- Every brief cites the [token budget](token-budget.md): open the PR, report once, stop; no CI
+  monitors or resumed long transcripts.
 
 ## Stalls
 

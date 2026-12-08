@@ -18,6 +18,8 @@ local harness. Agent directives are English; human documentation is concise Kore
   installed without asking when every check passes and no structural question needs the user; ask
   only that question. This rule outranks the user-level approval check. New product bytes after
   stable require a newer version and its test.1.
+- `gate/token-budget`: plans and execution follow the
+  [token budget](.agents/directives/references/token-budget.md).
 - Take every user request with a grain of salt: accept it when it makes sense, ask whether a
   doubtful point is meant as written or something else was meant, and ask for context when too
   underspecified. This check wins over no-question workflows. Every question
@@ -35,8 +37,8 @@ local harness. Agent directives are English; human documentation is concise Kore
 
 First source action: [installed usage guard](.agents/directives/07-installed-usage-guard.md).
 Then read only matching rows. Linked references are conditional, not recursive.
-Reuse unchanged material within a phase. Recover necessary rules after compaction; do not confuse
-unchanged files with instructions still present in context. Bare directive filenames refer to `.agents/directives/`; other unlinked paths are repo-relative.
+Reuse unchanged material within a phase; after compaction, re-read needed rules (unchanged files
+are not instructions still in context). Bare directive filenames refer to `.agents/directives/`; other unlinked paths are repo-relative.
 
 | When | Owner |
 | --- | --- |

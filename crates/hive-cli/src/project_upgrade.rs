@@ -5493,14 +5493,10 @@ mod tests {
             &["add", "-A"][..],
             &["commit", "-q", "--allow-empty", "-m", "fixture"][..],
         ] {
-            let status = std::process::Command::new("git")
+            let status = crate::user_install::git_command()
                 .arg("-C")
                 .arg(root)
                 .args(arguments)
-                .env("GIT_AUTHOR_NAME", "Fixture")
-                .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
-                .env("GIT_COMMITTER_NAME", "Fixture")
-                .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
                 .status()
                 .unwrap();
             assert!(status.success());

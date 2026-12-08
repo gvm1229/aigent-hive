@@ -3,7 +3,6 @@ use super::{
     error, inspect_saved_choice, monitor_root_path, transition, AdapterError, PinnedTarget,
     SavedMonitorChoice, CONFIG,
 };
-use cap_fs_ext::MetadataExt;
 use hive_core::sha256_digest;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -94,19 +93,12 @@ impl Binding {
     }
 }
 
+/// The stored consent scope of the monitor. Upgrade contract U5: it binds the normalized
+/// user root path only; device and inode numbers change after an operating system update.
 pub(super) fn root_identity(root: &PinnedTarget) -> Result<String, AdapterError> {
-    let identity = root
-        .target_dir()
-        .dir_metadata()
-        .map_err(|_| error("monitor root identity unavailable"))?;
     let normal = monitor_root_path(root.requested_path())?;
-    let encoded = serde_json::to_vec(&(
-        "monitor-root-v1",
-        identity.dev(),
-        identity.ino(),
-        normal.as_os_str().as_encoded_bytes(),
-    ))
-    .map_err(|_| error("cannot encode monitor root identity"))?;
+    let encoded = serde_json::to_vec(&("monitor-root-v2", normal.as_os_str().as_encoded_bytes()))
+        .map_err(|_| error("cannot encode monitor root identity"))?;
     Ok(sha256_digest(&encoded))
 }
 
@@ -151,7 +143,7 @@ mod tests {
     }
 
     #[test]
-    fn activation_preview_binds_configuration_and_replacement_at_the_same_path() {
+    fn activation_preview_binds_configuration_and_keeps_the_path_scope() {
         let temp = crate::test_tempdir();
         let path = temp.path().join("user");
         std::fs::create_dir(&path).unwrap();
@@ -177,7 +169,9 @@ mod tests {
         std::fs::rename(&path, temp.path().join("old-user")).unwrap();
         std::fs::create_dir(&path).unwrap();
         let replacement = super::super::preview(&path).unwrap();
-        assert_ne!(
+        // Upgrade contract U5: the stored scope is the path, not device and inode numbers, so a
+        // folder recreated at the same path keeps it. The emptied configuration still differs.
+        assert_eq!(
             initial["activation_binding"]["root_identity_digest"],
             replacement["activation_binding"]["root_identity_digest"]
         );

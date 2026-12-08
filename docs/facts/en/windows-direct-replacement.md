@@ -9,7 +9,7 @@ summary: "Verified update completion and bounded retirement of the exact old ima
 tags: [installation, update, windows]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/update_activation/direct_replacement.rs#sha256:2e99e85e8508b0f5419ad8399af63c2b453c71e71a4604334cfa0f455a9fbdf8"
+  - "repo:crates/hive-cli/src/update_activation/direct_replacement.rs#sha256:f099efd39b00f6f7aadb16621c9ff196e694ccc5f92d87d43d520dd9e557d922"
   - "repo:tests/results/runs/20261028T145420-9c52bbfb7ef7.md#sha256:7b3faecc2237ab66cb606251706dbb748dd8b76e4be09d677587827623463e1d"
   - "repo:tests/results/runs/20261028T150434-59ea1195546c.md#sha256:57e83b84a6f8abb170de3c9fdc4cb1bdc8946b1640cc65ab023aac810824dc0b"
 links: [interactive-binary-update]

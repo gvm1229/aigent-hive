@@ -1914,6 +1914,9 @@ fn push_user_host(
     Ok(())
 }
 
+/// The user folder Hive uses when no `--user-root` is given: `USERPROFILE` on Windows and
+/// `HOME` elsewhere. Black-box tests point that one variable at a disposable folder.
+#[cfg(not(test))]
 fn resolve_user_root() -> Result<PathBuf, InstallError> {
     let value = if cfg!(windows) {
         env::var_os("USERPROFILE")
@@ -1922,6 +1925,54 @@ fn resolve_user_root() -> Result<PathBuf, InstallError> {
     }
     .ok_or_else(|| InstallError::Input("cannot resolve the user home directory".to_owned()))?;
     Ok(PathBuf::from(value))
+}
+
+/// In-process unit tests never resolve the real user folder: every test without its own
+/// `--user-root` gets a disposable folder for its test thread (OV170-091).
+#[cfg(test)]
+#[allow(clippy::unnecessary_wraps)] // same signature as the real lookup
+fn resolve_user_root() -> Result<PathBuf, InstallError> {
+    Ok(unit_test_user_root())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The test harness runs each test on its own thread, so this guard is dropped, and the
+    /// folder deleted, when that test ends. A folder is made only when a test asks for it.
+    static UNIT_TEST_USER_ROOT: tempfile::TempDir = tempfile::Builder::new()
+        .prefix("hive-unit-test-home-")
+        .tempdir()
+        .expect("disposable unit-test user root");
+}
+
+#[cfg(test)]
+pub(crate) fn unit_test_user_root() -> PathBuf {
+    UNIT_TEST_USER_ROOT.with(|root| root.path().to_path_buf())
+}
+
+/// A `git` command. Under unit tests it never reads this machine's Git settings: an empty
+/// global file inside the test's disposable user root, no system file, and a fixed author
+/// and committer (OV170-091).
+pub(crate) fn git_command() -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut command = std::process::Command::new("git");
+    #[cfg(test)]
+    {
+        let global = unit_test_user_root().join(".gitconfig");
+        if !global.exists() {
+            fs::write(&global, b"").expect("empty unit-test Git settings");
+        }
+        command
+            .env("GIT_CONFIG_GLOBAL", global)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env_remove("GIT_CONFIG_COUNT")
+            .env_remove("GIT_CONFIG_PARAMETERS")
+            .env("GIT_AUTHOR_NAME", "Hive Fixture")
+            .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
+            .env("GIT_COMMITTER_NAME", "Hive Fixture")
+            .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid");
+    }
+    command
 }
 
 pub(crate) fn resolve_user_root_path() -> Result<PathBuf, String> {
@@ -2277,6 +2328,45 @@ pub(crate) fn lock_setup_state(root: &Dir, scope: &str) -> Result<std::fs::File,
     file.try_lock()
         .map_err(|_| "another setup state write is running".to_owned())?;
     Ok(file)
+}
+
+/// Set aside an interrupted write's claim objects (OV170-088, upgrade contract U4).
+/// Each retained object is backed up and moved to `.hive/quarantine/`; the empty claim
+/// folder is then removed. Callers must hold their scope lock. Only registered derived
+/// paths are accepted, so user data is never moved.
+pub(crate) fn quarantine_setup_write_claim(
+    root: &Dir,
+    relative: &Path,
+    reason: &str,
+) -> Result<Vec<backup::Quarantined>, String> {
+    let Some((parent, _)) =
+        capability_parent(root, relative, false).map_err(|error| error.message().to_owned())?
+    else {
+        return Ok(Vec::new());
+    };
+    let name = claim_name(relative);
+    match parent.open_dir_nofollow(&name) {
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.to_string()),
+    }
+    let folder = relative
+        .parent()
+        .unwrap_or_else(|| Path::new(""))
+        .join(&name);
+    let mut moved = Vec::new();
+    for object in ["claimed.bin", "replacement.bin"] {
+        moved.extend(backup::quarantine(
+            root,
+            &folder.join(object),
+            "interrupted_write",
+            reason,
+        )?);
+    }
+    parent
+        .remove_dir(&name)
+        .map_err(|error| format!("cannot remove the emptied setup state claim: {error}"))?;
+    Ok(moved)
 }
 
 /// Read retained objects only; callers must hold their scope lock before recovery.

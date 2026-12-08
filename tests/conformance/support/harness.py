@@ -9,9 +9,11 @@ import time
 import os
 import subprocess
 import tempfile
+import site
 import tomllib
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker
@@ -103,6 +105,68 @@ def write_operational_user_setup(root: Path) -> None:
     )
 
 
+def isolated_home_environment(home: Path) -> dict[str, str]:
+    """Environment that points every user-folder lookup at the disposable `home` (OV170-091).
+
+    Hive finds the user root through `USERPROFILE` on Windows and `HOME` elsewhere, so a test
+    that leaves either one pointing at the real user folder reads the real `~/.hive` (its
+    interface language and folder answers). Toolchain folders that default to the user folder
+    keep their real location so `cargo`, `rustup` and user-site Python packages still work.
+    """
+    real_home = Path(os.environ.get("USERPROFILE") or os.environ.get("HOME") or Path.home())
+    environment = {
+        "HOME": str(home),
+        "USERPROFILE": str(home),
+        "XDG_CONFIG_HOME": str(home / ".config"),
+        "XDG_DATA_HOME": str(home / ".local/share"),
+        "XDG_STATE_HOME": str(home / ".local/state"),
+        "XDG_CACHE_HOME": str(home / ".cache"),
+        "CARGO_HOME": os.environ.get("CARGO_HOME") or str(real_home / ".cargo"),
+        "RUSTUP_HOME": os.environ.get("RUSTUP_HOME") or str(real_home / ".rustup"),
+        "PYTHONUSERBASE": os.environ.get("PYTHONUSERBASE") or site.getuserbase(),
+        # Git reads its global settings from the home folder; the disposable home has none,
+        # so commits made by tests use a fixed fixture identity instead of the real one.
+        "GIT_CONFIG_GLOBAL": str(home / ".gitconfig"),
+        # The machine-wide Git settings (Git for Windows sets `core.autocrlf`) also stay out,
+        # so line ends match the Linux CI runners.
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_AUTHOR_NAME": os.environ.get("GIT_AUTHOR_NAME", "Hive Fixture"),
+        "GIT_AUTHOR_EMAIL": os.environ.get("GIT_AUTHOR_EMAIL", "fixture@example.invalid"),
+        "GIT_COMMITTER_NAME": os.environ.get("GIT_COMMITTER_NAME", "Hive Fixture"),
+        "GIT_COMMITTER_EMAIL": os.environ.get("GIT_COMMITTER_EMAIL", "fixture@example.invalid"),
+    }
+    if os.name == "nt":
+        drive, rest = os.path.splitdrive(str(home))
+        environment.update({"HOMEDRIVE": drive, "HOMEPATH": rest or "\\"})
+    return environment
+
+
+def assert_home_is_isolated(test: unittest.TestCase, work_root: Path) -> None:
+    """Fail fast when the user folder Hive would resolve is outside the test's temporary root."""
+    for name in ("USERPROFILE", "HOME"):
+        value = os.environ.get(name)
+        test.assertIsNotNone(value, f"{name} must name the disposable home")
+        resolved = Path(value).resolve()
+        test.assertTrue(
+            resolved.is_relative_to(work_root),
+            f"{name}={resolved} lies outside the temporary root {work_root}",
+        )
+
+
+def isolate_user_folder(test: unittest.TestCase, work_root: Path) -> Path:
+    """Point the user folder at `work_root/home` for the rest of `test` and return it.
+
+    Every Hive child process inherits this environment, so a command run without
+    `--user-root` reads an empty disposable home instead of the real user folder.
+    """
+    home = work_root / "home"
+    home.mkdir()
+    home.joinpath(".gitconfig").write_text("", encoding="utf-8")
+    test.enterContext(mock.patch.dict(os.environ, isolated_home_environment(home)))
+    assert_home_is_isolated(test, work_root)
+    return home
+
+
 def snapshot_tree(root: Path) -> dict[str, tuple[str, bytes | str]]:
     snapshot: dict[str, tuple[str, bytes | str]] = {}
     if not root.exists():
@@ -164,6 +228,45 @@ def recursive_strings(value: object) -> list[str]:
     return strings
 
 
+def _state_registry_entries() -> list[tuple[str, str]]:
+    import importlib.util
+
+    script = REPOSITORY_ROOT / "scripts/check-state-registry.py"
+    spec = importlib.util.spec_from_file_location("check_state_registry", script)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module.registry_entries(REPOSITORY_ROOT)
+
+
+STATE_REGISTRY_ENTRIES = _state_registry_entries()
+
+
+def unregistered_state(user_root: Path) -> list[str]:
+    """Files under `<user_root>/.hive/` that no state registry entry covers (OV170-088).
+
+    The longest entry decides in Rust; any covering entry is enough to be classified here.
+    Claim folders that an interrupted write leaves beside a file belong to that file.
+    """
+    hive = user_root / ".hive"
+    if not hive.is_dir():
+        return []
+    found = []
+    for path in sorted(hive.rglob("*")):
+        if not path.is_file():
+            continue
+        relative = path.relative_to(user_root).as_posix()
+        candidate = re.sub(r"/\.hive-user-claim-[0-9a-f]{64}/[^/]+$", "/", relative)
+        if not any(
+            candidate == entry
+            or candidate == entry.rstrip("/")
+            or (entry.endswith("/") and candidate.startswith(entry))
+            for entry, _ in STATE_REGISTRY_ENTRIES
+        ):
+            found.append(relative)
+    return found
+
+
 class Phase1CliTestCase(unittest.TestCase):
     """Build once and execute Hive only inside disposable consumer projects."""
 
@@ -188,9 +291,20 @@ class Phase1CliTestCase(unittest.TestCase):
         self.work_root = Path(self.temporary_directory.name).resolve()
         self.setup_user_root = self.work_root / "user-root"
         write_operational_user_setup(self.setup_user_root)
+        self.isolated_home = isolate_user_folder(self, self.work_root)
 
     def tearDown(self) -> None:
+        # Every state file a test leaves in the disposable user root must be classified in
+        # crates/hive-core/src/state_registry.rs (upgrade contract U4).
+        unregistered = unregistered_state(self.setup_user_root)
+        report = os.environ.get("HIVE_STATE_REGISTRY_REPORT")
+        if report and unregistered:
+            with open(report, "a", encoding="utf-8") as stream:
+                for relative in unregistered:
+                    stream.write(f"{self.id()}\t{relative}\n")
         self.temporary_directory.cleanup()
+        if not report:
+            self.assertEqual(unregistered, [], "unregistered ~/.hive state")
 
     def invoke_setup(
         self,
