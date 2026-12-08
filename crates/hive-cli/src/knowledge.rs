@@ -7821,6 +7821,120 @@ mod tests {
         assert_eq!(active_rule_facts(root).len(), 3);
     }
 
+    #[test]
+    fn project_scoped_facts_never_land_in_global_knowledge() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        let source = temp_root();
+        fs::write(source.path().join("hive-source.json"), b"{}").expect("source marker");
+        let source_target = source.path().to_str().expect("UTF-8 fixture");
+        let project = temp_root();
+        let project_target = project.path().to_str().expect("UTF-8 fixture");
+
+        // A Hive source workspace has no knowledge of its own: the fact needs a directive.
+        let directive = run_remember(&statement(
+            root,
+            "Release notes list only completed features.",
+            "release-notes-completed",
+            "release/notes",
+            &["--scope", "project", "--target", source_target],
+        ))
+        .expect("source workspace");
+        assert_eq!(directive.status, "blocked");
+        assert_eq!(directive.code, "hive.knowledge-needs-directive");
+        assert!(directive.changed_paths.is_empty());
+        let data = directive.data.expect("data");
+        assert_eq!(data["recorded"], false);
+        assert_eq!(data["destination"], "directives");
+        assert_eq!(data["facts"][0]["claim_key"], "release-notes-completed");
+        assert!(user_root_claim_files(root).is_empty());
+
+        // Any other project keeps its facts in its own knowledge.
+        let elsewhere = run_remember(&statement(
+            root,
+            "The design files live in Figma.",
+            "design-files",
+            "design/files",
+            &["--scope", "project", "--target", project_target],
+        ))
+        .expect("other project");
+        assert_eq!(elsewhere.code, "hive.knowledge-project-fact");
+        assert_eq!(
+            elsewhere.data.expect("data")["destination"],
+            "project-knowledge"
+        );
+        assert!(user_root_claim_files(root).is_empty());
+
+        // One project fact stops the whole batch before anything is written.
+        let mixed = write_remember_batch(
+            root,
+            "mixed.json",
+            &json!([
+                {"normalized_fact": "HTML pages use a minimal visual style.", "claim_key": "design-visual-style", "kind": "preference"},
+                {"normalized_fact": "Release notes list only completed features.", "claim_key": "release-notes-completed", "kind": "convention", "scope": "project"}
+            ]),
+        );
+        let mut arguments = batch_arguments(root, &mixed);
+        arguments.extend(["--target".to_owned(), source_target.to_owned()]);
+        let blocked = run_remember(&arguments).expect("mixed batch");
+        assert_eq!(blocked.code, "hive.knowledge-needs-directive");
+        let data = blocked.data.expect("data");
+        assert_eq!(data["facts"].as_array().expect("facts").len(), 1);
+        assert_eq!(data["facts"][0]["fact"], 2);
+        assert!(user_root_claim_files(root).is_empty());
+
+        // An explicit user-root fact is still written globally.
+        let global = run_remember(&statement(
+            root,
+            "HTML pages use a minimal visual style.",
+            "design-visual-style",
+            "design/visual-style",
+            &["--scope", "user-root"],
+        ))
+        .expect("user-root");
+        assert_eq!(global.status, "success");
+        assert_eq!(user_root_claim_files(root).len(), 1);
+    }
+
+    #[test]
+    fn project_scope_needs_a_target_and_a_known_value() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        let missing = run_remember(&statement(
+            root,
+            "A fact.",
+            "a-fact",
+            "misc/a",
+            &["--scope", "project"],
+        ))
+        .err()
+        .expect("no target");
+        assert!(missing.to_string().contains("--target"));
+        let unknown = run_remember(&statement(
+            root,
+            "A fact.",
+            "a-fact",
+            "misc/a",
+            &["--scope", "team"],
+        ))
+        .err()
+        .expect("bad scope");
+        assert!(unknown.to_string().contains("user-root or project"));
+        let batch = write_remember_batch(
+            root,
+            "one.json",
+            &json!([{"normalized_fact": "A fact.", "claim_key": "a-fact"}]),
+        );
+        let mut arguments = batch_arguments(root, &batch);
+        arguments.extend(["--scope".to_owned(), "project".to_owned()]);
+        assert!(run_remember(&arguments).is_err());
+        assert!(user_root_claim_files(root).is_empty());
+    }
+
     fn write_remember_batch(root: &Path, name: &str, facts: &serde_json::Value) -> PathBuf {
         let path = root.join(name);
         fs::write(

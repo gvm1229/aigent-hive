@@ -1,6 +1,6 @@
 # 02. Architecture Directive
 
-Filesystem/credentials: `05-security-safety.md`.
+Product behavior: [rules](references/product-rules.md).
 
 ## Artifact boundary
 

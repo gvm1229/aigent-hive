@@ -14,6 +14,8 @@ use hive_wiki::rule_gate::{
     RuleConflictDecision, RuleConflictResolution, RULE_COEXISTENCE_RELATIVE,
 };
 
+mod project_scope;
+
 /// Existing subjects offered with each recorded fact.
 const SUBJECT_SUGGESTION_LIMIT: usize = 5;
 
@@ -185,10 +187,17 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
             "--expires-at",
             "--alias",
             "--pin",
+            "--scope",
+            "--target",
         ],
     )?;
     let user_root = PathBuf::from(required(&options, "--user-root")?);
     if let Some(batch) = optional(&options, "--batch") {
+        if optional(&options, "--scope").is_some() {
+            return Err(WikiError::InvalidInput(
+                "--batch takes `scope` per fact, not --scope".to_owned(),
+            ));
+        }
         for option in [
             "--request",
             "--user-statement",
@@ -207,7 +216,25 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
                 )));
             }
         }
-        return run_remember_batch(&user_root, Path::new(batch));
+        return run_remember_batch(&user_root, Path::new(batch), optional(&options, "--target"));
+    }
+    if project_scope::parse_scope(optional(&options, "--scope"))?
+        == project_scope::FactScope::Project
+    {
+        let Some(statement) = optional(&options, "--user-statement") else {
+            return Err(WikiError::InvalidInput(
+                "--scope project requires --user-statement".to_owned(),
+            ));
+        };
+        let target = project_scope::project_target(optional(&options, "--target"))?;
+        let request = user_statement_remember_request(&options, statement)?;
+        return project_scope::project_fact_result(
+            target,
+            &[
+                json!({"claim_key": request.claim_key, "normalized_fact": request.normalized_fact,
+                     "subject": request.subject}),
+            ],
+        );
     }
     // The simple path replaces a changed fact under the same key (OV170-076 S2);
     // a strict --request keeps naming its supersedes explicitly.
@@ -425,6 +452,9 @@ struct BatchFact {
     aliases: Option<String>,
     #[serde(default)]
     pinned: Option<String>,
+    /// `user-root` (default) or `project`; a project fact is never written globally.
+    #[serde(default)]
+    scope: Option<String>,
 }
 
 /// Strict `--batch` file: several safe user-root facts from one turn.
@@ -436,12 +466,29 @@ struct RememberBatch {
 }
 
 #[allow(clippy::too_many_lines)]
-fn run_remember_batch(user_root: &Path, path: &Path) -> Result<KnowledgeResult, WikiError> {
+fn run_remember_batch(
+    user_root: &Path,
+    path: &Path,
+    target: Option<&str>,
+) -> Result<KnowledgeResult, WikiError> {
     let batch = read_json_bounded::<RememberBatch>(path, "remember batch")?;
     if batch.schema_version != 1 {
         return Err(WikiError::InvalidInput(
             "remember batch schema_version must be 1".to_owned(),
         ));
+    }
+    // One project fact stops the whole batch before anything is written, so a mixed batch
+    // never half-lands; the result lists the project facts to move out of the batch.
+    let mut project_facts = Vec::new();
+    for (index, fact) in batch.facts.iter().enumerate() {
+        if project_scope::parse_scope(fact.scope.as_deref())? == project_scope::FactScope::Project {
+            project_facts.push(json!({"fact": index + 1, "claim_key": fact.claim_key,
+                "normalized_fact": fact.normalized_fact, "subject": fact.subject}));
+        }
+    }
+    if !project_facts.is_empty() {
+        let target = project_scope::project_target(target)?;
+        return project_scope::project_fact_result(target, &project_facts);
     }
     let requests = batch
         .facts

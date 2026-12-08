@@ -7,6 +7,7 @@
 - A temporary worktree or clean-context clone isolates an authorized branch, protected-target PR or exact-ref qualification; it does not replace ordinary commit splitting or grant branch authority.
 - Before creation, record exact absolute path, branch/detached ref, purpose, owner and removal boundary in the active-session manifest.
 - After work merges or ends, verify reachability and required pushes, then run `git worktree remove <exact-path>`, delete its merged branch locally and on origin, run `git worktree prune`, and inspect `git worktree list --porcelain`; leave no owned temporary worktree at closure (maintainer, 2026-11-12).
+- Delete a remote work branch once all its commits are in `develop`; keep an open PR's branch until it merges.
 - A pushed PR branch does not justify retaining its local worktree. Unmerged retained commits need a safe reachable ref; never discard them to satisfy cleanup.
 - Do not use `--force`, remove the primary worktree, or remove a path not recorded as owned by
   the active session. A dirty temporary worktree or clone requires an owned commit and requested

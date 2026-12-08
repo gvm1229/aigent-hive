@@ -29,6 +29,9 @@ run, file ownership이 필요한 workflow만 한 번의 명확한 project 활성
 승인 뒤 capability 확인과 run bootstrap은 해당 workflow가 자동 처리하며 usage guard 오류로
 내부 전제 노출 금지.
 
+경고보다 신뢰성 우선: 같은 경고만 반복되는 상태 금지(사용자가 사용량 보호를 꺼 버리는 원인).
+빠진 기능을 먼저 고치고, 고치기 전에는 경고 1회만 표시.
+
 ## Source task preflight
 
 Source task 시작 시 active host의 정확한 session ID·process ID 사용:
@@ -83,6 +86,8 @@ hive usage session --target <hive-target> --host <active-host> --session-id <cur
 - 공개 설치본의 도움말에서 지원 여부 확인. 15초 감시·진행 중 작업 중단의 구현 증명과 구분
 
 ## Threshold 변경
+
+기준은 항상 남은 비율. 각 호스트의 측정값을 먼저 남은 비율로 바꾼 뒤 비교: Claude는 사용한 비율을 보고하므로 남은 10% 기준은 Claude 90% 사용에서 멈춤, Codex·Antigravity는 남은 비율을 그대로 비교.
 
 명시적 global 변경:
 
@@ -189,6 +194,7 @@ hive usage monitor disable --user-root <user-root>
 - 저장된 알림 선택 `usage_guard.popup_enabled`는 Discord 알림 요청으로 해석. Discord 사용량 알림을 켜 두면 이 선택 없이도 전송
 - Windows 예약 작업: `conhost.exe --headless`로 감시기를 창 없이 시작. `hive update`가 옛 `powershell.exe -WindowStyle Hidden` 예약 작업을 정확히 지우고 새 방식으로 등록
 - 결정 질문에 답할 사람: `usage_guard.discord.allowed_user_ids`(Discord 사용자 ID 0–8개). `hive discord register` 또는 설정의 "결정 질문에 답할 사람" 단계에서 봇 메시지의 ✅를 처음 누른 사람을 저장. 찾은 ID를 항상 표시. 반복 작업 scorecard의 `decision_channel.allowed_user_ids`가 있으면 그 목록 우선, 어디에도 없으면 `hive.loop-decision-users-not-configured`와 Discord 호출 0건([OV170-074](../research/overhaul/OV170-074.md))
+- 채널 고르기: 봇이 가져온 목록에서 이름으로 선택. 다른 메시지 종류에 이미 고른 채널도 목록에 남기고 다른 글자 색으로 표시
 - 메시지 구분: 모든 Hive Discord 메시지 맨 앞에 굵은 구분선(`━━━━━━━━━━━━━━━━━━━━━━━━`) 한 줄
 - 답이 없을 때: `usage_guard.discord.no_reply_mode`(`auto`·`manual`·`independent`, 없으면 `auto`)와 기다리는 시간 `usage_guard.discord.decision_wait_seconds`(60–86400초, 없으면 1800초). 설정의 "답이 없을 때"·"기다리는 시간" 단계(30분·1시간·4시간·24시간·분 단위 직접 입력)에서 선택, Discord 알림을 끄면 함께 제거([OV170-075](../research/overhaul/OV170-075.md))
   - 자동: 루프를 시작하는 AI 에이전트가 루프마다 `decision_channel.on_timeout`을 정함. 중요하거나 되돌릴 수 없는 결정은 `pause`, 나머지는 `independent-work`

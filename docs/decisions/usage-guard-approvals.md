@@ -30,3 +30,9 @@
 - 유지관리자 원문: "Disable the usage guard for this session only while proceeding. You are authorized to do so if needed."
 - 적용: 조율 중인 Claude 세션 연결 하나에 `hive usage session --action disable --confirm-session-disable`. 전역 남은 4% 기준과 0% 보호 유지
 - 한계: 다음 세션·다른 프로젝트에 전파 없음
+
+## 2026-12-08 멈춤 기준 남은 10%
+
+- 유지관리자 결정: 멈춤 기준은 남은 10%. 이전 기록의 0%·4%·5%·60% 기준 모두 대체
+- 호스트별 변환: 각 호스트의 측정값을 먼저 남은 비율로 바꾼 뒤 비교. Claude는 사용한 비율을 알려 주므로 90% 사용에서 멈춤(`--host claude --window all --stop-used-percent 90`). Codex·Antigravity는 남은 비율을 알려 주므로 남은 10%에서 멈춤
+- 적용 명령: `hive usage threshold --user-root <home> --remaining-percent 10`. 새 설정의 제품 기본값(20%)은 그대로
