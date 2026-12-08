@@ -10,7 +10,7 @@ tags: [graph, knowledge, qualification, v0-10]
 aliases: ["source graph acceptance", "source relationship qualification"]
 sources:
   - "repo:.github/workflows/release.yml#sha256:acb99c819b60e353f5f2a11520f23fb66ff3c78bf08c6812b2f33fa04b630674"
-  - "repo:crates/hive-cli/src/knowledge.rs#sha256:628600a4c1d5ac8df250b56ec8be097a3c3c224ce2a3519ab334f746a47c5b05"
+  - "repo:crates/hive-cli/src/knowledge.rs#sha256:ef6ecce5529dbb804bea5791c8b50b587bfc022197fb1b4ce06af2f8f38a13fd"
   - "repo:crates/hive-wiki/src/source.rs#sha256:c9a37705e4dc5263646bed03ce55cd3b5ed28de2e20204c4ed1b0aa05df2413f"
   - "repo:scripts/qualify-source-graph.py#sha256:62e74cb2994404d7607f33a38da73b1973592609fc1b6af3686a7920c2086710"
 links: [graphify-0-10-adoption, hybrid-vector-search-0-10]

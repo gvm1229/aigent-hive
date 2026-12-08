@@ -28,7 +28,7 @@ pub(super) fn parse_scope(value: Option<&str>) -> Result<FactScope, WikiError> {
 }
 
 /// The project a project-scoped fact is about; `--target` is required for it.
-pub(super) fn project_target<'a>(target: Option<&'a str>) -> Result<&'a Path, WikiError> {
+pub(super) fn project_target(target: Option<&str>) -> Result<&Path, WikiError> {
     target.map(Path::new).ok_or_else(|| {
         WikiError::InvalidInput("a project-scoped fact requires --target <project-root>".to_owned())
     })

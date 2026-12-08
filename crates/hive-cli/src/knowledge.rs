@@ -7844,12 +7844,12 @@ mod tests {
         .expect("source workspace");
         assert_eq!(directive.status, "blocked");
         assert_eq!(directive.code, "hive.knowledge-needs-directive");
-        assert!(directive.changed_paths.is_empty());
+        assert_eq!(directive.changed_paths, Vec::<String>::new());
         let data = directive.data.expect("data");
         assert_eq!(data["recorded"], false);
         assert_eq!(data["destination"], "directives");
         assert_eq!(data["facts"][0]["claim_key"], "release-notes-completed");
-        assert!(user_root_claim_files(root).is_empty());
+        assert_eq!(user_root_claim_files(root), Vec::<PathBuf>::new());
 
         // Any other project keeps its facts in its own knowledge.
         let elsewhere = run_remember(&statement(
@@ -7865,7 +7865,7 @@ mod tests {
             elsewhere.data.expect("data")["destination"],
             "project-knowledge"
         );
-        assert!(user_root_claim_files(root).is_empty());
+        assert_eq!(user_root_claim_files(root), Vec::<PathBuf>::new());
 
         // One project fact stops the whole batch before anything is written.
         let mixed = write_remember_batch(
@@ -7883,7 +7883,7 @@ mod tests {
         let data = blocked.data.expect("data");
         assert_eq!(data["facts"].as_array().expect("facts").len(), 1);
         assert_eq!(data["facts"][0]["fact"], 2);
-        assert!(user_root_claim_files(root).is_empty());
+        assert_eq!(user_root_claim_files(root), Vec::<PathBuf>::new());
 
         // An explicit user-root fact is still written globally.
         let global = run_remember(&statement(
@@ -7932,7 +7932,7 @@ mod tests {
         let mut arguments = batch_arguments(root, &batch);
         arguments.extend(["--scope".to_owned(), "project".to_owned()]);
         assert!(run_remember(&arguments).is_err());
-        assert!(user_root_claim_files(root).is_empty());
+        assert_eq!(user_root_claim_files(root), Vec::<PathBuf>::new());
     }
 
     fn write_remember_batch(root: &Path, name: &str, facts: &serde_json::Value) -> PathBuf {
