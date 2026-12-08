@@ -87,7 +87,7 @@ hive usage session --target <hive-target> --host <active-host> --session-id <cur
 
 ## Threshold 변경
 
-기준은 항상 남은 비율. 각 호스트의 측정값을 먼저 남은 비율로 바꾼 뒤 비교: Claude는 사용한 비율을 보고하므로 남은 10% 기준은 Claude 90% 사용에서 멈춤, Codex·Antigravity는 남은 비율을 그대로 비교.
+기준은 항상 남은 비율. 각 호스트의 측정값을 먼저 남은 비율로 바꾼 뒤 비교: Claude는 사용한 비율을 보고하므로 제품 기본값인 남은 20% 기준은 Claude 80% 사용에서 멈춤, Codex·Antigravity는 남은 비율을 그대로 비교(남은 20%에서 멈춤).
 
 명시적 global 변경:
 

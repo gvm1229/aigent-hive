@@ -19,7 +19,7 @@
 - 저장된 `preflight.observation_failure = "block"`은 형식 오류 같은 무결성 실패에만 적용
 - Claude 상태 표시줄 연결: `hive setup --scope user --section usage --claude-statusline`이 미리보기와 확인 지문 뒤에만 `~/.claude/settings.json`의 `statusLine` 항목 하나만 변경. 기존 명령은 이어 실행, 되돌리기 기록 보존. 사용자 동의에 따른 제품 동작이고 05 지침의 전역 설정 금지에 대한 유일한 예외. 에이전트의 실제 호스트 파일 수정은 계속 금지
 
-## 2026-11-21 멈춤 기준 96% 사용
+## 2026-11-21 멈춤 기준 96% 사용(2026-12-08 남은 20%로 대체)
 
 - 유지관리자 결정: 주간 87% 사용 시점에 멈춤 기준을 96% 사용(남은 4%)으로 변경 후 작업 계속
 - 적용: `hive usage threshold --user-root <home> --remaining-percent 4`(전역, 이전 10). 현재 기준 값은 남은 비율 하나라 Codex에도 남은 4%로 적용
@@ -31,8 +31,8 @@
 - 적용: 조율 중인 Claude 세션 연결 하나에 `hive usage session --action disable --confirm-session-disable`. 전역 남은 4% 기준과 0% 보호 유지
 - 한계: 다음 세션·다른 프로젝트에 전파 없음
 
-## 2026-12-08 멈춤 기준 남은 10%
+## 2026-12-08 멈춤 기준 남은 20%
 
-- 유지관리자 결정: 멈춤 기준은 남은 10%. 이전 기록의 0%·4%·5%·60% 기준 모두 대체
-- 호스트별 변환: 각 호스트의 측정값을 먼저 남은 비율로 바꾼 뒤 비교. Claude는 사용한 비율을 알려 주므로 90% 사용에서 멈춤(`--host claude --window all --stop-used-percent 90`). Codex·Antigravity는 남은 비율을 알려 주므로 남은 10%에서 멈춤
-- 적용 명령: `hive usage threshold --user-root <home> --remaining-percent 10`. 새 설정의 제품 기본값(20%)은 그대로
+- 유지관리자 결정: 멈춤 기준은 제품 기본값인 남은 20%. 이전 기록의 0%·4%·5%·10%·60% 기준 모두 대체
+- 호스트별 변환: 각 호스트의 측정값을 먼저 남은 비율로 바꾼 뒤 비교. Claude는 사용한 비율을 알려 주므로 80% 사용에서 멈춤. Codex는 남은 비율을 알려 주므로 남은 20%에서 멈춤
+- 적용: 이 PC의 전역 기준을 남은 20%로 되돌림(`hive usage threshold --user-root <home> --remaining-percent 20`). 제품 기본값 변경 없음
