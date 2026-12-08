@@ -1307,3 +1307,48 @@ fn assert_no_old_layout(target: &std::path::Path) {
         "old-layout settings files left after setup"
     );
 }
+
+/// A setup that fails after its settings were unfolded puts `project.toml` and `project.lock`
+/// back with the line ends they had: a CRLF checkout (`core.autocrlf=true`) stays CRLF.
+#[test]
+fn a_failed_setup_keeps_crlf_project_files_as_they_were() {
+    let root = crate::test_tempdir();
+    let target = crate::test_tempdir();
+    global(root.path());
+    let mut opts = options(root.path(), target.path());
+    opts.capabilities = Some(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/setup/capabilities-codex-host-native.json"),
+    );
+    let mut terminal = Terminal {
+        reader: Cursor::new(b"\nMy project\n\n\nyes\n".to_vec()),
+        writer: Vec::new(),
+        language: InterfaceLanguage::En,
+    };
+    let result = execute(&opts, InteractionMode::Terminal, &mut terminal).unwrap();
+    assert_eq!(result.exit_code, 0, "{}", result.message);
+    let mut crlf = Vec::new();
+    for relative in [".hive/project.toml", ".hive/project.lock"] {
+        let path = target.path().join(relative);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains('\r'), "{relative}");
+        let bytes = text.replace('\n', "\r\n").into_bytes();
+        std::fs::write(&path, &bytes).unwrap();
+        crlf.push((path, bytes));
+    }
+    super::unfold_settings(&opts).unwrap();
+    let failed = super::record_settings(
+        &opts,
+        Err::<(), _>(SetupError::Conflict("injected apply failure".to_owned())),
+    );
+    assert!(matches!(failed, Err(SetupError::Conflict(message)) if message.contains("injected")));
+    for (path, bytes) in &crlf {
+        assert_eq!(
+            String::from_utf8_lossy(&std::fs::read(path).unwrap()),
+            String::from_utf8_lossy(bytes),
+            "{}",
+            path.display()
+        );
+    }
+    assert_no_old_layout(target.path());
+}
