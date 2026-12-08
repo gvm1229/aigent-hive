@@ -175,6 +175,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.scope == 'product'
     runs-on: windows-latest
+    env:
+      # Hive prints UTF-8; without this, Python decodes child output with the ANSI code page.
+      PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
