@@ -10,7 +10,7 @@ tags: [migration, skills, upgrade, v0-10]
 aliases: ["Retired Skill cleanup"]
 sources:
   - "repo:.github/workflows/release-publish.yml#sha256:258e5233e558dfff2a25997aabe5c1a1a0410541c93c9fde35fb51bdc585de10"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:07671fc7783c302dcfefa3532ba29364d50143407e2ef3bd68423a88b00b0114"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:e4ca1c3b475ce9e1e8da7e74cc124519563401d823a86e6bb418ee9a8ae19d24"
   - "repo:docs/archive/plans/skill-retirement-migration-0.10.0.md#sha256:3e2106b90defce8839164efed8054463a8504b873abcb7cd07d7e8a8a45c60bc"
   - "repo:docs/decisions/ADR-0020-0.10.0-product-scope.md#sha256:71a8c4e0f75fdc3f99aa7f4d1c4e2ace759af640dbc4dd013174639e71a3f01b"
   - "repo:docs/decisions/product-release-decisions.md#sha256:3620f38dc575abdd65508175d3a33b7e998b957d70b05c8c807337eafa5a0321"

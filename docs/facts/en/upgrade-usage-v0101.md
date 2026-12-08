@@ -11,10 +11,10 @@ aliases: ["0.10.1 upgrade repair"]
 sources:
   - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:a63a6ea2bc2299b9cbf3132ebc2d888f7837507fe287a10969f0720fbbaedaa9"
   - "repo:crates/hive-cli/src/usage_control.rs#sha256:ecad8e40e1f1d5971e2660bf3b5030b50259b5ca2e19cf35aa4525c859a47953"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:07671fc7783c302dcfefa3532ba29364d50143407e2ef3bd68423a88b00b0114"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:e4ca1c3b475ce9e1e8da7e74cc124519563401d823a86e6bb418ee9a8ae19d24"
   - "repo:crates/hive-projection/src/lib.rs#sha256:01111aab85042b1b1e0d86a60347c087834dd449b3c176c3fb40a193b088aa67"
   - "repo:crates/hive-render/src/lib.rs#sha256:e5f70273a8d0c7bf9e09f76c802d7ef08277f6fb05e307a9cb96c2865f296601"
-  - "repo:docs/guides/installed-usage-guard.md#sha256:df936efdba635a3c0bd6d6d3f095d9997f0e67e2fda5e539585ebbad800db0b0"
+  - "repo:docs/guides/installed-usage-guard.md#sha256:1733b74d6832747e6c85c4cdf93f7986253f54ae2aa0353ce121cd99762f6700"
   - "repo:docs/releases/0.10.3.md#sha256:94a75051e50352ff04de8e649b8382db81ee5b6b2ea95276203bdddeedcc2ea8"
   - "repo:harness/project-bases/registry.yml#sha256:6e9425b04b25538acca9e51671d3218789a5d42a44c89a79d9e97c69f06246d3"
 links: [historical-project-base-coverage, installed-usage-guard, skill-retirement-migration, usage-guard-thresholds]
