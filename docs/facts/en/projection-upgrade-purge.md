@@ -9,7 +9,7 @@ summary: "Hive removes retired Skills and replaces direct safety or ownership co
 tags: [consumer-harness, preservation, skills, upgrade]
 aliases: ["PUG93"]
 sources:
-  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:e5efcd8163fb0b2a4c9677a2eff3e4ed2f48596cfb2b35beeb37bec6f84d086d"
+  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:0e9d7fc1943ee59f06f60b35a6d79d89f1937f125399695c135eeed63dad3688"
   - "repo:crates/hive-cli/src/user_install.rs#sha256:07671fc7783c302dcfefa3532ba29364d50143407e2ef3bd68423a88b00b0114"
   - "repo:crates/hive-cli/src/user_setup.rs#sha256:dab95b08c149b23ac54703cfdc647a5ac106e1534413e8ecddeb05ed4b8d1295"
   - "repo:crates/hive-update/src/merge.rs#sha256:f9c983dc6fb71aa50994332395faaa55058d8e95add818221bed9c8073510558"

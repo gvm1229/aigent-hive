@@ -9,7 +9,7 @@ summary: "Hive coordinates overlapping automated consumer-project edits through 
 tags: [consumer-harness, preservation, session, upgrade]
 aliases: ["CHS93"]
 sources:
-  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:e5efcd8163fb0b2a4c9677a2eff3e4ed2f48596cfb2b35beeb37bec6f84d086d"
+  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:0e9d7fc1943ee59f06f60b35a6d79d89f1937f125399695c135eeed63dad3688"
   - "repo:crates/hive-cli/src/session.rs#sha256:80274c387a137cab1e3c33ec95021e3c23ea519703d40b04be485dd1b5ddb8be"
   - "repo:docs/archive/plans/release-0.10.0.md#sha256:2b8007e0cbf5a0f89ebb654ee7f6b44a1b203eee905205fe7ea90629941e4cad"
   - "repo:docs/decisions/product-release-decisions.md#sha256:3620f38dc575abdd65508175d3a33b7e998b957d70b05c8c807337eafa5a0321"

@@ -768,26 +768,11 @@ pub(crate) enum FirstRun {
     Failed { reason: String },
 }
 
-/// OV170-089 U2: move one registered project to this Hive's structure.
-///
-/// Rules (reviewer decision a, 2026-12-08): always back up first, convert silently, leave no
-/// old structure. A project without `project.toml` gets this Hive's range. Uncommitted Hive
-/// edits and changed protected answer or approval files never stop the conversion: edits are
-/// carried into the new files and protected bytes stay exactly as they are. Only a merge,
-/// rebase or cherry-pick in progress waits. A project the ordinary sync cannot move (no base
-/// ledger, an unreadable or unauthenticated old base) is rebuilt from the backup.
-pub(crate) fn first_run(target: &Path, user_root: &Path, backup_root: &Path) -> FirstRun {
-    if !has_hive(target) {
-        return FirstRun::NotHive;
-    }
-    if merge_in_progress(target) {
-        return FirstRun::WaitsForMerge;
-    }
-    let Some(global) = version(env!("CARGO_PKG_VERSION")) else {
-        return FirstRun::Failed {
-            reason: "product version is invalid".to_owned(),
-        };
-    };
+/// What the first run sees in one project: its base ledger and whether it is already in this
+/// Hive's structure (settings present, no old settings file, recorded version not older).
+/// `None` only when this product's own version cannot be read.
+fn first_run_state(target: &Path) -> Option<(Option<BaseLedger>, bool)> {
+    let global = version(env!("CARGO_PKG_VERSION"))?;
     let inspected = (|| {
         let dir = open_target_capability(target)?;
         let ledger = read_base_ledger(&dir, None)?;
@@ -806,7 +791,40 @@ pub(crate) fn first_run(target: &Path, user_root: &Path, backup_root: &Path) -> 
         version(&ledger.product_version)
             .map(|ledger| lock_version.map_or(ledger, |lock| lock.max(ledger)))
     });
-    if settings_present && !old_files && recorded.is_some_and(|recorded| recorded >= global) {
+    let current =
+        settings_present && !old_files && recorded.is_some_and(|recorded| recorded >= global);
+    Some((ledger, current))
+}
+
+/// OV170-089: a Hive project that still needs the first-run conversion. Lets leftover old
+/// structure start the conversion even when `~/.hive/migrations/` (derived state) was lost.
+pub(crate) fn needs_first_run(target: &Path) -> bool {
+    has_hive(target) && !first_run_state(target).is_some_and(|(_, current)| current)
+}
+
+/// OV170-089 U2: move one registered project to this Hive's structure.
+///
+/// Rules (reviewer decision a, 2026-12-08): always back up first, convert silently, leave no
+/// old structure. A project without `project.toml` gets this Hive's range. Uncommitted Hive
+/// edits and changed protected answer or approval files never stop the conversion: edits are
+/// carried into the new files and protected bytes stay exactly as they are. Only a merge,
+/// rebase or cherry-pick in progress waits. A project the ordinary sync cannot move (no base
+/// ledger, an unreadable or unauthenticated old base) is rebuilt from the backup.
+pub(crate) fn first_run(target: &Path, user_root: &Path, backup_root: &Path) -> FirstRun {
+    if !has_hive(target) {
+        return FirstRun::NotHive;
+    }
+    if merge_in_progress(target) {
+        return FirstRun::WaitsForMerge;
+    }
+    let (Some(global), Some((ledger, current))) =
+        (version(env!("CARGO_PKG_VERSION")), first_run_state(target))
+    else {
+        return FirstRun::Failed {
+            reason: "product version is invalid".to_owned(),
+        };
+    };
+    if current {
         return FirstRun::Current;
     }
     let managed: Vec<String> = ledger.as_ref().map_or_else(Vec::new, |ledger| {

@@ -2,12 +2,12 @@
 //!
 //! An older Hive reaches this program three ways: a handoff from the old `hive update`, a plain
 //! `npm install -g`, or `npx`. Whichever command runs first finds the older installation (an
-//! installed host manifest older than this product, or a `pending` marker from an interrupted
-//! run), finishes the user-level update without questions, then moves every project registered
+//! installed host manifest older than this product, a `pending` marker from an interrupted
+//! run, or old structure left in a registered project after the markers were lost), finishes the user-level update without questions, then moves every project registered
 //! in `~/.hive/config/projects.yml` to this Hive's structure. `~/.hive/migrations/<version>.done`
 //! is written only after everything succeeded; until then the `pending` marker makes the next
 //! command resume. Output is one short line on stderr, so JSON on stdout stays unchanged.
-use crate::project_upgrade::{first_run_project, FirstRunProject};
+use crate::project_upgrade::{first_run_project, needs_first_run, FirstRunProject};
 use crate::user_setup::InterfaceLanguage;
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -119,7 +119,26 @@ pub(crate) fn before_command(arguments: &[String]) {
     let older = older_installation(&root);
     let pending = marker(&root, "pending");
     if older.is_none() && !pending.exists() {
-        return;
+        // The markers are derived state: if they were lost, leftover old project structure
+        // still starts the conversion. With nothing left, the done marker is rebuilt.
+        if !registered_projects(&root)
+            .iter()
+            .any(|project| needs_first_run(project))
+        {
+            let _ = write_marker(
+                &root,
+                "done",
+                &json!({"schema_version": 1, "version": product(), "projects_migrated": 0,
+                    "rebuilt": true}),
+            );
+            return;
+        }
+        let _ = write_marker(
+            &root,
+            "pending",
+            &json!({"schema_version": 1, "to_version": product(),
+                "status": "started", "reason": "old project structure left"}),
+        );
     }
     if let Some(from) = &older {
         if !pending.exists() {

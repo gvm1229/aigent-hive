@@ -393,6 +393,31 @@ class UpgradeContract(Phase1CliTestCase):
         for project in projects:
             self.assertEqual(snapshot_tree(project), before[project], f"{project.name} unchanged")
 
+    def test_half_converted_installation_finishes_after_the_markers_are_lost(self) -> None:
+        """A conversion stopped after its first project, then `.hive/migrations/` lost (deleted or
+        quarantined): leftover old structure alone restarts the conversion and nothing old stays."""
+        converted = self.predecessor("0.16.1", "half-first")
+        stopped = self.predecessor("0.9.1", "half-second")
+        root = self.user_root(converted, stopped)
+        self.start_pending(root)
+        # Stop the run after the first project: the second one waits for a merge in progress.
+        merge_head = stopped / ".git/MERGE_HEAD"
+        merge_head.write_text(subprocess.run(["git", "rev-parse", "HEAD"], cwd=stopped, check=True,
+                                             capture_output=True, text=True).stdout, encoding="utf-8")
+        first = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assert_current_structure(converted)
+        self.assertTrue((stopped / OLD_SETTINGS[0]).exists(), "the second project is still old")
+        self.assertFalse(self.marker(root, "done").exists())
+
+        shutil.rmtree(root / ".hive/migrations")
+        merge_head.unlink()
+        again = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertTrue(self.marker(root, "done").is_file(), again.stderr)
+        for project in (converted, stopped):
+            self.assert_current_structure(project)
+
     def test_damaged_pending_marker_never_skips_the_conversion(self) -> None:
         """A quarantined or damaged `pending` marker mid-conversion leads to a redo, never a skip."""
         project = self.predecessor("0.16.1", "damaged-pending")
@@ -503,13 +528,17 @@ class UpgradeContract(Phase1CliTestCase):
         self.assertEqual([path.read_bytes() for path in copies], [original])
 
     def test_current_installation_is_never_touched(self) -> None:
-        """U2: without an older installation or a pending marker nothing is read or written."""
+        """U2: a converted installation (done marker) is neither read nor written again. Old
+        project structure left without any marker is converted; see the half-converted test."""
         project = self.predecessor("0.16.1", "untouched")
         root = self.user_root(project)
-        before = snapshot_tree(project)
+        self.start_pending(root)
+        converted = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(converted.returncode, 0, converted.stderr)
+        before_root, before = snapshot_tree(root), snapshot_tree(project)
         result = self.run_hive(root, "migration", "guide", "--output", "json")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertFalse((root / ".hive/migrations").exists())
+        self.assertEqual(snapshot_tree(root), before_root)
         self.assertEqual(snapshot_tree(project), before)
 
     def test_every_historical_handoff_form_is_listed(self) -> None:
