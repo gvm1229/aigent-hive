@@ -91,17 +91,7 @@ fn sweep_retired(root: &Dir, min_age: Duration) -> Vec<PathBuf> {
         return removed;
     };
     for entry in entries.flatten() {
-        let old_enough = min_age.is_zero()
-            || entry
-                .metadata()
-                .and_then(|metadata| metadata.modified())
-                .is_ok_and(|modified| {
-                    modified
-                        .into_std()
-                        .elapsed()
-                        .is_ok_and(|age| age >= min_age)
-                });
-        if !old_enough {
+        if !old_enough(&entry, min_age) {
             continue;
         }
         let name = entry.file_name();
@@ -135,6 +125,21 @@ fn sweep_retired(root: &Dir, min_age: Duration) -> Vec<PathBuf> {
         }
     }
     removed
+}
+
+/// Whether a retired record was set aside at least `min_age` ago. The age only gates the sweep;
+/// it is never part of a fingerprint.
+fn old_enough(entry: &cap_std::fs::DirEntry, min_age: Duration) -> bool {
+    min_age.is_zero()
+        || entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .is_ok_and(|modified| {
+                modified
+                    .into_std()
+                    .elapsed()
+                    .is_ok_and(|age| age >= min_age)
+            })
 }
 
 /// Hades automatic cleanup: sweep retired images under `prefix` whose records are at least
