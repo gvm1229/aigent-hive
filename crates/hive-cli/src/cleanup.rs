@@ -614,8 +614,28 @@ mod tests {
         assert!(reason("op").contains("recovery"));
         assert!(reason(".tmpxyz").contains("lock"));
         drop(held);
-        let report = run(&roots(root), SystemTime::now() + OLD, true, 100);
-        assert!(removed(&report, root, ".hive/language-packs/.tmpxyz"));
+        // On Unix a `flock` belongs to the open file description, and a child process that
+        // another test thread forks at this moment shares it until its `exec` closes it. The
+        // lock can therefore stay held for a moment after `drop`; the run then correctly
+        // reports "in use". Retry briefly instead of depending on that timing.
+        let mut cleared = false;
+        for _ in 0..50 {
+            let report = run(&roots(root), SystemTime::now() + OLD, true, 100);
+            if removed(&report, root, ".hive/language-packs/.tmpxyz") {
+                cleared = true;
+                break;
+            }
+            assert!(
+                pack.exists(),
+                "removed but not reported: {:?}",
+                report.removed
+            );
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert!(
+            cleared,
+            "the released lock never let the cleanup remove the stale pack"
+        );
     }
 
     #[test]
