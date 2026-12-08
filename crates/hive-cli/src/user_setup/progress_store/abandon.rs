@@ -98,10 +98,14 @@ impl ProgressStore {
         match self.read_state(&archive, MAX_USER_SETUP_BYTES)? {
             Some(existing) if existing == bytes => {}
             Some(_) => {
-                return Err(SetupError::Conflict(
-                    "a different retired copy of this setup draft exists; both were preserved"
-                        .into(),
-                ))
+                // A different copy is derived evidence: quarantine it, never block (U4).
+                let moved = self.quarantine(
+                    &archive,
+                    "retired_copy",
+                    "a different retired copy of this setup draft existed",
+                )?;
+                self.remember_set_aside(moved.into_iter().collect());
+                self.write_state(&archive, None, Some(&bytes))?;
             }
             None => self.write_state(&archive, None, Some(&bytes))?,
         }
@@ -177,5 +181,31 @@ mod tests {
             );
             assert!(!root.path().join(DIRECTORY).exists());
         }
+    }
+
+    #[test]
+    fn a_different_retired_copy_is_quarantined_instead_of_blocking() {
+        let root = tempfile::tempdir().unwrap();
+        let (store, bytes) = draft(root.path(), ProgressPhase::Previewed);
+        let id = store.load().unwrap().progress.unwrap().operation_id;
+        let archive = root.path().join(DIRECTORY).join(format!("{id}.yml"));
+        fs::create_dir_all(archive.parent().unwrap()).unwrap();
+        fs::write(&archive, b"an older copy").unwrap();
+        fs::write(
+            root.path().join(super::super::USER_SETUP_RELATIVE),
+            "written later by an update",
+        )
+        .unwrap();
+        let changed = ProgressStore::open(root.path(), None).unwrap();
+        let snapshot = changed.load().unwrap();
+        changed.abandon_draft(&snapshot).unwrap();
+        assert_eq!(fs::read(&archive).unwrap(), bytes);
+        let report = changed.load().unwrap();
+        assert!(report.progress.is_none());
+        assert_eq!(report.quarantined[0].field, "retired_copy");
+        assert_eq!(
+            fs::read(root.path().join(&report.quarantined[0].moved_to)).unwrap(),
+            b"an older copy"
+        );
     }
 }

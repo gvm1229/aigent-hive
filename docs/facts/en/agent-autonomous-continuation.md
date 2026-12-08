@@ -10,15 +10,15 @@ tags: [agent, completion, regression]
 aliases: ["No premature closure"]
 sources:
   - "repo:.agents/directives/01-behavior.md#sha256:54f993c4403e7de3612efa12f499bbf1c3a957ee5893875cb0c50204505b1f40"
-  - "repo:AGENTS.md#sha256:0ed9ceba9600c6ce98df84f6a559c53ac40bd34d2ff5654872e3f083fd5ddbd5"
+  - "repo:AGENTS.md#sha256:4212d1e7ba95e63a59952b8051bee92d867963b9cb847b9c50b4f553f84055e9"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:065aec8c612d17267583b0b612b447545aa0d4c5c0449d316ddf7859392197d5"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:883ac8d5c7758e0ef6e02a6431095a5ca3ca5321ec70c5620aa0278b80a12b91"
-  - "repo:crates/hive-cli/src/user_setup.rs#sha256:86c355b2dfb6724578c2a7bf8f3896e2bb5b4a3df14cf990e19330f3b671cfec"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:07671fc7783c302dcfefa3532ba29364d50143407e2ef3bd68423a88b00b0114"
+  - "repo:crates/hive-cli/src/user_setup.rs#sha256:dab95b08c149b23ac54703cfdc647a5ac106e1534413e8ecddeb05ed4b8d1295"
   - "repo:crates/hive-render/src/lib.rs#sha256:e5f70273a8d0c7bf9e09f76c802d7ef08277f6fb05e307a9cb96c2865f296601"
   - "repo:harness/directives/00-project-harness.md#sha256:209a6b7dcad0a3a26ec8c97ae1c411d0b855df1d84021e4552e24ae9c8cf4371"
   - "repo:harness/skills/usage-guard/references/control.md#sha256:f417dc32e0e1134e7726a482bd7911c7cfba14d9ee59a2e8cadc1e52816228bf"
   - "repo:harness/template/AGENTS.md.jinja#sha256:fe7f06cc88b566a9ab1ef2919d8ca43830aa963a98208c084c56b5c12f26c864"
-  - "repo:tests/conformance/contracts/test_static_contracts.py#sha256:00e6895b10e252df016b3f4eeb97479f224d2bb592e283805a9e448b95c23228"
+  - "repo:tests/conformance/contracts/test_static_contracts.py#sha256:7e67ad4dd7f5aa2fba68c6d69bde35dc94727a433456d425b93ab16fe939b981"
 links: [automated-user-handoff, source-development, steering-preservation]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
 status: active

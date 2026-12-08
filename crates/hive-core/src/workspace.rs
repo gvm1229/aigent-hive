@@ -369,8 +369,9 @@ impl FolderChoice {
 }
 
 /// `~/.hive/config/folder-workspaces.toml`: normalized folder path to choice.
+/// Tolerant reader (upgrade contract U3): hooks from an older plugin copy ignore fields a
+/// newer Hive adds instead of silently doing nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct FolderChoices {
     /// Always 1.
     pub schema_version: u32,
@@ -927,7 +928,11 @@ mod tests {
             FolderChoices::parse("schema_version = 1\n[folders]\n\"/x\" = \"maybe\"\n").is_err()
         );
         assert!(FolderChoices::parse("schema_version = 2\n").is_err());
-        assert!(FolderChoices::parse("schema_version = 1\nother = 1\n").is_err());
+        // Tolerant reader (U3): a field from a newer Hive is ignored.
+        assert_eq!(
+            FolderChoices::parse("schema_version = 1\nother = 1\n").unwrap(),
+            FolderChoices::new()
+        );
         assert_eq!(FolderChoice::parse("project"), Some(FolderChoice::Project));
         assert_eq!(FolderChoice::parse("Project"), None);
     }

@@ -63,24 +63,6 @@ pub(super) fn needs_input(json_output: bool, message: &str) -> ExitCode {
     )
 }
 
-pub(super) fn cleanup_pending(language: Language, view: &Value, resume: String) -> ActionResult {
-    let mut result = result(
-        "pending",
-        "hive.update-cleanup-pending",
-        2,
-        match language {
-            Language::Ko => "이전 갱신의 옛 실행 파일이 아직 사용 중입니다. 사용이 끝난 뒤 같은 명령으로 재개할 수 있습니다.",
-            Language::En => "The previous program image is still in use. Run the same command after it exits.",
-        }
-        .into(),
-    );
-    result.data = Some(
-        json!({"cleanup":view,"resume_command":resume,"completion_verified":false,"model_calls":0}),
-    );
-    result.next_action = Some(resume);
-    result
-}
-
 pub(super) fn cleanup(
     result: &mut ActionResult,
     language: Language,

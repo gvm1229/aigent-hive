@@ -9,7 +9,7 @@ summary: "다른 모델의 구현 전에 계획자가 중요한 설계 선택을
 tags: [directives, planning]
 aliases: []
 sources:
-  - "repo:.agents/directives/references/planning-contract.md#sha256:4136a403ed93af42bed844f30e7ed48309ab9ed535c3deb91b1d264dab2fda33"
+  - "repo:.agents/directives/references/planning-contract.md#sha256:923e09b9f3f4b23761bbe6427b8be82d69e46b05eba6605fb3a644de928458d2"
 links: [agent-directive-ownership, plan-persistence]
 reviewed_revision: "git:453bda5786f55a11c6e2c03a88bcb13bce5171ac"
 status: active

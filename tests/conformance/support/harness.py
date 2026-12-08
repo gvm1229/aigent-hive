@@ -228,6 +228,45 @@ def recursive_strings(value: object) -> list[str]:
     return strings
 
 
+def _state_registry_entries() -> list[tuple[str, str]]:
+    import importlib.util
+
+    script = REPOSITORY_ROOT / "scripts/check-state-registry.py"
+    spec = importlib.util.spec_from_file_location("check_state_registry", script)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module.registry_entries(REPOSITORY_ROOT)
+
+
+STATE_REGISTRY_ENTRIES = _state_registry_entries()
+
+
+def unregistered_state(user_root: Path) -> list[str]:
+    """Files under `<user_root>/.hive/` that no state registry entry covers (OV170-088).
+
+    The longest entry decides in Rust; any covering entry is enough to be classified here.
+    Claim folders that an interrupted write leaves beside a file belong to that file.
+    """
+    hive = user_root / ".hive"
+    if not hive.is_dir():
+        return []
+    found = []
+    for path in sorted(hive.rglob("*")):
+        if not path.is_file():
+            continue
+        relative = path.relative_to(user_root).as_posix()
+        candidate = re.sub(r"/\.hive-user-claim-[0-9a-f]{64}/[^/]+$", "/", relative)
+        if not any(
+            candidate == entry
+            or candidate == entry.rstrip("/")
+            or (entry.endswith("/") and candidate.startswith(entry))
+            for entry, _ in STATE_REGISTRY_ENTRIES
+        ):
+            found.append(relative)
+    return found
+
+
 class Phase1CliTestCase(unittest.TestCase):
     """Build once and execute Hive only inside disposable consumer projects."""
 
@@ -255,7 +294,17 @@ class Phase1CliTestCase(unittest.TestCase):
         self.isolated_home = isolate_user_folder(self, self.work_root)
 
     def tearDown(self) -> None:
+        # Every state file a test leaves in the disposable user root must be classified in
+        # crates/hive-core/src/state_registry.rs (upgrade contract U4).
+        unregistered = unregistered_state(self.setup_user_root)
+        report = os.environ.get("HIVE_STATE_REGISTRY_REPORT")
+        if report and unregistered:
+            with open(report, "a", encoding="utf-8") as stream:
+                for relative in unregistered:
+                    stream.write(f"{self.id()}\t{relative}\n")
         self.temporary_directory.cleanup()
+        if not report:
+            self.assertEqual(unregistered, [], "unregistered ~/.hive state")
 
     def invoke_setup(
         self,
