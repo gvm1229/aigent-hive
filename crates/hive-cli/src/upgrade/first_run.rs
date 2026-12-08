@@ -120,17 +120,11 @@ pub(crate) fn before_command(arguments: &[String]) {
     let pending = marker(&root, "pending");
     if older.is_none() && !pending.exists() {
         // The markers are derived state: if they were lost, leftover old project structure
-        // still starts the conversion. With nothing left, the done marker is rebuilt.
+        // still starts the conversion. With nothing left, nothing is written.
         if !registered_projects(&root)
             .iter()
             .any(|project| needs_first_run(project))
         {
-            let _ = write_marker(
-                &root,
-                "done",
-                &json!({"schema_version": 1, "version": product(), "projects_migrated": 0,
-                    "rebuilt": true}),
-            );
             return;
         }
         let _ = write_marker(
