@@ -79,6 +79,12 @@ pub(crate) fn emit_if_human(result: &impl Serialize) -> bool {
         let mut value = value;
         crate::notice::decorate(&mut value, &options.family);
         println!("{}", render(&value, options.language, &options.family));
+        // What Hades removed on its own before this command (self-cleanup).
+        if let Some(text) = crate::cleanup::take_automatic().and_then(|outcome| {
+            crate::cleanup::notice_text(&outcome, options.language == InterfaceLanguage::Ko)
+        }) {
+            println!("\n{text}");
+        }
         true
     })
 }

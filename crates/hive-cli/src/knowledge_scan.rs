@@ -166,6 +166,34 @@ fn is_executable_file(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|metadata| metadata.is_file())
 }
 
+/// The qualified Git executable on `PATH`, outside `repository`, for other Hive features (Hades
+/// lane worktree cleanup); `None` when Git is missing or fails its identity check.
+pub(crate) fn resolve_git(repository: &Path) -> Option<PathBuf> {
+    let repository = fs::canonicalize(repository).ok()?;
+    let executable =
+        resolve_git_executable_from_path(&repository, &repository, env::var_os("PATH").as_deref())?;
+    qualify_git_executable(&executable).ok()?;
+    Some(executable)
+}
+
+/// `git -C <directory> <arguments>` with the scan's fixed environment, security overrides,
+/// output bound and timeout.
+pub(crate) fn run_hardened_git(
+    executable: &Path,
+    directory: &Path,
+    arguments: &[&str],
+) -> Result<GitOutput, WikiError> {
+    let mut supplied = vec![OsString::from("-C"), directory.as_os_str().to_owned()];
+    supplied.extend(arguments.iter().map(OsString::from));
+    run_bounded_process(
+        executable,
+        &hardened_git_arguments(&supplied),
+        &fixed_git_environment(),
+        GIT_COMMAND_TIMEOUT,
+        MAX_GIT_OUTPUT_BYTES,
+    )
+}
+
 fn qualify_git_executable(executable: &Path) -> Result<(), WikiError> {
     let arguments = hardened_git_arguments(&[OsString::from("--version")]);
     let output = run_bounded_process(

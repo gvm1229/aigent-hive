@@ -9,7 +9,7 @@ summary: "0.9.5 closes the 0.9 release line; safe knowledge scanning for registe
 tags: [knowledge, release, scan, v0-10]
 aliases: ["Nested Vault scan"]
 sources:
-  - "repo:crates/hive-cli/src/knowledge_scan.rs#sha256:250b9f581271389c06b4740a16ccc90761faeeeeda238b901c1195205ef7d605"
+  - "repo:crates/hive-cli/src/knowledge_scan.rs#sha256:50a128c267b4eecdf5ffbe3aa15201d252b54cedcee70ab746dc377add98c2ea"
   - "repo:docs/archive/plans/nested-project-knowledge-scan-0.10.0.md#sha256:09e75e39def220648906afa58722a15a1997ca9013eeeb02f579b8eb4b1aaf8f"
   - "repo:docs/archive/plans/release-0.10.0.md#sha256:2b8007e0cbf5a0f89ebb654ee7f6b44a1b203eee905205fe7ea90629941e4cad"
   - "repo:docs/decisions/product-release-decisions.md#sha256:3620f38dc575abdd65508175d3a33b7e998b957d70b05c8c807337eafa5a0321"
