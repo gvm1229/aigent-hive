@@ -9,7 +9,7 @@ summary: "자동 조회 격리, 명시 collection 직접 조회, 검토된 일�
 tags: [collection, knowledge, promotion, retrieval, v0-9-3]
 aliases: ["자동 지식 승격", "프로젝트 간 지식"]
 sources:
-  - "repo:crates/hive-cli/src/knowledge.rs#sha256:ef6ecce5529dbb804bea5791c8b50b587bfc022197fb1b4ce06af2f8f38a13fd"
+  - "repo:crates/hive-cli/src/knowledge.rs#sha256:2281e644fd69a745163cc044d5c80d9f12b3999919a8a6c981b6752ca4cfabbd"
   - "repo:crates/hive-cli/src/knowledge/retrieve.rs#sha256:2ff79ccccc8f40997431da1bebe9bc0054d4de2a06dc09c88a4eb4777e693217"
   - "repo:crates/hive-wiki/src/rag.rs#sha256:3fe4e9de4c00e73c84ac8eb10f9e51b691ce5db57204daeedb7cb87b2eddf8e4"
   - "repo:crates/hive-wiki/src/store.rs#sha256:37da8fb25aa4e463b419d7df0b57b64de984760f102def28c526e1ec7288168e"

@@ -289,10 +289,10 @@ fn knowledge_items(data: &Value) -> Vec<Item> {
             } else {
                 format!("[{kind}] {subject}: {text}")
             };
-            let outcome = if fact["disposition"] == "noop" {
-                Outcome::Skipped
-            } else {
-                Outcome::Done
+            let outcome = match fact["disposition"].as_str() {
+                Some("noop") => Outcome::Skipped,
+                Some("blocked") => Outcome::Failed,
+                _ => Outcome::Done,
             };
             Item {
                 target,
@@ -389,7 +389,12 @@ pub(crate) fn items(value: &Value) -> Option<Vec<Item>> {
 }
 
 fn failed(value: &Value) -> bool {
-    value["exit_code"].as_u64().is_some_and(|code| code != 0)
+    let listed_block = value["action"] == "RememberKnowledge"
+        && value["status"] == "blocked"
+        && value["code"]
+            .as_str()
+            .is_some_and(|code| LISTED_BLOCKS.contains(&code));
+    !listed_block && value["exit_code"].as_u64().is_some_and(|code| code != 0)
 }
 
 /// Adds `actor` and `items` to a successful write result. Returns whether it changed.
@@ -676,7 +681,12 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage) -> Option<Strin
     }
     parts.push(format!("{} {skipped}", pick(words.skipped)));
     if failures > 0 {
-        parts.push(format!("{} {failures}", pick(("실패", "failed"))));
+        let label = if action == "RememberKnowledge" {
+            ("기록 안 함", "not recorded")
+        } else {
+            ("실패", "failed")
+        };
+        parts.push(format!("{} {failures}", pick(label)));
     }
     write!(out, "\n{} {}", pick(("결과:", "Result:")), parts.join(", "))
         .expect("formatting a String");
@@ -713,7 +723,8 @@ pub(crate) fn cleanup_notice(items: &[Item], ko: bool) -> String {
 
 /// Where a remembered fact was stored, in the order its sub-headings appear (maintainer
 /// choice, 2026-12-08): global Hive knowledge, this project only, both.
-const KNOWLEDGE_GROUPS: [(&str, (&str, &str)); 3] = [
+/// Facts with no project store come last, under a heading that says nothing was recorded.
+const KNOWLEDGE_GROUPS: [(&str, (&str, &str)); 5] = [
     (
         "user-root",
         ("전역 Hive 지식에 저장", "Saved to global Hive knowledge"),
@@ -723,6 +734,27 @@ const KNOWLEDGE_GROUPS: [(&str, (&str, &str)); 3] = [
         ("이 프로젝트에만 저장", "Saved only for this project"),
     ),
     ("both", ("둘 다", "Saved to both")),
+    (
+        "directive",
+        (
+            "지침에 넣어야 함 (기록 안 함)",
+            "Needs a directive (not recorded)",
+        ),
+    ),
+    (
+        "no-project-store",
+        (
+            "프로젝트 저장소 없음 (기록 안 함)",
+            "No project store (not recorded)",
+        ),
+    ),
+];
+
+/// Blocked remember results that still list their facts: the facts had no project store, so
+/// the notice says where each one belongs instead (other blocked results stay quiet).
+const LISTED_BLOCKS: [&str; 2] = [
+    "hive.knowledge-needs-directive",
+    "hive.knowledge-no-project-store",
 ];
 
 /// Whether a plain notice line is a knowledge group sub-heading.
@@ -883,6 +915,60 @@ mod tests {
             "{block}"
         );
         assert!(block.contains("\n\n### 둘 다\n\n"), "{block}");
+    }
+
+    /// A project fact with no project store is blocked, and the notice still lists each fact
+    /// under a heading that says where it belongs and that nothing was recorded.
+    #[test]
+    fn blocked_project_facts_are_listed_under_a_not_recorded_heading() {
+        for (code, group, ko_heading, en_heading) in [
+            (
+                "hive.knowledge-needs-directive",
+                "directive",
+                "지침에 넣어야 함 (기록 안 함)",
+                "Needs a directive (not recorded)",
+            ),
+            (
+                "hive.knowledge-no-project-store",
+                "no-project-store",
+                "프로젝트 저장소 없음 (기록 안 함)",
+                "No project store (not recorded)",
+            ),
+        ] {
+            let mut value = result(
+                "RememberKnowledge",
+                json!({"recorded": false, "facts": [
+                    scoped(fact("convention", "release/notes", "first rule", "blocked"), group),
+                    scoped(fact("preference", "design/files", "second rule", "blocked"), group),
+                ]}),
+                &[],
+            );
+            value["status"] = json!("blocked");
+            value["exit_code"] = json!(3);
+            value["code"] = json!(code);
+            assert!(decorate(&mut value, "knowledge"));
+            let ko = render(&value, InterfaceLanguage::Ko).unwrap();
+            assert_eq!(
+                ko,
+                format!(
+                    "Apollon 호출 · 지식 기록 2개\n\
+                     > Hive 지식을 저장·검색·관리하고 다른 컴퓨터로 이전\n\
+                     {ko_heading}\n\
+                     - [관례] release/notes: first rule\n\
+                     - [선호] design/files: second rule\n\
+                     결과: 새로 기록 0, 같은 내용 있음 0, 기록 안 함 2"
+                )
+            );
+            let en = render(&value, InterfaceLanguage::En).unwrap();
+            assert!(en.contains(&format!("\n{en_heading}\n")), "{en}");
+            assert!(markdown(&ko).contains(&format!("### {ko_heading}\n\n- ")));
+        }
+        // A rule-conflict block stays quiet: it asks a question instead.
+        let mut conflict = result("RememberKnowledge", json!({"facts": []}), &[]);
+        conflict["status"] = json!("blocked");
+        conflict["exit_code"] = json!(3);
+        conflict["code"] = json!("hive.knowledge-rule-conflict");
+        assert!(!decorate(&mut conflict, "knowledge"));
     }
 
     #[test]

@@ -218,29 +218,35 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
         }
         return run_remember_batch(&user_root, Path::new(batch), optional(&options, "--target"));
     }
-    if project_scope::parse_scope(optional(&options, "--scope"))?
-        == project_scope::FactScope::Project
-    {
-        let Some(statement) = optional(&options, "--user-statement") else {
+    let scope = project_scope::parse_scope(optional(&options, "--scope"))?;
+    let target = if scope.in_project() {
+        if optional(&options, "--user-statement").is_none() {
             return Err(WikiError::InvalidInput(
-                "--scope project requires --user-statement".to_owned(),
+                "--scope project or both requires --user-statement".to_owned(),
             ));
-        };
-        let target = project_scope::project_target(optional(&options, "--target"))?;
-        let request = user_statement_remember_request(&options, statement)?;
-        return project_scope::project_fact_result(
-            target,
-            &[
-                json!({"claim_key": request.claim_key, "normalized_fact": request.normalized_fact,
-                     "subject": request.subject}),
-            ],
-        );
-    }
+        }
+        Some(project_scope::project_target(optional(
+            &options, "--target",
+        ))?)
+    } else {
+        None
+    };
     // The simple path replaces a changed fact under the same key (OV170-076 S2);
     // a strict --request keeps naming its supersedes explicitly.
     let simple = optional(&options, "--user-statement").is_some();
     let kind_given = optional(&options, "--kind").is_some();
     let mut request = single_request(&options)?;
+    if let Some(target) = target {
+        if let Some(reason) = project_scope::missing_store(target, &user_root)? {
+            // A blocked result echoes the fact, so shape and secret checks run first.
+            plan_remember(&[], &request, 1).map_err(map_rag_error)?;
+            return Ok(project_scope::blocked_result(
+                target,
+                reason,
+                &[project_scope::blocked_fact(1, &request, scope, reason)],
+            ));
+        }
+    }
     let patch = super::lifetime::parse_patch(
         optional(&options, "--review-after"),
         optional(&options, "--expires-at"),
@@ -255,7 +261,21 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
         plan_remember(&[], &request, 1).map_err(map_rag_error)?;
     }
     let store = RagStore::open(&user_root)?;
-    let initialized = ensure_rag_registry(&user_root, &store)?;
+    // A project fact lands in its project's collection; the first record registers the project.
+    let project = target
+        .map(|target| project_scope::project_collection(target, &user_root, &store))
+        .transpose()?;
+    if let Some(project) = &project {
+        project_scope::place(&mut request, &project.collection_id, scope);
+    }
+    let mut initialized = ensure_rag_registry(&user_root, &store)?;
+    if let Some(project) = &project {
+        initialized
+            .changed_paths
+            .extend(project.changed_paths.iter().cloned());
+        initialized.changed_paths.sort();
+        initialized.changed_paths.dedup();
+    }
     let revision = initialized
         .generation
         .checked_add(1)
@@ -326,11 +346,7 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
         &user_root,
         false,
         &request.collection_id,
-        match request.visibility {
-            RagVisibility::Shared => "shared",
-            RagVisibility::ProjectPrivate => "project-private",
-            RagVisibility::Confidential => "confidential",
-        },
+        visibility_label(request.visibility),
         plan.disposition != hive_wiki::rag::RememberDisposition::Noop,
         &committed.manifest_digest,
     );
@@ -353,8 +369,17 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
                "lifetime_before": lifetime_before,
                "lifetime_after": request.lifetime.as_ref().filter(|lifetime| !lifetime.is_unused()),
                "rule_conflict": resolution_json(resolution.as_ref(), &conflicts),
+               "registered_project": project.and_then(|project| project.registered),
                "facts": [notice_fact(&request, &plan)]}),
     ))
+}
+
+const fn visibility_label(visibility: RagVisibility) -> &'static str {
+    match visibility {
+        RagVisibility::Shared => "shared",
+        RagVisibility::ProjectPrivate => "project-private",
+        RagVisibility::Confidential => "confidential",
+    }
 }
 
 /// The one fact of a non-batch remember: a strict `--request` file or a `--user-statement`.
@@ -452,7 +477,7 @@ struct BatchFact {
     aliases: Option<String>,
     #[serde(default)]
     pinned: Option<String>,
-    /// `user-root` (default) or `project`; a project fact is never written globally.
+    /// `user-root` (default), `project` (only that project) or `both` (the project, shared).
     #[serde(default)]
     scope: Option<String>,
 }
@@ -477,19 +502,16 @@ fn run_remember_batch(
             "remember batch schema_version must be 1".to_owned(),
         ));
     }
-    // One project fact stops the whole batch before anything is written, so a mixed batch
-    // never half-lands; the result lists the project facts to move out of the batch.
-    let mut project_facts = Vec::new();
-    for (index, fact) in batch.facts.iter().enumerate() {
-        if project_scope::parse_scope(fact.scope.as_deref())? == project_scope::FactScope::Project {
-            project_facts.push(json!({"fact": index + 1, "claim_key": fact.claim_key,
-                "normalized_fact": fact.normalized_fact, "subject": fact.subject}));
-        }
-    }
-    if !project_facts.is_empty() {
-        let target = project_scope::project_target(target)?;
-        return project_scope::project_fact_result(target, &project_facts);
-    }
+    let scopes = batch
+        .facts
+        .iter()
+        .map(|fact| project_scope::parse_scope(fact.scope.as_deref()))
+        .collect::<Result<Vec<_>, WikiError>>()?;
+    let target = if scopes.iter().any(|scope| scope.in_project()) {
+        Some(project_scope::project_target(target)?)
+    } else {
+        None
+    };
     let requests = batch
         .facts
         .iter()
@@ -511,11 +533,47 @@ fn run_remember_batch(
         })
         .collect::<Result<Vec<_>, WikiError>>()?;
     let (mut requests, patches): (Vec<_>, Vec<_>) = requests.into_iter().unzip();
+    // A project fact without a project store stops the whole batch before anything is written,
+    // so a mixed batch never half-lands; the result lists the facts that could not be stored.
+    if let Some(target) = target {
+        if let Some(reason) = project_scope::missing_store(target, user_root)? {
+            // A blocked result echoes the facts, so shape and secret checks run first.
+            plan_remember_batch(&[], &requests, 1).map_err(map_rag_error)?;
+            let facts = requests
+                .iter()
+                .zip(&scopes)
+                .enumerate()
+                .filter(|(_, (_, scope))| scope.in_project())
+                .map(|(index, (request, scope))| {
+                    project_scope::blocked_fact(index + 1, request, *scope, reason)
+                })
+                .collect::<Vec<_>>();
+            return Ok(project_scope::blocked_result(target, reason, &facts));
+        }
+    }
     require_shared_wiki_enabled(user_root)?;
     // Shape, duplicate-key and secret validation finish before any initialization.
     plan_remember_batch(&[], &requests, 1).map_err(map_rag_error)?;
     let store = RagStore::open(user_root)?;
-    let initialized = ensure_rag_registry(user_root, &store)?;
+    // Project and both facts land in the project's collection in the same publication.
+    let project = target
+        .map(|target| project_scope::project_collection(target, user_root, &store))
+        .transpose()?;
+    if let Some(project) = &project {
+        for (request, scope) in requests.iter_mut().zip(&scopes) {
+            if scope.in_project() {
+                project_scope::place(request, &project.collection_id, *scope);
+            }
+        }
+    }
+    let mut initialized = ensure_rag_registry(user_root, &store)?;
+    if let Some(project) = &project {
+        initialized
+            .changed_paths
+            .extend(project.changed_paths.iter().cloned());
+        initialized.changed_paths.sort();
+        initialized.changed_paths.dedup();
+    }
     let revision = initialized
         .generation
         .checked_add(1)
@@ -639,14 +697,38 @@ fn run_remember_batch(
     let changed = plans
         .iter()
         .any(|plan| plan.disposition != hive_wiki::rag::RememberDisposition::Noop);
-    let graph_update = super::semantic_graph::after_capture(
-        user_root,
-        false,
-        USER_ROOT_COLLECTION_ID,
-        "shared",
-        changed,
-        &committed.manifest_digest,
-    );
+    // One graph update per place the batch wrote to; a user-root-only batch keeps one object.
+    let mut places = Vec::new();
+    for request in &requests {
+        let place = (
+            request.collection_id.as_str(),
+            visibility_label(request.visibility),
+        );
+        if !places.contains(&place) {
+            places.push(place);
+        }
+    }
+    if places.is_empty() {
+        places.push((USER_ROOT_COLLECTION_ID, "shared"));
+    }
+    let mut graph_updates = places
+        .iter()
+        .map(|(collection, visibility)| {
+            super::semantic_graph::after_capture(
+                user_root,
+                false,
+                collection,
+                visibility,
+                changed,
+                &committed.manifest_digest,
+            )
+        })
+        .collect::<Vec<_>>();
+    let graph_update = if graph_updates.len() == 1 {
+        graph_updates.remove(0)
+    } else {
+        serde_json::Value::Array(graph_updates)
+    };
     let mut changed_paths = initialized.changed_paths;
     changed_paths.extend(committed.changed_paths.clone());
     let mut pairs = Vec::new();
@@ -679,6 +761,7 @@ fn run_remember_batch(
         json!({"plans": plans, "store": committed, "graph_update": graph_update, "subjects": subjects,
                "similar_claims": similar, "rule_conflicts": resolutions,
                "cancelled_facts": cancelled.iter().map(|i| i + 1).collect::<Vec<_>>(),
+               "registered_project": project.and_then(|project| project.registered),
                "facts": requests.iter().zip(&plans)
                    .map(|(request, plan)| notice_fact(request, plan))
                    .collect::<Vec<_>>()}),

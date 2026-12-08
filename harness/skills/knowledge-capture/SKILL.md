@@ -100,11 +100,16 @@ only after a new request receives fresh allowed usage; never write during the ha
    ```
 
    A fact that belongs to one project only adds `--scope project --target <project-root>`
-   (batch: `"scope": "project"` per fact plus `--target`). Hive then records nothing globally
-   and returns `blocked`: `hive.knowledge-needs-directive` in a Hive source workspace (add the
-   fact as a rule in that repository's directives) or `hive.knowledge-project-fact` elsewhere
-   (record it with `hive knowledge add --target <project-root>`). Never drop `--scope project`
-   to get a project fact into global knowledge.
+   (batch: `"scope": "project"` per fact plus `--target`). Hive stores it in that project's
+   knowledge, visible only there; the first such record registers a Hive project that is not
+   listed yet. `--scope both` (batch `"scope": "both"`) stores it in the project and makes it
+   visible globally too. One batch may mix `user-root`, `project` and `both` facts. Where no
+   project store exists, Hive records nothing and returns `blocked` for the whole call:
+   `hive.knowledge-needs-directive` in a Hive source workspace (add the fact as a rule in that
+   repository's directives) or `hive.knowledge-no-project-store` in a folder without `.hive/`
+   (set the project up, or record a user-wide fact with `--scope user-root`). The Apollon notice
+   lists each blocked fact under its heading. Never drop `--scope project` to get a project fact
+   into global knowledge.
 
 6. Require a schema-valid canonical Markdown and derived-index receipt before the final response.
    After a successful write, route lint by target class. A valid `hive-source.json` selects `hive
