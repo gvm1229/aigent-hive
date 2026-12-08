@@ -8006,6 +8006,25 @@ mod tests {
         assert!(!claims.exists());
         assert!(!plain.path().join(".hive").exists());
 
+        // A `.hive/` without the project file `.hive/config/harness.toml` is no project
+        // either: the same blocked notice, not the first-record registration refusal.
+        let bare = temp_root();
+        fs::create_dir(bare.path().join(".hive")).expect("bare .hive");
+        let bare_target = bare.path().to_str().expect("UTF-8 fixture");
+        let bare_result = run_remember(&statement(
+            root,
+            "The design files live in Figma.",
+            "design-files",
+            "design/files",
+            &["--scope", "both", "--target", bare_target],
+        ))
+        .expect("bare .hive folder is a blocked result, not an error");
+        assert_eq!(bare_result.status, "blocked");
+        assert_eq!(bare_result.code, "hive.knowledge-no-project-store");
+        assert!(ko_notice(&bare_result).contains("프로젝트 저장소 없음 (기록 안 함)"));
+        assert!(!claims.exists());
+        assert!(!bare.path().join(".hive/config").exists());
+
         // One blocked fact stops the whole batch before anything is written.
         let mixed = write_remember_batch(
             root,

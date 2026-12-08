@@ -411,3 +411,41 @@ fn roster_notices_show_in_dispatch_results_in_both_languages() {
     assert!(render(&failure, InterfaceLanguage::En, "summon").contains("Roster notices:"));
     assert!(render(&failure, InterfaceLanguage::Ko, "summon").contains("역할 설정 안내:"));
 }
+
+/// A blocked remember whose facts have no project store keeps the Apollon notice in human
+/// output too, followed by the failure explanation (PR #235 review).
+#[test]
+fn blocked_project_facts_keep_the_apollon_notice_in_human_output() {
+    for (code, group, ko_heading, en_heading) in [
+        (
+            "hive.knowledge-needs-directive",
+            "directive",
+            "지침에 넣어야 함 (기록 안 함)",
+            "Needs a directive (not recorded)",
+        ),
+        (
+            "hive.knowledge-no-project-store",
+            "no-project-store",
+            "프로젝트 저장소 없음 (기록 안 함)",
+            "No project store (not recorded)",
+        ),
+    ] {
+        let mut value = json!({"schema_version":1,"action":"RememberKnowledge","status":"blocked",
+            "exit_code":3,"code":code,"message":"nothing was recorded","changed_paths":[],
+            "evidence":[],"next_action":null,"data":{"recorded":false,"facts":[
+                {"kind":"convention","subject":"release/notes","normalized_fact":"first rule",
+                 "disposition":"blocked","scope":group}]}});
+        assert!(crate::notice::decorate(&mut value, "knowledge"));
+        let ko = render(&value, InterfaceLanguage::Ko, "knowledge");
+        assert!(ko.starts_with("Apollon 호출 · 지식 기록 1개\n"), "{ko}");
+        assert!(
+            ko.contains(&format!(
+                "\n{ko_heading}\n- [관례] release/notes: first rule\n"
+            )),
+            "{ko}"
+        );
+        let en = render(&value, InterfaceLanguage::En, "knowledge");
+        assert!(en.starts_with("Apollon called"), "{en}");
+        assert!(en.contains(&format!("\n{en_heading}\n")), "{en}");
+    }
+}
