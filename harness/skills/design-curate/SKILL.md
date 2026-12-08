@@ -45,6 +45,11 @@ able to read the page easily. Every rule below serves it.
 4. Colors are limited to primary, secondary, background and accent, plus the three status colors:
    green (good), yellow (warning) and red (error, critical or an irreversible action button).
    Text and lines use shades of these; add no other hue. More colors confuse the reader.
+5. Never draw a block's border as an SVG image: an image border cannot follow the length of the
+   content. Use the native box border.
+6. A design that supports dark mode always shows a visible toggle button between light and dark.
+7. PC designs fit a 16:9 horizontal monitor by default, with no wide empty side margins, and
+   still work on a 9:16 vertical monitor.
 
 ## Routing
 
@@ -87,6 +92,8 @@ icons and the DESIGN.md format.
 
 When a design Skill the user installed separately disagrees with this one, apply the same
 precedence and record the ruling under `## Skill conflict decisions` in the project `DESIGN.md`.
+When that Skill's capabilities are already bundled here (for example `impeccable`), say clearly
+that Aphrodite already includes them.
 
 ## Work
 

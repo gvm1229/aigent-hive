@@ -44,3 +44,18 @@ hades = "hive-routine-implementer"
 - `hive summon <역할|하위 기능> --task <내용|@프로젝트파일> ...`: 기본 미리보기·지문, 외부 서명 Plan 권한과 Prepare 사건을 전달한 경우만 비활성 봉투 게시. 전체 인자는 `hive summon --help` 참조
 - 사건·head 확정 뒤 task·inbox 게시, 확정 실패 시 미참조 봉투 게시 없음. 호스트의 head 확인·별도 실행 권한·typed receipt 확인 전 모델 호출 불가
 - 현재 기본 비활성. [OV150-001](../research/overhaul/OV150-001.md)의 실제 Claude Stop→Codex→반환 미검증, OV150-011 왕복 수용 미완료
+
+## 하위 기능 알림
+
+- 하위 기능마다 고유 테마 색, 알림에 그 색 사용. Horizon Zero Dawn에서 착안 가능(Hephaistos 보라, 죽음의 신에 맞춘 Hades 빨강), 게임의 아이콘 복사 금지
+- 알림의 역할 줄은 하는 일을 글자 그대로 표시. 사용자가 이름을 외우지 않고 설명을 읽어 이해하는 목적
+- 꾸밈을 지원하는 호스트(Claude 모드 등): 화면의 밝은·어두운 모드를 따르는 색 상자. Claude 데스크톱 앱 상자는 하위 기능 색의 굵은 테두리 전체(유지관리자가 얇은 테두리 대신 선택)
+- 꾸밈을 못 쓰는 호스트(Codex·Antigravity 등): 앞뒤 `---` 구분선으로 나머지 응답과 떨어뜨린 깔끔한 Markdown 알림
+
+## 자동 정리와 외부 원본
+
+- Hive가 스스로 만든 임시 항목(Git 작업 트리, staging·scratch 폴더, 시험·빌드 출력, 은퇴한 설치 이미지)은 쓰임이 끝나는 즉시 기본 자동 정리, 별도 정리 명령 불필요. 사용자 자료·보관 기간 안의 백업·사용 중인 항목 유지
+- 이 자동 정리는 Hades 소속: 사용자가 Hades를 부르지 않아도 실행, 무언가 지운 정리마다 지운 항목 전부를 적은 Hades 알림. Hades 호출 시 대기 중 정리 항목 표시와 같은 정리의 즉시 실행
+- Aphrodite 추천 디자인 Skill 묶음: 설치 때 내려받지 않고 원본 그대로 동봉. 유지관리자가 지시 충돌 판정과 매주 원본 동기화를 한곳에서 검증
+- `ai-slop-cleaner`: oh-my-claudecode `ai-slop-cleaner`·hallmark 원본을 고정 commit으로 동봉하고 매주 추적·교체. Hive 덮어쓰기 파일과 사용자가 기록한 선호가 원본보다 항상 우선
+- 검증된 외부 Skill 공통: 원본 문구 그대로 동봉, 라이선스 조건 준수, Hive 수정은 별도 덮어쓰기 파일. 출처 링크는 최소화해 SKILL.md 밖의 LICENSE·README·docs에만

@@ -6458,6 +6458,8 @@ mod tests {
         let data = replaced.data.expect("data");
         assert_eq!(data["rule_conflict"]["replaced_key"], "release-test");
         assert_eq!(data["facts"][0]["replaced"][0]["normalized_fact"], stored);
+        // A user-root fact is shown under "saved to global Hive knowledge".
+        assert_eq!(data["facts"][0]["scope"], "user-root");
         assert_eq!(
             active_rule_facts(root),
             [format!("release-test={opposite}")]
@@ -7817,6 +7819,325 @@ mod tests {
         let written = run_remember(&batch_arguments(root, &resolved)).expect("written");
         assert_eq!(written.status, "success");
         assert_eq!(active_rule_facts(root).len(), 3);
+    }
+
+    /// A consumer project: a folder with a Hive project file, not yet in the registry.
+    fn consumer_project() -> TempDir {
+        let project = temp_root();
+        write_empty_knowledge(project.path());
+        write_project_harness(project.path());
+        project
+    }
+
+    fn project_collection_id(user: &Path, project: &Path) -> String {
+        let store = RagStore::open(user).expect("store");
+        let registry = store.load_registry().expect("collection registry");
+        derive_optional_current_collection_authority(&registry, project)
+            .expect("collection authority")
+            .1
+            .expect("attached project collection")
+    }
+
+    fn collection_claim_files(user: &Path, collection: &str) -> Vec<PathBuf> {
+        let Ok(entries) = fs::read_dir(user.join(".hive/knowledge/Claims").join(collection)) else {
+            return Vec::new();
+        };
+        let mut files = entries
+            .map(|entry| entry.expect("claim entry").path())
+            .collect::<Vec<_>>();
+        files.sort();
+        files
+    }
+
+    /// The Korean Apollon notice of a remember result, as the JSON output carries it.
+    fn ko_notice(result: &KnowledgeResult) -> String {
+        let mut value = serde_json::to_value(result).expect("result JSON");
+        assert!(crate::notice::decorate(&mut value, "knowledge"), "{value}");
+        crate::notice::render(&value, crate::user_setup::InterfaceLanguage::Ko).expect("notice")
+    }
+
+    #[test]
+    fn consumer_project_facts_are_stored_in_the_project_collection() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        let project = consumer_project();
+        let target = project.path().to_str().expect("UTF-8 fixture");
+
+        // The first project record registers the project and stores the fact in its collection.
+        let stored = run_remember(&statement(
+            root,
+            "The design files live in Figma.",
+            "design-files",
+            "design/files",
+            &["--scope", "project", "--target", target],
+        ))
+        .expect("project fact");
+        assert_eq!(stored.status, "success");
+        let data = stored.data.as_ref().expect("data");
+        assert_eq!(data["facts"][0]["scope"], "project");
+        assert_eq!(data["facts"][0]["visibility"], "project-private");
+        assert!(data["registered_project"]["id"].is_string(), "{data}");
+        let collection = project_collection_id(root, project.path());
+        assert_ne!(collection, USER_ROOT_COLLECTION_ID);
+        assert_eq!(collection_claim_files(root, &collection).len(), 1);
+        assert_eq!(user_root_claim_files(root), Vec::<PathBuf>::new());
+        assert!(
+            ko_notice(&stored).contains(
+                "이 프로젝트에만 저장\n- [선호] design/files: The design files live in Figma."
+            ),
+            "{}",
+            ko_notice(&stored)
+        );
+
+        // The same fact again is a no-op inside the project collection.
+        let again = run_remember(&statement(
+            root,
+            "The design files live in Figma.",
+            "design-files",
+            "design/files",
+            &["--scope", "project", "--target", target],
+        ))
+        .expect("same project fact");
+        let data = again.data.expect("data");
+        assert_eq!(data["facts"][0]["disposition"], "noop");
+        assert!(data["registered_project"].is_null());
+
+        // A changed fact under the same key replaces the stored one in that collection.
+        let changed = run_remember(&statement(
+            root,
+            "The design files live in Penpot.",
+            "design-files",
+            "design/files",
+            &["--scope", "project", "--target", target],
+        ))
+        .expect("changed project fact");
+        let data = changed.data.expect("data");
+        assert_eq!(
+            data["facts"][0]["replaced"][0]["normalized_fact"],
+            "The design files live in Figma."
+        );
+
+        // `both` stays in the project collection but is shared with every project.
+        let both = run_remember(&statement(
+            root,
+            "Release notes list only completed features.",
+            "release-notes-completed",
+            "release/notes",
+            &["--scope", "both", "--target", target],
+        ))
+        .expect("both fact");
+        let data = both.data.as_ref().expect("data");
+        assert_eq!(data["facts"][0]["scope"], "both");
+        assert_eq!(data["facts"][0]["visibility"], "shared");
+        assert!(ko_notice(&both).contains(
+            "둘 다\n- [선호] release/notes: Release notes list only completed features."
+        ));
+        assert_eq!(user_root_claim_files(root), Vec::<PathBuf>::new());
+        let active = active_rule_facts(root);
+        assert!(active.contains(&"design-files=The design files live in Penpot.".to_owned()));
+        assert!(!active.contains(&"design-files=The design files live in Figma.".to_owned()));
+        assert!(active.contains(
+            &"release-notes-completed=Release notes list only completed features.".to_owned()
+        ));
+    }
+
+    #[test]
+    fn project_facts_without_a_project_store_are_blocked_and_listed() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        let claims = root.join(".hive/knowledge/Claims");
+        let source = temp_root();
+        fs::write(source.path().join("hive-source.json"), b"{}").expect("source marker");
+        let source_target = source.path().to_str().expect("UTF-8 fixture");
+        let plain = temp_root();
+        let plain_target = plain.path().to_str().expect("UTF-8 fixture");
+
+        // A Hive source workspace keeps project rules in its directives: nothing is recorded.
+        for scope in ["project", "both"] {
+            let directive = run_remember(&statement(
+                root,
+                "Release notes list only completed features.",
+                "release-notes-completed",
+                "release/notes",
+                &["--scope", scope, "--target", source_target],
+            ))
+            .expect("source workspace");
+            assert_eq!(directive.status, "blocked");
+            assert_eq!(directive.code, "hive.knowledge-needs-directive");
+            assert_eq!(directive.changed_paths, Vec::<String>::new());
+            let notice = ko_notice(&directive);
+            assert!(
+                notice.contains(
+                    "지침에 넣어야 함 (기록 안 함)\n- [선호] release/notes: Release notes list only completed features."
+                ),
+                "{notice}"
+            );
+            let data = directive.data.expect("data");
+            assert_eq!(data["recorded"], false);
+            assert_eq!(data["destination"], "directives");
+            assert_eq!(data["facts"][0]["claim_key"], "release-notes-completed");
+            assert_eq!(data["facts"][0]["requested_scope"], scope);
+        }
+        assert!(!claims.exists());
+        assert!(!source.path().join(".hive").exists());
+
+        // A folder without `.hive/` has no project store either.
+        let none = run_remember(&statement(
+            root,
+            "The design files live in Figma.",
+            "design-files",
+            "design/files",
+            &["--scope", "project", "--target", plain_target],
+        ))
+        .expect("plain folder");
+        assert_eq!(none.status, "blocked");
+        assert_eq!(none.code, "hive.knowledge-no-project-store");
+        assert!(none
+            .next_action
+            .as_deref()
+            .is_some_and(|action| action.contains("hive setup --scope project")));
+        assert!(ko_notice(&none).contains(
+            "프로젝트 저장소 없음 (기록 안 함)\n- [선호] design/files: The design files live in Figma."
+        ));
+        assert!(!claims.exists());
+        assert!(!plain.path().join(".hive").exists());
+
+        // One blocked fact stops the whole batch before anything is written.
+        let mixed = write_remember_batch(
+            root,
+            "mixed.json",
+            &json!([
+                {"normalized_fact": "HTML pages use a minimal visual style.", "claim_key": "design-visual-style", "kind": "preference"},
+                {"normalized_fact": "Release notes list only completed features.", "claim_key": "release-notes-completed", "kind": "convention", "scope": "project"}
+            ]),
+        );
+        let mut arguments = batch_arguments(root, &mixed);
+        arguments.extend(["--target".to_owned(), source_target.to_owned()]);
+        let blocked = run_remember(&arguments).expect("mixed batch");
+        assert_eq!(blocked.code, "hive.knowledge-needs-directive");
+        let notice = ko_notice(&blocked);
+        assert!(!notice.contains("minimal visual style"), "{notice}");
+        assert!(notice.contains("- [관례] Release notes list only completed features."));
+        let data = blocked.data.expect("data");
+        assert_eq!(data["facts"].as_array().expect("facts").len(), 1);
+        assert_eq!(data["facts"][0]["fact"], 2);
+        assert!(!claims.exists());
+
+        // An explicit user-root fact is still written globally.
+        let global = run_remember(&statement(
+            root,
+            "HTML pages use a minimal visual style.",
+            "design-visual-style",
+            "design/visual-style",
+            &["--scope", "user-root"],
+        ))
+        .expect("user-root");
+        assert_eq!(global.status, "success");
+        assert_eq!(user_root_claim_files(root).len(), 1);
+    }
+
+    #[test]
+    fn mixed_batch_stores_each_fact_in_its_place_in_one_publication() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        let project = consumer_project();
+        let batch = write_remember_batch(
+            root,
+            "places.json",
+            &json!([
+                {"normalized_fact": "Project pages use the brand teal.", "claim_key": "project-teal", "kind": "convention", "subject": "design/color", "scope": "both"},
+                {"normalized_fact": "HTML pages use a minimal visual style.", "claim_key": "design-visual-style", "kind": "preference", "subject": "design/visual-style"},
+                {"normalized_fact": "The design files live in Figma.", "claim_key": "design-files", "kind": "project-profile", "subject": "design/files", "scope": "project"}
+            ]),
+        );
+        let mut arguments = batch_arguments(root, &batch);
+        arguments.extend([
+            "--target".to_owned(),
+            project.path().to_string_lossy().into_owned(),
+        ]);
+        let written = run_remember(&arguments).expect("mixed batch");
+        assert_eq!(written.status, "success");
+        let data = written.data.as_ref().expect("data");
+        let scopes = data["facts"]
+            .as_array()
+            .expect("facts")
+            .iter()
+            .map(|fact| fact["scope"].as_str().expect("scope").to_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(scopes, ["both", "user-root", "project"]);
+        assert_eq!(
+            data["graph_update"]
+                .as_array()
+                .expect("graph updates")
+                .len(),
+            3
+        );
+        let collection = project_collection_id(root, project.path());
+        assert_eq!(collection_claim_files(root, &collection).len(), 2);
+        assert_eq!(user_root_claim_files(root).len(), 1);
+        let notice = ko_notice(&written);
+        assert!(
+            notice.contains(
+                "전역 Hive 지식에 저장\n- [선호] design/visual-style: HTML pages use a minimal visual style.\n\
+                 이 프로젝트에만 저장\n- [프로젝트 정보] design/files: The design files live in Figma.\n\
+                 둘 다\n- [관례] design/color: Project pages use the brand teal."
+            ),
+            "{notice}"
+        );
+    }
+
+    #[test]
+    fn project_scope_needs_a_target_and_a_known_value() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        for scope in ["project", "both"] {
+            let missing = run_remember(&statement(
+                root,
+                "A fact.",
+                "a-fact",
+                "misc/a",
+                &["--scope", scope],
+            ))
+            .err()
+            .expect("no target");
+            assert!(missing.to_string().contains("--target"));
+        }
+        let unknown = run_remember(&statement(
+            root,
+            "A fact.",
+            "a-fact",
+            "misc/a",
+            &["--scope", "team"],
+        ))
+        .err()
+        .expect("bad scope");
+        assert!(unknown.to_string().contains("user-root, project, or both"));
+        let batch = write_remember_batch(
+            root,
+            "one.json",
+            &json!([{"normalized_fact": "A fact.", "claim_key": "a-fact"}]),
+        );
+        let mut arguments = batch_arguments(root, &batch);
+        arguments.extend(["--scope".to_owned(), "project".to_owned()]);
+        assert!(run_remember(&arguments).is_err());
+        let both = write_remember_batch(
+            root,
+            "both.json",
+            &json!([{"normalized_fact": "A fact.", "claim_key": "a-fact", "scope": "both"}]),
+        );
+        let no_target = run_remember(&batch_arguments(root, &both))
+            .err()
+            .expect("batch project fact without --target");
+        assert!(no_target.to_string().contains("--target"));
+        assert_eq!(user_root_claim_files(root), Vec::<PathBuf>::new());
     }
 
     fn write_remember_batch(root: &Path, name: &str, facts: &serde_json::Value) -> PathBuf {
