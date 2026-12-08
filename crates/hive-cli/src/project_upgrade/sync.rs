@@ -798,11 +798,22 @@ fn first_run_state(target: &Path) -> Option<(Option<BaseLedger>, bool)> {
 
 /// OV170-089: a Hive project that still needs the first-run conversion. Lets leftover old
 /// structure start the conversion even when `~/.hive/migrations/` (derived state) was lost.
-/// Runs on every command while no marker exists, so it uses only `stat` calls: no file reads
-/// and no walks into the project tree.
+/// Runs on every command while no marker exists, so it stays cheap: `stat` calls only for a
+/// converted project, and one small ledger read only when old paths exist. A project set up by
+/// this Hive still has those paths, so only an older recorded version counts as old structure.
+/// No walks into the project tree.
 pub(crate) fn needs_first_run(target: &Path) -> bool {
     let exists = |path: &str| std::fs::symlink_metadata(target.join(path)).is_ok();
-    has_hive(target) && (!exists(PROJECT_TOML) || STORED.iter().any(|entry| exists(entry.path)))
+    if !has_hive(target) || (exists(PROJECT_TOML) && !STORED.iter().any(|entry| exists(entry.path)))
+    {
+        return false;
+    }
+    let recorded = open_target_capability(target)
+        .and_then(|dir| read_base_ledger(&dir, None))
+        .ok()
+        .flatten()
+        .and_then(|ledger| version(&ledger.product_version));
+    recorded.is_none_or(|recorded| Some(recorded) < version(env!("CARGO_PKG_VERSION")))
 }
 
 /// OV170-089 U2: move one registered project to this Hive's structure.
