@@ -13,8 +13,11 @@ use hive_core::state_registry::{
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(not(test))]
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+mod worktrees;
 
 const DAY: u64 = 86_400;
 /// At most this many removals per automatic run; the rest wait for the next command.
@@ -22,7 +25,24 @@ const MAX_AUTOMATIC: usize = 100;
 const MAX_RECORD_BYTES: u64 = 1024 * 1024;
 
 /// What the automatic run before this command removed, for the command's result.
+#[cfg(not(test))]
 static AUTOMATIC: Mutex<Option<Value>> = Mutex::new(None);
+#[cfg(test)]
+thread_local! {
+    /// Per test thread, so parallel tests never take each other's outcome.
+    static AUTOMATIC: std::cell::RefCell<Option<Value>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(not(test))]
+fn with_automatic<T>(change: impl FnOnce(&mut Option<Value>) -> T) -> Option<T> {
+    AUTOMATIC.lock().ok().map(|mut slot| change(&mut slot))
+}
+
+#[cfg(test)]
+#[allow(clippy::unnecessary_wraps)]
+fn with_automatic<T>(change: impl FnOnce(&mut Option<Value>) -> T) -> Option<T> {
+    Some(AUTOMATIC.with(|slot| change(&mut slot.borrow_mut())))
+}
 
 /// The folders the rules apply to.
 pub(crate) struct Roots {
@@ -46,7 +66,9 @@ impl Roots {
 
     fn of(&self, base: Base) -> Vec<&Path> {
         match base {
-            Base::HiveRoot => self.hive.iter().map(PathBuf::as_path).collect(),
+            Base::HiveRoot | Base::GitRepository => {
+                self.hive.iter().map(PathBuf::as_path).collect()
+            }
             Base::InstallPrefix => self.prefix.as_deref().into_iter().collect(),
             Base::TempDir => self.temp.as_deref().into_iter().collect(),
         }
@@ -74,12 +96,28 @@ pub(crate) struct Report {
     pub(crate) candidates: Vec<Value>,
     /// Removed, as exact paths.
     pub(crate) removed: Vec<String>,
+    /// Merged lane branches deleted after their worktree was removed.
+    pub(crate) branches: Vec<Value>,
     /// Removal was attempted and failed.
     pub(crate) skipped: Vec<Value>,
     /// Still waiting: in use, locked, unfinished or inside a retention window.
     pub(crate) pending: Vec<Value>,
-    /// Folders that could not be read.
+    /// Folders that could not be read, and Git failures; each distinct problem once per run.
     pub(crate) errors: Vec<String>,
+}
+
+impl Report {
+    /// Removals so far, counted against the per-run cap.
+    fn removals(&self) -> usize {
+        self.removed.len() + self.branches.len()
+    }
+
+    /// Note a problem once, however many rules meet it in this run.
+    fn error(&mut self, message: String) {
+        if !self.errors.contains(&message) {
+            self.errors.push(message);
+        }
+    }
 }
 
 fn product() -> &'static str {
@@ -165,7 +203,11 @@ pub(crate) fn run(roots: &Roots, now: SystemTime, apply: bool, limit: usize) -> 
             continue;
         }
         for base in roots.of(target.base) {
-            scan(target, base, now, apply, limit, &mut report);
+            if target.base == Base::GitRepository {
+                worktrees::sweep(target, base, now, apply, limit, &mut report);
+            } else {
+                scan(target, base, now, apply, limit, &mut report);
+            }
         }
     }
     report
@@ -185,9 +227,21 @@ fn scan(
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
         Err(error) => {
-            report
-                .errors
-                .push(format!("cannot list {}: {error}", folder.display()));
+            // Report the outermost unreadable folder, so several rules under one unreadable
+            // folder share a single message.
+            let (mut unreadable, mut error) = (folder.clone(), error);
+            while let Some(parent) = unreadable
+                .parent()
+                .filter(|parent| parent.starts_with(base))
+            {
+                match fs::read_dir(parent) {
+                    Err(outer) if outer.kind() != std::io::ErrorKind::NotFound => {
+                        (unreadable, error) = (parent.to_path_buf(), outer);
+                    }
+                    _ => break,
+                }
+            }
+            report.error(format!("cannot list {}: {error}", unreadable.display()));
             return;
         }
     };
@@ -302,7 +356,7 @@ fn scan(
             sweep_retired = true;
             continue;
         }
-        if report.removed.len() >= limit {
+        if report.removals() >= limit {
             report
                 .pending
                 .push(pending(&path, target, "waits for the next run", None));
@@ -354,21 +408,27 @@ pub(crate) fn before_command(arguments: &[String]) {
 
 /// Keep an automatic run's outcome for the command's result when it did anything.
 fn record(report: &Report) {
-    if report.removed.is_empty() && report.skipped.is_empty() && report.errors.is_empty() {
+    if report.removed.is_empty()
+        && report.branches.is_empty()
+        && report.skipped.is_empty()
+        && report.errors.is_empty()
+    {
         return;
     }
-    if let Ok(mut slot) = AUTOMATIC.lock() {
+    with_automatic(|slot| {
         *slot = Some(json!({
             "removed": report.removed,
+            "deleted_branches": report.branches,
             "skipped": report.skipped,
             "errors": report.errors,
         }));
-    }
+    });
 }
 
-/// The automatic run's outcome, handed to the first result this command prints.
+/// The automatic run's outcome, handed to the first result this command prints and to no
+/// other: a run's errors appear once, in that one result's `hades_cleanup`.
 pub(crate) fn take_automatic() -> Option<Value> {
-    AUTOMATIC.lock().ok().and_then(|mut slot| slot.take())
+    with_automatic(Option::take).flatten()
 }
 
 /// The Hades notice for an automatic run, naming every removed and skipped item, or `None`
@@ -382,6 +442,18 @@ pub(crate) fn notice_text(outcome: &Value, ko: bool) -> Option<String> {
         .filter_map(Value::as_str)
         .map(|path| Item::new(crate::notice::display_path(path), Outcome::Done))
         .collect();
+    for deleted in outcome["deleted_branches"].as_array().into_iter().flatten() {
+        let branch = deleted["branch"].as_str().unwrap_or("");
+        let repository = crate::notice::display_path(deleted["repository"].as_str().unwrap_or(""));
+        items.push(Item::new(
+            if ko {
+                format!("브랜치 {branch} ({repository})")
+            } else {
+                format!("branch {branch} ({repository})")
+            },
+            Outcome::Done,
+        ));
+    }
     for skipped in outcome["skipped"].as_array().into_iter().flatten() {
         let item = Item::new(
             crate::notice::display_path(skipped["path"].as_str().unwrap_or("")),
@@ -413,6 +485,7 @@ impl Report {
             self.removed.into_iter().map(Value::from).collect(),
         );
         extend(report, "skipped", self.skipped);
+        extend(report, "deleted_branches", self.branches);
         report["pending"] = Value::from(self.pending);
         report["cleanup_errors"] = json!(self.errors);
     }
@@ -578,6 +651,36 @@ mod tests {
             true
         )
         .is_none());
+    }
+
+    #[test]
+    fn an_unreadable_folder_is_reported_once_per_run_and_in_one_result() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path();
+        fs::create_dir_all(root.join(".hive/backups")).unwrap();
+        fs::write(root.join(".hive/backups/project-upgrade"), b"x").unwrap();
+        // Where the platform reports it, every rule under this file meets the same problem.
+        fs::create_dir_all(root.join(".hive/config")).unwrap();
+        fs::write(root.join(".hive/config/setup-progress"), b"x").unwrap();
+        // The same root visited twice meets each problem twice.
+        let twice = Roots {
+            hive: vec![root.to_path_buf(), root.to_path_buf()],
+            prefix: None,
+            temp: None,
+        };
+        let report = run(&twice, SystemTime::now() + OLD, true, 100);
+        let unique: std::collections::BTreeSet<&String> = report.errors.iter().collect();
+        assert_eq!(unique.len(), report.errors.len(), "{:?}", report.errors);
+        let mentions = |part: &str| report.errors.iter().filter(|e| e.contains(part)).count();
+        assert_eq!(mentions("project-upgrade"), 1, "{:?}", report.errors);
+        assert!(mentions("setup-progress") <= 1, "{:?}", report.errors);
+        // Only the first result of the command carries the run's outcome.
+        record(&report);
+        let first = crate::notice::json_line(&json!({"status": "success"}), "hive").unwrap();
+        let second = crate::notice::json_line(&json!({"status": "success"}), "hive").unwrap();
+        assert_eq!(first.matches("project-upgrade").count(), 1, "{first}");
+        assert!(first.contains("\"hades_cleanup\""), "{first}");
+        assert!(!second.contains("hades_cleanup"), "{second}");
     }
 
     #[test]

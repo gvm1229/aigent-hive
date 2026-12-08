@@ -254,6 +254,17 @@ pub const STATE_REGISTRY: &[StateEntry] = &[
         Keep,
         "setup progress",
     ),
+    // The finished setup record (`user.yml`, or a project's file under `projects/`) stays on
+    // purpose: it is a resume receipt with its answers cleared. `hive setup --resume` and
+    // `hive setup review` read it to answer "already applied and verified" instead of applying
+    // again, and a setup worker that finished before its parent got the reply is confirmed from
+    // it. The next setup replaces it.
+    derived(
+        ".hive/config/setup-progress/user.yml",
+        StartEmpty,
+        Keep,
+        "setup resume receipt",
+    ),
     derived(
         ".hive/config/setup-progress/abandoned/",
         StartEmpty,
@@ -396,7 +407,17 @@ pub enum Base {
     InstallPrefix,
     /// The system temporary folder.
     TempDir,
+    /// A Hive root that is a Git repository. Its items are team-execution lane worktrees, which
+    /// Git owns: they are removed with `git worktree remove` by the lane worktree step, never by
+    /// folder age alone.
+    GitRepository,
 }
+
+/// Folder, relative to a Git repository root, that holds team-execution lane worktrees
+/// (`<repo>/.hive-lanes/<lane>`); kept out of Git through `.git/info/exclude`.
+pub const LANE_WORKTREES: &str = ".hive-lanes";
+/// Every lane worktree's branch starts with this (`hive/lane-<lane>`).
+pub const LANE_BRANCH_PREFIX: &str = "hive/lane-";
 
 /// One kind of item Hive creates and later removes (or deliberately keeps).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -574,6 +595,17 @@ pub const CLEANUP_TARGETS: &[CleanupTarget] = &[
         RetainDays(30),
         "older first-run marker",
     ),
+    // Team-execution lane worktrees: a clean one is removed once its branch is merged into the
+    // base branch, once its folder is gone, or once its last commit is older than this many
+    // days with its upstream branch gone. A worktree with changes, or one outside the path and
+    // branch rule, always stays.
+    target(
+        Base::GitRepository,
+        LANE_WORKTREES,
+        "",
+        RetainDays(7),
+        "team lane worktree",
+    ),
     // User-facing backup copies outside `.hive/`: never pruned automatically.
     target(Base::HiveRoot, "hive-backups", "", Keep, "Hive backup copy"),
     target(
@@ -663,6 +695,12 @@ mod tests {
     #[test]
     fn longest_entry_decides_and_user_data_is_never_quarantined() {
         assert!(may_quarantine(".hive/config/setup-progress/user.yml"));
+        // The finished setup record is a resume receipt the next setup reads; it is kept.
+        let receipt = classify(".hive/config/setup-progress/user.yml").expect("registered");
+        assert_eq!(
+            (receipt.cleanup, receipt.report_name),
+            (Cleanup::Keep, "setup resume receipt")
+        );
         assert!(may_quarantine(".hive\\config\\setup-progress\\user.yml"));
         assert!(!may_quarantine(".hive/config/user-setup.yml"));
         assert!(!may_quarantine(".hive/knowledge/Claims/a.md"));

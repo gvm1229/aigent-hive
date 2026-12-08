@@ -186,7 +186,9 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     (&["session.rs"], &["session"], &[]),
     (&["storage.rs"], &["storage", "prune"], &[]),
     // The automatic cleanup reads --target from whichever ordinary command runs.
-    (&["cleanup.rs"], &[], &[]),
+    // Its lane worktree step passes these to git.
+    (&["cleanup.rs", "cleanup"], &[], &["--ff-only", "--format=%(upstream:track)", "--format=%ct",
+        "--is-ancestor", "--porcelain", "--quiet", "--untracked-files=all", "--verify"]),
     // shell_targets.rs reads shell commands (git, curl, wget, cp) for the rule 1 hook.
     (&["workspace.rs", "workspace"], &["workspace"], &["--git-path", "--show-prefix", "--branch",
        "--depth", "--origin", "--output", "--output-document", "--target-directory"]),
