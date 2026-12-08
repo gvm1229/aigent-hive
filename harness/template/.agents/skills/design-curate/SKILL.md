@@ -23,21 +23,29 @@ A higher rung always wins. Record a project-level decision in `DESIGN.md`.
 
 Hive maintainer defaults (2026-12-08) for every Aphrodite design. A recorded user preference or
 the project `DESIGN.md` may override them; an explicit user request for an outlined design
-overrides rule 2.
+overrides rule 3.
 
-1. No one-sided accent border on a rounded box. A colored border on only the top or left side of
+The core principle is readability above everything else, above all for text: a person must be
+able to read the page easily. Every rule below serves it.
+
+1. Text reads like a person wrote it for a person. Break lines at meaning boundaries, keep a
+   comfortable line length (about 45–75 characters, or 25–40 Korean characters), and never let a
+   word split mid-word (for Korean, `word-break: keep-all`). Group content under clear headings in
+   a logical order, keep each block short, and do not pile up loose bullets or fragments.
+2. No one-sided accent border on a rounded box. A colored border on only the top or left side of
    a box with rounded corners bends into an upside-down U or a `(` shape, a staple AI-slop tell.
    Square the corners on the accented side (for example `border-left: 4px solid; border-radius:
    0 8px 8px 0` on a filled box), or use a straight full-width filled title bar instead.
-2. Fill, do not outline. Buttons, badges and boxes get a solid fill that differs from the page
+3. Fill, do not outline. Buttons, badges and boxes get a solid fill that differs from the page
    background, so they stand apart from the rest of the page. When a box needs a separate title
    and description, use two tones: one fill for the title area and another for the description
-   area. Only that description area may be transparent (the page background).
-3. Buttons and boxes cast one small shadow below them (for example `0 1px 2px rgb(0 0 0 / 12%),
-   0 2px 6px rgb(0 0 0 / 6%)`). Keep it small and downward; no large or stacked shadows.
-4. Colors are limited to primary, secondary, background and accent, plus the three status colors:
+   area. Neither area is transparent: a description on the bare page background reads worse.
+4. Buttons and boxes cast one small shadow below them (for example `0 1px 2px rgb(0 0 0 / 12%),
+   0 2px 6px rgb(0 0 0 / 6%)`) so they lift off the page and are easy to recognize. Keep it small
+   and downward; no large or stacked shadows.
+5. Colors are limited to primary, secondary, background and accent, plus the three status colors:
    green (good), yellow (warning) and red (error, critical or an irreversible action button).
-   Text and lines use shades of these; add no other hue.
+   Text and lines use shades of these; add no other hue. More colors confuse the reader.
 
 ## Routing
 
