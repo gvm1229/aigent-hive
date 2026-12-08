@@ -28,10 +28,12 @@ overrides rule 3.
 The core principle is readability above everything else, above all for text: a person must be
 able to read the page easily. Every rule below serves it.
 
-1. Text reads like a person wrote it for a person. Break lines at meaning boundaries, keep a
-   comfortable line length (about 45–75 characters, or 25–40 Korean characters), and never let a
-   word split mid-word (for Korean, `word-break: keep-all`). Group content under clear headings in
-   a logical order, keep each block short, and do not pile up loose bullets or fragments.
+1. Text reads like a person wrote it for a person. Break lines at meaning boundaries and never
+   let a word split mid-word (for Korean, `word-break: keep-all`). A paragraph always fills the
+   full width of its box: never cap a paragraph's width inside a wider box, because the gap is
+   wasted blank space. Control line length with the layout instead, by sizing or splitting boxes
+   into columns. Group content under clear headings in a logical order, keep each block short,
+   and do not pile up loose bullets or fragments.
 2. No one-sided accent border on a rounded box. A colored border on only the top or left side of
    a box with rounded corners bends into an upside-down U or a `(` shape, a staple AI-slop tell.
    Square the corners on the accented side (for example `border-left: 4px solid; border-radius:
