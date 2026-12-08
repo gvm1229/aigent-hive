@@ -236,7 +236,7 @@
     },
     {
       "path": "harness/skills/hades/SKILL.md",
-      "text": "2. Inspect exact storage, prune or uninstall candidates through existing CLI previews. Apply removal only with the required exact authority; cleanup planning grants no deletion authority."
+      "text": "3. Inspect exact storage, prune or uninstall candidates through existing CLI previews; `hive storage` lists cleanup items still waiting (in use, locked or inside a retention window) and why. Apply removal only with the required exact authority; cleanup planning grants no deletion authority."
     },
     {
       "path": "harness/skills/hephaistos/SKILL.md",

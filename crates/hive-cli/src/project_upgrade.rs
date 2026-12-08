@@ -1562,31 +1562,40 @@ pub(crate) fn unfold_project_settings(target: &Path) -> Result<(), UpdateError> 
     store::unfold(&dir).map(|_| ())
 }
 
-/// Move old settings files into `project.toml`/`project.lock` when the project has
-/// `project.toml`; returns the changed paths.
+/// Move old settings files into `project.toml`/`project.lock`, creating the pair when the
+/// project has a base ledger but no `project.toml` yet; returns the changed paths.
 pub(crate) fn record_project_settings(target: &Path) -> Result<Vec<String>, UpdateError> {
     let dir = open_target_capability(target)?;
     record_settings(&dir)
 }
 
-/// After `project upgrade --apply`, move old settings files into the project's
-/// `project.toml`/`project.lock` when the project already has `project.toml` (OV170-036).
-/// A project without it keeps the old layout until `hive project sync` creates the pair.
+/// After a writer that only knows old paths (project setup, project refresh, `hive update
+/// --target`, `project upgrade --apply`), move old settings files into
+/// `project.toml`/`project.lock`. 0.17.0 leaves no old structure: a project with a base ledger
+/// but no `project.toml` gets one with the ledger's MAJOR.MINOR range, the same range
+/// `hive project sync` would choose. A folder without a base ledger is not set up yet and stays
+/// untouched.
 fn record_settings(target: &Dir) -> Result<Vec<String>, UpdateError> {
-    let Some(settings) = read_physical_bounded(
+    let range = if let Some(settings) = read_physical_bounded(
         target,
         Path::new(sync::PROJECT_TOML),
         store::MAX_SETTINGS_BYTES,
-    )?
-    else {
-        return Ok(Vec::new());
+    )? {
+        sync::parse_settings(&String::from_utf8_lossy(&settings)).map_err(|error| {
+            UpdateError::Input(format!("{} is invalid: {error}", sync::PROJECT_TOML))
+        })?
+    } else {
+        let Some(ledger) = read_base_ledger(target, None)? else {
+            return Ok(Vec::new());
+        };
+        let version = sync::version(&ledger.product_version).ok_or_else(|| {
+            UpdateError::Verification("project base version is invalid".to_owned())
+        })?;
+        sync::Range::of(version)
     };
-    let range = sync::parse_settings(&String::from_utf8_lossy(&settings)).map_err(|error| {
-        UpdateError::Input(format!("{} is invalid: {error}", sync::PROJECT_TOML))
-    })?;
     let recorded = store::record(target, range).map_err(|error| {
         UpdateError::Conflict(format!(
-            "project upgrade applied, but moving settings into {} failed: {error}",
+            "project files were written, but moving settings into {} failed: {error}",
             sync::PROJECT_TOML
         ))
     })?;
@@ -5447,6 +5456,9 @@ mod tests {
             ".hive/config/knowledge-scope.yml",
             ".hive/config/approved-skills.yml",
         ] {
+            // A pre-0.17.0 layout: the user edits the old file itself. The approved apply of
+            // the previous round moved the files into project.toml; give them back first.
+            unfold_project_settings(&root).unwrap();
             let file = root.join(path);
             let original = fs::read(&file).unwrap();
             let mut edited = original.clone();
@@ -5485,7 +5497,12 @@ mod tests {
                 "json".to_owned(),
             ]);
             assert_eq!(format!("{status:?}"), format!("{:?}", ExitCode::SUCCESS));
-            assert_eq!(fs::read(&file).unwrap(), original);
+            // The apply moved the file into project.toml (0.17.0 leaves no old layout).
+            assert!(!file.exists(), "{path}");
+            assert_eq!(
+                hive_core::project_store::read_project_settings(&root)[path],
+                String::from_utf8_lossy(&original).replace("\r\n", "\n")
+            );
         }
     }
 

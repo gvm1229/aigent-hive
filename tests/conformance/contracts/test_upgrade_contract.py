@@ -90,6 +90,36 @@ class StaticUpgradeContract(unittest.TestCase):
             problems = check.check(Path(directory))
         self.assertTrue(any("ProgressStore" in problem for problem in problems), problems)
 
+    def test_every_hive_created_path_type_declares_a_cleanup_rule(self) -> None:
+        check = load_script("check-state-registry.py")
+        self.assertEqual(check.missing_cleanup(ROOT), [])
+        self.assertEqual(check.uncovered_staging(ROOT), [])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            registry = root / check.REGISTRY
+            registry.parent.mkdir(parents=True)
+            registry.write_text(
+                "pub const STATE_REGISTRY: &[StateEntry] = &[\n"
+                '    user(".hive/a.json", Field, Keep, "a"),\n'
+                '    derived(".hive/b/", StartEmpty, RetainDays(7), "b"),\n'
+                '    derived(".hive/c/", StartEmpty, "c"),\n];\n'
+                "pub const CLEANUP_TARGETS: &[CleanupTarget] = &[\n"
+                '    target(Base::InstallPrefix, "bin", ".hive-install-", StaleUnlocked, "x"),\n];\n',
+                encoding="utf-8",
+            )
+            installer = root / "scripts" / "install.ps1"
+            installer.parent.mkdir(parents=True)
+            installer.write_text(
+                "$a = Join-Path $bin ('.hive-install-' + [Guid]::NewGuid())\n"
+                "$b = Join-Path $share ('.new-staging-' + [Guid]::NewGuid())\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(check.missing_cleanup(root), [".hive/c/"])
+            self.assertEqual(
+                check.uncovered_staging(root),
+                [{"file": "scripts/install.ps1", "name": ".new-staging-"}],
+            )
+
     def test_every_state_file_is_registered(self) -> None:
         check = load_script("check-state-registry.py")
         entries = check.registry_entries(ROOT)

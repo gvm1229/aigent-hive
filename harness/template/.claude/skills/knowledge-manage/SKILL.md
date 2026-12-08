@@ -30,6 +30,8 @@ the periodic reminder: `hive knowledge optimize plan --user-root <user-root> --o
 of `plan.groups` together as choice questions in one round, most likely conflicts first, then
 `optimize adopt` for the approved draft, and report the result as an Apollon call. To change the
 period, run `hive knowledge optimize schedule --user-root <user-root> --period <weekly|biweekly|monthly|off>`.
+Cleanup conflict and stale-fact questions belong to the periodic or requested cleanup run; never
+raise them one by one as they come up during normal sessions.
 
 ## Shared rules
 

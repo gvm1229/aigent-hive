@@ -68,6 +68,8 @@ only after a new request receives fresh allowed usage; never write during the ha
    self-contained choice question (replace, merge, keep both, cancel) and repeat the same write
    with `--rule-conflict <choice>[:<claim-key>]`, or `rule_conflict` on that batch fact. This
    blocked write and its one decided retry count as the turn's write. Never choose for the user.
+   The check blocks only when the new rule's wording overlaps a stored rule on the same point;
+   sharing only a subject label never blocks.
    A temporary instruction is recorded only with `--expires-at <YYYY-MM-DD>` (batch
    `expires_at`); a fact that may change gets `--review-after <YYYY-MM-DD>`. Add up to three
    widely used synonyms with `--alias <a,b>` (batch `aliases`), such as a loanword and its native
@@ -97,6 +99,18 @@ only after a new request receives fresh allowed usage; never write during the ha
    hive knowledge remember --user-root <user-root> --request <request.json> --output json
    ```
 
+   A fact that belongs to one project only adds `--scope project --target <project-root>`
+   (batch: `"scope": "project"` per fact plus `--target`). Hive stores it in that project's
+   knowledge, visible only there; the first such record registers a Hive project that is not
+   listed yet. `--scope both` (batch `"scope": "both"`) stores it in the project and makes it
+   visible globally too. One batch may mix `user-root`, `project` and `both` facts. Where no
+   project store exists, Hive records nothing and returns `blocked` for the whole call:
+   `hive.knowledge-needs-directive` in a Hive source workspace (add the fact as a rule in that
+   repository's directives) or `hive.knowledge-no-project-store` in a folder without `.hive/`
+   (set the project up, or record a user-wide fact with `--scope user-root`). The Apollon notice
+   lists each blocked fact under its heading. Never drop `--scope project` to get a project fact
+   into global knowledge.
+
 6. Require a schema-valid canonical Markdown and derived-index receipt before the final response.
    After a successful write, route lint by target class. A valid `hive-source.json` selects `hive
    source-wiki lint --target <source-root> --output json`. An enabled registered consumer project
@@ -109,7 +123,8 @@ only after a new request receives fresh allowed usage; never write during the ha
 7. Report the write in the final response by pasting the `notice_markdown` text from the write
    result unchanged, as Markdown and never inside a code block: `# Apollon called` as a
    level-one heading, Apollon's role as a `>` quote line, the summary as a level-two heading,
-   every recorded fact, and the result line, set apart by `---` lines. A count alone, such as
+   every recorded fact grouped under where it was stored (the global Hive knowledge base, this
+   project only, or both), and the result line, set apart by `---` lines. A count alone, such as
    "recorded 3 facts", is not a report. A query that changes nothing shows no notice unless its
    result was used; then show it in the same shape, each part separated by a blank line: `---`,
    `# Apollon called`, `> Saves, searches and maintains Hive knowledge and moves it to another
