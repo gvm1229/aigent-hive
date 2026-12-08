@@ -457,10 +457,7 @@ mod tests {
         git(&root, &["init", "-q", "-b", "main"]);
         commit(&root, "base.txt");
         let remote = temporary.path().join("remote.git");
-        git(
-            temporary.path(),
-            &["init", "-q", "--bare", remote.to_str().unwrap()],
-        );
+        // The remote needs no repository: an upstream is gone when its tracking ref is missing.
         git(
             &root,
             &["remote", "add", "origin", remote.to_str().unwrap()],
