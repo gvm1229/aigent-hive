@@ -55,6 +55,12 @@ fn classify(arguments: &[String]) -> Kind {
     Kind::Run
 }
 
+/// Ordinary commands: not help, version, internal workers, uninstall, update, setup, install or
+/// hooks. The Hades automatic cleanup runs only before these.
+pub(crate) fn is_ordinary(arguments: &[String]) -> bool {
+    classify(arguments) == Kind::Run
+}
+
 /// Commands after which the update just finished the user level in this process.
 fn is_update(arguments: &[String]) -> bool {
     match arguments.first().map(String::as_str) {
@@ -69,7 +75,7 @@ fn disabled() -> bool {
     std::env::var(SWITCH).is_ok_and(|value| value == "off")
 }
 
-fn user_root(arguments: &[String]) -> Option<PathBuf> {
+pub(crate) fn user_root(arguments: &[String]) -> Option<PathBuf> {
     arguments
         .windows(2)
         .find(|pair| pair[0] == "--user-root")

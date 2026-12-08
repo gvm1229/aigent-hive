@@ -55,6 +55,16 @@ The policy file names the message and, under `policy`, binds the role, provider,
   refuses them; the person uses Antigravity directly.
 - `{target}` in `writable_roots` is the task worktree. Score and check files pinned by
   `msg flow start --check` stay outside it and read-only; `.hive/` is never writable by a worker.
+- A lane's worktree always lives at the Hive-owned path `<repo>/.hive-lanes/<lane>` on a branch
+  named `hive/lane-<lane>`: `git worktree add -b hive/lane-<lane> <repo>/.hive-lanes/<lane>
+  <base>`. Keep `.hive-lanes/` out of Git by adding the line `/.hive-lanes/` to
+  `.git/info/exclude`; never edit `.gitignore` for it.
+- When a lane ends (its result is handed back, or it is cancelled or expired) and when its pull
+  request merges, remove its worktree with `git worktree remove <worktree>`, run
+  `git worktree prune`, and delete the merged branch with `git branch -d hive/lane-<lane>`.
+  Hive's automatic cleanup also removes a clean lane worktree whose branch is merged into the
+  base branch, whose folder is gone, or that is older than 7 days with its upstream branch
+  gone; it never touches a worktree with changes or one outside that path and branch rule.
 
 ## Flows and decisions
 
