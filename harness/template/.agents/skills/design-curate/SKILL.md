@@ -13,10 +13,31 @@ code belongs to Hephaistos and on-screen copy to Demeter.
 1. Recorded Hive design preferences (`design/*` knowledge). Recall them first when the Wiki is on.
 2. The project's `DESIGN.md`.
 3. Accessibility: contrast, reduced motion, text size, visible focus.
-4. Hive conflict rulings in [references/conflicts.md](references/conflicts.md).
-5. The taste of the bundled sources.
+4. Hive house style below.
+5. Hive conflict rulings in [references/conflicts.md](references/conflicts.md).
+6. The taste of the bundled sources.
 
 A higher rung always wins. Record a project-level decision in `DESIGN.md`.
+
+## House style
+
+Hive maintainer defaults (2026-12-08) for every Aphrodite design. A recorded user preference or
+the project `DESIGN.md` may override them; an explicit user request for an outlined design
+overrides rule 2.
+
+1. No one-sided accent border on a rounded box. A colored border on only the top or left side of
+   a box with rounded corners bends into an upside-down U or a `(` shape, a staple AI-slop tell.
+   Square the corners on the accented side (for example `border-left: 4px solid; border-radius:
+   0 8px 8px 0` on a filled box), or use a straight full-width filled title bar instead.
+2. Fill, do not outline. Buttons, badges and boxes get a solid fill that differs from the page
+   background, so they stand apart from the rest of the page. When a box needs a separate title
+   and description, use two tones: one fill for the title area and another for the description
+   area. Only that description area may be transparent (the page background).
+3. Buttons and boxes cast one small shadow below them (for example `0 1px 2px rgb(0 0 0 / 12%),
+   0 2px 6px rgb(0 0 0 / 6%)`). Keep it small and downward; no large or stacked shadows.
+4. Colors are limited to primary, secondary, background and accent, plus the three status colors:
+   green (good), yellow (warning) and red (error, critical or an irreversible action button).
+   Text and lines use shades of these; add no other hue.
 
 ## Routing
 
@@ -62,7 +83,8 @@ precedence and record the ruling under `## Skill conflict decisions` in the proj
 
 ## Work
 
-1. Direction: state subject, audience, primary job, a 4–6 color palette, type roles and a layout
+1. Direction: state subject, audience, primary job, the house-style palette
+   (primary, secondary, background, accent and the three status colors), type roles and a layout
    idea before code.
 2. Draft: build or describe the screen with the lead source's process.
 3. Review: check the result against the precedence list at desktop and phone width.
