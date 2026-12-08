@@ -15,18 +15,20 @@ from tests.conformance.support.harness import (
     BUILTIN_REFERENCE_PATHS,
     FIXTURE_ROOT,
     REPOSITORY_ROOT,
+    OLD_PROJECT_SETTINGS,
     Phase1CliTestCase,
+    read_project_yaml,
     read_yaml,
 )
 
 
+# 0.17.0 keeps role seeds, knowledge scope, skill approvals (project.toml) and the active
+# skill ledger (project.lock) in these two files instead of their old .hive/config/* files.
 CANONICAL_VISIBLE_PATHS = (
-    ".hive/config/active-skills.yml",
+    ".hive/project.toml",
+    ".hive/project.lock",
     ".hive/config/harness.toml",
-    ".hive/config/approved-skills.yml",
     ".hive/config/capability-resolution.yml",
-    ".hive/config/knowledge-scope.yml",
-    ".hive/config/role-seeds.yml",
     ".hive/directives/00-editing-discipline.md",
     ".hive/knowledge/Raw/README.md",
     ".hive/knowledge/Schema/schema.md",
@@ -378,6 +380,9 @@ class Phase1CanonicalGitVisibilityGate(Phase1CliTestCase):
                 self.assertTrue((target / relative).is_file())
                 self.assertIn(relative, visible)
                 self.assert_not_ignored(git, target, relative)
+        for relative in OLD_PROJECT_SETTINGS:
+            with self.subTest(old_path=relative):
+                self.assertFalse((target / relative).exists())
 
     def test_consumer_gitignore_excludes_only_indexes_and_backups(self) -> None:
         target, git = self.install()
@@ -466,8 +471,8 @@ class Phase1NoConsentProjectionGate(Phase1CliTestCase):
                     foreign_bytes,
                 )
 
-        active_skills = read_yaml(
-            target / ".hive/config/active-skills.yml"
+        active_skills = read_project_yaml(
+            target, ".hive/config/active-skills.yml"
         )
         skills = active_skills["skills"]
         self.assertIsInstance(skills, list)
@@ -480,7 +485,7 @@ class Phase1NoConsentProjectionGate(Phase1CliTestCase):
                 self.assertEqual(entry["source_type"], "built-in")
                 self.assertIsNone(entry["consent_digest"])
         self.assertEqual(
-            read_yaml(target / ".hive/config/approved-skills.yml")["skills"],
+            read_project_yaml(target, ".hive/config/approved-skills.yml")["skills"],
             [],
         )
 

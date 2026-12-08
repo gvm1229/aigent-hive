@@ -51,7 +51,7 @@ impl Range {
         })
     }
 
-    fn of(version: (u64, u64, u64)) -> Self {
+    pub(super) fn of(version: (u64, u64, u64)) -> Self {
         Self {
             major: version.0,
             minor: version.1,
@@ -798,22 +798,13 @@ fn first_run_state(target: &Path) -> Option<(Option<BaseLedger>, bool)> {
 
 /// OV170-089: a Hive project that still needs the first-run conversion. Lets leftover old
 /// structure start the conversion even when `~/.hive/migrations/` (derived state) was lost.
-/// Runs on every command while no marker exists, so it stays cheap: `stat` calls only for a
-/// converted project, and one small ledger read only when old paths exist. A project set up by
-/// this Hive still has those paths, so only an older recorded version counts as old structure.
-/// No walks into the project tree.
+/// Runs on every command while no marker exists, so it stays cheap: `stat` calls only, no
+/// reads and no walks into the project tree. Pure leftover-structure detection: setup, refresh
+/// and `hive update --target` all leave the 0.17.0 layout, so any old settings file, or a
+/// missing `project.toml`, is old structure whatever version recorded it.
 pub(crate) fn needs_first_run(target: &Path) -> bool {
     let exists = |path: &str| std::fs::symlink_metadata(target.join(path)).is_ok();
-    if !has_hive(target) || (exists(PROJECT_TOML) && !STORED.iter().any(|entry| exists(entry.path)))
-    {
-        return false;
-    }
-    let recorded = open_target_capability(target)
-        .and_then(|dir| read_base_ledger(&dir, None))
-        .ok()
-        .flatten()
-        .and_then(|ledger| version(&ledger.product_version));
-    recorded.is_none_or(|recorded| Some(recorded) < version(env!("CARGO_PKG_VERSION")))
+    has_hive(target) && (!exists(PROJECT_TOML) || STORED.iter().any(|entry| exists(entry.path)))
 }
 
 /// OV170-089 U2: move one registered project to this Hive's structure.
@@ -1066,14 +1057,35 @@ fn render_fresh(target: &Path, user_root: &Path) -> Result<tempfile::TempDir, St
             reconfigure_roles: std::collections::BTreeSet::new(),
             input_channel: hive_core::preferences::PreferenceInput::AnswersFile,
         };
-        match crate::user_setup::execute_project_file(&arguments) {
-            Ok(_) => return Ok(stage),
+        match crate::user_setup::execute_project_file(&arguments).and_then(|_| {
+            // Setup leaves the 0.17.0 layout, but the target still has old files: give the
+            // stage its old files back and drop its pair, so the merge copies one copy of each
+            // setting; the sync after the merge moves them into project.toml/project.lock.
+            unstage_settings(stage.path()).map_err(|error| {
+                hive_render::RenderError::Internal(format!("fresh render settings: {error}"))
+            })
+        }) {
+            Ok(()) => return Ok(stage),
             Err(error) => last = error.to_string(),
         }
         let _ = std::fs::remove_dir_all(stage.path());
         std::fs::create_dir_all(stage.path()).map_err(|error| error.to_string())?;
     }
     Err(format!("fresh project render failed: {last}"))
+}
+
+/// Old settings files back in a disposable fresh render, without its `project.toml`/`project.lock`.
+fn unstage_settings(stage: &Path) -> Result<(), UpdateError> {
+    let dir = open_target_capability(stage)?;
+    super::store::unfold(&dir)?;
+    for path in [PROJECT_TOML, PROJECT_LOCK] {
+        match std::fs::remove_file(stage.join(path)) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(UpdateError::Internal(error.to_string())),
+        }
+    }
+    Ok(())
 }
 
 fn relative_files(root: &Path) -> Vec<PathBuf> {

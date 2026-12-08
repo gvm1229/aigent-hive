@@ -5,7 +5,8 @@ import subprocess
 
 from jsonschema import Draft202012Validator
 from tests.conformance.support.harness import (
-    ACTION_RESULT_SCHEMA, FIXTURE_ROOT, REPOSITORY_ROOT, Phase1CliTestCase, read_yaml, snapshot_tree, write_yaml,
+    ACTION_RESULT_SCHEMA, FIXTURE_ROOT, REPOSITORY_ROOT, Phase1CliTestCase, old_project_layout, read_yaml, snapshot_tree,
+    write_yaml,
 )
 
 
@@ -352,6 +353,11 @@ class SetupSummaryConformance(Phase1CliTestCase):
         applied, _ = self.run_reported_command("--target", target, "--user-root", self.setup_user_root,
             "--answers", patch, "--input-channel", "agent", "--apply")
         self.assertEqual(applied.returncode, 0, applied.stdout)
+        # 0.17.0: a fresh setup writes the new layout only and leaves no old settings file.
+        self.assertTrue((target / ".hive/project.toml").is_file())
+        self.assertTrue((target / ".hive/project.lock").is_file())
+        self.assertEqual(old_project_layout(target), [])
+        self.assertFalse((target / ".hive/backups").exists())
         before = snapshot_tree(target)
         for mode, action in (("--scan", "ScanProjectUpgrade"), ("--validate", "ValidateProjectUpgrade")):
             process = subprocess.run(
