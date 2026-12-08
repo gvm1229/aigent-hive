@@ -60,6 +60,14 @@ for mapped_exit, mapped_status in EXIT_STATUS_CASES.items():
 
 
 class Phase1CliExitConformance(Phase1CliTestCase):
+    def assert_next_action_is_not_the_failed_command(
+        self, process: subprocess.CompletedProcess[str], result: dict[str, object]
+    ) -> None:
+        """Upgrade contract U8: an error never points back at the command that just failed."""
+        command = [str(part) for part in process.args]
+        repeated = {" ".join(command), " ".join(["hive", *command[1:]])}
+        self.assertNotIn(result.get("next_action"), repeated, result)
+
     def test_apply_success_uses_stable_success_code(self) -> None:
         target = self.work_root / "consumer"
         target.mkdir()
@@ -83,6 +91,7 @@ class Phase1CliExitConformance(Phase1CliTestCase):
         self.assertEqual(process.returncode, 2)
         self.assertEqual(result["status"], "error")
         self.assertEqual(result["code"], "hive.setup-invalid-input")
+        self.assert_next_action_is_not_the_failed_command(process, result)
         self.assertEqual(result["changed_paths"], [])
         self.assertEqual(snapshot_tree(target), before)
 
@@ -100,6 +109,7 @@ class Phase1CliExitConformance(Phase1CliTestCase):
         self.assertEqual(process.returncode, 3)
         self.assertEqual(result["status"], "conflict")
         self.assertEqual(result["code"], "hive.setup-conflict")
+        self.assert_next_action_is_not_the_failed_command(process, result)
         self.assertEqual(result["changed_paths"], [])
         self.assertEqual(snapshot_tree(target), before)
 
@@ -124,6 +134,7 @@ class Phase1CliExitConformance(Phase1CliTestCase):
         self.assertEqual(process.returncode, 5)
         self.assertEqual(result["status"], "verification-failed")
         self.assertEqual(result["code"], "hive.setup-verification-failed")
+        self.assert_next_action_is_not_the_failed_command(process, result)
         self.assertEqual(snapshot_tree(target), before)
 
     def test_atomic_activation_permission_failure_uses_stable_exit_ten_code(

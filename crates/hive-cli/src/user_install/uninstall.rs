@@ -7,7 +7,6 @@ use super::{
 };
 use crate::ActionResult;
 use cap_fs_ext::DirExt;
-use cap_fs_ext::MetadataExt;
 use cap_std::fs::Dir;
 use hive_core::sha256_digest;
 use serde::{Deserialize, Serialize};
@@ -62,7 +61,14 @@ struct Entry {
 #[serde(deny_unknown_fields)]
 struct Preview {
     root: PathBuf,
-    root_identity: (u64, u64),
+    /// Device and inode numbers written by 0.16 and earlier. Never written again (upgrade
+    /// contract U5); kept in place only so an old plan keeps its digest.
+    #[serde(
+        default,
+        rename = "root_identity",
+        skip_serializing_if = "Option::is_none"
+    )]
+    legacy_root_identity: Option<serde_json::Value>,
     entries: BTreeMap<String, Entry>,
     hosts: Vec<UserHost>,
     monitor: Value,
@@ -138,13 +144,6 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
         .and_then(|request| execute(&request, interactive, &mut reader, &mut writer))
         .unwrap_or_else(|error| failure("UninstallHiveUser", &error));
     emit_action_result(&result)
-}
-
-fn root_identity(root: &Dir) -> Result<(u64, u64), InstallError> {
-    let metadata = root
-        .dir_metadata()
-        .map_err(|e| InstallError::Conflict(e.to_string()))?;
-    Ok((MetadataExt::dev(&metadata), MetadataExt::ino(&metadata)))
 }
 
 fn entry(
@@ -371,7 +370,7 @@ fn preview(arguments: &UserUninstallArguments, executable: &Path) -> Result<Prev
         deactivation::preview(&arguments.user_root, &selected).map_err(InstallError::Conflict)?;
     Ok(Preview {
         root: arguments.user_root.clone(),
-        root_identity: root_identity(root)?,
+        legacy_root_identity: None,
         entries,
         hosts,
         monitor: json!(monitor),
@@ -633,6 +632,26 @@ mod tests {
         let other = tempfile::tempdir().unwrap();
         assert!(verify(&request(other.path(), &[]).target, &absent, &plan).is_err());
         assert_eq!(fs::read(file).unwrap(), b"before");
+    }
+
+    #[test]
+    fn a_legacy_plan_with_a_device_identity_keeps_its_digest_and_new_plans_omit_it() {
+        let root = tempfile::tempdir().unwrap();
+        let req = request(root.path(), &["--dry-run"]);
+        let absent = root.path().join("no-program");
+        let plan = preview(&req.target, &absent).unwrap();
+        let fresh = serde_json::to_vec(&plan).unwrap();
+        assert!(!String::from_utf8_lossy(&fresh).contains("root_identity"));
+        // A 0.16 receipt stored device and inode numbers. It still parses, and writing it
+        // back yields the same bytes, so `preview_digest` keeps matching (upgrade contract U5).
+        let mut legacy = plan.clone();
+        legacy.legacy_root_identity = Some(json!([66_311, 4_194_305]));
+        let stored = serde_json::to_vec(&legacy).unwrap();
+        let parsed: Preview = serde_json::from_slice(&stored).unwrap();
+        assert_eq!(serde_json::to_vec(&parsed).unwrap(), stored);
+        assert_eq!(digest(&parsed).unwrap(), sha256_digest(&stored));
+        // A same-path check never compares the old identity.
+        verify(&req.target, &absent, &plan).unwrap();
     }
 
     #[test]

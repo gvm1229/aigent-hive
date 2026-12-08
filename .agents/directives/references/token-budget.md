@@ -8,6 +8,8 @@ path in every delegation brief.
 
 - Land work serially: at most one delegated agent at a time, one PR each. Never run parallel PRs
   that edit the same plan, fact or current-state files.
+- Keep one merge queue. Merge `develop` into, and run CI on, only the PR at its head; leave later
+  PRs stale until their turn.
 - Feature PRs leave `docs/plans/`, fact fingerprints and current-state files alone; one batch PR
   reconciles them before the next numbered test.
 - Use direct tool calls for known targets; delegate only independent work that would otherwise
