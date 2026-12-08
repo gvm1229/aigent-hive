@@ -33,6 +33,9 @@ work. Rules that a product document or shipped Skill owns live there; this file 
 - Automatic retrieval never mixes in another project's private knowledge. When the user names a
   project or collection, query that collection directly. Hive promotes generalizable knowledge
   automatically during import, reindex and maintenance, without user steps.
+- Tell users plainly what project-based automatic retrieval needs (a registered Hive project with
+  an attached knowledge collection) and that a target without it falls back to user-root and
+  shared knowledge, never mixing in project-private knowledge.
 - Personal information the user explicitly approved in the current action goes only into local
   confidential Hive knowledge, never credentials, tokens or secrets, and never into Git, commits,
   changelogs, plans, PRs, issues or external services.
