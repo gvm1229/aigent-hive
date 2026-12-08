@@ -798,8 +798,11 @@ fn first_run_state(target: &Path) -> Option<(Option<BaseLedger>, bool)> {
 
 /// OV170-089: a Hive project that still needs the first-run conversion. Lets leftover old
 /// structure start the conversion even when `~/.hive/migrations/` (derived state) was lost.
+/// Runs on every command while no marker exists, so it uses only `stat` calls: no file reads
+/// and no walks into the project tree.
 pub(crate) fn needs_first_run(target: &Path) -> bool {
-    has_hive(target) && !first_run_state(target).is_some_and(|(_, current)| current)
+    let exists = |path: &str| std::fs::symlink_metadata(target.join(path)).is_ok();
+    has_hive(target) && (!exists(PROJECT_TOML) || STORED.iter().any(|entry| exists(entry.path)))
 }
 
 /// OV170-089 U2: move one registered project to this Hive's structure.
