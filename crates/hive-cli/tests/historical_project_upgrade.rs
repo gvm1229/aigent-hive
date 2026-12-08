@@ -108,9 +108,21 @@ fn seed_historical_project(target: &Path, version: &str) {
     fs::write(&harness, historical_harness).expect("historical harness config");
     fs::copy(&original_answers, target.join(".hive/setup-answers.yml"))
         .expect("restore historical expedited answers");
-    // The historical install predates the provider ledger created by setup above.
-    fs::remove_file(target.join(hive_render::skill_delivery::PROVIDERS_PATH))
-        .expect("remove current-only provider record from the historical fixture");
+    // A historical install keeps its settings in the old `.hive/config/*` files: put the
+    // stored settings back there and drop the 0.17.0 `project.toml`/`project.lock`. It also
+    // predates the provider ledger created by setup above.
+    for (path, text) in hive_core::project_store::read_project_settings(target) {
+        if path == hive_render::skill_delivery::PROVIDERS_PATH {
+            continue;
+        }
+        fs::write(target.join(&path), text).expect("historical settings file");
+    }
+    for path in [".hive/project.toml", ".hive/project.lock"] {
+        if target.join(path).exists() {
+            fs::remove_file(target.join(path)).expect("remove 0.17.0 settings home");
+        }
+    }
+    let _ = fs::remove_file(target.join(hive_render::skill_delivery::PROVIDERS_PATH));
 
     write_historical_project_base(target, version);
 }

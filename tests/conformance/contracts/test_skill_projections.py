@@ -12,6 +12,8 @@ from pathlib import Path
 from tests.conformance.support.harness import (
     FIXTURE_ROOT,
     Phase1CliTestCase,
+    read_project_settings,
+    read_project_yaml,
     read_yaml,
     snapshot_tree,
     write_yaml,
@@ -94,9 +96,10 @@ class Phase3HostProjection(Phase3ProjectionTestCase):
         self,
     ) -> None:
         target = self.install_host("codex")
-        ledger_path = target / ".hive/config/active-skills.yml"
-        self.assertTrue(ledger_path.is_file())
-        ledger = read_yaml(ledger_path)
+        ledger_path = ".hive/config/active-skills.yml"
+        self.assertIn(ledger_path, read_project_settings(target))
+        self.assertFalse((target / ledger_path).exists())
+        ledger = read_project_yaml(target, ledger_path)
         skills = ledger["skills"]
         self.assertIsInstance(skills, list)
         names = {entry["name"] for entry in skills}
@@ -394,7 +397,7 @@ class Phase3OptionalSkillProjection(Phase3ProjectionTestCase):
             result["changed_paths"],
         )
         self.assertEqual(source.read_bytes(), source_bytes)
-        ledger = read_yaml(target / ".hive/config/active-skills.yml")
+        ledger = read_project_yaml(target, ".hive/config/active-skills.yml")
         projected_entry = next(
             entry
             for entry in ledger["skills"]
