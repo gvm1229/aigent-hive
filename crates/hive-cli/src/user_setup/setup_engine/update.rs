@@ -89,7 +89,7 @@ enum Route {
 fn route(
     config: Option<&UserSetupConfig>,
     phase: Option<ProgressPhase>,
-    _transition: bool,
+    start_over: bool,
     mode: InteractionMode,
 ) -> Route {
     if mode == InteractionMode::NeedsInput {
@@ -115,6 +115,11 @@ fn route(
     }
     if phase.is_some_and(|phase| phase != ProgressPhase::Complete) {
         return Route::PreserveDraft;
+    }
+    // After another build's unfinished update was retired, the person chose to answer the
+    // setup questions again; the saved settings stay as they are until then.
+    if start_over {
+        return Route::Questions;
     }
     Route::ApplySaved
 }
@@ -206,6 +211,7 @@ fn complete_bound<R: BufRead, W: Write>(
         store.recover_pending_state()?;
     }
     let mut snapshot = store.load()?;
+    let start_over = start_over_requested(&store, &snapshot, existing.is_some(), mode, terminal)?;
     if mode != InteractionMode::NeedsInput
         && retire_unresumable(
             &root,
@@ -230,10 +236,7 @@ fn complete_bound<R: BufRead, W: Write>(
     let selected = route(
         config.as_ref(),
         snapshot.progress.as_ref().map(|progress| progress.phase),
-        snapshot
-            .progress
-            .as_ref()
-            .is_some_and(|progress| progress.legacy_migration.is_some()),
+        start_over,
         mode,
     );
     let before = super::update_summary::baseline(&root, config.as_ref());
@@ -278,6 +281,48 @@ fn complete_bound<R: BufRead, W: Write>(
     )
 }
 
+/// In a terminal, with saved settings, whether the person starts over after an earlier build.
+fn start_over_requested<R: BufRead, W: Write>(
+    store: &ProgressStore,
+    snapshot: &ProgressSnapshot,
+    saved: bool,
+    mode: InteractionMode,
+    terminal: &mut Terminal<R, W>,
+) -> Result<bool, SetupError> {
+    if !saved
+        || mode != InteractionMode::Terminal
+        || !snapshot
+            .progress
+            .as_ref()
+            .is_some_and(|progress| store.lifecycle_from_other_build(progress))
+    {
+        return Ok(false);
+    }
+    ask_start_over(terminal)
+}
+
+/// An earlier build left an unfinished update that this build cannot resume. Continuing (the
+/// default, also on empty input or end of input) applies the saved settings again; starting over
+/// asks the setup questions again. Either way the old operation is set aside as evidence.
+fn ask_start_over<R: BufRead, W: Write>(terminal: &mut Terminal<R, W>) -> Result<bool, SetupError> {
+    terminal.say(
+        "이전 빌드가 끝내지 못한 설정 갱신이 남아 있습니다. 이 빌드는 그 작업을 이어 갈 수 없어 기록을 따로 보관합니다.
+    1. 저장된 설정으로 계속 (권장)
+    2. 설정 질문부터 다시 시작
+선택 [1]:",
+        "An earlier build left a settings update unfinished. This build cannot resume it, so its record is kept aside.
+    1. Continue with the saved settings (recommended)
+    2. Start over from the setup questions
+Choice [1]:",
+    )?;
+    let mut line = String::new();
+    terminal
+        .reader
+        .read_line(&mut line)
+        .map_err(|error| SetupError::Internal(error.to_string()))?;
+    Ok(line.trim() == "2")
+}
+
 /// Retire interrupted progress that the current executable could never finish.
 fn retire_unresumable(
     root: &Path,
@@ -298,6 +343,8 @@ fn retire_unresumable(
 }
 
 /// An interrupted update recorded by an earlier product binds that product's question catalog.
+/// An operation another build left unfinished is retired the same way: that build computed its
+/// answer or intent digests differently, so this build can never resume it.
 /// The same holds when the operation's lifecycle record is damaged (OV170-088): it can never
 /// complete, so it is retired and the damaged record is quarantined as evidence.
 /// The new executable can neither resume it (`setup recovery inputs changed`) nor discard it (a
@@ -315,7 +362,9 @@ fn retire_other_catalog_progress(
             matches!(
                 progress.phase,
                 ProgressPhase::Applying | ProgressPhase::RecoverableFailure
-            ) && (!store.questions_match(progress) || store.lifecycle_damaged(progress))
+            ) && (!store.questions_match(progress)
+                || store.lifecycle_damaged(progress)
+                || store.lifecycle_from_other_build(progress))
         })
     };
     if !stale(snapshot) {
@@ -855,6 +904,173 @@ mod tests {
             std::fs::read(root.path().join(&item.moved_to)).unwrap(),
             b"{damaged"
         );
+    }
+
+    /// The PC state after a 0.17.0-test.14 update failed midway (an Antigravity plugin move was
+    /// denied), anonymized: progress mid-apply at `usage-enforcement` with saved answers, and a
+    /// `recoverable-failure` record without `package_version` whose intent digest that build
+    /// computed over its own `target_id` form (device-bound, before U5 re-binding). Returns the
+    /// store, the saved settings, the record path and the saved progress answers.
+    fn left_by_test_14(
+        root: &Path,
+        edit: impl FnOnce(&mut serde_json::Value),
+    ) -> (ProgressStore, Vec<u8>, PathBuf, serde_json::Value) {
+        let config = existing();
+        let path = root.join(user_setup::USER_SETUP_RELATIVE);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let original = user_setup::canonical_config(&config).unwrap();
+        std::fs::write(&path, &original).unwrap();
+        let store = ProgressStore::open(root, None).unwrap();
+        let mut progress = legacy::transition_progress(root, &store, &config).unwrap();
+        progress.phase = ProgressPhase::Applying;
+        progress.step = "usage-enforcement".into();
+        progress.setup_mode = Some("custom".into());
+        progress.answers["preference_decisions"] = json!({"/interface_language": {
+            "changed_in_version": "0.15.2", "decided_at": 1_794_741_780_u64,
+            "input_channel": "answers-file", "origin": "explicit", "policy_version": "0.15.2",
+            "question_id": null, "question_revision": null, "scope": "user",
+            "value_digest": hive_core::sha256_digest(b"ko")}});
+        store.save(&store.load().unwrap(), &progress).unwrap();
+        store.record_applying(&progress).unwrap();
+        let receipt_path = root.join(format!(
+            ".hive/history/lifecycle/{}.json",
+            progress.operation_id
+        ));
+        // test.14 stored and digested a target_id that test.15 re-binds on read.
+        let legacy_target = hive_core::sha256_digest(b"setup-target-v1:user:device:inode");
+        let mut earlier = serde_json::to_value(&progress).unwrap();
+        earlier["binding"]["target_id"] = json!(legacy_target);
+        earlier.as_object_mut().unwrap().remove("phase");
+        let progress_path = root.join(&store.relative);
+        let stored = std::fs::read_to_string(&progress_path).unwrap();
+        let current_target = progress.binding.target_id.clone();
+        assert!(stored.contains(&current_target));
+        std::fs::write(
+            &progress_path,
+            stored.replace(&current_target, &legacy_target),
+        )
+        .unwrap();
+        let mut receipt: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&receipt_path).unwrap()).unwrap();
+        receipt.as_object_mut().unwrap().remove("package_version");
+        receipt["binding"]["target_id"] = json!(legacy_target);
+        receipt["phase"] = json!("recoverable-failure");
+        receipt["intent_digest"] =
+            json!(hive_core::preferences::declaration_digest(&earlier).unwrap());
+        edit(&mut receipt);
+        std::fs::write(&receipt_path, serde_json::to_vec_pretty(&receipt).unwrap()).unwrap();
+        (store, original, receipt_path, progress.answers)
+    }
+
+    #[test]
+    fn update_retires_an_operation_another_build_left_in_recoverable_failure() {
+        let root = tempfile::tempdir().unwrap();
+        let (store, original, receipt_path, answers) = left_by_test_14(root.path(), |_| {});
+        let progress = store.load().unwrap().progress.unwrap();
+        assert_eq!(progress.answers, answers);
+        // Before the fix, resuming refused with an unnamed "lifecycle operation changed".
+        let refused = store.record_failure(&progress).unwrap_err();
+        assert!(refused.message().contains("`intent_digest`"), "{refused:?}");
+        assert!(store.lifecycle_from_other_build(&progress));
+        let receipt_bytes = std::fs::read(&receipt_path).unwrap();
+        let cap = crate::user_install::open_user_root_for_setup(root.path()).unwrap();
+
+        assert!(retire_other_catalog_progress(&cap, &store, &store.load().unwrap(), true).unwrap());
+
+        // The operation is set aside with its record kept as evidence; the saved settings stay
+        // exactly as they were and the update applies them again.
+        let snapshot = store.load().unwrap();
+        assert!(snapshot.progress.is_none());
+        assert_eq!(
+            std::fs::read(root.path().join(user_setup::USER_SETUP_RELATIVE)).unwrap(),
+            original
+        );
+        assert!(!receipt_path.exists());
+        let item = &snapshot.quarantined[0];
+        assert_eq!(item.field, "operation");
+        assert!(item.reason.contains("`intent_digest`"), "{}", item.reason);
+        assert_eq!(
+            std::fs::read(root.path().join(&item.moved_to)).unwrap(),
+            receipt_bytes
+        );
+        assert_eq!(
+            route(
+                Some(&existing()),
+                None,
+                false,
+                InteractionMode::NonInteractive
+            ),
+            Route::ApplySaved
+        );
+    }
+
+    #[test]
+    fn update_refuses_a_same_build_or_tampered_lifecycle_record_by_field() {
+        type Edit = fn(&mut serde_json::Value);
+        let cases: [(&str, Edit); 3] = [
+            // The record names this very build, so a digest change is not a build difference.
+            ("candidate_digest", |receipt| {
+                receipt["package_version"] = json!(env!("HIVE_PACKAGE_VERSION"));
+                receipt["candidate_digest"] = json!(hive_core::sha256_digest(b"other answers"));
+            }),
+            ("before_digest", |receipt| {
+                receipt["before_digest"] = json!(hive_core::sha256_digest(b"other settings"));
+            }),
+            ("catalog_digest", |receipt| {
+                receipt["catalog_digest"] = json!(hive_core::sha256_digest(b"other catalog"));
+            }),
+        ];
+        // A record bound to another target is not this target's record at all: OV170-088
+        // quarantines it as damaged evidence (`update_retires_progress_whose_lifecycle_record_is_damaged`).
+        for (field, edit) in cases {
+            let root = tempfile::tempdir().unwrap();
+            let (store, original, receipt_path, _) = left_by_test_14(root.path(), edit);
+            let progress = store.load().unwrap().progress.unwrap();
+            assert!(!store.lifecycle_from_other_build(&progress), "{field}");
+            let cap = crate::user_install::open_user_root_for_setup(root.path()).unwrap();
+            assert!(
+                !retire_other_catalog_progress(&cap, &store, &store.load().unwrap(), true).unwrap(),
+                "{field}"
+            );
+            let refused = store.record_failure(&progress).unwrap_err();
+            let message = refused.message();
+            assert!(
+                message.contains(&format!("`{field}`")),
+                "{field}: {message}"
+            );
+            assert!(
+                !message.contains("lifecycle operation changed"),
+                "{message}"
+            );
+            assert!(receipt_path.exists(), "{field}");
+            assert!(store.load().unwrap().progress.is_some(), "{field}");
+            assert_eq!(
+                std::fs::read(root.path().join(user_setup::USER_SETUP_RELATIVE)).unwrap(),
+                original
+            );
+        }
+    }
+
+    #[test]
+    fn terminal_update_asks_to_continue_or_start_over_after_another_build() {
+        for (input, start_over) in [
+            (&b"\n"[..], false),
+            (b"1\n", false),
+            (b"2\n", true),
+            (b"", false),
+        ] {
+            let mut terminal = Terminal {
+                reader: Cursor::new(input),
+                writer: Vec::new(),
+                language: InterfaceLanguage::En,
+            };
+            assert_eq!(ask_start_over(&mut terminal).unwrap(), start_over);
+            let shown = String::from_utf8(terminal.writer).unwrap();
+            assert!(
+                shown.contains("Continue with the saved settings"),
+                "{shown}"
+            );
+        }
     }
 
     #[test]
