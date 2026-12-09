@@ -633,6 +633,12 @@ impl ProgressStore {
         history::damaged(self, progress)
     }
 
+    /// The unfinished operation was recorded by another build whose digests this build computes
+    /// differently, so it can never resume here. Such progress is retired instead of blocking (U4).
+    pub fn lifecycle_from_other_build(&self, progress: &SetupProgress) -> bool {
+        history::left_by_other_build(self, progress)
+    }
+
     fn read(&self, path: &Path) -> Result<Option<Vec<u8>>, SetupError> {
         if path == self.relative || path == Path::new(LEGACY_PROGRESS) {
             self.read_state(path, MAX_USER_SETUP_BYTES)

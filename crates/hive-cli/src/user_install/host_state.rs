@@ -902,6 +902,20 @@ pub(super) fn validate_antigravity_stage(
     Ok(())
 }
 
+/// Windows refuses to move a folder that a running app keeps open (`Access is denied`, or a
+/// sharing violation). Closing the host app and retrying is the whole fix.
+fn host_folder_locked(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    [
+        "access is denied",
+        "(os error 5)",
+        "(os error 32)",
+        "being used by another process",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+}
+
 pub(super) fn sanitized_command_diagnostic(command: &[&str], output: &CommandOutput) -> String {
     let invalid_marketplace_source = [output.stdout.as_slice(), output.stderr.as_slice()]
         .iter()
@@ -912,6 +926,11 @@ pub(super) fn sanitized_command_diagnostic(command: &[&str], output: &CommandOut
         });
     let reason = if invalid_marketplace_source {
         "invalid-marketplace-source (host rejected the marketplace path format)"
+    } else if [output.stdout.as_slice(), output.stderr.as_slice()]
+        .iter()
+        .any(|bytes| host_folder_locked(&String::from_utf8_lossy(bytes)))
+    {
+        "host-folder-locked (the host app holds its own folder open)"
     } else {
         "unclassified"
     };

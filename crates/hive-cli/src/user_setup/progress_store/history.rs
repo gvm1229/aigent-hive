@@ -16,6 +16,10 @@ struct Receipt {
     operation_id: String,
     operation: String,
     product_version: String,
+    /// The exact build (`0.17.0-test.15`) that wrote the record. Records written before this
+    /// field existed carry none, so they always come from an earlier build.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    package_version: Option<String>,
     binding: TargetBinding,
     before_digest: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -249,6 +253,7 @@ fn record_inner(
             operation_id: progress.operation_id.clone(),
             operation: "setup".into(),
             product_version: env!("CARGO_PKG_VERSION").into(),
+            package_version: Some(env!("HIVE_PACKAGE_VERSION").into()),
             binding: progress.binding.clone(),
             before_digest: progress.base_config_digest.clone(),
             before_mode: progress.base_config_mode,
@@ -267,38 +272,28 @@ fn record_inner(
             migration: MigrationSummary::from_progress(progress),
         }
     };
-    if receipt.schema_version != 1
-        || receipt.operation != "setup"
-        || (receipt.product_version != env!("CARGO_PKG_VERSION")
-            && !(allow_prior_product
-                && before.is_some()
-                && receipt_predates_binary(&receipt.product_version)))
-        || receipt.binding != store.binding
-        || receipt.operation_id != progress.operation_id
-        || receipt.before_digest != progress.base_config_digest
-        || receipt.before_mode != progress.base_config_mode
-        || receipt.candidate_digest
-            != declaration_digest(&progress.answers).map_err(SetupError::Internal)?
-        || receipt.intent_digest.as_ref() != Some(&intent_digest(progress)?)
-        || receipt.catalog_digest != progress.catalog_digest
-        || !migration_matches_recorded(&receipt, progress, allow_prior_product)
-        || receipt.question_revision != progress.question_revision
-        || receipt.cancelled_by_operation.is_some()
-        || !valid_cancel_marker(&receipt)
-        || (receipt.phase == ProgressPhase::Complete && phase != ProgressPhase::Complete)
-    {
+    if let Some(field) = mismatch(
+        &receipt,
+        store,
+        progress,
+        allow_prior_product && before.is_some(),
+    )?
+    .or_else(|| {
+        (receipt.phase == ProgressPhase::Complete && phase != ProgressPhase::Complete)
+            .then_some("phase")
+    }) {
         if allow_prior_product && before.is_some() {
             // Retiring must never block (U4): the record moves to quarantine as evidence.
             return set_aside(
                 store,
                 &relative,
                 "operation",
-                "lifecycle record does not match the retired operation",
+                &format!("lifecycle record field `{field}` does not match the retired operation"),
             );
         }
-        return Err(SetupError::Conflict(
-            "lifecycle operation changed; evidence retained".into(),
-        ));
+        return Err(SetupError::Conflict(format!(
+            "lifecycle record field `{field}` does not match this operation; evidence retained"
+        )));
     }
     receipt.phase = phase;
     if phase == ProgressPhase::Complete {
@@ -315,6 +310,104 @@ fn record_inner(
         ));
     }
     store.write_state(&relative, before.as_deref(), Some(&bytes))
+}
+
+/// The first receipt field that does not match `progress`, by name, so a refusal says exactly
+/// what changed. With `prior_product`, an earlier product version and its migration policy count.
+fn mismatch(
+    receipt: &Receipt,
+    store: &ProgressStore,
+    progress: &SetupProgress,
+    prior_product: bool,
+) -> Result<Option<&'static str>, SetupError> {
+    let product = receipt.product_version == env!("CARGO_PKG_VERSION")
+        || (prior_product && receipt_predates_binary(&receipt.product_version));
+    let checks = [
+        (receipt.schema_version == 1, "schema_version"),
+        (receipt.operation == "setup", "operation"),
+        (product, "product_version"),
+        (receipt.binding == store.binding, "binding"),
+        (
+            receipt.operation_id == progress.operation_id,
+            "operation_id",
+        ),
+        (
+            receipt.before_digest == progress.base_config_digest,
+            "before_digest",
+        ),
+        (
+            receipt.before_mode == progress.base_config_mode,
+            "before_mode",
+        ),
+        (
+            receipt.catalog_digest == progress.catalog_digest,
+            "catalog_digest",
+        ),
+        (
+            receipt.question_revision == progress.question_revision,
+            "question_revision",
+        ),
+        (
+            receipt.cancelled_by_operation.is_none() && valid_cancel_marker(receipt),
+            "cancelled_by_operation",
+        ),
+        (
+            receipt.candidate_digest
+                == declaration_digest(&progress.answers).map_err(SetupError::Internal)?,
+            "candidate_digest",
+        ),
+        (
+            receipt.intent_digest.as_ref() == Some(&intent_digest(progress)?),
+            "intent_digest",
+        ),
+        (
+            migration_matches_recorded(receipt, progress, prior_product),
+            "migration",
+        ),
+    ];
+    Ok(checks
+        .into_iter()
+        .find(|(ok, _)| !ok)
+        .map(|(_, field)| field))
+}
+
+/// Fields that an earlier build computes differently for the same operation: the answers
+/// digest, the intent digest (which serializes the whole progress, so any change to its stored
+/// shape moves it) and the migration summary. Identity fields are never among them.
+const BUILD_DEPENDENT: [&str; 3] = ["candidate_digest", "intent_digest", "migration"];
+
+/// An unfinished operation (mid-apply or recoverable failure) whose record another build wrote
+/// and whose only mismatches are build-dependent digests. This build can never resume it, and
+/// it is no concurrent operation: the binding, operation, starting settings and question catalog
+/// all still match. The update retires it and applies the saved settings again (U4).
+pub(super) fn left_by_other_build(store: &ProgressStore, progress: &SetupProgress) -> bool {
+    if !matches!(
+        progress.phase,
+        ProgressPhase::Applying | ProgressPhase::RecoverableFailure
+    ) {
+        return false;
+    }
+    let Ok(relative) = path(&progress.operation_id) else {
+        return false;
+    };
+    let Ok(Some(bytes)) = store.read_state(&relative, LIMIT) else {
+        return false;
+    };
+    let Ok(receipt) = serde_json::from_slice::<Receipt>(&bytes) else {
+        return false;
+    };
+    if receipt.package_version.as_deref() == Some(env!("HIVE_PACKAGE_VERSION"))
+        || !matches!(
+            receipt.phase,
+            ProgressPhase::Applying | ProgressPhase::RecoverableFailure
+        )
+    {
+        return false;
+    }
+    matches!(
+        mismatch(&receipt, store, progress, true),
+        Ok(Some(field)) if BUILD_DEPENDENT.contains(&field)
+    )
 }
 
 /// Back up and quarantine one lifecycle record of this target's own operation.

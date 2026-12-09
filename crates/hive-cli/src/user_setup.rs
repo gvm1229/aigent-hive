@@ -2121,6 +2121,9 @@ fn host_failure_reason(user_root: &Path, error: &str) -> String {
     if super::user_install::is_unresponsive_host_probe(error) {
         return "its read-only state check gave no readable answer in time".to_owned();
     }
+    if error.contains("reason=host-folder-locked") {
+        return HOST_FOLDER_LOCKED.to_owned();
+    }
     let root = user_root.display().to_string();
     let mut reason = error.lines().next().unwrap_or_default().trim().to_owned();
     for spelling in [root.clone(), root.replace('\\', "/")] {
@@ -2174,15 +2177,35 @@ pub(crate) fn mark_unverified_hosts(result: &mut ActionResult, hosts: &[(Selecte
         .collect::<Vec<_>>()
         .join(", ");
     result.message = format!("{}{}", result.message, unverified_warning(&names));
-    result.next_action = Some(format!(
-        "when {names} answers its state check again, run `hive update` once more to verify it"
-    ));
+    result.next_action = Some(retry_hint(&merged, &names));
     let data = result.data.get_or_insert_with(|| json!({}));
     data["unverified_hosts"] = json!(merged.iter().map(|(host, _)| *host).collect::<Vec<_>>());
     data["unverified_reasons"] = json!(merged
         .iter()
         .map(|(host, reason)| (host.as_str().to_owned(), json!(reason)))
         .collect::<serde_json::Map<_, _>>());
+}
+
+const HOST_FOLDER_LOCKED: &str = "the host app held its own folder open (Access is denied)";
+
+/// The next step for unverified hosts. A host app that holds its own folder open (Windows
+/// `Access is denied`, such as Antigravity while it runs during `agy plugin install`) only needs
+/// to be closed: Hive already restored that host's files, so the retry starts from where it was.
+fn retry_hint(hosts: &[(SelectedHost, String)], names: &str) -> String {
+    let locked = hosts
+        .iter()
+        .filter(|(_, reason)| reason == HOST_FOLDER_LOCKED)
+        .map(|(host, _)| host.as_str())
+        .collect::<Vec<_>>();
+    if locked.is_empty() {
+        return format!(
+            "when {names} answers its state check again, run `hive update` once more to verify it"
+        );
+    }
+    format!(
+        "close {} (it held its own folder open; its files were left as they were), then run `hive update` once more to verify {names}",
+        locked.join(", ")
+    )
 }
 
 /// The hosts a setup result reports as unverified, with their reasons.
@@ -4896,6 +4919,29 @@ mod tests {
             next_action: None,
             data: Some(json!({ "setup_state": "operational" })),
         }
+    }
+
+    #[test]
+    fn a_host_holding_its_folder_open_gets_a_close_and_retry_hint() {
+        let mut result = completed_setup();
+        mark_unverified_hosts(
+            &mut result,
+            &[(
+                SelectedHost::Antigravity,
+                host_failure_reason(
+                    Path::new("C:/Users/someone"),
+                    &format!("argv=`plugin install {}`; exit-code=1; reason=host-folder-locked (the host app holds its own folder open); output-bytes=0", "x".repeat(400)),
+                ),
+            )],
+        );
+        assert_eq!(result.exit_code, 0);
+        assert_eq!(result.status, "success");
+        let hint = result.next_action.unwrap();
+        assert!(hint.starts_with("close antigravity"), "{hint}");
+        assert!(hint.contains("hive update"), "{hint}");
+        let mut slow = completed_setup();
+        mark_unverified_hosts(&mut slow, &[(SelectedHost::Codex, "slow".to_owned())]);
+        assert!(slow.next_action.unwrap().starts_with("when codex answers"));
     }
 
     #[test]
