@@ -1,5 +1,5 @@
 //! Authenticate the retained Linux parent image, including an unlinked npm predecessor.
-use super::{posix, LegacyBudget};
+use super::{posix, LegacyBudget, Unproved};
 use posix::Connection;
 use std::fs::File;
 use std::io::{IsTerminal, Read};
@@ -72,8 +72,24 @@ impl Parent {
     }
 }
 
-#[allow(clippy::too_many_lines)]
-pub(super) fn connect(root: &Path, budget: LegacyBudget) -> Result<Option<Connection>, String> {
+/// A parent whose procfs image name is a Hive updater running `update`.
+struct HiveParent {
+    child: Stat,
+    parent: Parent,
+    arguments: Vec<String>,
+    name: PathBuf,
+}
+
+/// A procfs failure before the image name is read proves no older Hive (`QueryFailed`); only a
+/// failure after it is an unproved Hive parent.
+pub(super) fn connect(root: &Path, budget: LegacyBudget) -> Result<Option<Connection>, Unproved> {
+    let Some(found) = hive_parent().map_err(|_| Unproved::QueryFailed)? else {
+        return Ok(None);
+    };
+    connect_hive(root, budget, found).map_err(|_| Unproved::HiveParent)
+}
+
+fn hive_parent() -> Result<Option<HiveParent>, String> {
     let child = stat(&bounded(Path::new("/proc/self/stat"), 8192)?)?;
     let directory =
         File::open(format!("/proc/{}", child.parent)).map_err(|_| "parent disappeared")?;
@@ -100,6 +116,26 @@ pub(super) fn connect(root: &Path, budget: LegacyBudget) -> Result<Option<Connec
     if name.file_name().and_then(|n| n.to_str()) != Some("hive") {
         return Ok(None);
     }
+    Ok(Some(HiveParent {
+        child,
+        parent,
+        arguments,
+        name: name.to_path_buf(),
+    }))
+}
+
+fn connect_hive(
+    root: &Path,
+    budget: LegacyBudget,
+    found: HiveParent,
+) -> Result<Option<Connection>, String> {
+    let HiveParent {
+        child,
+        parent,
+        arguments,
+        name,
+    } = found;
+    let name = name.as_path();
     let metadata = parent
         .directory
         .metadata()

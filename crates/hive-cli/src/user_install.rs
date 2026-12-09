@@ -1525,28 +1525,35 @@ fn execute_command(
             .iter()
             .map(|host| host.as_str().to_owned())
             .collect();
-        match crate::update_bridge::maybe_setup(&command.user_root, &hosts) {
-            Ok(Some(mut result)) => {
-                result.action = action_name(operation, command.mode);
-                return result;
-            }
-            Ok(None) => {}
-            Err(message) => {
-                return ActionResult {
-                    schema_version: 1,
-                    action: action_name(operation, command.mode),
-                    status: "needs-input",
-                    exit_code: 2,
-                    code: "hive.update-input-pending",
-                    message,
-                    changed_paths: Vec::new(),
-                    evidence: Vec::new(),
-                    next_action: Some(crate::update_bridge::resume_command(&command.user_root)),
-                    data: Some(json!({"settings_preserved":true,"legacy_interaction":"pending"})),
-                }
-            }
+        let bridge = crate::update_bridge::maybe_setup(&command.user_root, &hosts);
+        if let Some(mut result) = bridge.result {
+            result.action = action_name(operation, command.mode);
+            report_parent_check(&mut result, bridge.parent_check);
+            return result;
         }
+        let mut result = finish_command(operation, command, runner);
+        report_parent_check(&mut result, bridge.parent_check);
+        return result;
     }
+    finish_command(operation, command, runner)
+}
+
+/// Names how the older-updater parent check ended; no field when no check ran.
+fn report_parent_check(result: &mut ActionResult, parent_check: Option<&'static str>) {
+    let Some(parent_check) = parent_check else {
+        return;
+    };
+    let data = result.data.get_or_insert_with(|| json!({}));
+    if let Some(data) = data.as_object_mut() {
+        data.insert("parent_check".into(), json!(parent_check));
+    }
+}
+
+fn finish_command(
+    operation: UserOperation,
+    command: &UserCommandArguments,
+    runner: &impl CommandRunner,
+) -> ActionResult {
     let mut result = execute_hosts(operation, command, runner);
     if result.exit_code == 0
         && operation == UserOperation::Update
