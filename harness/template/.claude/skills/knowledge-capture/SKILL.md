@@ -40,7 +40,7 @@ only after a new request receives fresh allowed usage; never write during the ha
    The selected host's user-level guidance applies in every folder immediately after Hive
    installation. Project setup, a Hive harness, a project marker, or an attached collection is not
    a prerequisite. Never skip this gate only because the current project is unregistered. Store a
-   safe user-global fact at `user-root`; keep ambiguous project-specific scope fail-closed.
+   safe user-global fact with `--scope global`; keep ambiguous project-specific scope fail-closed.
 2. If the target contains `hive-source.json`, use `hive source-wiki` for the material
    source-task fact. Never use consumer knowledge paths in the source workspace.
 3. For consumer knowledge, reject secret, credential, confidential, ephemeral, ambiguous,
@@ -80,36 +80,56 @@ only after a new request receives fresh allowed usage; never write during the ha
    user-statement route:
 
    ```text
-   hive knowledge remember --user-root <user-root> --user-statement <normalized-fact> --claim-key <stable-key> --kind <preference|workflow|decision|convention|project-profile> --subject <area/topic> --output json
+   hive knowledge remember --user-root <user-root> --scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key> --kind <preference|workflow|decision|convention|project-profile> --subject <area/topic> --output json
    ```
 
-   For two to eight `user-root` facts, write a temporary batch file outside the project and
-   run one batch. Every fact keeps its own `claim_key`; one rejected fact writes none of them.
+   For two to eight facts, write a temporary batch file outside the project and run one
+   batch. Every fact keeps its own `claim_key`; one rejected fact writes none of them.
    On rejection, drop or correct only the named fact and retry the batch once. Delete the
    temporary file after the command, whatever its result:
 
    ```text
-   {"schema_version":1,"facts":[{"normalized_fact":"<fact>","claim_key":"<stable-key>","kind":"preference","subject":"<area/topic>"}]}
+   {"schema_version":1,"facts":[{"normalized_fact":"<fact>","claim_key":"<stable-key>","kind":"preference","subject":"<area/topic>","scope":"global"}]}
    hive knowledge remember --user-root <user-root> --batch <facts.json> --output json
    ```
 
-   For a reviewed artifact or another supported scope, use:
+   For a reviewed artifact, use the request's own collection with the matching scope:
 
    ```text
-   hive knowledge remember --user-root <user-root> --request <request.json> --output json
+   hive knowledge remember --user-root <user-root> --request <request.json> --scope <global|project|both> --output json
    ```
 
-   A fact that belongs to one project only adds `--scope project --target <project-root>`
-   (batch: `"scope": "project"` per fact plus `--target`). Hive stores it in that project's
-   knowledge, visible only there; the first such record registers a Hive project that is not
-   listed yet. `--scope both` (batch `"scope": "both"`) stores it in the project and makes it
-   visible globally too. One batch may mix `user-root`, `project` and `both` facts. Where no
-   project store exists, Hive records nothing and returns `blocked` for the whole call:
-   `hive.knowledge-needs-directive` in a Hive source workspace (add the fact as a rule in that
-   repository's directives) or `hive.knowledge-no-project-store` in a folder without `.hive/`
-   (set the project up, or record a user-wide fact with `--scope user-root`). The Apollon notice
-   lists each blocked fact under its heading. Never drop `--scope project` to get a project fact
-   into global knowledge.
+   Every write names where each fact goes. Without it Hive records nothing and returns
+   `blocked` with `hive.knowledge-scope-required`, listing the facts that wait for a scope.
+   The three choices match the Apollon notice headings:
+   - `global` (alias `user-root`): global Hive knowledge, found from every folder.
+   - `project`: this project only. Add `--target <project-root>` for the current project, or
+     `--project <name>` (batch: `"project"` per fact) for another project in the catalog
+     (`hive project list`). A folder without `.hive/` works too once it is registered with
+     `hive project register --target <folder>`.
+   - `both`: stored in the project and found globally too.
+
+   Before the write, give each fact a recommended scope and ask one choice question for the
+   whole batch, recommendation first: "all as recommended", plus a change for any one fact.
+   Do not ask when the user already said where, such as "a rule for this project only". In an
+   autonomous run that ends without an answer, hold the write and list it in the final
+   questions; never fall back to `global` on your own. One batch may mix scopes. The first
+   project record registers a Hive project that is not listed yet. A scope-required block and
+   its one decided retry count as the turn's write.
+
+   Hive also records nothing and returns `blocked` for the whole call in these cases. The
+   Apollon notice lists each blocked fact under its heading.
+   - No project store: `hive.knowledge-needs-directive` in a Hive source workspace (add the
+     fact as a rule in that repository's directives) or `hive.knowledge-no-project-store` in a
+     folder without `.hive/` (set the project up, register it, or use `--scope global` for a
+     user-wide fact).
+   - A `--project` name that finds no single project: `hive.knowledge-project-unknown`
+     (register the folder) or `hive.knowledge-project-ambiguous` (ask which listed project is
+     meant and retry with its `collection_id`).
+   - No project catalog: `hive.knowledge-project-catalog-unavailable` when the Markdown global
+     Wiki is off or uses the Notion backend. The result says how to turn the Markdown Wiki on.
+
+   Never drop `--scope project` to get a project fact into global knowledge.
 
 6. Require a schema-valid canonical Markdown and derived-index receipt before the final response.
    After a successful write, route lint by target class. A valid `hive-source.json` selects `hive

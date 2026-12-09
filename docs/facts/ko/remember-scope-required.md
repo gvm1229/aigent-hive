@@ -7,7 +7,7 @@ counterpart: ../en/remember-scope-required.md
 title: "remember 범위 필수"
 summary: "모든 remember는 global·project·both 중 하나를 지정하고 --project로 목록 프로젝트를 지정."
 tags: [knowledge, notice, policy]
-aliases: ["remember --scope 필수", "remember --project"]
+aliases: ["remember --project", "remember --scope 필수"]
 sources:
   - "repo:crates/hive-cli/src/knowledge/named_project.rs#sha256:b541e0de35f2a7c92245d3fb14e08b754691e58269071cc678a4b65fc01655b9"
   - "repo:crates/hive-cli/src/knowledge/remember.rs#sha256:da7d906d996057306b963413be8cff3ab2987faf4c8ca75dca2917c1514ebe98"

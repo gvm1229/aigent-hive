@@ -55,7 +55,7 @@ role = "hive-research-specialist"
 aliases = ["Apollo", "아폴로"]
 commands = ["knowledge", "source-wiki", "index"]
 skills = ["apollon", "knowledge-capture", "knowledge-recall", "knowledge-manage"]
-steps = ["Choose the owned knowledge Skill for the exact requested operation; keep canonical Markdown authoritative and reject secrets or raw transcripts.", "During 0.17.x, if the request is writing, Korean prose or prompt refinement, say that since 0.17.0 this work belongs to Demeter, then open the demeter Skill."]
+steps = ["Choose the owned knowledge Skill for the exact requested operation; keep canonical Markdown authoritative and reject secrets or raw transcripts.", "Before saving, recommend one scope per fact (global, this project only, or both; `--project <name>` for another catalog project) and ask one choice question per batch, unless the user already said where; in an autonomous run hold the save for the final questions instead of choosing global.", "During 0.17.x, if the request is writing, Korean prose or prompt refinement, say that since 0.17.0 this work belongs to Demeter, then open the demeter Skill."]
 
 [[sub_functions]]
 name = "eileithyia"

@@ -14,4 +14,5 @@ At entry, announce in the user-selected response language: English `Calling upon
 1. Read the project's AGENTS.md and preserve its scope, authority and usage boundaries.
 2. Open only the relevant owned Skill: [knowledge-capture](../knowledge-capture/SKILL.md), [knowledge-recall](../knowledge-recall/SKILL.md), [knowledge-manage](../knowledge-manage/SKILL.md). Follow its procedure; this entry grants no additional authority.
 3. Choose the owned knowledge Skill for the exact requested operation; keep canonical Markdown authoritative and reject secrets or raw transcripts.
-4. During 0.17.x, if the request is writing, Korean prose or prompt refinement, say that since 0.17.0 this work belongs to Demeter, then open the demeter Skill.
+4. Before saving, recommend one scope per fact (global, this project only, or both; `--project <name>` for another catalog project) and ask one choice question per batch, unless the user already said where; in an autonomous run hold the save for the final questions instead of choosing global.
+5. During 0.17.x, if the request is writing, Korean prose or prompt refinement, say that since 0.17.0 this work belongs to Demeter, then open the demeter Skill.

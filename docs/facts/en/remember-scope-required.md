@@ -7,7 +7,7 @@ counterpart: ../ko/remember-scope-required.md
 title: "Remember needs a scope"
 summary: "Every remember names global, project or both; --project names a catalog project."
 tags: [knowledge, notice, policy]
-aliases: ["remember --scope required", "remember --project"]
+aliases: ["remember --project", "remember --scope required"]
 sources:
   - "repo:crates/hive-cli/src/knowledge/named_project.rs#sha256:b541e0de35f2a7c92245d3fb14e08b754691e58269071cc678a4b65fc01655b9"
   - "repo:crates/hive-cli/src/knowledge/remember.rs#sha256:da7d906d996057306b963413be8cff3ab2987faf4c8ca75dca2917c1514ebe98"
