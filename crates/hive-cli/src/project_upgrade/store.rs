@@ -40,6 +40,23 @@ fn lf(path: &str, bytes: Option<&[u8]>) -> Option<Vec<u8>> {
     bytes.map(|bytes| project_store::record_line_ends(Path::new(path), bytes.to_vec()))
 }
 
+/// Whether a file Hive is about to rewrite was checked out with CRLF line ends.
+fn crlf(bytes: Option<&[u8]>) -> bool {
+    bytes.is_some_and(|bytes| bytes.windows(2).any(|pair| pair == b"\r\n"))
+}
+
+/// Hive renders its records with LF; a CRLF checkout gets CRLF back, so rewriting a file (or a
+/// setup that fails after its settings were unfolded) never changes only its line ends.
+fn line_ends(text: &str, crlf: bool) -> Vec<u8> {
+    if crlf {
+        text.replace("\r\n", "\n")
+            .replace('\n', "\r\n")
+            .into_bytes()
+    } else {
+        text.as_bytes().to_vec()
+    }
+}
+
 fn snapshot(dir: &Dir) -> Result<Snapshot, UpdateError> {
     let files = STORED
         .iter()
@@ -304,13 +321,18 @@ pub(super) fn unfold(dir: &Dir) -> Result<Option<Snapshot>, UpdateError> {
         for (path, content) in &stored {
             write_file(dir, path, content.as_bytes())?;
         }
-        if let Some(bytes) = snapshot.settings.as_deref() {
-            let rewritten = replace_region(&text(bytes, SETTINGS_PATH)?, &Contents::new())?;
-            write_file(dir, SETTINGS_PATH, rewritten.as_bytes())?;
+        if let Some(bytes) = lf(SETTINGS_PATH, snapshot.settings.as_deref()) {
+            let rewritten = replace_region(&text(&bytes, SETTINGS_PATH)?, &Contents::new())?;
+            let crlf = crlf(snapshot.settings.as_deref());
+            write_file(dir, SETTINGS_PATH, &line_ends(&rewritten, crlf))?;
         }
-        if let Some(bytes) = snapshot.lock.as_deref() {
-            let head = lock_without_stored(&text(bytes, LOCK_PATH)?)?;
-            write_file(dir, LOCK_PATH, head.as_bytes())?;
+        if let Some(bytes) = lf(LOCK_PATH, snapshot.lock.as_deref()) {
+            let head = lock_without_stored(&text(&bytes, LOCK_PATH)?)?;
+            write_file(
+                dir,
+                LOCK_PATH,
+                &line_ends(&head, crlf(snapshot.lock.as_deref())),
+            )?;
         }
         Ok(())
     })?;
@@ -478,8 +500,13 @@ pub(super) fn record(dir: &Dir, range: Range) -> Result<Recorded, UpdateError> {
         });
     }
     guarded(dir, &snapshot, || {
-        write_file(dir, SETTINGS_PATH, settings.as_bytes())?;
-        write_file(dir, LOCK_PATH, lock.as_bytes())?;
+        let settings_crlf = crlf(snapshot.settings.as_deref());
+        write_file(dir, SETTINGS_PATH, &line_ends(&settings, settings_crlf))?;
+        write_file(
+            dir,
+            LOCK_PATH,
+            &line_ends(&lock, crlf(snapshot.lock.as_deref())),
+        )?;
         // Prove the new homes hold every byte before any old file goes away.
         for entry in STORED {
             let wanted = settings_contents

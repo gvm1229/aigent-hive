@@ -128,12 +128,14 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage, family: &str) -
         return declined(value, language);
     }
     if failed {
-        return with_roster_notices(
-            failure(value, language, &ko, family),
-            value,
-            language,
-            family,
-        );
+        let failure = failure(value, language, &ko, family);
+        // A blocked remember that still lists its facts (no project store) keeps its notice,
+        // as the JSON output does; other failures carry no `items` and render no notice.
+        let failure = match crate::notice::render(value, language) {
+            Some(notice) => format!("{notice}\n\n{failure}"),
+            None => failure,
+        };
+        return with_roster_notices(failure, value, language, family);
     }
     if action == "SetUsageThreshold" {
         if let Some(text) = threshold_message(data, language) {

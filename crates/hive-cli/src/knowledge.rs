@@ -7944,6 +7944,33 @@ mod tests {
     }
 
     #[test]
+    fn a_hive_folder_without_its_project_file_has_no_project_store() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        let claims = root.join(".hive/knowledge/Claims");
+        // A `.hive/` without the project file `.hive/config/harness.toml` is no project
+        // either: the same blocked notice, not the first-record registration refusal.
+        let bare = temp_root();
+        fs::create_dir(bare.path().join(".hive")).expect("bare .hive");
+        let bare_target = bare.path().to_str().expect("UTF-8 fixture");
+        let bare_result = run_remember(&statement(
+            root,
+            "The design files live in Figma.",
+            "design-files",
+            "design/files",
+            &["--scope", "both", "--target", bare_target],
+        ))
+        .expect("bare .hive folder is a blocked result, not an error");
+        assert_eq!(bare_result.status, "blocked");
+        assert_eq!(bare_result.code, "hive.knowledge-no-project-store");
+        assert!(ko_notice(&bare_result).contains("프로젝트 저장소 없음 (기록 안 함)"));
+        assert!(!claims.exists());
+        assert!(!bare.path().join(".hive/config").exists());
+    }
+
+    #[test]
     fn project_facts_without_a_project_store_are_blocked_and_listed() {
         let user = temp_root();
         write_user_setup(user.path(), true);

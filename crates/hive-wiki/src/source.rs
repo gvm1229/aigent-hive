@@ -1038,6 +1038,32 @@ fn validate_citations(
     }
 }
 
+/// Suffixes `.gitattributes` checks out with CRLF (`text eol=crlf`) while Git stores LF.
+const CRLF_CHECKOUT_SUFFIXES: [&str; 3] = [".bat", ".cmd", ".ps1"];
+
+/// SHA-256 of a repository file, independent of the checkout's line endings.
+///
+/// Matches `scripts/plan_state.py::repository_digest`: a file checked out with CRLF is hashed
+/// with CRLF read as LF (the stored Git blob content); every other file is hashed byte for byte.
+fn repository_digest(bytes: &[u8], relative: &Path) -> String {
+    let name = relative.to_string_lossy().to_ascii_lowercase();
+    if CRLF_CHECKOUT_SUFFIXES
+        .iter()
+        .any(|suffix| name.ends_with(suffix))
+    {
+        let mut normalized = Vec::with_capacity(bytes.len());
+        let mut iter = bytes.iter().peekable();
+        while let Some(&byte) = iter.next() {
+            if byte == b'\r' && iter.peek() == Some(&&b'\n') {
+                continue;
+            }
+            normalized.push(byte);
+        }
+        return sha256_digest(&normalized);
+    }
+    sha256_digest(bytes)
+}
+
 fn validate_source(root: &SourceRoot, locator: &str) -> Result<(), WikiError> {
     let (relative, expected) = parse_source_locator(locator)?;
     if is_secret_candidate_path(&relative) {
@@ -1048,7 +1074,7 @@ fn validate_source(root: &SourceRoot, locator: &str) -> Result<(), WikiError> {
     }
     let (parent, name) = capability_parent(&root.dir, &relative, false)?;
     let bytes = read_capability_file(&parent, &name, &relative.to_string_lossy())?;
-    let actual = sha256_digest(&bytes);
+    let actual = repository_digest(&bytes, &relative);
     if actual.strip_prefix("sha256:") != Some(expected) {
         return Err(WikiError::Verification(format!(
             "repository source digest mismatch for {}",
@@ -2232,6 +2258,16 @@ mod tests {
         write_pair(digest_only.path(), "architecture", &[]);
         fs::write(digest_only.path().join("docs/source.md"), b"changed\n").expect("mutate source");
         assert!(rebuild_index(digest_only.path()).is_ok());
+    }
+
+    #[test]
+    fn crlf_checkout_files_share_one_digest_with_their_lf_form() {
+        let lf = repository_digest(b"a\nb\n", Path::new("scripts/install.ps1"));
+        let crlf = repository_digest(b"a\r\nb\r\n", Path::new("scripts/INSTALL.PS1"));
+        assert_eq!(lf, crlf);
+        assert_eq!(lf, sha256_digest(b"a\nb\n"));
+        let markdown = repository_digest(b"a\r\nb\r\n", Path::new("docs/source.md"));
+        assert_eq!(markdown, sha256_digest(b"a\r\nb\r\n"));
     }
 
     #[test]

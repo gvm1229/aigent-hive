@@ -442,6 +442,75 @@ mod tests {
         assert!(text.contains(".hive-lanes"), "{text}");
     }
 
+    /// A clean, unmerged lane whose last commit is older than the 7-day retention and whose
+    /// upstream branch is gone loses its folder; its branch stays because it is not merged.
+    /// The same lane with a recent commit stays whole.
+    #[test]
+    fn an_expired_lane_with_its_upstream_gone_loses_its_folder_and_keeps_its_branch() {
+        let temporary = tempfile::tempdir().unwrap();
+        if crate::knowledge_scan::resolve_git(temporary.path()).is_none() {
+            eprintln!("skipped: git is not on PATH");
+            return;
+        }
+        let root = temporary.path().join("repo");
+        fs::create_dir_all(&root).unwrap();
+        git(&root, &["init", "-q", "-b", "main"]);
+        commit(&root, "base.txt");
+        let remote = temporary.path().join("remote.git");
+        // The remote needs no repository: an upstream is gone when its tracking ref is missing.
+        git(
+            &root,
+            &["remote", "add", "origin", remote.to_str().unwrap()],
+        );
+        let old = lane(&root, ".hive-lanes/f", "hive/lane-f");
+        fs::write(old.join("f.txt"), b"f").unwrap();
+        git(&old, &["add", "f.txt"]);
+        let ten_days_ago = format!("{} +0000", unix(SystemTime::now()) - 10 * DAY);
+        let output = crate::user_install::git_command()
+            .arg("-C")
+            .arg(&old)
+            .args(["commit", "-q", "-m", "f.txt"])
+            .env("GIT_AUTHOR_DATE", &ten_days_ago)
+            .env("GIT_COMMITTER_DATE", &ten_days_ago)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let recent = lane(&root, ".hive-lanes/g", "hive/lane-g");
+        commit(&recent, "g.txt");
+        // Each branch tracks an upstream branch that no longer exists on the remote.
+        for branch in ["hive/lane-f", "hive/lane-g"] {
+            git(
+                &root,
+                &["config", &format!("branch.{branch}.remote"), "origin"],
+            );
+            git(
+                &root,
+                &[
+                    "config",
+                    &format!("branch.{branch}.merge"),
+                    &format!("refs/heads/{branch}"),
+                ],
+            );
+        }
+
+        let roots = Roots {
+            hive: vec![root.clone()],
+            prefix: None,
+            temp: None,
+        };
+        let report = run(&roots, SystemTime::now(), true, 100);
+        assert_eq!(report.errors, Vec::<String>::new());
+        assert!(!old.exists(), "{}", old.display());
+        assert!(report
+            .removed
+            .iter()
+            .any(|path| canonical(Path::new(path)) == canonical(&old)));
+        assert!(exists(&root, "refs/heads/hive/lane-f"));
+        assert_eq!(report.branches, Vec::<serde_json::Value>::new());
+        assert!(recent.exists());
+        assert!(exists(&root, "refs/heads/hive/lane-g"));
+    }
+
     #[test]
     fn a_folder_without_git_is_left_alone() {
         let temporary = tempfile::tempdir().unwrap();

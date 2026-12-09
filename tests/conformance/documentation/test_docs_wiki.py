@@ -11,6 +11,8 @@ from pathlib import Path
 
 import yaml
 
+from scripts.plan_state import repository_digest
+
 
 ROOT = Path(__file__).resolve().parents[3]
 DOCS = ROOT / "docs"
@@ -152,8 +154,9 @@ class DocsWikiConformance(unittest.TestCase):
                     self.assertIsNotNone(match, source)
                     source_path = ROOT / match.group(1)
                     self.assertTrue(source_path.is_file(), source)
+                    # CRLF checkouts (`*.ps1 eol=crlf`) give the same digest as LF ones.
                     self.assertEqual(
-                        hashlib.sha256(source_path.read_bytes()).hexdigest(),
+                        repository_digest(source_path.read_bytes(), match.group(1)),
                         match.group(2),
                     )
                 pages[(language, slug)] = (frontmatter, body)

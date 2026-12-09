@@ -21,6 +21,7 @@ REQUIRED = {
         "never promotes source-private claims",
         "never fails `hive update`",
         "keeps knowledge and saved preferences",
+        "falls back to user-root and\n  shared knowledge",
     ),
     ROOT / ".agents/directives/02-architecture.md": ("(references/product-rules.md)",),
     ROOT / "docs/architecture/subfunction-ownership.md": (
