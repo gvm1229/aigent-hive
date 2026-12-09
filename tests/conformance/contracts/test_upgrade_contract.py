@@ -635,31 +635,50 @@ class ScopedRememberAfterUpdate(Phase1CliTestCase):
     def invoke(self, *arguments: str, environment: dict[str, str] | None = None):
         return self.lifecycle.invoke(self, *arguments, environment=environment)
 
+    def released_guidance(self, version: str) -> dict[str, bytes]:
+        """The exact guidance files a released binary wrote, wrapped in user text."""
+        folder = REPOSITORY_ROOT / "tests/fixtures/managed-blocks"
+        return {".claude/CLAUDE.md": (folder / f"{version}-claude.md").read_bytes(),
+                ".codex/AGENTS.md": (folder / f"{version}-codex.md").read_bytes()}
+
     def test_managed_blocks_and_skills_name_a_scope_after_the_update(self) -> None:
         structure = load_script("update-matrix/structure.py")
-        user_root = self.work_root / "user-scoped"
-        foreign = {".claude/CLAUDE.md": "Existing Claude bytes\n", ".codex/AGENTS.md": "Existing Codex bytes\n"}
-        for relative, content in foreign.items():
-            path = user_root / relative
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(content, encoding="utf-8")
+        start, end = b"<!-- AIGENT-HIVE:USER:START -->", b"<!-- AIGENT-HIVE:USER:END -->\n"
+        for version in ("0.16.1", "0.17.0-test.14"):
+            user_root = self.work_root / f"user-scoped-{version}"
+            released = self.released_guidance(version)
+            for relative, content in released.items():
+                self.assertTrue(structure.unscoped_remember_commands(content.decode("utf-8")), relative)
+                path = user_root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(content)
+            self.update_released(user_root)
+            for relative, content in released.items():
+                text = (user_root / relative).read_bytes()
+                prefix, suffix = content[:content.index(start)], content[content.index(end) + len(end):]
+                self.assertTrue(text.startswith(prefix) and text.endswith(suffix), f"{version} {relative}")
+                block = structure.BLOCK.findall(text.decode("utf-8"))
+                self.assertEqual(len(block), 1, relative)
+                self.assertIn("hive knowledge remember --user-root <user-root> --scope <global|project|both>", block[0])
+                self.assertEqual(structure.unscoped_remember_commands(block[0]), [], relative)
+                self.assertEqual(len(text), len(prefix) + len(start) + len(block[0].encode("utf-8")) + len(end)
+                                 + len(suffix), f"{version} {relative}")
+        self.check_skills_and_stale_block(structure, self.work_root / "user-scoped-0.17.0-test.14")
+
+    def update_released(self, user_root: Path) -> None:
+        """Install, then run the user setup twice: the setup, then the same rewrite an update runs."""
         environment = {"HIVE_TEST_USER_ROOT": str(user_root)}
         for host in ("codex", "claude"):
             installed, result = self.invoke("install", "--scope", "user", "--host", host,
                                             "--user-root", str(user_root), "--apply", environment=environment)
             self.assertEqual(installed.returncode, 0, installed.stderr)
-        answers = self.lifecycle.write_user_setup_answers(self, "scoped-user-setup", hosts=["codex", "claude"])
-        for _ in range(2):  # the setup, then the same rewrite again as an update runs it
+        answers = self.lifecycle.write_user_setup_answers(self, f"setup-{user_root.name}", hosts=["codex", "claude"])
+        for _ in range(2):
             applied, result = self.invoke("setup", "--scope", "user", "--answers", str(answers),
                                           "--user-root", str(user_root), "--apply", environment=environment)
             self.assertEqual(applied.returncode, 0, applied.stderr + json.dumps(result))
-        for relative, content in foreign.items():
-            text = (user_root / relative).read_text(encoding="utf-8")
-            self.assertTrue(text.startswith(content), relative)
-            block = structure.BLOCK.findall(text)
-            self.assertEqual(len(block), 1, relative)
-            self.assertIn("hive knowledge remember --user-root <user-root> --scope <global|project|both>", block[0])
-            self.assertEqual(structure.unscoped_remember_commands(block[0]), [], relative)
+
+    def check_skills_and_stale_block(self, structure, user_root: Path) -> None:
         skills = sorted((user_root / ".hive/marketplaces").glob("*/plugins/aigent-hive/skills/knowledge-capture/SKILL.md"))
         self.assertEqual(len(skills), 2)
         for skill in skills:

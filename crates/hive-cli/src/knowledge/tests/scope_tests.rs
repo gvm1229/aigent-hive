@@ -335,6 +335,65 @@ fn retrieve_project_adds_a_named_projects_private_knowledge() {
     assert_eq!(unknown.data.as_ref().expect("data")["searched"], false);
 }
 
+/// A named project's hit comes first, so a small `--top-k` and `--byte-budget` trim the
+/// ordinary results and never the project the user asked for, and the totals stay in budget.
+#[test]
+fn retrieve_project_keeps_the_named_hit_when_the_budget_is_small() {
+    let user = user_with_wiki();
+    let root = user.path();
+    for (index, fact) in [
+        "Cobalt template drafts live in the shared drafts folder.",
+        "Cobalt template colors follow the brand sheet.",
+        "Cobalt template reviews happen on Fridays.",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let stored = raw_remember(&statement(
+            root,
+            fact,
+            &format!("cobalt-{index}"),
+            "misc/cobalt",
+            &["--scope", "global"],
+        ));
+        assert_eq!(stored.status, "success", "{:?}", stored.data);
+    }
+    let parent = temp_root();
+    registered_project(root, parent.path(), "ledger", "Ledger cobalt template.");
+    let elsewhere = temp_root();
+    let plain = retrieve(root, elsewhere.path(), "cobalt template", &[]);
+    assert!(hit_texts(&plain).len() >= 3, "{:?}", plain.data);
+    let arguments = strings(&[
+        "--user-root",
+        &root.to_string_lossy(),
+        "--target",
+        &elsewhere.path().to_string_lossy(),
+        "--query",
+        "cobalt template",
+        "--top-k",
+        "2",
+        "--byte-budget",
+        "40",
+        "--project",
+        "ledger",
+        "--output",
+        "json",
+    ]);
+    let named = run_retrieve(&arguments).expect("retrieve result");
+    let data = named.data.as_ref().expect("data");
+    let texts = hit_texts(&named);
+    assert_eq!(
+        texts.first().map(String::as_str),
+        Some("Ledger cobalt template.")
+    );
+    assert!(texts.len() <= 2, "{texts:?}");
+    let bytes = texts.iter().map(String::len).sum::<usize>();
+    assert!(bytes <= 40, "{texts:?}");
+    assert_eq!(data["returned_bytes"], bytes);
+    assert_eq!(data["insufficient_budget"], true);
+    assert_eq!(data["projects"][0]["hits"], 1);
+}
+
 /// Without a catalog (Markdown Wiki off, or the Notion backend) `--project` is blocked with the
 /// reason and the way to turn the Markdown Wiki on, never an empty answer.
 #[test]

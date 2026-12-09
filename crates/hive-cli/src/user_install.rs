@@ -11379,6 +11379,90 @@ mod tests {
         }
     }
 
+    /// Released guidance files: the exact bytes the public 0.16.1 binary and the 0.17.0-test.14
+    /// test binary wrote, wrapped in user text (see tests/fixtures/managed-blocks/README.md).
+    const RELEASED_GUIDANCE: [(&str, UserHost, &[u8]); 4] = [
+        (
+            "0.16.1-claude",
+            UserHost::Claude,
+            include_bytes!("../../../tests/fixtures/managed-blocks/0.16.1-claude.md"),
+        ),
+        (
+            "0.16.1-codex",
+            UserHost::Codex,
+            include_bytes!("../../../tests/fixtures/managed-blocks/0.16.1-codex.md"),
+        ),
+        (
+            "0.17.0-test.14-claude",
+            UserHost::Claude,
+            include_bytes!("../../../tests/fixtures/managed-blocks/0.17.0-test.14-claude.md"),
+        ),
+        (
+            "0.17.0-test.14-codex",
+            UserHost::Codex,
+            include_bytes!("../../../tests/fixtures/managed-blocks/0.17.0-test.14-codex.md"),
+        ),
+    ];
+
+    /// `hive knowledge remember` commands that name no scope; a `--batch` file carries its own.
+    fn unscoped_remember_commands(text: &str) -> Vec<String> {
+        text.match_indices("hive knowledge remember")
+            .map(|(at, _)| {
+                let rest = &text[at..];
+                rest[..rest.find(['`', '\n']).unwrap_or(rest.len())].to_owned()
+            })
+            // Built at run time so the CLI option registry does not read them as install options.
+            .filter(|command| {
+                ["scope", "batch"]
+                    .iter()
+                    .all(|flag| !command.contains(&format!("--{flag}")))
+            })
+            .collect()
+    }
+
+    /// The old block and the bytes before and after it (the old block's own last newline is
+    /// part of the block, as `merge_user_marker` treats it).
+    fn split_released(name: &str, bytes: &[u8]) -> (usize, usize) {
+        let starts = find_all(bytes, USER_MARKER_START);
+        let ends = find_all(bytes, USER_MARKER_END);
+        assert_eq!((starts.len(), ends.len()), (1, 1), "{name}");
+        let end = ends[0] + USER_MARKER_END.len();
+        assert_eq!(bytes[end], b'\n', "{name}");
+        (starts[0], end + 1)
+    }
+
+    /// Cross-project PR-B: updating from the released guidance adds `--scope` to every remember
+    /// command inside the block and keeps every byte outside it.
+    #[test]
+    fn released_guidance_gains_scoped_remember_and_keeps_outside_bytes() {
+        use crate::user_setup::InterfaceLanguage;
+        for (name, host, bytes) in RELEASED_GUIDANCE {
+            let (start, end) = split_released(name, bytes);
+            let old_block = std::str::from_utf8(&bytes[start..end]).expect("UTF-8");
+            assert!(old_block.contains("hive knowledge remember"), "{name}");
+            assert!(
+                !unscoped_remember_commands(old_block).is_empty(),
+                "{name} must start unscoped"
+            );
+            for language in [InterfaceLanguage::Ko, InterfaceLanguage::En] {
+                let block = render_user_guidance(host, Some(&operational_config(language)), false);
+                let merged = merge_user_marker(bytes, &block).expect("merge");
+                let expected = [&bytes[..start], block.as_slice(), &bytes[end..]].concat();
+                assert!(
+                    merged == expected,
+                    "{name} {language:?}: outside bytes changed"
+                );
+                let inside = std::str::from_utf8(&block).expect("UTF-8");
+                assert!(inside.contains("hive knowledge remember"), "{name}");
+                assert_eq!(
+                    unscoped_remember_commands(inside),
+                    Vec::<String>::new(),
+                    "{name}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn pending_global_feature_question_renders_a_setup_required_gate() {
         let guidance =

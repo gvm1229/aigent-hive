@@ -41,56 +41,94 @@ fn take_projects(arguments: &[String]) -> Result<(Vec<String>, Vec<String>), Wik
 /// How many projects one retrieve may name, so one lookup stays bounded.
 const MAX_NAMED_PROJECTS: usize = 5;
 
-/// Add each named project's hits after the scope's own hits: an explicitly named project
-/// includes its project-private knowledge, the same as `--scope collection:<id>`.
+/// Put each named project's hits before the scope's own hits, then keep the merged list inside
+/// the request's `top_k` and `byte_budget`: the user asked for those projects by name, so the
+/// budget trims the ordinary results first. An explicitly named project includes its
+/// project-private knowledge, the same as `--scope collection:<id>`.
 fn add_named_projects(
     result: &mut Value,
     projects: &[NamedProject],
     request: &RetrievalRequest,
     retrieve: impl Fn(&RetrievalRequest) -> Result<Value, WikiError>,
 ) -> Result<(), WikiError> {
-    let mut summary = Vec::with_capacity(projects.len());
-    for project in projects {
+    let mut seen = BTreeSet::new();
+    let mut merged: Vec<(Option<usize>, Value)> = Vec::new();
+    let mut truncated = result["insufficient_budget"] == true;
+    for (index, project) in projects.iter().enumerate() {
         let mut named = request.clone();
         named.scope = RetrievalScope::Collection(project.collection_id.clone());
         let found = retrieve(&named)?;
-        let known = result["hits"]
-            .as_array()
-            .map_or_else(BTreeSet::new, |hits| {
-                hits.iter()
-                    .filter_map(|hit| hit["chunk_id"].as_str().map(str::to_owned))
-                    .collect::<BTreeSet<_>>()
-            });
-        let new_hits = found["hits"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|hit| {
-                hit["chunk_id"]
-                    .as_str()
-                    .is_none_or(|id| !known.contains(id))
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        let added_bytes = new_hits
-            .iter()
-            .map(|hit| hit["text"].as_str().map_or(0, str::len))
-            .sum::<usize>();
-        summary.push(
-            json!({"name": project.name, "collection_id": project.collection_id,
-            "hits": new_hits.len()}),
-        );
-        if let Some(hits) = result["hits"].as_array_mut() {
-            hits.extend(new_hits);
-        }
-        let returned = result["returned_bytes"].as_u64().unwrap_or(0);
-        result["returned_bytes"] = json!(returned.saturating_add(added_bytes as u64));
-        if found["insufficient_budget"] == true {
-            result["insufficient_budget"] = json!(true);
+        truncated |= found["insufficient_budget"] == true;
+        for hit in found["hits"].as_array().into_iter().flatten() {
+            if remember_chunk(&mut seen, hit) {
+                merged.push((Some(index), hit.clone()));
+            }
         }
     }
+    let own = result["hits"].take();
+    for hit in own.as_array().into_iter().flatten() {
+        if remember_chunk(&mut seen, hit) {
+            merged.push((None, hit.clone()));
+        }
+    }
+    let (kept, used, trimmed) = fit_budget(merged, request.top_k, request.byte_budget);
+    let summary = projects
+        .iter()
+        .enumerate()
+        .map(|(index, project)| {
+            let hits = kept.iter().filter(|(from, _)| *from == Some(index)).count();
+            json!({"name": project.name, "collection_id": project.collection_id, "hits": hits})
+        })
+        .collect::<Vec<_>>();
+    result["hits"] = Value::Array(kept.into_iter().map(|(_, hit)| hit).collect());
+    result["returned_bytes"] = json!(used);
+    result["insufficient_budget"] = json!(truncated || trimmed);
     result["projects"] = Value::Array(summary);
     Ok(())
+}
+
+/// Record a hit's chunk ID; false when the same chunk was already taken.
+fn remember_chunk(seen: &mut BTreeSet<String>, hit: &Value) -> bool {
+    hit["chunk_id"]
+        .as_str()
+        .is_none_or(|id| seen.insert(id.to_owned()))
+}
+
+/// Keep hits in order until `top_k` hits or `byte_budget` text bytes are used, cutting the last
+/// hit's text on a UTF-8 boundary the way the index does. Returns the kept hits, the bytes
+/// used, and whether anything was left out or cut.
+fn fit_budget<T>(
+    hits: Vec<(T, Value)>,
+    top_k: usize,
+    byte_budget: usize,
+) -> (Vec<(T, Value)>, usize, bool) {
+    let total = hits.len();
+    let mut kept = Vec::with_capacity(total.min(top_k));
+    let mut used = 0_usize;
+    for (tag, mut hit) in hits {
+        if kept.len() == top_k || used == byte_budget {
+            return (kept, used, true);
+        }
+        let text = hit["text"].as_str().unwrap_or_default();
+        let room = byte_budget - used;
+        if text.len() > room {
+            let mut end = room;
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            if end == 0 {
+                return (kept, used, true);
+            }
+            let cut = text[..end].to_owned();
+            used += cut.len();
+            hit["text"] = json!(cut);
+            kept.push((tag, hit));
+            return (kept, used, true);
+        }
+        used += text.len();
+        kept.push((tag, hit));
+    }
+    (kept, used, false)
 }
 
 #[allow(clippy::too_many_lines)]
