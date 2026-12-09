@@ -55,7 +55,7 @@ role = "hive-research-specialist"
 aliases = ["Apollo", "아폴로"]
 commands = ["knowledge", "source-wiki", "index"]
 skills = ["apollon", "knowledge-capture", "knowledge-recall", "knowledge-manage"]
-steps = ["Choose the owned knowledge Skill for the exact requested operation; keep canonical Markdown authoritative and reject secrets or raw transcripts.", "During 0.17.x, if the request is writing, Korean prose or prompt refinement, say that since 0.17.0 this work belongs to Demeter, then open the demeter Skill."]
+steps = ["Choose the owned knowledge Skill for the exact requested operation; keep canonical Markdown authoritative and reject secrets or raw transcripts.", "Before saving, recommend one scope per fact (global, this project only, or both; `--project <name>` for another catalog project) and ask one choice question per batch, unless the user already said where; in an autonomous run hold the save for the final questions instead of choosing global.", "During 0.17.x, if the request is writing, Korean prose or prompt refinement, say that since 0.17.0 this work belongs to Demeter, then open the demeter Skill."]
 
 [[sub_functions]]
 name = "eileithyia"
@@ -118,14 +118,14 @@ name = "hades"
 korean = "하데스"
 purpose_en = "cleanup"
 purpose_ko = "정리"
-summary_en = "Measures Hive storage and previews files that can be cleaned up."
-summary_ko = "Hive 저장 공간을 측정하고 정리할 파일을 미리 보여 줌"
+summary_en = "Cleans up temporary files Hive made on its own, measures Hive storage and previews what can be cleaned up."
+summary_ko = "Hive가 만든 임시 파일을 알아서 정리하고 저장 공간을 측정하며 정리할 파일을 미리 보여 줌"
 ownership_ko = "정리"
 role = "hive-routine-implementer"
 aliases = []
 commands = ["storage", "prune", "uninstall"]
 skills = ["hades"]
-steps = ["Inspect exact storage, prune or uninstall candidates through existing CLI previews. Apply removal only with the required exact authority; cleanup planning grants no deletion authority."]
+steps = ["Hive removes the temporary items it created on its own before ordinary commands and reports every removed path as a Hades notice; pass that notice on unchanged.", "Inspect exact storage, prune or uninstall candidates through existing CLI previews; `hive storage` lists cleanup items still waiting (in use, locked or inside a retention window) and why. Apply removal only with the required exact authority; cleanup planning grants no deletion authority."]
 
 [[sub_functions]]
 name = "aphrodite"

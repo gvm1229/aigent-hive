@@ -9,9 +9,9 @@ summary: "단일·여러 묶음의 입력·대상·검토 지문과 벡터 지�
 tags: [knowledge, portability]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/knowledge.rs#sha256:f5b5d655d1a78123551e7e686cef16ed3545871168d0cfdc51eb92f4f52e85fc"
+  - "repo:crates/hive-cli/src/knowledge.rs#sha256:41a7af0884ba60d9d9d985a7246dd9df3a69f502c18acc2c83eba2632c6773bb"
   - "repo:crates/hive-cli/src/knowledge_transfer.rs#sha256:d1a6df6babfbed54b46bb505889921a30fe86fd14fbd4cc0230d51bf7a99de92"
-  - "repo:crates/hive-wiki/src/bundle_store.rs#sha256:b1372edda7ae587922517840281da6cf63a6f4e2d6a3a072d02bc9714ee619af"
+  - "repo:crates/hive-wiki/src/bundle_store.rs#sha256:906d73dcabdc78963f6633d7767902296f4c39d8118a439a39d7bb243a2ce6a2"
   - "repo:docs/guides/knowledge-transfer.md#sha256:f0f48767f5fcb83450853ddf95d0c9f3f573b3c2fb3e0b626adb5af5ed742bf1"
   - "repo:harness/skills/knowledge-manage/references/transfer.md#sha256:67ae49affca4cbd70567fc92eb0f06f105be2ad1d728b1bfad5c783dfc82835f"
 links: [global-knowledge-bundle-transfer, knowledge-storage]

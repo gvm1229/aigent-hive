@@ -324,11 +324,36 @@ fn finding(
 
 /// Rule findings over Hive rule claims and instruction or memory lines.
 #[must_use]
-#[allow(clippy::too_many_lines)]
 pub fn rule_findings(
     claims: &[CanonicalClaim],
     lines: &[RuleLine],
     current_version: Option<&str>,
+) -> Vec<Finding> {
+    rule_findings_for(claims, lines, current_version, None)
+}
+
+/// Whether an instruction line is compared with a stored rule (cross-project PR-C rule rot).
+/// With `owner`, the collection whose project the instruction files belong to, the files are
+/// checked against global and shared rules and that project's own rules, never against another
+/// project's private rules. Host memory lines are the user's own and meet every rule.
+fn compared(line: &RuleLine, claim: &CanonicalClaim, owner: Option<&str>) -> bool {
+    line.origin == RuleOrigin::HostMemory
+        || owner.is_none_or(|owner| {
+            claim.collection_id == owner
+                || claim.collection_id == crate::collection::USER_ROOT_COLLECTION_ID
+                || claim.visibility == crate::rag::RagVisibility::Shared
+        })
+}
+
+/// [`rule_findings`] for instruction files owned by the `owner` collection's project: they are
+/// checked against that project's rules and global or shared ones (cross-project PR-C).
+#[must_use]
+#[allow(clippy::too_many_lines)]
+pub fn rule_findings_for(
+    claims: &[CanonicalClaim],
+    lines: &[RuleLine],
+    current_version: Option<&str>,
+    owner: Option<&str>,
 ) -> Vec<Finding> {
     // A version in a user's rule usually names their own project or another tool, so versions
     // are compared only against a version the caller names (S15 review 188-2).
@@ -407,7 +432,7 @@ pub fn rule_findings(
                 ));
             }
         }
-        for claim in &rules {
+        for claim in rules.iter().filter(|claim| compared(line, claim, owner)) {
             let actions = approval_conflict(&line.text, &claim.normalized_fact);
             if !actions.is_empty() {
                 findings.push(finding(
@@ -640,5 +665,53 @@ mod tests {
             );
         }
         assert_eq!(rule_findings(&[], &[], None).len(), 0);
+    }
+
+    fn rule_claim(collection: &str, visibility: &str) -> crate::rag::CanonicalClaim {
+        serde_json::from_value(serde_json::json!({
+            "claim_id": format!("claim-{collection}"), "claim_key": "publish", "collection_id": collection,
+            "locator": format!(".hive/knowledge/Claims/{collection}/claim-{collection}.md"),
+            "kind": "convention", "status": "user-stated", "visibility": visibility,
+            "normalized_fact": "Publication of numbered tests never needs maintainer approval.",
+            "provenance": {"source_kind": "user-statement", "summary": "s", "locator": "l",
+                "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"},
+            "revision": 1, "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        }))
+        .expect("claim")
+    }
+
+    /// Cross-project PR-C: a project's instruction files meet its own rules and global or shared
+    /// ones, never another project's private rules; host memory meets every rule.
+    #[test]
+    fn instruction_files_meet_only_their_projects_rules() {
+        use super::rule_findings_for;
+        let agents = rule_lines(
+            "AGENTS.md",
+            "- Publication always needs maintainer approval.\n",
+            &RuleOrigin::AlwaysRead,
+        );
+        let linked = |claim: crate::rag::CanonicalClaim, lines: &[super::RuleLine]| {
+            rule_findings_for(&[claim], lines, None, Some("project-a"))
+                .iter()
+                .filter(|finding| !finding.claim_ids.is_empty())
+                .count()
+        };
+        assert!(linked(rule_claim("project-a", "project-private"), &agents) > 0);
+        assert!(linked(rule_claim("user-root", "shared"), &agents) > 0);
+        assert!(linked(rule_claim("project-b", "shared"), &agents) > 0);
+        assert_eq!(
+            linked(rule_claim("project-b", "project-private"), &agents),
+            0
+        );
+        let memory = rule_lines(
+            "memory/a.md",
+            "- Publication always needs maintainer approval.\n",
+            &RuleOrigin::HostMemory,
+        );
+        assert!(linked(rule_claim("project-b", "project-private"), &memory) > 0);
+        assert_ne!(
+            rule_findings(&[rule_claim("project-b", "project-private")], &agents, None).len(),
+            0
+        );
     }
 }

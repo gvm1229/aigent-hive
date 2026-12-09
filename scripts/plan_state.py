@@ -85,6 +85,22 @@ def read(root: Path, relative: str, inputs: dict[Path, bytes], *, limit=MAX_PLAN
         raise PlanError(f"invalid UTF-8: {relative}") from error
 
 
+# Suffixes `.gitattributes` checks out with CRLF (`text eol=crlf`) while Git stores LF.
+CRLF_CHECKOUT_SUFFIXES = (".bat", ".cmd", ".ps1")
+
+
+def repository_digest(payload: bytes, relative: str = "") -> str:
+    """SHA-256 of a repository file, independent of the checkout's line endings.
+
+    A file `.gitattributes` checks out with CRLF is hashed with CRLF read as LF, so one commit
+    gives one digest on Windows and Linux (the digest of the stored Git blob content). Every
+    other file, binary ones included, is hashed byte for byte.
+    """
+    if relative.lower().endswith(CRLF_CHECKOUT_SUFFIXES):
+        payload = payload.replace(b"\r\n", b"\n")
+    return hashlib.sha256(payload).hexdigest()
+
+
 def field(text: str, name: str) -> str:
     values = re.findall(r"^> " + re.escape(name) + r":\s*`?([^`\r\n]+?)`?\s*$", text, re.M)
     if len(values) != 1:
@@ -99,7 +115,7 @@ def evidence_input(root: Path, locator: str, inputs: dict[Path, bytes]) -> None:
     if not match[1].endswith(".md"):
         raise PlanError("evidence reference must be Markdown")
     text = read(root, match[1], inputs, limit=1024 * 1024)
-    if hashlib.sha256(inputs[root / match[1]]).hexdigest() != match[2]:
+    if repository_digest(inputs[root / match[1]], match[1]) != match[2]:
         raise PlanError(f"stale evidence reference: {match[1]}")
     if match[1].startswith("tests/results/runs/"):
         report = re.search(r"```json\s*\n(.*?)\n```", text, re.S)

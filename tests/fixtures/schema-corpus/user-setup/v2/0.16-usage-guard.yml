@@ -1,0 +1,29 @@
+schema_version: 2
+interface_language: ko
+wiki:
+  language: ko
+profile:
+  contexts:
+  - non-developer
+persona:
+  id: balanced
+selected_hosts:
+- codex
+skills:
+  mode: all
+usage_guard:
+  enforcement_enabled: false
+  warnings_enabled: true
+  stop_remaining_percent: 20
+  codexbar_fallback_enabled: true
+  preflight:
+    threshold_enabled: false
+    reset_enabled: false
+    zero_quota_enabled: false
+    observation_failure: warn
+  midway:
+    enabled: false
+    threshold_enabled: false
+    reset_enabled: false
+    zero_quota_enabled: false
+    observation_failure: warn

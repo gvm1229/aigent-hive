@@ -171,6 +171,23 @@ impl Display for RenderError {
 
 impl Error for RenderError {}
 
+/// `current` has only CRLF line ends and is `expected` once both use LF: the same text a
+/// `core.autocrlf=true` checkout holds, and what `hive project upgrade` writes back for a CRLF
+/// file (OV170-081). `expected` may already hold CRLF lines kept from the user's file, such as
+/// a role body (OV170-091).
+fn is_crlf_copy(current: &[u8], expected: &[u8]) -> bool {
+    let mut saw_crlf = false;
+    for (index, byte) in current.iter().enumerate() {
+        if *byte == b'\n' {
+            if index == 0 || current[index - 1] != b'\r' {
+                return false;
+            }
+            saw_crlf = true;
+        }
+    }
+    saw_crlf && normalize_line_endings(current) == normalize_line_endings(expected)
+}
+
 /// Successful setup evidence returned to the CLI.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct SetupOutcome {
@@ -7522,7 +7539,7 @@ fn validate_installed_against(
         let matches_expected = if is_shared_marker_path(relative) {
             shared_marker_matches(relative, &current, expected).map_err(as_verification)?
         } else {
-            current == *expected
+            current == *expected || is_crlf_copy(&current, expected)
         };
         if !matches_expected && !local_preserved.contains(relative) {
             return Err(RenderError::Verification(format!(
@@ -8087,6 +8104,17 @@ fn io_internal(error: io::Error) -> RenderError {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_crlf_copy_of_managed_output_is_the_same_text() {
+        // OV170-091: `hive project upgrade` keeps CRLF for a CRLF file; setup validation agrees.
+        assert!(super::is_crlf_copy(b"a\r\nb\r\n", b"a\nb\n"));
+        assert!(!super::is_crlf_copy(b"a\r\nb\n", b"a\nb\n"));
+        assert!(!super::is_crlf_copy(b"a\r\nc\r\n", b"a\nb\n"));
+        // A role body kept with CRLF inside an LF frontmatter is still the same text.
+        assert!(super::is_crlf_copy(b"---\r\nx\r\n", b"---\nx\r\n"));
+        assert!(!super::is_crlf_copy(b"a\nb\n", b"a\nb\n"));
+    }
+
     #[test]
     fn frozen_answers_accept_schema_two_only_from_0_14_0() {
         assert!(super::historical_answers_schema_supported("0.13.1", 1));

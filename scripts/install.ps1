@@ -210,6 +210,24 @@ function Assert-ExistingDirectInstall {
     }
 }
 
+function Move-PendingReplacementRecord {
+    # A pending replacement whose retired image is still locked must not block a newer install
+    # (upgrade contract U1, OV170-088). The record is set aside unchanged; Hive removes the
+    # retired image it names later, once that image is unlocked and still matches.
+    param([Parameter(Mandatory = $true)][string]$SharePath)
+    $recordPath = [IO.Path]::Combine($SharePath, 'replacement-pending.json')
+    $recordItem = Get-Item -LiteralPath $recordPath -Force -ErrorAction SilentlyContinue
+    if ($null -eq $recordItem) { return }
+    if ($recordItem.PSIsContainer -or ($recordItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'pending replacement record is not a regular file'
+    }
+    $retiredPath = [IO.Path]::Combine($SharePath, 'replacement-retired')
+    # Creates the folder and refuses links in its chain.
+    Assert-SafeDirectoryChain -Path $retiredPath
+    $target = [IO.Path]::Combine($retiredPath, ([Guid]::NewGuid().ToString('N') + '.json'))
+    [IO.File]::Move($recordPath, $target)
+}
+
 function New-DirectReplacementRecord {
     param([string]$Destination,[string]$Backup,[string]$BeforeDigest,[string]$AfterDigest,[string]$Package,[string]$Identity)
     if ($Identity -notmatch '^sha256:[0-9a-f]{64}$') { throw 'direct replacement prefix identity is missing' }
@@ -221,7 +239,7 @@ function New-DirectReplacementRecord {
         throw 'retired image does not match the owned direct installation'
     }
     $recordPath = [IO.Path]::Combine($sharePath, 'replacement-pending.json')
-    if (Test-Path -LiteralPath $recordPath) { throw 'finish the previous replacement with hive update first' }
+    Move-PendingReplacementRecord -SharePath $sharePath
     $temporary = [IO.Path]::Combine($sharePath, ('.replacement-record-' + [Guid]::NewGuid().ToString('N')))
     $bytes = [Text.UTF8Encoding]::new($false).GetBytes((@{
         schema_version=1; prefix_identity=$Identity; backup_name=(Split-Path -Leaf $Backup)
@@ -401,9 +419,7 @@ function Publish-DirectInstall {
         $destination = [IO.Path]::Combine($binDirectory, 'hive.exe')
         $receiptPath = [IO.Path]::Combine($shareDirectory, 'install-receipt.json')
         $pendingReceiptPath = [IO.Path]::Combine($shareDirectory, 'install-receipt.pending.json')
-        if (Test-Path -LiteralPath ([IO.Path]::Combine($shareDirectory, 'replacement-pending.json'))) {
-            throw 'finish the previous replacement with hive update first'
-        }
+        Move-PendingReplacementRecord -SharePath $shareDirectory
         Repair-PendingDirectInstall -Destination $destination -ReceiptPath $receiptPath -PendingReceiptPath $pendingReceiptPath
         Assert-ExistingDirectInstall -Destination $destination -ReceiptPath $receiptPath
         $stagedBinary = [IO.Path]::Combine($binDirectory, ('.hive-install-' + [Guid]::NewGuid()))

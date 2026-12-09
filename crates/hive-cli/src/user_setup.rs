@@ -40,6 +40,25 @@ pub(crate) fn run_update_completion(arguments: &[String]) -> ExitCode {
     setup_engine::run_update_completion(arguments)
 }
 
+/// OV170-089 U2: finish an older user installation on the first command of this Hive.
+pub(crate) fn first_run_update(root: &Path) -> ActionResult {
+    setup_engine::first_run_update(root)
+}
+
+/// U3: whether a `user-feature-answers.yml` sample reads in this Hive.
+#[cfg(test)]
+pub(crate) fn reads_feature_answers(bytes: &[u8]) -> Result<u32, String> {
+    serde_yaml::from_slice::<UserFeatureAnswers>(bytes)
+        .map(|answers| answers.schema_version)
+        .map_err(|error| error.to_string())
+}
+
+/// U7: whether a historical `__complete-user-update` handoff still parses.
+#[cfg(test)]
+pub(crate) fn accepts_completion_handoff(arguments: &[String]) -> Result<(), String> {
+    setup_engine::accepts_completion_handoff(arguments)
+}
+
 pub(crate) fn run_project_setup(arguments: &[String]) -> ExitCode {
     setup_engine::run_project(arguments)
 }
@@ -52,15 +71,6 @@ pub(crate) fn execute_project_file(
 
 pub(crate) fn command_timeout(requested: std::time::Duration) -> std::time::Duration {
     setup_engine::command_timeout(requested)
-}
-
-pub(crate) fn resume_pending_update(
-    root: &Path,
-    interactive: bool,
-    confirmed_only: bool,
-) -> Result<Option<ActionResult>, String> {
-    setup_engine::resume_pending_update(root, interactive, confirmed_only)
-        .map_err(|error| error.message().to_owned())
 }
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -1350,6 +1360,9 @@ fn parse_progress(arguments: &[String]) -> Result<ProgressArguments, SetupError>
 
 fn execute_progress(arguments: ProgressArguments) -> Result<ActionResult, SetupError> {
     let store = arguments.store;
+    if matches!(arguments.action, ProgressAction::Clear) {
+        return clear_progress(&store);
+    }
     let snapshot = store.load()?;
     let result = match arguments.action {
         ProgressAction::Save { step, answers } => {
@@ -1384,15 +1397,7 @@ fn execute_progress(arguments: ProgressArguments) -> Result<ActionResult, SetupE
             Vec::new(),
             snapshot.progress.as_ref(),
         ),
-        ProgressAction::Clear => progress_result(
-            "ClearUserSetupProgress",
-            "success",
-            0,
-            "hive.user-setup-progress-cleared",
-            "setup progress cleared",
-            store.clear(&snapshot)?,
-            None,
-        ),
+        ProgressAction::Clear => unreachable!("clear never loads progress"),
     };
     let mut result = result;
     if store.binding.scope == hive_core::preferences::PreferenceScope::Project {
@@ -1417,6 +1422,50 @@ fn execute_progress(arguments: ProgressArguments) -> Result<ActionResult, SetupE
             .progress
             .as_ref()
             .is_none_or(|p| store.resume_ready(p)));
+        data["quarantined"] = json!(snapshot.quarantined);
+    }
+    if !snapshot.quarantined.is_empty() {
+        let fields: Vec<_> = snapshot
+            .quarantined
+            .iter()
+            .map(|item| format!("{} `{}`", item.path, item.field))
+            .collect();
+        result.message = format!(
+            "{}; damaged setup progress was set aside ({}) with a copy in {}",
+            result.message,
+            fields.join(", "),
+            snapshot.quarantined[0].backup
+        );
+    }
+    Ok(result)
+}
+
+/// Clear works on damaged progress: it backs up and removes the files without reading them
+/// as progress (upgrade contract U8).
+fn clear_progress(store: &progress_store::ProgressStore) -> Result<ActionResult, SetupError> {
+    let (backup, changed) = store.clear_unchecked()?;
+    let project = store.binding.scope == hive_core::preferences::PreferenceScope::Project;
+    let mut result = progress_result(
+        if project {
+            "ClearProjectSetupProgress"
+        } else {
+            "ClearUserSetupProgress"
+        },
+        "success",
+        0,
+        if project {
+            "hive.project-setup-progress-cleared"
+        } else {
+            "hive.user-setup-progress-cleared"
+        },
+        "setup progress cleared",
+        changed,
+        None,
+    );
+    if let Some(data) = result.data.as_mut() {
+        data["binding"] = json!(store.binding);
+        data["resume_ready"] = json!(true);
+        data["backup"] = json!(backup);
     }
     Ok(result)
 }
@@ -1631,6 +1680,7 @@ fn parse(arguments: &[String]) -> Result<Arguments, SetupError> {
     })
 }
 
+#[cfg(not(test))]
 fn resolve_user_root() -> Result<PathBuf, SetupError> {
     let value = if cfg!(windows) {
         env::var_os("USERPROFILE")
@@ -1639,6 +1689,13 @@ fn resolve_user_root() -> Result<PathBuf, SetupError> {
     }
     .ok_or_else(|| SetupError::Input("cannot resolve the user home directory".to_owned()))?;
     Ok(PathBuf::from(value))
+}
+
+/// Unit tests share the disposable user root, never the real user folder (OV170-091).
+#[cfg(test)]
+#[allow(clippy::unnecessary_wraps)] // same signature as the real lookup
+fn resolve_user_root() -> Result<PathBuf, SetupError> {
+    Ok(crate::user_install::unit_test_user_root())
 }
 
 #[cfg(test)]
@@ -1965,6 +2022,7 @@ fn execute_answers(
             if retired_legacy_review {
                 host_changed_paths.push(LEGACY_USER_SETUP_REVIEW_RELATIVE.to_owned());
             }
+            refresh_catalog_after_wiki_on(&arguments.user_root, existing.as_deref(), &config);
             if changed {
                 host_changed_paths.push(USER_SETUP_RELATIVE.to_owned());
             }
@@ -1987,6 +2045,30 @@ fn execute_answers(
             Ok(result)
         }
     }
+}
+
+fn markdown_wiki_on(wiki: &WikiPreferences) -> bool {
+    wiki.enabled && wiki.backend == WikiBackend::Markdown
+}
+
+/// The project catalog is skipped while the Markdown global Wiki is off
+/// (`project_catalog::catalog_available` explains why). When this setup turns it on, every
+/// project already in the project registry gets its catalog entry and card now instead of at
+/// its next project setup. Best effort: the catalog is derived and never fails the setup.
+/// Returns whether the catalog refresh ran.
+pub(crate) fn refresh_catalog_after_wiki_on(
+    user_root: &Path,
+    prior: Option<&[u8]>,
+    config: &UserSetupConfig,
+) -> bool {
+    let was_on = prior
+        .and_then(|bytes| parse_and_validate_installed_config(bytes).ok())
+        .is_some_and(|prior| markdown_wiki_on(&prior.wiki));
+    if was_on || !markdown_wiki_on(&config.wiki) {
+        return false;
+    }
+    let _ = crate::project_catalog::refresh_all(user_root);
+    true
 }
 
 /// A host CLI that never answers a read-only probe must not block the other hosts.
@@ -3982,7 +4064,7 @@ fn render_user_directive(config: &UserSetupConfig, resolved_skills: &[String]) -
         InterfaceLanguage::En => {
             let capture = if config.wiki.enabled {
                 "- Hive knowledge is the memory: write every fact you would otherwise keep in the host's own memory (auto-memory, memory files, saved memories) as Hive Markdown knowledge instead, and never keep a second copy in host memory. Record it in the current project's Hive knowledge when the project uses Hive; use the global user-root knowledge only when the fact applies beyond one project. When no Hive knowledge destination fits (a project-specific fact in a folder without Hive), say so and suggest `hive setup --target <project folder>`; only then may host memory keep it.
-- Recording is off by default. Before the final response, record a fact only when every condition holds: the user stated it or a completed, verified outcome showed it; it will help a later task; the repository, its documents and the instructions do not already say it; it is not a one-time instruction (today only, this time) or an opinion about one item; and the never-record rule below allows it. This user-level gate applies immediately after installation in every selected-host folder; project setup, a Hive harness, a project marker, or an attached collection is not required. Resolve `user-root|current-project|named-project` scope explicitly; an unregistered repository's user-global fact stays at `user-root`, and ambiguous project-specific scope fails closed.\n- Before recording, check the stored facts on the same subject: the turn-start retrieve is enough when it covered the subject; otherwise run `hive knowledge subjects list --user-root <user-root> --output json` or one `hive knowledge retrieve` with the subject and key words, and read the `subjects` advice in the write result. When a stored fact changed, record the new fact again under the same claim key: Hive replaces the old fact and shows old fact → new fact. Never create a new key (such as `-v2`) to avoid a replacement. An omitted `--kind` keeps the stored kind; a verified, observed or scanned fact changes only through a strict `--request` with `supersedes`. When the user asks to forget a fact, record its replacement under the same claim key if there is one; otherwise retire it only after the user approves: a `deprecate` decision in a `hive knowledge optimize apply` review file, then `adopt` the draft. Never edit or delete claim files directly, and never record that a fact was forgotten. Record a correction only for the mistake it corrects; never widen it into a broad permanent ban.\n- For an explicit safe user-root statement, split it into atomic facts with one condition each and give every fact one subject of one or two lowercase English levels, such as `design/visual-style`; facts that answer the same later question share a subject, and an existing subject from `hive knowledge subjects list --user-root <user-root> --output json` is reused. A lasting preference or rule (from now on, always, never, remember) that meets these conditions is always recorded before the final response; off by default never means skipping an explicit request. Run `hive knowledge remember --user-root <user-root> --user-statement <normalized-fact> --claim-key <stable-key> --kind <preference|workflow|decision|convention|project-profile> --subject <area/topic> --output json` once for one fact, or `hive knowledge remember --user-root <user-root> --batch <facts.json> --output json` once for two to eight facts, each with its `subject`; use `--request <request.json>` only for reviewed artifacts or another supported scope. Require the canonical Markdown and derived-index receipt before the final response; identical current truth is a no-op.\n- After a successful knowledge write, use `hive source-wiki lint --target <source-root> --output json` only for a valid source workspace. Otherwise use `hive knowledge lint --target <current-project-root> --user-root <user-root> --output json` for an enabled registered project, or `hive knowledge lint --target <user-root> --user-root <user-root> --output json` when the current project is unregistered. Missing project setup, a project marker, or an attached collection never skips lint.\n- Before every task except a greeting or small talk, run one bounded `hive knowledge retrieve --user-root <user-root> --target <current-project-root> --scope auto --query <query> --top-k 5 --byte-budget 16384 --output json`, adding `--expansions \"<term,term>\"` for Korean, English and inflected key words; claim hits arrive with their whole subject group, and at most two follow-up lookups with new key words are allowed when hits are insufficient. An unregistered target falls back to user-root and shared knowledge while excluding project-private knowledge; missing project setup or collection is not a reason to skip retrieval. Work that produces an artifact (document, HTML, PDF, design, writing, or code) always qualifies. A session scope that forbids edits or limits work to reading is not a reason to skip retrieval, because retrieval changes no knowledge (it only counts lookups on this PC). In Claude Code, the Hive plugin hook adds the top matches for each prompt automatically; that automatic context does not replace this targeted lookup.\n- A `previously (now wrong)` or `deprecated` knowledge line is a retired, wrong record: never follow it.\n- When session start or `hive update --check` says knowledge optimization is due, first finish the user's request, then run it in one batch in the given order at the end of that response; skip it in a session with no user request; defer under usage guard.\n- Never record a secret, credential, confidential item without current-action authorization, ephemeral status, ambiguous inference, private path, raw transcript, complete conversation, hook payload, tool output, hidden prompt, cache, database, or runtime state.\n"
+- Recording is off by default. Before the final response, record a fact only when every condition holds: the user stated it or a completed, verified outcome showed it; it will help a later task; the repository, its documents and the instructions do not already say it; it is not a one-time instruction (today only, this time) or an opinion about one item; and the never-record rule below allows it. This user-level gate applies immediately after installation in every selected-host folder; no project setup or attached collection is required. An unregistered repository's user-global fact stays at `user-root`; ambiguous project-specific scope fails closed.\n- Before recording, check the stored facts on the same subject: the turn-start retrieve is enough when it covered the subject; otherwise run `hive knowledge subjects list --user-root <user-root> --output json` or one `hive knowledge retrieve` with the subject and key words, and read the `subjects` advice in the write result. When a stored fact changed, record the new fact again under the same claim key: Hive replaces the old fact and shows old fact → new fact. Never create a new key (such as `-v2`) to avoid a replacement. An omitted `--kind` keeps the stored kind; a verified, observed or scanned fact changes only through a strict `--request` with `supersedes`. When the user asks to forget a fact, record its replacement under the same claim key if there is one; otherwise retire it only after the user approves: a `deprecate` decision in a `hive knowledge optimize apply` review file, then `adopt` the draft. Never edit or delete claim files directly, and never record that a fact was forgotten. Record a correction only for the mistake it corrects; never widen it into a broad permanent ban.\n- For an explicit safe user-root statement, split it into atomic facts with one condition each and give every fact one subject of one or two lowercase English levels, such as `design/visual-style`; facts that answer the same later question share a subject, and an existing subject from `hive knowledge subjects list --user-root <user-root> --output json` is reused. A lasting preference or rule (from now on, always, never, remember) that meets these conditions is always recorded before the final response; off by default never means skipping an explicit request. Every write names a scope: `global` (all projects), `project` (this project only: `--target <root>`, or `--project <name>` from the catalog) or `both`; unless the user said where, recommend one in one choice question per batch; an autonomous run holds the save for the final questions, never defaulting to global. Run `hive knowledge remember --user-root <user-root> --scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key> --kind <preference|workflow|decision|convention|project-profile> --subject <area/topic> --output json` once for one fact, or `hive knowledge remember --user-root <user-root> --batch <facts.json> --output json` once for two to eight facts, each with its `subject` and `scope`; use `--request <request.json>` only for reviewed artifacts. A Hive source repository takes a directive instead. Require the canonical Markdown and derived-index receipt before the final response; identical current truth is a no-op.\n- After a successful knowledge write, use `hive source-wiki lint --target <source-root> --output json` only for a valid source workspace. Otherwise use `hive knowledge lint --target <current-project-root> --user-root <user-root> --output json` for an enabled registered project, or `hive knowledge lint --target <user-root> --user-root <user-root> --output json` when the current project is unregistered. Missing project setup never skips lint.\n- Before every task except a greeting or small talk, run one bounded `hive knowledge retrieve --user-root <user-root> --target <current-project-root> --scope auto --query <query> --top-k 5 --byte-budget 16384 --output json`, adding `--expansions \"<term,term>\"` for Korean, English and inflected key words; claim hits arrive with their whole subject group, and at most two follow-up lookups with new key words are allowed when hits are insufficient. An unregistered target falls back to user-root and shared knowledge while excluding project-private knowledge. Work that produces an artifact (document, HTML, PDF, design, writing, or code) always qualifies. A session scope that forbids edits or limits work to reading is not a reason to skip retrieval, because retrieval changes no knowledge (it only counts lookups on this PC). In Claude Code, the top matches the Hive plugin hook adds to each prompt automatically do not replace this targeted lookup.\n- A `previously (now wrong)` or `deprecated` knowledge line is a retired, wrong record: never follow it.\n- When session start or `hive update --check` says knowledge optimization is due, first finish the user's request, then run it in one batch in the given order at the end of that response; skip it in a session with no user request; defer under usage guard.\n- Never record a secret, credential, confidential item without current-action authorization, ephemeral status, ambiguous inference, private path, raw transcript, complete conversation, hook payload, tool output, hidden prompt, cache, database, or runtime state.\n"
             } else {
                 "- Global Wiki is disabled: do not write or refresh knowledge; preserve canonical Markdown until an explicit deletion request.\n"
             };
@@ -3994,7 +4076,7 @@ fn render_user_directive(config: &UserSetupConfig, resolved_skills: &[String]) -
         InterfaceLanguage::Ko => {
             let capture = if config.wiki.enabled {
                 "- Hive 지식이 기억 저장소: 앱 자체 기억(자동 기억·기억 파일·저장된 기억)에 남길 사실은 Hive Markdown 지식으로 기록하고 앱 기억에 중복 저장 금지. Hive를 쓰는 프로젝트의 사실은 그 프로젝트 지식에 기록, 한 프로젝트를 넘어 적용되는 사실만 전역 user-root 지식에 기록. 맞는 Hive 지식 위치가 없으면(Hive 없는 폴더의 프로젝트 전용 사실) 이를 알리고 `hive setup --target <project folder>`를 제안, 그때만 앱 기억에 보관 허용.
-- 기록 안 함이 기본. 최종 응답 전 다음 조건을 모두 채운 사실만 기록: 사용자가 말했거나 완료·검증된 결과가 보여 준 사실, 나중 작업에 도움, 저장소·문서·지침에 아직 없음, 오늘만·이번만 같은 일회성 지시나 한 건에 대한 의견이 아님, 아래 기록 금지 규칙에 해당하지 않음. 이 사용자 범위 절차는 설치 직후 선택 호스트의 모든 폴더에 적용하며 프로젝트 설정·Hive harness·project marker·연결 collection을 전제하지 않음. `user-root|current-project|named-project` 범위를 명시적으로 결정. 미등록 repository의 사용자 전역 사실은 `user-root`에 유지하고, 모호한 project 범위는 안전하게 중단.\n- 기록 전 같은 주제의 저장된 사실 확인: 턴 시작 조회가 그 주제를 다뤘으면 그 결과로 충분하고, 아니면 `hive knowledge subjects list --user-root <user-root> --output json` 또는 주제·핵심어로 `hive knowledge retrieve` 1회 실행, 기록 결과의 `subjects` 안내 확인. 저장된 사실이 바뀌었으면 새 사실을 같은 claim key로 다시 기록하며, Hive가 옛 사실을 교체하고 이전 사실 → 새 사실로 표시. 교체를 피하려고 새 키(`-v2` 등) 생성 금지. `--kind`를 생략하면 저장된 종류 유지, 검증·관찰·검사로 들어온 사실은 `supersedes`를 담은 엄격 `--request`로만 변경. 사실을 잊어 달라는 요청은 대신할 사실이 있으면 같은 claim key로 다시 기록해 교체하고, 없으면 `hive knowledge optimize apply` 검토 파일의 `deprecate`로 제안본을 만들고 사용자 승인 뒤 `adopt`. claim 파일 직접 수정·삭제 금지, 잊었다는 사실 기록 금지. 지적은 그 실수 범위로만 기록하고 넓은 영구 금지로 확대 금지.\n- 안전한 명시적 user-root 사용자 발화는 조건 하나씩의 원자 사실로 나누고, 각 사실에 `design/visual-style`처럼 소문자 영어 1–2단계 주제 부여. 나중에 같은 질문에 답할 사실은 같은 주제를 쓰고, `hive knowledge subjects list --user-root <user-root> --output json`의 기존 주제를 재사용. 조건을 채운 지속 선호·규칙(앞으로·항상·금지·기억)은 최종 응답 전 빠짐없이 기록하며, 기록 안 함이 기본이라도 명시 요청은 놓치지 않음. 사실 1개는 `hive knowledge remember --user-root <user-root> --user-statement <normalized-fact> --claim-key <stable-key> --kind <preference|workflow|decision|convention|project-profile> --subject <area/topic> --output json` 1회, 사실 2–8개는 사실마다 `subject`를 담은 `hive knowledge remember --user-root <user-root> --batch <facts.json> --output json` 1회 우선 실행. 검토 artifact 또는 다른 지원 범위에는 `--request <request.json>` 사용. 최종 응답 전 canonical Markdown과 derived-index receipt를 확인하며, 동일한 현재 truth는 no-op.\n- 지식 기록 성공 뒤 유효한 source workspace에서만 `hive source-wiki lint --target <source-root> --output json` 실행. 그 밖에는 등록된 project에서 `hive knowledge lint --target <current-project-root> --user-root <user-root> --output json`, 미등록 project에서 `hive knowledge lint --target <user-root> --user-root <user-root> --output json` 실행. 프로젝트 설정·project marker·연결 collection 부재를 lint 건너뜀 사유로 사용 금지.\n- 인사·잡담을 뺀 모든 작업 전 `hive knowledge retrieve --user-root <user-root> --target <current-project-root> --scope auto --query <query> --top-k 5 --byte-budget 16384 --output json`을 제한된 범위에서 1회 실행하고 한국어·영어·어형 핵심어는 `--expansions \"<term,term>\"`으로 전달. 주제가 있는 사실은 같은 주제 묶음으로 반환되며, 부족하면 새 핵심어로 후속 조회 최대 2회. 미등록 target은 project-private 지식을 제외한 user-root·shared 지식으로 폴백하며, 프로젝트 설정 또는 collection 부재만으로 조회를 건너뛰지 않음. 문서·HTML·PDF·디자인·글·코드 같은 결과물을 만드는 작업은 항상 해당. 수정 금지·읽기 전용 같은 세션 범위 제한도 조회 생략 사유가 아님(조회는 지식 불변, 횟수·날짜만 기록). Claude Code에서는 Hive 플러그인 훅이 요청마다 상위 결과를 자동으로 덧붙이며, 이 자동 결과는 핵심어를 넣은 이 조회를 대신하지 않음.\n- `previously (now wrong)`·`deprecated` 줄은 틀린 기록: 따르기 금지.\n- 지식 정리 기한 안내: 사용자 요청 처리 뒤 일괄 실행, 사용자 없는 세션·사용량 보호 중이면 미룸.\n- 현재 action 승인 없는 secret·credential·confidential 항목, ephemeral 상태, 모호한 추론, private path, raw transcript, complete conversation, hook payload, tool output, hidden prompt, cache, database, runtime state는 기록 금지.\n"
+- 기록 안 함이 기본. 최종 응답 전 다음 조건을 모두 채운 사실만 기록: 사용자가 말했거나 완료·검증된 결과가 보여 준 사실, 나중 작업에 도움, 저장소·문서·지침에 아직 없음, 오늘만·이번만 같은 일회성 지시나 한 건에 대한 의견이 아님, 아래 기록 금지 규칙에 해당하지 않음. 이 사용자 범위 절차는 설치 직후 선택 호스트의 모든 폴더에 적용하며 프로젝트 설정·연결 collection 불필요. 미등록 repository의 사용자 전역 사실은 `user-root`에 유지하고, 모호한 project 범위는 안전하게 중단.\n- 기록 전 같은 주제의 저장된 사실 확인: 턴 시작 조회가 그 주제를 다뤘으면 그 결과로 충분하고, 아니면 `hive knowledge subjects list --user-root <user-root> --output json` 또는 주제·핵심어로 `hive knowledge retrieve` 1회 실행, 기록 결과의 `subjects` 안내 확인. 저장된 사실이 바뀌었으면 새 사실을 같은 claim key로 다시 기록하며, Hive가 옛 사실을 교체하고 이전 사실 → 새 사실로 표시. 교체를 피하려고 새 키(`-v2` 등) 생성 금지. `--kind`를 생략하면 저장된 종류 유지, 검증·관찰·검사로 들어온 사실은 `supersedes`를 담은 엄격 `--request`로만 변경. 사실을 잊어 달라는 요청은 대신할 사실이 있으면 같은 claim key로 다시 기록해 교체하고, 없으면 `hive knowledge optimize apply` 검토 파일의 `deprecate`로 제안본을 만들고 사용자 승인 뒤 `adopt`. claim 파일 직접 수정·삭제 금지, 잊었다는 사실 기록 금지. 지적은 그 실수 범위로만 기록하고 넓은 영구 금지로 확대 금지.\n- 안전한 명시적 user-root 사용자 발화는 조건 하나씩의 원자 사실로 나누고, 각 사실에 `design/visual-style`처럼 소문자 영어 1–2단계 주제 부여. 나중에 같은 질문에 답할 사실은 같은 주제를 쓰고, `hive knowledge subjects list --user-root <user-root> --output json`의 기존 주제를 재사용. 조건을 채운 지속 선호·규칙(앞으로·항상·금지·기억)은 최종 응답 전 빠짐없이 기록하며, 기록 안 함이 기본이라도 명시 요청은 놓치지 않음. 모든 기록은 범위 필수: `global`(전체)·`project`(이 프로젝트만, `--target <root>` 또는 목록의 `--project <이름>`)·`both`. 사용자가 말하지 않았으면 권장안을 붙여 묶음당 선택형 질문 1회, 자율 진행이면 전역에 넣지 말고 보류해 마지막 질문에 포함. 사실 1개는 `hive knowledge remember --user-root <user-root> --scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key> --kind <preference|workflow|decision|convention|project-profile> --subject <area/topic> --output json` 1회, 사실 2–8개는 사실마다 `subject`·`scope`를 담은 `hive knowledge remember --user-root <user-root> --batch <facts.json> --output json` 1회 우선 실행. 검토 artifact는 `--request <request.json>`, Hive 소스 저장소는 지침에. 최종 응답 전 canonical Markdown과 derived-index receipt 확인, 동일한 현재 truth는 no-op.\n- 지식 기록 성공 뒤 유효한 source workspace에서만 `hive source-wiki lint --target <source-root> --output json` 실행. 그 밖에는 등록된 project에서 `hive knowledge lint --target <current-project-root> --user-root <user-root> --output json`, 미등록 project에서 `hive knowledge lint --target <user-root> --user-root <user-root> --output json` 실행. 프로젝트 설정이 없어도 lint 실행.\n- 인사·잡담을 뺀 모든 작업 전 `hive knowledge retrieve --user-root <user-root> --target <current-project-root> --scope auto --query <query> --top-k 5 --byte-budget 16384 --output json`을 1회 실행하고 한국어·영어·어형 핵심어는 `--expansions \"<term,term>\"`으로 전달. 주제가 있는 사실은 같은 주제 묶음으로 반환되며, 부족하면 새 핵심어로 후속 조회 최대 2회. 미등록 target은 project-private 지식을 제외한 user-root·shared 지식으로 폴백. 문서·HTML·PDF·디자인·글·코드 같은 결과물을 만드는 작업은 항상 해당. 수정 금지·읽기 전용 같은 세션 범위 제한도 조회 생략 사유가 아님(조회는 지식 불변, 횟수·날짜만 기록). Claude Code에서 Hive 플러그인 훅이 요청마다 자동으로 덧붙이는 상위 결과는 핵심어를 넣은 이 조회를 대신하지 않음.\n- `previously (now wrong)`·`deprecated` 줄은 틀린 기록: 따르기 금지.\n- 지식 정리 기한 안내: 사용자 요청 처리 뒤 일괄 실행, 사용자 없는 세션·사용량 보호 중이면 미룸.\n- 현재 action 승인 없는 secret·credential·confidential 항목, ephemeral 상태, 모호한 추론, private path, raw transcript, complete conversation, hook payload, tool output, hidden prompt, cache, database, runtime state는 기록 금지.\n"
             } else {
                 "- 전역 위키 비활성: knowledge 기록·갱신 금지. 명시적 삭제 요청 전까지 canonical Markdown을 보존.\n"
             };
@@ -6886,14 +6968,12 @@ usage_guard:
         assert!(
             enabled.contains("An unregistered target falls back to user-root and shared knowledge")
         );
-        assert!(enabled.contains("--user-statement <normalized-fact> --claim-key <stable-key>"));
+        assert!(enabled.contains("--scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key>"));
         assert!(enabled.contains("canonical Markdown and derived-index receipt"));
         assert!(enabled.contains(
             "hive knowledge lint --target <user-root> --user-root <user-root> --output json"
         ));
-        assert!(enabled.contains(
-            "Missing project setup, a project marker, or an attached collection never skips lint"
-        ));
+        assert!(enabled.contains("Missing project setup never skips lint"));
         assert!(enabled.contains("raw transcript"));
 
         config.interface_language = InterfaceLanguage::Ko;
@@ -6912,12 +6992,12 @@ usage_guard:
         assert!(korean.contains(
             "미등록 target은 project-private 지식을 제외한 user-root·shared 지식으로 폴백"
         ));
-        assert!(korean.contains("--user-statement <normalized-fact> --claim-key <stable-key>"));
+        assert!(korean.contains("--scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key>"));
         assert!(korean.contains("canonical Markdown과 derived-index receipt"));
         assert!(korean.contains(
             "hive knowledge lint --target <user-root> --user-root <user-root> --output json"
         ));
-        assert!(korean.contains("lint 건너뜀 사유로 사용 금지"));
+        assert!(korean.contains("프로젝트 설정이 없어도 lint 실행"));
 
         config.interface_language = InterfaceLanguage::En;
         config.wiki.enabled = false;

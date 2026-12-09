@@ -965,6 +965,7 @@ mod tests {
             return;
         }
         let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join(".gitconfig"), b"").unwrap();
         let remote = root.path().join("remote.git");
         let work = root.path().join("work");
         let git = |dir: &Path, args: &[&str], guarded: bool| {
@@ -973,6 +974,11 @@ mod tests {
                 .current_dir(dir)
                 .args(args)
                 .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", root.path().join(".gitconfig"))
+                .env("GIT_AUTHOR_NAME", "Hive Fixture")
+                .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
+                .env("GIT_COMMITTER_NAME", "Hive Fixture")
+                .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
                 .env("HOME", root.path())
                 .env_remove("GIT_CONFIG_COUNT")
                 .env_remove("GIT_CONFIG_PARAMETERS");

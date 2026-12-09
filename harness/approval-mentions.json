@@ -139,6 +139,10 @@
       "text": "3. Choose the owned knowledge Skill for the exact requested operation; keep canonical Markdown authoritative and reject secrets or raw transcripts."
     },
     {
+      "path": "harness/skills/apollon/SKILL.md",
+      "text": "4. Before saving, recommend one scope per fact (global, this project only, or both; `--project <name>` for another catalog project) and ask one choice question per batch, unless the user already said where; in an autonomous run hold the save for the final questions instead of choosing global."
+    },
+    {
       "path": "harness/skills/artemis/SKILL.md",
       "text": "1. Read the project's AGENTS.md and preserve its scope, authority and usage boundaries."
     },
@@ -236,7 +240,7 @@
     },
     {
       "path": "harness/skills/hades/SKILL.md",
-      "text": "2. Inspect exact storage, prune or uninstall candidates through existing CLI previews. Apply removal only with the required exact authority; cleanup planning grants no deletion authority."
+      "text": "3. Inspect exact storage, prune or uninstall candidates through existing CLI previews; `hive storage` lists cleanup items still waiting (in use, locked or inside a retention window) and why. Apply removal only with the required exact authority; cleanup planning grants no deletion authority."
     },
     {
       "path": "harness/skills/hephaistos/SKILL.md",
@@ -261,6 +265,18 @@
     {
       "path": "harness/skills/knowledge-capture/SKILL.md",
       "text": "otherwise retire it only after the user approves: a `deprecate` decision in a `hive knowledge"
+    },
+    {
+      "path": "harness/skills/knowledge-capture/SKILL.md",
+      "text": "Before the write, give each fact a recommended scope and ask one choice question for the"
+    },
+    {
+      "path": "harness/skills/knowledge-capture/SKILL.md",
+      "text": "Do not ask when the user already said where, such as \"a rule for this project only\". In an"
+    },
+    {
+      "path": "harness/skills/knowledge-capture/SKILL.md",
+      "text": "(register the folder) or `hive.knowledge-project-ambiguous` (ask which listed project is"
     },
     {
       "path": "harness/skills/knowledge-capture/SKILL.md",
@@ -301,6 +317,14 @@
     {
       "path": "harness/skills/knowledge-manage/SKILL.md",
       "text": "settings in a transfer, and never infer approval for confidential data."
+    },
+    {
+      "path": "harness/skills/knowledge-recall/SKILL.md",
+      "text": "When the user asks about another project by name (\"the shop project's design\"), add"
+    },
+    {
+      "path": "harness/skills/knowledge-recall/SKILL.md",
+      "text": "an empty answer: ask which listed project is meant, or follow the result's next action."
     },
     {
       "path": "harness/skills/knowledge-recall/SKILL.md",

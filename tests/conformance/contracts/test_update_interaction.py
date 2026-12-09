@@ -63,7 +63,7 @@ class UpdateInteractionConformance(Phase1CliTestCase):
 
 
 class ApprovedUpdateResumeConformance(Phase1CliTestCase):
-    def test_confirmed_setup_resumes_before_fresh_software_approval_or_package_discovery(self):
+    def test_confirmed_setup_resumes_in_the_new_program_after_the_handoff(self):
         config = self.setup_user_root / ".hive/config/user-setup.yml"
         self.assertTrue(config.resolve().is_relative_to(self.work_root))
         config.unlink()  # Discard only the synthetic baseline created by setUp.
@@ -134,15 +134,28 @@ if sys.argv[1:]==['plugin','uninstall','aigent-hive'] and state.exists():
         progress = read_yaml(progress_path)
         self.assertEqual(progress["phase"], "applying")
         document.unlink()
+        # Upgrade contract U1: the old program reads no setup state before the handoff. A
+        # pending setup neither runs nor blocks here; without approval nothing is installed.
         command = [str(self.hive_binary),"update","--user-root",str(self.setup_user_root),"--output","json"]
-        resumed = subprocess.run(command,env=environment,input="",capture_output=True,text=True,timeout=30)
+        before_update = snapshot_tree(self.setup_user_root)
+        waiting = subprocess.run(command,env=environment,input="",capture_output=True,text=True,timeout=30)
+        self.assertEqual(waiting.returncode,2,(waiting.stdout,waiting.stderr))
+        self.assertEqual(json.loads(waiting.stdout)["code"],"hive.update-needs-input")
+        self.assertEqual(snapshot_tree(self.setup_user_root),before_update)
+        self.assertEqual(read_yaml(progress_path)["phase"], "applying")
+        # The new program's completion, which runs after the handoff, resumes the setup.
+        resumed = subprocess.run([str(self.hive_binary),"__complete-user-update","--user-root",
+            str(self.setup_user_root),"--interaction","non-interactive"],
+            env=environment,input="",capture_output=True,text=True,timeout=30)
         self.assertEqual(resumed.returncode,0,(resumed.stdout,resumed.stderr))
         result=json.loads(resumed.stdout)
         Draft202012Validator(ACTION_RESULT_SCHEMA).validate(result)
         self.assertEqual(result["action"],"UpdateHiveUser")
         self.assertEqual(result["code"],"hive.user-update-complete")
         self.assertTrue(result["data"]["recovered"])
-        self.assertEqual(result["data"]["steps"], {"core":"not-run","settings":"verified","harness":"verified","monitor":"inspected"})
+        steps = dict(result["data"]["steps"])
+        self.assertEqual(steps.pop("core", "not-run"), "not-run")
+        self.assertEqual(steps, {"settings":"verified","harness":"verified","monitor":"inspected"})
         self.assertFalse(result["data"]["effective_usage_policy"]["preflight"]["zero_quota_enabled"])
         self.assertEqual(result["data"]["monitor_state"]["controller_state"],"not-configured")
         self.assertLessEqual(len(resumed.stdout.encode("utf-8")),8192)
@@ -157,8 +170,8 @@ if sys.argv[1:]==['plugin','uninstall','aigent-hive'] and state.exists():
         self.assertEqual(saved_result["data"]["settings_changes"]["changed_keys"],[])
         self.assertEqual(saved_result["data"]["pending_questions"],[])
         self.assertFalse(saved_result["data"]["effective_usage_policy"]["authorizes_dispatch"])
-        # The source debug binary has no install-owner receipt. Success therefore came from
-        # pending setup recovery before package discovery, not from installation/reconciliation.
+        # The source debug binary has no install-owner receipt, so a later update without
+        # approval stays a pure needs-input result that changes nothing.
         before=snapshot_tree(self.setup_user_root)
         repeated=subprocess.run(command,env=environment,input="",capture_output=True,text=True,timeout=10)
         self.assertEqual(repeated.returncode,2,(repeated.stdout,repeated.stderr))

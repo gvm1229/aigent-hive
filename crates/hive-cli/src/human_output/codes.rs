@@ -181,4 +181,9 @@ pub(super) const CODES: &[(&str, &str, &str)] = &[
     ("hive.project-upgrade-complete", "프로젝트의 Hive 설정을 갱신했습니다.", "This project's Hive setup was updated."),
     ("hive.project-upgrade-recovered", "중단된 프로젝트 갱신을 복구했습니다.", ""),
     ("hive.skill-history-unsupported", "이 프로젝트의 이전 Hive 버전을 이 프로그램이 알지 못해 갱신할 수 없습니다.", ""),
+    // Knowledge saves that name where a fact goes (cross-project PR-B).
+    ("hive.knowledge-scope-required", "저장할 곳을 정하지 않아 아무것도 기록하지 않았습니다. --scope global(모든 프로젝트), --scope project(이 프로젝트에만), --scope both(둘 다) 중 하나를 붙여 다시 실행하세요. 다른 프로젝트는 --project <이름>을 함께 씁니다.", "No scope was given, so nothing was recorded. Run it again with --scope global (all projects), --scope project (this project only) or --scope both; add --project <name> for another catalog project."),
+    ("hive.knowledge-project-unknown", "그 이름의 프로젝트가 목록에 없어 진행하지 않았습니다. hive project register --target <폴더>로 먼저 등록하세요.", "No catalog project has that name, so nothing was done. Register it first with hive project register --target <folder>."),
+    ("hive.knowledge-project-ambiguous", "그 이름이 여러 프로젝트를 가리켜 진행하지 않았습니다. 어느 프로젝트인지 고른 뒤 그 collection_id로 다시 실행하세요.", "That name points at several projects, so nothing was done. Pick one and run it again with its collection_id."),
+    ("hive.knowledge-project-catalog-unavailable", "프로젝트 목록은 Markdown 전역 위키에 있는데 위키가 꺼져 있거나 Notion을 써서 진행하지 않았습니다. hive setup --scope user --section wiki에서 Markdown 위키를 켜세요.", "The project catalog lives in the Markdown global Wiki, which is off or uses Notion here, so nothing was done. Turn the Markdown Wiki on with hive setup --scope user --section wiki."),
 ];

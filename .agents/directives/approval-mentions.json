@@ -287,6 +287,18 @@
       "text": "a new material choice or authority, not for already authorized implementation."
     },
     {
+      "path": ".agents/directives/references/product-rules.md",
+      "text": "- Personal information the user explicitly approved in the current action goes only into local"
+    },
+    {
+      "path": ".agents/directives/references/product-rules.md",
+      "text": "reaches 50% of the 1 MiB limit, ask the user before unpublishing old test releases."
+    },
+    {
+      "path": ".agents/directives/references/product-rules.md",
+      "text": "- In an already authorized user-scope install, update or setup, a structurally valid ownership"
+    },
+    {
       "path": ".agents/directives/references/release-notes.md",
       "text": "- Before delivery, ask whether a person unfamiliar with Hive's design understands why to update"
     },

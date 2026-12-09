@@ -51,8 +51,9 @@ const STARTUP: &str = ".hive/runtime/usage-monitor/startup.json";
 
 const HELP: &str = "hive usage monitor preview|enable|disable|status --user-root <dir> [--confirm <preview-digest> --confirm-session-interruption] [--output json]\n";
 
+// Tolerant reader (upgrade contract U3): a newer Hive may add fields that this
+// long-running monitor must ignore instead of failing.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
 struct Configuration {
     schema_version: u8,
     enabled: bool,
@@ -65,8 +66,9 @@ struct Configuration {
     launcher: Option<TaskLauncher>,
 }
 
+// Tolerant reader (upgrade contract U3): a newer Hive may add fields that this
+// long-running monitor must ignore instead of failing.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
 struct TaskLauncher {
     executable: PathBuf,
     arguments: String,
@@ -228,8 +230,9 @@ pub(crate) fn monitor_enabled(root: &PinnedTarget) -> bool {
         .is_some_and(|configuration| configuration.enabled)
 }
 
+// Tolerant reader (upgrade contract U3): a newer Hive may add fields that this
+// long-running monitor must ignore instead of failing.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct SavedMonitorChoice {
     pub enabled: bool,
     pub configured: bool,
@@ -689,6 +692,17 @@ fn preview(root: &Path) -> Result<Value, AdapterError> {
 
 pub(crate) fn setup_activation_preview(root: &Path) -> Result<Value, AdapterError> {
     preview(root)
+}
+
+/// Setup reads the adapter's own timeout source, never a copy of its text.
+pub(crate) fn is_inspect_task_timeout(failure: &AdapterError) -> bool {
+    platform::is_timeout(failure, "inspect-task")
+}
+
+/// The real error `platform::call` returns when this adapter operation runs out of time.
+#[cfg(test)]
+pub(crate) fn adapter_timeout(operation: &str) -> AdapterError {
+    platform::timed_out(&json!({"operation":operation}))
 }
 
 pub(crate) fn activate_after_setup(root: &Path, approval: &str) -> Result<Value, AdapterError> {
@@ -1342,6 +1356,25 @@ fn controller_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Upgrade contract U3: a monitor started by this version ignores fields that a newer
+    /// Hive writes, instead of failing before it can be re-bound.
+    #[test]
+    fn monitor_records_ignore_fields_from_a_newer_hive() {
+        let configuration: Configuration = serde_json::from_value(json!({
+            "schema_version": 1, "enabled": true, "version": "0.17.0",
+            "executable": "hive", "executable_digest": "sha256:x", "task_name": "t",
+            "arguments": "", "launcher": {"executable": "w", "arguments": "", "later": 1},
+            "added_in_a_later_version": true
+        }))
+        .unwrap();
+        assert!(configuration.enabled);
+        let choice: SavedMonitorChoice = serde_json::from_value(json!({
+            "enabled": false, "configured": true, "config_digest": "absent", "later": 1
+        }))
+        .unwrap();
+        assert!(choice.configured);
+    }
 
     fn opted_in_user_policy() -> Value {
         let mut guard = serde_json::to_value(hive_core::preferences::UsageProtection::from_legacy(

@@ -211,6 +211,24 @@ class StructureHelpers(unittest.TestCase):
             self.assertEqual(structure.moved_settings_differences(before, project, normalize_newlines=False),
                              [".hive/config/role-seeds.yml"])
 
+    def test_registered_project_needs_a_catalog_entry_and_card_when_the_wiki_is_on(self):
+        with tempfile.TemporaryDirectory() as directory:
+            user, project = Path(directory) / "home", Path(directory) / "project"
+            project.mkdir()
+            (user / ".hive/config").mkdir(parents=True)
+            (user / structure.REGISTRY).write_text(yaml.safe_dump({"schema_version": 1, "projects": [
+                {"id": "p", "root": str(project), "enabled": True}]}), encoding="utf-8")
+            self.assertEqual(structure.catalog_violations(user), [], "no global Wiki, nothing to check")
+            (user / structure.USER_SETUP).write_text("wiki: {enabled: true}\n", encoding="utf-8")
+            self.assertEqual(structure.catalog_violations(user), ["registered project has no catalog entry: p"])
+            identifier = "collection-" + "1" * 64
+            (user / structure.COLLECTIONS).write_text(yaml.safe_dump({"collections": [
+                {"collection_id": identifier, "source_project_id": "p"}]}), encoding="utf-8")
+            self.assertEqual(structure.catalog_violations(user), ["catalog project has no card: p"])
+            (user / structure.CARDS).mkdir(parents=True)
+            (user / structure.CARDS / f"{identifier}.json").write_text("{}", encoding="utf-8")
+            self.assertEqual(structure.catalog_violations(user), [])
+
 
 class AgentReplay(unittest.TestCase):
     def test_every_historical_skill_names_one_global_update_command(self):
@@ -222,12 +240,13 @@ class AgentReplay(unittest.TestCase):
     def test_followup_prefers_next_action_and_finds_rescue_lines(self):
         self.assertEqual(replay.find_followup('{"code":"x","next_action":"hive setup --progress clear"}'),
                          "hive setup --progress clear")
-        self.assertEqual(replay.find_followup("Run `npx -y aigent-hive@latest update`."), "npx -y aigent-hive@latest update")
+        self.assertEqual(replay.find_followup("Run `npx -y aigent-hive@latest update --confirm`."),
+                         "npx -y aigent-hive@latest update --confirm")
         self.assertIsNone(replay.find_followup("nothing to do"))
 
     def test_channelize_targets_the_candidate_tag(self):
-        self.assertEqual(replay.channelize("npx -y aigent-hive@latest update", "test", ["--channel", "test"]),
-                         ["npx", "-y", "aigent-hive@test", "update", "--channel", "test"])
+        self.assertEqual(replay.channelize("npx -y aigent-hive@latest update --confirm", "test", ["--channel", "test"]),
+                         ["npx", "-y", "aigent-hive@test", "update", "--confirm", "--channel", "test"])
         self.assertEqual(replay.channelize("hive update", "latest", []), ["hive", "update"])
 
     def test_replay_follows_readme_once_and_never_repeats(self):
@@ -238,13 +257,13 @@ class AgentReplay(unittest.TestCase):
             return (0, "") if argv[0] == "npx" else (2, "refused: interactive terminal required")
 
         receipt = replay.replay("1. run only `hive update` in the terminal", run, tag="latest", channel_args=[],
-                                readme=lambda: "# Hive\n\n`npx -y aigent-hive@latest update`\n")
+                                readme=lambda: "# Hive\n\n`npx -y aigent-hive@latest update --confirm`\n")
         self.assertEqual(receipt["exit_code"], 0)
         self.assertEqual([s["source"] for s in receipt["steps"]], ["skill", "npm-readme"])
         calls.clear()
-        receipt = replay.replay("`hive update`", run, tag="test", channel_args=[], readme=lambda: "`npx -y aigent-hive@latest update`",
+        receipt = replay.replay("`hive update`", run, tag="test", channel_args=[], readme=lambda: "`npx -y aigent-hive@latest update --confirm`",
                                 followup_channel_args=["--channel", "test"])
-        self.assertEqual(calls, [["hive", "update"], ["npx", "-y", "aigent-hive@test", "update", "--channel", "test"]])
+        self.assertEqual(calls, [["hive", "update"], ["npx", "-y", "aigent-hive@test", "update", "--confirm", "--channel", "test"]])
 
         def loop(argv):
             return 2, '{"next_action":"hive update"}'

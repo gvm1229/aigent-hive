@@ -9,15 +9,15 @@ summary: "Hive 사용자 범위 수집·조회는 프로젝트 설정 없이 설
 tags: [capture, knowledge, retrieval, user-root]
 aliases: ["미등록 프로젝트 조회", "설정 독립 지식"]
 sources:
-  - "repo:crates/hive-cli/src/knowledge.rs#sha256:f5b5d655d1a78123551e7e686cef16ed3545871168d0cfdc51eb92f4f52e85fc"
-  - "repo:crates/hive-cli/src/knowledge/remember.rs#sha256:cd4823d7221f8ea4b5257862fcd7516c3d8809aff5bd1385128016b675c5bf29"
-  - "repo:crates/hive-cli/src/knowledge/retrieve.rs#sha256:2ff79ccccc8f40997431da1bebe9bc0054d4de2a06dc09c88a4eb4777e693217"
+  - "repo:crates/hive-cli/src/knowledge.rs#sha256:41a7af0884ba60d9d9d985a7246dd9df3a69f502c18acc2c83eba2632c6773bb"
+  - "repo:crates/hive-cli/src/knowledge/remember.rs#sha256:da7d906d996057306b963413be8cff3ab2987faf4c8ca75dca2917c1514ebe98"
+  - "repo:crates/hive-cli/src/knowledge/retrieve.rs#sha256:08c0cff9873bcdd7161f1d46eba7648aaf9663e142da70cf5b902f3d9c3d907b"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:065aec8c612d17267583b0b612b447545aa0d4c5c0449d316ddf7859392197d5"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:e40a9017759beee3030f2d5174e310b9116f73a328a8907ec537873a70a3fd3e"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:c4a16d16b7762f1408af53993633d3a412d1dd89822db55b94e60e06933bf2d9"
   - "repo:docs/archive/facts/usage-guard-before-0.13.2.md#sha256:2932a83938b49c193b67e38ba1400c25d3890070dba480674284dc9e2dee07fa"
   - "repo:docs/archive/plans/releases/0.9.0/v0.9.0-knowledge-autocapture-regression.md#sha256:44fcfa9e2c19c626eb8a7885afcaeb6405b454748e62349c1459958d4180236c"
-  - "repo:harness/skills/knowledge-capture/SKILL.md#sha256:5caf0ff536006166bde16c957d06e1a314bd3c16381bb8b4e3e4084d062b9863"
-  - "repo:harness/skills/knowledge-recall/SKILL.md#sha256:479c090ba8898c3f1f565004dcd4ac23577c87d8060f4c4ce11a241891b03044"
+  - "repo:harness/skills/knowledge-capture/SKILL.md#sha256:a4218679553f08a70441494f7e251b4fb661bf1873fc6275d812d08c5917264a"
+  - "repo:harness/skills/knowledge-recall/SKILL.md#sha256:ee13608375e09d1e5f974cc43e2ddf1e3989a7eae51b5adf4dd4a84a448dc44b"
   - "repo:harness/skills/usage-guard/references/control.md#sha256:f417dc32e0e1134e7726a482bd7911c7cfba14d9ee59a2e8cadc1e52816228bf"
 links: [global-knowledge-rag, knowledge-storage, shared-index]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"

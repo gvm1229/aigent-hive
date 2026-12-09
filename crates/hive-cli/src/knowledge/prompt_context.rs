@@ -28,6 +28,8 @@ const MAX_GROUP_COMPANIONS: usize = 3;
 pub(super) const HOOK_EVENT: &str = "UserPromptSubmit";
 /// Environment switch that turns the hook off.
 const OFF_SWITCH: &str = "HIVE_KNOWLEDGE_PROMPT_CONTEXT";
+/// Most other catalog projects one pointer line names (cross-project PR-C).
+const MAX_POINTER_PROJECTS: usize = 3;
 
 pub(super) fn run_prompt_context(arguments: &[String]) -> ExitCode {
     if arguments != ["--stdin-json"] {
@@ -68,6 +70,12 @@ pub(super) fn prompt_context(input: &str, user_root: &Path) -> Option<String> {
             derive_optional_current_collection_authority(&registry, Path::new(cwd)).ok()
         })
         .and_then(|(_, collection)| collection);
+    let pointer = project_pointer(
+        user_root,
+        &registry,
+        &query,
+        current_collection_id.as_deref(),
+    );
     let request = RetrievalRequest {
         scope: RetrievalScope::Auto,
         current_collection_id,
@@ -100,7 +108,7 @@ pub(super) fn prompt_context(input: &str, user_root: &Path) -> Option<String> {
     super::usage_log::record_hits(user_root, &result, &super::lifetime::today());
     let hits = result["hits"].as_array()?;
     if hits.is_empty() {
-        return None;
+        return pointer.map(|line| hook_output(&format!("{line}\n")));
     }
     let mut text = String::from(
         "Aigent Hive knowledge, retrieved automatically for this prompt (local index, top matches). \
@@ -120,15 +128,68 @@ pub(super) fn prompt_context(input: &str, user_root: &Path) -> Option<String> {
             let _ = writeln!(text, "  - {line}");
         }
     }
-    Some(
-        serde_json::json!({
-            "hookSpecificOutput": {
-                "hookEventName": HOOK_EVENT,
-                "additionalContext": text,
-            }
-        })
-        .to_string(),
-    )
+    if let Some(line) = pointer {
+        let _ = writeln!(text, "{line}");
+    }
+    Some(hook_output(&text))
+}
+
+fn hook_output(text: &str) -> String {
+    serde_json::json!({
+        "hookSpecificOutput": {
+            "hookEventName": HOOK_EVENT,
+            "additionalContext": text,
+        }
+    })
+    .to_string()
+}
+
+/// One line pointing at other catalog projects the prompt names (cross-project PR-C). Their
+/// knowledge is never injected here: the hook stays global plus the current project, and the
+/// agent may look the named project up itself. A name several projects share never counts, and
+/// without a catalog the hook says nothing.
+fn project_pointer(
+    user_root: &Path,
+    registry: &hive_wiki::collection::CollectionRegistry,
+    prompt: &str,
+    current: Option<&str>,
+) -> Option<String> {
+    if !crate::project_catalog::catalog_ready(user_root) {
+        return None;
+    }
+    let projects = crate::project_catalog::prompt_projects(registry);
+    let names = hive_wiki::optimize::mentioned_projects(prompt, &projects)
+        .into_iter()
+        .filter(|(project, _)| Some(project.collection_id.as_str()) != current)
+        .map(|(_, name)| name)
+        .take(MAX_POINTER_PROJECTS)
+        .collect::<Vec<_>>();
+    pointer_line(&names)
+}
+
+/// The pointer line for the named projects, or `None` without any.
+fn pointer_line(names: &[&str]) -> Option<String> {
+    match names {
+        [] => None,
+        [only] => {
+            let argument = if only.contains(char::is_whitespace) {
+                format!("\"{only}\"")
+            } else {
+                (*only).to_owned()
+            };
+            Some(format!(
+                "Catalog project `{only}` is named in this prompt; its knowledge is not included here. If needed, run `hive knowledge retrieve --project {argument}`."
+            ))
+        }
+        _ => Some(format!(
+            "Catalog projects {} are named in this prompt; their knowledge is not included here. If needed, run `hive knowledge retrieve --project <name>`.",
+            names
+                .iter()
+                .map(|name| format!("`{name}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
 }
 
 fn switched_off(value: Option<&str>) -> bool {

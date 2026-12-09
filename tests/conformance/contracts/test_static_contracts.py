@@ -399,6 +399,21 @@ class Phase3SkillSourceContract(unittest.TestCase):
         self.assertEqual(process.returncode, 0, result)
         self.assertEqual(result["failure_count"], 0, result)
 
+    def test_upgrade_contract_static_checks_pass(self) -> None:
+        """Upgrade contract U1, U4 and U5 (OV170-088, OV170-090)."""
+        for script in ("check-state-registry.py", "check-volatile-identity.py", "check-update-first.py"):
+            with self.subTest(script=script):
+                process = subprocess.run(
+                    ["python", f"scripts/{script}"],
+                    cwd=ROOT,
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
+                result = json.loads(process.stdout)
+                self.assertEqual(process.returncode, 0, result)
+                self.assertEqual(result["status"], "valid", result)
+
     def test_global_setup_contract_uses_describe_progress_and_conditional_integrations(self) -> None:
         skill = (SKILLS / "user-setup/SKILL.md").read_text(encoding="utf-8")
         skill += "\n".join(path.read_text(encoding="utf-8") for path in

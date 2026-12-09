@@ -1,0 +1,692 @@
+#!/usr/bin/env python3
+"""Upgrade contract U1-U5, U7 and U8 (docs/architecture/upgrade-contract.md; OV170-088, OV170-089, OV170-090).
+
+Every run uses a disposable user root. No real home folder, host or provider is touched.
+"""
+
+from __future__ import annotations
+
+import datetime
+import hashlib
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+from pathlib import Path
+from zipfile import ZipFile
+
+from tests.conformance.support.harness import (
+    Phase1CliTestCase,
+    REPOSITORY_ROOT,
+    snapshot_tree,
+    write_operational_user_setup,
+)
+
+ROOT = Path(__file__).resolve().parents[3]
+PROGRESS = ".hive/config/setup-progress/user.yml"
+DAMAGED = {
+    "broken-bytes": b"{{{ not yaml",
+    "foreign-document": b"not: a-progress-record\n",
+    "other-schema": (
+        b"schema_version: 9\nanswer_schema_version: 2\nquestion_revision: 1\n"
+        b"catalog_digest: sha256:0\nbinding: {scope: user, target_id: x, path_digest: y}\n"
+    ),
+}
+
+
+def load_script(name: str):
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), ROOT / "scripts" / name)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+class StaticUpgradeContract(unittest.TestCase):
+    def test_volatile_identity_check_rejects_a_stored_inode(self) -> None:
+        check = load_script("check-volatile-identity.py")
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "crates/sample/src/lib.rs"
+            source.parent.mkdir(parents=True)
+            source.write_text(
+                "#[derive(Serialize)]\nstruct Record {\n    name: String,\n    ino: u64,\n"
+                "    root_identity: (u64, u64),\n}\n"
+                "fn identity(m: &M) -> String { sha256_digest(&m.dev().to_le_bytes()) }\n",
+                encoding="utf-8",
+            )
+            names = {finding["name"] for finding in check.scan(Path(directory))}
+        self.assertEqual(names, {"Record.ino", "Record.root_identity", "identity"})
+
+    def test_state_registry_check_rejects_user_data_without_a_schema(self) -> None:
+        check = load_script("check-state-registry.py")
+        with tempfile.TemporaryDirectory() as directory:
+            registry = Path(directory) / check.REGISTRY
+            registry.parent.mkdir(parents=True)
+            registry.write_text(
+                "pub const STATE_REGISTRY: &[StateEntry] = &[\n"
+                '    user(".hive/a.json", Field, "a"),\n'
+                '    user(".hive/b/", PerRecord, "b"),\n'
+                '    user(".hive/c.yml", "c"),\n'
+                '    derived(".hive/d/", StartEmpty, "d"),\n];\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(check.missing_schema(Path(directory)), [".hive/c.yml"])
+        self.assertEqual(check.missing_schema(ROOT), [])
+
+    def test_update_first_check_rejects_state_reads_before_the_handoff(self) -> None:
+        check = load_script("check-update-first.py")
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / check.SOURCE
+            target.parent.mkdir(parents=True)
+            text = (ROOT / check.SOURCE).read_text(encoding="utf-8")
+            tampered = text.replace(
+                "    let language = selected_language(&user_root);",
+                "    let _store = crate::user_setup::ProgressStore::open(&user_root, None);\n"
+                "    let language = selected_language(&user_root);",
+                1,
+            )
+            self.assertNotEqual(tampered, text)
+            target.write_text(tampered, encoding="utf-8")
+            problems = check.check(Path(directory))
+        self.assertTrue(any("ProgressStore" in problem for problem in problems), problems)
+
+    def test_every_hive_created_path_type_declares_a_cleanup_rule(self) -> None:
+        check = load_script("check-state-registry.py")
+        self.assertEqual(check.missing_cleanup(ROOT), [])
+        self.assertEqual(check.uncovered_staging(ROOT), [])
+        self.assertEqual(check.missing_target(ROOT), [])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            registry = root / check.REGISTRY
+            registry.parent.mkdir(parents=True)
+            registry.write_text(
+                "pub const STATE_REGISTRY: &[StateEntry] = &[\n"
+                '    user(".hive/a.json", Field, Keep, "a"),\n'
+                '    derived(".hive/b/", StartEmpty, RetainDays(7), "b"),\n'
+                '    derived(".hive/c/", StartEmpty, "c"),\n'
+                '    derived(".hive/d/", Recompute, Orphaned, "d"),\n'
+                '    derived(".hive/e/", Recompute, Orphaned, "e"),\n];\n'
+                "pub const CLEANUP_TARGETS: &[CleanupTarget] = &[\n"
+                '    target(Base::HiveRoot, ".hive/b", "", RetainDays(7), "b"),\n'
+                '    target(Base::HiveRoot, ".hive/d", "", Orphaned, "d"),\n'
+                '    target(Base::InstallPrefix, "bin", ".hive-install-", StaleUnlocked, "x"),\n];\n',
+                encoding="utf-8",
+            )
+            installer = root / "scripts" / "install.ps1"
+            installer.parent.mkdir(parents=True)
+            installer.write_text(
+                "$a = Join-Path $bin ('.hive-install-' + [Guid]::NewGuid())\n"
+                "$b = Join-Path $share ('.new-staging-' + [Guid]::NewGuid())\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(check.missing_cleanup(root), [".hive/c/"])
+            self.assertEqual(check.missing_target(root), [".hive/e/"])
+            self.assertEqual(
+                check.uncovered_staging(root),
+                [{"file": "scripts/install.ps1", "name": ".new-staging-"}],
+            )
+
+    def test_every_state_file_is_registered(self) -> None:
+        check = load_script("check-state-registry.py")
+        entries = check.registry_entries(ROOT)
+        self.assertTrue(check.covered(".hive/config/setup-progress/user.yml", entries))
+        self.assertFalse(check.covered(".hive/unregistered.json", entries))
+        missing = [item for item in check.constants(ROOT) if not check.covered(item["path"], entries)]
+        self.assertEqual(missing, [])
+
+
+INSTALLER_FUNCTIONS = r"""
+$errors = $null
+$tokens = $null
+$ast = [Management.Automation.Language.Parser]::ParseFile($env:HIVE_INSTALLER_PATH, [ref]$tokens, [ref]$errors)
+if ($errors.Count -ne 0) { throw ($errors | Out-String) }
+foreach ($name in @("Assert-SafeDirectoryChain", "Move-PendingReplacementRecord")) {
+    $function = $ast.Find({ param($node)
+        $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
+    if ($null -eq $function) { throw "installer function missing: $name" }
+    Invoke-Expression $function.Extent.Text
+}
+Move-PendingReplacementRecord -SharePath $env:HIVE_SHARE
+Move-PendingReplacementRecord -SharePath $env:HIVE_SHARE
+"""
+
+
+class InstallerPendingReplacement(unittest.TestCase):
+    """U1: a pending replacement whose retired image is locked never blocks a newer install."""
+
+    def test_pending_record_is_set_aside_instead_of_refusing_the_install(self) -> None:
+        shell = shutil.which("powershell.exe") or shutil.which("pwsh.exe") or shutil.which("pwsh")
+        if shell is None:
+            self.skipTest("PowerShell is not available on this host")
+        installer = (ROOT / "scripts/install.ps1").read_text(encoding="utf-8")
+        self.assertNotIn("finish the previous replacement with hive update first", installer)
+        with tempfile.TemporaryDirectory() as directory:
+            share = Path(directory) / "share/aigent-hive"
+            share.mkdir(parents=True)
+            record = b'{"schema_version":1,"backup_name":".hive-replace-backup-locked"}'
+            (share / "replacement-pending.json").write_bytes(record)
+            process = subprocess.run(
+                [shell, "-NoProfile", "-NonInteractive", "-Command", INSTALLER_FUNCTIONS],
+                env={**os.environ, "HIVE_INSTALLER_PATH": str(ROOT / "scripts/install.ps1"),
+                     "HIVE_SHARE": str(share)},
+                check=False, capture_output=True, text=True,
+            )
+            self.assertEqual(process.returncode, 0, process.stderr)
+            self.assertFalse((share / "replacement-pending.json").exists())
+            retired = list((share / "replacement-retired").iterdir())
+            self.assertEqual([path.read_bytes() for path in retired], [record])
+
+
+class EscapeCommandsOnDamagedState(Phase1CliTestCase):
+    def progress(self, action: str) -> tuple[list[str], subprocess.CompletedProcess[str], dict]:
+        command = [
+            str(self.hive_binary), "setup", "--progress", action, "--scope", "user",
+            "--user-root", str(self.setup_user_root), "--output", "json",
+        ]
+        process = subprocess.run(command, cwd=ROOT, check=False, capture_output=True, text=True)
+        return command, process, json.loads(process.stdout)
+
+    def assert_no_repeat(self, command: list[str], result: dict) -> None:
+        """U8: a failure never sends the user back to the command that just failed."""
+        repeated = {" ".join(command), " ".join(["hive", *command[1:]])}
+        self.assertNotIn(result.get("next_action"), repeated, result)
+
+    def plant(self, data: bytes) -> Path:
+        path = self.setup_user_root / PROGRESS
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return path
+
+    def test_escape_commands_work_on_damaged_state(self) -> None:
+        for name, data in DAMAGED.items():
+            with self.subTest(case=name):
+                path = self.plant(data)
+                command, process, result = self.progress("clear")
+                self.assert_no_repeat(command, result)
+                self.assertEqual(process.returncode, 0, result)
+                self.assertFalse(path.exists())
+                backup = self.setup_user_root / result["data"]["backup"] / "files" / PROGRESS
+                self.assertEqual(backup.read_bytes(), data)
+                shutil.rmtree(self.setup_user_root / "hive-backups")
+
+    def test_damaged_derived_state_is_quarantined(self) -> None:
+        expected_field = {"broken-bytes": "document", "foreign-document": "document",
+                          "other-schema": "document"}
+        for name, data in DAMAGED.items():
+            with self.subTest(case=name):
+                path = self.plant(data)
+                command, process, result = self.progress("status")
+                self.assert_no_repeat(command, result)
+                self.assertEqual(process.returncode, 0, result)
+                item = result["data"]["quarantined"][0]
+                self.assertEqual(item["path"], PROGRESS)
+                self.assertEqual(item["field"], expected_field[name])
+                self.assertIn(item["field"], result["message"])
+                self.assertFalse(path.exists())
+                self.assertEqual((self.setup_user_root / item["moved_to"]).read_bytes(), data)
+                self.assertEqual(
+                    (self.setup_user_root / item["backup"] / "files" / PROGRESS).read_bytes(), data
+                )
+
+
+def claim_folder(relative: str) -> str:
+    """The claim folder an interrupted write leaves beside `relative`."""
+    digest = hashlib.sha256(relative.encode("utf-8")).hexdigest()
+    return f"{relative.rsplit('/', 1)[0]}/.hive-user-claim-{digest}"
+
+
+# Damaged derived state around setup progress (OV170-088 item d): every file at once.
+DAMAGED_AROUND_PROGRESS = {
+    PROGRESS: b"{{{ not yaml",
+    f"{claim_folder(PROGRESS)}/claimed.bin": b"orphan claim",
+    ".hive/config/setup-progress/writes/" + "a" * 64 + ".json": b"{broken",
+    ".hive/config/setup-progress/monitor-handoff.json": b"[]",
+    ".hive/config/setup-progress/abandoned/" + "c" * 64 + ".yml": b"not: a-draft\n",
+    ".hive/history/lifecycle/" + "b" * 64 + ".json": b"not json",
+}
+
+# Escape commands (U8): each must finish on damaged state without validating it first.
+ESCAPE_COMMANDS = (
+    ("setup", "--progress", "status", "--scope", "user"),
+    ("setup", "--progress", "clear", "--scope", "user"),
+    ("setup", "--discard-pending", "--scope", "user"),
+    ("storage",),
+    ("storage", "backup", "list"),
+    ("prune", "--dry-run"),
+    ("uninstall", "--dry-run"),
+)
+
+
+class EscapeCommandTable(Phase1CliTestCase):
+    def plant(self) -> None:
+        for relative, data in DAMAGED_AROUND_PROGRESS.items():
+            path = self.setup_user_root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+
+    def test_every_escape_command_finishes_on_damaged_state(self) -> None:
+        for arguments in ESCAPE_COMMANDS:
+            with self.subTest(command=" ".join(arguments)):
+                self.plant()
+                command = [
+                    str(self.hive_binary), *arguments,
+                    "--user-root", str(self.setup_user_root), "--output", "json",
+                ]
+                process = subprocess.run(
+                    command, cwd=ROOT, check=False, capture_output=True, text=True,
+                    encoding="utf-8",
+                )
+                result = json.loads(process.stdout)
+                self.assertEqual(process.returncode, 0, result)
+                repeated = {" ".join(command), " ".join(["hive", *arguments])}
+                self.assertNotIn(result.get("next_action"), repeated, result)
+                for relative in (".hive", "hive-backups"):
+                    shutil.rmtree(self.setup_user_root / relative, ignore_errors=True)
+
+    def test_status_sets_aside_an_orphan_claim_and_reports_it(self) -> None:
+        relative = f"{claim_folder(PROGRESS)}/claimed.bin"
+        path = self.setup_user_root / relative
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"orphan claim")
+        process = subprocess.run(
+            [str(self.hive_binary), "setup", "--progress", "status", "--scope", "user",
+             "--user-root", str(self.setup_user_root), "--output", "json"],
+            cwd=ROOT, check=False, capture_output=True, text=True, encoding="utf-8",
+        )
+        result = json.loads(process.stdout)
+        self.assertEqual(process.returncode, 0, result)
+        item = result["data"]["quarantined"][0]
+        self.assertEqual((item["path"], item["field"]), (relative, "interrupted_write"))
+        self.assertFalse(path.parent.exists())
+        self.assertEqual((self.setup_user_root / item["moved_to"]).read_bytes(), b"orphan claim")
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+PRODUCT_VERSION = tomllib.loads(
+    (REPOSITORY_ROOT / "Cargo.toml").read_text(encoding="utf-8")
+)["workspace"]["package"]["version"]
+PREDECESSORS = REPOSITORY_ROOT / "tests/fixtures/project-predecessors"
+OLD_SETTINGS = (
+    ".hive/config/project-base.json",
+    ".hive/config/role-seeds.yml",
+    ".hive/config/approved-skills.yml",
+)
+GIT_ENV = {"GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
+           "GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.invalid"}
+
+
+class UpgradeContract(Phase1CliTestCase):
+    def environment(self, user_root: Path) -> dict[str, str]:
+        environment = {key: value for key, value in os.environ.items()
+                       if key not in {"HIVE_FIRST_RUN_MIGRATION", "HIVE_PROJECT_SYNC"}}
+        # The real user folder is never read: every path the program resolves is the test root.
+        environment["USERPROFILE" if os.name == "nt" else "HOME"] = str(user_root)
+        return environment
+
+    def run_hive(self, user_root: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([str(self.hive_binary), *arguments], cwd=self.work_root, check=False,
+                              text=True, capture_output=True, env=self.environment(user_root))
+
+    def git(self, target: Path, *arguments: str) -> None:
+        subprocess.run(["git", *arguments], cwd=target, check=True, capture_output=True,
+                       env={**os.environ, **GIT_ENV})
+
+    def predecessor(self, version: str, name: str) -> Path:
+        folder = PREDECESSORS / version / "public-stable"
+        metadata = json.loads((folder / "manifest.json").read_bytes())
+        archive = folder / metadata["archive"]
+        self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), metadata["sha256"])
+        target = self.work_root / name
+        with ZipFile(archive) as package:
+            package.extractall(target)
+        self.git(target, "init", "--quiet", "--initial-branch=main")
+        self.git(target, "add", "-A")
+        self.git(target, "commit", "--quiet", "-m", "fixture")
+        return target
+
+    def user_root(self, *projects: Path, wiki: bool = False) -> Path:
+        root = self.work_root / "home"
+        config = root / ".hive/config"
+        config.mkdir(parents=True)
+        if wiki:
+            # The Markdown global Wiki is on, so the project catalog applies (cross-project knowledge).
+            write_operational_user_setup(root)
+        entries = "".join(
+            f"  - id: {project.name}\n    root: {json.dumps(str(project))}\n    enabled: true\n"
+            "    language: en\n    visibility: project-private\n"
+            for project in projects
+        )
+        (config / "projects.yml").write_text(f"schema_version: 1\nprojects:\n{entries}", encoding="utf-8")
+        return root
+
+    def marker(self, root: Path, suffix: str) -> Path:
+        return root / ".hive/migrations" / f"{PRODUCT_VERSION}.{suffix}"
+
+    def assert_catalog(self, root: Path, projects: list[Path]) -> None:
+        """Every registered project has a project-catalog entry and a card (U2, PR-A)."""
+        structure = load_script("update-matrix/structure.py")
+        self.assertEqual(structure.catalog_violations(root), [])
+        cards = sorted((root / structure.CARDS).glob("collection-*.json"))
+        self.assertEqual(len(cards), len(projects))
+
+    def assert_current_structure(self, project: Path) -> None:
+        self.assertTrue((project / ".hive/project.toml").is_file())
+        self.assertTrue((project / ".hive/project.lock").is_file())
+        for path in OLD_SETTINGS:
+            self.assertFalse((project / path).exists(), f"{project.name}: {path} is old structure")
+
+    def test_first_command_migrates_once(self) -> None:
+        """U2: an interrupted migration resumes on any command, then a second run changes nothing."""
+        projects = [self.predecessor("0.16.1", "project-0161"), self.predecessor("0.9.1", "project-091")]
+        originals = {project: (project / ".hive/config/project-base.json").read_bytes()
+                     for project in projects}
+        root = self.user_root(*projects, wiki=True)
+        pending = self.marker(root, "pending")
+        pending.parent.mkdir(parents=True)
+        pending.write_text('{"schema_version":1,"status":"started"}\n', encoding="utf-8")
+
+        first = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        json.loads(first.stdout)  # stdout stays the command's own JSON
+        self.assertIn(f"Hive {PRODUCT_VERSION}", first.stderr)
+        self.assertEqual(len([line for line in first.stderr.splitlines() if line.startswith("Hive ")]), 1)
+        self.assertTrue(self.marker(root, "done").is_file(), first.stderr)
+        self.assertFalse(pending.exists())
+        self.assertFalse(self.marker(root, "lock").exists())
+        backups = root / "hive-backups" / datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d") \
+            / f"first-run-{PRODUCT_VERSION}"
+        for project in projects:
+            self.assert_current_structure(project)
+            copies = list(backups.glob(f"{project.name}-*/.hive/config/project-base.json"))
+            self.assertEqual(len(copies), 1, project.name)
+            self.assertEqual(copies[0].read_bytes(), originals[project], "backup keeps the bytes")
+        self.assert_catalog(root, projects)
+
+        before = {project: snapshot_tree(project) for project in projects}
+        second = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertNotIn(f"Hive {PRODUCT_VERSION}", second.stderr)
+        for project in projects:
+            self.assertEqual(snapshot_tree(project), before[project], "a second run changes nothing")
+
+    def test_lost_markers_rerun_changes_nothing(self) -> None:
+        """`.hive/migrations/` is rebuildable: after a finished conversion, losing it (deleted or
+        quarantined) makes the next command redo nothing to the user root or any project."""
+        projects = [self.predecessor("0.16.1", "lost-0161"), self.predecessor("0.9.1", "lost-091")]
+        root = self.user_root(*projects)
+        self.start_pending(root)
+        first = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertTrue(self.marker(root, "done").is_file(), first.stderr)
+
+        shutil.rmtree(root / ".hive/migrations")
+        # Worst case: the loss leaves a `pending` marker, which forces a full redo.
+        self.start_pending(root)
+        markers = ".hive/migrations"
+        before_root = {path: entry for path, entry in snapshot_tree(root).items()
+                       if not path.startswith(markers)}
+        before = {project: snapshot_tree(project) for project in projects}
+        again = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        json.loads(again.stdout)
+        self.assertNotIn(f"Hive {PRODUCT_VERSION}", again.stderr, "nothing to convert is reported")
+        after_root = {path: entry for path, entry in snapshot_tree(root).items()
+                      if not path.startswith(markers)}
+        self.assertEqual(sorted(after_root), sorted(before_root), "no new backup or user-root file")
+        self.assertEqual(after_root, before_root, "user-root bytes unchanged")
+        for project in projects:
+            self.assertEqual(snapshot_tree(project), before[project], f"{project.name} unchanged")
+
+    def test_half_converted_installation_finishes_after_the_markers_are_lost(self) -> None:
+        """A conversion stopped after its first project, then `.hive/migrations/` lost (deleted or
+        quarantined): leftover old structure alone restarts the conversion and nothing old stays."""
+        converted = self.predecessor("0.16.1", "half-first")
+        stopped = self.predecessor("0.9.1", "half-second")
+        root = self.user_root(converted, stopped)
+        self.start_pending(root)
+        # Stop the run after the first project: the second one waits for a merge in progress.
+        merge_head = stopped / ".git/MERGE_HEAD"
+        merge_head.write_text(subprocess.run(["git", "rev-parse", "HEAD"], cwd=stopped, check=True,
+                                             capture_output=True, text=True).stdout, encoding="utf-8")
+        first = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assert_current_structure(converted)
+        self.assertTrue((stopped / OLD_SETTINGS[0]).exists(), "the second project is still old")
+        self.assertFalse(self.marker(root, "done").exists())
+
+        shutil.rmtree(root / ".hive/migrations")
+        merge_head.unlink()
+        again = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertTrue(self.marker(root, "done").is_file(), again.stderr)
+        for project in (converted, stopped):
+            self.assert_current_structure(project)
+
+    def test_damaged_pending_marker_never_skips_the_conversion(self) -> None:
+        """A quarantined or damaged `pending` marker mid-conversion leads to a redo, never a skip."""
+        project = self.predecessor("0.16.1", "damaged-pending")
+        root = self.user_root(project)
+        pending = self.start_pending(root)
+        pending.write_bytes(b"\x00{{ not json")
+        result = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.marker(root, "done").is_file(), result.stderr)
+        self.assert_current_structure(project)
+
+    def start_pending(self, root: Path) -> Path:
+        pending = self.marker(root, "pending")
+        pending.parent.mkdir(parents=True, exist_ok=True)
+        pending.write_text('{"schema_version":1,"status":"started"}\n', encoding="utf-8")
+        return pending
+
+    def stored_settings(self, project: Path) -> dict[str, str]:
+        """Old settings files moved into project.toml (answers) and project.lock (records)."""
+        stored: dict[str, str] = {}
+        settings = tomllib.loads((project / ".hive/project.toml").read_text(encoding="utf-8"))
+        for section in settings.get("sections", {}).values():
+            if "content" in section:
+                stored[section["path"]] = section["content"]
+        lock = tomllib.loads((project / ".hive/project.lock").read_text(encoding="utf-8"))
+        for entry in lock.get("stored", []):
+            stored[entry["path"]] = entry["content"]
+        return stored
+
+    def test_uncommitted_edits_are_converted_and_carried(self) -> None:
+        """Decision a: uncommitted Hive edits are backed up, converted and kept in the new files."""
+        project = self.predecessor("0.16.1", "dirty")
+        seeds = project / ".hive/config/role-seeds.yml"
+        edited = seeds.read_bytes() + b"\n# local edit\n"
+        seeds.write_bytes(edited)
+        agents = project / "AGENTS.md"
+        agents_edited = agents.read_bytes() + b"\n<!-- my own note -->\n"
+        agents.write_bytes(agents_edited)
+        root = self.user_root(project)
+        pending = self.start_pending(root)
+
+        result = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("Next:", result.stderr, "nothing is asked of the user")
+        self.assertTrue(self.marker(root, "done").is_file(), result.stderr)
+        self.assertFalse(pending.exists())
+        self.assert_current_structure(project)
+        self.assertEqual(self.stored_settings(project)[".hive/config/role-seeds.yml"].encode(), edited)
+        self.assertIn(b"<!-- my own note -->", agents.read_bytes(), "a user edit is never discarded")
+        backups = list((root / "hive-backups").rglob("dirty-*/.hive/config/role-seeds.yml"))
+        self.assertEqual([path.read_bytes() for path in backups], [edited])
+        self.assertEqual([path.read_bytes() for path in (root / "hive-backups").rglob("dirty-*/AGENTS.md")],
+                         [agents_edited])
+
+    def test_changed_protected_answers_keep_their_bytes(self) -> None:
+        """Decision a: a changed approval file keeps its exact bytes; everything around converts."""
+        project = self.predecessor("0.16.1", "approved")
+        approvals = project / ".hive/config/approved-skills.yml"
+        changed = approvals.read_bytes().rstrip(b"\n") + b"\n# approved by me\n"
+        approvals.write_bytes(changed)
+        self.git(project, "add", "-A")
+        self.git(project, "commit", "--quiet", "-m", "my approval")
+        root = self.user_root(project)
+        self.start_pending(root)
+
+        result = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.marker(root, "done").is_file(), result.stderr)
+        self.assert_current_structure(project)
+        self.assertEqual(self.stored_settings(project)[".hive/config/approved-skills.yml"].encode(), changed)
+
+    def test_merge_in_progress_waits_and_converts_after_it_finishes(self) -> None:
+        """Decision a: a merge in progress is not touched; the next run after it converts silently."""
+        project = self.predecessor("0.16.1", "merging")
+        git_dir = project / ".git"
+        (git_dir / "MERGE_HEAD").write_text(
+            subprocess.run(["git", "rev-parse", "HEAD"], cwd=project, check=True, text=True,
+                           capture_output=True).stdout, encoding="utf-8")
+        root = self.user_root(project)
+        pending = self.start_pending(root)
+        before = snapshot_tree(project)
+
+        waiting = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(waiting.returncode, 0, waiting.stderr)
+        self.assertIn("merge finishes", waiting.stderr)
+        self.assertNotIn("Next:", waiting.stderr)
+        self.assertEqual(snapshot_tree(project), before, "the tree is not touched during a merge")
+        self.assertEqual(json.loads(pending.read_text(encoding="utf-8"))["status"], "waiting")
+        self.assertFalse(self.marker(root, "done").exists())
+
+        (git_dir / "MERGE_HEAD").unlink()
+        after = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(after.returncode, 0, after.stderr)
+        self.assert_current_structure(project)
+        self.assertTrue(self.marker(root, "done").is_file(), after.stderr)
+
+    def test_090_project_reaches_the_current_structure(self) -> None:
+        """Decision b: a real 0.9.0 project (captured with the v0.9.0 release binary) converts."""
+        project = self.predecessor("0.9.0", "project-090")
+        original = (project / ".hive/config/project-base.json").read_bytes()
+        root = self.user_root(project)
+        self.start_pending(root)
+        result = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.marker(root, "done").is_file(), result.stderr)
+        self.assert_current_structure(project)
+        copies = list((root / "hive-backups").rglob("project-090-*/.hive/config/project-base.json"))
+        self.assertEqual([path.read_bytes() for path in copies], [original])
+
+    def test_current_installation_is_never_touched(self) -> None:
+        """U2: a converted installation (done marker) is neither read nor written again. Old
+        project structure left without any marker is converted; see the half-converted test."""
+        project = self.predecessor("0.16.1", "untouched")
+        root = self.user_root(project, wiki=True)
+        self.start_pending(root)
+        converted = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(converted.returncode, 0, converted.stderr)
+        self.assert_catalog(root, [project])
+        before_root, before = snapshot_tree(root), snapshot_tree(project)
+        result = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(snapshot_tree(root), before_root)
+        self.assertEqual(snapshot_tree(project), before)
+
+    def test_every_historical_handoff_form_is_listed(self) -> None:
+        """U7: one form file per parent group, covering every public stable before 0.17.0."""
+        folder = REPOSITORY_ROOT / "tests/fixtures/handoff-forms"
+        parents = []
+        for path in sorted(folder.glob("*.json")):
+            value = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(value["schema_version"], 1, path.name)
+            parents.extend(value["parents"])
+        expected = ["0.8.0", *[f"0.9.{n}" for n in range(6)], *[f"0.10.{n}" for n in range(4)],
+                    "0.11.0", "0.11.1", "0.12.0", "0.13.0", "0.13.1", "0.14.0", "0.14.1", "0.14.2",
+                    *[f"0.15.{n}" for n in range(4)], "0.16.0", "0.16.1"]
+        self.assertEqual(sorted(parents), sorted(expected))
+        self.assertEqual(len(parents), 25)
+
+    def test_schema_corpus_check_passes(self) -> None:
+        """U3: every old-format sample reads in this program and none was deleted."""
+        result = subprocess.run([sys.executable, "scripts/check-schema-corpus.py", "--output", "json"],
+                                cwd=REPOSITORY_ROOT, check=False, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads(result.stdout)["failures"], [])
+
+
+class ScopedRememberAfterUpdate(Phase1CliTestCase):
+    """U2 (cross-project PR-B): after the update rewrites the Hive-managed guidance blocks, every
+    `hive knowledge remember` command in the blocks and in the installed knowledge Skills names a
+    scope, and the bytes outside each block stay as they were."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        from tests.conformance.integration import test_project_lifecycle as lifecycle
+
+        self.lifecycle = lifecycle.ProjectLifecycleConformance
+        self.fake_bin = self.work_root / "fake-bin"
+        self.fake_bin.mkdir()
+        self.host_log = self.work_root / "host-commands.jsonl"
+        for host in ("codex", "claude"):
+            self.lifecycle._write_fake_host(self, host)
+
+    def invoke(self, *arguments: str, environment: dict[str, str] | None = None):
+        return self.lifecycle.invoke(self, *arguments, environment=environment)
+
+    def released_guidance(self, version: str) -> dict[str, bytes]:
+        """The exact guidance files a released binary wrote, wrapped in user text."""
+        folder = REPOSITORY_ROOT / "tests/fixtures/managed-blocks"
+        return {".claude/CLAUDE.md": (folder / f"{version}-claude.md").read_bytes(),
+                ".codex/AGENTS.md": (folder / f"{version}-codex.md").read_bytes()}
+
+    def test_managed_blocks_and_skills_name_a_scope_after_the_update(self) -> None:
+        structure = load_script("update-matrix/structure.py")
+        start, end = b"<!-- AIGENT-HIVE:USER:START -->", b"<!-- AIGENT-HIVE:USER:END -->\n"
+        for version in ("0.16.1", "0.17.0-test.14"):
+            user_root = self.work_root / f"user-scoped-{version}"
+            released = self.released_guidance(version)
+            for relative, content in released.items():
+                self.assertTrue(structure.unscoped_remember_commands(content.decode("utf-8")), relative)
+                path = user_root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(content)
+            self.update_released(user_root)
+            for relative, content in released.items():
+                text = (user_root / relative).read_bytes()
+                prefix, suffix = content[:content.index(start)], content[content.index(end) + len(end):]
+                self.assertTrue(text.startswith(prefix) and text.endswith(suffix), f"{version} {relative}")
+                block = structure.BLOCK.findall(text.decode("utf-8"))
+                self.assertEqual(len(block), 1, relative)
+                self.assertIn("hive knowledge remember --user-root <user-root> --scope <global|project|both>", block[0])
+                self.assertEqual(structure.unscoped_remember_commands(block[0]), [], relative)
+                self.assertEqual(len(text), len(prefix) + len(start) + len(block[0].encode("utf-8")) + len(end)
+                                 + len(suffix), f"{version} {relative}")
+        self.check_skills_and_stale_block(structure, self.work_root / "user-scoped-0.17.0-test.14")
+
+    def update_released(self, user_root: Path) -> None:
+        """Install, then run the user setup twice: the setup, then the same rewrite an update runs."""
+        environment = {"HIVE_TEST_USER_ROOT": str(user_root)}
+        for host in ("codex", "claude"):
+            installed, result = self.invoke("install", "--scope", "user", "--host", host,
+                                            "--user-root", str(user_root), "--apply", environment=environment)
+            self.assertEqual(installed.returncode, 0, installed.stderr)
+        answers = self.lifecycle.write_user_setup_answers(self, f"setup-{user_root.name}", hosts=["codex", "claude"])
+        for _ in range(2):
+            applied, result = self.invoke("setup", "--scope", "user", "--answers", str(answers),
+                                          "--user-root", str(user_root), "--apply", environment=environment)
+            self.assertEqual(applied.returncode, 0, applied.stderr + json.dumps(result))
+
+    def check_skills_and_stale_block(self, structure, user_root: Path) -> None:
+        skills = sorted((user_root / ".hive/marketplaces").glob("*/plugins/aigent-hive/skills/knowledge-capture/SKILL.md"))
+        self.assertEqual(len(skills), 2)
+        for skill in skills:
+            text = skill.read_text(encoding="utf-8")
+            self.assertIn("--scope <global|project|both>", text)
+            self.assertEqual(structure.unscoped_remember_commands(text), [], skill)
+        self.assertEqual(structure.remember_scope_violations(user_root), [])
+        stale = user_root / ".claude/CLAUDE.md"
+        stale.write_text(stale.read_text(encoding="utf-8").replace(
+            "--scope <global|project|both> --user-statement", "--user-statement"), encoding="utf-8")
+        self.assertTrue(any(".claude/CLAUDE.md" in found for found in structure.remember_scope_violations(user_root)))

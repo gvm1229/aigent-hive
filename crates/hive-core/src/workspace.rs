@@ -369,8 +369,9 @@ impl FolderChoice {
 }
 
 /// `~/.hive/config/folder-workspaces.toml`: normalized folder path to choice.
+/// Tolerant reader (upgrade contract U3): hooks from an older plugin copy ignore fields a
+/// newer Hive adds instead of silently doing nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct FolderChoices {
     /// Always 1.
     pub schema_version: u32,
@@ -451,19 +452,32 @@ pub fn folder_key(folder: &Path) -> String {
 /// Largest Hive source marker read while deciding the workspace rule.
 const MAX_SOURCE_MARKER_BYTES: u64 = 4096;
 
+/// Folders from `start` upward that may hold a project marker or a saved answer.
+///
+/// The home folder itself never counts. When `start` lies inside the home folder the walk
+/// stops at the home folder, so a `.hive/` above it never makes the home folder's subfolders a
+/// project. This also keeps a home folder made inside the real user folder (a test home under
+/// the real temporary folder) from seeing the real `~/.hive/` (OV170-091).
+fn folders_below_home<'a>(start: &'a Path, home: &'a Path) -> impl Iterator<Item = &'a Path> {
+    let inside_home = start.ancestors().any(|folder| same_folder(folder, home));
+    start
+        .ancestors()
+        .take_while(move |folder| !(inside_home && same_folder(folder, home)))
+        .filter(move |folder| !same_folder(folder, home))
+}
+
 /// Nearest folder at or above `cwd` with a `.hive/` folder or the Hive source marker
-/// (`hive-source.json`), never the home folder itself.
+/// (`hive-source.json`), never the home folder itself nor a folder above it.
 #[must_use]
 pub fn hive_project_root(cwd: &Path, home: &Path) -> Option<PathBuf> {
     let start = fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
-    start
-        .ancestors()
-        .filter(|folder| !same_folder(folder, home))
+    let root = folders_below_home(&start, home)
         .find(|folder| {
             fs::symlink_metadata(folder.join(".hive")).is_ok_and(|meta| meta.is_dir())
                 || is_hive_source_root(folder)
         })
-        .map(Path::to_path_buf)
+        .map(Path::to_path_buf);
+    root
 }
 
 /// `folder` holds a regular `hive-source.json` whose `kind` names the Hive source workspace.
@@ -556,10 +570,7 @@ pub fn decide(cwd: &Path, home: &Path, choices: &FolderChoices) -> Decision {
         return Decision::InsideWorkspace;
     }
     let start = fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
-    for folder in start
-        .ancestors()
-        .filter(|folder| !same_folder(folder, home))
-    {
+    for folder in folders_below_home(&start, home) {
         if let Some((key, choice)) = choices.exact(folder) {
             return Decision::Recorded {
                 folder: PathBuf::from(key),
@@ -917,7 +928,11 @@ mod tests {
             FolderChoices::parse("schema_version = 1\n[folders]\n\"/x\" = \"maybe\"\n").is_err()
         );
         assert!(FolderChoices::parse("schema_version = 2\n").is_err());
-        assert!(FolderChoices::parse("schema_version = 1\nother = 1\n").is_err());
+        // Tolerant reader (U3): a field from a newer Hive is ignored.
+        assert_eq!(
+            FolderChoices::parse("schema_version = 1\nother = 1\n").unwrap(),
+            FolderChoices::new()
+        );
         assert_eq!(FolderChoice::parse("project"), Some(FolderChoice::Project));
         assert_eq!(FolderChoice::parse("Project"), None);
     }
@@ -955,6 +970,120 @@ mod tests {
         let inside = home.join("hive-workspace/2026-11-29-x");
         fs::create_dir_all(&inside).unwrap();
         assert_eq!(decide(&inside, &home, &none), Decision::InsideWorkspace);
+    }
+
+    #[test]
+    fn a_hive_folder_above_the_home_folder_never_makes_its_subfolders_a_project() {
+        // OV170-091: a home folder inside another folder that holds `.hive/` (a test home under
+        // the real user folder's temporary folder) must not see that outer `.hive/`.
+        let root = tempfile::tempdir().unwrap();
+        let outer = root.path().join("outer");
+        let home = outer.join("Temp/home");
+        let plain = home.join("Documents/notes");
+        fs::create_dir_all(outer.join(".hive/config")).unwrap();
+        fs::create_dir_all(&plain).unwrap();
+        let none = FolderChoices::new();
+        assert_eq!(hive_project_root(&plain, &home), None);
+        assert!(matches!(decide(&plain, &home, &none), Decision::Ask { .. }));
+        let mut choices = FolderChoices::new();
+        choices.set(&outer, FolderChoice::Direct);
+        assert!(matches!(
+            decide(&plain, &home, &choices),
+            Decision::Ask { .. }
+        ));
+        // Outside the home folder the walk still reaches every folder above.
+        let elsewhere = outer.join("elsewhere");
+        fs::create_dir_all(&elsewhere).unwrap();
+        assert_eq!(
+            hive_project_root(&elsewhere, &home),
+            Some(fs::canonicalize(&outer).unwrap())
+        );
+    }
+
+    #[test]
+    fn outside_the_home_folder_the_walk_reaches_the_root() {
+        // OV170-091: stopping at the home folder applies only when it is an ancestor of the
+        // session folder. A project elsewhere, or in another user's folder, still finds a
+        // `.hive/` any number of folders above.
+        let root = tempfile::tempdir().unwrap();
+        let top = fs::canonicalize(root.path()).unwrap();
+        let home = top.join("users/me");
+        let other_user = top.join("users/other/code/app/src");
+        let project = top.join("proj/deep/er/src");
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(&other_user).unwrap();
+        fs::create_dir_all(&project).unwrap();
+        fs::create_dir_all(top.join(".hive")).unwrap();
+        let none = FolderChoices::new();
+        for folder in [&project, &other_user] {
+            assert_eq!(hive_project_root(folder, &home), Some(top.clone()));
+            assert_eq!(
+                decide(folder, &home, &none),
+                Decision::HiveProject { root: top.clone() }
+            );
+        }
+    }
+
+    #[test]
+    fn the_walk_lists_every_ancestor_unless_the_home_folder_is_one() {
+        let collect = |start: &str, home: &str| {
+            folders_below_home(Path::new(start), Path::new(home))
+                .map(|folder| folder.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+        if cfg!(windows) {
+            assert_eq!(
+                collect(r"D:\proj\src", r"C:\Users\me"),
+                [r"D:\proj\src", r"D:\proj", r"D:\"]
+            );
+            assert_eq!(
+                collect(r"C:\Users\other\code", r"C:\Users\me"),
+                [
+                    r"C:\Users\other\code",
+                    r"C:\Users\other",
+                    r"C:\Users",
+                    r"C:\"
+                ]
+            );
+            assert_eq!(
+                collect(r"C:\Users\me\code\app", r"C:\Users\me"),
+                [r"C:\Users\me\code\app", r"C:\Users\me\code"]
+            );
+            assert_eq!(
+                collect(r"C:\Users\me", r"C:\Users\me"),
+                Vec::<String>::new()
+            );
+        } else {
+            assert_eq!(
+                collect("/opt/proj/src", "/home/me"),
+                ["/opt/proj/src", "/opt/proj", "/opt", "/"]
+            );
+            assert_eq!(
+                collect("/home/other/code", "/home/me"),
+                ["/home/other/code", "/home/other", "/home", "/"]
+            );
+            assert_eq!(
+                collect("/home/me/code/app", "/home/me"),
+                ["/home/me/code/app", "/home/me/code"]
+            );
+            assert_eq!(collect("/home/me", "/home/me"), Vec::<String>::new());
+        }
+    }
+
+    #[test]
+    fn the_home_folders_own_hive_is_never_a_project() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        fs::create_dir_all(home.join(".hive/config")).unwrap();
+        fs::create_dir_all(home.join("a/b")).unwrap();
+        let none = FolderChoices::new();
+        assert_eq!(hive_project_root(&home, &home), None);
+        assert_eq!(hive_project_root(&home.join("a/b"), &home), None);
+        assert_eq!(decide(&home, &home, &none), Decision::Home);
+        assert!(matches!(
+            decide(&home.join("a/b"), &home, &none),
+            Decision::Ask { .. }
+        ));
     }
 
     #[test]

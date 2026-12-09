@@ -13,10 +13,43 @@ code belongs to Hephaistos and on-screen copy to Demeter.
 1. Recorded Hive design preferences (`design/*` knowledge). Recall them first when the Wiki is on.
 2. The project's `DESIGN.md`.
 3. Accessibility: contrast, reduced motion, text size, visible focus.
-4. Hive conflict rulings in [references/conflicts.md](references/conflicts.md).
-5. The taste of the bundled sources.
+4. Hive house style below.
+5. Hive conflict rulings in [references/conflicts.md](references/conflicts.md).
+6. The taste of the bundled sources.
 
 A higher rung always wins. Record a project-level decision in `DESIGN.md`.
+
+## House style
+
+Hive maintainer defaults (2026-12-08) for every Aphrodite design. A recorded user preference or
+the project `DESIGN.md` may override them; an explicit user request for an outlined design
+overrides rule 3.
+
+The core principle is readability above everything else, above all for text: a person must be
+able to read the page easily. Every rule below serves it.
+
+1. Text reads like a person wrote it for a person. Break lines at meaning boundaries and never
+   let a word split mid-word (for Korean, `word-break: keep-all`). A paragraph always fills the
+   full width of its box: never cap a paragraph's width inside a wider box, because the gap is
+   wasted blank space. Control line length with the layout instead, by sizing or splitting boxes
+   into columns. Group content under clear headings in a logical order, keep each block short,
+   and do not pile up loose bullets or fragments.
+2. No one-sided accent border on a rounded box. A colored border on only the top or left side of
+   a box with rounded corners bends into an upside-down U or a `(` shape, a staple AI-slop tell.
+   Square the corners on the accented side (for example `border-left: 4px solid; border-radius:
+   0 8px 8px 0` on a filled box), or use a straight full-width filled title bar instead.
+3. Fill, do not outline. Buttons, badges and boxes get a solid fill that differs from the page
+   background, so they stand apart from the rest of the page. When a box needs a separate title
+   and description, use two tones: one fill for the title area and another for the description
+   area. Neither area is transparent: a description on the bare page background reads worse.
+4. Colors are limited to primary, secondary, background and accent, plus the three status colors:
+   green (good), yellow (warning) and red (error, critical or an irreversible action button).
+   Text and lines use shades of these; add no other hue. More colors confuse the reader.
+5. Never draw a block's border as an SVG image: an image border cannot follow the length of the
+   content. Use the native box border.
+6. A design that supports dark mode always shows a visible toggle button between light and dark.
+7. PC designs fit a 16:9 horizontal monitor by default, with no wide empty side margins, and
+   still work on a 9:16 vertical monitor.
 
 ## Routing
 
@@ -59,10 +92,13 @@ icons and the DESIGN.md format.
 
 When a design Skill the user installed separately disagrees with this one, apply the same
 precedence and record the ruling under `## Skill conflict decisions` in the project `DESIGN.md`.
+When that Skill's capabilities are already bundled here (for example `impeccable`), say clearly
+that Aphrodite already includes them.
 
 ## Work
 
-1. Direction: state subject, audience, primary job, a 4–6 color palette, type roles and a layout
+1. Direction: state subject, audience, primary job, the house-style palette
+   (primary, secondary, background, accent and the three status colors), type roles and a layout
    idea before code.
 2. Draft: build or describe the screen with the lead source's process.
 3. Review: check the result against the precedence list at desktop and phone width.

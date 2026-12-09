@@ -18,7 +18,8 @@ For already supplied custom choices, use only the relevant section to obtain the
 `question.key`, input type and options. Copy those keys without renaming them; do not guess from labels.
 
 For normal agent-driven completion, ask one pending question at a time in chat from this view and
-let the CLI validate the patch. Do not reconstruct the full answer document, or change saved
+let the CLI validate the patch. Every interactive setup question lists going back to the previous
+question as one of its options, so the user can change an answer before it is saved. Do not reconstruct the full answer document, or change saved
 language from the language of an unrelated user message.
 
 Per-host usage questions repeat once for each selected app, in the stored app order, only when

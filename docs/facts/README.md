@@ -28,6 +28,9 @@
 | Fable 검토 소유권 | [en](en/fable-advisor-ownership.md) | [ko](ko/fable-advisor-ownership.md) · [근거](../research/fable-advisor-ownership.md) |
 | 임계값 확인 기록의 일치 | [en](en/usage-threshold-provenance.md) | [ko](ko/usage-threshold-provenance.md) |
 | 프로젝트 지식 저장과 접근 | [en](en/project-knowledge-storage-policy.md) | [ko](ko/project-knowledge-storage-policy.md) |
+| 프로젝트 범위 지식 기록 | [en](en/project-scoped-remember.md) | [ko](ko/project-scoped-remember.md) |
+| remember 범위 필수 | [en](en/remember-scope-required.md) | [ko](ko/remember-scope-required.md) |
+| 자리 옮기기와 프로젝트 안내 한 줄 | [en](en/knowledge-rehome.md) | [ko](ko/knowledge-rehome.md) |
 | Windows 실행 파일의 버전 문자 해석 | [en](en/windows-native-version-output.md) | [ko](ko/windows-native-version-output.md) |
 | 대화형 CLI 모델 수용과 지속 회귀 | [en](en/interactive-cli-model-qualification.md) | [ko](ko/interactive-cli-model-qualification.md) |
 | Windows 구버전 연결의 환경 전달 | [en](en/windows-legacy-bridge-environment.md) | [ko](ko/windows-legacy-bridge-environment.md) |

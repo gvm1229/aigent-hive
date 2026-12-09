@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "note": "U3 user data. Every kind lists each schema_version it ever had; v0 means a format from before the file carried schema_version. A sample folder is never deleted (scripts/check-schema-corpus.py).",
+  "kinds": [
+    {"name": "user-setup", "path": "~/.hive/config/user-setup.yml", "current": 2, "versions": [1, 2]},
+    {"name": "user-feature-answers", "path": "~/.hive/config/user-feature-answers.yml", "current": 1, "versions": [1]},
+    {"name": "project-registry", "path": "~/.hive/config/projects.yml", "current": 1, "versions": [1]},
+    {"name": "folder-workspaces", "path": "~/.hive/config/folder-workspaces.toml", "current": 1, "versions": [1]},
+    {"name": "roster", "path": ".hive/roster.toml (user root and project)", "current": 1, "versions": [0, 1]},
+    {"name": "project-settings", "path": "<project>/.hive/project.toml", "current": 1, "versions": [1]},
+    {"name": "project-lock", "path": "<project>/.hive/project.lock", "current": 1, "versions": [1]},
+    {"name": "collections", "path": "~/.hive/config/collections.yml", "current": 1, "versions": [1]},
+    {"name": "knowledge-page", "path": "wiki/**/*.md frontmatter", "current": 1, "versions": [1]}
+  ],
+  "pending": []
+}

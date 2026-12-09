@@ -143,7 +143,10 @@ fn run_with(
     if record.phase == Phase::Configured {
         verify(root, &store, &record)?;
         verify_config(root, &record)?;
-        require_desktop_inspection(&call(&json!({"operation":"inspect"}), timeout(5))?)?;
+        require_desktop_inspection(&call(
+            &json!({"operation":"inspect"}),
+            timeout(INSPECT_SECONDS),
+        )?)?;
         if let Some(old) = previous(&record)? {
             if (old.task_name != record.desired.task_name
                 || old.executable != record.desired.executable
@@ -158,7 +161,10 @@ fn run_with(
     if record.phase == Phase::Registering {
         verify(root, &store, &record)?;
         verify_config(root, &record)?;
-        let status = call(&task_request(&record.desired, "inspect-task"), timeout(5))?;
+        let status = call(
+            &task_request(&record.desired, "inspect-task"),
+            timeout(INSPECT_SECONDS),
+        )?;
         if status["present"].as_bool().is_none() {
             return Err(error("monitor registration state is unknown"));
         }
@@ -213,7 +219,10 @@ fn run_with(
     }
     verify(root, &latest, &saved)?;
     verify_config(root, &saved)?;
-    let task = call(&task_request(&saved.desired, "inspect-task"), timeout(5))?;
+    let task = call(
+        &task_request(&saved.desired, "inspect-task"),
+        timeout(INSPECT_SECONDS),
+    )?;
     if task["present"] != true || task["owned"] != true || task["enabled"] != true {
         return Err(error(
             "monitor registration changed during readiness check; preserved",
@@ -287,6 +296,14 @@ fn verify_config(root: &PinnedTarget, record: &Record) -> Result<(), AdapterErro
     }
     Ok(())
 }
+/// Read-only adapter calls start PowerShell and load the `ScheduledTasks` module. A cold
+/// Windows start can exceed 5 s (seen on hosted runners), so reads get the same budget as
+/// registration instead of failing setup with a timeout.
+const INSPECT_SECONDS: u64 = 15;
+const _: () = assert!(
+    INSPECT_SECONDS >= 15,
+    "read-only adapter calls keep the registration budget"
+);
 fn timeout(seconds: u64) -> Duration {
     crate::user_setup::command_timeout(Duration::from_secs(seconds))
 }
@@ -507,6 +524,32 @@ pub(super) mod tests {
                 |a, b| scheduler.ready(a, b),
             )
             .unwrap();
+            assert_eq!(*scheduler.effects.borrow(), ["register", "start"]);
+        }
+    }
+
+    /// Setup reports an `inspect-task` timeout as unverified with the same approval as the
+    /// retry command, so either check timing out must resume to one register and one start.
+    #[test]
+    fn an_inspect_task_timeout_resumes_with_the_same_approval() {
+        for timed_out_call in [1, 2] {
+            let (_temp, root, approval) = fixture();
+            let scheduler = Scheduler::default();
+            let seen = Cell::new(0);
+            let call = |request: &Value, limit: Duration| {
+                if request["operation"] == "inspect-task" {
+                    seen.set(seen.get() + 1);
+                    if seen.get() == timed_out_call {
+                        return Err(crate::usage_monitor::adapter_timeout("inspect-task"));
+                    }
+                }
+                scheduler.call(request, limit)
+            };
+            let failure = run_with(&root, &approval, call, |a, b| scheduler.ready(a, b))
+                .expect_err("a timed-out task check is never verified");
+            assert!(crate::usage_monitor::is_inspect_task_timeout(&failure));
+            let resumed = run_with(&root, &approval, call, |a, b| scheduler.ready(a, b)).unwrap();
+            assert_eq!(resumed["activation"], "verified");
             assert_eq!(*scheduler.effects.borrow(), ["register", "start"]);
         }
     }

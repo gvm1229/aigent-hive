@@ -766,6 +766,70 @@ impl RagStore {
         })
     }
 
+    /// Add a folder of the same project and user aliases to one catalog collection.
+    ///
+    /// The folder (a git worktree or same-repository copy) is canonicalized, capability-pinned
+    /// and recorded in `extra_locators`; it never changes the collection identity. Aliases are
+    /// appended and canonicalized. An unchanged registry is a byte-exact no-op.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the collection is unknown or user-root, the folder cannot be
+    /// pinned, the registry is invalid or dirty, or publication fails.
+    pub fn update_collection_catalog(
+        &self,
+        collection_id: &str,
+        extra_locator: Option<&Path>,
+        aliases: &[String],
+    ) -> Result<CollectionCommit, WikiError> {
+        let _lock = crate::CapabilityKnowledgeLock::acquire(&self.root)?;
+        self.reject_dirty_mutation()?;
+        let prior = self
+            .load_registry_optional()?
+            .unwrap_or(self.default_registry()?);
+        let mut registry = prior.clone();
+        let existing = registry
+            .collections
+            .iter_mut()
+            .find(|collection| collection.collection_id == collection_id)
+            .ok_or_else(|| {
+                WikiError::InvalidInput(format!("unknown collection `{collection_id}`"))
+            })?;
+        if existing.kind == CollectionKind::UserRoot {
+            return Err(WikiError::Conflict(
+                "the user-root collection is not a catalog project".to_owned(),
+            ));
+        }
+        if let Some(locator) = extra_locator {
+            let canonical = crate::shared::canonical_root(locator)?;
+            let _pinned = pin_absolute_directory(&canonical, "project folder")?;
+            let text = canonical.display().to_string();
+            if existing.local_locator.as_deref() != Some(text.as_str()) {
+                existing.extra_locators.push(text);
+            }
+        }
+        existing.aliases.extend(aliases.iter().cloned());
+        registry = self.canonicalize_registry(&registry)?;
+        Self::validate_unique_locators(&registry)?;
+        let collection = registry
+            .collections
+            .iter()
+            .find(|collection| collection.collection_id == collection_id)
+            .ok_or_else(|| WikiError::Io("canonical registry lost the collection".to_owned()))?
+            .clone();
+        if registry == prior {
+            return Ok(CollectionCommit {
+                collection,
+                store: self.current_commit()?,
+            });
+        }
+        let store = self.commit_canonical_writes_locked(vec![(
+            PathBuf::from(COLLECTION_REGISTRY_RELATIVE),
+            registry_bytes(&registry)?,
+        )])?;
+        Ok(CollectionCommit { collection, store })
+    }
+
     /// Attach or detach an existing collection without changing its identity.
     ///
     /// # Errors
@@ -998,6 +1062,136 @@ impl RagStore {
             validate_store_claim(replacement, &known)?;
             if replacement != expected {
                 insert_claim_write(&mut writes, replacement)?;
+            }
+        }
+        if writes.is_empty() {
+            return self.current_commit();
+        }
+        self.commit_canonical_writes_locked(writes.into_iter().collect())
+    }
+
+    /// Move claims to another collection or visibility in one canonical commit (cross-project
+    /// rehome). The remember plans write each fact at its new place, with the usual same-key
+    /// replacement there; each `(current, deprecated)` pair keeps an original as a deprecated
+    /// claim that points at its new place, so nothing is lost. Any stale claim writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a stale or changed claim, a pair that changes more than the
+    /// deprecation, a malformed plan, an unknown collection, a dirty store, failed publication,
+    /// or failed rollback.
+    pub fn rehome_claims(
+        &self,
+        plans: &[RememberPlan],
+        deprecations: &[(CanonicalClaim, CanonicalClaim)],
+    ) -> Result<StoreCommit, WikiError> {
+        let _lock = crate::CapabilityKnowledgeLock::acquire(&self.root)?;
+        self.reject_dirty_mutation()?;
+        for plan in plans {
+            validate_remember_plan_shape(plan)?;
+        }
+        let registry = self.load_registry()?;
+        let known = registry
+            .collections
+            .iter()
+            .map(|collection| collection.collection_id.as_str())
+            .collect::<BTreeSet<_>>();
+        let mut current = self
+            .load_claims(&registry)?
+            .into_iter()
+            .map(|claim| (claim.claim_id.clone(), claim))
+            .collect::<BTreeMap<_, _>>();
+        let mut writes = BTreeMap::new();
+        for (expected, replacement) in deprecations {
+            if current.get(&expected.claim_id) != Some(expected) {
+                return Err(WikiError::Conflict(format!(
+                    "claim `{}` changed after review",
+                    expected.claim_id
+                )));
+            }
+            if !is_subject_relabel(expected, replacement) {
+                return Err(WikiError::InvalidInput(format!(
+                    "claim `{}` replacement changes more than its deprecation",
+                    expected.claim_id
+                )));
+            }
+            validate_store_claim(replacement, &known)?;
+            insert_claim_write(&mut writes, replacement)?;
+            current.insert(replacement.claim_id.clone(), replacement.clone());
+        }
+        for plan in plans {
+            if plan.disposition != RememberDisposition::Noop {
+                stage_remember_plan_writes(plan, &known, &mut current, &mut writes)?;
+            }
+        }
+        if writes.is_empty() {
+            return self.current_commit();
+        }
+        self.commit_canonical_writes_locked(writes.into_iter().collect())
+    }
+
+    /// Undo a rehome in one canonical commit: each `(current, original)` pair writes the
+    /// original bytes back, and each created claim file is removed. The caller checks that the
+    /// pairs and created claims are exactly what one rehome wrote. Any stale claim writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a stale or missing claim, an identity change, a claim named twice,
+    /// an unknown collection, a dirty store, failed publication, or failed rollback.
+    pub fn restore_rehomed_claims(
+        &self,
+        restores: &[(CanonicalClaim, CanonicalClaim)],
+        created: &[CanonicalClaim],
+    ) -> Result<StoreCommit, WikiError> {
+        let _lock = crate::CapabilityKnowledgeLock::acquire(&self.root)?;
+        self.reject_dirty_mutation()?;
+        let registry = self.load_registry()?;
+        let known = registry
+            .collections
+            .iter()
+            .map(|collection| collection.collection_id.as_str())
+            .collect::<BTreeSet<_>>();
+        let current = self
+            .load_claims(&registry)?
+            .into_iter()
+            .map(|claim| (claim.claim_id.clone(), claim))
+            .collect::<BTreeMap<_, _>>();
+        let unchanged = |claim: &CanonicalClaim| -> Result<(), WikiError> {
+            if current.get(&claim.claim_id) == Some(claim) {
+                Ok(())
+            } else {
+                Err(WikiError::Conflict(format!(
+                    "claim `{}` changed after the rehome",
+                    claim.claim_id
+                )))
+            }
+        };
+        let mut writes = BTreeMap::new();
+        for (stored, original) in restores {
+            unchanged(stored)?;
+            if (&stored.claim_id, &stored.collection_id, &stored.locator)
+                != (
+                    &original.claim_id,
+                    &original.collection_id,
+                    &original.locator,
+                )
+            {
+                return Err(WikiError::InvalidInput(format!(
+                    "claim `{}` restore changes its identity",
+                    stored.claim_id
+                )));
+            }
+            validate_store_claim(original, &known)?;
+            insert_claim_write(&mut writes, original)?;
+        }
+        for claim in created {
+            unchanged(claim)?;
+            let path = PathBuf::from(claim_locator(&claim.collection_id, &claim.claim_id));
+            if writes.insert(path, Vec::new()).is_some() {
+                return Err(WikiError::InvalidInput(format!(
+                    "claim `{}` is named more than once",
+                    claim.claim_id
+                )));
             }
         }
         if writes.is_empty() {
@@ -2546,6 +2740,7 @@ impl RagStore {
                 source_project_id: None,
                 default_visibility: CollectionVisibility::Shared,
                 explicitly_detached: false,
+                extra_locators: Vec::new(),
             }],
         })
     }
@@ -2719,6 +2914,7 @@ impl RagStore {
                     source_project_id: Some(project.id.clone()),
                     default_visibility,
                     explicitly_detached: false,
+                    extra_locators: Vec::new(),
                 });
             }
         }
@@ -2767,6 +2963,7 @@ impl RagStore {
             source_project_id: registration.source_project_id,
             default_visibility: registration.default_visibility,
             explicitly_detached: false,
+            extra_locators: Vec::new(),
         };
         if let Some(existing) = registry
             .collections
@@ -2778,7 +2975,12 @@ impl RagStore {
                     "collection `{collection_id}` cannot change kind"
                 )));
             }
-            *existing = record;
+            // Recorded worktrees and copies of the project survive a re-registration.
+            let extra_locators = std::mem::take(&mut existing.extra_locators);
+            *existing = CollectionRecord {
+                extra_locators,
+                ..record
+            };
         } else {
             registry.collections.push(record);
         }
@@ -5443,6 +5645,31 @@ mod tests {
         assert_eq!(std::fs::read(path).unwrap(), changed);
         assert!(!root.path().join(SHARED_INDEX_RELATIVE).exists());
         assert!(!root.path().join(RAG_DIRTY_RELATIVE).exists());
+    }
+
+    #[test]
+    fn catalog_update_records_a_copy_and_survives_reregistration() {
+        let home = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let copy = tempfile::tempdir().unwrap();
+        let store = RagStore::open(home.path()).unwrap();
+        let mut seeded = registration(project.path(), "unused");
+        seeded.reviewed_inventory_digest = None;
+        seeded.portable_identity = Some("root-commit-abc".to_owned());
+        let created = store.register_collection(seeded.clone()).unwrap();
+        let id = created.collection.collection_id.clone();
+        let aliases = vec!["오리레키".to_owned()];
+        let updated = store
+            .update_collection_catalog(&id, Some(copy.path()), &aliases)
+            .unwrap();
+        assert_eq!(updated.collection.extra_locators.len(), 1);
+        assert!(updated.collection.aliases.contains(&"오리레키".to_owned()));
+        let again = store
+            .update_collection_catalog(&id, Some(copy.path()), &aliases)
+            .unwrap();
+        assert_eq!(again.store.changed_paths, Vec::<String>::new());
+        let kept = store.register_collection(seeded).unwrap();
+        assert_eq!(kept.collection.extra_locators.len(), 1);
     }
 
     fn registration(root: &Path, inventory: &str) -> CollectionRegistration {

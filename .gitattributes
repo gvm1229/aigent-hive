@@ -55,3 +55,6 @@ harness/skills/*/references/upstream/** -text
 harness/plugins/aigent-hive/skills/*/references/upstream/** -text
 harness/template/.agents/skills/*/references/upstream/** -text
 harness/template/.claude/skills/*/references/upstream/** -text
+
+# Released guidance blocks keep their exact bytes, including CRLF user text.
+tests/fixtures/managed-blocks/*.md -text

@@ -22,6 +22,7 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod browser;
+mod cleanup;
 mod cli_help;
 mod custom_agent_cli;
 mod design;
@@ -39,6 +40,7 @@ mod notice;
 mod orchestration;
 mod overnight;
 mod policy;
+mod project_catalog;
 mod project_upgrade;
 mod report;
 mod role;
@@ -53,6 +55,7 @@ mod update;
 mod update_activation;
 mod update_bridge;
 mod update_discovery;
+mod upgrade;
 mod usage;
 mod usage_control;
 mod usage_install;
@@ -105,6 +108,8 @@ USAGE:
     hive knowledge add|authorize-confidential|collection|delete|export|import|ingest|lint|list|promote|query|read|refresh|remember|retrieve|scan|suppress --help
     hive discord inbound --host codex|claude|antigravity [--output json]
     hive report preview|collect|export --help
+    hive project register [--target <dir>] [--id <name>] [--alias <name>]... [--user-root <dir>] [--output json]
+    hive project list [--user-root <dir>] [--output json]
     hive project upgrade --target <dir> (--scan|--dry-run|--apply|--validate|--recover) [--skill-merge-inputs <skill>|--skill-merges <json> --approve-skill-merge <digest>] [--approve-protected <digest>] [--output json]
     hive session begin|check|update --target <dir> --host codex|claude|antigravity --session-id <id> --process-id <positive-u32> --path <project-relative-path> [--path <project-relative-path>]... [--output json]
     hive session close --target <dir> --host codex|claude|antigravity --session-id <id> [--output json]
@@ -261,7 +266,10 @@ fn main() -> ExitCode {
         return user_setup::run_apply_worker();
     }
     if arguments.first().map(String::as_str) == Some("__complete-user-update") {
-        return user_setup::run_update_completion(&arguments[1..]);
+        let code = user_setup::run_update_completion(&arguments[1..]);
+        // OV170-089 U2: the handoff finished the user level; move the registered projects too.
+        upgrade::first_run::after_command(&arguments, code == ExitCode::SUCCESS);
+        return code;
     }
     if arguments.first().map(String::as_str) == Some("__cleanup-direct-replacement") {
         return update_activation::run_replacement_cleanup(&arguments[1..]);
@@ -280,7 +288,13 @@ fn main() -> ExitCode {
     if arguments.first().map(String::as_str) == Some("__usage-monitor-qualification") {
         return usage_monitor::run_qualification(&arguments[1..]);
     }
-    dispatch(arguments)
+    // OV170-089 U2: the first command of this Hive finishes an older installation.
+    upgrade::first_run::before_command(&arguments);
+    // Hades removes what Hive left behind; the command's result names every removed item.
+    cleanup::before_command(&arguments);
+    let code = dispatch(arguments.clone());
+    upgrade::first_run::after_command(&arguments, code == ExitCode::SUCCESS);
+    code
 }
 
 #[allow(clippy::too_many_lines)]
@@ -997,6 +1011,8 @@ fn reconcile_project_registry(
                             .map(|path| format!("user-root:{path}")),
                     );
                 }
+                // The project catalog card is derived; it never fails the setup.
+                crate::project_catalog::after_project_change(user_root, target);
             } else {
                 let registered = hive_wiki::shared::register_project_with_shared_index_disabled(
                     user_root,

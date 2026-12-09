@@ -14,6 +14,9 @@ CURRENT_REQUIRED = {
         "Do not select, invoke, install, or configure OMX/OMC for a new workflow",
         "creates a new Hive-native run identity",
         "dispatch-uncertain",
+        # Maintainer rule 2026-12-08: features live in their sub-function, cleanup in Hades.
+        "New user-facing features go in the fitting sub-function (`harness/subfunctions.toml`)",
+        "cleanup and deletion in Hades",
     ),
     "harness/directives/00-project-harness.md": (
         "verified host-native capabilities",

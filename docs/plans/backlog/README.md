@@ -14,6 +14,7 @@
 | [게시자 서명](platform-signing.md) | 외부 승인 대기 | 승인된 인증서·안전한 CI 서명 환경 |
 | [미완료 감시 갱신 복구](monitor-upgrade-recovery.md) | Windows 재현 대기 | 격리 Windows 재현 또는 이 PC 갱신의 실패 단계 확인 |
 | [소개 사이트 독립 배포](website-separate-repo.md) | 사이트 저장소 이전 진행 중 | 사이트 저장소 운영 배포 확인 뒤 `website/` 삭제·출시 확인 단계 추가 |
+| 데스크톱 앱 사용자 화면([가능성 조사](../../facts/ko/hive-desktop-feasibility.md)) | 유지관리자 선호: CLI보다 완전한 데스크톱 앱, 범위 미지정 | 버전 계획 편입 결정 |
 
 ## 0.11.2 편입
 

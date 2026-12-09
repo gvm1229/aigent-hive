@@ -4,8 +4,10 @@ mod output;
 #[cfg(debug_assertions)]
 pub(crate) mod qualification;
 mod removal;
+mod rescue;
 pub(crate) use direct_replacement::run_scope as run_replacement_scope;
 pub(crate) use direct_replacement::run_worker as run_replacement_cleanup;
+pub(crate) use direct_replacement::sweep_retired_at as sweep_retired_replacements;
 pub(crate) use removal::remove_owned_core;
 
 use crate::usage::{CommandRunner, SystemCommandRunner};
@@ -380,38 +382,26 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
             )
         }
     };
+    // Upgrade contract U1: before the newest program is downloaded and handed off, local
+    // state never stops the update. A record that cannot be finished or read is reported and
+    // left for the program that runs after the handoff. scripts/check-update-first.py keeps
+    // this part of `run` on an allow-list.
     if arguments.handoff_executable.is_none() {
-        match resume_direct_replacement(&current_executable, &user_root, interactive) {
-            Ok(Some(result)) => return output::emit(json_output, &result),
-            Ok(None) => {}
-            Err(message) => return output::error(json_output, message),
-        }
-    }
-    // Finish an approved interrupted setup before registry lookup or another binary install.
-    // Software --confirm never supplies answers to the setup engine.
-    match crate::user_setup::resume_pending_update(
-        &user_root,
-        interactive,
-        !interactive && !arguments.confirm,
-    ) {
-        Ok(Some(result)) => {
+        if let Some(result) =
+            resume_direct_replacement(&current_executable, &user_root, interactive)
+        {
             return output::emit(json_output, &result);
         }
-        Ok(None) => {}
-        Err(message) => {
-            return output::error(json_output, message);
-        }
     }
+    // An interrupted setup is finished after the handoff: the newest program's update
+    // completion (`__complete-user-update`) routes Applying or RecoverableFailure progress to
+    // recovery and asks for missing input there (U1). Software --confirm never supplies
+    // answers to the setup engine.
     if !interactive && !arguments.confirm {
         return output::needs_input(json_output,
             "Software update approval is required. Run in a terminal or pass --confirm; no update was installed.");
     }
-    let language = match selected_language(&user_root) {
-        Ok(language) => language,
-        Err(message) => {
-            return output::error(json_output, message);
-        }
-    };
+    let language = selected_language(&user_root);
     let executable = arguments
         .handoff_executable
         .as_deref()
@@ -514,22 +504,39 @@ fn supply_resume(
     }
 }
 
+/// One line on stderr for state that the pre-handoff stage skipped (U1). JSON output on
+/// stdout is unchanged.
+fn pre_handoff_notice(what: &str, detail: &str) {
+    eprintln!("hive update: {what}; the update continues: {detail}");
+}
+
+/// Finish an earlier Windows direct replacement when it is complete. A replacement that is
+/// still pending (the retired image is locked) or a record that cannot be read never blocks
+/// the update (U1, OV170-085 B6): it is retried after this update.
 fn resume_direct_replacement(
     executable: &Path,
     user_root: &Path,
     interactive: bool,
-) -> Result<Option<crate::ActionResult>, String> {
-    let Some(view) = direct_replacement::finish(executable, None, false)? else {
-        return Ok(None);
+) -> Option<crate::ActionResult> {
+    let view = match direct_replacement::finish(executable, None, false) {
+        Ok(Some(view)) => view,
+        Ok(None) => return None,
+        Err(error) => {
+            pre_handoff_notice(
+                "an earlier direct replacement could not be finished",
+                &error,
+            );
+            return None;
+        }
     };
-    let language = selected_language(user_root)?;
     if view["state"] != "complete" {
-        return Ok(Some(output::cleanup_pending(
-            language,
-            &view,
-            crate::update_bridge::resume_command(user_root),
-        )));
+        pre_handoff_notice(
+            "an earlier direct replacement is still pending",
+            view["state"].as_str().unwrap_or("pending"),
+        );
+        return None;
     }
+    let language = selected_language(user_root);
     let core = output::CoreUpdate {
         status: "verified",
         from_version: view["from_version"].as_str().map(str::to_owned),
@@ -544,7 +551,7 @@ fn resume_direct_replacement(
     output::cleanup(&mut result, language, view, None);
     result.data.as_mut().expect("completion data")["recovered"] = serde_json::json!(true);
     supply_resume(&mut result, user_root, &core);
-    Ok(Some(result))
+    Some(result)
 }
 
 pub(crate) fn result_guidance(result: &crate::ActionResult) -> Vec<String> {
@@ -701,18 +708,33 @@ pub(crate) fn wait_for_windows_direct_unlock(executable: &Path) -> Result<(), St
     }
 }
 
-fn selected_language(user_root: &Path) -> Result<Language, String> {
-    let root = crate::user_install::open_user_root_for_setup(user_root)?;
-    let config = crate::user_setup::load_operational_config(&root)
-        .map_err(|error| error.message().to_owned())?;
-    Ok(
-        match config.map_or(crate::user_setup::InterfaceLanguage::En, |value| {
-            value.interface_language
-        }) {
-            crate::user_setup::InterfaceLanguage::En => Language::En,
-            crate::user_setup::InterfaceLanguage::Ko => Language::Ko,
-        },
-    )
+/// Display language only (U1 allows it). Settings are not validated here: any read or parse
+/// failure, or an unknown value, falls back to English, so broken settings never stop the
+/// update before the handoff.
+fn selected_language(user_root: &Path) -> Language {
+    let bytes = crate::user_install::open_user_root_for_setup(user_root)
+        .and_then(|root| {
+            crate::user_install::read_user_setup_file(
+                &root,
+                Path::new(".hive/config/user-setup.yml"),
+                crate::user_setup::MAX_USER_SETUP_BYTES,
+            )
+        })
+        .ok()
+        .flatten();
+    let language = bytes
+        .and_then(|bytes| serde_yaml::from_slice::<serde_yaml::Value>(&bytes).ok())
+        .and_then(|value| {
+            value
+                .get("interface_language")
+                .and_then(serde_yaml::Value::as_str)
+                .map(str::to_owned)
+        });
+    if language.as_deref() == Some("ko") {
+        Language::Ko
+    } else {
+        Language::En
+    }
 }
 
 #[cfg(test)]
@@ -790,7 +812,9 @@ fn update_flow_with_projection_channel(
     }
     let mut hosts = refresher.authenticated_hosts(context.user_root)?;
     let bootstrap = hosts.is_empty();
-    if target <= *owner.package_version() {
+    // OV170-089 3.4: from an `npx` cache, the global install is the one to replace.
+    let rescue = rescue::global_owner(context.executable, &target);
+    if target <= *owner.package_version() && rescue.is_none() {
         core_update.status = "unchanged";
         if !bootstrap {
             refresher
@@ -828,7 +852,7 @@ fn update_flow_with_projection_channel(
     }
     core_update.status = "unverified";
     core_update.to_version = None;
-    installer.install(&owner, &target)?;
+    installer.install(rescue.as_ref().unwrap_or(&owner), &target)?;
     let activated_owner = discover_owner(context.executable, target.product)?;
     if activated_owner.label() != owner.label() || activated_owner.package_version() != &target {
         return Err("the install owner did not activate the exact requested package".to_owned());
@@ -1358,6 +1382,26 @@ mod tests {
     use std::cell::RefCell;
     use std::io::Cursor;
     use tempfile::tempdir;
+
+    /// Upgrade contract U1: the display language is read without validating settings, so
+    /// broken or newer settings never stop the update before the handoff.
+    #[test]
+    fn language_falls_back_without_validating_settings() {
+        let root = tempdir().unwrap();
+        assert!(matches!(selected_language(root.path()), Language::En));
+        let config = root.path().join(".hive/config/user-setup.yml");
+        fs::create_dir_all(config.parent().unwrap()).unwrap();
+        fs::write(
+            &config,
+            "interface_language: ko
+unknown_future_field: 1
+",
+        )
+        .unwrap();
+        assert!(matches!(selected_language(root.path()), Language::Ko));
+        fs::write(&config, "{{{ not yaml").unwrap();
+        assert!(matches!(selected_language(root.path()), Language::En));
+    }
 
     #[test]
     fn relative_user_root_is_resolved_from_current_directory() {

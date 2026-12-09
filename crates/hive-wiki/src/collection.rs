@@ -14,6 +14,8 @@ pub const USER_ROOT_COLLECTION_ID: &str = "user-root";
 const COLLECTION_ID_PREFIX: &str = "collection-";
 const MAX_IDENTITY_BYTES: usize = 1024;
 const MAX_ALIAS_BYTES: usize = 256;
+/// Most user aliases one project-catalog entry carries, besides its legacy project ID.
+pub const MAX_CATALOG_ALIASES: usize = 5;
 
 /// Portable role of a logical collection.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Eq, PartialEq, Ord, PartialOrd)]
@@ -76,6 +78,11 @@ pub struct CollectionRecord {
     /// detached until an explicit attach; an automatic detach leaves this false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub explicitly_detached: bool,
+    /// Other installation-local folders of the same project, such as git worktrees or
+    /// same-repository copies. They are local-only metadata and never identity seeds. The field
+    /// is omitted when empty, so a registry without recorded moves keeps its earlier bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_locators: Vec<String>,
 }
 
 /// Canonical collection registry metadata.
@@ -164,6 +171,8 @@ impl CollectionRegistry {
             collection
                 .aliases
                 .dedup_by(|left, right| folded_alias(left) == folded_alias(right));
+            collection.extra_locators.sort();
+            collection.extra_locators.dedup();
         }
         if user_root_count > 1 {
             return Err(CollectionError::invalid(
@@ -268,6 +277,63 @@ pub fn folded_alias(value: &str) -> String {
     value.trim().chars().flat_map(char::to_lowercase).collect()
 }
 
+/// Validate one user-given project-catalog alias and return it trimmed.
+///
+/// An alias has at least three characters, or two when it contains Hangul, so a short
+/// common word never names a project by accident. Korean names such as `오리레키` work.
+///
+/// # Errors
+///
+/// Returns an error for an empty, oversized, control-character, or too-short alias.
+pub fn validate_catalog_alias(alias: &str) -> Result<String, CollectionError> {
+    let trimmed = alias.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_ALIAS_BYTES || has_control(trimmed) {
+        return Err(CollectionError::invalid(format!(
+            "alias `{trimmed}` must be non-empty text of at most {MAX_ALIAS_BYTES} bytes"
+        )));
+    }
+    let minimum = if trimmed.chars().any(is_hangul) { 2 } else { 3 };
+    if trimmed.chars().count() < minimum {
+        return Err(CollectionError::invalid(format!(
+            "alias `{trimmed}` is too short: use at least 3 characters, or 2 for a Korean name"
+        )));
+    }
+    Ok(trimmed.to_owned())
+}
+
+/// Whether a character is a Hangul syllable or jamo.
+#[must_use]
+pub fn is_hangul(character: char) -> bool {
+    matches!(
+        character,
+        '\u{AC00}'..='\u{D7A3}' | '\u{1100}'..='\u{11FF}' | '\u{3130}'..='\u{318F}'
+    )
+}
+
+/// Whether `text` mentions `alias` as a whole word, ignoring case.
+///
+/// A word boundary is any character that is not a letter or digit. An alias may be followed
+/// directly by Hangul, because Korean attaches particles (`오리레키의`, `shopfront의`).
+#[must_use]
+pub fn mentions_alias(text: &str, alias: &str) -> bool {
+    let needle = folded_alias(alias).chars().collect::<Vec<_>>();
+    let haystack = text
+        .chars()
+        .flat_map(char::to_lowercase)
+        .collect::<Vec<_>>();
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return false;
+    }
+    (0..=haystack.len() - needle.len()).any(|start| {
+        let end = start + needle.len();
+        haystack[start..end] == needle[..]
+            && (start == 0 || !haystack[start - 1].is_alphanumeric())
+            && haystack
+                .get(end)
+                .is_none_or(|next| !next.is_alphanumeric() || is_hangul(*next))
+    })
+}
+
 fn validate_collection(collection: &CollectionRecord) -> Result<(), CollectionError> {
     if collection.kind == CollectionKind::UserRoot {
         if collection.collection_id != USER_ROOT_COLLECTION_ID {
@@ -313,6 +379,17 @@ fn validate_collection(collection: &CollectionRecord) -> Result<(), CollectionEr
         }
     }
 
+    for locator in &collection.extra_locators {
+        if !Path::new(locator).is_absolute()
+            || has_control(locator)
+            || collection.local_locator.as_deref() == Some(locator.as_str())
+        {
+            return Err(CollectionError::invalid(format!(
+                "invalid extra locator for collection `{}`",
+                collection.collection_id
+            )));
+        }
+    }
     for alias in &collection.aliases {
         let trimmed = alias.trim();
         if trimmed.is_empty() || trimmed.len() > MAX_ALIAS_BYTES || has_control(trimmed) {
@@ -396,6 +473,7 @@ mod tests {
             source_project_id: Some(format!("legacy-{alias}")),
             default_visibility: CollectionVisibility::ProjectPrivate,
             explicitly_detached: false,
+            extra_locators: Vec::new(),
         }
     }
 
@@ -479,5 +557,110 @@ mod tests {
             collections: vec![detached],
         };
         assert!(registry.canonicalized().is_err());
+    }
+
+    /// The 0.17 test-build reader before the project catalog: the same strict record without
+    /// `extra_locators`.
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    #[allow(dead_code)]
+    struct OlderRecord {
+        collection_id: String,
+        kind: CollectionKind,
+        state: CollectionState,
+        #[serde(default)]
+        aliases: Vec<String>,
+        #[serde(default)]
+        local_locator: Option<String>,
+        #[serde(default)]
+        source_project_id: Option<String>,
+        default_visibility: CollectionVisibility,
+        #[serde(default)]
+        explicitly_detached: bool,
+    }
+
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    #[allow(dead_code)]
+    struct OlderRegistry {
+        schema_version: u32,
+        collections: Vec<OlderRecord>,
+    }
+
+    fn registry_with(record: CollectionRecord) -> String {
+        serde_yaml::to_string(
+            &CollectionRegistry {
+                schema_version: COLLECTION_SCHEMA_VERSION,
+                collections: vec![record],
+            }
+            .canonicalized()
+            .expect("canonical registry"),
+        )
+        .expect("registry yaml")
+    }
+
+    #[test]
+    fn registry_without_moves_keeps_the_older_bytes() {
+        let yaml = registry_with(project("plain", CollectionState::Attached));
+        assert!(!yaml.contains("extra_locators"));
+        let older: OlderRegistry = serde_yaml::from_str(&yaml).expect("older reader");
+        assert_eq!(older.schema_version, COLLECTION_SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn older_reader_refuses_a_recorded_move_with_a_clear_error() {
+        let mut record = project("moved", CollectionState::Attached);
+        let copy = std::env::temp_dir().join("hive-moved-copy");
+        record.extra_locators = vec![copy.display().to_string()];
+        let yaml = registry_with(record);
+        let error = serde_yaml::from_str::<OlderRegistry>(&yaml)
+            .expect_err("an older strict reader never drops the field silently")
+            .to_string();
+        assert!(error.contains("unknown field `extra_locators`"), "{error}");
+        let current: CollectionRegistry = serde_yaml::from_str(&yaml).expect("current reader");
+        assert_eq!(current.collections[0].extra_locators.len(), 1);
+    }
+
+    #[test]
+    fn extra_locator_must_be_absolute_and_distinct() {
+        let mut record = project("bad-extra", CollectionState::Attached);
+        record.extra_locators = vec!["relative/copy".to_owned()];
+        let registry = CollectionRegistry {
+            schema_version: COLLECTION_SCHEMA_VERSION,
+            collections: vec![record.clone()],
+        };
+        assert!(registry.canonicalized().is_err());
+        record.extra_locators = vec![record.local_locator.clone().expect("locator")];
+        let registry = CollectionRegistry {
+            schema_version: COLLECTION_SCHEMA_VERSION,
+            collections: vec![record],
+        };
+        assert!(registry.canonicalized().is_err());
+    }
+
+    #[test]
+    fn catalog_alias_length_rules() {
+        assert_eq!(
+            validate_catalog_alias(" 오리레키 ").as_deref(),
+            Ok("오리레키")
+        );
+        assert_eq!(validate_catalog_alias("하이").as_deref(), Ok("하이"));
+        assert_eq!(validate_catalog_alias("api").as_deref(), Ok("api"));
+        assert!(validate_catalog_alias("ab").is_err());
+        assert!(validate_catalog_alias("하").is_err());
+        assert!(validate_catalog_alias("").is_err());
+    }
+
+    #[test]
+    fn alias_mentions_are_whole_words_and_ignore_case() {
+        assert!(mentions_alias("Orireki 디자인 알려줘", "orireki"));
+        assert!(mentions_alias("오리레키 디자인?", "오리레키"));
+        assert!(mentions_alias("오리레키의 DB 스키마", "오리레키"));
+        assert!(mentions_alias("shopfront의 결제 화면", "ShopFront"));
+        assert!(!mentions_alias("오리레키app", "오리레키"));
+        assert!(mentions_alias("what is Hive's schema", "HIVE"));
+        assert!(!mentions_alias("hivemind notes", "hive"));
+        assert!(!mentions_alias("새오리레키", "오리레키"));
+        assert!(!mentions_alias("", "hive"));
     }
 }

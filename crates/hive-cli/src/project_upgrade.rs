@@ -48,6 +48,21 @@ mod store;
 mod sync;
 pub(crate) use reconfiguration::prepare as prepare_reconfiguration;
 pub(crate) use registry::registration as project_registration;
+pub(crate) use sync::{
+    first_run as first_run_project, needs_first_run, FirstRun as FirstRunProject,
+};
+
+/// U3: whether a `project.toml` sample reads in this Hive (its `[hive] range`).
+#[cfg(test)]
+pub(crate) fn reads_project_settings(text: &str) -> Result<(), String> {
+    sync::parse_settings(text).map(|_| ())
+}
+
+/// U3 corpus: `project.lock` reads in this Hive; returns its `schema_version`.
+#[cfg(test)]
+pub(crate) fn reads_project_lock(text: &str) -> Result<u32, String> {
+    sync::lock_schema_version(text)
+}
 use skill_merge::SkillMergeRequest;
 const CLAIMED_JOURNAL_LOCATOR_MARKER: &str = "; claimed journal retained at ";
 
@@ -176,6 +191,9 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     if arguments.first().is_some_and(|action| action == "registry") {
         return registry::run(&arguments[1..]);
     }
+    if let Some(action @ ("register" | "list")) = arguments.first().map(String::as_str) {
+        return crate::project_catalog::run(action, &arguments[1..]);
+    }
     let result = parse(arguments).and_then(|(target, mode, user_root, skill_merges, approval, protected_approval)| match mode {
         CommandMode::Recover => {
             ensure_consumer_target(&target)
@@ -246,6 +264,10 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
                     if !applied.changed_paths.contains(&path) {
                         applied.changed_paths.push(path);
                     }
+                }
+                // Project catalog entry and card (derived); never fails the refresh.
+                if let Some(root) = user_root.as_deref() {
+                    crate::project_catalog::after_project_change(root, &target);
                 }
                 Ok(applied)
             } else {
@@ -1547,31 +1569,40 @@ pub(crate) fn unfold_project_settings(target: &Path) -> Result<(), UpdateError> 
     store::unfold(&dir).map(|_| ())
 }
 
-/// Move old settings files into `project.toml`/`project.lock` when the project has
-/// `project.toml`; returns the changed paths.
+/// Move old settings files into `project.toml`/`project.lock`, creating the pair when the
+/// project has a base ledger but no `project.toml` yet; returns the changed paths.
 pub(crate) fn record_project_settings(target: &Path) -> Result<Vec<String>, UpdateError> {
     let dir = open_target_capability(target)?;
     record_settings(&dir)
 }
 
-/// After `project upgrade --apply`, move old settings files into the project's
-/// `project.toml`/`project.lock` when the project already has `project.toml` (OV170-036).
-/// A project without it keeps the old layout until `hive project sync` creates the pair.
+/// After a writer that only knows old paths (project setup, project refresh, `hive update
+/// --target`, `project upgrade --apply`), move old settings files into
+/// `project.toml`/`project.lock`. 0.17.0 leaves no old structure: a project with a base ledger
+/// but no `project.toml` gets one with the ledger's MAJOR.MINOR range, the same range
+/// `hive project sync` would choose. A folder without a base ledger is not set up yet and stays
+/// untouched.
 fn record_settings(target: &Dir) -> Result<Vec<String>, UpdateError> {
-    let Some(settings) = read_physical_bounded(
+    let range = if let Some(settings) = read_physical_bounded(
         target,
         Path::new(sync::PROJECT_TOML),
         store::MAX_SETTINGS_BYTES,
-    )?
-    else {
-        return Ok(Vec::new());
+    )? {
+        sync::parse_settings(&String::from_utf8_lossy(&settings)).map_err(|error| {
+            UpdateError::Input(format!("{} is invalid: {error}", sync::PROJECT_TOML))
+        })?
+    } else {
+        let Some(ledger) = read_base_ledger(target, None)? else {
+            return Ok(Vec::new());
+        };
+        let version = sync::version(&ledger.product_version).ok_or_else(|| {
+            UpdateError::Verification("project base version is invalid".to_owned())
+        })?;
+        sync::Range::of(version)
     };
-    let range = sync::parse_settings(&String::from_utf8_lossy(&settings)).map_err(|error| {
-        UpdateError::Input(format!("{} is invalid: {error}", sync::PROJECT_TOML))
-    })?;
     let recorded = store::record(target, range).map_err(|error| {
         UpdateError::Conflict(format!(
-            "project upgrade applied, but moving settings into {} failed: {error}",
+            "project files were written, but moving settings into {} failed: {error}",
             sync::PROJECT_TOML
         ))
     })?;
@@ -5432,6 +5463,9 @@ mod tests {
             ".hive/config/knowledge-scope.yml",
             ".hive/config/approved-skills.yml",
         ] {
+            // A pre-0.17.0 layout: the user edits the old file itself. The approved apply of
+            // the previous round moved the files into project.toml; give them back first.
+            unfold_project_settings(&root).unwrap();
             let file = root.join(path);
             let original = fs::read(&file).unwrap();
             let mut edited = original.clone();
@@ -5470,7 +5504,12 @@ mod tests {
                 "json".to_owned(),
             ]);
             assert_eq!(format!("{status:?}"), format!("{:?}", ExitCode::SUCCESS));
-            assert_eq!(fs::read(&file).unwrap(), original);
+            // The apply moved the file into project.toml (0.17.0 leaves no old layout).
+            assert!(!file.exists(), "{path}");
+            assert_eq!(
+                hive_core::project_store::read_project_settings(&root)[path],
+                String::from_utf8_lossy(&original).replace("\r\n", "\n")
+            );
         }
     }
 
@@ -5480,14 +5519,10 @@ mod tests {
             &["add", "-A"][..],
             &["commit", "-q", "--allow-empty", "-m", "fixture"][..],
         ] {
-            let status = std::process::Command::new("git")
+            let status = crate::user_install::git_command()
                 .arg("-C")
                 .arg(root)
                 .args(arguments)
-                .env("GIT_AUTHOR_NAME", "Fixture")
-                .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
-                .env("GIT_COMMITTER_NAME", "Fixture")
-                .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
                 .status()
                 .unwrap();
             assert!(status.success());

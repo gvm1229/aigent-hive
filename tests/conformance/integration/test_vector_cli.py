@@ -104,7 +104,7 @@ class VectorCli(unittest.TestCase):
             result = json.loads(process.stdout)
             self.assertEqual(process.returncode,0,result)
             return result["data"]
-        knowledge("remember","--user-statement","Use concise explanations for technical guidance.","--claim-key","concise-guidance","--kind","preference")
+        knowledge("remember","--scope","global","--user-statement","Use concise explanations for technical guidance.","--claim-key","concise-guidance","--kind","preference")
         arguments = ["--target",str(user),"--query","concise","--scope","global"]
         lexical = knowledge("retrieve",*arguments)
         semantic = knowledge("retrieve",*arguments,"--mode","semantic")

@@ -6328,6 +6328,7 @@ mod tests {
             source_project_id: Some(format!("project-{alias}")),
             default_visibility: visibility,
             explicitly_detached: false,
+            extra_locators: Vec::new(),
         }
     }
 
@@ -6344,6 +6345,7 @@ mod tests {
                     source_project_id: None,
                     default_visibility: CollectionVisibility::Shared,
                     explicitly_detached: false,
+                    extra_locators: Vec::new(),
                 },
                 project_collection("alpha", CollectionState::Attached),
                 project_collection_with_visibility(

@@ -95,8 +95,30 @@ fn adapter_operation(request: &Value) -> &'static str {
     }
 }
 
+/// The only timeout texts `call_inner` builds; `is_timeout` reads these same constants.
+const ADAPTER_TIMED_OUT: &str = "Windows monitor adapter timed out";
+const OUTPUT_TIMED_OUT: &str = "adapter output timed out";
+
+fn label(message: &str, operation: &str) -> String {
+    format!("{message} during {operation}")
+}
+
+/// True only for a timeout that `call` itself reported for this exact adapter operation.
+pub(super) fn is_timeout(failure: &AdapterError, operation: &str) -> bool {
+    matches!(failure, AdapterError::Safety(message)
+        if [ADAPTER_TIMED_OUT, OUTPUT_TIMED_OUT]
+            .iter()
+            .any(|timeout| *message == label(timeout, operation)))
+}
+
+/// The error `call` returns when the adapter process runs out of time.
+#[cfg(test)]
+pub(super) fn timed_out(request: &Value) -> AdapterError {
+    labelled(&failure(ADAPTER_TIMED_OUT), adapter_operation(request))
+}
+
 fn labelled(failure: &AdapterError, operation: &str) -> AdapterError {
-    let message = format!("{} during {operation}", failure.message());
+    let message = label(failure.message(), operation);
     match failure {
         AdapterError::Input(_) => AdapterError::Input(message),
         AdapterError::Safety(_) => AdapterError::Safety(message),
@@ -115,6 +137,27 @@ fn labelled(failure: &AdapterError, operation: &str) -> AdapterError {
 mod operation_label_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn only_the_real_inspect_task_timeout_is_classified_as_a_timeout() {
+        let request = json!({"operation":"inspect-task"});
+        assert!(is_timeout(&timed_out(&request), "inspect-task"));
+        let output = labelled(&failure(OUTPUT_TIMED_OUT), adapter_operation(&request));
+        assert!(is_timeout(&output, "inspect-task"));
+        assert!(crate::usage_monitor::is_inspect_task_timeout(&timed_out(
+            &request
+        )));
+        for other in [
+            timed_out(&json!({"operation":"register"})),
+            labelled(
+                &failure("Windows monitor adapter failed"),
+                adapter_operation(&request),
+            ),
+            AdapterError::Verification(timed_out(&request).message().to_owned()),
+        ] {
+            assert!(!crate::usage_monitor::is_inspect_task_timeout(&other));
+        }
+    }
 
     #[test]
     fn adapter_failures_name_the_step_without_native_text() {
@@ -172,7 +215,7 @@ fn call_inner(request: &Value, timeout: Duration) -> Result<Value, AdapterError>
                 }
                 let (ok, bytes) = receive
                     .recv_timeout(timeout.saturating_sub(started.elapsed()))
-                    .map_err(|_| failure("adapter output timed out"))?;
+                    .map_err(|_| failure(OUTPUT_TIMED_OUT))?;
                 if !ok || bytes.len() > 65536 {
                     return Err(failure("invalid adapter output"));
                 }
@@ -183,7 +226,7 @@ fn call_inner(request: &Value, timeout: Duration) -> Result<Value, AdapterError>
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(failure("Windows monitor adapter timed out"));
+                return Err(failure(ADAPTER_TIMED_OUT));
             }
         }
     }

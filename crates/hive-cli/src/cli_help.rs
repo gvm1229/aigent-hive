@@ -190,6 +190,7 @@ const KNOWLEDGE_OPTIONS: &[&str] = &[
     "--preview",
     "--preview-digest",
     "--prior-inventory",
+    "--project",
     "--python",
     "--query",
     "--quick",
@@ -289,6 +290,7 @@ const USAGE_OPTIONS: &[&str] = &[
     "--window",
 ];
 const PROJECT_OPTIONS: &[&str] = &[
+    "--alias",
     "--apply",
     "--approve-protected",
     "--approve-skill-merge",
@@ -296,6 +298,7 @@ const PROJECT_OPTIONS: &[&str] = &[
     "--confirm",
     "--dry-run",
     "--hook",
+    "--id",
     "--recover",
     "--scan",
     "--skill-merge-inputs",
@@ -515,7 +518,7 @@ pub(crate) const COMMANDS: &[Command] = &[
         &["hive knowledge lint --target .",
           "hive knowledge query --target . --text build",
           "hive knowledge retrieve --user-root <user-root> --target . --query build",
-          "hive knowledge remember --user-root <user-root> --user-statement \"Use pnpm\" --claim-key build-tool",
+          "hive knowledge remember --user-root <user-root> --scope global --user-statement \"Use pnpm\" --claim-key build-tool",
           "hive knowledge list --target ."]),
     command("source-wiki", Group::Knowledge, "Hive 소스 위키 검사·검색", "Check or search the Hive source Wiki",
         &["lint", "index", "query", "graph", "vector"], SOURCE_WIKI_OPTIONS,
@@ -1206,11 +1209,15 @@ const PROJECT_HELP: Detailed = Detailed {
         ("--skill-merges <json>", "Skill 병합 결과 파일", "Skill merge result file"),
         ("--approve-skill-merge <digest>", "확인한 병합 승인", "Approve the reviewed merge"),
         ("--approve-protected <digest>", "답변·승인 파일 변경 승인", "Approve changes to answer and approval files"),
+        ("--id <이름>", "register: git 기록 없는 폴더의 이름", "register: name for a folder without git"),
+        ("--alias <별칭>", "register: 프로젝트 별칭 (최대 5개)", "register: project alias (up to 5)"),
         ("--output json", "기계용 JSON 출력", "Machine-readable JSON output"),
     ],
     examples: &["hive project upgrade --target . --scan",
                 "hive project upgrade --target . --dry-run",
-                "hive project upgrade --target . --apply"],
+                "hive project upgrade --target . --apply",
+                "hive project register --target . --alias my-app",
+                "hive project list"],
 };
 
 fn push_rows(text: &mut String, rows: &[Row], ko: bool) {

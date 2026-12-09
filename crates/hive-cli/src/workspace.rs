@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{ExitCode, Stdio};
 
 const PREFIX: &str = "[Hive]";
 
@@ -156,7 +156,7 @@ pub(crate) fn write_choices(user_root: &Path, choices: &FolderChoices) -> Result
 }
 
 fn git(folder: &Path, arguments: &[&str]) -> Option<String> {
-    let output = Command::new("git")
+    let output = crate::user_install::git_command()
         .arg("-C")
         .arg(folder)
         .args(arguments)

@@ -174,15 +174,23 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     (&["loop_engineering.rs", "overnight.rs", "overnight"], &["loop"], &[]),
     (&["orchestration.rs"], &["orchestration"], &[]),
     (&["policy.rs", "policy"], &["policy"], &[]),
-    (&["project_upgrade.rs", "project_upgrade"], &["project"], &["--absolute-git-dir", "--allow-empty", "--porcelain", "--quiet", "--show-toplevel", "--untracked-files=no"]),
+    (&["project_upgrade.rs", "project_upgrade", "project_catalog.rs", "project_catalog"], &["project"],
+     &["--absolute-git-dir", "--allow-empty", "--initial-branch=main", "--max-parents=0", "--porcelain",
+       "--quiet", "--show-toplevel", "--untracked-files=no"]),
     (&["report.rs"], &["report"], &[]),
     (&["role.rs"], &["role"], &[]),
     (&["roster.rs"], &["roster"], &["--unknown"]),
     (&["design.rs"], &["design"], &[]),
     (&["migration.rs"], &["migration"], &["--to"]),
+    // First-run migration reads commands, never parses options of its own (OV170-089).
+    (&["upgrade.rs", "upgrade"], &[], &[]),
     (&["run.rs", "run"], &["run"], &[]),
     (&["session.rs"], &["session"], &[]),
     (&["storage.rs"], &["storage", "prune"], &[]),
+    // The automatic cleanup reads --target from whichever ordinary command runs.
+    // Its lane worktree step passes these to git.
+    (&["cleanup.rs", "cleanup"], &[], &["--ff-only", "--format=%(upstream:track)", "--format=%ct",
+        "--is-ancestor", "--porcelain", "--quiet", "--untracked-files=all", "--verify"]),
     // shell_targets.rs reads shell commands (git, curl, wget, cp) for the rule 1 hook.
     (&["workspace.rs", "workspace"], &["workspace"], &["--git-path", "--show-prefix", "--branch",
        "--depth", "--origin", "--output", "--output-document", "--target-directory"]),

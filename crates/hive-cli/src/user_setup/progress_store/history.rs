@@ -231,8 +231,13 @@ fn record_inner(
     let relative = path(&progress.operation_id)?;
     let before = store.read_state(&relative, LIMIT)?;
     let mut receipt = if let Some(bytes) = &before {
-        serde_json::from_slice::<Receipt>(bytes)
-            .map_err(|_| SetupError::Verification("invalid lifecycle record".into()))?
+        match serde_json::from_slice::<Receipt>(bytes) {
+            Ok(receipt) => receipt,
+            Err(_) if allow_prior_product => {
+                return set_aside(store, &relative, "document", "invalid lifecycle record");
+            }
+            Err(_) => return Err(SetupError::Verification("invalid lifecycle record".into())),
+        }
     } else {
         if phase != ProgressPhase::Applying {
             return Err(SetupError::Verification(
@@ -282,6 +287,15 @@ fn record_inner(
         || !valid_cancel_marker(&receipt)
         || (receipt.phase == ProgressPhase::Complete && phase != ProgressPhase::Complete)
     {
+        if allow_prior_product && before.is_some() {
+            // Retiring must never block (U4): the record moves to quarantine as evidence.
+            return set_aside(
+                store,
+                &relative,
+                "operation",
+                "lifecycle record does not match the retired operation",
+            );
+        }
         return Err(SetupError::Conflict(
             "lifecycle operation changed; evidence retained".into(),
         ));
@@ -301,6 +315,30 @@ fn record_inner(
         ));
     }
     store.write_state(&relative, before.as_deref(), Some(&bytes))
+}
+
+/// Back up and quarantine one lifecycle record of this target's own operation.
+fn set_aside(
+    store: &ProgressStore,
+    relative: &Path,
+    field: &str,
+    reason: &str,
+) -> Result<(), SetupError> {
+    let moved = store.quarantine(relative, field, reason)?;
+    store.remember_set_aside(moved.into_iter().collect());
+    Ok(())
+}
+
+/// The operation's own record exists but is not a readable record of this target, so the
+/// operation can never complete. A read error (such as a live writer) is not damage.
+pub(super) fn damaged(store: &ProgressStore, progress: &SetupProgress) -> bool {
+    let Ok(relative) = path(&progress.operation_id) else {
+        return false;
+    };
+    matches!(
+        store.read_state(&relative, LIMIT),
+        Ok(Some(bytes)) if validate_scope(store, &relative, &bytes).is_err()
+    )
 }
 
 pub(super) fn cancel_for_monitor_review(

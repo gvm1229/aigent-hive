@@ -33,6 +33,14 @@ pub(in crate::user_setup) fn run(arguments: &[String]) -> ExitCode {
     crate::emit_action_result(&result)
 }
 
+/// U7: whether a historical `__complete-user-update` handoff still parses.
+#[cfg(test)]
+pub(in crate::user_setup) fn accepts_handoff(arguments: &[String]) -> Result<(), String> {
+    parse(arguments)
+        .map(|_| ())
+        .map_err(|error| error.message().to_owned())
+}
+
 fn parse(arguments: &[String]) -> Result<(PathBuf, InteractionRequest), SetupError> {
     let mut root = None;
     let mut mode = None;
@@ -81,7 +89,7 @@ enum Route {
 fn route(
     config: Option<&UserSetupConfig>,
     phase: Option<ProgressPhase>,
-    transition: bool,
+    _transition: bool,
     mode: InteractionMode,
 ) -> Route {
     if mode == InteractionMode::NeedsInput {
@@ -95,23 +103,18 @@ fn route(
     }) {
         return Route::Recover;
     }
-    if phase.is_some_and(|phase| phase != ProgressPhase::Complete) {
-        if mode == InteractionMode::Terminal && (transition || config.is_none()) {
-            return Route::Questions;
-        }
-        return if config.is_some() {
-            Route::PreserveDraft
+    // OV170-089 3.3: an update asks no preference question. Saved settings keep their values,
+    // new preferences keep their defaults, and the questions wait for the next
+    // `hive setup --scope user`. Only a user root without any settings needs the setup itself.
+    if config.is_none() {
+        return if mode == InteractionMode::Terminal {
+            Route::Questions
         } else {
             Route::NeedsInput
         };
     }
-    if config.is_none_or(|config| !user_setup::migration::pending_questions(config).is_empty()) {
-        if mode == InteractionMode::Terminal {
-            return Route::Questions;
-        }
-        if config.is_none() {
-            return Route::NeedsInput;
-        }
+    if phase.is_some_and(|phase| phase != ProgressPhase::Complete) {
+        return Route::PreserveDraft;
     }
     Route::ApplySaved
 }
@@ -150,6 +153,22 @@ pub(in crate::user_setup) fn legacy_noninteractive(
     if result.exit_code != 0 {
         result.next_action = Some(crate::update_bridge::resume_command(root));
     }
+    result
+}
+
+/// OV170-089 U2: the first command of a newer Hive finishes the user-level update the same way
+/// a handoff does, without a terminal and without questions. A verified backup comes first.
+pub(in crate::user_setup) fn first_run(root: &Path) -> ActionResult {
+    let mut terminal = Terminal {
+        reader: io::empty(),
+        writer: io::sink(),
+        language: super::messages::language_at(root, None),
+    };
+    let mut result = crate::user_install::backup::before_update(root)
+        .map_err(SetupError::Conflict)
+        .and_then(|_| complete(root, InteractionMode::NonInteractive, &mut terminal))
+        .unwrap_or_else(|error| super::messages::failure(&error, terminal.language));
+    result.action = "UpdateHiveUser";
     result
 }
 
@@ -253,7 +272,6 @@ fn complete_bound<R: BufRead, W: Write>(
     finish_result(
         &root,
         selected,
-        mode,
         terminal,
         (before.as_ref(), prior_version.as_deref()),
         application,
@@ -280,6 +298,8 @@ fn retire_unresumable(
 }
 
 /// An interrupted update recorded by an earlier product binds that product's question catalog.
+/// The same holds when the operation's lifecycle record is damaged (OV170-088): it can never
+/// complete, so it is retired and the damaged record is quarantined as evidence.
 /// The new executable can neither resume it (`setup recovery inputs changed`) nor discard it (a
 /// confirmed setup must be resumed), so the user would be stuck forever. Retire it as a
 /// recoverable failure and keep the saved settings exactly as they are: they already passed
@@ -295,7 +315,7 @@ fn retire_other_catalog_progress(
             matches!(
                 progress.phase,
                 ProgressPhase::Applying | ProgressPhase::RecoverableFailure
-            ) && !store.questions_match(progress)
+            ) && (!store.questions_match(progress) || store.lifecycle_damaged(progress))
         })
     };
     if !stale(snapshot) {
@@ -407,7 +427,6 @@ fn stale_monitor_candidate<'a>(
 fn finish_result<R: BufRead, W: Write>(
     root: &Path,
     selected: Route,
-    mode: InteractionMode,
     terminal: &mut Terminal<R, W>,
     (before, prior_version): (Option<&serde_json::Value>, Option<&str>),
     application: Result<ActionResult, SetupError>,
@@ -426,9 +445,6 @@ fn finish_result<R: BufRead, W: Write>(
             .ok_or_else(|| SetupError::Verification("updated settings are missing".into()))?;
         terminal.language = saved.interface_language;
         let pending = user_setup::migration::pending_questions(&saved);
-        if selected == Route::Recover && mode == InteractionMode::Terminal && !pending.is_empty() {
-            return complete(root, mode, terminal);
-        }
         result.code = if pending.is_empty() {
             "hive.user-update-complete"
         } else {
@@ -584,9 +600,10 @@ mod tests {
             route(Some(&old), None, false, InteractionMode::NonInteractive),
             Route::ApplySaved
         );
+        // OV170-089 3.3: a terminal update defers the questions too.
         assert_eq!(
             route(Some(&old), None, false, InteractionMode::Terminal),
-            Route::Questions
+            Route::ApplySaved
         );
         assert_eq!(
             route(
@@ -604,7 +621,7 @@ mod tests {
                 true,
                 InteractionMode::Terminal
             ),
-            Route::Questions
+            Route::PreserveDraft
         );
         assert_eq!(
             route(
@@ -802,6 +819,42 @@ mod tests {
             !retire_other_catalog_progress(&cap, &current, &current.load().unwrap(), true).unwrap()
         );
         assert!(current.load().unwrap().progress.is_some());
+    }
+
+    #[test]
+    fn update_retires_progress_whose_lifecycle_record_is_damaged() {
+        let root = tempfile::tempdir().unwrap();
+        let config = existing();
+        let path = root.path().join(user_setup::USER_SETUP_RELATIVE);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let original = user_setup::canonical_config(&config).unwrap();
+        std::fs::write(&path, &original).unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = legacy::transition_progress(root.path(), &store, &config).unwrap();
+        progress.phase = ProgressPhase::Applying;
+        store.save(&store.load().unwrap(), &progress).unwrap();
+        store.record_applying(&progress).unwrap();
+        let receipt = root.path().join(format!(
+            ".hive/history/lifecycle/{}.json",
+            progress.operation_id
+        ));
+        std::fs::write(&receipt, b"{damaged").unwrap();
+        let cap = crate::user_install::open_user_root_for_setup(root.path()).unwrap();
+
+        assert!(retire_other_catalog_progress(&cap, &store, &store.load().unwrap(), true).unwrap());
+
+        // The operation can never complete, so it is retired; settings stay exactly as saved
+        // and the damaged record is kept in quarantine (OV170-088, U4).
+        let snapshot = store.load().unwrap();
+        assert!(snapshot.progress.is_none());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        assert!(!receipt.exists());
+        let item = &snapshot.quarantined[0];
+        assert_eq!(item.field, "document");
+        assert_eq!(
+            std::fs::read(root.path().join(&item.moved_to)).unwrap(),
+            b"{damaged"
+        );
     }
 
     #[test]

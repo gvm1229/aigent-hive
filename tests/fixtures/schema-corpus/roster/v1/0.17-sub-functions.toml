@@ -1,0 +1,4 @@
+schema_version = 1
+
+[sub_functions]
+athena = "hive-independent-judge"
