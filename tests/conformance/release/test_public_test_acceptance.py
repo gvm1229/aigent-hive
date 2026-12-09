@@ -55,21 +55,36 @@ class PublicTestAcceptanceContract(unittest.TestCase):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         check = module.assert_project_converted
-        before = {"AGENTS.md": "a", "README.md": "r", ".hive/config/harness.toml": "h",
-                  ".hive/config/project-base.json": "b", ".hive/team/roles/user-note.md": "n",
-                  ".agents/skills/run-resume/SKILL.md": "s"}
-        after = {"AGENTS.md": "a2", "README.md": "r", ".hive/config/harness.toml": "h2",
-                 ".hive/team/roles/user-note.md": "n", ".hive/project.toml": "t", ".hive/project.lock": "l",
-                 ".agents/skills/run/SKILL.md": "s2", ".hive/backups/project-upgrade/u-1/files/0001.bin": "b"}
+        ledger = json.dumps({"schema_version": 1, "files": [{"path": path} for path in (
+            ".agents/skills/run-resume/SKILL.md", ".agents/skills/ship/SKILL.md", "AGENTS.md")]}).encode()
+        block = b"<!-- AIGENT-HIVE:START -->\n%s<!-- AIGENT-HIVE:END -->\n"
+        user_skill = ".agents/skills/my-own/SKILL.md"
+        before = {"AGENTS.md": block % b"old\n" + b"\n## Mine\n", "README.md": b"r",
+                  ".hive/config/harness.toml": b"h", ".hive/config/project-base.json": ledger,
+                  ".hive/team/roles/user-note.md": b"n", ".hive/knowledge/fact.md": b"k",
+                  ".agents/skills/run-resume/SKILL.md": b"s", ".agents/skills/ship/SKILL.md": b"p",
+                  user_skill: b"mine"}
+        after = {"AGENTS.md": block % b"new\n" + b"\n## Mine\n", "README.md": b"r",
+                 ".hive/config/harness.toml": b"h2", ".hive/team/roles/user-note.md": b"n",
+                 ".hive/knowledge/fact.md": b"k", ".hive/project.toml": b"t", ".hive/project.lock": b"l",
+                 ".agents/skills/run/SKILL.md": b"s2", ".agents/skills/ship/SKILL.md": b"p2",
+                 user_skill: b"mine", ".hive/backups/project-upgrade/u-1/files/0001.bin": b"b"}
+        without = lambda key: {k: v for k, v in after.items() if k != key}
         with tempfile.TemporaryDirectory() as directory:
             marker = Path(directory) / "0.17.0.done"
             marker.write_text(json.dumps({"schema_version": 1, "version": "0.17.0", "projects_migrated": 1}))
             check(before, after, marker)
             failures = {
                 "unchanged old structure": (before, dict(before)),
-                "user file changed": (before, {**after, "README.md": "edited"}),
-                "user file removed": (before, {k: v for k, v in after.items() if k != "README.md"}),
+                "user file changed": (before, {**after, "README.md": b"edited"}),
+                "user file removed": (before, without("README.md")),
                 "no backup": (before, {k: v for k, v in after.items() if ".hive/backups/" not in k}),
+                "entry file changed outside the block": (before, {**after, "AGENTS.md": block % b"new\n" + b"\n## Gone\n"}),
+                "entry file wholly rewritten": (before, {**after, "AGENTS.md": b"# Replaced\n"}),
+                "user note changed": (before, {**after, ".hive/team/roles/user-note.md": b"edited"}),
+                "project knowledge changed": (before, {**after, ".hive/knowledge/fact.md": b"edited"}),
+                "user Skill removed": (before, without(user_skill)),
+                "user Skill rewritten": (before, {**after, user_skill: b"edited"}),
             }
             for name, (old, new) in failures.items():
                 with self.subTest(name), self.assertRaises(AssertionError):
