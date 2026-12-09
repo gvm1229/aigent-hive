@@ -1,4 +1,4 @@
-use super::LegacyBudget;
+use super::{LegacyBudget, Unproved};
 use base64::Engine;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -51,16 +51,6 @@ struct Parent {
     arguments: Vec<String>,
 }
 
-/// Why the bridge stopped before it proved a parent.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum Unproved {
-    /// The parent is a Hive updater image that no public registry entry or console proves.
-    HiveParent,
-    /// The helper could not start, timed out or failed before it read the parent's image name,
-    /// so nothing shows that an older Hive started this command.
-    Unknown,
-}
-
 /// What the helper's inspection reply proves about the parent.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Inspection {
@@ -70,22 +60,23 @@ pub(super) enum Inspection {
 }
 
 /// A helper failure is an older Hive parent only after the helper's own image-name check said so.
-pub(super) fn inspection(reply: &Result<Value, String>) -> Inspection {
-    let Ok(reply) = reply else {
-        return Inspection::Unproved(Unproved::Unknown);
+pub(super) fn inspection(reply: &Result<Value, Unproved>) -> Inspection {
+    let reply = match reply {
+        Ok(reply) => reply,
+        Err(failure) => return Inspection::Unproved(*failure),
     };
     match reply["event"].as_str() {
         Some("not-legacy-parent") => Inspection::NotLegacy,
         Some("verified-parent") => Inspection::Verified,
         Some("unverified-parent") => Inspection::Unproved(Unproved::HiveParent),
         _ if reply["hive_parent"] == true => Inspection::Unproved(Unproved::HiveParent),
-        _ => Inspection::Unproved(Unproved::Unknown),
+        _ => Inspection::Unproved(Unproved::QueryFailed),
     }
 }
 
 pub(super) fn connect(root: &Path, budget: LegacyBudget) -> Result<Option<Connection>, Unproved> {
-    let mut session = Session::spawn(budget).map_err(|_| Unproved::Unknown)?;
-    let reply = session.exchange(
+    let mut session = Session::spawn(budget).map_err(|_| Unproved::SpawnFailed)?;
+    let reply = session.exchange_checked(
         &json!({"operation":"inspect","caller_pid":std::process::id()}),
         Instant::now() + Duration::from_secs(20),
     );
@@ -93,6 +84,7 @@ pub(super) fn connect(root: &Path, budget: LegacyBudget) -> Result<Option<Connec
         Inspection::NotLegacy => Ok(None),
         Inspection::Unproved(unproved) => Err(unproved),
         Inspection::Verified => reply
+            .map_err(|failure| failure.label().to_owned())
             .and_then(|reply| connect_verified(session, reply, root))
             .map(Some)
             .map_err(|_| Unproved::HiveParent),
@@ -313,22 +305,30 @@ impl Session {
     }
 
     fn exchange(&mut self, request: &Value, deadline: Instant) -> Result<Value, String> {
+        self.exchange_checked(request, deadline)
+            .map_err(|_| "legacy helper deadline or disconnect".to_owned())
+    }
+
+    /// One request and reply; a missed deadline is `Timeout`, any other loss is `QueryFailed`.
+    fn exchange_checked(&mut self, request: &Value, deadline: Instant) -> Result<Value, Unproved> {
         let deadline = deadline.min(self.budget.overall_deadline());
         if Instant::now() >= deadline {
-            return Err("legacy update deadline reached".into());
+            return Err(Unproved::Timeout);
         }
-        let mut bytes =
-            serde_json::to_vec(request).map_err(|_| "cannot encode legacy helper request")?;
+        let mut bytes = serde_json::to_vec(request).map_err(|_| Unproved::QueryFailed)?;
         bytes.push(b'\n');
         if bytes.len() > usize::try_from(LIMIT).unwrap_or(0) {
-            return Err("legacy request exceeds its bound".into());
+            return Err(Unproved::QueryFailed);
         }
-        self.send
-            .send(bytes)
-            .map_err(|_| "legacy helper input closed")?;
-        self.receive
+        self.send.send(bytes).map_err(|_| Unproved::QueryFailed)?;
+        match self
+            .receive
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .map_err(|_| "legacy helper deadline or disconnect")?
+        {
+            Ok(reply) => reply.map_err(|_| Unproved::QueryFailed),
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(Unproved::Timeout),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(Unproved::QueryFailed),
+        }
     }
 }
 
@@ -420,18 +420,19 @@ mod tests {
     /// person or a script look like an older Hive updater (CI: install reported pending setup).
     #[test]
     fn only_a_helper_that_saw_a_hive_parent_reports_an_unproved_older_hive() {
-        let unknown = Inspection::Unproved(Unproved::Unknown);
-        let hive = Inspection::Unproved(Unproved::HiveParent);
-        for failed in [
-            Err("legacy helper deadline or disconnect".to_owned()),
-            Err("legacy helper output ended".to_owned()),
-            Ok(json!({"event":"closed","reason":"parent-or-console-unavailable"})),
-            Ok(
-                json!({"event":"closed","reason":"parent-or-console-unavailable","hive_parent":false}),
-            ),
+        let query = Inspection::Unproved(Unproved::QueryFailed);
+        assert_eq!(
+            inspection(&Err(Unproved::Timeout)),
+            Inspection::Unproved(Unproved::Timeout)
+        );
+        assert_eq!(inspection(&Err(Unproved::QueryFailed)), query);
+        for closed in [
+            json!({"event":"closed","reason":"parent-or-console-unavailable"}),
+            json!({"event":"closed","reason":"parent-or-console-unavailable","hive_parent":false}),
         ] {
-            assert_eq!(inspection(&failed), unknown, "{failed:?}");
+            assert_eq!(inspection(&Ok(closed)), query);
         }
+        let hive = Inspection::Unproved(Unproved::HiveParent);
         for unproved in [
             json!({"event":"unverified-parent"}),
             json!({"event":"closed","reason":"parent-or-console-unavailable","hive_parent":true}),

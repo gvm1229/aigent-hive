@@ -72,29 +72,81 @@ impl LegacyBudget {
     }
 }
 
-#[cfg(windows)]
-// One signature on every platform; an unproved parent now finishes instead of failing.
-#[allow(clippy::unnecessary_wraps)]
-pub(crate) fn maybe_setup(
+/// Why a parent check stopped before it proved or ruled out an older Hive updater.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unproved {
+    /// The platform helper could not start (Windows PowerShell).
+    #[cfg(windows)]
+    SpawnFailed,
+    /// The helper did not answer before its deadline.
+    #[cfg(windows)]
+    Timeout,
+    /// The process query failed before the parent's image name was read.
+    QueryFailed,
+    /// The parent is a Hive updater image that could not be proved.
+    HiveParent,
+}
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+impl Unproved {
+    fn label(self) -> &'static str {
+        match self {
+            #[cfg(windows)]
+            Self::SpawnFailed => "spawn-failed",
+            #[cfg(windows)]
+            Self::Timeout => "timeout",
+            Self::QueryFailed => "query-failed",
+            Self::HiveParent => "hive-parent-unproved",
+        }
+    }
+}
+
+/// What the parent check decided for one `install`/`update --apply` command.
+pub(crate) struct Bridge {
+    /// The completion an older Hive parent gets instead of the preserving installer.
+    pub(crate) result: Option<crate::ActionResult>,
+    /// The JSON `parent_check` diagnostic; absent when no check ran or the parent is not Hive.
+    pub(crate) parent_check: Option<&'static str>,
+}
+
+impl Bridge {
+    fn none() -> Self {
+        Self {
+            result: None,
+            parent_check: None,
+        }
+    }
+}
+
+/// OV170-089 3.1 and U7: only a parent proven to be a Hive updater image (0.9.5–0.13.0 have no
+/// registry image) finishes from disk without questions. A check that never read the parent's
+/// image name proves no older Hive, so the preserving installer runs instead of an update
+/// completion that would report a fresh root as pending setup.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn unproved(
+    failure: Unproved,
     user_root: &std::path::Path,
     hosts: &[String],
-) -> Result<Option<crate::ActionResult>, String> {
+    budget: &LegacyBudget,
+) -> Bridge {
+    Bridge {
+        result: (failure == Unproved::HiveParent).then(|| self_finish(user_root, hosts, budget)),
+        parent_check: Some(failure.label()),
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn maybe_setup(user_root: &std::path::Path, hosts: &[String]) -> Bridge {
     // Unit-level installer calls are not child CLI entrypoints.
     if !std::env::args().any(|argument| argument == "--scope") {
-        return Ok(None);
+        return Bridge::none();
     }
     let budget = LegacyBudget::current();
     let connection = match windows::connect(user_root, budget.clone()) {
         Ok(Some(connection)) => connection,
-        // A helper that never read the parent's image name (it could not start, timed out or
-        // its process query failed) proves no older Hive: run the preserving installer instead
-        // of an update completion that would report a fresh root as pending setup.
-        Ok(None) | Err(windows::Unproved::Unknown) => return Ok(None),
-        // OV170-089 3.1 and U7: a Hive updater parent that cannot be proved (0.9.5–0.13.0 have
-        // no image in the registry) is still an older Hive. Finish from disk without questions.
-        Err(windows::Unproved::HiveParent) => {
-            return Ok(Some(self_finish(user_root, hosts, &budget)))
-        }
+        Ok(None) => return Bridge::none(),
+        Err(failure) => return unproved(failure, user_root, hosts, &budget),
     };
     let result = match connection {
         windows::Connection::Terminal(reader, writer) => {
@@ -106,25 +158,22 @@ pub(crate) fn maybe_setup(
             result
         }
     };
-    Ok(Some(result))
+    Bridge {
+        result: Some(result),
+        parent_check: Some("proven"),
+    }
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-// One signature on every platform; an unproved parent now finishes instead of failing.
-#[allow(clippy::unnecessary_wraps)]
-pub(crate) fn maybe_setup(
-    user_root: &std::path::Path,
-    hosts: &[String],
-) -> Result<Option<crate::ActionResult>, String> {
+pub(crate) fn maybe_setup(user_root: &std::path::Path, hosts: &[String]) -> Bridge {
     if !std::env::args().any(|argument| argument == "--scope") {
-        return Ok(None);
+        return Bridge::none();
     }
     let budget = LegacyBudget::current();
     let connection = match platform::connect(user_root, budget.clone()) {
         Ok(Some(connection)) => connection,
-        Ok(None) => return Ok(None),
-        // OV170-089 3.1 and U7: an unproved older parent finishes from disk without questions.
-        Err(_) => return Ok(Some(self_finish(user_root, hosts, &budget))),
+        Ok(None) => return Bridge::none(),
+        Err(failure) => return unproved(failure, user_root, hosts, &budget),
     };
     let result = match connection {
         posix::Connection::Terminal(reader, writer) => {
@@ -136,7 +185,10 @@ pub(crate) fn maybe_setup(
             result
         }
     };
-    Ok(Some(result))
+    Bridge {
+        result: Some(result),
+        parent_check: Some("proven"),
+    }
 }
 
 /// The non-interactive completion a verified parent without a console gets, run without a
@@ -151,13 +203,9 @@ fn self_finish(
 }
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-#[allow(clippy::unnecessary_wraps)]
-pub(crate) fn maybe_setup(
-    _user_root: &std::path::Path,
-    _hosts: &[String],
-) -> Result<Option<crate::ActionResult>, String> {
+pub(crate) fn maybe_setup(_user_root: &std::path::Path, _hosts: &[String]) -> Bridge {
     // POSIX still uses the existing preserving installer until its /dev/tty adapter is qualified.
-    Ok(None)
+    Bridge::none()
 }
 
 pub(crate) fn resume_command(root: &std::path::Path) -> String {
@@ -229,6 +277,28 @@ fn same_installation_path(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A check that never named a Hive parent keeps the preserving installer and reports why.
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn only_an_unproved_hive_parent_finishes_as_an_older_hive() {
+        let root = tempfile::tempdir().unwrap();
+        let budget = LegacyBudget::testing();
+        #[cfg(windows)]
+        let failures = [
+            (Unproved::SpawnFailed, "spawn-failed"),
+            (Unproved::Timeout, "timeout"),
+            (Unproved::QueryFailed, "query-failed"),
+        ];
+        #[cfg(not(windows))]
+        let failures = [(Unproved::QueryFailed, "query-failed")];
+        for (failure, label) in failures {
+            let bridge = unproved(failure, root.path(), &[], &budget);
+            assert!(bridge.result.is_none());
+            assert_eq!(bridge.parent_check, Some(label));
+        }
+        assert_eq!(Unproved::HiveParent.label(), "hive-parent-unproved");
+    }
 
     #[test]
     fn legacy_questions_cannot_consume_the_apply_and_cleanup_reserve() {

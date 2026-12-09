@@ -7,6 +7,7 @@ import hashlib
 import os
 import stat
 import subprocess
+import sys
 import tomllib
 import importlib.util
 from pathlib import Path
@@ -534,9 +535,15 @@ else:
         self,
         *arguments: str,
         environment: dict[str, str] | None = None,
+        parent_argument: bytes | None = None,
     ) -> tuple[subprocess.CompletedProcess[str], dict[str, object]]:
+        command: list[str | bytes] = [str(self.hive_binary), *arguments, "--output", "json"]
+        if parent_argument is not None:
+            # A Python parent that carries this argument in its own command line starts Hive.
+            relay = "import subprocess, sys; sys.exit(subprocess.run(sys.argv[2:]).returncode)"
+            command = [sys.executable, "-c", relay, parent_argument, *command]
         process = subprocess.run(
-            [str(self.hive_binary), *arguments, "--output", "json"],
+            command,
             cwd=REPOSITORY_ROOT,
             check=False,
             text=True,
@@ -667,25 +674,51 @@ else:
         self.assertEqual(Path(adds[0]["argv"][3]), user_root / ".hive/marketplaces/claude")
         self.assertFalse((user_root / ".hive/install-transactions/claude.json").exists())
 
-    def test_user_install_without_a_parent_proof_helper_installs_normally(self) -> None:
-        # Windows CI saw `install --apply` exit 2 "Setup is pending" when the PowerShell
-        # parent-proof helper failed: any helper failure was taken as an older Hive updater.
-        # A missing system root makes the helper fail to start on every run.
-        if os.name != "nt":
-            self.skipTest("the parent-proof helper runs only on Windows")
-        user_root = self.work_root / "user without helper"
+    def assert_failed_parent_check_installs_normally(
+        self,
+        name: str,
+        expected: set[str],
+        *,
+        environment: dict[str, str] | None = None,
+        parent_argument: bytes | None = None,
+    ) -> None:
+        user_root = self.work_root / name
         user_root.mkdir()
         for action in ("install", "update"):
             process, result = self.invoke(
                 action, "--scope", "user", "--host", "claude", "--user-root", str(user_root),
                 "--apply",
-                environment={
-                    "HIVE_TEST_USER_ROOT": str(user_root),
-                    "SystemRoot": str(self.work_root / "missing-system-root"),
-                },
+                environment={"HIVE_TEST_USER_ROOT": str(user_root), **(environment or {})},
+                parent_argument=parent_argument,
             )
             self.assertEqual(process.returncode, 0, process.stderr)
             self.assertEqual(result["status"], "success")
+            self.assertIn(result["data"]["parent_check"], expected)
+
+    def test_user_install_without_a_parent_proof_helper_installs_normally(self) -> None:
+        # Windows CI saw `install --apply` exit 2 "Setup is pending" when the PowerShell
+        # parent-proof helper failed: any helper failure was taken as an older Hive updater.
+        # A missing system root makes the helper fail on every run. The child environment keeps
+        # the inherited SYSTEMROOT beside this override, so the helper either cannot start or
+        # its PowerShell fails before reading the parent.
+        if os.name != "nt":
+            self.skipTest("the parent-proof helper runs only on Windows")
+        self.assert_failed_parent_check_installs_normally(
+            "user without helper",
+            {"spawn-failed", "query-failed"},
+            environment={"SystemRoot": str(self.work_root / "missing-system-root")},
+        )
+
+    def test_user_install_with_an_unreadable_parent_command_line_installs_normally(self) -> None:
+        # Linux reads the parent's procfs command line before its image name; a parent argument
+        # that is not UTF-8 makes that query fail on every run without proving a Hive parent.
+        if not sys.platform.startswith("linux"):
+            self.skipTest("the procfs parent check runs only on Linux")
+        self.assert_failed_parent_check_installs_normally(
+            "user with unreadable parent",
+            {"query-failed"},
+            parent_argument=bytes([0xFF]) + b"-not-utf8",
+        )
 
     def test_user_install_preserves_foreign_guidance_for_all_hosts(self) -> None:
         cases = {
