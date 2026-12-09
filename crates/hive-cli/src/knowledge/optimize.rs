@@ -185,6 +185,8 @@ pub(super) struct Computed {
     /// `None` when the knowledge store is not initialized.
     pub(super) store: Option<RagStore>,
     pub(super) user_root: PathBuf,
+    /// Collection of the `--target` folder, when it is a registered project (rehome default).
+    pub(super) target_collection: Option<String>,
 }
 
 fn plan(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
@@ -258,6 +260,7 @@ pub(super) fn compute(options: &[(&str, &str)]) -> Result<Computed, WikiError> {
             claims: Vec::new(),
             store: None,
             user_root,
+            target_collection: None,
         });
     }
     let claims = match &registry {
@@ -289,6 +292,8 @@ pub(super) fn compute(options: &[(&str, &str)]) -> Result<Computed, WikiError> {
             .map(|command| command.name.to_owned())
             .collect(),
         documents_text,
+        // Cross-project PR-C: rehome proposals and project rot links read the catalog.
+        catalog: crate::project_catalog::plan_catalog(&user_root),
         ..PlanContext::default()
     };
     // OV170-076 S11: claims not retrieved for UNUSED_DAYS are reconfirmation candidates.
@@ -310,11 +315,22 @@ pub(super) fn compute(options: &[(&str, &str)]) -> Result<Computed, WikiError> {
         if let Some(memory) = optional(&options, "--host-memory") {
             lines.extend(memory_lines(Path::new(memory)));
         }
-        plan.findings.extend(hive_wiki::rule_check::rule_findings(
+        // PR-C rule rot: the target's files meet its own project's rules and global or shared
+        // ones, never another project's private rules.
+        let owner = optional(&options, "--target").map(|_| {
+            context
+                .target_collection
+                .as_deref()
+                .unwrap_or(hive_wiki::collection::USER_ROOT_COLLECTION_ID)
+        });
+        let mut rule_findings = hive_wiki::rule_check::rule_findings_for(
             &claims,
             &lines,
             optional(&options, "--current-version"),
-        ));
+            owner,
+        );
+        hive_wiki::optimize::annotate_projects(&mut rule_findings, &claims, &context.catalog);
+        plan.findings.extend(rule_findings);
         plan.findings.sort_by(|left, right| {
             left.grade
                 .cmp(&right.grade)
@@ -336,5 +352,6 @@ pub(super) fn compute(options: &[(&str, &str)]) -> Result<Computed, WikiError> {
         claims,
         store: registry.map(|_| store),
         user_root,
+        target_collection: context.target_collection.clone(),
     })
 }

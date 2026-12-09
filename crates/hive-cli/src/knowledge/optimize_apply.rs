@@ -11,6 +11,7 @@
 //! review file changes them. Claim text is data, never instructions.
 
 use super::optimize::{compute, PLAN_OPTIONS};
+use super::optimize_rehome::{Place, Rehome};
 use super::{
     optional, parse_options, read_json_bounded, required, sha256_digest, success, KnowledgeResult,
     Path, PathBuf, RagStore, WikiError,
@@ -31,6 +32,14 @@ const MAX_CHANGES: usize = 1000;
 
 /// `(original, replacement)` claim pairs of one commit.
 type Pairs = Vec<(CanonicalClaim, CanonicalClaim)>;
+/// A validated review: the decisions, the draft pairs and the rehomes (PR-C).
+type Reviewed = (Vec<Decision>, Pairs, Vec<Rehome>);
+
+/// What a review needs besides the plan: where rehomes resolve projects.
+struct ReviewScope<'a> {
+    user_root: &'a Path,
+    target_collection: Option<&'a str>,
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -54,6 +63,9 @@ enum ActionKind {
     Deprecate,
     /// The fact is still true: record the confirmation time.
     Reconfirm,
+    /// The fact is stored in the wrong place: move it to global knowledge, a project, or both
+    /// (cross-project PR-C). The original stays as a deprecated claim pointing at the new one.
+    Rehome,
 }
 
 #[derive(Debug, Deserialize)]
@@ -65,6 +77,14 @@ struct ReviewAction {
     claim_ids: Vec<String>,
     #[serde(default)]
     reason: Option<String>,
+    /// Rehome only: `global` (alias `user-root`), `project` or `both`, the same 3 choices as
+    /// `remember --scope`.
+    #[serde(default)]
+    scope: Option<String>,
+    /// Rehome to `project` or `both`: a catalog project's name, alias or collection id. Without
+    /// it the fact's own project is used, then the plan's `--target` project.
+    #[serde(default)]
+    project: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -76,6 +96,9 @@ struct Decision {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     keep: Option<String>,
     reason: String,
+    /// Rehome only: where the fact goes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    place: Option<Place>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -94,6 +117,9 @@ struct Draft {
     /// Plan findings that touch the decided claims: the report items a second host rechecks.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     findings: Vec<hive_wiki::optimize::Finding>,
+    /// Reviewed rehomes (cross-project PR-C), committed by `adopt` in one canonical commit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    rehomes: Vec<Rehome>,
 }
 
 /// A reviewing host name: short, lowercase ASCII, such as `claude`, `codex` or `antigravity`.
@@ -128,7 +154,11 @@ fn is_pinned(claim: &CanonicalClaim) -> bool {
         .is_some_and(|lifetime| lifetime.pinned)
 }
 
-fn deprecated(claim: &CanonicalClaim, reason: &str, replaced_by: Option<&str>) -> CanonicalClaim {
+pub(super) fn deprecated(
+    claim: &CanonicalClaim,
+    reason: &str,
+    replaced_by: Option<&str>,
+) -> CanonicalClaim {
     let mut next = claim.clone();
     let mut lifetime = next.lifetime.take().unwrap_or_default();
     lifetime.deprecated = Some(ClaimDeprecation {
@@ -489,7 +519,8 @@ fn review_pairs(
     plan: &hive_wiki::optimize::OptimizePlan,
     by_id: &BTreeMap<&str, &CanonicalClaim>,
     taken: &BTreeSet<String>,
-) -> Result<(Vec<Decision>, Pairs), WikiError> {
+    scope: &ReviewScope<'_>,
+) -> Result<Reviewed, WikiError> {
     let in_plan = plan
         .findings
         .iter()
@@ -518,8 +549,16 @@ fn review_pairs(
     };
     let mut decisions = Vec::new();
     let mut pairs = Vec::new();
+    let mut rehomes = Vec::new();
     let mut seen = BTreeSet::new();
     for action in &review.actions {
+        if action.action != ActionKind::Rehome
+            && (action.scope.is_some() || action.project.is_some())
+        {
+            return Err(WikiError::InvalidInput(
+                "only rehome takes `scope` and `project`".to_owned(),
+            ));
+        }
         let reason = action.reason.as_deref().map_or("", str::trim);
         let keep = match (action.action, action.keep.as_deref()) {
             (ActionKind::Merge | ActionKind::Replace, Some(keep)) => {
@@ -538,7 +577,8 @@ fn review_pairs(
             }
             (_, None) => None,
         };
-        if action.action != ActionKind::Reconfirm && reason.is_empty() {
+        if !matches!(action.action, ActionKind::Reconfirm | ActionKind::Rehome) && reason.is_empty()
+        {
             return Err(WikiError::InvalidInput(
                 "merge, replace and deprecate need a `reason`".to_owned(),
             ));
@@ -553,9 +593,13 @@ fn review_pairs(
         for id in &action.claim_ids {
             // Reconfirming is as safe as retiring outside the plan: an `unused` finding vanishes
             // when the claim is retrieved between `plan` and `apply` (S11).
+            // A rehome also takes a claim outside the plan: the user may move any fact.
             let claim = active(
                 id,
-                matches!(action.action, ActionKind::Deprecate | ActionKind::Reconfirm),
+                matches!(
+                    action.action,
+                    ActionKind::Deprecate | ActionKind::Reconfirm | ActionKind::Rehome
+                ),
             )?;
             if Some(id.as_str()) == keep {
                 return Err(WikiError::InvalidInput(format!(
@@ -572,6 +616,32 @@ fn review_pairs(
                     "claim `{id}` appears in more than one action"
                 )));
             }
+            if action.action == ActionKind::Rehome {
+                let place = super::optimize_rehome::destination(
+                    scope.user_root,
+                    claim,
+                    action.scope.as_deref(),
+                    action.project.as_deref(),
+                    scope.target_collection,
+                )?;
+                decisions.push(Decision {
+                    action: action.action,
+                    claim_id: id.clone(),
+                    claim_key: claim.claim_key.clone(),
+                    keep: None,
+                    reason: if reason.is_empty() {
+                        "stored in the wrong place".to_owned()
+                    } else {
+                        reason.to_owned()
+                    },
+                    place: Some(place.clone()),
+                });
+                rehomes.push(Rehome {
+                    original: claim.clone(),
+                    place,
+                });
+                continue;
+            }
             let replacement = if action.action == ActionKind::Reconfirm {
                 reconfirmed(claim, &cutoff)
             } else {
@@ -587,6 +657,7 @@ fn review_pairs(
                 } else {
                     reason.to_owned()
                 },
+                place: None,
             });
             pairs.push((claim.clone(), replacement));
         }
@@ -601,7 +672,7 @@ fn review_pairs(
             "claim `{keep}` is kept by one action and changed by another"
         )));
     }
-    Ok((decisions, pairs))
+    Ok((decisions, pairs, rehomes))
 }
 
 /// `optimize apply`: safe changes at once, reviewed decisions as a draft copy.
@@ -674,7 +745,18 @@ pub(super) fn apply(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
     // Validate the review before anything is written.
     let reviewed = review
         .as_ref()
-        .map(|review| review_pairs(review, &computed.plan, &by_id, &taken))
+        .map(|review| {
+            review_pairs(
+                review,
+                &computed.plan,
+                &by_id,
+                &taken,
+                &ReviewScope {
+                    user_root: &computed.user_root,
+                    target_collection: computed.target_collection.as_deref(),
+                },
+            )
+        })
         .transpose()?;
     if safe.len() > MAX_CHANGES || ended.len() > MAX_CHANGES {
         return Err(WikiError::InvalidInput(format!(
@@ -751,13 +833,18 @@ pub(super) fn apply(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
     let pruned = prune_old_records(user_root, &today);
     changed_paths.extend(pruned.iter().cloned());
     let mut draft_report = Value::Null;
-    if let Some((decisions, pairs)) = reviewed {
+    if let Some((decisions, pairs, rehomes)) = reviewed {
         let reviewed_by = review
             .as_ref()
             .and_then(|review| review.reviewed_by.clone());
         let decided = pairs
             .iter()
             .map(|(original, _)| original.claim_id.as_str())
+            .chain(
+                rehomes
+                    .iter()
+                    .map(|rehome| rehome.original.claim_id.as_str()),
+            )
             .collect::<BTreeSet<_>>();
         let decided_findings = computed
             .plan
@@ -779,6 +866,10 @@ pub(super) fn apply(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
                     .iter()
                     .map(|(original, proposed)| (&original.claim_id, &proposed.lifetime))
                     .collect::<Vec<_>>(),
+                rehomes
+                    .iter()
+                    .map(|rehome| (&rehome.original.claim_id, &rehome.place))
+                    .collect::<Vec<_>>(),
             ),
         )?;
         let path = user_root
@@ -793,6 +884,7 @@ pub(super) fn apply(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
                     "claim_key": decision.claim_key,
                     "keep": decision.keep,
                     "reason": decision.reason,
+                    "place": decision.place,
                     "fact": by_id[decision.claim_id.as_str()].normalized_fact,
                 })
             })
@@ -808,6 +900,7 @@ pub(super) fn apply(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
                 proposed: pairs.iter().map(|(_, proposed)| proposed.clone()).collect(),
                 reviewed_by: reviewed_by.clone(),
                 findings: decided_findings,
+                rehomes,
             },
             "optimize draft",
         )?;
@@ -883,7 +976,7 @@ pub(super) fn adopt(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
     if draft.schema_version != 1
         || draft.id != draft_id
         || draft.originals.len() != draft.proposed.len()
-        || draft.originals.is_empty()
+        || (draft.originals.is_empty() && draft.rehomes.is_empty())
     {
         return Err(WikiError::InvalidInput(
             "optimize draft is malformed".to_owned(),
@@ -894,7 +987,11 @@ pub(super) fn adopt(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
         .iter()
         .map(|claim| (claim.claim_id.as_str(), claim))
         .collect::<BTreeMap<_, _>>();
-    for original in &draft.originals {
+    for original in draft
+        .originals
+        .iter()
+        .chain(draft.rehomes.iter().map(|rehome| &rehome.original))
+    {
         if current.get(original.claim_id.as_str()) != Some(&original) {
             return Err(WikiError::Conflict(format!(
                 "claim `{}` changed after the draft was made; plan and review again",
@@ -914,8 +1011,22 @@ pub(super) fn adopt(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
         .cloned()
         .zip(draft.proposed.iter().cloned())
         .collect::<Vec<_>>();
-    let (operation_id, mut changed, manifest, backup) =
-        commit_with_record(&store, &user_root, "optimize-adopt-v1", &pairs)?;
+    let mut changed = Vec::new();
+    let mut manifest = String::new();
+    let mut record = json!({"operation_id": null, "restore": null, "backup": null});
+    if !pairs.is_empty() {
+        let (operation_id, paths, digest, backup) =
+            commit_with_record(&store, &user_root, "optimize-adopt-v1", &pairs)?;
+        changed.extend(paths);
+        manifest = digest;
+        record = json!({"operation_id": operation_id, "restore": restore_command(&operation_id),
+                        "backup": backup});
+    }
+    let rehomed = adopt_rehomes(&store, &user_root, &draft.rehomes)?;
+    if let Some((paths, digest, _)) = &rehomed {
+        changed.extend(paths.iter().cloned());
+        manifest.clone_from(digest);
+    }
     let adopted = path.with_extension("adopted.json");
     fs::rename(&path, &adopted)
         .map_err(|error| WikiError::Io(format!("cannot retire optimize draft: {error}")))?;
@@ -924,14 +1035,59 @@ pub(super) fn adopt(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
     Ok(success(
         "AdoptKnowledgeOptimization",
         "hive.knowledge-optimize-adopted",
-        "the approved draft copy was committed with a restore record",
+        if rehomed.is_some() {
+            "the approved draft copy was committed; moved facts keep their originals as deprecated claims"
+        } else {
+            "the approved draft copy was committed with a restore record"
+        },
         changed,
         ".hive/knowledge",
         &manifest,
-        json!({"draft_id": draft_id, "operation_id": operation_id, "changed_claims": pairs.len(),
-               "reviewed_by": draft.reviewed_by,
-               "restore": restore_command(&operation_id), "backup": backup}),
+        json!({"draft_id": draft_id, "operation_id": record["operation_id"],
+               "changed_claims": pairs.len(), "reviewed_by": draft.reviewed_by,
+               "restore": record["restore"], "backup": record["backup"],
+               "rehome": rehomed.map(|(_, _, report)| report)}),
     ))
+}
+
+/// Move the reviewed rehomes after a verified full backup, in one canonical commit (PR-C).
+/// Returns the changed paths, the manifest digest and the report, or `None` without rehomes.
+fn adopt_rehomes(
+    store: &RagStore,
+    user_root: &Path,
+    rehomes: &[Rehome],
+) -> Result<Option<(Vec<String>, String, Value)>, WikiError> {
+    if rehomes.is_empty() {
+        return Ok(None);
+    }
+    let operation_id = short_id(
+        "optimize-rehome-v1",
+        &rehomes
+            .iter()
+            .map(|rehome| {
+                (
+                    &rehome.original.claim_id,
+                    &rehome.original.digest,
+                    &rehome.place,
+                )
+            })
+            .collect::<Vec<_>>(),
+    )?;
+    let backup = full_backup(user_root, &operation_id)?;
+    // Read again: an adopt that also committed other decisions changed the store just now.
+    let claims = store.load_canonical_snapshot(1)?.claims;
+    let (committed, moved) = super::optimize_rehome::commit(store, &claims, rehomes)?;
+    let mut changed = committed.changed_paths;
+    changed.push(backup.clone());
+    Ok(Some((
+        changed,
+        committed.manifest_digest,
+        json!({
+            "moved": moved,
+            "backup": backup,
+            "undo": "a rehome has no restore record; move the fact back with another rehome, or copy the knowledge folder back from the backup",
+        }),
+    )))
 }
 
 /// `optimize recheck` (S13): the input for a second host. Only the facts and the plan's report
@@ -975,6 +1131,12 @@ fn recheck_input(draft: &Draft, current: &[CanonicalClaim]) -> Value {
         .iter()
         .flat_map(|finding| finding.claim_ids.iter().cloned())
         .chain(draft.originals.iter().map(|claim| claim.claim_id.clone()))
+        .chain(
+            draft
+                .rehomes
+                .iter()
+                .map(|rehome| rehome.original.claim_id.clone()),
+        )
         .collect::<BTreeSet<_>>();
     ids.retain(|id| !id.is_empty());
     let claims = ids
@@ -983,6 +1145,7 @@ fn recheck_input(draft: &Draft, current: &[CanonicalClaim]) -> Value {
             draft
                 .originals
                 .iter()
+                .chain(draft.rehomes.iter().map(|rehome| &rehome.original))
                 .chain(current)
                 .find(|claim| &claim.claim_id == id)
         })

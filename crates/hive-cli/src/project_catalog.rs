@@ -811,6 +811,99 @@ pub(crate) fn live_project_ids(user_root: &Path) -> Result<BTreeSet<String>, Str
         .collect())
 }
 
+/// Whether the project catalog can be used here (the Markdown global Wiki is on).
+pub(crate) fn catalog_ready(user_root: &Path) -> bool {
+    catalog_available(user_root).is_ok()
+}
+
+/// One catalog project with the names a fact or prompt may mention: user aliases, the shown
+/// name and folder names. Nothing is read from disk.
+fn named_view(record: &CollectionRecord) -> hive_wiki::optimize::CatalogProject {
+    let mut names = user_aliases(record);
+    names.push(display_name(record));
+    names.extend(folders(record).iter().filter_map(|folder| {
+        folder
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+    }));
+    let mut seen = BTreeSet::new();
+    names.retain(|name| seen.insert(folded_alias(name)));
+    hive_wiki::optimize::CatalogProject {
+        collection_id: record.collection_id.clone(),
+        name: display_name(record),
+        names,
+        ..hive_wiki::optimize::CatalogProject::default()
+    }
+}
+
+/// Catalog projects with their names only, for the prompt hook's pointer line (PR-C).
+pub(crate) fn prompt_projects(
+    registry: &CollectionRegistry,
+) -> Vec<hive_wiki::optimize::CatalogProject> {
+    registry
+        .collections
+        .iter()
+        .filter(|record| is_project(record))
+        .map(named_view)
+        .collect()
+}
+
+/// Catalog projects as the optimize plan sees them, from a loaded registry: names, a missing
+/// folder and deleted card evidence, read without changing anything (cross-project PR-C).
+pub(crate) fn plan_projects(
+    user_root: &Path,
+    registry: &CollectionRegistry,
+) -> Vec<hive_wiki::optimize::CatalogProject> {
+    registry
+        .collections
+        .iter()
+        .filter(|record| is_project(record))
+        .map(|record| {
+            let primary = primary_folder(record);
+            hive_wiki::optimize::CatalogProject {
+                folder_missing: primary.is_none(),
+                missing_sources: primary.map_or_else(Vec::new, |folder| {
+                    card::missing_sources(user_root, &record.collection_id, &folder)
+                }),
+                ..named_view(record)
+            }
+        })
+        .collect()
+}
+
+/// The catalog for the optimize plan, read-only: unavailable (with the reason) when the
+/// Markdown global Wiki is off or uses another backend, or when the registry cannot be read.
+pub(crate) fn plan_catalog(user_root: &Path) -> hive_wiki::optimize::CatalogView {
+    use hive_wiki::optimize::CatalogView;
+    if let Err(reason) = catalog_available(user_root) {
+        return CatalogView::Unavailable(reason);
+    }
+    let registry = if user_root.join(COLLECTION_REGISTRY_RELATIVE).is_file() {
+        match RagStore::open(user_root).and_then(|store| store.load_registry()) {
+            Ok(registry) => registry,
+            Err(error) => {
+                return CatalogView::Unavailable(format!(
+                    "the project catalog could not be read: {error}"
+                ))
+            }
+        }
+    } else {
+        CollectionRegistry {
+            schema_version: COLLECTION_SCHEMA_VERSION,
+            collections: Vec::new(),
+        }
+    };
+    CatalogView::Known {
+        projects: plan_projects(user_root, &registry),
+        other_collections: registry
+            .collections
+            .iter()
+            .filter(|record| !is_project(record))
+            .map(|record| record.collection_id.clone())
+            .collect(),
+    }
+}
+
 /// A catalog project named by `--project` on `remember` or `retrieve` (cross-project PR-B).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct NamedProject {

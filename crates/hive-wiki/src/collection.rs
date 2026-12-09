@@ -312,9 +312,8 @@ pub fn is_hangul(character: char) -> bool {
 
 /// Whether `text` mentions `alias` as a whole word, ignoring case.
 ///
-/// A word boundary is any character that is not a letter or digit. An alias that ends in
-/// Hangul may be followed directly by more Hangul, because Korean attaches particles
-/// (`오리레키의`, `오리레키는`).
+/// A word boundary is any character that is not a letter or digit. An alias may be followed
+/// directly by Hangul, because Korean attaches particles (`오리레키의`, `shopfront의`).
 #[must_use]
 pub fn mentions_alias(text: &str, alias: &str) -> bool {
     let needle = folded_alias(alias).chars().collect::<Vec<_>>();
@@ -325,14 +324,13 @@ pub fn mentions_alias(text: &str, alias: &str) -> bool {
     if needle.is_empty() || haystack.len() < needle.len() {
         return false;
     }
-    let ends_in_hangul = needle.last().copied().is_some_and(is_hangul);
     (0..=haystack.len() - needle.len()).any(|start| {
         let end = start + needle.len();
         haystack[start..end] == needle[..]
             && (start == 0 || !haystack[start - 1].is_alphanumeric())
             && haystack
                 .get(end)
-                .is_none_or(|next| !next.is_alphanumeric() || (ends_in_hangul && is_hangul(*next)))
+                .is_none_or(|next| !next.is_alphanumeric() || is_hangul(*next))
     })
 }
 
@@ -658,6 +656,8 @@ mod tests {
         assert!(mentions_alias("Orireki 디자인 알려줘", "orireki"));
         assert!(mentions_alias("오리레키 디자인?", "오리레키"));
         assert!(mentions_alias("오리레키의 DB 스키마", "오리레키"));
+        assert!(mentions_alias("shopfront의 결제 화면", "ShopFront"));
+        assert!(!mentions_alias("오리레키app", "오리레키"));
         assert!(mentions_alias("what is Hive's schema", "HIVE"));
         assert!(!mentions_alias("hivemind notes", "hive"));
         assert!(!mentions_alias("새오리레키", "오리레키"));

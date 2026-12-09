@@ -223,6 +223,20 @@ pub(crate) fn remove_orphans(user_root: &Path, known: &BTreeSet<String>) -> Vec<
     removed
 }
 
+/// Evidence files the stored card lists that no longer exist in `folder`, read without
+/// changing anything (cross-project PR-C rot links). A missing or damaged card lists none.
+pub(crate) fn missing_sources(user_root: &Path, collection_id: &str, folder: &Path) -> Vec<String> {
+    match read_stored(user_root, &card_relative(collection_id), collection_id) {
+        Ok(Stored::Valid(card) | Stored::Older(card)) => card
+            .sources
+            .keys()
+            .filter(|relative| fs::symlink_metadata(folder.join(relative)).is_err())
+            .cloned()
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 enum Stored {
     Missing,
     Valid(ProjectCard),

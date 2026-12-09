@@ -1070,6 +1070,66 @@ impl RagStore {
         self.commit_canonical_writes_locked(writes.into_iter().collect())
     }
 
+    /// Move claims to another collection or visibility in one canonical commit (cross-project
+    /// rehome). The remember plans write each fact at its new place, with the usual same-key
+    /// replacement there; each `(current, deprecated)` pair keeps an original as a deprecated
+    /// claim that points at its new place, so nothing is lost. Any stale claim writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a stale or changed claim, a pair that changes more than the
+    /// deprecation, a malformed plan, an unknown collection, a dirty store, failed publication,
+    /// or failed rollback.
+    pub fn rehome_claims(
+        &self,
+        plans: &[RememberPlan],
+        deprecations: &[(CanonicalClaim, CanonicalClaim)],
+    ) -> Result<StoreCommit, WikiError> {
+        let _lock = crate::CapabilityKnowledgeLock::acquire(&self.root)?;
+        self.reject_dirty_mutation()?;
+        for plan in plans {
+            validate_remember_plan_shape(plan)?;
+        }
+        let registry = self.load_registry()?;
+        let known = registry
+            .collections
+            .iter()
+            .map(|collection| collection.collection_id.as_str())
+            .collect::<BTreeSet<_>>();
+        let mut current = self
+            .load_claims(&registry)?
+            .into_iter()
+            .map(|claim| (claim.claim_id.clone(), claim))
+            .collect::<BTreeMap<_, _>>();
+        let mut writes = BTreeMap::new();
+        for (expected, replacement) in deprecations {
+            if current.get(&expected.claim_id) != Some(expected) {
+                return Err(WikiError::Conflict(format!(
+                    "claim `{}` changed after review",
+                    expected.claim_id
+                )));
+            }
+            if !is_subject_relabel(expected, replacement) {
+                return Err(WikiError::InvalidInput(format!(
+                    "claim `{}` replacement changes more than its deprecation",
+                    expected.claim_id
+                )));
+            }
+            validate_store_claim(replacement, &known)?;
+            insert_claim_write(&mut writes, replacement)?;
+            current.insert(replacement.claim_id.clone(), replacement.clone());
+        }
+        for plan in plans {
+            if plan.disposition != RememberDisposition::Noop {
+                stage_remember_plan_writes(plan, &known, &mut current, &mut writes)?;
+            }
+        }
+        if writes.is_empty() {
+            return self.current_commit();
+        }
+        self.commit_canonical_writes_locked(writes.into_iter().collect())
+    }
+
     /// Delete claim files whose current canonical value is exactly known (OV170-076 S10).
     ///
     /// Only ended temporary instructions are deleted; the caller decides which ones and makes

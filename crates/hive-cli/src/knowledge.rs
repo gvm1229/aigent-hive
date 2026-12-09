@@ -7,6 +7,7 @@ mod lifetime;
 mod named_project;
 mod optimize;
 mod optimize_apply;
+mod optimize_rehome;
 mod prompt_context;
 mod retired;
 mod retrieve;
@@ -95,7 +96,7 @@ USAGE:
     hive knowledge prompt-context --stdin-json
     hive knowledge rule-reminder --stdin-json
     hive knowledge optimize plan --user-root <dir> [--target <dir>] [--as-of <YYYY-MM-DD>] [--rules yes [--host-memory <dir>] [--current-version <x.y.z>]] [--output json]   (dates before the day before --as-of count as passed)
-    hive knowledge optimize apply <plan options> --plan-digest <digest> [--review <review.json>] [--output json]   (safe findings now; reviewed decisions become a draft)
+    hive knowledge optimize apply <plan options> --plan-digest <digest> [--review <review.json>] [--output json]   (safe findings now; reviewed decisions, rehome included, become a draft)
     hive knowledge optimize adopt --user-root <dir> --draft <id> --confirm-optimize-adopt yes [--output json]
     hive knowledge optimize restore --user-root <dir> --operation <id> --confirm-optimize-restore yes [--output json]
     hive knowledge optimize recheck --user-root <dir> --draft <id> [--output json]
@@ -9892,4 +9893,7 @@ mod tests {
 
     /// Required `--scope` and `--project` on remember and retrieve (cross-project PR-B).
     mod scope_tests;
+
+    /// Rehome, the hook pointer line and project rot links (cross-project PR-C).
+    mod rehome_tests;
 }
