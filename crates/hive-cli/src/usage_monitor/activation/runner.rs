@@ -528,6 +528,32 @@ pub(super) mod tests {
         }
     }
 
+    /// Setup reports an `inspect-task` timeout as unverified with the same approval as the
+    /// retry command, so either check timing out must resume to one register and one start.
+    #[test]
+    fn an_inspect_task_timeout_resumes_with_the_same_approval() {
+        for timed_out_call in [1, 2] {
+            let (_temp, root, approval) = fixture();
+            let scheduler = Scheduler::default();
+            let seen = Cell::new(0);
+            let call = |request: &Value, limit: Duration| {
+                if request["operation"] == "inspect-task" {
+                    seen.set(seen.get() + 1);
+                    if seen.get() == timed_out_call {
+                        return Err(crate::usage_monitor::adapter_timeout("inspect-task"));
+                    }
+                }
+                scheduler.call(request, limit)
+            };
+            let failure = run_with(&root, &approval, call, |a, b| scheduler.ready(a, b))
+                .expect_err("a timed-out task check is never verified");
+            assert!(crate::usage_monitor::is_inspect_task_timeout(&failure));
+            let resumed = run_with(&root, &approval, call, |a, b| scheduler.ready(a, b)).unwrap();
+            assert_eq!(resumed["activation"], "verified");
+            assert_eq!(*scheduler.effects.borrow(), ["register", "start"]);
+        }
+    }
+
     #[test]
     fn a_later_disable_cancels_a_prepared_activation_without_configuration() {
         let (_temp, root, approval) = fixture();

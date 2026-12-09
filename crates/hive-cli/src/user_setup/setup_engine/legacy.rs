@@ -361,7 +361,7 @@ pub(super) fn finish_monitor(
     root: &Path,
     answers: &[u8],
     progress: &SetupProgress,
-) -> Result<(), SetupError> {
+) -> Result<Option<serde_json::Value>, SetupError> {
     super::monitor_stop::verify_finished(root, progress)?;
     let Some(binding) = &progress.legacy_migration else {
         return super::monitor_start::finish(root, answers, progress);
@@ -387,10 +387,11 @@ pub(super) fn apply(
     progress: &SetupProgress,
 ) -> Result<crate::ActionResult, SetupError> {
     let root = &arguments.user_root;
-    let applied = apply_settings(arguments, answers, expected, progress, None)
+    let mut applied = apply_settings(arguments, answers, expected, progress, None)
         .inspect_err(|_| restore_monitor(root, answers, progress, true))?;
-    finish_monitor(root, answers, progress)
+    let unverified = finish_monitor(root, answers, progress)
         .inspect_err(|_| restore_monitor(root, answers, progress, false))?;
+    super::monitor_start::report_unverified(&mut applied, unverified);
     Ok(applied)
 }
 

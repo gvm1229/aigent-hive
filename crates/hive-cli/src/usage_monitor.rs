@@ -694,6 +694,17 @@ pub(crate) fn setup_activation_preview(root: &Path) -> Result<Value, AdapterErro
     preview(root)
 }
 
+/// Setup reads the adapter's own timeout source, never a copy of its text.
+pub(crate) fn is_inspect_task_timeout(failure: &AdapterError) -> bool {
+    platform::is_timeout(failure, "inspect-task")
+}
+
+/// The real error `platform::call` returns when this adapter operation runs out of time.
+#[cfg(test)]
+pub(crate) fn adapter_timeout(operation: &str) -> AdapterError {
+    platform::timed_out(&json!({"operation":operation}))
+}
+
 pub(crate) fn activate_after_setup(root: &Path, approval: &str) -> Result<Value, AdapterError> {
     enable(&PinnedTarget::open_usage(root)?, approval)
 }
