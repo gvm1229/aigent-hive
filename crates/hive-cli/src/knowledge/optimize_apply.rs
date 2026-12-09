@@ -145,6 +145,9 @@ struct RestoreRecord {
     operation_id: String,
     originals: Vec<CanonicalClaim>,
     applied: Vec<CanonicalClaim>,
+    /// Rehome only: claims the move created, removed again by `restore`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    created: Vec<CanonicalClaim>,
 }
 
 fn is_pinned(claim: &CanonicalClaim) -> bool {
@@ -349,6 +352,7 @@ fn commit_with_record(
             operation_id: operation_id.clone(),
             originals: pairs.iter().map(|(original, _)| original.clone()).collect(),
             applied: pairs.iter().map(|(_, applied)| applied.clone()).collect(),
+            created: Vec::new(),
         },
         "optimize restore record",
     )?;
@@ -1023,9 +1027,14 @@ pub(super) fn adopt(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
                         "backup": backup});
     }
     let rehomed = adopt_rehomes(&store, &user_root, &draft.rehomes)?;
-    if let Some((paths, digest, _)) = &rehomed {
+    if let Some((paths, digest, report)) = &rehomed {
         changed.extend(paths.iter().cloned());
         manifest.clone_from(digest);
+        // A rehome-only adopt reports the rehome's restore operation at the top, like others.
+        if record["operation_id"].is_null() {
+            record = json!({"operation_id": report["operation_id"], "restore": report["restore"],
+                            "backup": report["backup"]});
+        }
     }
     let adopted = path.with_extension("adopted.json");
     fs::rename(&path, &adopted)
@@ -1036,7 +1045,7 @@ pub(super) fn adopt(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
         "AdoptKnowledgeOptimization",
         "hive.knowledge-optimize-adopted",
         if rehomed.is_some() {
-            "the approved draft copy was committed; moved facts keep their originals as deprecated claims"
+            "the approved draft copy was committed with a restore record; moved facts keep their originals as deprecated claims"
         } else {
             "the approved draft copy was committed with a restore record"
         },
@@ -1073,21 +1082,93 @@ fn adopt_rehomes(
             })
             .collect::<Vec<_>>(),
     )?;
-    let backup = full_backup(user_root, &operation_id)?;
     // Read again: an adopt that also committed other decisions changed the store just now.
     let claims = store.load_canonical_snapshot(1)?.claims;
-    let (committed, moved) = super::optimize_rehome::commit(store, &claims, rehomes)?;
+    let prepared = super::optimize_rehome::prepare(store, &claims, rehomes)?;
+    let backup = full_backup(user_root, &operation_id)?;
+    // The record is written first, so an interrupted move still has its exact originals.
+    let record_path = user_root
+        .join(RESTORE_RELATIVE)
+        .join(format!("{operation_id}.json"));
+    write_json(
+        &record_path,
+        &RestoreRecord {
+            schema_version: 1,
+            operation_id: operation_id.clone(),
+            originals: prepared
+                .changed
+                .iter()
+                .map(|(old, _)| old.clone())
+                .collect(),
+            applied: prepared
+                .changed
+                .iter()
+                .map(|(_, new)| new.clone())
+                .collect(),
+            created: prepared.created.clone(),
+        },
+        "optimize restore record",
+    )?;
+    let committed = match super::optimize_rehome::commit(store, &prepared) {
+        Ok(committed) => committed,
+        Err(error) => {
+            let _ = fs::remove_file(&record_path);
+            return Err(error);
+        }
+    };
     let mut changed = committed.changed_paths;
+    changed.push(format!("{RESTORE_RELATIVE}/{operation_id}.json"));
     changed.push(backup.clone());
     Ok(Some((
         changed,
         committed.manifest_digest,
         json!({
-            "moved": moved,
+            "moved": prepared.moved,
+            "operation_id": operation_id,
+            "restore": restore_command(&operation_id),
             "backup": backup,
-            "undo": "a rehome has no restore record; move the fact back with another rehome, or copy the knowledge folder back from the backup",
         }),
     )))
+}
+
+/// Undo a rehome (a record with created claims): all or nothing, since a half-undone move
+/// would leave a fact in both places or in neither.
+fn restore_rehome(
+    record: &RestoreRecord,
+    record_path: &Path,
+    user_root: &Path,
+) -> Result<KnowledgeResult, WikiError> {
+    super::optimize_rehome::check_undo(&record.originals, &record.applied, &record.created)?;
+    let (store, _) = open_store(user_root)?;
+    let pairs = record
+        .applied
+        .iter()
+        .cloned()
+        .zip(record.originals.iter().cloned())
+        .collect::<Vec<_>>();
+    let committed = store
+        .restore_rehomed_claims(&pairs, &record.created)
+        .map_err(|error| match error {
+            WikiError::Conflict(reason) => WikiError::Conflict(format!(
+                "{reason}; nothing was restored. Move the fact back with another rehome, or copy the knowledge folder back from the backup"
+            )),
+            other => other,
+        })?;
+    super::retired::refresh_from_store(&store, user_root);
+    fs::rename(record_path, record_path.with_extension("restored.json")).map_err(|error| {
+        WikiError::Io(format!("cannot retire optimize restore record: {error}"))
+    })?;
+    Ok(success(
+        "RestoreKnowledgeOptimization",
+        "hive.knowledge-optimize-restored",
+        "the moved facts returned to their exact canonical bytes before the rehome",
+        committed.changed_paths.clone(),
+        ".hive/knowledge",
+        &committed.manifest_digest,
+        json!({"operation_id": record.operation_id, "restored": pairs.len(),
+               "removed": record.created.iter().map(|claim| &claim.claim_id).collect::<Vec<_>>(),
+               "skipped_changed": Vec::<String>::new()}),
+    ))
 }
 
 /// `optimize recheck` (S13): the input for a second host. Only the facts and the plan's report
@@ -1201,6 +1282,9 @@ pub(super) fn restore(arguments: &[String]) -> Result<KnowledgeResult, WikiError
             "optimize restore record is malformed".to_owned(),
         ));
     }
+    if !record.created.is_empty() {
+        return restore_rehome(&record, &record_path, &user_root);
+    }
     let (store, claims) = open_store(&user_root)?;
     let current = claims
         .iter()
@@ -1244,6 +1328,7 @@ pub(super) fn restore(arguments: &[String]) -> Result<KnowledgeResult, WikiError
                     .map(|(_, original)| original.clone())
                     .collect(),
                 applied: drifted.iter().map(|(applied, _)| applied.clone()).collect(),
+                created: Vec::new(),
             },
             "optimize restore record",
         )?;

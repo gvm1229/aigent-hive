@@ -1,6 +1,7 @@
 //! Rehome, the hook pointer line and project rot links (cross-project PR-C).
 
 use super::*;
+use std::collections::BTreeMap;
 
 fn user_with_wiki() -> TempDir {
     let user = temp_root();
@@ -379,4 +380,182 @@ fn project_rot_links_report_a_missing_folder() {
         .as_str()
         .expect("detail")
         .contains("--project oldsite"));
+}
+
+/// Every claim file under the knowledge folder, by path.
+fn claim_files(user: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    fn walk(folder: &Path, files: &mut BTreeMap<PathBuf, Vec<u8>>) {
+        for entry in fs::read_dir(folder).expect("claims folder").flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, files);
+            } else {
+                files.insert(path.clone(), fs::read(&path).expect("claim bytes"));
+            }
+        }
+    }
+    let mut files = BTreeMap::new();
+    walk(&user.join(hive_wiki::store::CLAIMS_RELATIVE), &mut files);
+    files
+}
+
+fn restore(user: &Path, operation: &str) -> Result<KnowledgeResult, WikiError> {
+    optimize(
+        user,
+        "restore",
+        &[
+            "--operation",
+            operation,
+            "--confirm-optimize-restore",
+            "yes",
+        ],
+    )
+}
+
+/// A user root with the catalog project `shopfront` and one global fact that names no
+/// catalog alias, so no plan finding suggests moving it.
+fn shop_and_global_fact(fact: &str, key: &str) -> (TempDir, TempDir, PathBuf, CanonicalClaim) {
+    let user = user_with_wiki();
+    let parent = temp_root();
+    let shop = project(
+        user.path(),
+        parent.path(),
+        "shopfront",
+        "Shopfront ships on Mondays.",
+    );
+    run_remember(&statement(user.path(), fact, key, "ops/deploy", &[])).expect("global fact");
+    let original = active(user.path(), key).remove(0);
+    (user, parent, shop, original)
+}
+
+/// Review a rehome of `claim` to `shopfront` and adopt it; returns the adopt data.
+fn rehome_to_shop(user: &Path, claim: &CanonicalClaim) -> Value {
+    let planned = plan(user);
+    let digest = planned["plan_digest"].as_str().expect("digest");
+    let file = review(
+        user,
+        digest,
+        &json!([{"action": "rehome", "claim_ids": [claim.claim_id], "scope": "project", "project": "shopfront"}]),
+    );
+    let applied = apply(user, digest, &file)
+        .expect("apply")
+        .data
+        .expect("data");
+    let adopted = adopt(user, applied["draft"]["draft_id"].as_str().expect("draft"));
+    assert_eq!(adopted.status, "success", "{:?}", adopted.data);
+    adopted.data.expect("data")
+}
+
+#[test]
+fn a_fact_outside_the_plan_moves_to_a_named_project_by_meaning() {
+    let (user, _parent, shop, original) =
+        shop_and_global_fact("Deploys run at nine at night.", "deploy-time");
+    let root = user.path();
+    let planned = plan(root);
+    assert!(
+        !planned["plan"]["findings"]
+            .as_array()
+            .expect("findings")
+            .iter()
+            .any(|finding| finding["claim_keys"] == json!(["deploy-time"])),
+        "no finding names the fact: {planned}"
+    );
+    rehome_to_shop(root, &original);
+    let moved = active(root, "deploy-time");
+    assert_eq!(moved.len(), 1);
+    assert_eq!(moved[0].collection_id, project_collection_id(root, &shop));
+    assert_eq!(moved[0].normalized_fact, original.normalized_fact);
+}
+
+#[test]
+fn a_rehome_adopt_is_undone_by_restore_to_the_exact_bytes() {
+    let (user, _parent, _shop, original) =
+        shop_and_global_fact("Deploys run at nine at night.", "deploy-time");
+    let root = user.path();
+    let before = claim_files(root);
+    let adopted = rehome_to_shop(root, &original);
+    let operation = adopted["operation_id"].as_str().expect("operation");
+    assert_eq!(adopted["rehome"]["operation_id"], operation);
+    assert!(adopted["restore"]
+        .as_str()
+        .expect("restore")
+        .contains(operation));
+    assert_ne!(claim_files(root), before);
+    let restored = restore(root, operation).expect("restore");
+    assert_eq!(restored.status, "success", "{:?}", restored.data);
+    assert_eq!(claim_files(root), before, "claim files are byte-identical");
+    assert_eq!(active(root, "deploy-time"), vec![original]);
+    let store = RagStore::open(root).expect("store");
+    store.validate_current().expect("derived index is current");
+    assert!(restore(root, operation).is_err(), "a record restores once");
+}
+
+#[test]
+fn a_tampered_rehome_record_restores_nothing() {
+    let (user, _parent, _shop, original) =
+        shop_and_global_fact("Deploys run at nine at night.", "deploy-time");
+    let root = user.path();
+    let adopted = rehome_to_shop(root, &original);
+    let operation = adopted["operation_id"].as_str().expect("operation");
+    let path = root
+        .join(".hive/backups/knowledge-optimize")
+        .join(format!("{operation}.json"));
+    let mut record: Value =
+        serde_json::from_slice(&fs::read(&path).expect("record")).expect("json");
+    record["created"][0]["normalized_fact"] = json!("Something else entirely.");
+    fs::write(&path, serde_json::to_vec(&record).expect("bytes")).expect("tamper");
+    let after = claim_files(root);
+    let Err(error) = restore(root, operation) else {
+        panic!("a tampered record was restored");
+    };
+    let error = error.to_string();
+    assert!(error.contains("nothing was written"), "{error}");
+    assert_eq!(claim_files(root), after);
+}
+
+#[test]
+fn an_unknown_retired_or_scanned_claim_is_not_rehomed() {
+    let (user, _parent, _shop, original) =
+        shop_and_global_fact("Deploys run at nine at night.", "deploy-time");
+    let root = user.path();
+    run_remember(&statement(
+        root,
+        "Deploys run at ten at night.",
+        "deploy-time",
+        "ops/deploy",
+        &[],
+    ))
+    .expect("replacement");
+    let planned = plan(root);
+    let digest = planned["plan_digest"].as_str().expect("digest");
+    for id in ["0123456789abcdef", original.claim_id.as_str()] {
+        let file = review(
+            root,
+            digest,
+            &json!([{"action": "rehome", "claim_ids": [id], "scope": "project", "project": "shopfront"}]),
+        );
+        let Err(error) = apply(root, digest, &file) else {
+            panic!("{id} was rehomed");
+        };
+        let error = error.to_string();
+        assert!(error.contains("is not active"), "{error}");
+    }
+    assert!(!root.join(".hive/state/knowledge-optimize/drafts").exists());
+    let mut scanned = active(root, "deploy-time").remove(0);
+    scanned.scan_metadata = Some(
+        serde_json::from_value(json!({"review_id": "r1", "evidence": [],
+            "review_status": "agent-reviewed", "global_promotion_candidate": false,
+            "promotion_status": "not-candidate"}))
+        .expect("scan metadata"),
+    );
+    let error = super::super::optimize_rehome::destination(
+        root,
+        &scanned,
+        Some("project"),
+        Some("shopfront"),
+        None,
+    )
+    .expect_err("scanned")
+    .to_string();
+    assert!(error.contains("reviewed scan"), "{error}");
 }

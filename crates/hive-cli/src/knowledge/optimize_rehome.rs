@@ -7,16 +7,18 @@
 //! the user approves, in one canonical commit after a verified full backup. The new place uses
 //! the usual same-key replacement; the original stays as a deprecated claim that points at its
 //! new claim (or is superseded by it when only its visibility changes), so nothing is lost.
+//! A restore record is saved before the commit, so `optimize restore` undoes the move.
 
 use super::{
     map_rag_error, plan_remember, Path, RagStore, RagVisibility, RememberRequest, WikiError,
 };
 use crate::project_catalog::{find_named, NamedLookupError};
 use hive_wiki::collection::USER_ROOT_COLLECTION_ID;
-use hive_wiki::rag::{AssertionStatus, CanonicalClaim};
+use hive_wiki::rag::{claim_digest, AssertionStatus, CanonicalClaim, RememberPlan};
 use hive_wiki::store::StoreCommit;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Where a rehomed fact goes.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -194,14 +196,112 @@ fn put(working: &mut Vec<CanonicalClaim>, claim: &CanonicalClaim) {
     }
 }
 
-/// Move every reviewed fact in one canonical commit. `claims` is the current store; each
-/// original must still be exactly the reviewed claim. Returns the commit and a report line
-/// per moved fact.
-pub(super) fn commit(
+/// What one rehome writes, worked out before anything is written, so its restore record can
+/// be saved first.
+pub(super) struct Prepared {
+    plans: Vec<RememberPlan>,
+    deprecations: Vec<(CanonicalClaim, CanonicalClaim)>,
+    /// A report line per moved fact.
+    pub(super) moved: Vec<Value>,
+    /// `(before, after)` for every existing claim the move rewrites.
+    pub(super) changed: Vec<(CanonicalClaim, CanonicalClaim)>,
+    /// Claims the move creates.
+    pub(super) created: Vec<CanonicalClaim>,
+}
+
+/// Write a prepared move in one canonical commit.
+pub(super) fn commit(store: &RagStore, prepared: &Prepared) -> Result<StoreCommit, WikiError> {
+    store.rehome_claims(&prepared.plans, &prepared.deprecations)
+}
+
+/// The id a rehome points at: the new claim of a superseded or deprecated original.
+fn pointer(claim: &CanonicalClaim) -> Option<&str> {
+    claim.replacement.as_deref().or_else(|| {
+        claim
+            .lifetime
+            .as_ref()
+            .and_then(|lifetime| lifetime.deprecated.as_ref())
+            .and_then(|deprecation| deprecation.replaced_by.as_deref())
+    })
+}
+
+/// Whether a restore record holds exactly what one rehome wrote: each rewritten claim differs
+/// only in its supersession or deprecation and points at a created claim, and each created
+/// claim carries the fact of a claim that points at it. Restore records are agent-writable,
+/// so nothing else is trusted (189-2).
+pub(super) fn check_undo(
+    originals: &[CanonicalClaim],
+    applied: &[CanonicalClaim],
+    created: &[CanonicalClaim],
+) -> Result<(), WikiError> {
+    let strip = |claim: &CanonicalClaim| {
+        let mut claim = claim.clone();
+        claim.status = AssertionStatus::Superseded;
+        claim.replacement = None;
+        claim.revision = 0;
+        if let Some(lifetime) = claim.lifetime.as_mut() {
+            lifetime.deprecated = None;
+        }
+        claim.lifetime = claim.lifetime.filter(|lifetime| !lifetime.is_unused());
+        claim.digest = String::new();
+        claim
+    };
+    let sound = |claim: &CanonicalClaim| claim.digest == claim_digest(claim);
+    let created_ids = created
+        .iter()
+        .map(|claim| claim.claim_id.as_str())
+        .collect::<BTreeSet<_>>();
+    if originals.len() != applied.len() || created_ids.len() != created.len() {
+        return Err(invalid("rehome restore record is malformed".to_owned()));
+    }
+    for (original, next) in originals.iter().zip(applied) {
+        if original.claim_id != next.claim_id
+            || !sound(original)
+            || !sound(next)
+            || original.status == AssertionStatus::Superseded
+            || original.replacement.is_some()
+            || strip(original) != strip(next)
+            || !pointer(next).is_some_and(|id| created_ids.contains(id))
+            || original
+                .lifetime
+                .as_ref()
+                .is_some_and(|lifetime| hive_wiki::rag::validate_lifetime(lifetime).is_err())
+        {
+            return Err(invalid(format!(
+                "restore record for claim `{}` changes more than a rehome writes; nothing was written",
+                original.claim_id
+            )));
+        }
+    }
+    for claim in created {
+        if !sound(claim)
+            || claim.replacement.is_some()
+            || claim.status == AssertionStatus::Superseded
+            || originals
+                .iter()
+                .any(|known| known.claim_id == claim.claim_id)
+            || !applied.iter().any(|next| {
+                pointer(next) == Some(claim.claim_id.as_str())
+                    && next.claim_key == claim.claim_key
+                    && next.normalized_fact == claim.normalized_fact
+            })
+        {
+            return Err(invalid(format!(
+                "restore record would remove claim `{}`, which no rehome created; nothing was written",
+                claim.claim_id
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Work out every reviewed move. `claims` is the current store; each original must still be
+/// exactly the reviewed claim. Nothing is written.
+pub(super) fn prepare(
     store: &RagStore,
     claims: &[CanonicalClaim],
     rehomes: &[Rehome],
-) -> Result<(StoreCommit, Vec<Value>), WikiError> {
+) -> Result<Prepared, WikiError> {
     let revision = store
         .validate_current()?
         .generation
@@ -252,5 +352,24 @@ pub(super) fn commit(
         }));
         plans.push(plan);
     }
-    Ok((store.rehome_claims(&plans, &deprecations)?, moved))
+    let before = claims
+        .iter()
+        .map(|claim| (claim.claim_id.as_str(), claim))
+        .collect::<BTreeMap<_, _>>();
+    let mut changed = Vec::new();
+    let mut created = Vec::new();
+    for claim in &working {
+        match before.get(claim.claim_id.as_str()) {
+            Some(old) if *old != claim => changed.push(((*old).clone(), claim.clone())),
+            Some(_) => {}
+            None => created.push(claim.clone()),
+        }
+    }
+    Ok(Prepared {
+        plans,
+        deprecations,
+        moved,
+        changed,
+        created,
+    })
 }
