@@ -275,16 +275,18 @@ class Cell:
         return []
 
     def rescue_command(self) -> list:
+        # The rescue runs without a terminal, so it must carry --confirm like the README line.
         extra = ["--channel", "test"] if self.args.registry == "public-test" else []
-        return [self.node, self.npx_js, "-y", f"aigent-hive@{self.tag}", "update", *extra]
+        return [self.node, self.npx_js, "-y", f"aigent-hive@{self.tag}", "update", *extra, "--confirm"]
 
     def act(self, run, ctx, work, record, env):
         entry, user = ctx["entry"], ctx["user"]
         if run.path == "old-update":
             command = [*entry, "update", *self.channel_args()]
             if matrix.supports_channel(self.args.version):
-                command.append("--confirm")
-            code, *_ = self.invoke(record, [*command, "--user-root", user], env, work)
+                # 0.9.5+ accept --confirm and --user-root; bundle A rejects both (HOME is isolated).
+                command += ["--confirm", "--user-root", str(user)]
+            code, *_ = self.invoke(record, command, env, work)
             blocked = matrix.expected_old_update_block(self.args.version, run.state)
             if code != 0 and blocked:
                 record["blocked_by_design"] = blocked
@@ -335,10 +337,19 @@ class Cell:
                 problems.append(f"npm global package is {installed}, expected {self.args.package_version}")
             entry = [self.node, self.npm_root(ctx["prefix"]) / "aigent-hive/bin/hive.cjs"]
             locked_version, locked_integrity = identity.lockfile_integrity(self.npm_root(ctx["prefix"]))
-            record["installed_package_version"], record["installed_integrity"] = locked_version, locked_integrity
-            if (locked_version, locked_integrity) != (self.candidate["package_version"], self.candidate["umbrella_integrity"]):
-                problems.append(f"installed npm package {locked_version} {locked_integrity} is not the candidate "
-                                f"{self.candidate['package_version']} {self.candidate['umbrella_integrity']}")
+            tree = identity.installed_tree_sha256(self.npm_root(ctx["prefix"]) / "aigent-hive")
+            record["installed_package_version"] = locked_version or installed
+            record["installed_integrity"] = locked_integrity
+            record["installed_tree_sha256"] = tree
+            if record["installed_package_version"] != self.candidate["package_version"]:
+                problems.append(f"installed npm package {record['installed_package_version']} is not the candidate "
+                                f"{self.candidate['package_version']}")
+            if locked_integrity is not None and locked_integrity != self.candidate["umbrella_integrity"]:
+                problems.append(f"installed npm integrity {locked_integrity} is not the candidate "
+                                f"{self.candidate['umbrella_integrity']}")
+            if tree != self.candidate["umbrella_tree_sha256"]:
+                problems.append(f"installed npm package files {tree} are not the candidate tarball files "
+                                f"{self.candidate['umbrella_tree_sha256']}")
             native = (self.npm_root(ctx["prefix"]) / "aigent-hive/node_modules/@aigent-hive" / self.platform_package
                       / "bin" / self.executable)
         else:

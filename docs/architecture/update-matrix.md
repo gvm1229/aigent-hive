@@ -83,6 +83,13 @@
   - `expected_integrity`: 출시 영수증의 umbrella 묶음 sha512 값
   - `release_run_id`: 이 Release candidate 실행의 `release-npm-umbrella` 묶음에서 기대 integrity 계산(`verdaccio`는 `candidate_run_id`가 기본)
   - `stable-full`은 둘 중 하나가 없으면 계획 단계에서 실패
+- push 요청 실행: GitHub은 기본 브랜치(`main`)에 있는 작업 파일만 수동 실행. 이 작업 파일이 `main`에 들어가기 전에는 이 방법 사용
+  - develop에서 `test/update-matrix-run/<이름>` 브랜치를 만들고 `.github/update-matrix-request.json`을 커밋해 푸시
+  - 요청 파일: 수동 입력과 같은 키만 허용하는 JSON 객체, 값은 모두 문자열. 예: `{"scope": "pr", "package_version": "0.17.0-test.14", "versions": "0.15.2,0.16.1"}`. `registry`를 빼면 `public-test`
+  - [`request.py`](../../scripts/update-matrix/request.py)가 수동 입력과 같은 규칙으로 검사. 모르는 키, 문자열이 아닌 값, 허용 밖 값, 다른 브랜치의 push는 칸 시작 전에 실패
+  - 판정 요약에 시작 방식(`push`·`workflow_dispatch`), 요청 커밋, 요청 파일 sha256, 실행 시도 번호 기록. 정식판 관문의 기대 integrity 검사는 시작 방식과 무관하게 동일
+  - push 실행의 저장소 비밀값 사용: 없음
+  - 판정을 기록한 뒤 그 브랜치 삭제(`git push origin --delete test/update-matrix-run/<이름>`)
 - 로컬 확인: `python scripts/update-matrix/matrix.py plan --scope nightly --registry public-test`로 계획만 출력. `run_cell.py --plan-only`로 작업 하나의 실행 목록 출력. 실제 실행은 GitHub 호스트 실행기 밖에서 거부(실제 공개 실행 파일이 사용자 루트·예약 작업을 건드릴 수 있어서)
 
 ## 7. 결과 읽기
@@ -105,6 +112,14 @@
   - 세 운영체제 작업이 같은 시각에 함께 취소: 같은 PR의 새 푸시가 `ci.yml` 동시성 그룹으로 옛 실행을 끊은 것. 의도된 동작. 이 행렬 작업 파일은 `cancel-in-progress: false`
   - 대처: 작업 파일·기준 변경 없이 `gh run rerun <실행 번호> --failed`로 영수증 없는 작업과 판정 작업만 다시 실행. PR CI의 `Protected merge gate`도 같은 방법
   - 영수증 없는 작업은 계속 실패로 셈(완화 금지). `stable-full`은 macOS 다시 실행 시간 여유 필요
+- 다시 실행 확인(2026-12-08, push 실행 47932570980·47934420966, Linux, 후보 0.17.0-test.14)
+  - 작업 하나만 다시 실행한 경우: 판정 작업이 1차 시도에서 남은 다른 작업의 영수증도 함께 내려받기
+  - 첫 문제: 다시 실행한 작업이 같은 이름 묶음을 하나 더 올려, 어느 영수증이 쓰일지 불확정
+  - 수정: 묶음 이름에 `-attempt-<번호>` 추가, 작업마다 가장 큰 시도 번호의 영수증만 판정. 요약 표의 `시도` 칸에 사용한 시도 표시
+  - 고친 뒤 결과: 0.9.4 작업만 다시 실행 → 표에 0.9.4는 시도 2, 0.15.2는 시도 1
+- 설치 바이트 확인
+  - 배경: `npm install -g`는 숨은 잠금 파일을 만들지 않는 구조
+  - 방법: 설치된 패키지 파일(그 안의 `node_modules` 제외) 전체의 경로·내용 해시를 검증한 후보 묶음의 파일 목록과 대조. 잠금 파일이 있으면 그 integrity도 대조
 
 ## 8. 지금 실패가 정상인 칸
 
@@ -114,4 +129,15 @@
 ## 9. 증명 범위
 
 - 로컬 확인(Windows 11): Python 단위·계약 시험, 작업 파일 YAML 읽기, 계획 출력, 가짜 후보 묶음을 로컬 Verdaccio 6.11.4에 게시해 `latest`가 후보만 가리키는지 확인
-- 미증명: `--failed` 다시 실행 때 판정 작업이 이전 시도의 영수증까지 모으는지, 실제 칸 실행 전부(GitHub 호스트 실행기 필요), macOS·Windows 실행기 동작, 각 옛 버전의 `--quick-answers` 형식 수용(0.13.1·0.16.1만 기존 공개 갱신 시험에서 확인), 1실행 시간
+- 증명(GitHub Linux 실행기, push 실행): 다시 실행 영수증 수집, 묶음 대표 네 버전의 옛 갱신이 후보 바이트를 정확히 설치(B·C·D), 묶음 A 옛 갱신의 설계상 거부와 구조 경로 종료 0
+- 미증명: macOS·Windows 칸, 묶음 A 옛 갱신이 터미널에서 `latest`를 따라 내려받는 단계(10장), 0.17.0 변환 기능이 들어간 후보(test.15)의 칸 통과(GitHub 호스트 실행기 필요), macOS·Windows 실행기 동작, 각 옛 버전의 `--quick-answers` 형식 수용(0.13.1·0.16.1만 기존 공개 갱신 시험에서 확인), 1실행 시간
+
+## 10. 정식판 게시 뒤 확인(묶음 A)
+
+- 이유: 묶음 A(0.9.0–0.9.4) 옛 갱신에는 `--channel`·`--confirm`이 없고, 터미널 없는 실행은 거부. 그래서 그 옛 갱신이 `latest`를 따라 직접 내려받는 단계는 정식판 게시 전 행렬로 증명 불가
+- 시점: 0.17.0 정식판 게시 직후 한 번. Linux·macOS
+- 방법: 버려도 되는 사용자 루트에 실제 0.9.0과 0.9.4를 설치하고, 가짜 터미널로 `hive update`를 실행해 확인 질문에 답함. Linux `script -qec "hive update" /dev/null`, macOS `script -q /dev/null hive update`
+- 결과 기록
+  - 0.17.0에 도달하면 묶음 A 증명 완료
+  - 실패: 그 오류가 README 구조 줄(`npx` 갱신 명령)로 사용자를 이끄는지 확인, 출시 기록에 알려진 한계로 기록(0.9.x 코드는 수정 불가)
+- 게시 차단 여부: 차단 없음, 증거 기록만
