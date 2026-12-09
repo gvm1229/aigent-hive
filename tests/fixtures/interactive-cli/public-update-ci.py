@@ -40,6 +40,66 @@ def expected_usage_guard(installed):
     return guard
 
 
+ENTRY_FILES = ("AGENTS.md", "CLAUDE.md", "GEMINI.md")
+HIVE_BLOCK = (b"<!-- AIGENT-HIVE:START -->", b"<!-- AIGENT-HIVE:END -->")
+# The only `.hive/` paths the conversion rewrites (upgrade contract U2 and
+# `project_upgrade.rs`): the old structure folder, the new project file and lock, and the
+# conversion's own byte-for-byte backup. Knowledge, team roles, runs and the rest stay as they are.
+HIVE_CONVERSION_PATHS = (".hive/config/", ".hive/backups/project-upgrade/")
+HIVE_CONVERSION_FILES = (".hive/project.toml", ".hive/project.lock")
+OLD_LEDGER = ".hive/config/project-base.json"
+
+
+def outside_hive_block(data):
+    """The bytes of a host entry file outside its Hive-managed block (None without a block)."""
+    start, end = HIVE_BLOCK
+    if data.count(start) != 1 or data.count(end) != 1 or data.index(start) > data.index(end):
+        return None
+    head, rest = data.split(start, 1)
+    return head + rest.split(end, 1)[1]
+
+
+def assert_project_converted(before, after, done_marker):
+    """The update moves the registered project to the current structure (upgrade contract U2,
+    docs/architecture/upgrade-contract.md), and touches only what Hive manages there.
+
+    `before` and `after` map project-relative paths to file bytes. Allowed: the `.hive/`
+    conversion paths above; Hive projections the old ledger (`.hive/config/project-base.json`)
+    lists, rewritten or removed; new Hive projections under `.agents/`; and in the host entry
+    files only the Hive-managed block. Every other file, user Skills and `.hive/` user data
+    included, keeps its bytes."""
+    assert ".hive/project.toml" in after and ".hive/project.lock" in after, "update left the old project structure"
+    managed = set()
+    if OLD_LEDGER in before:
+        managed = {entry["path"] for entry in json.loads(before[OLD_LEDGER])["files"]}
+    changed = {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
+    backups = {path for path in changed if path.startswith(".hive/backups/project-upgrade/")}
+    assert backups and all(path in after for path in backups), "conversion did not back up the old structure"
+    wrong = []
+    for path in sorted(changed):
+        if path.startswith(".hive/"):
+            if not (path.startswith(HIVE_CONVERSION_PATHS) or path in HIVE_CONVERSION_FILES):
+                wrong.append(("not a Hive conversion path", path))
+        elif path in ENTRY_FILES:
+            old = outside_hive_block(before.get(path, b""))
+            if old is None and path not in before:
+                old = b""
+            new = outside_hive_block(after[path]) if path in after else None
+            if old is None or new is None or old != new:
+                wrong.append(("entry file changed outside the Hive block", path))
+        elif path not in after:
+            if path not in managed:
+                wrong.append(("removed a file Hive does not manage", path))
+        elif path in before:
+            if path not in managed:
+                wrong.append(("rewrote a file Hive does not manage", path))
+        elif not path.startswith(".agents/"):
+            wrong.append(("new file outside the Hive projections", path))
+    assert not wrong, wrong
+    marker = json.loads(done_marker.read_text(encoding="utf-8"))
+    assert marker["projects_migrated"] == 1, marker
+
+
 def public_image_hash(platform_name, version):
     with urllib.request.urlopen(f"https://registry.npmjs.org/@aigent-hive/{platform_name}/{version}", timeout=30) as response:
         metadata = json.load(response)
@@ -223,11 +283,15 @@ runpy.run_path(STUB,run_name='__main__')
             user / ".hive/knowledge/acceptance.md": b"# Synthetic acceptance knowledge\n",
             runtime_note: b'{"synthetic_preservation_fixture":true}\n',
             history_note: b'{"synthetic_durable_history_fixture":true}\n',
-            project / ".hive/team/roles/user-note.md": b"# Synthetic user role note\nPreserve this body.\n"}
+            project / ".hive/team/roles/user-note.md": b"# Synthetic user role note\nPreserve this body.\n",
+            project / ".agents/skills/my-own/SKILL.md": b"---\nname: my-own\ndescription: Synthetic user Skill.\n---\n\nKeep me.\n"}
         for path, data in sentinels.items():
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
-        project_before = {p.relative_to(project).as_posix(): sha(p) for p in project.rglob("*") if p.is_file()}
+        # User text outside the Hive block of an entry file must survive the conversion.
+        with (project / "AGENTS.md").open("ab") as entry_file:
+            entry_file.write(b"\n## Synthetic user section\nKeep this line.\n")
+        project_bytes_before = {p.relative_to(project).as_posix(): p.read_bytes() for p in project.rglob("*") if p.is_file()}
         if sys.platform == "darwin" and not args.redirected:
             probe = work / "mac-parent-probe"
             invoke(["/usr/bin/swiftc", "-module-cache-path", work / "swift-cache",
@@ -294,7 +358,15 @@ runpy.run_path(STUB,run_name='__main__')
         if migrating and not args.redirected:
             progress = yaml.safe_load((user / ".hive/config/setup-progress/user.yml").read_text(encoding="utf-8"))
             assert progress["phase"] == "complete"
-        assert {p.relative_to(project).as_posix(): sha(p) for p in project.rglob("*") if p.is_file()} == project_before
+        # U2: the update itself converts the registered project, on every path (terminal,
+        # Windows console and redirected `--confirm`), whether or not settings migrate. The done
+        # marker is checked here unconditionally. Later steps must not touch the project.
+        project_bytes_after = {p.relative_to(project).as_posix(): p.read_bytes() for p in project.rglob("*") if p.is_file()}
+        done_marker = user / ".hive/migrations" / f"{product}.done"
+        assert_project_converted(project_bytes_before, project_bytes_after, done_marker)
+        details["project_converted_by_update"] = {"redirected": args.redirected, "migrating": migrating,
+            "done_marker": json.loads(done_marker.read_text(encoding="utf-8"))}
+        project_before = {path: hashlib.sha256(data).hexdigest() for path, data in project_bytes_after.items()}
         for path, data in sentinels.items():
             assert path.read_bytes() == data
         details["runtime_preserved_through_update"] = True
@@ -351,7 +423,7 @@ runpy.run_path(STUB,run_name='__main__')
         assert {p.relative_to(project).as_posix(): sha(p) for p in project.rglob("*") if p.is_file()} == project_before
         assert not (user / ".hive/runtime/usage-monitor/config.json").exists()
         details["preserved_sha256"] = {p.relative_to(work).as_posix(): hashlib.sha256(data).hexdigest() for p, data in sentinels.items()}
-        details["project_tree_unchanged"] = True
+        details["project_tree_unchanged_after_update"] = True
         code = 0
     except Exception as error:
         details["error"] = str(error)[:5000]
