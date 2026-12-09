@@ -33,8 +33,8 @@
 | 하위 기능 호출 안내 | 6 | 0 | 100.0% |
 | 단계 7 검토 수정 | 9 | 0 | 100.0% |
 | 세션 작업 폴더 | 5 | 1 | 83.3% |
-| 정식판 전 수정 | 11 | 3 | 78.6% |
-| **현재 범위 합계** | **76** | **15** | **83.5%** |
+| 정식판 전 수정 | 14 | 3 | 82.4% |
+| **현재 범위 합계** | **79** | **15** | **84.0%** |
 <!-- HIVE:PLAN-STATE:END -->
 
 ## Active fragments
@@ -48,7 +48,7 @@
 | [0.17.0-subfunction-notices.md](active/0.17.0-subfunction-notices.md) | `OV170-034–035`, `OV170-069–071` | 하위 기능 호출 안내 |
 | [0.17.0-review-fixes.md](active/0.17.0-review-fixes.md) | `OV170-037–045` | 단계 7 검토 수정 |
 | [0.17.0-home-workspace.md](active/0.17.0-home-workspace.md) | `OV170-046–051` | 세션 작업 폴더 |
-| [0.17.0-prerelease-fixes.md](active/0.17.0-prerelease-fixes.md) | `OV170-078–091` | 정식판 전 수정 |
+| [0.17.0-prerelease-fixes.md](active/0.17.0-prerelease-fixes.md) | `OV170-078–094` | 정식판 전 수정 |
 
 ## 이전 근거
 
