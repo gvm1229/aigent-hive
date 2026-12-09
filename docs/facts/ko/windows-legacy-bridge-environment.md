@@ -9,7 +9,7 @@ summary: "컴파일러 환경 한도와 전달 변수의 수명"
 tags: [compatibility, isolation, update, windows]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/update_bridge/windows.rs#sha256:cedfeb2c20dc639cb68281da901649b30b965d877b2696f8efba527dd65d1419"
+  - "repo:crates/hive-cli/src/update_bridge/windows.rs#sha256:d0e19a2bbd980b1010fee0590741f071d399f14f258f34368aeeb4a77eddd766"
   - "repo:tests/results/runs/20261028T055203-acfe0611bc2e.md#sha256:7f713d57b290777472bf108acb3ff91832c2beb03e741278d01741816df11d1f"
   - "repo:tests/results/runs/20261028T055306-db9e1b405451.md#sha256:7e94b4a0014c46552089127c875c0681acd4445759ad5d151cf186ea581fc06f"
 links: []

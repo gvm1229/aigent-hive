@@ -72,7 +72,7 @@
 
 ## U7 갱신 입구 계약 동결
 
-- 규칙: 명령 이름·옵션·넘김 결과 형식 변경 금지. 새 버전은 역사상 모든 넘김 형식 수용. 부모 증명이 안 되면 오류 대신 비대화 모드로 스스로 마무리
+- 규칙: 명령 이름·옵션·넘김 결과 형식 변경 금지. 새 버전은 역사상 모든 넘김 형식 수용. 부모 실행 파일 이름이 Hive로 확인된 뒤 증명이 안 되면 오류 대신 비대화 모드로 스스로 마무리. 이름을 읽기 전에 부모 확인이 실패하면(도우미 시작 실패·시간 초과·프로세스 조회 실패) 옛 Hive 증거가 없으므로 보통 설치로 진행. `install`/`update --apply` JSON의 `data.parent_check`가 결과를 알림: `spawn-failed`·`timeout`(Windows만), `query-failed`, `hive-parent-unproved`, `proven`. 부모가 Hive가 아니거나 확인을 하지 않았으면 칸 없음
 - 이유: 옛 프로그램은 사용자 컴퓨터에 영원히 남아 있고 수정 불가
 - 강제: 넘김 견본 `tests/fixtures/handoff-forms/<부모 버전 묶음>.json`(인자, 환경, 기대 code·종료 번호)과 시험 `test_upgrade_contract.py::test_every_historical_handoff_form_is_accepted`. 견본 삭제는 `scripts/check-schema-corpus.py`가 실패 처리
 

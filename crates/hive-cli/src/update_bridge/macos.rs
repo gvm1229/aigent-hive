@@ -1,5 +1,5 @@
 //! Authenticate the running predecessor, even after its on-disk image was replaced.
-use super::{posix, LegacyBudget};
+use super::{posix, LegacyBudget, Unproved};
 use crate::usage::{CommandRunner, SystemCommandRunner};
 use base64::Engine;
 use core_foundation::{base::TCFType, boolean::CFBoolean, string::CFString};
@@ -258,32 +258,63 @@ fn terminal(parent: &BSDInfo, child: &BSDInfo) -> bool {
         .is_ok_and(|result| result.success && terminal_descriptors(&result.stdout, parent.e_tdev))
 }
 
+/// A process query failure before an image name shows a Hive parent proves no older Hive
+/// (`QueryFailed`); only a failure after it is an unproved Hive parent.
 pub(super) fn connect(
     root: &Path,
     budget: LegacyBudget,
-) -> Result<Option<posix::Connection>, String> {
-    let child = info(std::process::id())?;
+) -> Result<Option<posix::Connection>, Unproved> {
+    let child = info(std::process::id()).map_err(|_| Unproved::QueryFailed)?;
     let parent = Parent {
-        observed: info(child.pbi_ppid)?,
+        observed: info(child.pbi_ppid).map_err(|_| Unproved::QueryFailed)?,
     };
     let old = &parent.observed;
-    let native_path = pidpath(i32::try_from(old.pbi_pid).map_err(|_| "invalid parent pid")?)
-        .ok()
-        .map(PathBuf::from);
+    let native_path = i32::try_from(old.pbi_pid)
+        .map_err(|_| Unproved::QueryFailed)
+        .map(|pid| pidpath(pid).ok().map(PathBuf::from))?;
     if native_path
         .as_ref()
         .is_some_and(|path| path.file_name().and_then(|s| s.to_str()) != Some("hive"))
     {
         return Ok(None);
     }
+    // A readable native path already named `hive`; otherwise only the kernel path can.
+    let before_name = if native_path.is_some() {
+        Unproved::HiveParent
+    } else {
+        Unproved::QueryFailed
+    };
     if old.pbi_uid != child.pbi_uid || old.pbi_ruid != child.pbi_ruid {
-        return Err("legacy parent owner differs".into());
+        return Err(before_name);
     }
-    let (kernel_path, argv) = command(old.pbi_pid)?;
+    let (kernel_path, argv) = command(old.pbi_pid).map_err(|_| before_name)?;
     let path = native_path.as_ref().unwrap_or(&kernel_path);
     if path.file_name().and_then(|s| s.to_str()) != Some("hive") {
         return Ok(None);
     }
+    connect_hive(
+        root,
+        budget,
+        &child,
+        parent,
+        native_path.as_deref(),
+        &kernel_path,
+        &argv,
+    )
+    .map_err(|_| Unproved::HiveParent)
+}
+
+fn connect_hive(
+    root: &Path,
+    budget: LegacyBudget,
+    child: &BSDInfo,
+    parent: Parent,
+    native_path: Option<&Path>,
+    kernel_path: &Path,
+    argv: &[String],
+) -> Result<Option<posix::Connection>, String> {
+    let old = &parent.observed;
+    let path = native_path.unwrap_or(kernel_path);
     if argv.get(1).map(String::as_str) != Some("update") {
         return Ok(None);
     }
@@ -308,7 +339,7 @@ pub(super) fn connect(
     if !super::same_installation_path(path, &argv[0], &current)? {
         return Err("legacy updater installation scope differs".into());
     }
-    let needs_terminal = posix::interactive(&argv, root)? && terminal(old, &child);
+    let needs_terminal = posix::interactive(argv, root)? && terminal(old, child);
     if !parent.alive() {
         return Err("legacy parent changed".into());
     }
