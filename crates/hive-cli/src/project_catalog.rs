@@ -11,6 +11,8 @@
 //! command is blocked and asks for `--id`. Each project has a derived card ([`card`]).
 mod card;
 
+pub(crate) use card::card_collection_id;
+
 use crate::ActionResult;
 use card::{CardInput, CardOutcome};
 use hive_wiki::collection::{
@@ -154,7 +156,13 @@ fn user_root(action: &'static str, options: &Options) -> Result<PathBuf, Refusal
     Ok(root)
 }
 
-/// The catalog needs the Markdown global Wiki: it lives in the knowledge store's registry.
+/// The catalog needs the Markdown global Wiki. The catalog is the knowledge store's collection
+/// registry, and every write to it (`RagStore::sync_project_registry`, collection registration)
+/// is a canonical knowledge-store commit that also publishes a new generation of the shared
+/// `SQLite` index. While the Wiki is off Hive keeps that index absent on purpose (setup removes
+/// it and `validate_shared_derived_state_absent` fails if it reappears), and the Notion backend
+/// has no local Markdown store at all. So the catalog is skipped instead of recreating state the
+/// user turned off; turning the Wiki on later runs [`refresh_all`] from user setup.
 fn catalog_available(user_root: &Path) -> Result<(), String> {
     match crate::user_setup::operational_wiki_preferences(user_root) {
         Ok(wiki) if wiki.enabled && wiki.backend == crate::user_setup::WikiBackend::Markdown => {
@@ -780,6 +788,27 @@ pub(crate) fn refresh_all(user_root: &Path) -> Result<Refreshed, String> {
         removed_orphans,
         errors,
     })
+}
+
+/// The collection ids of every catalog project, read without changing anything; empty when
+/// there is no catalog. The Hades sweep uses it to find cards of projects that left the catalog.
+///
+/// # Errors
+///
+/// Returns an error when the catalog exists but cannot be read.
+pub(crate) fn live_project_ids(user_root: &Path) -> Result<BTreeSet<String>, String> {
+    if !user_root.join(COLLECTION_REGISTRY_RELATIVE).exists() {
+        return Ok(BTreeSet::new());
+    }
+    let registry = RagStore::open(user_root)
+        .and_then(|store| store.load_registry())
+        .map_err(|error| error.to_string())?;
+    Ok(registry
+        .collections
+        .into_iter()
+        .filter(is_project)
+        .map(|record| record.collection_id)
+        .collect())
 }
 
 /// After `hive setup --scope project` or a project refresh: make sure the project is in the

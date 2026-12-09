@@ -233,3 +233,104 @@ fn orphan_cards_are_removed_by_the_catalog_refresh() {
     assert_eq!(refreshed.removed_orphans, vec![orphan]);
     assert_eq!(refreshed.entries.len(), 1);
 }
+
+fn hades(fixture: &Fixture, apply: bool, limit: usize) -> crate::cleanup::Report {
+    let roots = crate::cleanup::Roots {
+        hive: vec![fixture.home.clone()],
+        prefix: None,
+        temp: None,
+    };
+    crate::cleanup::run(&roots, std::time::SystemTime::now(), apply, limit)
+}
+
+fn orphan_card(fixture: &Fixture, digit: char) -> PathBuf {
+    let path = fixture.home.join(card::card_relative(&format!(
+        "collection-{}",
+        digit.to_string().repeat(64)
+    )));
+    fs::write(&path, b"{}").unwrap();
+    path
+}
+
+#[test]
+fn hades_sweep_removes_orphan_cards_and_keeps_live_ones() {
+    let fixture = fixture();
+    let registered = run_register(&fixture, &repository(&fixture, "live"), &[]);
+    let live = fixture
+        .home
+        .join(card::card_relative(&collection_id(&registered)));
+    let orphan = orphan_card(&fixture, 'a');
+    let foreign = fixture.home.join(card::CARDS_RELATIVE).join("notes.json");
+    fs::write(&foreign, b"{}").unwrap();
+    let preview = hades(&fixture, false, 100);
+    assert_eq!(preview.candidates.len(), 1);
+    let report = hades(&fixture, true, 100);
+    assert_eq!(report.removed.len(), 1, "{:?}", report.removed);
+    assert!(live.is_file() && foreign.is_file() && !orphan.exists());
+}
+
+#[test]
+fn hades_sweep_honours_the_cap_and_never_fails_on_a_broken_catalog() {
+    let fixture = fixture();
+    run_register(&fixture, &repository(&fixture, "capped"), &[]);
+    let orphans = ['a', 'b', 'c'].map(|digit| orphan_card(&fixture, digit));
+    let capped = hades(&fixture, true, 1);
+    assert_eq!(capped.removed.len(), 1);
+    let waiting = |report: &crate::cleanup::Report, reason: &str| {
+        report
+            .pending
+            .iter()
+            .filter(|item| item["reason"].as_str().unwrap_or("").contains(reason))
+            .count()
+    };
+    assert_eq!(waiting(&capped, "next run"), 2);
+    fs::write(fixture.home.join(COLLECTION_REGISTRY_RELATIVE), b"{{{").unwrap();
+    let broken = hades(&fixture, true, 100);
+    assert_eq!(broken.removed, Vec::<String>::new());
+    assert_eq!(waiting(&broken, "cannot be read"), 3);
+    assert_eq!(orphans.iter().filter(|path| path.exists()).count(), 2);
+}
+
+fn wiki_setup(enabled: bool) -> crate::user_setup::UserSetupConfig {
+    let text = SETUP.replace(
+        "enabled: true, language",
+        &format!("enabled: {enabled}, language"),
+    );
+    crate::user_setup::parse_and_validate_installed_config(text.as_bytes()).unwrap()
+}
+
+fn register_with_wiki_off(fixture: &Fixture, folder: &Path) {
+    use hive_wiki::shared::{KnowledgeLanguage, KnowledgeVisibility, RegisteredProject};
+    let project = RegisteredProject {
+        id: format!("project-{}", "1".repeat(24)),
+        root: folder.to_path_buf(),
+        enabled: true,
+        language: KnowledgeLanguage::Both,
+        visibility: KnowledgeVisibility::ProjectPrivate,
+    };
+    hive_wiki::shared::register_project_with_shared_index_disabled(&fixture.home, project).unwrap();
+}
+
+#[test]
+fn turning_the_wiki_on_in_user_setup_builds_the_catalog() {
+    let fixture = fixture();
+    let off = SETUP.replace("enabled: true, language", "enabled: false, language");
+    fs::write(fixture.home.join(".hive/config/user-setup.yml"), &off).unwrap();
+    register_with_wiki_off(&fixture, &repository(&fixture, "early"));
+    let ran = crate::user_setup::refresh_catalog_after_wiki_on;
+    assert!(!ran(&fixture.home, None, &wiki_setup(false)));
+    assert!(refresh_all(&fixture.home).is_err());
+    let cards = fixture.home.join(card::CARDS_RELATIVE);
+    assert!(!cards.exists());
+    assert!(!fixture.home.join(COLLECTION_REGISTRY_RELATIVE).exists());
+    // The user-setup apply path has just written the Wiki-on settings.
+    fs::write(fixture.home.join(".hive/config/user-setup.yml"), SETUP).unwrap();
+    assert!(ran(&fixture.home, Some(off.as_bytes()), &wiki_setup(true)));
+    assert_eq!(live_project_ids(&fixture.home).unwrap().len(), 1);
+    assert_eq!(tree(&cards).len(), 1);
+    assert!(!ran(
+        &fixture.home,
+        Some(SETUP.as_bytes()),
+        &wiki_setup(true)
+    ));
+}
