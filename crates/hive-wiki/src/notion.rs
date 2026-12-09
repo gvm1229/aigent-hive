@@ -947,6 +947,7 @@ fn notion_registry(workspace_id: &str, scope_id: &str) -> Result<CollectionRegis
             source_project_id: None,
             default_visibility: CollectionVisibility::Shared,
             explicitly_detached: false,
+            extra_locators: Vec::new(),
         }],
     }
     .canonicalized()

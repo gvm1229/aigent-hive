@@ -191,6 +191,9 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     if arguments.first().is_some_and(|action| action == "registry") {
         return registry::run(&arguments[1..]);
     }
+    if let Some(action @ ("register" | "list")) = arguments.first().map(String::as_str) {
+        return crate::project_catalog::run(action, &arguments[1..]);
+    }
     let result = parse(arguments).and_then(|(target, mode, user_root, skill_merges, approval, protected_approval)| match mode {
         CommandMode::Recover => {
             ensure_consumer_target(&target)
@@ -261,6 +264,10 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
                     if !applied.changed_paths.contains(&path) {
                         applied.changed_paths.push(path);
                     }
+                }
+                // Project catalog entry and card (derived); never fails the refresh.
+                if let Some(root) = user_root.as_deref() {
+                    crate::project_catalog::after_project_change(root, &target);
                 }
                 Ok(applied)
             } else {

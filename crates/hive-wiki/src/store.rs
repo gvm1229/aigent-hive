@@ -766,6 +766,70 @@ impl RagStore {
         })
     }
 
+    /// Add a folder of the same project and user aliases to one catalog collection.
+    ///
+    /// The folder (a git worktree or same-repository copy) is canonicalized, capability-pinned
+    /// and recorded in `extra_locators`; it never changes the collection identity. Aliases are
+    /// appended and canonicalized. An unchanged registry is a byte-exact no-op.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the collection is unknown or user-root, the folder cannot be
+    /// pinned, the registry is invalid or dirty, or publication fails.
+    pub fn update_collection_catalog(
+        &self,
+        collection_id: &str,
+        extra_locator: Option<&Path>,
+        aliases: &[String],
+    ) -> Result<CollectionCommit, WikiError> {
+        let _lock = crate::CapabilityKnowledgeLock::acquire(&self.root)?;
+        self.reject_dirty_mutation()?;
+        let prior = self
+            .load_registry_optional()?
+            .unwrap_or(self.default_registry()?);
+        let mut registry = prior.clone();
+        let existing = registry
+            .collections
+            .iter_mut()
+            .find(|collection| collection.collection_id == collection_id)
+            .ok_or_else(|| {
+                WikiError::InvalidInput(format!("unknown collection `{collection_id}`"))
+            })?;
+        if existing.kind == CollectionKind::UserRoot {
+            return Err(WikiError::Conflict(
+                "the user-root collection is not a catalog project".to_owned(),
+            ));
+        }
+        if let Some(locator) = extra_locator {
+            let canonical = crate::shared::canonical_root(locator)?;
+            let _pinned = pin_absolute_directory(&canonical, "project folder")?;
+            let text = canonical.display().to_string();
+            if existing.local_locator.as_deref() != Some(text.as_str()) {
+                existing.extra_locators.push(text);
+            }
+        }
+        existing.aliases.extend(aliases.iter().cloned());
+        registry = self.canonicalize_registry(&registry)?;
+        Self::validate_unique_locators(&registry)?;
+        let collection = registry
+            .collections
+            .iter()
+            .find(|collection| collection.collection_id == collection_id)
+            .ok_or_else(|| WikiError::Io("canonical registry lost the collection".to_owned()))?
+            .clone();
+        if registry == prior {
+            return Ok(CollectionCommit {
+                collection,
+                store: self.current_commit()?,
+            });
+        }
+        let store = self.commit_canonical_writes_locked(vec![(
+            PathBuf::from(COLLECTION_REGISTRY_RELATIVE),
+            registry_bytes(&registry)?,
+        )])?;
+        Ok(CollectionCommit { collection, store })
+    }
+
     /// Attach or detach an existing collection without changing its identity.
     ///
     /// # Errors
@@ -2546,6 +2610,7 @@ impl RagStore {
                 source_project_id: None,
                 default_visibility: CollectionVisibility::Shared,
                 explicitly_detached: false,
+                extra_locators: Vec::new(),
             }],
         })
     }
@@ -2719,6 +2784,7 @@ impl RagStore {
                     source_project_id: Some(project.id.clone()),
                     default_visibility,
                     explicitly_detached: false,
+                    extra_locators: Vec::new(),
                 });
             }
         }
@@ -2767,6 +2833,7 @@ impl RagStore {
             source_project_id: registration.source_project_id,
             default_visibility: registration.default_visibility,
             explicitly_detached: false,
+            extra_locators: Vec::new(),
         };
         if let Some(existing) = registry
             .collections
@@ -2778,7 +2845,12 @@ impl RagStore {
                     "collection `{collection_id}` cannot change kind"
                 )));
             }
-            *existing = record;
+            // Recorded worktrees and copies of the project survive a re-registration.
+            let extra_locators = std::mem::take(&mut existing.extra_locators);
+            *existing = CollectionRecord {
+                extra_locators,
+                ..record
+            };
         } else {
             registry.collections.push(record);
         }
@@ -5443,6 +5515,31 @@ mod tests {
         assert_eq!(std::fs::read(path).unwrap(), changed);
         assert!(!root.path().join(SHARED_INDEX_RELATIVE).exists());
         assert!(!root.path().join(RAG_DIRTY_RELATIVE).exists());
+    }
+
+    #[test]
+    fn catalog_update_records_a_copy_and_survives_reregistration() {
+        let home = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let copy = tempfile::tempdir().unwrap();
+        let store = RagStore::open(home.path()).unwrap();
+        let mut seeded = registration(project.path(), "unused");
+        seeded.reviewed_inventory_digest = None;
+        seeded.portable_identity = Some("root-commit-abc".to_owned());
+        let created = store.register_collection(seeded.clone()).unwrap();
+        let id = created.collection.collection_id.clone();
+        let aliases = vec!["오리레키".to_owned()];
+        let updated = store
+            .update_collection_catalog(&id, Some(copy.path()), &aliases)
+            .unwrap();
+        assert_eq!(updated.collection.extra_locators.len(), 1);
+        assert!(updated.collection.aliases.contains(&"오리레키".to_owned()));
+        let again = store
+            .update_collection_catalog(&id, Some(copy.path()), &aliases)
+            .unwrap();
+        assert_eq!(again.store.changed_paths, Vec::<String>::new());
+        let kept = store.register_collection(seeded).unwrap();
+        assert_eq!(kept.collection.extra_locators.len(), 1);
     }
 
     fn registration(root: &Path, inventory: &str) -> CollectionRegistration {

@@ -1,4 +1,4 @@
-mod auto_register;
+pub(crate) mod auto_register;
 mod remember;
 pub(crate) mod semantic_graph;
 use remember::run_remember;

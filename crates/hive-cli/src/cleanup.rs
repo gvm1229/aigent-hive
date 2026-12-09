@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+mod orphans;
 mod worktrees;
 
 const DAY: u64 = 86_400;
@@ -206,6 +207,8 @@ pub(crate) fn run(roots: &Roots, now: SystemTime, apply: bool, limit: usize) -> 
         for base in roots.of(target.base) {
             if target.base == Base::GitRepository {
                 worktrees::sweep(target, base, now, apply, limit, &mut report);
+            } else if target.cleanup == Cleanup::Orphaned {
+                orphans::sweep(target, base, apply, limit, &mut report);
             } else {
                 scan(target, base, now, apply, limit, &mut report);
             }

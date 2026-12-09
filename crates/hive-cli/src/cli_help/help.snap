@@ -395,14 +395,21 @@ hive project upgrade: 프로젝트 Hive 지침 갱신
   --approve-skill-merge <digest>
                                확인한 병합 승인
   --approve-protected <digest> 답변·승인 파일 변경 승인
+  --id <이름>                  register: git 기록 없는 폴더의 이름
+  --alias <별칭>               register: 프로젝트 별칭 (최대 5개)
   --output json                기계용 JSON 출력
 
 예시
   hive project upgrade --target . --scan
   hive project upgrade --target . --dry-run
   hive project upgrade --target . --apply
+  hive project register --target . --alias my-app
+  hive project list
 
 전체 형식
+    hive project register [--target <dir>] [--id <name>] [--alias <name>]...
+        [--user-root <dir>] [--output json]
+    hive project list [--user-root <dir>] [--output json]
     hive project upgrade --target <dir>
         (--scan|--dry-run|--apply|--validate|--recover) [--skill-merge-inputs
         <skill>|--skill-merges <json> --approve-skill-merge <digest>]
@@ -805,14 +812,21 @@ Optional
   --approve-skill-merge <digest>
                                Approve the reviewed merge
   --approve-protected <digest> Approve changes to answer and approval files
+  --id <이름>                  register: name for a folder without git
+  --alias <별칭>               register: project alias (up to 5)
   --output json                Machine-readable JSON output
 
 Examples
   hive project upgrade --target . --scan
   hive project upgrade --target . --dry-run
   hive project upgrade --target . --apply
+  hive project register --target . --alias my-app
+  hive project list
 
 Full syntax
+    hive project register [--target <dir>] [--id <name>] [--alias <name>]...
+        [--user-root <dir>] [--output json]
+    hive project list [--user-root <dir>] [--output json]
     hive project upgrade --target <dir>
         (--scan|--dry-run|--apply|--validate|--recover) [--skill-merge-inputs
         <skill>|--skill-merges <json> --approve-skill-merge <digest>]

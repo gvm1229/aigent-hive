@@ -10,7 +10,7 @@ tags: [antigravity, claude, codex, model-routing, subagent, v0-10, v0-9]
 aliases: ["Sol Advisor parity", "Task-appropriate model routing"]
 sources:
   - "repo:crates/hive-cli/src/custom_agent_cli.rs#sha256:48906789154025820ec3ca68af79382ad4c4b72167a99d3b535824654378eb40"
-  - "repo:crates/hive-cli/src/user_setup.rs#sha256:6f17b21048549a7a37ac46467abd9a9490d9831f462cfdda6729b5b973314b46"
+  - "repo:crates/hive-cli/src/user_setup.rs#sha256:db56f94a85130a9d036d36c288570ceff2da9a0a9db4ec16894c5d911bd82a6b"
   - "repo:crates/hive-core/src/native_workflow.rs#sha256:246f845d21fe73c070abdfa4ffa78d28e829d84b3da498dcc1530355a54a0900"
   - "repo:docs/archive/plans/foundations/model-routed-custom-subagents.md#sha256:9fe4b79c4f4e0be1706600e06b74ab93ee8bbce01e767a38790bbf8bdd21b251"
   - "repo:docs/research/host-work-delegation-2026-08-20.md#sha256:00e8c2821082ececec3cbef81538030fc9487a8ba0903f1ee1fb378d73aa6c74"

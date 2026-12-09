@@ -9,7 +9,7 @@ summary: "Hive 사용자 범위 수집·조회는 프로젝트 설정 없이 설
 tags: [capture, knowledge, retrieval, user-root]
 aliases: ["미등록 프로젝트 조회", "설정 독립 지식"]
 sources:
-  - "repo:crates/hive-cli/src/knowledge.rs#sha256:9d1edd22e254806b0f0549166448ce4fd25155a0e806e2a76960d436788874d2"
+  - "repo:crates/hive-cli/src/knowledge.rs#sha256:368891ad2deeb6eaabcd86941844994f5f19f51b6745cad642dfec1f85f6c2d7"
   - "repo:crates/hive-cli/src/knowledge/remember.rs#sha256:447fce056d4928462cef37e51b9a24504f155594833c27b5519b8aad7e4ed78f"
   - "repo:crates/hive-cli/src/knowledge/retrieve.rs#sha256:2ff79ccccc8f40997431da1bebe9bc0054d4de2a06dc09c88a4eb4777e693217"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:065aec8c612d17267583b0b612b447545aa0d4c5c0449d316ddf7859392197d5"

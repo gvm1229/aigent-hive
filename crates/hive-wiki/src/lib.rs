@@ -2944,6 +2944,16 @@ fn parse_raw_locator(locator: &str) -> Option<(&str, &str)> {
     Some((path, fingerprint))
 }
 
+/// Refuse text that matches the canonical-claim secret patterns (tokens, keys, credential
+/// assignments). Derived summaries such as project cards pass through the same check.
+///
+/// # Errors
+///
+/// Returns an error naming the matched pattern class when the text looks like a credential.
+pub fn check_no_likely_credentials(bytes: &[u8]) -> Result<(), WikiError> {
+    reject_likely_credentials(bytes)
+}
+
 #[allow(clippy::too_many_lines)]
 fn reject_likely_credentials(bytes: &[u8]) -> Result<(), WikiError> {
     let text = String::from_utf8_lossy(bytes);

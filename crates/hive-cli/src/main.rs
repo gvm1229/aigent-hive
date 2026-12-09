@@ -40,6 +40,7 @@ mod notice;
 mod orchestration;
 mod overnight;
 mod policy;
+mod project_catalog;
 mod project_upgrade;
 mod report;
 mod role;
@@ -107,6 +108,8 @@ USAGE:
     hive knowledge add|authorize-confidential|collection|delete|export|import|ingest|lint|list|promote|query|read|refresh|remember|retrieve|scan|suppress --help
     hive discord inbound --host codex|claude|antigravity [--output json]
     hive report preview|collect|export --help
+    hive project register [--target <dir>] [--id <name>] [--alias <name>]... [--user-root <dir>] [--output json]
+    hive project list [--user-root <dir>] [--output json]
     hive project upgrade --target <dir> (--scan|--dry-run|--apply|--validate|--recover) [--skill-merge-inputs <skill>|--skill-merges <json> --approve-skill-merge <digest>] [--approve-protected <digest>] [--output json]
     hive session begin|check|update --target <dir> --host codex|claude|antigravity --session-id <id> --process-id <positive-u32> --path <project-relative-path> [--path <project-relative-path>]... [--output json]
     hive session close --target <dir> --host codex|claude|antigravity --session-id <id> [--output json]
@@ -1008,6 +1011,8 @@ fn reconcile_project_registry(
                             .map(|path| format!("user-root:{path}")),
                     );
                 }
+                // The project catalog card is derived; it never fails the setup.
+                crate::project_catalog::after_project_change(user_root, target);
             } else {
                 let registered = hive_wiki::shared::register_project_with_shared_index_disabled(
                     user_root,

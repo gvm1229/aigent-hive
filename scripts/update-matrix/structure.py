@@ -5,6 +5,8 @@ crates/hive-core/src/project_store.rs `STORED` must be gone after the update, an
 `.hive/project.toml` plus `.hive/project.lock` must exist. The user root must carry the
 first-run migration marker (OV170-089 3.2). When the OV170-088 state registry
 (crates/hive-core/src/state_registry.rs) lands, add its legacy entries to LEGACY_USER_PATHS.
+When the Markdown global Wiki is on, every registered project must also have a project-catalog
+entry in collections.yml and a card under .hive/index/project-cards/ (cross-project knowledge).
 """
 
 from __future__ import annotations
@@ -20,6 +22,9 @@ PROJECT_STORE = ROOT / "crates/hive-core/src/project_store.rs"
 SETTINGS = ".hive/project.toml"
 LOCK = ".hive/project.lock"
 REGISTRY = ".hive/config/projects.yml"
+USER_SETUP = ".hive/config/user-setup.yml"
+COLLECTIONS = ".hive/config/collections.yml"
+CARDS = ".hive/index/project-cards"
 # Pre-0.14 user setup progress location; 0.14.0 moved it under setup-progress/.
 LEGACY_USER_PATHS = (".hive/config/user-setup-progress.yml",)
 
@@ -51,6 +56,40 @@ def user_violations(user_root: Path, product_version: str) -> list[str]:
     found = [f"old user file remains: {p}" for p in LEGACY_USER_PATHS if (user_root / p).exists()]
     if not (user_root / migration_marker(product_version)).is_file():
         found.append(f"missing first-run migration marker: {migration_marker(product_version)}")
+    return found + catalog_violations(user_root)
+
+
+def _yaml(path: Path) -> dict:
+    if not path.is_file():
+        return {}
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return document if isinstance(document, dict) else {}
+
+
+def catalog_enabled(user_root: Path) -> bool:
+    """The catalog lives in the Markdown global Wiki; without it there is nothing to check."""
+    setup = _yaml(user_root / USER_SETUP)
+    if not setup:
+        return False
+    wiki = setup.get("wiki") or {}
+    return wiki.get("enabled", True) is not False and wiki.get("backend", "markdown") == "markdown"
+
+
+def catalog_violations(user_root: Path) -> list[str]:
+    """A live, enabled registered project without a catalog entry or a card."""
+    if not catalog_enabled(user_root):
+        return []
+    records = [record for record in _yaml(user_root / COLLECTIONS).get("collections", []) if isinstance(record, dict)]
+    linked = {record.get("source_project_id"): record for record in records}
+    found = []
+    for entry in _yaml(user_root / REGISTRY).get("projects", []):
+        if not isinstance(entry, dict) or not entry.get("enabled") or not Path(str(entry.get("root"))).is_dir():
+            continue
+        record = linked.get(entry.get("id"))
+        if record is None:
+            found.append(f"registered project has no catalog entry: {entry.get('id')}")
+        elif not (user_root / CARDS / f"{record.get('collection_id')}.json").is_file():
+            found.append(f"catalog project has no card: {entry.get('id')}")
     return found
 
 

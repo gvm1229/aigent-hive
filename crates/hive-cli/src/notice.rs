@@ -145,6 +145,14 @@ const SYNC: Words = Words {
     skipped: ("건너뜀", "skipped"),
     nothing: ("맞출 파일 없음", "project Hive already aligned"),
 };
+/// Apollon project catalog: one project registered or extended (cross-project knowledge).
+const CATALOG: Words = Words {
+    operation: ("프로젝트 목록 등록", "register in the project catalog"),
+    planned: ("등록 예정", "planned registration"),
+    done: ("등록", "registered"),
+    skipped: ("이미 등록됨", "already registered"),
+    nothing: ("바뀐 프로젝트 없음", "no catalog changes"),
+};
 
 const SETTING: Words = Words {
     operation: ("설정 저장", "save settings"),
@@ -161,6 +169,7 @@ fn words(action: &str) -> Option<&'static Words> {
         "RegisterDiscordUser" => &SETTING,
         "PruneStorage" => &PRUNE,
         "SyncProjectHarness" => &SYNC,
+        "RegisterProject" => &CATALOG,
         "AddKnowledge"
         | "DeleteKnowledge"
         | "SuppressKnowledge"
@@ -185,6 +194,7 @@ fn words(action: &str) -> Option<&'static Words> {
 fn owning_family<'a>(action: &str, family: &'a str) -> &'a str {
     match action {
         "RegisterDiscordUser" => "setup",
+        "RegisterProject" => "knowledge",
         _ => family,
     }
 }
@@ -356,6 +366,40 @@ fn discord_user_items(data: &Value) -> Vec<Item> {
         .collect()
 }
 
+/// The one project of `hive project register`, with its aliases and how it was matched.
+fn catalog_items(value: &Value) -> Vec<Item> {
+    let project = &value["data"]["project"];
+    let Some(name) = project["name"].as_str() else {
+        return Vec::new();
+    };
+    let aliases = project["aliases"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>();
+    let target = if aliases.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{name} ({})", aliases.join(", "))
+    };
+    let changed = value["changed_paths"]
+        .as_array()
+        .is_some_and(|paths| !paths.is_empty());
+    let item = Item::new(
+        target,
+        if changed {
+            Outcome::Done
+        } else {
+            Outcome::Skipped
+        },
+    );
+    match value["data"]["outcome"].as_str() {
+        Some(outcome) if changed => vec![item.because(outcome)],
+        _ => vec![item],
+    }
+}
+
 fn path_items(value: &Value, planned: bool) -> Vec<Item> {
     let outcome = if planned {
         Outcome::Planned
@@ -384,6 +428,7 @@ pub(crate) fn items(value: &Value) -> Option<Vec<Item>> {
         "RememberKnowledge" if data["facts"].is_array() => knowledge_items(data),
         "PruneStorage" if data["report"].is_object() => prune_items(data, planned),
         "RegisterDiscordUser" => discord_user_items(data),
+        "RegisterProject" => catalog_items(value),
         _ => path_items(value, planned),
     })
 }

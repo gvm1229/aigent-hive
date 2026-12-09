@@ -16,6 +16,7 @@ belongs to `knowledge-capture`; finding knowledge belongs to `knowledge-recall`.
 | Check, rebuild the index, rescan, delete, suppress, assign subjects, or maintain vector search | [maintenance](references/maintenance.md) | `hive knowledge lint`, `hive index rebuild`, `hive knowledge scan --apply`, `hive knowledge delete`, `hive knowledge suppress`, `hive knowledge subjects`, `hive knowledge vector` |
 | Share a reviewed fact, preference, or workflow from one project with the user's other work | [promotion](references/promote.md) | `hive knowledge promote` |
 | Move or merge existing portable knowledge between computers | [transfer](references/transfer.md) | `hive knowledge transfer` |
+| List the projects Hive knows, or add a folder (with or without `.hive/`) to that project catalog; nothing is written in the folder | this Skill; run `--help` first | `hive project list`, `hive project register --target <folder> [--id <name>] [--alias <name>]` |
 | Run knowledge cleanup (optimization) now, or change how often it is due | this Skill, [cleanup on request](#cleanup-on-request) | `hive knowledge optimize plan`, `hive knowledge optimize apply`, `hive knowledge optimize adopt`, `hive knowledge optimize schedule` |
 
 The former names select areas of this Skill: `knowledge-maintain` is maintenance,

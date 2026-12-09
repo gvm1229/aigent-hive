@@ -339,6 +339,12 @@ fn migrate(root: &Path, user_level: bool) -> Outcome {
     if backup_root.exists() {
         outcome.backup = Some(backup_root);
     }
+    // Project catalog (cross-project knowledge): every registered project gets its catalog
+    // entry and card. Derived and idempotent: an unchanged installation writes nothing, and
+    // a failure here never blocks the conversion (`hive project list` rebuilds on demand).
+    // It does nothing while the Markdown global Wiki is off (`catalog_available` says why);
+    // user setup runs it when the Wiki is turned on.
+    let _ = crate::project_catalog::refresh_all(root);
     outcome
 }
 

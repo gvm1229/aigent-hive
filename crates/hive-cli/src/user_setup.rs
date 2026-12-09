@@ -2022,6 +2022,7 @@ fn execute_answers(
             if retired_legacy_review {
                 host_changed_paths.push(LEGACY_USER_SETUP_REVIEW_RELATIVE.to_owned());
             }
+            refresh_catalog_after_wiki_on(&arguments.user_root, existing.as_deref(), &config);
             if changed {
                 host_changed_paths.push(USER_SETUP_RELATIVE.to_owned());
             }
@@ -2044,6 +2045,30 @@ fn execute_answers(
             Ok(result)
         }
     }
+}
+
+fn markdown_wiki_on(wiki: &WikiPreferences) -> bool {
+    wiki.enabled && wiki.backend == WikiBackend::Markdown
+}
+
+/// The project catalog is skipped while the Markdown global Wiki is off
+/// (`project_catalog::catalog_available` explains why). When this setup turns it on, every
+/// project already in the project registry gets its catalog entry and card now instead of at
+/// its next project setup. Best effort: the catalog is derived and never fails the setup.
+/// Returns whether the catalog refresh ran.
+pub(crate) fn refresh_catalog_after_wiki_on(
+    user_root: &Path,
+    prior: Option<&[u8]>,
+    config: &UserSetupConfig,
+) -> bool {
+    let was_on = prior
+        .and_then(|bytes| parse_and_validate_installed_config(bytes).ok())
+        .is_some_and(|prior| markdown_wiki_on(&prior.wiki));
+    if was_on || !markdown_wiki_on(&config.wiki) {
+        return false;
+    }
+    let _ = crate::project_catalog::refresh_all(user_root);
+    true
 }
 
 /// A host CLI that never answers a read-only probe must not block the other hosts.

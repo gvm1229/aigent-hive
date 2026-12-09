@@ -34,6 +34,18 @@ pub(super) fn shared_record_target(
     }
 }
 
+/// Register a Hive project folder through the first-record path (project catalog, PR-A).
+///
+/// Returns the added registry entry, or `None` when the folder was already listed. The same
+/// refusals apply: a linked worktree, a folder without the Hive project file, or a project
+/// whose Wiki is off is never added.
+pub(crate) fn register_hive_project(
+    target: &Path,
+    user_root: &Path,
+) -> Result<Option<Value>, WikiError> {
+    shared_record_target(target, user_root).map(|(_, added)| added)
+}
+
 fn refusal(reason: &str, scan: &Path, user_root: &Path) -> WikiError {
     WikiError::InvalidInput(format!(
         "{UNREGISTERED_TARGET}; {reason}. To list a Hive project explicitly run `hive project registry rebuild --scan {} --user-root {}`",
@@ -110,7 +122,7 @@ fn registered_view(project: &RegisteredProject) -> Value {
 ///
 /// A linked worktree has a `.git` file `gitdir: <main>/.git/worktrees/<name>`. A submodule's
 /// `.git` file points at `.git/modules/…` and is not a linked worktree.
-pub(super) fn linked_worktree_main(folder: &Path) -> Option<std::path::PathBuf> {
+pub(crate) fn linked_worktree_main(folder: &Path) -> Option<std::path::PathBuf> {
     let dot_git = folder.join(".git");
     let metadata = fs::symlink_metadata(&dot_git).ok()?;
     if !metadata.is_file() || metadata.len() > MAX_GIT_FILE_BYTES {
