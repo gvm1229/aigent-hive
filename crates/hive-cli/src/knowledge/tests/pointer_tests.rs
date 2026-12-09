@@ -149,3 +149,29 @@ fn an_unresolvable_folder_withholds_the_pointer_and_records_why() {
         );
     }
 }
+
+#[test]
+fn a_withheld_pointer_still_returns_the_normal_knowledge_context() {
+    let user = user_with_wiki();
+    let root = user.path();
+    let parent = temp_root();
+    project(root, parent.path(), "pointerhome");
+    project(root, parent.path(), "pointershop");
+    let stored = remember::run_remember(&statement(
+        root,
+        "Every pointershop release check runs the full suite first.",
+        "release-check-suite",
+        "workflow/release",
+        &["--scope", "global"],
+    ))
+    .expect("global fact");
+    assert_eq!(stored.status, "success", "{:?}", stored.data);
+    let missing = parent.path().join("gone").to_string_lossy().into_owned();
+    for cwd in [Some(missing.as_str()), None] {
+        let (output, trace) = traced(root, "pointershop release check", cwd);
+        assert!(trace.pointer_error.is_some(), "{cwd:?}");
+        let context = output.expect("the hook still answers when the pointer is withheld");
+        assert!(context.contains("runs the full suite first"), "{context}");
+        assert_eq!(pointed(Some(&context)), Vec::<String>::new(), "{cwd:?}");
+    }
+}
