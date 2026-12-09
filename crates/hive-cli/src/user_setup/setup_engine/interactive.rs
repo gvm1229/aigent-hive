@@ -1570,20 +1570,50 @@ fn preview_apply<R: BufRead, W: Write>(
         super::legacy::apply(&args, &bytes, existing, &progress.record)
     };
     let applied = super::application::finish(store, &progress.record, application)?;
+    Ok(completed_result(
+        &progress.operation_id,
+        applied,
+        terminal.language,
+    ))
+}
+
+/// An unverified monitor keeps the success result but says so and names its retry command.
+fn completed_result(
+    operation_id: &str,
+    applied: crate::ActionResult,
+    language: InterfaceLanguage,
+) -> crate::ActionResult {
+    let unverified = applied
+        .data
+        .as_ref()
+        .map(|data| data["monitor_activation"].clone())
+        .filter(|report| report["runtime_verification"] == "unverified");
+    let (ko, en) = if unverified.is_some() {
+        (
+            "Hive 전역 설정 적용 완료. 사용량 감시 작동은 확인하지 못함, 다시 시도 명령 안내",
+            "Hive user setup applied; usage monitor unverified, retry command shown",
+        )
+    } else {
+        (
+            "Hive 전역 설정 적용·검증 완료",
+            "Hive user setup applied and verified",
+        )
+    };
     let mut completed = result(
         "success",
         0,
         "hive.user-setup-complete",
-        terminal.language,
-        "Hive 전역 설정 적용·검증 완료",
-        "Hive user setup applied and verified",
+        language,
+        ko,
+        en,
         Some(
-            json!({"operation_id":progress.operation_id,"changed_file_count":applied.changed_paths.len(),"model_calls":0}),
+            json!({"operation_id":operation_id,"changed_file_count":applied.changed_paths.len(),"model_calls":0}),
         ),
         None,
     );
     completed.changed_paths = applied.changed_paths;
-    Ok(completed)
+    super::monitor_start::report_unverified(&mut completed, unverified);
+    completed
 }
 
 fn record_bundle_acceptance(
@@ -1899,6 +1929,34 @@ mod tests {
         assert!(pending(InterfaceLanguage::En, "hive.setup-input-pending")
             .message
             .contains("--show --summary"));
+    }
+
+    #[test]
+    fn an_unverified_monitor_keeps_the_terminal_setup_successful_with_its_retry() {
+        let retry = "hive usage monitor enable --user-root 'u' --confirm d --confirm-session-interruption --output json";
+        let mut applied = result(
+            "success",
+            0,
+            "hive.user-setup-complete",
+            InterfaceLanguage::En,
+            "",
+            "",
+            Some(
+                json!({"monitor_activation":{"runtime_verification":"unverified",
+                "retry_command":retry}}),
+            ),
+            None,
+        );
+        applied.changed_paths = vec![".hive/config/user-setup.yml".into()];
+        let completed = completed_result("op", applied, InterfaceLanguage::En);
+        assert_eq!((completed.status, completed.exit_code), ("success", 0));
+        assert_eq!(completed.code, "hive.user-setup-complete");
+        assert!(completed.message.contains("unverified"));
+        assert_eq!(completed.next_action.as_deref(), Some(retry));
+        assert_eq!(completed.changed_paths, [".hive/config/user-setup.yml"]);
+        let data = completed.data.unwrap();
+        assert_eq!(data["operation_id"], "op");
+        assert_eq!(data["monitor_activation"]["retry_command"], retry);
     }
     use crate::discord::bot::BotError;
     use std::io::Cursor;

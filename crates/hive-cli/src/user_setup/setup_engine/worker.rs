@@ -161,7 +161,7 @@ fn apply_request_using(
         root_cap: cap,
     };
     let root = arguments.user_root.clone();
-    let applied = (|| {
+    let mut applied = (|| {
         let expected =
             super::legacy::checkpoint(&arguments, &answers, expected.as_deref(), &progress)?;
         let mut applied = execute(
@@ -182,8 +182,9 @@ fn apply_request_using(
         Ok(applied)
     })()
     .inspect_err(|_| super::legacy::restore_monitor(&root, &answers, &progress, true))?;
-    super::legacy::finish_monitor(&root, &answers, &progress)
+    let unverified = super::legacy::finish_monitor(&root, &answers, &progress)
         .inspect_err(|_| super::legacy::restore_monitor(&root, &answers, &progress, false))?;
+    super::monitor_start::report_unverified(&mut applied, unverified);
     // Record success before writing the pipe; losing the reply must not repeat installation.
     user_setup::progress_store::ProgressStore::open(&arguments.user_root, None)?
         .record_completion(&progress)?;

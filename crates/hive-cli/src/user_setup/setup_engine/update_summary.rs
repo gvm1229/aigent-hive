@@ -107,7 +107,8 @@ pub(super) fn complete(
     data["stored_usage_policy"] = json!(saved.usage_guard);
     data["model_calls"] = json!(0);
     data["steps"] = json!({"settings":"verified","harness":"verified",
-        "monitor":if monitor["controller_state"] == "unverified" {"unverified"} else {"inspected"}});
+        "monitor":if monitor["controller_state"] == "unverified"
+            || data["monitor_activation"]["runtime_verification"] == "unverified" {"unverified"} else {"inspected"}});
     data["settings_changes"] = json!({"comparison":"current-invocation", "changed_keys":changed,
         "before_verified":before.is_some(),"stored_digest":hive_core::preferences::declaration_digest(&current)
             .map_err(SetupError::Internal)?,

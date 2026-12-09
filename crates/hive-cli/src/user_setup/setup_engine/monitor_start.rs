@@ -347,23 +347,54 @@ pub(super) fn check_file_replay(
     Ok(())
 }
 
+/// `Some(report)` means every other step finished but the monitor stayed unverified.
 pub(super) fn finish(
     root: &Path,
     answers: &[u8],
     progress: &SetupProgress,
-) -> Result<(), SetupError> {
-    finish_using(answers, progress, |digest| {
+) -> Result<Option<Value>, SetupError> {
+    finish_using(root, answers, progress, |digest| {
         crate::usage_monitor::activate_after_setup(root, digest)
-            .map_err(|e| SetupError::Verification(e.message().into()))
     })
 }
+
+/// A Windows scheduled-task check that ran out of time proves nothing either way. The
+/// activation journal keeps its place, so the exact `enable` command resumes it later.
+fn unverified_report(root: &Path, digest: &str) -> Value {
+    let path = root.to_string_lossy();
+    let quoted = if cfg!(windows) {
+        path.replace('\'', "''")
+    } else {
+        path.replace('\'', "'\"'\"'")
+    };
+    json!({"runtime_verification":"unverified","reason":"inspect-task-timeout",
+        "other_steps":"completed","retry_command":format!(
+            "hive usage monitor enable --user-root '{quoted}' --confirm {digest} --confirm-session-interruption --output json")})
+}
+
+fn inspect_task_timed_out(failure: &crate::run::AdapterError) -> bool {
+    failure.message().ends_with("timed out during inspect-task")
+}
+
+/// Copies an unverified monitor report into the finished setup result.
+pub(super) fn report_unverified(result: &mut crate::ActionResult, report: Option<Value>) {
+    let Some(report) = report else {
+        return;
+    };
+    if result.next_action.is_none() {
+        result.next_action = report["retry_command"].as_str().map(str::to_owned);
+    }
+    result.data.get_or_insert_with(|| json!({}))["monitor_activation"] = report;
+}
+
 fn finish_using(
+    root: &Path,
     answers: &[u8],
     progress: &SetupProgress,
-    activate: impl FnOnce(&str) -> Result<Value, SetupError>,
-) -> Result<(), SetupError> {
+    activate: impl FnOnce(&str) -> Result<Value, crate::run::AdapterError>,
+) -> Result<Option<Value>, SetupError> {
     let Some(approved) = &progress.monitor_start else {
-        return Ok(());
+        return Ok(None);
     };
     validate(PreferenceScope::User, progress)?;
     let actual: Value = serde_json::from_slice(answers)
@@ -373,13 +404,19 @@ fn finish_using(
             "monitor setup selection changed".into(),
         ));
     }
-    let result = activate(&approved.native_preview)?;
+    let result = match activate(&approved.native_preview) {
+        Ok(result) => result,
+        Err(failure) if inspect_task_timed_out(&failure) => {
+            return Ok(Some(unverified_report(root, &approved.native_preview)));
+        }
+        Err(failure) => return Err(SetupError::Verification(failure.message().into())),
+    };
     if result["enabled"] != true || result["activation"] != "verified" {
         return Err(SetupError::Verification(
             "monitor controller readiness was not verified".into(),
         ));
     }
-    Ok(())
+    Ok(None)
 }
 
 #[cfg(test)]
@@ -468,6 +505,7 @@ mod tests {
         assert_eq!(terminal.writer, Vec::<u8>::new());
         assert_eq!(progress.monitor_start, Some(saved.clone()));
         finish_using(
+            Path::new("user-root"),
             &serde_json::to_vec(&progress.answers).unwrap(),
             &progress,
             |digest| {
@@ -477,6 +515,7 @@ mod tests {
         )
         .unwrap();
         assert!(finish_using(
+            Path::new("user-root"),
             &serde_json::to_vec(&progress.answers).unwrap(),
             &progress,
             |_| { Ok(json!({"enabled":true,"activation":"awaiting-first-observation"})) }
@@ -484,11 +523,82 @@ mod tests {
         .is_err());
         progress.answers["usage_guard"]["stop_remaining_percent"] = json!(35);
         assert!(finish_using(
+            Path::new("user-root"),
             &serde_json::to_vec(&progress.answers).unwrap(),
             &progress,
             |_| panic!("changed selection activated")
         )
         .is_err());
+    }
+
+    #[test]
+    fn an_inspect_task_timeout_completes_setup_with_an_unverified_monitor_and_retry() {
+        let (_root, store, mut progress) = fixture();
+        let mut terminal = Terminal {
+            reader: Cursor::new("yes\n"),
+            writer: Vec::new(),
+            language: InterfaceLanguage::En,
+        };
+        assert!(
+            collect_using(None, &store, &mut progress, &mut terminal, || Ok(preview(
+                true
+            )))
+            .unwrap()
+        );
+        let saved = progress.answers.clone();
+        let answers = serde_json::to_vec(&saved).unwrap();
+        let digest = progress.monitor_start.clone().unwrap().native_preview;
+        for message in [
+            "Windows monitor adapter timed out during inspect-task",
+            "adapter output timed out during inspect-task",
+        ] {
+            let report = finish_using(Path::new("user-root"), &answers, &progress, |_| {
+                Err(crate::run::AdapterError::Safety(message.into()))
+            })
+            .expect("a timed-out task check never fails setup verification")
+            .expect("a timed-out task check is reported");
+            let retry = format!("hive usage monitor enable --user-root 'user-root' --confirm {digest} --confirm-session-interruption --output json");
+            assert_eq!(report["runtime_verification"], "unverified");
+            assert_eq!(report["other_steps"], "completed");
+            assert_eq!(report["retry_command"], retry);
+            let mut applied = crate::ActionResult {
+                schema_version: 1,
+                action: "setup",
+                status: "success",
+                exit_code: 0,
+                code: "hive.user-setup-complete",
+                message: "applied".into(),
+                changed_paths: vec![".hive/config/user-setup.yml".into()],
+                evidence: Vec::new(),
+                next_action: None,
+                data: Some(json!({"operation_id":"op"})),
+            };
+            report_unverified(&mut applied, Some(report));
+            assert_eq!(applied.exit_code, 0);
+            assert_eq!(applied.next_action.as_deref(), Some(retry.as_str()));
+            assert_eq!(applied.data.as_ref().unwrap()["operation_id"], "op");
+            assert_eq!(
+                applied.data.as_ref().unwrap()["monitor_activation"]["runtime_verification"],
+                "unverified"
+            );
+            assert_eq!(applied.changed_paths, [".hive/config/user-setup.yml"]);
+            assert_eq!(progress.answers, saved);
+            assert_eq!(
+                progress.monitor_start.as_ref().unwrap().native_preview,
+                digest
+            );
+        }
+        for message in [
+            "Windows monitor adapter failed during inspect-task",
+            "Windows monitor adapter timed out during register",
+        ] {
+            assert!(matches!(
+                finish_using(Path::new("user-root"), &answers, &progress, |_| {
+                    Err(crate::run::AdapterError::Safety(message.into()))
+                }),
+                Err(SetupError::Verification(_))
+            ));
+        }
     }
 
     #[test]
@@ -594,7 +704,7 @@ mod tests {
         )
         .unwrap();
         assert!(progress.monitor_start.is_none());
-        finish_using(&before, &progress, |_| {
+        finish_using(Path::new("user-root"), &before, &progress, |_| {
             panic!("unrelated setup activated runtime")
         })
         .unwrap();
