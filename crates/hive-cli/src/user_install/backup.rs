@@ -709,6 +709,21 @@ pub(crate) fn before_registry_rebuild(user_root: &Path) -> Result<Option<PathBuf
         .map_err(|error| error.message().to_owned())
 }
 
+/// A verified copy of the collection registry taken before `hive project register` records
+/// another folder of a project (`extra_locators`). An older 0.17 test build refuses that field,
+/// so rolling back restores this copy.
+pub(crate) fn before_catalog_move(user_root: &Path) -> Result<Option<PathBuf>, String> {
+    open_canonical_user_root(user_root)
+        .and_then(|(_, root)| {
+            create(
+                &root,
+                "catalog-move",
+                vec![PathBuf::from(".hive/config/collections.yml")],
+            )
+        })
+        .map_err(|error| error.message().to_owned())
+}
+
 /// A verified copy of the user roster taken before `hive update` renames its old `[gods]`
 /// table (OV170-072).
 pub(crate) fn before_roster_rename(user_root: &Path) -> Result<Option<PathBuf>, String> {

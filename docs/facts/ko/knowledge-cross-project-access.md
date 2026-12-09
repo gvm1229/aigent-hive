@@ -9,10 +9,10 @@ summary: "자동 조회 격리, 명시 collection 직접 조회, 검토된 일�
 tags: [collection, knowledge, promotion, retrieval, v0-9-3]
 aliases: ["자동 지식 승격", "프로젝트 간 지식"]
 sources:
-  - "repo:crates/hive-cli/src/knowledge.rs#sha256:2281e644fd69a745163cc044d5c80d9f12b3999919a8a6c981b6752ca4cfabbd"
+  - "repo:crates/hive-cli/src/knowledge.rs#sha256:0f64308d950d712709f5d108e844d644a5e121fddcd623705e6f0b2bdd2618fa"
   - "repo:crates/hive-cli/src/knowledge/retrieve.rs#sha256:2ff79ccccc8f40997431da1bebe9bc0054d4de2a06dc09c88a4eb4777e693217"
-  - "repo:crates/hive-wiki/src/rag.rs#sha256:3fe4e9de4c00e73c84ac8eb10f9e51b691ce5db57204daeedb7cb87b2eddf8e4"
-  - "repo:crates/hive-wiki/src/store.rs#sha256:37da8fb25aa4e463b419d7df0b57b64de984760f102def28c526e1ec7288168e"
+  - "repo:crates/hive-wiki/src/rag.rs#sha256:c0954e64efc99f7856f15995c0b3b2cb8bae005eee8e615034da7c095a68bb7e"
+  - "repo:crates/hive-wiki/src/store.rs#sha256:29210afa61dc1b3c5ccac0208e1287dbcbac9999b4aae711dda07b13ab01ba09"
   - "repo:crates/hive-wiki/src/store/freshness.rs#sha256:aaea806d5543632cf6ebf6c9faee349e6d67a97f9b8c8bd753bd0da9e02582b7"
   - "repo:harness/skills/knowledge-capture/references/scan.md#sha256:83063c0c0a97e81bd71170c1325df6a118d21e0659a806eecd6723912c1b26f0"
   - "repo:harness/skills/knowledge-recall/SKILL.md#sha256:479c090ba8898c3f1f565004dcd4ac23577c87d8060f4c4ce11a241891b03044"

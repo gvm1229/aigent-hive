@@ -860,6 +860,7 @@ fn user_registry(root: &Path) -> CollectionRegistry {
             source_project_id: None,
             default_visibility: CollectionVisibility::Shared,
             explicitly_detached: false,
+            extra_locators: Vec::new(),
         }],
     }
     .canonicalized()

@@ -210,6 +210,24 @@ class StructureHelpers(unittest.TestCase):
             self.assertEqual(structure.moved_settings_differences(before, project, normalize_newlines=False),
                              [".hive/config/role-seeds.yml"])
 
+    def test_registered_project_needs_a_catalog_entry_and_card_when_the_wiki_is_on(self):
+        with tempfile.TemporaryDirectory() as directory:
+            user, project = Path(directory) / "home", Path(directory) / "project"
+            project.mkdir()
+            (user / ".hive/config").mkdir(parents=True)
+            (user / structure.REGISTRY).write_text(yaml.safe_dump({"schema_version": 1, "projects": [
+                {"id": "p", "root": str(project), "enabled": True}]}), encoding="utf-8")
+            self.assertEqual(structure.catalog_violations(user), [], "no global Wiki, nothing to check")
+            (user / structure.USER_SETUP).write_text("wiki: {enabled: true}\n", encoding="utf-8")
+            self.assertEqual(structure.catalog_violations(user), ["registered project has no catalog entry: p"])
+            identifier = "collection-" + "1" * 64
+            (user / structure.COLLECTIONS).write_text(yaml.safe_dump({"collections": [
+                {"collection_id": identifier, "source_project_id": "p"}]}), encoding="utf-8")
+            self.assertEqual(structure.catalog_violations(user), ["catalog project has no card: p"])
+            (user / structure.CARDS).mkdir(parents=True)
+            (user / structure.CARDS / f"{identifier}.json").write_text("{}", encoding="utf-8")
+            self.assertEqual(structure.catalog_violations(user), [])
+
 
 class AgentReplay(unittest.TestCase):
     def test_every_historical_skill_names_one_global_update_command(self):

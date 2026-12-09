@@ -361,6 +361,13 @@ pub const STATE_REGISTRY: &[StateEntry] = &[
         "monitor stop record",
     ),
     derived(".hive/index/", Recompute, Keep, "knowledge index"),
+    // One card per catalog project; the catalog refresh removes cards of removed projects.
+    derived(
+        ".hive/index/project-cards/",
+        Recompute,
+        Keep,
+        "project cards",
+    ),
     derived(".hive/install/", Recompute, Keep, "install record"),
     derived(
         ".hive/install-transactions/",

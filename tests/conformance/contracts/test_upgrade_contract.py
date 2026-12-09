@@ -20,7 +20,12 @@ import unittest
 from pathlib import Path
 from zipfile import ZipFile
 
-from tests.conformance.support.harness import Phase1CliTestCase, REPOSITORY_ROOT, snapshot_tree
+from tests.conformance.support.harness import (
+    Phase1CliTestCase,
+    REPOSITORY_ROOT,
+    snapshot_tree,
+    write_operational_user_setup,
+)
 
 ROOT = Path(__file__).resolve().parents[3]
 PROGRESS = ".hive/config/setup-progress/user.yml"
@@ -341,10 +346,13 @@ class UpgradeContract(Phase1CliTestCase):
         self.git(target, "commit", "--quiet", "-m", "fixture")
         return target
 
-    def user_root(self, *projects: Path) -> Path:
+    def user_root(self, *projects: Path, wiki: bool = False) -> Path:
         root = self.work_root / "home"
         config = root / ".hive/config"
         config.mkdir(parents=True)
+        if wiki:
+            # The Markdown global Wiki is on, so the project catalog applies (cross-project knowledge).
+            write_operational_user_setup(root)
         entries = "".join(
             f"  - id: {project.name}\n    root: {json.dumps(str(project))}\n    enabled: true\n"
             "    language: en\n    visibility: project-private\n"
@@ -355,6 +363,13 @@ class UpgradeContract(Phase1CliTestCase):
 
     def marker(self, root: Path, suffix: str) -> Path:
         return root / ".hive/migrations" / f"{PRODUCT_VERSION}.{suffix}"
+
+    def assert_catalog(self, root: Path, projects: list[Path]) -> None:
+        """Every registered project has a project-catalog entry and a card (U2, PR-A)."""
+        structure = load_script("update-matrix/structure.py")
+        self.assertEqual(structure.catalog_violations(root), [])
+        cards = sorted((root / structure.CARDS).glob("collection-*.json"))
+        self.assertEqual(len(cards), len(projects))
 
     def assert_current_structure(self, project: Path) -> None:
         self.assertTrue((project / ".hive/project.toml").is_file())
@@ -367,7 +382,7 @@ class UpgradeContract(Phase1CliTestCase):
         projects = [self.predecessor("0.16.1", "project-0161"), self.predecessor("0.9.1", "project-091")]
         originals = {project: (project / ".hive/config/project-base.json").read_bytes()
                      for project in projects}
-        root = self.user_root(*projects)
+        root = self.user_root(*projects, wiki=True)
         pending = self.marker(root, "pending")
         pending.parent.mkdir(parents=True)
         pending.write_text('{"schema_version":1,"status":"started"}\n', encoding="utf-8")
@@ -387,6 +402,7 @@ class UpgradeContract(Phase1CliTestCase):
             copies = list(backups.glob(f"{project.name}-*/.hive/config/project-base.json"))
             self.assertEqual(len(copies), 1, project.name)
             self.assertEqual(copies[0].read_bytes(), originals[project], "backup keeps the bytes")
+        self.assert_catalog(root, projects)
 
         before = {project: snapshot_tree(project) for project in projects}
         second = self.run_hive(root, "migration", "guide", "--output", "json")
@@ -561,10 +577,11 @@ class UpgradeContract(Phase1CliTestCase):
         """U2: a converted installation (done marker) is neither read nor written again. Old
         project structure left without any marker is converted; see the half-converted test."""
         project = self.predecessor("0.16.1", "untouched")
-        root = self.user_root(project)
+        root = self.user_root(project, wiki=True)
         self.start_pending(root)
         converted = self.run_hive(root, "migration", "guide", "--output", "json")
         self.assertEqual(converted.returncode, 0, converted.stderr)
+        self.assert_catalog(root, [project])
         before_root, before = snapshot_tree(root), snapshot_tree(project)
         result = self.run_hive(root, "migration", "guide", "--output", "json")
         self.assertEqual(result.returncode, 0, result.stderr)
