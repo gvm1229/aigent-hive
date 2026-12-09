@@ -811,6 +811,100 @@ pub(crate) fn live_project_ids(user_root: &Path) -> Result<BTreeSet<String>, Str
         .collect())
 }
 
+/// A catalog project named by `--project` on `remember` or `retrieve` (cross-project PR-B).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NamedProject {
+    pub(crate) collection_id: String,
+    pub(crate) name: String,
+}
+
+/// Why a `--project` name found no single catalog project.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum NamedLookupError {
+    /// The Markdown global Wiki is off or uses another backend (Notion): there is no catalog.
+    Unavailable(String),
+    /// No project has this name; the known project names are listed.
+    Unknown(Vec<String>),
+    /// Several projects answer to this name; the candidates are listed.
+    Ambiguous(Value),
+    /// The catalog exists but could not be read.
+    Unreadable(String),
+}
+
+/// Find one catalog project by collection id, alias or folder name, read-only.
+///
+/// The id and aliases resolve through the collection registry's own resolution, so a name two
+/// projects share is ambiguous there too; only when that finds nothing does the shown name (first
+/// alias or folder name) match, case-insensitively.
+///
+/// # Errors
+///
+/// Returns why the name found no single project.
+pub(crate) fn find_named(user_root: &Path, name: &str) -> Result<NamedProject, NamedLookupError> {
+    catalog_available(user_root).map_err(NamedLookupError::Unavailable)?;
+    let registry = if user_root.join(COLLECTION_REGISTRY_RELATIVE).is_file() {
+        RagStore::open(user_root)
+            .and_then(|store| store.load_registry())
+            .map_err(|error| NamedLookupError::Unreadable(error.to_string()))?
+    } else {
+        CollectionRegistry {
+            schema_version: COLLECTION_SCHEMA_VERSION,
+            collections: Vec::new(),
+        }
+    };
+    let project_ids = |ids: Vec<String>| {
+        ids.into_iter()
+            .filter(|id| {
+                registry
+                    .collections
+                    .iter()
+                    .any(|record| &record.collection_id == id && is_project(record))
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut matches = match registry.resolve_collection(name.trim()) {
+        hive_wiki::collection::CollectionResolution::Resolved(id) => project_ids(vec![id]),
+        hive_wiki::collection::CollectionResolution::Ambiguous(ids) => project_ids(ids),
+        hive_wiki::collection::CollectionResolution::Unknown => Vec::new(),
+    };
+    if matches.is_empty() {
+        let folded = folded_alias(name.trim());
+        matches = registry
+            .collections
+            .iter()
+            .filter(|record| is_project(record))
+            .filter(|record| {
+                folded_alias(&display_name(record)) == folded
+                    || folders(record).iter().any(|folder| {
+                        folder
+                            .file_name()
+                            .is_some_and(|base| folded_alias(&base.to_string_lossy()) == folded)
+                    })
+            })
+            .map(|record| record.collection_id.clone())
+            .collect();
+    }
+    match matches.as_slice() {
+        [] => Err(NamedLookupError::Unknown(
+            registry
+                .collections
+                .iter()
+                .filter(|record| is_project(record))
+                .map(display_name)
+                .collect(),
+        )),
+        [only] => Ok(NamedProject {
+            collection_id: only.clone(),
+            name: registry
+                .collections
+                .iter()
+                .find(|record| &record.collection_id == only)
+                .map_or_else(|| only.clone(), display_name),
+        }),
+        _ => Err(NamedLookupError::Ambiguous(candidates(&registry, &matches))),
+    }
+}
+
 /// After `hive setup --scope project` or a project refresh: make sure the project is in the
 /// catalog (first-record path for a `.hive/` project) and its card is current. Best effort:
 /// the catalog is derived convenience and never fails the setup or refresh itself.

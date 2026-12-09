@@ -614,3 +614,60 @@ class UpgradeContract(Phase1CliTestCase):
                                 cwd=REPOSITORY_ROOT, check=False, text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(json.loads(result.stdout)["failures"], [])
+
+
+class ScopedRememberAfterUpdate(Phase1CliTestCase):
+    """U2 (cross-project PR-B): after the update rewrites the Hive-managed guidance blocks, every
+    `hive knowledge remember` command in the blocks and in the installed knowledge Skills names a
+    scope, and the bytes outside each block stay as they were."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        from tests.conformance.integration import test_project_lifecycle as lifecycle
+
+        self.lifecycle = lifecycle.ProjectLifecycleConformance
+        self.fake_bin = self.work_root / "fake-bin"
+        self.fake_bin.mkdir()
+        self.host_log = self.work_root / "host-commands.jsonl"
+        for host in ("codex", "claude"):
+            self.lifecycle._write_fake_host(self, host)
+
+    def invoke(self, *arguments: str, environment: dict[str, str] | None = None):
+        return self.lifecycle.invoke(self, *arguments, environment=environment)
+
+    def test_managed_blocks_and_skills_name_a_scope_after_the_update(self) -> None:
+        structure = load_script("update-matrix/structure.py")
+        user_root = self.work_root / "user-scoped"
+        foreign = {".claude/CLAUDE.md": "Existing Claude bytes\n", ".codex/AGENTS.md": "Existing Codex bytes\n"}
+        for relative, content in foreign.items():
+            path = user_root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+        environment = {"HIVE_TEST_USER_ROOT": str(user_root)}
+        for host in ("codex", "claude"):
+            installed, result = self.invoke("install", "--scope", "user", "--host", host,
+                                            "--user-root", str(user_root), "--apply", environment=environment)
+            self.assertEqual(installed.returncode, 0, installed.stderr)
+        answers = self.lifecycle.write_user_setup_answers(self, "scoped-user-setup", hosts=["codex", "claude"])
+        for _ in range(2):  # the setup, then the same rewrite again as an update runs it
+            applied, result = self.invoke("setup", "--scope", "user", "--answers", str(answers),
+                                          "--user-root", str(user_root), "--apply", environment=environment)
+            self.assertEqual(applied.returncode, 0, applied.stderr + json.dumps(result))
+        for relative, content in foreign.items():
+            text = (user_root / relative).read_text(encoding="utf-8")
+            self.assertTrue(text.startswith(content), relative)
+            block = structure.BLOCK.findall(text)
+            self.assertEqual(len(block), 1, relative)
+            self.assertIn("hive knowledge remember --user-root <user-root> --scope <global|project|both>", block[0])
+            self.assertEqual(structure.unscoped_remember_commands(block[0]), [], relative)
+        skills = sorted((user_root / ".hive/marketplaces").glob("*/plugins/aigent-hive/skills/knowledge-capture/SKILL.md"))
+        self.assertEqual(len(skills), 2)
+        for skill in skills:
+            text = skill.read_text(encoding="utf-8")
+            self.assertIn("--scope <global|project|both>", text)
+            self.assertEqual(structure.unscoped_remember_commands(text), [], skill)
+        self.assertEqual(structure.remember_scope_violations(user_root), [])
+        stale = user_root / ".claude/CLAUDE.md"
+        stale.write_text(stale.read_text(encoding="utf-8").replace(
+            "--scope <global|project|both> --user-statement", "--user-statement"), encoding="utf-8")
+        self.assertTrue(any(".claude/CLAUDE.md" in found for found in structure.remember_scope_violations(user_root)))

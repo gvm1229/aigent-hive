@@ -20,8 +20,8 @@ const MAX_FILE_BYTES: u64 = 1024 * 1024;
 /// What the agent does with the listing.
 const STEPS: &[&str] = &[
     "Read each listed file yourself; Hive never copies memory text into its output.",
-    "Propose the memos worth keeping as atomic facts (one condition each, a subject each) and ask the user once, as a choice question, which to move.",
-    "Record only the picked facts with `hive knowledge remember --user-root <user-root> --batch <facts.json> --output json`; the write gate checks rule conflicts and one-time instructions as for any fact.",
+    "Propose the memos worth keeping as atomic facts (one condition each, a subject each, a recommended scope each: global, project or both) and ask the user once, as a choice question, which to move and where.",
+    "Record only the picked facts with `hive knowledge remember --user-root <user-root> --batch <facts.json> --output json`, each fact with its `scope` (`project` and `both` also need `--target <project-root>` or a `project` name); the write gate checks rule conflicts and one-time instructions as for any fact.",
     "Never edit or delete the memory files; tell the user which files held the moved memos so they can clean them, then offer turning host memory off (`hive setup --scope user --section tools --claude-memory-off status`).",
 ];
 

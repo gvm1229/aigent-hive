@@ -370,8 +370,8 @@ def initialize_user_root(home: Path) -> None:
 
 def remember_simple(hive: Hive, event: dict, key: str, expires: bool = False,
                     keep_both: bool = False) -> tuple[int, dict]:
-    argv = ["knowledge", "remember", "--user-root", str(hive.home), "--user-statement", event["fact"],
-            "--claim-key", key, "--kind", event["kind"]]
+    argv = ["knowledge", "remember", "--user-root", str(hive.home), *scope_arguments(hive),
+            "--user-statement", event["fact"], "--claim-key", key, "--kind", event["kind"]]
     if event["subject"]:
         argv += ["--subject", event["subject"]]
     if expires and event.get("expires_at"):
@@ -379,6 +379,18 @@ def remember_simple(hive: Hive, event: dict, key: str, expires: bool = False,
     if keep_both:
         argv += ["--rule-conflict", "keep-both"]
     return hive.json(*argv)
+
+
+def scope_arguments(hive: Hive) -> list[str]:
+    """`--scope global` for a binary that requires a scope on every remember (cross-project PR-B);
+    an older binary under comparison gets none, since it does not know the option."""
+    if hive not in _SCOPE_SUPPORT:
+        _, stdout, stderr, _ = hive.run("knowledge", "--help")
+        _SCOPE_SUPPORT[hive] = "--scope global|project|both" in stdout + stderr
+    return ["--scope", "global"] if _SCOPE_SUPPORT[hive] else []
+
+
+_SCOPE_SUPPORT: dict = {}
 
 
 def is_rule_conflict(code: int, value: dict) -> bool:
@@ -411,7 +423,8 @@ def remember_strict(hive: Hive, event: dict, superseded_claim: str, request_path
     if event["subject"]:
         request["subject"] = event["subject"]
     request_path.write_text(json.dumps(request, ensure_ascii=False), encoding="utf-8", newline="\n")
-    return hive.json("knowledge", "remember", "--user-root", str(hive.home), "--request", str(request_path))
+    return hive.json("knowledge", "remember", "--user-root", str(hive.home), *scope_arguments(hive),
+                     "--request", str(request_path))
 
 
 def new_claim_id(value: dict) -> str:

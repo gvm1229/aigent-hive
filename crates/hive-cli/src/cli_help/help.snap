@@ -216,20 +216,21 @@ export, import, transfer, scan, graph, vector
     hive knowledge suppress --target <dir> --fingerprint <sha256:...>
         --source-locator <locator> --reason <text> [--replacement <locator>]
         --timestamp <RFC3339> [--user-root <dir>] [--output json]
-    hive knowledge remember --user-root <dir> (--request
+    hive knowledge remember --user-root <dir> (--scope global|project|both
+        [--target <project-root>|--project <name>] (--request
         <request.json>|--user-statement <normalized-fact> --claim-key
         <stable-key> [--kind
         project-profile|decision|convention|preference|workflow] [--subject
-        <area/topic>]|--batch <facts.json>) [--review-after <YYYY-MM-DD>]
-        [--expires-at <YYYY-MM-DD>] [--alias <a,b,c>] [--pin yes|no]
-        [--rule-conflict replace|merge|keep-both|cancel[:<claim-key>][,...]]
-        [--output json]
+        <area/topic>])|--batch <facts.json> [--target <project-root>])
+        [--review-after <YYYY-MM-DD>] [--expires-at <YYYY-MM-DD>] [--alias
+        <a,b,c>] [--pin yes|no] [--rule-conflict
+        replace|merge|keep-both|cancel[:<claim-key>][,...]] [--output json]
     hive knowledge retrieve --user-root <dir> --target <current-dir> (--request
         <request.json>|--query <text> [--scope <scope>] [--top-k <1..100>]
-        [--byte-budget <bytes>] [--expansions "<term,term>"]) [--mode
-        fts|semantic] [--include-deprecated yes|no] [--authorization-id <id>
-        --authorization-token <token> --capabilities <json> --usage <json>]
-        [--output json]
+        [--byte-budget <bytes>] [--expansions "<term,term>"]) [--project
+        <name>]... [--mode fts|semantic] [--include-deprecated yes|no]
+        [--authorization-id <id> --authorization-token <token> --capabilities
+        <json> --usage <json>] [--output json]
     hive knowledge prompt-context --stdin-json
     hive knowledge rule-reminder --stdin-json
     hive knowledge optimize plan --user-root <dir> [--target <dir>] [--as-of
@@ -312,10 +313,10 @@ hive knowledge retrieve
 형식
     hive knowledge retrieve --user-root <dir> --target <current-dir> (--request
         <request.json>|--query <text> [--scope <scope>] [--top-k <1..100>]
-        [--byte-budget <bytes>] [--expansions "<term,term>"]) [--mode
-        fts|semantic] [--include-deprecated yes|no] [--authorization-id <id>
-        --authorization-token <token> --capabilities <json> --usage <json>]
-        [--output json]
+        [--byte-budget <bytes>] [--expansions "<term,term>"]) [--project
+        <name>]... [--mode fts|semantic] [--include-deprecated yes|no]
+        [--authorization-id <id> --authorization-token <token> --capabilities
+        <json> --usage <json>] [--output json]
 
 예시
   hive knowledge retrieve --user-root <user-root> --target . --query build
@@ -633,20 +634,21 @@ Full syntax
     hive knowledge suppress --target <dir> --fingerprint <sha256:...>
         --source-locator <locator> --reason <text> [--replacement <locator>]
         --timestamp <RFC3339> [--user-root <dir>] [--output json]
-    hive knowledge remember --user-root <dir> (--request
+    hive knowledge remember --user-root <dir> (--scope global|project|both
+        [--target <project-root>|--project <name>] (--request
         <request.json>|--user-statement <normalized-fact> --claim-key
         <stable-key> [--kind
         project-profile|decision|convention|preference|workflow] [--subject
-        <area/topic>]|--batch <facts.json>) [--review-after <YYYY-MM-DD>]
-        [--expires-at <YYYY-MM-DD>] [--alias <a,b,c>] [--pin yes|no]
-        [--rule-conflict replace|merge|keep-both|cancel[:<claim-key>][,...]]
-        [--output json]
+        <area/topic>])|--batch <facts.json> [--target <project-root>])
+        [--review-after <YYYY-MM-DD>] [--expires-at <YYYY-MM-DD>] [--alias
+        <a,b,c>] [--pin yes|no] [--rule-conflict
+        replace|merge|keep-both|cancel[:<claim-key>][,...]] [--output json]
     hive knowledge retrieve --user-root <dir> --target <current-dir> (--request
         <request.json>|--query <text> [--scope <scope>] [--top-k <1..100>]
-        [--byte-budget <bytes>] [--expansions "<term,term>"]) [--mode
-        fts|semantic] [--include-deprecated yes|no] [--authorization-id <id>
-        --authorization-token <token> --capabilities <json> --usage <json>]
-        [--output json]
+        [--byte-budget <bytes>] [--expansions "<term,term>"]) [--project
+        <name>]... [--mode fts|semantic] [--include-deprecated yes|no]
+        [--authorization-id <id> --authorization-token <token> --capabilities
+        <json> --usage <json>] [--output json]
     hive knowledge prompt-context --stdin-json
     hive knowledge rule-reminder --stdin-json
     hive knowledge optimize plan --user-root <dir> [--target <dir>] [--as-of
@@ -729,10 +731,10 @@ hive knowledge retrieve
 Syntax
     hive knowledge retrieve --user-root <dir> --target <current-dir> (--request
         <request.json>|--query <text> [--scope <scope>] [--top-k <1..100>]
-        [--byte-budget <bytes>] [--expansions "<term,term>"]) [--mode
-        fts|semantic] [--include-deprecated yes|no] [--authorization-id <id>
-        --authorization-token <token> --capabilities <json> --usage <json>]
-        [--output json]
+        [--byte-budget <bytes>] [--expansions "<term,term>"]) [--project
+        <name>]... [--mode fts|semantic] [--include-deprecated yes|no]
+        [--authorization-id <id> --authorization-token <token> --capabilities
+        <json> --usage <json>] [--output json]
 
 Example
   hive knowledge retrieve --user-root <user-root> --target . --query build

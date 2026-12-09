@@ -7,6 +7,9 @@ first-run migration marker (OV170-089 3.2). When the OV170-088 state registry
 (crates/hive-core/src/state_registry.rs) lands, add its legacy entries to LEGACY_USER_PATHS.
 When the Markdown global Wiki is on, every registered project must also have a project-catalog
 entry in collections.yml and a card under .hive/index/project-cards/ (cross-project knowledge).
+Every `hive knowledge remember` command in the Hive-managed guidance blocks and the installed
+knowledge Skills must name a scope (`--scope`, or a `--batch` file that carries one per fact),
+because a remember without a scope records nothing since cross-project PR-B.
 """
 
 from __future__ import annotations
@@ -25,6 +28,10 @@ REGISTRY = ".hive/config/projects.yml"
 USER_SETUP = ".hive/config/user-setup.yml"
 COLLECTIONS = ".hive/config/collections.yml"
 CARDS = ".hive/index/project-cards"
+GUIDANCE = (".claude/CLAUDE.md", ".codex/AGENTS.md", ".codex/AGENTS.override.md")
+BLOCK = re.compile(r"<!-- AIGENT-HIVE:USER:START -->(.*?)<!-- AIGENT-HIVE:USER:END -->", re.S)
+REMEMBER = re.compile(r"hive knowledge remember[^`\n]*")
+KNOWLEDGE_SKILLS = ("knowledge-capture",)
 # Pre-0.14 user setup progress location; 0.14.0 moved it under setup-progress/.
 LEGACY_USER_PATHS = (".hive/config/user-setup-progress.yml",)
 
@@ -56,7 +63,30 @@ def user_violations(user_root: Path, product_version: str) -> list[str]:
     found = [f"old user file remains: {p}" for p in LEGACY_USER_PATHS if (user_root / p).exists()]
     if not (user_root / migration_marker(product_version)).is_file():
         found.append(f"missing first-run migration marker: {migration_marker(product_version)}")
-    return found + catalog_violations(user_root)
+    return found + catalog_violations(user_root) + remember_scope_violations(user_root)
+
+
+def unscoped_remember_commands(text: str) -> list[str]:
+    """`hive knowledge remember` commands that name no scope; a `--batch` file carries its own."""
+    return [command for command in REMEMBER.findall(text) if "--scope" not in command and "--batch" not in command]
+
+
+def remember_scope_violations(user_root: Path) -> list[str]:
+    """Managed guidance blocks and installed knowledge Skills that still run remember unscoped."""
+    found = []
+    for relative in GUIDANCE:
+        path = user_root / relative
+        if not path.is_file():
+            continue
+        for block in BLOCK.findall(path.read_text(encoding="utf-8", errors="replace")):
+            found += [f"{relative}: remember without --scope: {command}" for command in unscoped_remember_commands(block)]
+    marketplaces = user_root / ".hive/marketplaces"
+    for name in KNOWLEDGE_SKILLS:
+        for skill in sorted(marketplaces.glob(f"*/plugins/aigent-hive/skills/{name}/SKILL.md")):
+            relative = skill.relative_to(user_root).as_posix()
+            text = skill.read_text(encoding="utf-8", errors="replace")
+            found += [f"{relative}: remember without --scope: {command}" for command in unscoped_remember_commands(text)]
+    return found
 
 
 def _yaml(path: Path) -> dict:

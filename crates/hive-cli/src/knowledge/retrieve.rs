@@ -7,9 +7,96 @@ use super::{
     CollectionResolution, FromStr, KnowledgeResult, Path, PathBuf, RagStore, RetrievalRequest,
     RetrievalScope, WikiError, SHARED_INDEX_RELATIVE, USER_ROOT_COLLECTION_ID,
 };
+use crate::project_catalog::NamedProject;
+use serde_json::{json, Value};
+
+/// Split the repeatable `--project <name>` options from the other retrieve options.
+fn take_projects(arguments: &[String]) -> Result<(Vec<String>, Vec<String>), WikiError> {
+    let mut rest = Vec::with_capacity(arguments.len());
+    let mut projects = Vec::new();
+    let mut index = 0;
+    while index < arguments.len() {
+        if arguments[index] == "--project" {
+            let name = arguments
+                .get(index + 1)
+                .filter(|name| !name.trim().is_empty())
+                .ok_or_else(|| WikiError::InvalidInput("missing value for --project".to_owned()))?;
+            if !projects.contains(name) {
+                projects.push(name.clone());
+            }
+            index += 2;
+        } else {
+            rest.push(arguments[index].clone());
+            index += 1;
+        }
+    }
+    if projects.len() > MAX_NAMED_PROJECTS {
+        return Err(WikiError::InvalidInput(format!(
+            "--project accepts at most {MAX_NAMED_PROJECTS} projects"
+        )));
+    }
+    Ok((rest, projects))
+}
+
+/// How many projects one retrieve may name, so one lookup stays bounded.
+const MAX_NAMED_PROJECTS: usize = 5;
+
+/// Add each named project's hits after the scope's own hits: an explicitly named project
+/// includes its project-private knowledge, the same as `--scope collection:<id>`.
+fn add_named_projects(
+    result: &mut Value,
+    projects: &[NamedProject],
+    request: &RetrievalRequest,
+    retrieve: impl Fn(&RetrievalRequest) -> Result<Value, WikiError>,
+) -> Result<(), WikiError> {
+    let mut summary = Vec::with_capacity(projects.len());
+    for project in projects {
+        let mut named = request.clone();
+        named.scope = RetrievalScope::Collection(project.collection_id.clone());
+        let found = retrieve(&named)?;
+        let known = result["hits"]
+            .as_array()
+            .map_or_else(BTreeSet::new, |hits| {
+                hits.iter()
+                    .filter_map(|hit| hit["chunk_id"].as_str().map(str::to_owned))
+                    .collect::<BTreeSet<_>>()
+            });
+        let new_hits = found["hits"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|hit| {
+                hit["chunk_id"]
+                    .as_str()
+                    .is_none_or(|id| !known.contains(id))
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        let added_bytes = new_hits
+            .iter()
+            .map(|hit| hit["text"].as_str().map_or(0, str::len))
+            .sum::<usize>();
+        summary.push(
+            json!({"name": project.name, "collection_id": project.collection_id,
+            "hits": new_hits.len()}),
+        );
+        if let Some(hits) = result["hits"].as_array_mut() {
+            hits.extend(new_hits);
+        }
+        let returned = result["returned_bytes"].as_u64().unwrap_or(0);
+        result["returned_bytes"] = json!(returned.saturating_add(added_bytes as u64));
+        if found["insufficient_budget"] == true {
+            result["insufficient_budget"] = json!(true);
+        }
+    }
+    result["projects"] = Value::Array(summary);
+    Ok(())
+}
 
 #[allow(clippy::too_many_lines)]
 pub(super) fn run_retrieve(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
+    let (arguments, project_names) = take_projects(arguments)?;
+    let arguments = arguments.as_slice();
     let options = parse_options(
         arguments,
         &[
@@ -47,6 +134,21 @@ pub(super) fn run_retrieve(arguments: &[String]) -> Result<KnowledgeResult, Wiki
     let user_root = PathBuf::from(required(&options, "--user-root")?);
     let target = PathBuf::from(required(&options, "--target")?);
     let mut request = parse_retrieval_request(&options, RetrievalScope::Auto)?;
+    // Named projects resolve through the catalog first: without a catalog (Wiki off, Notion)
+    // or with a name that finds no single project, the result is blocked, never empty.
+    let mut projects = Vec::with_capacity(project_names.len());
+    for name in &project_names {
+        match super::named_project::resolve(&user_root, name)? {
+            Ok(project) => projects.push(project),
+            Err(blocked) => {
+                return Ok(super::named_project::blocked_result(
+                    super::named_project::Asker::Retrieve,
+                    &blocked,
+                    &[],
+                ));
+            }
+        }
+    }
     require_shared_wiki_enabled(&user_root)?;
     let store = RagStore::open(&user_root)?;
     let registry = store.load_registry()?;
@@ -93,12 +195,18 @@ pub(super) fn run_retrieve(arguments: &[String]) -> Result<KnowledgeResult, Wiki
         request.confidential_collection_id = Some(consumption.collection_id);
         changed_paths.push(consumption.changed_path);
     }
-    let mut result = if mode == "semantic" {
-        vector::retrieve(&user_root, &store, &request)?
-    } else {
-        serde_json::to_value(store.checked_retrieve(&request)?)
-            .map_err(|error| WikiError::Io(error.to_string()))?
+    let run = |request: &RetrievalRequest| -> Result<Value, WikiError> {
+        if mode == "semantic" {
+            vector::retrieve(&user_root, &store, request)
+        } else {
+            serde_json::to_value(store.checked_retrieve(request)?)
+                .map_err(|error| WikiError::Io(error.to_string()))
+        }
     };
+    let mut result = run(&request)?;
+    if !projects.is_empty() {
+        add_named_projects(&mut result, &projects, &request, run)?;
+    }
     // OV170-076 S7: ended temporary instructions never return; review-due facts are marked.
     super::lifetime::apply_to_hits(&user_root, &mut result, false);
     // OV170-076 S10: a replaced or same-subject deprecated memory goes with its hit as one line.

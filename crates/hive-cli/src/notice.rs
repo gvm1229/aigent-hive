@@ -294,11 +294,15 @@ fn knowledge_items(data: &Value) -> Vec<Item> {
             } else {
                 format!("{} → {new_text}", replaced.join(" / "))
             };
-            let target = if subject.is_empty() {
+            let mut target = if subject.is_empty() {
                 format!("[{kind}] {text}")
             } else {
                 format!("[{kind}] {subject}: {text}")
             };
+            // A fact saved into a named project says which one (cross-project PR-B).
+            if let Some(project) = fact["project"].as_str() {
+                write!(target, " → {project}").expect("formatting a String");
+            }
             let outcome = match fact["disposition"].as_str() {
                 Some("noop") => Outcome::Skipped,
                 Some("blocked") => Outcome::Failed,
@@ -768,8 +772,9 @@ pub(crate) fn cleanup_notice(items: &[Item], ko: bool) -> String {
 
 /// Where a remembered fact was stored, in the order its sub-headings appear (maintainer
 /// choice, 2026-12-08): global Hive knowledge, this project only, both.
-/// Facts with no project store come last, under a heading that says nothing was recorded.
-const KNOWLEDGE_GROUPS: [(&str, (&str, &str)); 5] = [
+/// A fact saved into a project named with `--project` follows, its project named on its line.
+/// Facts that were not recorded come last, under a heading that says why.
+const KNOWLEDGE_GROUPS: [(&str, (&str, &str)); 8] = [
     (
         "user-root",
         ("전역 Hive 지식에 저장", "Saved to global Hive knowledge"),
@@ -779,6 +784,24 @@ const KNOWLEDGE_GROUPS: [(&str, (&str, &str)); 5] = [
         ("이 프로젝트에만 저장", "Saved only for this project"),
     ),
     ("both", ("둘 다", "Saved to both")),
+    (
+        "other-project",
+        ("다른 프로젝트에 저장", "Saved to another project"),
+    ),
+    (
+        "needs-scope",
+        (
+            "저장 범위 선택 필요 (기록 안 함)",
+            "Needs a scope choice (not recorded)",
+        ),
+    ),
+    (
+        "project-not-found",
+        (
+            "프로젝트를 찾지 못함 (기록 안 함)",
+            "Project not found (not recorded)",
+        ),
+    ),
     (
         "directive",
         (
@@ -795,11 +818,16 @@ const KNOWLEDGE_GROUPS: [(&str, (&str, &str)); 5] = [
     ),
 ];
 
-/// Blocked remember results that still list their facts: the facts had no project store, so
-/// the notice says where each one belongs instead (other blocked results stay quiet).
-const LISTED_BLOCKS: [&str; 2] = [
+/// Blocked remember results that still list their facts: the facts had no project store, no
+/// scope or no single named project, so the notice lists each one under why it waits (other
+/// blocked results stay quiet).
+const LISTED_BLOCKS: [&str; 6] = [
     "hive.knowledge-needs-directive",
     "hive.knowledge-no-project-store",
+    "hive.knowledge-scope-required",
+    "hive.knowledge-project-unknown",
+    "hive.knowledge-project-ambiguous",
+    "hive.knowledge-project-catalog-unavailable",
 ];
 
 /// Whether a plain notice line is a knowledge group sub-heading.
@@ -978,6 +1006,18 @@ mod tests {
                 "no-project-store",
                 "프로젝트 저장소 없음 (기록 안 함)",
                 "No project store (not recorded)",
+            ),
+            (
+                "hive.knowledge-scope-required",
+                "needs-scope",
+                "저장 범위 선택 필요 (기록 안 함)",
+                "Needs a scope choice (not recorded)",
+            ),
+            (
+                "hive.knowledge-project-unknown",
+                "project-not-found",
+                "프로젝트를 찾지 못함 (기록 안 함)",
+                "Project not found (not recorded)",
             ),
         ] {
             let mut value = result(
