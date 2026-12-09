@@ -10,7 +10,7 @@ tags: [installation, multi-host, user-setup]
 aliases: ["복수 호스트 설치", "여러 호스트 설치"]
 sources:
   - "repo:crates/hive-cli/src/main.rs#sha256:397ebc300cbb153862c00e751722ec85195fcae981bcdd102319096eb6d03ce5"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:8ef6515c8b7d3b6cbb3eaa7c51cd717528ffb335ef900a167db1f9ed1e083f94"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:61e19092bc77a452720140000579805066d36f69764c2df2ac873c348286dfe5"
   - "repo:docs/archive/plans/foundations/multi-host-user-install.md#sha256:048a38d199eb35e838d0772e8162537708f0a006de50614992cd88be49bbb820"
 links: [global-onboarding, supported-hosts]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
