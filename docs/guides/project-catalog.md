@@ -54,10 +54,10 @@ hive project list [--output json]
 - 선택지: 저장할 때와 같은 3개. 전역 Hive 지식, 이 프로젝트(또는 이름을 말한 목록 프로젝트), 둘 다. 권장안이 첫째
 - 검토 파일 한 줄: `{"action": "rehome", "claim_ids": ["<claim-id>"], "scope": "global|project|both", "project": "<이름>"}`
   - `project`를 빼면 그 사실의 프로젝트, 그다음 `--target` 프로젝트 사용
-  - 계획에 없는 사실도 같은 방법으로 옮기기 가능
+  - 계획에 없는 사실도 같은 방법으로 옮기기 가능. 목록 이름이 들어 있지 않아도 뜻으로 판단해 이름을 말한 프로젝트로 옮김. 같은 검사 적용: 없는 사실·폐기된 사실·scan 사실은 거부, 기록 0건
 - `optimize apply`는 초안만 만듦. 사용자 승인 뒤 `optimize adopt`가 옮김. 승인이 없으면 저장소 변경 0
 - 옮길 때: 먼저 지식 폴더 전체를 `~/hive-backups/`에 백업. 새 자리에는 같은 키 교체 규칙으로 기록. 원래 사실은 폐기 표시만 붙여 남기고 새 사실을 가리킴
-- 되돌리기: 복원 기록 없음. 다른 rehome으로 다시 옮기거나 백업 폴더에서 복사
+- 되돌리기: 옮기기 직전에 복원 기록을 남김. adopt 결과의 `operation_id`로 `hive knowledge optimize restore --operation <id> --confirm-optimize-restore yes` 실행 시 사실 파일이 옮기기 전 바이트 그대로 돌아옴. 그사이 옮긴 사실이 바뀌었으면 아무것도 바꾸지 않고 거부
 - 목록이 없을 때(위키 꺼짐·Notion 백엔드·등록된 프로젝트 없음): 프로젝트가 필요한 제안은 건너뛰고 계획의 `project_checks_skipped`에 이유 기록. 프로젝트로 옮기는 검토는 이유와 함께 거부, 기록 0건
 
 ## 훅 안내 한 줄
