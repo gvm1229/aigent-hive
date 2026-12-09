@@ -13993,6 +13993,11 @@ mod tests {
             "{}",
             error.message()
         );
+        assert!(
+            error.message().contains("reason=host-folder-locked"),
+            "{}",
+            error.message()
+        );
 
         *runner.deny_install.lock().expect("deny install") = false;
         let recover_args = args(temporary.path(), UserHost::Antigravity, UserMode::Recover);
@@ -14312,6 +14317,21 @@ mod tests {
         let diagnostic = sanitized_command_diagnostic(&["plugin", "list"], &unknown);
         assert!(diagnostic.contains("exit-code=unknown; reason=unclassified"));
         assert!(!diagnostic.contains("secret-value"));
+        // Antigravity open while `agy plugin install` moves its plugin folder (Windows).
+        let locked = CommandOutput {
+            stderr:
+                br"rename C:\Users\someone\.gemini\config\plugins\aigent-hive: Access is denied."
+                    .to_vec(),
+            exit_code: Some(1),
+            success: false,
+            stdout: Vec::new(),
+        };
+        let diagnostic = sanitized_command_diagnostic(&["plugin", "install", "source"], &locked);
+        assert!(
+            diagnostic.contains("reason=host-folder-locked"),
+            "{diagnostic}"
+        );
+        assert!(!diagnostic.contains("someone"));
     }
 
     #[test]
