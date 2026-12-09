@@ -67,7 +67,9 @@ pub(super) fn project_target(target: Option<&str>) -> Result<&Path, WikiError> {
 pub(super) enum NoStore {
     /// A Hive source workspace: project rules belong in its directives.
     Directive,
-    /// A folder without `.hive/` (or the user root itself): no project knowledge exists.
+    /// A folder without a Hive project file `.hive/config/harness.toml` (or the user root
+    /// itself): no project knowledge exists. A `.hive/` with no project file counts too, so
+    /// it gets this notice instead of the first-record registration refusal.
     NoProject,
 }
 
@@ -90,8 +92,9 @@ pub(super) fn missing_store(target: &Path, user_root: &Path) -> Result<Option<No
     }
     let is_user_root =
         hive_wiki::shared::canonical_root(target)? == hive_wiki::shared::canonical_root(user_root)?;
-    let has_hive = std::fs::symlink_metadata(target.join(".hive")).is_ok_and(|meta| meta.is_dir());
-    Ok((is_user_root || !has_hive).then_some(NoStore::NoProject))
+    let has_project = std::fs::symlink_metadata(target.join(auto_register::HARNESS))
+        .is_ok_and(|meta| meta.is_file());
+    Ok((is_user_root || !has_project).then_some(NoStore::NoProject))
 }
 
 /// The project's knowledge collection, registering the project first when it is not listed.
@@ -181,7 +184,7 @@ pub(super) fn blocked_result(target: &Path, reason: NoStore, facts: &[Value]) ->
         NoStore::NoProject => (
             "hive.knowledge-no-project-store",
             "none",
-            "the target has no Hive project (.hive/), so there is no project knowledge store; nothing was recorded",
+            "the target has no Hive project (.hive/config/harness.toml), so there is no project knowledge store; nothing was recorded",
             "set the folder up as a Hive project with `hive setup --scope project --target <project-root>` and record again, or record user-wide facts with --scope user-root",
         ),
     };

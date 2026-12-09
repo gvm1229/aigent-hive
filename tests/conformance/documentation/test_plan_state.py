@@ -37,6 +37,20 @@ class PlanStateTests(unittest.TestCase):
         p = self.write(relative, text)
         return "repo:" + relative + "#sha256:" + hashlib.sha256(p.read_bytes()).hexdigest()
 
+    def test_crlf_and_lf_checkouts_give_one_digest(self):
+        # `*.ps1 eol=crlf`: Windows checks out CRLF, Git stores LF; one commit, one digest.
+        lf = b"Write-Host 'a'\nWrite-Host 'b'\n"
+        crlf = lf.replace(b"\n", b"\r\n")
+        expected = hashlib.sha256(lf).hexdigest()
+        self.assertEqual(policy.repository_digest(lf, "scripts/install.ps1"), expected)
+        self.assertEqual(policy.repository_digest(crlf, "scripts/install.ps1"), expected)
+        self.assertEqual(policy.repository_digest(crlf, "scripts/RUN.CMD"), expected)
+        # Every other file, binary ones included, is hashed byte for byte.
+        binary = b"%PDF-1.7\r\n\x00\xff\r\n"
+        self.assertEqual(policy.repository_digest(binary, "docs/guide.pdf"),
+                         hashlib.sha256(binary).hexdigest())
+        self.assertNotEqual(policy.repository_digest(crlf, "docs/notes.md"), expected)
+
     def test_ignores_unregistered_historical_and_backlog_items(self):
         self.write("docs/plans/active/history.md", "- [x] [OLD-001] historical\n")
         self.write("docs/plans/backlog/idea.md", "- [x] [OLD-002] candidate\n")

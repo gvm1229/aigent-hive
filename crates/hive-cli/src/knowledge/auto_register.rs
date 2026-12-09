@@ -14,7 +14,7 @@ use hive_wiki::shared::{canonical_root, register_project, RegisteredProject};
 use serde_json::json;
 use std::fs;
 
-const HARNESS: &str = ".hive/config/harness.toml";
+pub(super) const HARNESS: &str = ".hive/config/harness.toml";
 const MAX_GIT_FILE_BYTES: u64 = 4 * 1024;
 
 /// Resolve a record target, registering its Hive project first when it is not listed yet.
