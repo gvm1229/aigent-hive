@@ -10,7 +10,7 @@ tags: [knowledge, optimize, policy]
 aliases: ["optimize rehome", "훅 프로젝트 안내"]
 sources:
   - "repo:crates/hive-cli/src/knowledge/optimize_rehome.rs#sha256:0269d9cfcaf56c65bac0cbd45e52da3ae393c5e1b1266ca382c96168df498ee6"
-  - "repo:crates/hive-cli/src/knowledge/prompt_context.rs#sha256:7d9a7e844f03db3fbdae849db26c0ad1275e341d89a6c127b0880ef48c031293"
+  - "repo:crates/hive-cli/src/knowledge/prompt_context.rs#sha256:edd49cf1c3ab16e1f0d06fa5c7eef0399d34eac50c5af11b1272f603d3acc993"
   - "repo:crates/hive-wiki/src/optimize.rs#sha256:e2490b75cab7d92d9234ea5f4b9c80b3963c545b358fe5b3664d6a69dcc0c413"
 links: [remember-scope-required]
 reviewed_revision: "git:e2530b2aaefe3443421a0d5196bd4daec0f870fb"
