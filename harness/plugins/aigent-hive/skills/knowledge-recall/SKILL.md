@@ -37,6 +37,12 @@ non-installation. Source-workspace and already activated user-level contracts re
    If the hits do not cover what the task needs, run at most two follow-up lookups with
    different key words or expansions, never the same query again. Stop when hits repeat or a
    lookup returns nothing new.
+   When the user asks about another project by name ("the shop project's design"), add
+   `--project <name>` (repeatable, at most five) to search that catalog project's knowledge
+   too, its project-only facts included because the user named it. `hive project list` shows
+   the names. An unknown or ambiguous name, or a user root without the project catalog (the
+   Markdown global Wiki off, or the Notion backend), returns `blocked` with the reason, never
+   an empty answer: ask which listed project is meant, or follow the result's next action.
 
    Hive derives current-project authority from the verified target-to-registry mapping. Never
    supply or accept a caller-asserted current collection identifier. Use `project:<id>` or

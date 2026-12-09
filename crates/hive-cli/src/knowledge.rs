@@ -4,6 +4,7 @@ pub(crate) mod semantic_graph;
 use remember::run_remember;
 mod host_memory;
 mod lifetime;
+mod named_project;
 mod optimize;
 mod optimize_apply;
 mod prompt_context;
@@ -89,8 +90,8 @@ USAGE:
     hive knowledge lint --target <dir> [--user-root <dir>] [--output json]
     hive knowledge delete --target <dir> --page-id <id> --reason <text> [--replacement <locator>] --timestamp <RFC3339> [--user-root <dir>] [--output json]
     hive knowledge suppress --target <dir> --fingerprint <sha256:...> --source-locator <locator> --reason <text> [--replacement <locator>] --timestamp <RFC3339> [--user-root <dir>] [--output json]
-    hive knowledge remember --user-root <dir> (--request <request.json>|--user-statement <normalized-fact> --claim-key <stable-key> [--kind project-profile|decision|convention|preference|workflow] [--subject <area/topic>]|--batch <facts.json>) [--review-after <YYYY-MM-DD>] [--expires-at <YYYY-MM-DD>] [--alias <a,b,c>] [--pin yes|no] [--rule-conflict replace|merge|keep-both|cancel[:<claim-key>][,...]] [--output json]
-    hive knowledge retrieve --user-root <dir> --target <current-dir> (--request <request.json>|--query <text> [--scope <scope>] [--top-k <1..100>] [--byte-budget <bytes>] [--expansions \"<term,term>\"]) [--mode fts|semantic] [--include-deprecated yes|no] [--authorization-id <id> --authorization-token <token> --capabilities <json> --usage <json>] [--output json]
+    hive knowledge remember --user-root <dir> (--scope global|project|both [--target <project-root>|--project <name>] (--request <request.json>|--user-statement <normalized-fact> --claim-key <stable-key> [--kind project-profile|decision|convention|preference|workflow] [--subject <area/topic>])|--batch <facts.json> [--target <project-root>]) [--review-after <YYYY-MM-DD>] [--expires-at <YYYY-MM-DD>] [--alias <a,b,c>] [--pin yes|no] [--rule-conflict replace|merge|keep-both|cancel[:<claim-key>][,...]] [--output json]
+    hive knowledge retrieve --user-root <dir> --target <current-dir> (--request <request.json>|--query <text> [--scope <scope>] [--top-k <1..100>] [--byte-budget <bytes>] [--expansions \"<term,term>\"]) [--project <name>]... [--mode fts|semantic] [--include-deprecated yes|no] [--authorization-id <id> --authorization-token <token> --capabilities <json> --usage <json>] [--output json]
     hive knowledge prompt-context --stdin-json
     hive knowledge rule-reminder --stdin-json
     hive knowledge optimize plan --user-root <dir> [--target <dir>] [--as-of <YYYY-MM-DD>] [--rules yes [--host-memory <dir>] [--current-version <x.y.z>]] [--output json]   (dates before the day before --as-of count as passed)
@@ -4586,6 +4587,20 @@ mod tests {
     use std::fs;
     use tempfile::TempDir;
 
+    /// The tests below predate the required scope (cross-project PR-B) and record global facts,
+    /// so a call that names no scope and no batch gets `--scope global` here. The scope tests
+    /// call `remember::run_remember` directly to see the blocked result.
+    fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
+        let mut arguments = arguments.to_vec();
+        if !arguments
+            .iter()
+            .any(|argument| argument == "--scope" || argument == "--batch")
+        {
+            arguments.extend(["--scope".to_owned(), "global".to_owned()]);
+        }
+        remember::run_remember(&arguments)
+    }
+
     #[test]
     fn transfer_rejects_source_roots_before_receipt_or_knowledge_access() {
         let root = tempfile::tempdir().expect("source fixture");
@@ -4806,6 +4821,16 @@ mod tests {
         fs::write(&path, serde_json::to_vec(&request).expect("remember JSON"))
             .expect("remember request");
         path
+    }
+
+    /// The `--scope` a strict request for a project collection takes (cross-project PR-B).
+    fn request_scope(visibility: RagVisibility) -> String {
+        if visibility == RagVisibility::Shared {
+            "both"
+        } else {
+            "project"
+        }
+        .to_owned()
     }
 
     fn write_collection_claim_request(
@@ -6284,6 +6309,8 @@ mod tests {
                 user.path().to_string_lossy().into_owned(),
                 "--request".to_owned(),
                 request.to_string_lossy().into_owned(),
+                "--scope".to_owned(),
+                request_scope(visibility),
                 "--output".to_owned(),
                 "json".to_owned(),
             ])
@@ -8146,7 +8173,9 @@ mod tests {
         ))
         .err()
         .expect("bad scope");
-        assert!(unknown.to_string().contains("user-root, project, or both"));
+        assert!(unknown
+            .to_string()
+            .contains("global (alias user-root), project, or both"));
         let batch = write_remember_batch(
             root,
             "one.json",
@@ -8167,7 +8196,14 @@ mod tests {
         assert_eq!(user_root_claim_files(root), Vec::<PathBuf>::new());
     }
 
+    /// Facts without a `scope` are global facts in these tests (see [`run_remember`]).
     fn write_remember_batch(root: &Path, name: &str, facts: &serde_json::Value) -> PathBuf {
+        let mut facts = facts.clone();
+        for fact in facts.as_array_mut().into_iter().flatten() {
+            if fact.get("scope").is_none() {
+                fact["scope"] = json!("global");
+            }
+        }
         let path = root.join(name);
         fs::write(
             &path,
@@ -9317,6 +9353,8 @@ mod tests {
             user.path().to_string_lossy().into_owned(),
             "--request".to_owned(),
             request.to_string_lossy().into_owned(),
+            "--scope".to_owned(),
+            "project".to_owned(),
             "--output".to_owned(),
             "json".to_owned(),
         ])
@@ -9644,6 +9682,8 @@ mod tests {
             user.path().to_string_lossy().into_owned(),
             "--request".to_owned(),
             request.to_string_lossy().into_owned(),
+            "--scope".to_owned(),
+            "project".to_owned(),
             "--output".to_owned(),
             "json".to_owned(),
         ])
@@ -9849,4 +9889,7 @@ mod tests {
         assert!(project.path().join(SHARED_INDEX_RELATIVE).is_file());
         assert_eq!(fs::read(sentinel).expect("external bytes"), b"outside");
     }
+
+    /// Required `--scope` and `--project` on remember and retrieve (cross-project PR-B).
+    mod scope_tests;
 }

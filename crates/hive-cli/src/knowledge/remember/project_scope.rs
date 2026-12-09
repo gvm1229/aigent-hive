@@ -1,10 +1,16 @@
-//! Where a simple remember stores a fact: global Hive knowledge, one project, or both.
+//! Where a remember stores a fact: global Hive knowledge, one project, or both.
 //!
-//! The simple remember paths (`--user-statement`, `--batch`) write to the user root by default.
-//! A fact that belongs to one project says so with `--scope project --target <project-root>`
-//! (or `"scope": "project"` per batch fact) and is stored in that project's knowledge
-//! collection, visible only there. `--scope both` stores it in the project collection with
-//! shared visibility, so every project and the user root can find it too.
+//! Every remember path (`--user-statement`, `--batch`, `--request`) must say where its facts
+//! go (`--scope global|project|both`, or `"scope"` per batch fact; `user-root` stays an alias
+//! of `global`). A write without a scope records nothing and returns `blocked` with
+//! `hive.knowledge-scope-required`, listing the facts that wait for a scope, so a stale caller
+//! learns the three choices and recovers in one retry instead of filling global knowledge.
+//!
+//! A fact that belongs to one project says so with `--scope project` and either `--target
+//! <project-root>` (the current project) or `--project <name>` (a catalog project, from any
+//! folder). It is stored in that project's knowledge collection, visible only there. `--scope
+//! both` stores it in the project collection with shared visibility, so every project and the
+//! user root can find it too.
 //!
 //! A consumer project (a folder with `.hive/`) that is not in the project registry yet is
 //! registered by the same first-record path `hive knowledge add` uses. Only where no project
@@ -13,8 +19,8 @@
 
 use super::super::{
     auto_register, derive_optional_current_collection_authority, ensure_rag_registry, json,
-    sha256_digest, KnowledgeEvidence, KnowledgeResult, Path, RagStore, RagVisibility,
-    RememberRequest, SharedTargetKind, Value, WikiError,
+    map_rag_error, plan_remember, sha256_digest, KnowledgeEvidence, KnowledgeResult, Path,
+    RagStore, RagVisibility, RememberRequest, SharedTargetKind, Value, WikiError,
 };
 use hive_core::TargetGuardError;
 
@@ -34,22 +40,109 @@ impl FactScope {
 
     const fn as_str(self) -> &'static str {
         match self {
-            Self::UserRoot => "user-root",
+            Self::UserRoot => "global",
             Self::Project => "project",
             Self::Both => "both",
         }
     }
 }
 
-/// Parse `--scope` or a batch fact's `scope`; absent means the user root.
-pub(super) fn parse_scope(value: Option<&str>) -> Result<FactScope, WikiError> {
+/// Parse `--scope` or a batch fact's `scope`; `None` means the caller gave no scope.
+pub(super) fn parse_scope(value: Option<&str>) -> Result<Option<FactScope>, WikiError> {
     match value {
-        None | Some("user-root") => Ok(FactScope::UserRoot),
-        Some("project") => Ok(FactScope::Project),
-        Some("both") => Ok(FactScope::Both),
+        None => Ok(None),
+        Some("global" | "user-root") => Ok(Some(FactScope::UserRoot)),
+        Some("project") => Ok(Some(FactScope::Project)),
+        Some("both") => Ok(Some(FactScope::Both)),
         Some(other) => Err(WikiError::InvalidInput(format!(
-            "scope must be user-root, project, or both; got {other}"
+            "scope must be global (alias user-root), project, or both; got {other}"
         ))),
+    }
+}
+
+/// A strict `--request` names its collection and visibility itself; `--scope` must agree.
+pub(super) fn check_request_scope(
+    request: &RememberRequest,
+    scope: FactScope,
+) -> Result<(), WikiError> {
+    let global = request.collection_id == hive_wiki::collection::USER_ROOT_COLLECTION_ID;
+    let agrees = match scope {
+        FactScope::UserRoot => global,
+        FactScope::Project => !global && request.visibility != RagVisibility::Shared,
+        FactScope::Both => !global && request.visibility == RagVisibility::Shared,
+    };
+    if agrees {
+        return Ok(());
+    }
+    Err(WikiError::InvalidInput(format!(
+        "--scope {} does not match the request (collection `{}`, {:?} visibility): global is the user-root collection, project a project collection that is not shared, both a shared project collection",
+        scope.as_str(),
+        request.collection_id,
+        request.visibility
+    )))
+}
+
+/// Shape and secret checks for a fact a blocked result echoes; nothing is written.
+pub(super) fn check_echo(request: &RememberRequest) -> Result<(), WikiError> {
+    let mut probe = request.clone();
+    // Explicit supersedes need the stored claims; the echo only needs the fact itself checked.
+    probe.supersedes.clear();
+    probe.expected_active_digest = None;
+    plan_remember(&[], &probe, 1).map_err(map_rag_error)?;
+    Ok(())
+}
+
+/// The notice group facts that wait for a scope are listed under.
+const NEEDS_SCOPE_GROUP: &str = "needs-scope";
+
+/// One fact that waits for a scope, as the result and the Apollon notice list it.
+pub(super) fn pending_fact(index: usize, request: &RememberRequest) -> Value {
+    json!({
+        "fact": index,
+        "claim_key": request.claim_key,
+        "kind": request.kind,
+        "subject": request.subject,
+        "normalized_fact": request.normalized_fact,
+        "scope": NEEDS_SCOPE_GROUP,
+        "disposition": "blocked",
+    })
+}
+
+/// The three choices, in the order the agent offers them after its recommendation.
+pub(super) const SCOPE_CHOICES: [(&str, &str); 3] = [
+    ("global", "global Hive knowledge: every project and folder can find it"),
+    ("project", "this project only: add --target <project-root> for the current project or --project <name> for a catalog project"),
+    ("both", "stored in the project (--target or --project as for project) and found globally too"),
+];
+
+/// Nothing was recorded: the write named no scope (cross-project PR-B).
+pub(super) fn scope_required_result(facts: &[Value]) -> KnowledgeResult {
+    let data = json!({
+        "recorded": false,
+        "facts": facts,
+        "choices": SCOPE_CHOICES
+            .iter()
+            .map(|(id, effect)| json!({"id": id, "effect": effect}))
+            .collect::<Vec<_>>(),
+    });
+    KnowledgeResult {
+        schema_version: 1,
+        action: "RememberKnowledge",
+        status: "blocked",
+        exit_code: 3,
+        code: "hive.knowledge-scope-required",
+        message: "every remember needs a scope, so nothing was recorded: --scope global (all projects), --scope project (this project only) or --scope both (the project, also found globally)".to_owned(),
+        changed_paths: Vec::new(),
+        evidence: vec![KnowledgeEvidence {
+            kind: "report",
+            locator: ".hive/knowledge".to_owned(),
+            digest: sha256_digest(data.to_string().as_bytes()),
+        }],
+        next_action: Some(
+            "unless the user already said where, recommend one scope and ask one choice question for the listed facts (global, project, both); then run the same command again with --scope global|project|both (a --batch file takes \"scope\" per fact); project and both also take --target <project-root> for the current project or --project <name> for a named catalog project; in an autonomous run, hold the save and list it in the final questions instead of choosing global"
+                .to_owned(),
+        ),
+        data: Some(data),
     }
 }
 
@@ -57,7 +150,7 @@ pub(super) fn parse_scope(value: Option<&str>) -> Result<FactScope, WikiError> {
 pub(super) fn project_target(target: Option<&str>) -> Result<&Path, WikiError> {
     target.map(Path::new).ok_or_else(|| {
         WikiError::InvalidInput(
-            "a project or both scoped fact requires --target <project-root>".to_owned(),
+            "a project or both scoped fact requires --target <project-root> (the current project) or --project <name> (a catalog project)".to_owned(),
         )
     })
 }
@@ -172,6 +265,20 @@ pub(super) fn blocked_fact(
     })
 }
 
+/// One fact whose `--project` (or batch `project`) found no single catalog project.
+pub(super) fn not_found_fact(index: usize, request: &RememberRequest, scope: FactScope) -> Value {
+    json!({
+        "fact": index,
+        "claim_key": request.claim_key,
+        "kind": request.kind,
+        "subject": request.subject,
+        "normalized_fact": request.normalized_fact,
+        "requested_scope": scope.as_str(),
+        "scope": super::super::named_project::NOT_FOUND_GROUP,
+        "disposition": "blocked",
+    })
+}
+
 /// Nothing was recorded: the listed facts have no project store at the target.
 pub(super) fn blocked_result(target: &Path, reason: NoStore, facts: &[Value]) -> KnowledgeResult {
     let (code, destination, message, next_action) = match reason {
@@ -179,13 +286,13 @@ pub(super) fn blocked_result(target: &Path, reason: NoStore, facts: &[Value]) ->
             "hive.knowledge-needs-directive",
             "directives",
             "a Hive source workspace keeps its project rules in its directives and has no project knowledge store, so nothing was recorded",
-            "add each listed fact as a rule in this repository's directives (AGENTS.md or .agents/directives) with the current work; record only user-wide facts with --scope user-root",
+            "add each listed fact as a rule in this repository's directives (AGENTS.md or .agents/directives) with the current work; record only user-wide facts with --scope global",
         ),
         NoStore::NoProject => (
             "hive.knowledge-no-project-store",
             "none",
             "the target has no Hive project (.hive/config/harness.toml), so there is no project knowledge store; nothing was recorded",
-            "set the folder up as a Hive project with `hive setup --scope project --target <project-root>` and record again, or record user-wide facts with --scope user-root",
+            "set the folder up as a Hive project with `hive setup --scope project --target <project-root>` and record again, or record user-wide facts with --scope global",
         ),
     };
     let data = json!({

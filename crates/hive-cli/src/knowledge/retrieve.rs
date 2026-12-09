@@ -7,9 +7,134 @@ use super::{
     CollectionResolution, FromStr, KnowledgeResult, Path, PathBuf, RagStore, RetrievalRequest,
     RetrievalScope, WikiError, SHARED_INDEX_RELATIVE, USER_ROOT_COLLECTION_ID,
 };
+use crate::project_catalog::NamedProject;
+use serde_json::{json, Value};
+
+/// Split the repeatable `--project <name>` options from the other retrieve options.
+fn take_projects(arguments: &[String]) -> Result<(Vec<String>, Vec<String>), WikiError> {
+    let mut rest = Vec::with_capacity(arguments.len());
+    let mut projects = Vec::new();
+    let mut index = 0;
+    while index < arguments.len() {
+        if arguments[index] == "--project" {
+            let name = arguments
+                .get(index + 1)
+                .filter(|name| !name.trim().is_empty())
+                .ok_or_else(|| WikiError::InvalidInput("missing value for --project".to_owned()))?;
+            if !projects.contains(name) {
+                projects.push(name.clone());
+            }
+            index += 2;
+        } else {
+            rest.push(arguments[index].clone());
+            index += 1;
+        }
+    }
+    if projects.len() > MAX_NAMED_PROJECTS {
+        return Err(WikiError::InvalidInput(format!(
+            "--project accepts at most {MAX_NAMED_PROJECTS} projects"
+        )));
+    }
+    Ok((rest, projects))
+}
+
+/// How many projects one retrieve may name, so one lookup stays bounded.
+const MAX_NAMED_PROJECTS: usize = 5;
+
+/// Put each named project's hits before the scope's own hits, then keep the merged list inside
+/// the request's `top_k` and `byte_budget`: the user asked for those projects by name, so the
+/// budget trims the ordinary results first. An explicitly named project includes its
+/// project-private knowledge, the same as `--scope collection:<id>`.
+fn add_named_projects(
+    result: &mut Value,
+    projects: &[NamedProject],
+    request: &RetrievalRequest,
+    retrieve: impl Fn(&RetrievalRequest) -> Result<Value, WikiError>,
+) -> Result<(), WikiError> {
+    let mut seen = BTreeSet::new();
+    let mut merged: Vec<(Option<usize>, Value)> = Vec::new();
+    let mut truncated = result["insufficient_budget"] == true;
+    for (index, project) in projects.iter().enumerate() {
+        let mut named = request.clone();
+        named.scope = RetrievalScope::Collection(project.collection_id.clone());
+        let found = retrieve(&named)?;
+        truncated |= found["insufficient_budget"] == true;
+        for hit in found["hits"].as_array().into_iter().flatten() {
+            if remember_chunk(&mut seen, hit) {
+                merged.push((Some(index), hit.clone()));
+            }
+        }
+    }
+    let own = result["hits"].take();
+    for hit in own.as_array().into_iter().flatten() {
+        if remember_chunk(&mut seen, hit) {
+            merged.push((None, hit.clone()));
+        }
+    }
+    let (kept, used, trimmed) = fit_budget(merged, request.top_k, request.byte_budget);
+    let summary = projects
+        .iter()
+        .enumerate()
+        .map(|(index, project)| {
+            let hits = kept.iter().filter(|(from, _)| *from == Some(index)).count();
+            json!({"name": project.name, "collection_id": project.collection_id, "hits": hits})
+        })
+        .collect::<Vec<_>>();
+    result["hits"] = Value::Array(kept.into_iter().map(|(_, hit)| hit).collect());
+    result["returned_bytes"] = json!(used);
+    result["insufficient_budget"] = json!(truncated || trimmed);
+    result["projects"] = Value::Array(summary);
+    Ok(())
+}
+
+/// Record a hit's chunk ID; false when the same chunk was already taken.
+fn remember_chunk(seen: &mut BTreeSet<String>, hit: &Value) -> bool {
+    hit["chunk_id"]
+        .as_str()
+        .is_none_or(|id| seen.insert(id.to_owned()))
+}
+
+/// Keep hits in order until `top_k` hits or `byte_budget` text bytes are used, cutting the last
+/// hit's text on a UTF-8 boundary the way the index does. Returns the kept hits, the bytes
+/// used, and whether anything was left out or cut.
+fn fit_budget<T>(
+    hits: Vec<(T, Value)>,
+    top_k: usize,
+    byte_budget: usize,
+) -> (Vec<(T, Value)>, usize, bool) {
+    let total = hits.len();
+    let mut kept = Vec::with_capacity(total.min(top_k));
+    let mut used = 0_usize;
+    for (tag, mut hit) in hits {
+        if kept.len() == top_k || used == byte_budget {
+            return (kept, used, true);
+        }
+        let text = hit["text"].as_str().unwrap_or_default();
+        let room = byte_budget - used;
+        if text.len() > room {
+            let mut end = room;
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            if end == 0 {
+                return (kept, used, true);
+            }
+            let cut = text[..end].to_owned();
+            used += cut.len();
+            hit["text"] = json!(cut);
+            kept.push((tag, hit));
+            return (kept, used, true);
+        }
+        used += text.len();
+        kept.push((tag, hit));
+    }
+    (kept, used, false)
+}
 
 #[allow(clippy::too_many_lines)]
 pub(super) fn run_retrieve(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
+    let (arguments, project_names) = take_projects(arguments)?;
+    let arguments = arguments.as_slice();
     let options = parse_options(
         arguments,
         &[
@@ -47,6 +172,21 @@ pub(super) fn run_retrieve(arguments: &[String]) -> Result<KnowledgeResult, Wiki
     let user_root = PathBuf::from(required(&options, "--user-root")?);
     let target = PathBuf::from(required(&options, "--target")?);
     let mut request = parse_retrieval_request(&options, RetrievalScope::Auto)?;
+    // Named projects resolve through the catalog first: without a catalog (Wiki off, Notion)
+    // or with a name that finds no single project, the result is blocked, never empty.
+    let mut projects = Vec::with_capacity(project_names.len());
+    for name in &project_names {
+        match super::named_project::resolve(&user_root, name)? {
+            Ok(project) => projects.push(project),
+            Err(blocked) => {
+                return Ok(super::named_project::blocked_result(
+                    super::named_project::Asker::Retrieve,
+                    &blocked,
+                    &[],
+                ));
+            }
+        }
+    }
     require_shared_wiki_enabled(&user_root)?;
     let store = RagStore::open(&user_root)?;
     let registry = store.load_registry()?;
@@ -93,12 +233,18 @@ pub(super) fn run_retrieve(arguments: &[String]) -> Result<KnowledgeResult, Wiki
         request.confidential_collection_id = Some(consumption.collection_id);
         changed_paths.push(consumption.changed_path);
     }
-    let mut result = if mode == "semantic" {
-        vector::retrieve(&user_root, &store, &request)?
-    } else {
-        serde_json::to_value(store.checked_retrieve(&request)?)
-            .map_err(|error| WikiError::Io(error.to_string()))?
+    let run = |request: &RetrievalRequest| -> Result<Value, WikiError> {
+        if mode == "semantic" {
+            vector::retrieve(&user_root, &store, request)
+        } else {
+            serde_json::to_value(store.checked_retrieve(request)?)
+                .map_err(|error| WikiError::Io(error.to_string()))
+        }
     };
+    let mut result = run(&request)?;
+    if !projects.is_empty() {
+        add_named_projects(&mut result, &projects, &request, run)?;
+    }
     // OV170-076 S7: ended temporary instructions never return; review-due facts are marked.
     super::lifetime::apply_to_hits(&user_root, &mut result, false);
     // OV170-076 S10: a replaced or same-subject deprecated memory goes with its hit as one line.

@@ -429,6 +429,18 @@ fn blocked_project_facts_keep_the_apollon_notice_in_human_output() {
             "프로젝트 저장소 없음 (기록 안 함)",
             "No project store (not recorded)",
         ),
+        (
+            "hive.knowledge-scope-required",
+            "needs-scope",
+            "저장 범위 선택 필요 (기록 안 함)",
+            "Needs a scope choice (not recorded)",
+        ),
+        (
+            "hive.knowledge-project-unknown",
+            "project-not-found",
+            "프로젝트를 찾지 못함 (기록 안 함)",
+            "Project not found (not recorded)",
+        ),
     ] {
         let mut value = json!({"schema_version":1,"action":"RememberKnowledge","status":"blocked",
             "exit_code":3,"code":code,"message":"nothing was recorded","changed_paths":[],

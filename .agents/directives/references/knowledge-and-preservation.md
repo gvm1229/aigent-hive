@@ -18,8 +18,8 @@ Chat history, runtime scratch state, issue drafts, and SQLite are not durable pr
 
 - On a Wiki-enabled turn, classify explicit reusable user facts, preferences, workflows,
   corrections, conventions, and verified outcomes. Use one bounded `hive knowledge remember`
-  request with an explicit `user-root|current-project|named-project` scope. Identical truth is a
-  no-op; ambiguous scope fails closed.
+  request with an explicit `--scope global|project|both`. Identical truth is a no-op; ambiguous
+  scope fails closed.
 - Recording is off by default. Record a fact only when it helps a later task, the repository,
   documents and instructions do not already say it, and it is not a one-time instruction or an
   opinion about one item. Check stored facts on the same subject first. A changed fact is recorded

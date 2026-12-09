@@ -12,3 +12,4 @@ Live setup/render test는 `tests/work/`의 disposable directory에서 실행.
 - `usage/`: native·fallback usage sensor fixture
 - `release/`: migration·platform signer·versioned release fixture
 - `native-orchestration/`: host capability fixture
+- `managed-blocks/`: 공개 실행 파일이 쓴 Hive 사용자 지침 블록과 앞뒤 사용자 글
