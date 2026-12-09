@@ -372,10 +372,6 @@ fn unverified_report(root: &Path, digest: &str) -> Value {
             "hive usage monitor enable --user-root '{quoted}' --confirm {digest} --confirm-session-interruption --output json")})
 }
 
-fn inspect_task_timed_out(failure: &crate::run::AdapterError) -> bool {
-    failure.message().ends_with("timed out during inspect-task")
-}
-
 /// Copies an unverified monitor report into the finished setup result.
 pub(super) fn report_unverified(result: &mut crate::ActionResult, report: Option<Value>) {
     let Some(report) = report else {
@@ -406,7 +402,7 @@ fn finish_using(
     }
     let result = match activate(&approved.native_preview) {
         Ok(result) => result,
-        Err(failure) if inspect_task_timed_out(&failure) => {
+        Err(failure) if crate::usage_monitor::is_inspect_task_timeout(&failure) => {
             return Ok(Some(unverified_report(root, &approved.native_preview)));
         }
         Err(failure) => return Err(SetupError::Verification(failure.message().into())),
@@ -548,12 +544,9 @@ mod tests {
         let saved = progress.answers.clone();
         let answers = serde_json::to_vec(&saved).unwrap();
         let digest = progress.monitor_start.clone().unwrap().native_preview;
-        for message in [
-            "Windows monitor adapter timed out during inspect-task",
-            "adapter output timed out during inspect-task",
-        ] {
+        {
             let report = finish_using(Path::new("user-root"), &answers, &progress, |_| {
-                Err(crate::run::AdapterError::Safety(message.into()))
+                Err(crate::usage_monitor::adapter_timeout("inspect-task"))
             })
             .expect("a timed-out task check never fails setup verification")
             .expect("a timed-out task check is reported");
@@ -588,14 +581,20 @@ mod tests {
                 digest
             );
         }
-        for message in [
-            "Windows monitor adapter failed during inspect-task",
-            "Windows monitor adapter timed out during register",
+        let timeout_text = crate::usage_monitor::adapter_timeout("inspect-task")
+            .message()
+            .to_owned();
+        for failure in [
+            crate::usage_monitor::adapter_timeout("register"),
+            crate::run::AdapterError::Safety(
+                "Windows monitor adapter failed during inspect-task".into(),
+            ),
+            crate::run::AdapterError::Verification(timeout_text),
         ] {
             assert!(matches!(
-                finish_using(Path::new("user-root"), &answers, &progress, |_| {
-                    Err(crate::run::AdapterError::Safety(message.into()))
-                }),
+                finish_using(Path::new("user-root"), &answers, &progress, |_| Err(
+                    failure
+                )),
                 Err(SetupError::Verification(_))
             ));
         }

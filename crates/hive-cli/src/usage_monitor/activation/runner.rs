@@ -540,16 +540,14 @@ pub(super) mod tests {
                 if request["operation"] == "inspect-task" {
                     seen.set(seen.get() + 1);
                     if seen.get() == timed_out_call {
-                        return Err(error(
-                            "Windows monitor adapter timed out during inspect-task",
-                        ));
+                        return Err(crate::usage_monitor::adapter_timeout("inspect-task"));
                     }
                 }
                 scheduler.call(request, limit)
             };
             let failure = run_with(&root, &approval, call, |a, b| scheduler.ready(a, b))
                 .expect_err("a timed-out task check is never verified");
-            assert!(failure.message().ends_with("timed out during inspect-task"));
+            assert!(crate::usage_monitor::is_inspect_task_timeout(&failure));
             let resumed = run_with(&root, &approval, call, |a, b| scheduler.ready(a, b)).unwrap();
             assert_eq!(resumed["activation"], "verified");
             assert_eq!(*scheduler.effects.borrow(), ["register", "start"]);
