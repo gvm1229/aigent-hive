@@ -99,6 +99,7 @@ class StaticUpgradeContract(unittest.TestCase):
         check = load_script("check-state-registry.py")
         self.assertEqual(check.missing_cleanup(ROOT), [])
         self.assertEqual(check.uncovered_staging(ROOT), [])
+        self.assertEqual(check.missing_target(ROOT), [])
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             registry = root / check.REGISTRY
@@ -107,8 +108,12 @@ class StaticUpgradeContract(unittest.TestCase):
                 "pub const STATE_REGISTRY: &[StateEntry] = &[\n"
                 '    user(".hive/a.json", Field, Keep, "a"),\n'
                 '    derived(".hive/b/", StartEmpty, RetainDays(7), "b"),\n'
-                '    derived(".hive/c/", StartEmpty, "c"),\n];\n'
+                '    derived(".hive/c/", StartEmpty, "c"),\n'
+                '    derived(".hive/d/", Recompute, Orphaned, "d"),\n'
+                '    derived(".hive/e/", Recompute, Orphaned, "e"),\n];\n'
                 "pub const CLEANUP_TARGETS: &[CleanupTarget] = &[\n"
+                '    target(Base::HiveRoot, ".hive/b", "", RetainDays(7), "b"),\n'
+                '    target(Base::HiveRoot, ".hive/d", "", Orphaned, "d"),\n'
                 '    target(Base::InstallPrefix, "bin", ".hive-install-", StaleUnlocked, "x"),\n];\n',
                 encoding="utf-8",
             )
@@ -120,6 +125,7 @@ class StaticUpgradeContract(unittest.TestCase):
                 encoding="utf-8",
             )
             self.assertEqual(check.missing_cleanup(root), [".hive/c/"])
+            self.assertEqual(check.missing_target(root), [".hive/e/"])
             self.assertEqual(
                 check.uncovered_staging(root),
                 [{"file": "scripts/install.ps1", "name": ".new-staging-"}],

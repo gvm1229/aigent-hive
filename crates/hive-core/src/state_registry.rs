@@ -62,6 +62,9 @@ pub enum Cleanup {
     StaleUnlocked,
     /// Each item is removed once older than this many days.
     RetainDays(u16),
+    /// Each item is removed once the record it was built from is gone: a project card whose
+    /// collection is no longer in the project catalog (`.hive/config/collections.yml`).
+    Orphaned,
 }
 
 /// Age after which a finished, unlocked temporary item counts as left over.
@@ -116,7 +119,7 @@ const fn derived(
     }
 }
 
-use Cleanup::{Keep, OnSuccess, RetainDays, StaleUnlocked};
+use Cleanup::{Keep, OnSuccess, Orphaned, RetainDays, StaleUnlocked};
 use Rebuild::{Recompute, StartEmpty};
 use Schema::{Field, PerRecord, Unversioned};
 
@@ -361,11 +364,12 @@ pub const STATE_REGISTRY: &[StateEntry] = &[
         "monitor stop record",
     ),
     derived(".hive/index/", Recompute, Keep, "knowledge index"),
-    // One card per catalog project; the catalog refresh removes cards of removed projects.
+    // One card per catalog project. Hades removes the card of a project that left the catalog;
+    // the catalog refresh drops it as well.
     derived(
         ".hive/index/project-cards/",
         Recompute,
-        Keep,
+        Orphaned,
         "project cards",
     ),
     derived(".hive/install/", Recompute, Keep, "install record"),
@@ -601,6 +605,14 @@ pub const CLEANUP_TARGETS: &[CleanupTarget] = &[
         "",
         RetainDays(30),
         "older first-run marker",
+    ),
+    // A project card (`<collection_id>.json`) whose collection left the catalog.
+    target(
+        Base::HiveRoot,
+        ".hive/index/project-cards",
+        "",
+        Orphaned,
+        "orphaned project card",
     ),
     // Team-execution lane worktrees: a clean one is removed once its branch is merged into the
     // base branch, once its folder is gone, or once its last commit is older than this many

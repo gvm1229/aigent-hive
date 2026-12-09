@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fail when a `.hive/` path constant in product code is missing from the state registry,
-when an entry declares no cleanup rule, or when an installer staging name has no cleanup target.
+when an entry declares no cleanup rule or a removal rule that no cleanup target runs, or
+when an installer staging name has no cleanup target.
 
 Upgrade contract U4 (OV170-088): every Hive state file is classified once, as user data or
 derived state, in crates/hive-core/src/state_registry.rs. This check reads the registry
@@ -23,9 +24,13 @@ USER_ENTRY = re.compile(r'\buser\(\s*"([^"]+)"\s*,\s*([A-Za-z_][A-Za-z0-9_:]*)?'
 SCHEMAS = {"Field", "PerRecord", "Unversioned"}
 CONSTANT = re.compile(r'const\s+([A-Z][A-Z0-9_]*)\s*:\s*&(?:\'static\s+)?str\s*=\s*"(\.hive/[^"]*)"')
 # Self-cleanup: every entry declares when Hive removes it, and every staging name the installers
-# create outside `.hive/` has a cleanup target.
+# create outside `.hive/` has a cleanup target. `Orphaned` is removed by the Hades sweep once the
+# record it was built from is gone (a project card whose collection left the catalog).
 CLEANUP_ARG = re.compile(r'\b(?:user|derived)\(\s*"([^"]+)"\s*,\s*\w+\s*,\s*([A-Za-z]+(?:\(\d+\))?)\s*,')
-CLEANUP_RULE = re.compile(r"Keep|OnSuccess|StaleUnlocked|RetainDays\(\d+\)")
+CLEANUP_RULE = re.compile(r"Keep|OnSuccess|StaleUnlocked|RetainDays\(\d+\)|Orphaned")
+HIVE_TARGET = re.compile(
+    r'\btarget\(\s*Base::HiveRoot\s*,\s*"([^"]*)"\s*,\s*"[^"]*"\s*,\s*([A-Za-z]+(?:\(\d+\))?)\s*,'
+)
 TARGET = re.compile(r'\btarget\(\s*Base::\w+\s*,\s*(?:"[^"]*"|[A-Z_]+)\s*,\s*"([^"]*)"')
 INSTALLERS = (Path("scripts/install.ps1"), Path("scripts/install.cmd"))
 STAGED = re.compile(r"""['"](\.?[A-Za-z][A-Za-z0-9.-]*-)['"]\s*\+\s*\[Guid\]|%TEMP%\\([A-Za-z][A-Za-z0-9-]*-)%RANDOM%""")
@@ -55,6 +60,18 @@ def missing_cleanup(root: Path) -> list[str]:
     return [
         path for path, _ in registry_entries(root)
         if not CLEANUP_RULE.fullmatch(declared.get(path, ""))
+    ]
+
+
+def missing_target(root: Path) -> list[str]:
+    """Folder entries with an automatic removal rule but no cleanup target the Hades sweep runs."""
+    text = (root / REGISTRY).read_text(encoding="utf-8")
+    body = text.split("pub const STATE_REGISTRY", 1)[1].split("];", 1)[0]
+    targets = text.split("pub const CLEANUP_TARGETS", 1)[-1].split("];", 1)[0]
+    swept = {(folder, rule) for folder, rule in HIVE_TARGET.findall(targets)}
+    return [
+        path for path, rule in CLEANUP_ARG.findall(body)
+        if path.endswith("/") and rule != "Keep" and (path.rstrip("/"), rule) not in swept
     ]
 
 
@@ -106,12 +123,14 @@ def main() -> int:
     missing = [item for item in found if not covered(item["path"], entries)]
     unversioned = missing_schema(args.root)
     no_cleanup = missing_cleanup(args.root)
+    no_target = missing_target(args.root)
     staging = uncovered_staging(args.root)
-    invalid = bool(missing or unversioned or no_cleanup or staging)
+    invalid = bool(missing or unversioned or no_cleanup or no_target or staging)
     print(json.dumps({
         "status": "invalid" if invalid else "valid",
         "missing_schema": unversioned,
         "missing_cleanup": no_cleanup,
+        "missing_target": no_target,
         "uncovered_staging": staging,
         "entries": len(entries),
         "constants": len(found),

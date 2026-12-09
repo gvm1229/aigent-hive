@@ -192,6 +192,17 @@ pub(crate) fn refresh(user_root: &Path, input: &CardInput<'_>) -> Result<CardOut
     })
 }
 
+/// The collection id of a card file name Hive writes (`collection-<64 hex>.json`), or `None`
+/// for any other name, which Hive never removes.
+pub(crate) fn card_collection_id(name: &str) -> Option<&str> {
+    let id = name.strip_suffix(".json")?;
+    id.strip_prefix("collection-")
+        .is_some_and(|digest| {
+            digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
+        .then_some(id)
+}
+
 /// Remove cards whose collection is no longer in the catalog. Returns the removed paths.
 pub(crate) fn remove_orphans(user_root: &Path, known: &BTreeSet<String>) -> Vec<String> {
     let Ok(entries) = fs::read_dir(user_root.join(CARDS_RELATIVE)) else {
@@ -200,14 +211,11 @@ pub(crate) fn remove_orphans(user_root: &Path, known: &BTreeSet<String>) -> Vec<
     let mut removed = Vec::new();
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let Some(id) = name.strip_suffix(".json") else {
+        let Some(id) = card_collection_id(&name) else {
             continue;
         };
-        let derived = id.strip_prefix("collection-").is_some_and(|digest| {
-            digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
-        });
         let is_file = entry.file_type().is_ok_and(|kind| kind.is_file());
-        if derived && is_file && !known.contains(id) && fs::remove_file(entry.path()).is_ok() {
+        if is_file && !known.contains(id) && fs::remove_file(entry.path()).is_ok() {
             removed.push(card_relative(id));
         }
     }
