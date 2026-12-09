@@ -5,7 +5,8 @@
 //! the query, and prints the hits as `hookSpecificOutput.additionalContext`. It never blocks the
 //! prompt: every failure, a disabled Wiki, an empty prompt, or zero hits prints nothing and
 //! exits 0. The only write is the retrieval count and day of each injected claim (OV170-076
-//! S11, decision 9); the prompt itself is never persisted. It never classifies or
+//! S11, decision 9), plus, only with `HIVE_PROMPT_CONTEXT_DEBUG=1`, one line about the session
+//! folder in the system temp folder; the prompt itself is never persisted. It never classifies or
 //! rewrites the prompt and never activates a Skill. `HIVE_KNOWLEDGE_PROMPT_CONTEXT=off` turns it off.
 
 use super::{
@@ -13,7 +14,7 @@ use super::{
     RetrievalRequest, RetrievalScope,
 };
 use std::fmt::Write as _;
-use std::io::Read;
+use std::io::{Read, Write as _};
 use std::process::ExitCode;
 
 const MAX_STDIN_BYTES: u64 = 1024 * 1024;
@@ -28,6 +29,25 @@ const MAX_GROUP_COMPANIONS: usize = 3;
 pub(super) const HOOK_EVENT: &str = "UserPromptSubmit";
 /// Environment switch that turns the hook off.
 const OFF_SWITCH: &str = "HIVE_KNOWLEDGE_PROMPT_CONTEXT";
+/// Opt-in switch that appends one JSON line per hook run to the debug log below.
+const DEBUG_SWITCH: &str = "HIVE_PROMPT_CONTEXT_DEBUG";
+/// Debug log file under the system temp folder, never under the Hive user root.
+const DEBUG_LOG_FILE: &str = "hive-prompt-context-debug.jsonl";
+
+mod current_project;
+
+/// What the hook resolved about the session folder, kept for diagnostics only.
+#[derive(Debug, Default)]
+pub(super) struct PromptContextTrace {
+    /// The `cwd` exactly as the host sent it.
+    pub(super) raw_cwd: Option<String>,
+    /// The resolved session folders and the catalog projects that contain them.
+    pub(super) current: Option<current_project::CurrentProjects>,
+    /// Why the current project could not be resolved; the pointer line is then withheld.
+    pub(super) pointer_error: Option<String>,
+    /// Why the retrieval scope fell back to user-root and shared knowledge.
+    pub(super) scope_note: Option<String>,
+}
 /// Most other catalog projects one pointer line names (cross-project PR-C).
 const MAX_POINTER_PROJECTS: usize = 3;
 
@@ -58,24 +78,54 @@ pub(super) fn run_prompt_context(arguments: &[String]) -> ExitCode {
 
 /// Return the hook output JSON, or `None` when nothing should be injected.
 pub(super) fn prompt_context(input: &str, user_root: &Path) -> Option<String> {
+    let mut trace = PromptContextTrace::default();
+    let output = prompt_context_traced(input, user_root, &mut trace);
+    record_trace(&trace);
+    output
+}
+
+/// [`prompt_context`] that also reports what it resolved about the session folder.
+pub(super) fn prompt_context_traced(
+    input: &str,
+    user_root: &Path,
+    trace: &mut PromptContextTrace,
+) -> Option<String> {
     let event: serde_json::Value = serde_json::from_str(input).ok()?;
+    trace.raw_cwd = event["cwd"].as_str().map(str::to_owned);
     let query = bounded_query(event["prompt"].as_str()?)?;
     require_shared_wiki_enabled(user_root).ok()?;
     let store = RagStore::open(user_root).ok()?;
     let registry = store.load_registry().ok()?;
     // An unregistered or source-workspace folder falls back to user-root and shared knowledge.
-    let current_collection_id = event["cwd"]
-        .as_str()
-        .and_then(|cwd| {
-            derive_optional_current_collection_authority(&registry, Path::new(cwd)).ok()
-        })
-        .and_then(|(_, collection)| collection);
-    let pointer = project_pointer(
-        user_root,
-        &registry,
-        &query,
-        current_collection_id.as_deref(),
-    );
+    let current_collection_id =
+        trace.raw_cwd.as_deref().and_then(
+            |cwd| match derive_optional_current_collection_authority(
+                &registry,
+                &current_project::host_path(cwd),
+            ) {
+                Ok((_, collection)) => collection,
+                Err(error) => {
+                    trace.scope_note = Some(error.to_string());
+                    None
+                }
+            },
+        );
+    // The pointer never names the session's own project. When that project cannot be
+    // resolved, the pointer is withheld instead of guessing.
+    let pointer = match current_project::current_projects(&registry, trace.raw_cwd.as_deref()) {
+        Ok(mut current) => {
+            current.collection_ids.extend(current_collection_id.clone());
+            current.collection_ids.sort();
+            current.collection_ids.dedup();
+            let line = project_pointer(user_root, &registry, &query, &current.collection_ids);
+            trace.current = Some(current);
+            line
+        }
+        Err(error) => {
+            trace.pointer_error = Some(error);
+            None
+        }
+    };
     let request = RetrievalRequest {
         scope: RetrievalScope::Auto,
         current_collection_id,
@@ -134,6 +184,46 @@ pub(super) fn prompt_context(input: &str, user_root: &Path) -> Option<String> {
     Some(hook_output(&text))
 }
 
+/// Report a withheld pointer on stderr (shown in the host's hook diagnostics) and, when
+/// `HIVE_PROMPT_CONTEXT_DEBUG` is on, append the raw and resolved folder to the temp-folder
+/// debug log. The prompt is never written.
+fn record_trace(trace: &PromptContextTrace) {
+    if let Some(error) = &trace.pointer_error {
+        eprintln!("hive knowledge prompt-context: catalog pointer withheld: {error}");
+    }
+    if !switched_on(std::env::var(DEBUG_SWITCH).ok().as_deref()) {
+        return;
+    }
+    let line = serde_json::json!({
+        "at": std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs()),
+        "raw_cwd": trace.raw_cwd,
+        "resolved_roots": trace.current.as_ref().map(|current| {
+            current
+                .roots
+                .iter()
+                .map(|root| root.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        }),
+        "current_collection_ids": trace.current.as_ref().map(|current| &current.collection_ids),
+        "pointer_error": trace.pointer_error,
+        "scope_note": trace.scope_note,
+    });
+    let path = std::env::temp_dir().join(DEBUG_LOG_FILE);
+    let written = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .and_then(|mut file| writeln!(file, "{line}"));
+    if let Err(error) = written {
+        eprintln!(
+            "hive knowledge prompt-context: cannot write {}: {error}",
+            path.display()
+        );
+    }
+}
+
 fn hook_output(text: &str) -> String {
     serde_json::json!({
         "hookSpecificOutput": {
@@ -152,7 +242,7 @@ fn project_pointer(
     user_root: &Path,
     registry: &hive_wiki::collection::CollectionRegistry,
     prompt: &str,
-    current: Option<&str>,
+    current: &[String],
 ) -> Option<String> {
     if !crate::project_catalog::catalog_ready(user_root) {
         return None;
@@ -160,7 +250,7 @@ fn project_pointer(
     let projects = crate::project_catalog::prompt_projects(registry);
     let names = hive_wiki::optimize::mentioned_projects(prompt, &projects)
         .into_iter()
-        .filter(|(project, _)| Some(project.collection_id.as_str()) != current)
+        .filter(|(project, _)| !current.contains(&project.collection_id))
         .map(|(_, name)| name)
         .take(MAX_POINTER_PROJECTS)
         .collect::<Vec<_>>();
@@ -195,6 +285,14 @@ fn pointer_line(names: &[&str]) -> Option<String> {
 fn switched_off(value: Option<&str>) -> bool {
     value.is_some_and(|value| {
         ["off", "0", "false", "no"]
+            .iter()
+            .any(|word| value.trim().eq_ignore_ascii_case(word))
+    })
+}
+
+fn switched_on(value: Option<&str>) -> bool {
+    value.is_some_and(|value| {
+        ["on", "1", "true", "yes"]
             .iter()
             .any(|word| value.trim().eq_ignore_ascii_case(word))
     })

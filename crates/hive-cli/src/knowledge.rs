@@ -9896,4 +9896,7 @@ mod tests {
 
     /// Rehome, the hook pointer line and project rot links (cross-project PR-C).
     mod rehome_tests;
+
+    /// The hook pointer never names the session's own project.
+    mod pointer_tests;
 }
