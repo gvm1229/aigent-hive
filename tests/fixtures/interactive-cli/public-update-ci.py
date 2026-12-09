@@ -40,6 +40,26 @@ def expected_usage_guard(installed):
     return guard
 
 
+def assert_project_converted(before, after, done_marker):
+    """The update moves the registered project to the current structure (upgrade contract U2,
+    docs/architecture/upgrade-contract.md): `.hive/project.toml` and `project.lock` appear, old
+    `.hive/config/` structure files go, Hive projections (`.agents/`, the Hive block of the host
+    entry files) are refreshed, and the old bytes are kept in the project's own backup first.
+    Nothing else in the folder changes."""
+    assert ".hive/project.toml" in after and ".hive/project.lock" in after, "update left the old project structure"
+    changed = {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
+    backups = {path for path in changed if path.startswith(".hive/backups/project-upgrade/")}
+    removed = before.keys() - after.keys()
+    assert all(path.startswith((".hive/config/", ".agents/")) for path in removed), sorted(removed)
+    entry_files = {"AGENTS.md", "CLAUDE.md", "GEMINI.md"}
+    outside = sorted(path for path in changed - backups
+                     if not path.startswith((".hive/", ".agents/")) and path not in entry_files)
+    assert not outside, outside
+    assert backups and all(path in after for path in backups), "conversion did not back up the old structure"
+    marker = json.loads(done_marker.read_text(encoding="utf-8"))
+    assert marker["projects_migrated"] == 1, marker
+
+
 def public_image_hash(platform_name, version):
     with urllib.request.urlopen(f"https://registry.npmjs.org/@aigent-hive/{platform_name}/{version}", timeout=30) as response:
         metadata = json.load(response)
@@ -294,7 +314,11 @@ runpy.run_path(STUB,run_name='__main__')
         if migrating and not args.redirected:
             progress = yaml.safe_load((user / ".hive/config/setup-progress/user.yml").read_text(encoding="utf-8"))
             assert progress["phase"] == "complete"
-        assert {p.relative_to(project).as_posix(): sha(p) for p in project.rglob("*") if p.is_file()} == project_before
+        # U2: the update itself converts the registered project; later steps must not touch it.
+        project_after = {p.relative_to(project).as_posix(): sha(p) for p in project.rglob("*") if p.is_file()}
+        assert_project_converted(project_before, project_after, user / ".hive/migrations" / f"{product}.done")
+        details["project_converted_by_update"] = True
+        project_before = project_after
         for path, data in sentinels.items():
             assert path.read_bytes() == data
         details["runtime_preserved_through_update"] = True
@@ -351,7 +375,7 @@ runpy.run_path(STUB,run_name='__main__')
         assert {p.relative_to(project).as_posix(): sha(p) for p in project.rglob("*") if p.is_file()} == project_before
         assert not (user / ".hive/runtime/usage-monitor/config.json").exists()
         details["preserved_sha256"] = {p.relative_to(work).as_posix(): hashlib.sha256(data).hexdigest() for p, data in sentinels.items()}
-        details["project_tree_unchanged"] = True
+        details["project_tree_unchanged_after_update"] = True
         code = 0
     except Exception as error:
         details["error"] = str(error)[:5000]

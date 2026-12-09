@@ -46,6 +46,38 @@ class PublicTestAcceptanceContract(unittest.TestCase):
             self.assertIn("requires an isolated hosted OS", result.stderr)
             self.assertFalse(fixture.exists())
 
+    def test_public_update_expects_the_registered_project_converted_by_the_update(self) -> None:
+        """0.17.0-test.15 run 48335039752: U2 converts the project inside `hive update`, so the
+        acceptance must check the conversion instead of an unchanged project tree."""
+        import tempfile
+        spec = importlib.util.spec_from_file_location(
+            "public_update_ci", ROOT / "tests/fixtures/interactive-cli/public-update-ci.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        check = module.assert_project_converted
+        before = {"AGENTS.md": "a", "README.md": "r", ".hive/config/harness.toml": "h",
+                  ".hive/config/project-base.json": "b", ".hive/team/roles/user-note.md": "n",
+                  ".agents/skills/run-resume/SKILL.md": "s"}
+        after = {"AGENTS.md": "a2", "README.md": "r", ".hive/config/harness.toml": "h2",
+                 ".hive/team/roles/user-note.md": "n", ".hive/project.toml": "t", ".hive/project.lock": "l",
+                 ".agents/skills/run/SKILL.md": "s2", ".hive/backups/project-upgrade/u-1/files/0001.bin": "b"}
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "0.17.0.done"
+            marker.write_text(json.dumps({"schema_version": 1, "version": "0.17.0", "projects_migrated": 1}))
+            check(before, after, marker)
+            failures = {
+                "unchanged old structure": (before, dict(before)),
+                "user file changed": (before, {**after, "README.md": "edited"}),
+                "user file removed": (before, {k: v for k, v in after.items() if k != "README.md"}),
+                "no backup": (before, {k: v for k, v in after.items() if ".hive/backups/" not in k}),
+            }
+            for name, (old, new) in failures.items():
+                with self.subTest(name), self.assertRaises(AssertionError):
+                    check(old, new, marker)
+            marker.write_text(json.dumps({"schema_version": 1, "version": "0.17.0", "projects_migrated": 0}))
+            with self.assertRaises(AssertionError):
+                check(before, after, marker)
+
     def test_promotion_artifact_command_accepts_reruns_but_requires_exact_live_set(self) -> None:
         text = CANDIDATE_WORKFLOW.read_text(encoding="utf-8")
         command = re.search(r"artifact_names=\$\(python3 -c '([^']+)'", text)
