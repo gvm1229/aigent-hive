@@ -7,7 +7,7 @@ counterpart: ../ko/project-scoped-remember.md
 title: "Project-scoped remember"
 summary: "Where `remember --scope project|both` stores a fact, and when nothing is recorded."
 tags: [knowledge, notice, policy]
-aliases: ["remember --scope", "project fact storage"]
+aliases: ["project fact storage", "remember --scope"]
 sources:
   - "repo:crates/hive-cli/src/knowledge/remember.rs#sha256:447fce056d4928462cef37e51b9a24504f155594833c27b5519b8aad7e4ed78f"
   - "repo:crates/hive-cli/src/knowledge/remember/project_scope.rs#sha256:8c3bdbcc35d6a681dc7942e4a321e7fde882c2d46c512b242c7b149a6ba84716"
