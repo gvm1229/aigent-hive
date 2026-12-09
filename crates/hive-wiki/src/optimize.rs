@@ -7,9 +7,10 @@
 //! judgment is needed (an exact duplicate or an ended temporary instruction); everything else
 //! is `review`.
 
-use crate::rag::{AssertionStatus, CanonicalClaim};
+use crate::rag::{AssertionStatus, CanonicalClaim, RagVisibility};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 
 /// Word overlap, per mille, a same-subject pair needs to be a contradiction candidate.
 pub const SAME_SUBJECT_OVERLAP_PERMILLE: u16 = 150;
@@ -61,6 +62,77 @@ pub struct PlanContext {
     pub last_used: BTreeMap<String, String>,
     /// Claims not retrieved since before this day are reconfirmation candidates (S11).
     pub unused_before: Option<String>,
+    /// The project catalog, for rehome proposals and project rot links (cross-project PR-C).
+    pub catalog: CatalogView,
+}
+
+/// One catalog project as the plan sees it (cross-project PR-C).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CatalogProject {
+    /// Collection id of the project's knowledge.
+    pub collection_id: String,
+    /// Shown name: the first alias, or the folder name.
+    pub name: String,
+    /// Names a fact or prompt may mention: aliases, the shown name and folder names.
+    pub names: Vec<String>,
+    /// No recorded folder of the project exists any more.
+    pub folder_missing: bool,
+    /// Evidence files the stored project card lists that are gone from the folder.
+    pub missing_sources: Vec<String>,
+}
+
+/// What the plan knows about the project catalog (cross-project PR-C).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum CatalogView {
+    /// Not looked at: no project findings at all.
+    #[default]
+    NotChecked,
+    /// There is no catalog; the reason is reported and findings that need a project are skipped.
+    Unavailable(String),
+    /// The catalog projects, and every other collection the registry knows (user root, imports).
+    Known {
+        /// Catalog projects.
+        projects: Vec<CatalogProject>,
+        /// Registry collections that are not catalog projects.
+        other_collections: BTreeSet<String>,
+    },
+}
+
+/// The catalog projects `text` mentions by a name only that project has, as whole words and
+/// ignoring case (Korean particles may follow a Hangul name), each with the first such name it
+/// was mentioned by. A name two projects share, or one shorter than an alias may be (3
+/// characters, 2 with Hangul), never counts.
+#[must_use]
+pub fn mentioned_projects<'a>(
+    text: &str,
+    projects: &'a [CatalogProject],
+) -> Vec<(&'a CatalogProject, &'a str)> {
+    let mut owners: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
+    for (index, project) in projects.iter().enumerate() {
+        for name in &project.names {
+            if crate::collection::validate_catalog_alias(name).is_ok() {
+                owners
+                    .entry(crate::collection::folded_alias(name.trim()))
+                    .or_default()
+                    .insert(index);
+            }
+        }
+    }
+    let mut found = BTreeMap::new();
+    for (index, project) in projects.iter().enumerate() {
+        for name in &project.names {
+            let unique = owners
+                .get(&crate::collection::folded_alias(name.trim()))
+                .is_some_and(|owner| owner.len() == 1);
+            if unique && crate::collection::mentions_alias(text, name) {
+                found.entry(index).or_insert(name.trim());
+            }
+        }
+    }
+    found
+        .into_iter()
+        .map(|(index, name)| (&projects[index], name))
+        .collect()
 }
 
 /// How much judgment a finding needs.
@@ -136,6 +208,9 @@ pub struct OptimizePlan {
     /// first (decision 30): all are asked in one round, a group at a time.
     #[serde(default)]
     pub groups: Vec<ReviewGroup>,
+    /// Why findings that need the project catalog were skipped, when they were (PR-C).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_checks_skipped: Option<String>,
 }
 
 /// Review findings that touch the same claims, asked together (decision 30).
@@ -165,6 +240,10 @@ fn conflict_rank(kind: &str) -> usize {
         "review-due",
         "possibly-temporary",
         "readable-from-project",
+        "rehome",
+        "project-folder-missing",
+        "orphan-project-facts",
+        "project-card-source-missing",
         "rule-group",
         "unused",
         "subject-spelling",
@@ -188,6 +267,9 @@ fn root(parent: &mut [usize], mut index: usize) -> usize {
 
 /// Review kinds that never link to other findings.
 const STANDALONE_KINDS: &[&str] = &[
+    "project-folder-missing",
+    "orphan-project-facts",
+    "project-card-source-missing",
     "rule-group",
     "subject-spelling",
     "oversized-subject",
@@ -710,6 +792,203 @@ fn structure(claims: &[&CanonicalClaim], all: &[CanonicalClaim], findings: &mut 
     }
 }
 
+/// Wording that makes a project-only fact read as user-wide (rehome to global).
+const USER_WIDE_WORDS: &[&str] = &[
+    "all projects",
+    "every project",
+    "any project",
+    "across projects",
+    "all repositories",
+    "every repository",
+    "모든 프로젝트",
+    "모든 저장소",
+    "프로젝트마다",
+    "어느 프로젝트",
+    "프로젝트 공통",
+];
+
+/// Finding kinds about where a fact lives; [`annotate_projects`] leaves them as they are.
+const PROJECT_KINDS: &[&str] = &[
+    "rehome",
+    "project-folder-missing",
+    "orphan-project-facts",
+    "project-card-source-missing",
+];
+
+/// The rehome question: where the fact belongs, with the suggested place first.
+fn rehome_detail(why: &str, suggested: &str, current: &str) -> String {
+    format!(
+        "{why}; ask where it belongs with the 3 save choices: {suggested} (suggested), both, or keep {current}"
+    )
+}
+
+/// Project rot links: facts of collections that left the catalog, facts of projects whose
+/// folder is gone, and deleted files a project card still lists (PR-C).
+fn rot_findings(
+    orphans: &BTreeMap<&str, Vec<&CanonicalClaim>>,
+    homeless: &BTreeMap<&str, Vec<&CanonicalClaim>>,
+    projects: &[CatalogProject],
+    findings: &mut Vec<Finding>,
+) {
+    for (collection, members) in orphans {
+        findings.push(finding(
+            "orphan-project-facts",
+            Grade::Review,
+            members,
+            format!(
+                "{} facts belong to collection `{collection}`, which is no longer in the project catalog; rehome each (global or a catalog project) or deprecate it",
+                members.len()
+            ),
+        ));
+    }
+    for (name, members) in homeless {
+        findings.push(finding(
+            "project-folder-missing",
+            Grade::Review,
+            members,
+            format!(
+                "project `{name}` has no folder at any recorded path; its {} facts stay retrievable with `--project {name}`; register the moved folder with `hive project register`, or rehome or deprecate the facts",
+                members.len()
+            ),
+        ));
+    }
+    for project in projects
+        .iter()
+        .filter(|project| !project.folder_missing && !project.missing_sources.is_empty())
+    {
+        findings.push(Finding {
+            kind: "project-card-source-missing".to_owned(),
+            grade: Grade::Review,
+            claim_ids: Vec::new(),
+            claim_keys: Vec::new(),
+            locations: Vec::new(),
+            detail: format!(
+                "project `{}` card lists deleted files ({}); facts about them may be stale; `hive project list` rebuilds the card",
+                project.name,
+                project.missing_sources.join(", ")
+            ),
+        });
+    }
+}
+
+/// Rehome proposals and project rot links (cross-project PR-C). Returns why findings that
+/// need the catalog were skipped. Facts are only proposed for a move; nothing is moved here.
+fn project_links(
+    claims: &[&CanonicalClaim],
+    catalog: &CatalogView,
+    findings: &mut Vec<Finding>,
+) -> Option<String> {
+    let (projects, others, skipped) = match catalog {
+        CatalogView::NotChecked => return None,
+        CatalogView::Unavailable(reason) => (&[][..], None, Some(reason.clone())),
+        CatalogView::Known {
+            projects,
+            other_collections,
+        } => (
+            projects.as_slice(),
+            Some(other_collections),
+            projects.is_empty().then(|| {
+                "the project catalog has no projects yet; register one with `hive project register --target <folder>`".to_owned()
+            }),
+        ),
+    };
+    let by_id = projects
+        .iter()
+        .map(|project| (project.collection_id.as_str(), project))
+        .collect::<BTreeMap<_, _>>();
+    let global = crate::collection::USER_ROOT_COLLECTION_ID;
+    let mut orphans: BTreeMap<&str, Vec<&CanonicalClaim>> = BTreeMap::new();
+    let mut homeless: BTreeMap<&str, Vec<&CanonicalClaim>> = BTreeMap::new();
+    for claim in claims {
+        let named = mentioned_projects(&claim.normalized_fact, projects);
+        let owner = by_id.get(claim.collection_id.as_str()).copied();
+        if claim.collection_id == global {
+            if let [(_, only)] = named.as_slice() {
+                let detail = rehome_detail(
+                    &format!("global fact names only catalog project `{only}`"),
+                    &format!("project `{only}`"),
+                    "global",
+                );
+                findings.push(finding("rehome", Grade::Review, &[*claim], detail));
+            }
+            continue;
+        }
+        let current = owner.map_or_else(
+            || format!("collection `{}`", claim.collection_id),
+            |project| format!("project `{}`", project.name),
+        );
+        match (owner, others) {
+            (None, Some(others)) if !others.contains(&claim.collection_id) => {
+                orphans.entry(&claim.collection_id).or_default().push(claim);
+            }
+            (Some(project), _) if project.folder_missing => {
+                homeless.entry(&project.name).or_default().push(claim);
+            }
+            _ => {}
+        }
+        let lower = claim.normalized_fact.to_lowercase();
+        let wide = USER_WIDE_WORDS.iter().find(|word| lower.contains(**word));
+        if let (Some(word), true) = (wide, claim.visibility != RagVisibility::Shared) {
+            let detail = rehome_detail(
+                &format!("project-only fact reads as user-wide (`{word}`)"),
+                "global",
+                &current,
+            );
+            findings.push(finding("rehome", Grade::Review, &[*claim], detail));
+        } else if let ([(other, only)], Some(project)) = (named.as_slice(), owner) {
+            if other.collection_id != project.collection_id {
+                let detail = rehome_detail(
+                    &format!(
+                        "fact of project `{}` names only project `{only}`",
+                        project.name
+                    ),
+                    &format!("project `{only}`"),
+                    &current,
+                );
+                findings.push(finding("rehome", Grade::Review, &[*claim], detail));
+            }
+        }
+    }
+    rot_findings(&orphans, &homeless, projects, findings);
+    skipped
+}
+
+/// Point findings at the catalog project their facts belong to: a finding whose claims all
+/// live in one catalog project gets ` [project <name>]` at the end of its detail (PR-C).
+pub fn annotate_projects(
+    findings: &mut [Finding],
+    claims: &[CanonicalClaim],
+    catalog: &CatalogView,
+) {
+    let CatalogView::Known { projects, .. } = catalog else {
+        return;
+    };
+    let names = projects
+        .iter()
+        .map(|project| (project.collection_id.as_str(), project.name.as_str()))
+        .collect::<BTreeMap<_, _>>();
+    let collection = claims
+        .iter()
+        .map(|claim| (claim.claim_id.as_str(), claim.collection_id.as_str()))
+        .collect::<BTreeMap<_, _>>();
+    for finding in findings
+        .iter_mut()
+        .filter(|finding| !PROJECT_KINDS.contains(&finding.kind.as_str()))
+    {
+        let mut owners = finding
+            .claim_ids
+            .iter()
+            .filter_map(|id| collection.get(id.as_str()).copied())
+            .collect::<BTreeSet<_>>()
+            .into_iter();
+        if let (Some(owner), None) = (owners.next(), owners.next()) {
+            if let Some(name) = names.get(owner) {
+                let _ = write!(finding.detail, " [project `{name}`]");
+            }
+        }
+    }
+}
+
 /// Build the read-only optimization plan for `claims`.
 #[must_use]
 pub fn optimize_plan(claims: &[CanonicalClaim], context: &PlanContext) -> OptimizePlan {
@@ -721,6 +1000,8 @@ pub fn optimize_plan(claims: &[CanonicalClaim], context: &PlanContext) -> Optimi
     ended(&live, context, &mut findings);
     unused(&live, context, &mut findings);
     structure(&live, claims, &mut findings);
+    annotate_projects(&mut findings, claims, &context.catalog);
+    let project_checks_skipped = project_links(&live, &context.catalog, &mut findings);
     // Stable sort: within a kind the producers' order (most likely first) is kept.
     findings.sort_by(|left, right| {
         left.grade
@@ -753,6 +1034,7 @@ pub fn optimize_plan(claims: &[CanonicalClaim], context: &PlanContext) -> Optimi
         groups: review_groups(&findings),
         findings,
         counts,
+        project_checks_skipped,
     }
 }
 
@@ -1029,6 +1311,186 @@ mod tests {
             ["never", "nosubject", "old"],
             "pinned and recently used stay out"
         );
+    }
+
+    fn project(id: &str, name: &str, missing: bool, sources: &[&str]) -> super::CatalogProject {
+        super::CatalogProject {
+            collection_id: id.to_owned(),
+            name: name.to_owned(),
+            names: vec![name.to_owned()],
+            folder_missing: missing,
+            missing_sources: sources.iter().map(|path| (*path).to_owned()).collect(),
+        }
+    }
+
+    fn placed(id: &str, fact: &str, collection: &str, visibility: &str) -> CanonicalClaim {
+        let mut claim = claim(id, id, fact, Some("misc/notes"), 1);
+        collection.clone_into(&mut claim.collection_id);
+        claim.visibility =
+            serde_json::from_value(serde_json::json!(visibility)).expect("visibility");
+        claim
+    }
+
+    fn catalog() -> super::CatalogView {
+        super::CatalogView::Known {
+            projects: vec![
+                project("p-ori", "오리레키", false, &["DESIGN.md"]),
+                project("p-shop", "shopfront", false, &[]),
+                project("p-gone", "oldsite", true, &[]),
+            ],
+            other_collections: BTreeSet::from(["user-root".to_owned()]),
+        }
+    }
+
+    /// Cross-project PR-C: rehome proposals, orphaned and homeless project facts, deleted card
+    /// evidence, and stale findings pointed at their project.
+    #[test]
+    fn project_links_propose_rehomes_and_report_project_rot() {
+        let claims = vec![
+            placed("g1", "오리레키의 카드 색은 남색", "user-root", "shared"),
+            placed(
+                "g2",
+                "shopfront and 오리레키 share a font",
+                "user-root",
+                "shared",
+            ),
+            placed(
+                "w1",
+                "Use pnpm in all projects",
+                "p-shop",
+                "project-private",
+            ),
+            placed(
+                "x1",
+                "checkout uses 오리레키 tokens",
+                "p-shop",
+                "project-private",
+            ),
+            placed("o1", "An orphaned fact", "p-removed", "project-private"),
+            placed("m1", "Old site deploys by FTP", "p-gone", "project-private"),
+            placed(
+                "d1",
+                "Run `scripts/gone.py` daily",
+                "p-shop",
+                "project-private",
+            ),
+        ];
+        let context = PlanContext {
+            as_of: "2026-12-09".to_owned(),
+            cutoff: "2026-12-08".to_owned(),
+            hive_commands: BTreeSet::from(["knowledge".to_owned()]),
+            catalog: catalog(),
+            ..PlanContext::default()
+        };
+        let plan = optimize_plan(&claims, &context);
+        let keys = |kind: &str| {
+            plan.findings
+                .iter()
+                .filter(|finding| finding.kind == kind)
+                .flat_map(|finding| finding.claim_keys.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(keys("rehome"), ["g1", "w1", "x1"], "{:#?}", plan.findings);
+        let global = plan
+            .findings
+            .iter()
+            .find(|f| f.claim_keys == ["g1"])
+            .expect("g1");
+        assert!(global
+            .detail
+            .contains("project `오리레키` (suggested), both, or keep global"));
+        assert_eq!(keys("orphan-project-facts"), ["o1"]);
+        assert_eq!(keys("project-folder-missing"), ["m1"]);
+        assert_eq!(plan.counts["project-card-source-missing"], 1);
+        assert_eq!(plan.project_checks_skipped, None);
+        assert!(plan
+            .findings
+            .iter()
+            .all(|finding| finding.grade == Grade::Review));
+        // Without a catalog only the user-wide wording is proposed, and the reason is reported.
+        let unavailable = PlanContext {
+            catalog: super::CatalogView::Unavailable("no catalog here".to_owned()),
+            ..context.clone()
+        };
+        let plan = optimize_plan(&claims, &unavailable);
+        let rehomed = plan
+            .findings
+            .iter()
+            .filter(|finding| finding.kind == "rehome")
+            .flat_map(|finding| finding.claim_keys.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(rehomed, ["w1"]);
+        assert_eq!(
+            plan.project_checks_skipped.as_deref(),
+            Some("no catalog here")
+        );
+        assert_eq!(plan.counts.get("orphan-project-facts"), None);
+        // Not checked at all: no project findings and no skip note.
+        let unchecked = optimize_plan(
+            &claims,
+            &PlanContext {
+                catalog: super::CatalogView::NotChecked,
+                ..context
+            },
+        );
+        assert_eq!(unchecked.counts.get("rehome"), None);
+        assert_eq!(unchecked.project_checks_skipped, None);
+    }
+
+    #[test]
+    fn stale_findings_point_at_their_project() {
+        let claims = vec![placed(
+            "d1",
+            "Run `hive gone` daily",
+            "p-shop",
+            "project-private",
+        )];
+        let context = PlanContext {
+            hive_commands: BTreeSet::from(["knowledge".to_owned()]),
+            catalog: catalog(),
+            ..PlanContext::default()
+        };
+        let plan = optimize_plan(&claims, &context);
+        let dead = plan
+            .findings
+            .iter()
+            .find(|f| f.kind == "dead-reference")
+            .expect("dead");
+        assert!(
+            dead.detail.ends_with(" [project `shopfront`]"),
+            "{}",
+            dead.detail
+        );
+    }
+
+    #[test]
+    fn mentioned_projects_need_a_unique_long_enough_name() {
+        let mut twin = project("p-twin2", "shopfront", false, &[]);
+        twin.names.push("twin".to_owned());
+        let projects = vec![
+            project("p-shop", "shopfront", false, &[]),
+            twin,
+            project("p-ui", "ui", false, &[]),
+        ];
+        assert_eq!(
+            super::mentioned_projects("the shopfront cart", &projects).len(),
+            0,
+            "shared name"
+        );
+        let found = super::mentioned_projects("TWIN design and ui", &projects);
+        assert_eq!(
+            found
+                .iter()
+                .map(|(p, name)| (p.collection_id.as_str(), *name))
+                .collect::<Vec<_>>(),
+            [("p-twin2", "twin")]
+        );
+        let korean = vec![project("p-ori", "오리레키", false, &[])];
+        assert_eq!(
+            super::mentioned_projects("오리레키는 어때", &korean).len(),
+            1
+        );
+        assert_eq!(super::mentioned_projects("새오리레키", &korean).len(), 0);
     }
 
     #[test]

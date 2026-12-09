@@ -1,7 +1,7 @@
 # 프로젝트 목록과 카드
 
-다른 프로젝트 지식(하위 기능 Apollon)의 첫 단계. 0.17.0 개발 중 안내.
-설계: 다른 프로젝트 지식 설계의 PR-A(목록·카드). 저장·조회 `--project`, 이전·훅 안내는 다음 단계.
+다른 프로젝트 지식(하위 기능 Apollon) 안내. 0.17.0 개발 중 안내.
+설계: 다른 프로젝트 지식 설계의 PR-A(목록·카드), PR-B(저장·조회 `--project`), PR-C(자리 옮기기·훅 안내·rot 연결).
 
 ## 목록이란
 
@@ -43,3 +43,37 @@ hive project list [--output json]
 - 폴더를 추가로 기록한 등록부(`extra_locators`)는 이전 0.17 시험판이 읽지 않고 명확한 오류로 거부. 조용한 손실 없음
 - 새 폴더를 기록하기 전마다 등록부를 `~/hive-backups/<날짜>-catalog-move-…`에 자동 백업
 - 이전 시험판으로 되돌릴 때: `hive storage backup list`로 그 백업 확인 뒤 `hive storage backup restore --id <백업>`으로 등록부 복원. 복원하지 않으면 이전 시험판의 지식 명령이 등록부 오류로 멈춤
+
+## 자리 옮기기(rehome)
+
+- 잘못된 곳에 저장된 사실을 옮기는 정리 제안. `hive knowledge optimize plan` 결과의 `rehome` 항목
+- 제안 대상
+  - 목록 프로젝트 하나만 이름으로 말하는 전역 사실(예: `오리레키의 카드 색은 남색`)
+  - 사용자 전체에 해당하는 말투의 프로젝트 전용 사실(예: `모든 프로젝트`, `all projects`)
+  - 다른 목록 프로젝트 하나만 말하는 프로젝트 사실
+- 선택지: 저장할 때와 같은 3개. 전역 Hive 지식, 이 프로젝트(또는 이름을 말한 목록 프로젝트), 둘 다. 권장안이 첫째
+- 검토 파일 한 줄: `{"action": "rehome", "claim_ids": ["<claim-id>"], "scope": "global|project|both", "project": "<이름>"}`
+  - `project`를 빼면 그 사실의 프로젝트, 그다음 `--target` 프로젝트 사용
+  - 계획에 없는 사실도 같은 방법으로 옮기기 가능. 목록 이름이 들어 있지 않아도 뜻으로 판단해 이름을 말한 프로젝트로 옮김. 같은 검사 적용: 없는 사실·폐기된 사실·scan 사실은 거부, 기록 0건
+- `optimize apply`는 초안만 만듦. 사용자 승인 뒤 `optimize adopt`가 옮김. 승인이 없으면 저장소 변경 0
+- 옮길 때: 먼저 지식 폴더 전체를 `~/hive-backups/`에 백업. 새 자리에는 같은 키 교체 규칙으로 기록. 원래 사실은 폐기 표시만 붙여 남기고 새 사실을 가리킴
+- 되돌리기: 옮기기 직전에 복원 기록을 남김. adopt 결과의 `operation_id`로 `hive knowledge optimize restore --operation <id> --confirm-optimize-restore yes` 실행 시 사실 파일이 옮기기 전 바이트 그대로 돌아옴. 그사이 옮긴 사실이 바뀌었으면 아무것도 바꾸지 않고 거부
+- 목록이 없을 때(위키 꺼짐·Notion 백엔드·등록된 프로젝트 없음): 프로젝트가 필요한 제안은 건너뛰고 계획의 `project_checks_skipped`에 이유 기록. 프로젝트로 옮기는 검토는 이유와 함께 거부, 기록 0건
+
+## 훅 안내 한 줄
+
+- Claude Code 요청 훅은 지금처럼 전역 지식과 현재 프로젝트 지식만 붙임. 다른 프로젝트 사실은 제외
+- 요청문에 현재 프로젝트가 아닌 목록 프로젝트 이름이 나오면 안내 한 줄만 추가
+  - 예: ``Catalog project `shopfront` is named in this prompt; its knowledge is not included here. If needed, run `hive knowledge retrieve --project shopfront`.``
+  - 이름 일치: 단어 단위, 대소문자 무시, 3글자 이상(한글 2글자 이상). 이름 뒤 한국어 조사 허용(`shopfront의`, `오리레키는`)
+  - 여러 프로젝트가 같이 쓰는 이름은 안내 제외. 한 줄에 최대 3개
+  - 목록이 없으면 안내 없음
+
+## rot 연결
+
+- `optimize plan`이 목록을 읽어 프로젝트 쪽 오래된 지식을 알림. 읽기만 함
+  - `project-folder-missing`: 기록된 폴더가 모두 사라진 프로젝트의 사실. `--project <이름>` 조회는 계속 가능. 옮긴 폴더 다시 등록, 옮기기, 폐기 중 선택
+  - `orphan-project-facts`: 목록에서 빠진 지식 모음에 남은 사실. 옮기기 또는 폐기
+  - `project-card-source-missing`: 카드가 가리키는 근거 파일이 지워진 프로젝트. `hive project list`가 카드를 다시 만듦
+  - 다른 오래된 지식 항목도 한 프로젝트의 사실이면 설명 끝에 `[project <이름>]` 표시
+- 규칙 검사(`--rules yes --target <폴더>`): 그 폴더의 지침 파일은 그 프로젝트 규칙과 전역·공유 규칙하고만 비교. 다른 프로젝트 전용 규칙은 비교 대상에서 제외

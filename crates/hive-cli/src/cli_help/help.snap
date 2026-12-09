@@ -239,11 +239,12 @@ export, import, transfer, scan, graph, vector
         passed)
     hive knowledge optimize apply <plan options> --plan-digest <digest>
         [--review <review.json>] [--output json] (safe findings now; reviewed
-        decisions become a draft)
+        decisions, rehome of any active fact included, become a draft)
     hive knowledge optimize adopt --user-root <dir> --draft <id>
         --confirm-optimize-adopt yes [--output json]
     hive knowledge optimize restore --user-root <dir> --operation <id>
-        --confirm-optimize-restore yes [--output json]
+        --confirm-optimize-restore yes [--output json] (undoes an apply, adopt
+        or rehome)
     hive knowledge optimize recheck --user-root <dir> --draft <id> [--output
         json]
     hive knowledge optimize schedule --user-root <dir> [--period
@@ -657,11 +658,12 @@ Full syntax
         passed)
     hive knowledge optimize apply <plan options> --plan-digest <digest>
         [--review <review.json>] [--output json] (safe findings now; reviewed
-        decisions become a draft)
+        decisions, rehome of any active fact included, become a draft)
     hive knowledge optimize adopt --user-root <dir> --draft <id>
         --confirm-optimize-adopt yes [--output json]
     hive knowledge optimize restore --user-root <dir> --operation <id>
-        --confirm-optimize-restore yes [--output json]
+        --confirm-optimize-restore yes [--output json] (undoes an apply, adopt
+        or rehome)
     hive knowledge optimize recheck --user-root <dir> --draft <id> [--output
         json]
     hive knowledge optimize schedule --user-root <dir> [--period

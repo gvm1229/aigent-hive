@@ -1070,6 +1070,136 @@ impl RagStore {
         self.commit_canonical_writes_locked(writes.into_iter().collect())
     }
 
+    /// Move claims to another collection or visibility in one canonical commit (cross-project
+    /// rehome). The remember plans write each fact at its new place, with the usual same-key
+    /// replacement there; each `(current, deprecated)` pair keeps an original as a deprecated
+    /// claim that points at its new place, so nothing is lost. Any stale claim writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a stale or changed claim, a pair that changes more than the
+    /// deprecation, a malformed plan, an unknown collection, a dirty store, failed publication,
+    /// or failed rollback.
+    pub fn rehome_claims(
+        &self,
+        plans: &[RememberPlan],
+        deprecations: &[(CanonicalClaim, CanonicalClaim)],
+    ) -> Result<StoreCommit, WikiError> {
+        let _lock = crate::CapabilityKnowledgeLock::acquire(&self.root)?;
+        self.reject_dirty_mutation()?;
+        for plan in plans {
+            validate_remember_plan_shape(plan)?;
+        }
+        let registry = self.load_registry()?;
+        let known = registry
+            .collections
+            .iter()
+            .map(|collection| collection.collection_id.as_str())
+            .collect::<BTreeSet<_>>();
+        let mut current = self
+            .load_claims(&registry)?
+            .into_iter()
+            .map(|claim| (claim.claim_id.clone(), claim))
+            .collect::<BTreeMap<_, _>>();
+        let mut writes = BTreeMap::new();
+        for (expected, replacement) in deprecations {
+            if current.get(&expected.claim_id) != Some(expected) {
+                return Err(WikiError::Conflict(format!(
+                    "claim `{}` changed after review",
+                    expected.claim_id
+                )));
+            }
+            if !is_subject_relabel(expected, replacement) {
+                return Err(WikiError::InvalidInput(format!(
+                    "claim `{}` replacement changes more than its deprecation",
+                    expected.claim_id
+                )));
+            }
+            validate_store_claim(replacement, &known)?;
+            insert_claim_write(&mut writes, replacement)?;
+            current.insert(replacement.claim_id.clone(), replacement.clone());
+        }
+        for plan in plans {
+            if plan.disposition != RememberDisposition::Noop {
+                stage_remember_plan_writes(plan, &known, &mut current, &mut writes)?;
+            }
+        }
+        if writes.is_empty() {
+            return self.current_commit();
+        }
+        self.commit_canonical_writes_locked(writes.into_iter().collect())
+    }
+
+    /// Undo a rehome in one canonical commit: each `(current, original)` pair writes the
+    /// original bytes back, and each created claim file is removed. The caller checks that the
+    /// pairs and created claims are exactly what one rehome wrote. Any stale claim writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a stale or missing claim, an identity change, a claim named twice,
+    /// an unknown collection, a dirty store, failed publication, or failed rollback.
+    pub fn restore_rehomed_claims(
+        &self,
+        restores: &[(CanonicalClaim, CanonicalClaim)],
+        created: &[CanonicalClaim],
+    ) -> Result<StoreCommit, WikiError> {
+        let _lock = crate::CapabilityKnowledgeLock::acquire(&self.root)?;
+        self.reject_dirty_mutation()?;
+        let registry = self.load_registry()?;
+        let known = registry
+            .collections
+            .iter()
+            .map(|collection| collection.collection_id.as_str())
+            .collect::<BTreeSet<_>>();
+        let current = self
+            .load_claims(&registry)?
+            .into_iter()
+            .map(|claim| (claim.claim_id.clone(), claim))
+            .collect::<BTreeMap<_, _>>();
+        let unchanged = |claim: &CanonicalClaim| -> Result<(), WikiError> {
+            if current.get(&claim.claim_id) == Some(claim) {
+                Ok(())
+            } else {
+                Err(WikiError::Conflict(format!(
+                    "claim `{}` changed after the rehome",
+                    claim.claim_id
+                )))
+            }
+        };
+        let mut writes = BTreeMap::new();
+        for (stored, original) in restores {
+            unchanged(stored)?;
+            if (&stored.claim_id, &stored.collection_id, &stored.locator)
+                != (
+                    &original.claim_id,
+                    &original.collection_id,
+                    &original.locator,
+                )
+            {
+                return Err(WikiError::InvalidInput(format!(
+                    "claim `{}` restore changes its identity",
+                    stored.claim_id
+                )));
+            }
+            validate_store_claim(original, &known)?;
+            insert_claim_write(&mut writes, original)?;
+        }
+        for claim in created {
+            unchanged(claim)?;
+            let path = PathBuf::from(claim_locator(&claim.collection_id, &claim.claim_id));
+            if writes.insert(path, Vec::new()).is_some() {
+                return Err(WikiError::InvalidInput(format!(
+                    "claim `{}` is named more than once",
+                    claim.claim_id
+                )));
+            }
+        }
+        if writes.is_empty() {
+            return self.current_commit();
+        }
+        self.commit_canonical_writes_locked(writes.into_iter().collect())
+    }
+
     /// Delete claim files whose current canonical value is exactly known (OV170-076 S10).
     ///
     /// Only ended temporary instructions are deleted; the caller decides which ones and makes

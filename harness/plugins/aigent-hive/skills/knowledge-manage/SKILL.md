@@ -34,6 +34,15 @@ period, run `hive knowledge optimize schedule --user-root <user-root> --period <
 Cleanup conflict and stale-fact questions belong to the periodic or requested cleanup run; never
 raise them one by one as they come up during normal sessions.
 
+A `rehome` item is a fact stored in the wrong place. Offer the same 3 save choices as
+remember (global, this or a named catalog project, both), the suggested place first, and write the
+answer as `{"action": "rehome", "claim_ids": [...], "scope": "global|project|both", "project": "<name>"}`
+in the review file. Any active fact may be rehomed, also one outside the plan. The fact moves
+only at `optimize adopt`; its original stays deprecated, and `optimize restore --operation <id>`
+undoes the move.
+`project-folder-missing`, `orphan-project-facts` and `project-card-source-missing` items name the
+project a fact belongs to; offer re-registering, rehoming or deprecating.
+
 ## Shared rules
 
 - Route by target class first. A valid `hive-source.json` selects `hive source-wiki`; never use
