@@ -667,6 +667,26 @@ else:
         self.assertEqual(Path(adds[0]["argv"][3]), user_root / ".hive/marketplaces/claude")
         self.assertFalse((user_root / ".hive/install-transactions/claude.json").exists())
 
+    def test_user_install_without_a_parent_proof_helper_installs_normally(self) -> None:
+        # Windows CI saw `install --apply` exit 2 "Setup is pending" when the PowerShell
+        # parent-proof helper failed: any helper failure was taken as an older Hive updater.
+        # A missing system root makes the helper fail to start on every run.
+        if os.name != "nt":
+            self.skipTest("the parent-proof helper runs only on Windows")
+        user_root = self.work_root / "user without helper"
+        user_root.mkdir()
+        for action in ("install", "update"):
+            process, result = self.invoke(
+                action, "--scope", "user", "--host", "claude", "--user-root", str(user_root),
+                "--apply",
+                environment={
+                    "HIVE_TEST_USER_ROOT": str(user_root),
+                    "SystemRoot": str(self.work_root / "missing-system-root"),
+                },
+            )
+            self.assertEqual(process.returncode, 0, process.stderr)
+            self.assertEqual(result["status"], "success")
+
     def test_user_install_preserves_foreign_guidance_for_all_hosts(self) -> None:
         cases = {
             "codex": (".codex/AGENTS.override.md", "OMX override bytes\n"),

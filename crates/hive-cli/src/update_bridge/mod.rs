@@ -86,10 +86,15 @@ pub(crate) fn maybe_setup(
     let budget = LegacyBudget::current();
     let connection = match windows::connect(user_root, budget.clone()) {
         Ok(Some(connection)) => connection,
-        Ok(None) => return Ok(None),
-        // OV170-089 3.1 and U7: a parent that cannot be proved (0.9.5–0.13.0 have no image in
-        // the registry) is still an older Hive. Finish from disk without a console or questions.
-        Err(_) => return Ok(Some(self_finish(user_root, hosts, &budget))),
+        // A helper that never read the parent's image name (it could not start, timed out or
+        // its process query failed) proves no older Hive: run the preserving installer instead
+        // of an update completion that would report a fresh root as pending setup.
+        Ok(None) | Err(windows::Unproved::Unknown) => return Ok(None),
+        // OV170-089 3.1 and U7: a Hive updater parent that cannot be proved (0.9.5–0.13.0 have
+        // no image in the registry) is still an older Hive. Finish from disk without questions.
+        Err(windows::Unproved::HiveParent) => {
+            return Ok(Some(self_finish(user_root, hosts, &budget)))
+        }
     };
     let result = match connection {
         windows::Connection::Terminal(reader, writer) => {
