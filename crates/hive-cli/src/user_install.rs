@@ -14016,6 +14016,84 @@ mod tests {
         );
     }
 
+    /// Every file under `root` except Hive's own transaction, backup and quarantine evidence.
+    fn tree_without_evidence(root: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+        fn walk(
+            root: &Path,
+            directory: &Path,
+            files: &mut std::collections::BTreeMap<PathBuf, Vec<u8>>,
+        ) {
+            for entry in fs::read_dir(directory).expect("read tree") {
+                let path = entry.expect("tree entry").path();
+                let relative = path.strip_prefix(root).expect("relative").to_path_buf();
+                let text = relative.to_string_lossy().replace('\\', "/");
+                if [
+                    ".hive/install-transactions",
+                    ".hive/quarantine",
+                    ".hive/backups",
+                    "hive-backups",
+                    ".hive/locks",
+                ]
+                .iter()
+                .any(|prefix| text.starts_with(prefix))
+                {
+                    continue;
+                }
+                if path.is_dir() {
+                    walk(root, &path, files);
+                } else {
+                    files.insert(relative, fs::read(&path).expect("read file"));
+                }
+            }
+        }
+        let mut files = std::collections::BTreeMap::new();
+        walk(root, root, &mut files);
+        files
+    }
+
+    /// An Antigravity-only user whose Antigravity holds its plugin folder open (Windows `Access
+    /// is denied`): the update fails as a whole with `reason=host-folder-locked`, writes nothing
+    /// partial once Hive's recovery runs, keeps the saved answers, and the rerun after Antigravity
+    /// closes succeeds on its own (the host install asks nothing).
+    #[test]
+    fn antigravity_only_locked_update_leaves_no_partial_writes_and_reruns_cleanly() {
+        let temporary = tempdir().expect("tempdir");
+        write_operational_setup(temporary.path(), &["antigravity"]);
+        let runner = AntigravityRunner::new(temporary.path());
+        let install = args(temporary.path(), UserHost::Antigravity, UserMode::Apply);
+        execute(UserOperation::Install, &install, &runner).expect("initial install");
+        let setup = fs::read(temporary.path().join(".hive/config/user-setup.yml")).unwrap();
+        let before = tree_without_evidence(temporary.path());
+
+        *runner.deny_install.lock().expect("deny install") = true;
+        let error = execute(UserOperation::Update, &install, &runner)
+            .err()
+            .expect("Antigravity holds its plugin folder");
+        assert!(
+            error.message().contains("reason=host-folder-locked"),
+            "{}",
+            error.message()
+        );
+        let recover_args = args(temporary.path(), UserHost::Antigravity, UserMode::Recover);
+        recover(&recover_args, &runner).expect("recovery restores the host");
+        assert_eq!(tree_without_evidence(temporary.path()), before);
+        assert_eq!(
+            fs::read(temporary.path().join(".hive/config/user-setup.yml")).unwrap(),
+            setup
+        );
+
+        *runner.deny_install.lock().expect("deny install") = false;
+        execute(UserOperation::Update, &install, &runner).expect("the rerun succeeds");
+        assert_eq!(
+            fs::read(temporary.path().join(".hive/config/user-setup.yml")).unwrap(),
+            setup
+        );
+        assert!(!temporary
+            .path()
+            .join(".hive/install-transactions/antigravity.json")
+            .exists());
+    }
+
     #[test]
     fn recovery_without_a_working_host_restores_hive_files_and_keeps_the_host_open() {
         for missing in [true, false] {
