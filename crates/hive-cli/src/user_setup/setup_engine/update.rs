@@ -211,7 +211,7 @@ fn complete_bound<R: BufRead, W: Write>(
         store.recover_pending_state()?;
     }
     let mut snapshot = store.load()?;
-    let start_over = start_over_requested(&store, &snapshot, existing.is_some(), mode, terminal)?;
+    let restart = restart_choice(&store, &snapshot, existing.is_some(), mode, terminal)?;
     if mode != InteractionMode::NeedsInput
         && retire_unresumable(
             &root,
@@ -236,7 +236,7 @@ fn complete_bound<R: BufRead, W: Write>(
     let selected = route(
         config.as_ref(),
         snapshot.progress.as_ref().map(|progress| progress.phase),
-        start_over,
+        restart.questions,
         mode,
     );
     let before = super::update_summary::baseline(&root, config.as_ref());
@@ -274,31 +274,91 @@ fn complete_bound<R: BufRead, W: Write>(
     };
     finish_result(
         &root,
-        selected,
+        (selected, restart.fresh),
         terminal,
         (before.as_ref(), prior_version.as_deref()),
         application,
     )
 }
 
-/// In a terminal, with saved settings, whether the person starts over after an earlier build.
-fn start_over_requested<R: BufRead, W: Write>(
+/// How the update restarts after an unfinished operation it cannot resume.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+struct Restart {
+    /// Ask the setup questions again instead of applying the saved settings.
+    questions: bool,
+    /// The operation's record is damaged or bound to another target (OV170-088), so nothing of
+    /// that operation is reused: it is set aside and this update starts fresh.
+    fresh: bool,
+}
+
+/// With saved settings and an unfinished operation (mid-apply or recoverable failure):
+/// - its record is damaged or bound to another target: start fresh. A terminal says so and
+///   asks the setup questions again; a machine run says so in its result.
+/// - another build left it (only answer, intent or migration digests differ): a terminal asks
+///   whether to continue with the saved settings or start over.
+fn restart_choice<R: BufRead, W: Write>(
     store: &ProgressStore,
     snapshot: &ProgressSnapshot,
     saved: bool,
     mode: InteractionMode,
     terminal: &mut Terminal<R, W>,
-) -> Result<bool, SetupError> {
-    if !saved
-        || mode != InteractionMode::Terminal
-        || !snapshot
-            .progress
-            .as_ref()
-            .is_some_and(|progress| store.lifecycle_from_other_build(progress))
-    {
-        return Ok(false);
+) -> Result<Restart, SetupError> {
+    let Some(progress) = snapshot.progress.as_ref().filter(|progress| {
+        saved
+            && mode != InteractionMode::NeedsInput
+            && matches!(
+                progress.phase,
+                ProgressPhase::Applying | ProgressPhase::RecoverableFailure
+            )
+    }) else {
+        return Ok(Restart::default());
+    };
+    let terminal_mode = mode == InteractionMode::Terminal;
+    if store.lifecycle_damaged(progress) {
+        if terminal_mode {
+            let (ko, en) = fresh_start_sentence();
+            terminal.say(ko, en)?;
+        }
+        return Ok(Restart {
+            questions: terminal_mode,
+            fresh: true,
+        });
     }
-    ask_start_over(terminal)
+    Ok(Restart {
+        questions: terminal_mode
+            && store.lifecycle_from_other_build(progress)
+            && ask_start_over(terminal)?,
+        fresh: false,
+    })
+}
+
+fn fresh_start_sentence() -> (&'static str, &'static str) {
+    (
+        "끝나지 않은 설정 갱신의 기록이 손상됐거나 다른 위치의 것이라 그 작업의 답을 쓰지 않고 증거로 따로 보관했습니다. 이번 갱신은 처음부터 새로 시작합니다.",
+        "An unfinished settings update had a damaged record or one bound to another location, so its answers are not reused; it was kept aside as evidence. This update starts fresh.",
+    )
+}
+
+/// A fresh start is reported in the message (human output) and in `data` (JSON).
+fn with_fresh_start_notice(
+    mut result: ActionResult,
+    fresh: bool,
+    language: InterfaceLanguage,
+) -> ActionResult {
+    if !fresh {
+        return result;
+    }
+    let (ko, en) = fresh_start_sentence();
+    let sentence = if language == InterfaceLanguage::Ko {
+        ko
+    } else {
+        en
+    };
+    result.message = format!("{} {sentence}", result.message);
+    let data = result.data.get_or_insert_with(|| json!({}));
+    data["lifecycle_start_fresh"] = json!(true);
+    data["lifecycle_answers_reused"] = json!(false);
+    result
 }
 
 /// An earlier build left an unfinished update that this build cannot resume. Continuing (the
@@ -475,7 +535,7 @@ fn stale_monitor_candidate<'a>(
 
 fn finish_result<R: BufRead, W: Write>(
     root: &Path,
-    selected: Route,
+    (selected, fresh): (Route, bool),
     terminal: &mut Terminal<R, W>,
     (before, prior_version): (Option<&serde_json::Value>, Option<&str>),
     application: Result<ActionResult, SetupError>,
@@ -508,7 +568,7 @@ fn finish_result<R: BufRead, W: Write>(
         }.into();
         rename_sub_function_settings(root, terminal.language, &mut result);
     }
-    Ok(result)
+    Ok(with_fresh_start_notice(result, fresh, terminal.language))
 }
 
 /// OV170-072: rename the user roster's old `[gods]` table to `[sub_functions]` and list it in
@@ -1021,7 +1081,8 @@ mod tests {
             }),
         ];
         // A record bound to another target is not this target's record at all: OV170-088
-        // quarantines it as damaged evidence (`update_retires_progress_whose_lifecycle_record_is_damaged`).
+        // sets it aside and the update starts fresh
+        // (`a_record_bound_to_another_target_starts_fresh_without_its_answers`).
         for (field, edit) in cases {
             let root = tempfile::tempdir().unwrap();
             let (store, original, receipt_path, _) = left_by_test_14(root.path(), edit);
@@ -1048,6 +1109,159 @@ mod tests {
                 std::fs::read(root.path().join(user_setup::USER_SETUP_RELATIVE)).unwrap(),
                 original
             );
+        }
+    }
+
+    #[test]
+    fn a_record_bound_to_another_target_starts_fresh_without_its_answers() {
+        let root = tempfile::tempdir().unwrap();
+        let (store, original, receipt_path, _) = left_by_test_14(root.path(), |receipt| {
+            receipt["binding"]["path_digest"] = json!(hive_core::sha256_digest(b"elsewhere"));
+        });
+        let snapshot = store.load().unwrap();
+        let progress = snapshot.progress.as_ref().unwrap();
+        assert!(store.lifecycle_damaged(progress));
+        assert!(!store.lifecycle_from_other_build(progress));
+        let mut machine = Terminal {
+            reader: Cursor::new(&b""[..]),
+            writer: Vec::new(),
+            language: InterfaceLanguage::En,
+        };
+        let restart = restart_choice(
+            &store,
+            &snapshot,
+            true,
+            InteractionMode::NonInteractive,
+            &mut machine,
+        )
+        .unwrap();
+        assert_eq!(
+            restart,
+            Restart {
+                questions: false,
+                fresh: true
+            }
+        );
+        assert_eq!(machine.writer, Vec::<u8>::new());
+        let mut person = Terminal {
+            reader: Cursor::new(&b"1\n"[..]),
+            writer: Vec::new(),
+            language: InterfaceLanguage::En,
+        };
+        let restart = restart_choice(
+            &store,
+            &snapshot,
+            true,
+            InteractionMode::Terminal,
+            &mut person,
+        )
+        .unwrap();
+        // The terminal offers only a fresh start: the setup questions, never the record's answers.
+        assert_eq!(
+            restart,
+            Restart {
+                questions: true,
+                fresh: true
+            }
+        );
+        assert_eq!(person.reader.position(), 0);
+        let shown = String::from_utf8(person.writer).unwrap().replace('\n', " ");
+        assert!(shown.contains("This update starts fresh"), "{shown}");
+        assert_eq!(
+            route(
+                Some(&existing()),
+                None,
+                restart.questions,
+                InteractionMode::Terminal
+            ),
+            Route::Questions
+        );
+
+        let cap = crate::user_install::open_user_root_for_setup(root.path()).unwrap();
+        assert!(retire_other_catalog_progress(&cap, &store, &snapshot, true).unwrap());
+        // The operation and its answers are gone; the record is kept aside as evidence.
+        let after = store.load().unwrap();
+        assert!(after.progress.is_none());
+        assert!(!receipt_path.exists());
+        assert!(!after.quarantined.is_empty());
+        assert_eq!(
+            std::fs::read(root.path().join(user_setup::USER_SETUP_RELATIVE)).unwrap(),
+            original
+        );
+        let result = with_fresh_start_notice(completed(), true, InterfaceLanguage::En);
+        assert!(
+            result.message.ends_with("This update starts fresh."),
+            "{}",
+            result.message
+        );
+        let data = result.data.unwrap();
+        assert_eq!(data["lifecycle_start_fresh"], true);
+        assert_eq!(data["lifecycle_answers_reused"], false);
+        let plain = with_fresh_start_notice(completed(), false, InterfaceLanguage::En);
+        assert_eq!(plain.message, "done");
+    }
+
+    /// After this build's own update failed (an Antigravity-only user whose plugin folder was
+    /// locked), the rerun resumes the recorded operation with its saved answers: no restart, no
+    /// retirement and no question, in a terminal too.
+    #[test]
+    fn rerun_after_a_locked_host_resumes_without_questions() {
+        let root = tempfile::tempdir().unwrap();
+        let (store, original) = stale_legacy_progress(root.path(), |_| {});
+        let progress = store.load().unwrap().progress.unwrap();
+        store.record_failure(&progress).unwrap();
+        let snapshot = store.load().unwrap();
+        let mut person = Terminal {
+            reader: Cursor::new(&b"2\n"[..]),
+            writer: Vec::new(),
+            language: InterfaceLanguage::En,
+        };
+        assert_eq!(
+            restart_choice(
+                &store,
+                &snapshot,
+                true,
+                InteractionMode::Terminal,
+                &mut person
+            )
+            .unwrap(),
+            Restart::default()
+        );
+        assert_eq!(person.reader.position(), 0);
+        assert_eq!(person.writer, Vec::<u8>::new());
+        let cap = crate::user_install::open_user_root_for_setup(root.path()).unwrap();
+        assert!(!retire_other_catalog_progress(&cap, &store, &snapshot, true).unwrap());
+        assert_eq!(
+            route(
+                Some(&existing()),
+                Some(ProgressPhase::Applying),
+                false,
+                InteractionMode::Terminal
+            ),
+            Route::Recover
+        );
+        assert_eq!(
+            store.load().unwrap().progress.unwrap().answers,
+            progress.answers
+        );
+        assert_eq!(
+            std::fs::read(root.path().join(user_setup::USER_SETUP_RELATIVE)).unwrap(),
+            original
+        );
+    }
+
+    fn completed() -> ActionResult {
+        ActionResult {
+            schema_version: 1,
+            action: "UpdateHiveUser",
+            status: "success",
+            exit_code: 0,
+            code: "hive.user-update-complete",
+            message: "done".into(),
+            changed_paths: Vec::new(),
+            evidence: Vec::new(),
+            next_action: None,
+            data: None,
         }
     }
 
