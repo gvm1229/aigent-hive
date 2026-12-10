@@ -143,7 +143,8 @@ pub(crate) fn save(root: &Path, registry: &Registry) -> Result<(), String> {
     Ok(())
 }
 
-/// Hold the registry lock. `wait` false returns `Ok(None)` when another process holds it.
+/// Hold the registry lock. `wait` false returns `Ok(None)` when another process still holds
+/// it after about two seconds.
 pub(crate) fn lock(root: &Path, wait: bool) -> Result<Option<fs::File>, String> {
     let path = super::under(root, HADES_REGISTRY_LOCK);
     if let Some(parent) = path.parent() {
@@ -162,7 +163,16 @@ pub(crate) fn lock(root: &Path, wait: bool) -> Result<Option<fs::File>, String> 
             .map_err(|error| format!("cannot lock {}: {error}", path.display()))?;
         Ok(Some(file))
     } else {
-        Ok(file.try_lock().is_ok().then_some(file))
+        // On Unix a `flock` belongs to the open file description, and a child that another
+        // thread forks at that moment shares it until its `exec`. Retry briefly so such a
+        // short overlap does not count as another Hive process changing the registry.
+        for _ in 0..40 {
+            if file.try_lock().is_ok() {
+                return Ok(Some(file));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        Ok(None)
     }
 }
 
