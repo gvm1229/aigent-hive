@@ -205,12 +205,22 @@ pub(crate) fn before_command(arguments: &[String]) {
             let mut subset: Vec<PathBuf> = previous
                 .as_ref()
                 .map_or_else(Vec::new, |value| projects_in(&value["waiting_for_merge"]));
-            if !recently_failed(&pending) {
-                if let Some(project) = current_project(arguments) {
-                    if let Some(found) = left.iter().find(|path| same_folder(path, &project)) {
-                        if !subset.iter().any(|path| same_folder(path, found)) {
-                            subset.push(found.clone());
-                        }
+            // Only a project that itself failed waits out the retry wait; one no run tried yet
+            // (OV170-100: left by a run over another project) converts now.
+            let failed_before = previous.as_ref().map_or_else(Vec::new, |value| {
+                value["failed"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|entry| entry["project"].as_str().map(PathBuf::from))
+                    .collect()
+            });
+            if let Some(project) = current_project(arguments) {
+                if let Some(found) = left.iter().find(|path| same_folder(path, &project)) {
+                    let waits = failed_before.iter().any(|path| same_folder(path, found))
+                        && recently_failed(&pending);
+                    if !waits && !subset.iter().any(|path| same_folder(path, found)) {
+                        subset.push(found.clone());
                     }
                 }
             }
@@ -383,6 +393,8 @@ struct Outcome {
     failed: Vec<(PathBuf, String)>,
     /// Reported as handled, yet old structure is still there; retried on a later run.
     remaining: Vec<PathBuf>,
+    /// Still in the old structure, not tried by this run (it covered other projects).
+    untried: Vec<PathBuf>,
     backup: Option<PathBuf>,
 }
 
@@ -392,19 +404,50 @@ impl Outcome {
             && self.failed.is_empty()
             && self.waiting.is_empty()
             && self.remaining.is_empty()
+            && self.untried.is_empty()
     }
 }
 
 /// The projects an earlier done marker recorded, so a self-healing run keeps them listed.
+/// A pending marker keeps the same list (`migrated`) while a run is partial.
 fn recorded_projects(root: &Path) -> Vec<String> {
-    std::fs::read(marker(root, "done"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .and_then(|value| value["projects"].as_array().cloned())
-        .into_iter()
-        .flatten()
-        .filter_map(|project| project.as_str().map(str::to_owned))
-        .collect()
+    let mut projects = Vec::new();
+    for (suffix, key) in [("done", "projects"), ("pending", "migrated")] {
+        for project in read_marker(&marker(root, suffix))
+            .and_then(|value| value[key].as_array().cloned())
+            .into_iter()
+            .flatten()
+            .filter_map(|project| project.as_str().map(str::to_owned))
+        {
+            if !projects.contains(&project) {
+                projects.push(project);
+            }
+        }
+    }
+    projects
+}
+
+/// Earlier lists, this run's converted projects and, when nothing is left, every registered
+/// Hive project already in the current structure (`stat` calls only).
+fn converted_projects(root: &Path, outcome: &Outcome, complete: bool) -> Vec<String> {
+    let mut projects = recorded_projects(root);
+    let current = complete.then(|| {
+        registered_projects(root)
+            .into_iter()
+            .filter(|project| project.join(".hive").is_dir() && !needs_first_run(project))
+    });
+    for project in outcome
+        .migrated
+        .iter()
+        .cloned()
+        .chain(current.into_iter().flatten())
+    {
+        let text = project.display().to_string();
+        if !projects.contains(&text) {
+            projects.push(text);
+        }
+    }
+    projects
 }
 
 /// One migration run under the lock. `only` converts the current project alone (the
@@ -420,14 +463,8 @@ fn run(root: &Path, user_level: bool, report_always: bool, only: Option<&[PathBu
     if let Some(subset) = only {
         carry_left_projects(root, subset, user_level, &mut outcome);
     }
+    let projects = converted_projects(root, &outcome, outcome.complete());
     if outcome.complete() {
-        let mut projects = recorded_projects(root);
-        for project in &outcome.migrated {
-            let text = project.display().to_string();
-            if !projects.contains(&text) {
-                projects.push(text);
-            }
-        }
         let written = write_marker(
             root,
             "done",
@@ -459,6 +496,7 @@ fn run(root: &Path, user_level: bool, report_always: bool, only: Option<&[PathBu
             .map(|(path, _)| path)
             .chain(&outcome.waiting)
             .chain(&outcome.remaining)
+            .chain(&outcome.untried)
             .collect();
         let _ = write_marker(
             root,
@@ -466,7 +504,8 @@ fn run(root: &Path, user_level: bool, report_always: bool, only: Option<&[PathBu
             &json!({"schema_version": 1, "to_version": product(), "status": status,
                 "user_failure": outcome.user_failure, "failed": failed,
                 "waiting_for_merge": outcome.waiting, "remaining": outcome.remaining,
-                "pending_projects": pending_projects}),
+                "untried": outcome.untried, "pending_projects": pending_projects,
+                "migrated": projects}),
         );
     }
     if let Some(line) = report(&outcome, crate::human_output::language(), report_always) {
@@ -508,7 +547,7 @@ fn carry_left_projects(root: &Path, subset: &[PathBuf], user_level: bool, outcom
         } else if waiting.iter().any(|path| same_folder(path, &project)) {
             outcome.waiting.push(project);
         } else {
-            outcome.remaining.push(project);
+            outcome.untried.push(project);
         }
     }
 }
@@ -898,6 +937,41 @@ mod tests {
         );
         assert!(!probed(), "`hive update` did not retry");
         assert!(!marker(&root, "done").exists());
+    }
+
+    /// OV170-100: a project left only because a run covered another project (untried) is not
+    /// held by the retry wait: the first command in it converts it right away.
+    #[test]
+    fn an_untried_project_converts_on_its_first_command() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        let config = root.join(".hive/config");
+        std::fs::create_dir_all(&config).unwrap();
+        let untried = root.join("untried");
+        std::fs::create_dir_all(untried.join(".hive")).unwrap();
+        std::fs::write(
+            config.join("projects.yml"),
+            format!(
+                "schema_version: 1\nprojects:\n  - id: untried\n    root: {}\n",
+                serde_json::to_string(&untried).unwrap()
+            ),
+        )
+        .unwrap();
+        write_marker(
+            &root,
+            "pending",
+            &json!({"schema_version": 1, "status": "waiting", "probe": true, "failed": [],
+                "waiting_for_merge": [], "remaining": [], "untried": [untried],
+                "pending_projects": [untried]}),
+        )
+        .unwrap();
+        before_command(&args(&format!(
+            "migration guide --target {} --user-root {}",
+            untried.display(),
+            root.display()
+        )));
+        let pending = read_marker(&marker(&root, "pending")).unwrap();
+        assert!(pending.get("probe").is_none(), "the untried project waited");
     }
 
     #[test]

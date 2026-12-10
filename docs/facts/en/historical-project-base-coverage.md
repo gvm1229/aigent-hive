@@ -9,7 +9,7 @@ summary: "A declared project upgrade source range requires exact authenticable f
 tags: [migration, project-upgrade, regression, release]
 aliases: ["Historical base parity"]
 sources:
-  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:be7c1c54f10aa4c8d2ad5319429e44a0cb28fcdb24ca111f209fea29623b080a"
+  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:03935f8ad9e366babb859a1a12010b27973d6f83ca9751669ba9e3ed784a3284"
   - "repo:crates/hive-cli/tests/historical_project_upgrade.rs#sha256:30d43f76a0e5229b3e1b6917901f66f1e5f0e8d1e6e47afc8ba310ed234a59eb"
   - "repo:crates/hive-render/src/lib.rs#sha256:e62464d3e0164608395e14b69d1934c1e1b170adcd88df164ab309afcb896e60"
   - "repo:docs/archive/plans/releases/0.9.5/release-0.9.5-stable-publication.md#sha256:70ed823701fa0ae8be728d97b8705846f0eaa50e6e8758425d439bfee4d1334c"

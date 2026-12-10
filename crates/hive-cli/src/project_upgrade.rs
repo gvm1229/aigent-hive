@@ -566,12 +566,22 @@ fn prepare_candidate(
         .iter()
         .map(|(path, bytes)| (PathBuf::from(path), bytes.clone()))
         .collect();
-    let previous_plugin_skills = hive_render::skill_delivery::covered(
-        provider_bytes.as_deref(),
-        &provider_base,
-        &source_version,
-    )
-    .map_err(render_error)?;
+    let previous_plugin_skills = match base.as_ref() {
+        // OV170-100: a development build wrote its provider record for this product with no
+        // package binding; like its base, it proves nothing: no Skill counts as plugin-covered.
+        Some(ledger) if untrusted_base => hive_render::skill_delivery::covered(
+            provider_bytes.as_deref(),
+            &provider_base,
+            &ledger.product_version,
+        )
+        .unwrap_or_default(),
+        _ => hive_render::skill_delivery::covered(
+            provider_bytes.as_deref(),
+            &provider_base,
+            &source_version,
+        )
+        .map_err(render_error)?,
+    };
     let mut paths = base_files.keys().cloned().collect::<BTreeSet<_>>();
     paths.extend(candidate.files.keys().cloned());
     let mut reports = Vec::new();
@@ -1792,10 +1802,12 @@ fn prune_empty_project_skill_ancestors<'a>(
                 UpdateError::Internal("project Skill path has no Skill directory".to_owned())
             })?;
         let skill_directory = skills_root.join(skill_name);
-        if let Some(parent) = path
-            .parent()
-            .filter(|parent| *parent != skill_directory.as_path())
-        {
+        // Every folder between the file and its Skill folder, at any depth (OV170-100: Skill
+        // references nest, such as `references/upstream/<name>/`).
+        for parent in path.ancestors().skip(1) {
+            if parent == skill_directory.as_path() || !parent.starts_with(&skill_directory) {
+                break;
+            }
             directories.insert(parent.to_path_buf(), path.to_path_buf());
         }
         directories.insert(skill_directory, path.to_path_buf());
@@ -1845,7 +1857,7 @@ fn remove_empty_project_owned_dir(
             UpdateError::Verification("project Skill directory escaped its root".to_owned())
         })?;
         let components = suffix.components().collect::<Vec<_>>();
-        if !(1..=2).contains(&components.len()) {
+        if components.is_empty() {
             return Err(UpdateError::Verification(
                 "project Skill directory has an unsupported depth".to_owned(),
             ));
@@ -1868,16 +1880,22 @@ fn remove_empty_project_owned_dir(
                 )))
             }
         };
-        if components.len() == 2 {
-            let skill = skills
-                .open_dir_nofollow(components[0].as_os_str())
-                .map_err(|error| {
-                    UpdateError::Conflict(format!(
-                        "cannot open project-owned Skill directory {}: {error}",
-                        relative.display()
-                    ))
-                })?;
-            (skill, components[1].as_os_str().to_os_string())
+        if let Some((last, folders)) = components.split_last().filter(|(_, rest)| !rest.is_empty())
+        {
+            let mut parent = skills;
+            for folder in folders {
+                parent = match parent.open_dir_nofollow(folder.as_os_str()) {
+                    Ok(next) => next,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                    Err(error) => {
+                        return Err(UpdateError::Conflict(format!(
+                            "cannot open project-owned Skill directory {}: {error}",
+                            relative.display()
+                        )))
+                    }
+                };
+            }
+            (parent, last.as_os_str().to_os_string())
         } else {
             let name = relative
                 .file_name()
@@ -3715,6 +3733,35 @@ mod tests {
             .exists());
         assert!(!temporary.path().join(".agents/skills").exists());
         assert!(temporary.path().join(".agents").exists());
+    }
+
+    /// OV170-100: Skill references nest (`references/upstream/<name>/reference/`); deleting
+    /// them prunes every emptied folder instead of failing on the depth.
+    #[test]
+    fn project_upgrade_prunes_nested_reference_directories_after_deletion() {
+        let temporary = tempdir().expect("temporary target");
+        let target = target_dir(temporary.path());
+        let paths = [
+            ".agents/skills/design-curate/SKILL.md",
+            ".agents/skills/design-curate/references/upstream/impeccable/LICENSE",
+            ".agents/skills/design-curate/references/upstream/impeccable/reference/shape.md",
+        ];
+        for path in paths {
+            let file = temporary.path().join(path);
+            fs::create_dir_all(file.parent().expect("companion parent")).expect("parent");
+            fs::write(file, b"synthetic owned bytes\n").expect("owned file");
+        }
+        let plan = deletion_plan(
+            &target,
+            paths
+                .into_iter()
+                .map(|path| (path.to_owned(), None))
+                .collect(),
+        );
+
+        apply_with_failure_after(&target, &plan, None).expect("delete nested references");
+
+        assert!(!temporary.path().join(".agents/skills").exists());
     }
 
     #[test]

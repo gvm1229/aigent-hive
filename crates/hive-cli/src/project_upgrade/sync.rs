@@ -1219,6 +1219,17 @@ fn merge_fresh(target: &Path, stage: &Path) -> Result<(), String> {
             if let Some(parent) = destination.parent() {
                 std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
             }
+            if portable == BASE_PATH {
+                // OV170-100: the disposable render is not this project (other settings, Skill
+                // providers), so its base is no authenticated base here. Written without a
+                // package, the sync after the merge treats it as an untrusted base: files still
+                // equal to it take this project's own bytes, every other file stays.
+                let bytes = std::fs::read(stage.join(relative))
+                    .map_err(|error| format!("{portable}: {error}"))?;
+                std::fs::write(&destination, untrusted_base(&bytes)?)
+                    .map_err(|error| format!("{portable}: {error}"))?;
+                continue;
+            }
             std::fs::copy(stage.join(relative), &destination)
                 .map_err(|error| format!("{portable}: {error}"))?;
         }
@@ -1231,6 +1242,21 @@ fn merge_fresh(target: &Path, stage: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// A base ledger without its package binding, with its digest recomputed.
+fn untrusted_base(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let mut value: Value = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+    let object = value
+        .as_object_mut()
+        .ok_or_else(|| "fresh base ledger is not an object".to_owned())?;
+    object.remove("ledger_digest");
+    object.remove("package_version");
+    let canonical = serde_json_canonicalizer::to_vec(&value).map_err(|error| error.to_string())?;
+    value["ledger_digest"] = json!(sha256_digest(&canonical));
+    let mut bytes = serde_json_canonicalizer::to_vec(&value).map_err(|error| error.to_string())?;
+    bytes.push(b'\n');
+    Ok(bytes)
 }
 
 /// Folders and files a conversion writes, besides the paths the old base lists.

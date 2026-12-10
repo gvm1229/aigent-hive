@@ -639,6 +639,13 @@ class UpgradeContract(Phase1CliTestCase):
         changed = stale.development_ledger(document, PRODUCT_VERSION)
         ledger.write_bytes(stale.canonical_json(changed) + b"\n")
         self.assertIn(self.USER_EDITED, [entry["path"] for entry in changed["files"]])
+        # The development build also wrote its Skill provider record for 0.17.0, unbound to a
+        # package (the real-PC shape); the knowledge folder stays as the older release left it.
+        providers = project / ".hive/config/skill-providers.json"
+        record = json.loads(providers.read_bytes())
+        record["product_version"] = PRODUCT_VERSION
+        providers.write_bytes(json.dumps(record, separators=(",", ":")).encode("utf-8") + b"\n")
+        self.assertTrue((project / ".hive/knowledge/Wiki/index.md").is_file())
         with (project / self.USER_EDITED).open("a", encoding="utf-8", newline="\n") as handle:
             handle.write(self.USER_LINE)
         (project / "notes.md").write_bytes(b"user notes\r\n")
@@ -661,6 +668,27 @@ class UpgradeContract(Phase1CliTestCase):
         self.assertEqual((project / "notes.md").read_bytes(), b"user notes\r\n")
         self.assertFalse(self.marker(root, "pending").exists(), result.stderr)
         self.assertTrue(self.marker(root, "done").is_file())
+        before = snapshot_tree(project)
+        again = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual(snapshot_tree(project), before, "a second run changes nothing")
+
+    def test_a_project_without_a_base_and_a_development_provider_record_rebuilds(self) -> None:
+        """U2 (OV170-100): the rebuild path. Its disposable render is not this project (other
+        settings and Skill providers), so its base is written unbound and the sync after the
+        merge never needs the two Skill sets to match: plugin Skills are no mismatch."""
+        project = self.old_development_project("no-base-rebuild")
+        (project / ".hive/config/project-base.json").unlink()
+        self.git(project, "add", "-A")
+        self.git(project, "commit", "--quiet", "-m", "no base")
+        edited = (project / self.USER_EDITED).read_bytes()
+        root = self.user_root(project)
+        result = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("did not convert", result.stderr)
+        self.assert_current_structure(project)
+        self.assertEqual((project / self.USER_EDITED).read_bytes(), edited, "the user edit stays")
+        self.assertEqual((project / "notes.md").read_bytes(), b"user notes\r\n")
         before = snapshot_tree(project)
         again = self.run_hive(root, "migration", "guide", "--output", "json")
         self.assertEqual(again.returncode, 0, again.stderr)
