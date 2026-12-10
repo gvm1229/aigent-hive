@@ -17,6 +17,13 @@
 4. 문장: Codex Desktop 연결이 없으면 그 사실 그대로("Codex Desktop 연결 없음, Codex 작업 확인·중단 불가"). "중단 시도" 금지. 한국어·영어 문장 동시 수정
 5. 감시기 교체: 성공한 모든 갱신 경로가 옛 사본을 교체하고 예약 작업 재시작. 호스트 선택과 무관. `hive doctor`·`hive usage monitor status`에 감시기 버전과 불일치 표시
 
+## 2026-12-11 추가 결정
+
+- 수정 3(도구별 사용량 보호)은 이 PR 밖, 읽기 전용 조사표와 계획 대기. 범위: Hive가 설치된 모든 호스트, 도구별 하한(기본 남은 20%), 공식 중단 수단이 있는 도구만 자동 중단, 사용량은 호스트 공식 제공 경로만
+- Claude 기본 호스트 조건의 사용량 수집 차단은 제품 결함: 수정 3 PR에서 고친 뒤 선택된 Claude 호스트면 수집 허용
+- Claude Agent SDK는 사용량 읽기에서 제외(약관)
+- `codex-ipc` 결정은 사용자 답 대기
+
 ## 설계
 
 ### 1. 일하지 않을 때의 초기화
@@ -63,4 +70,14 @@
 
 ## 결과
 
-- (구현 뒤 기록)
+| 항목 | 증명 시험 |
+| --- | --- |
+| 1 | `state.rs`: `a_reset_without_a_running_turn_is_recorded_without_a_stop_or_notice`, `a_reset_without_desktop_control_never_claims_a_stop_attempt`, `a_reset_with_known_running_work_still_requests_a_stop`, `an_idle_reset_never_replaces_an_unfinished_recent_stop` |
+| 2 | `state.rs`: `the_first_reading_after_a_start_only_rebaselines_over_an_old_copys_baseline`, `a_failed_first_reading_keeps_the_saved_baseline_for_the_next_try` |
+| 4 | `alert.rs`: `without_desktop_control_the_notice_asks_for_a_manual_check`(세 호스트·두 언어·세션 시작 한 줄) |
+| 5 | `upgrade.rs`: `a_test16_monitor_copy_is_replaced_and_its_version_reported`, `refresh_never_moves_a_monitor_to_an_older_program_and_waits_after_a_failure`, `version_report_is_read_only_and_absent_without_a_monitor`, `monitor_update_accepts_any_host_installation_of_this_version`. `first_run.rs`: `monitor_refresh_runs_only_after_updates_and_before_ordinary_commands`, `monitor_refresh_line_names_the_new_version_or_the_failure_in_both_languages`. `main.rs`: `doctor_flags_a_usage_monitor_copy_that_differs_from_the_program` |
+
+- 로컬 확인(2026-12-11, Windows 11 Pro 10.0.26300, 실제 실행): `cargo fmt --all --check` 통과, `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings` 통과, `cargo test --workspace --all-targets --all-features --locked` 2245개 통과·0개 실패·6개 무시, Python 문서 lane 186개 통과(2개 건너뜀), `test_usage_notice`·`test_usage_monitor`·`test_monitor_qualification`·`test_static_contracts` 85개 통과
+- 시험은 모두 임시 폴더와 가짜 예약 작업 호출. 실제 `~/.hive`·예약 작업·Codex Desktop 미사용
+- 미증명: 실제 PC의 예약 작업 교체와 Discord 무알림 확인(배포 빌드 필요, 다음 번호 시험판 뒤 local), macOS·Linux는 감시기 없음(설정 파일이 없어 교체 경로가 즉시 종료)
+- 남은 위험: 첫 일반 명령의 교체는 정상 관측 확인 때문에 최대 70초 걸릴 수 있음(버전마다 1회, 실패 뒤 10분 대기)
