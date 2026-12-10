@@ -196,7 +196,7 @@ pub(super) fn observe(
         return;
     }
     let reset_pending = state.incident.as_ref().is_some_and(|incident| {
-        incident.reason == "usage-reset"
+        super::state::is_reset_reason(&incident.reason)
             && incident.stop_dispatched_at.is_none()
             && !incident.policy_suppressed
     });

@@ -130,12 +130,78 @@ fn release(text: &str) -> Option<(u64, u64, u64)> {
     parts.next().is_none().then_some(parsed)
 }
 
-/// Before a command: finish an older installation, or note it for a later command.
+/// Before a command: finish an older installation, or note it for a later command. An ordinary
+/// command then replaces a monitor copy an older Hive left (`npm install -g` and no update).
 pub(crate) fn before_command(arguments: &[String]) {
     let kind = classify(arguments);
     if kind == Kind::Skip || disabled() {
         return;
     }
+    migrate_before(arguments, kind);
+    if kind == Kind::Run && !monitor_command(arguments) {
+        refresh_monitor(arguments);
+    }
+}
+
+/// `hive usage monitor …` (including the scheduled `run`) never replaces its own monitor.
+fn monitor_command(arguments: &[String]) -> bool {
+    arguments.first().map(String::as_str) == Some("usage")
+        && arguments.get(1).map(String::as_str) == Some("monitor")
+}
+
+/// Automatic monitor replacement runs only in a release build: a developer or test build must
+/// never replace the monitor of a real user folder it happens to resolve.
+const AUTOMATIC_MONITOR_REFRESH: bool = !cfg!(debug_assertions);
+
+/// OV170-053 follow-up: a stale usage monitor copy is replaced on every successful update
+/// path and before the first ordinary command, whatever host is selected. Never fails the
+/// command; one short stderr line says what happened, so JSON on stdout stays unchanged.
+fn refresh_monitor(arguments: &[String]) {
+    if !AUTOMATIC_MONITOR_REFRESH {
+        return;
+    }
+    let Some(root) = user_root(arguments) else {
+        return;
+    };
+    if let Some(line) = monitor_line(
+        &crate::usage_monitor::refresh_stale(&root),
+        crate::human_output::language(),
+    ) {
+        eprintln!("{line}");
+    }
+}
+
+/// The stderr line for one automatic monitor replacement, or nothing when nothing changed.
+fn monitor_line(
+    outcome: &Result<Option<serde_json::Value>, crate::run::AdapterError>,
+    language: InterfaceLanguage,
+) -> Option<String> {
+    let ko = language == InterfaceLanguage::Ko;
+    match outcome {
+        Ok(None) => None,
+        Ok(Some(result)) => {
+            let version = result["version"].as_str().unwrap_or(product());
+            Some(if ko {
+                format!("Hive 사용량 감시기를 {version}(으)로 교체하고 예약 작업을 다시 시작함")
+            } else {
+                format!("Hive replaced the usage monitor with {version} and restarted its scheduled task")
+            })
+        }
+        Err(failure) => Some(if ko {
+            format!(
+                "Hive 사용량 감시기 교체 미완료({}). 확인: `hive usage monitor status`, 다시 시도: `hive update`",
+                failure.message()
+            )
+        } else {
+            format!(
+                "Hive could not replace the usage monitor ({}). Check: `hive usage monitor status`; retry: `hive update`",
+                failure.message()
+            )
+        }),
+    }
+}
+
+fn migrate_before(arguments: &[String], kind: Kind) {
     let Some(root) = user_root(arguments) else {
         return;
     };
@@ -290,6 +356,11 @@ pub(crate) fn after_command(arguments: &[String], succeeded: bool) {
     if !succeeded || !is_update(arguments) || disabled() {
         return;
     }
+    migrate_after(arguments);
+    refresh_monitor(arguments);
+}
+
+fn migrate_after(arguments: &[String]) {
     let Some(root) = user_root(arguments) else {
         return;
     };
@@ -826,6 +897,70 @@ mod tests {
 
     fn args(text: &str) -> Vec<String> {
         text.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn monitor_refresh_runs_only_after_updates_and_before_ordinary_commands() {
+        // Read-only commands never replace a monitor copy: they are skipped before any work.
+        for read_only in [
+            "update --check",
+            "knowledge --help",
+            "--version",
+            "doctor",
+            "check-target --target .",
+            "knowledge prompt-context --stdin-json",
+            "usage monitor status --help",
+        ] {
+            assert_eq!(classify(&args(read_only)), Kind::Skip, "{read_only}");
+            assert!(!is_update(&args(read_only)), "{read_only}");
+        }
+        // Hooks stay fast: noted only, never refreshed before the command.
+        assert_eq!(classify(&args("project sync --hook claude")), Kind::Defer);
+        // An ordinary first command after `npm install -g` refreshes before it runs; the
+        // monitor's own commands (the scheduled `run` included) never replace themselves.
+        assert_eq!(classify(&args("knowledge retrieve --query x")), Kind::Run);
+        assert!(!monitor_command(&args("knowledge retrieve --query x")));
+        assert!(monitor_command(&args("usage monitor run --user-root /r")));
+        assert!(monitor_command(&args("usage monitor status --output json")));
+        // Every successful update path refreshes after it finished.
+        for update in [
+            "update",
+            "update --scope user --apply",
+            "__complete-user-update --user-root /r",
+            "install --apply",
+        ] {
+            assert!(is_update(&args(update)), "{update}");
+        }
+        // Developer and test builds never touch the monitor of a resolved real user folder.
+        assert_eq!(AUTOMATIC_MONITOR_REFRESH, !cfg!(debug_assertions));
+    }
+
+    #[test]
+    fn monitor_refresh_line_names_the_new_version_or_the_failure_in_both_languages() {
+        assert_eq!(monitor_line(&Ok(None), InterfaceLanguage::Ko), None);
+        let replaced = Ok(Some(json!({"version":"0.17.0-test.19"})));
+        let en = monitor_line(&replaced, InterfaceLanguage::En).unwrap();
+        assert!(
+            en.contains("0.17.0-test.19") && en.contains("restarted"),
+            "{en}"
+        );
+        let ko = monitor_line(&replaced, InterfaceLanguage::Ko).unwrap();
+        assert!(
+            ko.contains("0.17.0-test.19") && ko.contains("다시 시작"),
+            "{ko}"
+        );
+        let failed = Err(crate::run::AdapterError::Safety("injected".into()));
+        let en = monitor_line(&failed, InterfaceLanguage::En).unwrap();
+        assert!(
+            en.contains("injected") && en.contains("hive update"),
+            "{en}"
+        );
+        let ko = monitor_line(&failed, InterfaceLanguage::Ko).unwrap();
+        assert!(
+            ko.contains("injected") && ko.contains("hive update"),
+            "{ko}"
+        );
+        assert!(!en.contains('\n') && !ko.contains('\n'));
     }
 
     #[test]
