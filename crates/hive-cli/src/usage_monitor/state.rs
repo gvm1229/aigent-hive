@@ -13,6 +13,12 @@ pub(super) const RESUME_GRACE_SECONDS: u64 = 120;
 pub(super) const SENSOR_REPEAT_SECONDS: u64 = 1800;
 /// Without desktop control an outage is reported once, then again at most daily.
 pub(super) const UNAVAILABLE_REPEAT_SECONDS: u64 = 86_400;
+/// An idle reset record never replaces another incident whose stop is this recent and unfinished.
+pub(super) const IDLE_RESET_OVERWRITE_SECONDS: u64 = 60;
+/// `Incident::stop_method` of a reset that needed no stop.
+pub(super) const IDLE_RESET_STOP_METHOD: &str = "not-needed";
+/// `Incident::notification` of a reset that needed no stop: no Discord notice is sent.
+pub(super) const IDLE_RESET_NOTIFICATION: &str = "not-sent";
 
 /// Monotonic controller deadlines, independent of the sensor worker and wall clock.
 pub(super) struct Cadence {
@@ -292,6 +298,56 @@ impl MonitorState {
             .is_some_and(|error| error.ends_with("requires-independent-observation"));
         (success, needs_independent)
     }
+    /// Like `record_query`, but the first reading after a monitor start or upgrade only
+    /// re-baselines: a baseline saved by an earlier process (or an older monitor copy) is never
+    /// compared, so it cannot raise a reset or rollover incident. A failed reading keeps the
+    /// saved baseline for the next try (OV170-053 follow-up).
+    pub fn record_query_after_start(
+        &mut self,
+        sample: super::sensor::Sample,
+        at: u64,
+        rebaseline: bool,
+    ) -> (bool, bool) {
+        let saved = rebaseline.then(|| std::mem::take(&mut self.baseline));
+        let result = self.record_query(sample, at);
+        if let Some(saved) = saved.filter(|_| !result.0) {
+            self.baseline = saved;
+        }
+        result
+    }
+
+    /// Record a reset that needed no stop: no known running work, or no desktop control link
+    /// to know it. The record is an incident that is already finished and never notified, so
+    /// no stop request and no Discord notice follow. An unfinished stop of another incident is
+    /// never overwritten.
+    fn record_idle_reset(&mut self, now: u64) {
+        if self.incident.as_ref().is_some_and(|incident| {
+            !incident.policy_suppressed
+                && incident.stop_finished_at.is_none()
+                && incident
+                    .stop_dispatched_at
+                    .is_none_or(|sent| now.saturating_sub(sent) < IDLE_RESET_OVERWRITE_SECONDS)
+        }) {
+            return;
+        }
+        let control_connected = self.control_connected;
+        self.halt("usage-reset", now);
+        if let Some(incident) = self.incident.as_mut() {
+            incident.stop_dispatched_at = Some(now);
+            incident.stop_finished_at = Some(now);
+            IDLE_RESET_STOP_METHOD.clone_into(&mut incident.stop_method);
+            IDLE_RESET_NOTIFICATION.clone_into(&mut incident.notification);
+            incident.stop_error = Some(
+                if control_connected {
+                    "no-known-running-work"
+                } else {
+                    "desktop-control-unavailable"
+                }
+                .to_owned(),
+            );
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             schema_version: 3,
@@ -479,11 +535,13 @@ impl MonitorState {
             });
             if rollover || detect_usage_reset(current, &self.baseline).is_some() {
                 self.threshold_receipts.clear();
-                // A reset only needs a stop while a turn may run; with none known there is
-                // nothing to protect and no notice to send (OV170-078).
-                if self.alert_due(now) {
+                // A reset only needs a stop while known work runs: the turn count comes from a
+                // connected desktop control link. Without known running work nothing was asked
+                // to stop, so no notice is sent; the reset is only recorded (OV170-053 follow-up).
+                if self.control_connected && self.active_turns > 0 {
                     self.halt("usage-reset", now);
-                    self.mark_unavailable_alert(now);
+                } else {
+                    self.record_idle_reset(now);
                 }
             }
         }
@@ -519,7 +577,7 @@ impl MonitorState {
         Ok(())
     }
 
-    /// Whether a reset or blind-sensor alert is due (OV170-078).
+    /// Whether a blind-sensor alert is due (OV170-078). A reset uses known running work only.
     ///
     /// `active_turns` is refreshed only while the app control link is up, so with the link down
     /// the turn count is unknown and may be running. Hive can then neither verify nor stop, so
@@ -934,17 +992,136 @@ mod tests {
         assert_eq!(s.observation_outage_noticed_at, None);
     }
 
+    /// An idle reset is recorded as finished history: no stop request and no notice follow.
+    fn assert_idle_reset(state: &MonitorState, at: u64, why: &str) {
+        let incident = state.incident.as_ref().expect("idle reset is recorded");
+        assert_eq!(incident.reason, "usage-reset");
+        assert_eq!(incident.detected_at, at);
+        assert_eq!(incident.stop_method, IDLE_RESET_STOP_METHOD);
+        assert_eq!(incident.notification, IDLE_RESET_NOTIFICATION);
+        assert_eq!(incident.stop_dispatched_at, Some(at));
+        assert_eq!(incident.stop_finished_at, Some(at));
+        assert_eq!(incident.targeted_turns, 0);
+        assert!(!incident.stop_confirmed);
+        assert_eq!(incident.stop_error.as_deref(), Some(why));
+        // Never a result notice, and never a stop of resumed work.
+        let mut copy = state.clone();
+        assert!(super::super::alert::claim_result(&mut copy).is_none());
+        assert_eq!(state.last_reset_dispatched_at, None);
+        assert_eq!(state.unavailable_alerted_at, None);
+    }
+
     #[test]
-    fn a_reset_without_a_running_turn_neither_halts_nor_alerts() {
+    fn a_reset_without_a_running_turn_is_recorded_without_a_stop_or_notice() {
         let mut state = MonitorState::new();
         state.control_connected = true;
         state.observe(&sample(30.0, 100, 500), 100).unwrap();
         state.observe(&sample(60.0, 161, 500), 161).unwrap();
         state.observe(&sample(70.0, 176, 500), 176).unwrap();
-        assert!(state.incident.is_none());
-        assert_eq!(state.generation, 0);
+        assert_idle_reset(&state, 176, "no-known-running-work");
         // The baseline still moves on, so a later reset is judged from the new period.
         assert_eq!(state.last_success, Some(176));
+    }
+
+    #[test]
+    fn a_reset_without_desktop_control_never_claims_a_stop_attempt() {
+        // The real 2026-12-11 alert: control down, stale turn count, a reset at monitor start.
+        for stale_turns in [0, 3] {
+            let mut state = MonitorState::new();
+            assert!(!state.control_connected);
+            state.active_turns = stale_turns;
+            state.observe(&sample(30.0, 100, 500), 100).unwrap();
+            state.observe(&sample(60.0, 161, 500), 161).unwrap();
+            state.observe(&sample(70.0, 176, 500), 176).unwrap();
+            assert_idle_reset(&state, 176, "desktop-control-unavailable");
+        }
+    }
+
+    #[test]
+    fn a_reset_with_known_running_work_still_requests_a_stop() {
+        let mut state = MonitorState::new();
+        state.control_connected = true;
+        state.active_turns = 1;
+        state.observe(&sample(30.0, 100, 500), 100).unwrap();
+        state.observe(&sample(60.0, 161, 500), 161).unwrap();
+        state.observe(&sample(70.0, 176, 500), 176).unwrap();
+        let incident = state.incident.as_ref().unwrap();
+        assert_eq!(incident.reason, "usage-reset");
+        assert_eq!(incident.stop_method, "pending");
+        assert_eq!(incident.notification, "pending");
+        assert_eq!(incident.stop_dispatched_at, None);
+        assert_eq!(incident.stop_error, None);
+    }
+
+    #[test]
+    fn an_idle_reset_never_replaces_an_unfinished_recent_stop() {
+        let mut state = MonitorState::new();
+        state.control_connected = true;
+        state.active_turns = 1;
+        state.observe(&sample(80.0, 100, 900), 100).unwrap();
+        state.halt("usage-threshold", 110);
+        state.incident.as_mut().unwrap().stop_dispatched_at = Some(110);
+        let digest = state.incident.as_ref().unwrap().digest.clone();
+        state.active_turns = 0;
+        state.observe(&sample(95.0, 115, 900), 115).unwrap();
+        assert_eq!(state.incident.as_ref().unwrap().digest, digest);
+        // Once that stop is old (or finished), the idle reset is recorded.
+        state.observe(&sample(90.0, 200, 900), 200).unwrap();
+        state.observe(&sample(99.0, 215, 900), 215).unwrap();
+        assert_idle_reset(&state, 215, "no-known-running-work");
+    }
+
+    fn reading(snapshots: Vec<UsageSnapshot>) -> super::super::sensor::Sample {
+        super::super::sensor::Sample {
+            snapshots: Ok(snapshots),
+            source: "primary",
+            primary_error: None,
+        }
+    }
+
+    #[test]
+    fn the_first_reading_after_a_start_only_rebaselines_over_an_old_copys_baseline() {
+        // A test.16 monitor copy saved this baseline hours ago; the period has since rolled
+        // over and the quota refilled. The new process must not call that a reset.
+        let mut old = MonitorState::new();
+        old.control_connected = true;
+        old.active_turns = 2;
+        old.observe(&sample(5.0, 100, 200), 100).unwrap();
+        let saved = serde_json::to_vec(&old).unwrap();
+        let mut state: MonitorState = serde_json::from_slice(&saved).unwrap();
+        let (success, _) =
+            state.record_query_after_start(reading(sample(97.0, 900, 5_000)), 900, true);
+        assert!(success);
+        assert!(
+            state.incident.is_none(),
+            "first reading is never an incident"
+        );
+        assert_eq!(state.generation, 0);
+        assert_eq!(state.baseline[0].remaining_percent, 97.0);
+        assert_eq!(state.baseline[0].resets_at_unix_seconds, 5_000);
+        // Later readings compare again: a real refill after the start is still caught.
+        state.record_query_after_start(reading(sample(10.0, 915, 5_000)), 915, false);
+        assert!(state.incident.is_none());
+        state.record_query_after_start(reading(sample(99.0, 930, 5_000)), 930, false);
+        assert_eq!(state.incident.as_ref().unwrap().reason, "usage-reset");
+        // Without the start flag the same old baseline would have raised a reset.
+        let mut unflagged: MonitorState = serde_json::from_slice(&saved).unwrap();
+        unflagged.record_query_after_start(reading(sample(97.0, 900, 5_000)), 900, false);
+        assert!(unflagged.incident.is_some());
+    }
+
+    #[test]
+    fn a_failed_first_reading_keeps_the_saved_baseline_for_the_next_try() {
+        let mut state = MonitorState::new();
+        state.observe(&sample(50.0, 100, 900), 100).unwrap();
+        let old_reading = sample(60.0, 100, 900);
+        let (success, _) = state.record_query_after_start(reading(old_reading), 400, true);
+        assert!(!success);
+        assert_eq!(state.baseline[0].remaining_percent, 50.0);
+        let (success, _) =
+            state.record_query_after_start(reading(sample(99.0, 415, 900)), 415, true);
+        assert!(success);
+        assert!(state.incident.is_none());
     }
 
     #[test]

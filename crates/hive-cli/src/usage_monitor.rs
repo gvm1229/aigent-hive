@@ -868,6 +868,8 @@ fn controller_scoped(
     let desktop = desktop::Desktop::start_scoped(qualification);
     let mut fault_notice = None;
     let mut fault_delivery: Option<NoticeDelivery> = None;
+    // The first reading of this process only re-baselines (OV170-053 follow-up).
+    let mut rebaseline = true;
     loop {
         if usage_policy_disabled(root)? {
             return Ok(json!({"stopped":true,"reason":"usage-policy-disabled"}));
@@ -875,7 +877,7 @@ fn controller_scoped(
         if load::<Configuration>(root, CONFIG)?.is_some_and(|current| !current.enabled) {
             return Ok(json!({"stopped":true}));
         }
-        if let Ok(value) = controller_loop(root, active, &desktop) {
+        if let Ok(value) = controller_loop(root, active, &desktop, &mut rebaseline) {
             return Ok(value);
         }
         if usage_policy_disabled(root)? {
@@ -1042,13 +1044,14 @@ fn record_sample(
     policies: &[crate::usage_control::MonitorPolicy],
 ) -> (bool, bool) {
     let Ok(selected) = preferences::load(root) else {
+    rebaseline: bool,
         return (false, false);
     };
     #[cfg(debug_assertions)]
     let measured = qualification::observation(root.requested_path(), measured);
     with_state(root, |state| {
         state.query_elapsed_ms = Some(elapsed);
-        let result = state.record_query(measured, now());
+        let result = state.record_query_after_start(measured, now(), rebaseline);
         selected.filter_pending(state);
         if result.0 {
             threshold::observe(state, policies, &state.baseline.clone(), now());
@@ -1159,6 +1162,7 @@ fn controller_loop(
     desktop: &desktop::Desktop,
 ) -> Result<Value, AdapterError> {
     let sensor = sensor_worker();
+    rebaseline: &mut bool,
     let policy_worker = policy_worker(root.requested_path().to_owned());
     let mut contexts: Vec<crate::usage::MonitorThread> = Vec::new();
     let mut sessions: Vec<threshold::ActiveSession> = Vec::new();
@@ -1309,7 +1313,10 @@ fn controller_loop(
                     primary_error: None,
                 });
                 let (success, needs_independent) =
-                    record_sample(root, measured, elapsed, &policies);
+                    record_sample(root, measured, elapsed, &policies, *rebaseline);
+                if success {
+                    *rebaseline = false;
+                }
                 independent = needs_independent;
                 cadence.complete(tick.duration_since(started), success);
                 sample = None;
