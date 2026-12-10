@@ -19,16 +19,14 @@ Bootstrap rules:
 
 After bootstrap:
 
-- Perform ordinary work on `develop`.
-- Push ordinary verified commits directly to `develop`; do not require a pull request or required
-  status checks for this branch.
+- Do each ordinary task on its own branch from the latest `develop`; merge it to `develop` by PR
+  ([workflow](development-workflow.md)). `develop` has no required checks.
 - Do not commit ordinary work directly to `main`.
 - Every branch merges to `develop` first; every `main` pull request has `develop` as its head.
-  No feature, docs, test, or release branch merges directly to `main`.
 - Stable authority approves only the final `develop → main` integration.
-- Do not create named, purpose, feature, or snapshot branches under the default policy.
+- Do not create named, purpose or snapshot branches beyond task branches.
 - Create another branch only when the user explicitly authorizes that exception for a specific task.
-- An authorized non-default branch name must start with its work class: `feature/`, `fix/`,
+- A task or authorized branch name must start with its work class: `feature/`, `fix/`,
   `release/`, `docs/`, `test/`, `refactor/`, `build/`, or `chore/`. Do not prefix a branch with
   an agent, model, assistant, or person name. Use the narrowest truthful work class.
 - Use `scripts/branch-policy.py` for authorized branch creation and rename; see the guide below.

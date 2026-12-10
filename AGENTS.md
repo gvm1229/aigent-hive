@@ -29,7 +29,8 @@ local harness. Agent directives are English; human documentation is concise Kore
   unless the current user names another.
   Never invent a later destination. Stop continued work only for a user-owned manual blocker,
   required Codex restart, completed criteria or user interruption; otherwise continue safe work.
-- Verify completion with fresh evidence. Work on develop; branch exceptions need explicit authority.
+- Verify completion with fresh evidence.
+  Use a task branch from develop; other branches need explicit authority.
   Before branch creation/rename run `python scripts/branch-policy.py check <name>`.
   Only main, develop or approved work-class prefixes; never agent-name prefixes (codex/).
 
@@ -69,4 +70,5 @@ when authoring or revising a plan.
 `harness/` owns canonical consumer templates/directives/Skills; `crates/` compiles product artifacts.
 Only `.agents/skills/update-summary/`, `.agents/skills/draft-devlog/` and `.agents/skills/autonomous-workflow/`
 are explicitly authorized nonshipping source-project Skills; no separate tracked Skill inventory beyond these exceptions.
-All 0.17.0 work follows [`autonomous-workflow`](.agents/skills/autonomous-workflow/SKILL.md).
+All work follows [`autonomous-workflow`](.agents/skills/autonomous-workflow/SKILL.md) and the
+[development workflow](.agents/directives/references/development-workflow.md).

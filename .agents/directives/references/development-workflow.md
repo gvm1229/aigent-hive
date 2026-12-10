@@ -1,0 +1,89 @@
+# Development workflow
+
+Permanent workflow for all work in this repository (maintainer, 2026-12-11). It replaces the
+overhaul-only rules in [the overhaul plan](../../../docs/plans/overhaul/README.md); those rules
+ended on this date. `gate/release-approval`, 05 safety and the [Git commits](git-commits.md)
+attribution rules stay unchanged.
+
+## Behavior
+
+- [`autonomous-workflow`](../../skills/autonomous-workflow/SKILL.md) applies to all work in this
+  repository, not only to one version.
+- The user decides structure choices. Do not continue on a structure choice by recommendation
+  alone; park it as a question under `autonomous-workflow` and continue independent work.
+
+## Sessions
+
+The split into two session roles is permanent.
+
+- **Coordinator session:** reviews PRs, makes technical decisions and asks the user questions.
+- **Worker sessions:** write code, open PRs, build and release.
+- Run at most three worker sessions at the same time. Each has its own worktree and branch from
+  the latest `develop` ([06](../06-session-coordination.md) rule 7). Give parallel tasks only
+  non-overlapping files.
+- Merge one PR at a time onto the latest `develop`. Rebase or update the next branch before its
+  merge.
+- Never poll CI. Start one blocking watch in the background and wait for its completion notice.
+- Report to the user only at milestones, such as a merged task, a published test or a blocker.
+
+## Progress report after each task
+
+When a task is complete, the agent of that session (coordinator or worker) reads the plan items
+for the current version in `docs/plans/active/` and reports progress toward the next stable
+release to the user.
+
+- Measure: closed plan items ÷ all plan items for that version, rounded to a whole percent.
+- Show the counts with the percentage, for example "63% (24/38)".
+- Name the remaining open items.
+- Items differ much in size. After the percentage, name the largest remaining item in plain
+  words, for example "biggest left: the 3.5 h 25×3 update matrix".
+- When items were added since the last report, say so, for example "+2 new items". A lower
+  percentage then reads as new scope, not lost progress.
+- Source of truth: the plan files of the version (`docs/plans/active/<version>-*.md`), never
+  session memory.
+- Approval-gated release steps, such as the stable go, the `main` merge, the tag and the
+  `latest` publish, count as items.
+
+## Documents in parallel work
+
+Parallel work never loses a document.
+
+- Each task writes only its own record file, such as `docs/research/<area>/<ID>.md`.
+- Only the coordinator updates shared documents (plans, indexes, `docs/state/CURRENT.md` and the
+  overnight-loop progress table), and only when it merges.
+- At each merge the coordinator checks that every record file of the merged task is on `develop`
+  and linked from the shared documents.
+
+## Review
+
+- Each PR gets a light review by the coordinator before merge.
+- Right before `develop` merges to `main` for a stable release, run a Fable review split by area,
+  one reviewer per area. Check usage under [07](../07-installed-usage-guard.md) first. Briefs and
+  proposal handling: [Agent delegation](agent-delegation.md#review-and-release).
+- The per-stage Fable review ended with the overhaul.
+
+## Branches
+
+- Use one normal task branch from `develop` per task, named under
+  [Git branches](git-branches.md). The `feature/overhaul-N` stage branches ended with the overhaul.
+
+## App-screen checks
+
+- Agents may do app-screen checks for the user, such as host Skill display, app windows and
+  terminal screens. Record the scope and limits of each check in its evidence.
+- Agents never accept a permission prompt or a trust prompt. Stop at the prompt and give the user
+  the exact action.
+
+## Stable release
+
+- No standing pre-approval exists for the subscriber notice. Show its draft together with the
+  stable-go question; the stable go under `gate/release-approval` covers the notice.
+- Stable readiness includes Codex checks wherever Hive supports Codex as a host.
+
+## Codex
+
+- Codex use resumed on 2026-12-11 (the maintainer subscribed again). Scope and launch:
+  [Agent delegation](agent-delegation.md#roles-and-launch).
+- Start with a lower tier: GPT 6.1 Terra at medium effort (`gpt-6.1-terra`) or GPT 6 Luna at
+  light effort (`gpt-6-luna`). Use GPT 6.2 Sol at medium effort (`gpt-6.2-sol`) only when the
+  lower tiers cannot solve the task. Astra models are forbidden. Keep Codex token use low.

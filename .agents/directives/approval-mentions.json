@@ -28,7 +28,7 @@
     },
     {
       "path": "AGENTS.md",
-      "text": "- Verify completion with fresh evidence. Work on develop; branch exceptions need explicit authority."
+      "text": "Use a task branch from develop; other branches need explicit authority."
     },
     {
       "path": "AGENTS.md",
@@ -128,7 +128,7 @@
     },
     {
       "path": ".agents/directives/03-workflow.md",
-      "text": "Ordinary work stays on develop; branch exceptions need explicit authority."
+      "text": "Use one task branch from develop per task; other branches need explicit authority."
     },
     {
       "path": ".agents/directives/03-workflow.md",
@@ -172,7 +172,7 @@
     },
     {
       "path": ".agents/directives/references/agent-delegation.md",
-      "text": "- **Maintainer PC:** launch Codex through `python C:/Users/hojin/.claude/scripts/codex-run.py --brief <file> --workdir <dir> --log <log> --report <report>`; its default model is `gpt-6.1-terra` at medium effort (Plus plan: lower tier first, `gpt-6.2-sol` only when needed, never Astra) and it never sets a fast or priority tier. The watchdog runs `codex exec -m <model> --dangerously-bypass-approvals-and-sandbox`. The default sandbox cannot read its own PID for 07 or write `.agents/work/active-sessions/`."
+      "text": "- **Maintainer PC:** launch Codex through `python C:/Users/hojin/.claude/scripts/codex-run.py --brief <file> --workdir <dir> --log <log> --report <report>`; it starts with a lower tier, `gpt-6.1-terra` at medium effort or `gpt-6-luna` at light effort; it uses `gpt-6.2-sol` at medium effort only when the lower tiers cannot solve the task, never Astra, and keeps token use low ([model rule](development-workflow.md#codex)). It never sets a fast or priority tier. The watchdog runs `codex exec -m <model> --dangerously-bypass-approvals-and-sandbox`. The default sandbox cannot read its own PID for 07 or write `.agents/work/active-sessions/`."
     },
     {
       "path": ".agents/directives/references/agent-delegation.md",
@@ -180,7 +180,7 @@
     },
     {
       "path": ".agents/directives/references/agent-delegation.md",
-      "text": "- Product stage order: fix -> tests -> notes -> stage review -> develop merge -> test.1 from develop (public-test workflows require develop) -> stable via develop-to-main PR -> **maintainer PC** update. Existing [release qualification](release-qualification.md) and version-specific approval boundaries still apply."
+      "text": "- Product order: fix -> tests -> notes -> coordinator PR review -> develop merge -> numbered test from develop (public-test workflows require develop) -> pre-stable Fable review -> stable via develop-to-main PR -> **maintainer PC** update. Existing [release qualification](release-qualification.md) and version-specific approval boundaries still apply."
     },
     {
       "path": ".agents/directives/references/agent-delegation.md",
@@ -188,7 +188,7 @@
     },
     {
       "path": ".agents/directives/references/agent-delegation.md",
-      "text": "- Overhaul-scoped approval and stage-review rules remain in [the owning plan](../../../docs/plans/overhaul/README.md#브랜치-규칙); do not copy those approvals here."
+      "text": "- Overhaul-scoped approval and stage-review rules ended on 2026-12-11; the [development workflow](development-workflow.md) replaces them. Do not revive those approvals from [the overhaul plan](../../../docs/plans/overhaul/README.md#브랜치-규칙)."
     },
     {
       "path": ".agents/directives/references/ci-and-candidates.md",
@@ -201,6 +201,26 @@
     {
       "path": ".agents/directives/references/ci-and-candidates.md",
       "text": "scope or evidence instead of asking the user to approve a release bypass."
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
+      "text": "ended on this date. `gate/release-approval`, 05 safety and the [Git commits](git-commits.md)"
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
+      "text": "- **Coordinator session:** reviews PRs, makes technical decisions and asks the user questions."
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
+      "text": "- Approval-gated release steps, such as the stable go, the `main` merge, the tag and the"
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
+      "text": "- No standing pre-approval exists for the subscriber notice. Show its draft together with the"
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
+      "text": "stable-go question; the stable go under `gate/release-approval` covers the notice."
     },
     {
       "path": ".agents/directives/references/documentation-verification.md",
@@ -240,7 +260,7 @@
     },
     {
       "path": ".agents/directives/references/git-branches.md",
-      "text": "- An authorized non-default branch name must start with its work class: `feature/`, `fix/`,"
+      "text": "- A task or authorized branch name must start with its work class: `feature/`, `fix/`,"
     },
     {
       "path": ".agents/directives/references/git-branches.md",

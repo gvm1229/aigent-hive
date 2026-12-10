@@ -6,9 +6,10 @@
 - `develop`: 일반 개발과 통합, 검증된 fast-forward direct push 허용
 
 named developer branch 유지 없음.
-기본 정책에서 다른 purpose, feature, snapshot branch 생성 금지.
+작업 하나에 브랜치 하나: 최신 `develop`에서 작업 branch 생성(2026-12-11 유지관리자). 작업과 무관한
+purpose·snapshot branch 생성 금지.
 
-명시 승인 예외 branch: 작업 성격 접두사 사용. `feature/`, `fix/`, `release/`, `docs/`,
+작업 branch와 명시 승인 예외 branch: 작업 성격 접두사 사용. `feature/`, `fix/`, `release/`, `docs/`,
 `test/`, `refactor/`, `build/`, `chore/` 중 가장 좁은 분류 선택. agent·model·assistant·사람
 이름 접두사 사용 금지.
 
@@ -38,15 +39,15 @@ git push -u origin develop
 
 ## 일반 작업
 
-- 일반 변경은 `develop`에서 수행
-- 일반 검증 커밋은 `develop`에 직접 push
+- 일반 변경은 작업마다 최신 `develop`에서 만든 작업 branch에서 수행, Pull Request로 한 번에 하나씩 `develop`에 병합. 세션 역할·병렬 작업: [개발 작업 방식](../../.agents/directives/references/development-workflow.md)
+- 검증된 fast-forward direct push는 계속 허용
 - `develop`의 Pull Request·필수 상태 검사 강제 없음
 - 모든 변경 branch는 먼저 `develop`으로 병합
 - `main` 대상 Pull Request의 head는 항상 `develop`
 - 안정 릴리스는 검증된 `develop → main` Pull Request로만 반영
 - `release/` 문서·후보 branch도 `main` 직접 병합 금지, `develop` 통합 뒤 최종 PR 사용
 - `main` 직접 일반 커밋 금지
-- 다른 branch는 특정 작업에 대한 사용자 명시 승인이 있을 때만 예외적으로 생성
+- 작업 branch 밖의 다른 branch는 특정 작업에 대한 사용자 명시 승인이 있을 때만 예외적으로 생성
 
 ## Push 안전
 

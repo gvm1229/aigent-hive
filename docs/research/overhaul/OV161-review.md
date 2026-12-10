@@ -1,7 +1,7 @@
 # 0.16.1 단계 검토
 
 - 기준일: 2026-11-26, 실행: Claude Code local 세션(Windows 11 Pro 10.0.26300)
-- 검토자: Fable 일반 subagent(기본 수준). 이 세션에 Fable 5.2 advisor 유형이 없어 대체([위임 지침](../../../.agents/directives/references/agent-delegation.md#stage-review-and-release))
+- 검토자: Fable 일반 subagent(기본 수준). 이 세션에 Fable 5.2 advisor 유형이 없어 대체([위임 지침](../../../.agents/directives/references/agent-delegation.md#review-and-release))
 - 검토 요청에 유지관리자 2026-11-12 원문 포함
 - 대상: `origin/develop..fix/missing-project-root-nonblocking` 커밋 6개(OV161-001–005, 사실 문서 지문)
 

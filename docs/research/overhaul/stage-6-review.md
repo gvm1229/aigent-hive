@@ -1,7 +1,7 @@
 # 단계 6 검토 — 0.16.0 메시지·작업 중재
 
 - 기준일: 2026-11-20, 대상: `feature/overhaul-6-0.16.0-mediation`의 `origin/develop` 대비 전체(`81b7e0ee`까지, OV160-001–008)
-- 검토자: Fable 5.2 일반 하위 에이전트, 기본 수준·수준 지정 없음. 이 세션에 advisor 하위 에이전트 없음, [위임 지침](../../../.agents/directives/references/agent-delegation.md#stage-review-and-release)의 대체 경로. 읽기 전용, 실험은 `/tmp` 일회용 소비 프로젝트
+- 검토자: Fable 5.2 일반 하위 에이전트, 기본 수준·수준 지정 없음. 이 세션에 advisor 하위 에이전트 없음, [위임 지침](../../../.agents/directives/references/agent-delegation.md#review-and-release)의 대체 경로. 읽기 전용, 실험은 `/tmp` 일회용 소비 프로젝트
 - 요청에 포함한 유지관리자 원문(2026-11-12): "This code base is yours. What it's for and how it's built are your call, and you'll keep building on it. If you think that editing something big would contribute to the goal, then you are free to point that out and delegate tasks."
 - 판정: 1차 REQUEST CHANGES(차단 2건 B1·B2, 훅 반환 경로 한정). 수정 근거는 [검토 수정](stage-6-review-fixes.md)·[호스트 안내](stage-6-host-guidance.md). B1·B2 재검토는 아래 2차 절
 - 검토자 확인 범위: Claude 공식 훅 문서 조회, `target/debug/hive`로 B1·B2·S1·S2·S4·S7·S8 재현, 대상 시험 102개 통과. Codex·Gemini 공식 문서는 이 세션 망 정책으로 미조회
