@@ -50,6 +50,10 @@ HOST_STATES = {"host-lock", "host-removed"}
 TAIL = 2000
 
 
+
+# The 0.16.1 refusal an agent sees when it runs `hive update` without a terminal.
+APPROVAL_REFUSAL = "Software update approval is required. Run in a terminal or pass --confirm"
+
 class ArrangeFailed(Exception):
     pass
 
@@ -271,14 +275,20 @@ class Cell:
         return {path: path.read_bytes() for path in files}
 
     # ---- act ---------------------------------------------------------------------------
+    def test_candidate(self) -> bool:
+        """A numbered test candidate is only offered on the `test` channel, whatever registry
+        holds it: without `--channel test` the program reads the stable channel and proposes
+        the old stable instead (0.17.0-test.17 verdaccio run 48485717698)."""
+        return self.args.registry == "public-test" or "-test" in self.args.package_version
+
     def channel_args(self) -> list[str]:
-        if self.args.registry == "public-test" and matrix.supports_channel(self.args.version):
+        if self.test_candidate() and matrix.supports_channel(self.args.version):
             return ["--channel", "test"]
         return []
 
     def rescue_command(self) -> list:
         # The rescue runs without a terminal, so it must carry --confirm like the README line.
-        extra = ["--channel", "test"] if self.args.registry == "public-test" else []
+        extra = ["--channel", "test"] if self.test_candidate() else []
         return [self.node, self.npx_js, "-y", f"aigent-hive@{self.tag}", "update", *extra, "--confirm"]
 
     def act(self, run, ctx, work, record, env):
@@ -289,6 +299,12 @@ class Cell:
                 # 0.9.5+ accept --confirm and --user-root; bundle A rejects both (HOME is isolated).
                 command += ["--confirm", "--user-root", str(user)]
             code, *_ = self.invoke(record, command, env, work)
+            if run.state == "crash-leftovers" and (code != 0 or not self.candidate_installed(run, ctx)):
+                # Interrupted setup writes can leave the first update on the old version. A user
+                # runs `hive update` once more; that second attempt must succeed and leave a clean
+                # state (probe run 48505825458: the second attempt passes). Exactly one retry.
+                record["update_attempts"] = 2
+                code, *_ = self.invoke(record, command, env, work)
             blocked = matrix.expected_old_update_block(self.args.version, run.state)
             if code != 0 and blocked:
                 record["blocked_by_design"] = blocked
@@ -309,12 +325,24 @@ class Cell:
             if skill is None:
                 raise ArrangeFailed("no update Skill for this version in harness/user-bases")
 
+            retried = []
+
             def execute(argv):
                 program = list(entry) if argv[0] == "hive" else [self.node, self.npx_js] if argv[0] == "npx" else None
                 if program is None:
                     return 127, f"agent emulation refuses non-Hive program {argv[0]}"
                 code, out, err = self.invoke(record, [*program, *argv[1:]], env, work)
-                return code, out + "\n" + err
+                text = out + "\n" + err
+                # 0.16.1 refuses an update without a terminal: "Software update approval is
+                # required. Run in a terminal or pass --confirm; no update was installed." An agent
+                # following that line passes --confirm. Retry exactly once, only on that refusal.
+                if (code != 0 and not retried and "update" in argv and "--confirm" not in argv
+                        and APPROVAL_REFUSAL in text):
+                    retried.append(argv)
+                    record["agent_confirm_retry"] = True
+                    code, out, err = self.invoke(record, [*program, *argv[1:], "--confirm"], env, work)
+                    text = out + "\n" + err
+                return code, text
 
             def readme():
                 return self.npm(record, env, work, "view", f"aigent-hive@{self.tag}", "readme", expected=None)[1]
@@ -325,6 +353,14 @@ class Cell:
             record["agent_steps"] = receipt["steps"]
             return receipt["exit_code"]
         raise ValueError(run.path)
+
+    def candidate_installed(self, run, ctx) -> bool:
+        if run.install != "npm":
+            return True
+        manifest = self.npm_root(ctx["prefix"]) / "aigent-hive/package.json"
+        if not manifest.is_file():
+            return False
+        return json.loads(manifest.read_text(encoding="utf-8")).get("version") == self.args.package_version
 
     # ---- assert ------------------------------------------------------------------------
     def check(self, run, ctx, work, record, env, code):
@@ -488,6 +524,9 @@ def main(argv=None) -> int:
         registry_context = local_registry.Verdaccio(args.work / "verdaccio", args.verdaccio_bin, cell.node, cell.npm_js, env)
         registry_context.__enter__()
         registry_context.publish(archives, "latest", args.package_version)
+        if "-test" in args.package_version:
+            # `--channel test` reads the `test` tag: the local registry holds it too.
+            registry_context.add_tag("test", args.package_version)
     candidate, problems = None, []
     try:
         test_tag = (lambda: identity.fetch_json(PUBLIC + "/-/package/aigent-hive/dist-tags").get("test")

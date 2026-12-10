@@ -2490,22 +2490,47 @@ fn doctor() -> Result<(), String> {
     if !human_output::machine() {
         println!("aigent-hive {}", env!("CARGO_PKG_VERSION"));
     }
+    // Read-only: the installed usage monitor copy and whether it matches this program.
+    let monitor = user_install::resolve_user_root_path().map_or_else(
+        |_| serde_json::json!({"installed":false,"program_version":env!("HIVE_PACKAGE_VERSION")}),
+        |root| usage_monitor::version_report(&root),
+    );
+    let (code, message, next_action) = doctor_monitor_message(&monitor);
     emit_json_result(&ActionResult {
         schema_version: 1,
         action: "InspectInstallation",
         status: "success",
         exit_code: 0,
-        code: "hive.doctor-complete",
-        message: "Hive installation inspected".into(),
+        code,
+        message,
         changed_paths: vec![],
         evidence: vec![],
-        next_action: None,
+        next_action,
         data: Some(
             serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"path":current_directory,
-            "source_workspace":marker.is_file(),"model_api_client":false,"setup_renderer":true}),
+            "source_workspace":marker.is_file(),"model_api_client":false,"setup_renderer":true,
+            "usage_monitor":monitor}),
         ),
     });
     Ok(())
+}
+
+/// The doctor summary: flags a usage monitor copy that is not this program's version.
+fn doctor_monitor_message(monitor: &serde_json::Value) -> (&'static str, String, Option<String>) {
+    if monitor["installed"] == true && monitor["version_matches"] != true {
+        let saved = monitor["monitor_version"].as_str().unwrap_or("unknown");
+        let program = monitor["program_version"].as_str().unwrap_or("unknown");
+        return (
+            "hive.doctor-monitor-outdated",
+            format!("Hive installation inspected; the usage monitor copy is {saved}, but this program is {program}"),
+            Some("run `hive update` (or any ordinary hive command after reinstalling) to replace the usage monitor copy; check with `hive usage monitor status`".into()),
+        );
+    }
+    (
+        "hive.doctor-complete",
+        "Hive installation inspected".into(),
+        None,
+    )
 }
 
 fn check_target(target: &Path) -> Result<(), String> {
@@ -2582,6 +2607,37 @@ mod tests {
                 "foreign path: {foreign}"
             );
         }
+    }
+
+    #[test]
+    fn doctor_flags_a_usage_monitor_copy_that_differs_from_the_program() {
+        let (code, message, next) = super::doctor_monitor_message(&serde_json::json!({
+            "installed":true,"monitor_version":"0.17.0-test.16",
+            "program_version":"0.17.0-test.18","version_matches":false}));
+        assert_eq!(code, "hive.doctor-monitor-outdated");
+        assert!(message.contains("0.17.0-test.16") && message.contains("0.17.0-test.18"));
+        assert!(next.unwrap().contains("hive update"));
+        for current in [
+            serde_json::json!({"installed":true,"monitor_version":"0.17.0","version_matches":true}),
+            serde_json::json!({"installed":false,"program_version":"0.17.0"}),
+        ] {
+            let (code, message, next) = super::doctor_monitor_message(&current);
+            assert_eq!(code, "hive.doctor-complete");
+            assert_eq!(message, "Hive installation inspected");
+            assert!(next.is_none());
+        }
+        let ko = crate::human_output::render(
+            &serde_json::json!({"action":"InspectInstallation","status":"success","exit_code":0,
+                "code":"hive.doctor-monitor-outdated","message":message_for_render(),
+                "changed_paths":[],"data":null,"next_action":null}),
+            crate::user_setup::InterfaceLanguage::Ko,
+            "doctor",
+        );
+        assert!(ko.contains("사용량 감시기 사본"), "{ko}");
+    }
+
+    fn message_for_render() -> String {
+        "Hive installation inspected; the usage monitor copy is a, but this program is b".into()
     }
 
     #[test]

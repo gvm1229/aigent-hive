@@ -9,9 +9,9 @@ summary: "The 0.13.2 source validates protocol compatibility and qualifies reset
 tags: [guard, history, usage]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/usage_monitor.rs#sha256:2e7297788e624a76f87da7011c0a320632582b3c0b66d50a42c09cb462f61d32"
-  - "repo:crates/hive-cli/src/usage_monitor/state.rs#sha256:b10a472a2a706ca4b0af197abd70966dc9c7e8cfbd16926396fb172c89810daa"
-  - "repo:crates/hive-cli/src/usage_monitor/threshold.rs#sha256:4ede23854a3a77a60ac52d4f015b246e68273be35ee325ef10b20aaa3152e148"
+  - "repo:crates/hive-cli/src/usage_monitor.rs#sha256:f77413e969156b090fe883e5c17d680caacdf8621c892d2d6cf80afbea0d3e3e"
+  - "repo:crates/hive-cli/src/usage_monitor/state.rs#sha256:9b5b4c93134cf97a83c836a63bcc7543c98fa308d8e4a61ce4ef266445ab0c65"
+  - "repo:crates/hive-cli/src/usage_monitor/threshold.rs#sha256:9172a1a7299b3f3705c369897e23699ccd23057d4b611309c04e118d86c1a19c"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:065aec8c612d17267583b0b612b447545aa0d4c5c0449d316ddf7859392197d5"
   - "repo:docs/archive/facts/usage-guard-before-0.13.2.md#sha256:2932a83938b49c193b67e38ba1400c25d3890070dba480674284dc9e2dee07fa"
   - "repo:docs/research/public-test-0.13.2.md#sha256:138f0f7939a701b13860e9aeaa3c32f85e2723387c4a183d40c5473e7d58435e"

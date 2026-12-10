@@ -12,6 +12,7 @@ pub(super) const CODES: &[(&str, &str, &str)] = &[
     ("hive.update-dry-run-complete", "업데이트 미리보기를 마쳤습니다. 파일은 바꾸지 않았습니다.", "Update preview finished. No files were changed."),
     ("hive.update-recovered", "중단된 업데이트를 복구했습니다.", "The interrupted update was recovered."),
     ("hive.update-recovery-required", "이전 업데이트가 중간에 멈춰 먼저 복구가 필요합니다.", "An earlier update stopped part-way and must be recovered first."),
+    ("hive.doctor-monitor-outdated", "Hive 설치 상태를 확인했습니다. 사용량 감시기 사본이 지금 프로그램과 다른 버전입니다.", "Hive installation inspected. The usage monitor copy is a different version from this program."),
     ("hive.release-verified", "배포 파일이 손상되지 않았음을 확인했습니다.", "The release files are intact."),
     // Usage protection.
     ("hive.usage-allowed", "사용량이 충분해 작업을 계속할 수 있습니다.", "Enough usage remains to continue."),

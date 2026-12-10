@@ -171,6 +171,13 @@ class AutomaticTestReleaseGate(unittest.TestCase):
         with self.assertRaisesRegex(self.module["GateError"], "must name"):
             self.verify()
 
+    def test_the_qualify_script_writes_the_reason_the_gate_reads(self) -> None:
+        # An unverified Claude session needs `reason` (the gate's `has_reason`); the receipt
+        # generator wrote `note` for test.17 and test.18, fixed by hand each time.
+        source = (SOURCE_ROOT / "scripts/qualify-real-host-clients.py").read_text(encoding="utf-8")
+        self.assertIn('report["claude_session"] = {"result": args.claude_session, "reason":', source)
+        self.assertNotIn('"note": clean(args.claude_session_note)', source)
+
     def test_receipt_with_a_user_path_is_refused(self) -> None:
         self.product_change()
         receipt = self.receipt()
