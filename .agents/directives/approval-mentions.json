@@ -212,6 +212,10 @@
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
+      "text": "- Approval-gated release steps, such as the stable go, the `main` merge, the tag and the"
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
       "text": "- No standing pre-approval exists for the subscriber notice. Show its draft together with the"
     },
     {

@@ -26,6 +26,24 @@ The split into two session roles is permanent.
 - Never poll CI. Start one blocking watch in the background and wait for its completion notice.
 - Report to the user only at milestones, such as a merged task, a published test or a blocker.
 
+## Progress report after each task
+
+When a task is complete, the agent of that session (coordinator or worker) reads the plan items
+for the current version in `docs/plans/active/` and reports progress toward the next stable
+release to the user.
+
+- Measure: closed plan items ÷ all plan items for that version, rounded to a whole percent.
+- Show the counts with the percentage, for example "63% (24/38)".
+- Name the remaining open items.
+- Items differ much in size. After the percentage, name the largest remaining item in plain
+  words, for example "biggest left: the 3.5 h 25×3 update matrix".
+- When items were added since the last report, say so, for example "+2 new items". A lower
+  percentage then reads as new scope, not lost progress.
+- Source of truth: the plan files of the version (`docs/plans/active/<version>-*.md`), never
+  session memory.
+- Approval-gated release steps, such as the stable go, the `main` merge, the tag and the
+  `latest` publish, count as items.
+
 ## Documents in parallel work
 
 Parallel work never loses a document.
