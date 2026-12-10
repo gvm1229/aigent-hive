@@ -276,6 +276,22 @@ class AgentReplay(unittest.TestCase):
                          ["npx", "-y", "aigent-hive@test", "update", "--confirm", "--channel", "test"])
         self.assertEqual(replay.channelize("hive update", "latest", []), ["hive", "update"])
 
+    def test_a_test_candidate_gets_the_test_channel_in_every_registry(self):
+        from types import SimpleNamespace
+        cell_module = load("run_cell")
+        for registry, package, expected in (("public-test", "0.17.0-test.18", True),
+                                            ("verdaccio", "0.17.0-test.18", True),
+                                            ("verdaccio", "0.17.0", False)):
+            cell = SimpleNamespace(args=SimpleNamespace(registry=registry, package_version=package, version="0.16.1"),
+                                   node="node", npx_js="npx.js", tag="latest")
+            cell.test_candidate = lambda cell=cell: cell_module.Cell.test_candidate(cell)
+            with self.subTest(registry=registry, package=package):
+                self.assertEqual(cell_module.Cell.channel_args(cell) == ["--channel", "test"], expected)
+                self.assertEqual("--channel" in cell_module.Cell.rescue_command(cell), expected)
+        # The exact 0.16.1 refusal the agent replay retries once with --confirm.
+        self.assertEqual(cell_module.APPROVAL_REFUSAL,
+                         "Software update approval is required. Run in a terminal or pass --confirm")
+
     def test_replay_follows_readme_once_and_never_repeats(self):
         calls = []
 

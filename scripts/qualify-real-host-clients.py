@@ -327,7 +327,7 @@ def main() -> int:
                                           "reason": "no previous release was given (--previous-hive or --previous-package)"}
     report["usage_monitor"] = monitor_step(candidate, fresh_root, clean)
     if args.claude_session:
-        report["claude_session"] = {"result": args.claude_session, "note": clean(args.claude_session_note)}
+        report["claude_session"] = {"result": args.claude_session, "reason": clean(args.claude_session_note)}
     else:
         report["claude_session"] = {"result": "unverified", "reason": "not recorded yet"}
         print(CLAUDE_SESSION_STEPS, file=sys.stderr)
