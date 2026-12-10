@@ -29,8 +29,8 @@ local harness. Agent directives are English; human documentation is concise Kore
   unless the current user names another.
   Never invent a later destination. Stop continued work only for a user-owned manual blocker,
   required Codex restart, completed criteria or user interruption; otherwise continue safe work.
-- Verify completion with fresh evidence. Use a task branch from develop; other branches need
-  explicit authority.
+- Verify completion with fresh evidence.
+  Use a task branch from develop; other branches need explicit authority.
   Before branch creation/rename run `python scripts/branch-policy.py check <name>`.
   Only main, develop or approved work-class prefixes; never agent-name prefixes (codex/).
 

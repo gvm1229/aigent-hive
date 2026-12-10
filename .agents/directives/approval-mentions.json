@@ -28,7 +28,7 @@
     },
     {
       "path": "AGENTS.md",
-      "text": "explicit authority."
+      "text": "Use a task branch from develop; other branches need explicit authority."
     },
     {
       "path": "AGENTS.md",
