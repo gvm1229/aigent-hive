@@ -122,3 +122,18 @@ class Verdaccio:
             tags = json.load(response)["dist-tags"]
         if tags.get(tag) != package_version:
             raise SystemExit(f"local registry {tag} is {tags.get(tag)!r}, not the candidate {package_version}")
+
+    def add_tag(self, tag: str, package_version: str) -> None:
+        """Point one more dist-tag of the candidate family at the candidate."""
+        names = ["aigent-hive"] + sorted({path.name for path in (self.work / "storage" / "@aigent-hive").glob("*")})
+        for name in names:
+            spec = f"{name}@{package_version}" if name == "aigent-hive" else f"@aigent-hive/{name}@{package_version}"
+            result = subprocess.run([str(self.node), str(self.npm_js), "dist-tag", "add", spec, tag,
+                                     "--registry", URL, "--userconfig", str(self.npmrc)], env=self.env,
+                                    cwd=self.work, capture_output=True, text=True, timeout=120)
+            if result.returncode != 0:
+                raise SystemExit(f"local dist-tag {tag} for {spec} failed: {result.stderr[-2000:]}")
+        with urllib.request.urlopen(URL + "aigent-hive", timeout=30) as response:
+            tags = json.load(response)["dist-tags"]
+        if tags.get(tag) != package_version:
+            raise SystemExit(f"local registry {tag} is {tags.get(tag)!r}, not the candidate {package_version}")
