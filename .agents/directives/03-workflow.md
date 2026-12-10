@@ -3,7 +3,7 @@
 Before staging, unstaging, committing, switching, merging, rebasing, tagging, pushing or rewriting:
 read the applicable row once (again if changed), run `git status --short --branch`, classify the
 operation as bootstrap/development/integration/release/publication, and inspect exact paths/refs.
-Ordinary work stays on develop; branch exceptions need explicit authority.
+Use one task branch from develop per task; other branches need explicit authority.
 
 | Action | Required reference |
 | --- | --- |

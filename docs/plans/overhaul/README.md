@@ -4,6 +4,20 @@
 > 원본: Claude "aigent-hive 개편 계획" 초안. 실행 기준: 이 폴더
 > 범위: 재정비 지정 요청. 활성 버전: PLAN.md
 
+## 재정비 전용 규칙 종료
+
+2026-12-11 유지관리자 결정: 아래 재정비 전용 규칙 종료, 저장소 전체의 [개발 작업 방식](../../../.agents/directives/references/development-workflow.md)으로 대체. 정식 출시·main 병합·태그·`latest` 게시의 승인 절차와 커밋·PR 작성자 표시 규칙은 그대로
+
+| 종료한 재정비 규칙 | 대신하는 규칙 |
+| --- | --- |
+| `autonomous-workflow`는 0.17.0 작업만 | 이 저장소의 모든 작업 |
+| 2026-11-12 구조 선택도 권고안으로 진행 | 구조 선택은 사용자가 결정 |
+| `feature/overhaul-N` 단계 브랜치 | 작업마다 `develop`에서 만든 작업 브랜치 |
+| 단계 병합 직전 Fable 단계 검토 | PR마다 조정 세션의 가벼운 검토, 정식용 `develop → main` 병합 직전 영역별 Fable 검토(사용량 먼저 확인) |
+| 2026-11-19 화면 대리 확인 확대 | 앱 화면 대리 확인은 상시 허용, 권한·신뢰 확인 창 수락 금지 |
+| 구독자 안내 사전 승인 | 상시 사전 승인 없음. 정식 진행 질문에 안내 초안을 함께 보이고 그 승인이 안내까지 포함 |
+| Codex 사용 보류 | 2026-12-11 재개. `gpt-6.1-terra` 중간 노력 또는 `gpt-6-luna` 가벼운 노력만, Astra 금지 |
+
 ## 현재 위치
 
 - 단계 1b: 8/8·0.14.2 정식·병합·분기 삭제
@@ -16,7 +30,7 @@
 
 - 단계 5: 2026-11-15 cloud 세션 시작, `feature/overhaul-5-0.15.3-memory`. [시작 근거](../../research/overhaul/OV153-001.md), local 단계는 [실행 장소](venue.md) 넘기기. OV153-001–009 완료(검토·develop 병합·0.15.3-test.1 세 OS 수용), OV153-010–017 완료, 2026-11-20 정식 0.15.3·PC 설치·단계 브랜치 삭제([정식 근거](../../research/overhaul/OV153-010.md))
 - 단계 6: 2026-11-20 cloud 세션 시작, `feature/overhaul-6-0.16.0-mediation`. [시작 근거](../../research/overhaul/OV160-001.md), local 단계는 [실행 장소](venue.md) 넘기기. OV160-001–010 완료(검토·develop 병합·0.16.0-test.1 세 OS 수용), OV160-012는 [local 넘기기](../../research/overhaul/OV160-local-handoff.md)
-- 단계 7: 2026-11-28 유지관리자 0.17.0 승인, cloud 세션 시작, `feature/overhaul-7-0.17.0-overnight-loop`. 행동 기준 `autonomous-workflow`, local 단계는 [실행 장소](venue.md) 넘기기, 정식은 별도 승인
+- 단계 7: 2026-11-28 유지관리자 0.17.0 승인, cloud 세션 시작, `feature/overhaul-7-0.17.0-overnight-loop`(2026-12-11부터 작업 브랜치로 대체). 행동 기준 `autonomous-workflow`, local 단계는 [실행 장소](venue.md) 넘기기, 정식은 별도 승인
 - 단계 4: 기존 구현 8/8·검토 수정 012 완료, 계획 14/17, [최우선 CLI·설명·정정 013–017](../active/0.15.1-human-output.md) 추가. [검토 전 근거](../../research/overhaul/stage-4-implementation.md)·[REQUEST CHANGES 수정과 측정](../../research/overhaul/stage-4-review.md), 현재 요청의 태그·게시·병합 제외
 
 ## 승인
@@ -38,6 +52,8 @@
 
 ## 브랜치 규칙
 
+> 2026-12-11 종료: 이 절의 승인·단계 브랜치·Fable 단계 검토·구독자 안내 규칙은 기록으로만 보존. 현재 규칙은 위 [재정비 전용 규칙 종료](#재정비-전용-규칙-종료)
+
 2026-11-10 승인: 단계 브랜치·push·원격 삭제·버전 시작·정식 출시. [브랜치 규칙](../../guides/branching-rules.md) 승인 예외, 제공자 실행은 ADR-0026 적용.
 
 2026-11-12 재정비 상시 승인: 정식 배포 포함 전 항목 사전 승인. 구조 선택도 권고안으로 진행·이유 기록, 응답 대기 없음. 검사·수용·계획 순서 통과 시 정식·main·게시·설치 승인 기록. 재정비 밖은 AGENTS·01 그대로. [승인 반영·검증](../../research/overhaul/autonomy-default.md)
@@ -49,7 +65,7 @@
 - 단계별 브랜치·타 단계 구현 금지. 단계 3 왕복 검증 우선
 - 새 단계: 이전 develop 병합 확인 → `git switch develop` → `git pull --ff-only` → `python scripts/branch-policy.py create <단계 브랜치>` → 현재 위치 갱신
 - 작업·체크는 같은 브랜치. 전환 전 미완료 작업 커밋·깨끗한 작업 트리
-- 병합 직전 Fable 5.2 advisor의 단계 전체 읽기 전용 검토. 부재 시 일반 Fable 기본 수준 대체, 이상 수정·확인 후 병합. [검토자 소유권 지침](../../../.agents/directives/references/agent-delegation.md#stage-review-and-release)의 관리자 원문을 모든 검토 요청에 포함
+- 병합 직전 Fable 5.2 advisor의 단계 전체 읽기 전용 검토. 부재 시 일반 Fable 기본 수준 대체, 이상 수정·확인 후 병합. [검토자 소유권 지침](../../../.agents/directives/references/agent-delegation.md#review-and-release)의 관리자 원문을 모든 검토 요청에 포함
 - 제품 목적·구조·큰 변경·위임 제안도 검토 근거 기록. 수용 제안은 계획·새 항목 연결, 누락 금지
 - 단계 완료 항목에서 develop 병합·push. 제품 정식은 이후 develop에서 진행, main PR의 head는 develop. 단계 브랜치 삭제는 병합 뒤, 제품 단계는 정식 뒤
 - 정식 뒤 삭제·다음 단계 시작의 추가 확인 생략. 병합 뒤 보고 대기 없이 다음 단계

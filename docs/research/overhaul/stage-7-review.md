@@ -2,7 +2,7 @@
 
 - 기준일: 2026-11-29, 대상: `834df5cb..31b8963d`(PR [#114](https://github.com/gvm1229/aigent-hive/pull/114)·[#115](https://github.com/gvm1229/aigent-hive/pull/115))
 - 절차 누락: 두 PR 모두 병합 직전 검토 없이 develop에 병합. 유지관리자 질문(2026-11-29)으로 발견, 병합 뒤 사후 검토로 대체하고 다음 번호 시험판(test.4) 공개를 수정 완료까지 보류
-- 검토자: Fable 5.2 일반 하위 에이전트, 기본 수준·수준 지정 없음. 이 세션에 advisor 하위 에이전트 없음, [위임 지침](../../../.agents/directives/references/agent-delegation.md#stage-review-and-release)의 대체 경로. 읽기 전용, Windows 11 이 PC
+- 검토자: Fable 5.2 일반 하위 에이전트, 기본 수준·수준 지정 없음. 이 세션에 advisor 하위 에이전트 없음, [위임 지침](../../../.agents/directives/references/agent-delegation.md#review-and-release)의 대체 경로. 읽기 전용, Windows 11 이 PC
 - 요청에 포함한 유지관리자 원문(2026-11-12): "This code base is yours. What it's for and how it's built are your call, and you'll keep building on it. If you think that editing something big would contribute to the goal, then you are free to point that out and delegate tasks."
 - 판정: REQUEST CHANGES. 차단 2건(F1 승인 경계, F2 0.16.x roster 호환)
 - 수정 계획: [단계 7 검토 수정](../../plans/active/0.17.0-review-fixes.md)

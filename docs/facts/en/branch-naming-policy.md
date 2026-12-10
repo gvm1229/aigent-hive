@@ -9,7 +9,7 @@ summary: "Source branches other than main and develop require a work-class prefi
 tags: [branch, git, policy]
 aliases: []
 sources:
-  - "repo:docs/guides/branching-rules.md#sha256:a56796c34b1f8a7732ff3aa53a6c9cd77434071f0ab80df59eb144b6f2afda6c"
+  - "repo:docs/guides/branching-rules.md#sha256:155a3bdd48b3d298270e76c4c82a682952c16f139217b9a23000759fa8a14d0e"
   - "repo:scripts/branch-policy.py#sha256:91bce0aca720b1630729647a5a8d879edc27dc13f12370a39f0a03f6ff91fb79"
 links: [git-worktree-lifecycle]
 reviewed_revision: "git:a642bd91e1cabdf80673b836f2e801a2c6cf9b61"
@@ -18,4 +18,4 @@ status: active
 
 # Source Branch Naming Policy
 
-Only main, develop, or feature/, fix/, release/, docs/, test/, refactor/, build/, and chore/ work branches are allowed. Explicit branch creation authority remains required. One source policy checks syntax, creation, rename, commits, push destinations and PR direction, and generates remote restrictions. Local Git hooks and server naming rules enforce supported boundaries. Git 2.45 native rename can bypass reference hooks; use the rename helper, with commit and push checks as additional guards.
+Only main, develop, or feature/, fix/, release/, docs/, test/, refactor/, build/, and chore/ work branches are allowed. Each task uses its own work branch from develop (2026-12-11); other branches still need explicit creation authority. One source policy checks syntax, creation, rename, commits, push destinations and PR direction, and generates remote restrictions. Local Git hooks and server naming rules enforce supported boundaries. Git 2.45 native rename can bypass reference hooks; use the rename helper, with commit and push checks as additional guards.

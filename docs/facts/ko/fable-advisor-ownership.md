@@ -9,7 +9,7 @@ summary: "Fable 검토 요청의 관리자 원문 인용과 소유자 판단, �
 tags: [directives, review]
 aliases: []
 sources:
-  - "repo:.agents/directives/references/agent-delegation.md#sha256:b75ee80761731b526ec1675e9c65f9094c7bc59d05c7e1e96d4ea25045a6a9d9"
+  - "repo:.agents/directives/references/agent-delegation.md#sha256:d237895c98316c8fc57a68ed60a8f8ce94de4cda18017b35f1388499a97f4065"
 links: [agent-directive-ownership]
 reviewed_revision: "git:23107415bcc1287ae88d92fdee2d303e732ef0a6"
 status: active
@@ -17,7 +17,8 @@ status: active
 
 # Fable 검토 소유권
 
-- 모든 Fable 검토 요청: `agent-delegation.md`의 관리자 소유권 원문 인용
+- 모든 Fable 정식 전 검토 요청: `agent-delegation.md`의 관리자 소유권 원문 인용
 - 읽기 전용 검토자: 코드베이스 소유자로 제품 목적·구조 판단, 큰 변경·위임 작업 제안 허용
-- 진행자: 모든 제안을 검토 근거에 기록, 수용한 제안은 소유 계획 또는 새 단계 항목에 연결
+- 진행자: 모든 제안을 검토 근거에 기록, 수용한 제안은 소유 계획 또는 새 항목에 연결
+- 시점: 2026-12-11 재정비와 함께 단계별 검토 종료, 정식용 develop→main 병합 직전 영역별 검토
 - 수정: 실행자 담당, 기존 안전·계획 소유권·버전별 승인 경계 유지

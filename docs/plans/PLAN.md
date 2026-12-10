@@ -1,12 +1,12 @@
 # Aigent Hive 활성 계획
 
-> Revision: 520
+> Revision: 521
 > 기준일: 2026-11-29
 > Product version: `0.17.0`
 > 공개 Stable: `0.16.1`(2026-11-26 출시)
 > 현재 단계: 단계 7 0.17.0 구현 시작(cloud 세션)
 > 공개 시험: 0.17.0 시험판 없음
-> 작업 브랜치: `feature/overhaul-7-0.17.0-overnight-loop`
+> 작업 브랜치: 작업마다 `develop`에서 만든 작업 브랜치(2026-12-11, [개발 작업 방식](../../.agents/directives/references/development-workflow.md))
 
 ## 목표와 결정
 

@@ -1,7 +1,7 @@
 # 단계 5 검토 — 0.15.3 기억 회수
 
 - 기준일: 2026-11-16, 대상: `feature/overhaul-5-0.15.3-memory`의 `origin/develop` 대비 전체
-- 검토자: Fable 5.2 일반 하위 에이전트, 기본 수준. 이 세션에 advisor 하위 에이전트 없음, [위임 지침](../../../.agents/directives/references/agent-delegation.md#stage-review-and-release)의 대체 경로
+- 검토자: Fable 5.2 일반 하위 에이전트, 기본 수준. 이 세션에 advisor 하위 에이전트 없음, [위임 지침](../../../.agents/directives/references/agent-delegation.md#review-and-release)의 대체 경로
 - 요청에 포함한 유지관리자 원문(2026-11-12): "This code base is yours. What it's for and how it's built are your call, and you'll keep building on it. If you think that editing something big would contribute to the goal, then you are free to point that out and delegate tasks."
 - 판정: 1차 REQUEST CHANGES, 수정 뒤 같은 검토자의 2차 재검토 APPROVE WITH FIXES. 2차 지적 반영 뒤 전체 시험으로 확인
 
