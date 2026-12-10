@@ -1565,8 +1565,8 @@ fn finish_command(
     if result.exit_code == 0
         && operation == UserOperation::Update
         && command.mode == UserMode::Apply
-        && command.hosts.contains(&UserHost::Codex)
     {
+        // Any selected host: an installed monitor copy follows the program (OV170-053).
         match crate::usage_monitor::upgrade_existing(&command.user_root) {
             Ok(Some(upgrade)) => {
                 if let Some(paths) = upgrade["changed_paths"].as_array() {

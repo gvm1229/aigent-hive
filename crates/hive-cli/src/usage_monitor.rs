@@ -26,6 +26,7 @@ pub(crate) use upgrade::upgrade_existing;
 pub(crate) use upgrade::{
     last_restore as last_setup_restore, restore_after_failed_setup, resume_after_setup,
 };
+pub(crate) use upgrade::{refresh_stale, version_report};
 
 use crate::run::{AdapterError, PinnedTarget};
 use crate::{emit_action_result, ActionResult};
@@ -526,6 +527,7 @@ fn monitor_status(root: &PinnedTarget) -> Result<Value, AdapterError> {
     Ok(
         json!({"configuration":configuration,"state":state,"startup":load::<Value>(root, STARTUP).ok().flatten(),"observation_gap_seconds":gap.as_secs(),"controller_alive":alive,"controller_heartbeat_fresh":heartbeat_fresh,"sensor_health":sensor_health,
         "configured_monitor_version":configuration.as_ref().map(|config| &config.version),"running_monitor_version":alive.then_some(&state.runtime_version),
+        "program_version":env!("HIVE_PACKAGE_VERSION"),"monitor_version_matches":upgrade::version_matches(configuration.as_ref()),
         "last_query_source":state.last_query_source,"last_primary_error":state.primary_query_error,"last_query_error":state.last_query_error,"consecutive_query_failures":state.consecutive_query_failures,"last_stop_confirmed":state.incident.as_ref().map(|incident| incident.stop_confirmed),
         "automatic_control_available":cfg!(windows),"compatibility_policy":"protocol","monitoring_verified": require_app_safe_control().is_ok() && selection.as_ref().is_ok_and(|value| *value == Some(true)) && alive && heartbeat_fresh
             && observed && state.last_query_error.is_none() && state.control_compatibility.as_deref() == Some("compatible") && state.control_connected && !state.control_stopping && state.unknown_sessions == 0 && state.threshold_policy_errors == 0,
@@ -866,10 +868,10 @@ fn controller_scoped(
     })?;
     let active = initial["app_count"].as_u64().is_none_or(|count| count > 0);
     let desktop = desktop::Desktop::start_scoped(qualification);
-    let mut fault_notice = None;
-    let mut fault_delivery: Option<NoticeDelivery> = None;
     // The first reading of this process only re-baselines (OV170-053 follow-up).
     let mut rebaseline = true;
+    let mut fault_notice = None;
+    let mut fault_delivery: Option<NoticeDelivery> = None;
     loop {
         if usage_policy_disabled(root)? {
             return Ok(json!({"stopped":true,"reason":"usage-policy-disabled"}));
@@ -1042,9 +1044,9 @@ fn record_sample(
     measured: SampleResult,
     elapsed: u64,
     policies: &[crate::usage_control::MonitorPolicy],
+    rebaseline: bool,
 ) -> (bool, bool) {
     let Ok(selected) = preferences::load(root) else {
-    rebaseline: bool,
         return (false, false);
     };
     #[cfg(debug_assertions)]
@@ -1160,9 +1162,9 @@ fn controller_loop(
     root: &PinnedTarget,
     mut active: bool,
     desktop: &desktop::Desktop,
+    rebaseline: &mut bool,
 ) -> Result<Value, AdapterError> {
     let sensor = sensor_worker();
-    rebaseline: &mut bool,
     let policy_worker = policy_worker(root.requested_path().to_owned());
     let mut contexts: Vec<crate::usage::MonitorThread> = Vec::new();
     let mut sessions: Vec<threshold::ActiveSession> = Vec::new();

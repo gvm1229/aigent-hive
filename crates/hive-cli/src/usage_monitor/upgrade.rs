@@ -17,16 +17,131 @@ pub(super) const JOURNAL: &str = ".hive/runtime/usage-monitor/upgrade.json";
 
 pub(crate) fn upgrade_existing(user_root: &Path) -> Result<Option<Value>, AdapterError> {
     let root = PinnedTarget::open_usage(user_root)?;
-    match load::<Configuration>(&root, CONFIG)? {
+    upgrade_existing_with(&root, platform::call, await_ready, require_app_safe_control)
+}
+
+fn upgrade_existing_with(
+    root: &PinnedTarget,
+    call: impl Fn(&Value, Duration) -> Result<Value, AdapterError>,
+    ready: impl Fn(&PinnedTarget, &Configuration) -> Result<Value, AdapterError>,
+    app_safe: impl Fn() -> Result<(), AdapterError>,
+) -> Result<Option<Value>, AdapterError> {
+    match load::<Configuration>(root, CONFIG)? {
         None => return Ok(None),
-        Some(_) if policy_disables_monitor(&root)? => {
-            return super::transition::disable(&root, platform::call, Duration::from_secs(15))
-                .map(Some);
+        Some(_) if policy_disables_monitor(root)? => {
+            return super::transition::disable(root, call, Duration::from_secs(15)).map(Some);
         }
-        Some(config) if config.enabled => require_app_safe_control()?,
+        Some(config) if config.enabled => app_safe()?,
         Some(_) => {}
     }
-    upgrade_with(&root, platform::call, await_ready).map(Some)
+    upgrade_with(root, call, ready).map(Some)
+}
+
+/// A failed automatic replacement is not retried by ordinary commands for this long.
+const REFRESH_RETRY_SECONDS: u64 = 600;
+
+/// The version of this program, which a current monitor copy carries in `config.json`.
+fn program_version() -> &'static str {
+    env!("HIVE_PACKAGE_VERSION")
+}
+
+/// Replace a monitor copy left by an older Hive (OV170-053 follow-up).
+///
+/// Runs after every successful update path and before the first ordinary command of a newly
+/// installed program, whatever host is selected. A current copy, or no monitor, writes nothing
+/// and reads at most `config.json`. A stale copy goes through the same steps as
+/// `upgrade_existing`: authenticated ownership, staged binary, exact task replacement and a
+/// live readiness check. After a failed attempt the automatic path waits before trying again.
+pub(crate) fn refresh_stale(user_root: &Path) -> Result<Option<Value>, AdapterError> {
+    if !user_root.join(CONFIG).is_file() {
+        return Ok(None);
+    }
+    let root = PinnedTarget::open_usage(user_root)?;
+    refresh_stale_with(
+        &root,
+        platform::call,
+        await_ready,
+        require_app_safe_control,
+        (now(), program_version()),
+    )
+}
+
+fn refresh_stale_with(
+    root: &PinnedTarget,
+    call: impl Fn(&Value, Duration) -> Result<Value, AdapterError>,
+    ready: impl Fn(&PinnedTarget, &Configuration) -> Result<Value, AdapterError>,
+    app_safe: impl Fn() -> Result<(), AdapterError>,
+    (at, program): (u64, &str),
+) -> Result<Option<Value>, AdapterError> {
+    let Some(config) = load::<Configuration>(root, CONFIG)? else {
+        return Ok(None);
+    };
+    // Never move a monitor to an older program, for example an older updater that handed off
+    // to this version and then finishes its own command.
+    if !older_than(&config.version, program) {
+        return Ok(None);
+    }
+    if let Some(journal) = load::<Value>(root, JOURNAL)? {
+        if journal["phase"] == "incomplete"
+            && journal["to"]["version"] == program
+            && journal["started_at"]
+                .as_u64()
+                .is_some_and(|started| at.saturating_sub(started) < REFRESH_RETRY_SECONDS)
+        {
+            return Ok(None);
+        }
+    }
+    upgrade_existing_with(root, call, ready, app_safe)
+}
+
+/// `MAJOR.MINOR.PATCH` with an optional `-test.N`; a numbered test sorts before its stable.
+fn version_key(text: &str) -> Option<(u64, u64, u64, u64)> {
+    let (release, suffix) = text
+        .split_once('-')
+        .map_or((text, None), |(r, s)| (r, Some(s)));
+    let mut parts = release.split('.').map(str::parse::<u64>);
+    let key = (
+        parts.next()?.ok()?,
+        parts.next()?.ok()?,
+        parts.next()?.ok()?,
+    );
+    if parts.next().is_some() {
+        return None;
+    }
+    let order = match suffix {
+        None => u64::MAX,
+        Some(label) => label.strip_prefix("test.")?.parse().ok()?,
+    };
+    Some((key.0, key.1, key.2, order))
+}
+
+/// Whether a saved monitor version is older than the program. Unknown spellings are left alone.
+fn older_than(saved: &str, program: &str) -> bool {
+    matches!((version_key(saved), version_key(program)), (Some(old), Some(new)) if old < new)
+}
+
+/// Read-only view of the installed monitor copy for `hive doctor`; never writes or waits.
+pub(crate) fn version_report(user_root: &Path) -> Value {
+    let path = user_root.join(CONFIG);
+    if !path.is_file() {
+        return json!({"installed":false,"program_version":program_version()});
+    }
+    let saved =
+        PinnedTarget::open_usage(user_root).and_then(|root| load::<Configuration>(&root, CONFIG));
+    match saved {
+        Ok(Some(config)) => json!({"installed":true,"enabled":config.enabled,
+            "monitor_version":config.version,"program_version":program_version(),
+            "version_matches":config.version == program_version()}),
+        Ok(None) => json!({"installed":false,"program_version":program_version()}),
+        Err(failure) => json!({"installed":true,"monitor_version":null,
+            "program_version":program_version(),"version_matches":false,
+            "error":failure.message()}),
+    }
+}
+
+/// Whether the saved monitor copy is not this program's version (`hive usage monitor status`).
+pub(super) fn version_matches(config: Option<&Configuration>) -> Option<bool> {
+    config.map(|config| config.version == program_version())
 }
 
 fn policy_disables_monitor(root: &PinnedTarget) -> Result<bool, AdapterError> {
@@ -527,13 +642,7 @@ fn upgrade_with_choice(
         .and_then(|journal| journal["from"]["executable"].as_str().map(PathBuf::from));
     next.enabled = setup_operation.is_some() || old.enabled;
     authenticate_previous(root, &old, &next)?;
-    let manifest: Value = load(root, ".hive/install/codex.json")?
-        .ok_or_else(|| error("matching Codex installation required for monitor update"))?;
-    if manifest["product_version"] != env!("CARGO_PKG_VERSION") {
-        return Err(error(
-            "Codex installation and upgraded monitor versions differ",
-        ));
-    }
+    require_matching_installation(root)?;
     let mut journal = json!({"schema_version":1,"from":old,"to":next,"setup_operation":setup_operation,
         "phase":"preparing","started_at":now(),"error":null,"completed_at":null});
     let mut journal_started = false;
@@ -613,6 +722,28 @@ fn upgrade_with_choice(
         // Never enable a disabled choice, discard evidence, or restart an older unsafe binary.
     }
     operation
+}
+
+/// The monitor copy comes from this program, so one host installation of this same product
+/// version must exist. Any selected host counts; the monitor does not need Codex selected.
+fn require_matching_installation(root: &PinnedTarget) -> Result<(), AdapterError> {
+    let mut found = false;
+    for host in ["codex", "claude", "antigravity"] {
+        let manifest: Option<Value> = root
+            .read_optional(Path::new(&format!(".hive/install/{host}.json")), 65536)?
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        if let Some(manifest) = manifest {
+            if manifest["product_version"] == env!("CARGO_PKG_VERSION") {
+                return Ok(());
+            }
+            found = true;
+        }
+    }
+    Err(error(if found {
+        "Hive installation and upgraded monitor versions differ"
+    } else {
+        "matching Hive installation required for monitor update"
+    }))
 }
 
 fn verify_upgrade_inputs(
@@ -1821,5 +1952,192 @@ mod tests {
             root.read_required(Path::new(CONFIG), 65536).unwrap(),
             paused
         );
+    }
+
+    /// A monitor copy and state as a 0.17.0-test.16 install left them (OV170-053 follow-up).
+    fn test16_monitor(directory: &Path, root: &PinnedTarget) {
+        let mut old: Configuration = load(root, CONFIG).unwrap().unwrap();
+        old.version = "0.17.0-test.16".into();
+        old.executable = root
+            .requested_path()
+            .join(BASE)
+            .join("bin/hive-0.17.0-0123456789abcdef.exe");
+        write(root, CONFIG, &old).unwrap();
+        with_state(root, |state| {
+            state.runtime_version = Some("0.17.0-test.16".into());
+            state.controller_pid = Some(4242);
+            state.control_connected = false;
+            Ok(())
+        })
+        .unwrap();
+        // Only Claude is installed at this version: the monitor must not need Codex selected.
+        std::fs::remove_file(directory.join(".hive/install/codex.json")).unwrap();
+        std::fs::write(
+            directory.join(".hive/install/claude.json"),
+            serde_json::to_vec(&json!({"product_version":env!("CARGO_PKG_VERSION")})).unwrap(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_test16_monitor_copy_is_replaced_and_its_version_reported() {
+        let (directory, root) = fixture(true);
+        test16_monitor(directory.path(), &root);
+        let before = version_report(directory.path());
+        assert_eq!(before["installed"], true);
+        assert_eq!(before["monitor_version"], "0.17.0-test.16");
+        assert_eq!(before["program_version"], env!("HIVE_PACKAGE_VERSION"));
+        assert_eq!(before["version_matches"], false);
+        let saved: Configuration = load(&root, CONFIG).unwrap().unwrap();
+        assert_eq!(version_matches(Some(&saved)), Some(false));
+        let calls = RefCell::new(Vec::new());
+        let result = refresh_stale_with(
+            &root,
+            |request, _| {
+                calls.borrow_mut().push(request.clone());
+                Ok(json!({"available":true,"app_count":1,"desktop_package_version":"99.0.0.0"}))
+            },
+            |root, next| {
+                assert!(next.enabled);
+                assert_eq!(next.version, env!("HIVE_PACKAGE_VERSION"));
+                let state: MonitorState = load(root, STATE)?.unwrap();
+                assert_eq!(state.controller_pid, None, "the old controller is released");
+                Ok(json!({"controller_verified":true,"fresh_observations":4}))
+            },
+            || Ok(()),
+            (1_000, "0.17.0-test.18"),
+        )
+        .unwrap()
+        .expect("a stale copy is replaced");
+        assert_eq!(
+            calls
+                .borrow()
+                .iter()
+                .map(|value| value["operation"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["inspect", "unregister", "register", "start"]
+        );
+        assert_eq!(calls.borrow()[1]["task_name"], saved.task_name);
+        assert_eq!(result["version"], env!("HIVE_PACKAGE_VERSION"));
+        assert_eq!(result["task_replaced"], true);
+        let current: Configuration = load(&root, CONFIG).unwrap().unwrap();
+        assert!(current.enabled);
+        assert_eq!(current.version, env!("HIVE_PACKAGE_VERSION"));
+        assert!(current.executable.is_file(), "the current binary is staged");
+        let after = version_report(directory.path());
+        assert_eq!(after["monitor_version"], env!("HIVE_PACKAGE_VERSION"));
+        assert_eq!(after["version_matches"], true);
+        // History survives the swap: the earlier incident is kept as it was.
+        let state: MonitorState = load(&root, STATE).unwrap().unwrap();
+        assert_eq!(state.incident.unwrap().reason, "usage-reset");
+        // Running it again writes nothing and calls no scheduler.
+        let journal = root.read_required(Path::new(JOURNAL), 65536).unwrap();
+        assert!(refresh_stale_with(
+            &root,
+            |_, _| panic!("a current copy needs no scheduler"),
+            |_, _| panic!("a current copy needs no health check"),
+            || panic!("a current copy needs no control check"),
+            (2_000, env!("HIVE_PACKAGE_VERSION")),
+        )
+        .unwrap()
+        .is_none());
+        assert_eq!(
+            root.read_required(Path::new(JOURNAL), 65536).unwrap(),
+            journal
+        );
+    }
+
+    #[test]
+    fn refresh_never_moves_a_monitor_to_an_older_program_and_waits_after_a_failure() {
+        let (directory, root) = fixture(true);
+        test16_monitor(directory.path(), &root);
+        let config = root.read_required(Path::new(CONFIG), 65536).unwrap();
+        for program in ["0.17.0-test.15", "0.17.0-test.16", "0.17.0-dev", "0.16.1"] {
+            assert!(refresh_stale_with(
+                &root,
+                |_, _| panic!("no downgrade or unknown version"),
+                |_, _| panic!("no downgrade or unknown version"),
+                || Ok(()),
+                (1_000, program),
+            )
+            .unwrap()
+            .is_none());
+        }
+        assert_eq!(
+            root.read_required(Path::new(CONFIG), 65536).unwrap(),
+            config
+        );
+        // A failed replacement is recorded; ordinary commands wait ten minutes to retry.
+        assert!(refresh_stale_with(
+            &root,
+            |_, _| Ok(json!({"available":true,"app_count":1})),
+            |_, _| Err(error("injected readiness failure")),
+            || Ok(()),
+            (1_000, "0.17.0-test.18"),
+        )
+        .is_err());
+        let journal: Value = load(&root, JOURNAL).unwrap().unwrap();
+        assert_eq!(journal["phase"], "incomplete");
+        let started = journal["started_at"].as_u64().unwrap();
+        // The failed run left the new copy saved; put back the stale one to test the wait.
+        write(&root, JOURNAL, &{
+            let mut waiting = journal.clone();
+            waiting["to"]["version"] = json!("0.17.0-test.18");
+            waiting
+        })
+        .unwrap();
+        std::fs::write(directory.path().join(CONFIG), &config).unwrap();
+        assert!(refresh_stale_with(
+            &root,
+            |_, _| panic!("inside the retry wait"),
+            |_, _| panic!("inside the retry wait"),
+            || Ok(()),
+            (started + REFRESH_RETRY_SECONDS - 1, "0.17.0-test.18"),
+        )
+        .unwrap()
+        .is_none());
+    }
+
+    #[test]
+    fn version_report_is_read_only_and_absent_without_a_monitor() {
+        let directory = crate::test_tempdir();
+        let report = version_report(directory.path());
+        assert_eq!(report["installed"], false);
+        assert_eq!(report["program_version"], env!("HIVE_PACKAGE_VERSION"));
+        assert!(
+            !directory.path().join(".hive").exists(),
+            "nothing was created"
+        );
+        assert!(refresh_stale(directory.path()).unwrap().is_none());
+        assert!(!directory.path().join(".hive").exists());
+        assert!(older_than("0.17.0-test.16", "0.17.0-test.18"));
+        assert!(older_than("0.17.0-test.18", "0.17.0"));
+        assert!(older_than("0.16.1", "0.17.0-test.1"));
+        assert!(!older_than("0.17.0", "0.17.0-test.18"));
+        assert!(!older_than("0.17.0-dev", "0.17.0"));
+    }
+
+    #[test]
+    fn monitor_update_accepts_any_host_installation_of_this_version() {
+        let (directory, root) = fixture(false);
+        require_matching_installation(&root).unwrap();
+        let install = directory.path().join(".hive/install");
+        std::fs::remove_file(install.join("codex.json")).unwrap();
+        assert!(require_matching_installation(&root).is_err());
+        std::fs::write(
+            install.join("antigravity.json"),
+            br#"{"product_version":"0.0.1"}"#,
+        )
+        .unwrap();
+        assert!(require_matching_installation(&root)
+            .unwrap_err()
+            .message()
+            .contains("versions differ"));
+        std::fs::write(
+            install.join("claude.json"),
+            serde_json::to_vec(&json!({"product_version":env!("CARGO_PKG_VERSION")})).unwrap(),
+        )
+        .unwrap();
+        require_matching_installation(&root).unwrap();
     }
 }
