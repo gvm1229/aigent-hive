@@ -184,15 +184,14 @@ fn headline(reason: &str, stopped: bool, korean: bool, host: Host) -> String {
     template.replace("{host}", host.name())
 }
 
-/// Headline when the stop could not be sent: matches the "can't verify or stop" status.
+/// Headline when the host app's desktop control is not connected: Hive could neither check nor
+/// stop work, so it never says it tried to stop (OV170-053 follow-up).
 fn unavailable_headline(korean: bool, host: Host) -> String {
+    let name = host.name();
     if korean {
-        format!("사용량 보호가 {} 작업 중단을 시도했지만 데스크톱 제어 연결이 없어 요청하지 못했습니다.", host.name())
+        format!("{name} Desktop 연결이 없어 {name} 작업을 확인하거나 중단하지 못했습니다.")
     } else {
-        format!(
-            "Usage guard tried to stop {} work, but desktop control is unavailable, so no stop was sent.",
-            host.name()
-        )
+        format!("{name} Desktop is not connected, so Hive could not check or stop {name} work.")
     }
 }
 
@@ -209,23 +208,18 @@ fn cause(reason: &str, korean: bool) -> &'static str {
     }
 }
 
-/// Without desktop control Hive can neither stop nor verify; never claim a stop.
+/// Without the host app's desktop control Hive can neither check nor stop; never claim a stop.
 fn control_unavailable(notice: &Notice) -> bool {
     !notice.stop_confirmed && notice.stop_error.as_deref() == Some("desktop-control-unavailable")
 }
 
 fn stop_status(notice: &Notice, korean: bool) -> String {
     if control_unavailable(notice) {
+        let name = notice.host.name();
         return if korean {
-            format!(
-                "데스크톱 제어 연결이 없어 확인·중단 불가. {}에서 작업 상태를 직접 확인해 주세요.",
-                notice.host.name()
-            )
+            format!("{name} Desktop 연결 없음. 확인·중단 불가. {name}에서 작업 상태를 직접 확인해 주세요.")
         } else {
-            format!(
-                "can't verify or stop (desktop control unavailable); check {} manually.",
-                notice.host.name()
-            )
+            format!("{name} Desktop not connected; could not check or stop. Check {name} manually.")
         };
     }
     match (notice.stage, notice.stop_confirmed, korean) {
@@ -508,18 +502,36 @@ mod tests {
                 unavailable.host = host;
                 unavailable.stop_error = Some("desktop-control-unavailable".to_owned());
                 let english = stop_status(&unavailable, false);
-                assert!(english.contains("can't verify or stop"), "{english}");
+                let desktop = format!("{} Desktop not connected", host.name());
+                assert!(english.contains(&desktop), "{english}");
+                assert!(english.contains("could not check or stop"), "{english}");
                 assert!(
-                    english.contains(&format!("check {} manually", host.name())),
+                    english.contains(&format!("Check {} manually", host.name())),
                     "{english}"
                 );
                 assert!(!english.contains("a second notice follows"), "{english}");
                 let text = content(&unavailable, false);
-                assert!(text.contains("no stop was sent"), "{text}");
-                assert!(!text.contains("asked"), "{text}");
+                assert!(
+                    text.contains(&format!(
+                        "{0} Desktop is not connected, so Hive could not check or stop {0} work.",
+                        host.name()
+                    )),
+                    "{text}"
+                );
+                for claim in ["tried", "asked", "no stop was sent"] {
+                    assert!(!text.contains(claim), "{claim} in {text}");
+                }
                 let text = content(&unavailable, true);
-                assert!(text.contains("요청하지 못했습니다"), "{text}");
-                assert!(!text.contains("요청했습니다"), "{text}");
+                assert!(
+                    text.contains(&format!(
+                        "{0} Desktop 연결이 없어 {0} 작업을 확인하거나 중단하지 못했습니다.",
+                        host.name()
+                    )),
+                    "{text}"
+                );
+                for claim in ["시도", "요청했습니다", "요청하지 못했습니다"] {
+                    assert!(!text.contains(claim), "{claim} in {text}");
+                }
                 // The session-start line of an undelivered notice uses the same headline.
                 let saved = UndeliveredNotice {
                     incident: "i".to_owned(),
@@ -532,10 +544,16 @@ mod tests {
                     control_unavailable: control_unavailable(&unavailable),
                 };
                 let (_, line) = session_line(&saved, false);
-                assert!(line.contains("no stop was sent"), "{line}");
+                assert!(line.contains("Desktop is not connected"), "{line}");
+                assert!(!line.contains("tried"), "{line}");
                 let (_, line) = session_line(&saved, true);
-                assert!(line.contains("요청하지 못했습니다"), "{line}");
+                assert!(line.contains("Desktop 연결이 없어"), "{line}");
+                assert!(!line.contains("시도"), "{line}");
                 let korean = stop_status(&unavailable, true);
+                assert!(
+                    korean.contains(&format!("{} Desktop 연결 없음", host.name())),
+                    "{korean}"
+                );
                 assert!(korean.contains("확인·중단 불가"), "{korean}");
                 assert!(korean.contains(&format!("{}에서", host.name())), "{korean}");
                 for other in [Host::Codex, Host::Claude, Host::Antigravity] {
