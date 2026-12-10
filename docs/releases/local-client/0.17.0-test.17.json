@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "package_version": "0.17.0-test.17",
+  "product_digest": "sha256:f7c3179b2b4fcf632404e862c430e5fdf4343a76e6caa5d785d1dfd482f08151",
+  "os": "Windows 11",
+  "date": "2026-12-10",
+  "fresh_install": {
+    "result": "pass",
+    "exit_code": 0,
+    "code": "hive.user-setup-complete",
+    "unverified_hosts": [],
+    "unverified_reasons": {}
+  },
+  "hosts": {
+    "claude": {
+      "version": "2.1.337 (Claude Code)",
+      "result": "pass"
+    },
+    "codex": {
+      "version": "codex-cli 0.174.0",
+      "result": "pass"
+    },
+    "antigravity": {
+      "version": "1.5.21",
+      "result": "pass"
+    }
+  },
+  "update_from_previous": {
+    "result": "pass",
+    "exit_code": 0,
+    "code": "hive.update-complete",
+    "unverified_hosts": [],
+    "unverified_reasons": {},
+    "from_package_version": "0.17.0-test.16",
+    "previous_install": {
+      "result": "pass",
+      "code": "hive.user-setup-complete",
+      "hosts": [
+        "claude",
+        "codex",
+        "antigravity"
+      ]
+    }
+  },
+  "usage_monitor": {
+    "result": "pass",
+    "scope": "real-installation-read-only",
+    "state": "running",
+    "version": "0.17.0-test.16"
+  },
+  "claude_session": {
+    "result": "unverified",
+    "reason": "This agent session cannot open a new Claude Code session; the parent session checks it after install."
+  }
+}
