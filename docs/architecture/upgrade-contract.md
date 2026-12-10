@@ -26,15 +26,19 @@
 - 규칙
   - 넘김을 받은 새 프로그램이 같은 `hive update` 실행 안에서 사용자 루트와 등록된 모든 프로젝트의 기록 변환·구조 변경을 끝냄. 옛 프로그램은 미래 형식을 알 필요 없음
   - 넘김 없이 올라온 경우(`npm install -g` 직접 실행, 에이전트가 다른 명령부터 부름)는 새 프로그램의 첫 실행(어떤 명령이든)에서 같은 변환
-  - 이전 완료는 `~/.hive/migrations/<버전>.done`(파생 상태)로 표시
+  - 이전 완료는 `~/.hive/migrations/<버전>.done`(파생 상태)로 표시. 등록 프로젝트 하나라도 변환이 남으면 완료 표시 없음: 일부만 끝난 실행은 완료 표시를 지우고 `pending` 표시에 남은 프로젝트를 기록
+  - 완료 표시는 변환한 프로젝트 목록(`projects`)과 그 개수(`projects_migrated`)를 기록. 보고 줄도 변환한 프로젝트 이름을 모두 표시
   - 표시 폴더 분실에도 변환 완료: 등록 프로젝트에 남은 옛 구조만으로 다음 명령이 변환 재시작. 남은 옛 구조가 없으면 쓰기 0
+  - 완료 표시가 있어도 남은 옛 구조 확인: 보통 명령은 현재 프로젝트(`--target` 또는 작업 폴더)의 `project.toml`·`project.lock`·옛 설정 파일 존재 확인(`stat`)만, `hive update`는 등록된 모든 프로젝트. 남은 옛 구조가 있으면 변환하고 완료 표시 갱신. 명령마다 전체 검사 없음
+  - 변환이 계속 실패하는 프로젝트: `pending` 유지, 다른 폴더의 보통 명령은 이전 재실행 없음. 재시도는 `hive update`와 그 프로젝트 안의 명령(실패 뒤 10분 대기)에서만. 병합 대기 프로젝트만 매 명령 확인
+  - 이 제품의 기준 기록에 `package_version`이 없으면 정식 출시 전 개발 빌드가 쓴 기록: 가장 이른 꾸러미로 보고 앞으로 옮김. 정식판과 시험판은 언제나 `package_version` 기록
   - 합격 기준: 갱신 뒤 현재 버전 구조만 존재. 옛 구조 파일 0(등록된 모든 프로젝트 포함). 옛 구조가 하나라도 남으면 실패
   - 건너뛰고 보고하기 금지. 언제나 먼저 바이트 그대로 백업, 그다음 조용히 변환
     - 커밋 안 된 Hive 수정: 작업 트리 그대로 백업 뒤 작업 트리 위에서 변환. 사용자 수정은 새 구조로 옮기고 버리는 수정 0. 옮길 자리가 없는 수정은 백업에 남기고 같은 바이트를 짝이 되는 새 파일에 기록
     - 바뀐 보호 답·승인 파일: 그 바이트 그대로 유지, 주변만 변환
     - 병합·리베이스·체리픽 진행 중: 작업 트리 쓰기 0. `pending` 표시를 남기고, 그 작업이 끝난 뒤 다음 Hive 실행에서 조용히 변환. 보고 줄은 "병합이 끝나면 자동 변환"만 말하고 사용자 행동 요구 0
 - 이유: 새 기능이 실제로 적용되어야 갱신의 의미가 있음. 옛 구조를 남긴 갱신은 다음 갱신의 함정
-- 강제: 적합성 시험 `test_upgrade_contract.py::test_update_leaves_only_current_structure`(옛 견본 사용자 루트와 등록 프로젝트 → `hive update` 뒤 옛 구조 파일 0), `test_upgrade_contract.py::test_first_command_migrates_once`(넘김 없이 올라온 경우 아무 명령 하나 → 이전 완료, 두 번째 실행 변경 0), `test_uncommitted_edits_are_converted_and_carried`·`test_changed_protected_answers_keep_their_bytes`·`test_merge_in_progress_waits_and_converts_after_it_finishes`(위 세 경우)
+- 강제: 적합성 시험 `test_upgrade_contract.py::test_update_leaves_only_current_structure`(옛 견본 사용자 루트와 등록 프로젝트 → `hive update` 뒤 옛 구조 파일 0), `test_upgrade_contract.py::test_first_command_migrates_once`(넘김 없이 올라온 경우 아무 명령 하나 → 이전 완료, 두 번째 실행 변경 0), `test_uncommitted_edits_are_converted_and_carried`·`test_changed_protected_answers_keep_their_bytes`·`test_merge_in_progress_waits_and_converts_after_it_finishes`(위 세 경우), `test_done_marker_over_a_development_ledger_heals_on_a_command_in_the_project`·`test_a_project_left_unconverted_keeps_the_run_pending`(완료 표시 위 남은 옛 구조, 남은 프로젝트의 `pending` 기록), Rust `a_failing_project_is_retried_only_in_itself_and_on_update`(계속 실패하는 프로젝트의 재시도 범위), Rust `a_done_marker_over_a_development_base_heals_on_the_next_update`(완료 표시 위 개발 빌드 기록을 `hive update`가 변환)
 
 ## U3 사용자 자료는 버전 붙은 이전 사슬로
 

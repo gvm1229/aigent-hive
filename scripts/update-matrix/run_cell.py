@@ -253,6 +253,8 @@ class Cell:
             return stale_state.apply_crlf(project)
         if state == "host-removed":
             return stale_state.apply_host_removed(work / "fake-bin")
+        if state == "dev-ledger-done":
+            return stale_state.apply_dev_ledger_done(user, project, self.args.product_version)
         raise ValueError(state)
 
     def sentinels(self, user, project) -> dict[Path, bytes]:

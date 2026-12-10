@@ -7,6 +7,8 @@ None (applied) or the exact reason the state does not exist for that old version
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 from pathlib import Path
 
@@ -107,6 +109,45 @@ def apply_crlf(project: Path) -> str | None:
                 path.write_bytes(converted)
                 changed += 1
     return None if changed else "project has no LF text file"
+
+
+def development_ledger(document: dict, product_version: str) -> dict | None:
+    """Copy of a project base ledger as a pre-release development build of `product_version`
+    wrote it: that product version, no `package_version`, the digest recomputed (OV170-099).
+    None when the document is not a base ledger."""
+    if not isinstance(document.get("files"), list) or "ledger_digest" not in document:
+        return None
+    changed = {key: value for key, value in document.items()
+               if key not in {"ledger_digest", "package_version"}}
+    changed["product_version"] = product_version
+    changed["ledger_digest"] = "sha256:" + hashlib.sha256(canonical_json(changed)).hexdigest()
+    return changed
+
+
+def canonical_json(value) -> bytes:
+    """RFC 8785 bytes for the ledger shapes Hive writes (strings, integers, lists, objects)."""
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def apply_dev_ledger_done(user_root: Path, project: Path, product_version: str) -> str | None:
+    """The 0.17.0-test.15/16 state found on a real PC: a registered project still in the old
+    structure whose base ledger came from a 0.17.0 development build, under a done marker that
+    recorded no project. The update must convert the project and leave only the new structure."""
+    ledger_path = project / ".hive/config/project-base.json"
+    if not ledger_path.is_file():
+        return "project has no old base ledger file (already in the 0.17.0 structure)"
+    document = json.loads(ledger_path.read_bytes())
+    changed = development_ledger(document, product_version)
+    if changed is None:
+        return "project base file is not a base ledger"
+    ledger_path.write_bytes(canonical_json(changed) + b"\n")
+    for name in ("project.toml", "project.lock"):
+        (project / ".hive" / name).unlink(missing_ok=True)
+    done = user_root / ".hive/migrations" / f"{product_version}.done"
+    done.parent.mkdir(parents=True, exist_ok=True)
+    done.write_text(json.dumps({"schema_version": 1, "version": product_version, "projects_migrated": 0}) + "\n",
+                    encoding="utf-8")
+    return None
 
 
 def apply_host_removed(fake_bin: Path) -> str | None:
