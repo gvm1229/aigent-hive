@@ -96,7 +96,7 @@ impl Preferences {
         });
         let allowed = self.checks.enabled
             && match incident.reason.as_str() {
-                "usage-reset" => self.checks.reset_enabled,
+                reason if super::state::is_reset_reason(reason) => self.checks.reset_enabled,
                 "sensor-unresponsive" | "monitor-fault" => self.stop_on_failure(),
                 "usage-threshold" => {
                     incident.threshold_details.retain(|receipt| {

@@ -26,6 +26,7 @@ pub(crate) use upgrade::upgrade_existing;
 pub(crate) use upgrade::{
     last_restore as last_setup_restore, restore_after_failed_setup, resume_after_setup,
 };
+pub(crate) use upgrade::{refresh_stale, version_report};
 
 use crate::run::{AdapterError, PinnedTarget};
 use crate::{emit_action_result, ActionResult};
@@ -526,6 +527,7 @@ fn monitor_status(root: &PinnedTarget) -> Result<Value, AdapterError> {
     Ok(
         json!({"configuration":configuration,"state":state,"startup":load::<Value>(root, STARTUP).ok().flatten(),"observation_gap_seconds":gap.as_secs(),"controller_alive":alive,"controller_heartbeat_fresh":heartbeat_fresh,"sensor_health":sensor_health,
         "configured_monitor_version":configuration.as_ref().map(|config| &config.version),"running_monitor_version":alive.then_some(&state.runtime_version),
+        "program_version":env!("HIVE_PACKAGE_VERSION"),"monitor_version_matches":upgrade::version_matches(configuration.as_ref()),
         "last_query_source":state.last_query_source,"last_primary_error":state.primary_query_error,"last_query_error":state.last_query_error,"consecutive_query_failures":state.consecutive_query_failures,"last_stop_confirmed":state.incident.as_ref().map(|incident| incident.stop_confirmed),
         "automatic_control_available":cfg!(windows),"compatibility_policy":"protocol","monitoring_verified": require_app_safe_control().is_ok() && selection.as_ref().is_ok_and(|value| *value == Some(true)) && alive && heartbeat_fresh
             && observed && state.last_query_error.is_none() && state.control_compatibility.as_deref() == Some("compatible") && state.control_connected && !state.control_stopping && state.unknown_sessions == 0 && state.threshold_policy_errors == 0,
@@ -866,6 +868,8 @@ fn controller_scoped(
     })?;
     let active = initial["app_count"].as_u64().is_none_or(|count| count > 0);
     let desktop = desktop::Desktop::start_scoped(qualification);
+    // The first reading of this process only re-baselines (OV170-053 follow-up).
+    let mut rebaseline = true;
     let mut fault_notice = None;
     let mut fault_delivery: Option<NoticeDelivery> = None;
     loop {
@@ -875,7 +879,7 @@ fn controller_scoped(
         if load::<Configuration>(root, CONFIG)?.is_some_and(|current| !current.enabled) {
             return Ok(json!({"stopped":true}));
         }
-        if let Ok(value) = controller_loop(root, active, &desktop) {
+        if let Ok(value) = controller_loop(root, active, &desktop, &mut rebaseline) {
             return Ok(value);
         }
         if usage_policy_disabled(root)? {
@@ -1040,6 +1044,7 @@ fn record_sample(
     measured: SampleResult,
     elapsed: u64,
     policies: &[crate::usage_control::MonitorPolicy],
+    rebaseline: bool,
 ) -> (bool, bool) {
     let Ok(selected) = preferences::load(root) else {
         return (false, false);
@@ -1048,7 +1053,7 @@ fn record_sample(
     let measured = qualification::observation(root.requested_path(), measured);
     with_state(root, |state| {
         state.query_elapsed_ms = Some(elapsed);
-        let result = state.record_query(measured, now());
+        let result = state.record_query_after_start(measured, now(), rebaseline);
         selected.filter_pending(state);
         if result.0 {
             threshold::observe(state, policies, &state.baseline.clone(), now());
@@ -1073,7 +1078,7 @@ fn claim_halt(
             return Ok(None);
         }
         current.stop_dispatched_at = Some(now());
-        if current.reason == "usage-reset" {
+        if state::is_reset_reason(&current.reason) {
             s.last_reset_dispatched_at = Some(current.detected_at);
         }
         let notify = current.notification == "pending" && selected.notify();
@@ -1157,6 +1162,7 @@ fn controller_loop(
     root: &PinnedTarget,
     mut active: bool,
     desktop: &desktop::Desktop,
+    rebaseline: &mut bool,
 ) -> Result<Value, AdapterError> {
     let sensor = sensor_worker();
     let policy_worker = policy_worker(root.requested_path().to_owned());
@@ -1309,7 +1315,10 @@ fn controller_loop(
                     primary_error: None,
                 });
                 let (success, needs_independent) =
-                    record_sample(root, measured, elapsed, &policies);
+                    record_sample(root, measured, elapsed, &policies, *rebaseline);
+                if success {
+                    *rebaseline = false;
+                }
                 independent = needs_independent;
                 cadence.complete(tick.duration_since(started), success);
                 sample = None;
