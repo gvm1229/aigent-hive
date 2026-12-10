@@ -6,7 +6,7 @@
   - `state.rs`: 초기화(`rollover || detect_usage_reset`)면 `alert_due`로 멈춤 판단. 데스크톱 제어가 끊기면 `alert_due`가 늘 참이라 돌아가는 작업 0건이어도 알림
   - 시작 직후 첫 관측을 옛 사본이 남긴 기준값과 비교해 초기화로 판단
   - `alert.rs`: 감시 대상 이름이 `local-windows-codex`로 고정, 문장이 "중단을 시도"
-  - 옛 사본은 실행을 거부하지만 교체되지 않음. 교체는 Codex를 고른 `hive update --scope user`에서만 실행(`user_install.rs` `finish_command`)
+  - 옛 사본은 실행 거부, 교체 없음. 교체는 Codex를 고른 `hive update --scope user`에서만 실행(`user_install.rs` `finish_command`)
   - "데스크톱 제어"는 Codex Desktop의 `codex-ipc` 파이프(`desktop.ps1`)
 
 ## 승인 범위 (2026-12-11 사용자 승인)
@@ -32,9 +32,18 @@
 - 선택: Discord 알림 없음. 사건 기록만 남김
   - 기록: `incident`에 이유 `usage-reset`, `stop_method` `not-needed`, `notification` `not-sent`, `targeted_turns` 0, `stop_error` `no-known-running-work` 또는 `desktop-control-unavailable`. 중단 요청·결과 알림 대상이 되지 않도록 요청·완료 시각을 감지 시각으로 기록
   - 이유: 아무것도 멈추지 않은 사건은 사용자가 할 일이 없음. 기록은 `hive usage monitor status`의 `state.incident`로 확인
-  - 진행 중인 다른 사건(중단 요청 뒤 60초 안, 결과 미기록)은 덮어쓰지 않음
+  - 진행 중인 다른 사건(중단 요청 뒤 60초 안, 결과 미기록)은 덮어쓰기 금지
   - 새 상태 필드 없음(OV170-078과 같은 이유: 옛 감시기가 상태 파일을 읽지 못하는 일 방지)
 - 데스크톱 제어 없는 감지기 무응답 알림(OV170-078의 하루 1회)은 그대로
+
+### 1a. 한도별 초기화 (2026-12-11 사용자 정정)
+
+- 5시간 초기화는 5시간 한도만 다시 채움, 주간 남은 양 변화 없음. 주간 남은 양 증가는 주간 초기화에서만
+- 한도마다 따로 판정(기간 전환 또는 남은 양 증가). 사건 이유: 5시간만이면 `five-hour-reset`, 주간이 포함되면 `weekly-reset`, 그 밖의 제공자 한도는 `provider-reset`
+- `Incident.reset_windows`(빈 값이면 기록 생략)에 초기화된 한도 목록. 옛 `usage-reset` 기록은 계속 읽고 같은 초기화로 취급
+- 중단 조건(알려진 작업)과 첫 관측 재설정은 한도마다 같은 규칙. 재설정은 두 한도 모두 포함, 어느 한도의 사건도 없음
+- 알림 머리 문장과 원인 줄에 한도 이름(한국어·영어). 5시간 사건의 원인 줄에 주간 한도 변화 없음 명시
+- 범위 밖: 한도별 하한(`five_hour_remaining_percent`·`weekly_remaining_percent`)은 수정 3 PR
 
 ### 2. 시작 뒤 첫 관측
 
@@ -44,13 +53,13 @@
 
 ### 4. 문장
 
-- 머리 문장: "Codex Desktop 연결이 없어 Codex 작업을 확인하거나 중단하지 못했습니다." / "Codex Desktop is not connected, so Hive could not check or stop Codex work."
-- 상태 줄: "Codex Desktop 연결 없음. 확인·중단 불가. Codex에서 작업 상태를 직접 확인해 주세요." / "Codex Desktop not connected; could not check or stop. Check Codex manually."
+- 머리 문장(영어): "Codex Desktop is not connected, so Hive could not check or stop Codex work." 한국어는 같은 뜻(`alert.rs` `unavailable_headline`)
+- 상태 줄(영어): "Codex Desktop not connected; could not check or stop. Check Codex manually." 한국어는 같은 뜻(`alert.rs` `stop_status`)
 - 세션 시작 한 줄(미전달 알림)도 같은 머리 문장
 
 ### 5. 감시기 교체
 
-- `usage_monitor::refresh_stale`: 저장된 감시기 버전(`config.json`의 `version`)이 지금 프로그램 버전과 다르면 기존 `upgrade_existing`과 같은 절차로 교체. 같으면 아무것도 쓰지 않음. 설정 파일이 없으면 즉시 종료(파일 존재 확인 1회)
+- `usage_monitor::refresh_stale`: 저장된 감시기 버전(`config.json`의 `version`)이 지금 프로그램 버전과 다르면 기존 `upgrade_existing`과 같은 절차로 교체. 같으면 쓰기 없음. 설정 파일이 없으면 즉시 종료(파일 존재 확인 1회)
 - 호출 위치
   - `hive update`(모든 형태)와 설정 갱신 완료(`__complete-user-update`): `first_run::after_command`
   - npm 재설치 뒤 첫 일반 명령: `first_run::before_command`의 끝. 읽기 전용 명령(`--check`·`--help`·`--version`, `doctor`, `check-target`, `knowledge prompt-context`)과 훅은 제외
@@ -73,7 +82,8 @@
 | 항목 | 증명 시험 |
 | --- | --- |
 | 1 | `state.rs`: `a_reset_without_a_running_turn_is_recorded_without_a_stop_or_notice`, `a_reset_without_desktop_control_never_claims_a_stop_attempt`, `a_reset_with_known_running_work_still_requests_a_stop`, `an_idle_reset_never_replaces_an_unfinished_recent_stop` |
-| 2 | `state.rs`: `the_first_reading_after_a_start_only_rebaselines_over_an_old_copys_baseline`, `a_failed_first_reading_keeps_the_saved_baseline_for_the_next_try` |
+| 1a | `state.rs`: `a_five_hour_rollover_with_weekly_unchanged_is_a_five_hour_reset_only`, `a_weekly_reset_is_a_weekly_event`. `alert.rs`: `reset_notices_name_the_limit_that_reset_in_both_languages` |
+| 2 | `state.rs`: `the_first_reading_after_a_start_only_rebaselines_over_an_old_copys_baseline`, `a_failed_first_reading_keeps_the_saved_baseline_for_the_next_try`, `a_restart_or_upgrade_raises_no_event_for_either_limit` |
 | 4 | `alert.rs`: `without_desktop_control_the_notice_asks_for_a_manual_check`(세 호스트·두 언어·세션 시작 한 줄) |
 | 5 | `upgrade.rs`: `a_test16_monitor_copy_is_replaced_and_its_version_reported`, `refresh_never_moves_a_monitor_to_an_older_program_and_waits_after_a_failure`, `version_report_is_read_only_and_absent_without_a_monitor`, `monitor_update_accepts_any_host_installation_of_this_version`. `first_run.rs`: `monitor_refresh_runs_only_after_updates_and_before_ordinary_commands`, `monitor_refresh_line_names_the_new_version_or_the_failure_in_both_languages`. `main.rs`: `doctor_flags_a_usage_monitor_copy_that_differs_from_the_program` |
 
