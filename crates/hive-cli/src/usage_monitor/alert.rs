@@ -154,6 +154,10 @@ pub(super) fn event(reason: &str, stopped: bool) -> &'static str {
         ("usage-threshold", true) => "threshold-stopped",
         ("sensor-unresponsive", false) => "sensor-unresponsive-stop-requested",
         ("sensor-unresponsive", true) => "sensor-unresponsive-stopped",
+        ("five-hour-reset", false) => "five-hour-reset-stop-requested",
+        ("five-hour-reset", true) => "five-hour-reset-stopped",
+        ("weekly-reset", false) => "weekly-reset-stop-requested",
+        ("weekly-reset", true) => "weekly-reset-stopped",
         ("usage-reset", false) => "reset-stop-requested",
         ("usage-reset", true) => "reset-stopped",
         (_, false) => "monitor-fault-stop-requested",
@@ -172,6 +176,18 @@ fn headline(reason: &str, stopped: bool, korean: bool, host: Host) -> String {
         ("sensor-unresponsive", false, false) => "The usage sensor did not answer for 60 seconds, so Hive put usage-limit protection first and asked {host} to stop work.",
         ("sensor-unresponsive", true, true) => "사용량 감지기가 60초 동안 응답하지 않아 사용량 한도 보호를 우선해 {host} 작업을 중단했습니다.",
         ("sensor-unresponsive", true, false) => "The usage sensor did not answer for 60 seconds, so Hive put usage-limit protection first and stopped {host} work.",
+        ("five-hour-reset", false, true) => "5시간 한도 초기화를 감지해 새 할당량 보호를 위해 {host} 작업 중단을 요청했습니다.",
+        ("five-hour-reset", false, false) => "The 5-hour limit reset, so Hive asked {host} to stop work to protect the new quota.",
+        ("five-hour-reset", true, true) => "5시간 한도 초기화를 감지해 새 할당량 보호를 위해 {host} 작업을 중단했습니다.",
+        ("five-hour-reset", true, false) => "The 5-hour limit reset, so Hive stopped {host} work to protect the new quota.",
+        ("weekly-reset", false, true) => "주간 한도 초기화를 감지해 새 할당량 보호를 위해 {host} 작업 중단을 요청했습니다.",
+        ("weekly-reset", false, false) => "The weekly limit reset, so Hive asked {host} to stop work to protect the new quota.",
+        ("weekly-reset", true, true) => "주간 한도 초기화를 감지해 새 할당량 보호를 위해 {host} 작업을 중단했습니다.",
+        ("weekly-reset", true, false) => "The weekly limit reset, so Hive stopped {host} work to protect the new quota.",
+        ("provider-reset", false, true) => "제공자 한도 초기화를 감지해 새 할당량 보호를 위해 {host} 작업 중단을 요청했습니다.",
+        ("provider-reset", false, false) => "The provider limit reset, so Hive asked {host} to stop work to protect the new quota.",
+        ("provider-reset", true, true) => "제공자 한도 초기화를 감지해 새 할당량 보호를 위해 {host} 작업을 중단했습니다.",
+        ("provider-reset", true, false) => "The provider limit reset, so Hive stopped {host} work to protect the new quota.",
         ("usage-reset", false, true) => "사용량 초기화를 감지해 새 할당량 보호를 위해 {host} 작업 중단을 요청했습니다.",
         ("usage-reset", false, false) => "A usage reset was detected, so Hive asked {host} to stop work to protect the new quota.",
         ("usage-reset", true, true) => "사용량 초기화를 감지해 새 할당량 보호를 위해 {host} 작업을 중단했습니다.",
@@ -201,6 +217,12 @@ fn cause(reason: &str, korean: bool) -> &'static str {
         ("usage-threshold", false) => "the usage floor you set was reached",
         ("sensor-unresponsive", true) => "60초 동안 정상 사용량 조회 없음",
         ("sensor-unresponsive", false) => "no successful usage reading for 60 seconds",
+        ("five-hour-reset", true) => "5시간 한도 초기화 감지(주간 한도 변화 없음)",
+        ("five-hour-reset", false) => "5-hour limit reset detected (weekly limit unchanged)",
+        ("weekly-reset", true) => "주간 한도 초기화 감지",
+        ("weekly-reset", false) => "weekly limit reset detected",
+        ("provider-reset", true) => "제공자 한도 초기화 감지",
+        ("provider-reset", false) => "provider limit reset detected",
         ("usage-reset", true) => "사용량 초기화 감지",
         ("usage-reset", false) => "usage reset detected",
         (_, true) => "사용량 보호 상태 확인 필요",
@@ -610,6 +632,8 @@ mod tests {
             "usage-threshold",
             "sensor-unresponsive",
             "usage-reset",
+            "five-hour-reset",
+            "weekly-reset",
             "monitor-fault",
         ];
         let mut events = std::collections::BTreeSet::new();
@@ -662,7 +686,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(events.len(), 8);
+        assert_eq!(events.len(), 12);
     }
 
     #[test]
@@ -683,6 +707,9 @@ mod tests {
                 "usage-threshold",
                 "sensor-unresponsive",
                 "usage-reset",
+                "five-hour-reset",
+                "weekly-reset",
+                "provider-reset",
                 "monitor-fault",
             ] {
                 for stage in [Stage::Requested, Stage::Result] {
@@ -701,8 +728,39 @@ mod tests {
     }
 
     #[test]
+    fn reset_notices_name_the_limit_that_reset_in_both_languages() {
+        for korean in [true, false] {
+            let five = content(&notice("five-hour-reset", Stage::Requested, false), korean);
+            let weekly = content(&notice("weekly-reset", Stage::Requested, false), korean);
+            if korean {
+                assert!(five.contains("5시간 한도 초기화"), "{five}");
+                assert!(five.contains("주간 한도 변화 없음"), "{five}");
+                assert!(!five.contains("주간 한도 초기화"), "{five}");
+                assert!(!five.contains("사용량 초기화"), "{five}");
+                assert!(weekly.contains("주간 한도 초기화"), "{weekly}");
+                assert!(!weekly.contains("5시간"), "{weekly}");
+            } else {
+                assert!(five.contains("5-hour limit reset"), "{five}");
+                assert!(five.contains("weekly limit unchanged"), "{five}");
+                assert!(!five.contains("weekly limit reset"), "{five}");
+                assert!(!five.contains("usage reset"), "{five}");
+                assert!(weekly.contains("weekly limit reset"), "{weekly}");
+                assert!(!weekly.contains("5-hour"), "{weekly}");
+            }
+        }
+    }
+
+    #[test]
     fn requested_notice_never_claims_an_unconfirmed_stop() {
-        for reason in ["usage-threshold", "sensor-unresponsive", "usage-reset", "x"] {
+        for reason in [
+            "usage-threshold",
+            "sensor-unresponsive",
+            "usage-reset",
+            "five-hour-reset",
+            "weekly-reset",
+            "provider-reset",
+            "x",
+        ] {
             let ko = content(&notice(reason, Stage::Requested, false), true);
             assert!(ko.contains("중단을 요청"), "{ko}");
             assert!(!ko.contains("중단했습니다"));

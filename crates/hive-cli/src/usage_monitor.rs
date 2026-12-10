@@ -1078,7 +1078,7 @@ fn claim_halt(
             return Ok(None);
         }
         current.stop_dispatched_at = Some(now());
-        if current.reason == "usage-reset" {
+        if state::is_reset_reason(&current.reason) {
             s.last_reset_dispatched_at = Some(current.detected_at);
         }
         let notify = current.notification == "pending" && selected.notify();

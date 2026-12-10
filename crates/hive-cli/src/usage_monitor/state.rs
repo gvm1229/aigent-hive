@@ -195,6 +195,9 @@ pub(super) struct Incident {
     pub threshold_details: Vec<super::threshold::Receipt>,
     #[serde(default)]
     pub query_error: Option<String>,
+    /// Which limits reset (`five-hour`, `weekly`, `provider`); empty for other incidents.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reset_windows: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -316,11 +319,31 @@ impl MonitorState {
         result
     }
 
+    /// The limits (`five-hour`, `weekly`, `provider`) whose quota reset against the baseline:
+    /// a new provider period (rollover) or a fresh rise in remaining quota, per window.
+    fn reset_windows(&self, current: &[UsageSnapshot]) -> Vec<String> {
+        let mut windows: Vec<String> = current
+            .iter()
+            .filter(|item| {
+                self.baseline.iter().any(|old| {
+                    same_window(item, old)
+                        && item.measured_at_unix_seconds >= old.resets_at_unix_seconds
+                        && item.resets_at_unix_seconds
+                            > old.resets_at_unix_seconds.saturating_add(2)
+                }) || detect_usage_reset(std::slice::from_ref(*item), &self.baseline).is_some()
+            })
+            .map(|item| window_name(item.quota_window).to_owned())
+            .collect();
+        windows.sort();
+        windows.dedup();
+        windows
+    }
+
     /// Record a reset that needed no stop: no known running work, or no desktop control link
     /// to know it. The record is an incident that is already finished and never notified, so
     /// no stop request and no Discord notice follow. An unfinished stop of another incident is
     /// never overwritten.
-    fn record_idle_reset(&mut self, now: u64) {
+    fn record_idle_reset(&mut self, reason: &str, windows: &[String], now: u64) {
         if self.incident.as_ref().is_some_and(|incident| {
             !incident.policy_suppressed
                 && incident.stop_finished_at.is_none()
@@ -331,8 +354,9 @@ impl MonitorState {
             return;
         }
         let control_connected = self.control_connected;
-        self.halt("usage-reset", now);
+        self.halt(reason, now);
         if let Some(incident) = self.incident.as_mut() {
+            incident.reset_windows = windows.to_vec();
             incident.stop_dispatched_at = Some(now);
             incident.stop_finished_at = Some(now);
             IDLE_RESET_STOP_METHOD.clone_into(&mut incident.stop_method);
@@ -429,6 +453,7 @@ impl MonitorState {
             target_sessions: None,
             threshold_details: Vec::new(),
             query_error: self.last_query_error.clone(),
+            reset_windows: Vec::new(),
         });
     }
 
@@ -524,24 +549,23 @@ impl MonitorState {
                     "reset-schedule-correction-requires-independent-observation",
                 ));
             }
+            // Each limit resets on its own: a 5-hour reset refreshes only the 5-hour window and
+            // never weekly, so the event names exactly the limits that reset (OV170-053).
             // A provider-confirmed new period also detects a refill hidden by fast consumption.
-            let rollover = current.iter().any(|item| {
-                self.baseline.iter().any(|old| {
-                    same_window(item, old)
-                        && item.measured_at_unix_seconds >= old.resets_at_unix_seconds
-                        && item.resets_at_unix_seconds
-                            > old.resets_at_unix_seconds.saturating_add(2)
-                })
-            });
-            if rollover || detect_usage_reset(current, &self.baseline).is_some() {
+            let reset_windows = self.reset_windows(current);
+            if !reset_windows.is_empty() {
                 self.threshold_receipts.clear();
                 // A reset only needs a stop while known work runs: the turn count comes from a
                 // connected desktop control link. Without known running work nothing was asked
                 // to stop, so no notice is sent; the reset is only recorded (OV170-053 follow-up).
+                let reason = reset_reason(&reset_windows);
                 if self.control_connected && self.active_turns > 0 {
-                    self.halt("usage-reset", now);
+                    self.halt(reason, now);
+                    if let Some(incident) = self.incident.as_mut() {
+                        incident.reset_windows.clone_from(&reset_windows);
+                    }
                 } else {
-                    self.record_idle_reset(now);
+                    self.record_idle_reset(reason, &reset_windows, now);
                 }
             }
         }
@@ -724,7 +748,7 @@ impl MonitorState {
                 if let Some(incident) = &mut self.incident {
                     incident.stop_dispatched_at = Some(incident.detected_at);
                     incident.stop_finished_at = Some(incident.detected_at);
-                    if incident.reason == "usage-reset" {
+                    if is_reset_reason(&incident.reason) {
                         self.last_reset_dispatched_at = Some(incident.detected_at);
                     }
                     self.sensor_outage_stopped_at =
@@ -737,6 +761,37 @@ impl MonitorState {
             3 => Ok(()),
             _ => Err(invalid("unsupported monitor state")),
         }
+    }
+}
+
+/// Reset incident reasons. `usage-reset` is kept for incidents an earlier Hive recorded.
+pub(super) const FIVE_HOUR_RESET: &str = "five-hour-reset";
+pub(super) const WEEKLY_RESET: &str = "weekly-reset";
+pub(super) const PROVIDER_RESET: &str = "provider-reset";
+
+pub(super) fn is_reset_reason(reason: &str) -> bool {
+    matches!(
+        reason,
+        "usage-reset" | FIVE_HOUR_RESET | WEEKLY_RESET | PROVIDER_RESET
+    )
+}
+
+pub(super) const fn window_name(window: hive_core::usage_guard::UsageWindow) -> &'static str {
+    match window {
+        hive_core::usage_guard::UsageWindow::Session => "five-hour",
+        hive_core::usage_guard::UsageWindow::Weekly => "weekly",
+        hive_core::usage_guard::UsageWindow::Provider => "provider",
+    }
+}
+
+/// One incident reason for the limits that reset; the weekly limit names it when both did.
+fn reset_reason(windows: &[String]) -> &'static str {
+    if windows.iter().any(|window| window == "weekly") {
+        WEEKLY_RESET
+    } else if windows.iter().any(|window| window == "five-hour") {
+        FIVE_HOUR_RESET
+    } else {
+        PROVIDER_RESET
     }
 }
 
@@ -765,7 +820,7 @@ mod tests {
         state.observe(&sample(60.0, 161, 500), 161).unwrap();
         assert!(state.incident.is_none());
         state.observe(&sample(70.0, 176, 500), 176).unwrap();
-        assert_eq!(state.incident.as_ref().unwrap().reason, "usage-reset");
+        assert_eq!(state.incident.as_ref().unwrap().reason, WEEKLY_RESET);
     }
 
     #[test]
@@ -914,7 +969,7 @@ mod tests {
         assert_eq!(state.last_success, Some(145));
         assert!(state.observe(&sample(60.0, 160, 197), 160).is_err());
         state.observe(&sample(99.0, 160, 199), 160).unwrap();
-        assert_eq!(state.incident.unwrap().reason, "usage-reset");
+        assert_eq!(state.incident.unwrap().reason, WEEKLY_RESET);
     }
     #[test]
     fn refill_history_does_not_latch_and_a_new_refill_creates_a_new_event() {
@@ -995,7 +1050,8 @@ mod tests {
     /// An idle reset is recorded as finished history: no stop request and no notice follow.
     fn assert_idle_reset(state: &MonitorState, at: u64, why: &str) {
         let incident = state.incident.as_ref().expect("idle reset is recorded");
-        assert_eq!(incident.reason, "usage-reset");
+        assert_eq!(incident.reason, WEEKLY_RESET);
+        assert_eq!(incident.reset_windows, ["weekly"]);
         assert_eq!(incident.detected_at, at);
         assert_eq!(incident.stop_method, IDLE_RESET_STOP_METHOD);
         assert_eq!(incident.notification, IDLE_RESET_NOTIFICATION);
@@ -1046,7 +1102,7 @@ mod tests {
         state.observe(&sample(60.0, 161, 500), 161).unwrap();
         state.observe(&sample(70.0, 176, 500), 176).unwrap();
         let incident = state.incident.as_ref().unwrap();
-        assert_eq!(incident.reason, "usage-reset");
+        assert_eq!(incident.reason, WEEKLY_RESET);
         assert_eq!(incident.stop_method, "pending");
         assert_eq!(incident.notification, "pending");
         assert_eq!(incident.stop_dispatched_at, None);
@@ -1069,6 +1125,86 @@ mod tests {
         state.observe(&sample(90.0, 200, 900), 200).unwrap();
         state.observe(&sample(99.0, 215, 900), 215).unwrap();
         assert_idle_reset(&state, 215, "no-known-running-work");
+    }
+
+    /// One reading of both limits: the 5-hour window (`Session`) and the weekly window.
+    fn limits(now: u64, five: (f64, i64), weekly: (f64, i64)) -> Vec<UsageSnapshot> {
+        let mut short = sample(five.0, now, five.1);
+        short[0].quota_window = UsageWindow::Session;
+        let mut both = short;
+        both.extend(sample(weekly.0, now, weekly.1));
+        both
+    }
+
+    #[test]
+    fn a_five_hour_rollover_with_weekly_unchanged_is_a_five_hour_reset_only() {
+        let mut state = MonitorState::new();
+        state.control_connected = true;
+        state.active_turns = 1;
+        state
+            .observe(&limits(100, (3.0, 200), (40.0, 9_000)), 100)
+            .unwrap();
+        // The 5-hour period rolled over and refilled; weekly stays at 40%.
+        state
+            .observe(&limits(205, (100.0, 18_200), (40.0, 9_000)), 205)
+            .unwrap();
+        let incident = state.incident.as_ref().unwrap();
+        assert_eq!(incident.reason, FIVE_HOUR_RESET);
+        assert_eq!(incident.reset_windows, ["five-hour"]);
+        assert_ne!(incident.reason, "usage-reset");
+        assert_ne!(incident.reason, WEEKLY_RESET);
+        assert_eq!(
+            incident.stop_method, "pending",
+            "known running work is still stopped"
+        );
+    }
+
+    #[test]
+    fn a_weekly_reset_is_a_weekly_event() {
+        let mut state = MonitorState::new();
+        state.control_connected = true;
+        state
+            .observe(&limits(100, (50.0, 18_000), (2.0, 200)), 100)
+            .unwrap();
+        state
+            .observe(&limits(205, (50.0, 18_000), (100.0, 604_000)), 205)
+            .unwrap();
+        let incident = state.incident.as_ref().unwrap();
+        assert_eq!(incident.reason, WEEKLY_RESET);
+        assert_eq!(incident.reset_windows, ["weekly"]);
+        // No running work: recorded only, never notified.
+        assert_eq!(incident.notification, IDLE_RESET_NOTIFICATION);
+        // Both limits at once: weekly names the event and both limits are recorded.
+        let mut both = MonitorState::new();
+        both.control_connected = true;
+        both.active_turns = 1;
+        both.observe(&limits(100, (3.0, 200), (2.0, 200)), 100)
+            .unwrap();
+        both.observe(&limits(205, (100.0, 18_200), (100.0, 604_000)), 205)
+            .unwrap();
+        let incident = both.incident.as_ref().unwrap();
+        assert_eq!(incident.reason, WEEKLY_RESET);
+        assert_eq!(incident.reset_windows, ["five-hour", "weekly"]);
+    }
+
+    #[test]
+    fn a_restart_or_upgrade_raises_no_event_for_either_limit() {
+        let mut old = MonitorState::new();
+        old.control_connected = true;
+        old.active_turns = 1;
+        old.observe(&limits(100, (3.0, 200), (2.0, 300)), 100)
+            .unwrap();
+        let saved = serde_json::to_vec(&old).unwrap();
+        let mut restarted: MonitorState = serde_json::from_slice(&saved).unwrap();
+        let (success, _) = restarted.record_query_after_start(
+            reading(limits(5_000, (100.0, 18_000), (100.0, 604_000))),
+            5_000,
+            true,
+        );
+        assert!(success);
+        assert!(restarted.incident.is_none());
+        assert_eq!(restarted.generation, 0);
+        assert_eq!(restarted.baseline.len(), 2);
     }
 
     fn reading(snapshots: Vec<UsageSnapshot>) -> super::super::sensor::Sample {
@@ -1103,7 +1239,7 @@ mod tests {
         state.record_query_after_start(reading(sample(10.0, 915, 5_000)), 915, false);
         assert!(state.incident.is_none());
         state.record_query_after_start(reading(sample(99.0, 930, 5_000)), 930, false);
-        assert_eq!(state.incident.as_ref().unwrap().reason, "usage-reset");
+        assert_eq!(state.incident.as_ref().unwrap().reason, WEEKLY_RESET);
         // Without the start flag the same old baseline would have raised a reset.
         let mut unflagged: MonitorState = serde_json::from_slice(&saved).unwrap();
         unflagged.record_query_after_start(reading(sample(97.0, 900, 5_000)), 900, false);
