@@ -842,11 +842,6 @@ pub(crate) fn first_run(target: &Path, user_root: &Path, backup_root: &Path) -> 
     let managed: Vec<String> = ledger.as_ref().map_or_else(Vec::new, |ledger| {
         ledger.files.iter().map(|file| file.path.clone()).collect()
     });
-    // A base written by a pre-release development build of this product (no package recorded)
-    // is no authenticated merge base: when the ordinary sync refuses it, rebuild.
-    let development_base = ledger.as_ref().is_some_and(|ledger| {
-        ledger.package_version.is_none() && ledger.product_version == env!("CARGO_PKG_VERSION")
-    });
     match back_up_project(target, &managed, backup_root) {
         Ok(_) => {}
         Err(error) => {
@@ -855,8 +850,52 @@ pub(crate) fn first_run(target: &Path, user_root: &Path, backup_root: &Path) -> 
             }
         }
     }
-    if ledger.is_none() {
-        return rebuild(target, user_root, global);
+    // OV170-100: all or nothing. Every file the conversion can touch is read first; a failed
+    // conversion puts the project back exactly as it was (the backup stays as well).
+    let mut rollback = match Rollback::take(target, &managed) {
+        Ok(rollback) => rollback,
+        Err(error) => {
+            return FirstRun::Failed {
+                reason: format!("reading the project failed, nothing changed: {error}"),
+            }
+        }
+    };
+    let outcome = convert(target, user_root, global, ledger.is_some(), &mut rollback);
+    #[cfg(test)]
+    let outcome = if FAIL_AFTER_CONVERSION.with(std::cell::Cell::get) {
+        FirstRun::Failed {
+            reason: "injected failure after the conversion wrote its files".to_owned(),
+        }
+    } else {
+        outcome
+    };
+    match outcome {
+        FirstRun::Failed { reason } => match rollback.restore() {
+            Ok(()) => FirstRun::Failed { reason },
+            Err(error) => FirstRun::Failed {
+                reason: format!("{reason}; putting the project back failed: {error}"),
+            },
+        },
+        outcome => outcome,
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Fail a first-run conversion after it wrote every file, before it reports success.
+    pub(super) static FAIL_AFTER_CONVERSION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The conversion itself, after the backup: the ordinary sync, or a rebuild.
+fn convert(
+    target: &Path,
+    user_root: &Path,
+    global: (u64, u64, u64),
+    has_ledger: bool,
+    rollback: &mut Rollback,
+) -> FirstRun {
+    if !has_ledger {
+        return rebuild(target, user_root, global, rollback);
     }
     let mut outcome = sync_with(
         target,
@@ -892,9 +931,8 @@ pub(crate) fn first_run(target: &Path, user_root: &Path, backup_root: &Path) -> 
             reason: result.message,
         },
         Ok(_) | Err(UpdateError::Verification(_) | UpdateError::Input(_)) => {
-            rebuild(target, user_root, global)
+            rebuild(target, user_root, global, rollback)
         }
-        Err(UpdateError::Unsupported(_)) if development_base => rebuild(target, user_root, global),
         Err(error) => FirstRun::Failed {
             reason: error.to_string(),
         },
@@ -982,10 +1020,25 @@ fn back_up_project(
 ///
 /// Then the first-run sync moves the settings into `project.toml` and `project.lock` and
 /// records the kept user bytes as local overrides.
-fn rebuild(target: &Path, user_root: &Path, global: (u64, u64, u64)) -> FirstRun {
-    match render_fresh(target, user_root).and_then(|stage| merge_fresh(target, stage.path())) {
-        Ok(()) => {}
-        Err(reason) => return FirstRun::Failed { reason },
+fn rebuild(
+    target: &Path,
+    user_root: &Path,
+    global: (u64, u64, u64),
+    rollback: &mut Rollback,
+) -> FirstRun {
+    let merged = render_fresh(target, user_root).and_then(|stage| {
+        // Whatever the fresh render adds is covered by the rollback before it is written.
+        for relative in relative_files(stage.path()) {
+            if let Some(std::path::Component::Normal(top)) = relative.components().next() {
+                rollback
+                    .cover(Path::new(top))
+                    .map_err(|error| format!("reading the project failed: {error}"))?;
+            }
+        }
+        merge_fresh(target, stage.path())
+    });
+    if let Err(reason) = merged {
+        return FirstRun::Failed { reason };
     }
     match sync_with(
         target,
@@ -1178,6 +1231,134 @@ fn merge_fresh(target: &Path, stage: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Folders and files a conversion writes, besides the paths the old base lists.
+const CONVERSION_ROOTS: [&str; 11] = [
+    ".hive",
+    ".agents",
+    ".claude",
+    ".codex",
+    ".gemini",
+    ".omc",
+    ".omx",
+    ".prettierignore",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "GEMINI.md",
+];
+
+/// Folders whose existing files a conversion never rewrites: only their names are kept, so a
+/// rollback removes new files there without reading large derived state.
+const NAMES_ONLY: [&str; 3] = [".hive/index", ".hive/runtime", ".hive/backups"];
+
+/// OV170-100: the exact state of every file and folder a first-run conversion can touch, taken
+/// before its first write, and put back when the conversion fails.
+pub(super) struct Rollback {
+    target: PathBuf,
+    roots: std::collections::BTreeSet<PathBuf>,
+    /// Relative file -> its bytes (`None`: a file in a [`NAMES_ONLY`] folder, never rewritten).
+    files: std::collections::BTreeMap<PathBuf, Option<Vec<u8>>>,
+    folders: std::collections::BTreeSet<PathBuf>,
+}
+
+impl Rollback {
+    pub(super) fn take(target: &Path, managed: &[String]) -> std::io::Result<Self> {
+        let mut rollback = Self {
+            target: target.to_path_buf(),
+            roots: std::collections::BTreeSet::new(),
+            files: std::collections::BTreeMap::new(),
+            folders: std::collections::BTreeSet::new(),
+        };
+        let tops = managed
+            .iter()
+            .filter_map(|path| match Path::new(path).components().next() {
+                Some(std::path::Component::Normal(top)) => Some(PathBuf::from(top)),
+                _ => None,
+            });
+        for root in CONVERSION_ROOTS.iter().map(PathBuf::from).chain(tops) {
+            rollback.cover(&root)?;
+        }
+        Ok(rollback)
+    }
+
+    /// Add one top-level file or folder of the project.
+    pub(super) fn cover(&mut self, root: &Path) -> std::io::Result<()> {
+        if !self.roots.insert(root.to_path_buf()) {
+            return Ok(());
+        }
+        let (files, folders) = walk(&self.target, root)?;
+        for file in files {
+            let bytes = if names_only(&file) {
+                None
+            } else {
+                Some(std::fs::read(self.target.join(&file))?)
+            };
+            self.files.insert(file, bytes);
+        }
+        self.folders.extend(folders);
+        Ok(())
+    }
+
+    /// Put every covered file back to its bytes, remove files and folders added since.
+    pub(super) fn restore(&self) -> std::io::Result<()> {
+        for root in &self.roots {
+            let (files, folders) = walk(&self.target, root)?;
+            for file in files {
+                if !self.files.contains_key(&file) {
+                    std::fs::remove_file(self.target.join(&file))?;
+                }
+            }
+            let mut added: Vec<PathBuf> = folders
+                .into_iter()
+                .filter(|folder| !self.folders.contains(folder))
+                .collect();
+            added.sort_by_key(|folder| std::cmp::Reverse(folder.components().count()));
+            for folder in added {
+                let _ = std::fs::remove_dir(self.target.join(folder));
+            }
+        }
+        for (file, bytes) in &self.files {
+            let Some(bytes) = bytes else {
+                continue;
+            };
+            let path = self.target.join(file);
+            if std::fs::read(&path).ok().as_deref() != Some(bytes.as_slice()) {
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(&path, bytes)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn names_only(relative: &Path) -> bool {
+    NAMES_ONLY.iter().any(|folder| relative.starts_with(folder))
+}
+
+/// Regular files and folders under one relative root (the root itself when it is a file).
+fn walk(target: &Path, root: &Path) -> std::io::Result<(Vec<PathBuf>, Vec<PathBuf>)> {
+    let mut files = Vec::new();
+    let mut folders = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(relative) = pending.pop() {
+        let meta = match std::fs::symlink_metadata(target.join(&relative)) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        if meta.is_dir() {
+            for entry in std::fs::read_dir(target.join(&relative))? {
+                pending.push(relative.join(entry?.file_name()));
+            }
+            folders.push(relative);
+        } else if meta.is_file() {
+            files.push(relative);
+        }
+    }
+    Ok((files, folders))
 }
 
 /// Regular files only; symlinks and the disposable `runtime`/`index` folders are skipped.

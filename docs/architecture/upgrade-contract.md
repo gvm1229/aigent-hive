@@ -32,13 +32,16 @@
   - 완료 표시가 있어도 남은 옛 구조 확인: 보통 명령은 현재 프로젝트(`--target` 또는 작업 폴더)의 `project.toml`·`project.lock`·옛 설정 파일 존재 확인(`stat`)만, `hive update`는 등록된 모든 프로젝트. 남은 옛 구조가 있으면 변환하고 완료 표시 갱신. 명령마다 전체 검사 없음
   - 변환이 계속 실패하는 프로젝트: `pending` 유지, 다른 폴더의 보통 명령은 이전 재실행 없음. 재시도는 `hive update`와 그 프로젝트 안의 명령(실패 뒤 10분 대기)에서만. 병합 대기 프로젝트만 매 명령 확인
   - 이 제품의 기준 기록에 `package_version`이 없으면 정식 출시 전 개발 빌드가 쓴 기록: 가장 이른 꾸러미로 보고 앞으로 옮김. 정식판과 시험판은 언제나 `package_version` 기록
+  - 개발 빌드 기록은 인증된 병합 기준이 아님. 목록이 이 프로그램과 달라도 기준 기록이 없는 프로젝트와 같은 규칙: 그 기록과 바이트가 같은 파일만 새 바이트로 바꾸고, 나머지 파일은 사용자 수정으로 보고 바이트 유지. 목록 차이만으로 실패 금지
+  - 전부 아니면 전무: 변환이 건드릴 수 있는 파일을 백업 뒤 먼저 읽어 두고, 변환이 실패하면 프로젝트를 변환 전 바이트 그대로 되돌림. 기준 기록·`project.toml`·`project.lock`의 일부만 남는 일 없음
+  - 보기만 하는 명령은 변환 없음: `hive update --check`(위치 무관), `--help`·`--version`, `hive doctor`·`check-target`, 요청마다 도는 훅 `hive knowledge prompt-context`. 이전 표시·프로젝트·백업 폴더 쓰기 0
   - 합격 기준: 갱신 뒤 현재 버전 구조만 존재. 옛 구조 파일 0(등록된 모든 프로젝트 포함). 옛 구조가 하나라도 남으면 실패
   - 건너뛰고 보고하기 금지. 언제나 먼저 바이트 그대로 백업, 그다음 조용히 변환
     - 커밋 안 된 Hive 수정: 작업 트리 그대로 백업 뒤 작업 트리 위에서 변환. 사용자 수정은 새 구조로 옮기고 버리는 수정 0. 옮길 자리가 없는 수정은 백업에 남기고 같은 바이트를 짝이 되는 새 파일에 기록
     - 바뀐 보호 답·승인 파일: 그 바이트 그대로 유지, 주변만 변환
     - 병합·리베이스·체리픽 진행 중: 작업 트리 쓰기 0. `pending` 표시를 남기고, 그 작업이 끝난 뒤 다음 Hive 실행에서 조용히 변환. 보고 줄은 "병합이 끝나면 자동 변환"만 말하고 사용자 행동 요구 0
 - 이유: 새 기능이 실제로 적용되어야 갱신의 의미가 있음. 옛 구조를 남긴 갱신은 다음 갱신의 함정
-- 강제: 적합성 시험 `test_upgrade_contract.py::test_update_leaves_only_current_structure`(옛 견본 사용자 루트와 등록 프로젝트 → `hive update` 뒤 옛 구조 파일 0), `test_upgrade_contract.py::test_first_command_migrates_once`(넘김 없이 올라온 경우 아무 명령 하나 → 이전 완료, 두 번째 실행 변경 0), `test_uncommitted_edits_are_converted_and_carried`·`test_changed_protected_answers_keep_their_bytes`·`test_merge_in_progress_waits_and_converts_after_it_finishes`(위 세 경우), `test_done_marker_over_a_development_ledger_heals_on_a_command_in_the_project`·`test_a_project_left_unconverted_keeps_the_run_pending`(완료 표시 위 남은 옛 구조, 남은 프로젝트의 `pending` 기록), Rust `a_failing_project_is_retried_only_in_itself_and_on_update`(계속 실패하는 프로젝트의 재시도 범위), Rust `a_done_marker_over_a_development_base_heals_on_the_next_update`(완료 표시 위 개발 빌드 기록을 `hive update`가 변환)
+- 강제: 적합성 시험 `test_upgrade_contract.py::test_update_leaves_only_current_structure`(옛 견본 사용자 루트와 등록 프로젝트 → `hive update` 뒤 옛 구조 파일 0), `test_upgrade_contract.py::test_first_command_migrates_once`(넘김 없이 올라온 경우 아무 명령 하나 → 이전 완료, 두 번째 실행 변경 0), `test_uncommitted_edits_are_converted_and_carried`·`test_changed_protected_answers_keep_their_bytes`·`test_merge_in_progress_waits_and_converts_after_it_finishes`(위 세 경우), `test_done_marker_over_a_development_ledger_heals_on_a_command_in_the_project`·`test_a_project_left_unconverted_keeps_the_run_pending`(완료 표시 위 남은 옛 구조, 남은 프로젝트의 `pending` 기록), Rust `a_failing_project_is_retried_only_in_itself_and_on_update`(계속 실패하는 프로젝트의 재시도 범위), `test_an_older_inventory_development_base_converts_and_keeps_user_bytes`(옛 목록의 개발 빌드 기록), Rust `a_failed_conversion_of_a_development_base_leaves_the_project_byte_equal`(실패 시 바이트 그대로), `test_read_only_commands_never_convert`(보기만 하는 명령), `test_one_failing_project_leaves_the_others_converted`(실패 프로젝트 하나와 나머지 변환), Rust `a_done_marker_over_a_development_base_heals_on_the_next_update`(완료 표시 위 개발 빌드 기록을 `hive update`가 변환)
 
 ## U3 사용자 자료는 버전 붙은 이전 사슬로
 

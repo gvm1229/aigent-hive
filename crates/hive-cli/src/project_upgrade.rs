@@ -514,9 +514,15 @@ fn prepare_candidate(
     let reconfiguration = incoming.is_some();
     let base = read_base_ledger(target, None)?;
     let candidate = project_upgrade_candidate_in(target).map_err(render_error)?;
+    // OV170-100: a base a pre-release development build of this product wrote (no package
+    // recorded) is no authenticated merge base, and its inventory may differ from this binary.
+    // Like a project with no base, only files whose bytes still equal that base take the new
+    // bytes; every other file is the user's and keeps its bytes.
+    let untrusted_base = base.as_ref().is_some_and(is_development_base);
     if let Some(ledger) = base
         .as_ref()
         .filter(|ledger| ledger.product_version == env!("CARGO_PKG_VERSION"))
+        .filter(|_| !untrusted_base)
     {
         ensure_not_newer_package(ledger)?;
         if is_prior_package(ledger) {
@@ -534,10 +540,13 @@ fn prepare_candidate(
         .map(|request| request.validate(target, base.as_ref(), &candidate.files))
         .transpose()?
         .unwrap_or_default();
-    let source_version = base.as_ref().map_or_else(
-        || "legacy-unbased".to_owned(),
-        |ledger| ledger.product_version.clone(),
-    );
+    // An untrusted development base names this product, while the harness record may still
+    // name the release that wrote the project: the harness record is the source then.
+    let source_version = match base.as_ref() {
+        None => "legacy-unbased".to_owned(),
+        Some(_) if untrusted_base => candidate.source_version.clone(),
+        Some(ledger) => ledger.product_version.clone(),
+    };
     if base.is_some() && candidate.source_version != source_version {
         return Err(UpdateError::Verification(
             "installed harness version differs from its authenticated project base".to_owned(),
@@ -583,7 +592,16 @@ fn prepare_candidate(
                 "modified legacy projection cannot be upgraded without an authenticated base: {path}"
             )));
         }
-        let effective_base = if base.is_none() { incoming } else { base_bytes };
+        let effective_base = if base.is_none()
+            || (untrusted_base
+                && (local.is_some() || base_bytes.is_some())
+                && local.as_deref() != base_bytes)
+        {
+            // Local bytes win over the incoming ones (a three-way merge with base = incoming).
+            incoming
+        } else {
+            base_bytes
+        };
         let restore_plugin_file = local.is_none()
             && incoming.is_some()
             && is_hive_skill_projection_path(Path::new(&path))
@@ -929,7 +947,8 @@ fn read_base_ledger(
     validate_base_package_origin(&ledger)?;
     if ledger.product_version == env!("CARGO_PKG_VERSION") {
         if let Some(incoming) = current_incoming.filter(|_| {
-            package_relation(&ledger, env!("HIVE_PACKAGE_VERSION")) == PackageRelation::Same
+            !is_development_base(&ledger)
+                && package_relation(&ledger, env!("HIVE_PACKAGE_VERSION")) == PackageRelation::Same
         }) {
             authenticate_current_base(&ledger, incoming)?;
         }
@@ -1037,6 +1056,12 @@ fn package_relation(ledger: &BaseLedger, running: &str) -> PackageRelation {
         (Some(recorded), Some(running)) if recorded < running => PackageRelation::Prior,
         _ => PackageRelation::Newer,
     }
+}
+
+/// OV170-100: a base of this product with no package recorded, written by a pre-release
+/// development build. Stable and test packages always record their package.
+fn is_development_base(ledger: &BaseLedger) -> bool {
+    ledger.package_version.is_none() && ledger.product_version == env!("CARGO_PKG_VERSION")
 }
 
 /// OV170-040: the ledger is for this product version but an earlier package (for example
@@ -5898,6 +5923,97 @@ mod tests {
         // Byte-equal tree, so no new recovery copy under .hive/backups either.
         assert_eq!(snapshot(&project), settled, "a second run changes nothing");
         assert!(!backups.exists(), "a current project makes no backup");
+    }
+
+    /// OV170-100: a development base (no package) whose inventory differs from this binary (it
+    /// lists one directive fewer), in the old structure, with a local edit. A conversion that
+    /// fails after it wrote every file (the point where the ledger used to be rewritten) leaves
+    /// the project byte-equal; the next conversion succeeds and keeps the edit.
+    #[test]
+    fn a_failed_conversion_of_a_development_base_leaves_the_project_byte_equal() {
+        let temporary = tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        let project = root.join("old-dev");
+        fs::create_dir_all(&project).unwrap();
+        plugin_project_fixture(&project);
+        let cap = target_dir(&project);
+        let empty = hive_render::skill_delivery::VerifiedPlugins::default();
+        apply(&cap, &prepare_with_plugin(&cap, &empty).unwrap()).unwrap();
+        commit_all(&project);
+        sync::sync(&project).unwrap();
+        store::unfold(&cap).unwrap();
+        // The development build listed one file this binary no longer renders (an older
+        // inventory), and wrote no package.
+        let path = project.join(BASE_PATH);
+        let mut value: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let object = value.as_object_mut().unwrap();
+        object.remove("ledger_digest");
+        object.remove("package_version");
+        // The development build did not list one directive this binary renders.
+        let files = object["files"].as_array_mut().unwrap();
+        let dropped = files
+            .iter()
+            .filter_map(|file| file["path"].as_str())
+            .rfind(|path| path.starts_with(".agents/directives/"))
+            .unwrap()
+            .to_owned();
+        files.retain(|file| file["path"].as_str() != Some(dropped.as_str()));
+        let digest = sha256_digest(&serde_json_canonicalizer::to_vec(&value).unwrap());
+        value["ledger_digest"] = json!(digest);
+        let mut bytes = serde_json_canonicalizer::to_vec(&value).unwrap();
+        bytes.push(b'\n');
+        fs::write(&path, bytes).unwrap();
+        fs::remove_file(project.join(sync::PROJECT_TOML)).unwrap();
+        fs::remove_file(project.join(sync::PROJECT_LOCK)).unwrap();
+        let ledger = read_base_ledger(&cap, None).unwrap().unwrap();
+        let edited = ledger
+            .files
+            .iter()
+            .find(|file| file.kind == "directive")
+            .unwrap()
+            .path
+            .clone();
+        let mut edited_bytes = fs::read(project.join(&edited)).unwrap();
+        edited_bytes.extend_from_slice(b"\nUser line.\n");
+        fs::write(project.join(&edited), &edited_bytes).unwrap();
+        commit_all(&project);
+        let before = snapshot(&project);
+        let home = root.join("home");
+        let backups = home.join("hive-backups");
+
+        sync::FAIL_AFTER_CONVERSION.with(|fail| fail.set(true));
+        let failed = first_run_project(&project, &home, &backups);
+        sync::FAIL_AFTER_CONVERSION.with(|fail| fail.set(false));
+        assert!(
+            matches!(&failed, FirstRunProject::Failed { reason } if reason.contains("injected")),
+            "{failed:?}"
+        );
+        assert_eq!(
+            snapshot(&project),
+            before,
+            "a failed conversion writes nothing"
+        );
+        assert!(backups.exists(), "the backup comes first and stays");
+
+        let converted = first_run_project(&project, &home, &backups);
+        assert!(
+            matches!(converted, FirstRunProject::Migrated),
+            "{converted:?}"
+        );
+        assert!(!needs_first_run(&project));
+        assert_eq!(fs::read(project.join(&edited)).unwrap(), edited_bytes);
+        assert!(
+            project.join(&dropped).is_file(),
+            "a file the base did not list stays"
+        );
+        assert_eq!(
+            read_base_ledger(&cap, None)
+                .unwrap()
+                .unwrap()
+                .package_version
+                .as_deref(),
+            Some(env!("HIVE_PACKAGE_VERSION"))
+        );
     }
 
     /// OV170-099: the real-PC state after 0.17.0-test.15/16. A project in the old structure

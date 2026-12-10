@@ -624,6 +624,90 @@ class UpgradeContract(Phase1CliTestCase):
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertEqual(snapshot_tree(project), before, "a second command changes nothing")
 
+    USER_LINE = "\nUser line kept by every conversion.\n"
+    USER_EDITED = ".agents/skills/knowledge-recall/SKILL.md"
+
+    def old_development_project(self, name: str, version: str = "0.14.0") -> Path:
+        """OV170-100: the real-PC shape. A base a 0.17.0 development build wrote (product 0.17.0,
+        no package_version) whose inventory is an OLDER release's (here the real `version`
+        project), in the old structure, with a local edit to one listed file and a user file."""
+        project = self.predecessor(version, name)
+        stale = load_script("update-matrix/stale_state.py")
+        ledger = project / ".hive/config/project-base.json"
+        document = json.loads(ledger.read_bytes())
+        self.assertNotEqual(document["product_version"], PRODUCT_VERSION)
+        changed = stale.development_ledger(document, PRODUCT_VERSION)
+        ledger.write_bytes(stale.canonical_json(changed) + b"\n")
+        self.assertIn(self.USER_EDITED, [entry["path"] for entry in changed["files"]])
+        with (project / self.USER_EDITED).open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write(self.USER_LINE)
+        (project / "notes.md").write_bytes(b"user notes\r\n")
+        self.git(project, "add", "-A")
+        self.git(project, "commit", "--quiet", "-m", "development build base")
+        return project
+
+    def test_an_older_inventory_development_base_converts_and_keeps_user_bytes(self) -> None:
+        """U2 (OV170-100): a development-build base whose inventory differs from this binary
+        converts like a project with no base: files that still equal that base take the new
+        bytes, every other file keeps its bytes. It never fails only for the inventory."""
+        project = self.old_development_project("old-dev-base")
+        edited = (project / self.USER_EDITED).read_bytes()
+        root = self.user_root(project)
+        result = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("did not convert", result.stderr)
+        self.assert_current_structure(project)
+        self.assertEqual((project / self.USER_EDITED).read_bytes(), edited, "the user edit stays")
+        self.assertEqual((project / "notes.md").read_bytes(), b"user notes\r\n")
+        self.assertFalse(self.marker(root, "pending").exists(), result.stderr)
+        self.assertTrue(self.marker(root, "done").is_file())
+        before = snapshot_tree(project)
+        again = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual(snapshot_tree(project), before, "a second run changes nothing")
+
+    def test_read_only_commands_never_convert(self) -> None:
+        """U2 (OV170-100): `update --check`, `--version`, `doctor` and the per-prompt hook
+        (`knowledge prompt-context`) only look: no migration marker, no project write, no backup."""
+        project = self.old_development_project("read-only")
+        root = self.user_root(project)
+        before = snapshot_tree(project)
+        hook = json.dumps({"prompt": "hello", "cwd": str(project), "hook_event_name": "UserPromptSubmit"})
+        for command, stdin in [
+            (["update", "--check", "--user-root", str(root), "--output", "json"], ""),
+            (["update", "--user-root", str(root), "--check", "--output", "json"], ""),
+            (["--version"], ""),
+            (["doctor"], ""),
+            (["doctor", "--target", str(project)], ""),
+            (["knowledge", "prompt-context", "--stdin-json"], hook),
+        ]:
+            with self.subTest(command=command):
+                subprocess.run([str(self.hive_binary), *command], cwd=project, check=False, text=True,
+                               capture_output=True, input=stdin, env=self.environment(root), timeout=60)
+                self.assertFalse((root / ".hive/migrations").exists(), command)
+                self.assertFalse((root / "hive-backups").exists(), command)
+                self.assertEqual(snapshot_tree(project), before, command)
+
+    def test_one_failing_project_leaves_the_others_converted(self) -> None:
+        """U2 (OV170-100): one project that cannot convert (its `project.lock` is a folder) is
+        put back exactly as it was and recorded as failed; the other projects still convert."""
+        good = self.old_development_project("converts")
+        broken = self.predecessor("0.16.1", "cannot-convert")
+        (broken / ".hive/project.lock").mkdir()
+        (broken / ".hive/project.lock/keep").write_text("x", encoding="utf-8")
+        before = snapshot_tree(broken)
+        root = self.user_root(good, broken)
+        result = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_current_structure(good)
+        self.assertEqual(snapshot_tree(broken), before, "a failed conversion leaves no partial write")
+        self.assertFalse(self.marker(root, "done").exists())
+        pending = json.loads(self.marker(root, "pending").read_text(encoding="utf-8"))
+        self.assertEqual(pending["status"], "failed")
+        self.assertEqual([entry["project"] for entry in pending["failed"]], [str(broken)])
+        self.assertEqual(pending["pending_projects"], [str(broken)])
+        self.assertIn(good.name, result.stderr)
+
     def test_a_project_left_unconverted_keeps_the_run_pending(self) -> None:
         """U2: no done marker while a registered project still needs conversion; the pending
         marker names it."""

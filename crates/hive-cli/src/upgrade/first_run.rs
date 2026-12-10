@@ -42,7 +42,8 @@ fn classify(arguments: &[String]) -> Kind {
             first,
             "--version" | "-V" | "version" | "--help" | "-h" | "help" | "uninstall" | "update"
         )
-        || arguments.iter().any(|argument| argument == "--help")
+        || arguments.iter().any(|argument| read_only_flag(argument))
+        || read_only(arguments)
     {
         return Kind::Skip;
     }
@@ -55,6 +56,21 @@ fn classify(arguments: &[String]) -> Kind {
     Kind::Run
 }
 
+/// OV170-100: a flag that makes any command only look (help, version, an update check).
+fn read_only_flag(argument: &str) -> bool {
+    matches!(argument, "--help" | "-h" | "--version" | "-V" | "--check")
+}
+
+/// OV170-100: commands that only look never write migration state or convert projects:
+/// `doctor`/`check-target`, and the per-prompt hook `knowledge prompt-context`, which must
+/// stay fast and side-effect free.
+fn read_only(arguments: &[String]) -> bool {
+    let first = arguments.first().map(String::as_str);
+    let second = arguments.get(1).map(String::as_str);
+    matches!(first, Some("doctor" | "check-target"))
+        || (first == Some("knowledge") && second == Some("prompt-context"))
+}
+
 /// Ordinary commands: not help, version, internal workers, uninstall, update, setup, install or
 /// hooks. The Hades automatic cleanup runs only before these.
 pub(crate) fn is_ordinary(arguments: &[String]) -> bool {
@@ -65,7 +81,8 @@ pub(crate) fn is_ordinary(arguments: &[String]) -> bool {
 fn is_update(arguments: &[String]) -> bool {
     match arguments.first().map(String::as_str) {
         Some("__complete-user-update") => true,
-        Some("update") => arguments.get(1).map(String::as_str) != Some("--check"),
+        // `update --check` (in any position), `--help` and `--version` only look.
+        Some("update") => !arguments.iter().any(|argument| read_only_flag(argument)),
         Some("install") => arguments.iter().any(|argument| argument == "--apply"),
         _ => false,
     }
@@ -674,6 +691,13 @@ mod tests {
             "__setup-apply-worker",
             "__complete-user-update --user-root /r --interaction terminal",
             "knowledge --help",
+            "-V",
+            "help",
+            "doctor",
+            "doctor --target .",
+            "check-target --target .",
+            "knowledge prompt-context --stdin-json",
+            "update --user-root /r --check --output json",
         ] {
             assert_eq!(classify(&args(skipped)), Kind::Skip, "{skipped}");
         }
@@ -683,6 +707,10 @@ mod tests {
             "install --scope user --hosts codex --apply"
         )));
         assert!(!is_update(&args("update --check")));
+        assert!(!is_update(&args(
+            "update --user-root /r --check --output json"
+        )));
+        assert!(!is_update(&args("update --help")));
         assert!(!is_update(&args("install --scope user --validate")));
     }
 
