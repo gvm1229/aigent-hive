@@ -9,9 +9,9 @@ summary: "A declared project upgrade source range requires exact authenticable f
 tags: [migration, project-upgrade, regression, release]
 aliases: ["Historical base parity"]
 sources:
-  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:03935f8ad9e366babb859a1a12010b27973d6f83ca9751669ba9e3ed784a3284"
-  - "repo:crates/hive-cli/tests/historical_project_upgrade.rs#sha256:30d43f76a0e5229b3e1b6917901f66f1e5f0e8d1e6e47afc8ba310ed234a59eb"
-  - "repo:crates/hive-render/src/lib.rs#sha256:e62464d3e0164608395e14b69d1934c1e1b170adcd88df164ab309afcb896e60"
+  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:d93070b7555b25655ac1922763698f9db56e29aec5a30334ab058e960023cb7c"
+  - "repo:crates/hive-cli/tests/historical_project_upgrade.rs#sha256:cf808e9fe89315f02fa2f708ccb53a93196dd7b9dd55a009fe080367279355a1"
+  - "repo:crates/hive-render/src/lib.rs#sha256:bb66c57a5b60f48373010caefa9832a2c629e126ae46b2616c5529393e096000"
   - "repo:docs/archive/plans/releases/0.9.5/release-0.9.5-stable-publication.md#sha256:70ed823701fa0ae8be728d97b8705846f0eaa50e6e8758425d439bfee4d1334c"
   - "repo:scripts/accept-public-hive.py#sha256:b951e079d0974d4bf2a80e37337f2acf95d03e2e42a4bc428dd9fbde89a538a3"
   - "repo:scripts/check-project-base-coverage.py#sha256:9fb5bf18a2bc89f0f990c89d5dda633455e22fa5e3fbf527f83f08ae0519dff2"

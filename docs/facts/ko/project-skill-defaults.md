@@ -9,7 +9,7 @@ summary: "프로젝트 기본 스킬"
 tags: [directive, project, skill]
 aliases: []
 sources:
-  - "repo:crates/hive-render/src/lib.rs#sha256:e62464d3e0164608395e14b69d1934c1e1b170adcd88df164ab309afcb896e60"
+  - "repo:crates/hive-render/src/lib.rs#sha256:bb66c57a5b60f48373010caefa9832a2c629e126ae46b2616c5529393e096000"
   - "repo:harness/project-setup/skill-suites.yml#sha256:d2fc0676ba94bcfcb55a8694c21a6f424d8f5f023c96566297a386df3d8024c2"
   - "repo:schemas/setup-answers.schema.json#sha256:0b2610b633e440d8ba534aa0136ea8a28f08e93b9fd80bdf56f7694485d5069a"
 links: [agent-directive-ownership, codex-skill-delivery]
@@ -19,4 +19,4 @@ status: active
 
 # 프로젝트 기본 스킬
 
-daily-work의 명시된 기본 스킬 27개. user-setup·project-setup·custom-subagent-create·project-transition 기본 제외. 프로젝트 개별 선택·빈 선택 허용, user-setup 전역 전용. Wiki 비활성 시 지식 3개 제외. 정책 1의 이전 설치 기본 전환 제안과 이후 사용자 선택 보존. 요청에 맞는 스킬 활용과 변경·게시 권한의 구분.
+daily-work의 명시된 기본 스킬 27개. user-setup·project-setup·custom-subagent-create·project-transition 기본 제외. 프로젝트 개별 선택·빈 선택 허용, user-setup 전역 전용. Wiki 비활성 시 지식 3개 제외. 정책 1의 이전 설치 추천·미지정 선택만 기본 전환 1회, 직접 고른 목록은 이름 변경표 적용 뒤 그대로 유지, 이후 사용자 선택 보존. 요청에 맞는 스킬 활용과 변경·게시 권한의 구분.

@@ -47,8 +47,11 @@ fn classify(arguments: &[String]) -> Kind {
     {
         return Kind::Skip;
     }
-    // Setup and install do the user-level work themselves; hooks must stay fast.
-    if matches!(first, "setup" | "install" | "hook")
+    // Setup and install do the user-level work themselves; hooks must stay fast. A setup that
+    // only shows the settings (`setup --show`, the first command after `npm install -g`) is an
+    // ordinary first command.
+    let shows = first == "setup" && arguments.iter().any(|argument| argument == "--show");
+    if (matches!(first, "setup" | "install" | "hook") && !shows)
         || arguments.iter().any(|argument| argument == "--hook")
     {
         return Kind::Defer;
@@ -233,6 +236,11 @@ pub(crate) fn before_command(arguments: &[String]) {
     }
 }
 
+/// Whether this product's first-run migration is complete for the command's user root.
+pub(crate) fn migration_done(arguments: &[String]) -> bool {
+    user_root(arguments).is_some_and(|root| marker(&root, "done").is_file())
+}
+
 fn read_marker(path: &Path) -> Option<serde_json::Value> {
     std::fs::read(path)
         .ok()
@@ -395,6 +403,8 @@ struct Outcome {
     remaining: Vec<PathBuf>,
     /// Still in the old structure, not tried by this run (it covered other projects).
     untried: Vec<PathBuf>,
+    /// Per converted project: each individually chosen Skill the rename table moved or dropped.
+    skill_changes: Vec<(PathBuf, Vec<String>)>,
     backup: Option<PathBuf>,
 }
 
@@ -469,7 +479,8 @@ fn run(root: &Path, user_level: bool, report_always: bool, only: Option<&[PathBu
             root,
             "done",
             &json!({"schema_version": 1, "version": product(),
-                "projects_migrated": projects.len(), "projects": projects}),
+                "projects_migrated": projects.len(), "projects": projects,
+                "skill_changes": skill_change_record(&outcome)}),
         );
         if written.is_ok() {
             let _ = std::fs::remove_file(marker(root, "pending"));
@@ -505,12 +516,22 @@ fn run(root: &Path, user_level: bool, report_always: bool, only: Option<&[PathBu
                 "user_failure": outcome.user_failure, "failed": failed,
                 "waiting_for_merge": outcome.waiting, "remaining": outcome.remaining,
                 "untried": outcome.untried, "pending_projects": pending_projects,
-                "migrated": projects}),
+                "migrated": projects, "skill_changes": skill_change_record(&outcome)}),
         );
     }
     if let Some(line) = report(&outcome, crate::human_output::language(), report_always) {
         eprintln!("{line}");
     }
+}
+
+/// This run's Skill renames and drops per project, for the markers.
+fn skill_change_record(outcome: &Outcome) -> serde_json::Value {
+    outcome
+        .skill_changes
+        .iter()
+        .map(|(project, changes)| (project.display().to_string(), json!(changes)))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
 }
 
 /// A run over some projects keeps what an earlier run left in the others: their failure,
@@ -568,11 +589,15 @@ fn migrate(root: &Path, user_level: bool, only: Option<&[PathBuf]>) -> Outcome {
         .join(format!("first-run-{}", product()));
     let projects = only.map_or_else(|| registered_projects(root), <[PathBuf]>::to_vec);
     for project in projects {
+        let changes = skill_changes(&project);
         match first_run_project(&project, root, &backup_root) {
             FirstRunProject::NotHive => continue,
             FirstRunProject::Current => {}
             FirstRunProject::Migrated | FirstRunProject::Rebuilt => {
                 outcome.migrated.push(project.clone());
+                if !changes.is_empty() {
+                    outcome.skill_changes.push((project.clone(), changes));
+                }
             }
             FirstRunProject::WaitsForMerge => {
                 outcome.waiting.push(project);
@@ -586,6 +611,9 @@ fn migrate(root: &Path, user_level: bool, only: Option<&[PathBuf]>) -> Outcome {
         // Never record done over old structure, whatever the conversion reported (U2).
         if needs_first_run(&project) {
             outcome.migrated.retain(|migrated| migrated != &project);
+            outcome
+                .skill_changes
+                .retain(|(changed, _)| changed != &project);
             outcome.remaining.push(project);
         }
     }
@@ -601,8 +629,84 @@ fn migrate(root: &Path, user_level: bool, only: Option<&[PathBuf]>) -> Outcome {
     outcome
 }
 
+/// What the conversion does to an individually chosen Skill list, read before it runs:
+/// `old -> new` for each renamed Skill and `name (dropped: reason)` for each removed one.
+/// The setup answers' list comes first, then names only the installed settings list.
+fn skill_changes(project: &Path) -> Vec<String> {
+    let answers = std::fs::read(project.join(".hive/setup-answers.yml"))
+        .ok()
+        .and_then(|bytes| serde_yaml::from_slice::<serde_yaml::Value>(&bytes).ok());
+    let Some(skills) = answers.as_ref().map(|answers| &answers["skills"]) else {
+        return Vec::new();
+    };
+    if skills["mode"].as_str() != Some("individual") {
+        return Vec::new();
+    }
+    let strings = |values: Option<Vec<String>>| values.unwrap_or_default();
+    let mut names = strings(skills["selected"].as_sequence().map(|list| {
+        list.iter()
+            .filter_map(|name| name.as_str().map(str::to_owned))
+            .collect()
+    }));
+    let harness = std::fs::read_to_string(project.join(".hive/config/harness.toml"))
+        .ok()
+        .and_then(|text| text.parse::<toml::Table>().ok());
+    for name in strings(harness.as_ref().and_then(|table| {
+        table
+            .get("selected_project_skills")?
+            .as_array()
+            .map(|list| {
+                list.iter()
+                    .filter_map(|name| name.as_str().map(str::to_owned))
+                    .collect()
+            })
+    })) {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    let Ok(mapping) = hive_projection::map_individual_skill_selection(&names) else {
+        return Vec::new();
+    };
+    mapping
+        .renamed
+        .iter()
+        .map(|(old, new)| format!("{old} -> {new}"))
+        .chain(
+            mapping
+                .dropped
+                .iter()
+                .map(|(name, reason)| format!("{name} (dropped: {reason})")),
+        )
+        .collect()
+}
+
+/// One part per converted project whose chosen Skills the rename table moved or dropped.
+fn skill_change_parts(outcome: &Outcome, ko: bool) -> Vec<String> {
+    let mut parts = Vec::new();
+    for (project, changes) in &outcome.skill_changes {
+        let name = project.file_name().map_or_else(
+            || project.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        parts.push(if ko {
+            format!(
+                "{name} 직접 고른 Skill 유지·이름 변경({})",
+                changes.join("; ")
+            )
+        } else {
+            format!(
+                "{name} kept its chosen Skills under new names ({})",
+                changes.join("; ")
+            )
+        });
+    }
+    parts
+}
+
 /// One short line, or nothing when an update finished with nothing more to move. No line asks
 /// the user to do anything except the rescue command when the user level itself failed.
+#[allow(clippy::too_many_lines)]
 fn report(outcome: &Outcome, language: InterfaceLanguage, always: bool) -> Option<String> {
     let ko = language == InterfaceLanguage::Ko;
     let version = product();
@@ -621,13 +725,16 @@ fn report(outcome: &Outcome, language: InterfaceLanguage, always: bool) -> Optio
             format!(" (backup: {})", path.display())
         }
     });
-    let mut parts = Vec::new();
+    let mut parts: Vec<String> = Vec::new();
     if outcome.user_updated {
-        parts.push(if ko {
-            "사용자 설정 갱신".to_owned()
-        } else {
-            "user settings updated".to_owned()
-        });
+        parts.push(
+            if ko {
+                "사용자 설정 갱신"
+            } else {
+                "user settings updated"
+            }
+            .to_owned(),
+        );
     }
     let migrated = outcome.migrated.len();
     if migrated > 0 {
@@ -649,6 +756,7 @@ fn report(outcome: &Outcome, language: InterfaceLanguage, always: bool) -> Optio
             format!("{migrated} project(s) moved ({names})")
         });
     }
+    parts.extend(skill_change_parts(outcome, ko));
     if let Some(project) = outcome.remaining.first() {
         parts.push(if ko {
             format!(
@@ -721,6 +829,10 @@ mod tests {
         assert_eq!(classify(&args("project sync --target .")), Kind::Run);
         assert_eq!(classify(&args("project sync --hook claude")), Kind::Defer);
         assert_eq!(classify(&args("setup --scope user")), Kind::Defer);
+        assert_eq!(
+            classify(&args("setup --scope user --show --output json")),
+            Kind::Run
+        );
         for skipped in [
             "",
             "--version",
@@ -972,6 +1084,55 @@ mod tests {
         )));
         let pending = read_marker(&marker(&root, "pending")).unwrap();
         assert!(pending.get("probe").is_none(), "the untried project waited");
+    }
+
+    #[test]
+    fn the_report_names_each_renamed_and_dropped_chosen_skill() {
+        let temporary = tempfile::tempdir().unwrap();
+        let project = temporary.path().join("chosen");
+        std::fs::create_dir_all(project.join(".hive/config")).unwrap();
+        // Synthetic older shape: an individual list under names 0.17.0 renamed.
+        std::fs::write(
+            project.join(".hive/setup-answers.yml"),
+            "skills:\n  mode: individual\n  selected:\n  - knowledge-recall\n  - run-checkpoint\n  - run-resume\n  - gone-skill\n",
+        )
+        .unwrap();
+        std::fs::write(
+            project.join(".hive/config/harness.toml"),
+            "selected_project_skills = [\"judge-evidence\", \"knowledge-recall\"]\n",
+        )
+        .unwrap();
+        let changes = skill_changes(&project);
+        assert_eq!(
+            changes,
+            [
+                "run-checkpoint -> run",
+                "run-resume -> run",
+                "judge-evidence -> judge",
+                "gone-skill (dropped: removed, with no replacement in the rename table)",
+            ]
+        );
+        let outcome = Outcome {
+            migrated: vec![project.clone()],
+            skill_changes: vec![(project, changes)],
+            ..Outcome::default()
+        };
+        let line = report(&outcome, InterfaceLanguage::En, false).unwrap();
+        assert!(
+            line.contains("run-checkpoint -> run; run-resume -> run"),
+            "{line}"
+        );
+        assert!(!line.contains('\n'));
+        // A recommended choice is not an individual list: nothing to name.
+        std::fs::write(
+            temporary.path().join("chosen/.hive/setup-answers.yml"),
+            "skills:\n  mode: recommended\n  recommended_suite: daily-work\n",
+        )
+        .unwrap();
+        assert_eq!(
+            skill_changes(&temporary.path().join("chosen")),
+            Vec::<String>::new()
+        );
     }
 
     #[test]

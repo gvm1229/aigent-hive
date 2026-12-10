@@ -501,7 +501,9 @@ fn refresh_previews_detection_and_rolls_back_before_confirmed_migration() {
             result["data"]["normalized_fields"]
                 .as_array()
                 .unwrap()
-                .contains(&json!("project_kind:general->coding")),
+                .contains(&json!(
+                    "project_kind_suggestion:general->coding (existing choice preserved)"
+                )),
             "{version}: {result}"
         );
         assert_eq!(fs::read(&answers_path).unwrap(), original);
@@ -516,7 +518,8 @@ fn refresh_previews_detection_and_rolls_back_before_confirmed_migration() {
         assert_eq!(fs::read(&marker_path).unwrap(), original_marker);
         require_success(&run_hive(&arguments("--apply")), "refresh apply");
         let answers: Value = serde_yaml::from_slice(&fs::read(&answers_path).unwrap()).unwrap();
-        assert_eq!(answers["project_kind"], "coding");
+        // The stored kind is the user's answer: detection only suggests (OV170-099).
+        assert_eq!(answers["project_kind"], "general");
         assert_eq!(
             answers["project_profile"]["frameworks"][0]["name"],
             "Next.js"

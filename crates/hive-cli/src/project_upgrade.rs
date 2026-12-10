@@ -6063,6 +6063,70 @@ mod tests {
         );
     }
 
+    /// OV170-099: the old settings files move into `project.toml`/`project.lock` sections as
+    /// they were. Answers and approvals keep every byte (a user edit included); Hive's own
+    /// records are rewritten for this release and still parse.
+    #[test]
+    fn the_first_run_moves_old_settings_files_into_sections_as_they_were() {
+        let temporary = tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        let project = root.join("old-settings");
+        fs::create_dir_all(&project).unwrap();
+        plugin_project_fixture(&project);
+        let cap = target_dir(&project);
+        let empty = hive_render::skill_delivery::VerifiedPlugins::default();
+        apply(&cap, &prepare_with_plugin(&cap, &empty).unwrap()).unwrap();
+        commit_all(&project);
+        sync::sync(&project).unwrap();
+        store::unfold(&cap).unwrap();
+        fs::remove_file(project.join(sync::PROJECT_TOML)).unwrap();
+        fs::remove_file(project.join(sync::PROJECT_LOCK)).unwrap();
+        // Synthetic user edits to the answer files, in the shape an older project has.
+        for path in [
+            ".hive/config/role-seeds.yml",
+            ".hive/config/knowledge-scope.yml",
+        ] {
+            let file = project.join(path);
+            let mut bytes = fs::read(&file).unwrap();
+            bytes.extend_from_slice(
+                b"# kept by the user
+",
+            );
+            fs::write(&file, bytes).unwrap();
+        }
+        commit_all(&project);
+        let old: BTreeMap<&str, Vec<u8>> = hive_core::project_store::STORED
+            .iter()
+            .filter_map(|entry| Some((entry.path, fs::read(project.join(entry.path)).ok()?)))
+            .collect();
+        assert!(old.len() >= 5, "{:?}", old.keys().collect::<Vec<_>>());
+        let home = root.join("home");
+        let converted = first_run_project(&project, &home, &home.join("hive-backups"));
+        assert!(
+            matches!(converted, FirstRunProject::Migrated),
+            "{converted:?}"
+        );
+        assert!(!needs_first_run(&project));
+        let moved = hive_core::project_store::read_project_settings(&project);
+        for (path, bytes) in &old {
+            assert!(!project.join(path).exists(), "{path} left in the old place");
+            let entry = hive_core::project_store::stored(Path::new(path)).unwrap();
+            let section = moved
+                .get(*path)
+                .unwrap_or_else(|| panic!("{path} not moved"));
+            if entry.protection.starts_with("user-") {
+                assert_eq!(section.as_bytes(), bytes.as_slice(), "{path}");
+            } else if Path::new(path)
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+            {
+                serde_json::from_str::<Value>(section).unwrap();
+            } else {
+                serde_yaml::from_str::<serde_yaml::Value>(section).unwrap();
+            }
+        }
+    }
+
     /// OV170-099: the real-PC state after 0.17.0-test.15/16. A project in the old structure
     /// (no `project.toml`/`project.lock`) whose base came from a 0.17.0 development build (no
     /// `package_version`), under a done marker that recorded no project. The next `hive update`

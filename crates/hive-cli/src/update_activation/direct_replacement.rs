@@ -379,6 +379,13 @@ fn authenticate_snapshot(root: &Dir, record: &Record) -> Result<(), String> {
     Ok(())
 }
 
+/// The cleanup a handoff deferred (see `defer_after_handoff`) is done now: say so.
+fn report_swept(removed: &[PathBuf]) {
+    if removed.iter().any(|path| path.starts_with("bin")) {
+        eprintln!("Old program image cleanup finished (deferred from the previous update).");
+    }
+}
+
 fn load(executable: &Path, confirmation: Option<&str>) -> Result<Option<Pending>, String> {
     if executable.file_name().and_then(|s| s.to_str()) != Some("hive.exe")
         || executable
@@ -398,7 +405,7 @@ fn load(executable: &Path, confirmation: Option<&str>) -> Result<Option<Pending>
         .ok_or("replacement prefix missing")?
         .to_path_buf();
     let root = crate::user_install::open_user_root_for_setup(&prefix)?;
-    sweep_retired(&root, Duration::ZERO);
+    report_swept(&sweep_retired(&root, Duration::ZERO));
     if peek(&root, Path::new(RECORD), LIMIT)?.is_none() {
         return Ok(None);
     }
@@ -546,6 +553,47 @@ fn finish_publication(transaction: Pending) -> Result<Option<Pending>, String> {
     }
     transaction.verify()?;
     Ok(Some(transaction))
+}
+
+/// After an older updater handed the update to this program and the update, the user setup
+/// validation and the first-run migration all passed: when the retired image is still the
+/// running older updater (locked), set its record aside so that older updater finds nothing
+/// left to finish and ends with success. The retired image is removed on the next run, which
+/// reports it. Older updaters (0.16 and earlier) cannot read this program's prefix identity,
+/// so finishing the record themselves fails (`direct replacement belongs to another prefix`).
+///
+/// Returns the retired image path when the cleanup was deferred. A retired image that is not
+/// locked is left to the ordinary finish; any other failure is returned unchanged.
+pub(crate) fn defer_after_handoff(executable: &Path) -> Result<Option<PathBuf>, String> {
+    if !cfg!(windows) {
+        return Ok(None);
+    }
+    let Some(pending) = load(executable, None)? else {
+        return Ok(None);
+    };
+    let backup = pending.backup();
+    let Some(bytes) = read(&pending.root, &backup, MAX_BINARY_BYTES)? else {
+        return Ok(None);
+    };
+    if sha256_digest(&bytes) != pending.record.before_sha256 {
+        return Err("replacement backup changed; preserved".into());
+    }
+    let mut options = OpenOptions::new();
+    options.write(true).follow(FollowSymlinks::No);
+    match pending.root.open_with(&backup, &options) {
+        Ok(file) => {
+            drop(file);
+            return Ok(None);
+        }
+        Err(error) if image_in_use(&error) => {}
+        Err(error) => return Err(format!("cannot access exact retired image: {error}")),
+    }
+    pending.verify()?;
+    retire_record(&pending.root, &pending.bytes);
+    if read(&pending.root, Path::new(RECORD), LIMIT)?.is_some() {
+        return Err("replacement record could not be set aside; preserved".into());
+    }
+    Ok(Some(pending.prefix.join(backup)))
 }
 
 pub(super) fn finish(
@@ -768,6 +816,41 @@ mod tests {
         assert_eq!(finished["state"], "complete");
         assert!(!backup.exists());
         assert!(!temp.path().join(RECORD).exists());
+    }
+
+    /// A handoff from an older updater whose own image is the retired one (still running):
+    /// the cleanup is deferred, so that updater finds no record it cannot read and succeeds; the
+    /// next run removes the image. A retired image nobody holds is left to the ordinary finish.
+    #[cfg(windows)]
+    #[test]
+    fn a_handoff_defers_a_locked_retired_image_to_the_next_run() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (temp, executable, record) = fixture();
+        assert_eq!(defer_after_handoff(&executable).unwrap(), None);
+        assert!(
+            temp.path().join(RECORD).is_file(),
+            "an unlocked image finishes normally"
+        );
+        let backup = temp.path().join("bin").join(&record.backup_name);
+        let holder = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&backup)
+            .unwrap();
+        let deferred = defer_after_handoff(&executable).unwrap().unwrap();
+        assert!(deferred.ends_with(Path::new("bin").join(&record.backup_name)));
+        assert!(
+            !temp.path().join(RECORD).exists(),
+            "the older updater sees nothing to finish"
+        );
+        assert!(backup.exists(), "the running image stays");
+        assert!(load(&executable, None).unwrap().is_none());
+        assert!(backup.exists(), "still held: kept for a later run");
+        drop(holder);
+        // The next run (any finish) removes the image the record named.
+        assert!(load(&executable, None).unwrap().is_none());
+        assert!(!backup.exists());
+        assert_eq!(fs::read(&executable).unwrap(), b"new image");
     }
 
     /// Upgrade contract U1 (OV170-090): a pending replacement whose retired image another

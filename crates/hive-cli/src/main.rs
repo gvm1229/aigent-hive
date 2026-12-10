@@ -269,6 +269,9 @@ fn main() -> ExitCode {
         let code = user_setup::run_update_completion(&arguments[1..]);
         // OV170-089 U2: the handoff finished the user level; move the registered projects too.
         upgrade::first_run::after_command(&arguments, code == ExitCode::SUCCESS);
+        if code == ExitCode::SUCCESS && upgrade::first_run::migration_done(&arguments) {
+            defer_replacement_cleanup();
+        }
         return code;
     }
     if arguments.first().map(String::as_str) == Some("__cleanup-direct-replacement") {
@@ -295,6 +298,25 @@ fn main() -> ExitCode {
     let code = dispatch(arguments.clone());
     upgrade::first_run::after_command(&arguments, code == ExitCode::SUCCESS);
     code
+}
+
+/// The update, its user setup validation and the first-run migration passed in this handoff:
+/// a locked retired image is cleaned on the next run instead of failing the older updater.
+fn defer_replacement_cleanup() {
+    let Ok(executable) = env::current_exe() else {
+        return;
+    };
+    match update_activation::defer_replacement_cleanup(&executable) {
+        Ok(Some(image)) => {
+            let shown = image.display().to_string();
+            eprintln!(
+                "Old program image cleanup deferred to next run: {}",
+                shown.trim_start_matches(r"\\?\")
+            );
+        }
+        Ok(None) => {}
+        Err(error) => eprintln!("Old program image cleanup is pending: {error}"),
+    }
 }
 
 #[allow(clippy::too_many_lines)]

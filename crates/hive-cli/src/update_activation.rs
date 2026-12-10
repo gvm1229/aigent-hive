@@ -5,6 +5,7 @@ mod output;
 pub(crate) mod qualification;
 mod removal;
 mod rescue;
+pub(crate) use direct_replacement::defer_after_handoff as defer_replacement_cleanup;
 pub(crate) use direct_replacement::run_scope as run_replacement_scope;
 pub(crate) use direct_replacement::run_worker as run_replacement_cleanup;
 pub(crate) use direct_replacement::sweep_retired_at as sweep_retired_replacements;

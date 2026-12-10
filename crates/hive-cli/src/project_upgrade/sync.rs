@@ -1026,16 +1026,16 @@ fn rebuild(
     global: (u64, u64, u64),
     rollback: &mut Rollback,
 ) -> FirstRun {
-    let merged = render_fresh(target, user_root).and_then(|stage| {
+    let merged = render_fresh(target, user_root).and_then(|(_stage, stage)| {
         // Whatever the fresh render adds is covered by the rollback before it is written.
-        for relative in relative_files(stage.path()) {
+        for relative in relative_files(&stage) {
             if let Some(std::path::Component::Normal(top)) = relative.components().next() {
                 rollback
                     .cover(Path::new(top))
                     .map_err(|error| format!("reading the project failed: {error}"))?;
             }
         }
-        merge_fresh(target, stage.path())
+        merge_fresh(target, &stage)
     });
     if let Err(reason) = merged {
         return FirstRun::Failed { reason };
@@ -1097,10 +1097,30 @@ fn default_answers(target: &Path) -> String {
 /// Render this Hive's project files into a disposable folder from the project's own answers.
 /// The render uses a disposable user root holding only a copy of the user's settings, so the
 /// disposable folder is never registered as a project.
-fn render_fresh(target: &Path, user_root: &Path) -> Result<tempfile::TempDir, String> {
-    let scratch = tempfile::tempdir().map_err(|error| error.to_string())?;
-    let stage = tempfile::tempdir().map_err(|error| error.to_string())?;
-    let settings = scratch.path().join(".hive/config");
+fn render_fresh(target: &Path, user_root: &Path) -> Result<(tempfile::TempDir, PathBuf), String> {
+    render_fresh_in(target, user_root, &std::env::temp_dir())
+}
+
+/// [`render_fresh`] with disposable folders under `temporary` (tests pass a linked folder).
+fn render_fresh_in(
+    target: &Path,
+    user_root: &Path,
+    temporary: &Path,
+) -> Result<(tempfile::TempDir, PathBuf), String> {
+    let scratch = tempfile::tempdir_in(temporary).map_err(|error| error.to_string())?;
+    let stage = tempfile::tempdir_in(temporary).map_err(|error| error.to_string())?;
+    // The system temporary folder may sit behind a symbolic link (macOS `/var` ->
+    // `/private/var`), and project writes refuse any link in the target path: render into the
+    // resolved real folders.
+    let scratch_path = scratch
+        .path()
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let stage_path = stage
+        .path()
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let settings = scratch_path.join(".hive/config");
     std::fs::create_dir_all(&settings).map_err(|error| error.to_string())?;
     // A user who never ran this Hive's user setup still converts: the disposable copy gets the
     // smallest valid settings, and the real user folder stays untouched.
@@ -1116,13 +1136,13 @@ fn render_fresh(target: &Path, user_root: &Path) -> Result<tempfile::TempDir, St
     attempts.push(default_answers(target).into_bytes());
     let mut last = String::from("no answers");
     for answers in attempts {
-        let file = scratch.path().join("answers.yml");
+        let file = scratch_path.as_path().join("answers.yml");
         std::fs::write(&file, &answers).map_err(|error| error.to_string())?;
         let arguments = crate::SetupArguments {
-            target: stage.path().to_path_buf(),
+            target: stage_path.as_path().to_path_buf(),
             answers: file,
             capabilities: None,
-            user_root: scratch.path().to_path_buf(),
+            user_root: scratch_path.as_path().to_path_buf(),
             mode: hive_render::SetupMode::Apply,
             reconfigure_roles: std::collections::BTreeSet::new(),
             input_channel: hive_core::preferences::PreferenceInput::AnswersFile,
@@ -1131,15 +1151,15 @@ fn render_fresh(target: &Path, user_root: &Path) -> Result<tempfile::TempDir, St
             // Setup leaves the 0.17.0 layout, but the target still has old files: give the
             // stage its old files back and drop its pair, so the merge copies one copy of each
             // setting; the sync after the merge moves them into project.toml/project.lock.
-            unstage_settings(stage.path()).map_err(|error| {
+            unstage_settings(stage_path.as_path()).map_err(|error| {
                 hive_render::RenderError::Internal(format!("fresh render settings: {error}"))
             })
         }) {
-            Ok(()) => return Ok(stage),
+            Ok(()) => return Ok((stage, stage_path)),
             Err(error) => last = error.to_string(),
         }
-        let _ = std::fs::remove_dir_all(stage.path());
-        std::fs::create_dir_all(stage.path()).map_err(|error| error.to_string())?;
+        let _ = std::fs::remove_dir_all(stage_path.as_path());
+        std::fs::create_dir_all(stage_path.as_path()).map_err(|error| error.to_string())?;
     }
     Err(format!("fresh project render failed: {last}"))
 }
@@ -2208,6 +2228,45 @@ mod tests {
             "a new state shows again"
         );
         assert!(folder.path().join(NOTICE_STATE).is_file());
+    }
+
+    /// OV170-099: macOS keeps the system temporary folder behind a link (`/var` ->
+    /// `/private/var`). The fresh render must not depend on that: a linked temporary folder
+    /// renders on every system (this fails on Linux too without the fix).
+    #[test]
+    fn a_fresh_render_works_under_a_linked_temporary_folder() {
+        let folder = tempfile::tempdir().unwrap();
+        let real = folder.path().join("real-temp");
+        std::fs::create_dir(&real).unwrap();
+        let linked = folder.path().join("linked-temp");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&real, &linked).unwrap();
+        // Windows: a directory link needs a privilege; a junction is the same kind of link.
+        #[cfg(windows)]
+        if std::os::windows::fs::symlink_dir(&real, &linked).is_err() {
+            let made = std::process::Command::new("cmd")
+                .arg("/C")
+                .arg("mklink")
+                .arg("/J")
+                .arg(&linked)
+                .arg(&real)
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "{made:?}");
+        }
+        let project = folder.path().join("project");
+        std::fs::create_dir_all(project.join(".hive")).unwrap();
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/fixtures/setup/answers-no-role-no-hook.yml"),
+            project.join(".hive/setup-answers.yml"),
+        )
+        .unwrap();
+        let home = folder.path().join("home");
+        std::fs::create_dir(&home).unwrap();
+        let (_stage, stage) = render_fresh_in(&project, &home, &linked).unwrap();
+        assert!(stage.join(".hive/setup-answers.yml").is_file());
+        assert!(stage.starts_with(real.canonicalize().unwrap()));
     }
 
     fn git_init(folder: &Path) {
