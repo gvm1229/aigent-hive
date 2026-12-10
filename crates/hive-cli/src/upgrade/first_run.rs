@@ -142,6 +142,11 @@ pub(crate) fn before_command(arguments: &[String]) {
     if !root.join(".hive").is_dir() {
         return;
     }
+    if kind == Kind::Run && (marker(&root, "done").exists() || older_installation(&root).is_none())
+    {
+        // A host an earlier update skipped is refreshed once it is usable again.
+        crate::user_setup::retry_pending_hosts(&root);
+    }
     if marker(&root, "done").exists() {
         // A done marker written over leftover old structure (0.17.0-test.15/16) heals itself:
         // only the current project is checked, with `stat` calls, and only an ordinary command

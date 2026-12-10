@@ -3,6 +3,7 @@ pub(crate) mod deactivation;
 mod host_state;
 mod index_removal;
 mod monitor_claim_retirement;
+pub(crate) mod pending_host;
 mod uninstall;
 use super::{emit_action_result, ActionResult, Evidence};
 use crate::usage::{CommandOutput, CommandRunner, QualifiedExecutable, SystemCommandRunner};

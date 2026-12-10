@@ -61,6 +61,26 @@ mod usage_control;
 mod usage_install;
 mod usage_monitor;
 
+/// A directory link for tests: a symbolic link, or on Windows without the link privilege a
+/// junction (the same kind of directory link).
+#[cfg(test)]
+pub(crate) fn test_directory_link(real: &Path, linked: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(real, linked).unwrap();
+    #[cfg(windows)]
+    if std::os::windows::fs::symlink_dir(real, linked).is_err() {
+        let made = std::process::Command::new("cmd")
+            .arg("/C")
+            .arg("mklink")
+            .arg("/J")
+            .arg(linked)
+            .arg(real)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn test_tempdir() -> tempfile::TempDir {
     let parent = std::env::temp_dir();

@@ -2239,21 +2239,7 @@ mod tests {
         let real = folder.path().join("real-temp");
         std::fs::create_dir(&real).unwrap();
         let linked = folder.path().join("linked-temp");
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&real, &linked).unwrap();
-        // Windows: a directory link needs a privilege; a junction is the same kind of link.
-        #[cfg(windows)]
-        if std::os::windows::fs::symlink_dir(&real, &linked).is_err() {
-            let made = std::process::Command::new("cmd")
-                .arg("/C")
-                .arg("mklink")
-                .arg("/J")
-                .arg(&linked)
-                .arg(&real)
-                .output()
-                .unwrap();
-            assert!(made.status.success(), "{made:?}");
-        }
+        crate::test_directory_link(&real, &linked);
         let project = folder.path().join("project");
         std::fs::create_dir_all(project.join(".hive")).unwrap();
         std::fs::copy(
