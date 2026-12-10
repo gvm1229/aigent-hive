@@ -976,11 +976,20 @@ fn validate_base_package_origin(ledger: &BaseLedger) -> Result<(), UpdateError> 
 }
 
 /// The exact package that generated a ledger.
-fn ledger_package(ledger: &BaseLedger) -> &str {
-    ledger
-        .package_version
-        .as_deref()
-        .unwrap_or(&ledger.product_version)
+///
+/// Every published package of this product records `package_version` (stable included), so a
+/// ledger of this product without it was written by a pre-release development build: it ranks
+/// as `-dev`, the earliest package, and the next sync moves it forward instead of reading it as
+/// the stable release. Ledgers of other products keep their product version (historical stable
+/// bases never recorded a package).
+fn ledger_package(ledger: &BaseLedger) -> String {
+    match ledger.package_version.as_deref() {
+        Some(package) => package.to_owned(),
+        None if ledger.product_version == env!("CARGO_PKG_VERSION") => {
+            format!("{}-dev", ledger.product_version)
+        }
+        None => ledger.product_version.clone(),
+    }
 }
 
 /// Order of the packages of one product: `-dev` < `-test` < `-test.N` (ascending) < stable.
@@ -1022,7 +1031,7 @@ fn package_relation(ledger: &BaseLedger, running: &str) -> PackageRelation {
         return PackageRelation::Same;
     }
     match (
-        package_rank(product, recorded),
+        package_rank(product, &recorded),
         package_rank(product, running),
     ) {
         (Some(recorded), Some(running)) if recorded < running => PackageRelation::Prior,
@@ -5780,6 +5789,80 @@ mod tests {
         fs::write(path, bytes).unwrap();
     }
 
+    /// OV170-099: the real-PC state after 0.17.0-test.15/16. A project in the old structure
+    /// (no `project.toml`/`project.lock`) whose base came from a 0.17.0 development build (no
+    /// `package_version`), under a done marker that recorded no project. The next `hive update`
+    /// checks every registered project, converts this one and lists it in the done marker.
+    #[test]
+    fn a_done_marker_over_a_development_base_heals_on_the_next_update() {
+        let temporary = tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        let project = root.join("orireki");
+        fs::create_dir_all(&project).unwrap();
+        plugin_project_fixture(&project);
+        let cap = target_dir(&project);
+        let empty = hive_render::skill_delivery::VerifiedPlugins::default();
+        apply(&cap, &prepare_with_plugin(&cap, &empty).unwrap()).unwrap();
+        commit_all(&project);
+        sync::sync(&project).unwrap();
+        // Back to the old structure, with the base a development build wrote.
+        store::unfold(&cap).unwrap();
+        let path = project.join(BASE_PATH);
+        let mut value: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let object = value.as_object_mut().unwrap();
+        object.remove("ledger_digest");
+        object.remove("package_version");
+        let digest = sha256_digest(&serde_json_canonicalizer::to_vec(&value).unwrap());
+        value["ledger_digest"] = json!(digest);
+        let mut bytes = serde_json_canonicalizer::to_vec(&value).unwrap();
+        bytes.push(b'\n');
+        fs::write(&path, bytes).unwrap();
+        fs::remove_file(project.join(sync::PROJECT_TOML)).unwrap();
+        fs::remove_file(project.join(sync::PROJECT_LOCK)).unwrap();
+        commit_all(&project);
+        assert!(needs_first_run(&project));
+
+        let home = root.join("home");
+        fs::create_dir_all(home.join(".hive/config")).unwrap();
+        fs::write(
+            home.join(".hive/config/projects.yml"),
+            format!(
+                "schema_version: 1\nprojects:\n  - id: orireki\n    root: {}\n",
+                serde_json::to_string(&project).unwrap()
+            ),
+        )
+        .unwrap();
+        let done = home.join(format!(
+            ".hive/migrations/{}.done",
+            env!("CARGO_PKG_VERSION")
+        ));
+        fs::create_dir_all(done.parent().unwrap()).unwrap();
+        fs::write(&done, "{\"schema_version\":1,\"projects_migrated\":0}\n").unwrap();
+
+        crate::upgrade::first_run::after_command(
+            &[
+                "update".to_owned(),
+                "--user-root".to_owned(),
+                home.display().to_string(),
+            ],
+            true,
+        );
+        assert!(project.join(sync::PROJECT_TOML).is_file());
+        assert!(project.join(sync::PROJECT_LOCK).is_file());
+        assert!(
+            !needs_first_run(&project),
+            "only the current structure is left"
+        );
+        let marker: Value = serde_json::from_slice(&fs::read(&done).unwrap()).unwrap();
+        assert_eq!(marker["projects"], json!([project]));
+        assert_eq!(marker["projects_migrated"], 1);
+        let ledger = read_base_ledger(&cap, None).unwrap().unwrap();
+        assert_eq!(
+            ledger.package_version.as_deref(),
+            Some(env!("HIVE_PACKAGE_VERSION"))
+        );
+    }
+
     /// OV170-040: a project set up by an earlier test package of this product is updated by the
     /// same automatic sync, and `--check` reports the package mismatch until then.
     #[test]
@@ -6463,6 +6546,46 @@ mod tests {
         ledger.product_version = env!("CARGO_PKG_VERSION").to_owned();
         ledger.package_version = Some(env!("HIVE_PACKAGE_VERSION").to_owned());
         assert!(validate_base_package_origin(&ledger).is_ok());
+    }
+
+    /// OV170-099: a base of this product without `package_version` was written by a pre-release
+    /// development build. It is earlier than every published package (moved forward), never
+    /// the stable release (which records its package). Other products keep their version.
+    #[test]
+    fn a_base_without_a_package_is_a_development_build_and_moves_forward() {
+        let product = env!("CARGO_PKG_VERSION");
+        let mut ledger = BaseLedger {
+            schema_version: 1,
+            product_version: product.to_owned(),
+            package_version: None,
+            files: Vec::new(),
+            ledger_digest: digest('a'),
+        };
+        assert_eq!(ledger_package(&ledger), format!("{product}-dev"));
+        for running in [
+            product.to_owned(),
+            format!("{product}-test"),
+            format!("{product}-test.16"),
+        ] {
+            assert_eq!(
+                package_relation(&ledger, &running),
+                PackageRelation::Prior,
+                "{running}"
+            );
+        }
+        assert_eq!(
+            package_relation(&ledger, &format!("{product}-dev")),
+            PackageRelation::Same
+        );
+        // The stable release records itself, so it is still newer than a test package.
+        ledger.package_version = Some(product.to_owned());
+        assert_eq!(
+            package_relation(&ledger, &format!("{product}-test.16")),
+            PackageRelation::Newer
+        );
+        ledger.product_version = "0.16.1".to_owned();
+        ledger.package_version = None;
+        assert_eq!(ledger_package(&ledger), "0.16.1");
     }
 
     #[test]

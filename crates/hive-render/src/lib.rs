@@ -5245,17 +5245,14 @@ fn render_project_base_with_package(
             content,
         });
     }
+    // Every package records itself, stable included: a ledger of this product without a
+    // package can then only come from a pre-release development build (OV170-099).
     let mut value = serde_json::json!({
         "schema_version": 1,
         "product_version": env!("CARGO_PKG_VERSION"),
+        "package_version": package_version,
         "files": entries,
     });
-    if package_version != env!("CARGO_PKG_VERSION") {
-        value.as_object_mut().expect("project base payload").insert(
-            "package_version".to_owned(),
-            JsonValue::String(package_version.to_owned()),
-        );
-    }
     let canonical = serde_json_canonicalizer::to_vec(&value).map_err(|error| {
         RenderError::Internal(format!("cannot canonicalize project base ledger: {error}"))
     })?;
@@ -8158,7 +8155,33 @@ mod tests {
             &super::render_project_base_with_package(&files, product).unwrap(),
         )
         .unwrap();
-        assert!(stable.get("package_version").is_none());
+        assert_eq!(stable["package_version"], product);
+    }
+
+    /// OV170-099: stable and test packages always record `package_version`, so a ledger of this
+    /// product without it is read as a pre-release development build, never as the stable one.
+    #[test]
+    fn stable_and_test_project_bases_always_record_their_package() {
+        let files = std::collections::BTreeMap::from([(
+            std::path::PathBuf::from(".agents/skills/project-setup/SKILL.md"),
+            b"controlled Skill bytes\n".to_vec(),
+        )]);
+        let product = env!("CARGO_PKG_VERSION");
+        for package in [
+            product.to_owned(),
+            format!("{product}-test"),
+            format!("{product}-test.16"),
+            format!("{product}-dev"),
+        ] {
+            let value: serde_json::Value = serde_json::from_slice(
+                &super::render_project_base_with_package(&files, &package).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(value["package_version"], package.as_str(), "{package}");
+        }
+        let built: serde_json::Value =
+            serde_json::from_slice(&super::render_project_base(&files).unwrap()).unwrap();
+        assert_eq!(built["package_version"], super::PACKAGE_VERSION);
     }
 
     #[cfg(unix)]

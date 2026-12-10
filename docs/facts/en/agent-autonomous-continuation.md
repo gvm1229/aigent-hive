@@ -14,7 +14,7 @@ sources:
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:065aec8c612d17267583b0b612b447545aa0d4c5c0449d316ddf7859392197d5"
   - "repo:crates/hive-cli/src/user_install.rs#sha256:e0148fda09bbfd114b285ec390b07e0f180fe948f5b105581d2fbb265eedc49e"
   - "repo:crates/hive-cli/src/user_setup.rs#sha256:6b596912c473b084d7aedfaaf31af56bde2573b4bdce3da3fb037fce83ca3135"
-  - "repo:crates/hive-render/src/lib.rs#sha256:e5f70273a8d0c7bf9e09f76c802d7ef08277f6fb05e307a9cb96c2865f296601"
+  - "repo:crates/hive-render/src/lib.rs#sha256:e62464d3e0164608395e14b69d1934c1e1b170adcd88df164ab309afcb896e60"
   - "repo:harness/directives/00-project-harness.md#sha256:209a6b7dcad0a3a26ec8c97ae1c411d0b855df1d84021e4552e24ae9c8cf4371"
   - "repo:harness/skills/usage-guard/references/control.md#sha256:f417dc32e0e1134e7726a482bd7911c7cfba14d9ee59a2e8cadc1e52816228bf"
   - "repo:harness/template/AGENTS.md.jinja#sha256:fe7f06cc88b566a9ab1ef2919d8ca43830aa963a98208c084c56b5c12f26c864"

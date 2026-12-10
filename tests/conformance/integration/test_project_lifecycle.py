@@ -337,7 +337,8 @@ class ProjectLifecycleConformance(Phase1CliTestCase):
             expected = PRODUCT_VERSION + ("-test." + number.group(1) if number else "-test")
             self.assertEqual(ledger.get("package_version"), expected)
         else:
-            self.assertNotIn("package_version", ledger)
+            # OV170-099: every package records itself, stable included.
+            self.assertIn(ledger.get("package_version"), (PRODUCT_VERSION, PRODUCT_VERSION + "-dev"))
         ledger["package_version"] = "0.11.0-test.6"
         write_project_setting(
             target,

@@ -579,6 +579,66 @@ class UpgradeContract(Phase1CliTestCase):
         copies = list((root / "hive-backups").rglob("project-090-*/.hive/config/project-base.json"))
         self.assertEqual([path.read_bytes() for path in copies], [original])
 
+    def seed_dev_ledger_done(self, name: str) -> tuple[Path, Path]:
+        """OV170-099: the real-PC state after 0.17.0-test.15/16. A done marker recording no
+        project, over a registered project still in the old structure whose base ledger came
+        from a 0.17.0 development build (product 0.17.0, no package_version)."""
+        project = self.predecessor("0.16.1", name)
+        root = self.user_root(project)
+        stale = load_script("update-matrix/stale_state.py")
+        self.assertIsNone(stale.apply_dev_ledger_done(root, project, PRODUCT_VERSION))
+        self.git(project, "add", "-A")
+        self.git(project, "commit", "--quiet", "-m", "development build base")
+        self.assertTrue(self.marker(root, "done").is_file())
+        self.assertFalse((project / ".hive/project.toml").exists())
+        return root, project
+
+    def assert_done_lists(self, root: Path, projects: list[Path]) -> None:
+        done = json.loads(self.marker(root, "done").read_text(encoding="utf-8"))
+        self.assertEqual(done["projects"], [str(project) for project in projects])
+        self.assertEqual(done["projects_migrated"], len(done["projects"]))
+
+    # The same seed under `hive update`: Rust `a_done_marker_over_a_development_base_heals_on_the_next_update`
+    # (project_upgrade.rs). A successful `hive update` here would need a full user install.
+    def test_done_marker_over_a_development_ledger_heals_on_a_command_in_the_project(self) -> None:
+        """U2 (OV170-099): an ordinary command run in the project converts it (only that
+        project is checked, with `stat` calls); a command elsewhere leaves it for later."""
+        root, project = self.seed_dev_ledger_done("dev-ledger-command")
+        elsewhere = subprocess.run(
+            [str(self.hive_binary), "migration", "guide", "--output", "json"],
+            cwd=self.work_root, check=False, text=True, capture_output=True, env=self.environment(root))
+        self.assertEqual(elsewhere.returncode, 0, elsewhere.stderr)
+        self.assertFalse((project / ".hive/project.toml").exists(), "only the current project is checked")
+        result = subprocess.run(
+            [str(self.hive_binary), "migration", "guide", "--output", "json"],
+            cwd=project, check=False, text=True, capture_output=True, env=self.environment(root))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        json.loads(result.stdout)
+        self.assert_current_structure(project)
+        self.assert_done_lists(root, [project])
+        self.assertIn(project.name, result.stderr)
+        before = snapshot_tree(project)
+        again = subprocess.run(
+            [str(self.hive_binary), "migration", "guide", "--output", "json"],
+            cwd=project, check=False, text=True, capture_output=True, env=self.environment(root))
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual(snapshot_tree(project), before, "a second command changes nothing")
+
+    def test_a_project_left_unconverted_keeps_the_run_pending(self) -> None:
+        """U2: no done marker while a registered project still needs conversion; the pending
+        marker names it."""
+        stopped = self.predecessor("0.9.1", "pending-merge")
+        root = self.user_root(stopped)
+        self.start_pending(root)
+        (stopped / ".git/MERGE_HEAD").write_text(
+            subprocess.run(["git", "rev-parse", "HEAD"], cwd=stopped, check=True, capture_output=True,
+                           text=True).stdout, encoding="utf-8")
+        result = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.marker(root, "done").exists())
+        pending = json.loads(self.marker(root, "pending").read_text(encoding="utf-8"))
+        self.assertEqual(pending["pending_projects"], [str(stopped)])
+
     def test_current_installation_is_never_touched(self) -> None:
         """U2: a converted installation (done marker) is neither read nor written again. Old
         project structure left without any marker is converted; see the half-converted test."""

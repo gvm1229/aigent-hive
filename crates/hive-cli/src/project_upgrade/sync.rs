@@ -659,7 +659,7 @@ pub(super) fn check(target: &Path) -> Result<ProjectResult, UpdateError> {
         &ledger.ledger_digest,
         |range| expected_lock(&ledger, range, &records),
     );
-    let recorded = ledger_package(&ledger).to_owned();
+    let recorded = ledger_package(&ledger);
     let current = env!("HIVE_PACKAGE_VERSION").to_owned();
     match package_relation(&ledger, &current) {
         PackageRelation::Prior => issues.push(LockIssue::PackageMismatch { recorded, current }),
@@ -791,20 +791,27 @@ fn first_run_state(target: &Path) -> Option<(Option<BaseLedger>, bool)> {
         version(&ledger.product_version)
             .map(|ledger| lock_version.map_or(ledger, |lock| lock.max(ledger)))
     });
-    let current =
-        settings_present && !old_files && recorded.is_some_and(|recorded| recorded >= global);
+    let lock_present = std::fs::symlink_metadata(target.join(PROJECT_LOCK)).is_ok();
+    let current = settings_present
+        && lock_present
+        && !old_files
+        && recorded.is_some_and(|recorded| recorded >= global);
     Some((ledger, current))
 }
 
 /// OV170-089: a Hive project that still needs the first-run conversion. Lets leftover old
 /// structure start the conversion even when `~/.hive/migrations/` (derived state) was lost.
-/// Runs on every command while no marker exists, so it stays cheap: `stat` calls only, no
-/// reads and no walks into the project tree. Pure leftover-structure detection: setup, refresh
-/// and `hive update --target` all leave the 0.17.0 layout, so any old settings file, or a
-/// missing `project.toml`, is old structure whatever version recorded it.
+/// Runs on every command while no marker exists, and on the current project after one, so it
+/// stays cheap: `stat` calls only, no reads and no walks into the project tree. Pure
+/// leftover-structure detection: setup, refresh and `hive update --target` all leave the 0.17.0
+/// layout, so any old settings file, or a missing `project.toml` or `project.lock`, is old
+/// structure whatever version recorded it.
 pub(crate) fn needs_first_run(target: &Path) -> bool {
     let exists = |path: &str| std::fs::symlink_metadata(target.join(path)).is_ok();
-    has_hive(target) && (!exists(PROJECT_TOML) || STORED.iter().any(|entry| exists(entry.path)))
+    has_hive(target)
+        && (!exists(PROJECT_TOML)
+            || !exists(PROJECT_LOCK)
+            || STORED.iter().any(|entry| exists(entry.path)))
 }
 
 /// OV170-089 U2: move one registered project to this Hive's structure.
@@ -834,6 +841,11 @@ pub(crate) fn first_run(target: &Path, user_root: &Path, backup_root: &Path) -> 
     }
     let managed: Vec<String> = ledger.as_ref().map_or_else(Vec::new, |ledger| {
         ledger.files.iter().map(|file| file.path.clone()).collect()
+    });
+    // A base written by a pre-release development build of this product (no package recorded)
+    // is no authenticated merge base: when the ordinary sync refuses it, rebuild.
+    let development_base = ledger.as_ref().is_some_and(|ledger| {
+        ledger.package_version.is_none() && ledger.product_version == env!("CARGO_PKG_VERSION")
     });
     match back_up_project(target, &managed, backup_root) {
         Ok(_) => {}
@@ -874,10 +886,15 @@ pub(crate) fn first_run(target: &Path, user_root: &Path, backup_root: &Path) -> 
             FirstRun::Migrated
         }
         Ok(result) if result.code == "hive.project-sync-skipped" => FirstRun::WaitsForMerge,
-        Ok(result) if result.code == "hive.project-sync-older-hive" => FirstRun::Current,
+        // Written by a later Hive: this one must not rewrite it, and the project is not current.
+        // It stays pending, so the done marker is never written over old structure.
+        Ok(result) if result.code == "hive.project-sync-older-hive" => FirstRun::Failed {
+            reason: result.message,
+        },
         Ok(_) | Err(UpdateError::Verification(_) | UpdateError::Input(_)) => {
             rebuild(target, user_root, global)
         }
+        Err(UpdateError::Unsupported(_)) if development_base => rebuild(target, user_root, global),
         Err(error) => FirstRun::Failed {
             reason: error.to_string(),
         },
@@ -1279,7 +1296,7 @@ fn sync_with(
         .and_then(|lock| version(&lock.hive_version));
     let recorded = lock_version.map_or(ledger_version, |lock| lock.max(ledger_version));
     let recorded_text = format!("{}.{}.{}", recorded.0, recorded.1, recorded.2);
-    let from_package = ledger_package(&ledger).to_owned();
+    let from_package = ledger_package(&ledger);
     // OV170-040: an earlier package of the same product version (test.1 → test.2, or a test
     // package → stable) is not current until a plan shows nothing would change.
     // OV170-045: a later package (stable read by a test package, any published package read by a

@@ -103,11 +103,11 @@ class VersionPlan(unittest.TestCase):
             jobs = matrix.jobs(scope, "public-test", versions, previous)
             return len(jobs), sum(job["runs"] for job in jobs), {job["os"] for job in jobs}
 
-        self.assertEqual(plan("pr"), (5, 10, {"linux"}))
-        self.assertEqual(plan("nightly"), (25 + 4 + 4, 33 * 13, {"linux", "windows", "macos"}))
+        self.assertEqual(plan("pr"), (5, 11, {"linux"}))
+        self.assertEqual(plan("nightly"), (25 + 4 + 4, 33 * 14, {"linux", "windows", "macos"}))
         jobs, runs, _ = plan("test-release", "0.17.0-test.13")
-        self.assertEqual((jobs, runs), (36, 33 * 13 + 3 * 5))
-        self.assertEqual(plan("stable-full"), (75, 75 * 13, {"linux", "windows", "macos"}))
+        self.assertEqual((jobs, runs), (36, 33 * 14 + 3 * 5))
+        self.assertEqual(plan("stable-full"), (75, 75 * 14, {"linux", "windows", "macos"}))
         with self.assertRaises(SystemExit):
             matrix.jobs("test-release", "public-test", versions)
 
@@ -175,6 +175,30 @@ class StaleStateHelpers(unittest.TestCase):
             self.assertIsNone(stale.apply_host_removed(fake))
             self.assertEqual(sorted(p.name for p in fake.iterdir()), ["other"])
             self.assertEqual(stale.apply_host_removed(fake), "host stand-in was not installed")
+
+    def test_dev_ledger_done_seeds_the_real_pc_state(self):
+        """OV170-099: development-build ledger (no package), no project.toml/lock, done marker."""
+        with tempfile.TemporaryDirectory() as directory:
+            user, project = Path(directory) / "home", Path(directory) / "project"
+            config = project / ".hive/config"
+            config.mkdir(parents=True)
+            self.assertEqual(stale.apply_dev_ledger_done(user, project, "0.17.0"),
+                             "project has no old base ledger file (already in the 0.17.0 structure)")
+            base = {"schema_version": 1, "product_version": "0.16.1", "package_version": "0.16.1",
+                    "files": [{"path": "AGENTS.md", "content": "한국어\n"}]}
+            base["ledger_digest"] = "sha256:" + hashlib.sha256(stale.canonical_json(base)).hexdigest()
+            (config / "project-base.json").write_bytes(stale.canonical_json(base) + b"\n")
+            (project / ".hive/project.toml").write_text("schema_version = 1\n", encoding="utf-8")
+            self.assertIsNone(stale.apply_dev_ledger_done(user, project, "0.17.0"))
+            ledger = json.loads((config / "project-base.json").read_bytes())
+            self.assertEqual(ledger["product_version"], "0.17.0")
+            self.assertNotIn("package_version", ledger)
+            unsigned = {key: value for key, value in ledger.items() if key != "ledger_digest"}
+            self.assertEqual(ledger["ledger_digest"],
+                             "sha256:" + hashlib.sha256(stale.canonical_json(unsigned)).hexdigest())
+            self.assertFalse((project / ".hive/project.toml").exists())
+            done = json.loads((user / ".hive/migrations/0.17.0.done").read_text(encoding="utf-8"))
+            self.assertEqual(done["projects_migrated"], 0)
 
 
 class StructureHelpers(unittest.TestCase):

@@ -37,6 +37,8 @@ STALE_STATES = (
     "host-lock",
     "crlf-checkout",
     "host-removed",
+    # OV170-099: a done marker over a development-build ledger left in the old structure.
+    "dev-ledger-done",
 )
 # One representative per bundle. C avoids 0.13.1 on purpose: 0.13.1 is the only C parent the
 # Windows bridge already proves, so another C parent exercises the silent self-finish.
