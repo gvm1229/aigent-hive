@@ -172,7 +172,7 @@
     },
     {
       "path": ".agents/directives/references/agent-delegation.md",
-      "text": "- **Maintainer PC:** launch Codex through `python C:/Users/hojin/.claude/scripts/codex-run.py --brief <file> --workdir <dir> --log <log> --report <report>`; its default model is `gpt-6.1-terra` at medium effort; the only other allowed model is `gpt-6-luna` at light effort, and Astra is forbidden (2026-12-11). It never sets a fast or priority tier. The watchdog runs `codex exec -m <model> --dangerously-bypass-approvals-and-sandbox`. The default sandbox cannot read its own PID for 07 or write `.agents/work/active-sessions/`."
+      "text": "- **Maintainer PC:** launch Codex through `python C:/Users/hojin/.claude/scripts/codex-run.py --brief <file> --workdir <dir> --log <log> --report <report>`; it starts with a lower tier, `gpt-6.1-terra` at medium effort or `gpt-6-luna` at light effort; it uses `gpt-6.2-sol` at medium effort only when the lower tiers cannot solve the task, never Astra, and keeps token use low ([model rule](development-workflow.md#codex)). It never sets a fast or priority tier. The watchdog runs `codex exec -m <model> --dangerously-bypass-approvals-and-sandbox`. The default sandbox cannot read its own PID for 07 or write `.agents/work/active-sessions/`."
     },
     {
       "path": ".agents/directives/references/agent-delegation.md",

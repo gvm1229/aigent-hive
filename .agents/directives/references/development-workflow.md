@@ -84,5 +84,6 @@ Parallel work never loses a document.
 
 - Codex use resumed on 2026-12-11 (the maintainer subscribed again). Scope and launch:
   [Agent delegation](agent-delegation.md#roles-and-launch).
-- Use only GPT 6.1 Terra at medium effort (`gpt-6.1-terra`) or GPT 6 Luna at light effort
-  (`gpt-6-luna`). Astra models are forbidden.
+- Start with a lower tier: GPT 6.1 Terra at medium effort (`gpt-6.1-terra`) or GPT 6 Luna at
+  light effort (`gpt-6-luna`). Use GPT 6.2 Sol at medium effort (`gpt-6.2-sol`) only when the
+  lower tiers cannot solve the task. Astra models are forbidden. Keep Codex token use low.
