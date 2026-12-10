@@ -9,7 +9,7 @@ summary: "직접 사용자 편집 통제 주장 없이 작은 경로 점유로 �
 tags: [consumer-harness, preservation, session, upgrade]
 aliases: ["CHS93"]
 sources:
-  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:7aaab0ca15a160fc13037a8eb320b8114f72ed7dd4fe09406e1a84a5dbf2a150"
+  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:f5500b0df914b5445c449d7247d072cc10a2ce9c03cecf686210fcb58eb818d7"
   - "repo:crates/hive-cli/src/session.rs#sha256:80274c387a137cab1e3c33ec95021e3c23ea519703d40b04be485dd1b5ddb8be"
   - "repo:docs/archive/plans/release-0.10.0.md#sha256:2b8007e0cbf5a0f89ebb654ee7f6b44a1b203eee905205fe7ea90629941e4cad"
   - "repo:docs/decisions/product-release-decisions.md#sha256:3620f38dc575abdd65508175d3a33b7e998b957d70b05c8c807337eafa5a0321"

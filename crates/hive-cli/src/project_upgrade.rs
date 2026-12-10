@@ -5789,6 +5789,117 @@ mod tests {
         fs::write(path, bytes).unwrap();
     }
 
+    /// OV170-099: a project already in the new structure whose base came from a development
+    /// build of this product (no `package_version`) ranks Prior and resyncs once. Only the base
+    /// record and the managed set change; user files and the entry-file bytes outside the
+    /// managed block stay byte-equal. The second run is Same: no change, no backup folder.
+    #[test]
+    fn a_development_base_in_the_new_structure_resyncs_once_and_then_stays() {
+        let temporary = tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        let project = root.join("project");
+        fs::create_dir_all(&project).unwrap();
+        plugin_project_fixture(&project);
+        let cap = target_dir(&project);
+        let empty = hive_render::skill_delivery::VerifiedPlugins::default();
+        apply(&cap, &prepare_with_plugin(&cap, &empty).unwrap()).unwrap();
+        commit_all(&project);
+        sync::sync(&project).unwrap();
+        // The base a development build wrote, folded back into project.toml/project.lock.
+        store::unfold(&cap).unwrap();
+        let path = project.join(BASE_PATH);
+        let mut value: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let object = value.as_object_mut().unwrap();
+        object.remove("ledger_digest");
+        object.remove("package_version");
+        let digest = sha256_digest(&serde_json_canonicalizer::to_vec(&value).unwrap());
+        value["ledger_digest"] = json!(digest);
+        let mut bytes = serde_json_canonicalizer::to_vec(&value).unwrap();
+        bytes.push(b'\n');
+        fs::write(&path, bytes).unwrap();
+        let (major, minor, _) = sync::version(env!("CARGO_PKG_VERSION")).unwrap();
+        let range = sync::Range::parse(&format!("{major}.{minor}")).unwrap();
+        store::record(&cap, range).unwrap();
+        assert!(project.join(sync::PROJECT_TOML).is_file());
+        assert!(project.join(sync::PROJECT_LOCK).is_file());
+        assert!(!path.exists());
+        assert_eq!(
+            read_base_ledger(&cap, None)
+                .unwrap()
+                .unwrap()
+                .package_version,
+            None
+        );
+        // User bytes: a user file, and a preface outside the managed block of AGENTS.md.
+        let agents = project.join("AGENTS.md");
+        let preface = b"User preface kept by every sync.\n\n";
+        let mut entry = preface.to_vec();
+        entry.extend(fs::read(&agents).unwrap());
+        fs::write(&agents, &entry).unwrap();
+        fs::write(project.join("notes.md"), b"user notes\r\n").unwrap();
+        commit_all(&project);
+        let before = snapshot(&project);
+
+        let first = sync::sync(&project).unwrap();
+        assert_eq!(first.code, "hive.project-synced", "{:?}", first.message);
+        let after = snapshot(&project);
+        let managed: BTreeSet<String> = read_base_ledger(&cap, None)
+            .unwrap()
+            .unwrap()
+            .files
+            .iter()
+            .map(|file| file.path.clone())
+            .collect();
+        for (file, bytes) in &after {
+            if before.get(file) == Some(bytes) {
+                continue;
+            }
+            let name = file.to_string_lossy().replace('\\', "/");
+            // The one recovery copy this resync keeps of what it replaced.
+            if name.starts_with(".hive/backups/project-upgrade/") {
+                continue;
+            }
+            assert!(
+                name == sync::PROJECT_LOCK || name == sync::PROJECT_TOML || managed.contains(&name),
+                "{name} changed outside the base record and the managed set"
+            );
+        }
+        assert!(before.keys().all(|file| after.contains_key(file)));
+        assert_eq!(
+            fs::read(project.join("notes.md")).unwrap(),
+            b"user notes\r\n"
+        );
+        assert!(fs::read(&agents).unwrap().starts_with(preface));
+        assert_eq!(
+            read_base_ledger(&cap, None)
+                .unwrap()
+                .unwrap()
+                .package_version
+                .as_deref(),
+            Some(env!("HIVE_PACKAGE_VERSION"))
+        );
+        assert!(!needs_first_run(&project));
+        commit_all(&project);
+
+        let settled = snapshot(&project);
+        let second = sync::sync(&project).unwrap();
+        assert_eq!(
+            second.code, "hive.project-sync-current",
+            "{:?}",
+            second.message
+        );
+        assert_eq!(second.changed_paths, Vec::<String>::new());
+        let home = root.join("home");
+        let backups = home.join("hive-backups");
+        assert!(matches!(
+            first_run_project(&project, &home, &backups),
+            FirstRunProject::Current
+        ));
+        // Byte-equal tree, so no new recovery copy under .hive/backups either.
+        assert_eq!(snapshot(&project), settled, "a second run changes nothing");
+        assert!(!backups.exists(), "a current project makes no backup");
+    }
+
     /// OV170-099: the real-PC state after 0.17.0-test.15/16. A project in the old structure
     /// (no `project.toml`/`project.lock`) whose base came from a 0.17.0 development build (no
     /// `package_version`), under a done marker that recorded no project. The next `hive update`
