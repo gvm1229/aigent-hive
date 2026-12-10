@@ -86,10 +86,14 @@ pub(super) fn sweep(
             continue;
         }
         match fs::remove_file(&path) {
-            Ok(()) => report.removed.push(show(&path)),
-            Err(error) => report
-                .skipped
-                .push(json!({"path": show(&path), "reason": error.to_string()})),
+            Ok(()) => report.removed_because(
+                show(&path),
+                target.report_name,
+                "its collection is no longer in the project catalog",
+            ),
+            Err(error) => {
+                report.skipped_because(&show(&path), target.report_name, &error.to_string());
+            }
         }
     }
 }

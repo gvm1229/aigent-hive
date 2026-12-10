@@ -194,6 +194,25 @@ pub(crate) fn run_hardened_git(
     )
 }
 
+/// [`run_hardened_git`] with a caller-chosen timeout, for slow commands such as removing a large
+/// worktree; a kill at the default timeout would stop such a command halfway.
+pub(crate) fn run_hardened_git_within(
+    executable: &Path,
+    directory: &Path,
+    arguments: &[&str],
+    timeout: Duration,
+) -> Result<GitOutput, WikiError> {
+    let mut supplied = vec![OsString::from("-C"), directory.as_os_str().to_owned()];
+    supplied.extend(arguments.iter().map(OsString::from));
+    run_bounded_process(
+        executable,
+        &hardened_git_arguments(&supplied),
+        &fixed_git_environment(),
+        timeout,
+        MAX_GIT_OUTPUT_BYTES,
+    )
+}
+
 fn qualify_git_executable(executable: &Path) -> Result<(), WikiError> {
     let arguments = hardened_git_arguments(&[OsString::from("--version")]);
     let output = run_bounded_process(
