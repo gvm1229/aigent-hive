@@ -3,6 +3,7 @@ pub(crate) mod deactivation;
 mod host_state;
 mod index_removal;
 mod monitor_claim_retirement;
+pub(crate) mod pending_host;
 mod uninstall;
 use super::{emit_action_result, ActionResult, Evidence};
 use crate::usage::{CommandOutput, CommandRunner, QualifiedExecutable, SystemCommandRunner};
@@ -1260,6 +1261,12 @@ pub(crate) fn validate_configured_host(
 ///
 /// The caller must also confirm with [`configured_host_has_open_transaction`]
 /// that no host transaction remains, so skipping the host leaves it unchanged.
+/// A selected host whose program is gone (the user removed the host app): nothing of the
+/// user installation was changed, and the update finishes without that host.
+pub(crate) fn is_missing_host_executable(message: &str) -> bool {
+    message.contains(" executable is unavailable; user installation was not changed")
+}
+
 pub(crate) fn is_unresponsive_host_probe(message: &str) -> bool {
     let timed_out = message.ends_with(": usage sensor timed out")
         && (message.contains(" structured state probe `")

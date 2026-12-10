@@ -132,11 +132,17 @@ def canonical_json(value) -> bytes:
 def apply_dev_ledger_done(user_root: Path, project: Path, product_version: str) -> str | None:
     """The 0.17.0-test.15/16 state found on a real PC: a registered project still in the old
     structure whose base ledger came from a 0.17.0 development build, under a done marker that
-    recorded no project. The update must convert the project and leave only the new structure."""
+    recorded no project. The ledger keeps the older release's inventory the cell's project was
+    set up with, so it differs from what this binary renders (OV170-100). The update must
+    convert the project and leave only the new structure."""
     ledger_path = project / ".hive/config/project-base.json"
     if not ledger_path.is_file():
         return "project has no old base ledger file (already in the 0.17.0 structure)"
     document = json.loads(ledger_path.read_bytes())
+    if document.get("product_version") == product_version:
+        # OV170-100: the real ledger listed an older inventory than this binary renders. A seed
+        # made from this product's own ledger matches the binary and misses that case.
+        return "project base is already this product's; the seed needs an older release's inventory"
     changed = development_ledger(document, product_version)
     if changed is None:
         return "project base file is not a base ledger"

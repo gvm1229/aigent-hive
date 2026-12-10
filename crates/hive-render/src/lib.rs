@@ -973,55 +973,25 @@ fn refresh_project_profile(
     target_dir: &Dir,
     answers: &mut SetupAnswers,
     normalized_fields: &mut Vec<String>,
-) -> Result<(), RenderError> {
+) {
     let profile = hive_core::project_profile::ProjectProfile::detect_in(target_dir);
     if profile.project_kind() == "general" && answers.project_profile.is_none() {
-        return Ok(());
+        return;
     }
     if answers.project_profile.as_ref() != Some(&profile) {
         answers.preference_decisions.remove("/project_profile");
-        let may_migrate_kind = answers
-            .preference_decisions
-            .get("/project_kind")
-            .is_none_or(|decision| {
-                decision.origin == hive_core::preferences::DecisionOrigin::Default
-                    && decision
-                        .policy_version
-                        .split('.')
-                        .map(str::parse::<u64>)
-                        .collect::<Result<Vec<_>, _>>()
-                        .is_ok_and(|version| {
-                            version.len() == 3 && version.as_slice() < [0, 15, 1].as_slice()
-                        })
-            });
+        // The stored project kind is the user's answer and always survives: detection is only
+        // a suggestion, whatever origin an older file recorded for it.
         let suggested = profile.project_kind();
-        if answers.project_kind != suggested && suggested != "general" && !may_migrate_kind {
+        if answers.project_kind != suggested && suggested != "general" {
             normalized_fields.push(format!(
                 "project_kind_suggestion:{}->{suggested} (existing choice preserved)",
                 answers.project_kind
             ));
         }
-        if answers.project_kind == "general" && suggested == "coding" && may_migrate_kind {
-            let kind = suggested.to_owned();
-            normalized_fields.push(format!("project_kind:general->{kind}"));
-            answers.project_kind = kind;
-            let decision = hive_core::preferences::PreferenceDecision::new(
-                &serde_json::json!(answers.project_kind),
-                hive_core::preferences::DecisionOrigin::Default,
-                hive_core::preferences::PreferenceInput::Migration,
-                hive_core::preferences::PreferenceScope::Project,
-                env!("CARGO_PKG_VERSION"),
-                None,
-            )
-            .map_err(RenderError::Input)?;
-            answers
-                .preference_decisions
-                .insert("/project_kind".into(), decision);
-        }
         answers.project_profile = Some(profile);
         normalized_fields.push("project_profile".into());
     }
-    Ok(())
 }
 
 fn project_upgrade_candidate_impl(
@@ -1041,7 +1011,7 @@ fn project_upgrade_candidate_impl(
     let mut effective_preferences = effective_preferences_from_harness(&harness)?;
     let mut normalized_fields = Vec::new();
     if redetect {
-        refresh_project_profile(target_dir, &mut answers, &mut normalized_fields)?;
+        refresh_project_profile(target_dir, &mut answers, &mut normalized_fields);
     }
     let skill_merges = normalize_project_skill_policy(
         &harness,
@@ -4289,7 +4259,38 @@ fn normalize_project_skill_policy(
             "project Skill policy version is unsupported".to_owned(),
         ));
     }
-    if harness.project_skill_policy_version == 0 {
+    let individual = answers
+        .skills
+        .as_ref()
+        .is_some_and(|skills| skills.mode == "individual");
+    if harness.project_skill_policy_version == 0 && individual {
+        // An individually chosen list is the user's answer: carried through the rename table,
+        // never switched to the recommended suite.
+        let skills = answers.skills.as_mut().expect("individual selection");
+        let chosen = skills.selected.clone().unwrap_or_default();
+        let mapping = hive_projection::map_individual_skill_selection(&chosen)
+            .map_err(|error| RenderError::Internal(error.to_string()))?;
+        if mapping.selected != chosen {
+            skills.selected = Some(mapping.selected);
+        }
+        if let Some(preferences) = effective_preferences.as_mut() {
+            preferences.project_skill_policy_version = 1;
+            let mut selected = hive_projection::map_individual_skill_selection(
+                &preferences.selected_project_skills,
+            )
+            .map_err(|error| RenderError::Internal(error.to_string()))?
+            .selected;
+            selected.sort();
+            preferences.selected_project_skills = selected;
+        }
+        normalized_fields.push("project_skill_policy_version".to_owned());
+        if !normalized_fields
+            .iter()
+            .any(|field| field == "selected_project_skills")
+        {
+            normalized_fields.push("selected_project_skills".to_owned());
+        }
+    } else if harness.project_skill_policy_version == 0 {
         if answers.setup_mode == "custom" {
             answers.skills = Some(ProjectSkillSelection {
                 mode: "recommended".to_owned(),
@@ -8258,7 +8259,7 @@ mod tests {
     }
 
     #[test]
-    fn refresh_preserves_kind_decisions_and_only_migrates_old_defaults() {
+    fn refresh_never_overwrites_the_stored_kind_and_only_suggests() {
         use hive_core::preferences::{
             DecisionOrigin, PreferenceDecision, PreferenceInput, PreferenceScope,
         };
@@ -8270,12 +8271,13 @@ mod tests {
         .unwrap();
         let cap =
             cap_std::fs::Dir::open_ambient_dir(dir.path(), cap_std::ambient_authority()).unwrap();
-        for (origin, version, migrates) in [
-            (None, "0.15.0", true),
-            (Some(DecisionOrigin::Default), "0.15.0", true),
-            (Some(DecisionOrigin::Default), "0.15.1", false),
-            (Some(DecisionOrigin::Explicit), "0.15.0", false),
-            (Some(DecisionOrigin::AcceptedDefault), "0.15.0", false),
+        // Even an old-format "origin default" record is the user's stored answer (OV170-099).
+        for (origin, version) in [
+            (None, "0.15.0"),
+            (Some(DecisionOrigin::Default), "0.15.0"),
+            (Some(DecisionOrigin::Default), "0.15.1"),
+            (Some(DecisionOrigin::Explicit), "0.15.0"),
+            (Some(DecisionOrigin::AcceptedDefault), "0.15.0"),
         ] {
             let (mut answers, _) = load_answers(&fixture("answers-base.yml")).unwrap();
             answers.project_kind = "general".into();
@@ -8295,23 +8297,20 @@ mod tests {
             }
             let original = answers.preference_decisions.get("/project_kind").cloned();
             let mut changes = Vec::new();
-            super::refresh_project_profile(&cap, &mut answers, &mut changes).unwrap();
-            assert_eq!(
-                answers.project_kind,
-                if migrates { "coding" } else { "general" }
-            );
+            super::refresh_project_profile(&cap, &mut answers, &mut changes);
+            assert_eq!(answers.project_kind, "general");
             assert!(answers.project_profile.is_some());
-            if !migrates {
-                assert_eq!(
-                    answers.preference_decisions.get("/project_kind"),
-                    original.as_ref()
-                );
-                assert!(changes
-                    .iter()
-                    .any(|field| field.starts_with("project_kind_suggestion:")));
-            }
+            assert_eq!(
+                answers.preference_decisions.get("/project_kind"),
+                original.as_ref()
+            );
+            assert!(changes.iter().any(|field| field
+                == "project_kind_suggestion:general->coding (existing choice preserved)"));
+            assert!(!changes
+                .iter()
+                .any(|field| field.starts_with("project_kind:")));
             changes.clear();
-            super::refresh_project_profile(&cap, &mut answers, &mut changes).unwrap();
+            super::refresh_project_profile(&cap, &mut answers, &mut changes);
             assert_eq!(changes, Vec::<String>::new());
         }
     }
@@ -12145,7 +12144,8 @@ mod tests {
         assert_eq!(execute_setup(&request).unwrap().changed_paths.len(), 0);
     }
     #[test]
-    fn legacy_policy_uses_daily_work_once_and_keeps_subsequent_custom_or_empty_selection() {
+    #[allow(clippy::too_many_lines)]
+    fn legacy_policy_keeps_an_individual_choice_under_new_names() {
         for wiki_enabled in [true, false] {
             let temporary = tempfile::tempdir().unwrap();
             let target = temporary.path().canonicalize().unwrap();
@@ -12185,6 +12185,40 @@ mod tests {
                 before.replace("project_skill_policy_version = 1\n", ""),
             )
             .unwrap();
+            // The older shape: the user's own list under names 0.17.0 renamed (synthetic).
+            let old_names = [
+                "prompt-refine",
+                "verified-workflow",
+                "run-checkpoint",
+                "run-handoff",
+                "run-resume",
+                "judge-evidence",
+            ];
+            let quoted = old_names
+                .iter()
+                .map(|name| format!("\"{name}\""))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let historical = fs::read_to_string(&harness_path)
+                .unwrap()
+                .lines()
+                .map(|line| {
+                    if line.starts_with("selected_project_skills = ") {
+                        format!("selected_project_skills = [{quoted}]")
+                    } else {
+                        line.to_owned()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+                + "\n";
+            fs::write(&harness_path, historical).unwrap();
+            let answers_path = target.join(".hive/setup-answers.yml");
+            let installed_answers = fs::read(&answers_path).unwrap();
+            let mut stored: serde_yaml::Value =
+                serde_yaml::from_slice(&fs::read(&answers_path).unwrap()).unwrap();
+            stored["skills"]["selected"] = serde_yaml::to_value(old_names).unwrap();
+            fs::write(&answers_path, serde_yaml::to_string(&stored).unwrap()).unwrap();
             let root = open_target_capability(&target).unwrap();
             let migrated = project_upgrade_candidate_in(&root).unwrap();
             assert!(migrated
@@ -12195,18 +12229,31 @@ mod tests {
                 std::str::from_utf8(&migrated.support_files[".hive/config/harness.toml"]).unwrap(),
             )
             .unwrap();
+            let expected = ["prompt-refine", "autonomous-workflow", "run", "judge"];
+            let mut sorted = expected.to_vec();
+            sorted.sort_unstable();
             assert_eq!(
-                config["selected_project_skills"].as_array().unwrap().len(),
-                if wiki_enabled { 29 } else { 26 }
+                config["selected_project_skills"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|name| name.as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                sorted
             );
             assert_eq!(config["interface_language"].as_str(), Some("ko"));
             assert_eq!(config["project_skill_policy_version"].as_integer(), Some(1));
             let saved: serde_yaml::Value =
                 serde_yaml::from_slice(&migrated.support_files[".hive/setup-answers.yml"]).unwrap();
+            assert_eq!(saved["skills"]["mode"].as_str(), Some("individual"));
+            assert!(saved["skills"].get("recommended_suite").is_none());
             assert_eq!(
-                saved["skills"]["recommended_suite"].as_str(),
-                Some("daily-work")
+                saved["skills"]["selected"],
+                serde_yaml::to_value(expected).unwrap()
             );
+            assert_eq!(saved["project_kind"], stored["project_kind"]);
+            fs::write(&harness_path, &before).unwrap();
+            fs::write(&answers_path, installed_answers).unwrap();
             for selected in [vec!["ship".to_owned()], vec![]] {
                 answers.skills.as_mut().unwrap().selected = Some(selected.clone());
                 fs::write(&path, serde_yaml::to_string(&answers).unwrap()).unwrap();

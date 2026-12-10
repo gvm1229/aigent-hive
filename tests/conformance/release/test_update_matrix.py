@@ -191,6 +191,9 @@ class StaleStateHelpers(unittest.TestCase):
             (project / ".hive/project.toml").write_text("schema_version = 1\n", encoding="utf-8")
             self.assertIsNone(stale.apply_dev_ledger_done(user, project, "0.17.0"))
             ledger = json.loads((config / "project-base.json").read_bytes())
+            # The inventory stays the older release's; a current ledger is refused as a seed.
+            self.assertEqual(ledger["files"], base["files"])
+            self.assertIn("older release", stale.apply_dev_ledger_done(user, project, "0.17.0"))
             self.assertEqual(ledger["product_version"], "0.17.0")
             self.assertNotIn("package_version", ledger)
             unsigned = {key: value for key, value in ledger.items() if key != "ledger_digest"}

@@ -11,7 +11,7 @@ aliases: ["human-readable CLI"]
 sources:
   - "repo:.agents/directives/02-architecture.md#sha256:780292a14e6a87ab22356310a5de621b8b5f4bf254b87f31d778c7926c536ceb"
   - "repo:crates/hive-cli/src/human_output.rs#sha256:c840729740850100e2a42ea3aa30aee80e997dcae167ca0115cb048b2d723a88"
-  - "repo:crates/hive-cli/src/main.rs#sha256:397ebc300cbb153862c00e751722ec85195fcae981bcdd102319096eb6d03ce5"
+  - "repo:crates/hive-cli/src/main.rs#sha256:7f3b83037e259800668c68a1d2914dffa77a526aee5bb7a029b830682c63dae4"
   - "repo:crates/hive-cli/tests/human_output.rs#sha256:ed87bc2cfbf8ccfac0a3e4a8aeb779903dfdca2f0728f7647244e6bec650f65b"
 links: [inert-summon-contract, usage-threshold-provenance]
 reviewed_revision: "git:43dad991f214a9afdc50524cf2b7f32c22ae46a1"

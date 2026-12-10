@@ -738,6 +738,59 @@ pub fn project_default_skills() -> Result<Vec<String>, ProjectionError> {
     Ok(selected)
 }
 
+/// One individually chosen Skill list carried to this release's names.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct IndividualSkillMapping {
+    /// The chosen list in its own order, each name current and listed once.
+    pub selected: Vec<String>,
+    /// `(old, new)` for every name the rename table moved.
+    pub renamed: Vec<(String, String)>,
+    /// `(name, reason)` for every name this release no longer offers.
+    pub dropped: Vec<(String, String)>,
+}
+
+/// Carry an individually chosen Skill list through the rename table, never adding a Skill.
+///
+/// A current name stays; a retired name becomes its replacement (listed once when several
+/// retired names share one); a name with neither is dropped with the reason. The choice itself
+/// stays the user's: nothing is switched to a recommended suite.
+///
+/// # Errors
+/// Returns an error when the embedded catalog or rename table is invalid.
+pub fn map_individual_skill_selection(
+    names: &[String],
+) -> Result<IndividualSkillMapping, ProjectionError> {
+    let catalog = embedded_catalog()?;
+    let retired = retired_builtin_skill_names()?;
+    let offered = |name: &str| {
+        catalog
+            .skills
+            .iter()
+            .any(|entry| entry.name == name && entry.availability == Availability::Implemented)
+    };
+    let mut mapping = IndividualSkillMapping::default();
+    for name in names {
+        let current = if offered(name) {
+            name.clone()
+        } else if let Some(replacement) = retired.get(name) {
+            mapping.renamed.push((name.clone(), replacement.clone()));
+            replacement.clone()
+        } else {
+            let reason = if catalog.skills.iter().any(|entry| entry.name == *name) {
+                "not available in this release"
+            } else {
+                "removed, with no replacement in the rename table"
+            };
+            mapping.dropped.push((name.clone(), reason.to_owned()));
+            continue;
+        };
+        if !mapping.selected.contains(&current) {
+            mapping.selected.push(current);
+        }
+    }
+    Ok(mapping)
+}
+
 /// Compile the maintained daily-work suite to the selected host.
 ///
 /// # Errors
@@ -3037,6 +3090,45 @@ fn validate_unique<T: Ord>(values: &[T], field: &str) -> Result<(), ProjectionEr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_individual_choice_follows_the_renames_and_never_gains_a_skill() {
+        let names = [
+            "project-setup",
+            "knowledge-recall",
+            "verified-workflow",
+            "run-checkpoint",
+            "run-handoff",
+            "run-resume",
+            "judge-evidence",
+            "made-up-skill",
+        ]
+        .map(str::to_owned);
+        let mapping = map_individual_skill_selection(&names).unwrap();
+        assert_eq!(
+            mapping.selected,
+            [
+                "project-setup",
+                "knowledge-recall",
+                "autonomous-workflow",
+                "run",
+                "judge"
+            ]
+        );
+        assert_eq!(
+            mapping.renamed,
+            [
+                ("verified-workflow", "autonomous-workflow"),
+                ("run-checkpoint", "run"),
+                ("run-handoff", "run"),
+                ("run-resume", "run"),
+                ("judge-evidence", "judge"),
+            ]
+            .map(|(old, new)| (old.to_owned(), new.to_owned()))
+        );
+        assert_eq!(mapping.dropped.len(), 1);
+        assert_eq!(mapping.dropped[0].0, "made-up-skill");
+    }
 
     fn routing_request() -> RoutingRequest {
         RoutingRequest {

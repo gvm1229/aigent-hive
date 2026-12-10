@@ -1850,7 +1850,14 @@ fn execute_answers(
                 _ => &[],
             };
             let mut unverified_hosts = Vec::new();
+            let pending = super::user_install::pending_host::pending(&arguments.user_root);
             for host in &config.selected_hosts {
+                // Skipped by this or an earlier update (no program, or it held its files open):
+                // its refresh is pending and recorded, not a failed check.
+                if let Some((_, reason)) = pending.iter().find(|(known, _)| known == host) {
+                    unverified_hosts.push((*host, reason.clone()));
+                    continue;
+                }
                 match super::user_install::validate_configured_host(
                     &arguments.user_root,
                     *host,
@@ -1893,7 +1900,17 @@ fn execute_answers(
             let mut activated_hosts = Vec::new();
             let mut unverified_hosts = Vec::new();
             let mut apply_failed = false;
+            let mut skipped = Vec::new();
             for host in &config.selected_hosts {
+                // A host an earlier update skipped: put its set-aside Hive copy back first, so
+                // its ownership record matches again and this run refreshes it.
+                if let Err(error) =
+                    super::user_install::pending_host::restore(&arguments.user_root, *host)
+                {
+                    unverified_hosts
+                        .push((*host, host_failure_reason(&arguments.user_root, &error)));
+                    continue;
+                }
                 if matches!(expected_config, SetupBase::Bound { .. }) {
                     match super::user_install::validate_configured_host(
                         &arguments.user_root,
@@ -1901,7 +1918,13 @@ fn execute_answers(
                         &config,
                         &resolved_skills,
                     ) {
-                        Ok(_) => continue,
+                        Ok(_) => {
+                            let _ = super::user_install::pending_host::clear(
+                                &arguments.user_root,
+                                *host,
+                            );
+                            continue;
+                        }
                         Err(error)
                             if skippable_unresponsive_host(&arguments.user_root, *host, &error) =>
                         {
@@ -1921,11 +1944,40 @@ fn execute_answers(
                     Ok(result) => {
                         host_changed_paths.extend(result.changed_paths);
                         activated_hosts.push(*host);
+                        if super::user_install::pending_host::clear(&arguments.user_root, *host)
+                            .unwrap_or(false)
+                        {
+                            eprintln!(
+                                "{} refreshed: the refresh an earlier update left pending is done.",
+                                host.as_str()
+                            );
+                        }
+                    }
+                    // A removed host app (Hive was installed for it before): the update
+                    // finishes without it, reported unverified. A host never installed and
+                    // without a program is not removed: that stays a failure below.
+                    Err(primary) if super::user_install::is_missing_host_executable(&primary) => {
+                        if super::user_install::pending_host::was_installed(
+                            &arguments.user_root,
+                            *host,
+                        ) {
+                            skipped.push(*host);
+                        } else {
+                            apply_failed = true;
+                        }
+                        unverified_hosts
+                            .push((*host, host_failure_reason(&arguments.user_root, &primary)));
                     }
                     Err(primary) => match isolate_failed_host(&arguments.user_root, *host) {
-                        // OV170-068: this host is back where it was; finish the others.
+                        // OV170-068: this host is back where it was; finish the others. A host
+                        // app holding its own folder open only needs closing: the update
+                        // finishes without it (its files as they were) and says so.
                         Ok(()) => {
-                            apply_failed = true;
+                            if host_folder_locked(&primary) {
+                                skipped.push(*host);
+                            } else {
+                                apply_failed = true;
+                            }
                             unverified_hosts
                                 .push((*host, host_failure_reason(&arguments.user_root, &primary)));
                         }
@@ -2042,9 +2094,40 @@ fn execute_answers(
                 &projection.reports,
             );
             mark_unverified_hosts(&mut result, &unverified_hosts);
+            park_skipped_hosts(&arguments.user_root, &mut result, &skipped);
             Ok(result)
         }
     }
+}
+
+/// Hosts this update skipped (no program, or the app held its own files open) keep an older
+/// Hive plugin copy. Record each one as pending (reason and next step) and, where its app does
+/// not read it, set the older copy aside; the next `hive update` or ordinary command refreshes
+/// it. The result names the pending record.
+fn park_skipped_hosts(user_root: &Path, result: &mut ActionResult, skipped: &[SelectedHost]) {
+    if skipped.is_empty() {
+        return;
+    }
+    let reasons = unverified_hosts(result);
+    let hint = result.next_action.clone().unwrap_or_default();
+    let mut pending = serde_json::Map::new();
+    for host in skipped {
+        let reason = reasons
+            .iter()
+            .find(|(known, _)| known == host)
+            .map_or_else(String::new, |(_, reason)| reason.clone());
+        let entry = match super::user_install::pending_host::park(user_root, *host, &reason, &hint)
+        {
+            Ok(set_aside) => {
+                json!({"reason":reason,"next":hint,"older_hive_copy_set_aside":set_aside,
+                "marker":".hive/install/pending-host-refresh.json"})
+            }
+            Err(error) => json!({"reason":reason,"next":hint,"marker_error":error}),
+        };
+        pending.insert(host.as_str().to_owned(), entry);
+    }
+    let data = result.data.get_or_insert_with(|| json!({}));
+    data["pending_host_refresh"] = JsonValue::Object(pending);
 }
 
 fn markdown_wiki_on(wiki: &WikiPreferences) -> bool {
@@ -2085,6 +2168,54 @@ fn skippable_unresponsive_host(user_root: &Path, host: SelectedHost, message: &s
 /// transaction is never "recovered": recovery would restore its last backup and could remove
 /// the user's earlier working install. `Err` means this host's transaction stays open with its
 /// external state preserved; the caller keeps the host unverified and finishes the others.
+/// The next ordinary command after an update skipped a host (pending record) refreshes that
+/// host once it is usable again: its program is found and it no longer holds its files open.
+/// Success clears the record and says so; a failure leaves the host as it was and keeps the
+/// record for the next try.
+pub(crate) fn retry_pending_hosts(user_root: &Path) {
+    use super::user_install::pending_host;
+    let pending = pending_host::pending(user_root);
+    if pending.is_empty() {
+        return;
+    }
+    let Ok((_, root)) = super::user_install::open_canonical_user_root_for_setup(user_root) else {
+        return;
+    };
+    let Ok(Some((config, resolved))) = resolved_operational_skills(&root) else {
+        return;
+    };
+    for (host, _) in pending {
+        if !config.selected_hosts.contains(&host) {
+            let _ = pending_host::restore(user_root, host);
+            let _ = pending_host::clear(user_root, host);
+            continue;
+        }
+        if !pending_host::executable_available(host) || pending_host::stage_locked(user_root, host)
+        {
+            continue;
+        }
+        if pending_host::restore(user_root, host).is_err() {
+            continue;
+        }
+        match super::user_install::apply_configured_host(user_root, host, &config, &resolved) {
+            Ok(_) => {
+                if pending_host::clear(user_root, host).unwrap_or(false) {
+                    eprintln!(
+                        "{} refreshed: the refresh an earlier update left pending is done.",
+                        host.as_str()
+                    );
+                }
+            }
+            Err(error) => {
+                let _ = isolate_failed_host(user_root, host);
+                let reason = host_failure_reason(user_root, &error);
+                let hint = retry_hint(&[(host, reason.clone())], host.as_str());
+                let _ = pending_host::park(user_root, host, &reason, &hint);
+            }
+        }
+    }
+}
+
 fn isolate_failed_host(user_root: &Path, host: SelectedHost) -> Result<(), String> {
     isolate_failed_host_using(
         host,
@@ -2121,7 +2252,7 @@ fn host_failure_reason(user_root: &Path, error: &str) -> String {
     if super::user_install::is_unresponsive_host_probe(error) {
         return "its read-only state check gave no readable answer in time".to_owned();
     }
-    if error.contains("reason=host-folder-locked") {
+    if host_folder_locked(error) {
         return HOST_FOLDER_LOCKED.to_owned();
     }
     let root = user_root.display().to_string();
@@ -2186,7 +2317,24 @@ pub(crate) fn mark_unverified_hosts(result: &mut ActionResult, hosts: &[(Selecte
         .collect::<serde_json::Map<_, _>>());
 }
 
-const HOST_FOLDER_LOCKED: &str = "the host app held its own folder open (Access is denied)";
+/// A host failure caused by the host app holding its own files open: a classified host command
+/// (`reason=host-folder-locked`), or Hive's own read or write of a host file refused because
+/// another process holds it (Windows sharing or lock violation, os error 32 or 33; Unix
+/// "resource busy", os error 16).
+fn host_folder_locked(error: &str) -> bool {
+    error.contains("reason=host-folder-locked")
+        || [
+            "(os error 32)",
+            "(os error 33)",
+            "being used by another process",
+        ]
+        .iter()
+        .any(|marker| error.contains(marker))
+        || (cfg!(unix) && error.contains("(os error 16)"))
+}
+
+const HOST_FOLDER_LOCKED: &str =
+    "host-folder-locked: the host app held its own files open (Access is denied or in use)";
 
 /// The next step for unverified hosts. A host app that holds its own folder open (Windows
 /// `Access is denied`, such as Antigravity while it runs during `agy plugin install`) only needs
@@ -2197,13 +2345,24 @@ fn retry_hint(hosts: &[(SelectedHost, String)], names: &str) -> String {
         .filter(|(_, reason)| reason == HOST_FOLDER_LOCKED)
         .map(|(host, _)| host.as_str())
         .collect::<Vec<_>>();
+    let missing = hosts
+        .iter()
+        .filter(|(_, reason)| super::user_install::is_missing_host_executable(reason))
+        .map(|(host, _)| host.as_str())
+        .collect::<Vec<_>>();
+    if locked.is_empty() && !missing.is_empty() {
+        return format!(
+            "reinstall {} (its program was not found; Hive refreshes its plugin on the next command), then run `hive update` once more to verify {names}",
+            missing.join(", ")
+        );
+    }
     if locked.is_empty() {
         return format!(
             "when {names} answers its state check again, run `hive update` once more to verify it"
         );
     }
     format!(
-        "close {} (it held its own folder open; its files were left as they were), then run `hive update` once more to verify {names}",
+        "close {} (reason=host-folder-locked: it held its own files open; its files were left as they were), then run `hive update` once more to verify {names}",
         locked.join(", ")
     )
 }
@@ -4939,6 +5098,30 @@ mod tests {
         let hint = result.next_action.unwrap();
         assert!(hint.starts_with("close antigravity"), "{hint}");
         assert!(hint.contains("hive update"), "{hint}");
+        // Hive's own read of a host file the running host app holds (Windows sharing
+        // violation): the same locked host, not an unclassified failure.
+        let sharing = "cannot open user installation path SKILL.md: The process cannot access the file because it is being used by another process. (os error 32)";
+        assert!(host_folder_locked(sharing));
+        assert_eq!(
+            host_failure_reason(Path::new("C:/Users/someone"), sharing),
+            HOST_FOLDER_LOCKED
+        );
+        let mut held = completed_setup();
+        mark_unverified_hosts(
+            &mut held,
+            &[(
+                SelectedHost::Antigravity,
+                host_failure_reason(Path::new("C:/Users/someone"), sharing),
+            )],
+        );
+        let hint = held.next_action.unwrap();
+        assert!(hint.contains("reason=host-folder-locked"), "{hint}");
+        assert!(!host_folder_locked(
+            "agy executable is unavailable; user installation was not changed"
+        ));
+        assert!(super::super::user_install::is_missing_host_executable(
+            "agy executable is unavailable; user installation was not changed"
+        ));
         let mut slow = completed_setup();
         mark_unverified_hosts(&mut slow, &[(SelectedHost::Codex, "slow".to_owned())]);
         assert!(slow.next_action.unwrap().starts_with("when codex answers"));
