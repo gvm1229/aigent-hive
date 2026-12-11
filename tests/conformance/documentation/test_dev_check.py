@@ -230,7 +230,32 @@ class DevCheckTest(unittest.TestCase):
         with mock.patch.object(MODULE, "Run", return_value=record) as run:
             MODULE.run(["cargo", "--version"], environment={})
         self.assertEqual(run.call_args.kwargs["paths"], ("target/debug",))
+        self.assertFalse(run.call_args.kwargs["keep_evidence"])
         record.finish.assert_called_once_with(0)
+
+    def test_keep_evidence_flag_forwards_to_run_and_test_lanes(self) -> None:
+        record = mock.Mock()
+        record.execute.return_value = 0
+        with mock.patch.object(MODULE, "Run", return_value=record) as run:
+            MODULE.run(["cargo", "--version"], environment={}, keep_evidence=True)
+        self.assertTrue(run.call_args.kwargs["keep_evidence"])
+
+        commands: list[list[str]] = []
+        keep_flags: list[bool] = []
+        with (
+            mock.patch.object(MODULE, "resolve_tool", return_value=Path("/tools/uv")),
+            mock.patch.object(
+                MODULE,
+                "run",
+                side_effect=lambda command, **options: (
+                    commands.append(list(command)),
+                    keep_flags.append(bool(options.get("keep_evidence"))),
+                ),
+            ),
+        ):
+            MODULE.run_python((), keep_evidence=True)
+        self.assertEqual(commands[0][-2:], ["--all", "--keep-evidence"])
+        self.assertEqual(keep_flags, [True])
 
 
 if __name__ == "__main__":
