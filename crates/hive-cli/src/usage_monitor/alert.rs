@@ -202,8 +202,16 @@ fn headline(reason: &str, stopped: bool, korean: bool, host: Host) -> String {
 
 /// Headline when the host app's desktop control is not connected: Hive could neither check nor
 /// stop work, so it never says it tried to stop (OV170-053 follow-up).
-fn unavailable_headline(korean: bool, host: Host) -> String {
+fn unavailable_headline(korean: bool, host: Host, stop_off: bool) -> String {
     let name = host.name();
+    if stop_off {
+        // OV170-053 fix 3: the user left Codex Desktop stop off; notice only.
+        return if korean {
+            format!("{name} Desktop 작업 중단이 꺼져 있어(알림만) Hive가 {name} 작업을 확인하거나 중단하지 않았습니다.")
+        } else {
+            format!("{name} Desktop stop is off (notice only), so Hive did not check or stop {name} work.")
+        };
+    }
     if korean {
         format!("{name} Desktop 연결이 없어 {name} 작업을 확인하거나 중단하지 못했습니다.")
     } else {
@@ -232,10 +240,27 @@ fn cause(reason: &str, korean: bool) -> &'static str {
 
 /// Without the host app's desktop control Hive can neither check nor stop; never claim a stop.
 fn control_unavailable(notice: &Notice) -> bool {
-    !notice.stop_confirmed && notice.stop_error.as_deref() == Some("desktop-control-unavailable")
+    !notice.stop_confirmed
+        && matches!(
+            notice.stop_error.as_deref(),
+            Some("desktop-control-unavailable" | super::state::DESKTOP_STOP_OFF)
+        )
+}
+
+fn stop_off(notice: &Notice) -> bool {
+    notice.stop_error.as_deref() == Some(super::state::DESKTOP_STOP_OFF)
 }
 
 fn stop_status(notice: &Notice, korean: bool) -> String {
+    if control_unavailable(notice) && stop_off(notice) {
+        let name = notice.host.name();
+        let enable = crate::usage_guard_tools::DESKTOP_STOP_ENABLE;
+        return if korean {
+            format!("{name} Desktop 작업 중단 꺼짐(알림만). {name}에서 작업 상태를 직접 확인해 주세요. 켜기: `{enable}`({})", crate::usage_guard_tools::DESKTOP_STOP_WARNING_KO)
+        } else {
+            format!("{name} Desktop stop is off (notice only). Check {name} manually. Enable: `{enable}` ({})", crate::usage_guard_tools::DESKTOP_STOP_WARNING_EN)
+        };
+    }
     if control_unavailable(notice) {
         let name = notice.host.name();
         return if korean {
@@ -293,7 +318,7 @@ pub(super) fn content(notice: &Notice, korean: bool) -> String {
             "🛑 **Aigent Hive usage guard**".to_owned()
         },
         if control_unavailable(notice) {
-            unavailable_headline(korean, notice.host)
+            unavailable_headline(korean, notice.host, stop_off(notice))
         } else {
             headline(&notice.reason, stopped, korean, notice.host)
         },
@@ -498,7 +523,7 @@ pub(super) fn session_line(notice: &UndeliveredNotice, korean: bool) -> (String,
     let host = Host::from_scope(MONITOR_SCOPE);
     // Same headline as the Discord notice: never claim a stop request that was not sent.
     let what = if notice.control_unavailable && !notice.stop_confirmed {
-        unavailable_headline(korean, host)
+        unavailable_headline(korean, host, false)
     } else {
         headline(&notice.reason, notice.stop_confirmed, korean, host)
     };

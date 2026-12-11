@@ -868,6 +868,7 @@ fn controller_scoped(
     })?;
     let active = initial["app_count"].as_u64().is_none_or(|count| count > 0);
     let desktop = desktop::Desktop::start_scoped(qualification);
+    desktop.set_enabled(preferences::load(root)?.desktop_stop);
     // The first reading of this process only re-baselines (OV170-053 follow-up).
     let mut rebaseline = true;
     let mut fault_notice = None;
@@ -992,7 +993,9 @@ fn record_control(
             s.control_error = Some(reason.into());
         } else if control_connected {
             s.control_error = None;
-        } else if s.control_error.is_none() {
+        } else if s.control_error.is_none()
+            || s.control_error.as_deref() == Some(state::DESKTOP_STOP_OFF)
+        {
             s.control_error = Some("desktop-control-disconnected".into());
         }
         s.control_stopping = packet["control_stopping"] == true;
@@ -1000,9 +1003,10 @@ fn record_control(
             (control_connected && packet["activity_observed"] == true).then(now);
         s.app_alive = active;
         if !control_connected {
+            let reason = s.control_unavailable_reason();
             if let Some(i) = s.incident.as_mut().filter(|i| i.stop_finished_at.is_none()) {
                 i.stop_confirmed = false;
-                i.stop_error = Some("desktop-control-unavailable".into());
+                i.stop_error = Some(reason.into());
             }
         }
         if control_connected {
@@ -1051,6 +1055,20 @@ fn record_sample(
     };
     #[cfg(debug_assertions)]
     let measured = qualification::observation(root.requested_path(), measured);
+    // OV170-053 fix 3: the per-tool guard's Codex reading (app-server `account/rateLimits`).
+    // Its store and any Discord notice run on their own thread, never delaying the heartbeat.
+    if let Some(reading) = measured.snapshots.as_ref().ok().and_then(|snapshots| {
+        crate::usage_guard_tools::reading::from_core_snapshots(
+            "codex",
+            "codex-app-server",
+            snapshots,
+        )
+    }) {
+        let user_root = root.requested_path().to_path_buf();
+        thread::spawn(move || {
+            crate::usage_guard_tools::record_reading_and_notify(&user_root, &reading);
+        });
+    }
     with_state(root, |state| {
         state.query_elapsed_ms = Some(elapsed);
         let result = state.record_query_after_start(measured, now(), rebaseline);
@@ -1106,11 +1124,13 @@ fn dispatch_halt(
     notification: &mut Option<NoticeDelivery>,
 ) -> Result<(), AdapterError> {
     let selected = preferences::load(root)?;
+    // OV170-053 fix 3: codex-ipc is used only while the user keeps Codex Desktop stop on.
+    desktop.set_enabled(selected.desktop_stop);
     if let Some(incident) = incident {
         let Some((incident, should_notify)) = claim_halt(root, &incident.digest, &selected)? else {
             return Ok(());
         };
-        if sent_incident.as_deref() != Some(incident.digest.as_str()) {
+        if selected.desktop_stop && sent_incident.as_deref() != Some(incident.digest.as_str()) {
             desktop.stop_scoped(
                 &incident.digest,
                 Some(
@@ -1624,6 +1644,7 @@ mod tests {
             checks: hive_core::preferences::UsageProtection::from_legacy(true, true, true).midway,
             popup_enabled: true,
             alert: alert::Settings::default(),
+            desktop_stop: true,
         };
         let temporary = tempfile::tempdir().unwrap();
         let root = PinnedTarget::open_usage(temporary.path()).unwrap();
@@ -1675,6 +1696,7 @@ mod tests {
             checks: hive_core::preferences::UsageProtection::from_legacy(true, true, true).midway,
             popup_enabled: false,
             alert: alert::Settings::default(),
+            desktop_stop: true,
         };
         let digest = with_state(&root, |state| {
             state.halt("usage-reset", 100);

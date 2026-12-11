@@ -9,10 +9,10 @@ summary: "호스트 센서 표 하나로 입력 방향·보호 창·지원 버�
 tags: [guard, sensor, usage]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/usage_control.rs#sha256:ecad8e40e1f1d5971e2660bf3b5030b50259b5ca2e19cf35aa4525c859a47953"
-  - "repo:crates/hive-cli/src/usage_control/antigravity.rs#sha256:beb7fc8f70ddd15874b7e8c1303ecd1a669ca2c919ce88d088a646c92aefc0e0"
-  - "repo:crates/hive-cli/src/user_setup/setup_engine/host_windows.rs#sha256:41c24ecb384dbc3102eb8836946b37bf9ad33a463ffdb16abd8170eb591e45c2"
-  - "repo:crates/hive-core/src/preferences.rs#sha256:6ec5ee3711750ed82cd015e412ade49185152bec1831dbcbf077e52f122cce3b"
+  - "repo:crates/hive-cli/src/usage_control.rs#sha256:e440deda9f49a6c0b2b8b037598908ba69ff9af4f17702f9bff5f89e28f19db4"
+  - "repo:crates/hive-cli/src/usage_control/antigravity.rs#sha256:208a00d24264856f10212ff56f2caf3dc67ee8a74e7462f44f50d81098065482"
+  - "repo:crates/hive-cli/src/user_setup/setup_engine/host_windows.rs#sha256:abb4f33fd2f59b37dff1ccb65648442c64049fe381447a54fa3bbc0578048486"
+  - "repo:crates/hive-core/src/preferences.rs#sha256:aabd15cf9067c3993397072cb9ff97d46d7fe60cb7cc9d23dad5d6dcf32c7d34"
 links: [usage-guard-thresholds, usage-sensor-policy]
 reviewed_revision: "git:9c19940d54e90822e384a95b9482071620324e98"
 status: active

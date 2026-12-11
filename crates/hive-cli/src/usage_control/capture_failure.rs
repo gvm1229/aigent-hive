@@ -59,6 +59,7 @@ pub(super) fn reason_code(error: &AdapterError) -> &'static str {
         "user-setup-missing"
     } else if message.contains("not enabled by the global Hive setup")
         || message.contains("Claude-primary")
+        || message.contains("selected host of the global Hive setup")
         || message.contains("does not match the installed project host")
     {
         "host-not-enabled"

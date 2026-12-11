@@ -2993,6 +2993,9 @@ fn validate_config_semantics(config: &UserSetupConfig) -> Result<(), SetupError>
             ));
         }
     }
+    for (tool, limits) in &config.usage_guard.tools {
+        limits.validate(tool.as_str()).map_err(SetupError::Input)?;
+    }
     for (host, windows) in &config.usage_guard.host_windows {
         windows.validate().map_err(SetupError::Input)?;
         // Antigravity reports only provider pools; its one threshold uses the weekly-only shape.
@@ -4398,7 +4401,10 @@ pub(crate) fn set_operational_usage_threshold(
         .usage_guard
         .host_windows
         .keys()
+        .chain(config.usage_guard.tools.keys())
         .map(|host| host.as_str().to_owned())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
         .collect();
     let windows_match = config.usage_guard.host_windows.values().all(|windows| {
         [
@@ -4408,6 +4414,9 @@ pub(crate) fn set_operational_usage_threshold(
         .into_iter()
         .flatten()
         .all(|threshold| threshold == remaining_percent)
+    }) && config.usage_guard.tools.values().all(|limits| {
+        limits.five_hour_remaining_percent == remaining_percent
+            && limits.weekly_remaining_percent == remaining_percent
     });
     if previous == remaining_percent && windows_match {
         return Ok(UsageThresholdUpdate {
@@ -4429,6 +4438,11 @@ pub(crate) fn set_operational_usage_threshold(
         ));
     }
     config.usage_guard.stop_remaining_percent = remaining_percent;
+    // Per-tool floors (OV170-053 fix 3) follow the same global change for both limits.
+    for limits in config.usage_guard.tools.values_mut() {
+        limits.five_hour_remaining_percent = remaining_percent;
+        limits.weekly_remaining_percent = remaining_percent;
+    }
     for windows in config.usage_guard.host_windows.values_mut() {
         for threshold in [
             &mut windows.five_hour_stop_remaining_percent,
@@ -4564,6 +4578,91 @@ pub(crate) fn set_discord_allowed_users(
         publish_changed_user_config(user_root, &root, &prior_bytes, config, "Discord user")?;
     Ok(DiscordUsersUpdate {
         previous,
+        changed_paths,
+    })
+}
+
+/// Result of one `hive usage-guard set` change (OV170-053 fix 3).
+#[derive(Debug)]
+pub(crate) struct ToolGuardUpdate {
+    /// The tool's floors and desktop-stop choice before the change, as the guard read them.
+    pub(crate) previous: hive_core::preferences::ToolUsageLimits,
+    /// The stored values after the change.
+    pub(crate) current: hive_core::preferences::ToolUsageLimits,
+    /// Empty when the same value was already stored.
+    pub(crate) changed_paths: Vec<String>,
+}
+
+/// One change for `hive usage-guard set`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ToolGuardChange {
+    /// Set one limit's floor; `true` is the 5-hour limit, `false` the weekly limit.
+    Threshold { five_hour: bool, percent: u8 },
+    /// Turn the Codex Desktop stop over `codex-ipc` on or off.
+    DesktopStop(bool),
+}
+
+/// Store one tool's floor or the Codex desktop-stop choice under `usage_guard.tools`. Only the
+/// changed tool gets an entry; its other limit keeps the value the guard read before (from
+/// `host_windows` or the single legacy threshold), so nothing is lost. Same publish, reload and
+/// rollback path as the global threshold.
+pub(crate) fn set_tool_guard(
+    user_root: &Path,
+    tool: SelectedHost,
+    change: ToolGuardChange,
+) -> Result<ToolGuardUpdate, String> {
+    if let ToolGuardChange::Threshold { percent, .. } = change {
+        if percent > 99 {
+            return Err("usage floor must be between 0 and 99".to_owned());
+        }
+    }
+    if matches!(change, ToolGuardChange::DesktopStop(_)) && tool != SelectedHost::Codex {
+        return Err("--desktop-stop is available only for --tool codex".to_owned());
+    }
+    let (_canonical_root, root) =
+        super::user_install::open_canonical_user_root_for_setup(user_root)?;
+    let prior_bytes = super::user_install::read_user_setup_file(
+        &root,
+        Path::new(USER_SETUP_RELATIVE),
+        MAX_USER_SETUP_BYTES,
+    )?
+    .ok_or_else(|| {
+        "global Hive setup is required before changing the usage guard; run hive setup --scope user --section usage".to_owned()
+    })?;
+    let mut config = parse_and_validate_installed_config(&prior_bytes)
+        .map_err(|error| error.message().to_owned())?;
+    if !config.selected_hosts.contains(&tool) {
+        return Err(format!(
+            "{} is not a selected host; add it with hive setup --scope user first",
+            tool.as_str()
+        ));
+    }
+    let previous = crate::usage_guard_tools::stored_or_migrated(&config.usage_guard, tool);
+    let mut current = previous;
+    match change {
+        ToolGuardChange::Threshold {
+            five_hour: true,
+            percent,
+        } => current.five_hour_remaining_percent = percent,
+        ToolGuardChange::Threshold {
+            five_hour: false,
+            percent,
+        } => current.weekly_remaining_percent = percent,
+        ToolGuardChange::DesktopStop(on) => current.desktop_stop = on,
+    }
+    if config.usage_guard.tools.get(&tool) == Some(&current) {
+        return Ok(ToolGuardUpdate {
+            previous,
+            current,
+            changed_paths: Vec::new(),
+        });
+    }
+    config.usage_guard.tools.insert(tool, current);
+    let changed_paths =
+        publish_changed_user_config(user_root, &root, &prior_bytes, config, "usage guard")?;
+    Ok(ToolGuardUpdate {
+        previous,
+        current,
         changed_paths,
     })
 }
