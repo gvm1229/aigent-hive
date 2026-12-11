@@ -4990,7 +4990,7 @@ fn render_tree_with_preferences<T: TargetRead + ?Sized>(
     files.insert(
         PathBuf::from(".hive/config/role-seeds.yml"),
         render_yaml_projection(
-            Some("# Initial persistent-role definitions selected during setup."),
+            Some("# Initial persistent-role definitions selected during setup (canonical built-in roster roles: orchestrator, worker, advisor)."),
             "roles",
             &answers.persistent_roles,
         )?,

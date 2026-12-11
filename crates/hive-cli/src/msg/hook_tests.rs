@@ -292,7 +292,7 @@ fn msg_hook_fake_event_binds_role_and_task_and_is_recorded_fast() {
     println!("event-to-record latency: {} ms", elapsed.as_millis());
     assert!(elapsed.as_millis() < 5000, "{elapsed:?}");
     let record = f.record(&outcome);
-    assert_eq!(record["role"], "hive-complex-implementer");
+    assert_eq!(record["role"], "orchestrator");
     assert_eq!(record["task"], "task-7");
     assert_eq!(record["disposition"], "recorded");
     assert_eq!(record["pending"], json!([id]));

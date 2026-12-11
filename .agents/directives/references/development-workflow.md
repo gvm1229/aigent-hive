@@ -87,3 +87,11 @@ Parallel work never loses a document.
 - Start with a lower tier: GPT 6.1 Terra at medium effort (`gpt-6.1-terra`) or GPT 6 Luna at
   light effort (`gpt-6-luna`). Use GPT 6.2 Sol at medium effort (`gpt-6.2-sol`) only when the
   lower tiers cannot solve the task. Astra models are forbidden. Keep Codex token use low.
+
+## Antigravity / Gemini
+
+- Human-interactive Antigravity / Gemini sessions follow the same cost-effective split:
+  - **Orchestrator / Coordinator:** `Gemini 4 Neon (High)` (`gemini-4-neon-high`, effort `high`).
+  - **Workers / Subagents / Monitor:** `Gemini 4 Neon (Medium)` (`gemini-4-neon-medium`, effort `medium`).
+- Antigravity / Gemini stays human-interactive only (never an automated Hive worker under
+  Google's Antigravity terms).

@@ -432,6 +432,12 @@ fn storage_name(category: &str, ko: bool) -> &'static str {
 
 fn role_name(role: &str, ko: bool) -> String {
     let plain = match (role, ko) {
+        ("orchestrator", true) => "오케스트레이터",
+        ("orchestrator", false) => "orchestrator",
+        ("worker", true) => "워커",
+        ("worker", false) => "worker",
+        ("advisor", true) => "조언자",
+        ("advisor", false) => "advisor",
         ("hive-article-writer", true) => "글쓰기",
         ("hive-article-writer", false) => "writing",
         ("hive-complex-implementer", true) => "복잡한 구현",

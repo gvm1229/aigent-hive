@@ -227,7 +227,7 @@ fn msg_prune_archives_finished_messages_and_restores_them_byte_for_byte() {
     let archive_id = applied["data"]["archive_id"].as_str().unwrap().to_owned();
     assert!(!f
         .target
-        .join(mediation::envelope_path("hive-research-specialist", &done))
+        .join(mediation::envelope_path("advisor", &done))
         .exists());
     assert!(!f.target.join(mediation::receipt_path(&done)).exists());
     assert!(!f
@@ -310,10 +310,7 @@ fn msg_prune_restore_refuses_to_replace_changed_files_and_damaged_archives() {
     let digest = preview["data"]["approval_digest"].as_str().unwrap();
     let applied = f.prune(&["apply", "--confirm", digest, "--older-than", "60"], 0);
     let archive_id = applied["data"]["archive_id"].as_str().unwrap().to_owned();
-    let envelope = f.target.join(mediation::envelope_path(
-        "hive-research-specialist",
-        &expired,
-    ));
+    let envelope = f.target.join(mediation::envelope_path("advisor", &expired));
     std::fs::write(&envelope, b"{}\n").unwrap();
     let archived = f.snapshot();
     let refused = f.run(&["prune", "restore", "--archive", &archive_id]);
@@ -322,7 +319,7 @@ fn msg_prune_restore_refuses_to_replace_changed_files_and_damaged_archives() {
     std::fs::remove_file(&envelope).unwrap();
     // A changed archive copy is refused too.
     let copy = f.target.join(format!(
-        "{MEDIATION_ROOT}/archive/{archive_id}/files/inbox/hive-research-specialist/{expired}.body"
+        "{MEDIATION_ROOT}/archive/{archive_id}/files/inbox/advisor/{expired}.body"
     ));
     std::fs::write(&copy, b"tampered").unwrap();
     let damaged = f.run(&["prune", "restore", "--archive", &archive_id]);
