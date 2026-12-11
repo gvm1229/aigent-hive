@@ -35,6 +35,9 @@
   "product_version": "0.17.0",
   "projections": [
     ".agents/skills/adversarial-judge/SKILL.md",
+    ".agents/skills/advisor/SKILL.md",
+    ".agents/skills/advisor/references/adversarial.md",
+    ".agents/skills/advisor/references/evidence.md",
     ".agents/skills/ai-slop-cleaner/SKILL.md",
     ".agents/skills/ai-slop-cleaner/references/code.md",
     ".agents/skills/ai-slop-cleaner/references/design.md",
@@ -183,6 +186,7 @@
   ],
   "skills": [
     "adversarial-judge",
+    "advisor",
     "ai-slop-cleaner",
     "aither",
     "amend-directive",

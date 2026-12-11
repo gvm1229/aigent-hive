@@ -1,6 +1,6 @@
 schema_version: 1
 retired_names:
-  adversarial-judge: judge
+  adversarial-judge: advisor
   answer: quick-answer
   auto-setup-harness: project-setup
   auto-setup-project: project-setup
@@ -10,7 +10,7 @@ retired_names:
   configure: user-setup
   engineer-run: autonomous-workflow
   handoff-role: run
-  hive-judge-package: judge
+  hive-judge-package: advisor
   hive-knowledge-capture: knowledge-capture
   hive-knowledge-maintenance: knowledge-manage
   hive-knowledge-promote: knowledge-manage
@@ -29,7 +29,8 @@ retired_names:
   hive-wiki: knowledge-manage
   import-repository-knowledge: knowledge-capture
   iterative-execution: autonomous-workflow
-  judge-evidence: judge
+  judge: advisor
+  judge-evidence: advisor
   knowledge-import: knowledge-capture
   knowledge-maintain: knowledge-manage
   knowledge-promote: knowledge-manage
@@ -39,7 +40,7 @@ retired_names:
   manage-usage: usage-guard
   manage-wiki: knowledge-manage
   migrate-project: project-transition
-  package-review: judge
+  package-review: advisor
   ralph-loop: autonomous-workflow
   record-knowledge: knowledge-capture
   refine-prompt: prompt-refine
@@ -57,11 +58,11 @@ retired_names:
   update-hive: product-update
   upgrade-project: project-refresh
   verified-workflow: autonomous-workflow
-  verify-package: judge
+  verify-package: advisor
 lifecycle:
   - { retired_name: ralph-loop, introduced_in: 0.9.0, renamed_in: 0.10.0, deprecated_in: 0.10.0, removed_in: 0.10.0, replacement: autonomous-workflow, transition_kind: rename }
   - { retired_name: iterative-execution, introduced_in: 0.9.3, renamed_in: 0.10.0, deprecated_in: 0.10.0, removed_in: 0.10.0, replacement: autonomous-workflow, transition_kind: merge }
-  - { retired_name: package-review, introduced_in: 0.9.0, renamed_in: 0.10.0, deprecated_in: 0.10.0, removed_in: 0.10.0, replacement: judge, transition_kind: rename }
+  - { retired_name: package-review, introduced_in: 0.9.0, renamed_in: 0.10.0, deprecated_in: 0.10.0, removed_in: 0.10.0, replacement: advisor, transition_kind: rename }
   - { retired_name: knowledge-import, introduced_in: 0.9.0, renamed_in: 0.10.0, deprecated_in: 0.10.0, removed_in: 0.10.0, replacement: knowledge-capture, transition_kind: rename }
   - { retired_name: knowledge-maintain, introduced_in: 0.9.0, renamed_in: 0.16.0, deprecated_in: 0.16.0, removed_in: 0.16.0, replacement: knowledge-manage, transition_kind: merge }
   - { retired_name: knowledge-promote, introduced_in: 0.9.0, renamed_in: 0.16.0, deprecated_in: 0.16.0, removed_in: 0.16.0, replacement: knowledge-manage, transition_kind: merge }
@@ -70,7 +71,8 @@ lifecycle:
   - { retired_name: run-checkpoint, introduced_in: 0.9.0, renamed_in: 0.16.0, deprecated_in: 0.16.0, removed_in: 0.16.0, replacement: run, transition_kind: merge }
   - { retired_name: run-handoff, introduced_in: 0.9.0, renamed_in: 0.16.0, deprecated_in: 0.16.0, removed_in: 0.16.0, replacement: run, transition_kind: merge }
   - { retired_name: run-resume, introduced_in: 0.9.0, renamed_in: 0.16.0, deprecated_in: 0.16.0, removed_in: 0.16.0, replacement: run, transition_kind: merge }
-  - { retired_name: adversarial-judge, introduced_in: 0.10.0, renamed_in: 0.16.0, deprecated_in: 0.16.0, removed_in: 0.16.0, replacement: judge, transition_kind: merge }
-  - { retired_name: judge-evidence, introduced_in: 0.10.0, renamed_in: 0.16.0, deprecated_in: 0.16.0, removed_in: 0.16.0, replacement: judge, transition_kind: merge }
+  - { retired_name: adversarial-judge, introduced_in: 0.10.0, renamed_in: 0.16.0, deprecated_in: 0.16.0, removed_in: 0.16.0, replacement: advisor, transition_kind: merge }
+  - { retired_name: judge-evidence, introduced_in: 0.10.0, renamed_in: 0.16.0, deprecated_in: 0.16.0, removed_in: 0.16.0, replacement: advisor, transition_kind: merge }
   - { retired_name: verified-workflow, introduced_in: 0.10.0, renamed_in: 0.17.0, deprecated_in: 0.17.0, removed_in: 0.17.0, replacement: autonomous-workflow, transition_kind: rename }
   - { retired_name: code-polish, introduced_in: 0.9.0, renamed_in: 0.17.0, deprecated_in: 0.17.0, removed_in: 0.17.0, replacement: ai-slop-cleaner, transition_kind: rename }
+  - { retired_name: judge, introduced_in: 0.16.0, renamed_in: 0.17.0, deprecated_in: 0.17.0, removed_in: 0.17.0, replacement: advisor, transition_kind: rename }

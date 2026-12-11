@@ -62,7 +62,7 @@ class HostReferenceTests(Phase1CliTestCase):
         report = dict(provider='codex', version='0.167.2', version_output='codex-cli 0.167.2',
                       help_output='--model -o, --output-last-message --sandbox --skip-git-repo-check --ephemeral -C, --cd',
                       login_status_output='Logged in using ChatGPT',
-                      models={'gpt-5.6-luna': ['max']},
+                      models={'gpt-6-luna': ['low']},
                       project_hook_events=['Stop', 'UserPromptSubmit'])
         capability = root / 'capabilities.json'
         capability.write_text(json.dumps(report), encoding='utf-8')

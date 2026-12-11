@@ -79,6 +79,10 @@
       "text": "- A collision, malformed manifest, ambiguous liveness result, or failed stale recovery is a stop condition for automated writes. Report the exact conflicting manifest and ask the user to resolve it; do not delete or overwrite foreign runtime state."
     },
     {
+      "path": "harness/skills/advisor/SKILL.md",
+      "text": "- The task agent, requester, and any prior Judge result never become Judge context or approval authority. Findings are diagnostic; completion authority stays with the authenticated quorum."
+    },
+    {
       "path": "harness/skills/ai-slop-cleaner/SKILL.md",
       "text": "confirmation as an approval step: prepare the plan, keep working on other tasks, and put the"
     },
@@ -156,7 +160,7 @@
     },
     {
       "path": "harness/skills/athena/SKILL.md",
-      "text": "2. Open only the relevant owned Skill: [autonomous-workflow](../autonomous-workflow/SKILL.md), [multi-goal](../multi-goal/SKILL.md), [judge](../judge/SKILL.md), [run](../run/SKILL.md). Follow its procedure; this entry grants no additional authority."
+      "text": "2. Open only the relevant owned Skill: [autonomous-workflow](../autonomous-workflow/SKILL.md), [multi-goal](../multi-goal/SKILL.md), [advisor](../advisor/SKILL.md), [run](../run/SKILL.md). Follow its procedure; this entry grants no additional authority."
     },
     {
       "path": "harness/skills/autonomous-workflow/SKILL.md",
@@ -249,14 +253,6 @@
     {
       "path": "harness/skills/hephaistos/SKILL.md",
       "text": "2. Open only the relevant owned Skill: [ai-slop-cleaner](../ai-slop-cleaner/SKILL.md), [custom-subagent-create](../custom-subagent-create/SKILL.md), [ship](../ship/SKILL.md). Follow its procedure; this entry grants no additional authority."
-    },
-    {
-      "path": "harness/skills/judge/SKILL.md",
-      "text": "- The task agent, requester, and any prior Judge result never become Judge context or approval"
-    },
-    {
-      "path": "harness/skills/judge/SKILL.md",
-      "text": "authority. Findings are diagnostic; completion authority stays with the authenticated quorum."
     },
     {
       "path": "harness/skills/knowledge-capture/SKILL.md",

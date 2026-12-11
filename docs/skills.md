@@ -40,7 +40,7 @@
 | `project-transition` | 구조·major version이 다른 프로젝트 이관 | Project의 다음 major 형식 이관 |
 | `product-update` | 설치된 Aigent Hive 자체 갱신 | Aigent Hive 최신 stable update |
 | `project-refresh` | 사용자 수정을 보존하는 project Hive 파일 갱신 | Project의 current Hive format refresh |
-| `judge` | 제한된 clean-context 독립 Judge 요청 준비, package 출처·무결성·서명 증거 확인 | 명시적 반례 검토, release candidate의 독립 review 준비 확인 |
+| `advisor` | Claude·Codex·Antigravity 공통 읽기 전용 아키텍처·코드베이스 조언, 독립 Judge 요청 준비 및 증거 확인 | 설계·위험 검토, 파일 수정 없는 코드베이스 조언, 명시적 독립 review 확인 |
 | `athena` | 작업 계획과 완료 기준을 구현 전에 저장하고 결과를 별도로 검토 | 아테나 호출 |
 | `artemis` | 코드 변경 없이 자료를 조사하고 문제 원인을 진단 | 아르테미스 호출 |
 | `hephaistos` | 저장한 계획을 구현하고 결과 코드를 정리 | 헤파이스토스 호출 |
@@ -124,8 +124,9 @@
 | `run-checkpoint` | `run` | 저장 `references/checkpoint.md` |
 | `run-handoff` | `run` | 인계 `references/handoff.md` |
 | `run-resume` | `run` | 재개 `references/resume.md` |
-| `adversarial-judge` | `judge` | 반대 검토 `references/adversarial.md` |
-| `judge-evidence` | `judge` | 증거 검증 `references/evidence.md` |
+| `judge` | `advisor` | 기본 조언 `SKILL.md` / 반대 검토 `references/adversarial.md` |
+| `adversarial-judge` | `advisor` | 반대 검토 `references/adversarial.md` |
+| `judge-evidence` | `advisor` | 증거 검증 `references/evidence.md` |
 
 - 기준: 같은 대상·권한 단위로 묶음. 읽기 전용 조회, 새 지식 기록, 기존 지식 관리를 분리
 - 옛 이름 호출: 새 Skill 설명과 본문의 옛 이름 안내, 새 이름과 위치 한 번 안내 뒤 계속

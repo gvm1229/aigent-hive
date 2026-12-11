@@ -8,7 +8,7 @@
 
 | 정본 | 맡는 일 | CLI 명령 | Skill |
 | --- | --- | --- | --- |
-| athena | 계획·검증 | `roster`, `judge`, `report`, `release`, `discord` | `athena`, `autonomous-workflow`, `multi-goal`, `judge`, `run` |
+| athena | 계획·검증 | `roster`, `judge`, `report`, `release`, `discord` | `athena`, `autonomous-workflow`, `multi-goal`, `advisor`, `run` |
 | artemis | 조사·진단 | `doctor`, `check-target`, `route` | `artemis`, `research-best-practices`, `quick-answer` |
 | hephaistos | 구현 | `role`, `agent`, `run`, `loop` | `hephaistos`, `ai-slop-cleaner`, `custom-subagent-create`, `ship` |
 | apollon | 지식 | `knowledge`, `source-wiki`, `index` | `apollon`, `knowledge-capture`, `knowledge-recall`, `knowledge-manage` |

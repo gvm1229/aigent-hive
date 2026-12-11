@@ -1986,7 +1986,7 @@ mod tests {
             "host": "codex",
             "role_id": profile.role_id,
             "scope": "project",
-            "model": "gpt-5.6-terra",
+            "model": "gpt-6.1-terra",
             "effort": "max",
             "definition_digest": profile.definition_digest,
             "host_capability_digest": format!("sha256:{}", "a".repeat(64)),
@@ -2004,7 +2004,7 @@ mod tests {
             receipt: receipt_path.clone(),
         })
         .expect("attest");
-        assert_eq!(result.data.expect("data")["model"], "gpt-5.6-terra");
+        assert_eq!(result.data.expect("data")["model"], "gpt-6.1-terra");
 
         let mut fallback = receipt;
         fallback["model"] = json!("gpt-5.6-luna");

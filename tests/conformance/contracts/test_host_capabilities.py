@@ -33,7 +33,7 @@ CURRENT_REQUIRED = {
         "including a 0.8.x OMX/OMC owner",
         "host_capability_unsupported",
     ),
-    "harness/skills/judge/references/evidence.md": (
+    "harness/skills/advisor/references/evidence.md": (
         "New judging uses the host-native owner",
         "preserved existing external compatibility owner",
         "legacy 0.8.x owner",

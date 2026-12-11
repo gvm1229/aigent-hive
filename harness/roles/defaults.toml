@@ -7,65 +7,49 @@ provider = "codex"
 [providers.codex]
 minimum_version = "0.167.2"
 
-[providers.codex.roles.hive-article-writer]
-model = "gpt-5.6-sol"
-effort = "high"
+[providers.codex.roles.orchestrator]
+model = "gpt-6.1-terra"
+effort = "medium"
 
-[providers.codex.roles.hive-complex-implementer]
-model = "gpt-5.6-terra"
-effort = "max"
+[providers.codex.roles.worker]
+model = "gpt-6-luna"
+effort = "low"
 
-[providers.codex.roles.hive-design-specialist]
-model = "gpt-5.6-sol"
-effort = "max"
-
-[providers.codex.roles.hive-independent-judge]
-model = "gpt-5.6-sol"
-effort = "high"
-
-[providers.codex.roles.hive-research-specialist]
-model = "gpt-5.6-terra"
-effort = "high"
-
-[providers.codex.roles.hive-routine-implementer]
-model = "gpt-5.6-luna"
-effort = "max"
+[providers.codex.roles.advisor]
+model = "gpt-6.2-sol"
+effort = "medium"
 
 [providers.claude]
 minimum_version = "2.1.163"
 
-[providers.claude.roles.hive-article-writer]
-model = "claude-sonnet-5"
+[providers.claude.roles.orchestrator]
+model = "claude-sonnet-5-5"
 effort = "high"
 
-[providers.claude.roles.hive-complex-implementer]
-model = "claude-opus-4-8"
-effort = "max"
+[providers.claude.roles.worker]
+model = "claude-sonnet-5-5"
+effort = "medium"
 
-[providers.claude.roles.hive-design-specialist]
-model = "claude-opus-4-8"
-effort = "max"
+[providers.claude.roles.advisor]
+model = "claude-opus-5-5"
+effort = "medium"
 
-[providers.claude.roles.hive-independent-judge]
-model = "claude-opus-4-8"
-effort = "max"
+[providers.antigravity]
 
-[providers.claude.roles.hive-research-specialist]
-model = "claude-sonnet-5"
+[providers.antigravity.roles.orchestrator]
+model = "gemini-4-neon-high"
 effort = "high"
 
-[providers.claude.roles.hive-routine-implementer]
-model = "claude-sonnet-5"
+[providers.antigravity.roles.worker]
+model = "gemini-4-neon-medium"
+effort = "medium"
+
+[providers.antigravity.roles.advisor]
+model = "gemini-4-neon-high"
 effort = "high"
 
-[roles.hive-article-writer]
+[roles.orchestrator]
 
-[roles.hive-complex-implementer]
+[roles.worker]
 
-[roles.hive-design-specialist]
-
-[roles.hive-independent-judge]
-
-[roles.hive-research-specialist]
-
-[roles.hive-routine-implementer]
+[roles.advisor]

@@ -1261,7 +1261,7 @@ mod tests {
             [
                 "run-checkpoint -> run",
                 "run-resume -> run",
-                "judge-evidence -> judge",
+                "judge-evidence -> advisor",
                 "gone-skill (dropped: removed, with no replacement in the rename table)",
             ]
         );
