@@ -11,7 +11,7 @@ aliases: ["Project setup"]
 sources:
   - "repo:crates/hive-render/src/lib.rs#sha256:bb66c57a5b60f48373010caefa9832a2c629e126ae46b2616c5529393e096000"
   - "repo:docs/decisions/ADR-0009-user-plugin-project-knowledge-boundary.md#sha256:68d3ff4ada0f4f64af24a1f11b881c51ae650de438af02c7bf0b84a459c5cc0f"
-  - "repo:docs/research/overhaul/OV151-007.md#sha256:69efaab07a728c908284c141ffa519f5fcf2b313a8cb0ec23d486e4bc489ff55"
+  - "repo:docs/research/overhaul/OV151-007.md#sha256:a1c37552749a42dc7e48ec0e2ae329af4e3c184a1340f2f5f6a72f240a2b9776"
 links: [global-onboarding, shared-index]
 reviewed_revision: "git:43a894eb75b9fb5bd6327d47d97ce3665fa7a6e3"
 status: active

@@ -12,8 +12,8 @@ sources:
   - "repo:crates/hive-core/src/preferences.rs#sha256:6ec5ee3711750ed82cd015e412ade49185152bec1831dbcbf077e52f122cce3b"
   - "repo:docs/decisions/interactive-cli-0.14.0.md#sha256:40e381b151d7da2535c5c2c0a956202e26edb23567a081f4782b6c420939baf7"
   - "repo:docs/plans/0.14.0-implementation.md#sha256:6156945bf5ddefbe7269030560097b261f3324ee77ae54b36df1940c80fb2160"
-  - "repo:docs/research/cli-usage-settings-0.14.0.md#sha256:135a213351bf10e7d4ac861da0a2ead5af4e881fd375cf81a8a9fe1c1401d07e"
-  - "repo:docs/research/cli-user-settings-0.14.0.md#sha256:029f15d8f36dbc94ad6e63444e3ba8ad22ae8ef1566a0f2a6080d77bb110f636"
+  - "repo:docs/research/cli-usage-settings-0.14.0.md#sha256:034834557a9dbd3d17cefec428610f01d8ee6b506510faa8ef2c03de2ca71cea"
+  - "repo:docs/research/cli-user-settings-0.14.0.md#sha256:d801dafa224423f79b3352a6361e51eae439b5510b7c7f1c1cbd835d2cad3f6f"
   - "repo:docs/research/interactive-cli-0.14.0.md#sha256:ffd6dd3695c3ef9128e006d2191d93460fa177856b2c90c6621ce3c7ddc4297a"
 links: [usage-guard-stop-layers]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"

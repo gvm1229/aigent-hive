@@ -138,7 +138,7 @@ hive usage session --target <hive-target> --host <active-host> --session-id <cur
 - 새 허가 기록 형식 2와 기존 형식 1 판독 지원. 이미 발급한 같은 작업의 허가 재발급 금지
 - 초기화 차단 뒤 정확한 중단 지문의 명시적 확인과 새 측정 필수. 실행 중 모델 중단·15초 감시는 이 명령의 보장 범위 밖
 
-Windows Codex에서 [명령·사용량 검사](../../tests/results/runs/20260919T082740-2745afbd4d3d.md)
+Windows Codex에서 명령·사용량 검사(`20260919T082740-2745afbd4d3d`, Git 이력)
 66개 통과, POSIX 전용 4개 제외. [CLI 단위 시험](../../tests/results/runs/20260919T083543-4aa35fb79366.md)
 462개 통과, 별도 실행 환경 1개 제외. 합성 입력의 명령 결과와 상태 보존 증거이며 실제 호스트 실행·다른 운영체제 증명 제외.
 

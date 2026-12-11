@@ -6,11 +6,11 @@
 - 공개 목표0.13.0. 기존 RST121 ID·0.12.1-dev 실측 원문·이 파일 경로는 검증 연속성을 위해 보존
 
 - [x] [RST121-001] 공유 관측·15초 조회·60초 관측 공백 중단
-  - state: complete; evidence: repo:docs/research/session-stop-0.12.1.md#sha256:50b5ba7baa1b9c2ed7bf96669115860655bb2fe0b7b5d7df7ac5fa628c650437
+  - state: complete; evidence: repo:docs/research/session-stop-0.12.1.md#sha256:a83c10e682047b37e2bf81c9eaa5a333f152fea87033b865ffb5a3cfd834ad31
 - [x] [RST121-002] Windows 앱 유지·세션별 한 차례 중단·원인 안내·직접 재개
   - state: complete; evidence: repo:docs/research/usage-stop-notice-0.12.1.md#sha256:58148052d858dec443c5d8231c0ad91c7748dfd8e54e2a5b5939e6fc5790cffd
 - [x] [RST121-003] 행동 회귀·Windows 수용 근거·설치·상시 관측
-  - state: complete; evidence: repo:docs/research/session-stop-installation-0.12.1.md#sha256:be40010560ba6958e4871ccfee9bfd5f8b997f1b53ee2dac9c77d71345c875c2
+  - state: complete; evidence: repo:docs/research/session-stop-installation-0.12.1.md#sha256:325899a2baa488fb3677c4b90416d7ea620257876bb55d08eb946b8d06be79cb
 
 ## 최종 사용자 계약
 
