@@ -1,7 +1,8 @@
 //! Sanitized subscription quota callbacks. No model or provider calls.
 use super::{
-    bind_session, portable_relative_path, read_installed_config, ActionResult, AdapterError,
-    CaptureArguments, Evidence, ParsedBinding, PinnedTarget, SessionBinding, MAX_CAPTURE_BYTES,
+    bind_runtime_session, bind_session, portable_relative_path, read_effective_config,
+    read_installed_config, ActionResult, AdapterError, CaptureArguments, Evidence, ParsedBinding,
+    PinnedTarget, SessionBinding, CONFIG_PATH, MAX_CAPTURE_BYTES, MAX_CONFIG_BYTES,
     MAX_CONTROL_BYTES,
 };
 use crate::usage::{self, NormalizedSnapshot, NormalizedWindow, SensorError};
@@ -10,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::io::{self, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MIN_VERSION: (u64, u64, u64) = (1, 1, 18);
@@ -158,18 +159,37 @@ fn path(session_digest: &str) -> Result<PathBuf, AdapterError> {
     )))
 }
 
+fn capture_path_for(binding: &SessionBinding) -> Result<PathBuf, AdapterError> {
+    let relative = path(&binding.session_digest)?;
+    Ok(match binding.runtime_scope.as_deref() {
+        Some(scope) => Path::new(".hive/runtime/usage-guard/targets")
+            .join(scope.strip_prefix("sha256:").unwrap_or(scope))
+            .join("antigravity")
+            .join(relative.file_name().expect("capture file name")),
+        None => relative,
+    })
+}
+
 pub(super) fn capture(arguments: &CaptureArguments) -> Result<ActionResult, AdapterError> {
     let mut bytes = Vec::new();
     io::stdin()
         .take((MAX_CAPTURE_BYTES + 1) as u64)
         .read_to_end(&mut bytes)
         .map_err(|_| AdapterError::Input("cannot read Antigravity status input".to_owned()))?;
+    capture_bytes(arguments, arguments.user_root.as_deref(), &bytes)
+}
+
+pub(super) fn capture_bytes(
+    arguments: &CaptureArguments,
+    user_root: Option<&Path>,
+    bytes: &[u8],
+) -> Result<ActionResult, AdapterError> {
     if bytes.len() > MAX_CAPTURE_BYTES {
         return Err(AdapterError::Input(
             "Antigravity input exceeds 1 MiB".to_owned(),
         ));
     }
-    let value = usage::parse_strict_native_json(&bytes)
+    let value = usage::parse_strict_native_json(bytes)
         .map_err(|_| AdapterError::Input("malformed Antigravity status input".to_owned()))?;
     if is_startup_callback(&value) {
         return Ok(startup_skipped());
@@ -203,23 +223,71 @@ pub(super) fn capture(arguments: &CaptureArguments) -> Result<ActionResult, Adap
             .clone()
             .ok_or_else(|| AdapterError::Input("capture target is absent".to_owned()))?
     };
-    let target = PinnedTarget::open(&target_path)?;
-    if read_installed_config(&target)?.primary_host != "antigravity" {
-        return Err(AdapterError::Safety(
-            "Antigravity capture requires an Antigravity-primary harness".to_owned(),
-        ));
-    }
+    let inspected = PinnedTarget::open_usage(&target_path)?;
+    let source_workspace = inspected
+        .read_optional(Path::new("hive-source.json"), 4096)?
+        .is_some();
+    let configured = inspected
+        .read_optional(Path::new(CONFIG_PATH), MAX_CONFIG_BYTES)?
+        .is_some();
+    let (runtime, global_runtime) = if source_workspace {
+        let user_root = user_root.ok_or_else(|| {
+            AdapterError::Safety(
+                "Hive source usage capture requires the authenticated --user-root".to_owned(),
+            )
+        })?;
+        let config = read_effective_config(&inspected, Some(user_root), Some("antigravity"))?;
+        if !config.target_class.uses_global_runtime() {
+            return Err(AdapterError::Safety(
+                "Hive source usage capture requires the global runtime".to_owned(),
+            ));
+        }
+        (PinnedTarget::open(user_root)?, true)
+    } else if configured {
+        let target = PinnedTarget::open(&target_path)?;
+        if read_installed_config(&target)?.primary_host != "antigravity" {
+            return Err(AdapterError::Safety(
+                "Antigravity capture requires an Antigravity-primary harness".to_owned(),
+            ));
+        }
+        (target, false)
+    } else {
+        // A globally wired status line also runs in ordinary folders; they have no usage controls.
+        return Ok(ActionResult {
+            schema_version: 1,
+            action: "CaptureUsage",
+            status: "success",
+            exit_code: 0,
+            code: "hive.usage-capture-not-configured",
+            message: "the status-line folder is not a Hive project; nothing was recorded"
+                .to_owned(),
+            changed_paths: Vec::new(),
+            evidence: Vec::new(),
+            next_action: None,
+            data: Some(json!({"host_scope": "antigravity", "raw_input_persisted": false})),
+        });
+    };
     let time = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| AdapterError::Input("invalid capture clock".to_owned()))?;
     let captured = normalize(&input, time.as_secs(), time.as_millis())
         .map_err(|error| AdapterError::Input(format!("Antigravity capture rejected: {error}")))?;
-    let relative = path(&captured.session_digest)?;
-    keep_seen_pools(&target, &relative, &input)?;
+    let binding = bind_runtime_session(
+        &ParsedBinding {
+            session_id: input.conversation_id.clone(),
+            process_id: 1,
+        },
+        "antigravity",
+        &inspected,
+        global_runtime,
+        Some(&runtime),
+    )?;
+    let relative = capture_path_for(&binding)?;
+    keep_seen_pools(&runtime, &relative, &input)?;
     let desired = serde_json::to_vec(&captured)
         .map_err(|_| AdapterError::Internal("cannot encode capture".to_owned()))?;
     let changed = super::publish_capture::<Capture>(
-        &target,
+        &runtime,
         &relative,
         &desired,
         captured.received_at_millis,
@@ -246,9 +314,13 @@ pub(super) fn capture(arguments: &CaptureArguments) -> Result<ActionResult, Adap
             digest: sha256_digest(&desired),
         }],
         next_action: None,
-        data: Some(
-            json!({"host_scope":"antigravity","quota_pools":captured.pools.keys().collect::<Vec<_>>(),"raw_input_persisted":false,"periodic_observation_verified":false}),
-        ),
+        data: Some(json!({
+            "host_scope": "antigravity",
+            "quota_pools": captured.pools.keys().collect::<Vec<_>>(),
+            "runtime": if global_runtime { "user-root" } else { "project" },
+            "raw_input_persisted": false,
+            "periodic_observation_verified": false,
+        })),
     })
 }
 
@@ -374,7 +446,7 @@ pub(super) fn read(
     account: Option<&str>,
     sampled_at: SystemTime,
 ) -> Result<NormalizedSnapshot, SensorError> {
-    let relative = path(&binding.session_digest).map_err(|_| SensorError::FilesystemSafety)?;
+    let relative = capture_path_for(binding).map_err(|_| SensorError::FilesystemSafety)?;
     let bytes = target
         .read_optional(&relative, MAX_CONTROL_BYTES)
         .map_err(|_| SensorError::FilesystemSafety)?

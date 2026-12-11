@@ -140,12 +140,16 @@ pub(crate) fn write(
 }
 
 /// Owners that edit host settings, each with the record file an earlier test package used.
-const OWNERS: [(&str, &str); 2] = [
+const OWNERS: [(&str, &str); 3] = [
     (
         "claude-browser-deny",
         ".hive/state/claude-browser-deny.json",
     ),
     ("claude-statusline", ".hive/state/claude-statusline.json"),
+    (
+        "antigravity-statusline",
+        ".hive/state/antigravity-statusline.json",
+    ),
 ];
 
 /// What `hive uninstall` reverts: each owner that still has a record, with the record's
@@ -187,6 +191,9 @@ pub(crate) fn revert_for_uninstall(user_root: &Path, owners: &[String]) -> Value
         }
         let outcome = match owner {
             "claude-browser-deny" => super::claude_browser_deny::revert_for_uninstall(user_root),
+            "antigravity-statusline" => {
+                super::antigravity_statusline::revert_for_uninstall(user_root)
+            }
             _ => super::claude_statusline::revert_for_uninstall(user_root),
         };
         match outcome {

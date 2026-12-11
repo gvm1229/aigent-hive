@@ -29,10 +29,12 @@ const HOST_FILES: &[&str] = &[
     ".codex/AGENTS.md",
     ".codex/AGENTS.override.md",
     ".gemini/GEMINI.md",
+    ".gemini/antigravity-cli/settings.json",
 ];
 const HIVE_FILES: &[&str] = &[
     ".hive/roster.toml",
     ".hive/state/claude-statusline.json",
+    ".hive/state/antigravity-statusline.json",
     ".hive/state/claude-browser-deny.json",
     ".hive/state/host-settings.json",
     ".hive/runtime/usage-monitor/config.json",

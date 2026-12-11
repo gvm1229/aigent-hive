@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub(crate) mod antigravity_statusline;
 pub(crate) mod claude_browser_deny;
 pub(crate) mod claude_statusline;
 pub(crate) mod host_settings_ledger;
@@ -789,6 +790,9 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     }
     if claude_statusline::handles(arguments) {
         return claude_statusline::run(arguments);
+    }
+    if antigravity_statusline::handles(arguments) {
+        return antigravity_statusline::run(arguments);
     }
     if setup_engine::handles(arguments) {
         return setup_engine::run(arguments, summary);

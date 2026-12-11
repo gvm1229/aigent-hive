@@ -497,7 +497,7 @@ pub(crate) fn offer(root: &Path, result: &mut ActionResult) {
 }
 
 /// Replace, insert or remove only the top-level `statusLine` member of a JSON object text.
-fn splice_status_line(text: &str, value: Option<&Value>) -> Result<String, String> {
+pub(super) fn splice_status_line(text: &str, value: Option<&Value>) -> Result<String, String> {
     let members = top_level_members(text)?;
     let rendered = value
         .map(|value| {

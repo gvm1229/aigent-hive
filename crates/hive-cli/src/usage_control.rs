@@ -42,7 +42,7 @@ USAGE:
     hive usage threshold --user-root <user-root> --host <codex|claude|antigravity> --window <five-hour|weekly|all> (--stop-used-percent <1..100>|--stop-remaining-percent <0..99>) [--confirm] [--output json]
     hive usage session --target <dir> --session-id <id> --process-id <positive-u32> [--host codex|claude|antigravity] [--user-root <dir>] --action enable|disable|toggle|enable-reset-guard|disable-reset-guard|enable-zero-quota-guard|disable-zero-quota-guard [--confirm-session-disable] [--confirm-reset-guard-disable] [--confirm-zero-quota-guard-disable] [--output json]
     hive usage capture --host claude|antigravity (--target <dir>|--target-from-stdin) --stdin-json [--user-root <dir>] [--output json]
-    hive usage statusline --host claude [--user-root <dir>]
+    hive usage statusline --host claude|antigravity [--user-root <dir>]
     hive usage summarize-tokens --request <normalized-events.json> [--output json]
 ";
 
@@ -848,13 +848,14 @@ fn capture_and_settle(
     outcome
 }
 
-/// Claude Code status-line command (OV160-013 U4). It records the usage capture and never breaks
-/// the host display: no diagnostics, exit 0, and with `--pass-through` the unchanged input goes
-/// to stdout for a chained status-line command.
+/// Host status-line command (OV160-013 U4; Antigravity CLI support in 0.17.0). It records the
+/// usage capture and never breaks the host display: no diagnostics, exit 0, and with
+/// `--pass-through` the unchanged input goes to stdout for a chained status-line command.
 fn statusline(arguments: &[String]) -> ExitCode {
     let mut pass_through = false;
     let mut user_root = None;
-    let mut valid = false;
+    let mut host: Option<&str> = None;
+    let mut valid = true;
     let mut index = 0;
     while index < arguments.len() {
         match (arguments[index].as_str(), arguments.get(index + 1)) {
@@ -862,8 +863,8 @@ fn statusline(arguments: &[String]) -> ExitCode {
                 pass_through = true;
                 index += 1;
             }
-            ("--host", Some(host)) => {
-                valid = host == "claude";
+            ("--host", Some(value)) if matches!(value.as_str(), "claude" | "antigravity") => {
+                host = Some(value.as_str());
                 index += 2;
             }
             ("--user-root", Some(root)) => {
@@ -885,9 +886,9 @@ fn statusline(arguments: &[String]) -> ExitCode {
         let _ = io::Write::write_all(&mut stdout, &input);
         let _ = io::Write::flush(&mut stdout);
     }
-    if valid && read.is_ok() {
+    if let (true, Some(host), Ok(_)) = (valid, host, read) {
         let arguments = CaptureArguments {
-            host: "claude".to_owned(),
+            host: host.to_owned(),
             target: None,
             target_from_stdin: true,
             user_root,
@@ -896,7 +897,11 @@ fn statusline(arguments: &[String]) -> ExitCode {
             .user_root
             .clone()
             .or_else(|| crate::user_install::resolve_user_root_path().ok());
-        let _ = capture_and_settle(&arguments, user_root.as_deref(), &input);
+        if host == "antigravity" {
+            let _ = antigravity::capture_bytes(&arguments, user_root.as_deref(), &input);
+        } else {
+            let _ = capture_and_settle(&arguments, user_root.as_deref(), &input);
+        }
     }
     ExitCode::SUCCESS
 }
@@ -2592,7 +2597,7 @@ fn observe_usage(
 }
 
 /// Windows to name when a measurement is missing: the stated one, every guarded window, or
-/// for a legacy policy either cadence window.
+/// the host's default quota window(s) for a legacy policy.
 fn missing_window_labels(
     config: &InstalledUsageConfig,
     window: Option<UsageWindow>,
@@ -2603,6 +2608,7 @@ fn missing_window_labels(
             .iter()
             .map(|entry| window_label(entry.window()))
             .collect(),
+        (None, None) if config.primary_host == "antigravity" => vec!["provider"],
         (None, None) => vec!["session", "weekly"],
     }
 }
@@ -2613,8 +2619,15 @@ fn missing_measurement_next_action(config: &InstalledUsageConfig, windows: &[&st
     let capture = match host {
         "claude" => "connect the Claude Code status line with `hive setup --scope user --section usage --claude-statusline preview`, then apply it with the shown approval digest; the first measurement arrives after the next Claude response",
         "codex" => "make the Codex native usage reading available (`hive usage probe-native --host codex`)",
+        "antigravity" => "connect the Antigravity CLI status line with `hive setup --scope user --section usage --antigravity-statusline preview`, then apply it with the shown approval digest; the first measurement arrives after the next Antigravity CLI response (Antigravity IDE desktop sessions do not run CLI statusLine callbacks)",
         _ => "enable the host usage capture for this session",
     };
+    if host == "antigravity" {
+        return format!(
+            "no measurement for guarded usage window(s): {}. Work continues with a warning. To measure usage: {capture}",
+            windows.join(", ")
+        );
+    }
     format!(
         "no measurement for guarded usage window(s): {}. Work continues with a warning. To measure usage: {capture}; or review consented fallback `hive usage fallback-install --host {host} --dry-run --output json`",
         windows.join(", ")
@@ -6513,6 +6526,77 @@ usage_guard:
             .path()
             .join(".hive/runtime/usage-guard/claude/capture-failure.json")
             .exists());
+    }
+
+    #[test]
+    fn antigravity_source_workspace_capture_and_missing_warning_use_provider_window_without_fallback(
+    ) {
+        let user = claude_user_root();
+        let config_path = user.path().join(".hive/config/user-setup.yml");
+        let mut global: Value = serde_yaml::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+        global["selected_hosts"] = json!(["antigravity"]);
+        fs::write(&config_path, serde_yaml::to_string(&global).unwrap()).unwrap();
+        let source = temporary_target();
+        fs::write(source.path().join("hive-source.json"), b"{}\n").unwrap();
+        let mut args = source_enforce(source.path(), user.path(), "agy-session-1");
+        args.host = Some("antigravity".to_owned());
+        let missing = enforce(&args).unwrap();
+        assert_eq!(missing.exit_code, 0);
+        assert_eq!(missing.code, "hive.usage-observation-warning");
+        let data = missing.data.as_ref().unwrap();
+        assert_eq!(data["missing_windows"], json!(["provider"]));
+        assert_eq!(
+            data["fix_command"],
+            "hive setup --scope user --section usage --antigravity-statusline preview"
+        );
+        assert!(missing
+            .next_action
+            .as_deref()
+            .is_some_and(|action| action.contains("--antigravity-statusline preview")
+                && !action.contains("fallback-install")));
+
+        // Capture a valid Antigravity statusLine callback for the Hive source workspace.
+        let payload = serde_json::to_vec(&json!({
+            "conversation_id": "agy-session-1",
+            "version": "1.5.21",
+            "email": "user@example.invalid",
+            "workspace": { "project_dir": source.path().to_string_lossy() },
+            "quota": {
+                "gemini-weekly": { "remaining_fraction": 0.8, "reset_time": "2030-01-01T00:00:00Z" }
+            }
+        }))
+        .unwrap();
+        let capture_args = CaptureArguments {
+            host: "antigravity".to_owned(),
+            target: None,
+            target_from_stdin: true,
+            user_root: Some(user.path().to_path_buf()),
+        };
+        let recorded =
+            super::antigravity::capture_bytes(&capture_args, Some(user.path()), &payload).unwrap();
+        assert_eq!(recorded.code, "hive.usage-capture-recorded");
+        assert!(recorded.changed_paths[0].starts_with(".hive/runtime/usage-guard/targets/"));
+        let allowed = enforce(&args).unwrap();
+        assert_eq!(allowed.exit_code, 0);
+        assert_eq!(allowed.code, "hive.usage-allowed");
+
+        // An ordinary unconfigured folder records nothing and succeeds cleanly.
+        let plain = temporary_target();
+        let plain_payload = serde_json::to_vec(&json!({
+            "conversation_id": "agy-plain",
+            "version": "1.5.21",
+            "email": "user@example.invalid",
+            "workspace": { "project_dir": plain.path().to_string_lossy() },
+            "quota": {
+                "gemini-weekly": { "remaining_fraction": 0.8, "reset_time": "2030-01-01T00:00:00Z" }
+            }
+        }))
+        .unwrap();
+        let skipped =
+            super::antigravity::capture_bytes(&capture_args, Some(user.path()), &plain_payload)
+                .unwrap();
+        assert_eq!(skipped.code, "hive.usage-capture-not-configured");
+        assert!(!plain.path().join(".hive").exists());
     }
 
     #[test]
