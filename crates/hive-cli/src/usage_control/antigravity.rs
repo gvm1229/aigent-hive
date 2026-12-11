@@ -14,8 +14,8 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MIN_VERSION: (u64, u64, u64) = (1, 1, 18);
-const MAX_VERSION: (u64, u64, u64) = (2, 0, 0);
-const POOLS: [&str; 2] = ["gemini-weekly", "3p-weekly"];
+const MAX_VERSION: (u64, u64, u64) = (3, 0, 0);
+const POOLS: [&str; 4] = ["gemini-5h", "3p-5h", "gemini-weekly", "3p-weekly"];
 const MAX_AGE: u64 = 120;
 
 #[derive(Deserialize)]
@@ -424,8 +424,9 @@ mod tests {
     fn accepts_supported_version_range() {
         assert!(supported_version("1.1.18"));
         assert!(supported_version("1.2.17"));
+        assert!(supported_version("2.0.0"));
         assert!(!supported_version("1.1.17"));
-        assert!(!supported_version("2.0.0"));
+        assert!(!supported_version("3.0.0"));
         assert!(!supported_version("1.2"));
         assert!(!supported_version("01.2.17"));
     }
@@ -492,13 +493,18 @@ mod tests {
         assert_eq!(skipped.changed_paths, Vec::<String>::new());
     }
     #[test]
-    fn ignores_unknown_extra_pool() {
+    fn ignores_unknown_extra_pool_and_captures_five_hour_pools() {
         let mut i = input();
         i.quota
-            .insert("3p-5h".to_owned(), json!({"shape":"unknown"}));
+            .insert("unknown-pool".to_owned(), json!({"shape":"unknown"}));
+        i.quota.insert(
+            "gemini-5h".to_owned(),
+            json!({"remaining_fraction":0.5,"reset_time":"2030-01-01T00:00:00Z"}),
+        );
         let c = normalize(&i, 100, 100_000).unwrap();
-        assert_eq!(c.pools.len(), 2);
-        assert!(!c.pools.contains_key("3p-5h"));
+        assert_eq!(c.pools.len(), 3);
+        assert!(c.pools.contains_key("gemini-5h"));
+        assert!(!c.pools.contains_key("unknown-pool"));
     }
     #[test]
     fn excludes_unused_epoch_pool() {
@@ -583,11 +589,11 @@ mod tests {
             normalize(&i, 100, 100_000),
             Err(SensorError::UnsupportedVersion)
         ));
-        for version in ["1.1.18", "1.2.17", "1.99.0"] {
+        for version in ["1.1.18", "1.2.17", "1.99.0", "2.0.0"] {
             i.version = version.to_owned();
             assert!(normalize(&i, 100, 100_000).is_ok(), "{version}");
         }
-        for version in ["2.0.0", "1.1", "1.2.0-preview"] {
+        for version in ["3.0.0", "1.1", "1.2.0-preview"] {
             i.version = version.to_owned();
             assert!(matches!(
                 normalize(&i, 100, 100_000),

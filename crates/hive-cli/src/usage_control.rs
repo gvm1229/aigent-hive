@@ -2649,15 +2649,24 @@ fn missing_window_labels(
 /// Resolution paths for a guarded window without a measurement. No path is taken automatically.
 fn missing_measurement_next_action(config: &InstalledUsageConfig, windows: &[&str]) -> String {
     let host = config.primary_host.as_str();
-    let capture = match host {
-        "claude" => "connect the Claude Code status line with `hive setup --scope user --section usage --claude-statusline preview`, then apply it with the shown approval digest; the first measurement arrives after the next Claude response",
-        "codex" => "make the Codex native usage reading available (`hive usage probe-native --host codex`)",
-        _ => "enable the host usage capture for this session",
-    };
-    format!(
-        "no measurement for guarded usage window(s): {}. Work continues with a warning. To measure usage: {capture}; or review consented fallback `hive usage fallback-install --host {host} --dry-run --output json`",
-        windows.join(", ")
-    )
+    match host {
+        "claude" => format!(
+            "no measurement for guarded usage window(s): {}. Work continues with a warning. To measure usage: connect the Claude Code status line with `hive setup --scope user --section usage --claude-statusline preview`, then apply it with the shown approval digest; the first measurement arrives after the next Claude response; or review consented fallback `hive usage fallback-install --host claude --dry-run --output json`",
+            windows.join(", ")
+        ),
+        "codex" => format!(
+            "no measurement for guarded usage window(s): {}. Work continues with a warning. To measure usage: make the Codex native usage reading available (`hive usage probe-native --host codex`); or review consented fallback `hive usage fallback-install --host codex --dry-run --output json`",
+            windows.join(", ")
+        ),
+        "antigravity" => format!(
+            "no measurement for guarded usage window(s): {}. Work continues with a warning. To measure usage: connect Antigravity's own statusLine usage callback (`hive usage capture --host antigravity --stdin-json` via `bin/hive-antigravity-usage-capture`); third-party CodexBar fallback is unavailable under Google Antigravity terms",
+            windows.join(", ")
+        ),
+        _ => format!(
+            "no measurement for guarded usage window(s): {}. Work continues with a warning. To measure usage: enable the host usage capture for this session",
+            windows.join(", ")
+        ),
+    }
 }
 
 /// Apply the selected checks to the guarded windows only; `None` keeps legacy precedence.
@@ -3666,7 +3675,7 @@ fn guarded_windows(
         .iter()
         .find_map(|(tool, limits)| (tool.as_str() == host).then_some(limits));
     let (five_hour, weekly) = match tool {
-        Some(limits) if host == "antigravity" => (
+        Some(limits) if host == "antigravity" && !windows.five_hour_limit => (
             None,
             windows.weekly_stop_remaining_percent.map(|_| {
                 limits
@@ -3716,15 +3725,15 @@ pub(crate) fn host_window_summary(
         return json!({"host":host,"mode":"legacy","selection":"session-then-weekly",
             "threshold_remaining_percent":thresholds.legacy});
     };
-    if host == "antigravity" {
-        // Antigravity reports only provider pools; its single threshold applies to each pool.
-        return json!({"host":host,"mode":"per-window","guard":"provider",
-            "windows":[{"window":"provider","threshold_remaining_percent":thresholds.strictest()}]});
-    }
     let windows = guard
         .host_windows
         .iter()
         .find_map(|(selected, windows)| (selected.as_str() == host).then_some(windows));
+    if host == "antigravity" && !windows.is_some_and(|windows| windows.five_hour_limit) {
+        // Legacy weekly-only Antigravity configuration applies one threshold to each provider pool.
+        return json!({"host":host,"mode":"per-window","guard":"provider",
+            "windows":[{"window":"provider","threshold_remaining_percent":thresholds.strictest()}]});
+    }
     json!({"host":host,"mode":"per-window",
         "five_hour_limit":windows.map(|windows| windows.five_hour_limit),
         "guard":windows.map(|windows| windows.guard),
@@ -4728,7 +4737,7 @@ mod tests {
     }
 
     #[test]
-    fn antigravity_shows_one_provider_threshold_and_rejects_a_five_hour_shape() {
+    fn antigravity_shows_legacy_provider_and_five_hour_windows() {
         let user = temporary_target();
         write_version_two_policy(
             user.path(),
@@ -4751,8 +4760,14 @@ mod tests {
                 "windows":[{"window":"provider","threshold_remaining_percent":25}]})
         );
         config["usage_guard"]["host_windows"] = json!({"antigravity":{"five_hour_limit":true,
-            "guard":"weekly","weekly_stop_remaining_percent":25}});
-        assert!(parse(&config).is_err());
+            "guard":"both","five_hour_stop_remaining_percent":15,"weekly_stop_remaining_percent":25}});
+        let stored_five = parse(&config).unwrap();
+        assert_eq!(
+            super::host_window_summary(&stored_five.usage_guard, "antigravity"),
+            json!({"host":"antigravity","mode":"per-window","five_hour_limit":true,"guard":"both",
+                "windows":[{"window":"session","threshold_remaining_percent":15},
+                    {"window":"weekly","threshold_remaining_percent":25}]})
+        );
     }
 
     #[test]

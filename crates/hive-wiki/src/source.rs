@@ -1141,7 +1141,9 @@ fn validate_safe_relative(path: &Path) -> Result<(), WikiError> {
         };
         matches!(
             part.to_str(),
-            Some(".git" | ".hive" | ".omx" | ".omc" | ".codex" | ".claude" | "omx_wiki")
+            Some(
+                ".git" | ".hive" | ".omx" | ".omc" | ".codex" | ".claude" | ".gemini" | "omx_wiki"
+            )
         )
     }) {
         return Err(WikiError::InvalidInput(format!(

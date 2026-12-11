@@ -163,6 +163,13 @@ pub(crate) fn observation_cause_display(
             "no status-line capture (status line not connected, or before the first response)"
                 .to_owned()
         }
+        ("no-measurement", true) if host == "antigravity" => {
+            "상태 표시줄 콜백 기록 없음(Antigravity statusLine 미연결 또는 첫 콜백 전)".to_owned()
+        }
+        ("no-measurement", false) if host == "antigravity" => {
+            "no status-line callback capture (Antigravity statusLine not connected, or before the first callback)"
+                .to_owned()
+        }
         ("no-measurement", true) => "측정값 없음".to_owned(),
         ("no-measurement", false) => "no measurement".to_owned(),
         ("measurement-stale", true) => "마지막 측정이 오래됨".to_owned(),

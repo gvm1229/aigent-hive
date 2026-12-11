@@ -994,6 +994,10 @@ fn refresh_project_profile(
     }
 }
 
+fn supports_plugin_skill_delivery(host: &str) -> bool {
+    matches!(host, "codex" | "claude" | "antigravity")
+}
+
 fn project_upgrade_candidate_impl(
     target_dir: &Dir,
     plugin: &skill_delivery::VerifiedPlugins,
@@ -1029,9 +1033,7 @@ fn project_upgrade_candidate_impl(
         &BTreeSet::new(),
         effective_preferences.as_ref(),
     )?;
-    if matches!(answers.primary_host.as_str(), "codex" | "claude")
-        && effective_preferences.is_none()
-    {
+    if supports_plugin_skill_delivery(&answers.primary_host) && effective_preferences.is_none() {
         let remove_copies = may_remove_plugin_copies(target_dir)?;
         skill_delivery::apply(
             target_dir,
@@ -5035,7 +5037,7 @@ fn render_tree_with_preferences<T: TargetRead + ?Sized>(
     let base = render_project_base(&files)?;
     files.insert(PathBuf::from(".hive/config/project-base.json"), base);
     let projection_base_files = files.clone();
-    if matches!(answers.primary_host.as_str(), "codex" | "claude") {
+    if supports_plugin_skill_delivery(&answers.primary_host) {
         let empty = skill_delivery::VerifiedPlugins::default();
         let plugin =
             effective_preferences.map_or(&empty, |preferences| &preferences.codex_plugin_files);
@@ -5138,13 +5140,15 @@ fn apply_compact_project_layout<T: TargetRead + ?Sized>(
             ".hive/config/role-seeds.yml",
             ".hive/config/knowledge-scope.yml",
             ".hive/config/approved-skills.yml",
-            "GEMINI.md",
             ".prettierignore",
         ] {
             files.remove(Path::new(path));
         }
         if answers.primary_host != "claude" {
             files.remove(Path::new("CLAUDE.md"));
+        }
+        if answers.primary_host != "antigravity" {
+            files.remove(Path::new("GEMINI.md"));
         }
         if let Some(bytes) = files.remove(Path::new(skill_delivery::PROVIDERS_PATH)) {
             let provider: skill_delivery::SkillProviders = serde_json::from_slice(&bytes)
@@ -6718,9 +6722,13 @@ fn authenticate_projected_skill_files<T: TargetRead + ?Sized>(
         }
     }
     let covered = skill_delivery::covered(providers, &expected_files, source_version)?;
-    if !matches!(host, ProjectionHost::Codex | ProjectionHost::Claude) && !covered.is_empty() {
+    if !matches!(
+        host,
+        ProjectionHost::Codex | ProjectionHost::Claude | ProjectionHost::Antigravity
+    ) && !covered.is_empty()
+    {
         return Err(RenderError::Verification(
-            "plugin Skill delivery is only supported for Codex".to_owned(),
+            "plugin Skill delivery is not supported for this host".to_owned(),
         ));
     }
     let local_preserved = target
