@@ -65,6 +65,15 @@ The policy file names the message and, under `policy`, binds the role, provider,
   Hive's automatic cleanup also removes a clean lane worktree whose branch is merged into the
   base branch, whose folder is gone, or that is older than 7 days with its upstream branch
   gone; it never touches a worktree with changes or one outside that path and branch rule.
+- Any other worktree an agent or subagent creates (for example a host session worktree under
+  `<repo>/.claude/worktrees/`) gets a Hades marker right after creation:
+  `hive storage worktree register --path <worktree> [--base <branch>] [--host <host>]`. Hades
+  removes a registered worktree only when it is merged into its base branch, clean (no changes,
+  no untracked files), has no open pull request, is no process's working folder and is unused
+  for the idle time (24 hours by default). It never removes a worktree without a marker. A
+  scratch folder for a plan item is registered with
+  `hive storage scratch register --path <folder> --plan-item <id>` and removed only after
+  `hive storage scratch close --plan-item <id>`.
 
 ## Flows and decisions
 

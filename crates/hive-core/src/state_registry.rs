@@ -250,6 +250,14 @@ pub const STATE_REGISTRY: &[StateEntry] = &[
         Keep,
         "knowledge review drafts",
     ),
+    // The Hades marker registry: agent worktrees and plan-item scratch folders Hive may remove
+    // once their conditions hold. Only an entry here lets Hades remove such a folder.
+    user(
+        ".hive/state/hades-registry.json",
+        Field,
+        Keep,
+        "Hades cleanup registry",
+    ),
     // Derived and temporary state.
     derived(
         ".hive/config/setup-progress/",
