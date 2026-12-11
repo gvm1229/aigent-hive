@@ -6,7 +6,7 @@
 > 소유 항목: `HK-004`
 
 - [x] [HK-004] 수정에 사용하지 않은 보류 평가 자료로 기준선과 비교, 위반·오탐·시간·문맥 비용 측정
-  - state: complete; depends: HK-003; evidence: repo:docs/research/native-host-qualification-0.11.0.md#sha256:16e1a415e894e0502f46715f63d14d9b662f4c7c1fc445aecd0677e3e50f4aa2
+  - state: complete; depends: HK-003; evidence: repo:docs/research/native-host-qualification-0.11.0.md#sha256:b5722889a27b0ff2fad243c09f24665b80163f223e7a4676a438eb0b2dc8fc9d
 
 ## 수용 조건
 
@@ -27,7 +27,7 @@
 
 ## 첫 실행의 판정
 
-- [실행 기록](../../../tests/results/runs/20260919T084124-5d70a613bd81.md): Windows CLI 27개 조합, 각 5회 실행. 기대 일치 24개, 불일치 3개, 대상 파일·디렉터리 변경 0건
+- 실행 기록(`20260919T084124-5d70a613bd81`, Git 이력): Windows CLI 27개 조합, 각 5회 실행. 기대 일치 24개, 불일치 3개, 대상 파일·디렉터리 변경 0건
 - 불일치: `HO-009`의 세 호스트 셸 입력. 파일 편집 전용 검사기에 직접 전달한 미지원 도구의 거부와 평가 자료의 중립 기대 충돌
 - 등록 명령의 실제 도구 선택식은 파일 편집 도구만 포함. 이 직접 호출의 거부를 실제 앱 셸 오탐·셸 보호 증거로 집계 불가
 - 고정 자료·기대값·실패 결과 보존, 제품 변경 없음. 전체 통과·실제 호스트 수용 주장 제외

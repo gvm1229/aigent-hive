@@ -9,7 +9,7 @@ summary: "미출시 0.10.4 변경을 계승하는 0.11.0 리팩터링, 기존 �
 tags: [architecture, refactor, version]
 aliases: []
 sources:
-  - "repo:docs/architecture/policy-rule-inventory.md#sha256:d22d6994a6a712d1d9d3e65f81b53667aab5b2fe1644459aac664e6fed366e0a"
+  - "repo:docs/architecture/policy-rule-inventory.md#sha256:caa604dbceb303eeb1d3fe4043edfef6876c7fc7fe7ca729cac479c82c130505"
   - "repo:docs/decisions/ADR-0023-foundation-refactor.md#sha256:e609abd004c690bcdce2822313645ba7dd733fa9114e778c6305314c4ada0813"
 links: [artifact-boundaries, knowledge-source-freshness, orchestration-ownership]
 reviewed_revision: "git:dd4e2773e98d7acb13fa0dc77ad11167faaf23fb"

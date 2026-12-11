@@ -153,6 +153,11 @@ def parser() -> argparse.ArgumentParser:
     group.add_argument("--list", action="store_true", help="list the validated lane inventory")
     command.add_argument("--changed-from", help="with --all, run only lanes affected since this Git ref")
     command.add_argument("--timing-json", type=Path, help="write lane and module timing evidence")
+    command.add_argument(
+        "--keep-evidence",
+        action="store_true",
+        help="write run report under tests/results/runs/ instead of tests/work/runs/",
+    )
     return command
 
 
@@ -182,6 +187,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
             "Python conformance: " + ", ".join(names),
             [sys.executable, str(Path(__file__).resolve()), *(arguments or sys.argv[1:])],
             paths=("target/debug",),
+            keep_evidence=parsed.keep_evidence,
         )
         reports = [
             run_lane(name, lanes[name], module_timings=parsed.timing_json is not None)
