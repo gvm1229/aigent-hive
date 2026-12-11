@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+# Capture-only Antigravity status-line command.
+# Reads Antigravity status-line JSON from stdin and records sanitized quota pools
+# without changing host settings or calling model-provider APIs.
+hive usage capture --host antigravity --stdin-json --output json >/dev/null 2>&1 || :

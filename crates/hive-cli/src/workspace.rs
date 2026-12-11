@@ -20,16 +20,24 @@ use std::process::{ExitCode, Stdio};
 
 const PREFIX: &str = "[Hive]";
 
-pub(crate) const WORKSPACE_USAGE: &str = "Usage:\n  hive workspace show --target <dir> [--user-root <path>] [--output json]\n  hive workspace set --target <dir> workspace|direct|project [--user-root <path>] [--output json]\n  hive workspace hook session-start|pre-tool|stop|session-end --stdin-json [--user-root <path>]\n\nshow tells which workspace rule applies to a folder.\nset saves the answer for a folder in ~/.hive/config/folder-workspaces.toml.\nhook answers the Claude Code plugin hooks.\n";
+pub(crate) const WORKSPACE_USAGE: &str = "Usage:\n  hive workspace show --target <dir> [--user-root <path>] [--output json]\n  hive workspace set --target <dir> workspace|direct|project [--user-root <path>] [--output json]\n  hive workspace hook session-start|pre-tool|stop|session-end [--host claude|antigravity] --stdin-json [--user-root <path>]\n\nshow tells which workspace rule applies to a folder.\nset saves the answer for a folder in ~/.hive/config/folder-workspaces.toml.\nhook answers the Claude Code and Antigravity plugin hooks.\n";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum WorkspaceHookHost {
+    Claude,
+    Antigravity,
+}
 
 struct Options {
     target: Option<PathBuf>,
     user_root: PathBuf,
     choice: Option<FolderChoice>,
+    host: WorkspaceHookHost,
 }
 
 fn parse(arguments: &[String], accept_choice: bool) -> Result<Options, String> {
     let (mut target, mut user_root, mut choice) = (None, None, None);
+    let mut host = WorkspaceHookHost::Claude;
     let mut index = 0;
     while index < arguments.len() {
         let argument = arguments[index].as_str();
@@ -47,6 +55,14 @@ fn parse(arguments: &[String], accept_choice: bool) -> Result<Options, String> {
                 if slot.replace(PathBuf::from(value)).is_some() {
                     return Err(format!("{argument} may be given once"));
                 }
+            }
+            "--host" if !accept_choice => {
+                index += 1;
+                host = match arguments.get(index).map(String::as_str) {
+                    Some("claude") => WorkspaceHookHost::Claude,
+                    Some("antigravity") => WorkspaceHookHost::Antigravity,
+                    _ => return Err("--host must be claude or antigravity".to_owned()),
+                };
             }
             "--output" => {
                 index += 1;
@@ -73,6 +89,7 @@ fn parse(arguments: &[String], accept_choice: bool) -> Result<Options, String> {
         target,
         user_root,
         choice,
+        host,
     })
 }
 

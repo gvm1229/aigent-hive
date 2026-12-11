@@ -51,12 +51,47 @@ pub(super) struct PromptContextTrace {
 /// Most other catalog projects one pointer line names (cross-project PR-C).
 const MAX_POINTER_PROJECTS: usize = 3;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PromptContextHost {
+    Claude,
+    Antigravity,
+}
+
 pub(super) fn run_prompt_context(arguments: &[String]) -> ExitCode {
-    if arguments != ["--stdin-json"] {
-        eprintln!("usage: hive knowledge prompt-context --stdin-json");
+    let mut host = PromptContextHost::Claude;
+    let mut stdin_json = false;
+    let mut index = 0;
+    while index < arguments.len() {
+        match arguments[index].as_str() {
+            "--stdin-json" => stdin_json = true,
+            "--host" => {
+                index += 1;
+                match arguments.get(index).map(String::as_str) {
+                    Some("claude") => host = PromptContextHost::Claude,
+                    Some("antigravity") => host = PromptContextHost::Antigravity,
+                    _ => {
+                        eprintln!("usage: hive knowledge prompt-context [--host claude|antigravity] --stdin-json");
+                        return ExitCode::from(2);
+                    }
+                }
+            }
+            _ => {
+                eprintln!(
+                    "usage: hive knowledge prompt-context [--host claude|antigravity] --stdin-json"
+                );
+                return ExitCode::from(2);
+            }
+        }
+        index += 1;
+    }
+    if !stdin_json {
+        eprintln!("usage: hive knowledge prompt-context [--host claude|antigravity] --stdin-json");
         return ExitCode::from(2);
     }
     if switched_off(std::env::var(OFF_SWITCH).ok().as_deref()) {
+        if host == PromptContextHost::Antigravity {
+            println!("{{}}");
+        }
         return ExitCode::SUCCESS;
     }
     let mut input = String::new();
@@ -65,34 +100,85 @@ pub(super) fn run_prompt_context(arguments: &[String]) -> ExitCode {
         .read_to_string(&mut input)
         .is_err()
     {
+        if host == PromptContextHost::Antigravity {
+            println!("{{}}");
+        }
         return ExitCode::SUCCESS;
     }
     let Ok(user_root) = crate::user_install::resolve_user_root_path() else {
+        if host == PromptContextHost::Antigravity {
+            println!("{{}}");
+        }
         return ExitCode::SUCCESS;
     };
-    if let Some(output) = prompt_context(&input, &user_root) {
+    if let Some(output) = prompt_context_for_host(&input, &user_root, host) {
         println!("{output}");
+    } else if host == PromptContextHost::Antigravity {
+        println!("{{}}");
     }
     ExitCode::SUCCESS
 }
 
 /// Return the hook output JSON, or `None` when nothing should be injected.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn prompt_context(input: &str, user_root: &Path) -> Option<String> {
+    prompt_context_for_host(input, user_root, PromptContextHost::Claude)
+}
+
+pub(super) fn prompt_context_for_host(
+    input: &str,
+    user_root: &Path,
+    host: PromptContextHost,
+) -> Option<String> {
     let mut trace = PromptContextTrace::default();
-    let output = prompt_context_traced(input, user_root, &mut trace);
+    let output = prompt_context_traced_for_host(input, user_root, &mut trace, host);
     record_trace(&trace);
     output
 }
 
 /// [`prompt_context`] that also reports what it resolved about the session folder.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn prompt_context_traced(
     input: &str,
     user_root: &Path,
     trace: &mut PromptContextTrace,
 ) -> Option<String> {
+    prompt_context_traced_for_host(input, user_root, trace, PromptContextHost::Claude)
+}
+
+fn extract_prompt_query(
+    event: &serde_json::Value,
+    trace: &mut PromptContextTrace,
+    host: PromptContextHost,
+) -> Option<String> {
+    if host == PromptContextHost::Antigravity && event["invocationNum"].as_u64() != Some(0) {
+        return None;
+    }
+    trace.raw_cwd = event["cwd"]
+        .as_str()
+        .or_else(|| {
+            (host == PromptContextHost::Antigravity)
+                .then(|| event["workspacePaths"][0].as_str())
+                .flatten()
+        })
+        .map(str::to_owned);
+    let raw_prompt = match host {
+        PromptContextHost::Claude => event["prompt"].as_str(),
+        PromptContextHost::Antigravity => event["lastUserInput"]
+            .as_str()
+            .or_else(|| event["prompt"].as_str()),
+    }?;
+    bounded_query(raw_prompt)
+}
+
+pub(super) fn prompt_context_traced_for_host(
+    input: &str,
+    user_root: &Path,
+    trace: &mut PromptContextTrace,
+    host: PromptContextHost,
+) -> Option<String> {
     let event: serde_json::Value = serde_json::from_str(input).ok()?;
-    trace.raw_cwd = event["cwd"].as_str().map(str::to_owned);
-    let query = bounded_query(event["prompt"].as_str()?)?;
+    let query = extract_prompt_query(&event, trace, host)?;
     require_shared_wiki_enabled(user_root).ok()?;
     let store = RagStore::open(user_root).ok()?;
     let registry = store.load_registry().ok()?;
@@ -158,7 +244,7 @@ pub(super) fn prompt_context_traced(
     super::usage_log::record_hits(user_root, &result, &super::lifetime::today());
     let hits = result["hits"].as_array()?;
     if hits.is_empty() {
-        return pointer.map(|line| hook_output(&format!("{line}\n")));
+        return pointer.map(|line| hook_output(host, &format!("{line}\n")));
     }
     let mut text = String::from(
         "Aigent Hive knowledge, retrieved automatically for this prompt (local index, top matches). \
@@ -181,7 +267,7 @@ pub(super) fn prompt_context_traced(
     if let Some(line) = pointer {
         let _ = writeln!(text, "{line}");
     }
-    Some(hook_output(&text))
+    Some(hook_output(host, &text))
 }
 
 /// Report a withheld pointer on stderr (shown in the host's hook diagnostics) and, when
@@ -224,14 +310,24 @@ fn record_trace(trace: &PromptContextTrace) {
     }
 }
 
-fn hook_output(text: &str) -> String {
-    serde_json::json!({
-        "hookSpecificOutput": {
-            "hookEventName": HOOK_EVENT,
-            "additionalContext": text,
-        }
-    })
-    .to_string()
+fn hook_output(host: PromptContextHost, text: &str) -> String {
+    match host {
+        PromptContextHost::Claude => serde_json::json!({
+            "hookSpecificOutput": {
+                "hookEventName": HOOK_EVENT,
+                "additionalContext": text,
+            }
+        })
+        .to_string(),
+        PromptContextHost::Antigravity => serde_json::json!({
+            "injectSteps": [{
+                "systemMessage": {
+                    "systemMessage": text,
+                }
+            }]
+        })
+        .to_string(),
+    }
 }
 
 /// One line pointing at other catalog projects the prompt names (cross-project PR-C). Their
@@ -332,5 +428,33 @@ mod tests {
         let query = bounded_query(&long).unwrap();
         assert!(query.len() <= super::MAX_QUERY_BYTES);
         assert!(query.chars().all(|character| character == '가'));
+    }
+
+    #[test]
+    fn antigravity_hook_output_uses_inject_steps_and_debounces_followup_invocations() {
+        let out = super::hook_output(super::PromptContextHost::Antigravity, "hello");
+        let parsed: serde_json::Value = serde_json::from_str(&out).expect("json");
+        assert_eq!(
+            parsed["injectSteps"][0]["systemMessage"]["systemMessage"],
+            "hello"
+        );
+
+        let mut trace = super::PromptContextTrace::default();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let followup = serde_json::json!({
+            "invocationNum": 1,
+            "lastUserInput": "font preference",
+            "workspacePaths": [dir.path().to_string_lossy()],
+        })
+        .to_string();
+        assert_eq!(
+            super::prompt_context_traced_for_host(
+                &followup,
+                dir.path(),
+                &mut trace,
+                super::PromptContextHost::Antigravity
+            ),
+            None
+        );
     }
 }

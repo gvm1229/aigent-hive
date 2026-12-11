@@ -564,6 +564,7 @@ enum Hook {
     None,
     Claude,
     Codex,
+    Antigravity,
 }
 
 struct SyncArguments {
@@ -593,9 +594,10 @@ fn parse(arguments: &[String]) -> Result<SyncArguments, UpdateError> {
                 hook = match arguments.get(index).map(String::as_str) {
                     Some("claude") => Hook::Claude,
                     Some("codex") => Hook::Codex,
+                    Some("antigravity") => Hook::Antigravity,
                     _ => {
                         return Err(UpdateError::Input(
-                            "--hook must be claude or codex".to_owned(),
+                            "--hook must be claude, codex, or antigravity".to_owned(),
                         ))
                     }
                 };
@@ -615,7 +617,10 @@ fn parse(arguments: &[String]) -> Result<SyncArguments, UpdateError> {
         std::io::Read::read_to_string(&mut std::io::stdin().take(64 * 1024), &mut input)
             .map_err(|error| UpdateError::Input(error.to_string()))?;
         let value: Value = serde_json::from_str(&input).unwrap_or(Value::Null);
-        target = value["cwd"].as_str().map(PathBuf::from);
+        target = value["cwd"]
+            .as_str()
+            .or_else(|| value["workspacePaths"][0].as_str())
+            .map(PathBuf::from);
     }
     let target = match target {
         Some(target) => target,
@@ -1990,13 +1995,15 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
     }
     // A project without `.hive/` is never written, prompted or offered setup (OV170-032).
     if !has_hive(&parsed.target) {
-        if parsed.hook == Hook::None {
-            super::emit(&result(
+        match parsed.hook {
+            Hook::None => super::emit(&result(
                 "hive.project-sync-no-hive",
                 "this folder has no .hive/; Hive changes nothing here".to_owned(),
                 Vec::new(),
                 json!({}),
-            ));
+            )),
+            Hook::Antigravity => println!("{{}}"),
+            Hook::Claude | Hook::Codex => {}
         }
         return ExitCode::SUCCESS;
     }
@@ -2021,6 +2028,13 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
             }
             ExitCode::SUCCESS
         }
+        Hook::Antigravity => {
+            match hook_line(&parsed.target, &result) {
+                Some(line) => println!("{}", antigravity_session_start_output(&line)),
+                None => println!("{{}}"),
+            }
+            ExitCode::SUCCESS
+        }
     }
 }
 
@@ -2030,6 +2044,10 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
 fn session_start_output(line: &str) -> Value {
     json!({"systemMessage": line, "hookSpecificOutput": {
         "hookEventName": "SessionStart", "additionalContext": line}})
+}
+
+fn antigravity_session_start_output(line: &str) -> Value {
+    json!({"injectSteps": [{"systemMessage": {"systemMessage": line}}]})
 }
 
 #[cfg(test)]
@@ -2051,6 +2069,22 @@ mod tests {
         );
         let keys: Vec<_> = output.as_object().unwrap().keys().cloned().collect();
         assert_eq!(keys, ["hookSpecificOutput", "systemMessage"]);
+    }
+
+    #[test]
+    fn antigravity_session_start_uses_inject_steps_protojson() {
+        let output =
+            antigravity_session_start_output("Eileithyia 호출 · 프로젝트 Hive 0.16.1 → 0.17.0");
+        assert_eq!(
+            output,
+            json!({
+                "injectSteps": [{
+                    "systemMessage": {
+                        "systemMessage": "Eileithyia 호출 · 프로젝트 Hive 0.16.1 → 0.17.0"
+                    }
+                }]
+            })
+        );
     }
 
     #[test]

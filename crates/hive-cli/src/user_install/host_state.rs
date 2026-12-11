@@ -285,7 +285,7 @@ fn parse_antigravity_installed_plugins(
 pub(super) fn expected_antigravity_plugin_state() -> AntigravityPluginState {
     AntigravityPluginState {
         source: "antigravity".to_owned(),
-        components: vec!["skills".to_owned()],
+        components: vec!["skills".to_owned(), "hooks".to_owned()],
     }
 }
 

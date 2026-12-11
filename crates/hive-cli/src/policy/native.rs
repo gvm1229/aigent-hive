@@ -215,6 +215,7 @@ fn paths(host: Host, payload: &Value) -> Result<Vec<String>, &'static str> {
             return patch_paths(input["command"].as_str().ok_or("missing patch")?)
         }
         (Host::Claude, Some("Write" | "Edit" | "MultiEdit")) => input["file_path"].as_str(),
+        (Host::Antigravity, Some("write_file" | "edit_file")) => input["Path"].as_str(),
         (
             Host::Antigravity,
             Some("write_to_file" | "replace_file_content" | "multi_replace_file_content"),

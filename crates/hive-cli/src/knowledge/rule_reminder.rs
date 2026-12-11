@@ -21,7 +21,14 @@ const MAX_STDIN_BYTES: u64 = 1024 * 1024;
 pub(super) const MAX_REMINDER_BYTES: usize = 900;
 /// Host question tool whose call receives the reminder.
 pub(super) const QUESTION_TOOL: &str = "AskUserQuestion";
+pub(super) const ANTIGRAVITY_QUESTION_TOOL: &str = "ask_question";
 const OFF_SWITCH: &str = "HIVE_RULE_REMINDER";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ReminderHost {
+    Claude,
+    Antigravity,
+}
 
 const QUESTION_EN: &str = "Hive rule reminder before this question: offer selectable options (fixed rule). Ask for approval only for an action an instruction marks as needing approval, and then always ask (such as a stable release); otherwise proceed without asking and report. Make the question self-contained: what is decided, why it matters and what each option does, never only a number, file or earlier message the user must look up.";
 const QUESTION_KO: &str = "Hive 규칙 상기(질문 직전): 선택지를 주는 질문(고정 규칙). 승인은 지침에 승인 필요로 적힌 행동만 묻고, 그런 행동(예: 정식판 출시)은 반드시 질문. 그 밖에는 묻지 않고 진행한 뒤 보고. 질문은 그 자체로 이해되게: 무엇을 정하는지·왜 중요한지·선택지마다 무엇을 하는지 적고, 사용자가 찾아봐야 하는 번호·파일·이전 메시지만 가리키기 금지.";
@@ -39,8 +46,34 @@ pub(super) enum ReminderLanguage {
 }
 
 pub(super) fn run_rule_reminder(arguments: &[String]) -> ExitCode {
-    if arguments != ["--stdin-json"] {
-        eprintln!("usage: hive knowledge rule-reminder --stdin-json");
+    let mut host = ReminderHost::Claude;
+    let mut stdin_json = false;
+    let mut index = 0;
+    while index < arguments.len() {
+        match arguments[index].as_str() {
+            "--stdin-json" => stdin_json = true,
+            "--host" => {
+                index += 1;
+                match arguments.get(index).map(String::as_str) {
+                    Some("claude") => host = ReminderHost::Claude,
+                    Some("antigravity") => host = ReminderHost::Antigravity,
+                    _ => {
+                        eprintln!("usage: hive knowledge rule-reminder [--host claude|antigravity] --stdin-json");
+                        return ExitCode::from(2);
+                    }
+                }
+            }
+            _ => {
+                eprintln!(
+                    "usage: hive knowledge rule-reminder [--host claude|antigravity] --stdin-json"
+                );
+                return ExitCode::from(2);
+            }
+        }
+        index += 1;
+    }
+    if !stdin_json {
+        eprintln!("usage: hive knowledge rule-reminder [--host claude|antigravity] --stdin-json");
         return ExitCode::from(2);
     }
     // The off switch covers the rule reminders; the optimization notice below is separate.
@@ -51,6 +84,9 @@ pub(super) fn run_rule_reminder(arguments: &[String]) -> ExitCode {
         .read_to_string(&mut input)
         .is_err()
     {
+        if host == ReminderHost::Antigravity {
+            println!("{{}}");
+        }
         return ExitCode::SUCCESS;
     }
     let language = crate::user_install::resolve_user_root_path()
@@ -61,29 +97,146 @@ pub(super) fn run_rule_reminder(arguments: &[String]) -> ExitCode {
         .map(|root| (pinned_rules(&root), root));
     let user_root = crate::user_install::resolve_user_root_path().ok();
     let (rules, root) = pinned.map_or((Vec::new(), None), |(rules, root)| (rules, Some(root)));
-    if let Some((output, matched)) = (!off)
-        .then(|| rule_reminder_with_pins(&input, language, &rules))
-        .flatten()
-    {
-        println!("{output}");
-        if matched {
-            if let Some(root) = root {
-                count_pinned_match(&root);
+    match host {
+        ReminderHost::Claude => {
+            if let Some((output, matched)) = (!off)
+                .then(|| rule_reminder_with_pins(&input, language, &rules))
+                .flatten()
+            {
+                println!("{output}");
+                if matched {
+                    if let Some(root) = root {
+                        count_pinned_match(&root);
+                    }
+                }
+            } else if let Some(root) = user_root.filter(|_| is_fresh_start(&input)) {
+                let memory =
+                    !off && crate::user_setup::claude_memory::startup_notice_pending(&root);
+                // Shown at most once a day when the chosen cleanup period has passed (OV170-076 S12).
+                let optimize =
+                    super::schedule::reminder(&root, &super::lifetime::today()).is_some();
+                if let Some(output) = startup_notice(&input, language, memory, optimize) {
+                    println!("{output}");
+                    if memory {
+                        // The notice is shown once; setup and `status` keep the question available.
+                        crate::user_setup::claude_memory::mark_announced(&root);
+                    }
+                }
             }
         }
-    } else if let Some(root) = user_root.filter(|_| is_fresh_start(&input)) {
-        let memory = !off && crate::user_setup::claude_memory::startup_notice_pending(&root);
-        // Shown at most once a day when the chosen cleanup period has passed (OV170-076 S12).
-        let optimize = super::schedule::reminder(&root, &super::lifetime::today()).is_some();
-        if let Some(output) = startup_notice(&input, language, memory, optimize) {
-            println!("{output}");
-            if memory {
-                // The notice is shown once; setup and `status` keep the question available.
-                crate::user_setup::claude_memory::mark_announced(&root);
+        ReminderHost::Antigravity => {
+            if let Some((output, matched)) = (!off)
+                .then(|| antigravity_question_reminder(&input, language, &rules))
+                .flatten()
+            {
+                println!("{output}");
+                if matched {
+                    if let Some(root) = root {
+                        count_pinned_match(&root);
+                    }
+                }
+            } else if let Some(root) = user_root.filter(|_| is_antigravity_session_start(&input)) {
+                let optimize =
+                    super::schedule::reminder(&root, &super::lifetime::today()).is_some();
+                if let Some(output) = antigravity_startup_notice(language, optimize) {
+                    println!("{output}");
+                } else {
+                    println!("{{}}");
+                }
+            } else {
+                println!("{{}}");
             }
         }
     }
     ExitCode::SUCCESS
+}
+
+fn is_antigravity_session_start(input: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(input)
+        .is_ok_and(|event| event["hookEventName"].as_str() == Some("SessionStart"))
+}
+
+pub(super) fn antigravity_startup_notice(
+    language: ReminderLanguage,
+    optimize: bool,
+) -> Option<String> {
+    if !optimize {
+        return None;
+    }
+    let text = match language {
+        ReminderLanguage::En => super::schedule::REMINDER.to_owned(),
+        ReminderLanguage::Ko => super::schedule::REMINDER_KO.to_owned(),
+        ReminderLanguage::Both => format!(
+            "{}\n{}",
+            super::schedule::REMINDER,
+            super::schedule::REMINDER_KO
+        ),
+    };
+    Some(
+        serde_json::json!({
+            "injectSteps": [{
+                "systemMessage": {
+                    "systemMessage": text
+                }
+            }]
+        })
+        .to_string(),
+    )
+}
+
+pub(super) fn antigravity_question_reminder(
+    input: &str,
+    language: ReminderLanguage,
+    pinned: &[String],
+) -> Option<(String, bool)> {
+    let event: serde_json::Value = serde_json::from_str(input).ok()?;
+    if event["hookEventName"].as_str() != Some("PreToolUse")
+        || event["toolCall"]["name"].as_str() != Some(ANTIGRAVITY_QUESTION_TOOL)
+    {
+        return None;
+    }
+    let base = reminder_text(language, false);
+    let limit = if language == ReminderLanguage::Both {
+        MAX_REMINDER_BYTES * 2
+    } else {
+        MAX_REMINDER_BYTES
+    };
+    if base.len() > limit {
+        return None;
+    }
+    let mut text = base;
+    let mut matched_flag = false;
+    if !pinned.is_empty() {
+        let question = event["toolCall"]["args"].to_string();
+        let matched = pinned
+            .iter()
+            .find(|rule| hive_wiki::rule_gate::shared_meaningful_words(rule, &question) >= 2);
+        let (heading, applies) = match language {
+            ReminderLanguage::Ko => ("\n고정 규칙:", "\n이 질문에 해당할 수 있는 고정 규칙: "),
+            _ => (
+                "\nPinned rules:",
+                "\nA pinned rule that may apply to this question: ",
+            ),
+        };
+        text.push_str(heading);
+        for rule in pinned {
+            text.push_str("\n- ");
+            text.push_str(rule);
+        }
+        if let Some(rule) = matched {
+            matched_flag = true;
+            text.push_str(applies);
+            text.push_str(rule);
+        }
+    }
+    Some((
+        serde_json::json!({
+            "decision": "allow",
+            "reason": text,
+        })
+        .to_string(),
+        matched_flag,
+    ))
 }
 
 fn is_fresh_start(input: &str) -> bool {
@@ -447,5 +600,39 @@ mod tests {
         assert!(switched_off(Some(" NO ")));
         assert!(!switched_off(Some("on")));
         assert!(!switched_off(None));
+    }
+
+    #[test]
+    fn antigravity_question_and_startup_use_protojson() {
+        let pinned = vec!["Numbered test releases proceed without asking".to_owned()];
+        let input = json!({
+            "hookEventName": "PreToolUse",
+            "toolCall": {
+                "name": super::ANTIGRAVITY_QUESTION_TOOL,
+                "args": {"questions": [{"question": "Build and publish the numbered test release?"}]}
+            }
+        })
+        .to_string();
+        let (output, matched) =
+            super::antigravity_question_reminder(&input, ReminderLanguage::En, &pinned)
+                .expect("antigravity reminder");
+        assert!(matched);
+        let parsed: Value = serde_json::from_str(&output).expect("json");
+        assert_eq!(parsed["decision"], "allow");
+        assert!(parsed["reason"].as_str().unwrap().contains("Pinned rules:"));
+
+        let startup =
+            super::antigravity_startup_notice(ReminderLanguage::En, true).expect("startup notice");
+        let parsed_startup: Value = serde_json::from_str(&startup).expect("json");
+        assert!(
+            parsed_startup["injectSteps"][0]["systemMessage"]["systemMessage"]
+                .as_str()
+                .unwrap()
+                .contains("optimize plan")
+        );
+        assert_eq!(
+            super::antigravity_startup_notice(ReminderLanguage::En, false),
+            None
+        );
     }
 }
