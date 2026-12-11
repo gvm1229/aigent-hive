@@ -53,7 +53,7 @@ def skill_names(user_root: Path) -> dict[str, list[str]]:
     locations = {
         "claude": (user_root / ".claude/skills",),
         "codex": (user_root / ".agents/skills",),
-        "gemini": (user_root / ".hive/marketplaces/antigravity/plugins/aigent-hive/skills",),
+        "antigravity": (user_root / ".hive/marketplaces/antigravity/plugins/aigent-hive/skills",),
     }
     for host, roots in locations.items():
         result[host] = sorted({entry.name for root in roots if root.is_dir() for entry in root.iterdir()
@@ -110,10 +110,15 @@ def collect(args: argparse.Namespace) -> dict[str, object]:
         else:
             report["inputs"]["usage_enforcement"] = {
                 "supported": False, "reason": "current host session identifier is unavailable"}
-    hook_host = "gemini" if args.host == "antigravity" else args.host
-    report["inputs"]["hook_preview"] = invoke(
-        command + ["msg", "hooks", "preview", "--host", hook_host, "--role", "athena",
-                   "--target", str(target), "--user-root", str(user_root), "--output", "json"], cwd=target)
+    if args.host == "antigravity":
+        report["inputs"]["hook_preview"] = {
+            "supported": False,
+            "reason": "OV170-028: Antigravity mediation hooks are refused under Google Antigravity terms",
+        }
+    else:
+        report["inputs"]["hook_preview"] = invoke(
+            command + ["msg", "hooks", "preview", "--host", args.host, "--role", "athena",
+                       "--target", str(target), "--user-root", str(user_root), "--output", "json"], cwd=target)
     return report
 
 

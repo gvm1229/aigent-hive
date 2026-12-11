@@ -209,6 +209,13 @@ Hook 금지 기능:
 
 다른 하네스와의 공존: Claude Code는 여러 플러그인의 훅을 함께 실행. Hive는 다른 하네스의 제거를 요구하지 않고, 다른 하네스의 설정·훅 변경 0건.
 
+명시 예외(Antigravity 호환성): Antigravity 플러그인 루트 `hooks.json`의 비재호출 훅(`SessionStart`, `PreInvocation`, `PreToolUse`).
+
+- `SessionStart`: `hive project sync --hook antigravity --stdin-json`, `hive workspace hook session-start --host antigravity --stdin-json`, `hive knowledge rule-reminder --host antigravity --stdin-json`
+- `PreInvocation`: `hive knowledge prompt-context --host antigravity --stdin-json` (`invocationNum == 0`에만 조회), `hive usage-guard hook --host antigravity --event PreInvocation --stdin-json`
+- `PreToolUse`: `write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|run_command` 대상 `hive workspace hook pre-tool --host antigravity --stdin-json`, `ask_question` 대상 `hive knowledge rule-reminder --host antigravity --stdin-json`, `*` 대상 `hive usage-guard hook --host antigravity --event PreToolUse --stdin-json`
+- `OV170-028` 준수: Antigravity용 `Stop` 재호출·계속 훅과 제3자 자동 실행 훅은 추가하지 않음. 모든 `PreToolUse` 파일·실행 검사는 통과 시에도 `"allow"` 대신 `"ask"`를 반환해 호스트 기본 권한 확인을 유지(`ask_question` 규칙 상기만 `"allow"` 반환)
+
 Wiki-enabled turn의 agent-reviewed memory gate: hook capability가 아닌 final response 전
 Skill·CLI 계약. Current authorized task와 reviewed artifact의 bounded semantic claim만
 대상. Raw transcript, hook payload, tool output, hidden prompt, secret와 runtime state의

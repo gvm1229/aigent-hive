@@ -51,7 +51,7 @@ host가 주체·주장·수치·출처를 원문과 비교. 불확실한 경우 
 
 - Codex: 공통 directive와 final self-review
 - Claude: fresh `Stop` capability·exact consent 기반 `validate-korean-output`, 최대 retry 1회
-- Antigravity: fresh `AfterAgent` capability·exact consent 기반 같은 adapter
+- Antigravity: `OV170-028` 약관 보호에 따라 자동 재시도·`AfterAgent` 계속 훅 미사용(지침 기반 최종 자체 검토만 적용)
 - 미지원·미검증 event: instruction-only, hook 활성화 없음
 
 Hook: 최종 응답 직접 교체 주장 없음. 첫 실패 때 국소 재작성 요청, 두 번째 실패 때 정확한 draft
