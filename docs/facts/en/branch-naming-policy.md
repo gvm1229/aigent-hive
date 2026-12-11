@@ -9,7 +9,7 @@ summary: "Source branches other than main and develop require a work-class prefi
 tags: [branch, git, policy]
 aliases: []
 sources:
-  - "repo:docs/guides/branching-rules.md#sha256:155a3bdd48b3d298270e76c4c82a682952c16f139217b9a23000759fa8a14d0e"
+  - "repo:docs/guides/branching-rules.md#sha256:66bb4da88933a5fff896f9c12cbf4f3aecbb706e65f838c223ff5c359a96205c"
   - "repo:scripts/branch-policy.py#sha256:91bce0aca720b1630729647a5a8d879edc27dc13f12370a39f0a03f6ff91fb79"
 links: [git-worktree-lifecycle]
 reviewed_revision: "git:a642bd91e1cabdf80673b836f2e801a2c6cf9b61"
