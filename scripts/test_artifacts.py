@@ -545,10 +545,13 @@ Remove-Item -LiteralPath $target -Recurse -Force
 
 class Run:
     """One durable report plus local ownership records; nested runners are supported."""
-    def __init__(self, purpose, command, *, root=ROOT, paths=(), binary=None):
+    def __init__(self, purpose, command, *, root=ROOT, paths=(), binary=None, keep_evidence=False):
         self.manager = Manager(root)
+        self.keep_evidence = bool(keep_evidence)
+        self.run_root = "tests/results/runs" if self.keep_evidence else "tests/work/runs"
+        self.allowed_prefixes = ("tests/results",) if self.keep_evidence else ("tests/work",)
         self.id = now().strftime("%Y%m%dT%H%M%S") + "-" + uuid.uuid4().hex[:12]
-        self.relative = f"tests/results/runs/{self.id}.md"
+        self.relative = f"{self.run_root}/{self.id}.md"
         self.data = {"purpose": purpose, "command": list(command), "started_at": stamp(),
                      "platform": platform.platform(), "python": platform.python_version(), "status": "running",
                      "source_commit": self.manager.git("rev-parse", "HEAD").decode().strip(),
@@ -578,7 +581,7 @@ class Run:
             self._add_paths([relative])
 
     def write(self):
-        report = confined(self.manager.root, self.relative, ("tests/results",))
+        report = confined(self.manager.root, self.relative, self.allowed_prefixes)
         data = scrub(self.data, self.manager.root)
         body = "# 시험 실행 기록\n\n```json\n" + json.dumps(data, ensure_ascii=False, indent=2) + "\n```\n\n"
         body += "## 증명 범위와 한계\n\n- 위 명령·소스·실행 환경에 한정한 결과\n- 다른 소스·운영체제·실행하지 않은 시험의 통과 근거에서 제외\n- 변경 지문은 식별용이며 미커밋 소스 복구 수단에서 제외\n"
@@ -627,15 +630,27 @@ class Run:
             if details is not None:
                 self.data["details"] = scrub(details, self.manager.root)
             self.write()  # Must succeed before changing lifecycle authority.
-            digest = self.manager.evidence(self.relative, committed=False)
+            if self.keep_evidence:
+                digest = self.manager.evidence(self.relative, committed=False)
+            else:
+                digest = sha(confined(self.manager.root, self.relative, self.allowed_prefixes))
             for record in self.manager.records():
                 if record.get("run") == self.id:
                     # A shared build tree needs a separate all-consumers review.
-                    complete = self.data["status"] == "passed" and code == 0 and not any(
-                        overlap(record["path"], root) for root in BUILD_ROOTS
+                    complete = (
+                        self.keep_evidence
+                        and self.data["status"] == "passed"
+                        and code == 0
+                        and not any(overlap(record["path"], root) for root in BUILD_ROOTS)
                     )
+                    if complete:
+                        reason = "completed test; report awaits commit"
+                    elif not self.keep_evidence:
+                        reason = "untracked run report; explicit review required"
+                    else:
+                        reason = "shared build or failure reproduction review"
                     record.update(state="completed" if complete else "review", report=self.relative,
-                                  report_sha256=digest, reason="completed test; report awaits commit" if complete else "shared build or failure reproduction review",
+                                  report_sha256=digest, reason=reason,
                                   review_at=(now() + MAX_REUSE).isoformat())
                     if complete:
                         try:
@@ -656,8 +671,8 @@ class Run:
         if linked(source) or source.stat().st_size > 4 * 1024 * 1024:
             raise ArtifactError("receipt must be a small regular JSON file")
         value = scrub(json.loads(source.read_text(encoding="utf-8")), self.manager.root)
-        relative = f"tests/results/runs/{self.id}/{name}"
-        destination = confined(self.manager.root, relative, ("tests/results",))
+        relative = f"{self.run_root}/{self.id}/{name}"
+        destination = confined(self.manager.root, relative, self.allowed_prefixes)
         atomic(destination, json.dumps(value, ensure_ascii=False, indent=2) + "\n")
         self.data.setdefault("attachments", []).append({"path": relative, "sha256": sha(destination),
                                                        "source_sha256": sha(source), "redacted": True})
@@ -676,10 +691,13 @@ def cli(arguments=None):
     parser.add_argument("--max-bytes", type=int, default=DEFAULT_MAX_BYTES)
     parser.add_argument("--request", type=Path)
     parser.add_argument("--purpose")
+    parser.add_argument("--keep-evidence", action="store_true")
     parser.add_argument("--command", nargs=argparse.REMAINDER)
     args = parser.parse_args(arguments)
     if args.apply and args.action not in ("cleanup", "daily"):
         parser.error("--apply is only valid with cleanup or daily")
+    if args.keep_evidence and args.action != "run":
+        parser.error("--keep-evidence is only valid with run")
     if args.max_bytes <= 0:
         parser.error("--max-bytes must be positive")
     if args.action == "daily" and args.path:
@@ -693,7 +711,13 @@ def cli(arguments=None):
         if args.action == "run":
             if not args.purpose or not args.command:
                 parser.error("run requires --purpose and --command")
-            run = Run(args.purpose, args.command, root=args.root, paths=args.path or [])
+            run = Run(
+                args.purpose,
+                args.command,
+                root=args.root,
+                paths=args.path or [],
+                keep_evidence=args.keep_evidence,
+            )
             code, terminal = 1, None
             try:
                 code = run.execute(args.command)
@@ -701,7 +725,8 @@ def cli(arguments=None):
                 code, terminal = 130, "cancelled"
             finally:
                 print(run.finish(code, status=terminal))
-            result_index(args.root)
+            if args.keep_evidence:
+                result_index(args.root)
             return code
         if args.action == "index":
             result_index(args.root)

@@ -8,11 +8,11 @@
 ## 항목
 
 - [x] [OV141-001] 0.14.1 시작 승인과 계획 전환
-  - state: complete; evidence: repo:docs/research/overhaul/OV141-001.md#sha256:b49e4be075ec55689a2252841998cfd0f74da19b9749200ca306f4a53a46d85d
+  - state: complete; evidence: repo:docs/research/overhaul/OV141-001.md#sha256:3883f908d4a8bbce3e8b3aa4e1b2e237f298ac1f0306c117c95af1372bb3f627
   - 변경: 0.14.0 계획 묶음을 `docs/archive/`로 보관, 이 파일을 `docs/plans/active/overhaul-0.14.1.md`로 이동·등록, 제품 버전 0.14.1 동기화
   - 확인: `python scripts/check-plan-state.py` valid, `bash scripts/check-release-version.sh`
 - [x] [OV141-002] 사용량 임계값 확인 기록 오류 수정
-  - state: complete; depends: OV141-001; evidence: repo:docs/research/overhaul/OV141-002.md#sha256:326c576e5e49b35ca728949f095d6a419849f898fe99acc26f4171a8e40a5d0b
+  - state: complete; depends: OV141-001; evidence: repo:docs/research/overhaul/OV141-002.md#sha256:cb7347a3000560d3fc53ed4abfaba81940dce79873025984162aeebba25560db
   - 변경: [임계값 백로그](../../plans/backlog/usage-threshold-provenance.md)의 "수정 후보" 그대로. `crates/hive-cli/src/user_setup.rs`의 `set_operational_usage_threshold`에서 기록 정규화, 시험 `global_threshold_with_valid_provenance_updates_atomically` 추가
   - 확인: `python scripts/dev-check.py rust -- test -p hive-cli usage --locked`, 백로그 "완료 조건" 4개 충족
 - [x] [OV141-003] 공통 지식 연결 상태의 동작 결정
@@ -20,19 +20,19 @@
   - 변경: [연결 상태 백로그](../../plans/backlog/knowledge-attachment-consistency.md)의 "별도 판단이 필요한 동작" 4건의 선택지와 영향 제시, 결정 기록
   - 확인: 4건 모두 결정 기록
 - [x] [OV141-004] 공통 지식 연결 상태 수정
-  - state: complete; depends: OV141-003; evidence: repo:docs/research/overhaul/OV141-004.md#sha256:4e68ab3812f0a7ec04039d0bf4f97dda451250903af5aae7f62b0e08d1620560
+  - state: complete; depends: OV141-003; evidence: repo:docs/research/overhaul/OV141-004.md#sha256:a9d4fd0712da382223546d4bda51732d0d2daf075e1c3903251ac2de4a3fd7eb
   - 변경: 결정 범위만 `crates/hive-wiki/src/store.rs`의 `sync_project_registry`·`synchronize_project_collection_metadata`와 CLI `ensure_rag_registry`에 반영
   - 확인: 백로그 "변경 후보와 검증" 4번의 회귀, `python scripts/dev-check.py rust -- test -p hive-wiki --locked`
 - [x] [OV141-005] 감시 실행 파일 보관 2개 제한
-  - state: complete; depends: OV141-001; evidence: repo:docs/research/overhaul/OV141-005.md#sha256:75312ecec68a450e2d9c86b8359e7db87419516f03fbf3b9a900616462506e64
+  - state: complete; depends: OV141-001; evidence: repo:docs/research/overhaul/OV141-005.md#sha256:901c34e7cc7c503a06ec8e9cd3049f372147ce25e58c08edc577a54771e87ec8
   - 변경: `crates/hive-cli/src/usage_monitor.rs`(설치 경로 `:507-514`)에서 설치 성공 뒤 `runtime/usage-monitor/bin/hive-*.exe` 중 현재·직전 외 정리. 실행 중·잠긴 파일은 건너뛰고 기록
   - 확인: 임시 사용자 폴더의 5개 → 2개, 실행 중 파일 보존, 실패 시 기존 파일 불변 시험
 - [x] [OV141-006] 미완료 감시 갱신 복구
-  - state: complete; depends: OV141-005; evidence: repo:docs/research/overhaul/OV141-006.md#sha256:023031146cfadcfa77301abc1c8d2464fbdf544f61f2e10a734192924dd40f74
+  - state: complete; depends: OV141-005; evidence: repo:docs/research/overhaul/OV141-006.md#sha256:2ed538bac1d7fc303ea014485b1227c9067564fea919247a131d74ce0f0e5441
   - 변경: 2026-11-11 사용자 결정으로 축소. 감시 어댑터 실패 문구에 실패 단계 표시, 원인 조사 기록. Windows 재현·추가 복구는 [백로그](../../plans/backlog/monitor-upgrade-recovery.md)
   - 확인: 단계 표시 단위 시험과 usage_monitor 시험 통과. Windows 재현은 백로그
 - [x] [OV141-007] 저장 용량 보고와 정리 미리보기
-  - state: complete; depends: OV141-005; evidence: repo:docs/research/overhaul/OV141-007.md#sha256:56faf08adf7339ddb074e03d4b9ec2459bd7db2868ac7f99b92b05efc9f41dc3
+  - state: complete; depends: OV141-005; evidence: repo:docs/research/overhaul/OV141-007.md#sha256:a7879ac38209b08ec9281842edda63af4e302ef785d36df8cce6db93b4c0858f
   - 변경: `hive storage`(지식·색인·벡터·감시 실행 파일·백업별 용량)와 `hive prune --dry-run`(삭제 후보만 표시, 실제 삭제는 `--confirm`). 출력 접두 `[Hades]`
   - 확인: 임시 폴더의 분류 합계 = `du` 합계, dry-run 전후 파일 해시 불변
 - [x] [OV141-008] README·출시일·Claude Code 표시
@@ -48,7 +48,7 @@
   - 변경: 단계 브랜치 `fix/overhaul-1-0.14.1`를 최신 `develop`에 병합(fast-forward 우선, 아니면 merge 커밋), `develop` push. 정식 출시 항목은 이후 `develop`에서 진행(`main` PR의 head는 `develop`), 단계 브랜치 삭제는 정식 뒤
   - 확인: `git branch --merged develop`에 단계 브랜치 포함, `develop`과 `origin/develop` 일치
 - [x] [OV141-011] 정식 0.14.1 출시와 이 PC 갱신
-  - state: complete; depends: OV141-010; evidence: repo:docs/research/overhaul/OV141-011.md#sha256:a450d9c6eb99355f0ccae672c36928c4d048af7e5e1da8593f1afbe2bb80d120
+  - state: complete; depends: OV141-010; evidence: repo:docs/research/overhaul/OV141-011.md#sha256:6f4c9051ad8a3ed70fae9af7027ee92c71cbe319e44d5d62cc3c7deb4b245f1b
   - 변경: 승인 범위의 main 통합·태그·게시, 이 PC 갱신 뒤 감시 실행 파일 2개·갱신 완료 상태 확인
   - 확인: 공개 패키지 버전, `~/.hive/runtime/usage-monitor/bin` 파일 수 2 이하
   - 당시 진행(0.14.2 갱신 전): 복구 게시 43075315269·GitHub 정식 출시·Discord 단계·PC 0.14.1 설치 성공. 감시 파일 6개로 조건 실패. 2026-11-12 사용자 결정: 0.14.2 선행 수정 단계로 이관, 이 항목의 완료 처리 제외([재정비 현재 위치](../../plans/overhaul/README.md#현재-위치))

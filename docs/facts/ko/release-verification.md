@@ -12,7 +12,7 @@ sources:
   - "repo:.agents/directives/references/documentation-verification.md#sha256:310146e429ce94f0c091b4514d9bf2d900779205d52831dc10bc03d1ed72b281"
   - "repo:.agents/directives/references/release-qualification.md#sha256:9bdab9553dddd1a392857e0bb3aa1f64aec58ffcb1bf4ab5a64ae129b54d4f7b"
   - "repo:docs/decisions/ADR-0008-release-integrity.md#sha256:bace760d9be892a1e4f1f0554d2d55bbbaae85065125e9fae19a994f60f27410"
-  - "repo:docs/research/stable-release-0.14.0.md#sha256:d884c2febbfed86f6f7bf437965149f1380e299c2952b97e0f60acb5015f8383"
+  - "repo:docs/research/stable-release-0.14.0.md#sha256:3829ad685958b4d50abcc7e093e44ed97f839fc2569b4eda85c48c238051daff"
 links: [judge-verification, update-transaction]
 reviewed_revision: "git:3ee4ad10d5a3bc99a3952513197269f33b25cf82"
 status: active
