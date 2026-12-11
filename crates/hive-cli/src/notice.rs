@@ -430,6 +430,7 @@ pub(crate) fn json_line(
         } else {
             text
         };
+        extra["notice_alert_markdown"] = json!(alert_markdown(&text));
         extra["notice_markdown"] = json!(markdown(&text));
         extra["notice"] = json!(text);
     }
@@ -450,6 +451,55 @@ pub(crate) fn json_line(
 /// notice; only Markdown punctuation is escaped. The Claude mod in
 /// `harness/plugins/aigent-hive/hooks/notices.tsx` recognizes this exact shape.
 pub(crate) fn markdown(text: &str) -> String {
+    format!("---\n\n{}\n\n---", markdown_blocks(text).join("\n\n"))
+}
+
+/// The notice as a GitHub-style Markdown alert block (`> [!NOTE|TIP|IMPORTANT|WARNING|CAUTION]`)
+/// for hosts that render alerts natively such as Antigravity. Words, counts, role quote and order
+/// match `markdown()`, with the alert container replacing the outer `---` separators.
+pub(crate) fn alert_markdown(text: &str) -> String {
+    let kind = alert_kind(text);
+    let body = markdown_blocks(text).join("\n\n");
+    let mut out = format!("> [!{kind}]");
+    for line in body.lines() {
+        out.push('\n');
+        if line.is_empty() {
+            out.push('>');
+        } else {
+            out.push_str("> ");
+            out.push_str(line);
+        }
+    }
+    out
+}
+
+fn alert_kind(text: &str) -> &'static str {
+    let first = text.lines().next().unwrap_or_default();
+    let actor = first.split_whitespace().next().unwrap_or_default();
+    match actor {
+        "Hades" => "CAUTION",
+        "Eileithyia" => "WARNING",
+        "Athena" | "Hephaistos" | "Aphrodite" => "IMPORTANT",
+        "Artemis" | "Demeter" => "TIP",
+        "Apollon" | "Poseidon" | "Aither" => "NOTE",
+        _ => {
+            let body = text.split_once('\n').map_or("", |(_, rest)| rest);
+            if body.contains("(실패:")
+                || body.contains("(실패)")
+                || body.contains("(failed:")
+                || body.contains("(failed)")
+            {
+                "CAUTION"
+            } else if body.contains("(건너뜀: ") || body.contains("(skipped: ") {
+                "WARNING"
+            } else {
+                "NOTE"
+            }
+        }
+    }
+}
+
+fn markdown_blocks(text: &str) -> Vec<String> {
     let mut lines = text.lines().peekable();
     let first = lines.next().unwrap_or_default();
     let (called, rest) = match first.split_once(" · ") {
@@ -487,7 +537,7 @@ pub(crate) fn markdown(text: &str) -> String {
     if !list.is_empty() {
         blocks.push(list.join("\n"));
     }
-    format!("---\n\n{}\n\n---", blocks.join("\n\n"))
+    blocks
 }
 
 /// Heading text: inline escapes, and a trailing `#` kept from reading as a closing sequence.
@@ -936,6 +986,70 @@ mod tests {
         let plain = parsed["notice"].as_str().unwrap();
         assert_eq!(parsed["notice_markdown"].as_str().unwrap(), markdown(plain));
         assert!(!parsed["notice_markdown"].as_str().unwrap().contains("```"));
+        assert_eq!(
+            parsed["notice_alert_markdown"].as_str().unwrap(),
+            alert_markdown(plain)
+        );
+        assert!(parsed["notice_alert_markdown"]
+            .as_str()
+            .unwrap()
+            .starts_with("> [!NOTE]\n> # Apollon "));
+        assert!(!parsed["notice_alert_markdown"]
+            .as_str()
+            .unwrap()
+            .contains("```"));
+    }
+
+    #[test]
+    fn alert_markdown_uses_github_alerts_for_sub_functions_and_hive_tones() {
+        let plain = "Apollon 호출 · 지식 기록 2개\n\
+                     > Hive 지식을 저장·검색·관리하고 다른 컴퓨터로 이전\n\
+                     - [결정] hive/setup: .hive/ 금지\n\
+                     - [선호] a_b: *별* <태그> `code_span*` ~/x\n\
+                     결과: 새로 기록 2, 같은 내용 있음 0";
+        assert_eq!(
+            alert_markdown(plain),
+            "> [!NOTE]\n\
+             > # Apollon 호출\n\
+             >\n\
+             > > Hive 지식을 저장·검색·관리하고 다른 컴퓨터로 이전\n\
+             >\n\
+             > ## 지식 기록 2개\n\
+             >\n\
+             > - [결정] hive/setup: .hive/ 금지\n\
+             > - [선호] a\\_b: \\*별\\* \\<태그> `code_span*` \\~/x\n\
+             >\n\
+             > 결과: 새로 기록 2, 같은 내용 있음 0"
+        );
+        for (actor, expected) in [
+            ("Hades", "> [!CAUTION]\n> # Hades 호출"),
+            ("Eileithyia", "> [!WARNING]\n> # Eileithyia 호출"),
+            ("Athena", "> [!IMPORTANT]\n> # Athena 호출"),
+            ("Hephaistos", "> [!IMPORTANT]\n> # Hephaistos 호출"),
+            ("Aphrodite", "> [!IMPORTANT]\n> # Aphrodite 호출"),
+            ("Artemis", "> [!TIP]\n> # Artemis 호출"),
+            ("Demeter", "> [!TIP]\n> # Demeter 호출"),
+            ("Apollon", "> [!NOTE]\n> # Apollon 호출"),
+            ("Poseidon", "> [!NOTE]\n> # Poseidon 호출"),
+            ("Aither", "> [!NOTE]\n> # Aither 호출"),
+        ] {
+            assert!(
+                alert_markdown(&format!("{actor} 호출 · 작업 1개")).starts_with(expected),
+                "{actor}"
+            );
+        }
+        assert!(
+            alert_markdown("Hive 호출 · 파일 변경 2개\n- a.md\n- b.md (실패: locked)\n결과: 변경 1, 건너뜀 0, 실패 1")
+                .starts_with("> [!CAUTION]\n> **Hive 호출** · 파일 변경 2개")
+        );
+        assert!(
+            alert_markdown("Hive called · change files: 2\n- a.md\n- b.md (skipped: modified)\nResult: changed 1, skipped 1")
+                .starts_with("> [!WARNING]\n> **Hive called** · change files: 2")
+        );
+        assert_eq!(
+            alert_markdown("Hive 호출 · 파일 변경 1개\n- a.md\n결과: 변경 1, 건너뜀 0"),
+            "> [!NOTE]\n> **Hive 호출** · 파일 변경 1개\n>\n> - a.md\n>\n> 결과: 변경 1, 건너뜀 0"
+        );
     }
 
     #[test]

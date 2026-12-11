@@ -207,6 +207,11 @@
       "type": "string",
       "minLength": 1
     },
+    "notice_alert_markdown": {
+      "description": "The same notice as a GitHub-style Markdown alert block (> [!NOTE|TIP|IMPORTANT|WARNING|CAUTION]) for hosts that render alerts natively such as Antigravity; a session pastes it unchanged into its final response, never inside a code fence.",
+      "type": "string",
+      "minLength": 1
+    },
     "items": {
       "description": "Exact targets of a write action and the result for each.",
       "type": "array",

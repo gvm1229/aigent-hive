@@ -4058,6 +4058,7 @@ fn render_user_guidance(
             }
         },
     );
+    let use_notice_alerts = host == UserHost::Antigravity;
     let body = match setup.map(|config| config.interface_language) {
         Some(crate::user_setup::InterfaceLanguage::En) => {
             let anchor = "- Before presenting pending actions, finish every safe, in-scope, automatable task. Present only the remaining user-owned steps as a concise ordered guide with the exact action, expected result, and reason user authority is required. Separate failures or impossible tasks with their causes and recovery paths.\n";
@@ -4065,8 +4066,9 @@ fn render_user_guidance(
                 anchor,
                 &format!(
                     "{anchor}{}",
-                    crate::user_directives::work_completion_block(
+                    crate::user_directives::work_completion_block_with_notice_alerts(
                         crate::user_directives::UserDirectiveLanguage::En,
+                        use_notice_alerts,
                     )
                 ),
                 1,
@@ -4078,8 +4080,9 @@ fn render_user_guidance(
                 anchor,
                 &format!(
                     "{anchor}{}",
-                    crate::user_directives::work_completion_block(
+                    crate::user_directives::work_completion_block_with_notice_alerts(
                         crate::user_directives::UserDirectiveLanguage::Ko,
+                        use_notice_alerts,
                     )
                 ),
                 1,
@@ -12368,6 +12371,28 @@ mod tests {
             .to_string_lossy()
             .replace('\\', "/")
             .contains("/hooks/")));
+        for language in [
+            crate::user_setup::InterfaceLanguage::En,
+            crate::user_setup::InterfaceLanguage::Ko,
+        ] {
+            let setup = operational_config(language);
+            let antigravity_guidance = String::from_utf8(render_user_guidance(
+                UserHost::Antigravity,
+                Some(&setup),
+                false,
+            ))
+            .expect("utf8");
+            assert!(antigravity_guidance.contains("`notice_alert_markdown`"));
+            assert!(antigravity_guidance.contains("> [!NOTE]"));
+            let claude_guidance = String::from_utf8(render_user_guidance(
+                UserHost::Claude,
+                Some(&setup),
+                false,
+            ))
+            .expect("utf8");
+            assert!(!claude_guidance.contains("`notice_alert_markdown`"));
+            assert!(claude_guidance.contains("`notice_markdown`"));
+        }
     }
 
     #[test]

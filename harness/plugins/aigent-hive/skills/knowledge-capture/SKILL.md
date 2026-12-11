@@ -78,11 +78,14 @@ only after a new request receives fresh allowed usage; never write during the ha
 7. Report the write in the final response by pasting the `notice_markdown` text from the write
    result unchanged, as Markdown and never inside a code block: `# Apollon called` as a
    level-one heading, Apollon's role as a `>` quote line, the summary as a level-two heading,
-   every recorded fact, and the result line, set apart by `---` lines. A count alone, such as
-   "recorded 3 facts", is not a report. A query that changes nothing shows no notice unless its
-   result was used; then show it in the same shape, each part separated by a blank line: `---`,
-   `# Apollon called`, `> Saves, searches and maintains Hive knowledge and moves it to another
-   computer.`, `## used N related knowledge entries`, `---`.
+   every recorded fact, and the result line, set apart by `---` lines. On hosts with native
+   GitHub-style Markdown alert rendering (such as Antigravity), paste `notice_alert_markdown`
+   unchanged instead (`> [!NOTE]` alert box with `>` blank lines and `> >` for the role quote).
+   A count alone, such as "recorded 3 facts", is not a report. A query that changes nothing shows
+   no notice unless its result was used; then show it in the same shape, each part separated by a
+   blank line: `---`, `# Apollon called`, `> Saves, searches and maintains Hive knowledge and
+   moves it to another computer.`, `## used N related knowledge entries`, `---` (or the equivalent
+   `> [!NOTE]` alert box on Antigravity).
 
 ## Automatic derived relationships
 
