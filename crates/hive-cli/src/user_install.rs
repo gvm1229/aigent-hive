@@ -12898,12 +12898,9 @@ mod tests {
             .expect("utf8");
             assert!(antigravity_guidance.contains("`notice_alert_markdown`"));
             assert!(antigravity_guidance.contains("> [!NOTE]"));
-            let claude_guidance = String::from_utf8(render_user_guidance(
-                UserHost::Claude,
-                Some(&setup),
-                false,
-            ))
-            .expect("utf8");
+            let claude_guidance =
+                String::from_utf8(render_user_guidance(UserHost::Claude, Some(&setup), false))
+                    .expect("utf8");
             assert!(!claude_guidance.contains("`notice_alert_markdown`"));
             assert!(claude_guidance.contains("`notice_markdown`"));
         }

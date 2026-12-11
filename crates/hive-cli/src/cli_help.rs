@@ -65,6 +65,7 @@ const fn command(
 const SETUP_OPTIONS: &[&str] = &[
     "--answer",
     "--answers",
+    "--antigravity-statusline",
     "--apply",
     "--capabilities",
     "--claude-browser-deny",

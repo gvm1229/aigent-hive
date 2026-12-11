@@ -164,10 +164,11 @@ pub(crate) fn observation_cause_display(
                 .to_owned()
         }
         ("no-measurement", true) if host == "antigravity" => {
-            "상태 표시줄 콜백 기록 없음(Antigravity statusLine 미연결 또는 첫 콜백 전)".to_owned()
+            "상태 표시줄 기록 없음(Antigravity CLI 상태 표시줄 연결 없음, 첫 응답 전, 또는 IDE 세션)"
+                .to_owned()
         }
         ("no-measurement", false) if host == "antigravity" => {
-            "no status-line callback capture (Antigravity statusLine not connected, or before the first callback)"
+            "no status-line capture (Antigravity CLI status line not connected, before the first response, or IDE session)"
                 .to_owned()
         }
         ("no-measurement", true) => "측정값 없음".to_owned(),
@@ -198,6 +199,7 @@ pub(crate) fn observation_fix_command(host: &str) -> &'static str {
     match host {
         "claude" => "hive setup --scope user --section usage --claude-statusline preview",
         "codex" => "hive usage probe-native --host codex",
+        "antigravity" => "hive setup --scope user --section usage --antigravity-statusline preview",
         _ => "hive setup --scope user --section usage",
     }
 }

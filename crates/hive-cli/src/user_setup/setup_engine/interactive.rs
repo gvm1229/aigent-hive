@@ -155,9 +155,10 @@ pub(in crate::user_setup) fn run(arguments: &[String], summary: bool) -> ExitCod
                 .resolve(io::stdin().is_terminal(), io::stderr().is_terminal())
                 .map_err(SetupError::Input)?;
             let mut result = execute(&options, mode, &mut terminal)?;
-            // OV160-013 U4: the usage section offers the consented Claude status-line connection.
+            // OV160-013 U4: the usage section offers consented status-line connections.
             if options.section.as_deref() == Some("usage") && result.exit_code == 0 {
                 crate::user_setup::claude_statusline::offer(&options.root, &mut result);
+                crate::user_setup::antigravity_statusline::offer(&options.root, &mut result);
             }
             // OV170-022: the tools section offers the consented Claude browser enforcement.
             if options.section.as_deref() == Some("tools") && result.exit_code == 0 {
