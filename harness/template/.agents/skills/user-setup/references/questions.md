@@ -27,9 +27,10 @@ usage protection is on. Ask them in this order for one app before the next app: 
 subscription has a 5-hour limit; (2) only after yes, which limits to guard: 5-hour only, weekly
 only, or both; without a 5-hour limit, guard weekly only and skip this question; (3) one
 remaining-percent threshold from 0 to 99 for a single guarded limit, or two separate thresholds
-for both. Antigravity reports only provider quota pools: ask it only one remaining-percent
-threshold, stored as `five_hour_limit: false`, `guard: weekly` and
-`weekly_stop_remaining_percent`, and applied to every pool. Name the app in each question. The keys are
+for both. Antigravity reports provider quota pools (5-hour and weekly pools such as `gemini-5h`,
+`3p-5h`, `gemini-weekly`, `3p-weekly`): ask whether the plan has a 5-hour limit and guard the
+selected windows just like other hosts (older weekly-only `five_hour_limit: false`, `guard: weekly`
+configs remain valid and apply one threshold to every pool). Name the app in each question. The keys are
 `/usage_guard/host_windows/<host>/{five_hour_limit,guard,five_hour_stop_remaining_percent,weekly_stop_remaining_percent}`
 and the concrete question IDs end with `-<host>`. Never answer for another app or reuse one app's
 answer for another.
@@ -39,5 +40,6 @@ operating system's default browser once with one read-only query and patch the r
 `/browser/detected_default`: Windows `reg query HKCU\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice /v ProgId`;
 macOS the `https` handler in `defaults read com.apple.LaunchServices/com.apple.launchservices.secure LSHandlers`;
 Linux `xdg-settings get default-web-browser`. If the query fails, leave the key unset. Hive uses
-that browser only when it is Chromium based and falls back to Chrome. Never change browser,
+that browser only when it is Chromium based and falls back to Chrome (Antigravity's built-in
+browser tool remains governed by user-level browser preferences). Never change browser,
 extension or host settings from this step.

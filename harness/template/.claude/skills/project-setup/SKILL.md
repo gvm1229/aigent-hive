@@ -85,6 +85,6 @@ request only `hive setup --target <project-root> --user-root <user-root> --descr
 
 For optional model-choice advice in Codex, suggest available Luna low for quick project setup and
 prefer normal speed. Evidence covers quick-setup accuracy, not custom-role reliability, measured
-speed or cost savings. Do not recommend a model for unqualified routes. On other hosts, discuss
-only their available light models; do not present Codex model names. Keep model and speed changes
-under the user's control. The direct CLI needs no model.
+speed or cost savings. Do not recommend a model for unqualified routes. On Antigravity and other
+hosts, discuss only their available light models (such as Flash); do not present Codex model names.
+Keep model and speed changes under the user's control. The direct CLI needs no model.

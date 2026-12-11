@@ -6,8 +6,9 @@ Release-generated package for Codex, Claude Code, and Antigravity.
 - Generated Skill projection: `skills/`
 - Codex manifest: `.codex-plugin/plugin.json`
 - Claude Code manifest: `.claude-plugin/plugin.json`
-- Antigravity manifest: `plugin.json`
+- Antigravity manifest: `plugin.json` (root `hooks.json` for Antigravity 2.0/Chat, `agy` CLI, and Antigravity IDE)
 - Claude status-line capture: opt-in `bin/hive-claude-usage-capture`
+- Antigravity status-line capture: `bin/hive-antigravity-usage-capture` (`hive usage capture --host antigravity --stdin-json`)
 
 Recommended Claude status-line connection (consented, reversible):
 
@@ -34,7 +35,17 @@ context. It writes nothing, never stores the prompt, and never blocks the prompt
 disabled Global Wiki, a missing `hive` command, an error, or no match adds nothing.
 The hook comes with the plugin; it does not change `~/.claude/settings.json`. It is on
 by default. To stop it, set `HIVE_KNOWLEDGE_PROMPT_CONTEXT=off` or disable the plugin.
-It runs next to other plugins' hooks; Hive does not ask you to remove other harnesses. Codex and Antigravity do not have this hook.
+It runs next to other plugins' hooks; Hive does not ask you to remove other harnesses.
+
+## Antigravity plugin hooks (Antigravity 2.0/Chat, `agy` CLI, Antigravity IDE)
+
+The Antigravity plugin root `hooks.json` registers non-reinvoking lifecycle hooks:
+
+- `SessionStart`: `hive project sync --hook antigravity --stdin-json`, `hive workspace hook session-start --host antigravity --stdin-json`, and `hive knowledge rule-reminder --host antigravity --stdin-json`
+- `PreInvocation`: `hive knowledge prompt-context --host antigravity --stdin-json` (on `invocationNum == 0` only) and `hive usage-guard hook --host antigravity --event PreInvocation --stdin-json`
+- `PreToolUse`: workspace home-folder guard (`write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|run_command`), rule reminder on `ask_question`, and `hive usage-guard hook --host antigravity --event PreToolUse --stdin-json` (`*`)
+- No `Stop` continuation hook is registered under Google Antigravity terms (`OV170-028`).
+- Disable switches: `HIVE_PROJECT_SYNC=off`, `HIVE_WORKSPACE_GUARD=off`, `HIVE_RULE_REMINDER=off`, `HIVE_KNOWLEDGE_PROMPT_CONTEXT=off`, `HIVE_USAGE_GUARD_HOOK=off`. Codex does not have these hooks.
 
 ## Usage guard stop (Claude Code)
 

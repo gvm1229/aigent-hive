@@ -67,8 +67,8 @@ CodexBar without consent, or change host model/fast settings.
 Direct CLI setup makes zero provider-model calls. Optional AI explanations can use a light model
 at normal speed. For model-choice advice in Codex, suggest available Luna medium for quick or
 custom global setup. Evidence covers setup accuracy, not measured speed or cost savings. Do not
-extend that recommendation to custom project roles. On other hosts, discuss only their available
-light models; do not present Codex model names. Never change the user's model or speed settings.
+extend that recommendation to custom project roles. On Antigravity and other hosts, discuss only
+their available light models (such as Flash); do not present Codex model names. Never change the user's model or speed settings.
 
 When both scopes were requested, finish user setup and continue the named project through
 project-setup. Otherwise do not inspect or create a project harness, compaction hook, Git commit
