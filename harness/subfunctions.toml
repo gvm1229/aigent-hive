@@ -12,7 +12,7 @@ ownership_ko = "계획·검증"
 role = "orchestrator"
 aliases = ["Minerva", "미네르바"]
 commands = ["roster", "judge", "report", "release", "discord"]
-skills = ["athena", "autonomous-workflow", "multi-goal", "judge", "run"]
+skills = ["athena", "autonomous-workflow", "multi-goal", "advisor", "run"]
 steps = ["Choose the owned planning or verification Skill for the request; save its plan and acceptance criteria before implementation, and use autonomous-workflow to finish without mid-task questions."]
 
 [[sub_functions]]

@@ -258,6 +258,16 @@ ownership = "hive-skill-projection"
 source = "compiled-skill-projection"
 
 [[paths]]
+pattern = ".agents/skills/advisor/references/adversarial.md"
+ownership = "hive-skill-projection"
+source = "compiled-skill-projection"
+
+[[paths]]
+pattern = ".agents/skills/advisor/references/evidence.md"
+ownership = "hive-skill-projection"
+source = "compiled-skill-projection"
+
+[[paths]]
 pattern = ".agents/skills/judge/references/adversarial.md"
 ownership = "hive-skill-projection"
 source = "compiled-skill-projection"
@@ -304,6 +314,16 @@ source = "compiled-skill-projection"
 
 [[paths]]
 pattern = ".claude/skills/run/references/policy-review.md"
+ownership = "hive-skill-projection"
+source = "compiled-skill-projection"
+
+[[paths]]
+pattern = ".claude/skills/advisor/references/adversarial.md"
+ownership = "hive-skill-projection"
+source = "compiled-skill-projection"
+
+[[paths]]
+pattern = ".claude/skills/advisor/references/evidence.md"
 ownership = "hive-skill-projection"
 source = "compiled-skill-projection"
 

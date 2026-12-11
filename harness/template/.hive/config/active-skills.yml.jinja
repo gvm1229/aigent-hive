@@ -3,6 +3,17 @@ schema_version: 1
 skills: []
 {% else -%}
 skills:
+{% if 'advisor' in selected_project_skills -%}
+- name: advisor
+  source_type: built-in
+  content_digest: sha256:902270508f4006dbf5fd62ca6f403004c7b14a1f226f026f84fe788534f95d98
+  side_effect_class: read-only
+  capabilities:
+  - filesystem-read
+  - run-state
+  - subagents
+  consent_digest: null
+{% endif -%}
 {% if 'ai-slop-cleaner' in selected_project_skills -%}
 - name: ai-slop-cleaner
   source_type: built-in
@@ -64,7 +75,7 @@ skills:
 {% if 'athena' in selected_project_skills -%}
 - name: athena
   source_type: built-in
-  content_digest: sha256:24fc84d7390ece0f7a54517e03008c573f0a97e57c0843be0cd0d16d05c61e74
+  content_digest: sha256:52af05d69af1ee3718ebd7d237132f435e1a1891b88791e61f10482feeaf7e4d
   side_effect_class: read-only
   capabilities:
   - filesystem-read
@@ -150,17 +161,6 @@ skills:
   - filesystem-read
   - filesystem-write
   - shell
-  consent_digest: null
-{% endif -%}
-{% if 'judge' in selected_project_skills -%}
-- name: judge
-  source_type: built-in
-  content_digest: sha256:d043bbd66fbc7bff2ee7436269ddca35d01845192deb1901c8d1486826295fe6
-  side_effect_class: read-only
-  capabilities:
-  - filesystem-read
-  - run-state
-  - subagents
   consent_digest: null
 {% endif -%}
 {% if 'knowledge-capture' in selected_project_skills -%}

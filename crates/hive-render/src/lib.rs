@@ -9109,7 +9109,7 @@ mod tests {
             "run",
             "product-update",
             "project-refresh",
-            "judge",
+            "advisor",
             "team-execution",
             "multi-goal",
         ];
@@ -9133,8 +9133,8 @@ mod tests {
             "run/references/handoff.md",
             "run/references/resume.md",
             "run/references/policy-review.md",
-            "judge/references/adversarial.md",
-            "judge/references/evidence.md",
+            "advisor/references/adversarial.md",
+            "advisor/references/evidence.md",
             "amend-directive/references/rule-writing.md",
             "amend-directive/references/transplant.md",
             "team-execution/references/mediation.md",
@@ -12229,7 +12229,7 @@ mod tests {
                 std::str::from_utf8(&migrated.support_files[".hive/config/harness.toml"]).unwrap(),
             )
             .unwrap();
-            let expected = ["prompt-refine", "autonomous-workflow", "run", "judge"];
+            let expected = ["prompt-refine", "autonomous-workflow", "run", "advisor"];
             let mut sorted = expected.to_vec();
             sorted.sort_unstable();
             assert_eq!(
