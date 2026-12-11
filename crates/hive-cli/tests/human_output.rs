@@ -27,7 +27,7 @@ fn every_command_family_defaults_to_human_errors_in_both_languages() {
     for arguments in [
         vec!["usage", "show"],
         vec!["usage", "threshold"],
-        vec!["usage", "monitor", "status"],
+        vec!["usage", "monitor", "--unknown"],
         vec!["install"],
         vec!["uninstall", "--unknown"],
         vec!["source-wiki", "query"],
@@ -52,7 +52,7 @@ fn every_command_family_defaults_to_human_errors_in_both_languages() {
         vec!["judge", "package"],
         vec!["korean", "inspect"],
         vec!["release", "verify"],
-        vec!["update", "--check"],
+        vec!["update", "--check", "--unknown"],
     ] {
         for language in ["ko", "en"] {
             let output = run(&arguments, language);

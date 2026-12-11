@@ -7,7 +7,7 @@
 
 use super::{
     ensure_rag_registry, json, optional, parse_options, read_json_bounded,
-    require_shared_wiki_enabled, required, sha256_digest, success, KnowledgeResult, Path, PathBuf,
+    require_shared_wiki_enabled, required, sha256_digest, success, KnowledgeResult, Path,
     RagStore, WikiError, SHARED_INDEX_RELATIVE, USER_ROOT_COLLECTION_ID,
 };
 use hive_wiki::rag::{claim_digest, propose_subject, validate_subject, CanonicalClaim};
@@ -134,7 +134,7 @@ fn bounded(
 
 fn list(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
     let options = parse_options(arguments, &["--user-root", "--collection"])?;
-    let user_root = PathBuf::from(required(&options, "--user-root")?);
+    let user_root = super::resolve_user_root_option(&options)?;
     let collection_id = collection(&options)?;
     let (_store, claims, manifest_digest) = open_store(&user_root)?;
     let mut subjects = BTreeMap::<String, usize>::new();
@@ -168,7 +168,7 @@ fn preview(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
         arguments,
         &["--user-root", "--collection", "--limit", "--offset"],
     )?;
-    let user_root = PathBuf::from(required(&options, "--user-root")?);
+    let user_root = super::resolve_user_root_option(&options)?;
     let collection_id = collection(&options)?;
     let limit = bounded(&options, "--limit", DEFAULT_PREVIEW_LIMIT, MAX_ASSIGNMENTS)?;
     let offset = bounded(&options, "--offset", 0, usize::MAX)?;
@@ -212,7 +212,7 @@ fn apply(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
                 .to_owned(),
         ));
     }
-    let user_root = PathBuf::from(required(&options, "--user-root")?);
+    let user_root = super::resolve_user_root_option(&options)?;
     let collection_id = collection(&options)?;
     let review = read_json_bounded::<SubjectReview>(
         Path::new(required(&options, "--review")?),
@@ -334,7 +334,7 @@ fn restore(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
             "subject restore requires --confirm-subject-restore yes".to_owned(),
         ));
     }
-    let user_root = PathBuf::from(required(&options, "--user-root")?);
+    let user_root = super::resolve_user_root_option(&options)?;
     let operation = required(&options, "--operation")?;
     if operation.len() != 24 || !operation.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(WikiError::InvalidInput(

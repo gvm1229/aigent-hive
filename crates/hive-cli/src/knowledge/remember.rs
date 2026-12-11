@@ -4,7 +4,7 @@ use super::{
     advise_subject, ensure_rag_registry, json, map_rag_error, optional, parse_options,
     plan_remember, plan_remember_batch, read_json_bounded, require_shared_wiki_enabled, required,
     resolve_same_key_replacement, sha256_digest, success, AssertionStatus, ClaimKind,
-    ClaimProvenance, KnowledgeResult, Path, PathBuf, RagError, RagStore, RagVisibility,
+    ClaimProvenance, KnowledgeResult, Path, RagError, RagStore, RagVisibility,
     RememberRequest, RememberSourceKind, WikiError, SHARED_INDEX_RELATIVE, USER_ROOT_COLLECTION_ID,
 };
 
@@ -192,7 +192,7 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
             "--project",
         ],
     )?;
-    let user_root = PathBuf::from(required(&options, "--user-root")?);
+    let user_root = super::resolve_user_root_option(&options)?;
     if let Some(batch) = optional(&options, "--batch") {
         for (option, per_fact) in [("--scope", "scope"), ("--project", "project")] {
             if optional(&options, option).is_some() {
