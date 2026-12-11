@@ -9,6 +9,8 @@
 /.copier-answers.yml
 __pycache__/
 *.py[cod]
+*.tmp.py
+**/.gradle/
 
 # Local runtime and external orchestration state
 /.hive/
@@ -52,3 +54,4 @@ docs/.obsidian/workspace-mobile.json
 *.swp
 *.tmp
 *.bak
+*.stackdump

@@ -3,6 +3,9 @@ use hive_core::sha256_digest;
 use hive_core::usage_guard::{detect_usage_reset, UsageSnapshot};
 use serde::{Deserialize, Serialize};
 
+/// `control_error` and `stop_error` when Codex Desktop stop over `codex-ipc` is off.
+pub(crate) const DESKTOP_STOP_OFF: &str = "desktop-stop-off";
+
 pub(super) const POLL_SECONDS: u64 = 15;
 pub(super) const BLIND_SECONDS: u64 = 60;
 /// A controller loop pause this long means the computer slept or the process was frozen.
@@ -354,6 +357,7 @@ impl MonitorState {
             return;
         }
         let control_connected = self.control_connected;
+        let unavailable = self.control_unavailable_reason();
         self.halt(reason, now);
         if let Some(incident) = self.incident.as_mut() {
             incident.reset_windows = windows.to_vec();
@@ -365,10 +369,20 @@ impl MonitorState {
                 if control_connected {
                     "no-known-running-work"
                 } else {
-                    "desktop-control-unavailable"
+                    unavailable
                 }
                 .to_owned(),
             );
+        }
+    }
+
+    /// Why no desktop control is connected: the user left Codex Desktop stop off
+    /// (`desktop-stop-off`, OV170-053 fix 3) or the connection is down.
+    pub fn control_unavailable_reason(&self) -> &'static str {
+        if self.control_error.as_deref() == Some(DESKTOP_STOP_OFF) {
+            DESKTOP_STOP_OFF
+        } else {
+            "desktop-control-unavailable"
         }
     }
 
@@ -445,7 +459,8 @@ impl MonitorState {
             notification: "pending".to_owned(),
             policy_suppressed: false,
             stop_confirmed: false,
-            stop_error: (!self.control_connected).then(|| "desktop-control-unavailable".to_owned()),
+            stop_error: (!self.control_connected)
+                .then(|| self.control_unavailable_reason().to_owned()),
             targeted_turns: 0,
             confirmed_turns: 0,
             confirmed_stop: None,

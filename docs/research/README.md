@@ -1,5 +1,7 @@
 # Research index
 
+- [Hades 에이전트 작업 폴더 정리](hades-worktree-cleanup.md)
+
 - [계획 인계와 지침 읽기 개선](planning-directive-efficiency-2026-09-25.md)
 
 - [0.11.0 지침 복구 구현 검증](directive-context-implementation-0.11.0.md)

@@ -1,0 +1,587 @@
+//! One named test per approved spec item (OV170-053 fix 3). Temporary folders only; fake
+//! Discord sender and fake Codex app-server; no real host, network or user folder.
+use super::codex::{guard_hive_turns, interrupt_request, CodexAppServer, HiveTurn};
+use super::hook::{decide, Event};
+use super::notice::record_with;
+use super::reading::{self, Limit, ToolReading};
+use super::*;
+use crate::discord::NotificationOutcome;
+use serde_json::{json, Value};
+use std::fs;
+
+const NOW: u64 = 2_000_000_000;
+
+fn root_with(hosts: &[&str], guard_extra: &str) -> tempfile::TempDir {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join(".hive/config");
+    fs::create_dir_all(&config).unwrap();
+    let hosts = hosts.iter().fold(String::new(), |mut text, host| {
+        text.push_str("  - ");
+        text.push_str(host);
+        text.push('\n');
+        text
+    });
+    fs::write(
+        config.join("user-setup.yml"),
+        format!(
+            "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\n  backend: markdown\nprofile:\n  contexts:\n    - non-developer\npersona:\n  id: balanced\nselected_hosts:\n{hosts}skills:\n  mode: all\nupdate_check:\n  enabled: false\nusage_guard:\n  enabled: true\n  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n  project_overrides: {{}}\n{guard_extra}  discord:\n    enabled: true\n    default_channel_id: '100000000000000001'\n    request_privacy: summary\n    message_fields:\n      - project\n"
+        ),
+    )
+    .unwrap();
+    root
+}
+
+fn all_hosts() -> tempfile::TempDir {
+    root_with(&["codex", "claude", "antigravity"], "")
+}
+
+fn claude_reading(age: u64, five_hour: f64, weekly: f64) -> ToolReading {
+    ToolReading::new("claude", "claude-statusline", NOW - age)
+        .with_limit(Limit::FiveHour, five_hour, NOW + 3600)
+        .with_limit(Limit::Weekly, weekly, NOW + 86_400)
+}
+
+fn store(root: &std::path::Path, stored: &ToolReading) {
+    assert!(reading::write(root, stored).unwrap());
+}
+
+fn guard_of(root: &std::path::Path) -> crate::user_setup::UsageGuardPreferences {
+    load_config(root).unwrap().usage_guard
+}
+
+#[test]
+fn spec1_every_selected_tool_is_guarded_not_only_one_primary() {
+    let root = all_hosts();
+    store(root.path(), &claude_reading(60, 50.0, 50.0));
+    let report = status_report(root.path());
+    let tools: Vec<&str> = report["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["tool"].as_str().unwrap())
+        .collect();
+    assert_eq!(tools, ["codex", "claude", "antigravity"]);
+    // A tool that is not selected is not listed.
+    let two = root_with(&["claude"], "");
+    assert_eq!(
+        status_report(two.path())["tools"].as_array().unwrap().len(),
+        1
+    );
+}
+
+#[test]
+fn spec2_single_threshold_migrates_losslessly_into_both_limits_of_every_tool() {
+    let root = root_with(
+        &["codex", "claude", "antigravity"],
+        "  host_windows:\n    claude:\n      five_hour_limit: true\n      guard: weekly\n      weekly_stop_remaining_percent: 30\n",
+    );
+    let guard = guard_of(root.path());
+    // The single threshold (20) fills both limits of a tool without older per-app choices.
+    let codex = effective_limits(&guard, SelectedHost::Codex);
+    assert_eq!(
+        (codex.five_hour, codex.weekly, codex.origin),
+        (Some(20), Some(20), "single-threshold")
+    );
+    let antigravity = effective_limits(&guard, SelectedHost::Antigravity);
+    assert_eq!(
+        (antigravity.five_hour, antigravity.weekly),
+        (Some(20), Some(20))
+    );
+    // An older per-app choice keeps its unguarded limit unguarded (lossless meaning).
+    let claude = effective_limits(&guard, SelectedHost::Claude);
+    assert_eq!(
+        (claude.five_hour, claude.weekly, claude.origin),
+        (None, Some(30), "host-windows")
+    );
+    assert!(!codex.desktop_stop);
+    // A stored entry wins and the older keys are still read and kept.
+    let root = root_with(
+        &["codex"],
+        "  tools:\n    codex:\n      five_hour_remaining_percent: 15\n      weekly_remaining_percent: 25\n",
+    );
+    let guard = guard_of(root.path());
+    let codex = effective_limits(&guard, SelectedHost::Codex);
+    assert_eq!(
+        (codex.five_hour, codex.weekly, codex.origin),
+        (Some(15), Some(25), "tools")
+    );
+    assert_eq!(guard.stop_remaining_percent, 20);
+}
+
+#[test]
+fn spec2_set_command_stores_one_tool_limit_and_names_the_tool_and_limit() {
+    let root = all_hosts();
+    let update = crate::user_setup::set_tool_guard(
+        root.path(),
+        SelectedHost::Claude,
+        crate::user_setup::ToolGuardChange::Threshold {
+            five_hour: false,
+            percent: 35,
+        },
+    )
+    .unwrap();
+    assert_eq!(update.previous.weekly_remaining_percent, 20);
+    assert_eq!(update.current.weekly_remaining_percent, 35);
+    assert_eq!(update.current.five_hour_remaining_percent, 20);
+    let stored: Value =
+        serde_yaml::from_slice(&fs::read(root.path().join(".hive/config/user-setup.yml")).unwrap())
+            .unwrap();
+    assert_eq!(
+        stored["usage_guard"]["tools"]["claude"],
+        json!({"five_hour_remaining_percent":20,"weekly_remaining_percent":35})
+    );
+    // The older single threshold stays stored; other tools keep migrating from it.
+    assert_eq!(stored["usage_guard"]["stop_remaining_percent"], 20);
+    assert!(stored["usage_guard"]["tools"].get("codex").is_none());
+    // The same value again changes nothing.
+    let again = crate::user_setup::set_tool_guard(
+        root.path(),
+        SelectedHost::Claude,
+        crate::user_setup::ToolGuardChange::Threshold {
+            five_hour: false,
+            percent: 35,
+        },
+    )
+    .unwrap();
+    assert_eq!(again.changed_paths.len(), 0);
+    // The CLI reports tool and limit.
+    let result = run_set(&[
+        "--tool".into(),
+        "codex".into(),
+        "--limit".into(),
+        "five-hour".into(),
+        "--threshold".into(),
+        "10".into(),
+        "--user-root".into(),
+        root.path().to_string_lossy().into_owned(),
+    ]);
+    assert_eq!(
+        result.code, "hive.usage-guard-updated",
+        "{}",
+        result.message
+    );
+    assert!(result.message.contains("Codex") && result.message.contains("5-hour limit"));
+    assert!(run_set(&[
+        "--tool".into(),
+        "claude".into(),
+        "--desktop-stop".into(),
+        "on".into(),
+        "--user-root".into(),
+        root.path().to_string_lossy().into_owned()
+    ])
+    .message
+    .contains("only for --tool codex"));
+    // Status names each tool and limit.
+    let real = now();
+    store(
+        root.path(),
+        &ToolReading::new("claude", "claude-statusline", real - 120)
+            .with_limit(Limit::FiveHour, 50.0, real + 3600)
+            .with_limit(Limit::Weekly, 30.0, real + 86_400),
+    );
+    let summary = status_summary(&status_report(root.path()), false);
+    assert!(
+        summary.contains("Claude Code: auto-stop (claude-statusline, 2 min old)"),
+        "{summary}"
+    );
+    assert!(
+        summary.contains("weekly limit 30% left, floor 35%"),
+        "{summary}"
+    );
+}
+
+#[test]
+fn spec3_claude_hooks_deny_block_and_end_the_turn_at_the_floor() {
+    let root = all_hosts();
+    store(root.path(), &claude_reading(300, 50.0, 12.0));
+    let denied = decide(Event::ClaudePreToolUse, root.path(), NOW);
+    assert_eq!(denied["continue"], false);
+    assert_eq!(denied["hookSpecificOutput"]["permissionDecision"], "deny");
+    let reason = denied["hookSpecificOutput"]["permissionDecisionReason"]
+        .as_str()
+        .unwrap();
+    assert!(reason.contains("Claude Code") && reason.contains("weekly limit 12% left (floor 20%)"));
+    assert!(reason.contains("5 min old (claude-statusline)"));
+    let blocked = decide(Event::ClaudeUserPromptSubmit, root.path(), NOW);
+    assert_eq!(blocked["decision"], "block");
+    assert_eq!(blocked["continue"], false);
+    assert!(blocked["stopReason"]
+        .as_str()
+        .unwrap()
+        .contains("weekly limit"));
+    // Above every floor: nothing changes.
+    store(root.path(), &claude_reading(0, 50.0, 60.0));
+    assert_eq!(decide(Event::ClaudePreToolUse, root.path(), NOW), json!({}));
+}
+
+#[test]
+fn spec3_claude_stale_or_missing_reading_is_usage_unknown_and_never_blocks() {
+    let root = all_hosts();
+    assert_eq!(decide(Event::ClaudePreToolUse, root.path(), NOW), json!({}));
+    // 15 minutes old still counts; one second more is stale.
+    store(root.path(), &claude_reading(15 * 60, 5.0, 5.0));
+    assert_eq!(
+        decide(Event::ClaudePreToolUse, root.path(), NOW)["continue"],
+        false
+    );
+    assert_eq!(
+        decide(Event::ClaudeUserPromptSubmit, root.path(), NOW + 1),
+        json!({})
+    );
+    let status = tool_status(
+        &load_config(root.path()).unwrap(),
+        root.path(),
+        SelectedHost::Claude,
+        NOW + 1,
+    );
+    assert_eq!(status["mode"], "usage-unknown");
+    assert_eq!(status["unknown_reason"], "reading-stale");
+    assert_eq!(status["reading_age_seconds"], 15 * 60 + 1);
+}
+
+#[test]
+fn spec3_antigravity_hooks_terminate_and_deny_and_the_ide_stays_notice_only() {
+    let root = all_hosts();
+    let quota: std::collections::BTreeMap<String, Value> = serde_json::from_value(json!({
+        "gemini-weekly": {"remaining_fraction": 0.1, "reset_time": "2033-05-20T03:33:20Z"},
+        "3p-5h": {"remaining_fraction": 0.9, "reset_time": "2033-05-20T03:33:20Z"},
+        "unknown-pool": {"remaining_fraction": 0.0, "reset_time": "2033-05-20T03:33:20Z"},
+    }))
+    .unwrap();
+    let stored = reading::from_antigravity_quota(&quota, NOW).unwrap();
+    assert_eq!(
+        stored
+            .limit(Limit::Weekly)
+            .unwrap()
+            .remaining_percent
+            .round(),
+        10.0
+    );
+    assert_eq!(
+        stored
+            .limit(Limit::FiveHour)
+            .unwrap()
+            .remaining_percent
+            .round(),
+        90.0
+    );
+    store(root.path(), &stored);
+    let terminated = decide(Event::AntigravityPreInvocation, root.path(), NOW);
+    assert_eq!(terminated["terminationBehavior"], "terminate");
+    assert!(terminated["injectSteps"][0]["errorMessage"]["userMessage"]
+        .as_str()
+        .unwrap()
+        .contains("Antigravity"));
+    let denied = decide(Event::AntigravityPreToolUse, root.path(), NOW);
+    assert_eq!(denied["decision"], "deny");
+    // Without the registered CLI hook the status is notice-only, and the IDE note says why.
+    let status = tool_status(
+        &load_config(root.path()).unwrap(),
+        root.path(),
+        SelectedHost::Antigravity,
+        NOW,
+    );
+    assert_eq!(status["mode"], "notice-only");
+    let surfaces = status["surfaces"].to_string();
+    assert!(surfaces.contains(
+        "antigravity-ide-and-app: notice-only until hooks are proven to fire there on a real PC"
+    ));
+    let hooks = root.path().join(".gemini/config");
+    fs::create_dir_all(&hooks).unwrap();
+    fs::write(hooks.join("hooks.json"), r#"{"hive-usage":{"PreInvocation":[{"type":"command","command":"hive usage-guard hook --host antigravity --event PreInvocation --stdin-json"}]}}"#).unwrap();
+    let status = tool_status(
+        &load_config(root.path()).unwrap(),
+        root.path(),
+        SelectedHost::Antigravity,
+        NOW,
+    );
+    assert_eq!(status["mode"], "auto-stop");
+    // Unknown usage: PreToolUse keeps the host's own review, PreInvocation does nothing.
+    let fresh = all_hosts();
+    assert_eq!(
+        decide(Event::AntigravityPreToolUse, fresh.path(), NOW)["decision"],
+        "ask"
+    );
+    assert_eq!(
+        decide(Event::AntigravityPreInvocation, fresh.path(), NOW),
+        json!({})
+    );
+}
+
+struct FakeAppServer {
+    remaining_weekly: Option<f64>,
+    sent: Vec<Value>,
+}
+
+impl CodexAppServer for FakeAppServer {
+    fn read_rate_limits(&mut self, now: u64) -> Result<ToolReading, String> {
+        self.remaining_weekly
+            .map(|weekly| {
+                ToolReading::new("codex", "codex-app-server", now).with_limit(
+                    Limit::Weekly,
+                    weekly,
+                    now + 86_400,
+                )
+            })
+            .ok_or_else(|| "app-server-unavailable".to_owned())
+    }
+
+    fn send(&mut self, request: &Value) -> Result<(), String> {
+        self.sent.push(request.clone());
+        Ok(())
+    }
+}
+
+#[test]
+fn spec3_codex_interrupts_only_hive_started_turns_through_the_app_server() {
+    let root = all_hosts();
+    let hive_turns = [HiveTurn {
+        thread_id: "thread-hive".into(),
+        turn_id: "turn-hive".into(),
+    }];
+    let mut server = FakeAppServer {
+        remaining_weekly: Some(8.0),
+        sent: Vec::new(),
+    };
+    let outcome = guard_hive_turns(&mut server, root.path(), &hive_turns, NOW);
+    assert!(matches!(outcome.verdict, Verdict::Below(_)));
+    assert_eq!(server.sent, [interrupt_request(100, &hive_turns[0])]);
+    assert_eq!(server.sent[0]["method"], "turn/interrupt");
+    assert_eq!(
+        server.sent[0]["params"],
+        json!({"threadId":"thread-hive","turnId":"turn-hive"})
+    );
+    // The reading is stored with its official source.
+    assert_eq!(
+        reading::read(root.path(), "codex").unwrap().source,
+        "codex-app-server"
+    );
+    // No Hive turn: nothing is interrupted, even below the floor.
+    let mut idle = FakeAppServer {
+        remaining_weekly: Some(8.0),
+        sent: Vec::new(),
+    };
+    assert_eq!(
+        guard_hive_turns(&mut idle, root.path(), &[], NOW)
+            .interrupted
+            .len(),
+        0
+    );
+    assert_eq!(idle.sent.len(), 0);
+    // Usage unknown interrupts nothing.
+    let mut unknown = FakeAppServer {
+        remaining_weekly: None,
+        sent: Vec::new(),
+    };
+    let fresh = all_hosts();
+    let outcome = guard_hive_turns(&mut unknown, fresh.path(), &hive_turns, NOW);
+    assert!(matches!(outcome.verdict, Verdict::Unknown(_)));
+    assert_eq!(unknown.sent.len(), 0);
+}
+
+#[test]
+fn spec3_codex_desktop_stop_is_off_by_default_and_the_update_report_says_so_once() {
+    let root = all_hosts();
+    let guard = guard_of(root.path());
+    assert!(!effective_limits(&guard, SelectedHost::Codex).desktop_stop);
+    let status = tool_status(
+        &load_config(root.path()).unwrap(),
+        root.path(),
+        SelectedHost::Codex,
+        NOW,
+    );
+    assert_eq!(status["desktop_stop"], false);
+    assert!(status["surfaces"].to_string().contains(
+        "codex-desktop: notice-only; enable stop with `hive usage-guard set --tool codex --desktop-stop on`"
+    ));
+    let line = desktop_stop_update_line(root.path()).unwrap();
+    assert!(line.contains("off by default") && line.contains(DESKTOP_STOP_ENABLE));
+    assert!(line.contains(DESKTOP_STOP_WARNING_EN));
+    assert!(
+        desktop_stop_update_line(root.path()).is_none(),
+        "shown once"
+    );
+    // Turning it on shows the warning in both languages and stores the opt-in.
+    let result = run_set(&[
+        "--tool".into(),
+        "codex".into(),
+        "--desktop-stop".into(),
+        "on".into(),
+        "--user-root".into(),
+        root.path().to_string_lossy().into_owned(),
+    ]);
+    assert_eq!(
+        result.code, "hive.usage-guard-updated",
+        "{}",
+        result.message
+    );
+    assert!(result.message.contains(DESKTOP_STOP_WARNING_EN));
+    assert_eq!(
+        result.data.as_ref().unwrap()["warning"]["ko"],
+        DESKTOP_STOP_WARNING_KO
+    );
+    assert!(effective_limits(&guard_of(root.path()), SelectedHost::Codex).desktop_stop);
+    // The monitor follows the same saved choice.
+    let fresh = all_hosts();
+    assert!(desktop_stop_update_line(fresh.path()).is_some());
+    let codex_unselected = root_with(&["claude"], "");
+    assert!(desktop_stop_update_line(codex_unselected.path()).is_none());
+}
+
+#[test]
+fn spec4_one_discord_notice_per_tool_per_crossing_rearmed_after_reset() {
+    let root = all_hosts();
+    let mut sent = Vec::new();
+    let mut observe = |reading: &ToolReading, now: u64| {
+        record_with(root.path(), reading, now, |enabled, channel, text| {
+            assert!(enabled);
+            assert_eq!(channel, Some("100000000000000001"));
+            sent.push(text.to_owned());
+            NotificationOutcome::Sent
+        })
+    };
+    // Above the floor: no notice.
+    assert_eq!(observe(&claude_reading(0, 50.0, 50.0), NOW), None);
+    // Crossing: one notice naming the tool and the limit.
+    assert_eq!(
+        observe(
+            &ToolReading::new("claude", "claude-statusline", NOW + 1).with_limit(
+                Limit::Weekly,
+                15.0,
+                NOW + 86_400
+            ),
+            NOW + 1
+        ),
+        Some(NotificationOutcome::Sent)
+    );
+    // Still below, even lower: no second notice for the same crossing.
+    assert_eq!(
+        observe(
+            &ToolReading::new("claude", "claude-statusline", NOW + 2).with_limit(
+                Limit::Weekly,
+                5.0,
+                NOW + 86_400
+            ),
+            NOW + 2
+        ),
+        None
+    );
+    // Another tool crosses on its own.
+    assert_eq!(
+        observe(
+            &ToolReading::new("codex", "codex-app-server", NOW + 3).with_limit(
+                Limit::FiveHour,
+                3.0,
+                NOW + 3600
+            ),
+            NOW + 3
+        ),
+        Some(NotificationOutcome::Sent)
+    );
+    // Usage reset above the floor re-arms; the next crossing sends again.
+    assert_eq!(
+        observe(
+            &ToolReading::new("claude", "claude-statusline", NOW + 4).with_limit(
+                Limit::Weekly,
+                100.0,
+                NOW + 700_000
+            ),
+            NOW + 4
+        ),
+        None
+    );
+    assert_eq!(
+        observe(
+            &ToolReading::new("claude", "claude-statusline", NOW + 5).with_limit(
+                Limit::Weekly,
+                19.0,
+                NOW + 700_000
+            ),
+            NOW + 5
+        ),
+        Some(NotificationOutcome::Sent)
+    );
+    assert_eq!(sent.len(), 3);
+    assert!(
+        sent[0].contains("Claude Code weekly limit: 15% left · floor 20%"),
+        "{}",
+        sent[0]
+    );
+    assert!(
+        sent[1].contains("Codex 5-hour limit: 3% left · floor 20%"),
+        "{}",
+        sent[1]
+    );
+    // Codex Desktop stop is off by default: the notice says notice-only and how to enable it.
+    assert!(
+        sent[1].contains("Codex Desktop is notice only") && sent[1].contains(DESKTOP_STOP_ENABLE)
+    );
+    let state: Value = serde_json::from_slice(
+        &fs::read(
+            root.path()
+                .join(".hive/runtime/usage-guard/tools/notices.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(state["tools"]["claude"]["outcome"], "sent");
+    assert_eq!(state["tools"]["claude"]["armed"], false);
+}
+
+#[test]
+fn spec6_status_and_doctor_list_each_tools_mode_source_and_age() {
+    let root = all_hosts();
+    store(root.path(), &claude_reading(180, 50.0, 50.0));
+    store(
+        root.path(),
+        &ToolReading::new("codex", "codex-app-server", NOW - 30).with_limit(
+            Limit::Weekly,
+            70.0,
+            NOW + 86_400,
+        ),
+    );
+    let config = load_config(root.path()).unwrap();
+    let modes: Vec<(String, Value, Value, Value)> = TOOLS
+        .into_iter()
+        .map(|tool| {
+            let status = tool_status(&config, root.path(), tool, NOW);
+            (
+                status["tool"].as_str().unwrap().to_owned(),
+                status["mode"].clone(),
+                status["source"].clone(),
+                status["reading_age_seconds"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        modes,
+        [
+            (
+                "codex".to_owned(),
+                json!("notice-only"),
+                json!("codex-app-server"),
+                json!(30)
+            ),
+            (
+                "claude".to_owned(),
+                json!("auto-stop"),
+                json!("claude-statusline"),
+                json!(180)
+            ),
+            (
+                "antigravity".to_owned(),
+                json!("usage-unknown"),
+                Value::Null,
+                Value::Null
+            ),
+        ]
+    );
+    // `hive doctor` embeds the same report under `data.usage_guard_tools`.
+    let report = status_report(root.path());
+    assert_eq!(report["configured"], true);
+    assert!(report["tools"][0].get("stale_after_seconds").is_some());
+    assert_eq!(
+        status_report(tempfile::tempdir().unwrap().path())["configured"],
+        false
+    );
+}

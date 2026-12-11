@@ -46,6 +46,8 @@ Exit `3`, `hive.usage-limited`, `hive.usage-unknown`: guard control·동의한 f
 
 ## 0.15.3 호스트별 5시간·주간 보호
 
+0.17.0 수정 3부터 설정 질문은 아래 "도구별·한도별 사용량 보호"로 바뀜. 이 절은 이미 저장된 `host_windows` 설정을 읽는 방식으로 계속 유효.
+
 사용량 보호를 켜면 `hive setup --scope user --section usage`가 선택한 앱마다 한 번씩, 앱 순서대로 질문.
 제목은 `[n/N] Claude Code · 5시간 한도 여부`처럼 앱 이름 표시.
 
@@ -183,6 +185,23 @@ hive usage monitor disable --user-root <user-root>
 - status의 정상 관측·제어 연결·미확인 대화 부재와 마지막 중단 결과를 구분. 지난 사건의 존재는 새 실행 차단 조건에서 제외
 - disable은 소유 예약만 제거, 사건과 고정 실행 파일 보존. 관리된 개발 설치 원복은 별도 백업 경로
 - [공개0.13.0 수용](../research/public-test-0.13.0.md)·[이전 개발 설치 영수증](../../tests/results/session-stop-one-shot-installation-0.12.1.json). 개발판 수용과 현재 사용자 감시의 실제 정상 여부 구분
+
+## 0.17.0 도구별·한도별 사용량 보호(수정 3)
+
+사용량 보호가 대표 앱 하나가 아니라 고른 모든 도구(Codex·Claude Code·Antigravity)를 지킴([OV170-053 수정 3](../research/overhaul/OV170-053-fix3.md)).
+
+- 하한: 도구마다 5시간 한도 `five_hour_remaining_percent`와 주간 한도 `weekly_remaining_percent`(각 0~99, 기본 20). 저장 위치 `usage_guard.tools.<도구>`
+- 설정: `hive setup --scope user --section usage`가 고른 도구마다 두 하한을 질문(Codex는 Codex Desktop 중단 질문 추가). 명령은 `hive usage-guard set --tool <claude|codex|antigravity> --limit <five-hour|weekly> --threshold <n>`. 결과에 도구·한도별 바꾸기 전→뒤 표시
+- 옛 설정 이관(손실 없음): `tools` 항목이 없는 도구는 옛 `host_windows` 값(고르지 않은 한도는 계속 보호 안 함, Antigravity는 하나뿐인 기준을 두 한도에), 그것도 없으면 단일 기준 `stop_remaining_percent`를 두 한도에 적용. 옛 키는 그대로 저장·읽기. 한 도구를 바꾸면 그 도구 항목만 새로 씀
+- 기록: 도구마다 사용량 기록 하나(`.hive/runtime/usage-guard/tools/<도구>.json`, 출처·관측 시각·한도별 잔여량). 15분 초과·기록 없음은 "사용량 모름"이며 차단 없음
+- Claude Code(CLI·데스크톱 Code 탭): 상태 줄 입력의 `rate_limits`로 기록(계정 단위, 여러 화면 공통). Hive 플러그인 훅이 하한 이하에서 도구 실행 거부(`PreToolUse` deny)·요청 차단(`UserPromptSubmit` block)·`continue:false`. 끄기 `HIVE_USAGE_GUARD_HOOK=off`([훅 동의 예외](../architecture/hook-consent.md))
+- Antigravity CLI: 상태 줄 사용량 묶음(`-5h`는 5시간, `-weekly`는 주간)으로 기록. `~/.gemini/config/hooks.json`에 `hive usage-guard hook --host antigravity --event PreInvocation|PreToolUse --stdin-json`이 등록되어 있을 때만 자동 중단(`terminationBehavior: terminate`, PreToolUse `deny`). 이 파일의 Hive 변경 없음. IDE·App은 실제 PC에서 훅이 확인될 때까지 알림만
+- Codex: 공식 app-server `account/rateLimits/read`로 기록(`hive usage-guard status --refresh`, 실행 중 감시기). 자동 중단은 Hive가 시작한 턴의 `turn/interrupt`만. 0.17.0의 Hive는 app-server 턴을 시작하지 않으므로 지금 Codex는 알림만
+- Codex Desktop 중단(비공식): 기본 비활성(기존 설치 포함). 켜기 `hive usage-guard set --tool codex --desktop-stop on` 또는 설정 질문. 켜는 곳마다 두 언어의 비공식 경고(Codex Desktop의 비공개 로컬 통신 방식 사용, 앱 갱신마다 고장 가능) 표시. 꺼져 있으면 감시기가 `codex-ipc`에 연결하지 않고 Codex Desktop은 알림만. 갱신 보고에 한 번 한 줄로 안내. 켜도 서명된 상대 확인(실패 시 연결 거부) 유지
+- Discord: 도구마다 하한을 넘을 때 1회. 사용량이 하한 위로 돌아오면 다시 알림 가능. 상태 `.hive/runtime/usage-guard/tools/notices.json`
+- 상태: `hive usage-guard status`와 `hive doctor`의 `data.usage_guard_tools`가 도구마다 방식(`auto-stop`·`notice-only`·`usage-unknown`·`off`), 기록 출처·나이, 한도별 잔여량·하한을 표시
+- 수집 조건 수정: Claude·Antigravity 사용량 기록은 대표 앱이 아니어도 전역 설정에서 고른 도구면 받음(실제 PC 증상: `capture-failure.json`의 `host-not-enabled`)
+- 한계: 프로젝트별 기준은 이 도구별 보호에 반영하지 않음(사용자 전역만). 실제 Claude·Antigravity·Codex Desktop에서의 동작은 실제 PC 확인 전
 
 ## 0.17.0 Discord 사용량 보호 알림
 

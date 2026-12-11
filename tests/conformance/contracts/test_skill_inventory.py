@@ -679,6 +679,24 @@ class V09RuntimeBoundaryContract(unittest.TestCase):
             ["SessionStart", "UserPromptSubmit", "PreToolUse", "Stop", "SessionEnd"],
         )
 
+    def test_usage_guard_hooks_stop_only_from_a_fresh_reading_and_can_be_turned_off(self) -> None:
+        # Documented exception (docs/architecture/hook-consent.md, OV170-053 fix 3).
+        manifest = REPOSITORY_ROOT / "harness/plugins/aigent-hive/.claude-plugin/plugin.json"
+        hooks = json.loads(manifest.read_text(encoding="utf-8"))["hooks"]
+        prompt = [hook["command"] for entry in hooks["UserPromptSubmit"] for hook in entry["hooks"]]
+        self.assertEqual(
+            prompt,
+            [
+                "hive knowledge prompt-context --stdin-json 2>/dev/null || true",
+                "hive usage-guard hook --host claude --event UserPromptSubmit --stdin-json 2>/dev/null || true",
+            ],
+        )
+        text = (REPOSITORY_ROOT / "crates/hive-cli/src/usage_guard_tools/hook.rs").read_text(encoding="utf-8")
+        self.assertIn("HIVE_USAGE_GUARD_HOOK", text)
+        for forbidden in ("Command::new(", "updatedInput", "additionalContext", "remember"):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, text)
+
     def test_project_sync_hook_is_the_only_session_start_hook(self) -> None:
         # Documented exception (docs/architecture/hook-consent.md, OV170-031).
         manifest = REPOSITORY_ROOT / "harness/plugins/aigent-hive/.claude-plugin/plugin.json"
@@ -714,15 +732,18 @@ class V09RuntimeBoundaryContract(unittest.TestCase):
         }
         # Documented exception (OV170-076 S16): the rule reminder before the question tool.
         reminder = "hive knowledge rule-reminder --stdin-json 2>/dev/null || true"
+        # Documented exception (OV170-053 fix 3): the usage-guard stop hook on every tool.
+        usage = "hive usage-guard hook --host claude --event PreToolUse --stdin-json 2>/dev/null || true"
         for event, command in expected.items():
             with self.subTest(event=event):
                 commands = [hook["command"] for entry in hooks[event] for hook in entry["hooks"]]
-                wanted = [command, reminder] if event == "PreToolUse" else [command]
+                wanted = [command, reminder, usage] if event == "PreToolUse" else [command]
                 self.assertEqual(commands, wanted)
         self.assertEqual(
             hooks["PreToolUse"][0]["matcher"], "Write|Edit|NotebookEdit|Bash|PowerShell"
         )
         self.assertEqual(hooks["PreToolUse"][1]["matcher"], "AskUserQuestion")
+        self.assertEqual(hooks["PreToolUse"][2]["matcher"], "*")
         text = (REPOSITORY_ROOT / "crates/hive-cli/src/workspace/hooks.rs").read_text(encoding="utf-8")
         self.assertIn("HIVE_WORKSPACE_GUARD", text)
         self.assertIn('"stop_hook_active"', text)

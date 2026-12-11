@@ -110,7 +110,7 @@ pub const SUB_FUNCTIONS: &[SubFunction] = &[
         description_en: "(aither) Checks usage and manages the usage protection threshold. Use only when the user names aither, 아이테르, Aether, 에테르.",
         description_ko: "(aither) 사용량을 확인하고 사용량 보호 기준을 관리. 사용자가 aither, 아이테르, Aether, 에테르 중 하나를 부를 때만 사용.",
         aliases: &["Aether", "에테르"],
-        commands: &["usage"],
+        commands: &["usage", "usage-guard"],
     },
     SubFunction {
         name: "hades",

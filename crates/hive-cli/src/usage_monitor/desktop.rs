@@ -3,7 +3,9 @@ use super::platform;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -12,17 +14,28 @@ const SCRIPT: &str = include_str!("desktop.ps1");
 pub(super) struct Desktop {
     commands: SyncSender<Value>,
     pub events: Receiver<Value>,
+    /// Codex Desktop stop over `codex-ipc` is an opt-in, off by default (OV170-053 fix 3).
+    /// While off, no `codex-ipc` connection is opened and no stop is sent.
+    enabled: Arc<AtomicBool>,
 }
 
 impl Desktop {
     pub fn start_scoped(qualification: Option<String>) -> Self {
         let (commands, receive) = mpsc::sync_channel(4);
         let (events, stream) = mpsc::sync_channel(16);
-        thread::spawn(move || run(&receive, &events, qualification.as_deref()));
+        let enabled = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&enabled);
+        thread::spawn(move || run(&receive, &events, qualification.as_deref(), &flag));
         Self {
             commands,
             events: stream,
+            enabled,
         }
+    }
+
+    /// Follow the saved desktop-stop choice. Turning it off closes the connection.
+    pub fn set_enabled(&self, enabled: bool) {
+        self.enabled.store(enabled, Ordering::Relaxed);
     }
 
     pub fn stop(&self, digest: &str, detected_at_ms: Option<u64>) {
@@ -104,7 +117,37 @@ fn read_packets(stdout: impl Read, send_lines: &SyncSender<Value>) {
     }
 }
 
-fn run(commands: &Receiver<Value>, events: &SyncSender<Value>, qualification: Option<&str>) {
+/// The monitor's own bounded helper process; `None` when it cannot be built at all.
+fn spawn_helper(qualification: Option<&str>) -> Option<std::io::Result<std::process::Child>> {
+    let mut builder = platform::command_scoped(SCRIPT, qualification).ok()?;
+    Some(
+        builder
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn(),
+    )
+}
+
+/// Desktop stop is off: no codex-ipc connection, and a queued stop is dropped. Returns false
+/// when the controller is gone.
+fn idle_while_off(commands: &Receiver<Value>, events: &SyncSender<Value>) -> bool {
+    while commands.try_recv().is_ok() {}
+    let sent = events
+        .send(json!({"connected":false,"control_error":super::state::DESKTOP_STOP_OFF}))
+        .is_ok();
+    if sent {
+        thread::sleep(Duration::from_secs(1));
+    }
+    sent
+}
+
+fn run(
+    commands: &Receiver<Value>,
+    events: &SyncSender<Value>,
+    qualification: Option<&str>,
+    enabled: &AtomicBool,
+) {
     let (catalogs, refresh) = catalog_worker(qualification.map(str::to_owned));
     let mut catalog = json!({"operation":"discover","valid":false,"ids":[]});
     let mut catalog_at = Instant::now();
@@ -114,17 +157,19 @@ fn run(commands: &Receiver<Value>, events: &SyncSender<Value>, qualification: Op
         if let Ok(command) = commands.try_recv() {
             pending = command;
         }
+        if !enabled.load(Ordering::Relaxed) {
+            pending = json!({"operation":"clear"});
+            if !idle_while_off(commands, events) {
+                return;
+            }
+            continue;
+        }
         if release_control(&pending, delivered_incident.as_deref(), true, unix_ms()) {
             pending = json!({"operation":"clear"});
         }
-        let Ok(mut builder) = platform::command_scoped(SCRIPT, qualification) else {
+        let Some(child) = spawn_helper(qualification) else {
             return;
         };
-        let child = builder
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn();
         let Ok(mut child) = child else {
             if events.send(json!({"connected":false})).is_err() {
                 return;
@@ -192,6 +237,7 @@ fn run(commands: &Receiver<Value>, events: &SyncSender<Value>, qualification: Op
             }
             if !matches!(child.try_wait(), Ok(None))
                 || last_packet.elapsed() >= Duration::from_secs(8)
+                || !enabled.load(Ordering::Relaxed)
             {
                 break;
             }
