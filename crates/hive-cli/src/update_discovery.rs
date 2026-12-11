@@ -136,8 +136,10 @@ fn parse_arguments(arguments: &[String]) -> Result<Arguments, String> {
     if !check || output.as_deref().is_some_and(|value| value != "json") {
         return Err("update check requires --check and --output json".to_owned());
     }
-    let user_root =
-        PathBuf::from(user_root.ok_or_else(|| "update check requires --user-root".to_owned())?);
+    let user_root = match user_root {
+        Some(path) => PathBuf::from(path),
+        None => super::user_install::resolve_user_root_path()?,
+    };
     let absolute = if user_root.is_absolute() {
         user_root
     } else {
@@ -146,6 +148,7 @@ fn parse_arguments(arguments: &[String]) -> Result<Arguments, String> {
             .join(user_root)
     };
     let user_root = hive_core::normalize_platform_root(&absolute);
+    super::user_install::reject_dot_hive_user_root(&user_root)?;
     Ok(Arguments { user_root })
 }
 
@@ -449,5 +452,28 @@ mod tests {
         assert_eq!(result.code, "hive.update-check-disabled");
         assert_eq!(result.changed_paths.len(), 0);
         assert!(!temporary.path().join(UPDATE_CHECK_STATE_RELATIVE).exists());
+    }
+
+    #[test]
+    fn parse_defaults_user_root_and_rejects_dot_hive_directory() {
+        let parsed =
+            parse_arguments(&["--check".to_owned(), "--output".to_owned(), "json".to_owned()])
+                .expect("update --check should default --user-root to home");
+        assert!(parsed.user_root.is_absolute());
+
+        let temporary = user_root(true);
+        let dot_hive = temporary.path().join(".hive");
+        let error = parse_arguments(&[
+            "--check".to_owned(),
+            "--user-root".to_owned(),
+            dot_hive.to_string_lossy().into_owned(),
+            "--output".to_owned(),
+            "json".to_owned(),
+        ])
+        .expect_err(".hive directory should be rejected as --user-root");
+        assert!(
+            error.contains("--user-root must be the user's home directory"),
+            "{error}"
+        );
     }
 }

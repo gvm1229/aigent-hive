@@ -2,7 +2,7 @@
 //! `apply`, `adopt` and `restore` live in `optimize_apply` (S9).
 
 use super::{
-    optional, parse_options, require_shared_wiki_enabled, required, sha256_digest, success,
+    optional, parse_options, require_shared_wiki_enabled, sha256_digest, success,
     KnowledgeResult, Path, PathBuf, RagStore, WikiError,
 };
 use hive_wiki::optimize::{normalize_documents, optimize_plan, OptimizePlan, PlanContext};
@@ -230,7 +230,7 @@ pub(super) fn compute(options: &[(&str, &str)]) -> Result<Computed, WikiError> {
             "--current-version is used only together with --rules yes".to_owned(),
         ));
     }
-    let user_root = PathBuf::from(required(&options, "--user-root")?);
+    let user_root = super::resolve_user_root_option(&options)?;
     require_shared_wiki_enabled(&user_root)?;
     let as_of = match optional(&options, "--as-of") {
         Some(day) if day.len() == 10 && day.as_bytes()[4] == b'-' && day.as_bytes()[7] == b'-' => {
