@@ -18,7 +18,11 @@ use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod orphans;
+mod registered;
+pub(crate) mod registry;
 mod worktrees;
+
+pub(crate) use registered::Probes;
 
 const DAY: u64 = 86_400;
 /// At most this many removals per automatic run; the rest wait for the next command.
@@ -105,6 +109,13 @@ pub(crate) struct Report {
     pub(crate) pending: Vec<Value>,
     /// Folders that could not be read, and Git failures; each distinct problem once per run.
     pub(crate) errors: Vec<String>,
+    /// Folders Hades never removes because nothing registered them, listed for the user.
+    pub(crate) unregistered: Vec<Value>,
+    /// Every removal and failed removal with its path, kind and reason; an applying run appends
+    /// these to the cleanup log.
+    pub(crate) log: Vec<Value>,
+    /// The idle time an agent worktree needs before removal, when a registry was read.
+    pub(crate) worktree_idle_hours: Option<u32>,
 }
 
 impl Report {
@@ -118,6 +129,20 @@ impl Report {
         if !self.errors.contains(&message) {
             self.errors.push(message);
         }
+    }
+
+    /// Record a removal with the reason that allowed it.
+    fn removed_because(&mut self, path: String, kind: &str, reason: &str) {
+        self.log
+            .push(json!({"action": "removed", "path": path, "kind": kind, "reason": reason}));
+        self.removed.push(path);
+    }
+
+    /// Record a removal that was attempted and failed.
+    fn skipped_because(&mut self, path: &str, kind: &str, reason: &str) {
+        self.log
+            .push(json!({"action": "skipped", "path": path, "kind": kind, "reason": reason}));
+        self.skipped.push(json!({"path": path, "reason": reason}));
     }
 }
 
@@ -199,6 +224,18 @@ fn remove(path: &Path, directory: bool) -> std::io::Result<()> {
 /// Apply every rule once. With `apply` false nothing changes and removable items are listed as
 /// candidates. At most `limit` items are removed.
 pub(crate) fn run(roots: &Roots, now: SystemTime, apply: bool, limit: usize) -> Report {
+    run_with(roots, now, apply, limit, &Probes::system())
+}
+
+/// [`run`] with the outside checks (open pull requests, running processes, folder removal)
+/// supplied by the caller; tests replace them.
+pub(crate) fn run_with(
+    roots: &Roots,
+    now: SystemTime,
+    apply: bool,
+    limit: usize,
+    probes: &Probes,
+) -> Report {
     let mut report = Report::default();
     for target in CLEANUP_TARGETS {
         if target.cleanup == Cleanup::Keep {
@@ -214,7 +251,57 @@ pub(crate) fn run(roots: &Roots, now: SystemTime, apply: bool, limit: usize) -> 
             }
         }
     }
+    // Agent worktrees and scratch folders that carry a Hades marker.
+    for base in &roots.hive {
+        registered::sweep(base, now, apply, limit, probes, &mut report);
+    }
+    if apply {
+        if let Some(root) = roots.hive.first() {
+            append_log(root, now, &report.log, &mut report.errors);
+        }
+    }
     report
+}
+
+/// Cleanup log under the user root: one JSON line per removal or failed removal.
+pub(crate) const CLEANUP_LOG: &str = ".hive/runtime/hades/cleanup-log.jsonl";
+/// The log is moved aside once, to `cleanup-log.1.jsonl`, when it grows past this size.
+const MAX_LOG_BYTES: u64 = 1024 * 1024;
+
+/// Append `entries` to the cleanup log. Never creates `.hive/` where it is absent.
+fn append_log(root: &Path, now: SystemTime, entries: &[Value], errors: &mut Vec<String>) {
+    use std::io::Write;
+    if entries.is_empty() || !root.join(".hive").is_dir() {
+        return;
+    }
+    let path = under(root, CLEANUP_LOG);
+    let written = (|| -> std::io::Result<()> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        if fs::metadata(&path).is_ok_and(|metadata| metadata.len() > MAX_LOG_BYTES) {
+            fs::rename(&path, path.with_file_name("cleanup-log.1.jsonl"))?;
+        }
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)?;
+        let mut text = String::new();
+        for entry in entries {
+            let mut line = entry.clone();
+            line["at_unix"] = json!(unix(now));
+            line["product"] = json!(product());
+            text.push_str(&line.to_string());
+            text.push('\n');
+        }
+        file.write_all(text.as_bytes())
+    })();
+    if let Err(error) = written {
+        let message = format!("cannot write the cleanup log {}: {error}", path.display());
+        if !errors.contains(&message) {
+            errors.push(message);
+        }
+    }
 }
 
 #[allow(clippy::too_many_lines)]
@@ -367,17 +454,28 @@ fn scan(
             continue;
         }
         match remove(&path, metadata.is_dir()) {
-            Ok(()) => report.removed.push(show(&path)),
-            Err(error) => report
-                .skipped
-                .push(json!({"path": show(&path), "reason": error.to_string()})),
+            Ok(()) => {
+                let reason = if matches!(target.cleanup, Cleanup::RetainDays(_)) {
+                    format!("its {keep_days}-day retention has passed")
+                } else {
+                    format!("older than {keep_days} day(s), finished and not locked")
+                };
+                report.removed_because(show(&path), target.report_name, &reason);
+            }
+            Err(error) => {
+                report.skipped_because(&show(&path), target.report_name, &error.to_string());
+            }
         }
     }
     if sweep_retired {
         let minimum = Duration::from_secs(keep);
         for relative in crate::update_activation::sweep_retired_replacements(base, minimum) {
             let relative = relative.to_string_lossy().replace('\\', "/");
-            report.removed.push(show(&under(base, &relative)));
+            report.removed_because(
+                show(&under(base, &relative)),
+                target.report_name,
+                "older than its retention and matches its recorded digest",
+            );
         }
     }
 }
@@ -492,6 +590,11 @@ impl Report {
         extend(report, "deleted_branches", self.branches);
         report["pending"] = Value::from(self.pending);
         report["cleanup_errors"] = json!(self.errors);
+        report["unregistered"] = Value::from(self.unregistered);
+        report["removal_log"] = Value::from(self.log);
+        if let Some(hours) = self.worktree_idle_hours {
+            report["agent_worktree_idle_hours"] = json!(hours);
+        }
     }
 }
 

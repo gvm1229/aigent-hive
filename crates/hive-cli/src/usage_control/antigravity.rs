@@ -176,6 +176,7 @@ pub(super) fn capture(arguments: &CaptureArguments) -> Result<ActionResult, Adap
     }
     let input: Input = serde_json::from_value(value)
         .map_err(|_| AdapterError::Input("missing Antigravity status fields".to_owned()))?;
+    let user_root = record_tool_reading(arguments, &input);
     let target_path = if arguments.target_from_stdin {
         let workspace = input
             .workspace
@@ -204,9 +205,14 @@ pub(super) fn capture(arguments: &CaptureArguments) -> Result<ActionResult, Adap
             .ok_or_else(|| AdapterError::Input("capture target is absent".to_owned()))?
     };
     let target = PinnedTarget::open(&target_path)?;
-    if read_installed_config(&target)?.primary_host != "antigravity" {
+    // OV170-053 fix 5: any selected Antigravity host may record, not only an
+    // Antigravity-primary harness.
+    if read_installed_config(&target)?.primary_host != "antigravity"
+        && !super::host_selected(user_root.as_deref(), "antigravity")
+    {
         return Err(AdapterError::Safety(
-            "Antigravity capture requires an Antigravity-primary harness".to_owned(),
+            "Antigravity capture requires Antigravity as a selected host of the global Hive setup"
+                .to_owned(),
         ));
     }
     let time = SystemTime::now()
@@ -250,6 +256,24 @@ pub(super) fn capture(arguments: &CaptureArguments) -> Result<ActionResult, Adap
             json!({"host_scope":"antigravity","quota_pools":captured.pools.keys().collect::<Vec<_>>(),"raw_input_persisted":false,"periodic_observation_verified":false}),
         ),
     })
+}
+
+/// OV170-053 fix 3: store the per-tool guard's user-level Antigravity reading and notify on a
+/// crossing. Returns the user root it used.
+fn record_tool_reading(arguments: &CaptureArguments, input: &Input) -> Option<PathBuf> {
+    let root = arguments
+        .user_root
+        .clone()
+        .or_else(|| crate::user_install::resolve_user_root_path().ok())?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+    if supported_version(&input.version) {
+        if let Some(reading) =
+            crate::usage_guard_tools::reading::from_antigravity_quota(&input.quota, now.as_secs())
+        {
+            crate::usage_guard_tools::record_reading_and_notify(&root, &reading);
+        }
+    }
+    Some(root)
 }
 
 fn keep_seen_pools(

@@ -11,6 +11,8 @@ pub(super) struct Preferences {
     pub popup_enabled: bool,
     /// Discord usage-guard notice settings (OV170-053).
     pub alert: super::alert::Settings,
+    /// Stop Codex Desktop work over `codex-ipc`: an opt-in, off by default (OV170-053 fix 3).
+    pub desktop_stop: bool,
 }
 
 pub(super) fn load(root: &PinnedTarget) -> Result<Preferences, AdapterError> {
@@ -59,6 +61,11 @@ pub(super) fn load(root: &PinnedTarget) -> Result<Preferences, AdapterError> {
                 .map(str::to_owned),
             korean: config.interface_language == crate::user_setup::InterfaceLanguage::Ko,
         },
+        desktop_stop: crate::usage_guard_tools::effective_limits(
+            &config.usage_guard,
+            crate::user_setup::SelectedHost::Codex,
+        )
+        .desktop_stop,
     };
     *cache
         .lock()
@@ -139,6 +146,7 @@ mod tests {
             },
             popup_enabled: false,
             alert: crate::usage_monitor::alert::Settings::default(),
+            desktop_stop: false,
         }
     }
 

@@ -43,6 +43,7 @@ git push -u origin develop
 - 검증된 fast-forward direct push는 계속 허용
 - `develop`의 Pull Request·필수 상태 검사 강제 없음
 - 모든 변경 branch는 먼저 `develop`으로 병합
+- 작업이 완료되어 `develop`에 병합된 작업 branch는 로컬·원격 모두 삭제해 항상 `main`과 `develop` 두 브랜치만 남기는 것을 목표로 함
 - `main` 대상 Pull Request의 head는 항상 `develop`
 - 안정 릴리스는 검증된 `develop → main` Pull Request로만 반영
 - `release/` 문서·후보 branch도 `main` 직접 병합 금지, `develop` 통합 뒤 최종 PR 사용

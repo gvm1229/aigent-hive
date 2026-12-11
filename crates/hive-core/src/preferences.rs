@@ -244,6 +244,42 @@ impl HostUsageWindows {
     }
 }
 
+/// One tool's remaining-percent floors for its 5-hour and weekly limits (OV170-053 fix 3).
+///
+/// Both limits always have a floor. `desktop_stop` is the separate opt-in for stopping Codex
+/// Desktop work over its private local protocol; it is valid only for Codex and is omitted
+/// when off, so every older setup reads as off.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolUsageLimits {
+    /// Floor for the 5-hour limit, 0–99.
+    pub five_hour_remaining_percent: u8,
+    /// Floor for the weekly limit, 0–99.
+    pub weekly_remaining_percent: u8,
+    /// Codex only: stop Codex Desktop work over `codex-ipc`. Off by default.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub desktop_stop: bool,
+}
+
+impl ToolUsageLimits {
+    /// Default floors: 20% left for both limits, desktop stop off.
+    pub const DEFAULT_PERCENT: u8 = 20;
+
+    /// Reject values the setup questions and `hive usage-guard set` cannot produce.
+    ///
+    /// # Errors
+    /// Returns a message without echoing the stored values.
+    pub fn validate(&self, tool: &str) -> Result<(), String> {
+        if self.five_hour_remaining_percent > 99 || self.weekly_remaining_percent > 99 {
+            return Err("each tool usage floor must be an integer from 0 to 99".into());
+        }
+        if self.desktop_stop && tool != "codex" {
+            return Err("desktop_stop is available only for codex".into());
+        }
+        Ok(())
+    }
+}
+
 /// Meaning of a stored choice; never an execution authorization.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]

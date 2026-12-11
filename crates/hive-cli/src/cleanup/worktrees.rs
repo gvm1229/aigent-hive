@@ -12,10 +12,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-struct Git(PathBuf);
+pub(super) struct Git(pub(super) PathBuf);
 
 impl Git {
-    fn call(&self, directory: &Path, arguments: &[&str]) -> Result<(Option<i32>, String), String> {
+    pub(super) fn call(
+        &self,
+        directory: &Path,
+        arguments: &[&str],
+    ) -> Result<(Option<i32>, String), String> {
         let output = crate::knowledge_scan::run_hardened_git(&self.0, directory, arguments)
             .map_err(|error| format!("git {}: {error}", arguments.join(" ")))?;
         Ok((
@@ -25,7 +29,7 @@ impl Git {
     }
 
     /// Standard output of a command that must succeed.
-    fn ok(&self, directory: &Path, arguments: &[&str]) -> Result<String, String> {
+    pub(super) fn ok(&self, directory: &Path, arguments: &[&str]) -> Result<String, String> {
         let output = crate::knowledge_scan::run_hardened_git(&self.0, directory, arguments)
             .map_err(|error| format!("git {}: {error}", arguments.join(" ")))?;
         if output.success {
@@ -38,17 +42,37 @@ impl Git {
             ))
         }
     }
+
+    /// [`Self::ok`] for a slow command, such as removing a large worktree.
+    pub(super) fn slow(&self, directory: &Path, arguments: &[&str]) -> Result<String, String> {
+        let output = crate::knowledge_scan::run_hardened_git_within(
+            &self.0,
+            directory,
+            arguments,
+            std::time::Duration::from_mins(15),
+        )
+        .map_err(|error| format!("git {}: {error}", arguments.join(" ")))?;
+        if output.success {
+            Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        } else {
+            Err(format!(
+                "git {} failed: {}",
+                arguments.join(" "),
+                String::from_utf8_lossy(&output.stderr).trim()
+            ))
+        }
+    }
 }
 
-struct Worktree {
-    path: PathBuf,
-    branch: Option<String>,
-    locked: bool,
-    prunable: bool,
+pub(super) struct Worktree {
+    pub(super) path: PathBuf,
+    pub(super) branch: Option<String>,
+    pub(super) locked: bool,
+    pub(super) prunable: bool,
 }
 
 /// `git worktree list --porcelain`, main checkout first.
-fn list(git: &Git, root: &Path) -> Result<Vec<Worktree>, String> {
+pub(super) fn list(git: &Git, root: &Path) -> Result<Vec<Worktree>, String> {
     let text = git.ok(root, &["worktree", "list", "--porcelain"])?;
     let mut worktrees = Vec::new();
     for block in text.replace("\r\n", "\n").split("\n\n") {
@@ -77,7 +101,7 @@ fn list(git: &Git, root: &Path) -> Result<Vec<Worktree>, String> {
 }
 
 /// The canonical form of `path`, or of its parent joined with its name when it is gone.
-fn canonical(path: &Path) -> Option<PathBuf> {
+pub(super) fn canonical(path: &Path) -> Option<PathBuf> {
     fs::canonicalize(path).ok().or_else(|| {
         Some(
             fs::canonicalize(path.parent()?)
@@ -89,7 +113,7 @@ fn canonical(path: &Path) -> Option<PathBuf> {
 
 /// The lane branch when the worktree matches both rules: a direct child of `lanes` and a
 /// branch named `hive/lane-...`.
-fn lane_branch<'a>(worktree: &'a Worktree, lanes: &Path) -> Option<&'a str> {
+pub(super) fn lane_branch<'a>(worktree: &'a Worktree, lanes: &Path) -> Option<&'a str> {
     let branch = worktree
         .branch
         .as_deref()
@@ -100,7 +124,7 @@ fn lane_branch<'a>(worktree: &'a Worktree, lanes: &Path) -> Option<&'a str> {
 }
 
 /// origin/HEAD's target when set, else `main`, else `develop`.
-fn base_branch(git: &Git, root: &Path) -> Result<Option<String>, String> {
+pub(super) fn base_branch(git: &Git, root: &Path) -> Result<Option<String>, String> {
     let (code, out) = git.call(
         root,
         &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
@@ -225,7 +249,11 @@ fn sweep_with(
         for worktree in &worktrees {
             if let Some(branch) = lane_branch(worktree, &lanes) {
                 if gone(worktree) && !left.contains(&worktree.path) {
-                    report.removed.push(show(&worktree.path));
+                    report.removed_because(
+                        show(&worktree.path),
+                        target.report_name,
+                        "its folder was already gone; git worktree prune dropped Git's record",
+                    );
                     if merged(git, root, branch, base.as_deref())? {
                         delete_branch(git, root, branch, report);
                     }
@@ -257,7 +285,7 @@ fn sweep_with(
             }
         }
         let removable = if gone(worktree) {
-            true
+            Some("its folder was already gone")
         } else {
             let changes = git.ok(path, &["status", "--porcelain", "--untracked-files=all"])?;
             if !changes.trim().is_empty() {
@@ -267,10 +295,15 @@ fn sweep_with(
                 );
                 continue;
             }
-            merged(git, root, branch, base.as_deref())?
-                || expired(git, root, branch, unix(now), keep)?
+            if merged(git, root, branch, base.as_deref())? {
+                Some("clean, and its branch is merged into the base branch")
+            } else if expired(git, root, branch, unix(now), keep)? {
+                Some("clean, its last commit is past the retention and its upstream branch is gone")
+            } else {
+                None
+            }
         };
-        if !removable {
+        let Some(why) = removable else {
             keep_because(
                 report,
                 &format!(
@@ -280,7 +313,7 @@ fn sweep_with(
                 ),
             );
             continue;
-        }
+        };
         if !apply {
             report.candidates.push(
                 json!({"path": show(path), "kind": target.report_name, "branch": branch, "bytes": 0}),
@@ -294,19 +327,19 @@ fn sweep_with(
         let shown = show(path);
         match git.ok(root, &["worktree", "remove", &shown]) {
             Ok(_) => {
-                report.removed.push(shown);
+                report.removed_because(shown, target.report_name, why);
                 if merged(git, root, branch, base.as_deref())? {
                     delete_branch(git, root, branch, report);
                 }
             }
-            Err(error) => report.skipped.push(json!({"path": shown, "reason": error})),
+            Err(error) => report.skipped_because(&shown, target.report_name, &error),
         }
     }
     Ok(())
 }
 
 /// `git branch -d` (never `-D`): Git itself refuses a branch that is not fully merged.
-fn delete_branch(git: &Git, root: &Path, branch: &str, report: &mut Report) {
+pub(super) fn delete_branch(git: &Git, root: &Path, branch: &str, report: &mut Report) {
     match git.ok(root, &["branch", "-d", branch]) {
         Ok(_) => report
             .branches

@@ -252,13 +252,11 @@ pub(super) fn display_title(id: &str, korean: bool) -> String {
     super::host_windows::instance(id).map_or_else(
         || question_title(id, korean).to_owned(),
         |(template, host)| {
-            // A provider-only host answers one threshold, titled like the single legacy one.
-            let title = if host == super::host_windows::PROVIDER_ONLY_HOST {
-                question_title("usage-threshold", korean)
-            } else {
+            format!(
+                "{} · {}",
+                super::host_windows::host_label(host),
                 question_title(template, korean)
-            };
-            format!("{} · {title}", super::host_windows::host_label(host))
+            )
         },
     )
 }
@@ -289,10 +287,9 @@ pub(super) fn question_title(id: &str, korean: bool) -> &'static str {
         "usage-warnings" => ("사용량 안내", "Usage notices"),
         "usage-threshold" | "project-threshold" => ("잔여량 기준", "Remaining-quota threshold"),
         "usage-project-overrides" => ("프로젝트별 기준", "Project thresholds"),
-        "usage-host-five-hour-limit" => ("5시간 한도 여부", "5-hour limit"),
-        "usage-host-guard" => ("보호할 한도", "Guarded limits"),
         "usage-host-five-hour-threshold" => ("5시간 잔여량 기준", "5-hour threshold"),
         "usage-host-weekly-threshold" => ("주간 잔여량 기준", "Weekly threshold"),
+        "usage-host-desktop-stop" => ("Codex Desktop 작업 중단", "Codex Desktop stop"),
         "usage-preflight-threshold" => ("시작 전 기준 이하", "Before start: threshold"),
         "usage-preflight-reset" => ("시작 전 기간 초기화", "Before start: period reset"),
         "usage-preflight-zero-quota" => ("시작 전 0%", "Before start: zero quota"),
@@ -422,12 +419,11 @@ mod tests {
 
     #[test]
     fn host_window_question_names_the_app_in_the_step_title() {
-        let answers = serde_json::json!({"selected_hosts":["claude"]});
+        let answers = serde_json::json!({"selected_hosts":["codex"]});
         let questions = super::super::host_windows::expand(
             &super::super::catalog().unwrap().questions,
             &answers,
         );
-        let current = serde_json::json!("both");
         for (language, name) in [
             (
                 crate::user_setup::InterfaceLanguage::Ko,
@@ -440,8 +436,8 @@ mod tests {
         ] {
             let mut screen = String::new();
             for (id, value, step, input) in [
-                ("usage-host-five-hour-limit-claude", None, (5, 9), "yes\n"),
-                ("usage-host-guard-claude", Some(&current), (6, 9), "\n"),
+                ("usage-host-five-hour-threshold-codex", None, (5, 9), "20\n"),
+                ("usage-host-desktop-stop-codex", None, (7, 9), "\n"),
             ] {
                 let question = questions.iter().find(|q| q.id == id).unwrap();
                 let mut terminal = super::super::terminal::Terminal {

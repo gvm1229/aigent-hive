@@ -2,7 +2,7 @@
 
 use super::{DiscordGuardPreferences, SelectedHost};
 use hive_core::preferences::{
-    HostUsageWindows, MidwayPreferences, PreflightPreferences, UsageProtection,
+    HostUsageWindows, MidwayPreferences, PreflightPreferences, ToolUsageLimits, UsageProtection,
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
@@ -20,6 +20,9 @@ pub(crate) struct UsageGuardPreferences {
     pub(crate) project_overrides: BTreeMap<String, u8>,
     /// Per-host window choices. A host without an entry keeps the single legacy threshold.
     pub(crate) host_windows: BTreeMap<SelectedHost, HostUsageWindows>,
+    /// Per-tool 5-hour and weekly floors (OV170-053 fix 3). A tool without an entry reads its
+    /// floors from `host_windows` or the single legacy threshold.
+    pub(crate) tools: BTreeMap<SelectedHost, ToolUsageLimits>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -40,6 +43,8 @@ struct WirePreferences {
     project_overrides: BTreeMap<String, u8>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     host_windows: BTreeMap<SelectedHost, HostUsageWindows>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    tools: BTreeMap<SelectedHost, ToolUsageLimits>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     enforcement_enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -92,6 +97,7 @@ impl<'de> Deserialize<'de> for UsageGuardPreferences {
             discord: wire.discord,
             project_overrides: wire.project_overrides,
             host_windows: wire.host_windows,
+            tools: wire.tools,
         })
     }
 }
@@ -110,6 +116,7 @@ impl Serialize for UsageGuardPreferences {
             discord: self.discord.clone(),
             project_overrides: self.project_overrides.clone(),
             host_windows: self.host_windows.clone(),
+            tools: self.tools.clone(),
             enforcement_enabled: self
                 .policy
                 .as_ref()

@@ -197,6 +197,16 @@ Hook 금지 기능:
 - 근거: 규칙 부패 대책의 결정 시점 상기([OV170-076](../research/overhaul/OV170-076.md) 결정 18)
 - 계약 시험: 훅 명령과 대상 고정, `PreToolUse` 첫 항목은 작업 폴더 훅
 
+명시 예외(0.17.0, OV170-053 수정 3): Claude 플러그인 선언의 사용량 보호 훅 2개(`UserPromptSubmit`, `PreToolUse` 대상 `*`).
+
+- 동작: `hive usage-guard hook --host claude --event <이벤트>`. 상태 줄이 남긴 Claude 사용량 기록이 15분 안이고 고른 한도의 잔여량이 하한 이하일 때만 도구 실행 거부(`permissionDecision: deny`)·요청 차단(`decision: block`)·`continue: false`로 턴 종료. 이유에 도구·한도·잔여량·기록 나이와 출처 표시
+- 막지 않는 경우: 기록 없음·15분 초과(사용량 미확인), 사용량 보호 비활성, Claude 미선택, 하한 위
+- 읽기 대상: 사용자 루트 사용량 기록 1개뿐. 요청 글·도구 입력 미저장, 자격 증명·토큰 읽기 없음
+- 금지 유지: 요청 분류·문장 변경·입력 변경·Skill 실행·다른 에이전트 CLI 호출
+- 동의: 차단 대상은 사용량 보호를 켠 사용자뿐. `HIVE_USAGE_GUARD_HOOK=off` 또는 플러그인 비활성화로 끄기
+- 근거: 고른 모든 도구를 사용량 하한에서 멈추라는 승인된 요구([OV170-053 수정 3](../research/overhaul/OV170-053-fix3.md))
+- 계약 시험: 훅 명령과 대상 고정, 끄기 스위치 존재, 외부 프로세스 실행·입력 변경 코드 0건
+
 다른 하네스와의 공존: Claude Code는 여러 플러그인의 훅을 함께 실행. Hive는 다른 하네스의 제거를 요구하지 않고, 다른 하네스의 설정·훅 변경 0건.
 
 Wiki-enabled turn의 agent-reviewed memory gate: hook capability가 아닌 final response 전

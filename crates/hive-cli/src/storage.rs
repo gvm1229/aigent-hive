@@ -162,7 +162,7 @@ fn failure(action: &'static str, message: String) -> ExitCode {
     })
 }
 
-pub(crate) const STORAGE_USAGE: &str = "Usage:\n  hive storage [--user-root <path>] [--output json]\n  hive prune --dry-run|--confirm [--user-root <path>] [--output json]\n  hive storage backup list [--user-root <path>] [--output json]\n  hive storage backup restore --id <backup> [--path <file>] [--confirm <sha256>] [--user-root <path>] [--output json]\n  hive storage home [--move <name>]... [--confirm] [--date <YYYY-MM-DD>] [--user-root <path>] [--output json]\n\nstorage reports Hive file bytes by category and changes nothing.\nprune lists or removes monitor executables that the saved monitor records do not use and the\ntemporary items Hive left behind; Hive also removes those on its own before ordinary commands.\nstorage also lists cleanup items still waiting (in use, locked or inside a retention window).\nstorage backup lists or restores the copies that Hive keeps in hive-backups, outside .hive.\nstorage home lists items directly under the home folder that could be tidied; with --move and\n--confirm it moves only the named items to ~/hive-workspace/_archive-<date>/. Nothing is deleted.\n";
+pub(crate) const STORAGE_USAGE: &str = "Usage:\n  hive storage [--user-root <path>] [--output json]\n  hive prune --dry-run|--confirm [--user-root <path>] [--output json]\n  hive storage backup list [--user-root <path>] [--output json]\n  hive storage backup restore --id <backup> [--path <file>] [--confirm <sha256>] [--user-root <path>] [--output json]\n  hive storage home [--move <name>]... [--confirm] [--date <YYYY-MM-DD>] [--user-root <path>] [--output json]\n  hive storage worktree register --path <worktree> [--base <branch>] [--host <name>] [--user-root <path>]\n  hive storage worktree unregister --path <worktree> | list | config [--idle-hours <n>]\n  hive storage scratch register --path <folder> --plan-item <id> [--user-root <path>]\n  hive storage scratch close --plan-item <id> | unregister --path <folder> | list\n\nstorage reports Hive file bytes by category and changes nothing.\nprune lists or removes monitor executables that the saved monitor records do not use and the\ntemporary items Hive left behind; Hive also removes those on its own before ordinary commands.\nstorage also lists cleanup items still waiting (in use, locked or inside a retention window).\nstorage backup lists or restores the copies that Hive keeps in hive-backups, outside .hive.\nstorage home lists items directly under the home folder that could be tidied; with --move and\n--confirm it moves only the named items to ~/hive-workspace/_archive-<date>/. Nothing is deleted.\nstorage worktree register records a Hades marker for a worktree an agent created. Hades removes\nit only when it is merged into its base branch, clean, without an open pull request, not any\nprocess's working folder and unused for the idle time (default 24 hours, see config).\nstorage scratch register records a scratch folder against a plan item; Hades removes it only\nafter scratch close marks that item closed. Hades never removes an unregistered folder; prune\n--dry-run lists those as unregistered and shows what would be removed and why.\n";
 
 fn is_help(arguments: &[String]) -> bool {
     arguments
@@ -180,6 +180,24 @@ pub(crate) fn run_storage(arguments: &[String]) -> ExitCode {
     }
     if arguments.first().is_some_and(|first| first == "home") {
         return run_home(&arguments[1..]);
+    }
+    // Hades markers: agent worktrees and plan-item scratch folders it may remove.
+    if let Some(family @ ("worktree" | "scratch")) = arguments.first().map(String::as_str) {
+        let (action, outcome) = if family == "worktree" {
+            (
+                "ManageAgentWorktrees",
+                crate::cleanup::registry::worktree_command(&arguments[1..]),
+            )
+        } else {
+            (
+                "ManageScratchFolders",
+                crate::cleanup::registry::scratch_command(&arguments[1..]),
+            )
+        };
+        return match outcome {
+            Ok(result) => emit_action_result(&result),
+            Err(message) => failure(action, message),
+        };
     }
     let options = match parse(arguments, false) {
         Ok(options) => options,
@@ -207,6 +225,9 @@ pub(crate) fn run_storage(arguments: &[String]) -> ExitCode {
         Vec::new(),
         json!({"user_root":options.user_root,"categories":rows,"total_bytes":total,
             "cleanup_candidates":cleanup.candidates,"pending":cleanup.pending,
+            "unregistered":cleanup.unregistered,
+            "agent_worktree_idle_hours":cleanup.worktree_idle_hours
+                .unwrap_or(crate::cleanup::registry::DEFAULT_IDLE_HOURS),
             "cleanup_errors":cleanup.errors}),
     ))
 }
