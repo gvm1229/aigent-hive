@@ -58,6 +58,7 @@ mod update_discovery;
 mod upgrade;
 mod usage;
 mod usage_control;
+mod usage_guard_tools;
 mod usage_install;
 mod usage_monitor;
 
@@ -403,6 +404,7 @@ fn dispatch(arguments: Vec<String>) -> ExitCode {
         Some("hook") => run_hook(&arguments[1..]),
         Some("policy") => policy::run(&arguments[1..]),
         Some("usage") => run_usage(&arguments[1..]),
+        Some("usage-guard") => usage_guard_tools::run(&arguments[1..]),
         Some("storage") => storage::run_storage(&arguments[1..]),
         Some("workspace") => workspace::run(&arguments[1..]),
         Some("prune") => storage::run_prune(&arguments[1..]),
@@ -2495,6 +2497,11 @@ fn doctor() -> Result<(), String> {
         |_| serde_json::json!({"installed":false,"program_version":env!("HIVE_PACKAGE_VERSION")}),
         |root| usage_monitor::version_report(&root),
     );
+    // Read-only: each selected tool's usage-guard mode, reading source and age (OV170-053).
+    let tools = user_install::resolve_user_root_path().map_or_else(
+        |_| serde_json::json!({"configured":false,"tools":[]}),
+        |root| usage_guard_tools::status_report(&root),
+    );
     let (code, message, next_action) = doctor_monitor_message(&monitor);
     emit_json_result(&ActionResult {
         schema_version: 1,
@@ -2509,7 +2516,7 @@ fn doctor() -> Result<(), String> {
         data: Some(
             serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"path":current_directory,
             "source_workspace":marker.is_file(),"model_api_client":false,"setup_renderer":true,
-            "usage_monitor":monitor}),
+            "usage_monitor":monitor,"usage_guard_tools":tools}),
         ),
     });
     Ok(())

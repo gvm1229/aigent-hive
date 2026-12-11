@@ -36,6 +36,16 @@ The hook comes with the plugin; it does not change `~/.claude/settings.json`. It
 by default. To stop it, set `HIVE_KNOWLEDGE_PROMPT_CONTEXT=off` or disable the plugin.
 It runs next to other plugins' hooks; Hive does not ask you to remove other harnesses. Codex and Antigravity do not have this hook.
 
+## Usage guard stop (Claude Code)
+
+The Claude Code manifest also registers `hive usage-guard hook --host claude` for
+`UserPromptSubmit` and for every tool (`PreToolUse`). It reads one stored usage reading
+that the status line wrote. When the reading is at most 15 minutes old and a guarded
+limit is at or below its floor, the hook denies the tool, blocks the prompt and ends the
+turn, naming the tool, the limit, the reading's age and its source. A missing or stale
+reading means "usage unknown" and never blocks. It stores no prompt or tool input and
+reads no credential. To stop it, set `HIVE_USAGE_GUARD_HOOK=off` or disable the plugin.
+
 ## Message hook setup
 
 `hive msg hooks apply` changes only the current project's hook file after the preview digest is

@@ -2900,24 +2900,20 @@ mod tests {
     }
 
     #[test]
-    fn usage_section_asks_each_selected_host_once_and_stores_its_windows() {
+    fn usage_section_asks_each_selected_tool_once_and_stores_its_floors() {
         let cases: [(&[&str], &str, Value); 2] = [
             (
                 &["claude"],
-                "yes\n3\n30\n10\n",
-                json!({"claude":{"five_hour_limit":true,"guard":"both",
-                    "five_hour_stop_remaining_percent":30,"weekly_stop_remaining_percent":10}}),
+                "30\n10\n",
+                json!({"claude":{"five_hour_remaining_percent":30,"weekly_remaining_percent":10}}),
             ),
             (
                 &["codex", "claude", "antigravity"],
-                // Antigravity has only provider pools, so it gets one threshold question.
-                "no\n15\nyes\n1\n25\n5\n",
-                json!({"codex":{"five_hour_limit":false,"guard":"weekly",
-                        "weekly_stop_remaining_percent":15},
-                    "claude":{"five_hour_limit":true,"guard":"five-hour",
-                        "five_hour_stop_remaining_percent":25},
-                    "antigravity":{"five_hour_limit":false,"guard":"weekly",
-                        "weekly_stop_remaining_percent":5}}),
+                // Codex also gets the opt-in Codex Desktop stop question (default no).
+                "15\n25\nno\n25\n5\n7\n8\n",
+                json!({"codex":{"five_hour_remaining_percent":15,"weekly_remaining_percent":25},
+                    "claude":{"five_hour_remaining_percent":25,"weekly_remaining_percent":5},
+                    "antigravity":{"five_hour_remaining_percent":7,"weekly_remaining_percent":8}}),
             ),
         ];
         for (hosts, host_answers, expected) in cases {
@@ -2945,22 +2941,16 @@ mod tests {
             .unwrap());
             let screen = String::from_utf8(terminal.writer).unwrap();
             let heading = |host: &str| {
-                let label = super::super::host_windows::host_label(host);
-                if host == super::super::host_windows::PROVIDER_ONLY_HOST {
-                    format!("{label} · 잔여량 기준")
-                } else {
-                    format!("{label} · 5시간 한도 여부")
-                }
+                format!(
+                    "{} · 5시간 잔여량 기준",
+                    super::super::host_windows::host_label(host)
+                )
             };
-            let provider_only = hosts
-                .iter()
-                .filter(|host| **host == super::super::host_windows::PROVIDER_ONLY_HOST)
-                .count();
+            assert_eq!(screen.matches("· 5시간 잔여량 기준").count(), hosts.len());
             assert_eq!(
-                screen.matches("· 5시간 한도 여부").count(),
-                hosts.len() - provider_only
+                screen.matches("· Codex Desktop 작업 중단").count(),
+                usize::from(hosts.contains(&"codex"))
             );
-            assert_eq!(screen.matches("· 잔여량 기준").count(), provider_only);
             for (index, host) in hosts.iter().enumerate() {
                 assert_eq!(screen.matches(&heading(host)).count(), 1);
                 let position = screen.find(&heading(host)).expect("host heading");
@@ -2971,15 +2961,15 @@ mod tests {
             assert!(screen
                 .lines()
                 .all(|line| super::super::layout::width(line) <= 80));
-            assert_eq!(progress.answers["usage_guard"]["host_windows"], expected);
+            assert_eq!(progress.answers["usage_guard"]["tools"], expected);
             let config = user_setup::parse_and_validate_config(
                 &serde_json::to_vec(&progress.answers).unwrap(),
             )
             .unwrap();
-            assert_eq!(config.usage_guard.host_windows.len(), hosts.len());
+            assert_eq!(config.usage_guard.tools.len(), hosts.len());
             assert_eq!(
                 progress.answers["preference_decisions"]
-                    ["/usage_guard/host_windows/claude/five_hour_limit"]["origin"],
+                    ["/usage_guard/tools/claude/weekly_remaining_percent"]["origin"],
                 "explicit"
             );
         }
@@ -3200,6 +3190,8 @@ mod tests {
         let screen = String::from_utf8(text.writer).unwrap();
         assert!(!screen.contains("Codex · Weekly threshold"));
         stored["usage_guard"]["enforcement_enabled"] = json!(true);
+        stored["usage_guard"]["tools"] = json!({
+            "codex":{"five_hour_remaining_percent":15,"weekly_remaining_percent":12}});
         let mut text = Terminal {
             reader: Cursor::new(b""),
             writer: Vec::new(),
@@ -3208,7 +3200,7 @@ mod tests {
         display_preview(&stored, &mut text).unwrap();
         let screen = String::from_utf8(text.writer).unwrap();
         assert!(screen.contains("Codex · Weekly threshold"), "{screen}");
-        assert!(screen.contains("Codex · 5-hour limit"));
+        assert!(screen.contains("Codex · 5-hour threshold"));
     }
 
     #[test]

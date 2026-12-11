@@ -11088,6 +11088,7 @@ mod tests {
                 discord: DiscordGuardPreferences::default(),
                 project_overrides: BTreeMap::new(),
                 host_windows: BTreeMap::new(),
+                tools: BTreeMap::new(),
             },
             preference_decisions: BTreeMap::new(),
         }

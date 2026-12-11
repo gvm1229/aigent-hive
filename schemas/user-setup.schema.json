@@ -368,6 +368,27 @@
           },
           "default": {}
         },
+        "tools": {
+          "type": "object",
+          "propertyNames": {
+            "enum": [
+              "codex",
+              "claude",
+              "antigravity"
+            ]
+          },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["five_hour_remaining_percent", "weekly_remaining_percent"],
+            "properties": {
+              "five_hour_remaining_percent": { "type": "integer", "minimum": 0, "maximum": 99 },
+              "weekly_remaining_percent": { "type": "integer", "minimum": 0, "maximum": 99 },
+              "desktop_stop": { "type": "boolean" }
+            }
+          },
+          "default": {}
+        },
         "discord": {
           "type": "object",
           "additionalProperties": false,
@@ -743,6 +764,27 @@
                 "minimum": 0,
                 "maximum": 99
               }
+            }
+          },
+          "default": {}
+        },
+        "tools": {
+          "type": "object",
+          "propertyNames": {
+            "enum": [
+              "codex",
+              "claude",
+              "antigravity"
+            ]
+          },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["five_hour_remaining_percent", "weekly_remaining_percent"],
+            "properties": {
+              "five_hour_remaining_percent": { "type": "integer", "minimum": 0, "maximum": 99 },
+              "weekly_remaining_percent": { "type": "integer", "minimum": 0, "maximum": 99 },
+              "desktop_stop": { "type": "boolean" }
             }
           },
           "default": {}

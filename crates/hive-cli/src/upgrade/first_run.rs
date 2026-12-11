@@ -65,13 +65,14 @@ fn read_only_flag(argument: &str) -> bool {
 }
 
 /// OV170-100: commands that only look never write migration state or convert projects:
-/// `doctor`/`check-target`, and the per-prompt hook `knowledge prompt-context`, which must
-/// stay fast and side-effect free.
+/// `doctor`/`check-target`, and the per-prompt hooks `knowledge prompt-context` and
+/// `usage-guard hook` (OV170-053 fix 3), which must stay fast and side-effect free.
 fn read_only(arguments: &[String]) -> bool {
     let first = arguments.first().map(String::as_str);
     let second = arguments.get(1).map(String::as_str);
     matches!(first, Some("doctor" | "check-target"))
         || (first == Some("knowledge") && second == Some("prompt-context"))
+        || (first == Some("usage-guard") && second == Some("hook"))
 }
 
 /// Ordinary commands: not help, version, internal workers, uninstall, update, setup, install or
@@ -358,6 +359,17 @@ pub(crate) fn after_command(arguments: &[String], succeeded: bool) {
     }
     migrate_after(arguments);
     refresh_monitor(arguments);
+    // OV170-053 fix 3: Codex Desktop stop over codex-ipc is off by default for every install;
+    // the update report says so once, with the command that turns it on. Like the monitor
+    // refresh, only a release build writes its once-only marker in a resolved user folder.
+    if !AUTOMATIC_MONITOR_REFRESH {
+        return;
+    }
+    if let Some(line) = user_root(arguments)
+        .and_then(|root| crate::usage_guard_tools::desktop_stop_update_line(&root))
+    {
+        eprintln!("{line}");
+    }
 }
 
 fn migrate_after(arguments: &[String]) {
@@ -909,6 +921,7 @@ mod tests {
             "doctor",
             "check-target --target .",
             "knowledge prompt-context --stdin-json",
+            "usage-guard hook --host claude --event PreToolUse --stdin-json",
             "usage monitor status --help",
         ] {
             assert_eq!(classify(&args(read_only)), Kind::Skip, "{read_only}");

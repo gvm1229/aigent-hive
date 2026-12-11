@@ -176,7 +176,7 @@ mod tests {
         let progress = prior.progress.as_mut().unwrap();
         for id in [
             "usage-host-weekly-threshold-claude",
-            "usage-host-guard-claude",
+            "usage-host-desktop-stop-codex",
             "user-monitor-activation",
         ] {
             progress.answered_questions.insert(id.into(), 1);

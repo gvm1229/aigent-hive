@@ -917,6 +917,13 @@ fn capture_claude_bytes(
     }
     let parsed = serde_json::from_slice::<ClaudeStatusInput>(input)
         .map_err(|_| AdapterError::Input("Claude status-line JSON is malformed".to_owned()))?;
+    // OV170-053 fix 3: the per-tool guard keeps one user-level Claude reading, from every
+    // folder and surface (CLI and desktop Code tab), when Claude is a selected host.
+    if let Some(user_root) = user_root {
+        if let Some(reading) = claude_tool_reading(&parsed) {
+            crate::usage_guard_tools::record_reading_and_notify(user_root, &reading);
+        }
+    }
     let target_path = if arguments.target_from_stdin {
         claude_workspace_target(&parsed)?
     } else {
@@ -949,9 +956,11 @@ fn capture_claude_bytes(
     } else if configured {
         let target = PinnedTarget::open(&target_path)?;
         let config = read_installed_config(&target)?;
-        if config.primary_host != "claude" {
+        // OV170-053 fix 5: any selected Claude host may record, not only a Claude-primary one.
+        if config.primary_host != "claude" && !host_selected(user_root, "claude") {
             return Err(AdapterError::Safety(
-                "Claude usage capture requires a Claude-primary installed harness".to_owned(),
+                "Claude usage capture requires Claude as a selected host of the global Hive setup"
+                    .to_owned(),
             ));
         }
         (target, false)
@@ -1029,6 +1038,36 @@ fn capture_claude_bytes(
             "raw_input_persisted": false,
         })),
     })
+}
+
+/// The per-tool guard's Claude reading: remaining percent of each limit from `rate_limits`.
+fn claude_tool_reading(
+    input: &ClaudeStatusInput,
+) -> Option<crate::usage_guard_tools::reading::ToolReading> {
+    use crate::usage_guard_tools::reading::{Limit, ToolReading};
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
+    let mut reading = ToolReading::new("claude", "claude-statusline", now);
+    for (limit, window) in [
+        (Limit::FiveHour, input.rate_limits.five_hour.as_ref()),
+        (Limit::Weekly, input.rate_limits.seven_day.as_ref()),
+    ] {
+        if let Some(window) = window {
+            reading = reading.with_limit(limit, 100.0 - window.used_percentage, window.resets_at);
+        }
+    }
+    (!reading.limits.is_empty()).then_some(reading)
+}
+
+/// Whether `host` is a selected host of the authenticated global setup in `user_root`.
+pub(crate) fn host_selected(user_root: Option<&Path>, host: &str) -> bool {
+    user_root
+        .and_then(crate::usage_guard_tools::load_config)
+        .is_some_and(|config| {
+            config
+                .selected_hosts
+                .iter()
+                .any(|selected| selected.as_str() == host)
+        })
 }
 
 fn publish_capture<T: serde::de::DeserializeOwned>(
@@ -3416,7 +3455,8 @@ pub(crate) fn read_effective_config(
         });
     }
     if let (Some(config), Some(host)) = (installed.as_ref(), requested_host) {
-        if config.primary_host != host {
+        // OV170-053 fix 3: every selected host is guarded, not only the project's primary one.
+        if config.primary_host != host && !host_selected(user_root, host) {
             return Err(AdapterError::Safety(format!(
                 "requested host {host} does not match the installed project host {}",
                 config.primary_host
@@ -3443,7 +3483,7 @@ pub(crate) fn read_effective_config(
         .map_err(|error| AdapterError::Safety(error.message().to_owned()))?;
     let guard = &global.usage_guard;
     let host = match installed.as_ref() {
-        Some(config) => config.primary_host.clone(),
+        Some(config) => requested_host.map_or_else(|| config.primary_host.clone(), str::to_owned),
         None => requested_host
             .ok_or_else(|| {
                 AdapterError::Input(
@@ -3469,6 +3509,7 @@ pub(crate) fn read_effective_config(
         .unwrap_or("unregistered-project")
         .to_owned();
     let installed_project = installed.is_some();
+    let guarded_host = host.clone();
     let mut effective = installed.take().unwrap_or_else(|| InstalledUsageConfig {
         project_name,
         project_identity: String::new(),
@@ -3494,6 +3535,8 @@ pub(crate) fn read_effective_config(
         config_locator: USER_CONFIG_PATH.to_owned(),
         target_class: UsageTargetClass::Source,
     });
+    // The requested selected host, which may differ from the project's primary host.
+    effective.primary_host = guarded_host;
     let configured_project_threshold = (!effective.project_identity.is_empty())
         .then(|| {
             guard
@@ -3584,10 +3627,19 @@ pub(crate) fn effective_thresholds(
     legacy_project: Option<u8>,
     window_project: Option<u8>,
 ) -> Result<EffectiveThresholds, AdapterError> {
+    // OV170-053 fix 3: a stored per-tool entry replaces the single floor of that host. Without
+    // an older per-window choice, the single-floor check uses the stricter of its two limits.
+    let base = guard
+        .tools
+        .iter()
+        .find_map(|(tool, limits)| (tool.as_str() == host).then_some(limits))
+        .map_or(guard.stop_remaining_percent, |limits| {
+            limits
+                .five_hour_remaining_percent
+                .max(limits.weekly_remaining_percent)
+        });
     Ok(EffectiveThresholds {
-        legacy: legacy_project
-            .unwrap_or(guard.stop_remaining_percent)
-            .max(guard.stop_remaining_percent),
+        legacy: legacy_project.unwrap_or(base).max(base),
         windows: guarded_windows(guard, host, window_project)?,
     })
 }
@@ -3607,15 +3659,37 @@ fn guarded_windows(
     };
     let floor =
         |threshold: Option<u8>| threshold.map(|value| value.max(project_threshold.unwrap_or(0)));
+    // A stored per-tool entry (OV170-053 fix 3) supplies the floors of the windows this older
+    // per-window choice guards; the choice of windows stays.
+    let tool = guard
+        .tools
+        .iter()
+        .find_map(|(tool, limits)| (tool.as_str() == host).then_some(limits));
+    let (five_hour, weekly) = match tool {
+        Some(limits) if host == "antigravity" => (
+            None,
+            windows.weekly_stop_remaining_percent.map(|_| {
+                limits
+                    .five_hour_remaining_percent
+                    .max(limits.weekly_remaining_percent)
+            }),
+        ),
+        Some(limits) => (
+            windows
+                .five_hour_stop_remaining_percent
+                .map(|_| limits.five_hour_remaining_percent),
+            windows
+                .weekly_stop_remaining_percent
+                .map(|_| limits.weekly_remaining_percent),
+        ),
+        None => (
+            windows.five_hour_stop_remaining_percent,
+            windows.weekly_stop_remaining_percent,
+        ),
+    };
     [
-        (
-            UsageWindow::Session,
-            floor(windows.five_hour_stop_remaining_percent),
-        ),
-        (
-            UsageWindow::Weekly,
-            floor(windows.weekly_stop_remaining_percent),
-        ),
+        (UsageWindow::Session, floor(five_hour)),
+        (UsageWindow::Weekly, floor(weekly)),
     ]
     .into_iter()
     .filter_map(|(window, threshold)| threshold.map(|threshold| (window, threshold)))
@@ -6792,5 +6866,93 @@ usage_guard:
 
         assert_no_fallback(native, SensorError::FilesystemSafety);
         assert!(external.exists());
+    }
+}
+
+#[cfg(test)]
+mod tool_guard_capture_tests {
+    use super::tests::{installed_config, write_global_config};
+    use super::*;
+    use serde_json::Value;
+    use std::fs;
+
+    fn target() -> tempfile::TempDir {
+        let work = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+            .expect("workspace root")
+            .join("tests/work");
+        fs::create_dir_all(&work).expect("owned test work directory");
+        tempfile::Builder::new()
+            .prefix("hive-tool-guard-")
+            .tempdir_in(work)
+            .expect("temporary target")
+    }
+
+    fn select(user: &Path, hosts: &[&str]) {
+        let path = user.join(".hive/config/user-setup.yml");
+        let mut global: Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
+        global["selected_hosts"] = json!(hosts);
+        fs::write(&path, serde_yaml::to_string(&global).unwrap()).unwrap();
+    }
+
+    fn input(workspace: &Path) -> Vec<u8> {
+        let reset = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 3600;
+        serde_json::to_vec(&json!({
+            "session_id": "spec5-session",
+            "version": "2.1.0",
+            "workspace": {"project_dir": workspace.to_str().unwrap()},
+            "rate_limits": {
+                "five_hour": {"used_percentage": 40.0, "resets_at": reset},
+                "seven_day": {"used_percentage": 85.0, "resets_at": reset},
+            },
+        }))
+        .unwrap()
+    }
+
+    /// Spec 5 (OV170-053 fix 3): the real PC had codex+claude+antigravity selected and a
+    /// Codex-primary project, and every capture failed with `host-not-enabled`.
+    #[test]
+    fn spec5_claude_capture_accepts_any_selected_claude_host_with_codex_claude_antigravity() {
+        let user = target();
+        let project = target();
+        write_global_config(user.path(), 20);
+        select(user.path(), &["codex", "claude", "antigravity"]);
+        let config = project.path().join(".hive/config");
+        fs::create_dir_all(&config).unwrap();
+        fs::write(
+            config.join("harness.toml"),
+            installed_config("codex", true, false),
+        )
+        .unwrap();
+        let arguments = CaptureArguments {
+            host: "claude".into(),
+            target: None,
+            target_from_stdin: true,
+            user_root: Some(user.path().into()),
+        };
+        let recorded = capture_and_settle(&arguments, Some(user.path()), &input(project.path()))
+            .expect("a selected Claude host records in a Codex-primary project");
+        assert_eq!(recorded.code, "hive.usage-capture-recorded");
+        assert!(
+            capture_failure::read(Some(user.path()), &target_scope_digest(project.path()))
+                .is_none()
+        );
+        // The per-tool guard's user-level reading names the source and both limits.
+        let reading = crate::usage_guard_tools::reading::read(user.path(), "claude").unwrap();
+        assert_eq!(reading.source, "claude-statusline");
+        assert_eq!(reading.limits.len(), 2);
+        // A Claude host left out of the selection is still refused, with the stable reason.
+        select(user.path(), &["codex", "antigravity"]);
+        let Err(refused) =
+            capture_and_settle(&arguments, Some(user.path()), &input(project.path()))
+        else {
+            panic!("an unselected Claude host must be refused");
+        };
+        assert_eq!(capture_failure::reason_code(&refused), "host-not-enabled");
     }
 }
