@@ -9,10 +9,10 @@ summary: "Aigent Hive has 28 product Skills, direct rename aliases, and separate
 tags: [localization, migration, plugin, skill]
 aliases: ["Skill naming"]
 sources:
-  - "repo:crates/hive-projection/src/lib.rs#sha256:b41a894a80da858d812a73597c8fe0047201a497ccb819764ea770389a18d19d"
+  - "repo:crates/hive-projection/src/lib.rs#sha256:7eb6228e851d61dc1259580fcad18059b1b475f90a8bb9ce83b0d8dc7ea34856"
   - "repo:docs/archive/plans/foundations/knowledge-skill-display-names-next-release.md#sha256:517f1f10a17537698d1e4e1a30b59bda9fd2488e3062576d01b4cf641dea0e76"
-  - "repo:docs/skills.md#sha256:f821c80c56c16061316c57e357018fa4f4a35de53fa797747083b850f65b9daa"
-  - "repo:harness/skills/catalog.yml#sha256:f9e32797f70670ddf4ce4c0bffdc7bdebbc84f4004af1b2c72a91e7d94e256d4"
+  - "repo:docs/skills.md#sha256:d3993c0678ed0ace114a22daa08b5eef1acd83ac8b9bb3e39059d2a2f3343a2b"
+  - "repo:harness/skills/catalog.yml#sha256:a5593b62512a3913f4401184c3c06861dd7d8c55f82ab3cc1b078d0aa9d0a189"
 links: [global-onboarding, skill-routing]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
 status: active

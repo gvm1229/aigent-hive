@@ -1,0 +1,55 @@
+name: Role models sync
+
+# Weekly check of official provider model docs to keep harness/roles/defaults.toml current.
+# Opens or updates one reviewable pull request into develop when changes exist; never auto-merges or pushes to main.
+on:
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: role-models-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Role models sync
+    runs-on: ubuntu-latest
+    env:
+      BRANCH: chore/role-models-sync
+      GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: develop
+          fetch-depth: 0
+          token: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+      - name: Check and sync role default models
+        run: |
+          python scripts/sync-role-models.py --apply --pr-body "$RUNNER_TEMP/role-models-body.md" | tee "$RUNNER_TEMP/role-models-report.json"
+      - name: Open or update the sync pull request
+        run: |
+          if git diff --quiet -- harness/roles/defaults.toml; then
+            echo "No role model change."
+            exit 0
+          fi
+          git config user.name "Hojin Jeong"
+          git config user.email "hojini1229@gmail.com"
+          git switch -C "$BRANCH"
+          git add harness/roles/defaults.toml
+          git commit -q -m "chore: 역할 기본 모델 표 주간 동기화"
+          git push --force-with-lease origin "$BRANCH"
+          title="chore: 역할 기본 모델 표 주간 동기화"
+          number=$(gh pr list --head "$BRANCH" --base develop --state open --json number --jq '.[0].number')
+          if [ -n "$number" ]; then
+            gh pr edit "$number" --body-file "$RUNNER_TEMP/role-models-body.md"
+          else
+            gh pr create --base develop --head "$BRANCH" --title "$title" --body-file "$RUNNER_TEMP/role-models-body.md"
+          fi
