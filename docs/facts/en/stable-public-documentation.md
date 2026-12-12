@@ -9,7 +9,7 @@ summary: "A manifest and release gates keep ordinary user documentation on the c
 tags: [documentation, release, stable]
 aliases: ["public stable docs"]
 sources:
-  - "repo:.github/workflows/release-publish.yml#sha256:258e5233e558dfff2a25997aabe5c1a1a0410541c93c9fde35fb51bdc585de10"
+  - "repo:.github/workflows/release-publish.yml#sha256:03c169f16c276511d95bfaac6d24152a11a76227459d6d27352ae9082177ba15"
   - "repo:.github/workflows/release.yml#sha256:acb99c819b60e353f5f2a11520f23fb66ff3c78bf08c6812b2f33fa04b630674"
   - "repo:README.md#sha256:e98888a6d041a17ade492478986aec25fa700484e21b825633a9fefc0a8e3079"
   - "repo:docs/public-stable-release.json#sha256:45913c2779432631e5873c9f9f221c76673fea90a878a05cb5fee827aaf46474"
