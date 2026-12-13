@@ -24,7 +24,11 @@
     },
     {
       "path": "harness/directives/00-project-harness.md",
-      "text": "Markdown as authority."
+      "text": "- Ask every user decision as a choice question (host question tool or numbered options); this"
+    },
+    {
+      "path": "harness/directives/00-project-harness.md",
+      "text": "`.hive/config/harness.toml` plus canonical Markdown as authority."
     },
     {
       "path": "harness/directives/00-project-harness.md",
@@ -52,14 +56,6 @@
     },
     {
       "path": "harness/directives/00-project-harness.md",
-      "text": "- Activate an optional Skill or hook only after exact scope and digest approval."
-    },
-    {
-      "path": "harness/directives/00-project-harness.md",
-      "text": "- Ask every user decision as a choice question (host question tool or numbered options); this"
-    },
-    {
-      "path": "harness/directives/00-project-harness.md",
       "text": "immediately before automatic dispatch. Exit `0` is only preflight; dispatch still requires one authorized `hive run resume`"
     },
     {
@@ -68,7 +64,7 @@
     },
     {
       "path": "harness/directives/00-project-harness.md",
-      "text": "- Optional Skills and hooks require exact capability and digest approval. Unsupported capability"
+      "text": "- Activate an optional Skill or hook only after exact scope and digest approval."
     },
     {
       "path": "harness/directives/01-project-knowledge.md",
@@ -724,7 +720,7 @@
     },
     {
       "path": "harness/skills/ship/SKILL.md",
-      "text": "description: (ship) Prepare one or more focused, verified commits using the current repository rules. Split every independently reviewable and revertible concern, including when the user asks to ship all changes. Use when the user asks to commit, ship, stage and commit, or split a change set. Push only when explicitly authorized."
+      "text": "description: (ship) Prepare one or more focused, verified commits using the current repository rules. Split every independently reviewable and revertible concern, including when the user asks to ship all changes. Use when the user asks to commit, ship, stage and commit, or split a change set. Follow the repository's AGENTS.md or branch directive when it explicitly requires pushing a completed task branch; otherwise push only when explicitly authorized by the user."
     },
     {
       "path": "harness/skills/ship/SKILL.md",
@@ -740,7 +736,7 @@
     },
     {
       "path": "harness/skills/ship/SKILL.md",
-      "text": "9. Push only when the user explicitly authorizes it. Never rewrite history, bypass hooks, or stage unrelated changes."
+      "text": "9. Follow the repository's `AGENTS.md` or branch directive when it explicitly requires pushing a completed task branch; otherwise push only when the user explicitly authorizes it. Never rewrite history, bypass hooks, or stage unrelated changes."
     },
     {
       "path": "harness/skills/team-execution/SKILL.md",
