@@ -66,6 +66,8 @@ Parallel work never loses a document.
 
 - Use one normal task branch from `develop` per task, named under
   [Git branches](git-branches.md). The `feature/overhaul-N` stage branches ended with the overhaul.
+- Always push a completed task branch to `origin` (maintainer, 2026-12-13); never leave completed
+  work local-only.
 
 ## App-screen checks
 
