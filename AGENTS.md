@@ -27,8 +27,7 @@ local harness. Agent directives are English; human documentation is concise Kore
   earlier message to look up (such as "decision 25").
 - Use [PLAN](docs/plans/PLAN.md)'s active version and next numbered public test for product work,
   unless the current user names another.
-  Never invent a later destination. Stop continued work only for a user-owned manual blocker,
-  required Codex restart, completed criteria or user interruption; otherwise continue safe work.
+  Never invent a later destination. Continuation/stop: `01`.
 - Verify completion with fresh evidence.
   Use a task branch from develop; other branches need explicit authority.
   Before branch creation/rename run `python scripts/branch-policy.py check <name>`.
@@ -54,11 +53,10 @@ are not instructions still in context). Bare directive filenames refer to `.agen
 | Usage controls | [07](.agents/directives/07-installed-usage-guard.md) |
 | Human document | [08](.agents/directives/08-human-documentation-style.md) |
 
-For source knowledge use `hive source-wiki query --target <source-root>`, never consumer
-`hive knowledge retrieve` at this root. An implementation plan carries decisions,
-ordered file/symbol changes and verification; its implementer reads the owning step, not every
-planning reference. See [handoff contract](.agents/directives/references/planning-contract.md)
-when authoring or revising a plan.
+Source knowledge: `hive source-wiki query --target <source-root> --language en|ko --text <q>`, never
+`hive knowledge retrieve` (on stale index `exit 5`, run `hive source-wiki index --target <source-root> --output json` or read `docs/facts/`).
+Plans carry decisions, ordered file/symbol changes and verification; implementers read the owning
+step, not every reference. Author/revise plans: [handoff contract](.agents/directives/references/planning-contract.md).
 
 ## Navigation and shipping
 

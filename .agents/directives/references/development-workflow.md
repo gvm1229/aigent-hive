@@ -49,8 +49,7 @@ release to the user.
 Parallel work never loses a document.
 
 - Each task writes only its own record file, such as `docs/research/<area>/<ID>.md`.
-- Only the coordinator updates shared documents (plans, indexes, `docs/state/CURRENT.md` and the
-  overnight-loop progress table), and only when it merges.
+- Only the coordinator updates shared documents (plans, indexes and `docs/state/CURRENT.md`), and only when it merges.
 - At each merge the coordinator checks that every record file of the merged task is on `develop`
   and linked from the shared documents.
 

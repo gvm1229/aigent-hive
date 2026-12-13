@@ -20,11 +20,11 @@
   dispatch used a numbered test version.
 - Never publish or install a stable version as exploratory, regression, acceptance, performance,
   or final release testing. Stable publication is a terminal distribution action, not a test lane.
-- Before creating a stable candidate, reconcile every active plan item. Complete every item in the
-  release scope except a future-version candidate that the active plan explicitly defers by ID.
-- Publish a uniquely numbered public test version from the qualified `develop` commit before the
-  stable candidate. A local dev build, candidate artifact, CI result, or prior stable installation
-  does not replace the numbered public test.
+- Before a protected `main` stable candidate: reconcile active plans to zero incomplete in-scope
+  items (except a future-version candidate explicitly deferred by ID), and publish and accept a
+  uniquely numbered public test from the qualified `develop` commit. A local build, candidate
+  artifact, CI result, or prior stable install never replaces that test, and stable publication
+  never creates missing evidence or acts as testing.
 - Order is real-client local test, then publication; never the reverse (OV170-068). Before any
   numbered test, run `scripts/qualify-real-host-clients.py` on a real PC with the real host CLIs
   for the exact candidate and commit `docs/releases/local-client/<package-version>.json`. The gate
@@ -41,9 +41,6 @@
   overrides earlier overhaul pre-approvals). This covers the stable candidate, the `main` merge, the
   stable tag, the npm `latest` publish and the subscriber notice. When everything is ready, report
   that it is ready and stop; never release stable autonomously. Numbered tests are unaffected.
-- Create the protected `main` stable candidate only after the latest numbered test is accepted and
-  the active plan reports zero incomplete in-scope items. Stable publication cannot create missing
-  qualification evidence or be described as testing.
 - Keep the latest published numbered test installed on the maintainer PC at all times. A published
   test that is not yet verified there blocks stable. Before the stable candidate, that latest test
   must pass every local check in the active handoff on that PC, with a real host session where the
@@ -55,11 +52,3 @@ hostile edge-case implementation or test unless it directly protects installatio
 data, credentials, external-path confinement, update rollback/recovery, or a regression found
 in the changed behavior. Record other hardening candidates for post-release review instead of
 expanding the active implementation.
-
-After every commit:
-
-```bash
-git log -1 --format=%B
-```
-
-Verify that the message has the intended scope and contains no co-author trailer.
