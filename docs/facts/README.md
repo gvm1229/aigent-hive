@@ -155,8 +155,13 @@
 | Multi-host user install | [en](en/multi-host-user-install.md) | [ko](ko/multi-host-user-install.md) |
 | v0.9 Skill suite | [en](en/v0-9-skill-suite-plan.md) | [ko](ko/v0-9-skill-suite-plan.md) |
 | v0.9 full release | [en](en/v0-9-full-release.md) | [ko](ko/v0-9-full-release.md) |
-
 | 협업자의 Hive 설치 선택권 | [en](en/optional-collaborator-hive.md) | [ko](ko/optional-collaborator-hive.md) |
+| 0.12.0 범위 | [en](en/v0-11-2-scope.md) | [ko](ko/v0-11-2-scope.md) |
+| 기본 활성 소진 보호 | [en](en/zero-quota-safeguard.md) | [ko](ko/zero-quota-safeguard.md) |
+| 사용량 중단 기본 비활성화 계획 | [en](en/usage-default-off-scope.md) | [ko](ko/usage-default-off-scope.md) |
+| 재정비 구독자 안내 사전 승인 종료 | [English](en/overhaul-subscriber-approval.md) | [한국어](ko/overhaul-subscriber-approval.md) |
+| 감시 실행 파일 보관 | [en](en/monitor-executable-retention.md) | [ko](ko/monitor-executable-retention.md) |
+| 점수 기반 Hive 개선 방향 | [en](en/harness-improvement-research.md) | [ko](ko/harness-improvement-research.md) |
 
 ## 정본 관계
 
@@ -172,14 +177,4 @@ Derived SQLite와 advisory lock:
 
 둘 다 Git 제외 상태. Explicit `hive source-wiki index`만 rebuild authority 보유.
 
-| 0.12.0 범위 | [en](en/v0-11-2-scope.md) | [ko](ko/v0-11-2-scope.md) |
-
-| 기본 활성 소진 보호 | [en](en/zero-quota-safeguard.md) | [ko](ko/zero-quota-safeguard.md) |
-
 - [0.13.2 이전 사용량 보호 사실 본문 보존](../archive/facts/usage-guard-before-0.13.2.md)
-
-| 사용량 중단 기본 비활성화 계획 | [en](en/usage-default-off-scope.md) | [ko](ko/usage-default-off-scope.md) |
-
-| 재정비 구독자 안내 사전 승인 종료 | [English](en/overhaul-subscriber-approval.md) | [한국어](ko/overhaul-subscriber-approval.md) |
-
-| 감시 실행 파일 보관 | [en](en/monitor-executable-retention.md) | [ko](ko/monitor-executable-retention.md) |

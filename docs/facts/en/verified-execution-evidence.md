@@ -9,7 +9,7 @@ summary: "Activation requires task-bound receipts; a node retry stop is not task
 tags: [orchestration, skills]
 aliases: []
 sources:
-  - "repo:.agents/directives/01-behavior.md#sha256:54f993c4403e7de3612efa12f499bbf1c3a957ee5893875cb0c50204505b1f40"
+  - "repo:.agents/directives/01-behavior.md#sha256:7d4932711d26972676cba5dae6804ba677d3e73cb9bbcb0df48fb2db7dd0818a"
   - "repo:.agents/directives/references/run-closure.md#sha256:e55fe262c9a36e7a1c0f372941cc7334f5c4f78d888872add82635c0015865a2"
   - "repo:harness/project-bases/0.16.1/skills/verified-workflow/SKILL.md#sha256:f06e29b9f7738d4ef33c16bd45fea4844e9408b87ee287c611d152d2f6c76cf6"
 links: [host-neutral-continuation, verified-workflow]

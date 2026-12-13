@@ -9,7 +9,7 @@ summary: "User-facing commands use readable defaults while explicit machine prot
 tags: [cli, compatibility, output]
 aliases: ["human-readable CLI"]
 sources:
-  - "repo:.agents/directives/02-architecture.md#sha256:780292a14e6a87ab22356310a5de621b8b5f4bf254b87f31d778c7926c536ceb"
+  - "repo:.agents/directives/02-architecture.md#sha256:5e128dce310b569458cb2026357414dfb62806312881c56f7202c22ca7526855"
   - "repo:crates/hive-cli/src/human_output.rs#sha256:c840729740850100e2a42ea3aa30aee80e997dcae167ca0115cb048b2d723a88"
   - "repo:crates/hive-cli/src/main.rs#sha256:79ec7de814edcd68408d4e9e5438c1af7ae77c112c12ce798343b02518c59fc9"
   - "repo:crates/hive-cli/tests/human_output.rs#sha256:ed87bc2cfbf8ccfac0a3e4a8aeb779903dfdca2f0728f7647244e6bec650f65b"

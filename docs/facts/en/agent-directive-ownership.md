@@ -9,12 +9,12 @@ summary: "Hive routes each rule family to one canonical directive, keeps unspeci
 tags: [directives, routing, v0-10]
 aliases: ["Directive optimization"]
 sources:
-  - "repo:.agents/directives/01-behavior.md#sha256:54f993c4403e7de3612efa12f499bbf1c3a957ee5893875cb0c50204505b1f40"
+  - "repo:.agents/directives/01-behavior.md#sha256:7d4932711d26972676cba5dae6804ba677d3e73cb9bbcb0df48fb2db7dd0818a"
   - "repo:.agents/directives/04-documentation-state.md#sha256:468031856977484a5c5c39e1af40f4efbe7c953ded7bfc6fa7e4bdabcbc00d82"
-  - "repo:AGENTS.md#sha256:fcd766cd5c6e4bd6aaf60c32c59fbb9f6d1e595e8bf1b5c377c1e0f4432d01b1"
+  - "repo:AGENTS.md#sha256:daab1e0f499502de5c10f672b79da18a5a82aff742968c0e6e033719789d3375"
   - "repo:docs/architecture/agent-directive-ownership.md#sha256:c9ba6d31d4274da731672541cee9360104cb1d4e2ffd4d5e4eb09ab54714cab7"
   - "repo:harness/template/AGENTS.md.jinja#sha256:fe7f06cc88b566a9ab1ef2919d8ca43830aa963a98208c084c56b5c12f26c864"
-  - "repo:scripts/check-agent-directives.py#sha256:65b957c5aa05d5c6f681e5d7c57c3636d408206d38701804f46d2c6419647489"
+  - "repo:scripts/check-agent-directives.py#sha256:dc604367a0d08ddd360f11afd5cd6faa1a7dd554be71272dd3350df2baf0a602"
 links: [agent-autonomous-continuation, artifact-boundaries, historical-project-base-coverage]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
 status: active

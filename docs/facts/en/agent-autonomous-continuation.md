@@ -9,13 +9,13 @@ summary: "Usage halts take priority; otherwise independent work continues and st
 tags: [agent, completion, regression]
 aliases: ["No premature closure"]
 sources:
-  - "repo:.agents/directives/01-behavior.md#sha256:54f993c4403e7de3612efa12f499bbf1c3a957ee5893875cb0c50204505b1f40"
-  - "repo:AGENTS.md#sha256:fcd766cd5c6e4bd6aaf60c32c59fbb9f6d1e595e8bf1b5c377c1e0f4432d01b1"
+  - "repo:.agents/directives/01-behavior.md#sha256:7d4932711d26972676cba5dae6804ba677d3e73cb9bbcb0df48fb2db7dd0818a"
+  - "repo:AGENTS.md#sha256:daab1e0f499502de5c10f672b79da18a5a82aff742968c0e6e033719789d3375"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:065aec8c612d17267583b0b612b447545aa0d4c5c0449d316ddf7859392197d5"
   - "repo:crates/hive-cli/src/user_install.rs#sha256:b0f109e2667bca12130e335a5ff52aaf674cf17b3d0bd12a9a71e6a34fa64de9"
   - "repo:crates/hive-cli/src/user_setup.rs#sha256:ff50ae70a3aeee349abcb5ae1e72ebb4e27d8b80806889a375975c608d88abae"
   - "repo:crates/hive-render/src/lib.rs#sha256:5fa7dcbd13f7ee572507ccad4feb53d7a8f9112d197de9046d1b67c2fdec79ea"
-  - "repo:harness/directives/00-project-harness.md#sha256:209a6b7dcad0a3a26ec8c97ae1c411d0b855df1d84021e4552e24ae9c8cf4371"
+  - "repo:harness/directives/00-project-harness.md#sha256:9ad1c15d952c37eee2d6f86148156c31e62b395d1ef2e380e46e621de0c2f8d7"
   - "repo:harness/skills/usage-guard/references/control.md#sha256:f417dc32e0e1134e7726a482bd7911c7cfba14d9ee59a2e8cadc1e52816228bf"
   - "repo:harness/template/AGENTS.md.jinja#sha256:fe7f06cc88b566a9ab1ef2919d8ca43830aa963a98208c084c56b5c12f26c864"
   - "repo:tests/conformance/contracts/test_static_contracts.py#sha256:6b956baa356f843ede4982ddb2fe12f6660c037650f76ecc77971c6fc8a10798"
