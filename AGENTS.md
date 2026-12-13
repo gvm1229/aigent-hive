@@ -35,7 +35,7 @@ local harness. Agent directives are English; human documentation is concise Kore
 
 ## Read by phase
 
-First source action: [installed usage guard](.agents/directives/07-installed-usage-guard.md).
+First source action: [installed usage guard](.agents/directives/07-installed-usage-guard.md) (before edits, delegation or automatic dispatch).
 Then read only matching rows. Linked references are conditional, not recursive.
 Reuse unchanged material within a phase; after compaction, re-read needed rules (unchanged files
 are not instructions still in context). Bare directive filenames refer to `.agents/directives/`; other unlinked paths are repo-relative.

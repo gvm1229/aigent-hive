@@ -84,10 +84,6 @@
     },
     {
       "path": ".agents/directives/01-behavior.md",
-      "text": "All todos/until completion/continue: finish owned inspection, fixes, tests, commits, authorized pushes,"
-    },
-    {
-      "path": ".agents/directives/01-behavior.md",
       "text": "Recover and continue independent authorized work, including around excluded protected actions."
     },
     {
@@ -143,8 +139,16 @@
       "text": "--force-with-lease, never plain --force, when authorized. Do not rewrite old commits just to apply"
     },
     {
-      "path": ".agents/directives/04-documentation-state.md",
-      "text": "At closure reconcile request, criteria, worktree, evidence and authorized remote actions. Record"
+      "path": ".agents/directives/03-workflow.md",
+      "text": "`develop` without asking (unless explicitly forbidden); `develop` merge and merged-branch deletion"
+    },
+    {
+      "path": ".agents/directives/03-workflow.md",
+      "text": "follow review/confirmation; `main` merge and stable publication require explicit approval"
+    },
+    {
+      "path": ".agents/directives/03-workflow.md",
+      "text": "(`gate/release-approval`). Report failures with completed steps."
     },
     {
       "path": ".agents/directives/05-security-safety.md",
@@ -236,6 +240,14 @@
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
+      "text": "- Completion chain: `commit -> origin push -> develop PR` is pre-authorized without asking"
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
+      "text": "review/confirmation, and `main` merge/stable publication require `gate/release-approval`."
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
       "text": "- Agents never accept a permission prompt or a trust prompt. Stop at the prompt and give the user"
     },
     {
@@ -281,6 +293,10 @@
     {
       "path": ".agents/directives/references/git-branches.md",
       "text": "Use `release/staging` only with explicit user approval and a release-plan need. Require PRs,"
+    },
+    {
+      "path": ".agents/directives/references/git-branches.md",
+      "text": "open a PR to `develop` without asking (unless explicitly forbidden); merge to `develop` after"
     },
     {
       "path": ".agents/directives/references/git-branches.md",
@@ -389,10 +405,6 @@
     {
       "path": ".agents/directives/references/rule-writing.md",
       "text": "- Precedence and ask/approval boundaries are behavior rules: shipped guidance keeps them in the"
-    },
-    {
-      "path": ".agents/directives/references/run-closure.md",
-      "text": "1. Reconcile the request, owning checklist, worktree, evidence, and authorized remote actions."
     },
     {
       "path": ".agents/directives/references/run-closure.md",

@@ -23,5 +23,8 @@ user.name`/`user.email` before the first commit and verify both identities after
 remote and target ref before pushing. No history rewrite without explicit authority; use
 --force-with-lease, never plain --force, when authorized. Do not rewrite old commits just to apply
 today's splitting policy. Never delete main, develop or active release/staging; never push secrets,
-runtime/cache/SQLite, release output or session manifests. Finish the requested safe Git chain;
-staging alone is not completion. Report failures with completed steps.
+runtime/cache/SQLite, release output or session manifests. Staging or local-only commits are not
+completion: for any completed task branch, always push to `origin` and open a PR targeting
+`develop` without asking (unless explicitly forbidden); `develop` merge and merged-branch deletion
+follow review/confirmation; `main` merge and stable publication require explicit approval
+(`gate/release-approval`). Report failures with completed steps.

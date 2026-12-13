@@ -32,7 +32,7 @@ Follow-ups: read [rule](references/follow-up-instructions.md).
 
 ## Continuation and closure
 
-All todos/until completion/continue: finish owned inspection, fixes, tests, commits, authorized pushes,
+All todos/until completion/continue: finish owned inspection, fixes, tests, commits, required task-branch push/PR (03),
 required CI, qualification and publication. Reports, failures and node stops are not completion.
 Recover and continue independent authorized work, including around excluded protected actions.
 Never reset/bypass budgets with replacement runs. Stop only for user cancel/interrupt, exact manual

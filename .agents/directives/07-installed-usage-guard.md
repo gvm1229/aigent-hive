@@ -8,8 +8,9 @@ Use installed Hive policy; no source-local sensor, threshold, watcher or halt fo
   explicit host, digest-keyed runtime in authenticated user root. Other folders: no usage
   controls, markers or configuration.
 - Apply explicit controls first; source thresholds use `hive usage threshold --user-root`.
-- Use exact current host session/process once at source-task start. Never invent, reuse,
-  persist or transfer a binding:
+- Use exact current host session/process once before file edits, subagent delegation or automatic
+  dispatch/loops (skip for simple questions and read-only audits). Never invent, reuse, persist
+  or transfer a binding:
 
 ```text
 hive usage enforce --target <source-root> --host <active-host> --session-id <current-session-id> --process-id <current-process-id> --user-root <user-root> --output json
