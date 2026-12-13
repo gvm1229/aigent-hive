@@ -17,7 +17,8 @@ Chat history, runtime scratch state, issue drafts, and SQLite are not durable pr
 ## User and source fact gates
 
 - Consumer fact classification, `hive knowledge remember`, forgetting, and secret/ephemeral capture
-  prohibitions follow `harness/skills/knowledge-capture/SKILL.md` (Wiki disabled means no mutation).
+  prohibitions follow `harness/skills/knowledge-capture/SKILL.md` (Wiki disabled means no mutation;
+  never capture secrets, raw transcript, complete conversation, hook payload, tool output, or runtime state).
 - A material source task uses agent-reviewed task fact capture before final response. Update the
   smallest current-truth English/Korean pair with outcome, artifact or tool, criteria, and a bounded
   originating request summary. Do not duplicate a user fact without distinct user-global value.

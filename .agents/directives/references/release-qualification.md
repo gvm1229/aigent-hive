@@ -22,9 +22,9 @@
   or final release testing. Stable publication is a terminal distribution action, not a test lane.
 - Before a protected `main` stable candidate: reconcile active plans to zero incomplete in-scope
   items (except a future-version candidate explicitly deferred by ID), and publish and accept a
-  uniquely numbered public test from the qualified `develop` commit. A local build, candidate
-  artifact, CI result, or prior stable install never replaces that test, and stable publication
-  never creates missing evidence or acts as testing.
+  uniquely numbered public test version from the qualified `develop` commit. A local build, candidate
+  artifact, CI result, or prior stable install never replaces that test. Stable publication cannot
+  create missing qualification evidence or be described as testing.
 - Order is real-client local test, then publication; never the reverse (OV170-068). Before any
   numbered test, run `scripts/qualify-real-host-clients.py` on a real PC with the real host CLIs
   for the exact candidate and commit `docs/releases/local-client/<package-version>.json`. The gate

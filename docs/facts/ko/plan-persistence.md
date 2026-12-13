@@ -9,7 +9,7 @@ summary: "계획 기본값은 canonical Markdown, session 참조는 간결한 �
 tags: [documentation, plan, state]
 aliases: ["Markdown plan authority"]
 sources:
-  - "repo:.agents/directives/04-documentation-state.md#sha256:468031856977484a5c5c39e1af40f4efbe7c953ded7bfc6fa7e4bdabcbc00d82"
+  - "repo:.agents/directives/04-documentation-state.md#sha256:e0a8a4094c318468d97e9ef669a8f159584d42356298b55bdfcc818d4fda6d49"
   - "repo:.agents/directives/references/planning-contract.md#sha256:923e09b9f3f4b23761bbe6427b8be82d69e46b05eba6605fb3a644de928458d2"
   - "repo:docs/plans/README.md#sha256:c546623067ecf99a30b8e7aedd1b421487e7bd321f71b41f8ad3b4ef7b2e8851"
   - "repo:harness/template/AGENTS.md.jinja#sha256:fe7f06cc88b566a9ab1ef2919d8ca43830aa963a98208c084c56b5c12f26c864"
