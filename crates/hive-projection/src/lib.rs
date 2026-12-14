@@ -29,7 +29,7 @@ const KNOWLEDGE_QUERY: &[u8] = include_bytes!("../../../harness/skills/knowledge
 const KNOWLEDGE_MANAGE: &[u8] = include_bytes!("../../../harness/skills/knowledge-manage/SKILL.md");
 const RUN: &[u8] = include_bytes!("../../../harness/skills/run/SKILL.md");
 const USAGE_GUARD: &[u8] = include_bytes!("../../../harness/skills/usage-guard/SKILL.md");
-const JUDGE: &[u8] = include_bytes!("../../../harness/skills/judge/SKILL.md");
+const ADVISOR: &[u8] = include_bytes!("../../../harness/skills/advisor/SKILL.md");
 const UPDATE_HARNESS: &[u8] = include_bytes!("../../../harness/skills/product-update/SKILL.md");
 const MIGRATE_HARNESS: &[u8] =
     include_bytes!("../../../harness/skills/project-transition/SKILL.md");
@@ -397,6 +397,7 @@ pub fn retired_builtin_skill_names() -> Result<BTreeMap<String, String>, Project
         "judge-evidence",
         "verified-workflow",
         "code-polish",
+        "judge",
     ]);
     if lifecycle_names != required_lifecycle {
         return Err(ProjectionError::new(
@@ -1406,6 +1407,10 @@ fn pre_0_16_korean_skill_text(name: &str) -> Option<(&'static str, &'static str)
             "반대 검토 Judge",
             "독립 Host Judge의 제한된 clean-context 검토 요청을 준비합니다.",
         ),
+        "judge" => (
+            "독립 Judge 검토",
+            "(judge) 독립 Host Judge의 clean-context 검토 요청을 준비하거나 서명된 Judge 증거를 검증. 옛 이름 adversarial-judge·judge-evidence.",
+        ),
         "knowledge-scan" => (
             "저장소 지식 스캔",
             "(knowledge-scan) 사용자가 고른 저장소나 폴더를 훑어보고, 그 밖의 작업에도 쓸 만한 검토 완료 지식만 기록합니다.",
@@ -1527,11 +1532,11 @@ fn localized_skill_text(
             "사용량 보호 관리",
             "사용량 보호 기준과 현재 세션의 안전 상태를 확인하거나 바꿉니다.",
         ),
-        "judge" => (
-            "Independent Judge (judge)",
-            "(judge) Prepare an independent clean-context Judge request or validate signed Judge evidence. Formerly adversarial-judge, judge-evidence.",
-            "독립 Judge 검토",
-            "(judge) 독립 Host Judge의 clean-context 검토 요청을 준비하거나 서명된 Judge 증거를 검증. 옛 이름 adversarial-judge·judge-evidence.",
+        "advisor" => (
+            "Read-Only Advisor (advisor)",
+            "(advisor) Read-only architectural and codebase advice across Claude, Codex, and Antigravity, or independent Judge evidence checks. Formerly judge, adversarial-judge, judge-evidence.",
+            "읽기 전용 조언자 (advisor)",
+            "(advisor) Claude·Codex·Antigravity에서 파일 수정 없이 아키텍처·코드베이스 조언을 제공하거나 독립 Judge 증거를 검증. 옛 이름 judge·adversarial-judge·judge-evidence.",
         ),
         "product-update" => (
             "Update Hive",
@@ -1733,14 +1738,14 @@ fn add_skill_resources(files: &mut BTreeMap<String, Vec<u8>>, host: Host, name: 
                 include_bytes!("../../../harness/skills/run/references/policy-review.md"),
             ),
         ],
-        "judge" => &[
+        "advisor" => &[
             (
                 "references/adversarial.md",
-                include_bytes!("../../../harness/skills/judge/references/adversarial.md"),
+                include_bytes!("../../../harness/skills/advisor/references/adversarial.md"),
             ),
             (
                 "references/evidence.md",
-                include_bytes!("../../../harness/skills/judge/references/evidence.md"),
+                include_bytes!("../../../harness/skills/advisor/references/evidence.md"),
             ),
         ],
         "team-execution" => &[(
@@ -1850,8 +1855,8 @@ fn embedded_skill_metadata(name: &str) -> Option<&'static [u8]> {
         "usage-guard" => Some(include_bytes!(
             "../../../harness/skills/usage-guard/agents/openai.yaml"
         )),
-        "judge" => Some(include_bytes!(
-            "../../../harness/skills/judge/agents/openai.yaml"
+        "advisor" => Some(include_bytes!(
+            "../../../harness/skills/advisor/agents/openai.yaml"
         )),
         "product-update" => Some(include_bytes!(
             "../../../harness/skills/product-update/agents/openai.yaml"
@@ -1937,7 +1942,7 @@ fn embedded_skill_sources() -> [(&'static str, &'static [u8]); 33] {
         ("knowledge-manage", KNOWLEDGE_MANAGE),
         ("run", RUN),
         ("usage-guard", USAGE_GUARD),
-        ("judge", JUDGE),
+        ("advisor", ADVISOR),
         ("product-update", UPDATE_HARNESS),
         ("project-transition", MIGRATE_HARNESS),
         ("project-refresh", PROJECT_UPGRADE),
@@ -3112,7 +3117,7 @@ mod tests {
                 "knowledge-recall",
                 "autonomous-workflow",
                 "run",
-                "judge"
+                "advisor"
             ]
         );
         assert_eq!(
@@ -3122,7 +3127,7 @@ mod tests {
                 ("run-checkpoint", "run"),
                 ("run-handoff", "run"),
                 ("run-resume", "run"),
-                ("judge-evidence", "judge"),
+                ("judge-evidence", "advisor"),
             ]
             .map(|(old, new)| (old.to_owned(), new.to_owned()))
         );
@@ -3439,7 +3444,7 @@ description: Inspect one local file without changing it.
             for skill in [
                 "ai-slop-cleaner",
                 "research-best-practices",
-                "judge",
+                "advisor",
                 "knowledge-capture",
                 "autonomous-workflow",
                 "humanize-kor",
@@ -3702,8 +3707,9 @@ description: Inspect one local file without changing it.
             ("run-checkpoint", "run", "checkpoint"),
             ("run-handoff", "run", "handoff"),
             ("run-resume", "run", "resume"),
-            ("adversarial-judge", "judge", "adversarial"),
-            ("judge-evidence", "judge", "evidence"),
+            ("judge", "advisor", "consult"),
+            ("adversarial-judge", "advisor", "adversarial"),
+            ("judge-evidence", "advisor", "evidence"),
         ];
         for (old_name, current_name, mode) in merges {
             assert_eq!(
@@ -3777,7 +3783,7 @@ description: Inspect one local file without changing it.
         .expect("declared 0.16.0 merges");
         assert_eq!(
             migrated.selected,
-            ["judge", "knowledge-capture", "knowledge-manage", "run"]
+            ["advisor", "knowledge-capture", "knowledge-manage", "run"]
         );
         assert_eq!(migrated.merges.len(), 4);
 
@@ -3816,7 +3822,7 @@ description: Inspect one local file without changing it.
         .expect("declared historical merge");
         assert_eq!(
             migrated.selected,
-            vec!["autonomous-workflow".to_owned(), "judge".to_owned()]
+            vec!["advisor".to_owned(), "autonomous-workflow".to_owned()]
         );
         assert_eq!(migrated.merges.len(), 1);
         assert_eq!(
@@ -4151,9 +4157,9 @@ description: Inspect one local file without changing it.
     fn data_skill_sources_templates_embeddings_and_digests_match() {
         let expected = [
             (
-                "judge",
-                JUDGE,
-                include_bytes!("../../../harness/skills/judge/SKILL.md").as_slice(),
+                "advisor",
+                ADVISOR,
+                include_bytes!("../../../harness/skills/advisor/SKILL.md").as_slice(),
             ),
             (
                 "run",
@@ -4364,7 +4370,7 @@ description: Inspect one local file without changing it.
 
     #[test]
     fn simple_question_gate_precedes_automatic_data_candidates() {
-        for skill in ["run", "judge"] {
+        for skill in ["run", "advisor"] {
             let mut request = routing_request();
             request.explicit_action = None;
             request.simple_question = true;
@@ -4411,7 +4417,7 @@ description: Inspect one local file without changing it.
             (Host::Codex, ExternalProvider::Omx),
             (Host::Claude, ExternalProvider::Omc),
         ] {
-            for skill in ["knowledge-recall", "judge"] {
+            for skill in ["knowledge-recall", "advisor"] {
                 let mut request = routing_request();
                 request.host = host;
                 request.external_candidate = Some(ExternalCandidate {

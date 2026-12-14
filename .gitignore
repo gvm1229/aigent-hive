@@ -6,6 +6,9 @@
 
 # Disposable test and render work
 /tests/work/
+# 추적 근거로 남길 때만 git add -f 사용
+/tests/results/runs/*.md
+/tests/results/runs/*/
 /.copier-answers.yml
 __pycache__/
 *.py[cod]

@@ -553,9 +553,14 @@ const MODEL_DISPLAY_NAMES: &[(&str, &str)] = &[
     ("claude-sonnet-5-5", "Sonnet 5.5"),
     ("claude-sonnet-5", "Sonnet 5"),
     ("claude-haiku-5-5", "Haiku 5.5"),
+    ("gpt-6.2-sol", "GPT-6.2 Sol"),
+    ("gpt-6.1-terra", "GPT-6.1 Terra"),
+    ("gpt-6-luna", "GPT-6 Luna"),
     ("gpt-5.6-terra", "GPT-5.6 Terra"),
     ("gpt-5.6-sol", "GPT-5.6 Sol"),
     ("gpt-5.6-luna", "GPT-5.6 Luna"),
+    ("gemini-4-neon-high", "Gemini 4 Neon (High)"),
+    ("gemini-4-neon-medium", "Gemini 4 Neon (Medium)"),
 ];
 
 #[must_use]

@@ -14,16 +14,16 @@
 ## 수용 기준
 
 - [x] [SGM-001] 기존 인증 원본의 병합과 겹치는 새 변경의 명확한 안내
-  - state: complete; evidence: repo:docs/research/skill-merge-0.11.1.md#sha256:491bea8712b1e3be12e7088230b85ffb42e6c6b8fd63e450616691610007c0b2
+  - state: complete; evidence: repo:docs/research/skill-merge-0.11.1.md#sha256:3bad5868546867e017ca302bfb11254f477533e992a3df370f8596c0955eeedd
 - [x] [SGM-002] 원본 없는 사용자 스킬의 검토 결합·지문 승인·동일 경로 적용
-  - state: complete; evidence: repo:docs/research/skill-merge-0.11.1.md#sha256:491bea8712b1e3be12e7088230b85ffb42e6c6b8fd63e450616691610007c0b2
+  - state: complete; evidence: repo:docs/research/skill-merge-0.11.1.md#sha256:3bad5868546867e017ca302bfb11254f477533e992a3df370f8596c0955eeedd
 - [x] [SGM-003] 동시 변경·허용 경로·복구·다음 갱신의 사용자 수정 보존
-  - state: complete; evidence: repo:docs/research/skill-merge-0.11.1.md#sha256:491bea8712b1e3be12e7088230b85ffb42e6c6b8fd63e450616691610007c0b2
+  - state: complete; evidence: repo:docs/research/skill-merge-0.11.1.md#sha256:3bad5868546867e017ca302bfb11254f477533e992a3df370f8596c0955eeedd
 - [x] [SGM-004] 전체 검사·test.7 공개 수용·WProject 정확한 결합 미리보기
   - state: complete; evidence: repo:docs/research/skill-merge-public-test7-0.11.1.md#sha256:f22a49255f626bb431a2340347a2f943750781e78b1c9dc9b2a643824e3a7533
 
 - [x] [SGM-005] 부속 자료 폴더 정리의 실제 경로 검증·사용자 자료 보존
-  - state: complete; evidence: repo:docs/research/skill-resource-cleanup-0.11.1.md#sha256:2431ea5930adaf167fc673b9e14252121f1b041a30771c393a0fc0e4b22dfb19
+  - state: complete; evidence: repo:docs/research/skill-resource-cleanup-0.11.1.md#sha256:b96dcbffe2701125c101d90d1b4260b9205eac78d694388d63de75d6562fb47c
 - [x] [SGM-006] 수정한 test.8 공개 수용과 승인된 결합 갱신 검증
   - state: complete; evidence: repo:docs/research/skill-merge-public-test8-0.11.1.md#sha256:c82f099fff511f8b4ed48ee298a1bce71879b5c2742faf4af7edb916b9eb8fa2
 

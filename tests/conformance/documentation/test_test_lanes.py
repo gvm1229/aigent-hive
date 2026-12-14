@@ -58,12 +58,26 @@ class TestLaneInventoryTests(unittest.TestCase):
         with (
             mock.patch.object(MODULE, "load_manifest", return_value=lane),
             mock.patch.object(MODULE, "validate_manifest"),
-            mock.patch.object(MODULE, "Run", return_value=record),
+            mock.patch.object(MODULE, "Run", return_value=record) as run_cls,
             mock.patch.object(MODULE, "run_lane", return_value={"name": "documentation"}),
         ):
             self.assertEqual(MODULE.main(["--lane", "documentation"]), 0)
+        self.assertFalse(run_cls.call_args.kwargs["keep_evidence"])
         record.finish.assert_called_once_with(0, status=None)
         self.assertEqual(record.data["lanes"], [{"name": "documentation"}])
+
+    def test_lane_execution_keep_evidence_opt_in(self) -> None:
+        lane = {"documentation": MODULE.load_manifest()["documentation"]}
+        record = mock.Mock()
+        record.data = {}
+        with (
+            mock.patch.object(MODULE, "load_manifest", return_value=lane),
+            mock.patch.object(MODULE, "validate_manifest"),
+            mock.patch.object(MODULE, "Run", return_value=record) as run_cls,
+            mock.patch.object(MODULE, "run_lane", return_value={"name": "documentation"}),
+        ):
+            self.assertEqual(MODULE.main(["--lane", "documentation", "--keep-evidence"]), 0)
+        self.assertTrue(run_cls.call_args.kwargs["keep_evidence"])
 
 
 if __name__ == "__main__":

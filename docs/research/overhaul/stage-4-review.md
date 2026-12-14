@@ -61,7 +61,7 @@
 
 - 공개 0.15.0 동결 ZIP의 SHA-256 확인, 역할 없는 기본 답안·격리된 검증 Codex 플러그인 구성
 - 최초 실패: `--dry-run`, 종료 코드 3, `hive.update-conflict`, `shared guidance marker cannot be deleted: .prettierignore`
-- [실패 기록](../../../tests/results/runs/20261113T023549-13b50926d299.md)과 [동일 시험 수정 뒤 통과](../../../tests/results/runs/20261113T023617-a73dbccfd985.md). 사용자 파일·플러그인 원본의 실제 설치 변경 없음
+- 실패 기록(`20261113T023549-13b50926d299`, Git 이력)과 동일 시험 수정 뒤 통과(`20261113T023617-a73dbccfd985`, Git 이력). 사용자 파일·플러그인 원본의 실제 설치 변경 없음
 - 수정 뒤 증명: 미리보기 무변경·적용·검증·두 번째 적용 무변경과 기존 GEMINI.md·CLAUDE.md·.prettierignore 유지. 다른 OS의 공개 설치 수용 증명 제외
 - 추가 M5 경계 실패의 재현과 수정: Claude 사용 시 .agents 사용자 수정본의 누락 감지 보완, 주 호스트 수정본도 함께 시험
 

@@ -456,9 +456,12 @@ mod tests {
 
     #[test]
     fn parse_defaults_user_root_and_rejects_dot_hive_directory() {
-        let parsed =
-            parse_arguments(&["--check".to_owned(), "--output".to_owned(), "json".to_owned()])
-                .expect("update --check should default --user-root to home");
+        let parsed = parse_arguments(&[
+            "--check".to_owned(),
+            "--output".to_owned(),
+            "json".to_owned(),
+        ])
+        .expect("update --check should default --user-root to home");
         assert!(parsed.user_root.is_absolute());
 
         let temporary = user_root(true);

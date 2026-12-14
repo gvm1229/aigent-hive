@@ -392,7 +392,7 @@ fn is_hive_skill_projection_portable(path: &str) -> bool {
                     "run",
                     "checkpoint.md" | "handoff.md" | "resume.md" | "policy-review.md"
                 )
-                | ("judge", "adversarial.md" | "evidence.md")
+                | ("advisor" | "judge", "adversarial.md" | "evidence.md")
                 | ("team-execution", "mediation.md")
                 | (
                     "ai-slop-cleaner",

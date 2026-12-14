@@ -10,7 +10,7 @@ tags: [bootstrap, onboarding, setup]
 aliases: ["User setup"]
 sources:
   - "repo:README.md#sha256:e98888a6d041a17ade492478986aec25fa700484e21b825633a9fefc0a8e3079"
-  - "repo:crates/hive-cli/src/user_setup.rs#sha256:ff50ae70a3aeee349abcb5ae1e72ebb4e27d8b80806889a375975c608d88abae"
+  - "repo:crates/hive-cli/src/user_setup.rs#sha256:6880003f04f6622e1989f21de9fe4bb05a356fdf87165e06ad5dfbb440a260fc"
   - "repo:crates/hive-core/src/preferences.rs#sha256:aabd15cf9067c3993397072cb9ff97d46d7fe60cb7cc9d23dad5d6dcf32c7d34"
   - "repo:docs/archive/plans/foundations/native-usage-sensor.md#sha256:231e96967c32029d539eb82f245399e37156a43c2028be8a01a51215a5455807"
   - "repo:docs/archive/plans/foundations/usage-guard-policy.md#sha256:4b99d1f046ff56eeb9102b99dec4e88226ca2cdfa4947bb233c9a5c541a19172"
@@ -19,8 +19,8 @@ sources:
   - "repo:docs/decisions/ADR-0012-global-onboarding-shared-index.md#sha256:dea6123b7b193eb760a37b198566f9318d868fd7035491ac10756de0d4315530"
   - "repo:docs/decisions/product-release-decisions.md#sha256:3620f38dc575abdd65508175d3a33b7e998b957d70b05c8c807337eafa5a0321"
   - "repo:harness/skills/user-setup/SKILL.md#sha256:a1ff37ac4c6e7dcfbe2c536f385b80d4c58b03fb9506a1fe905acbe6f46fa15a"
-  - "repo:harness/user-setup/catalog.yml#sha256:e1827279bb1021ca44a14d543d733b142be8c3a11462893a10405f0d683cf7f0"
-  - "repo:schemas/user-setup.schema.json#sha256:976a47dc2dd83eadc923a62f62c5704aa384a706543e6a2ed474af5c8c1db9fc"
+  - "repo:harness/user-setup/catalog.yml#sha256:d72b7ef45b95e9ec168d058910c9849ebf27c505727e6288941baf8410995ec9"
+  - "repo:schemas/user-setup.schema.json#sha256:32cd88a051b93ed4c30ffad224b3fc9b5dfa61ddd612f3479d021d314b22080d"
 links: [project-onboarding, test-distribution, usage-guard-thresholds]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active

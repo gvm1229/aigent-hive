@@ -156,7 +156,7 @@ CURRENT_CONSUMER_SKILLS = frozenset(
         "quick-answer", "project-setup", "ai-slop-cleaner", "design-curate", "humanize-kor", "autonomous-workflow",
         "knowledge-manage", "knowledge-capture", "prompt-refine", "research-best-practices",
         "knowledge-recall", "usage-guard", "ship", "amend-directive", "user-setup",
-        "run", "project-transition", "product-update", "project-refresh", "judge",
+        "run", "project-transition", "product-update", "project-refresh", "advisor",
         "team-execution", "multi-goal", "custom-subagent-create",
     }
 )

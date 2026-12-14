@@ -74,7 +74,7 @@ skill_dependencies:
   - { skill: project-transition, requires: [product-update] }
   - { skill: product-update, requires: [] }
   - { skill: project-refresh, requires: [product-update] }
-  - { skill: judge, requires: [] }
+  - { skill: advisor, requires: [] }
   - { skill: team-execution, requires: [autonomous-workflow] }
   - { skill: multi-goal, requires: [autonomous-workflow, team-execution] }
   - { skill: custom-subagent-create, requires: [] }

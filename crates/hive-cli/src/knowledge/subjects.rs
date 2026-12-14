@@ -7,8 +7,8 @@
 
 use super::{
     ensure_rag_registry, json, optional, parse_options, read_json_bounded,
-    require_shared_wiki_enabled, required, sha256_digest, success, KnowledgeResult, Path,
-    RagStore, WikiError, SHARED_INDEX_RELATIVE, USER_ROOT_COLLECTION_ID,
+    require_shared_wiki_enabled, required, sha256_digest, success, KnowledgeResult, Path, RagStore,
+    WikiError, SHARED_INDEX_RELATIVE, USER_ROOT_COLLECTION_ID,
 };
 use hive_wiki::rag::{claim_digest, propose_subject, validate_subject, CanonicalClaim};
 use serde::{Deserialize, Serialize};

@@ -2,8 +2,8 @@
 //! `apply`, `adopt` and `restore` live in `optimize_apply` (S9).
 
 use super::{
-    optional, parse_options, require_shared_wiki_enabled, sha256_digest, success,
-    KnowledgeResult, Path, PathBuf, RagStore, WikiError,
+    optional, parse_options, require_shared_wiki_enabled, sha256_digest, success, KnowledgeResult,
+    Path, PathBuf, RagStore, WikiError,
 };
 use hive_wiki::optimize::{normalize_documents, optimize_plan, OptimizePlan, PlanContext};
 use hive_wiki::rag::CanonicalClaim;

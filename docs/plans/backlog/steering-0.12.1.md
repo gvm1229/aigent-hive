@@ -8,9 +8,9 @@
 - 제품 변경 `dcc0d242`의 전역·프로젝트 지침과 설치 회귀는 첫 차수에서 분리. 소스 작업의 사용자 지시 보존 규칙 유지. 후속 재적용 때 새 검증 필요
 
 - [x] [STR121-001] 프로젝트·전역 지침의 이전 지시 보존과 충돌 확인
-  - state: complete; evidence: repo:docs/research/steering-preservation-0.12.1.md#sha256:f7857c23d4ee8fc5291c2f3571d32848a5988689be21ff7d82321829d0b0dc74
+  - state: complete; evidence: repo:docs/research/steering-preservation-0.12.1.md#sha256:f1fa4fce858882e1aff4221b5bb5a8f86c14c1354ac71eb05f939eee8cc91069
 - [x] [STR121-002] 양언어·호스트 투영 및 관련 회귀 검증
-  - state: complete; depends: STR121-001; evidence: repo:docs/research/steering-preservation-0.12.1.md#sha256:f7857c23d4ee8fc5291c2f3571d32848a5988689be21ff7d82321829d0b0dc74
+  - state: complete; depends: STR121-001; evidence: repo:docs/research/steering-preservation-0.12.1.md#sha256:f1fa4fce858882e1aff4221b5bb5a8f86c14c1354ac71eb05f939eee8cc91069
 
 ## 범위와 결정
 

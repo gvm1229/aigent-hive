@@ -7,9 +7,7 @@
 //! of a run are asked together, in that run, never in ordinary sessions (decision 29). A broken
 //! state file shows nothing and is written again by the next optimization.
 
-use super::{
-    optional, parse_options, success, KnowledgeResult, Path, WikiError,
-};
+use super::{optional, parse_options, success, KnowledgeResult, Path, WikiError};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 

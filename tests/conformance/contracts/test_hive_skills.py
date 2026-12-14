@@ -49,7 +49,7 @@ EXPECTED_SKILLS = frozenset(
         "multi-goal",
         "product-update",
         "project-refresh",
-        "judge",
+        "advisor",
         "team-execution",
     }
 )
@@ -353,10 +353,14 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             "run-checkpoint": "run",
             "run-handoff": "run",
             "run-resume": "run",
-            "adversarial-judge": "judge",
-            "judge-evidence": "judge",
+            "adversarial-judge": "advisor",
+            "judge-evidence": "advisor",
         }
         events = {event["retired_name"]: event for event in ledger["lifecycle"]}
+        self.assertEqual(retired["judge"], "advisor")
+        self.assertEqual(events["judge"]["removed_in"], "0.17.0")
+        self.assertEqual(events["judge"]["replacement"], "advisor")
+        self.assertEqual(events["judge"]["transition_kind"], "rename")
         for old_name, current_name in merged.items():
             self.assertEqual(retired[old_name], current_name)
             self.assertEqual(events[old_name]["removed_in"], "0.16.0")

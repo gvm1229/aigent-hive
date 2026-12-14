@@ -52,9 +52,9 @@
 
 기능
   기능 묶음 : 개별 선택 29개
-              ai-slop-cleaner, aither, amend-directive, aphrodite, apollon,
-              artemis, athena, autonomous-workflow, demeter, design-curate,
-              eileithyia, hades, hephaistos, humanize-kor, judge,
+              advisor, ai-slop-cleaner, aither, amend-directive, aphrodite,
+              apollon, artemis, athena, autonomous-workflow, demeter,
+              design-curate, eileithyia, hades, hephaistos, humanize-kor,
               knowledge-capture, knowledge-manage, knowledge-recall, multi-goal,
               poseidon, product-update, project-refresh, prompt-refine,
               quick-answer, research-best-practices, run, ship, team-execution,

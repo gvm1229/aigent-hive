@@ -10,17 +10,17 @@
 ## 기준
 
 - [x] [DCR-001] 승인된 Markdown 구절 선택·내용 지문·경로·출력 상한 검증, 원문 전체 반복·추가 모델 호출 제외
-  - state: complete; evidence: repo:docs/research/directive-context-implementation-0.11.0.md#sha256:eb38786a9b205550a61a3a9a52f98aac7766b04999dbd31fcdd8bd51e6da2e6e
+  - state: complete; evidence: repo:docs/research/directive-context-implementation-0.11.0.md#sha256:02c4b554a1692c34491a1ce1c17b53ebe52881184422df4c944cf357f7e5bd5d
 - [x] [DCR-002] Codex 시작·재개·매 압축 복원, 부모 세션 공유·같은 턴 재압축의 누락 방지
-  - state: complete; evidence: repo:docs/research/directive-context-implementation-0.11.0.md#sha256:eb38786a9b205550a61a3a9a52f98aac7766b04999dbd31fcdd8bd51e6da2e6e
+  - state: complete; evidence: repo:docs/research/directive-context-implementation-0.11.0.md#sha256:02c4b554a1692c34491a1ce1c17b53ebe52881184422df4c944cf357f7e5bd5d
 - [x] [DCR-003] 경로별 상세 안내·명시적 파일 보호와 기존 변경 검사 결합, 정상 범위 최소 출력
-  - state: complete; evidence: repo:docs/research/directive-context-implementation-0.11.0.md#sha256:eb38786a9b205550a61a3a9a52f98aac7766b04999dbd31fcdd8bd51e6da2e6e
+  - state: complete; evidence: repo:docs/research/directive-context-implementation-0.11.0.md#sha256:02c4b554a1692c34491a1ce1c17b53ebe52881184422df4c944cf357f7e5bd5d
 - [x] [DCR-004] 미리보기·정확한 승인·갱신·철회·구버전 설정 보존과 스킬 안내
   - state: complete; evidence: repo:tests/results/runs/20260925T215447-f7c2db4f183c.md#sha256:ce0e26feed4eca13cff58142ea42a09f6c15751b7dd0b2251677e3f84c5c7500
 - [x] [DCR-005] 반복 0·1·3·5·10회와 손상·변조·예산·우회 경계 시험, 비용·의미 준수의 증거 분리
-  - state: complete; evidence: repo:docs/research/directive-context-implementation-0.11.0.md#sha256:eb38786a9b205550a61a3a9a52f98aac7766b04999dbd31fcdd8bd51e6da2e6e
+  - state: complete; evidence: repo:docs/research/directive-context-implementation-0.11.0.md#sha256:02c4b554a1692c34491a1ce1c17b53ebe52881184422df4c944cf357f7e5bd5d
 - [x] [DCR-006] 전체 회귀·test.9·실제 반복 압축의 의미 준수와 모델 사용량 수용
-  - state: complete; evidence: repo:docs/research/directive-context-host-acceptance-2026-09-27.md#sha256:9e433e57177676226e524b87ad4a35a7764f379555f2ea794d0f1522999fbd53
+  - state: complete; evidence: repo:docs/research/directive-context-host-acceptance-2026-09-27.md#sha256:670bb8023a7f655cfcc97ef67f01bf561e1b56e6a48436f760415513348f51d8
 
 ## 구현 선택
 

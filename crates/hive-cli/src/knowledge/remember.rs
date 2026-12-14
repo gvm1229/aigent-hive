@@ -4,8 +4,8 @@ use super::{
     advise_subject, ensure_rag_registry, json, map_rag_error, optional, parse_options,
     plan_remember, plan_remember_batch, read_json_bounded, require_shared_wiki_enabled, required,
     resolve_same_key_replacement, sha256_digest, success, AssertionStatus, ClaimKind,
-    ClaimProvenance, KnowledgeResult, Path, RagError, RagStore, RagVisibility,
-    RememberRequest, RememberSourceKind, WikiError, SHARED_INDEX_RELATIVE, USER_ROOT_COLLECTION_ID,
+    ClaimProvenance, KnowledgeResult, Path, RagError, RagStore, RagVisibility, RememberRequest,
+    RememberSourceKind, WikiError, SHARED_INDEX_RELATIVE, USER_ROOT_COLLECTION_ID,
 };
 
 use hive_wiki::rule_gate::{

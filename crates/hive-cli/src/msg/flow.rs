@@ -698,7 +698,10 @@ fn start(arguments: &[String]) -> Result<ActionResult, MsgError> {
                             .roster
                             .providers
                             .keys()
-                            .filter(|provider| *provider != &builder.provider)
+                            .filter(|provider| {
+                                !hive_core::automation_terms::is_terms_restricted(provider)
+                                    && *provider != &builder.provider
+                            })
                             .cloned()
                             .collect::<Vec<_>>(),
                     )));

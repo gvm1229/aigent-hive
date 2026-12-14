@@ -89,10 +89,10 @@ fn msg_send_then_inbox_marks_injection_text_as_untrusted_data() {
     let message = &sent["data"]["message"];
     assert_eq!(message["state"], "queued");
     assert_eq!(message["sequence"], 1);
-    assert_eq!(message["recipient_role"], "hive-research-specialist");
+    assert_eq!(message["recipient_role"], "advisor");
     assert_eq!(message["recipient_task"], "task-7");
     assert_eq!(message["sender"]["sub_function"], "athena");
-    assert_eq!(message["sender"]["role"], "hive-complex-implementer");
+    assert_eq!(message["sender"]["role"], "orchestrator");
     assert_eq!(message["sender"]["provider"], "codex");
     assert!(message["sender"]["model"]
         .as_str()
@@ -223,9 +223,9 @@ fn msg_forged_sender_is_refused_and_tampering_is_quarantined() {
     let matching = f.send(b"hello again", &["--model", &model, "--provider", "codex"]);
     assert_eq!(matching["code"], "hive.msg-queued", "{matching}");
     // A tampered envelope is reported quarantined and its body is not delivered.
-    let path = f.target.join(format!(
-        ".hive/mediation/inbox/hive-research-specialist/{id}.json"
-    ));
+    let path = f
+        .target
+        .join(format!(".hive/mediation/inbox/advisor/{id}.json"));
     let original = std::fs::read_to_string(&path).unwrap();
     std::fs::write(&path, original.replace("\"athena\"", "\"zeus\"")).unwrap();
     let status = f.run(&["status", "--id", &id, "--now", "1001"]);
@@ -272,7 +272,7 @@ fn msg_duplicate_send_returns_one_message_and_conflicting_key_is_refused() {
     assert_eq!(keyed["code"], "hive.msg-queued");
     let conflict = f.send(b"body two", &["--key", "request-42"]);
     assert_eq!(conflict["code"], "hive.msg-key-conflict", "{conflict}");
-    let role_dir = ".hive/mediation/inbox/hive-research-specialist";
+    let role_dir = ".hive/mediation/inbox/advisor";
     let envelopes = f
         .files(role_dir)
         .into_iter()
@@ -289,9 +289,7 @@ fn msg_restart_after_interrupted_send_accepts_once() {
     // Simulate a crash after the key record and sequence reservation, before the envelope.
     let first = f.send(b"interrupted", &["--key", "restart-1"]);
     let id = first["data"]["message"]["id"].as_str().unwrap().to_owned();
-    let role_dir = f
-        .target
-        .join(".hive/mediation/inbox/hive-research-specialist");
+    let role_dir = f.target.join(".hive/mediation/inbox/advisor");
     std::fs::remove_file(role_dir.join(format!("{id}.json"))).unwrap();
     std::fs::remove_file(role_dir.join(format!("{id}.body"))).unwrap();
     let resumed = f.send(b"interrupted", &["--key", "restart-1"]);
@@ -306,11 +304,7 @@ fn msg_restart_after_interrupted_send_accepts_once() {
             "hive.msg-duplicate"
         );
     }
-    assert_eq!(
-        f.files(".hive/mediation/inbox/hive-research-specialist")
-            .len(),
-        2
-    );
+    assert_eq!(f.files(".hive/mediation/inbox/advisor").len(), 2);
 }
 
 #[test]
@@ -584,10 +578,10 @@ fn msg_inbox_and_status_report_summon_envelopes() {
         schema_version: 1,
         run_id: "run-1".into(),
         action_id: "task-1".into(),
-        role: "hive-routine-implementer".into(),
+        role: "worker".into(),
         profile: Roster::defaults()
             .unwrap()
-            .worker_profile("hive-routine-implementer")
+            .worker_profile("worker")
             .unwrap(),
         task_file: ".hive/runs/run-1/tasks/task-1.md".into(),
         task_digest: sha256_digest(b"task"),

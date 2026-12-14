@@ -9,7 +9,7 @@ summary: "Native hook acceptance is limited to measured file paths and failure h
 tags: [acceptance, hooks, scope]
 aliases: []
 sources:
-  - "repo:docs/research/native-host-qualification-0.11.0.md#sha256:16e1a415e894e0502f46715f63d14d9b662f4c7c1fc445aecd0677e3e50f4aa2"
+  - "repo:docs/research/native-host-qualification-0.11.0.md#sha256:b5722889a27b0ff2fad243c09f24665b80163f223e7a4676a438eb0b2dc8fc9d"
 links: [antigravity-file-hook-acceptance, codex-native-error-observation]
 reviewed_revision: "git:6c7a6485479b009b74d7ddac93c05291a061eef4"
 status: active

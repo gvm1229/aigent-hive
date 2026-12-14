@@ -75,7 +75,7 @@ impl Sandbox {
 /// Sandbox the role may use: judges and researchers never write.
 #[must_use]
 pub fn role_sandbox(role: &str) -> Sandbox {
-    if matches!(role, "hive-independent-judge" | "hive-research-specialist") {
+    if matches!(crate::roster::canonical_role_name(role), "advisor") {
         Sandbox::ReadOnly
     } else {
         Sandbox::WorkspaceWrite

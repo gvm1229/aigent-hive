@@ -49,8 +49,7 @@ release to the user.
 Parallel work never loses a document.
 
 - Each task writes only its own record file, such as `docs/research/<area>/<ID>.md`.
-- Only the coordinator updates shared documents (plans, indexes, `docs/state/CURRENT.md` and the
-  overnight-loop progress table), and only when it merges.
+- Only the coordinator updates shared documents (plans, indexes and `docs/state/CURRENT.md`), and only when it merges.
 - At each merge the coordinator checks that every record file of the merged task is on `develop`
   and linked from the shared documents.
 
@@ -66,6 +65,9 @@ Parallel work never loses a document.
 
 - Use one normal task branch from `develop` per task, named under
   [Git branches](git-branches.md). The `feature/overhaul-N` stage branches ended with the overhaul.
+- Completion chain: `commit -> origin push -> develop PR` is pre-authorized without asking
+  (unless explicitly forbidden); `develop` merge and merged-branch cleanup follow
+  review/confirmation, and `main` merge/stable publication require `gate/release-approval`.
 
 ## App-screen checks
 
@@ -87,3 +89,11 @@ Parallel work never loses a document.
 - Start with a lower tier: GPT 6.1 Terra at medium effort (`gpt-6.1-terra`) or GPT 6 Luna at
   light effort (`gpt-6-luna`). Use GPT 6.2 Sol at medium effort (`gpt-6.2-sol`) only when the
   lower tiers cannot solve the task. Astra models are forbidden. Keep Codex token use low.
+
+## Antigravity / Gemini
+
+- Human-interactive Antigravity / Gemini sessions follow the same cost-effective split:
+  - **Orchestrator / Coordinator:** `Gemini 4 Neon (High)` (`gemini-4-neon-high`, effort `high`).
+  - **Workers / Subagents / Monitor:** `Gemini 4 Neon (Medium)` (`gemini-4-neon-medium`, effort `medium`).
+- Antigravity / Gemini stays human-interactive only (never an automated Hive worker under
+  Google's Antigravity terms).

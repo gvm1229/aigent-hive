@@ -1,6 +1,6 @@
 ---
 name: ship
-description: (ship) Prepare one or more focused, verified commits using the current repository rules. Split every independently reviewable and revertible concern, including when the user asks to ship all changes. Use when the user asks to commit, ship, stage and commit, or split a change set. Push only when explicitly authorized.
+description: (ship) Prepare one or more focused, verified commits using the current repository rules. Split every independently reviewable and revertible concern, including when the user asks to ship all changes. Use when the user asks to commit, ship, stage and commit, or split a change set. Follow the repository's AGENTS.md or branch directive when it explicitly requires pushing a completed task branch; otherwise push only when explicitly authorized by the user.
 ---
 
 # Ship changes
@@ -15,7 +15,7 @@ Use this Skill when the user asks to commit, ship, stage and commit, or split a 
 6. For files containing more than one concern, use patch staging or sequence the edits. Do not add an entire file merely because one hunk belongs to the current concern.
 7. Process one concern at a time: stage only its paths or hunks, inspect the staged diff, run its mapped verification, and commit using the repository's style. Do not start an unrelated concern while a completed one remains uncommitted.
 8. After each commit, re-inspect the remaining worktree and refresh the concern map. Continue until every authorized concern is either committed or explicitly left untouched because its ownership or scope is unclear.
-9. Push only when the user explicitly authorizes it. Never rewrite history, bypass hooks, or stage unrelated changes.
+9. Follow the repository's `AGENTS.md` or branch directive when it explicitly requires pushing a completed task branch; otherwise push only when the user explicitly authorizes it. Never rewrite history, bypass hooks, or stage unrelated changes.
 
 ## Commit messages
 

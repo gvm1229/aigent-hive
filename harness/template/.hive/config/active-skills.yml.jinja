@@ -3,6 +3,17 @@ schema_version: 1
 skills: []
 {% else -%}
 skills:
+{% if 'advisor' in selected_project_skills -%}
+- name: advisor
+  source_type: built-in
+  content_digest: sha256:902270508f4006dbf5fd62ca6f403004c7b14a1f226f026f84fe788534f95d98
+  side_effect_class: read-only
+  capabilities:
+  - filesystem-read
+  - run-state
+  - subagents
+  consent_digest: null
+{% endif -%}
 {% if 'ai-slop-cleaner' in selected_project_skills -%}
 - name: ai-slop-cleaner
   source_type: built-in
@@ -64,7 +75,7 @@ skills:
 {% if 'athena' in selected_project_skills -%}
 - name: athena
   source_type: built-in
-  content_digest: sha256:24fc84d7390ece0f7a54517e03008c573f0a97e57c0843be0cd0d16d05c61e74
+  content_digest: sha256:52af05d69af1ee3718ebd7d237132f435e1a1891b88791e61f10482feeaf7e4d
   side_effect_class: read-only
   capabilities:
   - filesystem-read
@@ -152,17 +163,6 @@ skills:
   - shell
   consent_digest: null
 {% endif -%}
-{% if 'judge' in selected_project_skills -%}
-- name: judge
-  source_type: built-in
-  content_digest: sha256:d043bbd66fbc7bff2ee7436269ddca35d01845192deb1901c8d1486826295fe6
-  side_effect_class: read-only
-  capabilities:
-  - filesystem-read
-  - run-state
-  - subagents
-  consent_digest: null
-{% endif -%}
 {% if 'knowledge-capture' in selected_project_skills -%}
 - name: knowledge-capture
   source_type: built-in
@@ -225,7 +225,7 @@ skills:
 {% if 'product-update' in selected_project_skills -%}
 - name: product-update
   source_type: built-in
-  content_digest: sha256:b7efa86158cc9333217e08c7fa3178b7c191c96bd4cc64efcfa0fb6f4adb1273
+  content_digest: sha256:f8737b03b21ff5f531106645d687d0ce05f565a3a7a23190a9c7559fa2020037
   side_effect_class: project-write
   capabilities:
   - filesystem-read
@@ -307,7 +307,7 @@ skills:
 {% if 'ship' in selected_project_skills -%}
 - name: ship
   source_type: built-in
-  content_digest: sha256:4b37fb1da9359f17bdc4a066c0fdf0c03494067c01567f8eacf9a7ce0f6ece47
+  content_digest: sha256:ab13edf549b14bce49b1d60f05447462dc657fc0faf280d34c1ea09865e5ee84
   side_effect_class: project-write
   capabilities:
   - filesystem-read
@@ -331,7 +331,7 @@ skills:
 {% if 'usage-guard' in selected_project_skills -%}
 - name: usage-guard
   source_type: built-in
-  content_digest: sha256:26852e1a4681177d0451f22085229d54a1df872b29fa53376b35bc564a07800d
+  content_digest: sha256:5cff1328e97780b0dacf9c195f4e062847021ce074690a63ca2bfdb2c012f599
   side_effect_class: project-write
   capabilities:
   - filesystem-read

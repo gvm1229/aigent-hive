@@ -158,7 +158,7 @@ fn msg_flow_orders_steps_and_advances_only_after_ack() {
     assert_eq!(started["data"]["flow"]["source"], "hive-records");
     assert_eq!(step(&started, 0)["state"], "queued");
     assert_eq!(step(&started, 0)["kind"], "builder");
-    assert_eq!(step(&started, 0)["role"], "hive-routine-implementer");
+    assert_eq!(step(&started, 0)["role"], "worker");
     assert_eq!(step(&started, 1)["state"], "not-created");
     assert_eq!(step(&started, 2)["state"], "not-created");
     assert_eq!(f.messages(), 1);
@@ -170,7 +170,7 @@ fn msg_flow_orders_steps_and_advances_only_after_ack() {
     assert_eq!(f.messages(), 1);
     assert_eq!(
         step(&advanced, 0)["display"]["ko"],
-        "Hephaistos (Codex GPT-5.6 Luna · max) ▸ 작성 중"
+        "Hephaistos (Codex GPT-6 Luna · low) ▸ 작성 중"
     );
     let acked = f.ack(&builder, "Changed parser.rs; tests pass.", "1020");
     assert_eq!(acked["code"], "hive.msg-acknowledged", "{acked}");
@@ -181,7 +181,7 @@ fn msg_flow_orders_steps_and_advances_only_after_ack() {
     let inbox = f.run(&["inbox", "--role", "athena", "--now", "1021"]);
     let message = &inbox["data"]["messages"][0];
     assert_eq!(message["id"], reviewer.as_str());
-    assert_eq!(message["sender"]["role"], "hive-routine-implementer");
+    assert_eq!(message["sender"]["role"], "worker");
     assert_eq!(message["recipient_task"], "task-9");
     let body = message["body"]["text"].as_str().unwrap();
     assert!(
@@ -189,9 +189,7 @@ fn msg_flow_orders_steps_and_advances_only_after_ack() {
         "{body}"
     );
     assert!(body.contains("| Changed parser.rs; tests pass."), "{body}");
-    assert!(body.contains(&format!(
-        "previous step: builder hive-routine-implementer message {builder}"
-    )));
+    assert!(body.contains(&format!("previous step: builder worker message {builder}")));
     assert_eq!(inbox["data"]["flows"][0]["flow_id"], flow.as_str());
     f.claim(&reviewer, "athena", "1030");
     let status = f.status(&flow, "1031");
@@ -217,11 +215,11 @@ fn msg_flow_orders_steps_and_advances_only_after_ack() {
         "{ko}"
     );
     assert!(
-        ko.contains("\n- Hephaistos (Codex GPT-5.6 Luna · max) ▸ 완료"),
+        ko.contains("\n- Hephaistos (Codex GPT-6 Luna · low) ▸ 완료"),
         "{ko}"
     );
     assert!(
-        ko.contains("\n- Artemis (Codex GPT-5.6 Terra · high) ▸ 대기"),
+        ko.contains("\n- Artemis (Codex GPT-6.2 Sol · medium) ▸ 대기"),
         "{ko}"
     );
     let en = crate::human_output::render(&status, InterfaceLanguage::En, "msg");
@@ -234,7 +232,7 @@ fn msg_flow_orders_steps_and_advances_only_after_ack() {
     f.claim(&advisor, "artemis", "1050");
     assert_eq!(
         step(&f.status(&flow, "1051"), 2)["display"]["ko"],
-        "Artemis (Codex GPT-5.6 Terra · high) ▸ 자문 중"
+        "Artemis (Codex GPT-6.2 Sol · medium) ▸ 자문 중"
     );
     let done = f.ack(&advisor, "No further advice.", "1060");
     assert_eq!(done["data"]["flow"]["state"], "completed");
@@ -380,7 +378,7 @@ fn msg_flow_lost_receipt_blocks_until_one_explicit_requeue() {
     assert_eq!(blocked["data"]["flow"]["state"], "blocked");
     assert_eq!(
         step(&blocked, 0)["display"]["ko"],
-        "Hephaistos (Codex GPT-5.6 Luna · max) ▸ 확인 불가"
+        "Hephaistos (Codex GPT-6 Luna · low) ▸ 확인 불가"
     );
     let digest = step(&blocked, 0)["envelope_digest"]
         .as_str()
@@ -450,7 +448,7 @@ fn msg_flow_quarantined_step_stops_the_flow() {
     let builder = id(&started, 0);
     let body = f
         .target
-        .join(".hive/mediation/inbox/hive-routine-implementer")
+        .join(".hive/mediation/inbox/worker")
         .join(format!("{builder}.body"));
     std::fs::write(&body, "tampered").unwrap();
     let stopped = f.status(&flow, "1010");
@@ -458,7 +456,7 @@ fn msg_flow_quarantined_step_stops_the_flow() {
     assert_eq!(stopped["data"]["flow"]["state"], "stopped");
     assert_eq!(
         step(&stopped, 0)["display"]["ko"],
-        "Hephaistos (Codex GPT-5.6 Luna · max) ▸ 격리"
+        "Hephaistos (Codex GPT-6 Luna · low) ▸ 격리"
     );
     let refused = f.run(&[
         "flow",

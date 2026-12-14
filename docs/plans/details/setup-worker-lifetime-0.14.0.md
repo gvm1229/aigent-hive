@@ -1,6 +1,6 @@
 # M11 Linux 적용 작업자의 수명 연결
 
-- 발견: [적용 중 부모 종료 실패](../../../tests/results/runs/20261024T203436-c23f0275d3b6.md). 원본 갱신 부모 종료 뒤 조정 프로그램과 분리된 적용 작업자·호스트 명령 잔존. 실제 개인 설치와 분리한 Linux 컨테이너의 합성 입력
+- 발견: 적용 중 부모 종료 실패(`20261024T203436-c23f0275d3b6`, Git 이력). 원본 갱신 부모 종료 뒤 조정 프로그램과 분리된 적용 작업자·호스트 명령 잔존. 실제 개인 설치와 분리한 Linux 컨테이너의 합성 입력
 - 범위: M11의 부모 종료 복구. Windows의 기존 JobObject 유지, macOS·사용량 감시·호스트 앱 종료로 확대 금지
 - 소유: `crates/hive-cli/src/user_setup/setup_engine/worker.rs`, 새 `worker/lifetime.rs`, `crates/hive-cli/Cargo.toml`, `Cargo.lock`, 정본 Linux 시험 도구
 

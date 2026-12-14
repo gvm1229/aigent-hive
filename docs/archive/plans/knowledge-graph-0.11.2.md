@@ -10,9 +10,9 @@
 ## 기준
 
 - [x] [GPH112-001] 고정 후보의 증분/전체 동등성과 모음별 권한 격리
-  - state: complete; evidence: repo:tests/results/graph-implementation-0.11.2.md#sha256:cd0e83b1d5eb5853ae48402bea0971389335d36d111ec6f4894cd91dc9e6107d
+  - state: complete; evidence: repo:tests/results/graph-implementation-0.11.2.md#sha256:2018492ed1c94f9ccbd47e8c5b71008b762abf00de02321f0573bef415ce1836
 - [x] [GPH112-002] 호스트 소유 문서 의미 추출과 출처 검증·가져오기
-  - state: complete; depends: GPH112-001; evidence: repo:tests/results/graph-implementation-0.11.2.md#sha256:cd0e83b1d5eb5853ae48402bea0971389335d36d111ec6f4894cd91dc9e6107d
+  - state: complete; depends: GPH112-001; evidence: repo:tests/results/graph-implementation-0.11.2.md#sha256:2018492ed1c94f9ccbd47e8c5b71008b762abf00de02321f0573bef415ce1836
 
 ## GPH112-001
 
