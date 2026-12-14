@@ -9,7 +9,7 @@ summary: "0.14.0 전용 임계값 변경의 확인 지문 갱신 누락. 0.14.1�
 tags: [preferences, setup, usage]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/user_setup.rs#sha256:ff50ae70a3aeee349abcb5ae1e72ebb4e27d8b80806889a375975c608d88abae"
+  - "repo:crates/hive-cli/src/user_setup.rs#sha256:0c5d5f20bab3a329187347897b508c97799dbee71b1718e31b3d6ee947e5ba8b"
   - "repo:crates/hive-core/src/preferences.rs#sha256:aabd15cf9067c3993397072cb9ff97d46d7fe60cb7cc9d23dad5d6dcf32c7d34"
   - "repo:docs/research/usage-threshold-provenance-0.14.0/reproduce.py#sha256:5460ffb967d9381497534988fd6b20f2f89b9faff8c6fa5f2f220df8fd5128c5"
 links: [usage-guard-thresholds]
