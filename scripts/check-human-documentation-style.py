@@ -104,7 +104,7 @@ def inventory(root: Path) -> list[Path]:
     paths: list[Path] = []
     for directory, names, files in os.walk(root, followlinks=False):
         relative_directory = Path(directory).relative_to(root).as_posix()
-        if relative_directory in {".agents/work", ".omx", "target", "tests/work"}:
+        if relative_directory in {".agents/work", ".omx", "target", "tests/work", "hive-workspace"} or "hive-workspace" in relative_directory.split("/"):
             names[:] = []
             continue
         names[:] = sorted(name for name in names if name != ".git")

@@ -14,7 +14,9 @@ Bootstrap: initial commit on `main`, branch `develop`, push both.
 
 After bootstrap:
 
-- Do each task on a branch from `develop`; merge to `develop` by PR ([workflow](development-workflow.md)).
+- Do each task on a branch from `develop`; always push the completed task branch to `origin` and
+  open a PR to `develop` without asking (unless explicitly forbidden); merge to `develop` after
+  review/confirmation ([workflow](development-workflow.md)).
 - Do not commit ordinary work directly to `main`.
 - Every branch merges to `develop` first; every `main` pull request has `develop` as its head.
 - Delete merged local and remote task branches so only `main` and `develop` remain.

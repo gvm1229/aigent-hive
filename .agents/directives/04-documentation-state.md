@@ -11,7 +11,9 @@ Durable maintainer rules for repo agent behavior belong in `.agents/directives/`
 Save plans before execution unless explicitly waived and no other rule requires one. Update the
 completion index at each transition; completion needs fresh evidence. Mark unsupported acceptance
 deferred. Material plan changes update CURRENT and owning ADR. Implementers follow saved owning
-steps/dependencies/evidence, not private planner reasoning.
+steps/dependencies/evidence, not private planner reasoning. During parallel worker PRs, the
+coordinator updates shared `PLAN.md`/`CURRENT.md` at merge or pre-test reconciliation per
+`development-workflow.md`.
 
 | When | Required reference |
 | --- | --- |
@@ -24,7 +26,7 @@ steps/dependencies/evidence, not private planner reasoning.
 Load only the applicable procedure. Runtime scratch, chat and summaries never replace canonical state.
 Continuation/status semantics: 01; release execution: 03; human document style: 08.
 
-At closure reconcile request, criteria, worktree, evidence and authorized remote actions. Record
+At closure reconcile request, criteria, worktree, evidence and required task-branch push/PR (03). Record
 remaining work/owner/reason in the manifest and material handoffs in CURRENT. Completed subtasks
 do not close unfinished parents. Without a Hive run binding, use this plan/session procedure;
 never create consumer state here or claim verified runtime activation.

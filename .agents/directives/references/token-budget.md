@@ -6,12 +6,13 @@ path in every delegation brief.
 
 ## Planning
 
-- Land work serially: at most one delegated agent at a time, one PR each. Never run parallel PRs
-  that edit the same plan, fact or current-state files.
-- Keep one merge queue. Merge `develop` into, and run CI on, only the PR at its head; leave later
-  PRs stale until their turn.
-- Feature PRs leave `docs/plans/`, fact fingerprints and current-state files alone; one batch PR
-  reconciles them before the next numbered test.
+- Run at most three parallel worker sessions on non-overlapping files (each with its own worktree
+  and branch from `develop`); never run parallel PRs that edit the same plan, fact or current-state
+  files.
+- Keep one merge queue (merge one PR at a time onto `develop`). Rebase or update, and run CI on,
+  only the PR at its head; leave later PRs stale until their turn.
+- Worker feature PRs leave shared `docs/plans/`, fact fingerprints and `docs/state/CURRENT.md` alone;
+  the coordinator updates shared documents at merge or pre-test reconciliation.
 - Use direct tool calls for known targets; delegate only independent work that would otherwise
   flood this context.
 - Each plan step names its checks and how their results are read (summary first, failures only).
