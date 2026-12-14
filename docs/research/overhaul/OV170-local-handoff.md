@@ -1,5 +1,7 @@
 # 0.17.0 local 인계 — local 세션 시작점
 
+> 2026-12-14: 지난 기록. 현재 시작점은 [0.17.0 인계](OV170-handoff-2026-12-14.md)
+
 - 갱신: 2026-11-29 cloud 세션. 기준 `develop`(cloud 범위 전부 병합 뒤). 이전판: 2026-11-28 PR [#114](https://github.com/gvm1229/aigent-hive/pull/114)
 - 규칙: [실행 장소](../../plans/overhaul/venue.md#넘기기)와 [`autonomous-workflow`](../../../.agents/skills/autonomous-workflow/SKILL.md). 결과는 각 항목의 `<ID>.md`에 기록, 통과하면 `complete`, 실패하면 `agent-owned`로 되돌리고 근거 첨부
 - 금지: `claude -p`, 공급자 API 호출, 자격 증명 파일 작성·검사, 에이전트의 전역 `~/.claude`·`~/.codex`·`~/.gemini` 직접 수정. 백업은 `~/hive-backups/`
