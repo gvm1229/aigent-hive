@@ -10,8 +10,8 @@ tags: [claude, installation, windows]
 aliases: []
 sources:
   - "repo:crates/hive-cli/src/usage.rs#sha256:5ea98976584865f13743db52d8d8ce590d7f98af2693c14d48568dc4786ef753"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:0148f982ce8836fec96f9903659ff3cdc6e5e59780b390a9a40efe6ee421546a"
-  - "repo:crates/hive-cli/src/user_install/host_state.rs#sha256:5957745a70b392e9b7d1401d93fc1e614b1b5a7b4daa15b8f90039448270c9ff"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:916ddc5aa720b1184c3ca455dcb34ce96b8f248c5c97a1f32261a632c7ac1c3f"
+  - "repo:crates/hive-cli/src/user_install/host_state.rs#sha256:c79d4f327f9d235659cca8daa705f4f633e6108e6d337440d2da18934fca6a6a"
   - "repo:scripts/qualify-claude-user-install.py#sha256:29efd013c8f258c979e14095297db8e277737bfdbb63620ec776dd315fe2de52"
   - "repo:tests/results/legacy/af6a478d5074c2d3a277.md#sha256:ff1b2012dc26150493fa439cf4eab9f546d64549640d94622d9e1ee9704ff9bd"
   - "repo:tests/results/runs/20261001T234717-11673280f355.md#sha256:72fa345ddb6e4feff83592041055cf32edb4a3bd3347cee6a5af5423328ea692"

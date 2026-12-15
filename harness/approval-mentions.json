@@ -92,7 +92,7 @@
     },
     {
       "path": "crates/hive-cli/src/user_directives.rs",
-      "text": "- Ask every decision question as a choice question, never as a list to answer in writing: the host's question tool (Claude Code `AskUserQuestion`, Codex `request_user_input`), else numbered options; two to four options, the recommended one first and marked; typed answers stay allowed. Fixed rule: no setting turns it off. Every question is self-contained: inside it say what is decided, why it matters and what each option does; never point only at a number, file or earlier message the user would have to look up (such as \\\"decision 25\\\").\\n\""
+      "text": "- Ask every decision question as a choice question, never as a list to answer in writing: the host's question tool (Claude Code `AskUserQuestion`, Codex `request_user_input`, Antigravity `ask_question`), else numbered options; two to four options, the recommended one first and marked; typed answers stay allowed. Fixed rule: no setting turns it off. Every question is self-contained: inside it say what is decided, why it matters and what each option does; never point only at a number, file or earlier message the user would have to look up (such as \\\"decision 25\\\").\\n\""
     },
     {
       "path": "crates/hive-cli/src/user_directives.rs",
@@ -104,7 +104,7 @@
     },
     {
       "path": "crates/hive-cli/src/user_directives.rs",
-      "text": "- 사용자 결정 질문은 글로 답할 목록이 아닌 선택형으로: 호스트 질문 도구(Claude Code `AskUserQuestion`, Codex `request_user_input`), 없으면 번호 선택지. 선택지 2–4개, 권장안 첫째 표시, 직접 입력 답 허용. 고정 규칙이라 끄는 설정 없음. 질문은 그 자체로 이해되게: 무엇을·왜 정하는지와 선택지마다 결과를 안에 적고, 찾아봐야 하는 번호·파일·이전 메시지(예: \\\"결정 25\\\")만 가리키기 금지.\\n\""
+      "text": "- 사용자 결정 질문은 글로 답할 목록이 아닌 선택형으로: 호스트 질문 도구(Claude Code `AskUserQuestion`, Codex `request_user_input`, Antigravity `ask_question`), 없으면 번호 선택지. 선택지 2–4개, 권장안 첫째 표시, 직접 입력 답 허용. 고정 규칙이라 끄는 설정 없음. 질문은 그 자체로 이해되게: 무엇을·왜 정하는지와 선택지마다 결과를 안에 적고, 찾아봐야 하는 번호·파일·이전 메시지(예: \\\"결정 25\\\")만 가리키기 금지.\\n\""
     },
     {
       "path": "crates/hive-cli/src/user_directives.rs",
@@ -129,6 +129,10 @@
     {
       "path": "crates/hive-cli/src/user_directives.rs",
       "text": "- 규칙이 어긋나면 불변 안전·비밀 규칙 > 사용자의 지금 말 > 항상 읽는 지침 > 참조 파일 > 저장된 지식·메모리 순으로 이김. 아래가 위를 느슨하게 못 함. 단, 프로젝트 지침(AGENTS.md 등)과 Hive 지침이 어긋나면 순서 대신 두 규칙을 인용한 선택형 질문(프로젝트 규칙 따름·Hive 규칙 따름·이번만 예외).\\n\""
+    },
+    {
+      "path": "crates/hive-cli/src/user_directives.rs",
+      "text": "/// Antigravity: the sub-function notice line asks for `notice_alert_markdown` instead of"
     },
     {
       "path": "crates/hive-cli/src/user_directives.rs",
@@ -164,7 +168,7 @@
     },
     {
       "path": "crates/hive-cli/src/user_directives.rs",
-      "text": "\"- Session workspace folder, rule 1: when a session starts in the user home folder itself (Windows `C:\\\\Users\\\\<name>`, macOS `/Users/<name>`), do not ask. Create `~/hive-workspace/<YYYY-MM-DD>-<short-name>/` for the task and keep every new file and folder there. Editing existing files, dot-prefixed tool settings (such as `~/.gitconfig` or `~/.claude/`) and `~/hive-backups/` stay allowed; only new items directly under the home folder are refused. A subfolder of the home folder, such as `Documents`, follows rule 2.\\n\\"
+      "text": "\"- Session workspace folder, rule 1: when a session starts in the user home folder itself (Windows `C:\\\\Users\\\\<name>`, macOS `/Users/<name>`), do not ask. Create `~/hive-workspace/<YYYY-MM-DD>-<short-name>/` for the task and keep every new file and folder there. Editing existing files, dot-prefixed tool settings (such as `~/.gitconfig`, `~/.claude/`, or `~/.gemini/`) and `~/hive-backups/` stay allowed; only new items directly under the home folder are refused. A subfolder of the home folder, such as `Documents`, follows rule 2.\\n\\"
     },
     {
       "path": "crates/hive-cli/src/user_directives.rs",
@@ -180,7 +184,7 @@
     },
     {
       "path": "crates/hive-cli/src/user_directives.rs",
-      "text": "\"- 세션 작업 폴더 규칙 1: 세션 시작 폴더가 사용자 폴더 그 자체(Windows `C:\\\\Users\\\\<name>`, macOS `/Users/<name>`)이면 질문 없이 `~/hive-workspace/<YYYY-MM-DD>-<짧은-이름>/` 작업 폴더를 만들고 새 파일·폴더는 모두 그 안에 생성. 기존 파일 수정, 점으로 시작하는 도구 설정 경로(`~/.gitconfig`, `~/.claude/` 등), `~/hive-backups/`는 허용. 사용자 폴더 바로 아래의 새 항목만 차단. `Documents` 같은 사용자 폴더의 하위 폴더는 규칙 2 대상.\\n\\"
+      "text": "\"- 세션 작업 폴더 규칙 1: 세션 시작 폴더가 사용자 폴더 그 자체(Windows `C:\\\\Users\\\\<name>`, macOS `/Users/<name>`)이면 질문 없이 `~/hive-workspace/<YYYY-MM-DD>-<짧은-이름>/` 작업 폴더를 만들고 새 파일·폴더는 모두 그 안에 생성. 기존 파일 수정, 점으로 시작하는 도구 설정 경로(`~/.gitconfig`, `~/.claude/`, `~/.gemini/` 등), `~/hive-backups/`는 허용. 사용자 폴더 바로 아래의 새 항목만 차단. `Documents` 같은 사용자 폴더의 하위 폴더는 규칙 2 대상.\\n\\"
     },
     {
       "path": "crates/hive-cli/src/user_directives.rs",
@@ -193,6 +197,10 @@
     {
       "path": "crates/hive-cli/src/user_directives.rs",
       "text": "\"- Claude Code에서는 Hive 플러그인 훅이 규칙 1 세션의 사용자 폴더 바로 아래 새 항목을 거부하고, 세션 시작 때 규칙 2 질문을 안내하며, 턴 끝에 새 항목을 알려 옮길지 질문하게 함. 사용자 답 없이 이동·삭제 금지.\\n\""
+    },
+    {
+      "path": "crates/hive-cli/src/user_directives.rs",
+      "text": "\"- Antigravity에서는 Hive 플러그인 훅이 규칙 1 세션의 사용자 폴더 바로 아래 새 항목을 거부(`PreToolUse`)하고 세션 시작 때 규칙 2 질문을 안내(`SessionStart`)하며, Google Antigravity 약관 보호(OV170-028)에 따라 턴 끝 자동 계속(`Stop`) 훅은 설치하지 않음. 사용자 답 없이 이동·삭제 금지.\\n\""
     },
     {
       "path": "crates/hive-cli/src/user_directives.rs",

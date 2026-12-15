@@ -197,68 +197,11 @@ pub(super) fn capture_bytes(
     let input: Input = serde_json::from_value(value)
         .map_err(|_| AdapterError::Input("missing Antigravity status fields".to_owned()))?;
     let tool_root = record_tool_reading(arguments, &input);
-    let target_path = if arguments.target_from_stdin {
-        let workspace = input
-            .workspace
-            .as_ref()
-            .ok_or_else(|| AdapterError::Input("Antigravity workspace is absent".to_owned()))?;
-        let value = workspace
-            .project_dir
-            .as_ref()
-            .or(workspace.current_dir.as_ref())
-            .ok_or_else(|| {
-                AdapterError::Input("Antigravity workspace target is absent".to_owned())
-            })?;
-        if value.len() > 4096
-            || value.chars().any(char::is_control)
-            || !PathBuf::from(value).is_absolute()
-        {
-            return Err(AdapterError::Input(
-                "Antigravity target must be an absolute path".to_owned(),
-            ));
-        }
-        PathBuf::from(value)
-    } else {
-        arguments
-            .target
-            .clone()
-            .ok_or_else(|| AdapterError::Input("capture target is absent".to_owned()))?
-    };
+    let target_path = capture_target_path(arguments, &input)?;
     let inspected = PinnedTarget::open_usage(&target_path)?;
-    let source_workspace = inspected
-        .read_optional(Path::new("hive-source.json"), 4096)?
-        .is_some();
-    let configured = inspected
-        .read_optional(Path::new(CONFIG_PATH), MAX_CONFIG_BYTES)?
-        .is_some();
-    let (runtime, global_runtime) = if source_workspace {
-        let user_root = user_root.ok_or_else(|| {
-            AdapterError::Safety(
-                "Hive source usage capture requires the authenticated --user-root".to_owned(),
-            )
-        })?;
-        let config = read_effective_config(&inspected, Some(user_root), Some("antigravity"))?;
-        if !config.target_class.uses_global_runtime() {
-            return Err(AdapterError::Safety(
-                "Hive source usage capture requires the global runtime".to_owned(),
-            ));
-        }
-        (PinnedTarget::open(user_root)?, true)
-    } else if configured {
-        let target = PinnedTarget::open(&target_path)?;
-        // OV170-053 fix 5: any selected Antigravity host may record, not only an
-        // Antigravity-primary harness.
-        if read_installed_config(&target)?.primary_host != "antigravity"
-            && !super::host_selected(tool_root.as_deref(), "antigravity")
-        {
-            return Err(AdapterError::Safety(
-                "Antigravity capture requires Antigravity as a selected host of the global Hive setup"
-                    .to_owned(),
-            ));
-        }
-        (target, false)
-    } else {
-        // A globally wired status line also runs in ordinary folders; they have no usage controls.
+    let Some((runtime, global_runtime)) =
+        capture_runtime(&inspected, &target_path, user_root, tool_root.as_deref())?
+    else {
         return Ok(ActionResult {
             schema_version: 1,
             action: "CaptureUsage",
@@ -328,6 +271,87 @@ pub(super) fn capture_bytes(
             "periodic_observation_verified": false,
         })),
     })
+}
+
+/// Where a capture is recorded: the global runtime for a Hive source workspace, the project
+/// for an installed harness, or nowhere (`None`) for an ordinary folder.
+fn capture_runtime(
+    inspected: &PinnedTarget,
+    target_path: &Path,
+    user_root: Option<&Path>,
+    tool_root: Option<&Path>,
+) -> Result<Option<(PinnedTarget, bool)>, AdapterError> {
+    let source_workspace = inspected
+        .read_optional(Path::new("hive-source.json"), 4096)?
+        .is_some();
+    let configured = inspected
+        .read_optional(Path::new(CONFIG_PATH), MAX_CONFIG_BYTES)?
+        .is_some();
+    let selected = if source_workspace {
+        let user_root = user_root.ok_or_else(|| {
+            AdapterError::Safety(
+                "Hive source usage capture requires the authenticated --user-root".to_owned(),
+            )
+        })?;
+        let config = read_effective_config(inspected, Some(user_root), Some("antigravity"))?;
+        if !config.target_class.uses_global_runtime() {
+            return Err(AdapterError::Safety(
+                "Hive source usage capture requires the global runtime".to_owned(),
+            ));
+        }
+        (PinnedTarget::open(user_root)?, true)
+    } else if configured {
+        let target = PinnedTarget::open(target_path)?;
+        // OV170-053 fix 5: any selected Antigravity host may record, not only an
+        // Antigravity-primary harness.
+        if read_installed_config(&target)?.primary_host != "antigravity"
+            && !super::host_selected(tool_root, "antigravity")
+        {
+            return Err(AdapterError::Safety(
+                "Antigravity capture requires Antigravity as a selected host of the global Hive setup"
+                    .to_owned(),
+            ));
+        }
+        (target, false)
+    } else {
+        // A globally wired status line also runs in ordinary folders; they have no usage controls.
+        return Ok(None);
+    };
+    Ok(Some(selected))
+}
+
+/// The capture target: the Antigravity workspace from the status-line input, or `--target`.
+fn capture_target_path(
+    arguments: &CaptureArguments,
+    input: &Input,
+) -> Result<PathBuf, AdapterError> {
+    if arguments.target_from_stdin {
+        let workspace = input
+            .workspace
+            .as_ref()
+            .ok_or_else(|| AdapterError::Input("Antigravity workspace is absent".to_owned()))?;
+        let value = workspace
+            .project_dir
+            .as_ref()
+            .or(workspace.current_dir.as_ref())
+            .ok_or_else(|| {
+                AdapterError::Input("Antigravity workspace target is absent".to_owned())
+            })?;
+        if value.len() > 4096
+            || value.chars().any(char::is_control)
+            || !PathBuf::from(value).is_absolute()
+        {
+            return Err(AdapterError::Input(
+                "Antigravity target must be an absolute path".to_owned(),
+            ));
+        }
+        Ok(PathBuf::from(value))
+    } else {
+        arguments
+            .target
+            .clone()
+            .ok_or_else(|| AdapterError::Input("capture target is absent".to_owned()))
+    }
 }
 
 /// OV170-053 fix 3: store the per-tool guard's user-level Antigravity reading and notify on a

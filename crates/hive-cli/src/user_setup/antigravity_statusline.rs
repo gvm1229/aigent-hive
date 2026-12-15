@@ -1,7 +1,7 @@
 //! Consented Antigravity CLI status-line connection for usage measurement (0.17.0).
 //!
 //! Antigravity subscription usage is readable only from Antigravity CLI's own `statusLine`
-//! callback (no third-party reader such as CodexBar is permitted). This module changes only the
+//! callback (no third-party reader such as `CodexBar` is permitted). This module changes only the
 //! `statusLine` member of `<user-root>/.gemini/antigravity-cli/settings.json`, and only after
 //! the user approves the exact digest that a preview showed. An existing status-line command
 //! keeps running: Hive passes the same input through to it. Other settings bytes stay unchanged,

@@ -71,19 +71,19 @@ pub(crate) fn work_completion_block_with_notice_alerts(
             "- Hive 쓰기 명령 뒤 최종 응답에 하위 기능 호출 안내를 고치지 않고 코드 블록 없이 GitHub 스타일 Markdown 알림 상자로 포함: JSON `notice_alert_markdown` 값을 그대로 붙임(없으면 `notice_markdown`을 `> [!NOTE]` 등 알림 상자로 감싸 사용). 사람용 출력이나 `notice`만 있으면 낱말은 그대로 두고 같은 모양을 `>` 빈 줄로 나눠 사용: 첫 줄 `> [!NOTE]`(정리·실패는 `[!CAUTION]`, 설정·갱신·건너뜀 경고는 `[!WARNING]`, 계획·구현·디자인은 `[!IMPORTANT]`, 조사·글쓰기는 `[!TIP]`), 하위 기능은 호출을 1단계 제목(`> # Apollon 호출`)·역할 줄을 중첩 인용(`> > Hive 지식을 저장·검색·관리하고 다른 컴퓨터로 이전`)·첫 줄 나머지를 2단계 제목(`> ## 지식 기록 3개`)으로, Hive 자신은 굵은 호출 한 줄(`> **Hive 호출** · …`), 항목 줄은 목록(`> - …`), 결과 줄은 따로 한 문단(`> 결과: …`). \"지식 3개를 기록함\"처럼 개수만 말하기 금지.",
         ),
     };
-    std::borrow::Cow::Owned(
-        block
-            .lines()
-            .map(|line| {
-                if line.starts_with(prefix) {
-                    alert.trim_end()
-                } else {
-                    line
-                }
-            })
-            .map(|line| format!("{line}\n"))
-            .collect(),
-    )
+    let mut rendered = block
+        .lines()
+        .map(|line| {
+            if line.starts_with(prefix) {
+                alert
+            } else {
+                line
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    rendered.push('\n');
+    std::borrow::Cow::Owned(rendered)
 }
 
 /// Silent-skip, preference-scope and new-session rules (OV170-086). A required Hive step that
