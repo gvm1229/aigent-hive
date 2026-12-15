@@ -53,3 +53,11 @@
 
 - 사람용 출력은 `Help: <주소>` 한 줄, JSON은 `data.help_url`·`help_fallback_url`. 0.11.0 부모 화면에는 링크가 보이지 않음(0.11.0이 자식 출력을 삼킴, OV170-103 2장 묶음 C 예상과 일치)
 - 후속: `update_help/codes.json`의 `hive.update-needs-input` 대응 단계 수정. 사이트 사본(`aigent-hive-website` `content/update-help-codes.json`)과 함께 바꿔야 함
+
+## 5. test.20 준비(2026-12-16, 수정 PR #283 병합 뒤)
+
+- 후보 run 49630754333(`7f68b4029`) 성공. 실제 PC 영수증(PR #284): 새 설치·세 호스트·test.19에서 갱신 모두 통과, 미확인 호스트 없음
+- PR #284 병합 대기: macOS 작업 두 개가 실행 서버를 받지 못해 세 번 취소(대기 20분, 단계 0). 나머지 검사 통과
+- 후보 직접 확인(이 PC, Windows 11, 격리 폴더): 행렬 준비로 만든 실제 0.11.0·0.13.1 상태에서 후보 실행 파일로 `update --scope user --hosts antigravity --apply` 실행. 둘 다 `success`/`hive.user-update-complete`. 범위: 자식 갱신만. 옛 갱신 프로그램의 넘김·npm 설치·최종 판정은 범위 밖
+- 후보로 추가 칸 실행 시도: 무효. 0.11.0·0.13.1 갱신 프로그램이 로컬 npm 저장소(Verdaccio)를 쓰지 않고 공개 npm에서 버전을 찾아 `0.17.0-test.19` 선택. 결과: 후보 설치 0회. 이 경로는 공개 test.20으로만 확인 가능(행렬의 Verdaccio 경로가 npm이 버전을 정하는 경로로만 한정된 이유와 동일)
+
