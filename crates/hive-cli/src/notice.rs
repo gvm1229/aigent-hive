@@ -824,7 +824,7 @@ pub(crate) fn cleanup_notice(items: &[Item], ko: bool) -> String {
 /// choice, 2026-12-08): global Hive knowledge, this project only, both.
 /// A fact saved into a project named with `--project` follows, its project named on its line.
 /// Facts that were not recorded come last, under a heading that says why.
-const KNOWLEDGE_GROUPS: [(&str, (&str, &str)); 8] = [
+const KNOWLEDGE_GROUPS: [(&str, (&str, &str)); 9] = [
     (
         "user-root",
         ("전역 Hive 지식에 저장", "Saved to global Hive knowledge"),
@@ -866,13 +866,21 @@ const KNOWLEDGE_GROUPS: [(&str, (&str, &str)); 8] = [
             "No project store (not recorded)",
         ),
     ),
+    (
+        "names-project",
+        (
+            "프로젝트 이름이 든 전역 사실 (기록 안 함)",
+            "Global fact names a project (not recorded)",
+        ),
+    ),
 ];
 
 /// Blocked remember results that still list their facts: the facts had no project store, no
 /// scope or no single named project, so the notice lists each one under why it waits (other
 /// blocked results stay quiet).
-const LISTED_BLOCKS: [&str; 6] = [
+const LISTED_BLOCKS: [&str; 7] = [
     "hive.knowledge-needs-directive",
+    "hive.knowledge-project-fact-in-global",
     "hive.knowledge-no-project-store",
     "hive.knowledge-scope-required",
     "hive.knowledge-project-unknown",

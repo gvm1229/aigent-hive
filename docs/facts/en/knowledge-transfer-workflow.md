@@ -9,7 +9,7 @@ summary: "Single and multi-bundle imports bind exact inputs, destination bytes, 
 tags: [knowledge, portability]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/knowledge.rs#sha256:0dd02c027172b17778033b0d34f05137e64873c259c2dced8ac877df36c747ac"
+  - "repo:crates/hive-cli/src/knowledge.rs#sha256:3f0dba28a304160800f1494331dcca3f613cb1ff0c2b8894e1a07064f7e2e956"
   - "repo:crates/hive-cli/src/knowledge_transfer.rs#sha256:d1a6df6babfbed54b46bb505889921a30fe86fd14fbd4cc0230d51bf7a99de92"
   - "repo:crates/hive-wiki/src/bundle_store.rs#sha256:906d73dcabdc78963f6633d7767902296f4c39d8118a439a39d7bb243a2ce6a2"
   - "repo:docs/guides/knowledge-transfer.md#sha256:f0f48767f5fcb83450853ddf95d0c9f3f573b3c2fb3e0b626adb5af5ed742bf1"

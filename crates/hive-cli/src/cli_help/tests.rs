@@ -523,3 +523,40 @@ fn retired_top_level_commands_point_to_hive_advanced() {
     );
     assert!(moved_command(&["usage".to_owned()]).is_none());
 }
+
+/// Every action a command's own help names (`hive <command> <action>`) passes the precheck, so
+/// a documented action is never refused as a typo of a similar one (`register` vs `registry`).
+#[test]
+fn every_action_a_command_help_names_passes_the_precheck() {
+    for command in COMMANDS
+        .iter()
+        .filter(|command| !command.subcommands.is_empty())
+    {
+        let request = vec![command.name.to_owned(), "--help".to_owned()];
+        let Some(text) = help_request(&request, InterfaceLanguage::En) else {
+            continue;
+        };
+        let prefix = format!("hive {} ", command.name);
+        for line in text.lines() {
+            let Some(rest) = line.trim().strip_prefix(&prefix) else {
+                continue;
+            };
+            let Some(action) = rest
+                .split_whitespace()
+                .next()
+                .map(|word| word.trim_end_matches([':', ',', '.']))
+            else {
+                continue;
+            };
+            if action.starts_with(['-', '<', '[', '(']) {
+                continue;
+            }
+            let arguments = vec![command.name.to_owned(), action.to_owned()];
+            assert!(
+                precheck(&arguments).is_none(),
+                "`hive {} {action}` is named in its help but refused",
+                command.name
+            );
+        }
+    }
+}

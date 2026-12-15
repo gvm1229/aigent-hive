@@ -310,28 +310,70 @@ pub fn is_hangul(character: char) -> bool {
     )
 }
 
+/// Whether a character joins the words of a name: a space, hyphen or underscore.
+fn is_name_separator(character: char) -> bool {
+    character.is_whitespace() || matches!(character, '-' | '_')
+}
+
+/// The words of a name, lowercased: `Aigent Hive`, `aigent-hive` and `aigent_hive` all give
+/// `["aigent", "hive"]`.
+fn name_words(value: &str) -> Vec<Vec<char>> {
+    value
+        .split(is_name_separator)
+        .filter(|word| !word.is_empty())
+        .map(|word| word.chars().flat_map(char::to_lowercase).collect())
+        .collect()
+}
+
+/// The key two names share when they differ only in case or in how their words are joined,
+/// so `Aigent Hive`, `aigent-hive` and `AigentHive` name the same project.
+#[must_use]
+pub fn alias_match_key(value: &str) -> String {
+    name_words(value).concat().into_iter().collect()
+}
+
 /// Whether `text` mentions `alias` as a whole word, ignoring case.
 ///
 /// A word boundary is any character that is not a letter or digit. An alias may be followed
-/// directly by Hangul, because Korean attaches particles (`오리레키의`, `shopfront의`).
+/// directly by Hangul, because Korean attaches particles (`오리레키의`, `shopfront의`). The words
+/// of a several-word alias may be joined by any run of spaces, hyphens or underscores, or by
+/// nothing, so `aigent-hive` matches `Aigent Hive`, `aigent_hive` and `AigentHive`.
 #[must_use]
 pub fn mentions_alias(text: &str, alias: &str) -> bool {
-    let needle = folded_alias(alias).chars().collect::<Vec<_>>();
+    let words = name_words(alias);
+    if words.is_empty() {
+        return false;
+    }
     let haystack = text
         .chars()
         .flat_map(char::to_lowercase)
         .collect::<Vec<_>>();
-    if needle.is_empty() || haystack.len() < needle.len() {
-        return false;
-    }
-    (0..=haystack.len() - needle.len()).any(|start| {
-        let end = start + needle.len();
-        haystack[start..end] == needle[..]
-            && (start == 0 || !haystack[start - 1].is_alphanumeric())
-            && haystack
-                .get(end)
-                .is_none_or(|next| !next.is_alphanumeric() || is_hangul(*next))
+    (0..haystack.len()).any(|start| {
+        (start == 0 || !haystack[start - 1].is_alphanumeric())
+            && matched_end(&haystack, start, &words).is_some_and(|end| {
+                haystack
+                    .get(end)
+                    .is_none_or(|next| !next.is_alphanumeric() || is_hangul(*next))
+            })
     })
+}
+
+/// Where the words of a name end when they match `haystack` from `start`, with any run of
+/// separators, or none, between two words.
+fn matched_end(haystack: &[char], start: usize, words: &[Vec<char>]) -> Option<usize> {
+    let mut at = start;
+    for (index, word) in words.iter().enumerate() {
+        if index > 0 {
+            while haystack.get(at).copied().is_some_and(is_name_separator) {
+                at += 1;
+            }
+        }
+        if haystack.get(at..at + word.len())? != word.as_slice() {
+            return None;
+        }
+        at += word.len();
+    }
+    Some(at)
 }
 
 fn validate_collection(collection: &CollectionRecord) -> Result<(), CollectionError> {
@@ -662,5 +704,30 @@ mod tests {
         assert!(!mentions_alias("hivemind notes", "hive"));
         assert!(!mentions_alias("새오리레키", "오리레키"));
         assert!(!mentions_alias("", "hive"));
+    }
+
+    #[test]
+    fn alias_mentions_ignore_how_the_words_of_a_name_are_joined() {
+        for text in [
+            "For Aigent Hive, documents keep the wording",
+            "the aigent-hive repository",
+            "aigent_hive notes",
+            "AigentHive의 설정",
+            "Aigent  -  Hive",
+        ] {
+            assert!(mentions_alias(text, "aigent-hive"), "{text}");
+            assert!(mentions_alias(text, "Aigent Hive"), "{text}");
+        }
+        assert!(mentions_alias("the google-tasks list", "Google Tasks"));
+        assert!(!mentions_alias("Aigent Hives", "aigent-hive"));
+        assert!(!mentions_alias("xaigent hive", "aigent-hive"));
+        assert!(!mentions_alias("aigent", "aigent-hive"));
+        assert!(!mentions_alias("aigent. Hive", "aigent-hive"));
+        assert!(!mentions_alias("text", " - "));
+        assert_eq!(
+            alias_match_key("Aigent Hive"),
+            alias_match_key("aigent_hive")
+        );
+        assert_eq!(alias_match_key("AigentHive"), "aigenthive");
     }
 }
