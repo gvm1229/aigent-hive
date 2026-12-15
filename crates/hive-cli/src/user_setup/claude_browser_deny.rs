@@ -479,7 +479,7 @@ fn execute_with(
         "after_digest": optional_digest(plan.after.as_deref()),
         "approval_digest": digest,
         "other_settings_preserved": true,
-        "backup_root": "hive-backups",
+        "backup_root": crate::user_install::backup::location::label(root),
         "revert_command": revert_command,
     });
     let confirmed = arguments.action == Action::Apply

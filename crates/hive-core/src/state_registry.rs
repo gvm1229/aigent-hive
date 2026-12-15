@@ -647,7 +647,9 @@ pub const CLEANUP_TARGETS: &[CleanupTarget] = &[
         RetainDays(7),
         "team lane worktree",
     ),
-    // User-facing backup copies outside `.hive/`: never pruned automatically.
+    // User-facing backup copies outside `.hive/`: never pruned automatically. A backup folder
+    // the user chose in setup (OV170-109) is kept the same way; it can sit outside the user
+    // root, so it has no fixed entry here and no cleanup target ever names it.
     target(Base::HiveRoot, "hive-backups", "", Keep, "Hive backup copy"),
     target(
         Base::InstallPrefix,

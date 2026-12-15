@@ -3095,7 +3095,7 @@ fn preserving_reinstall_dry_run(
                 ".hive/history"
             ],
             "backup_transaction_planned": true,
-            "backup_location": "hive-backups",
+            "backup_location": backup::location::label(&arguments.root_cap),
         })),
     }
 }
