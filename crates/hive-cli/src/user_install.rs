@@ -14173,6 +14173,24 @@ mod tests {
     }
 
     #[test]
+    fn antigravity_deactivation_removes_an_earlier_release_registration() {
+        let root = tempdir().unwrap();
+        write_operational_setup(root.path(), &["antigravity"]);
+        let runner = AntigravityRunner::new(root.path());
+        let install = args(root.path(), UserHost::Antigravity, UserMode::Apply);
+        execute(UserOperation::Install, &install, &runner).unwrap();
+        *runner.listed.lock().unwrap() = ("antigravity", vec!["skills"]);
+        let plans = deactivation::preview_using(
+            root.path(),
+            &[crate::user_setup::SelectedHost::Antigravity],
+            &runner,
+        )
+        .expect("an earlier release registration is Hive-owned");
+        deactivation::apply_using(root.path(), &plans, &runner).unwrap();
+        assert!(!*runner.plugin_installed.lock().unwrap());
+    }
+
+    #[test]
     fn antigravity_update_refuses_an_unknown_registration_shape() {
         for (source, components) in [
             ("antigravity", vec!["skills", "mcpServers"]),
