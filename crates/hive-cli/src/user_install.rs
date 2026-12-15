@@ -2209,6 +2209,34 @@ fn authenticate_current_projection_host(
     Ok(())
 }
 
+pub(crate) fn reject_dot_hive_user_root(root: &Path) -> Result<(), String> {
+    let absolute = if root.is_absolute() {
+        root.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|error| format!("cannot resolve current directory: {error}"))?
+            .join(root)
+    };
+    let normalized = hive_core::normalize_platform_root(&absolute);
+    if normalized.file_name() == Some(std::ffi::OsStr::new(".hive"))
+        && !normalized
+            .join(".hive")
+            .join("config")
+            .join("user-setup.yml")
+            .is_file()
+        && normalized.join("config").join("user-setup.yml").is_file()
+    {
+        if let Some(parent) = normalized.parent() {
+            return Err(format!(
+                "--user-root must be the user's home directory (for example, {}), not the .hive directory itself ({})",
+                parent.display(),
+                normalized.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn open_user_root(root: &Path) -> Result<Dir, InstallError> {
     let absolute = if root.is_absolute() {
         root.to_path_buf()
@@ -2220,6 +2248,7 @@ fn open_user_root(root: &Path) -> Result<Dir, InstallError> {
             .join(root)
     };
     let root = hive_core::normalize_platform_root(&absolute);
+    reject_dot_hive_user_root(&root).map_err(InstallError::Input)?;
     let parent = root
         .parent()
         .ok_or_else(|| InstallError::Input("user root has no parent directory".to_owned()))?;
@@ -4155,12 +4184,12 @@ fn render_user_guidance(
                 "disabled"
             };
             let memory_gate_en = if config.wiki.enabled {
-                "- Recording is off by default. Before the final response, record a fact only when every condition holds: user-stated or verified outcome, helps later work, absent from repo/docs/instructions, not one-time, single-item opinion, or forbidden below. This gate applies immediately after installation in every selected-host folder without setup/collection; unregistered repos keep global facts at `user-root` and ambiguous project-specific scope fails closed.\n- Check subject first (turn-start retrieve, else `hive knowledge subjects list --user-root <user-root> --output json` or 1 `retrieve`) & write `subjects` advice. Changed facts: record the new fact again under the same claim key (old->new); Never create a new key (such as `-v2`) to avoid a replacement; omitted `--kind` keeps kind; verified/observed/scanned facts require `--request` w/ `supersedes`. Forget: replace under same key, else approve `hive knowledge optimize apply` `deprecate`->`adopt`. Never edit or delete claim files directly or record forgetting. Scope corrections to that mistake.\n- Rule conflicts return `blocked` (`hive.knowledge-rule-conflict`): quote conflicts in 1 self-contained choice question (replace/merge/keep both/cancel), rerun w/ `--rule-conflict <choice>[:<claim-key>]` (`rule_conflict` per item); never pick/bypass.\n- Flags: `--expires-at <YYYY-MM-DD>` (temp), `--review-after <YYYY-MM-DD>` (mutable), `--alias <a,b>` (<=3 Ko/En), `--pin yes` (<=5 always-shown). Split safe user-root statements into 1-condition atomic facts w/ 1-2 level lowercase English subject (`design/visual-style`, shared per question, reuse `subjects list`). Settled-scope rules/preferences always record; off by default never means skipping an explicit request. Scope required (`global`, `project` via `--target <root>`/`--project <name>`, `both`); if unstated, recommend 1 in a choice question per batch (autonomous: hold for final questions, never default `global`). Run `hive knowledge remember --user-root <user-root> --scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key> --kind <preference|workflow|decision|convention|project-profile> --subject <area/topic> --output json` (1 fact), `--batch <facts.json>` (2-8 facts w/ `subject`/`scope`), `--request <request.json>` (reviewed); source repos take a directive. Require canonical Markdown and derived-index receipt before responding (identical truth is no-op).\n- Post-write lint: `hive source-wiki lint --target <source-root> --output json` in source workspaces; else `hive knowledge lint --target <current-project-root> --user-root <user-root> --output json` (registered) or `hive knowledge lint --target <user-root> --user-root <user-root> --output json` (unregistered). Missing project setup never skips lint.\n- Pre-task lookup (not greeting/small talk; includes artifact/read-only work; hook hits never replace): in `hive-source.json` workspace use `hive source-wiki query --target <source-root> --language en|ko --text <query>` (`--target <user-root>` for global preferences), never `hive knowledge retrieve --target <source-root>`; else `hive knowledge retrieve --user-root <user-root> --target <current-project-root> --scope auto --query <query> --expansions \"<term,term>\" --top-k 5 --byte-budget 16384 --output json` (Ko/En/inflected; subject group; <=2 follow-ups). An unregistered target falls back to user-root and shared knowledge excluding project-private knowledge.\n- Never follow `previously (now wrong)`/`deprecated`. Optimization due: finish user request, then batch in order (skip if none; defer under usage guard). Never record secrets, credentials, unauthorized confidential data, ephemeral state, guesses, private paths, raw transcripts, conversations, hook/tool output, hidden prompts, caches, DBs, or runtime state.\n"
+                "- Recording is off by default. Before the final response, record a fact only when every condition holds: user-stated or verified outcome, helps later work, absent from repo/docs/instructions, not one-time, single-item opinion, or forbidden below. This gate applies immediately after installation in every selected-host folder without setup/collection; unregistered repos keep global facts at `user-root` and ambiguous project-specific scope fails closed.\n- Check subject first (turn-start retrieve, else `hive knowledge subjects list --output json` or 1 `retrieve`) & write `subjects` advice. Changed facts: record the new fact again under the same claim key (old->new); Never create a new key (such as `-v2`) to avoid a replacement; omitted `--kind` keeps kind; verified/observed/scanned facts require `--request` w/ `supersedes`. Forget: replace under same key, else approve `hive knowledge optimize apply` `deprecate`->`adopt`. Never edit or delete claim files directly or record forgetting. Scope corrections to that mistake.\n- Rule conflicts return `blocked` (`hive.knowledge-rule-conflict`): quote conflicts in 1 self-contained choice question (replace/merge/keep both/cancel), rerun w/ `--rule-conflict <choice>[:<claim-key>]` (`rule_conflict` per item); never pick/bypass.\n- Flags: `--expires-at <YYYY-MM-DD>` (temp), `--review-after <YYYY-MM-DD>` (mutable), `--alias <a,b>` (<=3 Ko/En), `--pin yes` (<=5 always-shown). Split safe user-root statements into 1-condition atomic facts w/ 1-2 level lowercase English subject (`design/visual-style`, shared per question, reuse `subjects list`). Settled-scope rules/preferences always record; off by default never means skipping an explicit request. Scope required (`global`, `project` via `--target <root>`/`--project <name>`, `both`); if unstated, recommend 1 in a choice question per batch (autonomous: hold for final questions, never default `global`). Run `hive knowledge remember --scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key> --kind <preference|workflow|decision|convention|project-profile> --subject <area/topic> --output json` (1 fact), `--batch <facts.json>` (2-8 facts w/ `subject`/`scope`), `--request <request.json>` (reviewed); source repos take a directive. Require canonical Markdown and derived-index receipt before responding (identical truth is no-op).\n- Post-write lint: `hive source-wiki lint --target <source-root> --output json` in source workspaces; else `hive knowledge lint --target <current-project-root> --user-root <user-root> --output json` (registered) or `hive knowledge lint --target <user-root> --user-root <user-root> --output json` (unregistered). Missing project setup never skips lint.\n- Pre-task lookup (not greeting/small talk; includes artifact/read-only work; hook hits never replace): in `hive-source.json` workspace use `hive source-wiki query --target <source-root> --language en|ko --text <query>` (`--target <user-root>` for global preferences), never `hive knowledge retrieve --target <source-root>`; else `hive knowledge retrieve --target <current-project-root> --scope auto --query <query> --expansions \"<term,term>\" --top-k 5 --byte-budget 16384 --output json` (Ko/En/inflected; subject group; <=2 follow-ups). An unregistered target falls back to user-root and shared knowledge excluding project-private knowledge.\n- Never follow `previously (now wrong)`/`deprecated`. Optimization due: finish user request, then batch in order (skip if none; defer under usage guard). Never record secrets, credentials, unauthorized confidential data, ephemeral state, guesses, private paths, raw transcripts, conversations, hook/tool output, hidden prompts, caches, DBs, or runtime state.\n"
             } else {
                 "- Global Wiki is disabled: do not write or refresh knowledge.\n"
             };
             let memory_gate_ko = if config.wiki.enabled {
-                "- 기록 안 함이 기본. 최종 응답 전 다음 조건을 모두 채운 사실만 기록: 사용자 발화·검증 결과, 후속 유용, 저장소·문서·지침 미기재, 일회성·단건 의견·금지 아님. 설치 직후 선택 호스트의 모든 폴더에 적용(설정·collection 불필요). 미등록 전역은 `user-root`, 모호한 project 범위는 안전하게 중단.\n- 기록 전 주제 확인(미포함 시 `hive knowledge subjects list --user-root <user-root> --output json` 또는 `retrieve` 1회)과 `subjects` 확인. 변경은 새 사실을 같은 claim key로 다시 기록(이전→새), 교체를 피하려고 새 키(`-v2` 등) 생성 금지. `--kind` 생략 시 유지, 검증·관찰·검사 사실은 `supersedes` `--request`만 허용. 잊기: 대체 시 같은 키, 아니면 승인 뒤 `hive knowledge optimize apply` `deprecate`→`adopt`. claim 파일 직접 수정·삭제 금지, 잊었다는 사실 기록 금지. 지적은 해당 실수만.\n- 규칙 충돌은 `blocked`(`hive.knowledge-rule-conflict`): 충돌 인용 선택형 질문(교체·합침·둘 다·취소) 후 `--rule-conflict <choice>[:<claim-key>]`(배치는 `rule_conflict`) 재실행. 임의 선택·우회 금지.\n- 옵션: 임시 `--expires-at <YYYY-MM-DD>`, 가변 `--review-after <YYYY-MM-DD>`, 동의어<=3 `--alias <a,b>`, 고정<=5 `--pin yes`. 명시적 user-root 발화는 원자 사실로 분할, 소문자 영어 1–2단계 주제(`design/visual-style`, 동일 질문 공유, `subjects list` 재사용). 범위 확정 지속 선호·규칙은 응답 전 기록(명시 요청은 놓치지 않음). 범위 필수(`global`·`project`(`--target <root>`/`--project <name>`)·`both`; 미지정 시 권장안 선택형 질문 1회, 자율은 마지막 질문 보류). 1건 `hive knowledge remember --user-root <user-root> --scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key> --kind <preference|workflow|decision|convention|project-profile> --subject <area/topic> --output json`, 2–8건 `--batch <facts.json>`(`subject`·`scope`), 검토 `--request <request.json>`, 소스는 지침 기록. 응답 전 canonical Markdown과 derived-index receipt 확인(동일 truth no-op).\n- 기록 후 lint: source는 `hive source-wiki lint --target <source-root> --output json`, 등록 프로젝트는 `hive knowledge lint --target <current-project-root> --user-root <user-root> --output json`, 미등록은 `hive knowledge lint --target <user-root> --user-root <user-root> --output json`. 프로젝트 설정이 없어도 lint 실행.\n- 작업 전 조회(인사·잡담 제외; 산출물·읽기 전용 포함; 훅 결과 대체 불가): `hive-source.json` workspace는 소스에 `hive source-wiki query --target <source-root> --language en|ko --text <query>`(전역만 `--target <user-root>`), `hive knowledge retrieve --target <source-root>` 금지; 그 외는 `hive knowledge retrieve --user-root <user-root> --target <current-project-root> --scope auto --query <query> --expansions \"<term,term>\" --top-k 5 --byte-budget 16384 --output json` 1회(한·영·어형; 주제 묶음; 후속<=2). 미등록 target은 project-private 지식을 제외한 user-root·shared 지식으로 폴백.\n- `previously (now wrong)`·`deprecated` 금지. 정리 기한은 요청 후 일괄 실행(무요청 생략·사용량 보호 보류). 미승인 비밀·credential·ephemeral·추론·private path·raw transcript·대화 원문·hook/tool 출력·hidden prompt·cache·DB·runtime state 기록 금지.\n"
+                "- 기록 안 함이 기본. 최종 응답 전 다음 조건을 모두 채운 사실만 기록: 사용자 발화·검증 결과, 후속 유용, 저장소·문서·지침 미기재, 일회성·단건 의견·금지 아님. 설치 직후 선택 호스트의 모든 폴더에 적용(설정·collection 불필요). 미등록 전역은 `user-root`, 모호한 project 범위는 안전하게 중단.\n- 기록 전 주제 확인(미포함 시 `hive knowledge subjects list --output json` 또는 `retrieve` 1회)과 `subjects` 확인. 변경은 새 사실을 같은 claim key로 다시 기록(이전→새), 교체를 피하려고 새 키(`-v2` 등) 생성 금지. `--kind` 생략 시 유지, 검증·관찰·검사 사실은 `supersedes` `--request`만 허용. 잊기: 대체 시 같은 키, 아니면 승인 뒤 `hive knowledge optimize apply` `deprecate`→`adopt`. claim 파일 직접 수정·삭제 금지, 잊었다는 사실 기록 금지. 지적은 해당 실수만.\n- 규칙 충돌은 `blocked`(`hive.knowledge-rule-conflict`): 충돌 인용 선택형 질문(교체·합침·둘 다·취소) 후 `--rule-conflict <choice>[:<claim-key>]`(배치는 `rule_conflict`) 재실행. 임의 선택·우회 금지.\n- 옵션: 임시 `--expires-at <YYYY-MM-DD>`, 가변 `--review-after <YYYY-MM-DD>`, 동의어<=3 `--alias <a,b>`, 고정<=5 `--pin yes`. 명시적 user-root 발화는 원자 사실로 분할, 소문자 영어 1–2단계 주제(`design/visual-style`, 동일 질문 공유, `subjects list` 재사용). 범위 확정 지속 선호·규칙은 응답 전 기록(명시 요청은 놓치지 않음). 범위 필수(`global`·`project`(`--target <root>`/`--project <name>`)·`both`; 미지정 시 권장안 선택형 질문 1회, 자율은 마지막 질문 보류). 1건 `hive knowledge remember --scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key> --kind <preference|workflow|decision|convention|project-profile> --subject <area/topic> --output json`, 2–8건 `--batch <facts.json>`(`subject`·`scope`), 검토 `--request <request.json>`, 소스는 지침 기록. 응답 전 canonical Markdown과 derived-index receipt 확인(동일 truth no-op).\n- 기록 후 lint: source는 `hive source-wiki lint --target <source-root> --output json`, 등록 프로젝트는 `hive knowledge lint --target <current-project-root> --user-root <user-root> --output json`, 미등록은 `hive knowledge lint --target <user-root> --user-root <user-root> --output json`. 프로젝트 설정이 없어도 lint 실행.\n- 작업 전 조회(인사·잡담 제외; 산출물·읽기 전용 포함; 훅 결과 대체 불가): `hive-source.json` workspace는 소스에 `hive source-wiki query --target <source-root> --language en|ko --text <query>`(전역만 `--target <user-root>`), `hive knowledge retrieve --target <source-root>` 금지; 그 외는 `hive knowledge retrieve --target <current-project-root> --scope auto --query <query> --expansions \"<term,term>\" --top-k 5 --byte-budget 16384 --output json` 1회(한·영·어형; 주제 묶음; 후속<=2). 미등록 target은 project-private 지식을 제외한 user-root·shared 지식으로 폴백.\n- `previously (now wrong)`·`deprecated` 금지. 정리 기한은 요청 후 일괄 실행(무요청 생략·사용량 보호 보류). 미승인 비밀·credential·ephemeral·추론·private path·raw transcript·대화 원문·hook/tool 출력·hidden prompt·cache·DB·runtime state 기록 금지.\n"
             } else {
                 "- 전역 위키 비활성: knowledge 기록·갱신 금지.\n"
             };
@@ -4186,7 +4215,7 @@ fn render_user_guidance(
                     "# Aigent Hive user directives",
                     "Active adapter",
                     format!(
-                        "- State: `operational`\n- Interface language: `en`; use English for every question and response unless the user explicitly requests another language for the current response. A message written in another language does not by itself change this preference. Keep Korean only for exact Korean names, literals, quotations, or text the user asks to preserve.\n- Selected hosts: `{hosts}`\n- Global Wiki: `{wiki}`\n- Daily update check: `{update_check}`.\n{memory_gate}- When enabled, run `hive update --check --user-root <user-root> --output json` before the first Hive task of each host session; never install from a check.\n- Use `aigent-hive:project-setup` for project expedited or custom setup.\n- Project Markdown Wiki remains canonical; the user-root SQLite index is derived and shared.\n- Use `aigent-hive:project-refresh` for project projection upgrades.\n{decision_rules}- Unless the user explicitly opts out for the current request, write every plan to an appropriate project Markdown file before presenting or executing it. Never mirror the persisted plan one-for-one in the session; reference it with a concise summary and file path, or provide the file path alone for extensive review. When no file can be written (plan mode, read-only, writes forbidden), show the plan in the conversation and ask where to save it.\n- Before presenting pending actions, finish every safe, in-scope, automatable task. Present only the remaining user-owned steps as a concise ordered guide with the exact action, expected result, and reason user authority is required. Separate failures or impossible tasks with their causes and recovery paths.\n"
+                        "- State: `operational`\n- Interface language: `en`; use English for every question and response unless the user explicitly requests another language for the current response. A message written in another language does not by itself change this preference. Keep Korean only for exact Korean names, literals, quotations, or text the user asks to preserve.\n- Selected hosts: `{hosts}`\n- Global Wiki: `{wiki}`\n- Daily update check: `{update_check}`.\n- `<user-root>` means home dir (`~`/`$HOME`), never `~/.hive`; omit `--user-root` for home.\n{memory_gate}- When enabled, run `hive update --check --user-root <user-root> --output json` before the first Hive task of each host session; never install from a check.\n- Use `aigent-hive:project-setup` for project expedited or custom setup.\n- Project Markdown Wiki remains canonical; the user-root SQLite index is derived and shared.\n- Use `aigent-hive:project-refresh` for project projection upgrades.\n{decision_rules}- Unless the user explicitly opts out for the current request, write every plan to an appropriate project Markdown file before presenting or executing it. Never mirror the persisted plan one-for-one in the session; reference it with a concise summary and file path, or provide the file path alone for extensive review. When no file can be written (plan mode, read-only, writes forbidden), show the plan in the conversation and ask where to save it.\n- Before presenting pending actions, finish every safe, in-scope, automatable task. Present only the remaining user-owned steps as a concise ordered guide with the exact action, expected result, and reason user authority is required. Separate failures or impossible tasks with their causes and recovery paths.\n"
                     ),
                     "- Preserve foreign guidance bytes and modify only exact Hive marker blocks.\n- Never request provider API credentials or call model-provider APIs on Hive's behalf.\n",
                 ),
@@ -4194,7 +4223,7 @@ fn render_user_guidance(
                     "# Aigent Hive 사용자 지침",
                     "활성 어댑터",
                     format!(
-                        "- 상태: `operational`\n- 사용 언어: `ko`; 현재 응답에 다른 언어를 사용하라는 명시적 요청이 없는 한 모든 질문과 응답에 한국어 사용. 다른 언어로 작성된 메시지만으로 이 선호를 변경하지 않음. 고유명사, 제품·패키지 이름, 명령어, 코드 식별자, 경로, 스키마 키, 정확한 화면 문구, 뚜렷한 한국어 대체어가 없는 용어만 영어 유지. 대체 가능한 일반 영어 단어의 한영 혼용 금지.\n- 선택한 호스트: `{hosts}`\n- 전역 위키: `{wiki}`\n- 일일 갱신 확인: `{update_check}`.\n{memory_gate}- 활성화한 경우 각 호스트 세션의 첫 Hive 작업 전에 `hive update --check --user-root <user-root> --output json` 실행. 확인만으로 설치 금지.\n- 프로젝트 빠른 설정 또는 사용자 지정 설정에는 `aigent-hive:project-setup` 사용.\n- 프로젝트 Markdown 위키가 정본이며 사용자 루트 SQLite 색인은 파생·공유 상태.\n- 프로젝트 투영 갱신에는 `aigent-hive:project-refresh` 사용.\n{decision_rules}- 현재 요청에서 사용자의 명시적 제외 요청이 없는 모든 계획을 적절한 프로젝트 Markdown 파일에 제시·실행 전 기록. 저장한 계획 전문을 session에 일대일 복제하지 않고 간결한 요약과 파일 경로로 참조하며, 광범위한 검토에는 파일 경로만 제시. 파일을 못 쓰면(계획 모드·읽기 전용·쓰기 금지) 대화에 계획을 보이고 저장 위치 질문.\n- 남은 작업 제시 전 범위 안에서 안전하게 자동 처리 가능한 작업을 모두 완료. 사용자 권한이 필요한 단계만 정확한 행동·예상 결과·권한 필요 이유를 포함한 간결한 순서 안내로 제시. 실패·불가능 작업은 원인과 해결 경로를 분리해 제시.\n"
+                        "- 상태: `operational`\n- 사용 언어: `ko`; 현재 응답에 다른 언어를 사용하라는 명시적 요청이 없는 한 모든 질문과 응답에 한국어 사용. 다른 언어로 작성된 메시지만으로 이 선호를 변경하지 않음. 고유명사, 제품·패키지 이름, 명령어, 코드 식별자, 경로, 스키마 키, 정확한 화면 문구, 뚜렷한 한국어 대체어가 없는 용어만 영어 유지. 대체 가능한 일반 영어 단어의 한영 혼용 금지.\n- 선택한 호스트: `{hosts}`\n- 전역 위키: `{wiki}`\n- 일일 갱신 확인: `{update_check}`.\n- `<user-root>`은 `~/.hive`가 아닌 홈 폴더(`~`·`$HOME`); 기본 홈은 `--user-root` 생략.\n{memory_gate}- 활성화한 경우 각 호스트 세션의 첫 Hive 작업 전에 `hive update --check --user-root <user-root> --output json` 실행. 확인만으로 설치 금지.\n- 프로젝트 빠른 설정 또는 사용자 지정 설정에는 `aigent-hive:project-setup` 사용.\n- 프로젝트 Markdown 위키가 정본이며 사용자 루트 SQLite 색인은 파생·공유 상태.\n- 프로젝트 투영 갱신에는 `aigent-hive:project-refresh` 사용.\n{decision_rules}- 현재 요청에서 사용자의 명시적 제외 요청이 없는 모든 계획을 적절한 프로젝트 Markdown 파일에 제시·실행 전 기록. 저장한 계획 전문을 session에 일대일 복제하지 않고 간결한 요약과 파일 경로로 참조하며, 광범위한 검토에는 파일 경로만 제시. 파일을 못 쓰면(계획 모드·읽기 전용·쓰기 금지) 대화에 계획을 보이고 저장 위치 질문.\n- 남은 작업 제시 전 범위 안에서 안전하게 자동 처리 가능한 작업을 모두 완료. 사용자 권한이 필요한 단계만 정확한 행동·예상 결과·권한 필요 이유를 포함한 간결한 순서 안내로 제시. 실패·불가능 작업은 원인과 해결 경로를 분리해 제시.\n"
                     ),
                     "- 외부 지침 바이트 보존, 정확한 Hive 표시 블록만 변경.\n- 제공자 API 자격 증명 요청 금지, Hive를 대신한 모델 제공자 API 호출 금지.\n",
                 ),
@@ -4410,7 +4439,7 @@ fn validate_operational_guidance(
     let guidance = std::str::from_utf8(guidance).map_err(|_| {
         InstallError::Verification("generated user guidance is not UTF-8".to_owned())
     })?;
-    let command = "hive knowledge remember --user-root <user-root> --scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key>";
+    let command = "hive knowledge remember --scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key>";
     if !config.wiki.enabled {
         return (!guidance.contains(command)).then_some(()).ok_or_else(|| {
             InstallError::Verification(
@@ -11106,6 +11135,33 @@ mod tests {
     /// the no-ask numbered-test sentence to the source AGENTS.md brought it to 18,122 bytes
     /// (Korean, Claude). Next time a line is added, shorten another line instead.
     const MAX_USER_GUIDANCE_BYTES: usize = 18_200;
+
+    #[test]
+    fn reject_dot_hive_user_root_reports_home_directory_instead_of_missing_setup() {
+        let home = tempdir().expect("tempdir");
+        let dot_hive = home.path().join(".hive");
+        fs::create_dir_all(dot_hive.join("config")).expect("config dir");
+        fs::write(
+            dot_hive.join("config").join("user-setup.yml"),
+            b"schema_version: 1\n",
+        )
+        .expect("setup file");
+
+        assert!(open_user_root(home.path()).is_ok());
+        let error = open_user_root(&dot_hive).expect_err(".hive must be rejected as --user-root");
+        assert!(
+            error
+                .message()
+                .contains("--user-root must be the user's home directory"),
+            "{}",
+            error.message()
+        );
+        assert!(
+            error.message().contains(&home.path().display().to_string()),
+            "{}",
+            error.message()
+        );
+    }
 
     #[test]
     fn user_guidance_stays_within_the_always_read_budget_and_keeps_decision_rules() {

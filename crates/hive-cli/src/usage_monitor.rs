@@ -472,7 +472,11 @@ fn parse_and_run(args: &[String]) -> Result<Value, AdapterError> {
     {
         return Err(error("monitor confirmation does not match action"));
     }
-    let root_path = root.ok_or_else(|| AdapterError::Input("--user-root is required".into()))?;
+    let root_path = match root {
+        Some(path) => path,
+        None => crate::user_install::resolve_user_root_path().map_err(AdapterError::Input)?,
+    };
+    crate::user_install::reject_dot_hive_user_root(&root_path).map_err(AdapterError::Input)?;
     let root = PinnedTarget::open_usage(&root_path)?;
     root.read_required(Path::new(".hive/config/user-setup.yml"), 65536)?;
     match action {
