@@ -150,3 +150,30 @@ fn the_question_reminder_lists_the_session_projects_pins() {
         vec![GLOBAL_RULE.to_owned()]
     );
 }
+
+#[test]
+fn an_ended_temporary_pinned_rule_is_not_delivered() {
+    let user = user_with_wiki();
+    let elsewhere = temp_root();
+    let stored = raw_remember(&statement(
+        user.path(),
+        "Freeze payment deploys during the audit.",
+        "audit-freeze",
+        "deployment/freeze",
+        &[
+            "--scope",
+            "global",
+            "--pin",
+            "yes",
+            "--expires-at",
+            "2026-01-01",
+        ],
+    ));
+    assert_eq!(stored.status, "success", "{:?}", stored.data);
+    let text = context(user.path(), "zzqx unrelated words", elsewhere.path());
+    assert!(
+        text.as_deref()
+            .is_none_or(|text| !text.contains("Freeze payment deploys")),
+        "{text:?}"
+    );
+}

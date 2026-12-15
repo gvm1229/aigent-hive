@@ -366,9 +366,17 @@ impl SessionPins {
 /// Read the session's pinned rules; a collection that cannot be read adds none.
 pub(super) fn session_pins(store: &hive_wiki::store::RagStore, projects: &[String]) -> SessionPins {
     let pins = |collection: &str| {
-        store
-            .load_collection_claims(collection)
-            .map_or_else(|_| Vec::new(), |claims| pinned_rules(&claims, collection))
+        store.load_collection_claims(collection).map_or_else(
+            |_| Vec::new(),
+            |claims| {
+                // An ended temporary instruction is never a pinned rule (decision 6-1).
+                let live = claims
+                    .into_iter()
+                    .filter(|claim| !ended(claim))
+                    .collect::<Vec<_>>();
+                pinned_rules(&live, collection)
+            },
+        )
     };
     let global = pins(super::USER_ROOT_COLLECTION_ID);
     let mut project = Vec::new();

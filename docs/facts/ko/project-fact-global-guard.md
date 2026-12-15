@@ -9,7 +9,7 @@ summary: "등록 프로젝트 이름이 든 전역 remember는 사용자가 proj
 tags: [knowledge, lint, policy]
 aliases: ["--keep-global", "전역 오염 방지"]
 sources:
-  - "repo:crates/hive-cli/src/knowledge/project_mentions.rs#sha256:1af423c1b4be44c001001c2e534710435054bd12f29636ab7ba822dbad9dfd7b"
+  - "repo:crates/hive-cli/src/knowledge/project_mentions.rs#sha256:a9b98cfa160ce872c314bd849078ede3154ca361500f32c51519b796c7a2f226"
   - "repo:crates/hive-cli/src/knowledge/remember.rs#sha256:a8d4bb1a186d5a5b3ffb8438143f91111967d2ca8dcacb2bf7091e35047068a1"
   - "repo:crates/hive-cli/src/knowledge/remember/global_guard.rs#sha256:e3c1796fe84780704d34f6848c4dba6391c7dc9212db70e5b5bd888ea7524b1f"
   - "repo:crates/hive-wiki/src/optimize.rs#sha256:e2490b75cab7d92d9234ea5f4b9c80b3963c545b358fe5b3664d6a69dcc0c413"

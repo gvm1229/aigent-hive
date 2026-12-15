@@ -57,6 +57,7 @@ fn warnings_for(
         .filter(|claim| {
             claim.collection_id == hive_wiki::collection::USER_ROOT_COLLECTION_ID
                 && !hive_wiki::rag::is_retired(claim)
+                && !super::lifetime::ended(claim)
         })
         .filter_map(|claim| {
             let named = named_projects(&claim.normalized_fact, projects);
