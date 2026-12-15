@@ -18,7 +18,7 @@ sources:
   - "repo:harness/directives/00-project-harness.md#sha256:2f12882c87ce25d5e3cc7f6c687d9945a6b867fa47629cf11a6432b4b620a5d4"
   - "repo:harness/skills/usage-guard/references/control.md#sha256:f417dc32e0e1134e7726a482bd7911c7cfba14d9ee59a2e8cadc1e52816228bf"
   - "repo:harness/template/AGENTS.md.jinja#sha256:fe7f06cc88b566a9ab1ef2919d8ca43830aa963a98208c084c56b5c12f26c864"
-  - "repo:tests/conformance/contracts/test_static_contracts.py#sha256:6b956baa356f843ede4982ddb2fe12f6660c037650f76ecc77971c6fc8a10798"
+  - "repo:tests/conformance/contracts/test_static_contracts.py#sha256:6989897301d63ad04fe8f6ecf9bb776e3739946678a6a1453df9afef18f9bd9e"
 links: [automated-user-handoff, source-development, steering-preservation]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
 status: active

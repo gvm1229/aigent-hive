@@ -380,7 +380,7 @@ class Phase3SkillSourceContract(unittest.TestCase):
         )
         user_setup = (ROOT / "crates/hive-cli/src/user_setup.rs").read_text(encoding="utf-8")
         self.assertIn("00-project-harness.md", template)
-        for required in ("all todos", "awaiting-user-authority", "required Codex restart", "Stable tag"):
+        for required in ("all todos", "awaiting-user-authority", "Codex restart", "Stable tag"):
             self.assertIn(required, harness)
         for required in ("UserDirectiveLanguage::En", "UserDirectiveLanguage::Ko", "Codex restart", "Stable tag"):
             self.assertIn(required, common)

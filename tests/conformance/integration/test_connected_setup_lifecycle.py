@@ -66,7 +66,7 @@ class ConnectedSetupLifecycleConformance(Phase1CliTestCase):
             self.assertEqual(install["data"]["qualified_host_version"], "1.1.7")
             self.assertEqual(
                 install["data"]["host_version_range"],
-                ">=1.1.7 <2.0.0",
+                ">=1.1.7 <3.0.0",
             )
 
         global_answers = self.work_root / "global-answers.yml"
@@ -169,7 +169,7 @@ if host == "antigravity" and command == "plugin list":
             "name": "aigent-hive",
             "source": "antigravity",
             "importedAt": "2026-07-27T00:00:00Z",
-            "components": ["skills"],
+            "components": ["skills", "hooks"],
         }]}))
     else:
         print("No imported plugins.")

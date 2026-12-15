@@ -121,7 +121,7 @@ if args[:2]==['plugin','install']:
     if stage.exists():shutil.rmtree(stage)
     shutil.copytree(args[2],stage)
 if args==['plugin','list']:
-    print(json.dumps({'imports':[{'name':'aigent-hive','source':'antigravity','importedAt':'2026-07-27T00:00:00Z','components':['skills']}]} if stage.exists() else {'imports':[]}))
+    print(json.dumps({'imports':[{'name':'aigent-hive','source':'antigravity','importedAt':'2026-07-27T00:00:00Z','components':['skills','hooks']}]} if stage.exists() else {'imports':[]}))
 elif args==['plugin','uninstall','aigent-hive']:
     if stage.exists():shutil.rmtree(stage)
     print('{}')

@@ -97,7 +97,7 @@ if args[:2]==['plugin','install']:
  if stage.exists():shutil.rmtree(stage)
  shutil.copytree(source,stage)
 if args==['plugin','list']:
- print(json.dumps({'imports':[{'name':'aigent-hive','source':'antigravity','importedAt':'2026-10-28T00:00:00Z','components':['skills']}]} if stage.exists() else {'imports':[]}))
+ print(json.dumps({'imports':[{'name':'aigent-hive','source':'antigravity','importedAt':'2026-10-28T00:00:00Z','components':['skills','hooks']}]} if stage.exists() else {'imports':[]}))
 else:print('{}')
 ''')
     (shim / "agy.cmd").write_text('@echo off\r\n"' + sys.executable + '" "' + str(work / "agy.py") + '" %*\r\n')
