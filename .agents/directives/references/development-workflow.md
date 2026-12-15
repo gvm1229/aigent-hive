@@ -72,8 +72,8 @@ Parallel work never loses a document.
 - Use one normal task branch from `develop` per task, named under
   [Git branches](git-branches.md). The `feature/overhaul-N` stage branches ended with the overhaul.
 - Completion chain: `commit -> origin push -> develop PR` is pre-authorized without asking
-  (unless explicitly forbidden); `develop` merge and merged-branch cleanup follow
-  review/confirmation, and `main` merge/stable publication require `gate/release-approval`.
+  (unless explicitly forbidden). Merge to `develop` and merged-branch cleanup need no approval
+  once the branch's assigned task is complete (no WIP merges) and no CI check fails; `main` merge/stable publication require `gate/release-approval`.
 
 ## App-screen checks
 

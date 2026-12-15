@@ -140,11 +140,11 @@
     },
     {
       "path": ".agents/directives/03-workflow.md",
-      "text": "`develop` without asking (unless explicitly forbidden); `develop` merge and merged-branch deletion"
+      "text": "`develop` without asking (unless explicitly forbidden); merge to `develop` and merged-branch"
     },
     {
       "path": ".agents/directives/03-workflow.md",
-      "text": "follow review/confirmation; `main` merge and stable publication require explicit approval"
+      "text": "deletion need no approval once the branch's task is complete (no WIP) and CI passes; `main` merge and stable publication require explicit approval"
     },
     {
       "path": ".agents/directives/03-workflow.md",
@@ -248,7 +248,11 @@
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
-      "text": "review/confirmation, and `main` merge/stable publication require `gate/release-approval`."
+      "text": "(unless explicitly forbidden). Merge to `develop` and merged-branch cleanup need no approval"
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
+      "text": "once the branch's assigned task is complete (no WIP merges) and no CI check fails; `main` merge/stable publication require `gate/release-approval`."
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
@@ -300,7 +304,11 @@
     },
     {
       "path": ".agents/directives/references/git-branches.md",
-      "text": "open a PR to `develop` without asking (unless explicitly forbidden); merge to `develop` after"
+      "text": "open a PR to `develop` without asking (unless explicitly forbidden); merge to `develop` without"
+    },
+    {
+      "path": ".agents/directives/references/git-branches.md",
+      "text": "approval once its task is complete (no WIP) and no CI check fails ([workflow](development-workflow.md))."
     },
     {
       "path": ".agents/directives/references/git-branches.md",
