@@ -10,7 +10,8 @@
     {"name": "project-settings", "path": "<project>/.hive/project.toml", "current": 1, "versions": [1]},
     {"name": "project-lock", "path": "<project>/.hive/project.lock", "current": 1, "versions": [1]},
     {"name": "collections", "path": "~/.hive/config/collections.yml", "current": 1, "versions": [1]},
-    {"name": "knowledge-page", "path": "wiki/**/*.md frontmatter", "current": 1, "versions": [1]}
+    {"name": "knowledge-page", "path": "wiki/**/*.md frontmatter", "current": 1, "versions": [1]},
+    {"name": "knowledge-claim", "path": ".hive/knowledge/Claims/**/claim-*.md frontmatter (user root and project)", "current": 3, "versions": [1, 2, 3]}
   ],
   "pending": []
 }

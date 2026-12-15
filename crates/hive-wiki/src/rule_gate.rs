@@ -186,7 +186,7 @@ fn comparison_words(text: &str) -> BTreeSet<String> {
         .collect()
 }
 
-fn numbers(text: &str) -> BTreeSet<String> {
+pub(crate) fn numbers(text: &str) -> BTreeSet<String> {
     search_tokens(text)
         .into_iter()
         .filter(|token| token.chars().any(|character| character.is_ascii_digit()))
@@ -195,7 +195,7 @@ fn numbers(text: &str) -> BTreeSet<String> {
 
 /// Whether the text carries an odd number of negations, so "never … without asking" reads as
 /// the opposite of "always … without asking".
-fn negated(text: &str) -> bool {
+pub(crate) fn negated(text: &str) -> bool {
     let lower = text.to_lowercase();
     let tokens = search_tokens(&lower)
         .iter()
