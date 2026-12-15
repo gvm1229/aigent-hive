@@ -1,6 +1,7 @@
 # Aigent Hive
 
 > **Update stuck on an older Hive?** Run `npx -y aigent-hive@latest update --confirm`. It runs the newest Hive directly, replaces the global install and moves your settings and registered projects to the new structure.
+> If `hive update` fails or says it is unfinished, follow the [update guide](https://aigent-hive-website.vercel.app/update/) step by step; your settings and knowledge stay in place.
 
 <p align="center">
   <img src="docs/assets/branding/hive-readme-banner-en.png" alt="hive — persistent context for every project" width="100%">

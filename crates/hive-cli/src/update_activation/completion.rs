@@ -54,9 +54,9 @@ impl Report {
 }
 
 fn decode(bytes: &[u8], success: bool) -> Result<Report, String> {
-    let report: Report =
+    let mut report: Report =
         serde_json::from_slice(bytes).map_err(|_| "update completion returned invalid JSON")?;
-    if report.action != "UpdateHiveUser"
+    if report.action != crate::user_install::HANDOFF_ACTION
         || success != (report.exit_code == 0)
         || !matches!(
             (report.exit_code, report.status.as_str()),
@@ -91,7 +91,39 @@ fn decode(bytes: &[u8], success: bool) -> Result<Report, String> {
             return Err("update completion reported invalid hosts".into());
         }
     }
+    clean(&mut report);
     Ok(report)
+}
+
+/// OV170-103 3.1 item 8: this parent prints the child's `message`, `next_action` and
+/// `data.help_url` only when they hold no control characters and the link is Hive's own.
+fn clean(report: &mut Report) {
+    report.message = crate::update_help::displayable(&report.message).map_or_else(
+        || "the update completion returned a message that cannot be shown".to_owned(),
+        str::to_owned,
+    );
+    report.next_action = report
+        .next_action
+        .as_deref()
+        .and_then(crate::update_help::displayable)
+        .map(str::to_owned);
+    if let Some(data) = report.data.as_mut().and_then(Value::as_object_mut) {
+        if data
+            .get("help_url")
+            .and_then(Value::as_str)
+            .is_some_and(|url| !crate::update_help::trusted_help_url(url))
+        {
+            data.remove("help_url");
+        }
+    }
+}
+
+/// U7 contract check: whether a 0.14.0 to 0.16.1 parent, which decodes the result like this
+/// build, accepts a handoff result (action, status and exit pairs, `data.selected_hosts`).
+#[cfg(test)]
+pub(crate) fn accepted_by_older_parent(result: &crate::ActionResult) -> Result<(), String> {
+    let bytes = serde_json::to_vec(result).map_err(|error| error.to_string())?;
+    decode(&bytes, result.exit_code == 0).map(|_| ())
 }
 
 pub(super) fn run(executable: &Path, root: &Path, interactive: bool) -> Result<Report, String> {
@@ -106,6 +138,8 @@ pub(super) fn run(executable: &Path, root: &Path, interactive: bool) -> Result<R
             } else {
                 "non-interactive"
             },
+            crate::update_help::PROTOCOL_OPTION,
+            crate::update_help::PROTOCOL,
         ])
         .stdin(if interactive {
             Stdio::inherit()

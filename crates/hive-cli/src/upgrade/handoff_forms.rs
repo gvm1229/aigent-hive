@@ -4,7 +4,7 @@
 //! old tags with `git show`). `scripts/check-schema-corpus.py` fails when a form file is deleted.
 use serde_json::Value;
 
-const FORMS: [(&str, &str); 4] = [
+const FORMS: [(&str, &str); 5] = [
     (
         "a-0.8.0-0.9.4",
         include_str!("../../../../tests/fixtures/handoff-forms/a-0.8.0-0.9.4.json"),
@@ -20,6 +20,10 @@ const FORMS: [(&str, &str); 4] = [
     (
         "d-0.14.0-0.16.1",
         include_str!("../../../../tests/fixtures/handoff-forms/d-0.14.0-0.16.1.json"),
+    ),
+    (
+        "e-0.17.0",
+        include_str!("../../../../tests/fixtures/handoff-forms/e-0.17.0.json"),
     ),
 ];
 
@@ -50,5 +54,5 @@ fn every_historical_handoff_form_is_accepted() {
             seen += 1;
         }
     }
-    assert_eq!(seen, 8);
+    assert_eq!(seen, 10);
 }

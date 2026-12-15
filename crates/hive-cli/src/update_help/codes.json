@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "note": "Canonical list (OV170-103). The help page copies it to content/update-help-codes.json in gvm1229/aigent-hive-website; edit it here only.",
+  "page": "https://aigent-hive-website.vercel.app/update/",
+  "fallback": "https://github.com/gvm1229/aigent-hive-website/blob/main/content/update.md",
+  "anchors": ["check-version", "install-method", "unfinished", "settings-missing", "conflict", "verification", "close-apps", "reinstall", "path", "settings-check", "ai-prompt"],
+  "codes": {
+    "hive.update-input-pending": "unfinished",
+    "hive.update-handoff-unfinished": "unfinished",
+    "hive.setup-input-pending": "unfinished",
+    "hive.update-cleanup-pending": "close-apps",
+    "hive.update-needs-input": "settings-missing",
+    "hive.setup-needs-input": "settings-missing",
+    "hive.setup-resume-required": "unfinished",
+    "hive.user-setup-verification-failed": "verification",
+    "hive.update-failed": "check-version"
+  },
+  "statuses": {
+    "needs-input": "unfinished",
+    "pending": "unfinished",
+    "blocked": "conflict",
+    "conflict": "conflict",
+    "verification-failed": "verification",
+    "unsupported": "install-method",
+    "error": "check-version"
+  }
+}

@@ -1514,10 +1514,7 @@ pub(crate) fn recover_configured_host(
 }
 
 fn run(operation: UserOperation, arguments: &[String]) -> ExitCode {
-    let action = match operation {
-        UserOperation::Install => "InstallHiveUser",
-        UserOperation::Update => "UpdateHiveUser",
-    };
+    let action = action_name(operation, UserMode::Apply);
     let result = match parse(arguments) {
         Ok(arguments) => execute_command(operation, &arguments, &SystemCommandRunner),
         Err(error) => failure(action, &error),
@@ -1537,16 +1534,32 @@ fn execute_command(
             .map(|host| host.as_str().to_owned())
             .collect();
         let bridge = crate::update_bridge::maybe_setup(&command.user_root, &hosts);
-        if let Some(mut result) = bridge.result {
-            result.action = action_name(operation, command.mode);
-            report_parent_check(&mut result, bridge.parent_check);
-            return result;
-        }
-        let mut result = finish_command(operation, command, runner);
+        let mut result = match bridge.result {
+            Some(mut result) => {
+                result.action = action_name(operation, command.mode);
+                result
+            }
+            None => finish_command(operation, command, runner),
+        };
         report_parent_check(&mut result, bridge.parent_check);
+        if operation == UserOperation::Update || bridge.parent_check.is_some() {
+            settle_handoff(&command.user_root, &mut result, bridge.parent_check);
+        }
         return result;
     }
     finish_command(operation, command, runner)
+}
+
+/// OV170-103: an older Hive updater (a proven or an unproved Hive parent) shows little or none
+/// of this result, so its failure carries the help link in the message and is recorded for the
+/// next run. Any other caller gets the link without a record.
+fn settle_handoff(user_root: &Path, result: &mut ActionResult, parent_check: Option<&'static str>) {
+    let delivery = if matches!(parent_check, Some("proven" | "hive-parent-unproved")) {
+        crate::update_help::Delivery::Unshown
+    } else {
+        crate::update_help::Delivery::Message
+    };
+    crate::update_help::settle(user_root, result, None, delivery);
 }
 
 /// Names how the older-updater parent check ended; no field when no check ran.
@@ -1722,8 +1735,13 @@ fn host_arguments(
     })
 }
 
-fn action_name(operation: UserOperation, mode: UserMode) -> &'static str {
-    if mode == UserMode::Validate {
+/// The action every update handoff reports (OV170-103 3.1 item 3): `install`/`update --apply`
+/// from an older updater, `__complete-user-update` and the first run. Older updaters accept a
+/// result only with this name, so it is spelled in this one place.
+pub(crate) const HANDOFF_ACTION: &str = action_name(UserOperation::Update, UserMode::Apply);
+
+const fn action_name(operation: UserOperation, mode: UserMode) -> &'static str {
+    if matches!(mode, UserMode::Validate) {
         "ValidateHiveUser"
     } else {
         match operation {
@@ -3048,10 +3066,7 @@ fn preserving_reinstall_dry_run(
 ) -> ActionResult {
     ActionResult {
         schema_version: 1,
-        action: match operation {
-            UserOperation::Install => "InstallHiveUser",
-            UserOperation::Update => "UpdateHiveUser",
-        },
+        action: action_name(operation, arguments.mode),
         status: "success",
         exit_code: 0,
         code: "hive.user-install-dry-run-preserving-reinstall-planned",
@@ -7865,13 +7880,7 @@ fn success_result(
     message: &'static str,
     backup: Option<&str>,
 ) -> ActionResult {
-    let action = match arguments.mode {
-        UserMode::Validate => "ValidateHiveUser",
-        _ => match operation {
-            UserOperation::Install => "InstallHiveUser",
-            UserOperation::Update => "UpdateHiveUser",
-        },
-    };
+    let action = action_name(operation, arguments.mode);
     let mut result = ActionResult {
         schema_version: 1,
         action,

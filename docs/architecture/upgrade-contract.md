@@ -19,7 +19,8 @@
 - 뜻 주의: "갱신이 Hive 기록을 고치지 않음"이 아님. 기록 변환과 구조 변경(예: 0.17.0의 `.hive/project.toml`·`project.lock`)은 같은 `hive update` 실행 안에서 새 프로그램이 반드시 끝냄(U2)
 - 이유: 갱신 단계가 상태를 읽으면, 상태가 망가졌을 때 그 상태를 고칠 새 프로그램도 못 받는 막다른 길. 0.15.2 macOS 사용자 사례
 - 허용: 사용자 루트 위치 찾기, 네트워크·설치 주인 판단, 언어 같은 표시 선택(읽기 실패 시 기본값)
-- 강제: 정적 검사 `scripts/check-update-first.py`. 넘김 전 함수(`update_activation::run`에서 넘김까지)가 부를 수 있는 모듈 허용 목록을 두고, `user_setup`·`progress_store`·`user_install` 상태 읽기 함수가 호출 그래프에 나오면 실패. 적합성 시험 `tests/conformance/contracts/test_upgrade_contract.py::test_update_reaches_handoff_with_broken_state`: 망가진 진행 기록·설정·거래 기록을 심어도 넘김까지 도달. `test_upgrade_contract.py::test_update_continues_with_pending_direct_replacement`: 직접 설치 교체 기록이 남아 있고 옛 실행 파일이 아직 잠겨 있어도 갱신 계속, 정리는 나중 재시도
+- 설치 확인 화면도 저장 설정을 읽지 않음(OV170-103 A1). 실제 넘김에서는 설치 뒤에도 옛 프로그램이 저장 호스트 기록을 읽지 않고 새 프로그램의 `__complete-user-update`에 전부 맡김. 망가진 호스트 기록이 새 프로그램 설치를 막는 일 없음
+- 강제: 정적 검사 `scripts/check-update-first.py`. 넘김 전 함수(`update_activation::run`에서 넘김까지, 그리고 `update_flow_with_projection_channel`의 `installer.install` 앞부분)가 부를 수 있는 모듈 허용 목록을 두고, `user_setup`·`progress_store`·`user_install` 상태 읽기 함수가 호출 그래프에 나오면 실패. 적합성 시험 `tests/conformance/contracts/test_upgrade_contract.py::test_update_reaches_handoff_with_broken_state`: 망가진 진행 기록·설정·거래 기록을 심어도 넘김까지 도달. `test_upgrade_contract.py::test_update_continues_with_pending_direct_replacement`: 직접 설치 교체 기록이 남아 있고 옛 실행 파일이 아직 잠겨 있어도 갱신 계속, 정리는 나중 재시도
 
 ## U2 기록 변환은 새 프로그램이 같은 실행 안에서 끝까지
 
@@ -93,7 +94,18 @@
 
 - 규칙: 명령 이름·옵션·넘김 결과 형식 변경 금지. 새 버전은 역사상 모든 넘김 형식 수용. 부모 실행 파일 이름이 Hive로 확인된 뒤 증명이 안 되면 오류 대신 비대화 모드로 스스로 마무리. 이름을 읽기 전에 부모 확인이 실패하면(도우미 시작 실패·시간 초과·프로세스 조회 실패) 옛 Hive 증거가 없으므로 보통 설치로 진행. `install`/`update --apply` JSON의 `data.parent_check`가 결과를 알림: `spawn-failed`·`timeout`(Windows만), `query-failed`, `hive-parent-unproved`, `proven`. 부모가 Hive가 아니거나 확인을 하지 않았으면 칸 없음
 - 이유: 옛 프로그램은 사용자 컴퓨터에 영원히 남아 있고 수정 불가
-- 강제: 넘김 견본 `tests/fixtures/handoff-forms/<부모 버전 묶음>.json`(인자, 환경, 기대 code·종료 번호)과 시험 `test_upgrade_contract.py::test_every_historical_handoff_form_is_accepted`. 견본 삭제는 `scripts/check-schema-corpus.py`가 실패 처리
+- 넘김 결과 표(OV170-103, 유지관리자 결정 2026-12-15). 모든 넘김 결과는 `update_help::settle` 한 곳을 지나고 동작 이름은 `user_install::HANDOFF_ACTION` 하나
+  - Hive 부모로 확인된 넘김은 부모 버전·지문 목록 부재를 실패 사유로 쓰지 않음(`hive-parent-unproved` → 비대화 마무리)
+  - 갱신·검증 완료: `success`
+  - 선택 질문만 남은 경우: `success` + `hive.user-update-complete-pending-input`
+  - 필수 설정 없음: `needs-input` + 이어 하기 명령과 도움 링크
+  - 충돌·검증 실패: 실패 상태 그대로 + 도움 링크
+  - 부모 연결 끊김·시간 부족: `needs-input` + 이어 하기 명령. 결과를 보여 주지 못하는 옛 부모(확인된 Hive 부모)면 미완료 표시도 기록
+  - 옛 부모의 비대화 경로(`legacy_noninteractive`)도 다른 넘김처럼 확인된 백업 뒤에만 시작. 백업 실패면 시작 안 함
+- 도움 링크: 실패 결과의 `data.help_url`(사이트 `/update/`의 해당 구역, `from`·`to`·`code`·`os`)과 `data.help_fallback_url`(GitHub 사본). 오류 코드와 구역 목록의 정본은 `crates/hive-cli/src/update_help/codes.json`, 사이트는 사본 사용. 옛 부모는 `data`를 보여 준다고 가정하지 않고 같은 링크를 `message`에도 기록
+- 미완료 표시 `~/.hive/install/update-unfinished.json`(파생 상태): 옛 부모에게 전달 못 한 실패만 대상 버전·단계·결과 코드·안내 종류로 기록(개인 경로·원문 오류 제외), 원자적 교체, 망가진 표시는 없는 것으로 취급, 이 버전 이상의 갱신 검증 성공 뒤에만 삭제. 다음 실행 안내는 사람 명령의 표준 오류 한 줄(터미널일 때만, JSON·내부 명령 제외, `--version` 표준 출력 그대로)과 세션 시작 훅 한 번. `hive update`의 이 표시 읽기는 설치 뒤 결과 단계에서만
+- 넘김 규약 번호: `__complete-user-update`의 기존 인자 4개(`--user-root`·`--interaction`) 유지. 0.17.0부터 부모는 선택 항목 `--protocol 1`을 덧붙이고, 자식은 번호가 없으면 기존 형식으로, 모르는 `--옵션 값` 쌍은 무시. 번호를 보낸 부모는 자식 결과의 `message`·`next_action`·`data.help_url`을 제어 문자·주소 검증 뒤 출력하고, 자식 결과를 못 받으면 스스로 기본 도움 링크 출력
+- 강제: 넘김 견본 `tests/fixtures/handoff-forms/<부모 버전 묶음>.json`(인자, 환경, 기대 code·종료 번호, 0.17.0 규약 번호 형식 `e-0.17.0.json` 포함)과 시험 `test_upgrade_contract.py::test_every_historical_handoff_form_is_accepted`. 견본 삭제는 `scripts/check-schema-corpus.py`가 실패 처리. Rust `every_handoff_result_row_is_accepted_by_a_0_16_1_parent`(결과 표의 모든 줄이 0.16.1 부모의 판정 통과), `update_help::tests`(링크·표시·다음 실행 안내)
 
 ## U8 실패 격리와 되풀이 안내 금지
 
