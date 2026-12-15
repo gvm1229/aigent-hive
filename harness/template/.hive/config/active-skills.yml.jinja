@@ -3,6 +3,17 @@ schema_version: 1
 skills: []
 {% else -%}
 skills:
+{% if 'advisor' in selected_project_skills -%}
+- name: advisor
+  source_type: built-in
+  content_digest: sha256:902270508f4006dbf5fd62ca6f403004c7b14a1f226f026f84fe788534f95d98
+  side_effect_class: read-only
+  capabilities:
+  - filesystem-read
+  - run-state
+  - subagents
+  consent_digest: null
+{% endif -%}
 {% if 'ai-slop-cleaner' in selected_project_skills -%}
 - name: ai-slop-cleaner
   source_type: built-in
@@ -64,7 +75,7 @@ skills:
 {% if 'athena' in selected_project_skills -%}
 - name: athena
   source_type: built-in
-  content_digest: sha256:24fc84d7390ece0f7a54517e03008c573f0a97e57c0843be0cd0d16d05c61e74
+  content_digest: sha256:52af05d69af1ee3718ebd7d237132f435e1a1891b88791e61f10482feeaf7e4d
   side_effect_class: read-only
   capabilities:
   - filesystem-read
@@ -73,7 +84,7 @@ skills:
 {% if 'autonomous-workflow' in selected_project_skills -%}
 - name: autonomous-workflow
   source_type: built-in
-  content_digest: sha256:029dce29489f67a8f6fa0be67f5637999174ec972bdbc567bdeaf4793cf99fcd
+  content_digest: sha256:af827d7323cd9fda0eb9a1ce544b2dd6a7fe45f8dbff8f086875bae0795f55e9
   side_effect_class: project-write
   capabilities:
   - filesystem-read
@@ -152,17 +163,6 @@ skills:
   - shell
   consent_digest: null
 {% endif -%}
-{% if 'judge' in selected_project_skills -%}
-- name: judge
-  source_type: built-in
-  content_digest: sha256:d043bbd66fbc7bff2ee7436269ddca35d01845192deb1901c8d1486826295fe6
-  side_effect_class: read-only
-  capabilities:
-  - filesystem-read
-  - run-state
-  - subagents
-  consent_digest: null
-{% endif -%}
 {% if 'knowledge-capture' in selected_project_skills -%}
 - name: knowledge-capture
   source_type: built-in
@@ -192,7 +192,7 @@ skills:
 {% if 'knowledge-recall' in selected_project_skills -%}
 - name: knowledge-recall
   source_type: built-in
-  content_digest: sha256:be7505d79a188d1053531d5220223c817969b9bb725d8bd2af6b5b041465947b
+  content_digest: sha256:ee13608375e09d1e5f974cc43e2ddf1e3989a7eae51b5adf4dd4a84a448dc44b
   side_effect_class: read-only
   capabilities:
   - filesystem-read
@@ -203,7 +203,7 @@ skills:
 {% if 'multi-goal' in selected_project_skills -%}
 - name: multi-goal
   source_type: built-in
-  content_digest: sha256:016c4a00d6d667ba9e54bd721ab64fd85c465deb263699c4e2c1a0149354ec3b
+  content_digest: sha256:de7415692ceb0b868b9b6c4a48d3d54a8e5d84a163dc14b27778d8d2e53bdda0
   side_effect_class: project-write
   capabilities:
   - filesystem-read
@@ -225,7 +225,7 @@ skills:
 {% if 'product-update' in selected_project_skills -%}
 - name: product-update
   source_type: built-in
-  content_digest: sha256:b7efa86158cc9333217e08c7fa3178b7c191c96bd4cc64efcfa0fb6f4adb1273
+  content_digest: sha256:f8737b03b21ff5f531106645d687d0ce05f565a3a7a23190a9c7559fa2020037
   side_effect_class: project-write
   capabilities:
   - filesystem-read
@@ -247,7 +247,7 @@ skills:
 {% if 'project-setup' in selected_project_skills -%}
 - name: project-setup
   source_type: built-in
-  content_digest: sha256:efa5f9f28381427246bd9e645f6678dfdf710aa96db49d894a9d07c36a89e018
+  content_digest: sha256:01cf16fb17646efbb3fa714d6f851dcb6b19b22914547f5316136fafb145611a
   side_effect_class: project-write
   capabilities:
   - filesystem-read
@@ -277,7 +277,7 @@ skills:
 {% if 'quick-answer' in selected_project_skills -%}
 - name: quick-answer
   source_type: built-in
-  content_digest: sha256:8a55207174b48be06ef1eca1c21d17e0caaa21070c0d0a2fe28766485b5ed771
+  content_digest: sha256:c217c5ccd2c32aeb6255c27a98bc5a23979bc8087ed8a95cae3b8ba8e83558ad
   side_effect_class: none
   capabilities: []
   consent_digest: null
@@ -307,7 +307,7 @@ skills:
 {% if 'ship' in selected_project_skills -%}
 - name: ship
   source_type: built-in
-  content_digest: sha256:793ce72727cb991511ce13a44522733459da4e813e3dd5cf076434cd1de38034
+  content_digest: sha256:ab13edf549b14bce49b1d60f05447462dc657fc0faf280d34c1ea09865e5ee84
   side_effect_class: project-write
   capabilities:
   - filesystem-read
@@ -318,7 +318,7 @@ skills:
 {% if 'team-execution' in selected_project_skills -%}
 - name: team-execution
   source_type: built-in
-  content_digest: sha256:6f64f0f57a091f0d33b629f9247c898e9879eb943f5fa2f62db5798891572cb7
+  content_digest: sha256:461d57ae5411f8cc0fe3ace27b4ccc35543cd2e96f9d375d95cc030747549a3a
   side_effect_class: project-write
   capabilities:
   - filesystem-read
@@ -331,7 +331,7 @@ skills:
 {% if 'usage-guard' in selected_project_skills -%}
 - name: usage-guard
   source_type: built-in
-  content_digest: sha256:26852e1a4681177d0451f22085229d54a1df872b29fa53376b35bc564a07800d
+  content_digest: sha256:5cff1328e97780b0dacf9c195f4e062847021ce074690a63ca2bfdb2c012f599
   side_effect_class: project-write
   capabilities:
   - filesystem-read

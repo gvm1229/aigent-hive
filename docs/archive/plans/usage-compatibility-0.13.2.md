@@ -14,13 +14,13 @@
 ## 실행 항목
 
 - [x] [UC132-001] 실제 통신 계약에 따른 호환 검사·상태·갱신
-  - state: complete; evidence: repo:docs/research/usage-compatibility-0.13.2.md#sha256:44f1fb5716b0af3ab556a6d03c38c10d3422a1dc0b2489b79be106f43a62e862
+  - state: complete; evidence: repo:docs/research/usage-compatibility-0.13.2.md#sha256:c1a0af5322029735ffdd296e80f561ece89e43e938b94977201be71e29f9cb8b
 - [x] [UC132-002] 전역·프로젝트0~99% 설정과 독립 소진 보호
-  - state: complete; depends: UC132-001; evidence: repo:docs/research/usage-compatibility-0.13.2.md#sha256:44f1fb5716b0af3ab556a6d03c38c10d3422a1dc0b2489b79be106f43a62e862
+  - state: complete; depends: UC132-001; evidence: repo:docs/research/usage-compatibility-0.13.2.md#sha256:c1a0af5322029735ffdd296e80f561ece89e43e938b94977201be71e29f9cb8b
 - [x] [UC132-003] 현재 Windows의 초기화·5%·0% 실제 중단 수용
-  - state: complete; depends: UC132-001,UC132-002; evidence: repo:docs/research/usage-compatibility-0.13.2.md#sha256:44f1fb5716b0af3ab556a6d03c38c10d3422a1dc0b2489b79be106f43a62e862
+  - state: complete; depends: UC132-001,UC132-002; evidence: repo:docs/research/usage-compatibility-0.13.2.md#sha256:c1a0af5322029735ffdd296e80f561ece89e43e938b94977201be71e29f9cb8b
 - [x] [UC132-004] 실제 초기화 관측·동일 감지 코드·실제 중단의 결합 검증
-  - state: complete; depends: UC132-001; evidence: repo:docs/research/usage-compatibility-0.13.2.md#sha256:44f1fb5716b0af3ab556a6d03c38c10d3422a1dc0b2489b79be106f43a62e862
+  - state: complete; depends: UC132-001; evidence: repo:docs/research/usage-compatibility-0.13.2.md#sha256:c1a0af5322029735ffdd296e80f561ece89e43e938b94977201be71e29f9cb8b
 - [x] [UC132-005] 공개 시험·보존 갱신·실패 복구 수용
   - state: complete; depends: UC132-003; evidence: repo:docs/research/public-test-0.13.2.md#sha256:138f0f7939a701b13860e9aeaa3c32f85e2723387c4a183d40c5473e7d58435e
 

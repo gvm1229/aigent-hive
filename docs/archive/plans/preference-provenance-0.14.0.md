@@ -6,9 +6,9 @@
 ## 항목
 
 - [x] [P140-001] 설정 자료 형식과 선택 출처의 원자적 저장
-  - state: complete; evidence: repo:docs/research/cli-foundations-0.14.0.md#sha256:aaa49c66c9c3a5a4b41076404e1121a3ddb9f24fee2c523bcce0901ad5042164
+  - state: complete; evidence: repo:docs/research/cli-foundations-0.14.0.md#sha256:ee2ddd843723721bab1d5192444e7b22e5dcba2e62de531d950b178d7f661e43
 - [x] [P140-002] 이전 설정의 질문 기반 이전·중단 복구
-  - state: complete; evidence: repo:docs/research/cli-state-recovery-0.14.0.md#sha256:05c6955f1239b38d706fcae7859669b4f0e028934049f047061d57508bcb769c
+  - state: complete; evidence: repo:docs/research/cli-state-recovery-0.14.0.md#sha256:b96848349b2a840c275f226933d5704abf91791055557c9134fd7a0c46de4636
 
 ## P140-001 — 자료 형식
 
@@ -62,6 +62,6 @@
 - `history.rs`의 선택적 `migration` 요약과 기존 before/after 지문·phase 결합. 요약 없는 옛 기록 호환, 있는 요약의 원래 진행 대조·변경 거부. 사용자 원문·새 권한 추가 없음
 - `update.rs::apply_saved`도 공통 적용·실패·완료 함수 사용. 잠금·기한·작업자 유지
 - Windows·Codex: 이전 관련12·수정한 세션1·처리 기록7·갱신5·코드 검사 통과. 합성 설정/세션 범위, 실제 앱·센서·사용자 정책 변경 없음
-- [Linux 이전13](../../../tests/results/runs/20261025T051428-dd0393882efc.md)·[실제 CLI](../../../tests/results/runs/20261025T051722-a5186b2c4c8d.md) 통과. 원본0.13.1 무입력 이전→한국어 질문의 명시 해제→현재 개발판 재정합화에서 설정/최초 기록 보존·재설치 없음
+- Linux 이전13(`20261025T051428-dd0393882efc`, Git 이력)·실제 CLI(`20261025T051722-a5186b2c4c8d`, Git 이력) 통과. 원본0.13.1 무입력 이전→한국어 질문의 명시 해제→현재 개발판 재정합화에서 설정/최초 기록 보존·재설치 없음
 - Linux CLI는 Docker의 가짜 설치/Antigravity·개발0.14.0 범위. 첫 인계의 시험 표시0.13.2-test.2, 후속 패키지 표시0.14.0을 실제 개발 실행 파일에 맞춰 분리. 공개0.14.0·macOS·격리 Windows 실제 수용 미실행
 - 초기 시험의 앱 불일치·후속 패키지 표시 불일치 거부 보존, 시험 자료 수정 후 관련 검사 통과. P140-002 전체 crate·프로젝트·공개 후보 조건은 원래 후속 관문에서 판정

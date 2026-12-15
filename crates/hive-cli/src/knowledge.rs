@@ -4515,6 +4515,15 @@ fn optional<'a>(options: &[(&'a str, &'a str)], name: &str) -> Option<&'a str> {
         .find_map(|(option, value)| (*option == name).then_some(*value))
 }
 
+fn resolve_user_root_option(options: &[(&str, &str)]) -> Result<PathBuf, WikiError> {
+    let user_root = match optional(options, "--user-root") {
+        Some(path) => PathBuf::from(path),
+        None => super::user_install::resolve_user_root_path().map_err(WikiError::InvalidInput)?,
+    };
+    super::user_install::reject_dot_hive_user_root(&user_root).map_err(WikiError::InvalidInput)?;
+    Ok(user_root)
+}
+
 fn success(
     action: &'static str,
     code: &'static str,

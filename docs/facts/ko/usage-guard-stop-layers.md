@@ -9,14 +9,14 @@ summary: "0.13.2 소스의 통신 호환 검사·현재 Windows의 초기화와 
 tags: [guard, history, usage]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/usage_monitor.rs#sha256:356345acb1debaf99b9adc2d200d905436a8ef8d9fdbaeb0df11374c21c9f3b3"
+  - "repo:crates/hive-cli/src/usage_monitor.rs#sha256:e1550eff31b53f3b16307075d29bbcb1b7fa77b1754d11678de0c238e598d7c2"
   - "repo:crates/hive-cli/src/usage_monitor/state.rs#sha256:620abc7085071de798d21fe20c2c0d02605b8d97711409eacdc693c65ffeca5e"
   - "repo:crates/hive-cli/src/usage_monitor/threshold.rs#sha256:9172a1a7299b3f3705c369897e23699ccd23057d4b611309c04e118d86c1a19c"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:065aec8c612d17267583b0b612b447545aa0d4c5c0449d316ddf7859392197d5"
   - "repo:docs/archive/facts/usage-guard-before-0.13.2.md#sha256:2932a83938b49c193b67e38ba1400c25d3890070dba480674284dc9e2dee07fa"
   - "repo:docs/research/public-test-0.13.2.md#sha256:138f0f7939a701b13860e9aeaa3c32f85e2723387c4a183d40c5473e7d58435e"
   - "repo:docs/research/stable-release-0.13.1.md#sha256:8bb27b7af203a2a4c6a54dc39aa7fd978075e1fb373e6b6d9617e8550acaef4e"
-  - "repo:docs/research/usage-compatibility-0.13.2.md#sha256:44f1fb5716b0af3ab556a6d03c38c10d3422a1dc0b2489b79be106f43a62e862"
+  - "repo:docs/research/usage-compatibility-0.13.2.md#sha256:c1a0af5322029735ffdd296e80f561ece89e43e938b94977201be71e29f9cb8b"
   - "repo:docs/research/usage-guard-0.13.1.md#sha256:dfe5f7286915bdfb77cf392444bf70ae13fe2a1f54915ff915c73d5d1468937e"
   - "repo:docs/research/usage-guard-stop-comparison.md#sha256:6819e9b5a746e525e045d0a9f0a1e38509f9d9ab04e19efc9944e269c35b3203"
   - "repo:harness/skills/usage-guard/references/control.md#sha256:f417dc32e0e1134e7726a482bd7911c7cfba14d9ee59a2e8cadc1e52816228bf"

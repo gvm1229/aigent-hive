@@ -5,9 +5,8 @@
 - Respond in Korean unless the current request explicitly selects another language; message
   language alone is not a selection. An authored or refined prompt defaults to English unless
   requested otherwise; explain it in the response language.
-- One base language per passage. Keep proper names, commands, identifiers, paths, schema keys,
-  exact UI text and terms without a clear Korean equivalent; translate ordinary English.
-  Avoid mixed Korean-English compounds. English uses ASD-STE100 Simplified Technical English.
+- One base language per passage: keep proper names, commands, identifiers, paths, schema keys,
+  exact UI text and terms without a clear Korean equivalent; translate ordinary English (style: `08`).
 - Lead with result, decision or blocker. For passed/failed/skipped/deferred/unverified/unsupported
   results give scope, exact reason, actual host/OS execution, proof and its limits. Document style: `08`.
 
@@ -33,7 +32,7 @@ Follow-ups: read [rule](references/follow-up-instructions.md).
 
 ## Continuation and closure
 
-All todos/until completion/continue: finish owned inspection, fixes, tests, commits, authorized pushes,
+All todos/until completion/continue: finish owned inspection, fixes, tests, commits, required task-branch push/PR (03),
 required CI, qualification and publication. Reports, failures and node stops are not completion.
 Recover and continue independent authorized work, including around excluded protected actions.
 Never reset/bypass budgets with replacement runs. Stop only for user cancel/interrupt, exact manual

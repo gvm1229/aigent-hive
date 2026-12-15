@@ -7,9 +7,7 @@
 //! of a run are asked together, in that run, never in ordinary sessions (decision 29). A broken
 //! state file shows nothing and is written again by the next optimization.
 
-use super::{
-    optional, parse_options, required, success, KnowledgeResult, Path, PathBuf, WikiError,
-};
+use super::{optional, parse_options, success, KnowledgeResult, Path, WikiError};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -187,7 +185,7 @@ pub(super) fn setup_offer(user_root: &Path) -> serde_json::Value {
 /// `hive knowledge optimize schedule`: show or set the cleanup period.
 pub(super) fn run(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
     let options = parse_options(arguments, &["--user-root", "--period"])?;
-    let user_root = PathBuf::from(required(&options, "--user-root")?);
+    let user_root = super::resolve_user_root_option(&options)?;
     let today = super::lifetime::today();
     let mut schedule = match load(&user_root) {
         Ok(Some(schedule)) => schedule,

@@ -10,8 +10,8 @@
 - Delete a remote work branch once all its commits are in `develop`; keep an open PR's branch until it merges.
 - A pushed PR branch does not justify retaining its local worktree. Unmerged retained commits need a safe reachable ref; never discard them to satisfy cleanup.
 - Do not use `--force`, remove the primary worktree, or remove a path not recorded as owned by
-  the active session. A dirty temporary worktree or clone requires an owned commit and requested
-  push, or an explicit retained-path report; never discard or silently leave its changes.
+  the active session. A dirty temporary worktree or clone requires an owned commit and required
+  task-branch push/PR (03), or an explicit retained-path report; never discard or silently leave its changes.
 - Apply the same completion rule to disposable clean-context clones. Move a clone with retained
   local bytes to a recoverable location only after verifying its required commits or blobs are
   reachable from the intended remote ref.

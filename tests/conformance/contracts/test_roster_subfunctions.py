@@ -125,7 +125,7 @@ class SubFunctionCliTests(Phase1CliTestCase):
         project=self.work_root/'consumer';project.mkdir()
         result=self.call('roster','--target',project,'--user-root',self.setup_user_root,'--output','json')
         self.assertEqual(result.returncode,0,result.stderr)
-        self.assertEqual(len(json.loads(result.stdout)['roster']['roles']),6)
+        self.assertEqual(len(json.loads(result.stdout)['roster']['roles']),3)
         digests=[]
         for language,expected in [('en','Calling upon Hades — cleanup'),('ko','하데스 호출 — 정리')]:
             config_path=self.setup_user_root/'.hive/config/user-setup.yml'

@@ -31,7 +31,7 @@ ROUTER_TARGETS = (
 # Words that mark a line deciding whether an action needs the user's approval or a question.
 # The check cannot judge a contradiction; it forces every such line to be reviewed together.
 APPROVAL_WORDS = re.compile(
-    r"approv|authori|without asking|\bask(?:s|ed|ing)?\b|승인|묻지|묻고", re.IGNORECASE
+    r"approv|authori|without asking|\bask(?:s|ed|ing)?\b|consent|permission|승인|묻지|묻고|질문|허락|동의", re.IGNORECASE
 )
 APPROVAL_MENTIONS = ".agents/directives/approval-mentions.json"
 # OV170-076 S14 phase 2: the same reviewed list for the guidance Hive ships to users. Skill
@@ -51,6 +51,7 @@ def mention_paths(root: Path, scope: str) -> list[Path]:
         return [
             *sorted((root / "harness/directives").glob("*.md")),
             root / "harness/template/AGENTS.md.jinja",
+            root / "crates/hive-cli/src/user_directives.rs",
             *sorted((root / "harness/skills").glob("*/SKILL.md")),
             *sorted((root / "harness/skills").glob("*/references/rule-writing.md")),
         ]

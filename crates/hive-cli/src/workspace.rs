@@ -9,8 +9,8 @@ mod hooks;
 
 use crate::{emit_action_result, ActionResult};
 use hive_core::workspace::{
-    decide, is_user_home_session, Decision, FolderChoice, FolderChoices, CHOICES_FILE,
-    MAX_CHOICES_BYTES, WORKSPACE_DIR,
+    decide, hive_project_root, is_user_home_session, Decision, FolderChoice, FolderChoices,
+    CHOICES_FILE, MAX_CHOICES_BYTES, WORKSPACE_DIR,
 };
 use serde_json::{json, Value};
 use std::fs;
@@ -316,6 +316,12 @@ pub(crate) fn set(
             "the home folder always uses ~/hive-workspace/ (rule 1); nothing to save".to_owned(),
         );
     }
+    if choice == FolderChoice::Workspace && hive_project_root(target, user_root).is_some() {
+        return Err(
+            "this folder is already a Hive project (.hive/ or hive-source.json) and always works in place; never nest hive-workspace/ inside a project"
+                .to_owned(),
+        );
+    }
     let mut choices = read_choices(user_root)?;
     let previous = choices.exact(target).map(|(_, choice)| choice);
     let key = choices.set(target, choice);
@@ -392,3 +398,91 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod set_project_guard_tests {
+    use super::*;
+
+    fn test_home() -> (tempfile::TempDir, PathBuf) {
+        let root = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(root.path()).unwrap().join("home");
+        fs::create_dir_all(home.join(".hive/config")).unwrap();
+        (root, home)
+    }
+
+    fn init_git(repo: &Path) -> Option<PathBuf> {
+        let ok = crate::user_install::git_command()
+            .arg("init")
+            .arg("-q")
+            .arg(repo)
+            .status()
+            .is_ok_and(|status| status.success());
+        ok.then(|| repo.join(".git/info/exclude"))
+    }
+
+    #[test]
+    fn set_workspace_on_dot_hive_project_is_rejected_without_writes() {
+        let (_root, home) = test_home();
+        let project = home.join("code/app");
+        fs::create_dir_all(project.join(".hive")).unwrap();
+        let exclude = init_git(&project);
+        let exclude_before = exclude.as_ref().and_then(|p| fs::read_to_string(p).ok());
+
+        let Err(err) = set(&project, &home, FolderChoice::Workspace) else {
+            panic!("expected Err for .hive/ project");
+        };
+        assert!(err.contains("Hive project"), "{err}");
+        assert!(!home.join(CHOICES_FILE).exists());
+        if let Some(exclude_path) = exclude {
+            assert_eq!(fs::read_to_string(exclude_path).ok(), exclude_before);
+        }
+    }
+
+    #[test]
+    fn set_workspace_on_hive_source_project_is_rejected_without_writes() {
+        let (_root, home) = test_home();
+        let source = home.join("code/aigent-hive");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(
+            source.join(hive_core::SOURCE_MARKER_FILE),
+            br#"{"schema_version":1,"kind":"aigent-hive-source-workspace","consumer_setup_allowed":false}"#,
+        )
+        .unwrap();
+        let exclude = init_git(&source);
+        let exclude_before = exclude.as_ref().and_then(|p| fs::read_to_string(p).ok());
+
+        let Err(err) = set(&source, &home, FolderChoice::Workspace) else {
+            panic!("expected Err for hive-source.json project");
+        };
+        assert!(err.contains("Hive project"), "{err}");
+        assert!(!home.join(CHOICES_FILE).exists());
+        if let Some(exclude_path) = exclude {
+            assert_eq!(fs::read_to_string(exclude_path).ok(), exclude_before);
+        }
+    }
+
+    #[test]
+    fn set_project_and_workspace_on_non_hive_folders_succeed() {
+        let (_root, home) = test_home();
+        let project_folder = home.join("notes-project");
+        let workspace_folder = home.join("scratch");
+        fs::create_dir_all(&project_folder).unwrap();
+        fs::create_dir_all(&workspace_folder).unwrap();
+
+        let project_res = set(&project_folder, &home, FolderChoice::Project).unwrap();
+        assert_eq!(project_res.data.as_ref().unwrap()["choice"], "project");
+
+        let workspace_res = set(&workspace_folder, &home, FolderChoice::Workspace).unwrap();
+        assert_eq!(workspace_res.data.as_ref().unwrap()["choice"], "workspace");
+
+        let choices = read_choices(&home).unwrap();
+        assert_eq!(
+            choices.exact(&project_folder).unwrap().1,
+            FolderChoice::Project
+        );
+        assert_eq!(
+            choices.exact(&workspace_folder).unwrap().1,
+            FolderChoice::Workspace
+        );
+    }
+}

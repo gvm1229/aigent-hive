@@ -169,7 +169,7 @@ pub(super) fn run_retrieve(arguments: &[String]) -> Result<KnowledgeResult, Wiki
             "--mode must be fts or semantic".to_owned(),
         ));
     }
-    let user_root = PathBuf::from(required(&options, "--user-root")?);
+    let user_root = super::resolve_user_root_option(&options)?;
     let target = PathBuf::from(required(&options, "--target")?);
     let mut request = parse_retrieval_request(&options, RetrievalScope::Auto)?;
     // Named projects resolve through the catalog first: without a catalog (Wiki off, Notion)

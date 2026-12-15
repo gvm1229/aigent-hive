@@ -52,10 +52,10 @@ General
 
 Features
   Feature bundle    : Individual, 29
-                      ai-slop-cleaner, aither, amend-directive, aphrodite,
-                      apollon, artemis, athena, autonomous-workflow, demeter,
-                      design-curate, eileithyia, hades, hephaistos,
-                      humanize-kor, judge, knowledge-capture, knowledge-manage,
+                      advisor, ai-slop-cleaner, aither, amend-directive,
+                      aphrodite, apollon, artemis, athena, autonomous-workflow,
+                      demeter, design-curate, eileithyia, hades, hephaistos,
+                      humanize-kor, knowledge-capture, knowledge-manage,
                       knowledge-recall, multi-goal, poseidon, product-update,
                       project-refresh, prompt-refine, quick-answer,
                       research-best-practices, run, ship, team-execution,

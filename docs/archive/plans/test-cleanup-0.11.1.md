@@ -14,11 +14,11 @@
 ## 수용 기준
 
 - [x] [TCL-001] 큰 산출물의 근거 보존·미사용 검토·실제 용량 축소
-  - state: complete; evidence: repo:tests/results/daily-cleanup-20261004.md#sha256:e1704b3441df95e2658383dcd41dfb58babcc3abb6827bb6109470847915f58c
+  - state: complete; evidence: repo:tests/results/daily-cleanup-20261004.md#sha256:82779a1d30135d56464b1eef2fe2a6e9924d4a4383b593b84da0862125e3bdfd
 - [x] [TCL-002] 용량 상한·보존 만료 확인과 안전한 반복 정리 회귀
-  - state: complete; evidence: repo:tests/results/daily-cleanup-20261004.md#sha256:e1704b3441df95e2658383dcd41dfb58babcc3abb6827bb6109470847915f58c
+  - state: complete; evidence: repo:tests/results/daily-cleanup-20261004.md#sha256:82779a1d30135d56464b1eef2fe2a6e9924d4a4383b593b84da0862125e3bdfd
 - [x] [TCL-003] 매일 한국 시간 09시 정리 등록·실행 명령 검증
-  - state: complete; evidence: repo:tests/results/daily-cleanup-20261004.md#sha256:e1704b3441df95e2658383dcd41dfb58babcc3abb6827bb6109470847915f58c
+  - state: complete; evidence: repo:tests/results/daily-cleanup-20261004.md#sha256:82779a1d30135d56464b1eef2fe2a6e9924d4a4383b593b84da0862125e3bdfd
 
 - [x] [TCL-004] 남은 큰 시험 자료의 추가 정리와 용량 재측정
   - state: complete; evidence: repo:tests/results/further-cleanup-20261005.md#sha256:b528bab8835072afcfe9a05c1b818295ec23001b27f88e008ff80d86b6cab597

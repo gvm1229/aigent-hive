@@ -59,11 +59,11 @@
 대상: `crates/hive-core/src/{run,orchestration,native_workflow}.rs`, `crates/hive-cli/src/run.rs`, `schemas/capability-matrix.schema.json`, 기존 호스트별 투영과 실행 결과 계약.
 
 - [x] [RFH-001] 현재 호스트 기능 탐지·작업 결과 확인·취소·재개 계약의 코드 및 공식 근거 확인, 호스트·버전·운영체제별 상태표 작성
-  - state: complete; depends: RFB-002; evidence: repo:docs/research/host-contract-matrix-0.11.0.md#sha256:7be7c8421f6ba3f66c32cc78d61aa402b096de9b96f164f023e3c518fc6b34f6
+  - state: complete; depends: RFB-002; evidence: repo:docs/research/host-contract-matrix-0.11.0.md#sha256:63f0cf3647b9b59eeef8ef494463620b43288700affd53e97da64a9b78e16202
 - [x] [RFH-002] Windows Codex의 승인된 격리 대상에서 지식 저장→새 대화 조회→작업 연결과 지원되는 실행·완료·취소·재개 실측
   - state: complete; depends: RFH-001,RFK-003,HK-002; evidence: repo:docs/research/codex-native-cancellation-2026-09-20.md#sha256:e227bccdcf6da8693275ab7a6c3f074404c0c94e3a20c06c12895eb5eb8bc49d
 - [x] [RFH-003] 동일 자료로 Antigravity 확대 검증, 모사 시험과 실제 호스트 근거를 별도 표시
-  - state: complete; depends: RFH-002; evidence: repo:docs/research/antigravity-basic-acceptance-2026-09-21.md#sha256:80180df537bf95b3cddb49cce1e848f2a44b37c363a9eca451caa3c54e818b03
+  - state: complete; depends: RFH-002; evidence: repo:docs/research/antigravity-basic-acceptance-2026-09-21.md#sha256:14097affd8966e0cca775f57c7c6f7b9d40fbfa2fa040af6474ead04fff47429
 
 상태표 필드: 작업 종류, 호스트·버전, 운영체제, 호출 방법, 대상·세션 결합, 중복 요청 처리, 완료 확인, 취소 확인, 복구, 근거 위치, `verified|unsupported|unverified`.
 

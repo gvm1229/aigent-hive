@@ -27,6 +27,25 @@ tar -xJf tests/results/archive/runs-before-0.13.1.tar.xz -C tests/results
 | 0.13.1 | 154 | 154 | 2026-10-18 – 2026-10-21 | passed: 115, failed: 39 | Windows: 154 | [runs-before-0.13.1.tar.xz](runs-before-0.13.1.tar.xz) |
 | 0.14.0 | 865 | 865 | 2026-10-22 – 2026-10-30 | passed: 666, failed: 197, running: 1, interrupted: 1 | Windows: 826, Linux: 24, macOS: 15 | [runs-before-0.14.0.tar.xz](runs-before-0.14.0.tar.xz) |
 
+## 0.17.0 정리(Git 이력 복원 대상)
+
+> 정리일: 2026-12-11
+> 대상: 미참조 `runs/` 기록 642건 및 종료 버전(`<= 0.16.x`) 참조 `runs/` 기록 872건(총 1,514건, 첨부 포함 1,522파일)
+> 복원: 별도 `.tar.xz` 없이 Git 이력(`git checkout <정리-직전-커밋> -- tests/results/runs/<id>.md`)으로 원본 바이트 복원 가능
+
+| 정식 버전 | 기록 수 | 파일 수 | 기간 | 결과 | 운영체제 | 보관 방식 |
+| --- | ---: | ---: | --- | --- | --- | --- |
+| <= 0.14.0 (잔여) | 709 | 717 | 2026-08-30 – 2026-10-30 | passed: 602, failed: 106, tests-passed-receipt-write-failed: 1 | Windows: 654, macOS: 31, Linux: 24 | Git 이력 복원 |
+| 0.14.1 | 59 | 59 | 2026-11-04 – 2026-11-11 | passed: 45, failed: 14 | Windows: 30, Linux: 29 | Git 이력 복원 |
+| 0.14.2 | 63 | 63 | 2026-11-11 – 2026-11-12 | passed: 45, failed: 18 | Windows: 63 | Git 이력 복원 |
+| 0.15.0 | 188 | 188 | 2026-11-12 – 2026-11-12 | passed: 139, failed: 48, running: 1 | Windows: 181, macOS: 5, Linux: 2 | Git 이력 복원 |
+| 0.15.1 | 318 | 318 | 2026-11-12 – 2026-11-14 | passed: 223, failed: 89, running: 6 | Windows: 318 | Git 이력 복원 |
+| 0.15.2 | 14 | 14 | 2026-11-14 – 2026-11-15 | failed: 8, passed: 6 | Windows: 14 | Git 이력 복원 |
+| 0.15.3 | 71 | 71 | 2026-11-15 – 2026-11-19 | passed: 46, failed: 25 | Linux: 42, Windows: 29 | Git 이력 복원 |
+| 0.16.0 | 21 | 21 | 2026-11-20 – 2026-11-22 | passed: 12, failed: 8, running: 1 | Windows: 17, Linux: 4 | Git 이력 복원 |
+| 0.16.1 | 3 | 3 | 2026-11-25 – 2026-11-26 | passed: 2, failed: 1 | Linux: 3 | Git 이력 복원 |
+| 0.17.0 (미참조 개발 실행) | 68 | 68 | 2026-11-26 – 2026-12-04 | passed: 54, failed: 14 | Linux: 49, Windows: 19 | Git 이력 복원 |
+
 ## 버전별 주요 목적
 
 | 정식 버전 | 상위 목적(건수) |
@@ -44,5 +63,6 @@ tar -xJf tests/results/archive/runs-before-0.13.1.tar.xz -C tests/results
 
 ## 한계
 
-- 계획·근거·안내 문서가 링크한 기록과 정식 0.14.0 이후 기록은 `runs/`에 유지
-- 압축 기록은 `INDEX.md` 대상 밖, 검색은 압축 해제 뒤
+- `docs/facts/`·sha256 고정 근거가 참조하는 기록 57건(첨부 3파일 포함)만 `runs/`에 유지
+- 일상 실행 기록은 기본적으로 gitignore 대상인 `tests/work/runs/`에 저장하며, 추적 근거가 필요할 때만 `--keep-evidence`와 `git add -f` 사용
+- 압축·Git 이력 정리 기록은 `INDEX.md` 대상 밖, 검색은 압축 해제 또는 Git 이력 복원 뒤 수행

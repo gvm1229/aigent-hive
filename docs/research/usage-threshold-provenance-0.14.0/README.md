@@ -15,7 +15,7 @@
 - 실행 파일 SHA256: `7a2b66d135015b822ad546ad2c8d959715ab01cc72e123b07084bf55cdfe8af1`
 - 가짜 설정20→25·26, 기존 고정 선택 자료·기존 가짜 Codex 재사용. 실제 사용자 설정·진행 기록·백업·식별자의 복사·시험 입력 사용 0건
 - HOME·USERPROFILE·앱·임시·설치·캐시 경로와 명시 user-root 격리. 실제 호스트·감시·설치·제공자 API 호출 제외
-- [최종 실행](../../../tests/results/runs/20261104T101442-c92f2ca4d54f.md): 9개 관측·예상 결과 일치, 실행 중 소스 변경 없음. [선별 결과](evidence.json)
+- 최종 실행(`20261104T101442-c92f2ca4d54f`, Git 이력): 9개 관측·예상 결과 일치, 실행 중 소스 변경 없음. [선별 결과](evidence.json)
 
 ```powershell
 python docs/research/usage-threshold-provenance-0.14.0/reproduce.py --binary target/debug/hive.exe --work tests/work/usage-threshold-provenance-20261104c
@@ -75,4 +75,4 @@ usage_control::set_threshold
 
 [버전 규칙](../../decisions/ADR-0006-version-lifecycle.md)의 호환 오류 수정은 다음 패치 번호. 현재0.14.0에서 이 결함만 고치는 후보는0.14.1. 읽기 전용 추가 옵션은 별도 기능 버전 검토, 공통 연결 수정도 별도 승인 범위. 버전 확정·제품 구현·태그·게시·실제 설치 승인 없음.
 
-이번 실행은 Windows의 진단·우회 경로 증거. Linux·macOS, 수정 후 성공, 모든 설치 형태의 수용은 미실행. 최초 가짜 호스트 부재로 일반 설정 비교가 멈춘 [시험 수단 실패](../../../tests/results/runs/20261104T100842-55708eee289d.md)는 기존 호스트 대역을 사용한 뒤 해결. 개인 설정에서 그 시험을 반복하지 않는 경계.
+이번 실행은 Windows의 진단·우회 경로 증거. Linux·macOS, 수정 후 성공, 모든 설치 형태의 수용은 미실행. 최초 가짜 호스트 부재로 일반 설정 비교가 멈춘 시험 수단 실패(`20261104T100842-55708eee289d`, Git 이력)는 기존 호스트 대역을 사용한 뒤 해결. 개인 설정에서 그 시험을 반복하지 않는 경계.

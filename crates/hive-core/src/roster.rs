@@ -4,6 +4,18 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
+/// Map a legacy 0.16.x role name to its canonical 0.17.0 3-role name.
+/// Non-legacy names (including custom roles) are returned unchanged.
+#[must_use]
+pub fn canonical_role_name(name: &str) -> &str {
+    match name {
+        "hive-complex-implementer" => "orchestrator",
+        "hive-routine-implementer" | "hive-article-writer" | "hive-design-specialist" => "worker",
+        "hive-research-specialist" | "hive-independent-judge" => "advisor",
+        other => other,
+    }
+}
+
 /// The roster table name used before 0.17.0-test.9 (OV170-072).
 pub const LEGACY_TABLE: &str = "gods";
 /// The roster table name for sub-function roles.
@@ -128,30 +140,32 @@ impl Roster {
                         patch.notices.push(LEGACY_TABLE_NOTICE.to_owned());
                     }
                     roster.drop_terms_restricted_selections(&mut patch);
+                    roster.ignore_terms_restricted_providers(&mut patch);
                     roster.merge(patch);
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => return Err(e.to_string()),
             }
         }
-        roster.ignore_terms_restricted_providers();
         roster.validate()?;
         Ok(roster)
     }
 
-    /// Drop provider tables for Antigravity or Gemini left in older roster files.
+    /// Drop provider tables for Antigravity or Gemini left in user/project roster files.
     ///
-    /// They can never be routed, so keeping them would only fail the whole roster.
-    fn ignore_terms_restricted_providers(&mut self) {
-        let restricted: Vec<String> = self
+    /// They can never be routed for automated work, so keeping them in user/project overrides
+    /// would only fail the whole roster. Embedded `defaults.toml` may still carry
+    /// `[providers.antigravity]` as a human-interactive reference table.
+    fn ignore_terms_restricted_providers(&mut self, patch: &mut Self) {
+        let restricted: Vec<String> = patch
             .providers
             .keys()
             .filter(|name| crate::automation_terms::is_terms_restricted(name))
             .cloned()
             .collect();
         for name in restricted {
-            self.providers.remove(&name);
-            self.notices.push(format!(
+            patch.providers.remove(&name);
+            self.notice(format!(
                 "ignored [providers.{name}] in roster.toml: {}",
                 crate::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL
             ));
@@ -223,16 +237,35 @@ impl Roster {
         }
         for (name, provider) in patch.providers {
             let current = self.providers.entry(name).or_default();
-            for (role, patch) in provider.roles {
-                let role = current.roles.entry(role).or_default();
-                if patch.provider.is_some() {
-                    role.provider = patch.provider;
+            let explicit_roles: std::collections::BTreeSet<String> =
+                provider.roles.keys().cloned().collect();
+            for (role_name, role_patch) in provider.roles {
+                let canonical = canonical_role_name(&role_name).to_owned();
+                let should_alias = matches!(
+                    role_name.as_str(),
+                    "hive-complex-implementer" | "hive-routine-implementer"
+                ) && !explicit_roles.contains(&canonical);
+                let role = current.roles.entry(role_name).or_default();
+                if role_patch.provider.is_some() {
+                    role.provider.clone_from(&role_patch.provider);
                 }
-                if patch.model.is_some() {
-                    role.model = patch.model;
+                if role_patch.model.is_some() {
+                    role.model.clone_from(&role_patch.model);
                 }
-                if patch.effort.is_some() {
-                    role.effort = patch.effort;
+                if role_patch.effort.is_some() {
+                    role.effort.clone_from(&role_patch.effort);
+                }
+                if should_alias {
+                    let aliased = current.roles.entry(canonical).or_default();
+                    if role_patch.provider.is_some() {
+                        aliased.provider = role_patch.provider;
+                    }
+                    if role_patch.model.is_some() {
+                        aliased.model = role_patch.model;
+                    }
+                    if role_patch.effort.is_some() {
+                        aliased.effort = role_patch.effort;
+                    }
                 }
             }
             if provider.minimum_version.is_some() {
@@ -242,16 +275,35 @@ impl Roster {
                 current.overnight = provider.overnight;
             }
         }
+        let explicit_roles: std::collections::BTreeSet<String> =
+            patch.roles.keys().cloned().collect();
         for (name, role) in patch.roles {
+            let canonical = canonical_role_name(&name).to_owned();
+            let should_alias = matches!(
+                name.as_str(),
+                "hive-complex-implementer" | "hive-routine-implementer"
+            ) && !explicit_roles.contains(&canonical);
             let current = self.roles.entry(name).or_default();
             if role.provider.is_some() {
-                current.provider = role.provider;
+                current.provider.clone_from(&role.provider);
             }
             if role.model.is_some() {
-                current.model = role.model;
+                current.model.clone_from(&role.model);
             }
             if role.effort.is_some() {
-                current.effort = role.effort;
+                current.effort.clone_from(&role.effort);
+            }
+            if should_alias {
+                let aliased = self.roles.entry(canonical).or_default();
+                if role.provider.is_some() {
+                    aliased.provider = role.provider;
+                }
+                if role.model.is_some() {
+                    aliased.model = role.model;
+                }
+                if role.effort.is_some() {
+                    aliased.effort = role.effort;
+                }
             }
         }
         for (name, role) in patch.sub_functions {
@@ -280,7 +332,7 @@ impl Roster {
         if self
             .providers
             .keys()
-            .any(|p| !matches!(p.as_str(), "codex" | "claude"))
+            .any(|p| !matches!(p.as_str(), "codex" | "claude" | "antigravity"))
         {
             return Err("unknown provider".into());
         }
@@ -305,11 +357,9 @@ impl Roster {
         }) {
             return Err("[sub_functions] keys must use canonical sub-function names".into());
         }
-        if self
-            .sub_functions
-            .values()
-            .any(|role| !self.roles.contains_key(role))
-        {
+        if self.sub_functions.values().any(|role| {
+            !self.roles.contains_key(role) && !self.roles.contains_key(canonical_role_name(role))
+        }) {
             return Err("unknown sub-function role".into());
         }
         Ok(())
@@ -331,6 +381,7 @@ impl Roster {
         let (name, _) = self
             .roles
             .get_key_value(name)
+            .or_else(|| self.roles.get_key_value(canonical_role_name(name)))
             .ok_or_else(|| format!("unknown role: {name}"))?;
         let (provider, role) = self.resolve_role(name)?;
         Ok((name, provider, role))
@@ -348,6 +399,7 @@ impl Roster {
         let (name, _) = self
             .roles
             .get_key_value(name)
+            .or_else(|| self.roles.get_key_value(canonical_role_name(name)))
             .ok_or_else(|| format!("unknown role: {name}"))?;
         let (provider, role) = self.resolve_role_for(name, provider)?;
         Ok((name, provider, role))
@@ -381,12 +433,11 @@ impl Roster {
             .roles
             .get(name)
             .ok_or_else(|| format!("unknown role: {name}"))?;
-        let defaults = self
-            .providers
-            .get(provider)
-            .ok_or("unknown provider")?
+        let provider_entry = self.providers.get(provider).ok_or("unknown provider")?;
+        let defaults = provider_entry
             .roles
-            .get(name);
+            .get(name)
+            .or_else(|| provider_entry.roles.get(canonical_role_name(name)));
         let use_role_defaults = role
             .provider
             .as_deref()
@@ -476,7 +527,10 @@ mod tests {
         let (_, role) = roster.resolve("hive-routine-implementer").unwrap();
         assert_eq!(role.model.as_deref(), Some("exact-user"));
         assert_eq!(role.effort.as_deref(), Some("high"));
-        assert_eq!(roster.roles.len(), 6);
+        assert_eq!(roster.roles.len(), 4);
+        assert!(roster.roles.contains_key("orchestrator"));
+        assert!(roster.roles.contains_key("worker"));
+        assert!(roster.roles.contains_key("advisor"));
         fs::write(
             project.path().join(".hive/roster.toml"),
             "[roles.hive-routine-implementer]\neffort='low'\n",
@@ -504,7 +558,11 @@ mod tests {
                 .1
                 .model
                 .as_deref(),
-            Some("claude-sonnet-5")
+            Some("claude-sonnet-5-5")
+        );
+        assert_eq!(
+            roster.resolve("advisor").unwrap().1.model.as_deref(),
+            Some("claude-opus-5-5")
         );
         roster.workspace.provider = Some("gemini".into());
         assert_eq!(
@@ -517,17 +575,36 @@ mod tests {
                 .unwrap_err(),
             crate::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL
         );
+        // Embedded Antigravity/Gemini reference table is present for interactive hosts while automated routing stays refused.
+        assert_eq!(
+            roster.providers["antigravity"].roles["orchestrator"]
+                .model
+                .as_deref(),
+            Some("gemini-4-neon-high")
+        );
+        assert_eq!(
+            roster.providers["antigravity"].roles["worker"]
+                .model
+                .as_deref(),
+            Some("gemini-4-neon-medium")
+        );
+        assert_eq!(
+            roster.providers["antigravity"].roles["advisor"]
+                .model
+                .as_deref(),
+            Some("gemini-4-neon-high")
+        );
         roster.workspace.provider = Some("codex".into());
         assert_eq!(
             roster.resolve("Minerva").unwrap().1.model.as_deref(),
-            Some("gpt-5.6-terra")
+            Some("gpt-6.1-terra")
         );
         let (name, provider, role) = roster
             .resolve_named_for("hive-routine-implementer", "claude")
             .unwrap();
-        assert_eq!(name, "hive-routine-implementer");
+        assert_eq!(name, "worker");
         assert_eq!(provider, "claude");
-        assert_eq!(role.model.as_deref(), Some("claude-sonnet-5"));
+        assert_eq!(role.model.as_deref(), Some("claude-sonnet-5-5"));
     }
     #[test]
     fn roster_rejects_unknown_keys_and_references() {
@@ -685,7 +762,7 @@ mod tests {
         .unwrap();
         let roster = Roster::load(user.path(), project.path()).unwrap();
         let (name, provider, role) = roster.resolve_named("Minerva").unwrap();
-        assert_eq!(name, "hive-independent-judge");
+        assert_eq!(name, "advisor");
         let profile = Roster::worker_profile_resolved(name, provider, &role).unwrap();
         assert!(profile
             .argv
@@ -1016,10 +1093,7 @@ impl Roster {
                     "-c".into(),
                     "forced_login_method=\"chatgpt\"".into(),
                     "--sandbox".into(),
-                    if matches!(
-                        role_name,
-                        "hive-independent-judge" | "hive-research-specialist"
-                    ) {
+                    if matches!(canonical_role_name(role_name), "advisor") {
                         "read-only".into()
                     } else {
                         "workspace-write".into()
@@ -1117,42 +1191,20 @@ mod worker_tests {
                 p
             );
         }
-        let role = roster.roles.get_mut("hive-routine-implementer").unwrap();
+        let role = roster.roles.get_mut("worker").unwrap();
         role.provider = Some("claude".into());
-        let p = roster.worker_profile("hive-routine-implementer").unwrap();
+        let p = roster.worker_profile("worker").unwrap();
         assert_eq!(p.argv, Vec::<String>::new());
         assert_eq!(p.input_mode, "interactive-role-guidance");
-        roster
-            .roles
-            .get_mut("hive-routine-implementer")
-            .unwrap()
-            .provider = Some("gemini".into());
-        roster
-            .roles
-            .get_mut("hive-routine-implementer")
-            .unwrap()
-            .model = Some("gemini-3-pro-preview".into());
-        roster
-            .roles
-            .get_mut("hive-routine-implementer")
-            .unwrap()
-            .effort = Some("high".into());
+        roster.roles.get_mut("worker").unwrap().provider = Some("gemini".into());
+        roster.roles.get_mut("worker").unwrap().model = Some("gemini-3-pro-preview".into());
+        roster.roles.get_mut("worker").unwrap().effort = Some("high".into());
         assert_eq!(
-            roster
-                .worker_profile("hive-routine-implementer")
-                .unwrap_err(),
+            roster.worker_profile("worker").unwrap_err(),
             crate::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL
         );
-        roster
-            .roles
-            .get_mut("hive-routine-implementer")
-            .unwrap()
-            .provider = None;
-        roster
-            .roles
-            .get_mut("hive-routine-implementer")
-            .unwrap()
-            .model = Some("auto".into());
-        assert!(roster.worker_profile("hive-routine-implementer").is_err());
+        roster.roles.get_mut("worker").unwrap().provider = None;
+        roster.roles.get_mut("worker").unwrap().model = Some("auto".into());
+        assert!(roster.worker_profile("worker").is_err());
     }
 }

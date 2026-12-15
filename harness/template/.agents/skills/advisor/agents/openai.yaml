@@ -1,0 +1,6 @@
+interface:
+  display_name: "Read-Only Advisor (advisor)"
+  short_description: "(advisor) Read-only architectural and codebase advice across Claude, Codex, and Antigravity, or independent Judge evidence checks. Formerly judge, adversarial-judge, judge-evidence."
+  default_prompt: "Use $aigent-hive:advisor to provide read-only architectural or codebase advice, or to prepare/validate independent Judge review."
+policy:
+  allow_implicit_invocation: true

@@ -465,18 +465,20 @@ jobs:
           read_tag() {
             package=$1
             tag=$2
-            npm view "$package" "dist-tags.$tag"
+            # The registry serves packuments with a 300-second cache; bypass the local npm cache.
+            npm view --prefer-online "$package" "dist-tags.$tag"
           }
+          # Wait up to 6 minutes per package so the registry cache can expire after publish.
           for package in "${packages[@]}"; do
-            for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            for attempt in $(seq 1 36); do
               if [ "$(read_tag "$package" "$NPM_TAG")" = "$PACKAGE_VERSION" ]; then
                 break
               fi
-              if [ "$attempt" = 12 ]; then
+              if [ "$attempt" = 36 ]; then
                 echo "::error::$package $NPM_TAG tag did not reach $PACKAGE_VERSION" >&2
                 exit 6
               fi
-              sleep 5
+              sleep 10
             done
           done
           : >"$RUNNER_TEMP/latest-after.tsv"

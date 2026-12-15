@@ -67,10 +67,15 @@ def tool_environment(*tools: Path) -> dict[str, str]:
     return environment
 
 
-def run(command: Sequence[str], *, environment: dict[str, str]) -> None:
+def run(command: Sequence[str], *, environment: dict[str, str], keep_evidence: bool = False) -> None:
     print("+", " ".join(command), flush=True)
     owned_paths = ("target/debug",) if Path(command[0]).name.startswith("cargo") else ()
-    record = Run("개발 검증: " + Path(command[0]).name, command, paths=owned_paths)
+    record = Run(
+        "개발 검증: " + Path(command[0]).name,
+        command,
+        paths=owned_paths,
+        keep_evidence=keep_evidence,
+    )
     code = 1
     try:
         code = record.execute(command, env=environment)
@@ -86,14 +91,14 @@ def run(command: Sequence[str], *, environment: dict[str, str]) -> None:
         ) from error
 
 
-def run_rust(arguments: Sequence[str]) -> None:
+def run_rust(arguments: Sequence[str], *, keep_evidence: bool = False) -> None:
     cargo = resolve_tool("cargo", rust_tool=True)
     rustc = resolve_tool("rustc", rust_tool=True)
     environment = tool_environment(cargo, rustc)
     environment["RUSTC"] = str(rustc)
 
     if arguments:
-        run([str(cargo), *arguments], environment=environment)
+        run([str(cargo), *arguments], environment=environment, keep_evidence=keep_evidence)
         return
 
     for command in (
@@ -118,10 +123,10 @@ def run_rust(arguments: Sequence[str]) -> None:
             "--locked",
         ],
     ):
-        run(command, environment=environment)
+        run(command, environment=environment, keep_evidence=keep_evidence)
 
 
-def run_python(arguments: Sequence[str]) -> None:
+def run_python(arguments: Sequence[str], *, keep_evidence: bool = False) -> None:
     uv = resolve_tool("uv")
     cargo = resolve_tool("cargo", rust_tool=True)
     rustc = resolve_tool("rustc", rust_tool=True)
@@ -142,14 +147,22 @@ def run_python(arguments: Sequence[str]) -> None:
         "unittest",
     ]
     if unittest_arguments:
-        run([*prefix, *unittest_arguments], environment=environment)
+        run([*prefix, *unittest_arguments], environment=environment, keep_evidence=keep_evidence)
     else:
-        run([*prefix[:-2], str(TEST_LANES), "--all"], environment=environment)
+        lane_command = [*prefix[:-2], str(TEST_LANES), "--all"]
+        if keep_evidence:
+            lane_command.append("--keep-evidence")
+        run(lane_command, environment=environment, keep_evidence=keep_evidence)
 
 
 def parser() -> argparse.ArgumentParser:
     command_parser = argparse.ArgumentParser(
         description="Run reproducible local verification."
+    )
+    command_parser.add_argument(
+        "--keep-evidence",
+        action="store_true",
+        help="write run reports under tests/results/runs/ instead of tests/work/runs/",
     )
     command_parser.add_argument("mode", choices=("rust", "python", "pre-push"))
     command_parser.add_argument(
@@ -168,9 +181,15 @@ def main(arguments: Sequence[str] | None = None) -> int:
 
     try:
         if parsed.mode == "rust":
-            run_rust(passthrough)
+            if parsed.keep_evidence:
+                run_rust(passthrough, keep_evidence=True)
+            else:
+                run_rust(passthrough)
         elif parsed.mode == "python":
-            run_python(passthrough)
+            if parsed.keep_evidence:
+                run_python(passthrough, keep_evidence=True)
+            else:
+                run_python(passthrough)
         else:
             if passthrough:
                 raise DevCheckError(
@@ -181,8 +200,12 @@ def main(arguments: Sequence[str] | None = None) -> int:
                 [sys.executable, str(ROOT / "scripts/branch-policy.py"), "current"],
                 cwd=ROOT, check=True,
             )
-            run_rust(())
-            run_python(())
+            if parsed.keep_evidence:
+                run_rust((), keep_evidence=True)
+                run_python((), keep_evidence=True)
+            else:
+                run_rust(())
+                run_python(())
     except (DevCheckError, subprocess.CalledProcessError) as error:
         print(f"dev-check: {error}", file=sys.stderr)
         return 2

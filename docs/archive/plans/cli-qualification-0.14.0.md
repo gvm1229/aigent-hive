@@ -6,11 +6,11 @@
 ## 항목
 
 - [x] [Q140-001] 설정 경로의 AI 사용량 측정과 제한
-  - state: complete; depends: S140-004; evidence: repo:docs/research/cli-model-validation-0.14.0.md#sha256:13d1c983971e95ec5b8a7b927451a4272f6215c63ab86f9d8da3b2ed8652807e
+  - state: complete; depends: S140-004; evidence: repo:docs/research/cli-model-validation-0.14.0.md#sha256:2cf75902dc6d38aa292f53ee5707c874b073b60bd80179abb21304de5770ec6c
 - [x] [Q140-002] 전역·프로젝트·갱신·제거의 통합 수용
-  - state: complete; depends: U140-003,S140-003,G140-002,D140-001; evidence: repo:docs/research/public-test-0.14.0.md#sha256:55b27cd41eb855dcbcf5d3929cc95e6c7f139525098d3be527169daa84cdeee1
+  - state: complete; depends: U140-003,S140-003,G140-002,D140-001; evidence: repo:docs/research/public-test-0.14.0.md#sha256:ec8f72ec4eb258dc80929bd138bb69af8a06d885da05fb0c0927ddbbf11b4f40
 - [x] [Q140-003] 0.14.0 공개 번호 시험과 출시 준비
-  - state: complete; depends: Q140-001,Q140-002; evidence: repo:docs/research/public-test-0.14.0.md#sha256:55b27cd41eb855dcbcf5d3929cc95e6c7f139525098d3be527169daa84cdeee1
+  - state: complete; depends: Q140-001,Q140-002; evidence: repo:docs/research/public-test-0.14.0.md#sha256:ec8f72ec4eb258dc80929bd138bb69af8a06d885da05fb0c0927ddbbf11b4f40
 
 ## Q140-001 — 설정 비용
 

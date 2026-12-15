@@ -43,8 +43,8 @@ _exclude:
   - "{% if 'custom-subagent-create' not in selected_project_skills %}.claude/skills/custom-subagent-create{% endif %}"
   - "{% if 'humanize-kor' not in selected_project_skills %}.agents/skills/humanize-kor{% endif %}"
   - "{% if 'humanize-kor' not in selected_project_skills %}.claude/skills/humanize-kor{% endif %}"
-  - "{% if 'judge' not in selected_project_skills %}.agents/skills/judge{% endif %}"
-  - "{% if 'judge' not in selected_project_skills %}.claude/skills/judge{% endif %}"
+  - "{% if 'advisor' not in selected_project_skills %}.agents/skills/advisor{% endif %}"
+  - "{% if 'advisor' not in selected_project_skills %}.claude/skills/advisor{% endif %}"
   - "{% if 'knowledge-capture' not in selected_project_skills %}.agents/skills/knowledge-capture{% endif %}"
   - "{% if 'knowledge-capture' not in selected_project_skills %}.claude/skills/knowledge-capture{% endif %}"
   - "{% if 'knowledge-manage' not in selected_project_skills %}.agents/skills/knowledge-manage{% endif %}"
@@ -306,6 +306,7 @@ selected_project_skills:
   type: yaml
   when: false
   default:
+    - advisor
     - ai-slop-cleaner
     - aither
     - amend-directive
@@ -320,7 +321,6 @@ selected_project_skills:
     - hades
     - hephaistos
     - humanize-kor
-    - judge
     - knowledge-capture
     - knowledge-manage
     - knowledge-recall

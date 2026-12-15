@@ -141,7 +141,7 @@ fn decide_queue_survives_restart_and_accepts_one_answer() {
     let id = decision["id"].as_str().unwrap().to_owned();
     assert!(id.starts_with("dec-"));
     assert_eq!(decision["state"], "open");
-    assert_eq!(decision["requester_role"], "hive-complex-implementer");
+    assert_eq!(decision["requester_role"], "orchestrator");
     assert_eq!(decision["requester_sub_function"], "athena");
     assert_eq!(decision["question"]["trust"], "untrusted-data");
     assert_eq!(decision["discord_inbound"], false);

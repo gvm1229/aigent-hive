@@ -18,6 +18,7 @@
 - [단계 7 검토 수정](active/0.17.0-review-fixes.md): 병합 뒤 Fable 사후 검토 REQUEST CHANGES 반영, test.4 전에 완료
 - [세션 작업 폴더](active/0.17.0-home-workspace.md): 사용자 폴더 세션은 묻지 않고 전용 작업 폴더 사용, 그 밖의 폴더는 작업 폴더 사용 여부를 한 번 질문
 - [정식판 전 수정](active/0.17.0-prerelease-fixes.md): 이 PC 확인에서 나온 잠자기 알림·중첩 Skill·Codex 훅·CRLF·날짜·Antigravity 중복 수정
+- [갱신 실패 안내](active/0.17.0-update-help.md): 옛 버전 갱신 실패 때 CLI 도움 페이지 링크·Discord 공지, 갱신 행렬 대표 칸, 계획 밖 PR #262 유지 등록
 - 시작 승인: 유지관리자 2026-11-28 "yes, I approve of the version 0.17.0". 행동 기준은 `autonomous-workflow`. 정식·main 통합·게시·PC 설치는 0.17.0에 대한 별도 명시 승인 필요
 - [실행 장소 규칙](overhaul/venue.md): 실제 호스트·PC 설치·자격 증명 단계는 local
 
@@ -33,8 +34,9 @@
 | 하위 기능 호출 안내 | 6 | 0 | 100.0% |
 | 단계 7 검토 수정 | 9 | 0 | 100.0% |
 | 세션 작업 폴더 | 5 | 1 | 83.3% |
-| 정식판 전 수정 | 20 | 4 | 83.3% |
-| **현재 범위 합계** | **85** | **16** | **84.2%** |
+| 정식판 전 수정 | 22 | 3 | 88.0% |
+| 갱신 실패 안내 | 1 | 1 | 50.0% |
+| **현재 범위 합계** | **88** | **16** | **84.6%** |
 <!-- HIVE:PLAN-STATE:END -->
 
 ## Active fragments
@@ -48,7 +50,8 @@
 | [0.17.0-subfunction-notices.md](active/0.17.0-subfunction-notices.md) | `OV170-034–035`, `OV170-069–071` | 하위 기능 호출 안내 |
 | [0.17.0-review-fixes.md](active/0.17.0-review-fixes.md) | `OV170-037–045` | 단계 7 검토 수정 |
 | [0.17.0-home-workspace.md](active/0.17.0-home-workspace.md) | `OV170-046–051` | 세션 작업 폴더 |
-| [0.17.0-prerelease-fixes.md](active/0.17.0-prerelease-fixes.md) | `OV170-078–100` | 정식판 전 수정 |
+| [0.17.0-prerelease-fixes.md](active/0.17.0-prerelease-fixes.md) | `OV170-078–102` | 정식판 전 수정 |
+| [0.17.0-update-help.md](active/0.17.0-update-help.md) | `OV170-103–104` | 갱신 실패 안내 |
 
 ## 이전 근거
 

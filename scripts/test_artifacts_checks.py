@@ -406,7 +406,7 @@ class ArtifactTests(unittest.TestCase):
             self.assertNotIn(str(self.root), text)
 
     def test_inventory_refusal_preserves_result_without_cleanup_authority(self):
-        run = a.Run("fixture", ["synthetic"], root=self.root, paths=["tests/work/old"])
+        run = a.Run("fixture", ["synthetic"], root=self.root, paths=["tests/work/old"], keep_evidence=True)
         for reason in ("linked descendant refused", "special file refused"):
             with self.subTest(reason=reason), patch.object(run.manager, "inventory", side_effect=a.ArtifactError(reason)):
                 report = run.finish(0)
@@ -421,7 +421,7 @@ class ArtifactTests(unittest.TestCase):
         self.assertEqual("synthetic", (self.root / "tests/work/old/data").read_text(encoding="utf-8"))
 
     def test_inventory_io_failure_is_not_silenced(self):
-        run = a.Run("fixture", ["synthetic"], root=self.root, paths=["tests/work/old"])
+        run = a.Run("fixture", ["synthetic"], root=self.root, paths=["tests/work/old"], keep_evidence=True)
         with patch.object(run.manager, "inventory", side_effect=OSError("disk unavailable")):
             with self.assertRaisesRegex(OSError, "disk unavailable"):
                 run.finish(0)
@@ -461,7 +461,7 @@ class ArtifactTests(unittest.TestCase):
         self.assertEqual("artifact changed since completion review", self.scan()["reason"])
 
     def test_missing_or_changed_attachment_blocks_cleanup(self):
-        run = a.Run("fixture", ["synthetic"], root=self.root)
+        run = a.Run("fixture", ["synthetic"], root=self.root, keep_evidence=True)
         receipt = self.root / "tests/work/old/receipt.json"
         receipt.write_text('{"status":"passed"}', encoding="utf-8")
         attachment = run.archive_json(receipt)
@@ -531,6 +531,39 @@ class ArtifactTests(unittest.TestCase):
         # A fresh explicit review is necessary if a partial deletion changed metadata.
         self.review()
         self.assertEqual("removed", self.manager.cleanup(apply=True)[0]["status"])
+
+    def test_run_defaults_to_work_runs_and_opt_in_writes_results_runs(self):
+        default_run = a.Run("default run", ["synthetic"], root=self.root, paths=["tests/work/old"])
+        source = self.root / "tests/work/old/receipt.json"
+        source.write_text('{"status":"passed"}', encoding="utf-8")
+        default_attachment = default_run.archive_json(source)
+        default_report = default_run.finish(0)
+        self.assertTrue(default_report.startswith("tests/work/runs/"))
+        self.assertTrue((self.root / default_report).is_file())
+        self.assertTrue(default_attachment.relative_to(self.root).as_posix().startswith("tests/work/runs/"))
+        self.assertFalse((self.root / "tests/results/runs").exists())
+        self.assertEqual("review", self.manager.records()[0]["state"])
+
+        tracked_run = a.Run("tracked run", ["synthetic"], root=self.root, paths=["tests/work/old"], keep_evidence=True)
+        tracked_attachment = tracked_run.archive_json(source)
+        tracked_report = tracked_run.finish(0)
+        self.assertTrue(tracked_report.startswith("tests/results/runs/"))
+        self.assertTrue((self.root / tracked_report).is_file())
+        self.assertTrue(tracked_attachment.relative_to(self.root).as_posix().startswith("tests/results/runs/"))
+        tracked_records = [r for r in self.manager.records() if r.get("run") == tracked_run.id]
+        self.assertEqual("completed", tracked_records[0]["state"])
+
+    def test_cli_run_keep_evidence_opt_in(self):
+        code = a.cli(["run", "--root", str(self.root), "--purpose", "default cli", "--command", sys.executable, "-c", "print('OK')"])
+        self.assertEqual(0, code)
+        self.assertEqual(1, len(list((self.root / "tests/work/runs").glob("*.md"))))
+        self.assertFalse((self.root / "tests/results/runs").exists())
+        self.assertFalse((self.root / "tests/results/INDEX.md").exists())
+
+        code = a.cli(["run", "--root", str(self.root), "--purpose", "tracked cli", "--keep-evidence", "--command", sys.executable, "-c", "print('OK')"])
+        self.assertEqual(0, code)
+        self.assertEqual(1, len(list((self.root / "tests/results/runs").glob("*.md"))))
+        self.assertTrue((self.root / "tests/results/INDEX.md").is_file())
 
 
 if __name__ == "__main__":
