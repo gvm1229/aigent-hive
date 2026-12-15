@@ -14,7 +14,7 @@ sources:
   - "repo:crates/hive-cli/src/usage_control.rs#sha256:26f6c1a3fb0b9697d38fba378d490348db69ebe649b9b96f3fc32ccaa2740ad0"
   - "repo:crates/hive-cli/src/usage_control/manual.rs#sha256:4552b763a3ba5ff736e4f9e9ef42d78eb8462ad595e5626bacf238e029d077aa"
   - "repo:crates/hive-cli/src/usage_monitor/sensor.rs#sha256:16030efe5ef70df9040e251fb46f05cd204e7819c42c692721cb5a5782f4cdeb"
-  - "repo:crates/hive-cli/src/user_setup.rs#sha256:3dc4af28282504eae3268f2f2c0fe2315a50b0b4a5e2b6e539ad41bc2c37746d"
+  - "repo:crates/hive-cli/src/user_setup.rs#sha256:c95d25175ab24f99595abafb7fc0481394939faed6bc9e78ac100a8e43a0ae20"
   - "repo:crates/hive-core/src/preferences.rs#sha256:1c698b6dd329c29f407def324b4344e9e59301f62f8156f8ae2443e2f0bc31e9"
   - "repo:docs/decisions/ADR-0010-native-first-usage-sensors.md#sha256:4e753ff25c9c2c604b59b60d27cace205a8e5f7cf377538db6dd6156835f0408"
   - "repo:docs/research/usage-guard-0.13.1.md#sha256:dfe5f7286915bdfb77cf392444bf70ae13fe2a1f54915ff915c73d5d1468937e"

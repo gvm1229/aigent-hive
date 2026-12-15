@@ -161,6 +161,19 @@ fn saved(text: &str) -> Result<BackupLocation, InstallError> {
     Ok(BackupLocation::Custom(path.to_path_buf()))
 }
 
+/// The checks that need no file system: what setup validation and every read apply.
+pub(crate) fn check_saved(text: &str) -> Result<(), String> {
+    saved(text)
+        .map(|_| ())
+        .map_err(|error| error.message().to_owned())
+}
+
+/// Whether two spellings name the same folder (letter case ignored where the file system
+/// ignores it, `/` and `\\` alike, trailing separators ignored).
+pub(crate) fn same_folder(left: &Path, right: &Path) -> bool {
+    same(&strip_verbatim(left), &strip_verbatim(right))
+}
+
 /// An absolute path with a folder name and no `.` or `..` part.
 fn lexical(path: &Path) -> Result<(), &'static str> {
     if !path.is_absolute() {
@@ -229,14 +242,9 @@ pub(crate) fn probe_writable(path: &Path) -> Result<(), String> {
     let folder = open_custom(path, true)
         .map_err(|error| error.message().to_owned())?
         .ok_or_else(|| format!("cannot create the backup folder {}", path.display()))?;
-    let mut nonce = [0_u8; 8];
-    getrandom::fill(&mut nonce).map_err(|error| format!("cannot name a check file: {error}"))?;
     let name = format!(
         ".hive-write-check-{}",
-        nonce
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>()
+        super::nonce().map_err(|error| error.message().to_owned())?
     );
     let expected = b"hive backup folder check\n";
     let outcome = folder

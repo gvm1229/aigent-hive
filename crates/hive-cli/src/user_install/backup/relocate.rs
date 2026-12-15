@@ -193,11 +193,13 @@ fn preview(items: &[Item]) -> Vec<Value> {
     items
         .iter()
         .map(|item| {
-            let listing: String = item
-                .files
-                .iter()
-                .map(|file| format!("{}\0{}\n", portable(&file.path), file.digest))
-                .collect();
+            let listing = item.files.iter().fold(String::new(), |mut listing, file| {
+                listing.push_str(&portable(&file.path));
+                listing.push('\0');
+                listing.push_str(&file.digest);
+                listing.push('\n');
+                listing
+            });
             json!({
                 "name": item.name,
                 "plan": item.plan.as_str(),
@@ -320,6 +322,17 @@ fn relocate(user_root: &Path, confirm: Option<&str>) -> Result<ActionResult, Ins
             target.label()
         ))
     })?;
+    apply(&old, &new, &target, &items)
+}
+
+/// Move every planned backup, one at a time; a failure keeps the old copy of that backup and
+/// of every one after it.
+fn apply(
+    old: &Dir,
+    new: &Dir,
+    target: &BackupLocation,
+    items: &[Item],
+) -> Result<ActionResult, InstallError> {
     let mut result = success(
         "MoveHiveBackups",
         "hive.backups-moved",
@@ -332,9 +345,9 @@ fn relocate(user_root: &Path, confirm: Option<&str>) -> Result<ActionResult, Ins
     {
         let step = (|| {
             if item.plan == Plan::Move {
-                copy(&old, &new, item)?;
+                copy(old, new, item)?;
             }
-            remove_old(&old, item)
+            remove_old(old, item)
         })();
         if let Err(error) = step {
             let done = if moved.is_empty() {

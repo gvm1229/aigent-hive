@@ -67,6 +67,7 @@ const SETUP_OPTIONS: &[&str] = &[
     "--answers",
     "--antigravity-statusline",
     "--apply",
+    "--backup-dir",
     "--capabilities",
     "--claude-browser-deny",
     "--claude-memory-off",
