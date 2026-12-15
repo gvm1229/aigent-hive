@@ -624,43 +624,59 @@ fn finish_result<R: BufRead, W: Write>(
     Ok(with_fresh_start_notice(result, fresh, terminal.language))
 }
 
-/// OV170-072: rename the user roster's old `[gods]` table to `[sub_functions]` and list it in
+/// OV170-072 and OV170-112: rename the user roster's old `[gods]` table to `[sub_functions]`
+/// and old provider key `overnight` to `autonomous_loop`, and list them in
 /// `data.renamed_settings`. A roster that cannot be renamed safely stays readable as it is.
 fn rename_sub_function_settings(
     root: &Path,
     language: InterfaceLanguage,
     result: &mut ActionResult,
 ) {
-    // The update itself already succeeded; a failed rename leaves the readable old table.
-    let entry = match crate::roster::rename_user_roster(root) {
-        Ok(Some(entry)) => entry,
-        Ok(None) => return,
-        Err(reason) => json!({"path": ".hive/roster.toml", "from": "[gods]",
-            "to": "[sub_functions]", "status": "refused", "reason": reason}),
+    // The update itself already succeeded; a failed rename leaves the readable old names.
+    let entries = match crate::roster::rename_user_roster(root) {
+        Ok(entries) if entries.is_empty() => return,
+        Ok(entries) => entries,
+        Err(reason) => vec![json!({"path": ".hive/roster.toml", "from": "[gods]",
+            "to": "[sub_functions]", "status": "refused", "reason": reason})],
     };
-    let renamed = entry["status"] == "renamed";
+    let renamed = entries.iter().any(|entry| entry["status"] == "renamed");
     if renamed {
         result.changed_paths.push(".hive/roster.toml".to_owned());
     }
+    let pairs = entries
+        .iter()
+        .map(|entry| {
+            format!(
+                "{} → {}",
+                entry["from"].as_str().unwrap_or(""),
+                entry["to"].as_str().unwrap_or("")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let reason = entries
+        .first()
+        .and_then(|entry| entry["reason"].as_str())
+        .unwrap_or("");
     let sentence = match (language, renamed) {
         (InterfaceLanguage::Ko, true) => {
-            " ~/.hive/roster.toml의 옛 [gods] 표 이름을 [sub_functions]로 바꿨습니다.".to_owned()
+            format!(" ~/.hive/roster.toml의 옛 이름을 바꿨습니다({pairs}).")
         }
         (InterfaceLanguage::En, true) => {
-            " Renamed the old [gods] table in ~/.hive/roster.toml to [sub_functions].".to_owned()
+            format!(" Renamed old names in ~/.hive/roster.toml ({pairs}).")
         }
-        (InterfaceLanguage::Ko, false) => format!(
-            " ~/.hive/roster.toml은 옛 [gods] 표를 그대로 둡니다(그대로 읽힘): {}",
-            entry["reason"].as_str().unwrap_or("")
-        ),
+        (InterfaceLanguage::Ko, false) => {
+            format!(
+                " ~/.hive/roster.toml은 옛 이름을 그대로 둡니다(그대로 읽힘, {pairs}): {reason}"
+            )
+        }
         (InterfaceLanguage::En, false) => format!(
-            " ~/.hive/roster.toml keeps its old [gods] table, which still reads: {}",
-            entry["reason"].as_str().unwrap_or("")
+            " ~/.hive/roster.toml keeps its old names, which still read ({pairs}): {reason}"
         ),
     };
     result.message.push_str(&sentence);
     let data = result.data.get_or_insert_with(|| json!({}));
-    data["renamed_settings"] = json!([entry]);
+    data["renamed_settings"] = json!(entries);
 }
 
 fn apply_saved(
