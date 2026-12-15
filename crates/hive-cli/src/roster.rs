@@ -136,7 +136,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let root = home.path().canonicalize().unwrap();
         std::fs::create_dir(root.join(".hive")).unwrap();
-        assert!(rename_user_roster(&root).unwrap().is_empty());
+        assert_eq!(rename_user_roster(&root).unwrap(), Vec::<Value>::new());
         let old = "# mine\n[gods]\nhades = 'hive-independent-judge'\n";
         std::fs::write(root.join(USER_ROSTER), old).unwrap();
         let entry = rename_user_roster(&root).unwrap().remove(0);
@@ -156,7 +156,7 @@ mod tests {
             .notices
             .contains(&hive_core::roster::LEGACY_TABLE_NOTICE.to_owned()));
         // A second update has nothing to rename.
-        assert!(rename_user_roster(&root).unwrap().is_empty());
+        assert_eq!(rename_user_roster(&root).unwrap(), Vec::<Value>::new());
         // A form the text rewrite cannot prove is left alone and reported.
         let unsafe_form = "[gods]\nhades = 'x'\n[workspace]\ngods = 'y'\n";
         std::fs::write(root.join(USER_ROSTER), unsafe_form).unwrap();
