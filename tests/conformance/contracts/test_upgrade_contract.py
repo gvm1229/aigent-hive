@@ -831,7 +831,7 @@ class ScopedRememberAfterUpdate(Phase1CliTestCase):
                 self.assertTrue(text.startswith(prefix) and text.endswith(suffix), f"{version} {relative}")
                 block = structure.BLOCK.findall(text.decode("utf-8"))
                 self.assertEqual(len(block), 1, relative)
-                self.assertIn("hive knowledge remember --user-root <user-root> --scope <global|project|both>", block[0])
+                self.assertIn("hive knowledge remember --scope <global|project|both>", block[0])
                 self.assertEqual(structure.unscoped_remember_commands(block[0]), [], relative)
                 self.assertEqual(len(text), len(prefix) + len(start) + len(block[0].encode("utf-8")) + len(end)
                                  + len(suffix), f"{version} {relative}")

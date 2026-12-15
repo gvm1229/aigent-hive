@@ -52,7 +52,7 @@ activation logic in shell or host instructions.
    Verify with `hive project sync --target <project> --check` and `hive doctor`.
 4. Stop and ask the user at every approval point: the `hive update` confirmation,
    `--approve-protected <digest>`, every `--confirm <digest>` preview, the browser and status-line
-   settings, a session workspace folder answer, a raised `[hive] range`, and every commit.
+   settings, a session workspace folder answer, and a raised `[hive] range`.
    Never supply an approval yourself.
 
 ## Boundaries

@@ -14,7 +14,7 @@ use super::optimize::{compute, PLAN_OPTIONS};
 use super::optimize_rehome::{Place, Rehome};
 use super::{
     optional, parse_options, read_json_bounded, required, sha256_digest, success, KnowledgeResult,
-    Path, PathBuf, RagStore, WikiError,
+    Path, RagStore, WikiError,
 };
 use hive_wiki::optimize::Grade;
 use hive_wiki::rag::{claim_digest, is_retired, CanonicalClaim, ClaimDeprecation};
@@ -970,7 +970,7 @@ pub(super) fn adopt(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
                 .to_owned(),
         ));
     }
-    let user_root = PathBuf::from(required(&options, "--user-root")?);
+    let user_root = super::resolve_user_root_option(&options)?;
     let draft_id = required(&options, "--draft")?;
     checked_id(draft_id, "--draft")?;
     let path = user_root
@@ -1176,7 +1176,7 @@ fn restore_rehome(
 /// second look is not anchored on the first one's conclusions. Reads only.
 pub(super) fn recheck(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
     let options = parse_options(arguments, &["--user-root", "--draft"])?;
-    let user_root = PathBuf::from(required(&options, "--user-root")?);
+    let user_root = super::resolve_user_root_option(&options)?;
     let draft_id = required(&options, "--draft")?;
     checked_id(draft_id, "--draft")?;
     let path = user_root
@@ -1267,7 +1267,7 @@ pub(super) fn restore(arguments: &[String]) -> Result<KnowledgeResult, WikiError
             "optimize restore requires --confirm-optimize-restore yes".to_owned(),
         ));
     }
-    let user_root = PathBuf::from(required(&options, "--user-root")?);
+    let user_root = super::resolve_user_root_option(&options)?;
     let operation = required(&options, "--operation")?;
     checked_id(operation, "--operation")?;
     let record_path = user_root

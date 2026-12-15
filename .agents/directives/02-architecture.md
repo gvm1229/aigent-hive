@@ -4,17 +4,15 @@ Product behavior: [rules](references/product-rules.md).
 
 ## Artifact boundary
 
-Keep source (code/tests/directives/docs), release bundles (reproducible binaries/versioned
-projections), and installed harnesses (generated files in independent consumer projects) separate.
-No consumer state in source, source directives in releases, or user data in releases/plugin caches.
-`harness/` alone owns consumer templates/Skills; host files are thin projections.
+Keep source, releases and consumer harnesses separate (`AGENTS.md` boundaries): no consumer
+state in source, source directives in releases, or user data in releases/plugin caches; host
+files are thin projections of `harness/`.
 Project setup stays manual forever: no automatic path may create, restore, prompt for, or suggest
 `.hive/` where it is absent. Automatic project refresh applies only where `.hive/` already exists.
 
 ## Runtime and orchestration
 
-- Use subscription-authenticated hosts and official provider CLI extensions only. No provider APIs,
-  credential requests or model/subagent process launch.
+- Official host extensions only. No provider APIs, credential requests or model/subagent process launch.
 - No provider CLI key injection/screenshots, including tmux/psmux send-keys/capture-pane or cmux.
   Claude stays interactive; no headless Claude.
 - The active vector plan permits a separately consented, non-generative local embedding indexer,
@@ -67,10 +65,10 @@ Project setup stays manual forever: no automatic path may create, restore, promp
 
 ## Canonical data
 
-- Markdown owns knowledge, roles, plans, run status, and evidence.
-- Tracked typed YAML/TOML owns setup, approval, and suppression authority.
-- SQLite is disposable, rebuilt without models/network; facts cannot live there alone.
-  Canonical FTS follows this rule. Optional derived vectors may use the approved local embedding
-  indexer; its absence must not affect FTS or canonical knowledge.
+- Markdown owns knowledge, roles, plans, run status, and evidence; tracked YAML/TOML owns setup,
+  approval, and suppression authority.
+- SQLite and canonical FTS are disposable, rebuilt without models/network (facts cannot live there
+  alone). Optional derived vectors use the approved local embedding indexer; its absence never
+  affects FTS or canonical knowledge.
 - Exact bilingual source fact pairs: `docs/facts/en/` and `docs/facts/ko/`.
 - Never use OMX Wiki or consumer `.hive/knowledge/` as source knowledge.

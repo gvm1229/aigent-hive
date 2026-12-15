@@ -36,10 +36,6 @@
     },
     {
       "path": "AGENTS.md",
-      "text": "when authoring or revising a plan."
-    },
-    {
-      "path": "AGENTS.md",
       "text": "are explicitly authorized nonshipping source-project Skills; no separate tracked Skill inventory beyond these exceptions."
     },
     {
@@ -88,10 +84,6 @@
     },
     {
       "path": ".agents/directives/01-behavior.md",
-      "text": "All todos/until completion/continue: finish owned inspection, fixes, tests, commits, authorized pushes,"
-    },
-    {
-      "path": ".agents/directives/01-behavior.md",
       "text": "Recover and continue independent authorized work, including around excluded protected actions."
     },
     {
@@ -101,6 +93,10 @@
     {
       "path": ".agents/directives/01-behavior.md",
       "text": "`03` distinguishes unrelated checks, `04` owns material handoff. Stable authority is version-specific."
+    },
+    {
+      "path": ".agents/directives/02-architecture.md",
+      "text": "- The active vector plan permits a separately consented, non-generative local embedding indexer,"
     },
     {
       "path": ".agents/directives/02-architecture.md",
@@ -116,15 +112,19 @@
     },
     {
       "path": ".agents/directives/02-architecture.md",
+      "text": "- Reuse a consumer workflow in source only after scope, consent, safety, and conformance review."
+    },
+    {
+      "path": ".agents/directives/02-architecture.md",
       "text": "- Load only relevant approved Skills; none unrelated for simple questions."
     },
     {
       "path": ".agents/directives/02-architecture.md",
-      "text": "- Tracked typed YAML/TOML owns setup, approval, and suppression authority."
+      "text": "approval, and suppression authority."
     },
     {
       "path": ".agents/directives/02-architecture.md",
-      "text": "Canonical FTS follows this rule. Optional derived vectors may use the approved local embedding"
+      "text": "alone). Optional derived vectors use the approved local embedding indexer; its absence never"
     },
     {
       "path": ".agents/directives/03-workflow.md",
@@ -139,12 +139,24 @@
       "text": "--force-with-lease, never plain --force, when authorized. Do not rewrite old commits just to apply"
     },
     {
-      "path": ".agents/directives/04-documentation-state.md",
-      "text": "At closure reconcile request, criteria, worktree, evidence and authorized remote actions. Record"
+      "path": ".agents/directives/03-workflow.md",
+      "text": "`develop` without asking (unless explicitly forbidden); `develop` merge and merged-branch deletion"
+    },
+    {
+      "path": ".agents/directives/03-workflow.md",
+      "text": "follow review/confirmation; `main` merge and stable publication require explicit approval"
+    },
+    {
+      "path": ".agents/directives/03-workflow.md",
+      "text": "(`gate/release-approval`). Report failures with completed steps."
     },
     {
       "path": ".agents/directives/05-security-safety.md",
       "text": "- Project-local host configuration remains foreign-owned by default. The only exception is an exact Hive-namespaced data-integrity hook projection when the host-native hook surface is supported, no explicit external compatibility owner is active, the user has approved the displayed events/capabilities/paths/digest, and the ownership manifest authorizes a non-clobbering structured merge."
+    },
+    {
+      "path": ".agents/directives/05-security-safety.md",
+      "text": "- If external orchestration appears, Hive fallback hooks stay inert until a consented reconfigure removes only Hive-owned entries."
     },
     {
       "path": ".agents/directives/06-session-coordination.md",
@@ -160,7 +172,15 @@
     },
     {
       "path": ".agents/directives/07-installed-usage-guard.md",
+      "text": "- Exit 3, limited, unknown or reset blocks dispatch. Allow exact controls, consented fallback,"
+    },
+    {
+      "path": ".agents/directives/07-installed-usage-guard.md",
       "text": "Evaluation grants no dispatch or policy-change authority; retain v1 safeguards."
+    },
+    {
+      "path": ".agents/directives/07-installed-usage-guard.md",
+      "text": "- Native sensor first; CodexBar requires separate failure-fallback consent. No credentials,"
     },
     {
       "path": ".agents/directives/07-installed-usage-guard.md",
@@ -176,7 +196,7 @@
     },
     {
       "path": ".agents/directives/references/agent-delegation.md",
-      "text": "- Review as codebase owner beyond diffs: product purpose and architecture are the advisor's call. It may propose large edits/restructuring toward the goal and concrete tasks for the orchestrator to delegate (e.g. to Codex). The orchestrator records proposals in review evidence and routes accepted ones to the owning plan or a new stage item; never silently drop them. Advisor stays read-only; executors edit. AGENTS always-on boundaries, 05 safety, no provider API calls, plan ownership and version-specific stable/publication approvals remain unchanged."
+      "text": "- Review as codebase owner beyond diffs: product purpose and architecture are the advisor's call. It may propose large edits/restructuring toward the goal and concrete tasks for the orchestrator to delegate (to a worker session). The orchestrator records proposals in review evidence and routes accepted ones to the owning plan or a new stage item; never silently drop them. Advisor stays read-only; executors edit. AGENTS always-on boundaries, 05 safety, no provider API calls, plan ownership and version-specific stable/publication approvals remain unchanged."
     },
     {
       "path": ".agents/directives/references/agent-delegation.md",
@@ -189,6 +209,10 @@
     {
       "path": ".agents/directives/references/agent-delegation.md",
       "text": "- Overhaul-scoped approval and stage-review rules ended on 2026-12-11; the [development workflow](development-workflow.md) replaces them. Do not revive those approvals from [the overhaul plan](../../../docs/plans/overhaul/README.md#브랜치-규칙)."
+    },
+    {
+      "path": ".agents/directives/references/ci-and-candidates.md",
+      "text": "consent, execution, or closure require affected behavioral and packaging checks even when all"
     },
     {
       "path": ".agents/directives/references/ci-and-candidates.md",
@@ -216,11 +240,27 @@
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
+      "text": "- Completion chain: `commit -> origin push -> develop PR` is pre-authorized without asking"
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
+      "text": "review/confirmation, and `main` merge/stable publication require `gate/release-approval`."
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
+      "text": "- Agents never accept a permission prompt or a trust prompt. Stop at the prompt and give the user"
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
       "text": "- No standing pre-approval exists for the subscriber notice. Show its draft together with the"
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
       "text": "stable-go question; the stable go under `gate/release-approval` covers the notice."
+    },
+    {
+      "path": ".agents/directives/references/documentation-verification.md",
+      "text": "Do not use this tier for shipped Skills/directives affecting execution, consent, routing or closure;"
     },
     {
       "path": ".agents/directives/references/documentation-verification.md",
@@ -233,6 +273,10 @@
     {
       "path": ".agents/directives/references/follow-up-instructions.md",
       "text": "two requirements and ask which to keep. Even an obvious contradiction requires this question;"
+    },
+    {
+      "path": ".agents/directives/references/follow-up-instructions.md",
+      "text": "do not silently choose the newer instruction or infer permission from it."
     },
     {
       "path": ".agents/directives/references/follow-up-instructions.md",
@@ -249,6 +293,10 @@
     {
       "path": ".agents/directives/references/git-branches.md",
       "text": "Use `release/staging` only with explicit user approval and a release-plan need. Require PRs,"
+    },
+    {
+      "path": ".agents/directives/references/git-branches.md",
+      "text": "open a PR to `develop` without asking (unless explicitly forbidden); merge to `develop` after"
     },
     {
       "path": ".agents/directives/references/git-branches.md",
@@ -273,14 +321,6 @@
     {
       "path": ".agents/directives/references/git-worktrees.md",
       "text": "- A temporary worktree or clean-context clone isolates an authorized branch, protected-target PR or exact-ref qualification; it does not replace ordinary commit splitting or grant branch authority."
-    },
-    {
-      "path": ".agents/directives/references/knowledge-and-preservation.md",
-      "text": "`deprecate` decision with `hive knowledge optimize apply` and adopts it after approval; never edit claim files directly or record a tombstone. A"
-    },
-    {
-      "path": ".agents/directives/references/knowledge-and-preservation.md",
-      "text": "- Never capture credentials, unauthorized confidential content, private paths, ephemeral state,"
     },
     {
       "path": ".agents/directives/references/knowledge-and-preservation.md",
@@ -320,6 +360,10 @@
     },
     {
       "path": ".agents/directives/references/release-notes.md",
+      "text": "- Keep material compatibility, cost, consent, and support limits in plain language near"
+    },
+    {
+      "path": ".agents/directives/references/release-notes.md",
       "text": "- Before delivery, ask whether a person unfamiliar with Hive's design understands why to update"
     },
     {
@@ -356,11 +400,11 @@
     },
     {
       "path": ".agents/directives/references/rule-writing.md",
-      "text": "- Precedence and ask/approval boundaries are behavior rules: shipped guidance keeps them in the"
+      "text": "\"permission\"."
     },
     {
-      "path": ".agents/directives/references/run-closure.md",
-      "text": "1. Reconcile the request, owning checklist, worktree, evidence, and authorized remote actions."
+      "path": ".agents/directives/references/rule-writing.md",
+      "text": "- Precedence and ask/approval boundaries are behavior rules: shipped guidance keeps them in the"
     },
     {
       "path": ".agents/directives/references/run-closure.md",
@@ -525,6 +569,10 @@
     {
       "path": ".agents/skills/update-summary/SKILL.md",
       "text": "treat a wording change as release/delivery authority."
+    },
+    {
+      "path": ".agents/skills/update-summary/SKILL.md",
+      "text": "- Use specific scenarios to sell verified benefits. Avoid unsupported speed, completeness, reliability, or effortless-setup claims; keep material consent, storage, waiting-time, and compatibility limits clear."
     }
   ]
 }

@@ -7,7 +7,7 @@
 //! write gate (`hive knowledge remember`), so rule conflicts and one-time instructions are caught
 //! as for any other fact. Cleaning the original files stays the user's decision.
 
-use super::{parse_options, required, success, KnowledgeResult, PathBuf, WikiError};
+use super::{parse_options, success, KnowledgeResult, WikiError};
 use serde_json::json;
 
 /// Claude Code keeps one `memory/` folder per project here, relative to the user root.
@@ -32,7 +32,7 @@ pub(super) fn run(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
         ));
     }
     let options = parse_options(&arguments[1..], &["--user-root"])?;
-    let user_root = PathBuf::from(required(&options, "--user-root")?);
+    let user_root = super::resolve_user_root_option(&options)?;
     let (files, truncated) = claude_memory_files(&user_root);
     let digest = hive_core::sha256_digest(
         serde_json::to_string(&files)
