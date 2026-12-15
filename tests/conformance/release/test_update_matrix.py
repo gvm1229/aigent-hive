@@ -77,8 +77,10 @@ class VersionPlan(unittest.TestCase):
         self.assertEqual(groups["0.13.1"], "C")
         self.assertEqual(groups["0.14.0"], "D")
         self.assertEqual(matrix.bundle("0.17.0-test.13"), "T")
-        for group, version in matrix.REPRESENTATIVES.items():
-            self.assertEqual(matrix.bundle(version), group)
+        # Maintainer decision 2026-12-15: B, two C parents (unproved and proved) and D; A is left
+        # to the rescue guidance.
+        self.assertEqual(matrix.REPRESENTATIVES, ("0.10.1", "0.11.0", "0.13.1", "0.16.1"))
+        self.assertEqual([matrix.bundle(v) for v in matrix.REPRESENTATIVES], ["B", "C", "C", "D"])
 
     def test_design_blocks_are_limited_to_bundle_a_and_bundle_d_progress(self):
         self.assertIsNotNone(matrix.expected_old_update_block("0.9.4", "clean"))
@@ -103,13 +105,22 @@ class VersionPlan(unittest.TestCase):
             jobs = matrix.jobs(scope, "public-test", versions, previous)
             return len(jobs), sum(job["runs"] for job in jobs), {job["os"] for job in jobs}
 
-        self.assertEqual(plan("pr"), (5, 11, {"linux"}))
-        self.assertEqual(plan("nightly"), (25 + 4 + 4, 33 * 14, {"linux", "windows", "macos"}))
+        self.assertEqual(plan("pr"), (4, 11, {"linux"}))
+        self.assertEqual(plan("nightly"), (12, 12 * 14, {"linux", "windows", "macos"}))
         jobs, runs, _ = plan("test-release", "0.17.0-test.13")
-        self.assertEqual((jobs, runs), (36, 33 * 14 + 3 * 5))
-        self.assertEqual(plan("stable-full"), (75, 75 * 14, {"linux", "windows", "macos"}))
+        self.assertEqual((jobs, runs), (15, 12 * 14 + 3 * 5))
+        self.assertEqual(plan("stable-full"), (12, 12 * 14, {"linux", "windows", "macos"}))
         with self.assertRaises(SystemExit):
             matrix.jobs("test-release", "public-test", versions)
+
+    def test_explicit_version_list_still_runs_any_old_stable(self):
+        versions = matrix.load_fallback()
+        jobs = matrix.jobs("stable-full", "public-test", ["0.9.4", "0.12.0"], explicit=True)
+        self.assertEqual(sorted({job["version"] for job in jobs}), ["0.12.0", "0.9.4"])
+        self.assertEqual(len(jobs), 6)
+        self.assertEqual(matrix.jobs("stable-full", "public-test", ["0.9.4"]), [])
+        self.assertTrue(matrix.runs_for("nightly", "windows", "0.12.0", "public-test"))
+        self.assertIn("0.12.0", versions)
 
     def test_full_job_covers_every_path_install_and_stale_state(self):
         runs = matrix.full_runs("public-test", "0.15.2")
