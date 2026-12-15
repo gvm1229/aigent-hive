@@ -95,6 +95,25 @@ class StaticUpgradeContract(unittest.TestCase):
             problems = check.check(Path(directory))
         self.assertTrue(any("ProgressStore" in problem for problem in problems), problems)
 
+    def test_update_first_check_rejects_saved_host_reads_before_the_install(self) -> None:
+        # OV170-103 A1: a broken saved record never stops the new program from being installed.
+        check = load_script("check-update-first.py")
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / check.SOURCE
+            target.parent.mkdir(parents=True)
+            text = (ROOT / check.SOURCE).read_text(encoding="utf-8")
+            tampered = text.replace(
+                "    write_prompt(output, context.language, &owner, &target)?;",
+                "    let _hosts = refresher.authenticated_hosts(context.user_root)?;\n"
+                "    write_prompt(output, context.language, &owner, &target)?;",
+                1,
+            )
+            self.assertNotEqual(tampered, text)
+            target.write_text(tampered, encoding="utf-8")
+            problems = check.check(Path(directory))
+        self.assertTrue(any("authenticated_hosts" in problem for problem in problems), problems)
+        self.assertEqual(check.check(ROOT), [])
+
     def test_every_hive_created_path_type_declares_a_cleanup_rule(self) -> None:
         check = load_script("check-state-registry.py")
         self.assertEqual(check.missing_cleanup(ROOT), [])

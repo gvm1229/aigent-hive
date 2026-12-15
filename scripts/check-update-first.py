@@ -4,12 +4,14 @@
 The installed (old) program only downloads the newest program, swaps it in and hands off.
 Before that point local state must never stop the update, because the program that can
 repair the state is the one not yet downloaded. This check reads the part of
-`update_activation::run` before the first `update_flow_with_projection_channel(` call, plus
-the local helpers it calls, and fails when:
+`update_activation::run` before the first `update_flow_with_projection_channel(` call, the
+part of that flow before `installer.install(` (OV170-103 A1, without the "already current"
+branch that installs nothing), plus the local helpers they call, and fails when:
 
 1. it references a `crate::` path that the allow-list below does not name, or
 2. it or one of its helpers uses a state reader that validates (forbidden list), or
-3. a helper whose failure must not block returns a `Result` again.
+3. a helper whose failure must not block returns a `Result` again, or
+4. the flow reads the saved user hosts or refreshes them before the install.
 
 Allowed paths are listed with the reason they are safe.
 """
@@ -25,6 +27,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = Path("crates/hive-cli/src/update_activation.rs")
 HANDOFF = "update_flow_with_projection_channel("
+FLOW = "update_flow_with_projection_channel"
+INSTALL = "installer.install("
+# The branch for a program that is already current installs nothing; its reads run in the
+# program that will keep running, so they are outside the pre-install region.
+CURRENT_BRANCH = "if target <= *owner.package_version()"
+# Saved-state calls the flow may make only after the install (OV170-103 A1).
+FLOW_FORBIDDEN = (
+    "authenticated_hosts",
+    "refresh_and_validate",
+    "bootstrap_and_validate",
+    "select_bootstrap_hosts",
+)
+FLOW_HELPERS = ("write_prompt", "projection_scope_message")
 
 ALLOWED_CRATE_PATHS = {
     "crate::user_install::resolve_user_root_path": "finds the user root folder; reads no state",
@@ -59,6 +74,26 @@ def function(text: str, name: str) -> tuple[str, str]:
     raise ValueError(f"function {name} has no end")
 
 
+def without_block(text: str, start: str) -> str:
+    """`text` without the `start { ... }` block, when it has one."""
+    index = text.find(start)
+    if index < 0:
+        return text
+    depth = 0
+    for position in range(text.index("{", index), len(text)):
+        depth += {"{": 1, "}": -1}.get(text[position], 0)
+        if depth == 0:
+            return text[:index] + text[position + 1:]
+    raise ValueError(f"{start} has no end")
+
+
+def pre_install(text: str) -> tuple[str, list[str]]:
+    _, flow = function(text, FLOW)
+    if INSTALL not in flow:
+        return "", [f"{FLOW} no longer calls {INSTALL}"]
+    return without_block(flow.split(INSTALL, 1)[0], CURRENT_BRANCH), []
+
+
 def check(root: Path) -> list[str]:
     text = (root / SOURCE).read_text(encoding="utf-8")
     _, run = function(text, "run")
@@ -70,6 +105,16 @@ def check(root: Path) -> list[str]:
         if path not in ALLOWED_CRATE_PATHS:
             problems.append(f"pre-handoff code references {path}, which is not on the allow-list")
     bodies = {"run (before handoff)": region}
+    flow, missing = pre_install(text)
+    problems.extend(missing)
+    for path in sorted(set(re.findall(r"crate::[A-Za-z0-9_:]+", flow))):
+        problems.append(f"pre-install flow references {path}, which is not on the allow-list")
+    for token in FLOW_FORBIDDEN:
+        if re.search(r"\b" + token + r"\s*\(", flow):
+            problems.append(f"{FLOW} calls {token} before the install")
+    bodies[f"{FLOW} (before install)"] = flow
+    for helper in FLOW_HELPERS:
+        bodies[helper] = function(text, helper)[1]
     for helper in HELPERS:
         signature, body = function(text, helper)
         bodies[helper] = body
