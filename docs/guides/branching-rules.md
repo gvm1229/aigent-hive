@@ -39,7 +39,7 @@ git push -u origin develop
 
 ## 일반 작업
 
-- 일반 변경은 작업마다 최신 `develop`에서 만든 작업 branch에서 수행, Pull Request로 한 번에 하나씩 `develop`에 병합. 세션 역할·병렬 작업: [개발 작업 방식](../../.agents/directives/references/development-workflow.md)
+- 일반 변경은 작업마다 최신 `develop`에서 만든 작업 branch에서 수행하고, 작업이 완료되면 항상 원격(`origin`)에 푸시한 뒤 Pull Request로 한 번에 하나씩 `develop`에 병합. 세션 역할·병렬 작업: [개발 작업 방식](../../.agents/directives/references/development-workflow.md)
 - 검증된 fast-forward direct push는 계속 허용
 - `develop`의 Pull Request·필수 상태 검사 강제 없음
 - 모든 변경 branch는 먼저 `develop`으로 병합
