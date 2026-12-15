@@ -125,6 +125,19 @@ pub(crate) struct UsageObservationWarning<'a> {
     pub(crate) interface_language: &'a str,
 }
 
+/// `YYYY-MM-DD HH:MM:SS UTC`, the plain text next to a Discord `<t:N:F>` timestamp.
+pub(crate) fn utc_time(at: u64) -> String {
+    let days = i64::try_from(at / 86_400).unwrap_or(0);
+    let rest = at % 86_400;
+    format!(
+        "{} {:02}:{:02}:{:02} UTC",
+        hive_core::workspace::civil_date(days),
+        rest / 3600,
+        rest % 3600 / 60,
+        rest % 60
+    )
+}
+
 /// Localized label of one usage window value.
 pub(crate) fn window_display(window: &str, korean: bool) -> &'static str {
     match (window, korean) {

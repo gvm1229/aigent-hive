@@ -291,18 +291,6 @@ fn stop_status(notice: &Notice, korean: bool) -> String {
     }
 }
 
-fn utc_time(at: u64) -> String {
-    let days = i64::try_from(at / 86_400).unwrap_or(0);
-    let rest = at % 86_400;
-    format!(
-        "{} {:02}:{:02}:{:02} UTC",
-        hive_core::workspace::civil_date(days),
-        rest / 3600,
-        rest % 3600 / 60,
-        rest % 60
-    )
-}
-
 fn percent(value: f64) -> String {
     let text = format!("{value:.1}");
     text.strip_suffix(".0").map_or(text.clone(), str::to_owned)
@@ -350,7 +338,7 @@ pub(super) fn content(notice: &Notice, korean: bool) -> String {
         format!(
             "<t:{}:F> ({})",
             notice.detected_at,
-            utc_time(notice.detected_at)
+            crate::discord::utc_time(notice.detected_at)
         )
     } else if korean {
         "확인 중".to_owned()
@@ -527,7 +515,7 @@ pub(super) fn session_line(notice: &UndeliveredNotice, korean: bool) -> (String,
     } else {
         headline(&notice.reason, notice.stop_confirmed, korean, host)
     };
-    let when = utc_time(notice.detected_at);
+    let when = crate::discord::utc_time(notice.detected_at);
     let text = match (notice.outcome.as_str(), korean) {
         (NOT_CONFIGURED, true) => format!("Aigent Hive 사용량 보호 · {when} {what} Discord 사용량 알림이 설정되지 않아 이 알림을 보내지 못함(창은 더 이상 띄우지 않음). 연결: `hive setup --scope user --section notifications`, 기록: `hive usage monitor status --user-root <user-root>`"),
         (NOT_CONFIGURED, false) => format!("Aigent Hive usage guard · {when} {what} Discord usage notices are not set up, so this notice was not delivered (Hive no longer opens a window). Connect: `hive setup --scope user --section notifications`; record: `hive usage monitor status --user-root <user-root>`"),

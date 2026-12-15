@@ -14,7 +14,7 @@ use crate::run::{parse_options, read_explicit_file, required, FileSnapshot, Pinn
 use hive_core::overnight::{
     cancel_proof, morning_report, recover, usage_blocked_hosts, usage_resume,
     usage_resume_not_before, DecisionPoint, LoopBudget, LoopEvent, LoopGoal, LoopInput, LoopRun,
-    LoopStatus, Scorecard, StopReason, UsageReading, UsageResume, CANCEL_RECEIPT,
+    LoopStatus, Scorecard, StopReason, UsagePause, UsageReading, UsageResume, CANCEL_RECEIPT,
     OVERNIGHT_SCHEMA_VERSION, WORKER_RECEIPT,
 };
 use hive_core::roster::Roster;
@@ -558,10 +558,20 @@ fn record(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, Stri
         &snapshot,
     )?;
     let report = report(target, &run, &input, remaining)?;
+    // OV170-111: one Discord notice when the loop pauses at the usage floor.
+    let discord = match (&stopped, &run.usage_pause) {
+        (Some(StopReason::UsageFloor { .. }), Some(pause)) => {
+            let pause = pause.clone();
+            loop_notice(target, options, |korean| {
+                pause_notice_text(loop_id, &pause, korean)
+            })
+        }
+        _ => Value::Null,
+    };
     Ok(
         json!({"schema_version":1,"action":"OvernightLoop","status":"success","exit_code":0,
         "code":"hive.loop-recorded","message":"event recorded",
-        "data":{"loop":run,"stopped":stopped,"usage":usage,"report":report}}),
+        "data":{"loop":run,"stopped":stopped,"usage":usage,"discord":discord,"report":report}}),
     )
 }
 
@@ -626,7 +636,9 @@ fn usage_reset_resume(target: &PinnedTarget, options: &[(&str, &str)]) -> Result
         &snapshot,
     )?;
     let report = report(target, &run, &input, None)?;
-    let notice = resume_notice(target, options, loop_id);
+    let notice = loop_notice(target, options, |korean| {
+        resume_notice_text(loop_id, korean)
+    });
     Ok(
         json!({"schema_version":1,"action":"OvernightLoop","status":"success","exit_code":0,
         "code":"hive.loop-usage-resumed",
@@ -636,7 +648,12 @@ fn usage_reset_resume(target: &PinnedTarget, options: &[(&str, &str)]) -> Result
 }
 
 /// One Discord notice on the saved `loop` route; unconfigured means recorded, not sent.
-fn resume_notice(target: &PinnedTarget, options: &[(&str, &str)], loop_id: &str) -> Value {
+/// The shared sender puts the separator line in front of every message.
+fn loop_notice(
+    target: &PinnedTarget,
+    options: &[(&str, &str)],
+    text: impl FnOnce(bool) -> String,
+) -> Value {
     let user_root = option(options, "--user-root")
         .map(PathBuf::from)
         .or_else(|| crate::user_install::resolve_user_root_path().ok());
@@ -646,10 +663,47 @@ fn resume_notice(target: &PinnedTarget, options: &[(&str, &str)], loop_id: &str)
         return json!({"outcome":"discord-config-unavailable"});
     };
     let (enabled, channel) = config.discord_route(crate::discord::DiscordCategory::Loop);
-    let text = format!(
-        "▶️ Autonomous loop `{loop_id}` resumed: usage recovered after the reset. / 자율 루프 `{loop_id}` 재개: 사용량이 초기화되어 다시 실행합니다."
-    );
+    let text = text(config.interface_language == "ko");
     json!({"outcome": send_notice(enabled, channel, &text).as_str()})
+}
+
+/// The usage-floor pause notice (OV170-111). A known resume time is the large heading, in
+/// the reader's own time zone (`<t:N:F>`) with the UTC text beside it.
+fn pause_notice_text(loop_id: &str, pause: &UsagePause, korean: bool) -> String {
+    let manual = pause
+        .blocked_hosts
+        .iter()
+        .any(|host| host == hive_core::overnight::UNMEASURED_HOST);
+    let mut lines = vec![if korean {
+        format!("⏸️ **자율 루프 `{loop_id}` 일시 정지: 남은 사용량이 설정한 하한에 닿음**")
+    } else {
+        format!("⏸️ **Autonomous loop `{loop_id}` paused: remaining usage reached the floor**")
+    }];
+    if let Some(at) = pause.resume_not_before {
+        lines.push(if korean {
+            "사용량 초기화 예정 시각".to_owned()
+        } else {
+            "Usage resets at".to_owned()
+        });
+        lines.push(format!("# ⏰ <t:{at}:F>"));
+        lines.push(format!("({})", crate::discord::utc_time(at)));
+    }
+    lines.push(match (manual, korean) {
+        (false, true) => "초기화 뒤 새로 잰 사용량이 넉넉하면 공식 `/loop`·예약 작업이 자동으로 재개하고 다시 알려 드립니다.".to_owned(),
+        (false, false) => "After the reset, once fresh readings have room, the official `/loop` or scheduled task resumes it and you get another notice.".to_owned(),
+        (true, true) => "멈춘 한도를 Hive가 재지 못해 자동 재개하지 않습니다. 사용량이 회복되면 AI 에이전트 세션에서 직접 재개해 주세요.".to_owned(),
+        (true, false) => "Hive cannot measure the limit that stopped it, so it will not resume by itself. Once usage recovers, resume it in the AI agent session.".to_owned(),
+    });
+    lines.join("\n")
+}
+
+/// The resume notice: the reset arrived and the loop runs again (OV170-111).
+fn resume_notice_text(loop_id: &str, korean: bool) -> String {
+    if korean {
+        format!("🎉 **자율 루프 `{loop_id}` 재개**\n사용량이 초기화되어 다시 실행합니다.")
+    } else {
+        format!("🎉 **Autonomous loop `{loop_id}` resumed**\nUsage reset, so the loop runs again.")
+    }
 }
 
 #[cfg(not(test))]
@@ -1100,6 +1154,41 @@ mod review_fix_tests {
     }
 
     #[test]
+    fn usage_notices_head_a_known_reset_time_and_celebrate_the_resume() {
+        use hive_core::overnight::{UsagePause, UNMEASURED_HOST};
+        let timed = UsagePause {
+            paused_at: 10,
+            resume_not_before: Some(1_765_000_000),
+            blocked_hosts: vec!["codex".into()],
+        };
+        for korean in [true, false] {
+            let text = pause_notice_text("site", &timed, korean);
+            assert!(text.contains("`site`"), "{text}");
+            assert!(
+                text.lines().any(|line| line == "# ⏰ <t:1765000000:F>"),
+                "{text}"
+            );
+            assert!(text.contains("(2025-12-06 05:46:40 UTC)"), "{text}");
+            assert!(!text.contains(crate::discord::MESSAGE_SEPARATOR));
+            let resumed = resume_notice_text("site", korean);
+            assert!(resumed.starts_with("🎉 **"), "{resumed}");
+        }
+        // Without a reset time the notice keeps the plain form: no heading line.
+        let untimed = UsagePause {
+            paused_at: 10,
+            resume_not_before: None,
+            blocked_hosts: vec![UNMEASURED_HOST.into()],
+        };
+        let text = pause_notice_text("site", &untimed, true);
+        assert!(!text.lines().any(|line| line.starts_with('#')), "{text}");
+        assert!(text.contains("직접 재개"), "{text}");
+        assert!(pause_notice_text("site", &untimed, false).contains("will not resume by itself"));
+        // The shared sender adds exactly one separator line in front.
+        let sent = crate::discord::separated(&pause_notice_text("site", &timed, false));
+        assert!(sent.starts_with(&format!("{}\n⏸️", crate::discord::MESSAGE_SEPARATOR)));
+    }
+
+    #[test]
     fn usage_floor_pause_resumes_through_the_cli_only_when_ready() {
         let user = tempfile::tempdir().unwrap();
         let state = user.path().join(".hive/runtime/usage-monitor");
@@ -1129,6 +1218,8 @@ mod review_fix_tests {
             ])
             .unwrap();
         assert_eq!(judged["data"]["stopped"]["reason"], "usage-floor");
+        // OV170-111: the pause sends one loop notice (recorded, never a network call in tests).
+        assert!(judged["data"]["discord"]["outcome"].is_string());
         // OV170-008: the pause waits until a reading after it is healthy, weekly included.
         let status = project
             .run(&["status", "--loop", "site", "--user-root", user_root])
