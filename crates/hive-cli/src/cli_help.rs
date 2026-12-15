@@ -479,7 +479,7 @@ pub(crate) const COMMANDS: &[Command] = &[
     command("check-target", Group::Start, "프로젝트 폴더 사용 가능 여부 확인", "Check a project folder",
         &[], &[], &["hive check-target ."]),
     command("project", Group::Setup, "프로젝트 Hive 지침 갱신", "Upgrade a project's Hive harness",
-        &["upgrade", "sync", "registry"], PROJECT_OPTIONS,
+        &["upgrade", "sync", "registry", "register", "list"], PROJECT_OPTIONS,
         &["hive project upgrade --target . --scan",
           "hive project sync --target .",
           "hive project sync --target . --check",
