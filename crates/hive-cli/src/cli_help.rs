@@ -174,6 +174,7 @@ const KNOWLEDGE_OPTIONS: &[&str] = &[
     "--include-untracked",
     "--input",
     "--inventory",
+    "--keep-global",
     "--kind",
     "--language",
     "--limit",

@@ -126,6 +126,12 @@ only after a new request receives fresh allowed usage; never write during the ha
    - A `--project` name that finds no single project: `hive.knowledge-project-unknown`
      (register the folder) or `hive.knowledge-project-ambiguous` (ask which listed project is
      meant and retry with its `collection_id`).
+   - A `global` fact that names a registered project (its name, alias or folder name):
+     `hive.knowledge-project-fact-in-global`. A project's rules stay in that project. Ask per
+     fact with its text and project: `--scope project --project <name>` (recommended), `both`,
+     or `--keep-global yes` (batch: `"keep_global": true`) only when the user says it is a rule
+     for every project. A project known under another name gets it with `hive project register
+     --target <folder> --alias <name>`.
    - No project catalog: `hive.knowledge-project-catalog-unavailable` when the Markdown global
      Wiki is off or uses the Notion backend. The result says how to turn the Markdown Wiki on.
 

@@ -224,7 +224,7 @@ export, import, transfer, scan, graph, vector
         project-profile|decision|convention|preference|workflow] [--subject
         <area/topic>])|--batch <facts.json> [--target <project-root>])
         [--review-after <YYYY-MM-DD>] [--expires-at <YYYY-MM-DD>] [--alias
-        <a,b,c>] [--pin yes|no] [--rule-conflict
+        <a,b,c>] [--pin yes|no] [--keep-global yes|no] [--rule-conflict
         replace|merge|keep-both|cancel[:<claim-key>][,...]] [--output json]
     hive knowledge retrieve --user-root <dir> --target <current-dir> (--request
         <request.json>|--query <text> [--scope <scope>] [--top-k <1..100>]
@@ -644,7 +644,7 @@ Full syntax
         project-profile|decision|convention|preference|workflow] [--subject
         <area/topic>])|--batch <facts.json> [--target <project-root>])
         [--review-after <YYYY-MM-DD>] [--expires-at <YYYY-MM-DD>] [--alias
-        <a,b,c>] [--pin yes|no] [--rule-conflict
+        <a,b,c>] [--pin yes|no] [--keep-global yes|no] [--rule-conflict
         replace|merge|keep-both|cancel[:<claim-key>][,...]] [--output json]
     hive knowledge retrieve --user-root <dir> --target <current-dir> (--request
         <request.json>|--query <text> [--scope <scope>] [--top-k <1..100>]

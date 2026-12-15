@@ -420,6 +420,22 @@ fn register(arguments: &[String]) -> Result<ActionResult, Refusal> {
     finish(&user_root, &store, &resolution)
 }
 
+/// `hive project register` for tests: the result as JSON, refusals included.
+#[cfg(test)]
+pub(crate) fn register_for_test(user_root: &Path, folder: &Path, aliases: &[&str]) -> Value {
+    let mut arguments = vec![
+        "--target".to_owned(),
+        folder.to_string_lossy().into_owned(),
+        "--user-root".to_owned(),
+        user_root.to_string_lossy().into_owned(),
+    ];
+    for alias in aliases {
+        arguments.extend(["--alias".to_owned(), (*alias).to_owned()]);
+    }
+    let result = register(&arguments).unwrap_or_else(|refusal| *refusal);
+    serde_json::to_value(&result).expect("result JSON")
+}
+
 fn conflict(message: &str) -> Refusal {
     refusal(
         REGISTER,
