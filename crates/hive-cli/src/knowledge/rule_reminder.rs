@@ -94,7 +94,7 @@ pub(super) fn run_rule_reminder(arguments: &[String]) -> ExitCode {
         .map_or(ReminderLanguage::Both, |root| interface_language(&root));
     let pinned = crate::user_install::resolve_user_root_path()
         .ok()
-        .map(|root| (pinned_rules(&root), root));
+        .map(|root| (pinned_rules(&root, &input), root));
     let user_root = crate::user_install::resolve_user_root_path().ok();
     let (rules, root) = pinned.map_or((Vec::new(), None), |(rules, root)| (rules, Some(root)));
     match host {
@@ -309,15 +309,21 @@ fn interface_language(user_root: &Path) -> ReminderLanguage {
 /// File that counts, per day, how often a pinned rule matched a question (no content stored).
 const MATCH_COUNTS: &str = ".hive/state/rule-reminder-counts.json";
 
-/// Pinned rules of the user-root collection; empty on any read failure.
-fn pinned_rules(user_root: &Path) -> Vec<String> {
+/// Pinned rules for the hook's session: the user-wide ones, then those of the catalog project
+/// its working folder belongs to (OV170-107); empty on any read failure.
+pub(super) fn pinned_rules(user_root: &Path, input: &str) -> Vec<String> {
     let Ok(store) = hive_wiki::store::RagStore::open(user_root) else {
         return Vec::new();
     };
-    store.load_canonical_snapshot(1).map_or_else(
+    let event = serde_json::from_str::<serde_json::Value>(input).unwrap_or_default();
+    let cwd = event["cwd"]
+        .as_str()
+        .or_else(|| event["workspacePaths"][0].as_str());
+    let projects = store.load_registry().map_or_else(
         |_| Vec::new(),
-        |snapshot| super::lifetime::pinned_rules(&snapshot.claims, super::USER_ROOT_COLLECTION_ID),
-    )
+        |registry| super::prompt_context::session_projects(&registry, cwd),
+    );
+    super::lifetime::session_pins(&store, &projects).all()
 }
 
 /// Add one to today's match count. Failures are ignored: the hook never blocks.

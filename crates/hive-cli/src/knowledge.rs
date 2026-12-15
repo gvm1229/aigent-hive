@@ -9916,4 +9916,7 @@ mod tests {
 
     /// A global fact that names a registered project is held back (OV170-106).
     mod global_guard_tests;
+
+    /// Pinned rules reach every prompt with the session project's pins (OV170-107).
+    mod pinned_delivery_tests;
 }

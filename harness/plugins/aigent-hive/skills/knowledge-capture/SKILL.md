@@ -74,7 +74,9 @@ only after a new request receives fresh allowed usage; never write during the ha
    `expires_at`); a fact that may change gets `--review-after <YYYY-MM-DD>`. Add up to three
    widely used synonyms with `--alias <a,b>` (batch `aliases`), such as a loanword and its native
    word or the Korean and English word. Use `--pin yes` (batch `pinned`) only when the user says
-   to always keep a rule in view; Hive allows five pinned rules.
+   to always keep a rule in view; Hive allows five pinned rules per collection. Hive adds the
+   pinned rules of global knowledge and of the session's own project to every prompt, so pin a
+   project rule in that project, never globally.
 5. Run exactly one write-through request per turn, plus at most one retry of a rejected
    batch. For one fact, prefer the simple
    user-statement route:

@@ -309,6 +309,83 @@ pub(super) fn pinned_rules(claims: &[CanonicalClaim], collection_id: &str) -> Ve
         .collect()
 }
 
+/// Most project collections whose pinned rules join one session's context.
+const MAX_PIN_PROJECTS: usize = 3;
+
+/// Pinned rules for one session folder (OV170-107): the user-wide ones and those of the nearest
+/// catalog project(s) the folder belongs to. A pinned rule is one the user marked to keep at all
+/// times, so hooks add these on every prompt instead of waiting for a search to match them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct SessionPins {
+    pub(super) global: Vec<String>,
+    pub(super) project: Vec<String>,
+}
+
+impl SessionPins {
+    /// Whether no rule is pinned.
+    pub(super) fn is_empty(&self) -> bool {
+        self.global.is_empty() && self.project.is_empty()
+    }
+
+    /// Whether `text` is one of the pinned rules, so a search hit is not shown twice.
+    pub(super) fn contains(&self, text: &str) -> bool {
+        let text = text.trim();
+        self.global
+            .iter()
+            .chain(&self.project)
+            .any(|rule| rule.trim() == text)
+    }
+
+    /// All pinned rules, user-wide first.
+    pub(super) fn all(&self) -> Vec<String> {
+        self.global.iter().chain(&self.project).cloned().collect()
+    }
+
+    /// The block the prompt hook adds before its search hits, or `None` without pins.
+    pub(super) fn block(&self) -> Option<String> {
+        use std::fmt::Write as _;
+        if self.is_empty() {
+            return None;
+        }
+        let mut text = String::from(
+            "Pinned rules the user marked to keep at all times (Aigent Hive). Follow them on every turn unless the current request says otherwise:\n",
+        );
+        for rule in &self.global {
+            let _ = writeln!(text, "- {}", rule.replace('\n', " ").trim());
+        }
+        if !self.project.is_empty() {
+            text.push_str("Pinned rules of this project:\n");
+            for rule in &self.project {
+                let _ = writeln!(text, "- {}", rule.replace('\n', " ").trim());
+            }
+        }
+        Some(text)
+    }
+}
+
+/// Read the session's pinned rules; a collection that cannot be read adds none.
+pub(super) fn session_pins(store: &hive_wiki::store::RagStore, projects: &[String]) -> SessionPins {
+    let pins = |collection: &str| {
+        store
+            .load_collection_claims(collection)
+            .map_or_else(|_| Vec::new(), |claims| pinned_rules(&claims, collection))
+    };
+    let global = pins(super::USER_ROOT_COLLECTION_ID);
+    let mut project = Vec::new();
+    for collection in projects
+        .iter()
+        .filter(|collection| collection.as_str() != super::USER_ROOT_COLLECTION_ID)
+        .take(MAX_PIN_PROJECTS)
+    {
+        for rule in pins(collection) {
+            if !global.contains(&rule) && !project.contains(&rule) {
+                project.push(rule);
+            }
+        }
+    }
+    SessionPins { global, project }
+}
+
 fn hit_lifetime(user_root: &Path, locator: &str) -> Option<ClaimLifetime> {
     let file = locator.split('#').next()?;
     if !file.starts_with(".hive/knowledge/Claims/") || file.contains("..") {
