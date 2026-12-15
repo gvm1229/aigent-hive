@@ -1,6 +1,7 @@
 # Aigent Hive
 
 > **옛 Hive에서 갱신이 막히면** `npx -y aigent-hive@latest update --confirm` 실행. 최신 Hive를 바로 실행해 전역 설치를 바꾸고 설정과 등록된 프로젝트를 새 구조로 옮김.
+> `hive update`가 실패하거나 미완료 안내가 나오면 [업데이트 안내](https://aigent-hive-website.vercel.app/ko/update/)의 순서대로 진행. 설정과 지식은 보존.
 
 <p align="center">
   <img src="../assets/branding/hive-readme-banner-ko.png" alt="hive — 모든 프로젝트를 위한 지속적 맥락" width="100%">

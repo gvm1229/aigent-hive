@@ -5,7 +5,10 @@
 //! replacement goes, as one line, with a retrieved claim of the same subject. Lookups must stay
 //! fast, so a small derived list of deprecated claims is written after every optimization
 //! commit; each listed file is read again and used only while it is still deprecated. The list
-//! can be deleted at any time: the next commit writes it again.
+//! can be deleted at any time: a lookup that finds no list builds it once from the claims, so
+//! deprecation marks written by an older Hive or moved in by a knowledge transfer show without
+//! waiting for the next optimization (OV170-077 PR 7). An empty list is kept as a file so the
+//! lookup knows the claims were already read.
 
 use super::Path;
 use hive_wiki::rag::{parse_claim_markdown, CanonicalClaim};
@@ -71,10 +74,6 @@ pub(super) fn refresh(user_root: &Path, claims: &[CanonicalClaim]) {
     });
     entries.truncate(MAX_ENTRIES);
     let path = user_root.join(LIST_RELATIVE);
-    if entries.is_empty() {
-        let _ = std::fs::remove_file(path);
-        return;
-    }
     let _ = super::optimize_apply::write_json(
         &path,
         &DeprecatedList {
@@ -87,6 +86,13 @@ pub(super) fn refresh(user_root: &Path, claims: &[CanonicalClaim]) {
 
 fn read_list(user_root: &Path) -> Vec<Entry> {
     let path = user_root.join(LIST_RELATIVE);
+    if !path.exists() {
+        // No list yet: claims from an older Hive or a transfer. Build it once; a failure only
+        // loses the extra lines.
+        if let Ok(store) = super::RagStore::open(user_root) {
+            refresh_from_store(&store, user_root);
+        }
+    }
     let Ok(metadata) = std::fs::metadata(&path) else {
         return Vec::new();
     };

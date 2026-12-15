@@ -7618,17 +7618,27 @@ mod tests {
             .expect("retrieve")
             .data
             .expect("data");
+            // Only its "deprecated" note may name it (PR 7 builds the missing list on lookup).
+            let mut without_notes = data.clone();
+            for hit in without_notes["hits"].as_array_mut().expect("hits") {
+                hit.as_object_mut().expect("hit").remove("deprecated_note");
+            }
             assert!(
-                !data.to_string().contains(&heading.claim_id),
-                "{scope}: the deprecated claim is nowhere in the result"
+                !without_notes.to_string().contains(&heading.claim_id),
+                "{scope}: the deprecated claim is nowhere else in the result"
             );
             assert!(
                 data["hits"].as_array().is_some_and(|hits| !hits.is_empty()),
                 "{scope}: the live claim is still found"
             );
         }
-        // S10: once the derived list is written, the same-subject hit carries the retired
-        // memory as one "deprecated" note; it is still never a hit of its own.
+        // S10: the same-subject hit carries the retired memory as one "deprecated" note; it is
+        // still never a hit of its own. The lookup above built the missing list (PR 7); a
+        // refresh keeps it the same.
+        assert!(
+            root.join(retired::LIST_RELATIVE).is_file(),
+            "built on lookup"
+        );
         retired::refresh(
             root,
             &store
@@ -9919,4 +9929,7 @@ mod tests {
 
     /// Pinned rules reach every prompt with the session project's pins (OV170-107).
     mod pinned_delivery_tests;
+
+    /// Memory written by released binaries moves without loss (OV170-077 PR 7).
+    mod migration_tests;
 }

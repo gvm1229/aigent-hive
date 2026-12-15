@@ -131,6 +131,11 @@ trait ProjectionRefresher {
     fn requires_host_selection(&self) -> bool {
         true
     }
+    /// OV170-103 A1: the newly installed program reads, repairs and refreshes the saved user
+    /// state itself, so this (older) program never reads it after the install either.
+    fn completes_in_new_program(&self) -> bool {
+        false
+    }
     fn summary(&self, language: Language, hosts: &[String]) -> (Language, Vec<String>) {
         (language, hosts.to_vec())
     }
@@ -180,6 +185,9 @@ impl LiveProjectionRefresher {
 impl ProjectionRefresher for LiveProjectionRefresher {
     fn requires_host_selection(&self) -> bool {
         false
+    }
+    fn completes_in_new_program(&self) -> bool {
+        true
     }
     fn summary(&self, language: Language, hosts: &[String]) -> (Language, Vec<String>) {
         self.report.borrow().as_ref().map_or_else(
@@ -391,7 +399,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
         if let Some(result) =
             resume_direct_replacement(&current_executable, &user_root, interactive)
         {
-            return output::emit(json_output, &result);
+            return output::emit(json_output, result);
         }
     }
     // An interrupted setup is finished after the handoff: the newest program's update
@@ -490,7 +498,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
         }
     }
     supply_resume(&mut result, &user_root, &core_update);
-    output::emit(json_output, &result)
+    output::emit(json_output, result)
 }
 
 fn supply_resume(
@@ -553,6 +561,12 @@ fn resume_direct_replacement(
     result.data.as_mut().expect("completion data")["recovered"] = serde_json::json!(true);
     supply_resume(&mut result, user_root, &core);
     Some(result)
+}
+
+/// U7 contract check for the handoff result table (OV170-103).
+#[cfg(test)]
+pub(crate) fn accepted_by_older_parent(result: &crate::ActionResult) -> Result<(), String> {
+    completion::accepted_by_older_parent(result)
 }
 
 pub(crate) fn result_guidance(result: &crate::ActionResult) -> Vec<String> {
@@ -811,12 +825,12 @@ fn update_flow_with_projection_channel(
             target.product
         ));
     }
-    let mut hosts = refresher.authenticated_hosts(context.user_root)?;
-    let bootstrap = hosts.is_empty();
     // OV170-089 3.4: from an `npx` cache, the global install is the one to replace.
     let rescue = rescue::global_owner(context.executable, &target);
     if target <= *owner.package_version() && rescue.is_none() {
         core_update.status = "unchanged";
+        let mut hosts = refresher.authenticated_hosts(context.user_root)?;
+        let bootstrap = hosts.is_empty();
         if !bootstrap {
             refresher
                 .refresh_and_validate(context.executable, context.user_root, &hosts)
@@ -837,7 +851,9 @@ fn update_flow_with_projection_channel(
         write_bootstrapped(output, language, &hosts)?;
         return Ok(FlowOutcome::Reconciled);
     }
-    write_prompt(output, context.language, &owner, &target, &hosts)?;
+    // OV170-103 A1 (U1): no saved state is read before the install. A broken record never
+    // stops the new program from being installed; the saved hosts are read after it.
+    write_prompt(output, context.language, &owner, &target)?;
     if !selection.confirmed {
         let mut answer = String::new();
         let read = input
@@ -848,9 +864,6 @@ fn update_flow_with_projection_channel(
             return Ok(FlowOutcome::Declined);
         }
     }
-    if bootstrap && refresher.requires_host_selection() {
-        hosts = select_bootstrap_hosts(context.language, input, output)?;
-    }
     core_update.status = "unverified";
     core_update.to_version = None;
     installer.install(rescue.as_ref().unwrap_or(&owner), &target)?;
@@ -860,6 +873,18 @@ fn update_flow_with_projection_channel(
     }
     core_update.status = "verified";
     core_update.to_version = Some(target.exact.clone());
+    if refresher.completes_in_new_program() {
+        return finish_in_new_program(context, refresher, &target, output);
+    }
+    let mut hosts = refresher.authenticated_hosts(context.user_root).map_err(|error| {
+        format!(
+            "Aigent Hive binary update completed, but the saved user projection hosts could not be read: {error}"
+        )
+    })?;
+    let bootstrap = hosts.is_empty();
+    if bootstrap && refresher.requires_host_selection() {
+        hosts = select_bootstrap_hosts(context.language, input, output)?;
+    }
     if bootstrap {
         refresher
             .bootstrap_and_validate(context.executable, context.user_root, &hosts)
@@ -879,6 +904,25 @@ fn update_flow_with_projection_channel(
     }
     let (language, hosts) = refresher.summary(context.language, &hosts);
     write_installed(output, language, &target, &hosts)?;
+    Ok(FlowOutcome::Installed)
+}
+
+/// OV170-103 A1: the newly installed program reads, repairs and refreshes the saved user state.
+fn finish_in_new_program(
+    context: &UpdateFlowContext<'_>,
+    refresher: &impl ProjectionRefresher,
+    target: &PackageVersion,
+    output: &mut impl Write,
+) -> Result<FlowOutcome, String> {
+    refresher
+        .refresh_and_validate(context.executable, context.user_root, &[])
+        .map_err(|error| {
+            format!(
+                "Aigent Hive binary update completed, but the new version could not finish the user settings update: {error}"
+            )
+        })?;
+    let (language, hosts) = refresher.summary(context.language, &[]);
+    write_installed(output, language, target, &hosts)?;
     Ok(FlowOutcome::Installed)
 }
 
@@ -1216,7 +1260,6 @@ fn write_prompt(
     language: Language,
     owner: &InstallOwner,
     target: &PackageVersion,
-    hosts: &[String],
 ) -> Result<(), String> {
     let command = match owner {
         InstallOwner::Npm { .. } => format!("npm install -g aigent-hive@{}", target.exact),
@@ -1237,7 +1280,7 @@ fn write_prompt(
             target.exact,
             owner.label(),
             command,
-            projection_scope_message(Language::En, hosts),
+            projection_scope_message(Language::En),
         ),
         Language::Ko => write!(
             output,
@@ -1246,7 +1289,7 @@ fn write_prompt(
             target.exact,
             owner.label(),
             command,
-            projection_scope_message(Language::Ko, hosts),
+            projection_scope_message(Language::Ko),
         ),
     }
     .and_then(|()| output.flush())
@@ -1367,14 +1410,11 @@ fn write_installed(
         .map_err(|error| format!("cannot display update status: {error}"))
 }
 
-fn projection_scope_message(language: Language, hosts: &[String]) -> String {
-    if hosts.is_empty() {
-        return match language {
-            Language::En => "initial setup after update".to_owned(),
-            Language::Ko => "갱신 후 초기 설정".to_owned(),
-        };
+fn projection_scope_message(language: Language) -> &'static str {
+    match language {
+        Language::En => "the new version checks the saved settings after the install",
+        Language::Ko => "설치 뒤 새 버전이 저장된 설정 확인",
     }
-    hosts.join(", ")
 }
 
 #[cfg(test)]
@@ -1915,7 +1955,9 @@ unknown_future_field: 1
             )]
         );
         let text = String::from_utf8(output).expect("output");
-        assert!(text.contains("User projection refresh: claude, codex"));
+        assert!(text.contains(
+            "User projection refresh: the new version checks the saved settings after the install"
+        ));
         assert!(text.contains("User guidance updated and verified for: claude, codex"));
     }
 
@@ -1961,11 +2003,14 @@ unknown_future_field: 1
     }
 
     #[test]
-    fn invalid_saved_projection_scope_blocks_the_binary_update_before_confirmation() {
+    fn invalid_saved_projection_scope_never_blocks_the_binary_install() {
         let current = package(1);
         let target = stable_package();
-        let (_root, binary) = fake_npm_install(&current);
-        let installer = FakeInstaller::default();
+        let (root, binary) = fake_npm_install(&current);
+        let installer = FakeInstaller {
+            calls: RefCell::new(Vec::new()),
+            manifest: Some(root.path().join("package.json")),
+        };
         let user_root = tempdir().expect("user root");
         let refresher = FakeProjectionRefresher {
             hosts: Err(
@@ -1989,11 +2034,80 @@ unknown_future_field: 1
             &mut input,
             &mut output,
         )
-        .expect_err("invalid scope blocks update");
+        .expect_err("invalid scope is reported after the install");
 
+        assert!(error.contains("binary update completed"));
         assert!(error.contains("ownership manifest is malformed"));
-        assert_eq!(installer.calls.borrow().len(), 0);
+        assert_eq!(installer.calls.borrow().as_slice(), [target]);
         assert_eq!(refresher.calls.borrow().len(), 0);
+        assert!(String::from_utf8(output)
+            .expect("prompt output")
+            .contains("checks the saved settings after the install"));
+    }
+
+    /// OV170-103 A1: the live handoff never reads saved state in this (older) program, before
+    /// or after the install. The new program gets the whole user update.
+    struct NewProgramRefresher {
+        reads: RefCell<usize>,
+        completions: RefCell<usize>,
+    }
+
+    impl ProjectionRefresher for NewProgramRefresher {
+        fn requires_host_selection(&self) -> bool {
+            false
+        }
+        fn completes_in_new_program(&self) -> bool {
+            true
+        }
+        fn authenticated_hosts(&self, _user_root: &Path) -> Result<Vec<String>, String> {
+            *self.reads.borrow_mut() += 1;
+            Err("installed ownership manifest is malformed".to_owned())
+        }
+        fn refresh_and_validate(&self, _: &Path, _: &Path, hosts: &[String]) -> Result<(), String> {
+            assert_eq!(hosts.len(), 0);
+            *self.completions.borrow_mut() += 1;
+            Ok(())
+        }
+        fn bootstrap_and_validate(&self, _: &Path, _: &Path, _: &[String]) -> Result<(), String> {
+            unreachable!("the new program decides about the initial setup")
+        }
+    }
+
+    #[test]
+    fn broken_saved_state_is_left_to_the_new_program() {
+        let current = package(1);
+        let target = stable_package();
+        let (root, binary) = fake_npm_install(&current);
+        let installer = FakeInstaller {
+            calls: RefCell::new(Vec::new()),
+            manifest: Some(root.path().join("package.json")),
+        };
+        let user_root = tempdir().expect("user root");
+        let refresher = NewProgramRefresher {
+            reads: RefCell::new(0),
+            completions: RefCell::new(0),
+        };
+        let mut input = Cursor::new(b"y\n");
+        let mut output = Vec::new();
+
+        let outcome = update_flow_with_projection(
+            &UpdateFlowContext {
+                executable: &binary,
+                user_root: user_root.path(),
+                language: Language::En,
+            },
+            &metadata(&target),
+            &installer,
+            &refresher,
+            &mut input,
+            &mut output,
+        )
+        .expect("the new program finishes");
+
+        assert_eq!(outcome, FlowOutcome::Installed);
+        assert_eq!(installer.calls.borrow().as_slice(), [target]);
+        assert_eq!(*refresher.reads.borrow(), 0);
+        assert_eq!(*refresher.completions.borrow(), 1);
     }
 
     #[test]

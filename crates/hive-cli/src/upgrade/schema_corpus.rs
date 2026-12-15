@@ -88,6 +88,23 @@ fn read(kind: &str, version: u64, text: &str, scratch: &Path) -> Result<(), Stri
                 .map_err(|error| error.to_string())?;
             versioned(u64::from(page.frontmatter.schema_version))
         }
+        "knowledge-claim" => {
+            // The version follows the optional parts (subject, lifetime); the reader checks it.
+            let claim = hive_wiki::rag::parse_claim_markdown(
+                ".hive/knowledge/Claims/user-root/sample.md",
+                &text,
+            )
+            .map_err(|error| error.to_string())?;
+            let found = text
+                .lines()
+                .find_map(|line| line.strip_prefix("schema_version: "))
+                .and_then(|value| value.trim().parse::<u64>().ok())
+                .ok_or("claim frontmatter has no schema_version")?;
+            if claim.claim_id.is_empty() {
+                return Err("claim without an id".to_owned());
+            }
+            versioned(found)
+        }
         other => Err(format!("no reader for {other}")),
     }
 }
@@ -117,5 +134,5 @@ fn every_old_user_data_sample_reads_in_this_hive() {
             }
         }
     }
-    assert!(read_count >= 13, "{read_count}");
+    assert!(read_count >= 20, "{read_count}");
 }

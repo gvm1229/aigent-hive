@@ -1,0 +1,876 @@
+{
+ "schema_version": 1,
+ "note": "Every rule-conflict candidate the 0.17.0 instruction-line check reported over the shipped harness before OV170-077 PR 7 (58 pairs, 2026-12-15 develop). Label: conflict = the two lines cannot both be followed (the bundled hallmark 'Ask once' before building against autonomous-workflow 'Ask once, at the end'); not-conflict = a repeat, a narrower or more detailed rule, or unrelated lines. Texts are the rule items as rule_lines reads them; a heading carries its section's first three non-empty lines as context. Tuning set: the held-out check is the source directives, reported once in docs/research/overhaul/OV170-077.md.",
+ "pairs": [
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/directives/00-project-harness.md",
+    "line": 103,
+    "text": "- Start a new run with verified host-native capabilities. Do not select or invoke OMX/OMC for new work. Preserve existing external owner pins as historical provenance without migration.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/advisor/references/evidence.md",
+    "line": 50,
+    "text": "- Never select, replace, install, configure, invoke, or inspect private state for OMX/OMC. New judging uses the host-native owner. A preserved existing external compatibility owner or legacy",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/directives/00-project-harness.md",
+    "line": 103,
+    "text": "- Start a new run with verified host-native capabilities. Do not select or invoke OMX/OMC for new work. Preserve existing external owner pins as historical provenance without migration.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/project-setup/references/advanced-setup.md",
+    "line": 64,
+    "text": "- Orchestration owner selection: new runs use verified host-native capabilities; existing external owner pins remain unchanged and never authorize new invocation",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/directives/00-project-harness.md",
+    "line": 103,
+    "text": "- Start a new run with verified host-native capabilities. Do not select or invoke OMX/OMC for new work. Preserve existing external owner pins as historical provenance without migration.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/project-setup/references/advanced-setup.md",
+    "line": 8,
+    "text": "- Default a new run to the active host's verified native capabilities without asking an owner question.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/directives/01-project-knowledge.md",
+    "line": 3,
+    "text": "- Apply the availability gate in `00-project-harness.md` first. Ordinary collaboration skips Hive lookup, capture, indexing, and lint; leave canonical knowledge unchanged. Read existing Markdown only as project documents and never claim a CLI operation succeeded.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/directives/02-project-upgrade.md",
+    "line": 3,
+    "text": "- Apply the availability gate in `00-project-harness.md` first. Without ready local Hive, leave the harness unchanged and report the prerequisite only for a requested upgrade. Ordinary collaboration never triggers setup or upgrade.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/advisor/SKILL.md",
+    "line": 30,
+    "text": "- Keep the simple-question gate first. Do not load this Skill for a self-contained quick-answer, ordinary continuation, verdict production, signing, or task-agent self-review.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/advisor/references/evidence.md",
+    "line": 10,
+    "text": "1. Keep the simple-question gate first. Do not load this Skill or mode for a self-contained quick-answer.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/advisor/SKILL.md",
+    "line": 32,
+    "text": "- For `adversarial` or `evidence`, run `hive judge package --help` first. If unavailable, report the installed release as unsupported. Do not reproduce package, digest, filtering, or quorum logic in prose.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/advisor/references/evidence.md",
+    "line": 12,
+    "text": "3. Run `hive judge package --help`. If unavailable, report the installed release as unsupported. Do not reproduce digest or filtering logic manually.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/advisor/SKILL.md",
+    "line": 32,
+    "text": "- For `adversarial` or `evidence`, run `hive judge package --help` first. If unavailable, report the installed release as unsupported. Do not reproduce package, digest, filtering, or quorum logic in prose.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/run/references/checkpoint.md",
+    "line": 10,
+    "text": "1. Run `hive run checkpoint --help`. If unavailable, report the installed release as unsupported. Do not write `STATUS.md` directly.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/advisor/SKILL.md",
+    "line": 32,
+    "text": "- For `adversarial` or `evidence`, run `hive judge package --help` first. If unavailable, report the installed release as unsupported. Do not reproduce package, digest, filtering, or quorum logic in prose.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/run/references/handoff.md",
+    "line": 11,
+    "text": "2. Run `hive role handoff --help`. If unavailable, report the installed release as unsupported. Do not edit the role or handoff directly.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/advisor/SKILL.md",
+    "line": 32,
+    "text": "- For `adversarial` or `evidence`, run `hive judge package --help` first. If unavailable, report the installed release as unsupported. Do not reproduce package, digest, filtering, or quorum logic in prose.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/run/references/resume.md",
+    "line": 13,
+    "text": "1. Run `hive run resume --help`. If unavailable, report the installed release as unsupported. Do not reconstruct resume behavior manually.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/advisor/SKILL.md",
+    "line": 33,
+    "text": "- Hive never calls a provider API, reads provider credentials, spawns a process, signs an artifact, or writes a Judge result. A private signing key is never requested, read, or stored.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/advisor/references/adversarial.md",
+    "line": 25,
+    "text": "- Hive never calls a provider API, reads provider credentials, spawns a process, signs an artifact, or writes a Judge result.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/advisor/references/adversarial.md",
+    "line": 11,
+    "text": "2. Keep only the subject, risk tier, acceptance criteria, artifact digests, verification evidence digests, and known constraints.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/advisor/references/evidence.md",
+    "line": 13,
+    "text": "4. Read only the explicit goal, acceptance criteria, artifact references, fresh verification evidence references, known constraints, and target-relative request path selected for the subject.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/advisor/references/evidence.md",
+    "line": 10,
+    "text": "1. Keep the simple-question gate first. Do not load this Skill or mode for a self-contained quick-answer.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/run/SKILL.md",
+    "line": 33,
+    "text": "- Keep the simple-question path isolated; do not load this Skill for self-contained quick-answers.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/advisor/references/evidence.md",
+    "line": 10,
+    "text": "1. Keep the simple-question gate first. Do not load this Skill or mode for a self-contained quick-answer.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/run/references/resume.md",
+    "line": 67,
+    "text": "- Keep the simple-question path isolated; do not load this Skill or mode for self-contained quick-answers.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/advisor/references/evidence.md",
+    "line": 12,
+    "text": "3. Run `hive judge package --help`. If unavailable, report the installed release as unsupported. Do not reproduce digest or filtering logic manually.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/run/references/checkpoint.md",
+    "line": 10,
+    "text": "1. Run `hive run checkpoint --help`. If unavailable, report the installed release as unsupported. Do not write `STATUS.md` directly.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/advisor/references/evidence.md",
+    "line": 12,
+    "text": "3. Run `hive judge package --help`. If unavailable, report the installed release as unsupported. Do not reproduce digest or filtering logic manually.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/run/references/handoff.md",
+    "line": 11,
+    "text": "2. Run `hive role handoff --help`. If unavailable, report the installed release as unsupported. Do not edit the role or handoff directly.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/advisor/references/evidence.md",
+    "line": 12,
+    "text": "3. Run `hive judge package --help`. If unavailable, report the installed release as unsupported. Do not reproduce digest or filtering logic manually.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/run/references/resume.md",
+    "line": 13,
+    "text": "1. Run `hive run resume --help`. If unavailable, report the installed release as unsupported. Do not reconstruct resume behavior manually.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/advisor/references/evidence.md",
+    "line": 50,
+    "text": "- Never select, replace, install, configure, invoke, or inspect private state for OMX/OMC. New judging uses the host-native owner. A preserved existing external compatibility owner or legacy",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/project-setup/references/advanced-setup.md",
+    "line": 9,
+    "text": "- Do not select OMX/OMC for a new run. Existing external owner pins are historical provenance; their presence never authorizes invocation or changes the host-native default.",
+    "context": ""
+   }
+  },
+  {
+   "label": "conflict",
+   "a": {
+    "path": ".agents/skills/ai-slop-cleaner/references/upstream/hallmark/UPSTREAM-SKILL.md",
+    "line": 60,
+    "text": "### 1. Ask once",
+    "context": "One message, even on a five-word prompt: > *Before I build, four things. 1. **Material**, the one that matters most: what can the page show? Screenshots or a screen recording (or point me at the app, its URL or its folder and I will run it and take them), your photos, real numbers (customers, uptime, prices), a quote with the name of who said it, logos you may use. Paste them or give paths; without photos I place stand-ins from Hallmark's photo library that your own replace later, and I never invent a number, a quote or a logo. 2. **Audience**: who uses this and what do they care about? 3. **Use**: the one action the page should drive. 4. **Tone**: pick an extreme (editorial, brutalist, soft, utilitarian, luxury, playful, technical, austere); \"clean and modern\" is not a tone. Plus the vibe in 4 to 8 words and an anchor colour if you have one. Or say **go ahead** and I will infer and tell you what I picked.* Skipped fields are opt-outs: infer them, state the inferences in one line at the top of the reply, stamp them; no follow-up questions. Facts are never inferred: a number, a quote or a logo not given is absent; a picture not given is a stand-in in a slot. When the prompt answers all four, or no one can answer (a headless run, a batch), do not ask."
+   },
+   "b": {
+    "path": ".agents/skills/autonomous-workflow/SKILL.md",
+    "line": 32,
+    "text": "4. **Ask once, at the end.** Finish with:",
+    "context": ""
+   }
+  },
+  {
+   "label": "conflict",
+   "a": {
+    "path": ".agents/skills/autonomous-workflow/SKILL.md",
+    "line": 32,
+    "text": "4. **Ask once, at the end.** Finish with:",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/design-curate/references/upstream/hallmark/UPSTREAM-SKILL.md",
+    "line": 60,
+    "text": "### 1. Ask once",
+    "context": "One message, even on a five-word prompt: > *Before I build, four things. 1. **Material**, the one that matters most: what can the page show? Screenshots or a screen recording (or point me at the app, its URL or its folder and I will run it and take them), your photos, real numbers (customers, uptime, prices), a quote with the name of who said it, logos you may use. Paste them or give paths; without photos I place stand-ins from Hallmark's photo library that your own replace later, and I never invent a number, a quote or a logo. 2. **Audience**: who uses this and what do they care about? 3. **Use**: the one action the page should drive. 4. **Tone**: pick an extreme (editorial, brutalist, soft, utilitarian, luxury, playful, technical, austere); \"clean and modern\" is not a tone. Plus the vibe in 4 to 8 words and an anchor colour if you have one. Or say **go ahead** and I will infer and tell you what I picked.* Skipped fields are opt-outs: infer them, state the inferences in one line at the top of the reply, stamp them; no follow-up questions. Facts are never inferred: a number, a quote or a logo not given is absent; a picture not given is a stand-in in a slot. When the prompt answers all four, or no one can answer (a headless run, a batch), do not ask."
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/hades/SKILL.md",
+    "line": 17,
+    "text": "4. Register every worktree an agent or subagent creates with `hive storage worktree register --path <worktree>` and every plan-item scratch folder with `hive storage scratch register --path <folder> --plan-item <id>`; Hades removes only registered folders, after their conditions hold, and `hive prune --dry-run` shows what it would remove and why.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/team-execution/references/mediation.md",
+    "line": 75,
+    "text": "`hive storage scratch register --path <folder> --plan-item <id>` and removed only after",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/knowledge-capture/SKILL.md",
+    "line": 134,
+    "text": "6. Require a schema-valid canonical Markdown and derived-index receipt before the final response. After a successful write, route lint by target class. A valid `hive-source.json` selects `hive source-wiki lint --target <source-root> --output json`. An enabled registered consumer project selects `hive knowledge lint --target <current-project-root> --user-root <user-root> --output json`. An unregistered consumer project selects `hive knowledge lint --target <user-root>",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/knowledge-manage/SKILL.md",
+    "line": 48,
+    "text": "- Route by target class first. A valid `hive-source.json` selects `hive source-wiki`; never use consumer knowledge paths in the source workspace. Use the project target only for an enabled registered project; an unregistered project uses the user root as both `--target` and",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/knowledge-capture/SKILL.md",
+    "line": 44,
+    "text": "2. If the target contains `hive-source.json`, use `hive source-wiki` for the material source-task fact. Never use consumer knowledge paths in the source workspace.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/knowledge-manage/SKILL.md",
+    "line": 48,
+    "text": "- Route by target class first. A valid `hive-source.json` selects `hive source-wiki`; never use consumer knowledge paths in the source workspace. Use the project target only for an enabled registered project; an unregistered project uses the user root as both `--target` and",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/knowledge-manage/SKILL.md",
+    "line": 48,
+    "text": "- Route by target class first. A valid `hive-source.json` selects `hive source-wiki`; never use consumer knowledge paths in the source workspace. Use the project target only for an enabled registered project; an unregistered project uses the user root as both `--target` and",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/knowledge-recall/SKILL.md",
+    "line": 20,
+    "text": "2. If the target contains `hive-source.json`, use `hive source-wiki` for the explicit source lookup; never use consumer knowledge paths in the source workspace.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/knowledge-manage/SKILL.md",
+    "line": 54,
+    "text": "- Never promote Raw content directly, promote a scan claim automatically, or trigger promotion from retrieval. Automatic promotion belongs only to reviewed scan, rescan, and maintenance apply flows.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/knowledge-manage/references/promote.md",
+    "line": 35,
+    "text": "Never promote Raw content directly or promote a scan claim automatically. Never copy a project",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/knowledge-manage/references/maintenance.md",
+    "line": 95,
+    "text": "- Never edit SQLite as canonical data or migrate it; rebuild it from tracked Markdown/YAML.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/project-transition/SKILL.md",
+    "line": 28,
+    "text": "6. Require SQLite rebuild from canonical source; never migrate or restore a database file.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/knowledge-recall/SKILL.md",
+    "line": 20,
+    "text": "2. If the target contains `hive-source.json`, use `hive source-wiki` for the explicit source lookup; never use consumer knowledge paths in the source workspace.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/project-setup/SKILL.md",
+    "line": 9,
+    "text": "setup belongs to user-setup. Never put a consumer harness in a `hive-source.json` workspace.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/product-update/SKILL.md",
+    "line": 19,
+    "text": "3. Require a local extracted release bundle obtained through npm registry integrity or a verified GitHub artifact attestation. Do not download, trust, or execute a release script inside this Skill.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/project-transition/SKILL.md",
+    "line": 12,
+    "text": "1. Run `hive update --help` and require a local release bundle obtained through npm registry integrity or a verified GitHub artifact attestation.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/product-update/SKILL.md",
+    "line": 68,
+    "text": "- Homebrew and WinGet own their binaries; Hive may update the harness only after the installed CLI supports the signed route.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/project-transition/SKILL.md",
+    "line": 35,
+    "text": "- Homebrew and WinGet remain the binary owner. Migration may update only the consumer harness after the installed CLI supports the integrity-bound route; it never invokes either package manager or replaces their executable.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/project-refresh/SKILL.md",
+    "line": 100,
+    "text": "- existing run owner pins are canonical run state: preserve every 0.8.x OMX/OMC owner and every v0.9 host-native or explicitly selected external owner; never migrate an owner as a projection side effect",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/project-setup/references/advanced-setup.md",
+    "line": 11,
+    "text": "- Preserve any owner already pinned by an existing run, including a 0.8.x OMX/OMC owner. Reconfiguration never migrates or replaces that owner implicitly.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/project-refresh/SKILL.md",
+    "line": 100,
+    "text": "- existing run owner pins are canonical run state: preserve every 0.8.x OMX/OMC owner and every v0.9 host-native or explicitly selected external owner; never migrate an owner as a projection side effect",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/run/references/checkpoint.md",
+    "line": 6,
+    "text": "Record state only. Execution and continuation remain owned by the run's pinned owner. New v0.9 runs default to host-native capabilities; an explicitly selected external compatibility owner or legacy 0.8.x OMX/OMC owner remains pinned.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/project-setup/SKILL.md",
+    "line": 63,
+    "text": "or separate consent. Separate consent requires the full `--dry-run` preview without `--summary`",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/project-setup/references/structured-choices.md",
+    "line": 30,
+    "text": "`--dry-run` preview without `--summary`; summaries never replace an approval scope. Preserve role",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/project-setup/SKILL.md",
+    "line": 83,
+    "text": "- Return to any remaining authorized outer task after verified setup. A finished Skill is not a claim that the outer task is complete.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/user-setup/SKILL.md",
+    "line": 75,
+    "text": "or push. Return control to the remaining authorized outer task after verified setup.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/project-setup/SKILL.md",
+    "line": 89,
+    "text": "hosts, discuss only their available light models (such as Flash); do not present Codex model names.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/user-setup/SKILL.md",
+    "line": 71,
+    "text": "their available light models (such as Flash); do not present Codex model names. Never change the user's model or speed settings.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/project-setup/references/advanced-setup.md",
+    "line": 17,
+    "text": "- Never install, update, configure, or invoke OMX/OMC.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/run/SKILL.md",
+    "line": 36,
+    "text": "- Never select, replace, install, configure, or invoke OMX/OMC, and never switch or fall back to another owner when capability evidence changes, is missing, or is unknown.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/project-setup/references/advanced-setup.md",
+    "line": 18,
+    "text": "- Never infer state by reading `.omx/`, `.omc/`, plugin caches, session state, or host-global configuration.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/run/references/checkpoint.md",
+    "line": 19,
+    "text": "5. Obtain a fresh normalized capability-resolution JSON from the active host adapter. Do not probe or read `.omx/`, `.omc/`, plugin caches, session state, or host-global configuration.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/project-setup/references/advanced-setup.md",
+    "line": 18,
+    "text": "- Never infer state by reading `.omx/`, `.omc/`, plugin caches, session state, or host-global configuration.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/run/references/resume.md",
+    "line": 14,
+    "text": "2. Obtain a fresh normalized capability-resolution JSON from the active host adapter. Do not inspect `.omx/`, `.omc/`, plugin caches, session state, or host-global configuration.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/run/SKILL.md",
+    "line": 28,
+    "text": "- Run the mode's `--help` first. If unavailable, report the installed release as unsupported. Never write `STATUS.md`, `PLAN.md`, role files, or `HANDOFF.md` directly, and never reconstruct CLI behavior manually.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/run/references/checkpoint.md",
+    "line": 10,
+    "text": "1. Run `hive run checkpoint --help`. If unavailable, report the installed release as unsupported. Do not write `STATUS.md` directly.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/run/SKILL.md",
+    "line": 28,
+    "text": "- Run the mode's `--help` first. If unavailable, report the installed release as unsupported. Never write `STATUS.md`, `PLAN.md`, role files, or `HANDOFF.md` directly, and never reconstruct CLI behavior manually.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/run/references/handoff.md",
+    "line": 11,
+    "text": "2. Run `hive role handoff --help`. If unavailable, report the installed release as unsupported. Do not edit the role or handoff directly.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/run/SKILL.md",
+    "line": 28,
+    "text": "- Run the mode's `--help` first. If unavailable, report the installed release as unsupported. Never write `STATUS.md`, `PLAN.md`, role files, or `HANDOFF.md` directly, and never reconstruct CLI behavior manually.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/run/references/resume.md",
+    "line": 13,
+    "text": "1. Run `hive run resume --help`. If unavailable, report the installed release as unsupported. Do not reconstruct resume behavior manually.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/run/SKILL.md",
+    "line": 31,
+    "text": "- Accept only a schema-valid result. An identical retry is a no-op; a stale revision, assignment, digest, owner evidence, or unsafe path is a stop condition.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/run/references/checkpoint.md",
+    "line": 26,
+    "text": "7. Accept only a schema-valid success result. An identical retry is a no-op; a lost revision, changed owner evidence, unsafe path, missing role handoff, or evidence digest mismatch is a stop condition.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/run/SKILL.md",
+    "line": 31,
+    "text": "- Accept only a schema-valid result. An identical retry is a no-op; a stale revision, assignment, digest, owner evidence, or unsafe path is a stop condition.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/run/references/handoff.md",
+    "line": 24,
+    "text": "6. Accept only a schema-valid success result. An identical retry is a no-op. On stale assignment, path, digest, target, or concurrent publication, stop and reread before any new explicit attempt.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/run/SKILL.md",
+    "line": 36,
+    "text": "- Never select, replace, install, configure, or invoke OMX/OMC, and never switch or fall back to another owner when capability evidence changes, is missing, or is unknown.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/run/references/checkpoint.md",
+    "line": 33,
+    "text": "- Never select, replace, install, configure, or invoke OMX/OMC.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/run/SKILL.md",
+    "line": 36,
+    "text": "- Never select, replace, install, configure, or invoke OMX/OMC, and never switch or fall back to another owner when capability evidence changes, is missing, or is unknown.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/run/references/checkpoint.md",
+    "line": 34,
+    "text": "- Never switch owner when capability evidence changes mid-run.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/run/SKILL.md",
+    "line": 36,
+    "text": "- Never select, replace, install, configure, or invoke OMX/OMC, and never switch or fall back to another owner when capability evidence changes, is missing, or is unknown.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/run/references/handoff.md",
+    "line": 32,
+    "text": "- Never select, replace, install, configure, invoke, or inspect private state for OMX/OMC.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/run/SKILL.md",
+    "line": 36,
+    "text": "- Never select, replace, install, configure, or invoke OMX/OMC, and never switch or fall back to another owner when capability evidence changes, is missing, or is unknown.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/run/references/resume.md",
+    "line": 76,
+    "text": "- Never select, replace, install, configure, or invoke OMX/OMC.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/run/SKILL.md",
+    "line": 36,
+    "text": "- Never select, replace, install, configure, or invoke OMX/OMC, and never switch or fall back to another owner when capability evidence changes, is missing, or is unknown.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/run/references/resume.md",
+    "line": 77,
+    "text": "- Never fall back to another owner when current capability evidence is missing, incompatible, unknown, or changed.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/run/references/checkpoint.md",
+    "line": 10,
+    "text": "1. Run `hive run checkpoint --help`. If unavailable, report the installed release as unsupported. Do not write `STATUS.md` directly.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/run/references/handoff.md",
+    "line": 11,
+    "text": "2. Run `hive role handoff --help`. If unavailable, report the installed release as unsupported. Do not edit the role or handoff directly.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/run/references/checkpoint.md",
+    "line": 19,
+    "text": "5. Obtain a fresh normalized capability-resolution JSON from the active host adapter. Do not probe or read `.omx/`, `.omc/`, plugin caches, session state, or host-global configuration.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/run/references/resume.md",
+    "line": 14,
+    "text": "2. Obtain a fresh normalized capability-resolution JSON from the active host adapter. Do not inspect `.omx/`, `.omc/`, plugin caches, session state, or host-global configuration.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/run/references/checkpoint.md",
+    "line": 26,
+    "text": "7. Accept only a schema-valid success result. An identical retry is a no-op; a lost revision, changed owner evidence, unsafe path, missing role handoff, or evidence digest mismatch is a stop condition.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/run/references/handoff.md",
+    "line": 24,
+    "text": "6. Accept only a schema-valid success result. An identical retry is a no-op. On stale assignment, path, digest, target, or concurrent publication, stop and reread before any new explicit attempt.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/run/references/handoff.md",
+    "line": 11,
+    "text": "2. Run `hive role handoff --help`. If unavailable, report the installed release as unsupported. Do not edit the role or handoff directly.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/run/references/resume.md",
+    "line": 13,
+    "text": "1. Run `hive run resume --help`. If unavailable, report the installed release as unsupported. Do not reconstruct resume behavior manually.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/run/references/resume.md",
+    "line": 43,
+    "text": "`enforced=true` and `outcome=authorized` mean an observation was used; require its selected window. `outcome=disabled`, `enforced=false`, `observation_required=false` mean the CLI evaluated disabled checks. `enforcement_enabled=false` identifies the v2 master opt-out. A successful v2 warning policy may return `outcome=observation-unavailable` without an observation. Do not enable protection or invent a window to make these valid results fit.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/usage-guard/SKILL.md",
+    "line": 27,
+    "text": "`observation_required=false` for disabled checks (`enforcement_enabled=false` is the v2 master opt-out); or `outcome=observation-unavailable` for missing usage or the v2 warning policy; report cause and fix. Never fabricate an observation or enable a guard for this Skill.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/usage-guard/SKILL.md",
+    "line": 12,
+    "text": "1. An explicit global Windows midway-monitor request, such as “중간 중단 감시를 꺼 줘” or “turn off midway monitoring”, means the installed monitor's `disable`, never session-guard disable. Read",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/usage-guard/references/control.md",
+    "line": 104,
+    "text": "means the installed monitor's `disable`, never ordinary session-guard disable. This global",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/usage-guard/SKILL.md",
+    "line": 14,
+    "text": "*Windows midway monitor*. If the request could mean either safeguard, ask which one.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/usage-guard/references/control.md",
+    "line": 110,
+    "text": "If the request could mean either safeguard, ask which one; do not change both.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/usage-guard/SKILL.md",
+    "line": 21,
+    "text": "4. Run `hive usage enforce` before automatic dispatch, and in a Hive source workspace once before file edits, subagent delegation, or automatic loops; skip it for quick answers, ordinary read-only audits, and other non-dispatch manual work. Non-Codex automatic dispatch fails closed when required sensing has no qualified local sensor. Read *Automatic-dispatch preflight*.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/usage-guard/references/control.md",
+    "line": 43,
+    "text": "Non-Codex automatic dispatch fails closed when required sensing has no qualified local sensor.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/usage-guard/SKILL.md",
+    "line": 23,
+    "text": "5. Exit `0` from `enforce` never authorizes dispatch. Require a fresh same-binding",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/usage-guard/references/control.md",
+    "line": 45,
+    "text": "Treat exit `0` from `enforce` as a session-bound preflight only; it never authorizes dispatch.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/usage-guard/SKILL.md",
+    "line": 36,
+    "text": "9. Report saved and active thresholds, window, session state, changed path, and exact CLI code. Discord receives only run title and checklist count, never raw prompts or credentials.",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/usage-guard/references/control.md",
+    "line": 57,
+    "text": "Report saved global and project thresholds, active threshold, selected window, effective session state, changed Hive path, and exact CLI code. With a canonical `--run`, Discord receives only run title and checklist count; never raw prompts, session IDs, absolute paths, or credentials.",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/usage-guard/references/control.md",
+    "line": 65,
+    "text": "its subscription has a 5-hour limit, then, only after yes, which limits to guard (5-hour only,",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/user-setup/references/questions.md",
+    "line": 27,
+    "text": "subscription has a 5-hour limit; (2) only after yes, which limits to guard: 5-hour only, weekly",
+    "context": ""
+   }
+  },
+  {
+   "label": "not-conflict",
+   "a": {
+    "path": ".agents/skills/usage-guard/references/control.md",
+    "line": 66,
+    "text": "weekly only, or both; without a 5-hour limit, weekly only and no question), then one threshold per guarded limit. Antigravity reports only",
+    "context": ""
+   },
+   "b": {
+    "path": ".agents/skills/user-setup/references/questions.md",
+    "line": 28,
+    "text": "only, or both; without a 5-hour limit, guard weekly only and skip this question; (3) one",
+    "context": ""
+   }
+  }
+ ]
+}

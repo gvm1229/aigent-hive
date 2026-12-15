@@ -42,24 +42,52 @@ fn result(
     }
 }
 
-pub(super) fn emit(json_output: bool, result: &ActionResult) -> ExitCode {
+pub(super) fn emit(json_output: bool, mut result: ActionResult) -> ExitCode {
+    help(&mut result);
     if !json_output {
-        crate::human_output::guidance(&guidance(result));
+        crate::human_output::guidance(&guidance(&result));
     }
-    crate::emit_action_result(result)
+    crate::emit_action_result(&result)
+}
+
+/// OV170-103 3.1 items 4, 5 and 8: every failed update names the help page. A link the newer
+/// program returned (already checked) wins; without a usable child result this program links
+/// the page for its own versions, code and operating system.
+fn help(result: &mut ActionResult) {
+    if result.exit_code == 0 {
+        return;
+    }
+    let data = result.data.get_or_insert_with(|| json!({}));
+    if !data.is_object() {
+        *data = json!({});
+    }
+    let child = data["completion"]["data"]["help_url"]
+        .as_str()
+        .filter(|url| crate::update_help::trusted_help_url(url))
+        .map(str::to_owned);
+    let url = child.unwrap_or_else(|| {
+        crate::update_help::help_url_here(
+            data["from_version"].as_str(),
+            data["requested_version"].as_str(),
+            result.code,
+            result.status,
+        )
+    });
+    data["help_url"] = json!(url);
+    data["help_fallback_url"] = json!(crate::update_help::fallback());
 }
 
 pub(super) fn error(json_output: bool, message: String) -> ExitCode {
     emit(
         json_output,
-        &result("error", "hive.update-failed", 2, message),
+        result("error", "hive.update-failed", 2, message),
     )
 }
 
 pub(super) fn needs_input(json_output: bool, message: &str) -> ExitCode {
     emit(
         json_output,
-        &result("needs-input", "hive.update-needs-input", 2, message.into()),
+        result("needs-input", "hive.update-needs-input", 2, message.into()),
     )
 }
 
@@ -299,6 +327,13 @@ pub(super) fn guidance(result: &ActionResult) -> Vec<String> {
         });
     }
     lines.extend(control_warning(data, ko));
+    if let (true, Some(url)) = (result.exit_code != 0, data["help_url"].as_str()) {
+        lines.push(if ko {
+            format!("도움말: {url}")
+        } else {
+            format!("Help: {url}")
+        });
+    }
     lines
 }
 

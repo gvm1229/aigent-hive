@@ -110,18 +110,7 @@ pub(super) fn run_rule_reminder(arguments: &[String]) -> ExitCode {
                     }
                 }
             } else if let Some(root) = user_root.filter(|_| is_fresh_start(&input)) {
-                let memory =
-                    !off && crate::user_setup::claude_memory::startup_notice_pending(&root);
-                // Shown at most once a day when the chosen cleanup period has passed (OV170-076 S12).
-                let optimize =
-                    super::schedule::reminder(&root, &super::lifetime::today()).is_some();
-                if let Some(output) = startup_notice(&input, language, memory, optimize) {
-                    println!("{output}");
-                    if memory {
-                        // The notice is shown once; setup and `status` keep the question available.
-                        crate::user_setup::claude_memory::mark_announced(&root);
-                    }
-                }
+                claude_startup(&root, &input, language, off);
             }
         }
         ReminderHost::Antigravity => {
@@ -138,7 +127,10 @@ pub(super) fn run_rule_reminder(arguments: &[String]) -> ExitCode {
             } else if let Some(root) = user_root.filter(|_| is_antigravity_session_start(&input)) {
                 let optimize =
                     super::schedule::reminder(&root, &super::lifetime::today()).is_some();
-                if let Some(output) = antigravity_startup_notice(language, optimize) {
+                let update = update_notice(&root, language);
+                if let Some(output) =
+                    antigravity_startup_notice(language, optimize, update.as_deref())
+                {
                     println!("{output}");
                 } else {
                     println!("{{}}");
@@ -151,27 +143,55 @@ pub(super) fn run_rule_reminder(arguments: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// A fresh Claude Code session start: the one-time memory question, the due optimization line
+/// and the unfinished update, as one hook answer.
+fn claude_startup(root: &Path, input: &str, language: ReminderLanguage, off: bool) {
+    let memory = !off && crate::user_setup::claude_memory::startup_notice_pending(root);
+    // Shown at most once a day when the chosen cleanup period has passed (OV170-076 S12).
+    let optimize = super::schedule::reminder(root, &super::lifetime::today()).is_some();
+    // OV170-103: once per session, the update an older updater left unfinished.
+    let update = update_notice(root, language);
+    if let Some(output) = startup_notice(input, language, memory, optimize, update.as_deref()) {
+        println!("{output}");
+        if memory {
+            // The notice is shown once; setup and `status` keep the question available.
+            crate::user_setup::claude_memory::mark_announced(root);
+        }
+    }
+}
+
 fn is_antigravity_session_start(input: &str) -> bool {
     serde_json::from_str::<serde_json::Value>(input)
         .is_ok_and(|event| event["hookEventName"].as_str() == Some("SessionStart"))
 }
 
+/// The unfinished-update line for this session's language (Korean only when the settings say so).
+fn update_notice(root: &Path, language: ReminderLanguage) -> Option<String> {
+    crate::update_help::next_run_notice(root, language == ReminderLanguage::Ko)
+}
+
 pub(super) fn antigravity_startup_notice(
     language: ReminderLanguage,
     optimize: bool,
+    update: Option<&str>,
 ) -> Option<String> {
-    if !optimize {
+    if !optimize && update.is_none() {
         return None;
     }
-    let text = match language {
-        ReminderLanguage::En => super::schedule::REMINDER.to_owned(),
-        ReminderLanguage::Ko => super::schedule::REMINDER_KO.to_owned(),
-        ReminderLanguage::Both => format!(
-            "{}\n{}",
-            super::schedule::REMINDER,
-            super::schedule::REMINDER_KO
-        ),
-    };
+    let mut parts = Vec::new();
+    if optimize {
+        parts.push(match language {
+            ReminderLanguage::En => super::schedule::REMINDER.to_owned(),
+            ReminderLanguage::Ko => super::schedule::REMINDER_KO.to_owned(),
+            ReminderLanguage::Both => format!(
+                "{}\n{}",
+                super::schedule::REMINDER,
+                super::schedule::REMINDER_KO
+            ),
+        });
+    }
+    parts.extend(update.map(str::to_owned));
+    let text = parts.join("\n");
     Some(
         serde_json::json!({
             "injectSteps": [{
@@ -249,7 +269,7 @@ fn is_fresh_start(input: &str) -> bool {
 /// At a fresh session start, the pending host-memory question; `None` for any other event.
 #[cfg(test)]
 pub(super) fn memory_notice(input: &str, language: ReminderLanguage) -> Option<String> {
-    startup_notice(input, language, true, false)
+    startup_notice(input, language, true, false, None)
 }
 
 /// At a fresh session start, the pending host-memory question and the due optimization
@@ -259,8 +279,9 @@ pub(super) fn startup_notice(
     language: ReminderLanguage,
     memory: bool,
     optimize: bool,
+    update: Option<&str>,
 ) -> Option<String> {
-    if !is_fresh_start(input) || !(memory || optimize) {
+    if !is_fresh_start(input) || !(memory || optimize || update.is_some()) {
         return None;
     }
     let pick = |en: &str, ko: &str| match language {
@@ -281,6 +302,7 @@ pub(super) fn startup_notice(
             super::schedule::REMINDER_KO,
         ));
     }
+    parts.extend(update.map(str::to_owned));
     let text = parts.join(
         "
 ",
@@ -553,22 +575,43 @@ mod tests {
         let start = json!({"hook_event_name": "SessionStart", "source": "startup"}).to_string();
         let compact = json!({"hook_event_name": "SessionStart", "source": "compact"}).to_string();
         assert_eq!(
-            super::startup_notice(&start, ReminderLanguage::En, false, false),
+            super::startup_notice(&start, ReminderLanguage::En, false, false, None),
             None
         );
         assert_eq!(
-            super::startup_notice(&compact, ReminderLanguage::En, false, true),
+            super::startup_notice(&compact, ReminderLanguage::En, false, true, None),
             None
         );
         let alone = context(
-            &super::startup_notice(&start, ReminderLanguage::En, false, true).expect("due"),
+            &super::startup_notice(&start, ReminderLanguage::En, false, true, None).expect("due"),
         );
         assert!(alone.contains("optimize plan") && alone.contains("plan.groups"));
         assert!(!alone.contains("claude-memory-off"));
         let both = context(
-            &super::startup_notice(&start, ReminderLanguage::Ko, true, true).expect("both"),
+            &super::startup_notice(&start, ReminderLanguage::Ko, true, true, None).expect("both"),
         );
         assert!(both.contains("끄기(권장") && both.contains("지식 정리 기한 도래"));
+    }
+
+    #[test]
+    fn an_unfinished_update_is_named_once_at_a_fresh_start() {
+        let start = json!({"hook_event_name": "SessionStart", "source": "startup"}).to_string();
+        let compact = json!({"hook_event_name": "SessionStart", "source": "compact"}).to_string();
+        let line =
+            "Aigent Hive: the last update to 0.17.0 did not finish (hive.update-input-pending).";
+        let text = context(
+            &super::startup_notice(&start, ReminderLanguage::En, false, false, Some(line))
+                .expect("update notice"),
+        );
+        assert_eq!(text, line);
+        assert_eq!(
+            super::startup_notice(&compact, ReminderLanguage::En, false, false, Some(line)),
+            None
+        );
+        let antigravity =
+            super::antigravity_startup_notice(ReminderLanguage::En, false, Some(line))
+                .expect("antigravity update notice");
+        assert!(antigravity.contains("did not finish"));
     }
 
     #[test]
@@ -627,8 +670,8 @@ mod tests {
         assert_eq!(parsed["decision"], "allow");
         assert!(parsed["reason"].as_str().unwrap().contains("Pinned rules:"));
 
-        let startup =
-            super::antigravity_startup_notice(ReminderLanguage::En, true).expect("startup notice");
+        let startup = super::antigravity_startup_notice(ReminderLanguage::En, true, None)
+            .expect("startup notice");
         let parsed_startup: Value = serde_json::from_str(&startup).expect("json");
         assert!(
             parsed_startup["injectSteps"][0]["systemMessage"]["systemMessage"]
@@ -637,7 +680,7 @@ mod tests {
                 .contains("optimize plan")
         );
         assert_eq!(
-            super::antigravity_startup_notice(ReminderLanguage::En, false),
+            super::antigravity_startup_notice(ReminderLanguage::En, false, None),
             None
         );
     }

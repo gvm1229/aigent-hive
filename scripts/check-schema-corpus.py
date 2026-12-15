@@ -35,6 +35,9 @@ REQUIRED_SAMPLES = {
     ("project-lock", 1),
     ("collections", 1),
     ("knowledge-page", 1),
+    ("knowledge-claim", 1),
+    ("knowledge-claim", 2),
+    ("knowledge-claim", 3),
 }
 # Append only (U7).
 REQUIRED_HANDOFF_FORMS = {
@@ -42,6 +45,7 @@ REQUIRED_HANDOFF_FORMS = {
     "b-0.9.5-0.10.1.json",
     "c-0.10.2-0.13.1.json",
     "d-0.14.0-0.16.1.json",
+    "e-0.17.0.json",
 }
 PUBLIC_STABLE_BEFORE_0170 = [
     "0.8.0",
@@ -52,6 +56,8 @@ PUBLIC_STABLE_BEFORE_0170 = [
     *[f"0.15.{n}" for n in range(4)],
     "0.16.0", "0.16.1",
 ]
+# Forms of 0.17.0 and later parents (OV170-103 handoff protocol number). Append only (U7).
+PROTOCOL_PARENTS = ["0.17.0"]
 
 
 def check() -> tuple[list[str], int]:
@@ -106,10 +112,11 @@ def check() -> tuple[list[str], int]:
             checked += 1
             if not form.get("arguments") or form.get("entry") not in {"user-install", "complete-user-update"}:
                 failures.append(f"handoff form {name}: unknown entry or empty arguments: {form}")
-    if sorted(parents) != sorted(PUBLIC_STABLE_BEFORE_0170):
-        missing = sorted(set(PUBLIC_STABLE_BEFORE_0170) - set(parents))
-        extra = sorted(set(parents) - set(PUBLIC_STABLE_BEFORE_0170))
-        failures.append(f"handoff forms must cover every stable before 0.17.0 once; missing {missing}, extra {extra}")
+    expected = PUBLIC_STABLE_BEFORE_0170 + PROTOCOL_PARENTS
+    if sorted(parents) != sorted(expected):
+        missing = sorted(set(expected) - set(parents))
+        extra = sorted(set(parents) - set(expected))
+        failures.append(f"handoff forms must cover every stable before 0.17.0 and each protocol parent once; missing {missing}, extra {extra}")
     return failures, checked
 
 

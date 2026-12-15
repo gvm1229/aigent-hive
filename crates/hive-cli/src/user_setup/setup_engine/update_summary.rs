@@ -241,6 +241,60 @@ mod tests {
         }
     }
 
+    /// OV170-103 3.1 item 3: every row of the handoff result table, after the one settle step,
+    /// still decodes in a 0.14.0 to 0.16.1 parent: the action name, the status and exit pair,
+    /// and on success `data.selected_hosts`.
+    #[test]
+    fn every_handoff_result_row_is_accepted_by_a_0_16_1_parent() {
+        let root = tempfile::tempdir().unwrap();
+        let mut answers = super::super::default_answers(Some(user_setup::InterfaceLanguage::En));
+        answers["selected_hosts"] = json!(["codex"]);
+        let saved =
+            user_setup::parse_and_validate_installed_config(&serde_json::to_vec(&answers).unwrap())
+                .unwrap();
+        let mut success =
+            super::super::interactive::pending(user_setup::InterfaceLanguage::En, "test");
+        success.status = "success";
+        success.exit_code = 0;
+        success.code = "hive.user-update-complete";
+        complete(root.path(), None, Some("0.16.1"), &saved, &mut success).unwrap();
+        let mut rows = vec![success];
+        for (status, exit_code, code) in [
+            ("needs-input", 2, "hive.update-input-pending"),
+            ("conflict", 3, "hive.setup-resume-required"),
+            (
+                "verification-failed",
+                5,
+                "hive.user-setup-verification-failed",
+            ),
+            ("error", 2, "hive.update-failed"),
+        ] {
+            let mut row =
+                super::super::interactive::pending(user_setup::InterfaceLanguage::En, code);
+            row.status = status;
+            row.exit_code = exit_code;
+            rows.push(row);
+        }
+        for mut row in rows {
+            row.action = crate::user_install::HANDOFF_ACTION;
+            crate::update_help::settle(
+                root.path(),
+                &mut row,
+                Some("0.16.1"),
+                crate::update_help::Delivery::Message,
+            );
+            crate::update_activation::accepted_by_older_parent(&row)
+                .unwrap_or_else(|error| panic!("{} {}: {error}", row.status, row.code));
+            if row.exit_code != 0 {
+                assert!(
+                    row.message.contains(crate::update_help::page()),
+                    "{}",
+                    row.message
+                );
+            }
+        }
+    }
+
     #[test]
     fn vendored_upstream_files_are_named_once_per_source() {
         let mut paths = vec![

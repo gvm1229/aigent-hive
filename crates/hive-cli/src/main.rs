@@ -55,6 +55,7 @@ mod update;
 mod update_activation;
 mod update_bridge;
 mod update_discovery;
+mod update_help;
 mod upgrade;
 mod usage;
 mod usage_control;
@@ -318,6 +319,8 @@ fn main() -> ExitCode {
     cleanup::before_command(&arguments);
     let code = dispatch(arguments.clone());
     upgrade::first_run::after_command(&arguments, code == ExitCode::SUCCESS);
+    // OV170-103: a failure an older updater could not show is named once per command run.
+    update_help::after_command(&arguments);
     code
 }
 
