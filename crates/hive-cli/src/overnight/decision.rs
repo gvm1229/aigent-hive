@@ -226,7 +226,7 @@ pub(super) fn ask_with<B: DiscordBot>(
     }
     if !matches!(context.run.status, LoopStatus::Running) {
         return Err(format!(
-            "overnight loop {loop_id} already stopped; no decision request is sent"
+            "autonomous loop {loop_id} already stopped; no decision request is sent"
         ));
     }
     let mut cached = None;

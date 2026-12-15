@@ -41,7 +41,7 @@ the HIVE_DISCORD_BOT_TOKEN environment variable, which you set yourself; Hive ne
 asks for a variable name. Channel IDs are plain IDs, not secrets.
 
 Message categories: usage-guard (halt notices, missing-measurement warnings,
-usage-monitor alerts), loop (overnight-loop status), decision (questions answered
+usage-monitor alerts), loop (autonomous-loop status), decision (questions answered
 by an emoji reaction) and mediation (hive msg notices). Each category goes to the
 channel you chose for it in setup, otherwise to the default channel. A loop whose
 scorecard sets decision_channel.channel_id sends its decisions there.
