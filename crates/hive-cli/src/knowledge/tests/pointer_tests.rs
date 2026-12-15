@@ -162,7 +162,7 @@ fn a_withheld_pointer_still_returns_the_normal_knowledge_context() {
         "Every pointershop release check runs the full suite first.",
         "release-check-suite",
         "workflow/release",
-        &["--scope", "global"],
+        &["--scope", "global", "--keep-global", "yes"],
     ))
     .expect("global fact");
     assert_eq!(stored.status, "success", "{:?}", stored.data);

@@ -14,6 +14,7 @@ use hive_wiki::rule_gate::{
     RuleConflictDecision, RuleConflictResolution, RULE_COEXISTENCE_RELATIVE,
 };
 
+mod global_guard;
 mod project_scope;
 
 /// Existing subjects offered with each recorded fact.
@@ -190,11 +191,16 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
             "--scope",
             "--target",
             "--project",
+            "--keep-global",
         ],
     )?;
     let user_root = super::resolve_user_root_option(&options)?;
     if let Some(batch) = optional(&options, "--batch") {
-        for (option, per_fact) in [("--scope", "scope"), ("--project", "project")] {
+        for (option, per_fact) in [
+            ("--scope", "scope"),
+            ("--project", "project"),
+            ("--keep-global", "keep_global"),
+        ] {
             if optional(&options, option).is_some() {
                 return Err(WikiError::InvalidInput(format!(
                     "--batch takes `{per_fact}` per fact, not {option}"
@@ -287,6 +293,25 @@ pub(super) fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, Wiki
                 reason,
                 &[project_scope::blocked_fact(1, &request, scope, reason)],
             ));
+        }
+    }
+    // A global fact that names a registered project is held back (OV170-106).
+    let keep_global = global_guard::parse_keep_global(optional(&options, "--keep-global"))?;
+    if keep_global && scope != project_scope::FactScope::UserRoot {
+        return Err(WikiError::InvalidInput(
+            "--keep-global applies only to --scope global".to_owned(),
+        ));
+    }
+    if scope == project_scope::FactScope::UserRoot && !keep_global {
+        let named = global_guard::named_projects(
+            &request.normalized_fact,
+            &global_guard::catalog_projects(&user_root),
+        );
+        if !named.is_empty() {
+            project_scope::check_echo(&request)?;
+            return Ok(global_guard::blocked_result(&[global_guard::held_fact(
+                1, &request, &named,
+            )]));
         }
     }
     let patch = super::lifetime::parse_patch(
@@ -538,6 +563,9 @@ struct BatchFact {
     /// of the batch's `--target`.
     #[serde(default)]
     project: Option<String>,
+    /// Keep a global fact that names a registered project global on purpose (OV170-106).
+    #[serde(default)]
+    keep_global: bool,
 }
 
 /// Strict `--batch` file: several safe user-root facts from one turn.
@@ -607,6 +635,30 @@ fn run_remember_batch(
                 index + 1
             )));
         }
+    }
+    // Global facts that name a registered project stop the whole batch (OV170-106).
+    let mut catalog = None;
+    let mut held = Vec::new();
+    for (index, ((fact, scope), request)) in
+        batch.facts.iter().zip(&scopes).zip(&requests).enumerate()
+    {
+        if fact.keep_global && *scope != project_scope::FactScope::UserRoot {
+            return Err(WikiError::InvalidInput(format!(
+                "batch fact {}: `keep_global` applies only to scope global",
+                index + 1
+            )));
+        }
+        if *scope == project_scope::FactScope::UserRoot && !fact.keep_global {
+            let projects = catalog.get_or_insert_with(|| global_guard::catalog_projects(user_root));
+            let named = global_guard::named_projects(&request.normalized_fact, projects);
+            if !named.is_empty() {
+                held.push(global_guard::held_fact(index + 1, request, &named));
+            }
+        }
+    }
+    if !held.is_empty() {
+        plan_remember_batch(&[], &requests, 1).map_err(map_rag_error)?;
+        return Ok(global_guard::blocked_result(&held));
     }
     let target = if batch
         .facts
