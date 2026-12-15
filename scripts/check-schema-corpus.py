@@ -35,6 +35,9 @@ REQUIRED_SAMPLES = {
     ("project-lock", 1),
     ("collections", 1),
     ("knowledge-page", 1),
+    ("knowledge-claim", 1),
+    ("knowledge-claim", 2),
+    ("knowledge-claim", 3),
 }
 # Append only (U7).
 REQUIRED_HANDOFF_FORMS = {

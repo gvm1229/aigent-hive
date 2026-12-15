@@ -10,7 +10,7 @@ use crate::rule_gate::OPPOSITE_OVERLAP_PERMILLE;
 use crate::rule_gate::{
     is_rule_record, overlap_permille, shared_meaningful_words, values_differ_pub,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Where one rule line came from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +32,9 @@ pub struct RuleLine {
     pub line: usize,
     /// Line text.
     pub text: String,
+    /// For a Markdown heading, the opening lines of its section (what the heading's rule says);
+    /// empty for any other item.
+    pub context: String,
     /// Origin class.
     pub origin: RuleOrigin,
 }
@@ -108,10 +111,27 @@ fn continues_item(line: &str) -> bool {
     !starts_new
 }
 
+/// Non-empty lines a heading's section opens with, kept as the heading's context.
+const HEADING_CONTEXT_LINES: usize = 3;
+
+/// The first [`HEADING_CONTEXT_LINES`] non-empty lines after line `index`, up to the next heading.
+fn section_opening(lines: &[&str], index: usize) -> String {
+    lines
+        .iter()
+        .skip(index + 1)
+        .map(|line| line.trim())
+        .take_while(|line| !line.starts_with('#'))
+        .filter(|line| !line.is_empty())
+        .take(HEADING_CONTEXT_LINES)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Rule items of `text`: a Markdown item wrapped over several lines is one item reported at
 /// its first line, so a rule split by line wrapping is compared whole (S15 review 188-1).
 #[must_use]
 pub fn rule_lines(path: &str, text: &str, origin: &RuleOrigin) -> Vec<RuleLine> {
+    let raw = text.lines().collect::<Vec<_>>();
     let mut items: Vec<(usize, String)> = Vec::new();
     let mut previous_blank = true;
     for (index, line) in text.lines().enumerate() {
@@ -131,6 +151,11 @@ pub fn rule_lines(path: &str, text: &str, origin: &RuleOrigin) -> Vec<RuleLine> 
             item.len() > 12 && RULE_LINE_WORDS.iter().any(|word| lower.contains(word))
         })
         .map(|(line, item)| RuleLine {
+            context: if item.starts_with('#') {
+                section_opening(&raw, line - 1)
+            } else {
+                String::new()
+            },
             path: path.to_owned(),
             line,
             text: item,
@@ -258,6 +283,165 @@ fn approval_conflict(left: &str, right: &str) -> Vec<&'static str> {
         }
         _ => Vec::new(),
     }
+}
+
+/// Words that put a rule's action early, and words that put it late (timing opposition).
+const EARLY_WORDS: &[&str] = &["before", "up front", "beforehand", "먼저", "전에"];
+const LATE_WORDS: &[&str] = &[
+    "at the end",
+    "afterwards",
+    "at the very end",
+    "끝에",
+    "마지막에",
+];
+
+/// Text without the Markdown marker that starts it: heading hashes, a bullet, an ordered-list
+/// number or bold stars. A list number is position, not a value two rules can disagree on.
+fn comparable(text: &str) -> String {
+    let mut rest = text.trim_start_matches('#').trim_start();
+    if let Some(after) = rest
+        .strip_prefix("- ")
+        .or_else(|| rest.strip_prefix("* "))
+        .or_else(|| rest.strip_prefix("+ "))
+    {
+        rest = after;
+    }
+    if let Some((number, after)) = rest.split_once(['.', ')']) {
+        if !number.is_empty() && number.len() <= 3 && number.chars().all(|c| c.is_ascii_digit()) {
+            rest = after.trim_start();
+        }
+    }
+    rest.replace("**", "")
+}
+
+/// A negating word that, after a comma, starts a new clause of its own ("…, never …").
+const CLAUSE_NEGATIONS: &[&str] = &["never", "not", "no", "nor"];
+/// A joining word that starts a new clause when a negating word follows ("…, and never …").
+/// Without one, a comma list stays inside its clause, under the clause's own negation.
+const CLAUSE_JOINERS: &[&str] = &["and", "but", "or"];
+
+/// Sentences and clauses of a rule, so a line that adds a second rule is compared part by part
+/// instead of by its total count of negations ("never A, and never B" holds two negations).
+/// A clause ends at a sentence end, a semicolon, or a comma that starts a negated clause.
+fn clauses(text: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let mut characters = text.char_indices().peekable();
+    while let Some((index, character)) = characters.next() {
+        current.push(character);
+        let next_words = || {
+            text[index + character.len_utf8()..]
+                .split_whitespace()
+                .take(2)
+                .map(|word| {
+                    word.trim_matches(|c: char| !c.is_alphanumeric())
+                        .to_lowercase()
+                })
+                .collect::<Vec<_>>()
+        };
+        let starts_negated_clause = || {
+            let words = next_words();
+            let word = |at: usize| words.get(at).map_or("", String::as_str);
+            CLAUSE_NEGATIONS.contains(&word(0))
+                || (CLAUSE_JOINERS.contains(&word(0)) && CLAUSE_NEGATIONS.contains(&word(1)))
+        };
+        let ends = matches!(character, ';' | '。')
+            || (matches!(character, '.' | '!' | '?')
+                && characters
+                    .peek()
+                    .is_none_or(|(_, next)| next.is_whitespace()))
+            || (character == ','
+                && characters
+                    .peek()
+                    .is_some_and(|(_, next)| next.is_whitespace())
+                && starts_negated_clause());
+        if ends {
+            parts.push(std::mem::take(&mut current));
+        }
+    }
+    parts.push(current);
+    parts
+        .into_iter()
+        .map(|part| part.trim().to_owned())
+        .filter(|part| !part.is_empty())
+        .collect()
+}
+
+/// Both clauses name numbers and neither set holds the other: one rule says 3, the other 5.
+/// A clause that names fewer numbers only narrows or details the other.
+fn numbers_disagree(left: &BTreeSet<String>, right: &BTreeSet<String>) -> bool {
+    !left.is_empty() && !right.is_empty() && !left.is_subset(right) && !right.is_subset(left)
+}
+
+/// What the comparison needs from one clause, computed once.
+struct Clause {
+    words: BTreeSet<String>,
+    numbers: BTreeSet<String>,
+    negated: bool,
+}
+
+/// What the comparison needs from one instruction line, computed once per line.
+struct Prepared {
+    words: BTreeSet<String>,
+    clauses: Vec<Clause>,
+    early: bool,
+    late: bool,
+}
+
+fn prepare(line: &RuleLine) -> Prepared {
+    let text = comparable(&line.text);
+    let lower = format!("{text} {}", line.context).to_lowercase();
+    Prepared {
+        words: crate::rule_gate::word_set(&text),
+        clauses: clauses(&text)
+            .iter()
+            .map(|clause| Clause {
+                words: crate::rule_gate::word_set(clause),
+                numbers: crate::rule_gate::numbers(clause),
+                negated: crate::rule_gate::negated(clause),
+            })
+            .collect(),
+        early: EARLY_WORDS.iter().any(|word| lower.contains(word)),
+        late: LATE_WORDS.iter().any(|word| lower.contains(word)),
+    }
+}
+
+/// Shared words enough to be about the same thing: overlap and at least two words.
+fn related(left: &BTreeSet<String>, right: &BTreeSet<String>) -> bool {
+    let (permille, shared) = crate::rule_gate::overlap(left, right);
+    permille >= OPPOSITE_OVERLAP_PERMILLE && shared >= 2
+}
+
+/// Two instruction lines of different files that may disagree (OV170-077 PR 7). The lines
+/// must share words as a whole, and then either
+/// - one clause of each shares words with a different negation, or with numbers that disagree
+///   (the line total no longer counts: a line that adds a second rule is not a conflict);
+/// - or one line puts the action early and the other late. A heading reads with its section's
+///   opening, so "### Ask once" over "Before I build, …" is early.
+fn lines_disagree(left: &Prepared, right: &Prepared) -> bool {
+    if !related(&left.words, &right.words) {
+        return false;
+    }
+    // Each clause meets only the other line's clause most like it, so two lines that say the
+    // same things do not pair one's first clause with the other's second.
+    let clause_pair = |from: &Prepared, to: &Prepared| {
+        from.clauses.iter().any(|one| {
+            to.clauses
+                .iter()
+                .map(|other| (crate::rule_gate::overlap(&one.words, &other.words), other))
+                .max_by_key(|((permille, shared), _)| (*permille, *shared))
+                .is_some_and(|((permille, shared), other)| {
+                    permille >= OPPOSITE_OVERLAP_PERMILLE
+                        && shared >= 2
+                        && (one.negated != other.negated
+                            || numbers_disagree(&one.numbers, &other.numbers))
+                })
+        })
+    };
+    let clause_pair = clause_pair(left, right) || clause_pair(right, left);
+    clause_pair
+        || (left.early && !left.late && right.late && !right.early)
+        || (left.late && !left.early && right.early && !right.late)
 }
 
 fn location(line: &RuleLine) -> String {
@@ -392,8 +576,9 @@ pub fn rule_findings_for(
     }
 
     // Instruction line against instruction line, and against Hive rule claims.
+    let prepared = lines.iter().map(prepare).collect::<Vec<_>>();
     for (index, line) in lines.iter().enumerate() {
-        for other in &lines[index + 1..] {
+        for (offset, other) in lines[index + 1..].iter().enumerate() {
             let tier = matches!(
                 (&line.origin, &other.origin),
                 (RuleOrigin::AlwaysRead, RuleOrigin::Reference)
@@ -418,11 +603,7 @@ pub fn rule_findings_for(
             if line.path == other.path {
                 continue;
             }
-            let related = overlap_permille(&line.text, &other.text) >= OPPOSITE_OVERLAP_PERMILLE;
-            if related
-                && shared_meaningful_words(&line.text, &other.text) >= 2
-                && values_differ_pub(&line.text, &other.text)
-            {
+            if lines_disagree(&prepared[index], &prepared[index + 1 + offset]) {
                 findings.push(finding(
                     if tier { "rule-conflict-always-read" } else { "rule-conflict" },
                     Grade::Review,
@@ -607,6 +788,110 @@ mod tests {
         ]
         .concat();
         assert!(kinds(&rule_findings(&[], &lines, None)).contains(&"rule-conflict-always-read"));
+    }
+
+    fn conflicts(left: (&str, &str), right: (&str, &str)) -> bool {
+        let lines = [
+            rule_lines(left.0, left.1, &RuleOrigin::Reference),
+            rule_lines(right.0, right.1, &RuleOrigin::Reference),
+        ]
+        .concat();
+        kinds(&rule_findings(&[], &lines, None)).contains(&"rule-conflict")
+    }
+
+    #[test]
+    fn list_numbers_and_repeated_lines_are_not_conflicts() {
+        // An ordered-list number is position, not a value (OV170-077 PR 7).
+        assert!(!conflicts(
+            (
+                "a.md",
+                "1. Run `hive run checkpoint --help`. If unavailable, report it as unsupported.\n"
+            ),
+            (
+                "b.md",
+                "3. Run `hive judge package --help`. If unavailable, report it as unsupported.\n"
+            ),
+        ));
+        // The same line in two copies: each clause meets its own twin.
+        let copy = "- Use it for new pages. Never use it on an existing design unless the user names it.\n";
+        assert!(!conflicts(("a.md", copy), ("b.md", copy)));
+        // "never A, and never B" holds two negations; the clause, not the line, is compared.
+        assert!(!conflicts(
+            (
+                "a.md",
+                "- Never select or invoke OMX/OMC, and never switch to another owner mid-run.\n"
+            ),
+            ("b.md", "- Never select or invoke OMX/OMC.\n"),
+        ));
+        // Fewer numbers only narrow the rule.
+        assert!(!conflicts(
+            (
+                "a.md",
+                "- Preserve every 0.8.x owner and every v0.9 owner pinned by a run.\n"
+            ),
+            (
+                "b.md",
+                "- Preserve any owner pinned by a run, including a 0.8.x owner.\n"
+            ),
+        ));
+    }
+
+    #[test]
+    fn clause_negation_numbers_and_timing_still_conflict() {
+        assert!(conflicts(
+            ("a.md", "- Ask before deleting a backup. Keep its log.\n"),
+            ("b.md", "- Never ask before deleting a backup.\n"),
+        ));
+        assert!(conflicts(
+            ("a.md", "- Always keep the latest 3 knowledge backups.\n"),
+            ("b.md", "- Always keep the latest 5 knowledge backups.\n"),
+        ));
+        // A heading reads with its section's opening: "Before I build" is early.
+        assert!(conflicts(
+            (
+                "design.md",
+                "### 1. Ask once\n\nOne message, even on a short prompt:\n\n> Before I build, four things.\n",
+            ),
+            ("auto.md", "4. **Ask once, at the end.** Finish with:\n"),
+        ));
+        assert!(!conflicts(
+            (
+                "design.md",
+                "### 1. Ask once\n\nOne message with four things.\n"
+            ),
+            ("auto.md", "4. **Ask once, at the end.** Finish with:\n"),
+        ));
+    }
+
+    /// The 58 candidates of the shipped harness before PR 7, labelled once: both real
+    /// conflicts stay found and the false ones drop (precision target in OV170-077 PR 7).
+    #[test]
+    fn labelled_shipped_candidates_keep_the_real_conflicts() {
+        use super::RuleLine;
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/rule-check/shipped-candidates-0.17.0.json");
+        let fixture: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path).expect("fixture")).expect("JSON");
+        let line = |side: &serde_json::Value| RuleLine {
+            path: side["path"].as_str().expect("path").to_owned(),
+            line: usize::try_from(side["line"].as_u64().expect("line")).expect("line"),
+            text: side["text"].as_str().expect("text").to_owned(),
+            context: side["context"].as_str().expect("context").to_owned(),
+            origin: RuleOrigin::Reference,
+        };
+        let (mut real, mut found, mut false_kept) = (0, 0, 0);
+        for pair in fixture["pairs"].as_array().expect("pairs") {
+            let lines = [line(&pair["a"]), line(&pair["b"])];
+            let flagged = kinds(&rule_findings(&[], &lines, None)).contains(&"rule-conflict");
+            if pair["label"] == "conflict" {
+                real += 1;
+                found += usize::from(flagged);
+            } else {
+                false_kept += usize::from(flagged);
+            }
+        }
+        assert_eq!((real, found), (2, 2), "every real conflict is still found");
+        assert!(false_kept <= 3, "false candidates kept: {false_kept} of 56");
     }
 
     #[test]
