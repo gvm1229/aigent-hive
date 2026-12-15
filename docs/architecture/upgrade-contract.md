@@ -45,6 +45,7 @@
   - 선택한 호스트의 실행 파일이 없거나(호스트 앱 삭제) 호스트 앱이 자기 파일을 잡고 있으면(`reason=host-folder-locked`, Windows os error 32·33, Unix os error 16) 그 호스트만 확인 안 됨으로 보고하고 사용자 갱신·프로젝트 변환·완료 표시는 끝까지 진행(종료 0). Antigravity만 고른 사용자의 잠금도 갱신 전체 실패가 아님(#246 계약 변경, #253)
   - 건너뛴 호스트는 출력과 JSON(`unverified_reasons`·`pending_host_refresh`)에 호스트·이유·다음 단계(잠금은 앱을 닫고 `hive update` 재실행, 삭제는 다시 설치)를 적고, `~/.hive/install/pending-host-refresh.json` 대기 표시에 같은 내용 기록
   - Hive의 호스트 플러그인 사본(`.hive/marketplaces/<host>/plugins/aigent-hive`)은 소유 기록이 호스트 stage(호스트 CLI만 씀)와 묶여 있어 호스트 없이 새로 쓰기 불가. 그래서 Antigravity(앱이 자기 stage 사본만 읽음)의 옛 사본은 `.hive/install/pending-host-refresh/`로 이동. 설치 위치에 옛 안내가 조용히 남는 일 없음
+  - 옛 버전이 호스트에 등록한 플러그인 모양은 Hive 소유 이전 상태로 받아들이고, 갱신이 백업 뒤 지금 모양으로 다시 등록. 받아들이는 옛 모양은 `harness/setup/legacy-antigravity-plugin-shapes.json` 목록만(0.9.0–0.17.0-test.18의 Antigravity `["skills"]`). 목록에 없는 모양은 바꾸지 않고 충돌(`hive.user-install-conflict`)로 보고. test.19에서 기대 모양이 `["skills","hooks"]`로 바뀌며 옛 모양을 모두 거부한 결함(0.11.0 사용자 갱신 실패 보고의 원인)의 수정
   - 다음 `hive update`나, 호스트를 다시 쓸 수 있게 된 뒤의 다음 보통 명령이 옮긴 사본을 되돌리고 호스트를 새로 맞춘 뒤 대기 표시를 지우고 "<host> refreshed" 출력. 아직 잠겨 있거나 없으면 대기 유지
   - 다시 만들기의 임시 폴더는 링크를 푼 실제 경로 사용(macOS `/var` → `/private/var`). 운영체제별 임시 폴더 모양과 무관
   - Windows 직접 설치에서 옛 갱신 프로그램(0.16.1 이하)이 넘긴 갱신은 버전·설정 검증·첫 실행 변환이 모두 통과하면, 아직 실행 중인 옛 실행 파일의 정리 기록을 옆으로 옮겨 "Old program image cleanup deferred to next run" 출력 뒤 종료 0. 옛 프로그램은 이 버전의 접두 경로 정체를 못 읽어 직접 정리하면 실패. 다음 `hive update`가 옛 실행 파일을 지우고 "Old program image cleanup finished" 보고. 그 밖의 정리 실패는 그대로 실패

@@ -22,13 +22,14 @@ use host_state::{
     codex_compensation_command, compensate_host_mutations, dangling_claude_marketplace_path,
     expected_antigravity_plugin_state, expected_claude_marketplace_path,
     expected_codex_marketplace_root, expected_codex_plugin_source_path,
-    is_recoverable_dangling_codex_marketplace, normalize_host_path, probe_antigravity_state,
-    probe_antigravity_state_if_required, probe_claude_state, probe_claude_state_if_required,
-    probe_codex_state, probe_codex_state_if_required, remove_dangling_claude_marketplace,
-    resolve_pending_host_transition, restore_missing_codex_marketplace_manifest,
-    sanitized_command_diagnostic, validate_antigravity_activation, validate_antigravity_prestate,
-    validate_claude_activation, validate_claude_prestate, validate_codex_activation,
-    validate_codex_prestate, validate_installed_host,
+    is_recoverable_dangling_codex_marketplace, known_antigravity_plugin_state, normalize_host_path,
+    probe_antigravity_state, probe_antigravity_state_if_required, probe_claude_state,
+    probe_claude_state_if_required, probe_codex_state, probe_codex_state_if_required,
+    remove_dangling_claude_marketplace, resolve_pending_host_transition,
+    restore_missing_codex_marketplace_manifest, sanitized_command_diagnostic,
+    validate_antigravity_activation, validate_antigravity_prestate, validate_claude_activation,
+    validate_claude_prestate, validate_codex_activation, validate_codex_prestate,
+    validate_installed_host,
 };
 #[cfg(test)]
 use host_state::{
@@ -9270,6 +9271,9 @@ mod tests {
         deny_install: Mutex<bool>,
         program_missing: Mutex<bool>,
         old_version: Mutex<bool>,
+        /// What `plugin list` reports for the registered plugin; `plugin install` resets it to
+        /// the current stage. Tests set an earlier release's registration here.
+        listed: Mutex<(&'static str, Vec<&'static str>)>,
     }
 
     impl AntigravityRunner {
@@ -9285,6 +9289,7 @@ mod tests {
                 deny_install: Mutex::new(false),
                 program_missing: Mutex::new(false),
                 old_version: Mutex::new(false),
+                listed: Mutex::new(("antigravity", vec!["skills", "hooks"])),
             }
         }
 
@@ -9362,6 +9367,7 @@ mod tests {
                         .expect("foreign racing stage");
                 }
                 let installed = *self.plugin_installed.lock().expect("plugin");
+                let (source, components) = self.listed.lock().expect("listed").clone();
                 return Ok(CommandOutput {
                     stderr: Vec::new(),
                     exit_code: None,
@@ -9370,9 +9376,9 @@ mod tests {
                         serde_json::to_vec(&json!({
                             "imports": [{
                                 "name": "aigent-hive",
-                                "source": "antigravity",
+                                "source": source,
                                 "importedAt": "2026-07-26T00:00:00Z",
-                                "components": ["skills", "hooks"]
+                                "components": components
                             }]
                         }))
                         .expect("Antigravity import JSON")
@@ -9398,6 +9404,7 @@ mod tests {
                     &self.root.join(ANTIGRAVITY_STAGE_RELATIVE),
                 );
                 *self.plugin_installed.lock().expect("plugin") = true;
+                *self.listed.lock().expect("listed") = ("antigravity", vec!["skills", "hooks"]);
                 return Ok(successful_output());
             }
             if arguments == ["plugin", "uninstall", "aigent-hive"] {
@@ -14112,6 +14119,98 @@ mod tests {
             )
             .expect("staged Skill")
         );
+    }
+
+    /// test.19 regression (0.11.0 user report): every release before 0.17.0-test.19
+    /// registered the plugin with skills only. An update must take that registration as
+    /// Hive-owned, keep it in the backup and re-register the current shape.
+    #[test]
+    fn antigravity_update_migrates_an_earlier_release_registration() {
+        let temporary = tempdir().expect("tempdir");
+        let runner = AntigravityRunner::new(temporary.path());
+        let install = args(temporary.path(), UserHost::Antigravity, UserMode::Apply);
+        execute(UserOperation::Install, &install, &runner).expect("initial install");
+        *runner.listed.lock().expect("listed") = ("antigravity", vec!["skills"]);
+        assert!(
+            host_state::legacy_antigravity_plugin_states().contains(&AntigravityPluginState {
+                source: "antigravity".to_owned(),
+                components: vec!["skills".to_owned()],
+            })
+        );
+
+        execute(UserOperation::Update, &install, &runner).expect("earlier registration updates");
+
+        assert_eq!(
+            probe_antigravity_state(&QualifiedExecutable::synthetic("agy"), &runner)
+                .expect("registered state")
+                .plugin,
+            Some(expected_antigravity_plugin_state())
+        );
+        let ownership: UserOwnershipManifest = serde_json::from_slice(
+            &fs::read(temporary.path().join(".hive/install/antigravity.json")).expect("manifest"),
+        )
+        .expect("ownership JSON");
+        let backup: UserBackupManifest = serde_json::from_slice(
+            &fs::read(
+                temporary
+                    .path()
+                    .join(ownership.last_backup.expect("backup"))
+                    .join("manifest.json"),
+            )
+            .expect("backup manifest"),
+        )
+        .expect("backup JSON");
+        assert_eq!(
+            backup
+                .antigravity_state_before
+                .expect("prior host state")
+                .plugin
+                .expect("prior plugin")
+                .components,
+            vec!["skills".to_owned()],
+            "the backup keeps the earlier registration"
+        );
+    }
+
+    #[test]
+    fn antigravity_update_refuses_an_unknown_registration_shape() {
+        for (source, components) in [
+            ("antigravity", vec!["skills", "mcpServers"]),
+            ("antigravity", vec!["agents"]),
+            ("marketplace", vec!["skills"]),
+        ] {
+            let temporary = tempdir().expect("tempdir");
+            let runner = AntigravityRunner::new(temporary.path());
+            let install = args(temporary.path(), UserHost::Antigravity, UserMode::Apply);
+            execute(UserOperation::Install, &install, &runner).expect("initial install");
+            *runner.listed.lock().expect("listed") = (source, components.clone());
+            let installs_before = runner
+                .calls
+                .lock()
+                .expect("calls")
+                .iter()
+                .filter(|call| call.starts_with("plugin install "))
+                .count();
+            let error = execute(UserOperation::Update, &install, &runner)
+                .err()
+                .expect("unknown shape conflicts");
+            assert!(
+                matches!(&error, InstallError::Conflict(message)
+                    if message.contains("unsupported native registration shape")),
+                "{source} {components:?}: {error:?}"
+            );
+            assert_eq!(
+                runner
+                    .calls
+                    .lock()
+                    .expect("calls")
+                    .iter()
+                    .filter(|call| call.starts_with("plugin install "))
+                    .count(),
+                installs_before,
+                "an unknown registration is never replaced"
+            );
+        }
     }
 
     #[test]

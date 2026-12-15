@@ -289,6 +289,57 @@ pub(super) fn expected_antigravity_plugin_state() -> AntigravityPluginState {
     }
 }
 
+/// Plugin registrations earlier published releases wrote (`harness/setup/
+/// legacy-antigravity-plugin-shapes.json`). An update accepts them as Hive-owned prior state
+/// and re-registers the current shape; any other shape stays a conflict.
+const LEGACY_ANTIGRAVITY_PLUGIN_SHAPES: &str =
+    include_str!("../../../../harness/setup/legacy-antigravity-plugin-shapes.json");
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyAntigravityShapes {
+    schema_version: u32,
+    #[allow(dead_code)]
+    note: String,
+    shapes: Vec<LegacyAntigravityShape>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyAntigravityShape {
+    source: String,
+    components: Vec<String>,
+    #[allow(dead_code)]
+    written_by: String,
+}
+
+pub(super) fn legacy_antigravity_plugin_states() -> &'static [AntigravityPluginState] {
+    static STATES: std::sync::OnceLock<Vec<AntigravityPluginState>> = std::sync::OnceLock::new();
+    STATES.get_or_init(|| {
+        let registry: LegacyAntigravityShapes =
+            serde_json::from_str(LEGACY_ANTIGRAVITY_PLUGIN_SHAPES)
+                .expect("embedded legacy Antigravity plugin shapes");
+        assert_eq!(
+            registry.schema_version, 1,
+            "legacy Antigravity plugin shapes schema"
+        );
+        registry
+            .shapes
+            .into_iter()
+            .map(|shape| AntigravityPluginState {
+                source: shape.source,
+                components: shape.components,
+            })
+            .collect()
+    })
+}
+
+/// The current registration or one an earlier published release wrote.
+pub(super) fn known_antigravity_plugin_state(state: &AntigravityPluginState) -> bool {
+    state == &expected_antigravity_plugin_state()
+        || legacy_antigravity_plugin_states().contains(state)
+}
+
 pub(super) fn run_claude_probe(
     executable: &QualifiedExecutable,
     command: &[&str],
@@ -789,7 +840,7 @@ pub(super) fn validate_antigravity_prestate(
         return Ok(());
     }
     let plugin = state.and_then(|state| state.plugin.as_ref());
-    if plugin.is_some_and(|plugin| plugin != &expected_antigravity_plugin_state()) {
+    if plugin.is_some_and(|plugin| !known_antigravity_plugin_state(plugin)) {
         return Err(InstallError::Conflict(
             "Antigravity aigent-hive plugin has an unsupported native registration shape"
                 .to_owned(),
