@@ -21,8 +21,12 @@ The split into two session roles is permanent.
 - Run at most three worker sessions at the same time. Each has its own worktree and branch from
   the latest `develop` ([06](../06-session-coordination.md) rule 7). Give parallel tasks only
   non-overlapping files.
-- When a worker task merges, remove its worktree and branch, then start the next unblocked plan
-  item in a new worker session so up to three run at once (maintainer, 2026-12-15).
+- When a worker task merges, the worker deletes its branch and its worktree registration. It
+  cannot delete its own folder while it runs inside it, so right after the merge report the
+  coordinator archives that worker session without asking (the app deletes the folder), removes
+  any empty folder left under `.claude/worktrees/`, and confirms `git worktree list` holds no
+  finished worktree. Then start the next unblocked plan item in a new worker session so up to
+  three run at once (maintainer, 2026-12-15).
 - Merge one PR at a time onto the latest `develop`. Rebase or update the next branch before its
   merge.
 - Never poll CI. Start one blocking watch in the background and wait for its completion notice.
