@@ -908,6 +908,20 @@ impl RagStore {
         self.load_canonical_snapshot_excluding(generation, &BTreeSet::new())
     }
 
+    /// Load the canonical typed claims of one collection only, without Wiki pages: the cheap
+    /// read for hooks that need one collection's pinned rules on every prompt (OV170-107).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid registry, unsafe canonical entry or malformed Markdown.
+    pub fn load_collection_claims(
+        &self,
+        collection: &str,
+    ) -> Result<Vec<CanonicalClaim>, WikiError> {
+        let registry = self.load_registry()?;
+        self.load_claims_for_collection(&registry, &BTreeSet::new(), Some(collection))
+    }
+
     fn load_canonical_collection_snapshot(
         &self,
         generation: u64,

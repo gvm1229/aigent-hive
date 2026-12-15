@@ -8,6 +8,7 @@ mod named_project;
 mod optimize;
 mod optimize_apply;
 mod optimize_rehome;
+mod project_mentions;
 mod prompt_context;
 mod retired;
 mod retrieve;
@@ -91,7 +92,7 @@ USAGE:
     hive knowledge lint --target <dir> [--user-root <dir>] [--output json]
     hive knowledge delete --target <dir> --page-id <id> --reason <text> [--replacement <locator>] --timestamp <RFC3339> [--user-root <dir>] [--output json]
     hive knowledge suppress --target <dir> --fingerprint <sha256:...> --source-locator <locator> --reason <text> [--replacement <locator>] --timestamp <RFC3339> [--user-root <dir>] [--output json]
-    hive knowledge remember --user-root <dir> (--scope global|project|both [--target <project-root>|--project <name>] (--request <request.json>|--user-statement <normalized-fact> --claim-key <stable-key> [--kind project-profile|decision|convention|preference|workflow] [--subject <area/topic>])|--batch <facts.json> [--target <project-root>]) [--review-after <YYYY-MM-DD>] [--expires-at <YYYY-MM-DD>] [--alias <a,b,c>] [--pin yes|no] [--rule-conflict replace|merge|keep-both|cancel[:<claim-key>][,...]] [--output json]
+    hive knowledge remember --user-root <dir> (--scope global|project|both [--target <project-root>|--project <name>] (--request <request.json>|--user-statement <normalized-fact> --claim-key <stable-key> [--kind project-profile|decision|convention|preference|workflow] [--subject <area/topic>])|--batch <facts.json> [--target <project-root>]) [--review-after <YYYY-MM-DD>] [--expires-at <YYYY-MM-DD>] [--alias <a,b,c>] [--pin yes|no] [--keep-global yes|no] [--rule-conflict replace|merge|keep-both|cancel[:<claim-key>][,...]] [--output json]
     hive knowledge retrieve --user-root <dir> --target <current-dir> (--request <request.json>|--query <text> [--scope <scope>] [--top-k <1..100>] [--byte-budget <bytes>] [--expansions \"<term,term>\"]) [--project <name>]... [--mode fts|semantic] [--include-deprecated yes|no] [--authorization-id <id> --authorization-token <token> --capabilities <json> --usage <json>] [--output json]
     hive knowledge prompt-context --stdin-json
     hive knowledge rule-reminder --stdin-json
@@ -4076,6 +4077,10 @@ fn run_lint(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
     } else {
         None
     };
+    // OV170-106: a global fact that names a registered project is a project rule stored globally.
+    if let Some(shared) = &shared {
+        issues.extend(project_mentions::lint_warnings(&shared.user_root));
+    }
     issues.sort_by(|left, right| {
         (&left.code, &left.locator, &left.message).cmp(&(
             &right.code,
@@ -9918,6 +9923,12 @@ mod tests {
 
     /// The hook pointer never names the session's own project.
     mod pointer_tests;
+
+    /// A global fact that names a registered project is held back (OV170-106).
+    mod global_guard_tests;
+
+    /// Pinned rules reach every prompt with the session project's pins (OV170-107).
+    mod pinned_delivery_tests;
 
     /// Memory written by released binaries moves without loss (OV170-077 PR 7).
     mod migration_tests;

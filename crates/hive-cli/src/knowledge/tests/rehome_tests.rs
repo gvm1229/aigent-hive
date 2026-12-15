@@ -194,7 +194,8 @@ fn a_global_fact_about_one_project_is_rehomed_only_after_adopt() {
         "shopfront의 결제 버튼은 남색",
         "shop-button",
         "design/button",
-        &[],
+        // Stored globally on purpose so the plan has contamination to rehome (OV170-106).
+        &["--keep-global", "yes"],
     ))
     .expect("global fact");
     let planned = plan(root);

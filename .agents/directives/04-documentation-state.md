@@ -30,3 +30,7 @@ At closure reconcile request, criteria, worktree, evidence and required task-bra
 remaining work/owner/reason in the manifest and material handoffs in CURRENT. Completed subtasks
 do not close unfinished parents. Without a Hive run binding, use this plan/session procedure;
 never create consumer state here or claim verified runtime activation.
+
+Milestones (maintainer, 2026-12-15): at each milestone (a plan stage finished, a version
+released, a handoff written) end the session and continue in a fresh one from the repository
+handoff, to avoid context overload. The next step of the same task is not a milestone.
