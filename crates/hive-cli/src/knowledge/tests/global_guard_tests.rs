@@ -208,6 +208,31 @@ fn an_alias_lets_a_project_known_by_another_name_be_caught() {
 }
 
 #[test]
+fn a_project_name_written_with_spaces_or_joined_is_caught() {
+    let user = user_with_wiki();
+    let root = user.path();
+    let parent = temp_root();
+    registered_project(root, parent.path(), "shop-front");
+    for (index, fact) in [
+        "For Shop Front, documents keep the plain wording.",
+        "ShopFront pages use the wide layout.",
+        "shop_front orders ship on Mondays.",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let held = raw_remember(&statement(
+            root,
+            fact,
+            &format!("shop-front-written-{index}"),
+            "shop/wording",
+            &["--scope", "global"],
+        ));
+        assert_eq!(held.code, "hive.knowledge-project-fact-in-global", "{fact}");
+    }
+}
+
+#[test]
 fn lint_warns_about_stored_global_facts_that_name_a_project() {
     let user = user_with_wiki();
     let root = user.path();

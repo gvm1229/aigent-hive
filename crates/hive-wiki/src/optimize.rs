@@ -112,7 +112,7 @@ pub fn mentioned_projects<'a>(
         for name in &project.names {
             if crate::collection::validate_catalog_alias(name).is_ok() {
                 owners
-                    .entry(crate::collection::folded_alias(name.trim()))
+                    .entry(crate::collection::alias_match_key(name))
                     .or_default()
                     .insert(index);
             }
@@ -122,7 +122,7 @@ pub fn mentioned_projects<'a>(
     for (index, project) in projects.iter().enumerate() {
         for name in &project.names {
             let unique = owners
-                .get(&crate::collection::folded_alias(name.trim()))
+                .get(&crate::collection::alias_match_key(name))
                 .is_some_and(|owner| owner.len() == 1);
             if unique && crate::collection::mentions_alias(text, name) {
                 found.entry(index).or_insert(name.trim());
