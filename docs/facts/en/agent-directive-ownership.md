@@ -9,8 +9,8 @@ summary: "Hive routes each rule family to one canonical directive, keeps unspeci
 tags: [directives, routing, v0-10]
 aliases: ["Directive optimization"]
 sources:
-  - "repo:.agents/directives/01-behavior.md#sha256:af66e39c742634d7da7d22fe832494ccb467f3d7cc265eacc4cc2073121d1d07"
-  - "repo:.agents/directives/04-documentation-state.md#sha256:e0a8a4094c318468d97e9ef669a8f159584d42356298b55bdfcc818d4fda6d49"
+  - "repo:.agents/directives/01-behavior.md#sha256:6c21a24e2876efcb2f27bda85d0d4d314f51d172caf1a3ebd3788d2433714f46"
+  - "repo:.agents/directives/04-documentation-state.md#sha256:766206eb908074021d5bf28be3047d9a93f631a0037fca79f51d021bf77be2b1"
   - "repo:AGENTS.md#sha256:9aa16d7c4e9504f39c12b9b8445004650d51f0dbecfdbafce47c968d4cd94053"
   - "repo:docs/architecture/agent-directive-ownership.md#sha256:c9ba6d31d4274da731672541cee9360104cb1d4e2ffd4d5e4eb09ab54714cab7"
   - "repo:harness/template/AGENTS.md.jinja#sha256:fe7f06cc88b566a9ab1ef2919d8ca43830aa963a98208c084c56b5c12f26c864"

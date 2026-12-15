@@ -9,7 +9,7 @@ summary: "Hive finishes safe automatable work before handing concise user-owned 
 tags: [automation, behavior, handoff]
 aliases: ["todo handoff", "user-owned steps"]
 sources:
-  - "repo:.agents/directives/01-behavior.md#sha256:af66e39c742634d7da7d22fe832494ccb467f3d7cc265eacc4cc2073121d1d07"
+  - "repo:.agents/directives/01-behavior.md#sha256:6c21a24e2876efcb2f27bda85d0d4d314f51d172caf1a3ebd3788d2433714f46"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:4bb6c2a7483a874164a03909e94559e086b576c610472de9a2fb106e57ac6d11"
   - "repo:crates/hive-cli/src/user_install.rs#sha256:916ddc5aa720b1184c3ca455dcb34ce96b8f248c5c97a1f32261a632c7ac1c3f"
   - "repo:harness/skills/usage-guard/references/control.md#sha256:f417dc32e0e1134e7726a482bd7911c7cfba14d9ee59a2e8cadc1e52816228bf"
