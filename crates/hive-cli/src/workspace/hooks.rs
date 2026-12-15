@@ -9,7 +9,7 @@
 //! Hooks never fail a session: every error prints nothing and exits 0. Nothing is moved or
 //! deleted except this session's own listing. `HIVE_WORKSPACE_GUARD=off` turns them off.
 
-use super::{exclude_workspace_in_git, parse, read_choices, write_user_file};
+use super::{exclude_workspace_in_git, parse, read_choices, write_user_file, WorkspaceHookHost};
 use hive_core::workspace::{
     decide, home_write_verdict, is_user_home_session, local_today, reportable_new_items,
     top_level_names, workspace_dir, Decision, FolderChoice, WriteVerdict, WORKSPACE_DIR,
@@ -35,21 +35,36 @@ pub(super) fn run_hook(arguments: &[String]) -> ExitCode {
     let Some((event, rest)) = arguments.split_first() else {
         return ExitCode::SUCCESS;
     };
-    if std::env::var(OFF_SWITCH).is_ok_and(|value| value.eq_ignore_ascii_case("off")) {
-        return ExitCode::SUCCESS;
-    }
     let Ok(options) = parse(rest, false) else {
         return ExitCode::SUCCESS;
     };
+    if std::env::var(OFF_SWITCH).is_ok_and(|value| value.eq_ignore_ascii_case("off")) {
+        if options.host == WorkspaceHookHost::Antigravity {
+            let pass = match event.as_str() {
+                "pre-tool" => {
+                    json!({"decision":"ask","reason":"Hive session workspace guard disabled"})
+                }
+                _ => json!({}),
+            };
+            println!("{pass}");
+        }
+        return ExitCode::SUCCESS;
+    }
     let mut text = String::new();
     if std::io::stdin()
         .take(MAX_STDIN_BYTES)
         .read_to_string(&mut text)
         .is_err()
     {
+        if options.host == WorkspaceHookHost::Antigravity {
+            println!("{{}}");
+        }
         return ExitCode::SUCCESS;
     }
     let Ok(input) = serde_json::from_str::<Value>(&text) else {
+        if options.host == WorkspaceHookHost::Antigravity {
+            println!("{{}}");
+        }
         return ExitCode::SUCCESS;
     };
     // The folder date is the user's own calendar date (OV170-082). Reading the local offset
@@ -57,19 +72,43 @@ pub(super) fn run_hook(arguments: &[String]) -> ExitCode {
     let writes = matches!(
         input["tool_name"].as_str(),
         Some("Write" | "Edit" | "NotebookEdit")
+    ) || matches!(
+        input["toolCall"]["name"].as_str(),
+        Some(
+            "write_file"
+                | "edit_file"
+                | "write_to_file"
+                | "replace_file_content"
+                | "multi_replace_file_content"
+        )
     );
     let today = if event != "pre-tool" || writes {
         local_today()
     } else {
         String::new()
     };
-    let output = match event.as_str() {
-        "session-start" => session_start(&input, &options.user_root, &today),
-        "pre-tool" => pre_tool(&input, &options.user_root, &today),
-        "stop" => stop(&input, &options.user_root, &today),
-        "session-end" => {
+    let output = match (options.host, event.as_str()) {
+        (WorkspaceHookHost::Claude, "session-start") => {
+            session_start(&input, &options.user_root, &today)
+        }
+        (WorkspaceHookHost::Claude, "pre-tool") => pre_tool(&input, &options.user_root, &today),
+        (WorkspaceHookHost::Claude, "stop") => stop(&input, &options.user_root, &today),
+        (WorkspaceHookHost::Claude, "session-end") => {
             session_end(&input, &options.user_root);
             None
+        }
+        (WorkspaceHookHost::Antigravity, "session-start") => Some(
+            antigravity_session_start(&input, &options.user_root, &today)
+                .unwrap_or_else(|| json!({})),
+        ),
+        (WorkspaceHookHost::Antigravity, "pre-tool") => Some(
+            antigravity_pre_tool(&input, &options.user_root, &today).unwrap_or_else(|| {
+                json!({"decision":"ask","reason":"Hive session workspace check passed; host permission review still applies"})
+            }),
+        ),
+        (WorkspaceHookHost::Antigravity, "session-end") => {
+            session_end(&input, &options.user_root);
+            Some(json!({}))
         }
         _ => None,
     };
@@ -94,7 +133,9 @@ struct SessionRecord {
 }
 
 fn session_id(input: &Value) -> Option<&str> {
-    let id = input["session_id"].as_str()?;
+    let id = input["session_id"]
+        .as_str()
+        .or_else(|| input["conversationId"].as_str())?;
     let valid = !id.is_empty()
         && id.len() <= 128
         && id
@@ -128,12 +169,12 @@ fn hook_context(event: &str, text: &str) -> Value {
 fn cwd(input: &Value) -> Option<PathBuf> {
     input["cwd"]
         .as_str()
+        .or_else(|| input["workspacePaths"][0].as_str())
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
 }
 
-/// Session start: rule 1 context, rule 2 question or reminder, and the folder listing.
-pub(crate) fn session_start(input: &Value, user_root: &Path, today: &str) -> Option<Value> {
+fn session_start_text(input: &Value, user_root: &Path, today: &str) -> Option<String> {
     let cwd = cwd(input)?;
     let choices = read_choices(user_root).unwrap_or_default();
     let decision = decide(&cwd, user_root, &choices);
@@ -141,7 +182,7 @@ pub(crate) fn session_start(input: &Value, user_root: &Path, today: &str) -> Opt
         Decision::Home => (
             "home",
             format!(
-                "Hive session workspace, rule 1: this session started in the user home folder {home}. Do not ask. Create `{example}` for this task (pick a short name) and keep every new file and folder there. Editing existing files, dot-prefixed tool settings such as `~/.claude/`, and `~/hive-backups/` stay allowed. Hive refuses new files and folders directly under the home folder.",
+                "Hive session workspace, rule 1: this session started in the user home folder {home}. Do not ask. Create `{example}` for this task (pick a short name) and keep every new file and folder there. Editing existing files, dot-prefixed tool settings such as `~/.claude/`, `~/.gemini/`, and `~/hive-backups/` stay allowed. Hive refuses new files and folders directly under the home folder.",
                 home = user_root.display(),
                 example = user_root.join(WORKSPACE_DIR).join(format!("{today}-<short-name>")).display(),
             ),
@@ -177,7 +218,58 @@ pub(crate) fn session_start(input: &Value, user_root: &Path, today: &str) -> Opt
         };
         let _ = save_record(user_root, id, &record);
     }
+    Some(text)
+}
+
+/// Session start: rule 1 context, rule 2 question or reminder, and the folder listing.
+pub(crate) fn session_start(input: &Value, user_root: &Path, today: &str) -> Option<Value> {
+    let text = session_start_text(input, user_root, today)?;
     Some(hook_context("SessionStart", &text))
+}
+
+pub(crate) fn antigravity_session_start(
+    input: &Value,
+    user_root: &Path,
+    today: &str,
+) -> Option<Value> {
+    let text = session_start_text(input, user_root, today)?;
+    Some(json!({"injectSteps": [{"systemMessage": {"systemMessage": text}}]}))
+}
+
+pub(crate) fn antigravity_pre_tool(input: &Value, user_root: &Path, today: &str) -> Option<Value> {
+    let cwd = cwd(input)?;
+    if !is_user_home_session(&cwd, user_root) {
+        return None;
+    }
+    let tool = &input["toolCall"];
+    let args = &tool["args"];
+    let targets: Vec<PathBuf> = match tool["name"].as_str()? {
+        "write_file" | "edit_file" => vec![PathBuf::from(args["Path"].as_str()?)],
+        "write_to_file" | "replace_file_content" | "multi_replace_file_content" => {
+            vec![PathBuf::from(args["TargetFile"].as_str()?)]
+        }
+        "run_command" => {
+            shell_targets::created_paths(args["CommandLine"].as_str()?, &cwd, user_root)
+        }
+        _ => return None,
+    };
+    let name =
+        targets
+            .iter()
+            .find_map(|target| match home_write_verdict(&cwd, target, user_root) {
+                WriteVerdict::Deny { name } => Some(name),
+                WriteVerdict::Allow => None,
+            })?;
+    let stem = Path::new(&name)
+        .file_stem()
+        .map_or_else(|| name.clone(), |stem| stem.to_string_lossy().into_owned());
+    let folder = workspace_dir(user_root, today, &stem)
+        .unwrap_or_else(|_| user_root.join(WORKSPACE_DIR).join(format!("{today}-task")));
+    let reason = format!(
+        "Hive session workspace, rule 1: this session started in the user home folder, so `{name}` may not be created directly under it. Create it inside the task workspace folder instead, for example `{}`. Editing existing files, dot-prefixed tool settings and `~/hive-backups/` stay allowed.",
+        folder.join(&name).display()
+    );
+    Some(json!({"decision": "deny", "reason": reason}))
 }
 
 /// `PreToolUse` for `Write|Edit|NotebookEdit|Bash|PowerShell`: rule 1 only.

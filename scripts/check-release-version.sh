@@ -66,6 +66,9 @@ for host in ("codex", "claude"):
     path = root / f"harness/plugins/aigent-hive/.{host}-plugin/plugin.json"
     if json.loads(path.read_text(encoding="utf-8")).get("version") != requested:
         raise SystemExit(f"{host} plugin metadata version differs from {requested}")
+antigravity_plugin = root / "harness/plugins/aigent-hive/plugin.json"
+if json.loads(antigravity_plugin.read_text(encoding="utf-8")).get("version") != requested:
+    raise SystemExit(f"antigravity plugin metadata version differs from {requested}")
 providers = (root / "harness/template/.hive/config/skill-providers.json.jinja").read_text(encoding="utf-8")
 if re.findall(r'"product_version"\s*:\s*"([^"]+)"', providers) != [requested]:
     raise SystemExit(f"Copier provider metadata version differs from {requested}")

@@ -39,7 +39,7 @@
 - Hive-owned source package:
   `~/.hive/marketplaces/antigravity/plugins/aigent-hive/`
 - Host-owned staging package: `~/.gemini/config/plugins/aigent-hive/`
-- Required marker: root `plugin.json`
+- Required marker: root `plugin.json` (plus root `hooks.json` for `SessionStart`, `PreInvocation`, `PreToolUse` across Antigravity 2.0/Chat, `agy` CLI, and IDE)
 - Activation: `agy plugin validate <source-package>` →
   `agy plugin install <source-package>`
 - Discovery proof: `agy plugin list`의 `imports[].name == "aigent-hive"`
@@ -60,7 +60,7 @@
 | --- | --- | --- |
 | Codex plugin | `>=0.145.0 <1.0.0` | local CLI help·install command qualification |
 | Claude Code plugin | `>=2.1.0 <3.0.0` | current plugin marketplace·scope documentation |
-| Antigravity plugin | `>=1.1.7 <1.2.0` | local `agy 1.1.7`, fixed argv install·list·repeat update |
+| Antigravity plugin | `>=1.1.7 <3.0.0` | local `agy 1.1.7` / `1.5.21`, fixed argv install·list·repeat update |
 | Antigravity usage sensor | CLI `1.1.7` | 별도 usage TUI 조사 |
 
 ## Local qualification

@@ -493,7 +493,7 @@ elif host == "antigravity" and command == "plugin list":
             "name": "aigent-hive",
             "source": "antigravity",
             "importedAt": "2026-07-27T00:00:00Z",
-            "components": ["skills"],
+            "components": ["skills", "hooks"],
         }}]}}))
     else:
         print("No imported plugins.")
@@ -775,7 +775,7 @@ else:
                     )
                     self.assertEqual(
                         applied_result["data"]["host_version_range"],
-                        ">=1.1.7 <2.0.0",
+                        ">=1.1.7 <3.0.0",
                     )
                     host_calls = [
                         json.loads(line)
@@ -816,7 +816,18 @@ else:
                                 / ".gemini/config/plugins/aigent-hive/plugin.json"
                             ).read_text(encoding="utf-8")
                         ),
-                        {"name": "aigent-hive"},
+                        json.loads(
+                            (
+                                REPOSITORY_ROOT
+                                / "harness/plugins/aigent-hive/plugin.json"
+                            ).read_text(encoding="utf-8")
+                        ),
+                    )
+                    self.assertTrue(
+                        (
+                            user_root
+                            / ".gemini/config/plugins/aigent-hive/hooks.json"
+                        ).is_file()
                     )
                     self.assertTrue(
                         (

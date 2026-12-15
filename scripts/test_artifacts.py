@@ -281,7 +281,7 @@ class Manager:
     def untracked_source_digest(self):
         digest = hashlib.sha256()
         for name in sorted(self.git("ls-files", "--others", "--exclude-standard", "-z").decode().split("\0")):
-            if not name or name.startswith(("tests/results/", "tests/work/", "target/", ".agents/work/", ".hive/", ".omx/", ".omc/", ".codex/", ".claude/")):
+            if not name or name.startswith(("tests/results/", "tests/work/", "target/", ".agents/work/", ".hive/", ".omx/", ".omc/", ".codex/", ".claude/", ".gemini/")):
                 continue
             path = confined(self.root, name, (name,))
             if not path.is_file():

@@ -2934,6 +2934,8 @@ fn contains_provider_specific_syntax(text: &str) -> bool {
         ".codex/",
         ".claude/",
         ".agents/",
+        ".gemini/",
+        ".agent/",
         "$skill",
         "/skill",
         "omx ",
@@ -2941,6 +2943,7 @@ fn contains_provider_specific_syntax(text: &str) -> bool {
         "codex ",
         "claude ",
         "antigravity ",
+        "agy ",
     ]
     .iter()
     .any(|needle| normalized.contains(needle))

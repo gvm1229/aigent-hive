@@ -303,7 +303,7 @@ pub fn covered(
         || ledger.product_version != version
         || !matches!(
             ledger.provider.as_str(),
-            "aigent-hive:codex" | "aigent-hive:claude"
+            "aigent-hive:codex" | "aigent-hive:claude" | "aigent-hive:antigravity"
         )
         || encode(&ledger)? != bytes
     {

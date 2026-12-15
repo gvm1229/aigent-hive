@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub(crate) mod antigravity_statusline;
 pub(crate) mod claude_browser_deny;
 pub(crate) mod claude_memory;
 pub(crate) mod claude_statusline;
@@ -803,6 +804,9 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     }
     if claude_statusline::handles(arguments) {
         return claude_statusline::run(arguments);
+    }
+    if antigravity_statusline::handles(arguments) {
+        return antigravity_statusline::run(arguments);
     }
     if setup_engine::handles(arguments) {
         return setup_engine::run(arguments, summary);
@@ -2996,14 +3000,8 @@ fn validate_config_semantics(config: &UserSetupConfig) -> Result<(), SetupError>
     for (tool, limits) in &config.usage_guard.tools {
         limits.validate(tool.as_str()).map_err(SetupError::Input)?;
     }
-    for (host, windows) in &config.usage_guard.host_windows {
+    for windows in config.usage_guard.host_windows.values() {
         windows.validate().map_err(SetupError::Input)?;
-        // Antigravity reports only provider pools; its one threshold uses the weekly-only shape.
-        if host.as_str() == "antigravity" && windows.five_hour_limit {
-            return Err(SetupError::Input(
-                "antigravity has no 5-hour window; store its single threshold as five_hour_limit: false with guard: weekly".to_owned(),
-            ));
-        }
     }
     if config.schema_version == 1
         && !config.usage_guard.projection_enabled()
@@ -3431,7 +3429,9 @@ fn plan_user_projection(
     // A changed resource keeps the entire local Skill usable. Its original
     // bytes remain in the ownership ledger; it is never adopted as Hive input.
     let mut retained = BTreeMap::new();
-    if config.selected_hosts.contains(&SelectedHost::Codex) {
+    let uses_agents_skills = config.selected_hosts.contains(&SelectedHost::Codex)
+        || config.selected_hosts.contains(&SelectedHost::Antigravity);
+    if uses_agents_skills {
         let mut skill_paths: BTreeMap<std::ffi::OsString, BTreeSet<PathBuf>> = BTreeMap::new();
         for path in base_files
             .keys()
@@ -3511,7 +3511,7 @@ fn plan_user_projection(
         .filter(|(_, reason)| **reason == "unverified-original")
         .map(|(name, _)| name.clone())
         .collect::<BTreeSet<_>>();
-    if config.selected_hosts.contains(&SelectedHost::Codex) {
+    if uses_agents_skills {
         for name in resolved_skills {
             let path = Path::new(".agents/skills").join(name).join("SKILL.md");
             if !prior_owned_paths.contains(&path)
@@ -4024,7 +4024,8 @@ fn validate_user_projection(
         .iter()
         .filter(|report| {
             report.local_digest != report.incoming_digest
-                && !(config.selected_hosts.contains(&SelectedHost::Codex)
+                && !((config.selected_hosts.contains(&SelectedHost::Codex)
+                    || config.selected_hosts.contains(&SelectedHost::Antigravity))
                     && report.path.starts_with(".agents/skills/")
                     && report.local_priority)
         })

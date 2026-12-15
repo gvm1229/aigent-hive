@@ -227,12 +227,19 @@ pub(crate) fn korean(config: &UserSetupConfig) -> bool {
     config.interface_language == crate::user_setup::InterfaceLanguage::Ko
 }
 
-/// Whether the Antigravity CLI global hooks file holds the Hive usage-guard hook.
+/// Whether Antigravity global hooks or the Hive plugin hooks file holds the usage-guard hook.
 fn antigravity_hook_registered(user_root: &Path) -> bool {
-    std::fs::read(user_root.join(".gemini/config/hooks.json"))
-        .ok()
-        .and_then(|bytes| String::from_utf8(bytes).ok())
-        .is_some_and(|text| text.contains("hive usage-guard hook --host antigravity"))
+    [
+        ".gemini/config/hooks.json",
+        ".gemini/config/plugins/aigent-hive/hooks.json",
+    ]
+    .iter()
+    .any(|relative| {
+        std::fs::read(user_root.join(relative))
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .is_some_and(|text| text.contains("hive usage-guard hook --host antigravity"))
+    })
 }
 
 /// How the guard can act on one tool, independent of the current reading.
@@ -258,9 +265,13 @@ fn stop_path(
                     if registered {
                         "antigravity-cli: auto-stop by hooks (PreInvocation terminate, PreToolUse deny)"
                     } else {
-                        "antigravity-cli: notice-only until ~/.gemini/config/hooks.json registers `hive usage-guard hook --host antigravity`"
+                        "antigravity-cli: notice-only until plugin or ~/.gemini/config/hooks.json registers `hive usage-guard hook --host antigravity`"
                     },
-                    "antigravity-ide-and-app: notice-only until hooks are proven to fire there on a real PC",
+                    if registered {
+                        "antigravity-ide-and-app: plugin hooks configured; live PC turn verification pending"
+                    } else {
+                        "antigravity-ide-and-app: notice-only until hooks are proven to fire there on a real PC"
+                    },
                 ],
             )
         }

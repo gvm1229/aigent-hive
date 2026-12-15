@@ -1,7 +1,7 @@
 # Rule writing
 
 For any amendment to an always-read instruction file (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`,
-`.agents/directives/`) or a Skill.
+`.agents/directives/`, `.agents/rules/`) or a Skill.
 
 - Put a loosening exception in the same item as the rule it loosens, such as "stable releases
   need approval; numbered test releases proceed without asking" in one item.

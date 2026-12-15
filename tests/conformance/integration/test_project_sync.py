@@ -319,6 +319,48 @@ class ProjectSyncConformance(Phase1CliTestCase):
         self.assertEqual(self.git(target, "log", "--format=%s", "-1").strip(), "range 0.17",
                          "sync never commits")
 
+    def test_antigravity_hook_prints_inject_steps_and_empty_json_without_hive(self) -> None:
+        plain = self.work_root / "plain-ag"
+        plain.mkdir()
+        plain_hook = subprocess.run(
+            [str(self.hive_binary), "project", "sync", "--hook", "antigravity", "--stdin-json"],
+            cwd=self.work_root,
+            check=False,
+            text=True,
+            capture_output=True,
+            input=json.dumps({"workspacePaths": [str(plain)]}),
+        )
+        self.assertEqual((plain_hook.returncode, json.loads(plain_hook.stdout)), (0, {}))
+        self.assertFalse((plain / ".hive").exists())
+
+        target = self.predecessor("hooked-ag")
+        self.accept_range(target, "0.17")
+        off = subprocess.run(
+            [str(self.hive_binary), "project", "sync", "--hook", "antigravity", "--target", str(target)],
+            check=False,
+            text=True,
+            capture_output=True,
+            env={**os.environ, "HIVE_PROJECT_SYNC": "off"},
+        )
+        self.assertEqual((off.returncode, json.loads(off.stdout)), (0, {}))
+        self.assertFalse((target / ".hive/project.lock").exists())
+
+        hook = subprocess.run(
+            [str(self.hive_binary), "project", "sync", "--hook", "antigravity", "--stdin-json"],
+            cwd=self.work_root,
+            check=False,
+            text=True,
+            capture_output=True,
+            input=json.dumps({"workspacePaths": [str(target)]}),
+            env={**os.environ, "HIVE_PROJECT_SYNC": ""},
+        )
+        self.assertEqual(hook.returncode, 0, hook.stderr)
+        payload = json.loads(hook.stdout)
+        line = payload["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertNotIn("\n", line)
+        self.assertIn("Eileithyia", line)
+        self.assertIn(f"0.16.1 → {PRODUCT_VERSION}", line)
+
     def hook(self, folder: Path) -> str:
         process = subprocess.run([str(self.hive_binary), "project", "sync", "--hook", "codex",
                                   "--target", str(folder)], check=False, text=True,

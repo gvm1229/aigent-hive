@@ -12,7 +12,7 @@
     {
       "name": "quick-answer",
       "source_type": "built-in",
-      "content_digest": "sha256:c217c5ccd2c32aeb6255c27a98bc5a23979bc8087ed8a95cae3b8ba8e83558ad",
+      "content_digest": "sha256:8a55207174b48be06ef1eca1c21d17e0caaa21070c0d0a2fe28766485b5ed771",
       "side_effect_class": "none",
       "capabilities": [],
       "consent_digest": null,

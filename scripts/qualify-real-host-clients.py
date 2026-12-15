@@ -83,6 +83,7 @@ def scoped_environment(root: Path) -> dict[str, str]:
     environment["CODEX_HOME"] = str(codex_home)
     environment["USERPROFILE" if os.name == "nt" else "HOME"] = str(root)
     environment.pop("CLAUDE_CONFIG_DIR", None)
+    environment.pop("GEMINI_CLI_HOME", None)
     return environment
 
 

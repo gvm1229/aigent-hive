@@ -37,7 +37,7 @@ permission for an action that no instruction marks as needing approval.
 5. **Ask as choices, not as a list.** Put every parked question to the user as a real question the
    user answers by picking an option, never as a statement list the user must answer in writing.
    Use the host's question tool when it has one (Claude Code `AskUserQuestion`, Codex
-   `request_user_input`); otherwise write each question with numbered options the user can reply
+   `request_user_input`, Antigravity `ask_question`); otherwise write each question with numbered options the user can reply
    with by number. Give two to four concrete options per question, recommended option first and
    marked as recommended, each with a one-line effect. The user can always type their own answer.
    This is a fixed Hive rule: no setting turns it off.

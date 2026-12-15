@@ -9,7 +9,7 @@ summary: "The 0.14.0 CLI implementation has scoped evidence; full OS, model and 
 tags: [guard, planning, usage]
 aliases: []
 sources:
-  - "repo:crates/hive-core/src/preferences.rs#sha256:aabd15cf9067c3993397072cb9ff97d46d7fe60cb7cc9d23dad5d6dcf32c7d34"
+  - "repo:crates/hive-core/src/preferences.rs#sha256:1c698b6dd329c29f407def324b4344e9e59301f62f8156f8ae2443e2f0bc31e9"
   - "repo:docs/decisions/interactive-cli-0.14.0.md#sha256:40e381b151d7da2535c5c2c0a956202e26edb23567a081f4782b6c420939baf7"
   - "repo:docs/plans/0.14.0-implementation.md#sha256:6156945bf5ddefbe7269030560097b261f3324ee77ae54b36df1940c80fb2160"
   - "repo:docs/research/cli-usage-settings-0.14.0.md#sha256:034834557a9dbd3d17cefec428610f01d8ee6b506510faa8ef2c03de2ca71cea"

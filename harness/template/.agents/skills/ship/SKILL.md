@@ -21,7 +21,7 @@ Use this Skill when the user asks to commit, ship, stage and commit, or split a 
 
 - Match the last two human-authored commits when the repository has an established style. Otherwise use a concise Conventional Commit subject such as `<type>: <description>` with no ending punctuation.
 - Use a concise file- or path-scoped body for a non-trivial commit when the repository style permits it. Do not use a body to combine separate concerns.
-- Never add a `Co-Authored-By` trailer for an AI, bot, agent, Codex, Claude, or Gemini identity. Do not bypass a commit hook to remove or avoid a trailer; report the hook conflict instead.
+- Never add a `Co-Authored-By` trailer for an AI, bot, agent, Codex, Claude, Gemini, or Antigravity identity. Do not bypass a commit hook to remove or avoid a trailer; report the hook conflict instead.
 
 ## Boundaries
 

@@ -279,3 +279,41 @@ fn home_session_refuses_shell_commands_that_create_items_directly_under_home() {
     );
     assert!(elsewhere.is_none());
 }
+
+#[test]
+fn antigravity_hooks_handle_cli_and_ide_tools_with_protojson() {
+    let f = fixture();
+    let start = json!({
+        "conversationId": "conv-1",
+        "workspacePaths": [f.home.to_string_lossy()],
+        "hookEventName": "SessionStart"
+    });
+    let out = antigravity_session_start(&start, &f.home, TODAY).expect("session start");
+    assert!(out["injectSteps"][0]["systemMessage"]["systemMessage"]
+        .as_str()
+        .unwrap()
+        .contains("rule 1"));
+    assert!(record_exists(&f.home, "conv-1"));
+
+    let deny_cli = json!({
+        "workspacePaths": [f.home.to_string_lossy()],
+        "toolCall": {"name": "write_file", "args": {"Path": "draft.md"}}
+    });
+    let denied = antigravity_pre_tool(&deny_cli, &f.home, TODAY).expect("deny write_file");
+    assert_eq!(denied["decision"], "deny");
+
+    let deny_ide = json!({
+        "workspacePaths": [f.home.to_string_lossy()],
+        "toolCall": {"name": "replace_file_content", "args": {"TargetFile": "draft.md"}}
+    });
+    let denied_ide =
+        antigravity_pre_tool(&deny_ide, &f.home, TODAY).expect("deny replace_file_content");
+    assert_eq!(denied_ide["decision"], "deny");
+
+    let deny_cmd = json!({
+        "workspacePaths": [f.home.to_string_lossy()],
+        "toolCall": {"name": "run_command", "args": {"CommandLine": "mkdir newdir"}}
+    });
+    let denied_cmd = antigravity_pre_tool(&deny_cmd, &f.home, TODAY).expect("deny run_command");
+    assert_eq!(denied_cmd["decision"], "deny");
+}

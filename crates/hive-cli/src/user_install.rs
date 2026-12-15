@@ -211,6 +211,10 @@ const CLAUDE_PLUGIN_MANIFEST: &[u8] =
     include_bytes!("../../../harness/plugins/aigent-hive/.claude-plugin/plugin.json");
 const ANTIGRAVITY_PLUGIN_MANIFEST: &[u8] =
     include_bytes!("../../../harness/plugins/aigent-hive/plugin.json");
+const ANTIGRAVITY_PLUGIN_HOOKS: &[u8] =
+    include_bytes!("../../../harness/plugins/aigent-hive/hooks.json");
+const ANTIGRAVITY_USAGE_CAPTURE: &[u8] =
+    include_bytes!("../../../harness/plugins/aigent-hive/bin/hive-antigravity-usage-capture");
 const CLAUDE_USAGE_CAPTURE: &[u8] =
     include_bytes!("../../../harness/plugins/aigent-hive/bin/hive-claude-usage-capture");
 /// Claude mod that draws sub-function notices as a themed box in the desktop app (OV170-069).
@@ -322,9 +326,8 @@ impl UserHost {
         match self {
             Self::Codex => ">=0.145.0 <1.0.0",
             Self::Claude => ">=2.1.0 <3.0.0",
-            // agy 1.2.x keeps the `plugin` subcommands and `plugin list` JSON schema
-            // that Hive drives, so the whole 1.x line is supported.
-            Self::Antigravity => ">=1.1.7 <2.0.0",
+            // agy 1.x and 2.x keep the `plugin` subcommands and `plugin list` JSON schema.
+            Self::Antigravity => ">=1.1.7 <3.0.0",
         }
     }
 
@@ -1315,6 +1318,7 @@ pub(crate) fn validated_project_plugin_files(
     for (host, selected) in [
         ("codex", crate::user_setup::SelectedHost::Codex),
         ("claude", crate::user_setup::SelectedHost::Claude),
+        ("antigravity", crate::user_setup::SelectedHost::Antigravity),
     ] {
         if let Ok(projection) = validated_plugin_files_for_host(user_root, selected) {
             files.hosts.insert(host.to_owned());
@@ -3596,6 +3600,30 @@ fn build_desired_user_files(
                     ownership: "immutable-plugin-package",
                 },
             );
+            files.insert(
+                plugin_relative.join("hooks.json"),
+                PlannedFile {
+                    bytes: ANTIGRAVITY_PLUGIN_HOOKS.to_vec(),
+                    executable: false,
+                    ownership: "immutable-plugin-package",
+                },
+            );
+            files.insert(
+                plugin_relative.join("assets/hive-logo-plugin.png"),
+                PlannedFile {
+                    bytes: CODEX_PLUGIN_LOGO.to_vec(),
+                    executable: false,
+                    ownership: "immutable-plugin-package",
+                },
+            );
+            files.insert(
+                plugin_relative.join("bin/hive-antigravity-usage-capture"),
+                PlannedFile {
+                    bytes: ANTIGRAVITY_USAGE_CAPTURE.to_vec(),
+                    executable: true,
+                    ownership: "immutable-plugin-package",
+                },
+            );
             Some(plugin_relative)
         }
     };
@@ -4230,6 +4258,7 @@ fn render_user_guidance(
             }
         },
     );
+    let use_notice_alerts = host == UserHost::Antigravity;
     let body = match setup.map(|config| config.interface_language) {
         Some(crate::user_setup::InterfaceLanguage::En) => {
             let anchor = "- Before presenting pending actions, finish every safe, in-scope, automatable task. Present only the remaining user-owned steps as a concise ordered guide with the exact action, expected result, and reason user authority is required. Separate failures or impossible tasks with their causes and recovery paths.\n";
@@ -4237,8 +4266,9 @@ fn render_user_guidance(
                 anchor,
                 &format!(
                     "{anchor}{}",
-                    crate::user_directives::work_completion_block(
+                    crate::user_directives::work_completion_block_with_notice_alerts(
                         crate::user_directives::UserDirectiveLanguage::En,
+                        use_notice_alerts,
                     )
                 ),
                 1,
@@ -4250,8 +4280,9 @@ fn render_user_guidance(
                 anchor,
                 &format!(
                     "{anchor}{}",
-                    crate::user_directives::work_completion_block(
+                    crate::user_directives::work_completion_block_with_notice_alerts(
                         crate::user_directives::UserDirectiveLanguage::Ko,
+                        use_notice_alerts,
                     )
                 ),
                 1,
@@ -4296,7 +4327,11 @@ fn render_user_guidance(
                     crate::user_directives::UserDirectiveLanguage::Ko
                 }
             },
-            host == UserHost::Claude,
+            match host {
+                UserHost::Claude => crate::user_directives::WorkspaceHookMode::Claude,
+                UserHost::Antigravity => crate::user_directives::WorkspaceHookMode::Antigravity,
+                UserHost::Codex => crate::user_directives::WorkspaceHookMode::InstructionOnly,
+            },
         )
     });
     let optional_questions = if question_pending && setup.is_some() {
@@ -4334,27 +4369,26 @@ fn scope_rules(config: &crate::user_setup::UserSetupConfig) -> String {
         .collect();
     let mut rules = String::new();
     if selected.len() >= 2 {
-        let folders = selected
-            .iter()
-            .filter_map(|host| match *host {
-                "codex" => Some("Codex `.agents/skills/<name>/`"),
-                "claude" => Some("Claude `.claude/skills/<name>/`"),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        let _ = if ko {
-            writeln!(rules, "- 프로젝트 Skill을 만들거나 고칠 때 선택한 호스트 모두가 쓰게 작성: {folders}. 폴더마다 본문이 같은 `SKILL.md` 사본을 두고, 호스트마다 필요한 머리말 차이와 호스트 전용 파일만 해당 폴더에 추가. 한쪽을 고치면 같은 작업 안에서 다른 쪽도 맞춤. 사용자가 특정 호스트만 지정하면 그 호스트만 작성. 사용자 전역 Skill 폴더는 대상 아님.\n- 다른 사람과 함께 쓰는 저장소에 다른 호스트의 Skill 폴더가 아직 없으면 새로 만들기 전에 한 번 질문.")
-        } else {
-            writeln!(rules, "- Make every new or changed project Skill usable by each selected host: {folders}. Keep a `SKILL.md` copy with the same body in each folder; add only host-specific front matter and host-only files to that host's folder. When one copy changes, update the others in the same task. If the user names one host, write only that host's copy. User-global Skill folders are out of scope.\n- In a repository shared with other people, ask once before creating a host Skill folder that does not exist yet.")
-        };
-        if selected.contains(&"antigravity") {
-            rules.push_str(if ko {
-                "- Antigravity 프로젝트 Skill 경로는 미검증: Antigravity 사본은 만들지 않고 사용자에게 보고.\n"
-            } else {
-                "- The Antigravity project Skill path is unverified: do not create an Antigravity copy; report it to the user.\n"
-            });
+        let has_codex = selected.contains(&"codex");
+        let has_antigravity = selected.contains(&"antigravity");
+        let has_claude = selected.contains(&"claude");
+        let mut folder_entries = Vec::new();
+        if has_codex && has_antigravity {
+            folder_entries.push("Codex·Antigravity `.agents/skills/<name>/`");
+        } else if has_codex {
+            folder_entries.push("Codex `.agents/skills/<name>/`");
+        } else if has_antigravity {
+            folder_entries.push("Antigravity `.agents/skills/<name>/`");
         }
+        if has_claude {
+            folder_entries.push("Claude `.claude/skills/<name>/`");
+        }
+        let folders = folder_entries.join(", ");
+        let _ = if ko {
+            writeln!(rules, "- 프로젝트 Skill을 만들거나 고칠 때 선택한 호스트 모두가 쓰게 작성: {folders}. 폴더마다 본문이 같은 `SKILL.md` 사본을 두고, 호스트마다 필요한 머리말 차이와 호스트 전용 파일만 해당 폴더에 추가. 한쪽을 고치면 같은 작업 안에서 다른 쪽도 맞춤. 사용자가 특정 호스트만 지정하면 그 호스트만 작성. 사용자 전역 Skill 폴더는 대상 아님.\n- 공유 저장소에 없는 호스트 Skill 폴더는 생성 전 한 번 질문.")
+        } else {
+            writeln!(rules, "- Make every new or changed project Skill usable by each selected host: {folders}. Keep a same-body `SKILL.md` in each folder; add only host-specific front matter and host files there. Update all copies in one task; if the user names one host, write only that copy. User-global Skill folders are out of scope.\n- In a shared repository, ask once before creating a missing host Skill folder.")
+        };
     }
     rules.push_str(&browser_rules(&config.browser, ko));
     // Visual deliverables default to Aphrodite's design-curate with an HTML page first; the
@@ -7325,7 +7359,7 @@ fn probe_supported_host_version(
     let (minimum, maximum) = match host {
         UserHost::Codex => ((0, 145, 0), (1, 0, 0)),
         UserHost::Claude => ((2, 1, 0), (3, 0, 0)),
-        UserHost::Antigravity => ((1, 1, 7), (2, 0, 0)),
+        UserHost::Antigravity => ((1, 1, 7), (3, 0, 0)),
     };
     if parsed < minimum || parsed >= maximum {
         return Err(InstallError::Unsupported(format!(
@@ -7991,7 +8025,11 @@ fn read_installed_manifest(
 
 fn recognized_host_version_range(host: UserHost, range: &str) -> bool {
     range == host.version_range()
-        || (host == UserHost::Antigravity && matches!(range, ">=1.1.7 <1.2.0" | ">=2.3.1 <3.0.0"))
+        || (host == UserHost::Antigravity
+            && matches!(
+                range,
+                ">=1.1.7 <1.2.0" | ">=1.1.7 <2.0.0" | ">=2.3.1 <3.0.0"
+            ))
 }
 
 fn valid_sha256(value: &str) -> bool {
@@ -9325,7 +9363,7 @@ mod tests {
                                 "name": "aigent-hive",
                                 "source": "antigravity",
                                 "importedAt": "2026-07-26T00:00:00Z",
-                                "components": ["skills"]
+                                "components": ["skills", "hooks"]
                             }]
                         }))
                         .expect("Antigravity import JSON")
@@ -11263,10 +11301,10 @@ mod tests {
         let multi = String::from_utf8(render_user_guidance(UserHost::Claude, Some(&multi), false))
             .expect("multi-host guidance");
         assert!(multi.contains(
-            "선택한 호스트 모두가 쓰게 작성: Codex `.agents/skills/<name>/`, Claude `.claude/skills/<name>/`."
+            "선택한 호스트 모두가 쓰게 작성: Codex·Antigravity `.agents/skills/<name>/`, Claude `.claude/skills/<name>/`."
         ));
-        assert!(multi.contains("새로 만들기 전에 한 번 질문"));
-        assert!(multi.contains("Antigravity 프로젝트 Skill 경로는 미검증"));
+        assert!(multi.contains("생성 전 한 번 질문"));
+        assert!(!multi.contains("Antigravity 프로젝트 Skill 경로는 미검증"));
         assert!(multi.contains("`.hive/`가 없는 프로젝트에서는"));
         assert!(english.contains(
             "use English for every question and response unless the user explicitly requests another language for the current response"
@@ -11703,8 +11741,8 @@ mod tests {
             (
                 UserHost::Antigravity,
                 "1.1.7\n",
-                "1.2.17\n",
                 "2.0.0\n",
+                "3.0.0\n",
                 "agy 1.1.7\n",
             ),
         ] {
@@ -11763,7 +11801,7 @@ mod tests {
         for (host, stdout) in [
             (UserHost::Codex, b"codex-cli 1.0.0\n".as_slice()),
             (UserHost::Claude, b"3.0.0 (Claude Code)\n".as_slice()),
-            (UserHost::Antigravity, b"2.0.0\n".as_slice()),
+            (UserHost::Antigravity, b"3.0.0\n".as_slice()),
         ] {
             let temporary = tempdir().expect("tempdir");
             let arguments = args(temporary.path(), host, UserMode::Apply);
@@ -12445,7 +12483,7 @@ mod tests {
             serde_json::from_slice(&fs::read(&manifest_path).expect("upgraded manifest"))
                 .expect("upgraded manifest JSON");
         assert_eq!(upgraded.product_version, env!("CARGO_PKG_VERSION"));
-        assert_eq!(upgraded.host_version_range, ">=1.1.7 <2.0.0");
+        assert_eq!(upgraded.host_version_range, ">=1.1.7 <3.0.0");
         execute(
             UserOperation::Update,
             &args(temporary.path(), UserHost::Antigravity, UserMode::Validate),
@@ -12847,6 +12885,25 @@ mod tests {
             .to_string_lossy()
             .replace('\\', "/")
             .contains("/hooks/")));
+        for language in [
+            crate::user_setup::InterfaceLanguage::En,
+            crate::user_setup::InterfaceLanguage::Ko,
+        ] {
+            let setup = operational_config(language);
+            let antigravity_guidance = String::from_utf8(render_user_guidance(
+                UserHost::Antigravity,
+                Some(&setup),
+                false,
+            ))
+            .expect("utf8");
+            assert!(antigravity_guidance.contains("`notice_alert_markdown`"));
+            assert!(antigravity_guidance.contains("> [!NOTE]"));
+            let claude_guidance =
+                String::from_utf8(render_user_guidance(UserHost::Claude, Some(&setup), false))
+                    .expect("utf8");
+            assert!(!claude_guidance.contains("`notice_alert_markdown`"));
+            assert!(claude_guidance.contains("`notice_markdown`"));
+        }
     }
 
     #[test]
@@ -13098,7 +13155,7 @@ mod tests {
             &fs::read(temporary.path().join(".hive/install/antigravity.json")).expect("manifest"),
         )
         .expect("manifest JSON");
-        assert_eq!(manifest.host_version_range, ">=1.1.7 <2.0.0");
+        assert_eq!(manifest.host_version_range, ">=1.1.7 <3.0.0");
         assert!(manifest
             .entries
             .iter()
@@ -13783,7 +13840,7 @@ mod tests {
                 .as_ref()
                 .expect("data")
                 .get("host_version_range"),
-            Some(&serde_json::Value::String(">=1.1.7 <2.0.0".to_owned()))
+            Some(&serde_json::Value::String(">=1.1.7 <3.0.0".to_owned()))
         );
         let manifest: UserOwnershipManifest = serde_json::from_slice(
             &fs::read(temporary.path().join(".hive/install/antigravity.json")).expect("manifest"),
@@ -14222,7 +14279,7 @@ mod tests {
                 "name": "aigent-hive",
                 "source": "antigravity",
                 "importedAt": "2026-07-26T00:00:00Z",
-                "components": ["skills"]
+                "components": ["skills", "hooks"]
             }]
         }))
         .expect("valid JSON");
@@ -14263,7 +14320,8 @@ mod tests {
                     "enabled": enabled,
                     "source": "antigravity",
                     "path": "/fixture/plugins/aigent-hive",
-                    "skills": ["user-setup", "aphrodite"]
+                    "skills": ["user-setup", "aphrodite"],
+                    "hooks": ["aigent-hive"]
                 }
             ]))
             .expect("listed JSON")

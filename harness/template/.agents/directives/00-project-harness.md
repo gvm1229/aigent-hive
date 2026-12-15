@@ -73,7 +73,7 @@ Knowledge, upgrade, and concurrent-edit procedures belong to the numbered siblin
 - Before marking a whole Goal or task `blocked`, require no independent agent-owned criterion.
   Keep a partial host, fixture, test, stale-reference, or evidence failure attached to its criterion
   and continue the rest.
-- Abort continued work only for an exact user-owned manual blocker, a required Codex restart, a usage halt, or
+- Abort continued work only for an exact user-owned manual blocker, a required host or Codex restart, a usage halt, or
   completed criteria. User cancel or interrupt takes priority and permits immediate stop.
 - Hive hooks may return only their bounded approved result. They never mutate the host Goal, task,
   or canonical run state.
@@ -112,6 +112,6 @@ Knowledge, upgrade, and concurrent-edit procedures belong to the numbered siblin
   runtime switch or fallback orchestration.
 - Activate an optional Skill or hook only after exact scope and digest approval.
 - When the user's Hive install selects two or more hosts, give every new or changed project Skill
-  a same-body `SKILL.md` copy in each selected host folder (`.agents/skills/<name>/`,
-  `.claude/skills/<name>/`) and update all copies in the same task. The Antigravity project Skill
-  path is unverified: report instead of creating it. A one-host install keeps one copy.
+  a same-body `SKILL.md` copy in each selected host folder (Codex and Antigravity 2.0/Chat,
+  `agy` CLI, and IDE share `.agents/skills/<name>/`; Claude uses `.claude/skills/<name>/`) and
+  update all copies in the same task. A one-host install keeps one copy.

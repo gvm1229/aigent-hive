@@ -40,6 +40,7 @@ def main() -> int:
         shutil.copytree(source, stage)
         state["plugin"] = True
         state["stage"] = str(stage)
+        state["hooks"] = (stage / "hooks.json").is_file()
         write_state(state_path, state)
         print("{}")
         return 0
@@ -49,12 +50,16 @@ def main() -> int:
         if state.get("stage") and stage.exists():
             shutil.rmtree(stage)
         state["plugin"] = False
+        state["hooks"] = False
         write_state(state_path, state)
         print("{}")
         return 0
 
     if command == "plugin list":
         if state.get("plugin"):
+            components = ["skills"]
+            if state.get("hooks"):
+                components.append("hooks")
             print(
                 json.dumps(
                     {
@@ -63,7 +68,7 @@ def main() -> int:
                                 "name": "aigent-hive",
                                 "source": "antigravity",
                                 "importedAt": "2026-07-27T00:00:00Z",
-                                "components": ["skills"],
+                                "components": components,
                             }
                         ]
                     }

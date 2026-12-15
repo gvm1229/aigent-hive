@@ -69,7 +69,7 @@ non-installation. Source-workspace and already activated user-level contracts re
    `next_action`. Only `verified-current` confirms source bytes at this read. Separate fact
    from inference. No hits: continue the ordinary route without inventing memory.
 7. If current external evidence is required or freshness is insufficient, finish retrieval and
-   hand off sequentially to `$aigent-hive:research-best-practices` or the active host's read-only research
+   hand off sequentially to the `research-best-practices` Skill or the active host's read-only research
    surface. Keep at most one Skill body active at a time.
 
 ## Safety

@@ -14,8 +14,8 @@ Coordinate a bounded goal graph over canonical Hive orchestration state.
 2. Commit decomposition and later topology changes as signed event revisions. A planner or user
    authority is required for decomposition changes.
 3. Reserve the parent budget before child allocation. Refund unused child budget exactly once.
-4. Use `$aigent-hive:team-execution` for parallel children and
-   `$aigent-hive:autonomous-workflow` to finish each child without mid-task questions. Preserve
+4. Use the `team-execution` Skill for parallel children and
+   the `autonomous-workflow` Skill to finish each child without mid-task questions. Preserve
    evidence through nested cancellation and rollback.
 5. Apply the terminal lattice without treating `blocked`, `failed`, `cancelled`, or `quarantined`
    as progress. A parent completes only when its aggregation rule and all required verified

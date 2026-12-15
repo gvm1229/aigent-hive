@@ -12,9 +12,9 @@ sources:
   - "repo:docs/guides/test-cleanup.md#sha256:ff6a2ce93c809bf773968f020f432235b43e0ee07a0251a78708839fe3332272"
   - "repo:docs/guides/test-lanes.md#sha256:ac5e2863835c6c3605986ff71600d6b6a626676dc745a781cc2d0e18a28fa451"
   - "repo:scripts/test-lanes.py#sha256:fc946a3f8b35cbd78c84712e581218812c5d5b9287a876f39ac43edda777abed"
-  - "repo:scripts/test_artifacts.py#sha256:ca0eb6b4d1a807c8488b75dbb1e9b9767e54899949829869b0dfacedf2525134"
+  - "repo:scripts/test_artifacts.py#sha256:a44432d55f9835b276b04f961c31c5adac1a44cc696bc52118e8a774b0d6ec5f"
   - "repo:tests/conformance/contracts/test_run_role_contracts.py#sha256:76b3ca6dea80f0da390d90e4c0a3e26daac0f4026d1ba56409b6397b002e78cb"
-  - "repo:tests/conformance/integration/test_connected_setup_lifecycle.py#sha256:32227317a8993d52bd762e7c9fa03682fdddfda638a3d92d2cfe0a47c108d755"
+  - "repo:tests/conformance/integration/test_connected_setup_lifecycle.py#sha256:8d12b9bdf2b19806fc6a492b87b89ac1ba956ca20c2fd1ec368752ae5600c823"
   - "repo:tests/conformance/lanes.toml#sha256:2a05366340c4193a64305058c526f1ed61bd2b59d1ae3e135563180809db9382"
 links: [release-verification, test-fault-isolation]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
