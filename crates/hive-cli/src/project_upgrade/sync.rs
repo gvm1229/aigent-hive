@@ -1985,6 +1985,10 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
     if parsed.hook != Hook::None
         && std::env::var("HIVE_PROJECT_SYNC").is_ok_and(|value| value == "off")
     {
+        // Antigravity hooks always expect one JSON object on stdout.
+        if parsed.hook == Hook::Antigravity {
+            println!("{{}}");
+        }
         return ExitCode::SUCCESS;
     }
     // A session opened in a subfolder still finds its project's `.hive/` (OV170-044).
