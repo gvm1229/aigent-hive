@@ -589,6 +589,13 @@ pub const CLEANUP_TARGETS: &[CleanupTarget] = &[
     ),
     target(
         Base::HiveRoot,
+        ".hive/install",
+        "update-unfinished.json",
+        OnSuccess,
+        "unfinished update notice",
+    ),
+    target(
+        Base::HiveRoot,
         ".hive/runtime/usage-monitor",
         "upgrade.json",
         StaleUnlocked,
