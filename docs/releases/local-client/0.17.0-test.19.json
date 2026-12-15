@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "package_version": "0.17.0-test.19",
+  "product_digest": "sha256:aeb8f07884a84cf47b16dec9f56b18a41a95e39c8242d62db7ccdf7ffcc30d8b",
+  "os": "Windows 11",
+  "date": "2026-12-15",
+  "fresh_install": {
+    "result": "pass",
+    "exit_code": 0,
+    "code": "hive.user-setup-complete",
+    "unverified_hosts": [],
+    "unverified_reasons": {}
+  },
+  "hosts": {
+    "claude": {
+      "version": "2.1.337 (Claude Code)",
+      "result": "pass"
+    },
+    "codex": {
+      "version": "codex-cli 0.177.4",
+      "result": "pass"
+    },
+    "antigravity": {
+      "version": "1.5.21",
+      "result": "pass"
+    }
+  },
+  "update_from_previous": {
+    "result": "pass",
+    "exit_code": 0,
+    "code": "hive.update-complete",
+    "unverified_hosts": [
+      "antigravity"
+    ],
+    "unverified_reasons": {
+      "antigravity": "Antigravity aigent-hive plugin has an unsupported native registration shape"
+    },
+    "from_package_version": "0.17.0-test.18",
+    "previous_install": {
+      "result": "pass",
+      "code": "hive.user-setup-complete",
+      "hosts": [
+        "claude",
+        "codex",
+        "antigravity"
+      ]
+    }
+  },
+  "usage_monitor": {
+    "result": "pass",
+    "scope": "real-installation-read-only",
+    "state": "running",
+    "version": "0.17.0"
+  },
+  "claude_session": {
+    "result": "unverified",
+    "reason": "This agent session cannot open a new Claude Code session; the parent session checks it after install."
+  }
+}
