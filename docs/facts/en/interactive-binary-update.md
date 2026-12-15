@@ -9,7 +9,7 @@ summary: "Bare hive update delegates an exact confirmed package to the authentic
 tags: [installation, update]
 aliases: ["Install-owner update"]
 sources:
-  - "repo:README.md#sha256:e98888a6d041a17ade492478986aec25fa700484e21b825633a9fefc0a8e3079"
+  - "repo:README.md#sha256:620d2d40edfc05bc411108ac3182257f8857c1be44c32ce9f741a070555258fd"
 links: [test-distribution, update-discovery, update-transaction]
 reviewed_revision: "git:c5b13bc26c4b2485dcad7509bc8590f97d0831fe"
 status: active
