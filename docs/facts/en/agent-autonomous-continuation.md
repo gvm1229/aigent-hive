@@ -9,7 +9,7 @@ summary: "Usage halts take priority; otherwise independent work continues and st
 tags: [agent, completion, regression]
 aliases: ["No premature closure"]
 sources:
-  - "repo:.agents/directives/01-behavior.md#sha256:6c21a24e2876efcb2f27bda85d0d4d314f51d172caf1a3ebd3788d2433714f46"
+  - "repo:.agents/directives/01-behavior.md#sha256:af66e39c742634d7da7d22fe832494ccb467f3d7cc265eacc4cc2073121d1d07"
   - "repo:AGENTS.md#sha256:9aa16d7c4e9504f39c12b9b8445004650d51f0dbecfdbafce47c968d4cd94053"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:4bb6c2a7483a874164a03909e94559e086b576c610472de9a2fb106e57ac6d11"
   - "repo:crates/hive-cli/src/user_install.rs#sha256:916ddc5aa720b1184c3ca455dcb34ce96b8f248c5c97a1f32261a632c7ac1c3f"

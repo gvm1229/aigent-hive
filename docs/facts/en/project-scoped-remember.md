@@ -9,9 +9,9 @@ summary: "Where `remember --scope project|both` stores a fact, and when nothing 
 tags: [knowledge, notice, policy]
 aliases: ["project fact storage", "remember --scope"]
 sources:
-  - "repo:crates/hive-cli/src/knowledge/remember.rs#sha256:233db24dd74b835f7b5c385476f83fc54fe2a42939a742ec8c10de769a8c8e73"
+  - "repo:crates/hive-cli/src/knowledge/remember.rs#sha256:a8d4bb1a186d5a5b3ffb8438143f91111967d2ca8dcacb2bf7091e35047068a1"
   - "repo:crates/hive-cli/src/knowledge/remember/project_scope.rs#sha256:5c1d8e7f678b37954fc843b3494ba96c428e6a4da69d5ad6220d17d985c0a503"
-  - "repo:crates/hive-cli/src/notice.rs#sha256:224314c1ae802d70ad8234d936c4a9cef9a4c0f581e67f948b69dfde7197648b"
+  - "repo:crates/hive-cli/src/notice.rs#sha256:fc40245004beab65d26a469262286555e1dea8b3425edb12f030374440231b8e"
 links: [project-knowledge-storage-policy, remember-scope-required]
 reviewed_revision: "git:56d9fc5d144fa00af4185c9320e78b2f991a8533"
 status: active
