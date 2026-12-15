@@ -228,6 +228,7 @@ pub(super) fn parse_antigravity_plugin_state(
                 (Some(source), Some(_), Some(components)) => Ok(AntigravityPluginState {
                     source: source.to_owned(),
                     components,
+                    enabled: true,
                 }),
                 _ => Err(InstallError::Verification(
                     "Antigravity aigent-hive plugin state omitted required fields".to_owned(),
@@ -261,24 +262,22 @@ fn parse_antigravity_installed_plugins(
             "Antigravity aigent-hive plugin state omitted required fields".to_owned(),
         ));
     };
-    // A disabled plugin loads nothing, so it reports no components and fails the match.
-    let components = if enabled {
-        ["skills", "agents", "hooks", "mcpServers"]
-            .into_iter()
-            .filter(|key| {
-                entry
-                    .get(*key)
-                    .and_then(serde_json::Value::as_array)
-                    .is_some_and(|items| !items.is_empty())
-            })
-            .map(str::to_owned)
-            .collect()
-    } else {
-        Vec::new()
-    };
+    // Antigravity 1.5.21 still lists the components of a disabled plugin; the flag is kept
+    // apart so an update can keep the user's choice.
+    let components = ["skills", "agents", "hooks", "mcpServers"]
+        .into_iter()
+        .filter(|key| {
+            entry
+                .get(*key)
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|items| !items.is_empty())
+        })
+        .map(str::to_owned)
+        .collect();
     Ok(Some(AntigravityPluginState {
         source: source.to_owned(),
         components,
+        enabled,
     }))
 }
 
@@ -286,6 +285,7 @@ pub(super) fn expected_antigravity_plugin_state() -> AntigravityPluginState {
     AntigravityPluginState {
         source: "antigravity".to_owned(),
         components: vec!["skills".to_owned(), "hooks".to_owned()],
+        enabled: true,
     }
 }
 
@@ -329,15 +329,19 @@ pub(super) fn legacy_antigravity_plugin_states() -> &'static [AntigravityPluginS
             .map(|shape| AntigravityPluginState {
                 source: shape.source,
                 components: shape.components,
+                enabled: true,
             })
             .collect()
     })
 }
 
-/// The current registration or one an earlier published release wrote.
+/// The current registration or one an earlier published release wrote, compared as a set of
+/// components and whether or not the user turned the plugin off.
 pub(super) fn known_antigravity_plugin_state(state: &AntigravityPluginState) -> bool {
-    state == &expected_antigravity_plugin_state()
-        || legacy_antigravity_plugin_states().contains(state)
+    state.same_shape(&expected_antigravity_plugin_state())
+        || legacy_antigravity_plugin_states()
+            .iter()
+            .any(|legacy| state.same_shape(legacy))
 }
 
 pub(super) fn run_claude_probe(
@@ -911,7 +915,12 @@ pub(super) fn validate_antigravity_activation(
         InstallError::Internal("qualified Antigravity executable is missing".to_owned())
     })?;
     let state = probe_antigravity_state(executable, runner)?;
-    if state.plugin.as_ref() != Some(&expected_antigravity_plugin_state()) {
+    // The enabled flag is the user's; the transaction compares it with the state before.
+    if !state
+        .plugin
+        .as_ref()
+        .is_some_and(|plugin| plugin.same_shape(&expected_antigravity_plugin_state()))
+    {
         return Err(InstallError::Verification(
             "Antigravity structured state probe did not confirm activated aigent-hive state"
                 .to_owned(),
