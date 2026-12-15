@@ -1,6 +1,6 @@
 # Aigent Hive 활성 계획
 
-> Revision: 522
+> Revision: 523
 > 기준일: 2026-11-29
 > Product version: `0.17.0`
 > 공개 Stable: `0.16.1`(2026-11-26 출시)
@@ -20,6 +20,7 @@
 - [정식판 전 수정](active/0.17.0-prerelease-fixes.md): 이 PC 확인에서 나온 잠자기 알림·중첩 Skill·Codex 훅·CRLF·날짜·Antigravity 중복 수정
 - [갱신 실패 안내](active/0.17.0-update-help.md): 옛 버전 갱신 실패 때 CLI 도움 페이지 링크·Discord 공지, 갱신 행렬 대표 칸, 계획 밖 PR #262 유지·Antigravity 2.0 호환 포함 등록
 - [전역 지식 오염 방지·고정 규칙 전달](active/0.17.0-rule-scope.md): 프로젝트 이름이 든 전역 사실 기록 차단·lint 경고, 고정 규칙을 요청마다 전역·현재 프로젝트 함께 전달, 사용자 지식 자료 정리
+- [백업 폴더 위치 지정](active/0.17.0-backup-location.md): 백업 폴더를 `~/hive-backups` 대신 사용자가 고른 위치(다른 드라이브 포함)로 지정, 사용자 설정에서 질문
 - 시작 승인: 유지관리자 2026-11-28 "yes, I approve of the version 0.17.0". 행동 기준은 `autonomous-workflow`. 정식·main 통합·게시·PC 설치는 0.17.0에 대한 별도 명시 승인 필요
 - [실행 장소 규칙](overhaul/venue.md): 실제 호스트·PC 설치·자격 증명 단계는 local
 
@@ -38,7 +39,8 @@
 | 정식판 전 수정 | 22 | 3 | 88.0% |
 | 갱신 실패 안내·계획 밖 작업 등록 | 2 | 1 | 66.7% |
 | 전역 지식 오염 방지·고정 규칙 전달 | 3 | 0 | 100.0% |
-| **현재 범위 합계** | **92** | **16** | **85.2%** |
+| 백업 폴더 위치 지정 | 0 | 1 | 0.0% |
+| **현재 범위 합계** | **92** | **17** | **84.4%** |
 <!-- HIVE:PLAN-STATE:END -->
 
 ## Active fragments
@@ -55,6 +57,7 @@
 | [0.17.0-prerelease-fixes.md](active/0.17.0-prerelease-fixes.md) | `OV170-078–102` | 정식판 전 수정 |
 | [0.17.0-update-help.md](active/0.17.0-update-help.md) | `OV170-103–105` | 갱신 실패 안내·계획 밖 작업 등록 |
 | [0.17.0-rule-scope.md](active/0.17.0-rule-scope.md) | `OV170-106–108` | 전역 지식 오염 방지·고정 규칙 전달 |
+| [0.17.0-backup-location.md](active/0.17.0-backup-location.md) | `OV170-109` | 백업 폴더 위치 지정 |
 
 ## 이전 근거
 
