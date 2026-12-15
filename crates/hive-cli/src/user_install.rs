@@ -22,13 +22,14 @@ use host_state::{
     codex_compensation_command, compensate_host_mutations, dangling_claude_marketplace_path,
     expected_antigravity_plugin_state, expected_claude_marketplace_path,
     expected_codex_marketplace_root, expected_codex_plugin_source_path,
-    is_recoverable_dangling_codex_marketplace, normalize_host_path, probe_antigravity_state,
-    probe_antigravity_state_if_required, probe_claude_state, probe_claude_state_if_required,
-    probe_codex_state, probe_codex_state_if_required, remove_dangling_claude_marketplace,
-    resolve_pending_host_transition, restore_missing_codex_marketplace_manifest,
-    sanitized_command_diagnostic, validate_antigravity_activation, validate_antigravity_prestate,
-    validate_claude_activation, validate_claude_prestate, validate_codex_activation,
-    validate_codex_prestate, validate_installed_host,
+    is_recoverable_dangling_codex_marketplace, known_antigravity_plugin_state, normalize_host_path,
+    probe_antigravity_state, probe_antigravity_state_if_required, probe_claude_state,
+    probe_claude_state_if_required, probe_codex_state, probe_codex_state_if_required,
+    remove_dangling_claude_marketplace, resolve_pending_host_transition,
+    restore_missing_codex_marketplace_manifest, sanitized_command_diagnostic,
+    validate_antigravity_activation, validate_antigravity_prestate, validate_claude_activation,
+    validate_claude_prestate, validate_codex_activation, validate_codex_prestate,
+    validate_installed_host,
 };
 #[cfg(test)]
 use host_state::{
@@ -648,12 +649,48 @@ struct AntigravityHostState {
     plugin: Option<AntigravityPluginState>,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct AntigravityPluginState {
     source: String,
     components: Vec<String>,
+    /// Antigravity 1.5 lets the user turn a plugin off; an update keeps that choice.
+    /// Older manifests and the 2.0 `imports` list carry no flag and mean enabled.
+    #[serde(
+        default = "antigravity_plugin_enabled_default",
+        skip_serializing_if = "is_true"
+    )]
+    enabled: bool,
 }
+
+fn antigravity_plugin_enabled_default() -> bool {
+    true
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
+impl AntigravityPluginState {
+    /// Components as a set: Antigravity does not promise an order.
+    fn component_set(&self) -> std::collections::BTreeSet<&str> {
+        self.components.iter().map(String::as_str).collect()
+    }
+
+    /// Same source and components, whatever the enabled flag.
+    fn same_shape(&self, other: &Self) -> bool {
+        self.source == other.source && self.component_set() == other.component_set()
+    }
+}
+
+impl PartialEq for AntigravityPluginState {
+    fn eq(&self, other: &Self) -> bool {
+        self.same_shape(other) && self.enabled == other.enabled
+    }
+}
+
+impl Eq for AntigravityPluginState {}
 
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -7732,7 +7769,12 @@ fn expected_host_state_after(
             HostStateSnapshot::Antigravity(state),
         ) => {
             let mut state = state.clone();
-            state.plugin = Some(expected_antigravity_plugin_state());
+            // `plugin install` replaces the files but keeps the user's enabled choice.
+            let enabled = state.plugin.as_ref().is_none_or(|plugin| plugin.enabled);
+            state.plugin = Some(AntigravityPluginState {
+                enabled,
+                ..expected_antigravity_plugin_state()
+            });
             Ok(HostStateSnapshot::Antigravity(state))
         }
         _ => Err(InstallError::Internal(
@@ -9270,6 +9312,12 @@ mod tests {
         deny_install: Mutex<bool>,
         program_missing: Mutex<bool>,
         old_version: Mutex<bool>,
+        /// What `plugin list` reports for the registered plugin; `plugin install` resets it to
+        /// the current stage. Tests set an earlier release's registration here.
+        listed: Mutex<(&'static str, Vec<&'static str>)>,
+        /// `Some(enabled)` answers like Antigravity 1.5: a human `plugin list` and a
+        /// `plugin list --json` array with the enabled flag, which `plugin install` keeps.
+        listed_1_5_enabled: Mutex<Option<bool>>,
     }
 
     impl AntigravityRunner {
@@ -9285,6 +9333,8 @@ mod tests {
                 deny_install: Mutex::new(false),
                 program_missing: Mutex::new(false),
                 old_version: Mutex::new(false),
+                listed: Mutex::new(("antigravity", vec!["skills", "hooks"])),
+                listed_1_5_enabled: Mutex::new(None),
             }
         }
 
@@ -9327,6 +9377,7 @@ mod tests {
             Ok(QualifiedExecutable::synthetic(program))
         }
 
+        #[allow(clippy::too_many_lines)]
         fn run(
             &self,
             _program: &QualifiedExecutable,
@@ -9348,6 +9399,42 @@ mod tests {
                     },
                 });
             }
+            if arguments == ["plugin", "list", "--json"] {
+                let enabled = self
+                    .listed_1_5_enabled
+                    .lock()
+                    .expect("1.5 list")
+                    .expect("--json only after the 1.5 human list");
+                let installed = *self.plugin_installed.lock().expect("plugin");
+                let (source, components) = self.listed.lock().expect("listed").clone();
+                let mut entry = json!({
+                    "name": "aigent-hive",
+                    "enabled": enabled,
+                    "version": "0.17.0",
+                    "source": source,
+                    "path": "/fixture/plugins/aigent-hive",
+                });
+                for component in components {
+                    entry[component] = json!(["fixture"]);
+                }
+                return Ok(CommandOutput {
+                    stderr: Vec::new(),
+                    exit_code: None,
+                    success: true,
+                    stdout: serde_json::to_vec(&if installed { json!([entry]) } else { json!([]) })
+                        .expect("Antigravity 1.5 list JSON"),
+                });
+            }
+            if arguments == ["plugin", "list"]
+                && self.listed_1_5_enabled.lock().expect("1.5").is_some()
+            {
+                return Ok(CommandOutput {
+                    stderr: Vec::new(),
+                    exit_code: None,
+                    success: true,
+                    stdout: b"Installed plugins:\n- aigent-hive\n".to_vec(),
+                });
+            }
             if arguments == ["plugin", "list"] {
                 let mut probe_count = self.plugin_probe_count.lock().expect("probe count");
                 *probe_count += 1;
@@ -9362,6 +9449,7 @@ mod tests {
                         .expect("foreign racing stage");
                 }
                 let installed = *self.plugin_installed.lock().expect("plugin");
+                let (source, components) = self.listed.lock().expect("listed").clone();
                 return Ok(CommandOutput {
                     stderr: Vec::new(),
                     exit_code: None,
@@ -9370,9 +9458,9 @@ mod tests {
                         serde_json::to_vec(&json!({
                             "imports": [{
                                 "name": "aigent-hive",
-                                "source": "antigravity",
+                                "source": source,
                                 "importedAt": "2026-07-26T00:00:00Z",
-                                "components": ["skills", "hooks"]
+                                "components": components
                             }]
                         }))
                         .expect("Antigravity import JSON")
@@ -9398,6 +9486,7 @@ mod tests {
                     &self.root.join(ANTIGRAVITY_STAGE_RELATIVE),
                 );
                 *self.plugin_installed.lock().expect("plugin") = true;
+                *self.listed.lock().expect("listed") = ("antigravity", vec!["skills", "hooks"]);
                 return Ok(successful_output());
             }
             if arguments == ["plugin", "uninstall", "aigent-hive"] {
@@ -14114,6 +14203,191 @@ mod tests {
         );
     }
 
+    /// test.19 regression (0.11.0 user report): every release before 0.17.0-test.19
+    /// registered the plugin with skills only. An update must take that registration as
+    /// Hive-owned, keep it in the backup and re-register the current shape.
+    #[test]
+    fn antigravity_update_migrates_an_earlier_release_registration() {
+        let temporary = tempdir().expect("tempdir");
+        let runner = AntigravityRunner::new(temporary.path());
+        let install = args(temporary.path(), UserHost::Antigravity, UserMode::Apply);
+        execute(UserOperation::Install, &install, &runner).expect("initial install");
+        *runner.listed.lock().expect("listed") = ("antigravity", vec!["skills"]);
+        assert!(
+            host_state::legacy_antigravity_plugin_states().contains(&AntigravityPluginState {
+                source: "antigravity".to_owned(),
+                components: vec!["skills".to_owned()],
+                enabled: true,
+            })
+        );
+
+        execute(UserOperation::Update, &install, &runner).expect("earlier registration updates");
+
+        assert_eq!(
+            probe_antigravity_state(&QualifiedExecutable::synthetic("agy"), &runner)
+                .expect("registered state")
+                .plugin,
+            Some(expected_antigravity_plugin_state())
+        );
+        let ownership: UserOwnershipManifest = serde_json::from_slice(
+            &fs::read(temporary.path().join(".hive/install/antigravity.json")).expect("manifest"),
+        )
+        .expect("ownership JSON");
+        let backup: UserBackupManifest = serde_json::from_slice(
+            &fs::read(
+                temporary
+                    .path()
+                    .join(ownership.last_backup.expect("backup"))
+                    .join("manifest.json"),
+            )
+            .expect("backup manifest"),
+        )
+        .expect("backup JSON");
+        assert_eq!(
+            backup
+                .antigravity_state_before
+                .expect("prior host state")
+                .plugin
+                .expect("prior plugin")
+                .components,
+            vec!["skills".to_owned()],
+            "the backup keeps the earlier registration"
+        );
+    }
+
+    #[test]
+    fn antigravity_deactivation_removes_an_earlier_release_registration() {
+        let root = tempdir().unwrap();
+        write_operational_setup(root.path(), &["antigravity"]);
+        let runner = AntigravityRunner::new(root.path());
+        let install = args(root.path(), UserHost::Antigravity, UserMode::Apply);
+        execute(UserOperation::Install, &install, &runner).unwrap();
+        *runner.listed.lock().unwrap() = ("antigravity", vec!["skills"]);
+        let plans = deactivation::preview_using(
+            root.path(),
+            &[crate::user_setup::SelectedHost::Antigravity],
+            &runner,
+        )
+        .expect("an earlier release registration is Hive-owned");
+        deactivation::apply_using(root.path(), &plans, &runner).unwrap();
+        assert!(!*runner.plugin_installed.lock().unwrap());
+    }
+
+    #[test]
+    fn antigravity_update_matches_components_in_any_order() {
+        for listed in [vec!["hooks", "skills"], vec!["skills", "hooks"]] {
+            let temporary = tempdir().expect("tempdir");
+            let runner = AntigravityRunner::new(temporary.path());
+            let install = args(temporary.path(), UserHost::Antigravity, UserMode::Apply);
+            execute(UserOperation::Install, &install, &runner).expect("initial install");
+            *runner.listed.lock().expect("listed") = ("antigravity", listed.clone());
+            execute(UserOperation::Update, &install, &runner)
+                .unwrap_or_else(|error| panic!("{listed:?}: {error:?}"));
+        }
+    }
+
+    /// Antigravity 1.5 lets the user turn the Hive plugin off. An update refreshes it, keeps
+    /// it off, and backs up the earlier registration, for the current and an earlier shape.
+    #[test]
+    fn antigravity_update_keeps_a_disabled_plugin_disabled() {
+        for prior in [vec!["skills", "hooks"], vec!["skills"]] {
+            let temporary = tempdir().expect("tempdir");
+            let runner = AntigravityRunner::new(temporary.path());
+            let install = args(temporary.path(), UserHost::Antigravity, UserMode::Apply);
+            execute(UserOperation::Install, &install, &runner).expect("initial install");
+            *runner.listed_1_5_enabled.lock().expect("1.5") = Some(false);
+            *runner.listed.lock().expect("listed") = ("antigravity", prior.clone());
+
+            execute(UserOperation::Update, &install, &runner)
+                .unwrap_or_else(|error| panic!("{prior:?}: {error:?}"));
+
+            let plugin = probe_antigravity_state(&QualifiedExecutable::synthetic("agy"), &runner)
+                .expect("registered state")
+                .plugin
+                .expect("plugin");
+            assert!(plugin.same_shape(&expected_antigravity_plugin_state()));
+            assert!(!plugin.enabled, "{prior:?}: the user's off choice is kept");
+            assert!(
+                !runner
+                    .calls
+                    .lock()
+                    .expect("calls")
+                    .iter()
+                    .any(|call| call.starts_with("plugin enable")),
+                "never re-enabled"
+            );
+            let ownership: UserOwnershipManifest = serde_json::from_slice(
+                &fs::read(temporary.path().join(".hive/install/antigravity.json"))
+                    .expect("manifest"),
+            )
+            .expect("ownership JSON");
+            let backup: UserBackupManifest = serde_json::from_slice(
+                &fs::read(
+                    temporary
+                        .path()
+                        .join(ownership.last_backup.expect("backup"))
+                        .join("manifest.json"),
+                )
+                .expect("backup manifest"),
+            )
+            .expect("backup JSON");
+            let before = backup
+                .antigravity_state_before
+                .expect("prior host state")
+                .plugin
+                .expect("prior plugin");
+            assert!(
+                !before.enabled,
+                "the backup keeps the disabled registration"
+            );
+            assert_eq!(
+                before.components,
+                prior.iter().map(|c| (*c).to_owned()).collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
+    fn antigravity_update_refuses_an_unknown_registration_shape() {
+        for (source, components) in [
+            ("antigravity", vec!["skills", "mcpServers"]),
+            ("antigravity", vec!["agents"]),
+            ("marketplace", vec!["skills"]),
+        ] {
+            let temporary = tempdir().expect("tempdir");
+            let runner = AntigravityRunner::new(temporary.path());
+            let install = args(temporary.path(), UserHost::Antigravity, UserMode::Apply);
+            execute(UserOperation::Install, &install, &runner).expect("initial install");
+            *runner.listed.lock().expect("listed") = (source, components.clone());
+            let installs_before = runner
+                .calls
+                .lock()
+                .expect("calls")
+                .iter()
+                .filter(|call| call.starts_with("plugin install "))
+                .count();
+            let error = execute(UserOperation::Update, &install, &runner)
+                .err()
+                .expect("unknown shape conflicts");
+            assert!(
+                matches!(&error, InstallError::Conflict(message)
+                    if message.contains("unsupported native registration shape")),
+                "{source} {components:?}: {error:?}"
+            );
+            assert_eq!(
+                runner
+                    .calls
+                    .lock()
+                    .expect("calls")
+                    .iter()
+                    .filter(|call| call.starts_with("plugin install "))
+                    .count(),
+                installs_before,
+                "an unknown registration is never replaced"
+            );
+        }
+    }
+
     #[test]
     fn antigravity_failed_refresh_does_not_block_the_next_update() {
         let temporary = tempdir().expect("tempdir");
@@ -14339,10 +14613,13 @@ mod tests {
             parse_antigravity_plugin_state(&listed(true)).expect("enabled state"),
             Some(expected_antigravity_plugin_state())
         );
-        assert_ne!(
-            parse_antigravity_plugin_state(&listed(false)).expect("disabled state"),
-            Some(expected_antigravity_plugin_state())
-        );
+        // Antigravity 1.5.21 keeps listing a disabled plugin's components.
+        let disabled = parse_antigravity_plugin_state(&listed(false))
+            .expect("disabled state")
+            .expect("disabled plugin");
+        assert!(!disabled.enabled);
+        assert!(disabled.same_shape(&expected_antigravity_plugin_state()));
+        assert_ne!(disabled, expected_antigravity_plugin_state());
         assert_eq!(
             parse_antigravity_plugin_state(b"[]").expect("nothing installed"),
             None
