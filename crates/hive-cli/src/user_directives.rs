@@ -165,7 +165,7 @@ pub(crate) fn workspace_block(
     };
     let rules = match backup {
         crate::user_install::backup::BackupLocation::Default => rules.to_owned(),
-        custom => rules.replacen(
+        custom @ crate::user_install::backup::BackupLocation::Custom(_) => rules.replacen(
             "`~/hive-backups/`",
             &crate::user_install::backup::location::guidance_text(
                 &custom,

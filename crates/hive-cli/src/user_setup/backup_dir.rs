@@ -13,7 +13,7 @@ pub(crate) fn handles(arguments: &[String]) -> bool {
 pub(crate) fn run(arguments: &[String]) -> ExitCode {
     emit_action_result(
         &parse(arguments)
-            .and_then(execute)
+            .and_then(|arguments| execute(&arguments))
             .unwrap_or_else(|(code, message)| failure(code, &message)),
     )
 }
@@ -67,7 +67,7 @@ fn parse(arguments: &[String]) -> Result<Arguments, Failure> {
     Ok(Arguments { folder, root })
 }
 
-fn execute(arguments: Arguments) -> Result<ActionResult, Failure> {
+fn execute(arguments: &Arguments) -> Result<ActionResult, Failure> {
     let update = super::set_backup_dir(&arguments.root, &arguments.folder)
         .map_err(|message| ("hive.backup-folder-invalid", message))?;
     let changed = !update.changed_paths.is_empty();
@@ -161,7 +161,7 @@ mod tests {
         let folder = PathBuf::from(real.trim_start_matches(r"\\?\")).join("hive-backups");
         let text = folder.display().to_string();
 
-        let set = execute(Arguments {
+        let set = execute(&Arguments {
             folder: text.clone(),
             root: root.clone(),
         })
@@ -186,15 +186,15 @@ mod tests {
             .unwrap()
             .contains("mode: custom"));
 
-        let again = execute(Arguments {
+        let again = execute(&Arguments {
             folder: text.clone(),
             root: root.clone(),
         })
         .unwrap();
         assert_eq!(again.code, "hive.backup-folder-unchanged");
-        assert!(again.changed_paths.is_empty());
+        assert_eq!(again.changed_paths, Vec::<String>::new());
 
-        let reset = execute(Arguments {
+        let reset = execute(&Arguments {
             folder: "default".to_owned(),
             root: root.clone(),
         })
@@ -214,7 +214,7 @@ mod tests {
             root.display().to_string(),
         ] {
             assert!(
-                execute(Arguments {
+                execute(&Arguments {
                     folder: bad.clone(),
                     root: root.clone(),
                 })
@@ -230,7 +230,10 @@ mod tests {
         let parse = |extra: &str| {
             super::super::parse_and_validate_installed_config(format!("{SETUP}{extra}").as_bytes())
         };
-        assert!(parse("").unwrap().backup == super::super::BackupPreferences::default());
+        assert_eq!(
+            parse("").unwrap().backup,
+            super::super::BackupPreferences::default()
+        );
         assert!(parse("backup:\n  location: /x/y\n").is_err());
         assert!(parse("backup:\n  mode: custom\n").is_err());
         assert!(parse("backup:\n  mode: custom\n  location: relative/x\n").is_err());

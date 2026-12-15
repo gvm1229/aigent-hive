@@ -491,6 +491,8 @@ pub(crate) enum BackupMode {
 }
 
 impl BackupMode {
+    // `skip_serializing_if` passes a reference.
+    #[allow(clippy::trivially_copy_pass_by_ref)]
     fn is_default(&self) -> bool {
         *self == Self::Default
     }
