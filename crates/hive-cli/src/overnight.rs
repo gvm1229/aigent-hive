@@ -498,16 +498,18 @@ fn record(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, Stri
             let floor = input.budget.usage_floor_percent;
             let readings = usage_readings(options);
             let mut blocked = usage_blocked_hosts(&readings, floor);
-            // The host's own report set the floor: its limit must be read before resuming.
+            // The host's own report set the floor. When Hive's readings do not show that limit
+            // at the floor, they cannot tell when it resets, so only a person resumes the loop
+            // (OV170-111 review): a healthy reading of another limit is not a reset.
             if judge.remaining_percent.is_some_and(|reported| {
                 reported <= floor && measured.is_none_or(|measured| reported < measured)
             }) {
-                let host = judge
+                let unseen = judge
                     .host
-                    .clone()
-                    .unwrap_or_else(|| hive_core::overnight::UNMEASURED_HOST.to_owned());
-                if !blocked.contains(&host) {
-                    blocked.push(host);
+                    .as_ref()
+                    .is_none_or(|host| !blocked.contains(host));
+                if unseen {
+                    blocked.push(hive_core::overnight::UNMEASURED_HOST.to_owned());
                 }
             }
             if let Some(pause) = run.usage_pause.as_mut() {
@@ -1186,6 +1188,57 @@ mod review_fix_tests {
         // The shared sender adds exactly one separator line in front.
         let sent = crate::discord::separated(&pause_notice_text("site", &timed, false));
         assert!(sent.starts_with(&format!("{}\n⏸️", crate::discord::MESSAGE_SEPARATOR)));
+    }
+
+    /// OV170-111 review: a floor only the host reported is not visible in Hive's readings, so
+    /// healthy readings right after the pause are not a reset and never resume it.
+    #[test]
+    fn a_host_reported_floor_hive_cannot_see_waits_for_a_person() {
+        let user = tempfile::tempdir().unwrap();
+        let state = user.path().join(".hive/runtime/usage-monitor");
+        std::fs::create_dir_all(&state).unwrap();
+        let now = now();
+        let healthy = |window: &str| {
+            json!({"host_scope":"claude","quota_window":window,"remaining_percent":60.0,
+                "measured_at_unix_seconds": now,"expires_at_unix_seconds": now + 600,
+                "resets_at_unix_seconds": now + 9_000})
+        };
+        std::fs::write(
+            state.join("state.json"),
+            json!({"baseline": [healthy("session"), healthy("weekly")]}).to_string(),
+        )
+        .unwrap();
+        let project = fixture(true);
+        record_one_iteration(&project);
+        let judge = project.file(
+            "judge.json",
+            &json!({"event":"judge","remaining_percent":10,"host":"claude"}),
+        );
+        let user_root = user.path().to_str().unwrap();
+        let judged = project
+            .run(&[
+                "record",
+                "--loop",
+                "site",
+                "--event",
+                &judge,
+                "--user-root",
+                user_root,
+            ])
+            .unwrap();
+        assert_eq!(judged["data"]["stopped"]["reason"], "usage-floor");
+        assert_eq!(
+            judged["data"]["loop"]["usage_pause"]["blocked_hosts"],
+            json!([hive_core::overnight::UNMEASURED_HOST])
+        );
+        let status = project
+            .run(&["status", "--loop", "site", "--user-root", user_root])
+            .unwrap();
+        assert_eq!(status["data"]["usage_resume"]["state"], "waiting");
+        let refused = project
+            .run(&["resume", "--loop", "site", "--user-root", user_root])
+            .unwrap();
+        assert_eq!(refused["code"], "hive.loop-usage-resume-not-ready");
     }
 
     #[test]

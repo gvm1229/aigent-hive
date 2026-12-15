@@ -49,25 +49,35 @@ pub fn legacy_names(text: &str) -> Vec<(&'static str, &'static str)> {
     if has_legacy_table(text) {
         names.push(("[gods]", "[sub_functions]"));
     }
-    if has_legacy_loop_key(text) {
+    if toml::from_str::<toml::Table>(text)
+        .is_ok_and(|table| !providers_with_old_key(&table, true).is_empty())
+    {
         names.push((LEGACY_LOOP_KEY, LOOP_KEY));
     }
     names
 }
 
 fn legacy_loop_providers(table: &toml::Table) -> usize {
+    providers_with_old_key(table, false).len()
+}
+
+/// Provider names whose table holds the old `overnight` key; with `renamable`, only those
+/// without the new key too (a table with both is left for the person to keep one).
+fn providers_with_old_key(table: &toml::Table, renamable: bool) -> Vec<String> {
     table
         .get("providers")
         .and_then(toml::Value::as_table)
-        .map_or(0, |providers| {
+        .map_or_else(Vec::new, |providers| {
             providers
-                .values()
-                .filter(|provider| {
-                    provider
-                        .as_table()
-                        .is_some_and(|provider| provider.contains_key(LEGACY_LOOP_KEY))
+                .iter()
+                .filter(|(_, provider)| {
+                    provider.as_table().is_some_and(|provider| {
+                        provider.contains_key(LEGACY_LOOP_KEY)
+                            && !(renamable && provider.contains_key(LOOP_KEY))
+                    })
                 })
-                .count()
+                .map(|(name, _)| name.clone())
+                .collect()
         })
 }
 
@@ -93,18 +103,18 @@ pub fn rename_legacy_table(text: &str) -> Result<Option<String>, String> {
         .get_mut("providers")
         .and_then(toml::Value::as_table_mut)
     {
-        for (name, provider) in providers.iter_mut() {
+        for (_, provider) in providers.iter_mut() {
             let Some(provider) = provider.as_table_mut() else {
                 continue;
             };
+            // A table with both keys stays as it is (the new key wins when read); it does not
+            // block the other renames.
+            if provider.contains_key(LOOP_KEY) {
+                continue;
+            }
             let Some(policy) = provider.remove(LEGACY_LOOP_KEY) else {
                 continue;
             };
-            if provider.contains_key(LOOP_KEY) {
-                return Err(format!(
-                    "roster.toml [providers.{name}] has both overnight and autonomous_loop; keep one"
-                ));
-            }
             provider.insert(LOOP_KEY.to_owned(), policy);
             changed = true;
         }
@@ -117,7 +127,11 @@ pub fn rename_legacy_table(text: &str) -> Result<Option<String>, String> {
     let key = regex::Regex::new(r#"^(\s*)(gods|"gods"|'gods')(\s*[.=])"#)
         .map_err(|error| error.to_string())?;
     let any_header = regex::Regex::new(r"^\s*\[").map_err(|error| error.to_string())?;
-    let provider_header = regex::Regex::new(r"^\s*\[\s*providers\s*\.\s*[A-Za-z0-9_-]+\s*\]")
+    let both = providers_with_old_key(&before, false)
+        .into_iter()
+        .filter(|name| !providers_with_old_key(&before, true).contains(name))
+        .collect::<Vec<_>>();
+    let provider_header = regex::Regex::new(r"^\s*\[\s*providers\s*\.\s*([A-Za-z0-9_-]+)\s*\]")
         .map_err(|error| error.to_string())?;
     let loop_key = regex::Regex::new(r#"^(\s*)(overnight|"overnight"|'overnight')(\s*=)"#)
         .map_err(|error| error.to_string())?;
@@ -125,7 +139,9 @@ pub fn rename_legacy_table(text: &str) -> Result<Option<String>, String> {
     let mut in_provider = false;
     for line in text.split_inclusive('\n') {
         if any_header.is_match(line) {
-            in_provider = provider_header.is_match(line);
+            in_provider = provider_header
+                .captures(line)
+                .is_some_and(|caps| !both.iter().any(|name| name == &caps[1]));
         }
         let line = header.replace(line, |caps: &regex::Captures<'_>| {
             format!("{}{TABLE}{}", &caps[1], &caps[3])
@@ -964,12 +980,18 @@ mod tests {
             None
         );
         assert!(!has_legacy_loop_key("[workspace]\nprovider = 'codex'\n"));
-        // Both keys in one table: refuse, the reader still prefers the new key.
-        assert!(rename_legacy_table(
-            "[providers.codex]\novernight = \"allow\"\nautonomous_loop = \"deny\"\n"
-        )
-        .unwrap_err()
-        .contains("keep one"));
+        // Both keys in one table: left as it is (the reader prefers the new key), and it does
+        // not block the [gods] rename or another provider's key.
+        let both_keys = "[providers.codex]\novernight = \"allow\"\nautonomous_loop = \"deny\"\n";
+        assert_eq!(rename_legacy_table(both_keys).unwrap(), None);
+        assert_eq!(legacy_names(both_keys), Vec::new());
+        assert!(has_legacy_loop_key(both_keys));
+        let mixed =
+            format!("[gods]\nhades = 'x'\n{both_keys}[providers.claude]\novernight = 'deny'\n");
+        assert_eq!(
+            rename_legacy_table(&mixed).unwrap().unwrap(),
+            format!("[sub_functions]\nhades = 'x'\n{both_keys}[providers.claude]\nautonomous_loop = 'deny'\n")
+        );
         // An inline table cannot be rewritten line by line: refused, still readable.
         let inline = "[providers]\ncodex = { overnight = \"deny\" }\n";
         assert!(has_legacy_loop_key(inline));
