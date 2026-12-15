@@ -1,9 +1,9 @@
 //! Confirmed setup can remove only the exact Hive registrations previewed earlier.
 use super::{
-    build_plan, expected_antigravity_plugin_state, expected_claude_marketplace_path,
-    expected_codex_marketplace_root, expected_codex_plugin_source_path, file_permissions, find_all,
-    host_uninstall_root, is_managed_ownership, open_canonical_user_root, owned_path_exists,
-    probe_host_snapshot, probe_supported_host_version, read_installed_manifest,
+    build_plan, expected_claude_marketplace_path, expected_codex_marketplace_root,
+    expected_codex_plugin_source_path, file_permissions, find_all, host_uninstall_root,
+    is_managed_ownership, known_antigravity_plugin_state, open_canonical_user_root,
+    owned_path_exists, probe_host_snapshot, probe_supported_host_version, read_installed_manifest,
     read_optional_regular, remove_regular_if_exists, validate_antigravity_prestate, write_atomic,
     HostStateSnapshot, InstallError, UserArguments, UserHost, UserMode, UserOwnershipManifest,
     COMMAND_OUTPUT_LIMIT, COMMAND_TIMEOUT, MAX_USER_FILE_BYTES, USER_MARKER_END, USER_MARKER_START,
@@ -109,7 +109,7 @@ fn verify_native_owner(
         HostStateSnapshot::Antigravity(state) => state
             .plugin
             .as_ref()
-            .is_none_or(|value| value == &expected_antigravity_plugin_state()),
+            .is_none_or(known_antigravity_plugin_state),
     };
     if valid {
         Ok(())
