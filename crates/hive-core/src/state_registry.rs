@@ -381,6 +381,13 @@ pub const STATE_REGISTRY: &[StateEntry] = &[
         "project cards",
     ),
     derived(".hive/install/", Recompute, Keep, "install record"),
+    // OV170-103: a failure an older updater could not show; removed after a verified update.
+    derived(
+        ".hive/install/update-unfinished.json",
+        StartEmpty,
+        OnSuccess,
+        "unfinished update notice",
+    ),
     derived(
         ".hive/install-transactions/",
         StartEmpty,

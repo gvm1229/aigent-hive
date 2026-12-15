@@ -399,7 +399,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
         if let Some(result) =
             resume_direct_replacement(&current_executable, &user_root, interactive)
         {
-            return output::emit(json_output, &result);
+            return output::emit(json_output, result);
         }
     }
     // An interrupted setup is finished after the handoff: the newest program's update
@@ -498,7 +498,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
         }
     }
     supply_resume(&mut result, &user_root, &core_update);
-    output::emit(json_output, &result)
+    output::emit(json_output, result)
 }
 
 fn supply_resume(
@@ -561,6 +561,12 @@ fn resume_direct_replacement(
     result.data.as_mut().expect("completion data")["recovered"] = serde_json::json!(true);
     supply_resume(&mut result, user_root, &core);
     Some(result)
+}
+
+/// U7 contract check for the handoff result table (OV170-103).
+#[cfg(test)]
+pub(crate) fn accepted_by_older_parent(result: &crate::ActionResult) -> Result<(), String> {
+    completion::accepted_by_older_parent(result)
 }
 
 pub(crate) fn result_guidance(result: &crate::ActionResult) -> Vec<String> {
@@ -868,16 +874,7 @@ fn update_flow_with_projection_channel(
     core_update.status = "verified";
     core_update.to_version = Some(target.exact.clone());
     if refresher.completes_in_new_program() {
-        refresher
-            .refresh_and_validate(context.executable, context.user_root, &[])
-            .map_err(|error| {
-                format!(
-                    "Aigent Hive binary update completed, but the new version could not finish the user settings update: {error}"
-                )
-            })?;
-        let (language, hosts) = refresher.summary(context.language, &[]);
-        write_installed(output, language, &target, &hosts)?;
-        return Ok(FlowOutcome::Installed);
+        return finish_in_new_program(context, refresher, &target, output);
     }
     let mut hosts = refresher.authenticated_hosts(context.user_root).map_err(|error| {
         format!(
@@ -907,6 +904,25 @@ fn update_flow_with_projection_channel(
     }
     let (language, hosts) = refresher.summary(context.language, &hosts);
     write_installed(output, language, &target, &hosts)?;
+    Ok(FlowOutcome::Installed)
+}
+
+/// OV170-103 A1: the newly installed program reads, repairs and refreshes the saved user state.
+fn finish_in_new_program(
+    context: &UpdateFlowContext<'_>,
+    refresher: &impl ProjectionRefresher,
+    target: &PackageVersion,
+    output: &mut impl Write,
+) -> Result<FlowOutcome, String> {
+    refresher
+        .refresh_and_validate(context.executable, context.user_root, &[])
+        .map_err(|error| {
+            format!(
+                "Aigent Hive binary update completed, but the new version could not finish the user settings update: {error}"
+            )
+        })?;
+    let (language, hosts) = refresher.summary(context.language, &[]);
+    write_installed(output, language, target, &hosts)?;
     Ok(FlowOutcome::Installed)
 }
 
@@ -2048,7 +2064,7 @@ unknown_future_field: 1
             Err("installed ownership manifest is malformed".to_owned())
         }
         fn refresh_and_validate(&self, _: &Path, _: &Path, hosts: &[String]) -> Result<(), String> {
-            assert!(hosts.is_empty());
+            assert_eq!(hosts.len(), 0);
             *self.completions.borrow_mut() += 1;
             Ok(())
         }

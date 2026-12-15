@@ -795,9 +795,11 @@ class UpgradeContract(Phase1CliTestCase):
             parents.extend(value["parents"])
         expected = ["0.8.0", *[f"0.9.{n}" for n in range(6)], *[f"0.10.{n}" for n in range(4)],
                     "0.11.0", "0.11.1", "0.12.0", "0.13.0", "0.13.1", "0.14.0", "0.14.1", "0.14.2",
-                    *[f"0.15.{n}" for n in range(4)], "0.16.0", "0.16.1"]
+                    *[f"0.15.{n}" for n in range(4)], "0.16.0", "0.16.1",
+                    # OV170-103: the 0.17.0 form adds the optional handoff protocol number.
+                    "0.17.0"]
         self.assertEqual(sorted(parents), sorted(expected))
-        self.assertEqual(len(parents), 25)
+        self.assertEqual(len(parents), 26)
 
     def test_schema_corpus_check_passes(self) -> None:
         """U3: every old-format sample reads in this program and none was deleted."""

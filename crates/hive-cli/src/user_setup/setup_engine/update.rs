@@ -20,16 +20,33 @@ pub(in crate::user_setup) fn run(arguments: &[String]) -> ExitCode {
         writer: io::stderr().lock(),
         language: super::messages::language(arguments),
     };
-    let mut result = parse(arguments)
-        .and_then(|(root, request)| {
-            let mode = request
+    let parsed = parse(arguments);
+    let handoff = parsed
+        .as_ref()
+        .ok()
+        .map(|handoff| (handoff.root.clone(), handoff.protocol));
+    let mut result = parsed
+        .and_then(|handoff| {
+            let mode = handoff
+                .request
                 .resolve(io::stdin().is_terminal(), io::stderr().is_terminal())
                 .map_err(SetupError::Input)?;
-            crate::user_install::backup::before_update(&root).map_err(SetupError::Conflict)?;
-            complete(&root, mode, &mut terminal)
+            crate::user_install::backup::before_update(&handoff.root)
+                .map_err(SetupError::Conflict)?;
+            complete(&handoff.root, mode, &mut terminal)
         })
         .unwrap_or_else(|error| super::messages::failure(&error, terminal.language));
-    result.action = "UpdateHiveUser";
+    result.action = crate::user_install::HANDOFF_ACTION;
+    // OV170-103: a 0.17.0 or later parent prints the help link itself; an older one (0.14.0 to
+    // 0.16.1) prints the message, so the link goes there.
+    if let Some((root, protocol)) = handoff {
+        let delivery = if protocol {
+            crate::update_help::Delivery::Protocol
+        } else {
+            crate::update_help::Delivery::Message
+        };
+        crate::update_help::settle(&root, &mut result, None, delivery);
+    }
     crate::emit_action_result(&result)
 }
 
@@ -41,18 +58,40 @@ pub(in crate::user_setup) fn accepts_handoff(arguments: &[String]) -> Result<(),
         .map_err(|error| error.message().to_owned())
 }
 
-fn parse(arguments: &[String]) -> Result<(PathBuf, InteractionRequest), SetupError> {
+/// One `__complete-user-update` handoff.
+struct Handoff {
+    root: PathBuf,
+    request: InteractionRequest,
+    /// The parent sent the handoff protocol number (0.17.0 and later).
+    protocol: bool,
+}
+
+/// U7 and OV170-103 3.1 item 8: the four historical arguments stay as they were. A later parent
+/// adds `--protocol <n>` and possibly options this build does not know yet; both are optional
+/// pairs, and an unknown `--option value` pair is ignored.
+fn parse(arguments: &[String]) -> Result<Handoff, SetupError> {
     let mut root = None;
     let mut mode = None;
-    if arguments.len() != 4 {
+    let mut protocol = None;
+    let (pairs, rest) = arguments.as_chunks::<2>();
+    if arguments.len() < 4 || !rest.is_empty() {
         return Err(SetupError::Input(
             "invalid update completion arguments".into(),
         ));
     }
-    for pair in arguments.as_chunks::<2>().0 {
+    for pair in pairs {
         match pair[0].as_str() {
             "--user-root" if root.is_none() => root = Some(PathBuf::from(&pair[1])),
             "--interaction" if mode.is_none() => mode = Some(pair[1].as_str()),
+            crate::update_help::PROTOCOL_OPTION if protocol.is_none() => {
+                protocol = Some(pair[1].as_str());
+            }
+            option
+                if option.starts_with("--")
+                    && !matches!(
+                        option,
+                        "--user-root" | "--interaction" | crate::update_help::PROTOCOL_OPTION
+                    ) => {}
             _ => {
                 return Err(SetupError::Input(
                     "unknown or duplicate update completion argument".into(),
@@ -74,7 +113,11 @@ fn parse(arguments: &[String]) -> Result<(PathBuf, InteractionRequest), SetupErr
         },
         _ => return Err(SetupError::Input("invalid update interaction mode".into())),
     };
-    Ok((root, request))
+    Ok(Handoff {
+        root,
+        request,
+        protocol: protocol.is_some(),
+    })
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -148,13 +191,19 @@ pub(in crate::user_setup) fn legacy_noninteractive(
         writer: io::sink(),
         language: super::messages::language_at(root, None),
     };
-    let mut result = complete_bound(
-        root,
-        InteractionMode::NonInteractive,
-        &mut terminal,
-        Some(&LegacyCompletion { budget, hosts }),
-    )
-    .unwrap_or_else(|failure| super::messages::failure(&failure, terminal.language));
+    // OV170-103 3.1 item 2: an older parent's non-interactive path starts only after a verified
+    // backup, like every other update completion. No backup, no start.
+    let mut result = crate::user_install::backup::before_update(root)
+        .map_err(SetupError::Conflict)
+        .and_then(|_| {
+            complete_bound(
+                root,
+                InteractionMode::NonInteractive,
+                &mut terminal,
+                Some(&LegacyCompletion { budget, hosts }),
+            )
+        })
+        .unwrap_or_else(|failure| super::messages::failure(&failure, terminal.language));
     if result.exit_code != 0 {
         result.next_action = Some(crate::update_bridge::resume_command(root));
     }
@@ -173,7 +222,11 @@ pub(in crate::user_setup) fn first_run(root: &Path) -> ActionResult {
         .map_err(SetupError::Conflict)
         .and_then(|_| complete(root, InteractionMode::NonInteractive, &mut terminal))
         .unwrap_or_else(|error| super::messages::failure(&error, terminal.language));
-    result.action = "UpdateHiveUser";
+    result.action = crate::user_install::HANDOFF_ACTION;
+    if result.exit_code == 0 {
+        // OV170-103: the update finished here, so a recorded unfinished update is over.
+        crate::update_help::clear(root);
+    }
     result
 }
 
@@ -542,7 +595,7 @@ fn finish_result<R: BufRead, W: Write>(
 ) -> Result<ActionResult, SetupError> {
     let mut result =
         application.unwrap_or_else(|error| super::messages::failure(&error, terminal.language));
-    result.action = "UpdateHiveUser";
+    result.action = crate::user_install::HANDOFF_ACTION;
     if result.exit_code != 0 {
         result.next_action = Some(crate::update_bridge::resume_command(root));
         super::update_summary::incomplete(root, &mut result);

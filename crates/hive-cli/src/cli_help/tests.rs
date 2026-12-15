@@ -156,8 +156,10 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     (&["user_setup.rs", "user_setup"], &["setup"], &[]),
     (&["user_install.rs", "user_install"], &["install", "uninstall", "update"],
      &["--json", "--version", "--full", "--purge", "--operation"]),
-    (&["update.rs", "update_activation.rs", "update_activation", "update_discovery.rs", "update_bridge"],
-     &["update", "release"], &["--global", "--prefix", "--ignore-scripts", "--interaction"]),
+    // update_help names the hidden handoff protocol option the 0.17 parent passes to its child.
+    (&["update.rs", "update_activation.rs", "update_activation", "update_discovery.rs", "update_bridge",
+       "update_help.rs", "update_help"],
+     &["update", "release"], &["--global", "--prefix", "--ignore-scripts", "--interaction", "--protocol"]),
     (&["usage_control.rs", "usage_control", "usage_install.rs", "usage_monitor.rs", "usage_monitor"],
      &["usage"], &["--cask", "--headless", "--incident", "--unknown"]),
     (&["usage_guard_tools.rs", "usage_guard_tools"], &["usage-guard"], &[]),

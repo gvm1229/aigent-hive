@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "group": "E",
+  "parents": ["0.17.0"],
+  "source": "crates/hive-cli/src/update_activation/completion.rs (run): the four historical arguments plus the optional handoff protocol number (OV170-103)",
+  "forms": [
+    {
+      "entry": "complete-user-update",
+      "arguments": ["__complete-user-update", "--user-root", "{user_root}", "--interaction", "terminal", "--protocol", "1"],
+      "expected": {"action": "UpdateHiveUser", "status": "success", "exit_code": 0}
+    },
+    {
+      "entry": "complete-user-update",
+      "arguments": ["__complete-user-update", "--user-root", "{user_root}", "--interaction", "non-interactive", "--protocol", "1", "--future-option", "ignored"],
+      "expected": {"action": "UpdateHiveUser", "status": "success", "exit_code": 0}
+    }
+  ]
+}
