@@ -236,6 +236,10 @@
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
+      "text": "coordinator archives that worker session without asking (the app deletes the folder), removes"
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
       "text": "- Approval-gated release steps, such as the stable go, the `main` merge, the tag and the"
     },
     {
