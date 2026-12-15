@@ -40,9 +40,11 @@ STALE_STATES = (
     # OV170-099: a done marker over a development-build ledger left in the old structure.
     "dev-ledger-done",
 )
-# One representative per bundle. C avoids 0.13.1 on purpose: 0.13.1 is the only C parent the
-# Windows bridge already proves, so another C parent exercises the silent self-finish.
-REPRESENTATIVES = {"A": "0.9.4", "B": "0.10.1", "C": "0.12.0", "D": "0.15.2"}
+# Release-gate cells (maintainer decision 2026-12-15, OV170-089): four representative old stables
+# on every OS instead of all 25. 0.11.0 is a C parent the Windows bridge cannot prove (silent
+# self-finish), 0.13.1 is the proven C parent, 0.10.1 covers B and 0.16.1 covers D. Bundle A is
+# left to the rescue guidance. An explicit `--versions` list still runs any old stable.
+REPRESENTATIVES = ("0.10.1", "0.11.0", "0.13.1", "0.16.1")
 # The PR tier applies the stale-state set to the newest stable only (OV170-089 5.4).
 STALE_PROBE = "0.16.1"
 # Old updaters accept `--channel` and `--confirm` from 0.9.5 (checked in git tags).
@@ -163,20 +165,18 @@ def runs_for(scope: str, os_name: str, version: str, registry: str) -> list[Run]
         if os_name != "linux":
             return []
         runs = []
-        if version in REPRESENTATIVES.values():
+        if version in REPRESENTATIVES:
             runs.append(Run(primary_path(registry), "npm", CLEAN))
         if version == STALE_PROBE:
             runs += [Run(stale_path(registry), "npm", state) for state in STALE_STATES]
         return runs
-    if scope in {"nightly", "test-release"}:
-        if os_name == "linux" or version in REPRESENTATIVES.values() or bundle(version) == "T":
-            return full_runs(registry, version)
-        return []
     return full_runs(registry, version)
 
 
-def jobs(scope: str, registry: str, versions: list[str], previous_test: str | None = None) -> list[dict]:
-    selected = list(versions)
+def jobs(scope: str, registry: str, versions: list[str], previous_test: str | None = None,
+         explicit: bool = False) -> list[dict]:
+    # Without an explicit `--versions` list only the representatives become jobs.
+    selected = list(versions) if explicit else [v for v in versions if v in REPRESENTATIVES]
     if scope == "test-release":
         if not previous_test or not NUMBERED_TEST.match(previous_test):
             raise SystemExit("test-release scope needs --previous-test X.Y.Z-test.N")
@@ -223,7 +223,8 @@ def main(argv: list[str] | None = None) -> int:
                           runs_for(args.scope, args.os, args.version, args.registry)], indent=2))
         return 0
     versions, origin = load_versions(args.version_source)
-    planned = jobs(args.scope, args.registry, select(versions, args.versions), args.previous_test)
+    planned = jobs(args.scope, args.registry, select(versions, args.versions), args.previous_test,
+                   explicit=bool(args.versions))
     document = {"origin": origin, "old_versions": versions, "include": planned,
                 "total_runs": sum(job["runs"] for job in planned)}
     print(json.dumps(document, indent=2))
