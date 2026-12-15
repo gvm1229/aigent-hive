@@ -12,9 +12,10 @@ mod decision_tests;
 
 use crate::run::{parse_options, read_explicit_file, required, FileSnapshot, PinnedTarget};
 use hive_core::overnight::{
-    cancel_proof, morning_report, recover, usage_resume, usage_resume_not_before, DecisionPoint,
-    LoopBudget, LoopEvent, LoopGoal, LoopInput, LoopRun, LoopStatus, Scorecard, StopReason,
-    UsageReading, UsageResume, CANCEL_RECEIPT, OVERNIGHT_SCHEMA_VERSION, WORKER_RECEIPT,
+    cancel_proof, morning_report, recover, usage_blocked_hosts, usage_resume,
+    usage_resume_not_before, DecisionPoint, LoopBudget, LoopEvent, LoopGoal, LoopInput, LoopRun,
+    LoopStatus, Scorecard, StopReason, UsageReading, UsageResume, CANCEL_RECEIPT,
+    OVERNIGHT_SCHEMA_VERSION, WORKER_RECEIPT,
 };
 use hive_core::roster::Roster;
 use hive_core::sha256_digest;
@@ -50,7 +51,7 @@ USAGE:
 
 scorecard.json holds {\"scorecard\":{\"items\":[...]},\"budget\":{...},\"decision_points\":[...]}.
 An event is one host report: continued, planned, receipt, receipt-missing, checked, critiqued,
-or {\"event\":\"judge\",\"remaining_percent\":N,\"irreversible_next\":\"<decision>\"}.
+or {\"event\":\"judge\",\"remaining_percent\":N,\"host\":\"claude\",\"irreversible_next\":\"<decision>\"}.
 Hive reads its own clock and the measured usage (Aither) itself; a host receipt must carry the
 fingerprint that status shows for the iteration in flight.
 The loop commits only to loop/<id>; push, merge and release need a person.
@@ -114,6 +115,10 @@ struct JudgeEvent {
     remaining_percent: Option<u8>,
     #[serde(default)]
     irreversible_next: Option<String>,
+    /// Host whose remaining usage `remaining_percent` reports (`claude` or `codex`), so a
+    /// usage-floor pause waits for that host's own readings (OV170-008).
+    #[serde(default)]
+    host: Option<String>,
 }
 
 fn now() -> u64 {
@@ -196,6 +201,9 @@ fn execute(arguments: &[String]) -> Result<Value, String> {
         "answer" => decision::answer(&target, &options),
         "wait" => decision::wait(&target, &options),
         "resume" if option(&options, "--decision").is_none() => {
+            if option(&options, "--choice").is_some() {
+                return Err("--choice answers a decision; add --decision <id>".to_owned());
+            }
             usage_reset_resume(&target, &options)
         }
         "resume" => decision::resume(&target, &options),
@@ -487,10 +495,24 @@ fn record(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, Stri
             "used": remaining});
         let stopped = run.judge(&input, now(), remaining, judge.irreversible_next.as_deref())?;
         if matches!(stopped, Some(StopReason::UsageFloor { .. })) {
+            let floor = input.budget.usage_floor_percent;
             let readings = usage_readings(options);
+            let mut blocked = usage_blocked_hosts(&readings, floor);
+            // The host's own report set the floor: its limit must be read before resuming.
+            if judge.remaining_percent.is_some_and(|reported| {
+                reported <= floor && measured.is_none_or(|measured| reported < measured)
+            }) {
+                let host = judge
+                    .host
+                    .clone()
+                    .unwrap_or_else(|| hive_core::overnight::UNMEASURED_HOST.to_owned());
+                if !blocked.contains(&host) {
+                    blocked.push(host);
+                }
+            }
             if let Some(pause) = run.usage_pause.as_mut() {
-                pause.resume_not_before =
-                    usage_resume_not_before(&readings, input.budget.usage_floor_percent);
+                pause.resume_not_before = usage_resume_not_before(&readings, floor);
+                pause.blocked_hosts = blocked;
             }
         }
         stopped
@@ -558,6 +580,12 @@ fn stop(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, String
     };
     let proof = cancel_proof(&run, receipt);
     if matches!(run.status, LoopStatus::Running) || run.usage_pause.is_some() {
+        // A stop during a usage-floor pause keeps the paused time out of the worked time.
+        if let Some(pause) = &run.usage_pause {
+            run.paused_seconds = run
+                .paused_seconds
+                .saturating_add(now().saturating_sub(pause.paused_at));
+        }
         run.apply(&input, &LoopEvent::Cancel)?;
         write(
             target,
@@ -1110,6 +1138,17 @@ mod review_fix_tests {
             .run(&["resume", "--loop", "site", "--user-root", user_root])
             .unwrap();
         assert_eq!(early["code"], "hive.loop-usage-resume-not-ready");
+        assert_eq!(
+            judged["data"]["loop"]["usage_pause"]["blocked_hosts"],
+            json!(["codex"])
+        );
+        let missing_decision = project
+            .run(&["resume", "--loop", "site", "--choice", "approve"])
+            .unwrap_err();
+        assert!(
+            missing_decision.contains("--decision"),
+            "{missing_decision}"
+        );
         assert_eq!(early["data"]["launched_processes"], 0);
         let later = super::now() + 1;
         let healthy = |window: &str| {

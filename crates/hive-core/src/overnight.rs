@@ -224,6 +224,9 @@ impl LoopInput {
         if budget.usage_floor_percent > 99 {
             return Err("usage_floor_percent must be 0 to 99".into());
         }
+        if budget.deadline_unix_seconds == Some(0) {
+            return Err("deadline_unix_seconds must be a real time, not 0".into());
+        }
         if !(1..=20).contains(&budget.plateau_iterations)
             || !(1..=20).contains(&budget.repeated_failure_limit)
         {
@@ -407,7 +410,15 @@ pub struct UsagePause {
     /// Latest reset time among the limits at or under the floor, when the monitor knew it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume_not_before: Option<u64>,
+    /// Hosts whose limit stopped the loop. Each needs its own fresh readings, weekly included,
+    /// before the pause resumes; [`UNMEASURED_HOST`] marks a host-reported floor with no host.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocked_hosts: Vec<String>,
 }
+
+/// Blocked host name for a floor the host reported without naming itself. Hive has no reading
+/// for it, so the pause only notifies and never resumes on other hosts' readings.
+pub const UNMEASURED_HOST: &str = "unmeasured";
 
 /// One usage reading from Hive's usage monitor (never a provider API).
 #[derive(Debug, Clone, PartialEq)]
@@ -439,6 +450,18 @@ pub enum UsageResume {
     Ready,
     /// The pause never resumes automatically (deadline passed).
     Never { reason: String },
+}
+
+/// Hosts with a limit at or under `floor`, sorted and unique.
+#[must_use]
+pub fn usage_blocked_hosts(readings: &[UsageReading], floor: u8) -> Vec<String> {
+    readings
+        .iter()
+        .filter(|reading| reading.remaining_percent <= f64::from(floor))
+        .map(|reading| reading.host.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 /// The pause's target: the latest reset among limits at or under `floor`.
@@ -494,8 +517,25 @@ pub fn usage_resume(
         reason: reason.into(),
         resume_not_before: pause.resume_not_before,
     };
+    if pause
+        .blocked_hosts
+        .iter()
+        .any(|host| host == UNMEASURED_HOST)
+    {
+        return waiting(
+            "the limit that stopped the loop has no Hive reading; usage recovered must be checked and resumed by hand",
+        );
+    }
     if fresh.is_empty() {
         return waiting("no usage reading measured after the reset yet");
+    }
+    for host in &pause.blocked_hosts {
+        if !fresh
+            .iter()
+            .any(|reading| &reading.host == host && reading.window == "weekly")
+        {
+            return waiting("a blocked host has no weekly reading after the reset");
+        }
     }
     if !fresh.iter().any(|reading| reading.window == "weekly") {
         return waiting("the weekly limit has no reading after the reset");
@@ -650,7 +690,8 @@ impl LoopRun {
                     return Err("continuation key does not belong to the next iteration".into());
                 }
                 // OV170-042: no new iteration after the wall-clock budget.
-                let elapsed = now.saturating_sub(next.started_at);
+                // OV170-008: worked time only; a usage-floor pause does not spend the budget.
+                let elapsed = next.worked_seconds(*now);
                 if elapsed >= input.budget.max_wall_seconds {
                     return Err(format!(
                         "time budget spent ({elapsed} of {} seconds); stop the loop with hive loop stop",
@@ -798,6 +839,7 @@ impl LoopRun {
                 self.usage_pause = Some(UsagePause {
                     paused_at: now,
                     resume_not_before: None,
+                    blocked_hosts: Vec::new(),
                 });
             }
         }
@@ -1848,6 +1890,17 @@ mod tests {
             reading("session", 90.0, 1_050, 2_000),
             reading("weekly", 40.0, 1_050, 9_000),
         ];
+        // The blocked host needs its own weekly reading; another host's reading proves nothing.
+        run.usage_pause.as_mut().unwrap().blocked_hosts = usage_blocked_hosts(&blocked, 15);
+        assert_eq!(run.usage_pause.as_ref().unwrap().blocked_hosts, ["codex"]);
+        let mut other_host = healthy.clone();
+        for item in &mut other_host {
+            item.host = "claude".into();
+        }
+        assert!(matches!(
+            usage_resume(&run, &input, &other_host, 1_100),
+            UsageResume::Waiting { .. }
+        ));
         assert_eq!(
             usage_resume(&run, &input, &healthy, 1_100),
             UsageResume::Ready
@@ -1862,6 +1915,36 @@ mod tests {
             usage_resume(&run, &input, &healthy, 1_200),
             UsageResume::NotPaused
         );
+        // The pause did not spend the time budget: a continuation after it is accepted.
+        let mut short = input.clone();
+        short.budget.max_wall_seconds = 600;
+        let mut late = paused_at_floor(&short, "u2", 100);
+        late.resume_after_usage_reset(&short, &healthy_after(5_000), 5_000)
+            .unwrap();
+        let key = late.next_dedupe_key();
+        late.apply(
+            &short,
+            &LoopEvent::Continued {
+                dedupe_key: key,
+                worker: Provider::Codex,
+                now: 5_050,
+            },
+        )
+        .unwrap();
+        // A floor the host reported without a Hive reading never resumes on its own.
+        let mut unmeasured = paused_at_floor(&input, "u3", 100);
+        unmeasured.usage_pause.as_mut().unwrap().blocked_hosts = vec![UNMEASURED_HOST.into()];
+        assert!(matches!(
+            usage_resume(&unmeasured, &input, &healthy_after(5_000), 5_000),
+            UsageResume::Waiting { .. }
+        ));
+    }
+
+    fn healthy_after(at: u64) -> Vec<UsageReading> {
+        vec![
+            reading("session", 90.0, at, at + 1_000),
+            reading("weekly", 90.0, at, at + 9_000),
+        ]
     }
 
     #[test]
