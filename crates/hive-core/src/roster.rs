@@ -78,13 +78,17 @@ pub struct Workspace {
 #[serde(default, deny_unknown_fields)]
 pub struct Provider {
     pub minimum_version: Option<String>,
-    /// Whether overnight loops may use this provider (OV170-005). Unset means allow.
+    /// Whether autonomous loops may use this provider (OV170-005). Unset means allow.
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub autonomous_loop: Option<OvernightPolicy>,
+    /// Old name of `autonomous_loop`, still read (OV170-008); the new key wins when both exist.
+    #[serde(skip_serializing)]
     pub overnight: Option<OvernightPolicy>,
     pub roles: BTreeMap<String, Role>,
 }
 
-/// Per-provider overnight-loop policy: `overnight = "deny"` gives the provider zero loop work.
+/// Per-provider autonomous-loop policy: `autonomous_loop = "deny"` (old key `overnight`) gives
+/// the provider zero loop work.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum OvernightPolicy {
@@ -271,8 +275,9 @@ impl Roster {
             if provider.minimum_version.is_some() {
                 current.minimum_version = provider.minimum_version;
             }
-            if provider.overnight.is_some() {
-                current.overnight = provider.overnight;
+            if let Some(policy) = provider.autonomous_loop.or(provider.overnight) {
+                current.autonomous_loop = Some(policy);
+                current.overnight = None;
             }
         }
         let explicit_roles: std::collections::BTreeSet<String> =
@@ -311,12 +316,12 @@ impl Roster {
         }
     }
 
-    /// Whether overnight loops may give work to `provider`; only `overnight = "deny"` refuses.
+    /// Whether autonomous loops may give work to `provider`; only `"deny"` refuses.
     #[must_use]
     pub fn overnight_allowed(&self, provider: &str) -> bool {
         self.providers
             .get(provider)
-            .and_then(|provider| provider.overnight)
+            .and_then(|provider| provider.autonomous_loop.or(provider.overnight))
             != Some(OvernightPolicy::Deny)
     }
 
@@ -505,6 +510,23 @@ mod tests {
         )
         .unwrap();
         assert!(Roster::load(user.path(), project.path()).is_err());
+        // OV170-008: the new key is read, and it wins over the old key in the same table.
+        fs::write(
+            project.path().join(".hive/roster.toml"),
+            "[providers.codex]\nautonomous_loop = \"deny\"\novernight = \"allow\"\n",
+        )
+        .unwrap();
+        assert!(!Roster::load(user.path(), project.path())
+            .unwrap()
+            .overnight_allowed("codex"));
+        fs::write(
+            project.path().join(".hive/roster.toml"),
+            "[providers.claude]\nautonomous_loop = \"deny\"\n",
+        )
+        .unwrap();
+        assert!(!Roster::load(user.path(), project.path())
+            .unwrap()
+            .overnight_allowed("claude"));
     }
     #[test]
     fn roster_merge_reload_and_defaults() {

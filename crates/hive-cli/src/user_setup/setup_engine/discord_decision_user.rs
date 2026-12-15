@@ -1,4 +1,4 @@
-//! Who answers overnight-loop decision questions (OV170-074).
+//! Who answers autonomous-loop decision questions (OV170-074).
 //!
 //! Interactive setup asks this right after the Discord channel unit. The recommended choice
 //! lets the Hive bot post one message in the decision channel chosen in this setup (else the
@@ -131,8 +131,8 @@ fn present(question: &Question, current: &[String], react: bool) -> Question {
     presented.minimum = None;
     presented.maximum = None;
     presented.prompt = text(
-        "밤샘 반복 작업의 결정 질문에 답할 사람을 어떻게 정할까요?",
-        "How should Hive learn who answers overnight-loop decision questions?",
+        "자율 루프의 결정 질문에 답할 사람을 어떻게 정할까요?",
+        "How should Hive learn who answers autonomous-loop decision questions?",
     );
     let now = if current.is_empty() {
         text("지금 저장된 사람: 없음.", "Saved now: nobody.")
