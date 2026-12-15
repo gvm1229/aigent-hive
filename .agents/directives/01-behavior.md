@@ -44,6 +44,10 @@ repeated condition, recovery path and zero independent agent-owned criteria. Com
 fresh scoped evidence; cancellation is not success. Wait/do independent work for required CI;
 `03` distinguishes unrelated checks, `04` owns material handoff. Stable authority is version-specific.
 
+Milestones (maintainer, 2026-12-15): at each milestone (a plan stage finished, a version
+released, a handoff written) end the session and continue in a fresh one from the repository
+handoff, to avoid context overload. The next step of the same task is not a milestone.
+
 ## Evidence and effort
 
 - Separate fact from inference; use the smallest fresh proof. Skill selection is not verified
