@@ -1635,7 +1635,11 @@ fn validate_around_pending_hosts(
             changed_paths: Vec::new(),
             evidence: Vec::new(),
             next_action: None,
-            data: Some(json!({"hosts": [], "scope": "user", "results": []})),
+            data: Some(json!({
+                "hosts": command.hosts.iter().map(|host| host.as_str()).collect::<Vec<_>>(),
+                "scope": "user",
+                "results": []
+            })),
         }
     } else {
         finish_command(
@@ -1650,6 +1654,13 @@ fn validate_around_pending_hosts(
     };
     if result.exit_code == 0 {
         crate::user_setup::mark_unverified_hosts(&mut result, &skipped);
+        if let Some(data) = result.data.as_mut() {
+            data["hosts"] = json!(command
+                .hosts
+                .iter()
+                .map(|host| host.as_str())
+                .collect::<Vec<_>>());
+        }
     }
     Some(result)
 }
@@ -10013,10 +10024,11 @@ mod tests {
             let result = execute_command(UserOperation::Update, &validate, &runner);
             assert_eq!(result.action, "ValidateHiveUser");
             assert_eq!(result.status, "success", "{}", result.message);
-            assert_eq!(
-                result.data.expect("data")["unverified_hosts"],
-                json!(["claude"])
-            );
+            let data = result.data.expect("data");
+            assert_eq!(data["unverified_hosts"], json!(["claude"]));
+            assert!(data["hosts"]
+                .as_array()
+                .is_some_and(|hosts| hosts.contains(&json!("claude"))));
         }
 
         let codex_broken = temporary.path().join(".hive/install/codex.json");
