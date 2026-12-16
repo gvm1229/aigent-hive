@@ -461,3 +461,75 @@ fn blocked_project_facts_keep_the_apollon_notice_in_human_output() {
         assert!(en.contains(&format!("\n{en_heading}\n")), "{en}");
     }
 }
+
+/// A notice that only says "nothing to do" keeps the result's own sentence beside it, so a
+/// direct `hive project sync` on an out-of-range project still shows why and the migration
+/// guide pointer (OV170-052); a notice listing changed items does not repeat the message.
+#[test]
+fn nothing_notice_keeps_the_result_message_and_item_notices_do_not_repeat_it() {
+    let message = "global Hive 0.17.0 is outside this project's range >=0.16, <0.17; raise [hive] \
+                   range in .hive/project.toml to accept it; `hive migration guide` section 4.3 \
+                   explains moving this project";
+    let mut value = json!({"schema_version":1,"action":"SyncProjectHarness","status":"success",
+        "exit_code":0,"code":"hive.project-sync-out-of-range","message":message,
+        "changed_paths":[],"evidence":[],"next_action":null,
+        "data":{"from_version":"0.16.1","to_version":"0.17.0","range":">=0.16, <0.17",
+                "migration_guide":"`hive migration guide` section 4.3"}});
+    assert!(crate::notice::decorate(&mut value, "project"));
+    assert!(crate::notice::reports_nothing(&value));
+    let ko = render(&value, InterfaceLanguage::Ko, "project");
+    assert!(ko.contains("맞출 파일 없음"), "{ko}");
+    assert!(ko.contains("\n안내(영문 원문): "), "{ko}");
+    assert!(ko.contains("`hive migration guide` section 4.3"), "{ko}");
+    assert_eq!(
+        ko.matches("outside this project's range").count(),
+        1,
+        "{ko}"
+    );
+    let en = render(&value, InterfaceLanguage::En, "project");
+    assert!(en.contains("project Hive already aligned"), "{en}");
+    assert!(en.contains("\nGlobal Hive 0.17.0 is outside"), "{en}");
+    assert!(en.contains("`hive migration guide` section 4.3"), "{en}");
+    assert_eq!(
+        en.matches("outside this project's range").count(),
+        1,
+        "{en}"
+    );
+
+    // A sync that waits says so in plain words, with its reason as words rather than a code.
+    let mut value = json!({"schema_version":1,"action":"SyncProjectHarness","status":"success",
+        "exit_code":0,"code":"hive.project-sync-skipped",
+        "message":"project sync waits for a later session: uncommitted-hive-changes",
+        "changed_paths":[],"evidence":[],"next_action":null,
+        "data":{"reason":"uncommitted-hive-changes"}});
+    assert!(crate::notice::decorate(&mut value, "project"));
+    let ko = render(&value, InterfaceLanguage::Ko, "project");
+    assert!(
+        ko.contains("\n프로젝트 Hive 맞추기를 다음 세션으로 미뤘습니다."),
+        "{ko}"
+    );
+    assert!(
+        ko.contains("\n안내: 커밋하지 않은 Hive 파일 수정이 있음"),
+        "{ko}"
+    );
+    assert!(!ko.contains("uncommitted-hive-changes"), "{ko}");
+    let en = render(&value, InterfaceLanguage::En, "project");
+    assert!(
+        en.contains("\nProject sync waits for a later session."),
+        "{en}"
+    );
+    assert!(!en.contains("uncommitted-hive-changes"), "{en}");
+
+    let message = "project Hive matches global Hive 0.17.0";
+    let mut value = json!({"schema_version":1,"action":"SyncProjectHarness","status":"success",
+        "exit_code":0,"code":"hive.project-synced","message":message,
+        "changed_paths":[".hive/project.lock","AGENTS.md"],"evidence":[],"next_action":null,
+        "data":{"from_version":"0.16.1","to_version":"0.17.0"}});
+    assert!(crate::notice::decorate(&mut value, "project"));
+    assert!(!crate::notice::reports_nothing(&value));
+    for language in [InterfaceLanguage::Ko, InterfaceLanguage::En] {
+        let text = render(&value, language, "project");
+        assert!(text.contains("AGENTS.md"), "{text}");
+        assert!(!text.contains("matches global Hive"), "{text}");
+    }
+}
