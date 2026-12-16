@@ -2465,6 +2465,31 @@ fn canonical_collection_target(target: Option<&Path>) -> Result<Option<PathBuf>,
         .transpose()
 }
 
+/// Whether a read-only knowledge target is the Hive source workspace (OV170-195).
+///
+/// Read-only paths (`retrieve`, `query --user-root`, `lint --user-root`) treat the source
+/// workspace like an unregistered folder: user-root and shared knowledge only, never a
+/// project-private collection, because the source repository keeps its project rules in
+/// `.agents/directives`. Every write path keeps calling `ensure_consumer_target` directly.
+fn read_only_target_is_source(target: &Path) -> Result<bool, WikiError> {
+    match ensure_consumer_target(target) {
+        Ok(()) => Ok(false),
+        Err(hive_core::TargetGuardError::SourceWorkspace { .. }) => Ok(true),
+        Err(error) => Err(WikiError::Conflict(error.to_string())),
+    }
+}
+
+/// The current collection for a read-only retrieval: none for the Hive source workspace.
+fn derive_retrieval_collection_authority(
+    registry: &hive_wiki::collection::CollectionRegistry,
+    target: &Path,
+) -> Result<(PathBuf, Option<String>), WikiError> {
+    if read_only_target_is_source(target)? {
+        return Ok((hive_wiki::shared::canonical_root(target)?, None));
+    }
+    derive_optional_current_collection_authority(registry, target)
+}
+
 fn derive_current_collection_authority(
     registry: &hive_wiki::collection::CollectionRegistry,
     target: &Path,
@@ -3373,10 +3398,15 @@ fn run_shared_query(
     category: Option<&str>,
     limit: usize,
 ) -> Result<KnowledgeResult, WikiError> {
-    ensure_consumer_target(target).map_err(|error| WikiError::Conflict(error.to_string()))?;
+    let source_workspace = read_only_target_is_source(target)?;
     require_shared_wiki_enabled(user_root)?;
     let canonical_user = hive_wiki::shared::canonical_root(user_root)?;
-    let canonical_target = hive_wiki::shared::canonical_root(target)?;
+    // OV170-195: the source workspace reads like the user root (no own-project knowledge).
+    let canonical_target = if source_workspace {
+        canonical_user.clone()
+    } else {
+        hive_wiki::shared::canonical_root(target)?
+    };
     let registry = load_project_registry(user_root)?;
     let current_project_id = if canonical_target == canonical_user {
         None
@@ -4322,10 +4352,15 @@ fn shared_mutation_target(
 }
 
 fn shared_lint_target(target: &Path, user_root: &Path) -> Result<SharedMutationTarget, WikiError> {
-    ensure_consumer_target(target).map_err(|error| WikiError::Conflict(error.to_string()))?;
+    let source_workspace = read_only_target_is_source(target)?;
     require_shared_wiki_enabled(user_root)?;
     let canonical_user = hive_wiki::shared::canonical_root(user_root)?;
-    let canonical_target = hive_wiki::shared::canonical_root(target)?;
+    // OV170-195: lint of the source workspace checks the user root, like an unregistered folder.
+    let canonical_target = if source_workspace {
+        canonical_user.clone()
+    } else {
+        hive_wiki::shared::canonical_root(target)?
+    };
     let registry = load_project_registry(&canonical_user)?;
     let registered = registry.projects.iter().find(|project| {
         project.enabled
@@ -8020,6 +8055,112 @@ mod tests {
         assert!(ko_notice(&bare_result).contains("프로젝트 저장소 없음 (기록 안 함)"));
         assert!(!claims.exists());
         assert!(!bare.path().join(".hive/config").exists());
+    }
+
+    #[test]
+    fn source_workspace_reads_user_root_knowledge_but_keeps_write_guards() {
+        // OV170-195: read-only commands fall back to user-root knowledge in the source repo.
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        let recorded = run_remember(&statement(
+            root,
+            "Backups go to a dated folder on the F drive.",
+            "backup-location-drive",
+            "storage/backup",
+            &[],
+        ))
+        .expect("global fact");
+        assert_eq!(recorded.status, "success", "{}", recorded.message);
+        let source = temp_root();
+        fs::write(source.path().join("hive-source.json"), b"{}").expect("source marker");
+        let source_target = source.path().to_string_lossy().into_owned();
+        let user_target = root.to_string_lossy().into_owned();
+
+        let retrieve = |target: &str| {
+            run_retrieve(&[
+                "--user-root".to_owned(),
+                user_target.clone(),
+                "--target".to_owned(),
+                target.to_owned(),
+                "--scope".to_owned(),
+                "auto".to_owned(),
+                "--query".to_owned(),
+                "backups F drive".to_owned(),
+                "--top-k".to_owned(),
+                "3".to_owned(),
+                "--output".to_owned(),
+                "json".to_owned(),
+            ])
+            .expect("retrieve")
+        };
+        let from_source = retrieve(&source_target);
+        assert_eq!(from_source.status, "success", "{}", from_source.message);
+        assert_eq!(from_source.code, "hive.knowledge-retrieved");
+        let source_data = from_source.data.expect("data");
+        let hits = source_data["hits"].as_array().expect("hits");
+        assert!(
+            hits.iter().any(|hit| hit["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("F drive"))),
+            "{source_data}"
+        );
+        assert!(hits.iter().all(|hit| hit["collection_id"] == "user-root"));
+        let from_user = retrieve(&user_target).data.expect("data");
+        assert_eq!(source_data["hits"], from_user["hits"]);
+
+        let query = run_shared_query(source.path(), root, Some("backups"), None, None, 20)
+            .expect("query in the source workspace reads like the user root");
+        let query_data = query.data.expect("data");
+        assert_eq!(query_data["project_hit_count"], 0);
+        let user_query =
+            run_shared_query(root, root, Some("backups"), None, None, 20).expect("user query");
+        assert_eq!(query_data["hits"], user_query.data.expect("data")["hits"]);
+
+        let lint_target = shared_lint_target(source.path(), root).expect("lint target");
+        assert!(matches!(
+            lint_target.target_kind,
+            SharedTargetKind::UserRoot
+        ));
+        assert_eq!(lint_target.namespace, "user-root");
+
+        // Write paths keep the consumer guard.
+        assert!(matches!(
+            hive_core::ensure_consumer_target(source.path()),
+            Err(hive_core::TargetGuardError::SourceWorkspace { .. })
+        ));
+        let Err(WikiError::Conflict(message)) = shared_mutation_target(source.path(), root, true)
+        else {
+            panic!("shared writes into the source workspace must conflict");
+        };
+        assert!(message.contains("source workspace"), "{message}");
+        assert!(matches!(
+            canonical_collection_target(Some(source.path())),
+            Err(WikiError::Conflict(_))
+        ));
+        let registry = RagStore::open(root)
+            .expect("store")
+            .load_registry()
+            .expect("registry");
+        assert!(matches!(
+            derive_current_collection_authority(&registry, source.path()),
+            Err(WikiError::Conflict(_))
+        ));
+        let directive = run_remember(&statement(
+            root,
+            "Release notes list only completed features.",
+            "release-notes-completed",
+            "release/notes",
+            &["--scope", "project", "--target", &source_target],
+        ))
+        .expect("source workspace");
+        assert_eq!(directive.code, "hive.knowledge-needs-directive");
+        assert!(!source.path().join(".hive").exists());
+        assert_eq!(
+            fs::read(source.path().join("hive-source.json")).expect("marker"),
+            b"{}"
+        );
     }
 
     #[test]
