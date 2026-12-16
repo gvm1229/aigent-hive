@@ -1,4 +1,6 @@
 # Canonical exact role models; no host execution or automatic fallback.
+# Seed of last resort: each role matches `[roles]` in model-tiers.toml (checked by
+# scripts/sync-role-models.py --check and the roster tests).
 schema_version = 1
 
 [workspace]
@@ -8,31 +10,31 @@ provider = "codex"
 minimum_version = "0.167.2"
 
 [providers.codex.roles.orchestrator]
-model = "gpt-6.1-terra"
-effort = "medium"
+model = "gpt-6.2-sol"
+effort = "high"
 
 [providers.codex.roles.worker]
-model = "gpt-6-luna"
-effort = "low"
+model = "gpt-6.2-sol"
+effort = "medium"
 
 [providers.codex.roles.advisor]
 model = "gpt-6.2-sol"
-effort = "medium"
+effort = "high"
 
 [providers.claude]
 minimum_version = "2.1.163"
 
 [providers.claude.roles.orchestrator]
-model = "claude-sonnet-5-5"
+model = "claude-opus-5-5"
 effort = "high"
 
 [providers.claude.roles.worker]
-model = "claude-sonnet-5-5"
+model = "claude-opus-5-5"
 effort = "medium"
 
 [providers.claude.roles.advisor]
 model = "claude-opus-5-5"
-effort = "medium"
+effort = "high"
 
 [providers.antigravity]
 

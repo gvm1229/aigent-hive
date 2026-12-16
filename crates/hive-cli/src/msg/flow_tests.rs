@@ -13,6 +13,18 @@ fn roster_without_reviewer_provider() -> String {
     roster
 }
 
+/// `Codex <model> · <effort>` of a role in the embedded roster defaults, so these tests follow
+/// `harness/roles/defaults.toml` instead of naming models.
+fn codex_default(role: &str) -> String {
+    let defaults = hive_core::roster::Roster::defaults().unwrap();
+    let entry = &defaults.providers["codex"].roles[role];
+    format!(
+        "Codex {} · {}",
+        hive_core::flow::model_display_name(entry.model.as_deref().unwrap()),
+        entry.effort.as_deref().unwrap()
+    )
+}
+
 struct Fixture {
     _root: tempfile::TempDir,
     target: PathBuf,
@@ -170,7 +182,7 @@ fn msg_flow_orders_steps_and_advances_only_after_ack() {
     assert_eq!(f.messages(), 1);
     assert_eq!(
         step(&advanced, 0)["display"]["ko"],
-        "Hephaistos (Codex GPT-6 Luna · low) ▸ 작성 중"
+        format!("Hephaistos ({}) ▸ 작성 중", codex_default("worker"))
     );
     let acked = f.ack(&builder, "Changed parser.rs; tests pass.", "1020");
     assert_eq!(acked["code"], "hive.msg-acknowledged", "{acked}");
@@ -215,11 +227,17 @@ fn msg_flow_orders_steps_and_advances_only_after_ack() {
         "{ko}"
     );
     assert!(
-        ko.contains("\n- Hephaistos (Codex GPT-6 Luna · low) ▸ 완료"),
+        ko.contains(&format!(
+            "\n- Hephaistos ({}) ▸ 완료",
+            codex_default("worker")
+        )),
         "{ko}"
     );
     assert!(
-        ko.contains("\n- Artemis (Codex GPT-6.2 Sol · medium) ▸ 대기"),
+        ko.contains(&format!(
+            "\n- Artemis ({}) ▸ 대기",
+            codex_default("advisor")
+        )),
         "{ko}"
     );
     let en = crate::human_output::render(&status, InterfaceLanguage::En, "msg");
@@ -232,7 +250,7 @@ fn msg_flow_orders_steps_and_advances_only_after_ack() {
     f.claim(&advisor, "artemis", "1050");
     assert_eq!(
         step(&f.status(&flow, "1051"), 2)["display"]["ko"],
-        "Artemis (Codex GPT-6.2 Sol · medium) ▸ 자문 중"
+        format!("Artemis ({}) ▸ 자문 중", codex_default("advisor"))
     );
     let done = f.ack(&advisor, "No further advice.", "1060");
     assert_eq!(done["data"]["flow"]["state"], "completed");
@@ -378,7 +396,7 @@ fn msg_flow_lost_receipt_blocks_until_one_explicit_requeue() {
     assert_eq!(blocked["data"]["flow"]["state"], "blocked");
     assert_eq!(
         step(&blocked, 0)["display"]["ko"],
-        "Hephaistos (Codex GPT-6 Luna · low) ▸ 확인 불가"
+        format!("Hephaistos ({}) ▸ 확인 불가", codex_default("worker"))
     );
     let digest = step(&blocked, 0)["envelope_digest"]
         .as_str()
@@ -456,7 +474,7 @@ fn msg_flow_quarantined_step_stops_the_flow() {
     assert_eq!(stopped["data"]["flow"]["state"], "stopped");
     assert_eq!(
         step(&stopped, 0)["display"]["ko"],
-        "Hephaistos (Codex GPT-6 Luna · low) ▸ 격리"
+        format!("Hephaistos ({}) ▸ 격리", codex_default("worker"))
     );
     let refused = f.run(&[
         "flow",

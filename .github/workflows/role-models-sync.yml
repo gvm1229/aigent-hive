@@ -1,6 +1,7 @@
 name: Role models sync
 
-# Weekly check of official provider model docs to keep harness/roles/defaults.toml current.
+# Weekly check of official provider model docs to keep harness/roles/model-tiers.toml and
+# harness/roles/defaults.toml current. A failed or unusable docs read fails the job (no PR).
 # Opens or updates one reviewable pull request into develop when changes exist; never auto-merges or pushes to main.
 on:
   schedule:
@@ -32,18 +33,21 @@ jobs:
         with:
           python-version: '3.13'
       - name: Check and sync role default models
+        # `shell: bash` runs with `-eo pipefail`, so a failing script is not hidden by `tee`.
+        shell: bash
         run: |
           python scripts/sync-role-models.py --apply --pr-body "$RUNNER_TEMP/role-models-body.md" | tee "$RUNNER_TEMP/role-models-report.json"
       - name: Open or update the sync pull request
+        shell: bash
         run: |
-          if git diff --quiet -- harness/roles/defaults.toml; then
+          if git diff --quiet -- harness/roles/model-tiers.toml harness/roles/defaults.toml; then
             echo "No role model change."
             exit 0
           fi
           git config user.name "Hojin Jeong"
           git config user.email "hojini1229@gmail.com"
           git switch -C "$BRANCH"
-          git add harness/roles/defaults.toml
+          git add harness/roles/model-tiers.toml harness/roles/defaults.toml
           git commit -q -m "chore: 역할 기본 모델 표 주간 동기화"
           git push --force-with-lease origin "$BRANCH"
           title="chore: 역할 기본 모델 표 주간 동기화"
