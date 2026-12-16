@@ -1604,7 +1604,12 @@ fn validate_around_pending_hosts(
 ) -> Option<ActionResult> {
     let skipped = pending_host::pending(&command.user_root)
         .into_iter()
-        .filter(|(pending, _)| command.hosts.iter().any(|host| host.as_str() == pending.as_str()))
+        .filter(|(pending, _)| {
+            command
+                .hosts
+                .iter()
+                .any(|host| host.as_str() == pending.as_str())
+        })
         .collect::<Vec<_>>();
     if skipped.is_empty() {
         return None;
@@ -1613,7 +1618,11 @@ fn validate_around_pending_hosts(
         .hosts
         .iter()
         .copied()
-        .filter(|host| !skipped.iter().any(|(pending, _)| pending.as_str() == host.as_str()))
+        .filter(|host| {
+            !skipped
+                .iter()
+                .any(|(pending, _)| pending.as_str() == host.as_str())
+        })
         .collect::<Vec<_>>();
     let mut result = if rest.is_empty() {
         ActionResult {
@@ -6837,7 +6846,7 @@ fn restore_backup_files(
 /// full restore accepts files already put back, because each entry still matches its prior bytes.
 /// Below a non-empty prefix, folders left empty by removing newer files are removed too, so the
 /// tree is the earlier one exactly.
-pub(super) fn restore_backup_files_under(
+fn restore_backup_files_under(
     arguments: &UserArguments,
     backup_relative: &Path,
     backup: &UserBackupManifest,
@@ -6850,7 +6859,8 @@ pub(super) fn restore_backup_files_under(
     let mut folders = BTreeSet::new();
     for entry in backup.entries.iter().filter(|entry| !entry.existed) {
         let mut folder = Path::new(&entry.path).parent();
-        while let Some(current) = folder.filter(|path| path.starts_with(prefix) && *path != prefix) {
+        while let Some(current) = folder.filter(|path| path.starts_with(prefix) && *path != prefix)
+        {
             folders.insert(current.to_path_buf());
             folder = current.parent();
         }
@@ -9986,10 +9996,15 @@ mod tests {
             "reinstall claude",
         )
         .expect("pending marker");
-        let plugin = temporary.path().join(".hive/marketplaces/claude/plugins/aigent-hive");
+        let plugin = temporary
+            .path()
+            .join(".hive/marketplaces/claude/plugins/aigent-hive");
         fs::rename(&plugin, temporary.path().join("set-aside")).expect("set the copy aside");
 
-        for hosts in [vec![UserHost::Claude], vec![UserHost::Codex, UserHost::Claude]] {
+        for hosts in [
+            vec![UserHost::Claude],
+            vec![UserHost::Codex, UserHost::Claude],
+        ] {
             let validate = UserCommandArguments {
                 hosts,
                 mode: UserMode::Validate,
@@ -12418,10 +12433,14 @@ mod tests {
                     .join("agents/openai.yaml"),
             )
             .unwrap();
-            assert!(authentic_historical_user_skill("0.10.1", &relative, &generated));
+            assert!(authentic_historical_user_skill(
+                "0.10.1", &relative, &generated
+            ));
             let mut edited = generated.clone();
             edited.extend_from_slice(b"# my note\n");
-            assert!(!authentic_historical_user_skill("0.10.1", &relative, &edited));
+            assert!(!authentic_historical_user_skill(
+                "0.10.1", &relative, &edited
+            ));
         }
     }
 
@@ -14445,7 +14464,10 @@ mod tests {
         let temporary = tempdir().expect("tempdir");
         seed_historical_09x_user_install(temporary.path(), "0.16.1", UserHost::Antigravity);
         let source = temporary.path().join(ANTIGRAVITY_SOURCE_RELATIVE);
-        assert!(!source.join("hooks.json").exists(), "the earlier release shipped no hooks");
+        assert!(
+            !source.join("hooks.json").exists(),
+            "the earlier release shipped no hooks"
+        );
         let runner = AntigravityRunner::new(temporary.path());
         AntigravityRunner::copy_tree(&source, &temporary.path().join(ANTIGRAVITY_STAGE_RELATIVE));
         *runner.plugin_installed.lock().expect("plugin") = true;
@@ -14483,7 +14505,10 @@ mod tests {
             vec!["skills".to_owned()],
             "the rollback restores the earlier registration exactly"
         );
-        assert!(!source.join("hooks.json").exists(), "the earlier source bytes are back");
+        assert!(
+            !source.join("hooks.json").exists(),
+            "the earlier source bytes are back"
+        );
         assert!(!temporary
             .path()
             .join(".hive/install-transactions/antigravity.json")

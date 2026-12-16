@@ -317,9 +317,7 @@ mod tests {
     #[test]
     fn an_unwatched_budget_keeps_the_deadline_without_the_closed_session() {
         let budget = LegacyBudget {
-            started: Instant::now()
-                .checked_sub(Duration::from_secs(60))
-                .unwrap(),
+            started: Instant::now().checked_sub(Duration::from_secs(60)).unwrap(),
             connected: Arc::new(AtomicBool::new(true)),
         };
         budget.disconnect();

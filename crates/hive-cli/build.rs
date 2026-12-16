@@ -133,11 +133,15 @@ fn write_historical_user_plugin_tables(manifest_dir: &Path) {
         // OV170-114: the same release's generic `.agents/skills` projection wrote the Codex
         // metadata archived in its project base, which can differ from the plugin base. Both
         // are that release's own published bytes, so both count as Hive-owned originals.
-        let project_skills = manifest_dir.join(format!("../../harness/project-bases/{version}/skills"));
+        let project_skills =
+            manifest_dir.join(format!("../../harness/project-bases/{version}/skills"));
         if !project_skills.is_dir() {
             continue;
         }
-        println!("cargo:rerun-if-changed={}", project_skills.to_string_lossy());
+        println!(
+            "cargo:rerun-if-changed={}",
+            project_skills.to_string_lossy()
+        );
         let mut project_files = Vec::new();
         collect_files(&project_skills, &project_skills, &mut project_files);
         project_files.sort_by(|left, right| left.0.cmp(&right.0));
