@@ -66,7 +66,7 @@ step, not every reference. Author/revise plans: [handoff contract](.agents/direc
 
 `AGENTS.md`, `.agents/`, `docs/` and `tests/fixtures/` never ship to consumers.
 `harness/` owns canonical consumer templates/directives/Skills; `crates/` compiles product artifacts.
-Only `.agents/skills/update-summary/`, `.agents/skills/draft-devlog/` and `.agents/skills/autonomous-workflow/`
-are explicitly authorized nonshipping source-project Skills; no separate tracked Skill inventory beyond these exceptions.
+Only `.agents/skills/{update-summary,draft-devlog,autonomous-workflow,orchestrator}/`
+are authorized nonshipping source Skills; no separate tracked Skill inventory beyond these exceptions.
 All work follows [`autonomous-workflow`](.agents/skills/autonomous-workflow/SKILL.md) and the
 [development workflow](.agents/directives/references/development-workflow.md).

@@ -4,6 +4,8 @@
 # Active Session: <session-id>
 
 - Agent: <host or agent>
+- Role: orchestrator | worker | advisor
+- Mode: single | orchestrated
 - Branch: <branch>
 - Status: active | awaiting-user-authority | awaiting-external-evidence | blocked | complete
 - Task: <summary>

@@ -12,8 +12,8 @@ Save plans before execution unless explicitly waived and no other rule requires 
 completion index at each transition; completion needs fresh evidence. Mark unsupported acceptance
 deferred. Material plan changes update CURRENT and owning ADR. Implementers follow saved owning
 steps/dependencies/evidence, not private planner reasoning. During parallel worker PRs, the
-coordinator updates shared `PLAN.md`/`CURRENT.md` at merge or pre-test reconciliation per
-`development-workflow.md`.
+orchestrator decides shared `PLAN.md`/`CURRENT.md` updates and the documentation worker writes them
+(`development-workflow.md`).
 
 | When | Required reference |
 | --- | --- |
