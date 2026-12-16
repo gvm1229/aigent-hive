@@ -661,11 +661,15 @@ fn normalize_limit_windows(
 
 fn normalize_window(value: &Value, now: u64) -> Result<NormalizedWindow, SensorError> {
     let object = value.as_object().ok_or(SensorError::Malformed)?;
+    // Codex can report more than 100% used once a limit is overrun. That is exhaustion
+    // (0% left), not a malformed reading: treating it as malformed would drop the
+    // measurement and let work continue at the moment the limit was passed.
     let used = object
         .get("usedPercent")
         .and_then(Value::as_f64)
-        .filter(|value| value.is_finite() && (0.0..=100.0).contains(value))
-        .ok_or(SensorError::Malformed)?;
+        .filter(|value| value.is_finite() && *value >= 0.0)
+        .ok_or(SensorError::Malformed)?
+        .min(100.0);
     let minutes = object
         .get("windowDurationMins")
         .and_then(Value::as_u64)
@@ -760,6 +764,60 @@ mod tests {
         );
         assert_eq!(snapshot.windows[0].name, "weekly");
         assert!((snapshot.windows[0].remaining_percent - 78.5).abs() < f64::EPSILON);
+    }
+
+    /// A Pro account response with a 5-hour and a weekly window. `ordinary` is the raw
+    /// `ordinaryUsageAllowed` value (`None` leaves the field out, as older app-servers do).
+    fn signal_response(
+        session_used: f64,
+        weekly_used: f64,
+        ordinary: Option<serde_json::Value>,
+        reached: &serde_json::Value,
+    ) -> serde_json::Value {
+        let limit = json!({
+            "limitId": "codex", "planType": "pro",
+            "primary": {"usedPercent": session_used, "windowDurationMins": 300, "resetsAt": 2_000},
+            "secondary": {"usedPercent": weekly_used, "windowDurationMins": 10_080, "resetsAt": 9_000},
+            "rateLimitReachedType": reached.clone(),
+        });
+        let mut response = json!({"rateLimits": limit, "rateLimitsByLimitId": {"codex": limit}});
+        if let Some(ordinary) = ordinary {
+            response["ordinaryUsageAllowed"] = ordinary;
+        }
+        response
+    }
+
+    fn signal_account() -> serde_json::Value {
+        json!({"account": {"type": "chatgpt", "email": "private@example.invalid", "planType": "pro"}})
+    }
+
+    // Plan test 40: usedPercent over 100 is exhaustion, never Malformed.
+    #[test]
+    fn used_percent_over_one_hundred_is_exhaustion_not_malformed() {
+        let snapshot = normalize(
+            &signal_account(),
+            &signal_response(104.0, 20.0, None, &json!(null)),
+            "0.145.0",
+            None,
+            1_000,
+        )
+        .expect("an overrun limit is a measurement, not a malformed payload");
+        assert_eq!(snapshot.windows[0].name, "session");
+        assert_eq!(
+            snapshot.windows[0].remaining_percent.to_bits(),
+            0.0_f64.to_bits()
+        );
+        assert!((snapshot.windows[1].remaining_percent - 80.0).abs() < f64::EPSILON);
+        // Negative and non-numeric values stay malformed.
+        for used in [json!(-1.0), json!("104")] {
+            let mut response = signal_response(10.0, 20.0, None, &json!(null));
+            response["rateLimits"]["primary"]["usedPercent"] = used.clone();
+            response["rateLimitsByLimitId"]["codex"]["primary"]["usedPercent"] = used;
+            assert_eq!(
+                normalize(&signal_account(), &response, "0.145.0", None, 1_000).unwrap_err(),
+                SensorError::Malformed
+            );
+        }
     }
 
     #[test]
