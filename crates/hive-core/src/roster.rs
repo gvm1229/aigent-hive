@@ -23,12 +23,13 @@ pub const TABLE: &str = "sub_functions";
 /// Load notice for a roster that still uses the old table name.
 pub const LEGACY_TABLE_NOTICE: &str = "roster.toml uses the old [gods] table; it is read as [sub_functions]. `hive update` renames it in the user roster and `hive project sync` in the project roster";
 
-/// The provider policy key used before 0.17.0 (OV170-112).
+/// The provider policy key used before 0.17.0. Only the 0.17.0 conversion (`hive update`,
+/// `hive project sync`) names it; loading never reads it (OV170-161).
 pub const LEGACY_LOOP_KEY: &str = "overnight";
 /// The provider policy key for autonomous loops.
 pub const LOOP_KEY: &str = "autonomous_loop";
-/// Load notice for a roster that still uses the old provider policy key.
-pub const LEGACY_LOOP_KEY_NOTICE: &str = "roster.toml uses the old overnight key under [providers.<name>]; it is read as autonomous_loop. `hive update` renames it in the user roster and `hive project sync` in the project roster";
+/// Load error for a roster that still uses the provider policy key from before 0.17.0.
+pub const LEGACY_LOOP_KEY_ERROR: &str = "roster: a [providers.<name>] table uses the autonomous-loop key from before 0.17.0; run `hive update` to convert the user roster or `hive project sync` to convert the project roster";
 
 /// Whether roster text has the old `[gods]` table at the top level.
 #[must_use]
@@ -36,7 +37,7 @@ pub fn has_legacy_table(text: &str) -> bool {
     toml::from_str::<toml::Table>(text).is_ok_and(|table| table.contains_key(LEGACY_TABLE))
 }
 
-/// Whether some `[providers.<name>]` table still uses the old `overnight` key.
+/// Whether some `[providers.<name>]` table still uses the key from before 0.17.0.
 #[must_use]
 pub fn has_legacy_loop_key(text: &str) -> bool {
     toml::from_str::<toml::Table>(text).is_ok_and(|table| legacy_loop_providers(&table) > 0)
@@ -49,21 +50,18 @@ pub fn legacy_names(text: &str) -> Vec<(&'static str, &'static str)> {
     if has_legacy_table(text) {
         names.push(("[gods]", "[sub_functions]"));
     }
-    if toml::from_str::<toml::Table>(text)
-        .is_ok_and(|table| !providers_with_old_key(&table, true).is_empty())
-    {
+    if has_legacy_loop_key(text) {
         names.push((LEGACY_LOOP_KEY, LOOP_KEY));
     }
     names
 }
 
 fn legacy_loop_providers(table: &toml::Table) -> usize {
-    providers_with_old_key(table, false).len()
+    providers_with_old_key(table).len()
 }
 
-/// Provider names whose table holds the old `overnight` key; with `renamable`, only those
-/// without the new key too (a table with both is left for the person to keep one).
-fn providers_with_old_key(table: &toml::Table, renamable: bool) -> Vec<String> {
+/// Provider names whose table holds the key from before 0.17.0.
+fn providers_with_old_key(table: &toml::Table) -> Vec<String> {
     table
         .get("providers")
         .and_then(toml::Value::as_table)
@@ -71,19 +69,18 @@ fn providers_with_old_key(table: &toml::Table, renamable: bool) -> Vec<String> {
             providers
                 .iter()
                 .filter(|(_, provider)| {
-                    provider.as_table().is_some_and(|provider| {
-                        provider.contains_key(LEGACY_LOOP_KEY)
-                            && !(renamable && provider.contains_key(LOOP_KEY))
-                    })
+                    provider
+                        .as_table()
+                        .is_some_and(|provider| provider.contains_key(LEGACY_LOOP_KEY))
                 })
                 .map(|(name, _)| name.clone())
                 .collect()
         })
 }
 
-/// Rename the old `[gods]` table to `[sub_functions]` and the old provider key `overnight` to
-/// `autonomous_loop`, keeping every other byte, comments included. `Ok(None)` when there is
-/// nothing to rename.
+/// Rename the old `[gods]` table to `[sub_functions]` and the provider key from before 0.17.0
+/// to `autonomous_loop`, keeping every other byte, comments included. `Ok(None)` when there is
+/// nothing to rename. This is the one 0.17.0 conversion of the old key (OV170-161).
 /// # Errors
 /// Refuses a roster that is not valid TOML, already has both names, or whose old name is
 /// written in a form this text rewrite cannot prove it renamed exactly.
@@ -103,18 +100,18 @@ pub fn rename_legacy_table(text: &str) -> Result<Option<String>, String> {
         .get_mut("providers")
         .and_then(toml::Value::as_table_mut)
     {
-        for (_, provider) in providers.iter_mut() {
+        for (name, provider) in providers.iter_mut() {
             let Some(provider) = provider.as_table_mut() else {
                 continue;
             };
-            // A table with both keys stays as it is (the new key wins when read); it does not
-            // block the other renames.
-            if provider.contains_key(LOOP_KEY) {
-                continue;
-            }
             let Some(policy) = provider.remove(LEGACY_LOOP_KEY) else {
                 continue;
             };
+            if provider.contains_key(LOOP_KEY) {
+                return Err(format!(
+                    "roster.toml [providers.{name}] has the autonomous-loop key twice (old and new names); keep only autonomous_loop"
+                ));
+            }
             provider.insert(LOOP_KEY.to_owned(), policy);
             changed = true;
         }
@@ -127,21 +124,17 @@ pub fn rename_legacy_table(text: &str) -> Result<Option<String>, String> {
     let key = regex::Regex::new(r#"^(\s*)(gods|"gods"|'gods')(\s*[.=])"#)
         .map_err(|error| error.to_string())?;
     let any_header = regex::Regex::new(r"^\s*\[").map_err(|error| error.to_string())?;
-    let both = providers_with_old_key(&before, false)
-        .into_iter()
-        .filter(|name| !providers_with_old_key(&before, true).contains(name))
-        .collect::<Vec<_>>();
     let provider_header = regex::Regex::new(r"^\s*\[\s*providers\s*\.\s*([A-Za-z0-9_-]+)\s*\]")
         .map_err(|error| error.to_string())?;
-    let loop_key = regex::Regex::new(r#"^(\s*)(overnight|"overnight"|'overnight')(\s*=)"#)
-        .map_err(|error| error.to_string())?;
+    let loop_key = regex::Regex::new(&format!(
+        r#"^(\s*)({LEGACY_LOOP_KEY}|"{LEGACY_LOOP_KEY}"|'{LEGACY_LOOP_KEY}')(\s*=)"#
+    ))
+    .map_err(|error| error.to_string())?;
     let mut renamed = String::with_capacity(text.len() + 16);
     let mut in_provider = false;
     for line in text.split_inclusive('\n') {
         if any_header.is_match(line) {
-            in_provider = provider_header
-                .captures(line)
-                .is_some_and(|caps| !both.iter().any(|name| name == &caps[1]));
+            in_provider = provider_header.is_match(line);
         }
         let line = header.replace(line, |caps: &regex::Captures<'_>| {
             format!("{}{TABLE}{}", &caps[1], &caps[3])
@@ -161,8 +154,7 @@ pub fn rename_legacy_table(text: &str) -> Result<Option<String>, String> {
     match toml::from_str::<toml::Table>(&renamed) {
         Ok(after) if after == expected => Ok(Some(renamed)),
         _ => Err(
-            "roster.toml writes an old name ([gods] or overnight) in a form Hive cannot rename safely; rename it by hand to [sub_functions] or autonomous_loop"
-                .into(),
+            format!("roster.toml writes an old name ([gods] or {LEGACY_LOOP_KEY}) in a form Hive cannot rename safely; rename it by hand to [sub_functions] or {LOOP_KEY}"),
         ),
     }
 }
@@ -179,18 +171,15 @@ pub struct Provider {
     pub minimum_version: Option<String>,
     /// Whether autonomous loops may use this provider (OV170-005). Unset means allow.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub autonomous_loop: Option<OvernightPolicy>,
-    /// Old name of `autonomous_loop`, still read (OV170-008); the new key wins when both exist.
-    #[serde(skip_serializing)]
-    pub overnight: Option<OvernightPolicy>,
+    pub autonomous_loop: Option<LoopPolicy>,
     pub roles: BTreeMap<String, Role>,
 }
 
-/// Per-provider autonomous-loop policy: `autonomous_loop = "deny"` (old key `overnight`) gives
-/// the provider zero loop work.
+/// Per-provider autonomous-loop policy: `autonomous_loop = "deny"` gives the provider zero loop
+/// work.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum OvernightPolicy {
+pub enum LoopPolicy {
     Allow,
     Deny,
 }
@@ -265,13 +254,13 @@ impl Roster {
             crate::ensure_no_symlink_ancestors(root, relative).map_err(|e| e.to_string())?;
             match fs::read_to_string(root.join(relative)) {
                 Ok(text) => {
+                    if has_legacy_loop_key(&text) {
+                        return Err(LEGACY_LOOP_KEY_ERROR.to_owned());
+                    }
                     let mut patch: Self =
                         toml::from_str(&text).map_err(|e| format!("roster: {e}"))?;
                     if has_legacy_table(&text) {
                         patch.notices.push(LEGACY_TABLE_NOTICE.to_owned());
-                    }
-                    if has_legacy_loop_key(&text) {
-                        patch.notices.push(LEGACY_LOOP_KEY_NOTICE.to_owned());
                     }
                     roster.drop_terms_restricted_selections(&mut patch);
                     roster.ignore_terms_restricted_providers(&mut patch);
@@ -413,9 +402,8 @@ impl Roster {
             if provider.minimum_version.is_some() {
                 current.minimum_version = provider.minimum_version;
             }
-            if let Some(policy) = provider.autonomous_loop.or(provider.overnight) {
+            if let Some(policy) = provider.autonomous_loop {
                 current.autonomous_loop = Some(policy);
-                current.overnight = None;
             }
         }
         let explicit_roles: std::collections::BTreeSet<String> =
@@ -552,11 +540,11 @@ impl Roster {
 
     /// Whether autonomous loops may give work to `provider`; only `"deny"` refuses.
     #[must_use]
-    pub fn overnight_allowed(&self, provider: &str) -> bool {
+    pub fn autonomous_loop_allowed(&self, provider: &str) -> bool {
         self.providers
             .get(provider)
-            .and_then(|provider| provider.autonomous_loop.or(provider.overnight))
-            != Some(OvernightPolicy::Deny)
+            .and_then(|provider| provider.autonomous_loop)
+            != Some(LoopPolicy::Deny)
     }
 
     fn validate(&self) -> Result<(), String> {
@@ -727,7 +715,7 @@ impl Roster {
 mod tests {
     use super::*;
     #[test]
-    fn overnight_policy_merges_and_only_deny_refuses() {
+    fn loop_policy_merges_and_only_deny_refuses() {
         let user = tempfile::tempdir().unwrap();
         let project = tempfile::tempdir().unwrap();
         for root in [user.path(), project.path()] {
@@ -735,39 +723,30 @@ mod tests {
         }
         assert!(Roster::load(user.path(), project.path())
             .unwrap()
-            .overnight_allowed("codex"));
+            .autonomous_loop_allowed("codex"));
         fs::write(
             user.path().join(".hive/roster.toml"),
-            "[providers.codex]\novernight = \"deny\"\n[providers.claude]\novernight = \"allow\"\n",
+            "[providers.codex]\nautonomous_loop = \"deny\"\n[providers.claude]\nautonomous_loop = \"allow\"\n",
         )
         .unwrap();
         let roster = Roster::load(user.path(), project.path()).unwrap();
-        assert!(!roster.overnight_allowed("codex"));
-        assert!(roster.overnight_allowed("claude"));
+        assert!(!roster.autonomous_loop_allowed("codex"));
+        assert!(roster.autonomous_loop_allowed("claude"));
         // The project layer overrides the user layer; an unknown value is refused.
         fs::write(
             project.path().join(".hive/roster.toml"),
-            "[providers.codex]\novernight = \"allow\"\n",
+            "[providers.codex]\nautonomous_loop = \"allow\"\n",
         )
         .unwrap();
         assert!(Roster::load(user.path(), project.path())
             .unwrap()
-            .overnight_allowed("codex"));
+            .autonomous_loop_allowed("codex"));
         fs::write(
             project.path().join(".hive/roster.toml"),
-            "[providers.codex]\novernight = \"maybe\"\n",
+            "[providers.codex]\nautonomous_loop = \"maybe\"\n",
         )
         .unwrap();
         assert!(Roster::load(user.path(), project.path()).is_err());
-        // OV170-008: the new key is read, and it wins over the old key in the same table.
-        fs::write(
-            project.path().join(".hive/roster.toml"),
-            "[providers.codex]\nautonomous_loop = \"deny\"\novernight = \"allow\"\n",
-        )
-        .unwrap();
-        assert!(!Roster::load(user.path(), project.path())
-            .unwrap()
-            .overnight_allowed("codex"));
         fs::write(
             project.path().join(".hive/roster.toml"),
             "[providers.claude]\nautonomous_loop = \"deny\"\n",
@@ -775,7 +754,7 @@ mod tests {
         .unwrap();
         assert!(!Roster::load(user.path(), project.path())
             .unwrap()
-            .overnight_allowed("claude"));
+            .autonomous_loop_allowed("claude"));
     }
     #[test]
     fn roster_merge_reload_and_defaults() {
@@ -1153,8 +1132,8 @@ mod tests {
         assert!(has_legacy_table("[gods]\n") && !has_legacy_table("[sub_functions]\n"));
     }
 
-    /// OV170-112: the old provider key `overnight` becomes `autonomous_loop` only inside
-    /// `[providers.<name>]`, every other byte stays, and unsafe forms are refused.
+    /// OV170-161: the 0.17.0 conversion renames the old provider key to `autonomous_loop` only
+    /// inside `[providers.<name>]`, every other byte stays, and unsafe forms are refused.
     #[test]
     fn the_old_loop_key_is_renamed_only_in_provider_tables() {
         let old = "# team\n[providers.codex]\novernight = \"deny\" # no loops\n\n[providers.claude]\n  'overnight'='allow'\n";
@@ -1169,18 +1148,12 @@ mod tests {
             None
         );
         assert!(!has_legacy_loop_key("[workspace]\nprovider = 'codex'\n"));
-        // Both keys in one table: left as it is (the reader prefers the new key), and it does
-        // not block the [gods] rename or another provider's key.
+        // Both keys in one table: refused for the person to keep one, never guessed.
         let both_keys = "[providers.codex]\novernight = \"allow\"\nautonomous_loop = \"deny\"\n";
-        assert_eq!(rename_legacy_table(both_keys).unwrap(), None);
-        assert_eq!(legacy_names(both_keys), Vec::new());
+        assert!(rename_legacy_table(both_keys)
+            .unwrap_err()
+            .contains("keep only autonomous_loop"));
         assert!(has_legacy_loop_key(both_keys));
-        let mixed =
-            format!("[gods]\nhades = 'x'\n{both_keys}[providers.claude]\novernight = 'deny'\n");
-        assert_eq!(
-            rename_legacy_table(&mixed).unwrap().unwrap(),
-            format!("[sub_functions]\nhades = 'x'\n{both_keys}[providers.claude]\nautonomous_loop = 'deny'\n")
-        );
         // An inline table cannot be rewritten line by line: refused, still readable.
         let inline = "[providers]\ncodex = { overnight = \"deny\" }\n";
         assert!(has_legacy_loop_key(inline));
@@ -1200,19 +1173,23 @@ mod tests {
         );
     }
 
+    /// OV170-161: loading never reads the key from before 0.17.0. It is refused with the
+    /// conversion command, and after the conversion the same policy loads.
     #[test]
-    fn a_roster_with_the_old_loop_key_loads_with_a_notice() {
+    fn the_old_loop_key_is_refused_until_converted() {
         let user = tempfile::tempdir().unwrap();
         let project = tempfile::tempdir().unwrap();
         fs::create_dir_all(project.path().join(".hive")).unwrap();
-        fs::write(
-            project.path().join(".hive/roster.toml"),
-            "[providers.codex]\novernight = \"deny\"\n",
-        )
-        .unwrap();
+        let path = project.path().join(".hive/roster.toml");
+        let old = "# team\n[providers.codex]\novernight = \"deny\"\n";
+        fs::write(&path, old).unwrap();
+        let error = Roster::load(user.path(), project.path()).unwrap_err();
+        assert_eq!(error, LEGACY_LOOP_KEY_ERROR);
+        assert!(error.contains("hive project sync"));
+        fs::write(&path, rename_legacy_table(old).unwrap().unwrap()).unwrap();
         let roster = Roster::load(user.path(), project.path()).unwrap();
-        assert!(!roster.overnight_allowed("codex"));
-        assert!(roster.notices.contains(&LEGACY_LOOP_KEY_NOTICE.to_owned()));
+        assert!(!roster.autonomous_loop_allowed("codex"));
+        assert_eq!(roster.notices, Vec::<String>::new());
     }
 }
 

@@ -6357,7 +6357,7 @@ mod tests {
             .contains("overnight → autonomous_loop"));
         assert!(!hive_core::roster::Roster::load(&root, &root)
             .unwrap()
-            .overnight_allowed("codex"));
+            .autonomous_loop_allowed("codex"));
     }
 
     /// OV170-045: packages of one product are ordered, so a project written by a later package

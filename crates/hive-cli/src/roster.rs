@@ -77,10 +77,10 @@ fn execute(arguments: &[String]) -> Result<Value, String> {
 const USER_ROSTER: &str = ".hive/roster.toml";
 
 /// Rename the old `[gods]` table of the user roster to `[sub_functions]` (OV170-072) and the
-/// old provider key `overnight` to `autonomous_loop` (OV170-112) during `hive update`. A
+/// provider key from before 0.17.0 to `autonomous_loop` (OV170-161) during `hive update`. A
 /// verified copy goes to `~/hive-backups/` first. Returns one `data.renamed_settings` entry per
 /// old name, empty when there is nothing to rename. A roster Hive cannot rename safely is left
-/// as it was and reported with the reason; the old names still read.
+/// as it was and reported with the reason for a rename by hand.
 pub(crate) fn rename_user_roster(user_root: &Path) -> Result<Vec<Value>, String> {
     let cap = crate::user_install::open_user_root_for_setup(user_root)?;
     let Some(bytes) =
@@ -183,7 +183,7 @@ mod tests {
         );
         assert!(!Roster::load(&root, &root)
             .unwrap()
-            .overnight_allowed("codex"));
+            .autonomous_loop_allowed("codex"));
     }
 
     #[test]

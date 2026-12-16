@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "goal": {
+    "goal_id": "site",
+    "title": "Site",
+    "document_digest": "sha256:e0285e18982d97b4cd7ebfb22bb583863d358fe0937d9ae725b7addf7eee1c93",
+    "acceptance": [
+      "builds"
+    ]
+  },
+  "scorecard": {
+    "items": [
+      {
+        "id": "build",
+        "kind": "build",
+        "weight": 0.7,
+        "pass_threshold": 1.0
+      },
+      {
+        "id": "review",
+        "kind": "critique",
+        "weight": 0.3,
+        "pass_threshold": 0.8
+      }
+    ]
+  },
+  "budget": {
+    "max_iterations": 3,
+    "max_wall_seconds": 3600,
+    "usage_floor_percent": 10,
+    "plateau_iterations": 2,
+    "repeated_failure_limit": 2
+  },
+  "decision_points": []
+}

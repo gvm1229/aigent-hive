@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod autonomous_loop;
 mod browser;
 mod cleanup;
 mod cli_help;
@@ -38,7 +39,6 @@ mod migration;
 mod msg;
 mod notice;
 mod orchestration;
-mod overnight;
 mod policy;
 mod project_catalog;
 mod project_upgrade;

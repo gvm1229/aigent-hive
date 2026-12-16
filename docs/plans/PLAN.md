@@ -10,7 +10,7 @@
 
 ## 목표와 결정
 
-- [야간 루프](active/0.17.0-overnight-loop.md): 호스트 공식 반복·예약과 비대화형 작업자를 묶는 목표·점수표·예산·정지 조건, 아침 보고서, 0.16.0에서 넘어온 항목
+- [자율 루프](active/0.17.0-autonomous-loop.md): 호스트 공식 반복·예약과 비대화형 작업자를 묶는 목표·점수표·예산·정지 조건, 아침 보고서, 0.16.0에서 넘어온 항목
 - [하위 기능 역할 재배치](active/0.17.0-subfunctions-realign.md): Apollon(지식)⇄Demeter(글쓰기), 웹 디자인 담당 Aphrodite와 동봉 디자인 묶음
 - [자율 진행·정리 Skill·브라우저](active/0.17.0-skills-browser.md): `autonomous-workflow` 제품 Skill, `ai-slop-cleaner` 복원, 브라우저 선택, 상류 원본 동봉·주간 동기화
 - [전역 업데이트로 프로젝트 맞추기](active/0.17.0-project-sync.md): 전역 Hive만 업데이트하면 `.hive/`가 있는 프로젝트가 따라옴, `.hive/project.toml`·`.hive/project.lock`, Hive 없는 프로젝트는 영원히 수동
@@ -31,7 +31,7 @@
 <!-- HIVE:PLAN-STATE:START -->
 | 범위 | 완료 | 미완료 | 진행률 |
 | --- | ---: | ---: | ---: |
-| 야간 루프와 넘어온 항목 | 33 | 6 | 84.6% |
+| 자율 루프와 넘어온 항목 | 33 | 6 | 84.6% |
 | 하위 기능 역할 재배치 | 6 | 0 | 100.0% |
 | 자율 진행·정리 Skill·브라우저 | 3 | 1 | 75.0% |
 | 전역 업데이트로 프로젝트 맞추기 | 5 | 2 | 71.4% |
@@ -54,7 +54,7 @@
 
 | Fragment | Checklist | 범위 |
 | --- | --- | --- |
-| [0.17.0-overnight-loop.md](active/0.17.0-overnight-loop.md) | `OV170-001–014`·`OV170-024–027`, `OV170-053` | 야간 루프와 넘어온 항목 |
+| [0.17.0-autonomous-loop.md](active/0.17.0-autonomous-loop.md) | `OV170-001–014`·`OV170-024–027`, `OV170-053` | 자율 루프와 넘어온 항목 |
 | [0.17.0-subfunctions-realign.md](active/0.17.0-subfunctions-realign.md) | `OV170-015–019`, `OV170-064` | 하위 기능 역할 재배치 |
 | [0.17.0-skills-browser.md](active/0.17.0-skills-browser.md) | `OV170-020–023` | 자율 진행·정리 Skill·브라우저 |
 | [0.17.0-project-sync.md](active/0.17.0-project-sync.md) | `OV170-029–033`, `OV170-036`, `OV170-052` | 전역 업데이트로 프로젝트 맞추기 |
