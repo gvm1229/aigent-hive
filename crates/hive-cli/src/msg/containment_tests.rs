@@ -3,7 +3,7 @@
 use super::*;
 use std::path::PathBuf;
 
-/// Athena reviews on Claude (no official cancel); Hephaistos and Artemis stay on Codex.
+/// Athena reviews on Claude (no Hive cancel path); Hephaistos and Artemis stay on Codex.
 const ROSTER: &str = "[sub_functions]\nathena = 'hive-independent-judge'\n\n[roles.hive-independent-judge]\nprovider = 'claude'\nmodel = 'claude-fable-5-2'\neffort = 'high'\n";
 
 struct Fixture {
@@ -340,7 +340,7 @@ fn containment_stop_creates_zero_new_envelopes_and_waits_for_host_receipts() {
     // Human output says "unsupported" plainly and claims no forced cancel.
     let human =
         crate::human_output::render(&stopped, crate::user_setup::InterfaceLanguage::Ko, "stop");
-    assert!(human.contains("공식 취소 미지원"), "{human}");
+    assert!(human.contains("Hive 취소 경로 없음"), "{human}");
     assert!(human.contains("강제 취소 없음"), "{human}");
     let again = f.stop(&["--now", "1011"]);
     assert_eq!(again["code"], "hive.stop-already-active");

@@ -722,7 +722,7 @@ pub fn host_cancel_support(provider: &str) -> (CancelSupport, &'static str) {
         ),
         "claude" => (
             CancelSupport::Unsupported,
-            "the interactive Claude host documents no cancel for a running turn or subagent that another process can request; Hive never sends keys",
+            "Hive has not adopted a Claude cancel path yet: the desktop app's `stop_session` tool interrupts another session's turn and `claude stop <id>` stops a background session (Claude Code 2.1.337, checked 2026-12-16), but Hive uses neither and accepts no Claude cancel receipt; Hive never sends keys",
         ),
         "gemini" | "antigravity" => (
             CancelSupport::Unsupported,

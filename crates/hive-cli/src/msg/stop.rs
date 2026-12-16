@@ -4,7 +4,7 @@
 //! While it has no clear record, no new envelope, flow step, requeue, claim or hook continuation
 //! is created in its scope. Claimed work is never interrupted: it is shown `cancel-requested`
 //! and ends only by the host's official cancel receipt (`msg cancel-ack`) or by its lease
-//! (`dispatch-uncertain`). Hosts without a known official cancel are shown `unsupported`.
+//! (`dispatch-uncertain`). Hosts where Hive uses no official cancel path are shown `unsupported`.
 //! Hive sends no keys, kills no process and never claims a forced cancel. Resuming needs an
 //! explicit `hive stop clear --confirm <stop-digest>`.
 use super::{
@@ -341,7 +341,7 @@ fn request(arguments: &[String]) -> Result<ActionResult, MsgError> {
     let mut result = success(
         "hive.stop-requested",
         format!(
-            "stop recorded: new envelopes are refused; {running} claimed message(s) are cancel-requested and were not interrupted ({unsupported} on hosts whose official cancel is unsupported)"
+            "stop recorded: new envelopes are refused; {running} claimed message(s) are cancel-requested and were not interrupted ({unsupported} unsupported: Hive uses no official cancel path on their hosts)"
         ),
         json!({"stop": view, "duplicate": false}),
     );
@@ -488,7 +488,7 @@ pub(super) fn cancel_ack(arguments: &[String]) -> Result<ActionResult, MsgError>
     if support == CancelSupport::Unsupported {
         return Err(MsgError::blocked(
             "hive.msg-cancel-unsupported",
-            format!("official cancel is unsupported for {provider}: {reason}. Hive records no cancel; the claim ends by its lease"),
+            format!("Hive uses no official cancel path for {provider}: {reason}. Hive records no cancel; the claim ends by its lease"),
         ));
     }
     let receipt: CancelReceipt = serde_json::from_slice(&bytes)

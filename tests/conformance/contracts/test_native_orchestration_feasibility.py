@@ -43,7 +43,7 @@ class NativeOrchestrationFeasibilityContract(unittest.TestCase):
         self.assertEqual(hosts, {"codex", "claude"})
 
     def test_antigravity_is_never_a_native_dispatch_host(self) -> None:
-        # Google's Antigravity terms prohibit third-party tools accessing Antigravity.
+        # Maintainer decision: Hive never dispatches to Antigravity (terms risk, see automation_terms.rs).
         validator = Draft202012Validator(SCHEMA, format_checker=FormatChecker())
         payload = json.loads(
             (FIXTURES / "codex-capability.json").read_text(encoding="utf-8")

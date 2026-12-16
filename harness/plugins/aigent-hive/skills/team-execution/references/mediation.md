@@ -50,8 +50,9 @@ The policy file names the message and, under `policy`, binds the role, provider,
   `--full-auto`, `--add-dir`, `danger-full-access` or a second `--sandbox`.
 - Claude (`enforced_by: host-guidance`): the policy is guidance only; apply it through the
   host's own permission settings for the subagent.
-- Antigravity and Gemini are never workers, reviewers or hook hosts. Google's Antigravity terms
-  prohibit third-party tools from accessing Antigravity (account suspension risk), so Hive
+- Antigravity and Gemini are never workers, reviewers or hook hosts (maintainer decision).
+  Google's Antigravity terms forbid using its credentials outside the official runtime
+  (access suspension risk), and Hive has not qualified calling the unmodified CLI, so Hive
   refuses them; the person uses Antigravity directly.
 - `{target}` in `writable_roots` is the task worktree. Score and check files pinned by
   `msg flow start --check` stay outside it and read-only; `.hive/` is never writable by a worker.

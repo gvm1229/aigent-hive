@@ -64,6 +64,9 @@ Parallel work never loses a document.
 
 - Each task writes only its own record file, such as `docs/research/<area>/<ID>.md`.
 - Only the coordinator updates shared documents (plans, indexes and `docs/state/CURRENT.md`), and only when it merges.
+- If a worker change makes the generated `docs/plans/PLAN.md` or `docs/state/CURRENT.md` stale,
+  the worker leaves both files unchanged and reports the failing check; the coordinator runs
+  `python scripts/check-plan-state.py --write` at merge. Reason: two writers of one view conflict.
 - At each merge the coordinator checks that every record file of the merged task is on `develop`
   and linked from the shared documents.
 
@@ -80,8 +83,8 @@ Parallel work never loses a document.
 - Use one normal task branch from `develop` per task, named under
   [Git branches](git-branches.md). The `feature/overhaul-N` stage branches ended with the overhaul.
 - Completion chain: `commit -> origin push -> develop PR` is pre-authorized without asking
-  (unless explicitly forbidden); `develop` merge and merged-branch cleanup follow
-  review/confirmation, and `main` merge/stable publication require `gate/release-approval`.
+  (unless explicitly forbidden). Merge to `develop` and merged-branch cleanup need no approval
+  once the branch's assigned task is complete (no WIP merges) and no CI check fails; `main` merge/stable publication require `gate/release-approval`.
 
 ## App-screen checks
 
