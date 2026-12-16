@@ -861,8 +861,15 @@ mod tests {
         .unwrap();
         assert_eq!(old.host_mappings["codex"].model, "gpt-5.6-sol");
         assert_eq!(old.host_mappings["claude"].model, "claude-sonnet-5");
-        assert_eq!(new.host_mappings["codex"].model, "gpt-6-luna");
-        assert_eq!(new.host_mappings["claude"].model, "claude-sonnet-5-5");
+        // `roster-default` resolves to the embedded defaults of the profile's canonical role.
+        let defaults = crate::roster::Roster::defaults().unwrap();
+        let role = crate::roster::canonical_role_name(&new.role_id);
+        for host in ["codex", "claude"] {
+            assert_eq!(
+                Some(new.host_mappings[host].model.as_str()),
+                defaults.providers[host].roles[role].model.as_deref()
+            );
+        }
         for host in ["codex", "claude"] {
             assert!(old.render(host).unwrap().len() > 100);
             assert!(new.render(host).unwrap().len() > 100);

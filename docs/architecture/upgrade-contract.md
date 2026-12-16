@@ -47,6 +47,8 @@
   - Hive의 호스트 플러그인 사본(`.hive/marketplaces/<host>/plugins/aigent-hive`)은 소유 기록이 호스트 stage(호스트 CLI만 씀)와 묶여 있어 호스트 없이 새로 쓰기 불가. 그래서 Antigravity(앱이 자기 stage 사본만 읽음)의 옛 사본은 `.hive/install/pending-host-refresh/`로 이동. 설치 위치에 옛 안내가 조용히 남는 일 없음
   - 옛 버전이 호스트에 등록한 플러그인 모양은 Hive 소유 이전 상태로 받아들이고, 갱신이 백업 뒤 지금 모양으로 다시 등록. 받아들이는 옛 모양은 `harness/setup/legacy-antigravity-plugin-shapes.json` 목록만(0.9.0–0.17.0-test.18의 Antigravity `["skills"]`). 모양은 구성 요소의 집합으로 비교(순서 무관). 사용자가 꺼 둔 플러그인도 모양이 맞으면 Hive 소유로 보고 갱신하되 꺼 둔 상태 유지, 다시 켜기 금지. 목록에 없는 모양은 바꾸지 않고 충돌(`hive.user-install-conflict`)로 보고. test.19에서 기대 모양이 `["skills","hooks"]`로 바뀌며 옛 모양을 모두 거부한 결함(0.11.0 사용자 갱신 실패 보고의 원인)의 수정
   - 다음 `hive update`나, 호스트를 다시 쓸 수 있게 된 뒤의 다음 보통 명령이 옮긴 사본을 되돌리고 호스트를 새로 맞춘 뒤 대기 표시를 지우고 "<host> refreshed" 출력. 아직 잠겨 있거나 없으면 대기 유지
+  - 대기 중인 호스트는 `hive setup --validate`와 옛 갱신 프로그램이 부르는 `hive update --scope user --validate` 모두 확인하지 않은 호스트(`unverified_hosts`)로 보고하고 나머지 호스트만 확인. 옮긴 사본을 없어진 관리 파일로 보지 않음(OV170-117)
+  - 갱신이 활성화 뒤 실패해 되돌리면 Antigravity 플러그인 원본 폴더를 백업에서 먼저 되살린 뒤 다시 등록. 옛 등록 모양(hooks 없던 판의 `["skills"]`)을 그대로 되살림(OV170-115)
   - 다시 만들기의 임시 폴더는 링크를 푼 실제 경로 사용(macOS `/var` → `/private/var`). 운영체제별 임시 폴더 모양과 무관
   - Windows 직접 설치에서 옛 갱신 프로그램(0.16.1 이하)이 넘긴 갱신은 버전·설정 검증·첫 실행 변환이 모두 통과하면, 아직 실행 중인 옛 실행 파일의 정리 기록을 옆으로 옮겨 "Old program image cleanup deferred to next run" 출력 뒤 종료 0. 옛 프로그램은 이 버전의 접두 경로 정체를 못 읽어 직접 정리하면 실패. 다음 `hive update`가 옛 실행 파일을 지우고 "Old program image cleanup finished" 보고. 그 밖의 정리 실패는 그대로 실패
   - 합격 기준: 갱신 뒤 현재 버전 구조만 존재. 옛 구조 파일 0(등록된 모든 프로젝트 포함). 옛 구조가 하나라도 남으면 실패
@@ -97,6 +99,7 @@
 - 이유: 옛 프로그램은 사용자 컴퓨터에 영원히 남아 있고 수정 불가
 - 넘김 결과 표(OV170-103, 유지관리자 결정 2026-12-15). 모든 넘김 결과는 `update_help::settle` 한 곳을 지나고 동작 이름은 `user_install::HANDOFF_ACTION` 하나
   - Hive 부모로 확인된 넘김은 부모 버전·지문 목록 부재를 실패 사유로 쓰지 않음(`hive-parent-unproved` → 비대화 마무리)
+  - 비대화 마무리의 시간 예산에는 넘김 세션과 별개인 연결 상태 사용. Windows에서 부모 확인 세션이 닫혀도 마무리를 "입력 대기"로 끝내지 않음(OV170-113)
   - 갱신·검증 완료: `success`
   - 선택 질문만 남은 경우: `success` + `hive.user-update-complete-pending-input`
   - 필수 설정 없음: `needs-input` + 이어 하기 명령과 도움 링크
