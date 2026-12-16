@@ -81,6 +81,8 @@ pub(crate) enum SensorError {
     ExecutableChanged,
     /// Third-party usage readers never access Antigravity (Google's Antigravity terms).
     TermsRestricted,
+    /// The session's only measurement is an agent relay older than 120 seconds (OV170-175).
+    RelayRequired,
     FallbackRequired(UsageHost),
 }
 
@@ -109,6 +111,7 @@ impl Display for SensorError {
             Self::Stale => "usage sensor returned a stale snapshot",
             Self::ExecutableChanged => "usage sensor executable changed during qualification",
             Self::TermsRestricted => hive_core::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL,
+            Self::RelayRequired => "the relayed usage measurement is older than 120 seconds",
             Self::FallbackRequired(host) => {
                 return write!(
                     formatter,

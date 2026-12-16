@@ -329,6 +329,12 @@
           "type": "boolean",
           "default": false
         },
+        "relayed_max_slots": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2,
+          "default": 2
+        },
         "quota_reset_guard_enabled": {
           "type": "boolean",
           "default": true
@@ -732,6 +738,12 @@
         "codexbar_fallback_enabled": {
           "type": "boolean",
           "default": false
+        },
+        "relayed_max_slots": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2,
+          "default": 2
         },
         "project_overrides": {
           "type": "object",
