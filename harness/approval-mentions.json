@@ -788,6 +788,14 @@
     },
     {
       "path": "harness/skills/user-setup/SKILL.md",
+      "text": "At first setup only (no saved setup), also ask `user-backup-mode`, in quick setup too; never"
+    },
+    {
+      "path": "harness/skills/user-setup/SKILL.md",
+      "text": "ask it again later."
+    },
+    {
+      "path": "harness/skills/user-setup/SKILL.md",
       "text": "For an authorized change, use the complete command:"
     },
     {

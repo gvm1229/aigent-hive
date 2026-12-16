@@ -18,9 +18,10 @@ Global setup never authorizes project inspection or setup.
    personal preference per message, starting with an unset
    interface language, then `selected_hosts` (offer the current host) and quick or custom setup.
    Use `--describe --question <question-id>` for exact options; skip saved choices. Always ask the
-   interface language and `selected_hosts`; never invent them. At first setup only (no saved
-   setup), also ask `user-backup-mode`, in quick setup too; never ask it again later. Only after they are answered, an
+   interface language and `selected_hosts`; never invent them. Only after they are answered, an
    explicit "use defaults" keeps factory defaults for the remaining quick-setup choices; report each.
+   At first setup only (no saved setup), also ask `user-backup-mode`, in quick setup too; never
+   ask it again later.
    The terminal `hive setup --scope user --user-root <user-root>` is optional, only on request.
    A hidden tool PTY is not a user terminal; never wait for hidden input.
 3. For a named setting, read only [reconfiguration](references/reconfiguration.md). Copy
