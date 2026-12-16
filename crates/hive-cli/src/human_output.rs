@@ -167,6 +167,22 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage, family: &str) -
     } else {
         format!("Success. {}", sentence(&message))
     };
+    // A notice that reports nothing names no cause: keep the result's own sentence (why nothing
+    // changed, what to do, guide pointers) unless the notice already says it.
+    if notice
+        .as_ref()
+        .is_some_and(|notice| !message.is_empty() && !notice.contains(message.as_str()))
+        && crate::notice::reports_nothing(value)
+    {
+        let line = match (language, coded) {
+            (InterfaceLanguage::Ko, Some((ko, _))) => ko.to_owned(),
+            (InterfaceLanguage::Ko, None) if has_hangul(&message) => message.clone(),
+            (InterfaceLanguage::Ko, None) => format!("안내(영문 원문): {}", sentence(&message)),
+            (_, Some((_, en))) if !en.is_empty() => en.to_owned(),
+            _ => sentence(&message),
+        };
+        write!(output, "\n{line}").expect("formatting a String");
+    }
     output = with_roster_notices(output, value, language, family);
     if notice.is_none() && !value["changed_paths"].as_array().is_none_or(Vec::is_empty) {
         output.push_str(&if planned_only(value, data) {
@@ -935,6 +951,18 @@ fn scalar(value: &Value, language: InterfaceLanguage) -> String {
             "dry-run" => choose(language, "미리보기, 실제 적용 없음", "preview, not applied"),
             "confirm" => choose(language, "확인 후 적용", "confirmed application"),
             "prepared" => choose(language, "준비됨, 실행하지 않음", "prepared, not executed"),
+            // Why a project sync waits (`hive.project-sync-skipped`).
+            "uncommitted-hive-changes" => choose(
+                language,
+                "커밋하지 않은 Hive 파일 수정이 있음",
+                "uncommitted changes to Hive files",
+            ),
+            "rebase-or-merge" => choose(
+                language,
+                "Git 리베이스나 병합이 진행 중",
+                "a Git rebase or merge is in progress",
+            ),
+            "git-unavailable" => choose(language, "Git을 쓸 수 없음", "Git is not available"),
             _ => text.clone(),
         },
         Value::Bool(true) => choose(language, "예", "yes"),

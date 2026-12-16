@@ -697,6 +697,17 @@ fn count(items: &[Item], outcome: Outcome) -> usize {
     items.iter().filter(|item| item.outcome == outcome).count()
 }
 
+/// Whether the result's notice is the one-line "nothing to do" form: no item was done, planned
+/// or failed. That line names no cause, so the result's own message must stay beside it.
+pub(crate) fn reports_nothing(value: &Value) -> bool {
+    value["items"].as_array().is_some_and(|items| {
+        items
+            .iter()
+            .filter_map(Item::from_value)
+            .all(|item| item.outcome == Outcome::Skipped)
+    })
+}
+
 /// Human notice block, or `None` when the result carries no notice.
 pub(crate) fn render(value: &Value, language: InterfaceLanguage) -> Option<String> {
     let ko = language == InterfaceLanguage::Ko;
