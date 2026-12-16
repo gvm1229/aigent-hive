@@ -1693,7 +1693,37 @@ fn finish_command(
     command: &UserCommandArguments,
     runner: &impl CommandRunner,
 ) -> ActionResult {
-    let mut result = execute_hosts(operation, command, runner);
+    let removed = removed_hosts(operation, command, runner);
+    let mut result = if removed.is_empty() {
+        execute_hosts(operation, command, runner)
+    } else {
+        let rest = UserCommandArguments {
+            hosts: command
+                .hosts
+                .iter()
+                .copied()
+                .filter(|host| !removed.iter().any(|(gone, _)| gone == host))
+                .collect(),
+            mode: command.mode,
+            user_root: command.user_root.clone(),
+        };
+        if rest.hosts.is_empty() {
+            ActionResult {
+                schema_version: 1,
+                action: action_name(operation, command.mode),
+                status: "success",
+                exit_code: 0,
+                code: multi_host_success_code(operation, command.mode),
+                message: "user installation updated; no selected host program was found".to_owned(),
+                changed_paths: Vec::new(),
+                evidence: Vec::new(),
+                next_action: None,
+                data: Some(json!({"hosts": [], "scope": "user", "results": []})),
+            }
+        } else {
+            execute_hosts(operation, &rest, runner)
+        }
+    };
     if result.exit_code == 0
         && operation == UserOperation::Update
         && command.mode == UserMode::Apply
@@ -1725,7 +1755,109 @@ fn finish_command(
             }
         }
     }
+    if result.exit_code == 0 && !removed.is_empty() {
+        park_removed_hosts(command, &mut result, &removed);
+    }
     result
+}
+
+/// OV170-089: selected hosts whose program is gone although Hive installed for them before.
+///
+/// An older updater (0.10.1 and 0.11.0 on Linux and macOS, whose parent image the update
+/// bridge does not prove) runs `update --scope user --hosts ... --apply` itself. Like the
+/// setup path (`is_missing_host_executable`), the update finishes without such a host: nothing
+/// of it changes here, and `park_removed_hosts` records its refresh as pending. A host Hive
+/// never installed and without a program is not removed and still fails.
+fn removed_hosts(
+    operation: UserOperation,
+    command: &UserCommandArguments,
+    runner: &impl CommandRunner,
+) -> Vec<(UserHost, crate::user_setup::SelectedHost)> {
+    if operation != UserOperation::Update || command.mode != UserMode::Apply {
+        return Vec::new();
+    }
+    command
+        .hosts
+        .iter()
+        .copied()
+        .filter(|host| runner.qualify(host_program(*host)).is_err())
+        .map(|host| (host, selected_host(host)))
+        .filter(|(_, selected)| pending_host::was_installed(&command.user_root, *selected))
+        .collect()
+}
+
+const fn host_program(host: UserHost) -> &'static str {
+    match host {
+        UserHost::Codex => "codex",
+        UserHost::Claude => "claude",
+        UserHost::Antigravity => "agy",
+    }
+}
+
+const fn selected_host(host: UserHost) -> crate::user_setup::SelectedHost {
+    match host {
+        UserHost::Codex => crate::user_setup::SelectedHost::Codex,
+        UserHost::Claude => crate::user_setup::SelectedHost::Claude,
+        UserHost::Antigravity => crate::user_setup::SelectedHost::Antigravity,
+    }
+}
+
+/// Record each removed host as pending with its reason and next step, set Antigravity's older
+/// Hive copy aside (`pending_host::park`), and report the host unverified. A marker that cannot
+/// be written fails the update: Hive never leaves an older copy stale without saying so.
+fn park_removed_hosts(
+    command: &UserCommandArguments,
+    result: &mut ActionResult,
+    removed: &[(UserHost, crate::user_setup::SelectedHost)],
+) {
+    let unverified = removed
+        .iter()
+        .map(|(host, selected)| {
+            (
+                *selected,
+                format!(
+                    "{} executable is unavailable; user installation was not changed",
+                    host_program(*host)
+                ),
+            )
+        })
+        .collect::<Vec<_>>();
+    let names = removed
+        .iter()
+        .map(|(host, _)| host.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let hint = crate::user_setup::retry_hint(&unverified, &names);
+    let mut pending = serde_json::Map::new();
+    for (selected, reason) in &unverified {
+        match pending_host::park(&command.user_root, *selected, reason, &hint) {
+            Ok(set_aside) => {
+                pending.insert(
+                    selected.as_str().to_owned(),
+                    json!({"reason":reason,"next":hint,"older_hive_copy_set_aside":set_aside,
+                    "marker":".hive/install/pending-host-refresh.json"}),
+                );
+            }
+            Err(error) => {
+                *result = failure(
+                    action_name(UserOperation::Update, command.mode),
+                    &InstallError::Verification(format!(
+                        "{} refresh could not be recorded as pending: {error}",
+                        selected.as_str()
+                    )),
+                );
+                return;
+            }
+        }
+    }
+    crate::user_setup::mark_unverified_hosts(result, &unverified);
+    let data = result.data.get_or_insert_with(|| json!({}));
+    data["hosts"] = json!(command
+        .hosts
+        .iter()
+        .map(|host| host.as_str())
+        .collect::<Vec<_>>());
+    data["pending_host_refresh"] = serde_json::Value::Object(pending);
 }
 
 fn execute_hosts(
@@ -6993,6 +7125,18 @@ fn reconcile_retained_claim_bounded(
     }
     let prior_permissions = prior_backup_permissions(entry)?;
     let installed_permissions = installed_backup_permissions(entry)?;
+    if names.is_empty() && entry.existed {
+        return reconcile_empty_replacement_claim(
+            root,
+            relative,
+            entry,
+            &parent,
+            claim,
+            &claim_name,
+            (prior_permissions, installed_permissions),
+            maximum,
+        );
+    }
     if names.iter().any(|name| name == OsStr::new("published.bin")) {
         validate_retained_object_bounded(
             &claim,
@@ -7144,6 +7288,48 @@ fn reconcile_retained_claim_bounded(
     parent
         .remove_dir(&claim_name)
         .map_err(|error| retained_claim_error(relative, "clean retained claim directory", error))
+}
+
+/// OV170-089: an interrupted claim of an existing file can leave its claim directory empty.
+/// The claim protocol creates the directory before it moves the prior file in, and after a
+/// finished replacement or deletion it removes `claimed.bin` before the directory. A process
+/// killed between those steps (an older release's `setup --apply` included) leaves no object
+/// to recover: the destination still holds the prior bytes, the installed bytes, or (after a
+/// finished deletion) nothing, and the backup copy the caller restores from keeps the prior
+/// bytes. Only that empty directory is removed; any other destination stays a conflict.
+#[allow(clippy::too_many_arguments)]
+fn reconcile_empty_replacement_claim(
+    root: &Dir,
+    relative: &Path,
+    entry: &UserBackupEntry,
+    parent: &Dir,
+    claim: Dir,
+    claim_name: &OsStr,
+    (prior_permissions, installed_permissions): (Option<FilePermissions>, Option<FilePermissions>),
+    maximum: u64,
+) -> Result<(), InstallError> {
+    let current = read_optional_regular(root, relative, maximum)?;
+    let known = match &current {
+        None => entry.installed_digest.is_none(),
+        Some(bytes) => {
+            let digest = Some(sha256_digest(bytes));
+            let permissions = Some(file_permissions(root, relative)?);
+            (digest == entry.digest && permissions == prior_permissions)
+                || (entry.installed_digest.is_some()
+                    && digest == entry.installed_digest
+                    && permissions == installed_permissions)
+        }
+    };
+    if !known {
+        return Err(InstallError::Conflict(format!(
+            "recovery preserved a foreign destination beside an empty retained claim: {}",
+            relative.display()
+        )));
+    }
+    drop(claim);
+    parent
+        .remove_dir(claim_name)
+        .map_err(|error| retained_claim_error(relative, "clean empty retained claim", error))
 }
 
 fn validate_retained_object(
@@ -10047,6 +10233,127 @@ mod tests {
             "success",
             "the other hosts are still checked"
         );
+    }
+
+    /// A runner whose `program` cannot be found; every other call goes to `inner`.
+    struct WithoutProgram<'a, R> {
+        inner: &'a R,
+        program: &'static str,
+    }
+
+    impl<R: CommandRunner> CommandRunner for WithoutProgram<'_, R> {
+        fn qualify(&self, program: &str) -> Result<QualifiedExecutable, SensorError> {
+            if program == self.program {
+                return Err(SensorError::Failed);
+            }
+            self.inner.qualify(program)
+        }
+
+        fn run(
+            &self,
+            program: &QualifiedExecutable,
+            arguments: &[&str],
+            timeout: Duration,
+            output_limit: usize,
+        ) -> Result<CommandOutput, SensorError> {
+            self.inner.run(program, arguments, timeout, output_limit)
+        }
+    }
+
+    #[test]
+    fn plain_update_apply_finishes_without_a_removed_host_and_records_it_pending() {
+        // OV170-089: a 0.10.1 or 0.11.0 updater on Linux or macOS runs this command itself
+        // after its binary update. A host app the user removed must not fail the update.
+        let temporary = tempdir().expect("tempdir");
+        write_operational_setup(temporary.path(), &["codex", "claude"]);
+        let user_root = temporary.path().canonicalize().expect("canonical root");
+        let runner = StatefulHostRunner::new(temporary.path(), HostSabotage::None);
+        let both = vec![UserHost::Codex, UserHost::Claude];
+        let install = UserCommandArguments {
+            hosts: both.clone(),
+            mode: UserMode::Apply,
+            user_root: user_root.clone(),
+        };
+        let installed = execute_command(UserOperation::Install, &install, &runner);
+        assert_eq!(installed.status, "success", "{}", installed.message);
+        let claude_record = fs::read(temporary.path().join(".hive/install/claude.json"))
+            .expect("claude ownership record");
+        let gone = WithoutProgram {
+            inner: &runner,
+            program: "claude",
+        };
+
+        for hosts in [both.clone(), vec![UserHost::Claude]] {
+            let update = UserCommandArguments {
+                hosts: hosts.clone(),
+                mode: UserMode::Apply,
+                user_root: user_root.clone(),
+            };
+            let result = execute_command(UserOperation::Update, &update, &gone);
+            assert_eq!(result.action, "UpdateHiveUser");
+            assert_eq!(result.status, "success", "{}", result.message);
+            assert_eq!(result.exit_code, 0);
+            let data = result.data.expect("data");
+            assert_eq!(data["unverified_hosts"], json!(["claude"]));
+            assert_eq!(
+                data["pending_host_refresh"]["claude"]["marker"],
+                json!(".hive/install/pending-host-refresh.json")
+            );
+            assert_eq!(
+                data["hosts"],
+                json!(hosts.iter().map(|host| host.as_str()).collect::<Vec<_>>())
+            );
+            assert!(result
+                .next_action
+                .as_deref()
+                .is_some_and(|next| next.contains("reinstall claude")));
+            assert_eq!(
+                pending_host::pending(&user_root)
+                    .into_iter()
+                    .map(|(host, _)| host)
+                    .collect::<Vec<_>>(),
+                vec![crate::user_setup::SelectedHost::Claude]
+            );
+            assert_eq!(
+                fs::read(temporary.path().join(".hive/install/claude.json"))
+                    .expect("claude ownership record kept"),
+                claude_record,
+                "nothing of the removed host changes"
+            );
+            // The older updater's `--validate` then reports the host pending, not failed.
+            let validate = UserCommandArguments {
+                hosts,
+                mode: UserMode::Validate,
+                user_root: user_root.clone(),
+            };
+            let checked = execute_command(UserOperation::Update, &validate, &gone);
+            assert_eq!(checked.status, "success", "{}", checked.message);
+        }
+    }
+
+    #[test]
+    fn plain_update_apply_still_fails_for_a_never_installed_host_without_a_program() {
+        let temporary = tempdir().expect("tempdir");
+        write_operational_setup(temporary.path(), &["codex", "claude"]);
+        let user_root = temporary.path().canonicalize().expect("canonical root");
+        let runner = StatefulHostRunner::new(temporary.path(), HostSabotage::None);
+        let gone = WithoutProgram {
+            inner: &runner,
+            program: "claude",
+        };
+        let update = UserCommandArguments {
+            hosts: vec![UserHost::Claude],
+            mode: UserMode::Apply,
+            user_root: user_root.clone(),
+        };
+        let result = execute_command(UserOperation::Update, &update, &gone);
+        assert_ne!(result.status, "success");
+        assert!(
+            is_missing_host_executable(&result.message),
+            "{}",
+            result.message
+        );
+        assert_eq!(pending_host::pending(&user_root), Vec::new());
     }
 
     #[test]
@@ -13938,6 +14245,106 @@ mod tests {
             read_optional_regular(&root, &recovery_locator(relative), MAX_USER_FILE_BYTES)
                 .expect("claim read")
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn recovery_removes_an_empty_claim_left_by_an_interrupted_replacement() {
+        // OV170-089: a process killed after creating the claim directory (prior bytes still
+        // in place), after cleaning `claimed.bin` (installed bytes in place), or after a
+        // finished deletion leaves an empty claim. The caller restores from the backup copy.
+        let relative = Path::new(".gemini/config/plugins/aigent-hive/plugin.json");
+        let permissions = installed_file_permissions(false);
+        let prior = b"prior owned bytes\n".as_slice();
+        let installed = b"installed bytes\n".as_slice();
+        for (label, destination, installed_digest) in [
+            ("before the prior file moved", Some(prior), Some(installed)),
+            (
+                "after the replacement finished",
+                Some(installed),
+                Some(installed),
+            ),
+            ("after the deletion finished", None, None),
+        ] {
+            let temporary = tempdir().expect("tempdir");
+            let root = open_user_root(temporary.path()).expect("root capability");
+            create_new_exclusive(&root, relative, prior, permissions).expect("seed prior");
+            let (parent, file) = capability_parent(&root, relative, false)
+                .expect("parent")
+                .expect("existing parent");
+            match destination {
+                Some(bytes) if bytes != prior => {
+                    write_atomic_with_permissions(
+                        &root,
+                        relative,
+                        bytes,
+                        permissions,
+                        Some(prior),
+                        Some(permissions),
+                    )
+                    .expect("installed bytes");
+                }
+                Some(_) => {}
+                None => parent.remove_file(&file).expect("finished deletion"),
+            }
+            parent
+                .create_dir(claim_name(relative))
+                .expect("empty claim");
+            let entry = UserBackupEntry {
+                path: portable(relative),
+                existed: true,
+                digest: Some(sha256_digest(prior)),
+                installed_digest: installed_digest.map(sha256_digest),
+                installed_executable: installed_digest.map(|_| permissions.executable),
+                installed_unix_mode: installed_digest.and(permissions.unix_mode),
+                executable: permissions.executable,
+                unix_mode: permissions.unix_mode,
+            };
+            reconcile_retained_claim(&root, relative, &entry)
+                .unwrap_or_else(|error| panic!("{label}: {}", error.message()));
+            assert!(
+                parent.symlink_metadata(claim_name(relative)).is_err(),
+                "{label}: empty claim removed"
+            );
+            assert_eq!(
+                read_optional_regular(&root, relative, MAX_USER_FILE_BYTES).expect("read"),
+                destination.map(<[u8]>::to_vec),
+                "{label}: destination untouched"
+            );
+        }
+    }
+
+    #[test]
+    fn recovery_keeps_an_empty_claim_beside_a_foreign_destination() {
+        let temporary = tempdir().expect("tempdir");
+        let root = open_user_root(temporary.path()).expect("root capability");
+        let relative = Path::new(".gemini/config/plugins/aigent-hive/plugin.json");
+        let permissions = installed_file_permissions(false);
+        create_new_exclusive(&root, relative, b"someone else's bytes\n", permissions)
+            .expect("seed foreign");
+        let (parent, _) = capability_parent(&root, relative, false)
+            .expect("parent")
+            .expect("existing parent");
+        parent
+            .create_dir(claim_name(relative))
+            .expect("empty claim");
+        let entry = UserBackupEntry {
+            path: portable(relative),
+            existed: true,
+            digest: Some(sha256_digest(b"prior owned bytes\n")),
+            installed_digest: Some(sha256_digest(b"installed bytes\n")),
+            installed_executable: Some(permissions.executable),
+            installed_unix_mode: permissions.unix_mode,
+            executable: permissions.executable,
+            unix_mode: permissions.unix_mode,
+        };
+        let error = reconcile_retained_claim(&root, relative, &entry)
+            .expect_err("a foreign destination stays a conflict");
+        assert!(matches!(error, InstallError::Conflict(_)));
+        assert!(parent.symlink_metadata(claim_name(relative)).is_ok());
+        assert_eq!(
+            fs::read(temporary.path().join(relative)).expect("foreign bytes preserved"),
+            b"someone else's bytes\n"
         );
     }
 

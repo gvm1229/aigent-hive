@@ -11,7 +11,7 @@ aliases: ["구체적 예시", "쉬운 말 설명"]
 sources:
   - "repo:.agents/directives/01-behavior.md#sha256:6c21a24e2876efcb2f27bda85d0d4d314f51d172caf1a3ebd3788d2433714f46"
   - "repo:.agents/directives/08-human-documentation-style.md#sha256:f1e7452fd01c9c289092d1dae7299c120134c525a7092239961361a38e381bb0"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:0059d76f0d432c19e37c3a655a50fa8e68ba74629cb9a47ff442fff33fe26521"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:7d0cd42c27a8f0df1173b5ced46a809441f65ffc5abebc8646b5d12cf227871a"
   - "repo:docs/guidance-schema.md#sha256:eae385d284f448a27a5243d8e7846aa69d9568e0849d3457147fb814229416ad"
   - "repo:harness/template/AGENTS.md.jinja#sha256:fe7f06cc88b566a9ab1ef2919d8ca43830aa963a98208c084c56b5c12f26c864"
 links: [language-consistency, verification-result-clarity]
