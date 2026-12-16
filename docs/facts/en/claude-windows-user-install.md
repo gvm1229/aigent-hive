@@ -9,9 +9,9 @@ summary: "Hive passes ordinary Windows paths to Claude plugin commands and retai
 tags: [claude, installation, windows]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/usage.rs#sha256:5ea98976584865f13743db52d8d8ce590d7f98af2693c14d48568dc4786ef753"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:5137dc85af23930e960fd997927858cbc29ad6a33bcd5e6759100fde6ce97db0"
-  - "repo:crates/hive-cli/src/user_install/host_state.rs#sha256:0d59c7ca90d19af301eef382ee8763c69cc9b1c84ca729b7aef82eb270f47b90"
+  - "repo:crates/hive-cli/src/usage.rs#sha256:36da1a29825662d425ff1aa7723ee0a11341fb0f52f46a4d9888f59a83602a43"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:582b1e07775f1a34a03002f26d30bf6696bba5508fe4227d9c3ef1edf5c811f3"
+  - "repo:crates/hive-cli/src/user_install/host_state.rs#sha256:eed698e01220fb0d3c407ae20b72cf602a4438dee4cd623c4b39264ba2297e65"
   - "repo:scripts/qualify-claude-user-install.py#sha256:29efd013c8f258c979e14095297db8e277737bfdbb63620ec776dd315fe2de52"
   - "repo:tests/results/legacy/af6a478d5074c2d3a277.md#sha256:ff1b2012dc26150493fa439cf4eab9f546d64549640d94622d9e1ee9704ff9bd"
   - "repo:tests/results/runs/20261001T234717-11673280f355.md#sha256:72fa345ddb6e4feff83592041055cf32edb4a3bd3347cee6a5af5423328ea692"

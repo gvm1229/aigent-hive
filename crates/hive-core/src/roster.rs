@@ -23,46 +23,145 @@ pub const TABLE: &str = "sub_functions";
 /// Load notice for a roster that still uses the old table name.
 pub const LEGACY_TABLE_NOTICE: &str = "roster.toml uses the old [gods] table; it is read as [sub_functions]. `hive update` renames it in the user roster and `hive project sync` in the project roster";
 
+/// The provider policy key used before 0.17.0 (OV170-112).
+pub const LEGACY_LOOP_KEY: &str = "overnight";
+/// The provider policy key for autonomous loops.
+pub const LOOP_KEY: &str = "autonomous_loop";
+/// Load notice for a roster that still uses the old provider policy key.
+pub const LEGACY_LOOP_KEY_NOTICE: &str = "roster.toml uses the old overnight key under [providers.<name>]; it is read as autonomous_loop. `hive update` renames it in the user roster and `hive project sync` in the project roster";
+
 /// Whether roster text has the old `[gods]` table at the top level.
 #[must_use]
 pub fn has_legacy_table(text: &str) -> bool {
     toml::from_str::<toml::Table>(text).is_ok_and(|table| table.contains_key(LEGACY_TABLE))
 }
 
-/// Rename the old `[gods]` table to `[sub_functions]` and keep every other byte, comments
-/// included. `Ok(None)` when there is nothing to rename.
+/// Whether some `[providers.<name>]` table still uses the old `overnight` key.
+#[must_use]
+pub fn has_legacy_loop_key(text: &str) -> bool {
+    toml::from_str::<toml::Table>(text).is_ok_and(|table| legacy_loop_providers(&table) > 0)
+}
+
+/// Every old name the roster text still uses, as `(old, new)` pairs for reports.
+#[must_use]
+pub fn legacy_names(text: &str) -> Vec<(&'static str, &'static str)> {
+    let mut names = Vec::new();
+    if has_legacy_table(text) {
+        names.push(("[gods]", "[sub_functions]"));
+    }
+    if toml::from_str::<toml::Table>(text)
+        .is_ok_and(|table| !providers_with_old_key(&table, true).is_empty())
+    {
+        names.push((LEGACY_LOOP_KEY, LOOP_KEY));
+    }
+    names
+}
+
+fn legacy_loop_providers(table: &toml::Table) -> usize {
+    providers_with_old_key(table, false).len()
+}
+
+/// Provider names whose table holds the old `overnight` key; with `renamable`, only those
+/// without the new key too (a table with both is left for the person to keep one).
+fn providers_with_old_key(table: &toml::Table, renamable: bool) -> Vec<String> {
+    table
+        .get("providers")
+        .and_then(toml::Value::as_table)
+        .map_or_else(Vec::new, |providers| {
+            providers
+                .iter()
+                .filter(|(_, provider)| {
+                    provider.as_table().is_some_and(|provider| {
+                        provider.contains_key(LEGACY_LOOP_KEY)
+                            && !(renamable && provider.contains_key(LOOP_KEY))
+                    })
+                })
+                .map(|(name, _)| name.clone())
+                .collect()
+        })
+}
+
+/// Rename the old `[gods]` table to `[sub_functions]` and the old provider key `overnight` to
+/// `autonomous_loop`, keeping every other byte, comments included. `Ok(None)` when there is
+/// nothing to rename.
 /// # Errors
-/// Refuses a roster that is not valid TOML, already has both tables, or whose old table is
+/// Refuses a roster that is not valid TOML, already has both names, or whose old name is
 /// written in a form this text rewrite cannot prove it renamed exactly.
 pub fn rename_legacy_table(text: &str) -> Result<Option<String>, String> {
     let before: toml::Table =
         toml::from_str(text).map_err(|error| format!("roster.toml is not valid TOML: {error}"))?;
     let mut expected = before.clone();
-    let Some(roles) = expected.remove(LEGACY_TABLE) else {
+    let mut changed = false;
+    if let Some(roles) = expected.remove(LEGACY_TABLE) {
+        if before.contains_key(TABLE) {
+            return Err("roster.toml has both [gods] and [sub_functions]; keep one".into());
+        }
+        expected.insert(TABLE.to_owned(), roles);
+        changed = true;
+    }
+    if let Some(providers) = expected
+        .get_mut("providers")
+        .and_then(toml::Value::as_table_mut)
+    {
+        for (_, provider) in providers.iter_mut() {
+            let Some(provider) = provider.as_table_mut() else {
+                continue;
+            };
+            // A table with both keys stays as it is (the new key wins when read); it does not
+            // block the other renames.
+            if provider.contains_key(LOOP_KEY) {
+                continue;
+            }
+            let Some(policy) = provider.remove(LEGACY_LOOP_KEY) else {
+                continue;
+            };
+            provider.insert(LOOP_KEY.to_owned(), policy);
+            changed = true;
+        }
+    }
+    if !changed {
         return Ok(None);
-    };
-    if before.contains_key(TABLE) {
-        return Err("roster.toml has both [gods] and [sub_functions]; keep one".into());
     }
     let header = regex::Regex::new(r#"^(\s*\[\s*)(gods|"gods"|'gods')(\s*\])"#)
         .map_err(|error| error.to_string())?;
     let key = regex::Regex::new(r#"^(\s*)(gods|"gods"|'gods')(\s*[.=])"#)
         .map_err(|error| error.to_string())?;
+    let any_header = regex::Regex::new(r"^\s*\[").map_err(|error| error.to_string())?;
+    let both = providers_with_old_key(&before, false)
+        .into_iter()
+        .filter(|name| !providers_with_old_key(&before, true).contains(name))
+        .collect::<Vec<_>>();
+    let provider_header = regex::Regex::new(r"^\s*\[\s*providers\s*\.\s*([A-Za-z0-9_-]+)\s*\]")
+        .map_err(|error| error.to_string())?;
+    let loop_key = regex::Regex::new(r#"^(\s*)(overnight|"overnight"|'overnight')(\s*=)"#)
+        .map_err(|error| error.to_string())?;
     let mut renamed = String::with_capacity(text.len() + 16);
+    let mut in_provider = false;
     for line in text.split_inclusive('\n') {
+        if any_header.is_match(line) {
+            in_provider = provider_header
+                .captures(line)
+                .is_some_and(|caps| !both.iter().any(|name| name == &caps[1]));
+        }
         let line = header.replace(line, |caps: &regex::Captures<'_>| {
             format!("{}{TABLE}{}", &caps[1], &caps[3])
         });
         let line = key.replace(&line, |caps: &regex::Captures<'_>| {
             format!("{}{TABLE}{}", &caps[1], &caps[3])
         });
+        let line = if in_provider {
+            loop_key.replace(&line, |caps: &regex::Captures<'_>| {
+                format!("{}{LOOP_KEY}{}", &caps[1], &caps[3])
+            })
+        } else {
+            line
+        };
         renamed.push_str(&line);
     }
-    expected.insert(TABLE.to_owned(), roles);
     match toml::from_str::<toml::Table>(&renamed) {
         Ok(after) if after == expected => Ok(Some(renamed)),
         _ => Err(
-            "roster.toml writes [gods] in a form Hive cannot rename safely; rename the table to [sub_functions] by hand"
+            "roster.toml writes an old name ([gods] or overnight) in a form Hive cannot rename safely; rename it by hand to [sub_functions] or autonomous_loop"
                 .into(),
         ),
     }
@@ -78,13 +177,17 @@ pub struct Workspace {
 #[serde(default, deny_unknown_fields)]
 pub struct Provider {
     pub minimum_version: Option<String>,
-    /// Whether overnight loops may use this provider (OV170-005). Unset means allow.
+    /// Whether autonomous loops may use this provider (OV170-005). Unset means allow.
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub autonomous_loop: Option<OvernightPolicy>,
+    /// Old name of `autonomous_loop`, still read (OV170-008); the new key wins when both exist.
+    #[serde(skip_serializing)]
     pub overnight: Option<OvernightPolicy>,
     pub roles: BTreeMap<String, Role>,
 }
 
-/// Per-provider overnight-loop policy: `overnight = "deny"` gives the provider zero loop work.
+/// Per-provider autonomous-loop policy: `autonomous_loop = "deny"` (old key `overnight`) gives
+/// the provider zero loop work.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum OvernightPolicy {
@@ -138,6 +241,9 @@ impl Roster {
                         toml::from_str(&text).map_err(|e| format!("roster: {e}"))?;
                     if has_legacy_table(&text) {
                         patch.notices.push(LEGACY_TABLE_NOTICE.to_owned());
+                    }
+                    if has_legacy_loop_key(&text) {
+                        patch.notices.push(LEGACY_LOOP_KEY_NOTICE.to_owned());
                     }
                     roster.drop_terms_restricted_selections(&mut patch);
                     roster.ignore_terms_restricted_providers(&mut patch);
@@ -271,8 +377,9 @@ impl Roster {
             if provider.minimum_version.is_some() {
                 current.minimum_version = provider.minimum_version;
             }
-            if provider.overnight.is_some() {
-                current.overnight = provider.overnight;
+            if let Some(policy) = provider.autonomous_loop.or(provider.overnight) {
+                current.autonomous_loop = Some(policy);
+                current.overnight = None;
             }
         }
         let explicit_roles: std::collections::BTreeSet<String> =
@@ -311,12 +418,12 @@ impl Roster {
         }
     }
 
-    /// Whether overnight loops may give work to `provider`; only `overnight = "deny"` refuses.
+    /// Whether autonomous loops may give work to `provider`; only `"deny"` refuses.
     #[must_use]
     pub fn overnight_allowed(&self, provider: &str) -> bool {
         self.providers
             .get(provider)
-            .and_then(|provider| provider.overnight)
+            .and_then(|provider| provider.autonomous_loop.or(provider.overnight))
             != Some(OvernightPolicy::Deny)
     }
 
@@ -505,6 +612,23 @@ mod tests {
         )
         .unwrap();
         assert!(Roster::load(user.path(), project.path()).is_err());
+        // OV170-008: the new key is read, and it wins over the old key in the same table.
+        fs::write(
+            project.path().join(".hive/roster.toml"),
+            "[providers.codex]\nautonomous_loop = \"deny\"\novernight = \"allow\"\n",
+        )
+        .unwrap();
+        assert!(!Roster::load(user.path(), project.path())
+            .unwrap()
+            .overnight_allowed("codex"));
+        fs::write(
+            project.path().join(".hive/roster.toml"),
+            "[providers.claude]\nautonomous_loop = \"deny\"\n",
+        )
+        .unwrap();
+        assert!(!Roster::load(user.path(), project.path())
+            .unwrap()
+            .overnight_allowed("claude"));
     }
     #[test]
     fn roster_merge_reload_and_defaults() {
@@ -547,6 +671,56 @@ mod tests {
             Some("low")
         );
     }
+    /// Host spawn ID that `harness/roles/model-tiers.toml` gives a role: the tier model of
+    /// `[roles]`, through the host's `id_template` when it has one. Read at test time only; the
+    /// table is never embedded in the executable.
+    fn table_role_model(provider: &str, role: &str) -> (String, String) {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../harness/roles/model-tiers.toml");
+        let table: toml::Value = toml::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        let spec = &table["roles"][role];
+        let tier = spec["tier"].as_integer().unwrap();
+        let effort = spec["effort"].as_str().unwrap().to_owned();
+        let host = &table["hosts"][provider];
+        let model = host["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["tier"].as_integer() == Some(tier))
+            .unwrap()["model"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let id = host
+            .get("id_template")
+            .and_then(toml::Value::as_str)
+            .map_or(model.clone(), |template| {
+                template
+                    .replace("{model}", &model)
+                    .replace("{effort}", &effort)
+            });
+        (id, effort)
+    }
+    #[test]
+    fn roster_defaults_match_model_table_roles() {
+        let roster = Roster::defaults().unwrap();
+        for provider in ["codex", "claude", "antigravity"] {
+            for role in ["orchestrator", "worker", "advisor"] {
+                let (model, effort) = table_role_model(provider, role);
+                let entry = &roster.providers[provider].roles[role];
+                assert_eq!(
+                    entry.model.as_deref(),
+                    Some(model.as_str()),
+                    "{provider}.{role}"
+                );
+                assert_eq!(
+                    entry.effort.as_deref(),
+                    Some(effort.as_str()),
+                    "{provider}.{role}"
+                );
+            }
+        }
+    }
     #[test]
     fn roster_provider_defaults_do_not_cross_providers() {
         let mut roster = Roster::defaults().unwrap();
@@ -558,11 +732,11 @@ mod tests {
                 .1
                 .model
                 .as_deref(),
-            Some("claude-sonnet-5-5")
+            Some(table_role_model("claude", "worker").0.as_str())
         );
         assert_eq!(
             roster.resolve("advisor").unwrap().1.model.as_deref(),
-            Some("claude-opus-5-5")
+            Some(table_role_model("claude", "advisor").0.as_str())
         );
         roster.workspace.provider = Some("gemini".into());
         assert_eq!(
@@ -576,35 +750,27 @@ mod tests {
             crate::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL
         );
         // Embedded Antigravity/Gemini reference table is present for interactive hosts while automated routing stays refused.
-        assert_eq!(
-            roster.providers["antigravity"].roles["orchestrator"]
-                .model
-                .as_deref(),
-            Some("gemini-4-neon-high")
-        );
-        assert_eq!(
-            roster.providers["antigravity"].roles["worker"]
-                .model
-                .as_deref(),
-            Some("gemini-4-neon-medium")
-        );
-        assert_eq!(
-            roster.providers["antigravity"].roles["advisor"]
-                .model
-                .as_deref(),
-            Some("gemini-4-neon-high")
-        );
+        for role in ["orchestrator", "worker", "advisor"] {
+            assert_eq!(
+                roster.providers["antigravity"].roles[role].model.as_deref(),
+                Some(table_role_model("antigravity", role).0.as_str())
+            );
+        }
         roster.workspace.provider = Some("codex".into());
+        let (minerva, _, _) = roster.resolve_named("Minerva").unwrap();
         assert_eq!(
             roster.resolve("Minerva").unwrap().1.model.as_deref(),
-            Some("gpt-6.1-terra")
+            Some(table_role_model("codex", minerva).0.as_str())
         );
         let (name, provider, role) = roster
             .resolve_named_for("hive-routine-implementer", "claude")
             .unwrap();
         assert_eq!(name, "worker");
         assert_eq!(provider, "claude");
-        assert_eq!(role.model.as_deref(), Some("claude-sonnet-5-5"));
+        assert_eq!(
+            role.model.as_deref(),
+            Some(table_role_model("claude", "worker").0.as_str())
+        );
     }
     #[test]
     fn roster_rejects_unknown_keys_and_references() {
@@ -838,6 +1004,68 @@ mod tests {
         // A `gods` key inside another table is not the old table; the proof step refuses it.
         assert!(rename_legacy_table("[gods]\nhades='x'\n[workspace]\ngods = 'y'\n").is_err());
         assert!(has_legacy_table("[gods]\n") && !has_legacy_table("[sub_functions]\n"));
+    }
+
+    /// OV170-112: the old provider key `overnight` becomes `autonomous_loop` only inside
+    /// `[providers.<name>]`, every other byte stays, and unsafe forms are refused.
+    #[test]
+    fn the_old_loop_key_is_renamed_only_in_provider_tables() {
+        let old = "# team\n[providers.codex]\novernight = \"deny\" # no loops\n\n[providers.claude]\n  'overnight'='allow'\n";
+        assert!(has_legacy_loop_key(old));
+        assert_eq!(legacy_names(old), vec![("overnight", "autonomous_loop")]);
+        assert_eq!(
+            rename_legacy_table(old).unwrap().unwrap(),
+            "# team\n[providers.codex]\nautonomous_loop = \"deny\" # no loops\n\n[providers.claude]\n  autonomous_loop='allow'\n"
+        );
+        assert_eq!(
+            rename_legacy_table("[providers.codex]\nautonomous_loop = \"deny\"\n").unwrap(),
+            None
+        );
+        assert!(!has_legacy_loop_key("[workspace]\nprovider = 'codex'\n"));
+        // Both keys in one table: left as it is (the reader prefers the new key), and it does
+        // not block the [gods] rename or another provider's key.
+        let both_keys = "[providers.codex]\novernight = \"allow\"\nautonomous_loop = \"deny\"\n";
+        assert_eq!(rename_legacy_table(both_keys).unwrap(), None);
+        assert_eq!(legacy_names(both_keys), Vec::new());
+        assert!(has_legacy_loop_key(both_keys));
+        let mixed =
+            format!("[gods]\nhades = 'x'\n{both_keys}[providers.claude]\novernight = 'deny'\n");
+        assert_eq!(
+            rename_legacy_table(&mixed).unwrap().unwrap(),
+            format!("[sub_functions]\nhades = 'x'\n{both_keys}[providers.claude]\nautonomous_loop = 'deny'\n")
+        );
+        // An inline table cannot be rewritten line by line: refused, still readable.
+        let inline = "[providers]\ncodex = { overnight = \"deny\" }\n";
+        assert!(has_legacy_loop_key(inline));
+        assert!(rename_legacy_table(inline).is_err());
+        // Table and key together.
+        let both = "[gods]\nhades = 'x'\n[providers.codex]\novernight = 'deny'\n";
+        assert_eq!(
+            legacy_names(both),
+            vec![
+                ("[gods]", "[sub_functions]"),
+                ("overnight", "autonomous_loop")
+            ]
+        );
+        assert_eq!(
+            rename_legacy_table(both).unwrap().unwrap(),
+            "[sub_functions]\nhades = 'x'\n[providers.codex]\nautonomous_loop = 'deny'\n"
+        );
+    }
+
+    #[test]
+    fn a_roster_with_the_old_loop_key_loads_with_a_notice() {
+        let user = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        fs::create_dir_all(project.path().join(".hive")).unwrap();
+        fs::write(
+            project.path().join(".hive/roster.toml"),
+            "[providers.codex]\novernight = \"deny\"\n",
+        )
+        .unwrap();
+        let roster = Roster::load(user.path(), project.path()).unwrap();
+        assert!(!roster.overnight_allowed("codex"));
+        assert!(roster.notices.contains(&LEGACY_LOOP_KEY_NOTICE.to_owned()));
     }
 }
 

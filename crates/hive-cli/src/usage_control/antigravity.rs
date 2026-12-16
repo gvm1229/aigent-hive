@@ -474,6 +474,7 @@ fn snapshot(
             window_minutes: None,
             remaining_percent: pool.remaining_percent,
             resets_at: pool.resets_at,
+            recovery_signal: None,
         });
     }
     Ok(NormalizedSnapshot {
@@ -485,6 +486,7 @@ fn snapshot(
         expires_at: c.expires_at,
         source_confidence: "local".to_owned(),
         windows,
+        recovery: None,
     })
 }
 

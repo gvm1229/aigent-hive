@@ -130,6 +130,46 @@ fn write_historical_user_plugin_tables(manifest_dir: &Path) {
             .expect("write content file");
         }
         generated.push_str("    ]),\n");
+        // OV170-114: the same release's generic `.agents/skills` projection wrote the Codex
+        // metadata archived in its project base, which can differ from the plugin base. Both
+        // are that release's own published bytes, so both count as Hive-owned originals.
+        let project_skills =
+            manifest_dir.join(format!("../../harness/project-bases/{version}/skills"));
+        if !project_skills.is_dir() {
+            continue;
+        }
+        println!(
+            "cargo:rerun-if-changed={}",
+            project_skills.to_string_lossy()
+        );
+        let mut project_files = Vec::new();
+        collect_files(&project_skills, &project_skills, &mut project_files);
+        project_files.sort_by(|left, right| left.0.cmp(&right.0));
+        let variants = project_files
+            .iter()
+            .filter(|(relative, digest)| {
+                relative.ends_with("/agents/openai.yaml")
+                    && files
+                        .iter()
+                        .find(|(path, _)| *path == format!("skills/{relative}"))
+                        .is_some_and(|(_, plugin_digest)| plugin_digest != digest)
+            })
+            .collect::<Vec<_>>();
+        if variants.is_empty() {
+            continue;
+        }
+        writeln!(generated, "    ({version:?}, &[").expect("write content variant release");
+        for (relative, _) in variants {
+            let path = project_skills.join(relative);
+            writeln!(
+                generated,
+                "        ({:?}, include_bytes!({:?}).as_slice()),",
+                format!("skills/{relative}"),
+                path.to_string_lossy()
+            )
+            .expect("write content variant file");
+        }
+        generated.push_str("    ]),\n");
     }
     generated.push_str("];\n");
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo provides OUT_DIR"))

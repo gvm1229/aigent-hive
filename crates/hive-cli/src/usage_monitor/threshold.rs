@@ -272,6 +272,7 @@ mod tests {
             expires_at_unix_seconds: i64::try_from(at + 60).unwrap(),
             resets_at_unix_seconds: 1000,
             source_confidence: SourceConfidence::High,
+            recovery_signal: None,
         }]
     }
 

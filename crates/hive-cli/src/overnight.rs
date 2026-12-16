@@ -1,20 +1,21 @@
-//! `hive loop start|status|record|stop`: overnight loop records inside the pinned project.
+//! `hive loop start|status|record|stop`: autonomous loop records inside the pinned project.
 //!
 //! Hive prepares records and host continuation guidance only. It never launches a host or
 //! worker process, never calls a provider and never waits, except `hive loop wait`, a model-free
 //! poll of one decision message (OV170-075): Claude continues with its official
 //! `/loop` or scheduled tasks inside the interactive host, and Codex runs as an official
 //! non-interactive worker through a host-owned handler. Antigravity and Gemini are never
-//! loop workers (Google's Antigravity terms). Each exit writes a morning report.
+//! loop workers (Google's Antigravity terms). Each exit writes a loop report.
 mod decision;
 #[cfg(test)]
 mod decision_tests;
 
 use crate::run::{parse_options, read_explicit_file, required, FileSnapshot, PinnedTarget};
 use hive_core::overnight::{
-    cancel_proof, morning_report, recover, DecisionPoint, LoopBudget, LoopEvent, LoopGoal,
-    LoopInput, LoopRun, LoopStatus, Scorecard, CANCEL_RECEIPT, OVERNIGHT_SCHEMA_VERSION,
-    WORKER_RECEIPT,
+    cancel_proof, morning_report, recover, usage_blocked_hosts, usage_resume,
+    usage_resume_not_before, DecisionPoint, LoopBudget, LoopEvent, LoopGoal, LoopInput, LoopRun,
+    LoopStatus, Scorecard, StopReason, UsagePause, UsageReading, UsageResume, CANCEL_RECEIPT,
+    OVERNIGHT_SCHEMA_VERSION, WORKER_RECEIPT,
 };
 use hive_core::roster::Roster;
 use hive_core::sha256_digest;
@@ -34,7 +35,8 @@ const MAX_RECEIPT_FILES: usize = 256;
 const USAGE_FRESH_SECONDS: u64 = 15 * 60;
 
 pub(crate) const USAGE: &str = "\
-Overnight loop records. Hive prepares envelopes and guidance only; the host runs every model.
+Autonomous loop records: work runs until it is done, not only at night. Hive prepares
+envelopes and guidance only; the host runs every model.
 
 USAGE:
     hive loop start --goal <goal.md> --scorecard <scorecard.json> [--loop <id>] --target <dir> [--output json]
@@ -45,10 +47,11 @@ USAGE:
     hive loop answer --loop <id> --decision <id> --target <dir> [--output json]
     hive loop wait --loop <id> --decision <id> [--interval <seconds>] --target <dir> [--output json]
     hive loop resume --loop <id> --decision <id> --choice <label-or-emoji> --target <dir> [--output json]
+    hive loop resume --loop <id> [--user-root <dir>] --target <dir> [--output json]
 
 scorecard.json holds {\"scorecard\":{\"items\":[...]},\"budget\":{...},\"decision_points\":[...]}.
 An event is one host report: continued, planned, receipt, receipt-missing, checked, critiqued,
-or {\"event\":\"judge\",\"remaining_percent\":N,\"irreversible_next\":\"<decision>\"}.
+or {\"event\":\"judge\",\"remaining_percent\":N,\"host\":\"claude\",\"irreversible_next\":\"<decision>\"}.
 Hive reads its own clock and the measured usage (Aither) itself; a host receipt must carry the
 fingerprint that status shows for the iteration in flight.
 The loop commits only to loop/<id>; push, merge and release need a person.
@@ -80,7 +83,16 @@ A loop paused by the deadline ignores later reactions; when the person answers i
 agent session, resume records that answer and runs the loop again.
 decision_channel.timeout_seconds is optional: without it the saved decision_wait_seconds
 applies, else 1800; the saved value is the maximum, so a longer loop value is cut to it.
-A provider with overnight = \"deny\" in roster.toml [providers.<name>] gets no loop work.
+A provider with autonomous_loop = \"deny\" in roster.toml [providers.<name>] gets no loop
+work; the old key overnight is still read, and the new key wins when both are set.
+
+Usage-floor pause: a loop stopped at the usage floor resumes only after the blocked limits
+reset. status shows usage_resume: the target time is the latest reset among the limits at
+or under the floor; after it, every fresh reading must be above the floor plus 5 and the
+weekly limit must be read. Readings come only from Hive's usage monitor (Aither). resume
+without --decision resumes a ready pause and sends one Discord loop notice. A loop a person
+stopped, one that met a budget or stop condition, and one past budget.deadline_unix_seconds
+never resume. Paused time does not count toward max_wall_seconds.
 ";
 
 #[derive(Deserialize)]
@@ -103,6 +115,10 @@ struct JudgeEvent {
     remaining_percent: Option<u8>,
     #[serde(default)]
     irreversible_next: Option<String>,
+    /// Host whose remaining usage `remaining_percent` reports (`claude` or `codex`), so a
+    /// usage-floor pause waits for that host's own readings (OV170-008).
+    #[serde(default)]
+    host: Option<String>,
 }
 
 fn now() -> u64 {
@@ -184,6 +200,12 @@ fn execute(arguments: &[String]) -> Result<Value, String> {
         "ask" => decision::ask(&target, &options),
         "answer" => decision::answer(&target, &options),
         "wait" => decision::wait(&target, &options),
+        "resume" if option(&options, "--decision").is_none() => {
+            if option(&options, "--choice").is_some() {
+                return Err("--choice answers a decision; add --decision <id>".to_owned());
+            }
+            usage_reset_resume(&target, &options)
+        }
         "resume" => decision::resume(&target, &options),
         _ => {
             Err("loop requires start, status, record, stop, ask, answer, wait or resume".to_owned())
@@ -242,7 +264,7 @@ fn load(
         target
             .read_optional(&loop_path(loop_id, name), MAX_FILE_BYTES)
             .map_err(|error| error.message().to_owned())?
-            .ok_or_else(|| format!("no overnight loop named {loop_id}"))
+            .ok_or_else(|| format!("no autonomous loop named {loop_id}"))
     };
     let input: LoopInput =
         serde_json::from_slice(&read("input.json")?).map_err(|error| error.to_string())?;
@@ -299,9 +321,15 @@ fn guidance(run: &LoopRun, roster: &Roster) -> Value {
     let codex = roster.overnight_allowed("codex");
     json!({
         "worker_receipt": receipt_template(run, WORKER_RECEIPT),
-        "claude": if claude { format!("In the interactive Claude host, continue with the official /loop or a scheduled task. Each iteration: read `hive loop status --loop {id}`, plan, record events with `hive loop record`, poll waiting decisions with `hive loop answer`, and stop when status is stopped.", id = run.loop_id) } else { "Claude is denied overnight work by roster.toml; do not schedule or continue it.".to_owned() },
-        "codex": if codex { "A host-owned handler runs `codex exec` with the plan envelope and records the receipt with `hive loop record`." } else { "Codex is denied overnight work by roster.toml; no envelope is prepared for it." },
+        "claude": if claude { format!("In the interactive Claude host, continue with the official /loop or a scheduled task. Each iteration: read `hive loop status --loop {id}`, plan, record events with `hive loop record`, poll waiting decisions with `hive loop answer`, and stop when status is stopped.", id = run.loop_id) } else { "Claude is denied autonomous-loop work by roster.toml; do not schedule or continue it.".to_owned() },
+        "codex": if codex { "A host-owned handler runs `codex exec` with the plan envelope and records the receipt with `hive loop record`." } else { "Codex is denied autonomous-loop work by roster.toml; no envelope is prepared for it." },
+        "autonomous_loop": {"claude": if claude { "allow" } else { "deny" }, "codex": if codex { "allow" } else { "deny" }},
+        // Old key, same values, kept one release for readers of 0.16 output (OV170-008).
         "overnight": {"claude": if claude { "allow" } else { "deny" }, "codex": if codex { "allow" } else { "deny" }},
+        "usage_resume": {
+            "claude": "After a usage-floor pause, keep the official /loop or scheduled task waking; when status shows usage_resume.state = ready, run `hive loop resume --loop <id> --target .` and continue.",
+            "codex": "Codex CLI has no verified built-in schedule, so Hive only notifies: usage recovered, resume manually.",
+        },
         "schedule_limits": {
             "claude": "Claude's /loop and session scheduled tasks run only while the interactive Claude session stays open; idle rules and expiry follow the installed Claude Code version's documentation. Hive never extends, recreates or restarts an expired or closed schedule.",
             "codex": "Codex CLI has no verified built-in schedule; Hive claims no schedule support for it. Only a host-owned handler starts a Codex worker.",
@@ -329,7 +357,7 @@ fn start(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, Strin
     let title = goal_text
         .lines()
         .find_map(|line| line.strip_prefix("# "))
-        .unwrap_or("Overnight goal")
+        .unwrap_or("Autonomous loop goal")
         .trim()
         .to_owned();
     let acceptance: Vec<String> = goal_text
@@ -374,7 +402,7 @@ fn start(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, Strin
     // not locked by it, and the new start replaces it.
     if !matches!(snapshot(&run_path)?, FileSnapshot::Missing) {
         return Err(format!(
-            "overnight loop {loop_id} already exists; use status or stop"
+            "autonomous loop {loop_id} already exists; use status or stop"
         ));
     }
     write(target, &input_path, &json_bytes(&input)?, &existing_input)?;
@@ -387,7 +415,7 @@ fn start(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, Strin
     let report = report(target, &run, &input, None)?;
     Ok(
         json!({"schema_version":1,"action":"OvernightLoop","status":"success","exit_code":0,
-        "code":"hive.loop-started","message":"overnight loop prepared; the host continues it",
+        "code":"hive.loop-started","message":"autonomous loop prepared; the host continues it",
         "data":{"loop":run,"continuation":guidance(&run, &roster),"report":report}}),
     )
 }
@@ -434,12 +462,13 @@ fn status(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, Stri
     Ok(
         json!({"schema_version":1,"action":"OvernightLoop","status":"success","exit_code":0,
         "code":"hive.loop-status","message":if exceeded && matches!(run.status, LoopStatus::Running) {
-            "overnight loop status: time budget spent; stop the loop"
-        } else {"overnight loop status"},
+            "autonomous loop status: time budget spent; stop the loop"
+        } else {"autonomous loop status"},
         "data":{"loop":run,"recovery":recovery,"rejected_receipts":rejected,
             "budget":{"elapsed_seconds":elapsed,"max_wall_seconds":input.budget.max_wall_seconds,
                 "exceeded":exceeded},
             "decisions":decision::records(target, &run, &input),
+            "usage_resume":usage_resume(&run, &input, &usage_readings(options), now),
             "continuation":guidance(&run, &roster),"report":report}}),
     )
 }
@@ -464,7 +493,31 @@ fn record(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, Stri
         };
         usage = json!({"reported": judge.remaining_percent, "measured": measured,
             "used": remaining});
-        run.judge(&input, now(), remaining, judge.irreversible_next.as_deref())?
+        let stopped = run.judge(&input, now(), remaining, judge.irreversible_next.as_deref())?;
+        if matches!(stopped, Some(StopReason::UsageFloor { .. })) {
+            let floor = input.budget.usage_floor_percent;
+            let readings = usage_readings(options);
+            let mut blocked = usage_blocked_hosts(&readings, floor);
+            // The host's own report set the floor. When Hive's readings do not show that limit
+            // at the floor, they cannot tell when it resets, so only a person resumes the loop
+            // (OV170-111 review): a healthy reading of another limit is not a reset.
+            if judge.remaining_percent.is_some_and(|reported| {
+                reported <= floor && measured.is_none_or(|measured| reported < measured)
+            }) {
+                let unseen = judge
+                    .host
+                    .as_ref()
+                    .is_none_or(|host| !blocked.contains(host));
+                if unseen {
+                    blocked.push(hive_core::overnight::UNMEASURED_HOST.to_owned());
+                }
+            }
+            if let Some(pause) = run.usage_pause.as_mut() {
+                pause.resume_not_before = usage_resume_not_before(&readings, floor);
+                pause.blocked_hosts = blocked;
+            }
+        }
+        stopped
     } else {
         let mut event: LoopEvent =
             serde_json::from_value(raw).map_err(|error| format!("invalid event: {error}"))?;
@@ -487,7 +540,7 @@ fn record(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, Stri
         if let Some(provider) = provider {
             if !roster(target, options)?.overnight_allowed(provider.as_str()) {
                 return Err(format!(
-                    "{} is denied overnight work (roster.toml [providers.{}] overnight = \"deny\"); nothing was prepared for it",
+                    "{} is denied autonomous-loop work (roster.toml [providers.{}] autonomous_loop = \"deny\"); nothing was prepared for it",
                     provider.as_str(),
                     provider.as_str()
                 ));
@@ -507,10 +560,20 @@ fn record(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, Stri
         &snapshot,
     )?;
     let report = report(target, &run, &input, remaining)?;
+    // OV170-111: one Discord notice when the loop pauses at the usage floor.
+    let discord = match (&stopped, &run.usage_pause) {
+        (Some(StopReason::UsageFloor { .. }), Some(pause)) => {
+            let pause = pause.clone();
+            loop_notice(target, options, |korean| {
+                pause_notice_text(loop_id, &pause, korean)
+            })
+        }
+        _ => Value::Null,
+    };
     Ok(
         json!({"schema_version":1,"action":"OvernightLoop","status":"success","exit_code":0,
         "code":"hive.loop-recorded","message":"event recorded",
-        "data":{"loop":run,"stopped":stopped,"usage":usage,"report":report}}),
+        "data":{"loop":run,"stopped":stopped,"usage":usage,"discord":discord,"report":report}}),
     )
 }
 
@@ -528,7 +591,13 @@ fn stop(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, String
         None => false,
     };
     let proof = cancel_proof(&run, receipt);
-    if matches!(run.status, LoopStatus::Running) {
+    if matches!(run.status, LoopStatus::Running) || run.usage_pause.is_some() {
+        // A stop during a usage-floor pause keeps the paused time out of the worked time.
+        if let Some(pause) = &run.usage_pause {
+            run.paused_seconds = run
+                .paused_seconds
+                .saturating_add(now().saturating_sub(pause.paused_at));
+        }
         run.apply(&input, &LoopEvent::Cancel)?;
         write(
             target,
@@ -540,9 +609,171 @@ fn stop(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, String
     let report = report(target, &run, &input, None)?;
     Ok(
         json!({"schema_version":1,"action":"OvernightLoop","status":"success","exit_code":0,
-        "code":"hive.loop-stopped","message":"overnight loop stopped; no new envelope will be prepared",
+        "code":"hive.loop-stopped","message":"autonomous loop stopped; no new envelope will be prepared",
         "data":{"loop":run,"cancel_proof":proof,"new_envelopes":0,"report":report}}),
     )
+}
+
+/// `hive loop resume` without `--decision`: resume a usage-floor pause once it is ready
+/// (OV170-008), then send one Discord loop notice. Never starts a host or worker.
+fn usage_reset_resume(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, String> {
+    let loop_id = option(options, "--loop").ok_or("--loop is required")?;
+    let (input, mut run, snapshot) = load(target, loop_id)?;
+    let readings = usage_readings(options);
+    let now = now();
+    let view = usage_resume(&run, &input, &readings, now);
+    if !matches!(view, UsageResume::Ready) {
+        return Ok(
+            json!({"schema_version":1,"action":"OvernightLoop","status":"blocked","exit_code":3,
+            "code":"hive.loop-usage-resume-not-ready",
+            "message":"the loop is not ready to resume after a usage reset; nothing changed",
+            "data":{"loop":run,"usage_resume":view,"launched_processes":0}}),
+        );
+    }
+    run.resume_after_usage_reset(&input, &readings, now)?;
+    write(
+        target,
+        &loop_path(loop_id, "run.json"),
+        &json_bytes(&run)?,
+        &snapshot,
+    )?;
+    let report = report(target, &run, &input, None)?;
+    let notice = loop_notice(target, options, |korean| {
+        resume_notice_text(loop_id, korean)
+    });
+    Ok(
+        json!({"schema_version":1,"action":"OvernightLoop","status":"success","exit_code":0,
+        "code":"hive.loop-usage-resumed",
+        "message":"usage recovered; the autonomous loop runs again",
+        "data":{"loop":run,"discord":notice,"launched_processes":0,"report":report}}),
+    )
+}
+
+/// One Discord notice on the saved `loop` route; unconfigured means recorded, not sent.
+/// The shared sender puts the separator line in front of every message.
+fn loop_notice(
+    target: &PinnedTarget,
+    options: &[(&str, &str)],
+    text: impl FnOnce(bool) -> String,
+) -> Value {
+    let user_root = option(options, "--user-root")
+        .map(PathBuf::from)
+        .or_else(|| crate::user_install::resolve_user_root_path().ok());
+    let Ok(config) =
+        crate::usage_control::read_effective_config(target, user_root.as_deref(), None)
+    else {
+        return json!({"outcome":"discord-config-unavailable"});
+    };
+    let (enabled, channel) = config.discord_route(crate::discord::DiscordCategory::Loop);
+    let text = text(config.interface_language == "ko");
+    json!({"outcome": send_notice(enabled, channel, &text).as_str()})
+}
+
+/// The usage-floor pause notice (OV170-111). A known resume time is the large heading, in
+/// the reader's own time zone (`<t:N:F>`) with the UTC text beside it.
+fn pause_notice_text(loop_id: &str, pause: &UsagePause, korean: bool) -> String {
+    let manual = pause
+        .blocked_hosts
+        .iter()
+        .any(|host| host == hive_core::overnight::UNMEASURED_HOST);
+    let mut lines = vec![if korean {
+        format!("⏸️ **자율 루프 `{loop_id}` 일시 정지: 남은 사용량이 설정한 하한에 닿음**")
+    } else {
+        format!("⏸️ **Autonomous loop `{loop_id}` paused: remaining usage reached the floor**")
+    }];
+    if let Some(at) = pause.resume_not_before {
+        lines.push(if korean {
+            "사용량 초기화 예정 시각".to_owned()
+        } else {
+            "Usage resets at".to_owned()
+        });
+        lines.push(format!("# ⏰ <t:{at}:F>"));
+        lines.push(format!("({})", crate::discord::utc_time(at)));
+    }
+    lines.push(match (manual, korean) {
+        (false, true) => "초기화 뒤 새로 잰 사용량이 넉넉하면 공식 `/loop`·예약 작업이 자동으로 재개하고 다시 알려 드립니다.".to_owned(),
+        (false, false) => "After the reset, once fresh readings have room, the official `/loop` or scheduled task resumes it and you get another notice.".to_owned(),
+        (true, true) => "멈춘 한도를 Hive가 재지 못해 자동 재개하지 않습니다. 사용량이 회복되면 AI 에이전트 세션에서 직접 재개해 주세요.".to_owned(),
+        (true, false) => "Hive cannot measure the limit that stopped it, so it will not resume by itself. Once usage recovers, resume it in the AI agent session.".to_owned(),
+    });
+    lines.join("\n")
+}
+
+/// The resume notice: the reset arrived and the loop runs again (OV170-111).
+fn resume_notice_text(loop_id: &str, korean: bool) -> String {
+    if korean {
+        format!("🎉 **자율 루프 `{loop_id}` 재개**\n사용량이 초기화되어 다시 실행합니다.")
+    } else {
+        format!("🎉 **Autonomous loop `{loop_id}` resumed**\nUsage reset, so the loop runs again.")
+    }
+}
+
+#[cfg(not(test))]
+fn send_notice(
+    enabled: bool,
+    channel: Option<&str>,
+    text: &str,
+) -> crate::discord::NotificationOutcome {
+    crate::discord::notify_content(enabled, channel, text)
+}
+
+/// Unit tests never reach the network.
+#[cfg(test)]
+fn send_notice(
+    enabled: bool,
+    _channel: Option<&str>,
+    _text: &str,
+) -> crate::discord::NotificationOutcome {
+    if enabled {
+        crate::discord::NotificationOutcome::Sent
+    } else {
+        crate::discord::NotificationOutcome::Disabled
+    }
+}
+
+/// Fresh readings the usage monitor (Aither) recorded; never a provider API.
+fn usage_readings(options: &[(&str, &str)]) -> Vec<UsageReading> {
+    let root = match option(options, "--user-root") {
+        Some(root) => PathBuf::from(root),
+        None => match crate::user_install::resolve_user_root_path() {
+            Ok(root) => root,
+            Err(_) => return Vec::new(),
+        },
+    };
+    readings_at(&root, now())
+}
+
+fn readings_at(user_root: &Path, now: u64) -> Vec<UsageReading> {
+    let Ok(bytes) = std::fs::read(user_root.join(".hive/runtime/usage-monitor/state.json")) else {
+        return Vec::new();
+    };
+    let Ok(state) = serde_json::from_slice::<Value>(&bytes) else {
+        return Vec::new();
+    };
+    let unsigned = |value: &Value| value.as_i64().and_then(|value| u64::try_from(value).ok());
+    state["baseline"].as_array().map_or_default(|items| {
+        items
+            .iter()
+            .filter_map(|snapshot| {
+                let measured_at = unsigned(&snapshot["measured_at_unix_seconds"])?;
+                let remaining = snapshot["remaining_percent"].as_f64()?;
+                ((0.0..=100.0).contains(&remaining)
+                    && now.saturating_sub(measured_at) <= USAGE_FRESH_SECONDS)
+                    .then(|| UsageReading {
+                        host: snapshot["host_scope"].as_str().unwrap_or("").to_owned(),
+                        window: snapshot["quota_window"].as_str().unwrap_or("").to_owned(),
+                        remaining_percent: remaining,
+                        measured_at,
+                        resets_at: unsigned(&snapshot["resets_at_unix_seconds"]),
+                        // An unreadable signal is never read as "no signal": it stays unknown.
+                        recovery_signal: snapshot.get("recovery_signal").map(|value| {
+                            serde_json::from_value(value.clone())
+                                .unwrap_or(hive_core::usage_guard::RecoverySignal::Unknown)
+                        }),
+                    })
+            })
+            .collect()
+    })
 }
 
 /// Lowest fresh remaining percentage the usage monitor (Aither) recorded, if any.
@@ -859,28 +1090,8 @@ mod review_fix_tests {
         assert_eq!(stopped["data"]["cancel_proof"], "receipt");
     }
 
-    #[test]
-    fn measured_usage_applies_the_floor_when_the_host_reports_none() {
-        let user = tempfile::tempdir().unwrap();
-        let state = user.path().join(".hive/runtime/usage-monitor");
-        std::fs::create_dir_all(&state).unwrap();
-        let now = now();
-        let snapshot = |percent: f64| {
-            json!({"remaining_percent": percent, "measured_at_unix_seconds": now,
-                "expires_at_unix_seconds": now + 600})
-        };
-        std::fs::write(
-            state.join("state.json"),
-            json!({"baseline": [snapshot(40.0), snapshot(7.5),
-                {"remaining_percent": 1.0, "measured_at_unix_seconds": 1,
-                 "expires_at_unix_seconds": 2}]})
-            .to_string(),
-        )
-        .unwrap();
-        assert_eq!(latest_remaining(user.path(), now), Some(7));
-        assert_eq!(latest_remaining(&user.path().join("none"), now), None);
-
-        let project = fixture(true);
+    /// One iteration up to the critique, ready for the judge.
+    fn record_one_iteration(project: &Fixture) {
         let started = project.start().unwrap();
         let key = started["data"]["continuation"]["next_dedupe_key"]
             .as_str()
@@ -908,6 +1119,69 @@ mod review_fix_tests {
                 .run(&["record", "--loop", "site", "--event", &path])
                 .unwrap();
         }
+    }
+
+    #[test]
+    fn monitor_readings_carry_the_official_recovery_signal() {
+        use hive_core::usage_guard::RecoverySignal;
+        let user = tempfile::tempdir().unwrap();
+        let state = user.path().join(".hive/runtime/usage-monitor");
+        std::fs::create_dir_all(&state).unwrap();
+        let now = now();
+        let snapshot = |window: &str, signal: Option<Value>| {
+            let mut value = json!({"host_scope": "codex", "quota_window": window,
+                "remaining_percent": 50.0, "measured_at_unix_seconds": now,
+                "resets_at_unix_seconds": now + 600});
+            if let Some(signal) = signal {
+                value["recovery_signal"] = signal;
+            }
+            value
+        };
+        std::fs::write(
+            state.join("state.json"),
+            json!({"baseline": [snapshot("session", Some(json!("blocked"))),
+                snapshot("weekly", None), snapshot("provider", Some(json!("bogus")))]})
+            .to_string(),
+        )
+        .unwrap();
+        let signals: Vec<_> = readings_at(user.path(), now)
+            .into_iter()
+            .map(|reading| reading.recovery_signal)
+            .collect();
+        // An unreadable signal stays unknown rather than counting as "no signal".
+        assert_eq!(
+            signals,
+            [
+                Some(RecoverySignal::Blocked),
+                None,
+                Some(RecoverySignal::Unknown)
+            ]
+        );
+    }
+
+    #[test]
+    fn measured_usage_applies_the_floor_when_the_host_reports_none() {
+        let user = tempfile::tempdir().unwrap();
+        let state = user.path().join(".hive/runtime/usage-monitor");
+        std::fs::create_dir_all(&state).unwrap();
+        let now = now();
+        let snapshot = |percent: f64| {
+            json!({"remaining_percent": percent, "measured_at_unix_seconds": now,
+                "expires_at_unix_seconds": now + 600})
+        };
+        std::fs::write(
+            state.join("state.json"),
+            json!({"baseline": [snapshot(40.0), snapshot(7.5),
+                {"remaining_percent": 1.0, "measured_at_unix_seconds": 1,
+                 "expires_at_unix_seconds": 2}]})
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(latest_remaining(user.path(), now), Some(7));
+        assert_eq!(latest_remaining(&user.path().join("none"), now), None);
+
+        let project = fixture(true);
+        record_one_iteration(&project);
         let judge = project.file("judge.json", &json!({"event":"judge"}));
         let judged = project
             .run(&[
@@ -922,5 +1196,194 @@ mod review_fix_tests {
             .unwrap();
         assert_eq!(judged["data"]["usage"]["measured"], 7);
         assert_eq!(judged["data"]["stopped"]["reason"], "usage-floor");
+    }
+
+    #[test]
+    fn usage_notices_head_a_known_reset_time_and_celebrate_the_resume() {
+        use hive_core::overnight::{UsagePause, UNMEASURED_HOST};
+        let timed = UsagePause {
+            paused_at: 10,
+            resume_not_before: Some(1_765_000_000),
+            blocked_hosts: vec!["codex".into()],
+        };
+        for korean in [true, false] {
+            let text = pause_notice_text("site", &timed, korean);
+            assert!(text.contains("`site`"), "{text}");
+            assert!(
+                text.lines().any(|line| line == "# ⏰ <t:1765000000:F>"),
+                "{text}"
+            );
+            assert!(text.contains("(2025-12-06 05:46:40 UTC)"), "{text}");
+            assert!(!text.contains(crate::discord::MESSAGE_SEPARATOR));
+            let resumed = resume_notice_text("site", korean);
+            assert!(resumed.starts_with("🎉 **"), "{resumed}");
+        }
+        // Without a reset time the notice keeps the plain form: no heading line.
+        let untimed = UsagePause {
+            paused_at: 10,
+            resume_not_before: None,
+            blocked_hosts: vec![UNMEASURED_HOST.into()],
+        };
+        let text = pause_notice_text("site", &untimed, true);
+        assert!(!text.lines().any(|line| line.starts_with('#')), "{text}");
+        assert!(text.contains("직접 재개"), "{text}");
+        assert!(pause_notice_text("site", &untimed, false).contains("will not resume by itself"));
+        // The shared sender adds exactly one separator line in front.
+        let sent = crate::discord::separated(&pause_notice_text("site", &timed, false));
+        assert!(sent.starts_with(&format!("{}\n⏸️", crate::discord::MESSAGE_SEPARATOR)));
+    }
+
+    /// OV170-111 review: a floor only the host reported is not visible in Hive's readings, so
+    /// healthy readings right after the pause are not a reset and never resume it.
+    #[test]
+    fn a_host_reported_floor_hive_cannot_see_waits_for_a_person() {
+        let user = tempfile::tempdir().unwrap();
+        let state = user.path().join(".hive/runtime/usage-monitor");
+        std::fs::create_dir_all(&state).unwrap();
+        let now = now();
+        let healthy = |window: &str| {
+            json!({"host_scope":"claude","quota_window":window,"remaining_percent":60.0,
+                "measured_at_unix_seconds": now,"expires_at_unix_seconds": now + 600,
+                "resets_at_unix_seconds": now + 9_000})
+        };
+        std::fs::write(
+            state.join("state.json"),
+            json!({"baseline": [healthy("session"), healthy("weekly")]}).to_string(),
+        )
+        .unwrap();
+        let project = fixture(true);
+        record_one_iteration(&project);
+        let judge = project.file(
+            "judge.json",
+            &json!({"event":"judge","remaining_percent":10,"host":"claude"}),
+        );
+        let user_root = user.path().to_str().unwrap();
+        let judged = project
+            .run(&[
+                "record",
+                "--loop",
+                "site",
+                "--event",
+                &judge,
+                "--user-root",
+                user_root,
+            ])
+            .unwrap();
+        assert_eq!(judged["data"]["stopped"]["reason"], "usage-floor");
+        assert_eq!(
+            judged["data"]["loop"]["usage_pause"]["blocked_hosts"],
+            json!([hive_core::overnight::UNMEASURED_HOST])
+        );
+        let status = project
+            .run(&["status", "--loop", "site", "--user-root", user_root])
+            .unwrap();
+        assert_eq!(status["data"]["usage_resume"]["state"], "waiting");
+        let refused = project
+            .run(&["resume", "--loop", "site", "--user-root", user_root])
+            .unwrap();
+        assert_eq!(refused["code"], "hive.loop-usage-resume-not-ready");
+    }
+
+    #[test]
+    fn usage_floor_pause_resumes_through_the_cli_only_when_ready() {
+        let user = tempfile::tempdir().unwrap();
+        let state = user.path().join(".hive/runtime/usage-monitor");
+        std::fs::create_dir_all(&state).unwrap();
+        let now = now();
+        std::fs::write(
+            state.join("state.json"),
+            json!({"baseline": [{"host_scope":"codex","quota_window":"session",
+                "remaining_percent": 5.0, "measured_at_unix_seconds": now,
+                "expires_at_unix_seconds": now + 600}]})
+            .to_string(),
+        )
+        .unwrap();
+        let project = fixture(true);
+        record_one_iteration(&project);
+        let judge = project.file("judge.json", &json!({"event":"judge"}));
+        let user_root = user.path().to_str().unwrap();
+        let judged = project
+            .run(&[
+                "record",
+                "--loop",
+                "site",
+                "--event",
+                &judge,
+                "--user-root",
+                user_root,
+            ])
+            .unwrap();
+        assert_eq!(judged["data"]["stopped"]["reason"], "usage-floor");
+        // OV170-111: the pause sends one loop notice (recorded, never a network call in tests).
+        assert!(judged["data"]["discord"]["outcome"].is_string());
+        // OV170-008: the pause waits until a reading after it is healthy, weekly included.
+        let status = project
+            .run(&["status", "--loop", "site", "--user-root", user_root])
+            .unwrap();
+        assert_eq!(status["data"]["usage_resume"]["state"], "waiting");
+        let early = project
+            .run(&["resume", "--loop", "site", "--user-root", user_root])
+            .unwrap();
+        assert_eq!(early["code"], "hive.loop-usage-resume-not-ready");
+        assert_eq!(
+            judged["data"]["loop"]["usage_pause"]["blocked_hosts"],
+            json!(["codex"])
+        );
+        let missing_decision = project
+            .run(&["resume", "--loop", "site", "--choice", "approve"])
+            .unwrap_err();
+        assert!(
+            missing_decision.contains("--decision"),
+            "{missing_decision}"
+        );
+        assert_eq!(early["data"]["launched_processes"], 0);
+        let later = super::now() + 1;
+        let healthy = |window: &str| {
+            json!({"host_scope":"codex","quota_window":window,"remaining_percent":80.0,
+                "measured_at_unix_seconds": later,"expires_at_unix_seconds": later + 600,
+                "resets_at_unix_seconds": later + 9_000})
+        };
+        std::fs::write(
+            state.join("state.json"),
+            json!({"baseline": [healthy("session")]}).to_string(),
+        )
+        .unwrap();
+        let no_weekly = project
+            .run(&["status", "--loop", "site", "--user-root", user_root])
+            .unwrap();
+        assert_eq!(no_weekly["data"]["usage_resume"]["state"], "waiting");
+        std::fs::write(
+            state.join("state.json"),
+            json!({"baseline": [healthy("session"), healthy("weekly")]}).to_string(),
+        )
+        .unwrap();
+        // The resume compares against the clock; wait until the reading is not in the future.
+        while super::now() < later {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let ready = project
+            .run(&["status", "--loop", "site", "--user-root", user_root])
+            .unwrap();
+        assert_eq!(ready["data"]["usage_resume"]["state"], "ready");
+        assert!(ready["data"]["continuation"]["usage_resume"]["claude"]
+            .as_str()
+            .unwrap()
+            .contains("/loop"));
+        assert_eq!(
+            ready["data"]["continuation"]["autonomous_loop"],
+            ready["data"]["continuation"]["overnight"]
+        );
+        let resumed = project
+            .run(&["resume", "--loop", "site", "--user-root", user_root])
+            .unwrap();
+        assert_eq!(resumed["code"], "hive.loop-usage-resumed");
+        assert_eq!(resumed["data"]["loop"]["status"]["status"], "running");
+        assert!(resumed["data"]["discord"]["outcome"].is_string());
+        // Running now: nothing to resume.
+        let again = project
+            .run(&["resume", "--loop", "site", "--user-root", user_root])
+            .unwrap();
+        assert_eq!(again["code"], "hive.loop-usage-resume-not-ready");
+        assert_eq!(again["data"]["usage_resume"]["state"], "not-paused");
     }
 }

@@ -1,9 +1,10 @@
 use super::{
     command_timeout, parse_strict_native_json, qualify_program, unix_seconds,
-    verify_executable_identity, CommandRunner, NormalizedSnapshot, NormalizedWindow, SensorError,
-    SystemCommandRunner, OUTPUT_LIMIT, VERSION_TIMEOUT,
+    verify_executable_identity, CommandRunner, NormalizedSnapshot, NormalizedWindow,
+    RecoveryReport, SensorError, SystemCommandRunner, OUTPUT_LIMIT, VERSION_TIMEOUT,
 };
 use hive_core::sha256_digest;
+use hive_core::usage_guard::RecoverySignal;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -607,7 +608,7 @@ fn normalize(
         .and_then(|limits| limits.get("codex"))
         .filter(|value| !value.is_null());
     let selected = selected_by_id.or(legacy).ok_or(SensorError::WrongWindows)?;
-    let windows = normalize_limit_windows(selected, plan, now)?;
+    let mut windows = normalize_limit_windows(selected, plan, now)?;
     if selected_by_id.is_some() {
         if let Some(legacy) = legacy {
             if normalize_limit_windows(legacy, plan, now)? != windows {
@@ -615,6 +616,7 @@ fn normalize(
             }
         }
     }
+    let recovery = apply_recovery_signals(response, selected, &mut windows)?;
     Ok(NormalizedSnapshot {
         sensor_id: SENSOR_ID.to_owned(),
         sensor_version: version.to_owned(),
@@ -624,7 +626,72 @@ fn normalize(
         expires_at: now.saturating_add(60),
         source_confidence: "local".to_owned(),
         windows,
+        recovery,
     })
+}
+
+/// Apply Codex's official recovery signals (schema `GetAccountRateLimitsResponse.ordinaryUsageAllowed`
+/// and `RateLimitSnapshot.rateLimitReachedType`, openai/codex `app-server-protocol`, read
+/// 2026-12-16). The schema states that a null `ordinaryUsageAllowed` means unavailable and that
+/// clients must not infer recovery from percentages or reset times.
+///
+/// - Field absent (older app-server): no signal; recovery stays inferred (`recovery_source: inferred`).
+/// - `null`: every window is `unknown`; recovery is never detected.
+/// - `false`, or any `rateLimitReachedType`: the account is blocked. Windows already at 0% are the
+///   blocked ones; when none is at 0%, every window is treated as blocked and reported at 0%.
+/// - `true` with blocking evidence (a reached type or a window at 0%): contradiction, the
+///   blocking side wins and the contradiction is recorded.
+fn apply_recovery_signals(
+    response: &Value,
+    selected: &Value,
+    windows: &mut [NormalizedWindow],
+) -> Result<Option<RecoveryReport>, SensorError> {
+    let ordinary = match response.get("ordinaryUsageAllowed") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(Value::Bool(value)) => Some(Some(*value)),
+        Some(_) => return Err(SensorError::Malformed),
+    };
+    let reached_type = match selected.get("rateLimitReachedType") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(value)) if !value.trim().is_empty() => Some(value.clone()),
+        Some(_) => return Err(SensorError::Malformed),
+    };
+    let exhausted = windows.iter().any(|window| window.remaining_percent <= 0.0);
+    let blocked = ordinary == Some(Some(false)) || reached_type.is_some();
+    let mut blocked_windows = Vec::new();
+    if blocked || (ordinary == Some(Some(true)) && exhausted) {
+        for window in windows.iter_mut() {
+            if !exhausted || window.remaining_percent <= 0.0 {
+                window.remaining_percent = 0.0;
+                blocked_windows.push(window.name);
+            }
+        }
+    }
+    let Some(ordinary) = ordinary else {
+        // Older protocol without the account signal: keep inference, but a reached limit
+        // still blocks (applied above).
+        return Ok(None);
+    };
+    for window in windows.iter_mut() {
+        window.recovery_signal = Some(match ordinary {
+            None => RecoverySignal::Unknown,
+            Some(_) if blocked_windows.contains(&window.name) => RecoverySignal::Blocked,
+            Some(_) => RecoverySignal::Allowed,
+        });
+    }
+    let contradiction = match ordinary {
+        Some(true) if reached_type.is_some() => Some("allowed-but-limit-reached"),
+        Some(true) if exhausted => Some("allowed-but-exhausted"),
+        Some(false) if !exhausted => Some("blocked-with-remaining-quota"),
+        _ => None,
+    };
+    Ok(Some(RecoveryReport {
+        ordinary_usage_allowed: ordinary,
+        rate_limit_reached_type: reached_type,
+        blocked_windows,
+        contradiction,
+    }))
 }
 
 fn normalize_limit_windows(
@@ -661,11 +728,15 @@ fn normalize_limit_windows(
 
 fn normalize_window(value: &Value, now: u64) -> Result<NormalizedWindow, SensorError> {
     let object = value.as_object().ok_or(SensorError::Malformed)?;
+    // Codex can report more than 100% used once a limit is overrun. That is exhaustion
+    // (0% left), not a malformed reading: treating it as malformed would drop the
+    // measurement and let work continue at the moment the limit was passed.
     let used = object
         .get("usedPercent")
         .and_then(Value::as_f64)
-        .filter(|value| value.is_finite() && (0.0..=100.0).contains(value))
-        .ok_or(SensorError::Malformed)?;
+        .filter(|value| value.is_finite() && *value >= 0.0)
+        .ok_or(SensorError::Malformed)?
+        .min(100.0);
     let minutes = object
         .get("windowDurationMins")
         .and_then(Value::as_u64)
@@ -689,6 +760,7 @@ fn normalize_window(value: &Value, now: u64) -> Result<NormalizedWindow, SensorE
         window_minutes: Some(minutes),
         remaining_percent: 100.0 - used,
         resets_at,
+        recovery_signal: None,
     })
 }
 
@@ -699,6 +771,7 @@ mod tests {
     use super::{await_response, normalize, parse_version, read_bounded_line};
     use crate::usage::{parse_strict_native_json, SensorError};
     use hive_core::sha256_digest;
+    use hive_core::usage_guard::RecoverySignal;
     use serde_json::json;
     use std::io::Cursor;
     #[cfg(unix)]
@@ -760,6 +833,205 @@ mod tests {
         );
         assert_eq!(snapshot.windows[0].name, "weekly");
         assert!((snapshot.windows[0].remaining_percent - 78.5).abs() < f64::EPSILON);
+    }
+
+    /// A Pro account response with a 5-hour and a weekly window. `ordinary` is the raw
+    /// `ordinaryUsageAllowed` value (`None` leaves the field out, as older app-servers do).
+    fn signal_response(
+        session_used: f64,
+        weekly_used: f64,
+        ordinary: Option<serde_json::Value>,
+        reached: &serde_json::Value,
+    ) -> serde_json::Value {
+        let limit = json!({
+            "limitId": "codex", "planType": "pro",
+            "primary": {"usedPercent": session_used, "windowDurationMins": 300, "resetsAt": 2_000},
+            "secondary": {"usedPercent": weekly_used, "windowDurationMins": 10_080, "resetsAt": 9_000},
+            "rateLimitReachedType": reached.clone(),
+        });
+        let mut response = json!({"rateLimits": limit, "rateLimitsByLimitId": {"codex": limit}});
+        if let Some(ordinary) = ordinary {
+            response["ordinaryUsageAllowed"] = ordinary;
+        }
+        response
+    }
+
+    fn signal_account() -> serde_json::Value {
+        json!({"account": {"type": "chatgpt", "email": "private@example.invalid", "planType": "pro"}})
+    }
+
+    // Plan test 40: usedPercent over 100 is exhaustion, never Malformed.
+    #[test]
+    fn used_percent_over_one_hundred_is_exhaustion_not_malformed() {
+        let snapshot = normalize(
+            &signal_account(),
+            &signal_response(104.0, 20.0, None, &json!(null)),
+            "0.145.0",
+            None,
+            1_000,
+        )
+        .expect("an overrun limit is a measurement, not a malformed payload");
+        assert_eq!(snapshot.windows[0].name, "session");
+        assert_eq!(
+            snapshot.windows[0].remaining_percent.to_bits(),
+            0.0_f64.to_bits()
+        );
+        assert!((snapshot.windows[1].remaining_percent - 80.0).abs() < f64::EPSILON);
+        // Negative and non-numeric values stay malformed.
+        for used in [json!(-1.0), json!("104")] {
+            let mut response = signal_response(10.0, 20.0, None, &json!(null));
+            response["rateLimits"]["primary"]["usedPercent"] = used.clone();
+            response["rateLimitsByLimitId"]["codex"]["primary"]["usedPercent"] = used;
+            assert_eq!(
+                normalize(&signal_account(), &response, "0.145.0", None, 1_000).unwrap_err(),
+                SensorError::Malformed
+            );
+        }
+    }
+
+    // Plan tests 41 and 64: ordinaryUsageAllowed true, false, null, and absent.
+    #[test]
+    fn ordinary_usage_allowed_sets_the_official_recovery_signal() {
+        let read = |ordinary: Option<serde_json::Value>, session_used: f64| {
+            normalize(
+                &signal_account(),
+                &signal_response(session_used, 20.0, ordinary, &json!(null)),
+                "0.145.0",
+                None,
+                1_000,
+            )
+            .expect("signal payload normalizes")
+        };
+        let allowed = read(Some(json!(true)), 10.0);
+        assert_eq!(allowed.recovery_source(), "official");
+        assert!(allowed
+            .windows
+            .iter()
+            .all(|window| window.recovery_signal == Some(RecoverySignal::Allowed)));
+        assert_eq!(allowed.recovery.as_ref().unwrap().contradiction, None);
+
+        // false with quota left on every window: every window is blocked at 0%.
+        let blocked = read(Some(json!(false)), 10.0);
+        assert!(blocked.windows.iter().all(|window| {
+            window.recovery_signal == Some(RecoverySignal::Blocked)
+                && window.remaining_percent == 0.0
+        }));
+        let report = blocked.recovery.as_ref().unwrap();
+        assert_eq!(report.blocked_windows, ["session", "weekly"]);
+        assert_eq!(report.contradiction, Some("blocked-with-remaining-quota"));
+
+        // null: recovery unknown, percentages kept.
+        let unknown = read(Some(json!(null)), 10.0);
+        assert!(unknown
+            .windows
+            .iter()
+            .all(|window| window.recovery_signal == Some(RecoverySignal::Unknown)));
+        assert!((unknown.windows[0].remaining_percent - 90.0).abs() < f64::EPSILON);
+        assert_eq!(
+            unknown.recovery.as_ref().unwrap().ordinary_usage_allowed,
+            None
+        );
+
+        // Absent (older protocol): no signal, recovery stays inferred.
+        let legacy = read(None, 10.0);
+        assert_eq!(legacy.recovery_source(), "inferred");
+        assert!(legacy.recovery.is_none());
+        assert!(legacy
+            .windows
+            .iter()
+            .all(|window| window.recovery_signal.is_none()));
+
+        // Contradiction: allowed but a window is exhausted. The blocking side wins.
+        let contradiction = read(Some(json!(true)), 100.0);
+        assert_eq!(
+            contradiction.windows[0].recovery_signal,
+            Some(RecoverySignal::Blocked)
+        );
+        assert_eq!(
+            contradiction.windows[1].recovery_signal,
+            Some(RecoverySignal::Allowed)
+        );
+        assert_eq!(
+            contradiction.recovery.as_ref().unwrap().contradiction,
+            Some("allowed-but-exhausted")
+        );
+
+        // Wrong type is malformed, not silently ignored.
+        assert_eq!(
+            normalize(
+                &signal_account(),
+                &signal_response(10.0, 20.0, Some(json!("yes")), &json!(null)),
+                "0.145.0",
+                None,
+                1_000
+            )
+            .unwrap_err(),
+            SensorError::Malformed
+        );
+    }
+
+    // Plan test 42: rateLimitReachedType marks the blocked limit and keeps its reset time
+    // as the resume target.
+    #[test]
+    fn rate_limit_reached_type_marks_the_blocked_window() {
+        let read = |ordinary: Option<serde_json::Value>, weekly_used: f64, reached: &str| {
+            normalize(
+                &signal_account(),
+                &signal_response(10.0, weekly_used, ordinary, &json!(reached)),
+                "0.145.0",
+                None,
+                1_000,
+            )
+            .expect("reached payload normalizes")
+        };
+        // The weekly window is the exhausted one: only it is blocked; its reset is the target.
+        let weekly = read(Some(json!(false)), 100.0, "rate_limit_reached");
+        let report = weekly.recovery.as_ref().unwrap();
+        assert_eq!(report.blocked_windows, ["weekly"]);
+        assert_eq!(
+            report.rate_limit_reached_type.as_deref(),
+            Some("rate_limit_reached")
+        );
+        assert_eq!(
+            weekly.windows[1].recovery_signal,
+            Some(RecoverySignal::Blocked)
+        );
+        assert_eq!(weekly.windows[1].resets_at, 9_000);
+        assert_eq!(
+            weekly.windows[0].recovery_signal,
+            Some(RecoverySignal::Allowed)
+        );
+        assert!((weekly.windows[0].remaining_percent - 90.0).abs() < f64::EPSILON);
+
+        // Workspace credit depletion with quota left: every window blocked.
+        let credits = read(
+            Some(json!(false)),
+            20.0,
+            "workspace_member_credits_depleted",
+        );
+        assert!(credits
+            .windows
+            .iter()
+            .all(|window| window.remaining_percent == 0.0));
+
+        // Allowed but a limit reached: contradiction, blocking wins.
+        let contradiction = read(Some(json!(true)), 20.0, "rate_limit_reached");
+        assert!(contradiction
+            .windows
+            .iter()
+            .all(|window| window.recovery_signal == Some(RecoverySignal::Blocked)));
+        assert_eq!(
+            contradiction.recovery.as_ref().unwrap().contradiction,
+            Some("allowed-but-limit-reached")
+        );
+
+        // Older protocol with only a reached type still blocks, recovery stays inferred.
+        let legacy = read(None, 20.0, "rate_limit_reached");
+        assert!(legacy.recovery.is_none());
+        assert!(legacy
+            .windows
+            .iter()
+            .all(|window| window.remaining_percent == 0.0));
     }
 
     #[test]

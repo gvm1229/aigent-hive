@@ -1594,6 +1594,15 @@ pub(super) fn reconcile_antigravity_state(
             &after,
         )?;
     } else if desired.plugin.is_some() {
+        // OV170-115: Antigravity copies the plugin source at install time. Put the earlier
+        // source bytes back first, so the reinstall restores the earlier registration exactly
+        // (an older release's `["skills"]`, not the current `["skills", "hooks"]`).
+        super::restore_backup_files_under(
+            context.arguments,
+            context.backup_relative,
+            context.backup,
+            Path::new(super::ANTIGRAVITY_SOURCE_RELATIVE),
+        )?;
         let source_path = expected_antigravity_source_path(arguments)?;
         let validate_command = ["plugin", "validate", source_path.as_str()];
         let output = runner

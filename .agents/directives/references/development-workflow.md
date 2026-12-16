@@ -27,6 +27,10 @@ The split into two session roles is permanent.
   any empty folder left under `.claude/worktrees/`, and confirms `git worktree list` holds no
   finished worktree. Then start the next unblocked plan item in a new worker session so up to
   three run at once (maintainer, 2026-12-15).
+- Archive a worker session only after all its work is committed and pushed, so no progress is
+  lost. Before archiving, check its worktree: `git status --porcelain` is empty and every commit
+  on its HEAD is on a remote branch (`git branch -r --contains HEAD` is not empty). If either
+  check fails, do not archive; tell the user what is unsaved (maintainer, 2026-12-16).
 - Merge one PR at a time onto the latest `develop`. Rebase or update the next branch before its
   merge.
 - Never poll CI. Start one blocking watch in the background and wait for its completion notice.
