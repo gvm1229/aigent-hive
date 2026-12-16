@@ -20,7 +20,7 @@ sources:
   - "repo:docs/decisions/product-release-decisions.md#sha256:3620f38dc575abdd65508175d3a33b7e998b957d70b05c8c807337eafa5a0321"
   - "repo:harness/skills/user-setup/SKILL.md#sha256:fdd79e19294cd0edb044159250e5dc841113aa1f1f74523fcdc0b3e3212d3cb9"
   - "repo:harness/user-setup/catalog.yml#sha256:d72b7ef45b95e9ec168d058910c9849ebf27c505727e6288941baf8410995ec9"
-  - "repo:schemas/user-setup.schema.json#sha256:96340d59afa563e5fb640b056da416128d4a66c75dc8d65f14c248eda3541f6a"
+  - "repo:schemas/user-setup.schema.json#sha256:6274a1c4bfd6558b103af358ae36b0da8a5e42d4940d02c3c818b9c5433a068a"
 links: [project-onboarding, test-distribution, usage-guard-thresholds]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active

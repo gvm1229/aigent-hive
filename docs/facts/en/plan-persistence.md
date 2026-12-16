@@ -9,8 +9,8 @@ summary: "Plans default to canonical Markdown and session references stay concis
 tags: [documentation, plan, state]
 aliases: ["Markdown plan authority"]
 sources:
-  - "repo:.agents/directives/04-documentation-state.md#sha256:766206eb908074021d5bf28be3047d9a93f631a0037fca79f51d021bf77be2b1"
-  - "repo:.agents/directives/references/planning-contract.md#sha256:923e09b9f3f4b23761bbe6427b8be82d69e46b05eba6605fb3a644de928458d2"
+  - "repo:.agents/directives/04-documentation-state.md#sha256:be105e66c67e0e8c3c0af651e9161bbf587b7fbc58f4834a4cd81f328c24b280"
+  - "repo:.agents/directives/references/planning-contract.md#sha256:2feef974c98619edade9f42d3700155479dfee8838dd6a76242726165c69ec58"
   - "repo:docs/plans/README.md#sha256:c546623067ecf99a30b8e7aedd1b421487e7bd321f71b41f8ad3b4ef7b2e8851"
   - "repo:harness/template/AGENTS.md.jinja#sha256:fe7f06cc88b566a9ab1ef2919d8ca43830aa963a98208c084c56b5c12f26c864"
 links: [automated-user-handoff, source-development]

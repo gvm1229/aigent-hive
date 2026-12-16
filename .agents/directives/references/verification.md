@@ -14,6 +14,9 @@
   ones via ToolSearch), CLI `--help`, hook and status-line fields and official docs. Record each
   avenue (place, method, date, result). Without this list the conclusion is invalid; an unchecked
   avenue makes it "unverified". Reason: an unchecked "none" hides real sources.
+- A failed step (lookup, check, script, workflow) ends as a failure, never as success: `pipefail`
+  for pipes, nonzero exit in scripts, "failed" in reports. Reason: a failure shown as success makes
+  the next step trust bad data.
 
 ## Test Artifact Lifecycle
 

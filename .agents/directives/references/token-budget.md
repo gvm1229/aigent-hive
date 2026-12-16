@@ -6,13 +6,13 @@ path in every delegation brief.
 
 ## Planning
 
-- Run parallel worker sessions only on non-overlapping files (each with its own worktree and
-  branch from `develop`; no count limit during 0.17.0); never run parallel PRs that edit the same
-  plan, fact or current-state files.
+- Run parallel worker sessions only on non-overlapping files, each with its own worktree and
+  branch from `develop`; slot count and refill: [`orchestrator`](../../skills/orchestrator/SKILL.md).
+  Never run parallel PRs that edit the same plan, fact or current-state files.
 - Keep one merge queue (merge one PR at a time onto `develop`). Rebase or update, and run CI on,
   only the PR at its head; leave later PRs stale until their turn.
 - Worker feature PRs leave shared `docs/plans/`, fact fingerprints and `docs/state/CURRENT.md` alone;
-  the coordinator updates shared documents at merge or pre-test reconciliation.
+  the documentation worker writes them ([development workflow](development-workflow.md#documents-in-parallel-work)).
 - Use direct tool calls for known targets; delegate only independent work that would otherwise
   flood this context.
 - Each plan step names its checks and how their results are read (summary first, failures only).
@@ -20,7 +20,7 @@ path in every delegation brief.
 ## Execution
 
 - A delegated agent opens its PR, reports once and stops: no CI monitors, watchers or resumed
-  finished agents. Never re-wake a long transcript (over 100k tokens) for a status check; start a
+  finished agents. All cleanup after the merge belongs to the orchestrator. Never re-wake a long transcript (over 100k tokens) for a status check; start a
   fresh narrow brief instead.
 - CI waits: one background `gh pr checks <n> --watch` per PR that prints only non-passing checks.
   Rerun once for runner-capacity cancellations; otherwise fix.

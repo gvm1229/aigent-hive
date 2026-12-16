@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+pub mod relay;
+
 /// Remaining percentage at or below which automatic work must stop.
 pub const DEFAULT_STOP_THRESHOLD_PERCENT: f64 = 10.0;
 /// Backward-compatible quota pool for providers with one shared limit.
