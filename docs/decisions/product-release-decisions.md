@@ -4,8 +4,6 @@
 
 2026-10-05 변경: [0.11.2 범위](ADR-0025-0.11.2-scope.md), Notion 정본 후보 폐기와 Markdown 정본 유지. 아래 과거 버전별 수치는 해당 시점 기록.
 
-2026-12-16 재감사([OV170-184](../research/overhaul/OV170-184.md)): Codex는 기존 세션에 메시지를 넣는 공식 명령(`codex queue`·`codex exec resume`)의 공식 문서 존재. Hive의 Discord 수신 이어가기는 아직 미채택(OV170-188). Antigravity 사용량은 0.17.0부터 CLI `statusLine` 콜백으로 측정.
-
 | 영역 | 결정 |
 | --- | --- |
 | 구현 언어 | Rust stable, Cargo workspace |
