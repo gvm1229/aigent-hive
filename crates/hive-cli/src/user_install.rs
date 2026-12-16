@@ -12242,6 +12242,25 @@ mod tests {
     }
 
     #[test]
+    fn release_0_10_1_generated_judge_metadata_is_a_hive_original() {
+        // OV170-114: 0.10.1 wrote the project-base Codex metadata for these retired Skills.
+        for name in ["adversarial-judge", "judge-evidence"] {
+            let relative = PathBuf::from(format!(".agents/skills/{name}/agents/openai.yaml"));
+            let generated = fs::read(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../harness/project-bases/0.10.1/skills")
+                    .join(name)
+                    .join("agents/openai.yaml"),
+            )
+            .unwrap();
+            assert!(authentic_historical_user_skill("0.10.1", &relative, &generated));
+            let mut edited = generated.clone();
+            edited.extend_from_slice(b"# my note\n");
+            assert!(!authentic_historical_user_skill("0.10.1", &relative, &edited));
+        }
+    }
+
+    #[test]
     fn retired_skill_inventory_covers_every_host_projection_surface() {
         for (host, expected_count) in [
             (UserHost::Codex, 2),
