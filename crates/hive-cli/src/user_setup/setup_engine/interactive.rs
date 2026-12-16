@@ -4155,3 +4155,96 @@ mod backup_answer_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod provider_answer_tests {
+    use super::*;
+
+    fn providers() -> Question {
+        catalog()
+            .unwrap()
+            .questions
+            .into_iter()
+            .find(|question| question.id == "user-providers")
+            .unwrap()
+    }
+
+    /// OV170-163: custom setup and the apps group ask which other providers this person can use;
+    /// quick setup does not, so nothing is declared and no other provider is ever called.
+    #[test]
+    fn custom_setup_and_the_apps_group_ask_the_other_providers() {
+        let question = providers();
+        assert_eq!(question.section, "hosts");
+        assert_eq!(question.key, "/available_providers");
+        let values: Vec<_> = question.options.iter().map(|o| o.value.as_str()).collect();
+        assert_eq!(values, ["claude", "codex", "none"]);
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = Conversation {
+            record: store
+                .new_progress("user-language".to_owned(), fresh_answers())
+                .unwrap(),
+            snapshot: store.load().unwrap(),
+            fresh: true,
+        };
+        let options = provider_test_options(root.path());
+        assert!(will_ask_user(&progress, &question, &options, false));
+        assert!(!will_ask_user(&progress, &question, &options, true));
+        progress.selected_section = Some("hosts".into());
+        assert!(will_ask_user(&progress, &question, &options, false));
+        progress.selected_section = Some("usage".into());
+        assert!(!will_ask_user(&progress, &question, &options, false));
+    }
+
+    /// The answer is saved in the user setup and read back; `none` stands alone.
+    #[test]
+    fn the_answer_is_saved_and_reused() {
+        let mut answers = fresh_answers();
+        answers["interface_language"] = json!("en");
+        let older =
+            user_setup::parse_and_validate_config(&serde_json::to_vec(&answers).unwrap()).unwrap();
+        assert_eq!(older.available_providers, None);
+        let saved = String::from_utf8(user_setup::canonical_config(&older).unwrap()).unwrap();
+        assert!(!saved.contains("available_providers"), "{saved}");
+
+        set_value(&mut answers, "/available_providers", json!(["codex"])).unwrap();
+        let config =
+            user_setup::parse_and_validate_config(&serde_json::to_vec(&answers).unwrap()).unwrap();
+        assert_eq!(config.available_providers, Some(vec!["codex".to_owned()]));
+        let saved = String::from_utf8(user_setup::canonical_config(&config).unwrap()).unwrap();
+        assert!(saved.contains("available_providers:\n- codex\n"), "{saved}");
+        let reread = user_setup::parse_and_validate_config(saved.as_bytes()).unwrap();
+        assert_eq!(reread.available_providers, config.available_providers);
+
+        for refused in [
+            json!(["none", "codex"]),
+            json!(["gemini"]),
+            json!(["antigravity"]),
+        ] {
+            answers["available_providers"] = refused.clone();
+            assert!(
+                user_setup::parse_and_validate_config(&serde_json::to_vec(&answers).unwrap())
+                    .is_err(),
+                "{refused}"
+            );
+        }
+    }
+
+    fn provider_test_options(root: &Path) -> Options {
+        Options {
+            root: root.to_owned(),
+            interaction: InteractionRequest::default(),
+            resume: false,
+            review: false,
+            review_answers: None,
+            show: false,
+            dry_run: false,
+            section: None,
+            legacy_budget: None,
+            update_hosts: Vec::new(),
+            discard_pending: false,
+            discord_channels: super::super::discord_channels::no_channels,
+            discord_register: super::super::discord_decision_user::NO_TOKEN,
+        }
+    }
+}
