@@ -200,8 +200,17 @@ function Assert-ExistingDirectInstall {
     ) {
         throw "existing hive binary is not owned by the direct installer"
     }
-    $priorVersionOutput = & $Destination --version
-    if (-not (Test-HiveVersionOutput `
+    # Test builds print U+00B7; decode the native UTF-8 output exactly as the
+    # candidate check does, then restore the caller's console encoding.
+    $previousOutputEncoding = [Console]::OutputEncoding
+    try {
+        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+        $priorVersionOutput = & $Destination --version
+        $priorVersionExit = $LASTEXITCODE
+    } finally {
+        [Console]::OutputEncoding = $previousOutputEncoding
+    }
+    if ($priorVersionExit -ne 0 -or -not (Test-HiveVersionOutput `
         -Output $priorVersionOutput `
         -ExpectedVersion $priorReceipt.version `
         -ExpectedPackageVersion $priorReceipt.package_version
