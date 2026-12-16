@@ -6993,6 +6993,18 @@ fn reconcile_retained_claim_bounded(
     }
     let prior_permissions = prior_backup_permissions(entry)?;
     let installed_permissions = installed_backup_permissions(entry)?;
+    if names.is_empty() && entry.existed {
+        return reconcile_empty_replacement_claim(
+            root,
+            relative,
+            entry,
+            &parent,
+            claim,
+            &claim_name,
+            (prior_permissions, installed_permissions),
+            maximum,
+        );
+    }
     if names.iter().any(|name| name == OsStr::new("published.bin")) {
         validate_retained_object_bounded(
             &claim,
@@ -7144,6 +7156,48 @@ fn reconcile_retained_claim_bounded(
     parent
         .remove_dir(&claim_name)
         .map_err(|error| retained_claim_error(relative, "clean retained claim directory", error))
+}
+
+/// OV170-089: an interrupted claim of an existing file can leave its claim directory empty.
+/// The claim protocol creates the directory before it moves the prior file in, and after a
+/// finished replacement or deletion it removes `claimed.bin` before the directory. A process
+/// killed between those steps (an older release's `setup --apply` included) leaves no object
+/// to recover: the destination still holds the prior bytes, the installed bytes, or (after a
+/// finished deletion) nothing, and the backup copy the caller restores from keeps the prior
+/// bytes. Only that empty directory is removed; any other destination stays a conflict.
+#[allow(clippy::too_many_arguments)]
+fn reconcile_empty_replacement_claim(
+    root: &Dir,
+    relative: &Path,
+    entry: &UserBackupEntry,
+    parent: &Dir,
+    claim: Dir,
+    claim_name: &OsStr,
+    (prior_permissions, installed_permissions): (Option<FilePermissions>, Option<FilePermissions>),
+    maximum: u64,
+) -> Result<(), InstallError> {
+    let current = read_optional_regular(root, relative, maximum)?;
+    let known = match &current {
+        None => entry.installed_digest.is_none(),
+        Some(bytes) => {
+            let digest = Some(sha256_digest(bytes));
+            let permissions = Some(file_permissions(root, relative)?);
+            (digest == entry.digest && permissions == prior_permissions)
+                || (entry.installed_digest.is_some()
+                    && digest == entry.installed_digest
+                    && permissions == installed_permissions)
+        }
+    };
+    if !known {
+        return Err(InstallError::Conflict(format!(
+            "recovery preserved a foreign destination beside an empty retained claim: {}",
+            relative.display()
+        )));
+    }
+    drop(claim);
+    parent
+        .remove_dir(claim_name)
+        .map_err(|error| retained_claim_error(relative, "clean empty retained claim", error))
 }
 
 fn validate_retained_object(
@@ -13938,6 +13992,106 @@ mod tests {
             read_optional_regular(&root, &recovery_locator(relative), MAX_USER_FILE_BYTES)
                 .expect("claim read")
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn recovery_removes_an_empty_claim_left_by_an_interrupted_replacement() {
+        // OV170-089: a process killed after creating the claim directory (prior bytes still
+        // in place), after cleaning `claimed.bin` (installed bytes in place), or after a
+        // finished deletion leaves an empty claim. The caller restores from the backup copy.
+        let relative = Path::new(".gemini/config/plugins/aigent-hive/plugin.json");
+        let permissions = installed_file_permissions(false);
+        let prior = b"prior owned bytes\n".as_slice();
+        let installed = b"installed bytes\n".as_slice();
+        for (label, destination, installed_digest) in [
+            ("before the prior file moved", Some(prior), Some(installed)),
+            (
+                "after the replacement finished",
+                Some(installed),
+                Some(installed),
+            ),
+            ("after the deletion finished", None, None),
+        ] {
+            let temporary = tempdir().expect("tempdir");
+            let root = open_user_root(temporary.path()).expect("root capability");
+            create_new_exclusive(&root, relative, prior, permissions).expect("seed prior");
+            let (parent, file) = capability_parent(&root, relative, false)
+                .expect("parent")
+                .expect("existing parent");
+            match destination {
+                Some(bytes) if bytes != prior => {
+                    write_atomic_with_permissions(
+                        &root,
+                        relative,
+                        bytes,
+                        permissions,
+                        Some(prior),
+                        Some(permissions),
+                    )
+                    .expect("installed bytes");
+                }
+                Some(_) => {}
+                None => parent.remove_file(&file).expect("finished deletion"),
+            }
+            parent
+                .create_dir(claim_name(relative))
+                .expect("empty claim");
+            let entry = UserBackupEntry {
+                path: portable(relative),
+                existed: true,
+                digest: Some(sha256_digest(prior)),
+                installed_digest: installed_digest.map(sha256_digest),
+                installed_executable: installed_digest.map(|_| permissions.executable),
+                installed_unix_mode: installed_digest.and(permissions.unix_mode),
+                executable: permissions.executable,
+                unix_mode: permissions.unix_mode,
+            };
+            reconcile_retained_claim(&root, relative, &entry)
+                .unwrap_or_else(|error| panic!("{label}: {}", error.message()));
+            assert!(
+                parent.symlink_metadata(claim_name(relative)).is_err(),
+                "{label}: empty claim removed"
+            );
+            assert_eq!(
+                read_optional_regular(&root, relative, MAX_USER_FILE_BYTES).expect("read"),
+                destination.map(<[u8]>::to_vec),
+                "{label}: destination untouched"
+            );
+        }
+    }
+
+    #[test]
+    fn recovery_keeps_an_empty_claim_beside_a_foreign_destination() {
+        let temporary = tempdir().expect("tempdir");
+        let root = open_user_root(temporary.path()).expect("root capability");
+        let relative = Path::new(".gemini/config/plugins/aigent-hive/plugin.json");
+        let permissions = installed_file_permissions(false);
+        create_new_exclusive(&root, relative, b"someone else's bytes\n", permissions)
+            .expect("seed foreign");
+        let (parent, _) = capability_parent(&root, relative, false)
+            .expect("parent")
+            .expect("existing parent");
+        parent
+            .create_dir(claim_name(relative))
+            .expect("empty claim");
+        let entry = UserBackupEntry {
+            path: portable(relative),
+            existed: true,
+            digest: Some(sha256_digest(b"prior owned bytes\n")),
+            installed_digest: Some(sha256_digest(b"installed bytes\n")),
+            installed_executable: Some(permissions.executable),
+            installed_unix_mode: permissions.unix_mode,
+            executable: permissions.executable,
+            unix_mode: permissions.unix_mode,
+        };
+        let error = reconcile_retained_claim(&root, relative, &entry)
+            .expect_err("a foreign destination stays a conflict");
+        assert!(matches!(error, InstallError::Conflict(_)));
+        assert!(parent.symlink_metadata(claim_name(relative)).is_ok());
+        assert_eq!(
+            fs::read(temporary.path().join(relative)).expect("foreign bytes preserved"),
+            b"someone else's bytes\n"
         );
     }
 
