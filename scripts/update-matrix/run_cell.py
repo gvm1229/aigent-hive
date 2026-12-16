@@ -306,6 +306,9 @@ class Cell:
                 record["update_attempts"] = 2
                 code, *_ = self.invoke(record, command, env, work)
             blocked = matrix.expected_old_update_block(self.args.version, run.state)
+            if blocked is None:
+                blocked = matrix.old_updater_refused_own_leftovers(run.state, code,
+                                                                   self.old_program_kept(run, ctx))
             if code != 0 and blocked:
                 record["blocked_by_design"] = blocked
                 damaged = [str(p) for p, data in ctx["sentinels"].items() if not p.is_file() or p.read_bytes() != data]
@@ -368,6 +371,18 @@ class Cell:
             record["agent_steps"] = receipt["steps"]
             return receipt["exit_code"]
         raise ValueError(run.path)
+
+    def old_program_kept(self, run, ctx) -> bool:
+        """The old release is still the installed program: no candidate bytes replaced it."""
+        if run.install == "npm":
+            manifest = self.npm_root(ctx["prefix"]) / "aigent-hive/package.json"
+            if not manifest.is_file() or json.loads(manifest.read_text(encoding="utf-8")).get("version") != self.args.version:
+                return False
+        native = ctx["native"]
+        if run.install == "npm":
+            native = (self.npm_root(ctx["prefix"]) / "aigent-hive/node_modules/@aigent-hive" / self.platform_package
+                      / "bin" / self.executable)
+        return native.is_file() and sha(native) != self.candidate["binary_sha256"]
 
     def candidate_installed(self, run, ctx) -> bool:
         if run.install != "npm":
