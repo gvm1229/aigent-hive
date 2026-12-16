@@ -14,6 +14,7 @@ because a remember without a scope records nothing since cross-project PR-B.
 
 from __future__ import annotations
 
+import json
 import re
 import tomllib
 from pathlib import Path
@@ -59,9 +60,17 @@ def project_violations(project: Path, legacy: list[str] | None = None) -> list[s
     return found
 
 
-def user_violations(user_root: Path, product_version: str) -> list[str]:
+def release(version: str) -> tuple[int, ...]:
+    """`MAJOR.MINOR.PATCH` of a version, without a package suffix such as `-test.19`."""
+    return tuple(int(part) for part in version.split("-", 1)[0].split("+", 1)[0].split("."))
+
+
+def user_violations(user_root: Path, product_version: str, from_version: str | None = None) -> list[str]:
+    """A start from the same product (a numbered test build of it) has nothing to migrate, and
+    Hive writes the first-run marker only after it migrated an older release (OV170-116)."""
     found = [f"old user file remains: {p}" for p in LEGACY_USER_PATHS if (user_root / p).exists()]
-    if not (user_root / migration_marker(product_version)).is_file():
+    migrates = from_version is None or release(from_version) < release(product_version)
+    if migrates and not (user_root / migration_marker(product_version)).is_file():
         found.append(f"missing first-run migration marker: {migration_marker(product_version)}")
     return found + catalog_violations(user_root) + remember_scope_violations(user_root)
 
@@ -71,10 +80,30 @@ def unscoped_remember_commands(text: str) -> list[str]:
     return [command for command in REMEMBER.findall(text) if "--scope" not in command and "--batch" not in command]
 
 
+GUIDANCE_HOST = {".claude/CLAUDE.md": "claude", ".codex/AGENTS.md": "codex",
+                  ".codex/AGENTS.override.md": "codex", ".gemini/GEMINI.md": "antigravity"}
+PENDING_HOST_REFRESH = ".hive/install/pending-host-refresh.json"
+
+
+def pending_refresh_hosts(user_root: Path) -> set[str]:
+    """Hosts whose refresh Hive put off because the host program was missing or locked.
+
+    Their guidance and plugin copy stay at the earlier release until the next command refreshes
+    them (upgrade-contract), so they are not yet expected to carry the new text (OV170-116)."""
+    path = user_root / PENDING_HOST_REFRESH
+    if not path.is_file():
+        return set()
+    hosts = json.loads(path.read_text(encoding="utf-8")).get("hosts")
+    return set(hosts) if isinstance(hosts, dict) else set()
+
+
 def remember_scope_violations(user_root: Path) -> list[str]:
     """Managed guidance blocks and installed knowledge Skills that still run remember unscoped."""
     found = []
+    pending = pending_refresh_hosts(user_root)
     for relative in GUIDANCE:
+        if GUIDANCE_HOST[relative] in pending:
+            continue
         path = user_root / relative
         if not path.is_file():
             continue
@@ -83,6 +112,8 @@ def remember_scope_violations(user_root: Path) -> list[str]:
     marketplaces = user_root / ".hive/marketplaces"
     for name in KNOWLEDGE_SKILLS:
         for skill in sorted(marketplaces.glob(f"*/plugins/aigent-hive/skills/{name}/SKILL.md")):
+            if skill.relative_to(marketplaces).parts[0] in pending:
+                continue
             relative = skill.relative_to(user_root).as_posix()
             text = skill.read_text(encoding="utf-8", errors="replace")
             found += [f"{relative}: remember without --scope: {command}" for command in unscoped_remember_commands(text)]
@@ -131,9 +162,9 @@ def registered_projects(user_root: Path) -> list[Path]:
     return [Path(entry["root"]) for entry in document.get("projects", []) if isinstance(entry, dict) and entry.get("root")]
 
 
-def violations(user_root: Path, product_version: str) -> dict[str, list[str]]:
+def violations(user_root: Path, product_version: str, from_version: str | None = None) -> dict[str, list[str]]:
     """Every old-structure finding for the user root and each registered project."""
-    result = {"user-root": user_violations(user_root, product_version)}
+    result = {"user-root": user_violations(user_root, product_version, from_version)}
     legacy = stored_paths()
     for project in registered_projects(user_root):
         result[str(project)] = project_violations(project, legacy) if project.is_dir() else ["registered project folder is missing"]

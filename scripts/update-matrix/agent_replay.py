@@ -76,8 +76,18 @@ def channelize(command: str, tag: str, channel_args: list[str]) -> list[str]:
     so the package spec takes the tag and the update gets `--channel test`."""
     words = shlex.split(command)
     words = [re.sub(r"^aigent-hive@[A-Za-z0-9.\-]+$", f"aigent-hive@{tag}", w) for w in words]
-    if "update" in words and channel_args and channel_args[0] not in words:
-        words += channel_args
+    if "update" not in words:
+        return words
+    # Add only the options the command lacks: a README rescue line already carries --confirm,
+    # and Hive refuses a repeated option (OV170-116).
+    index = 0
+    while index < len(channel_args):
+        flag = channel_args[index]
+        takes_value = index + 1 < len(channel_args) and not channel_args[index + 1].startswith("-")
+        group = channel_args[index:index + (2 if takes_value else 1)]
+        if flag not in words:
+            words += group
+        index += len(group)
     return words
 
 
