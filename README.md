@@ -148,7 +148,7 @@ Hive works with Gemini Antigravity in a narrower way than with Codex and Claude 
   or the Antigravity app yourself, just like the other apps, and Hive reads the usage numbers that
   Antigravity sends on its own.
 - **What Hive never does with Antigravity:** start it or steer it by itself. That means no handing
-  it a task as a worker, no using it to review or judge another app's work, no overnight loops,
+  it a task as a worker, no using it to review or judge another app's work, no autonomous loops,
   and no automatic restarts. Codex and Claude Code can do these jobs because their own official
   command-line and hook features allow it.
 - **Why:** Google's [Antigravity FAQ](https://antigravity.google/docs/faq/) says that using third-party software to access

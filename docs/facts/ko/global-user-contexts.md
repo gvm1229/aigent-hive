@@ -9,7 +9,7 @@ summary: "Global setup의 복수 사용자 맥락: 배경 정보 전용, 한국�
 tags: [bootstrap, communication, onboarding]
 aliases: ["사용자 맥락", "사용자 프로필"]
 sources:
-  - "repo:README.md#sha256:620d2d40edfc05bc411108ac3182257f8857c1be44c32ce9f741a070555258fd"
+  - "repo:README.md#sha256:3b4607859ec955b323fea98e78f914f85f86db2408edee80aade5c5761935801"
   - "repo:crates/hive-cli/src/user_setup.rs#sha256:3be5cb1bae0de967fc773cc675b4a16b637f7bbbc5a34521471b76ae1577ee78"
   - "repo:harness/skills/user-setup/SKILL.md#sha256:103d9b59477008c24eae0583f38c45aec09f902dd4345235822ecf92db5a7166"
   - "repo:harness/user-setup/catalog.yml#sha256:d72b7ef45b95e9ec168d058910c9849ebf27c505727e6288941baf8410995ec9"

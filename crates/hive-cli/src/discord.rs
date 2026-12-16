@@ -41,7 +41,7 @@ the HIVE_DISCORD_BOT_TOKEN environment variable, which you set yourself; Hive ne
 asks for a variable name. Channel IDs are plain IDs, not secrets.
 
 Message categories: usage-guard (halt notices, missing-measurement warnings,
-usage-monitor alerts), loop (overnight-loop status), decision (questions answered
+usage-monitor alerts), loop (autonomous-loop status), decision (questions answered
 by an emoji reaction) and mediation (hive msg notices). Each category goes to the
 channel you chose for it in setup, otherwise to the default channel. A loop whose
 scorecard sets decision_channel.channel_id sends its decisions there.
@@ -123,6 +123,19 @@ pub(crate) struct UsageObservationWarning<'a> {
     pub(crate) cause: &'a str,
     pub(crate) capture_reason: Option<&'a str>,
     pub(crate) interface_language: &'a str,
+}
+
+/// `YYYY-MM-DD HH:MM:SS UTC`, the plain text next to a Discord `<t:N:F>` timestamp.
+pub(crate) fn utc_time(at: u64) -> String {
+    let days = i64::try_from(at / 86_400).unwrap_or(0);
+    let rest = at % 86_400;
+    format!(
+        "{} {:02}:{:02}:{:02} UTC",
+        hive_core::workspace::civil_date(days),
+        rest / 3600,
+        rest % 3600 / 60,
+        rest % 60
+    )
 }
 
 /// Localized label of one usage window value.

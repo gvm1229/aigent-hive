@@ -8,6 +8,13 @@
 4. Release: clean-clone CI, all supported OS/architectures, hostile/security tests, install/update
    recovery, signing, provenance and publication qualification.
 
+## Conclusions
+
+- Before you report a capability as impossible, unknown or unsupported, check host tools (deferred
+  ones via ToolSearch), CLI `--help`, hook and status-line fields and official docs. Record each
+  avenue (place, method, date, result). Without this list the conclusion is invalid; an unchecked
+  avenue makes it "unverified". Reason: an unchecked "none" hides real sources.
+
 ## Test Artifact Lifecycle
 
 - For local/CI tests producing `tests/work/` or `target/`, use
