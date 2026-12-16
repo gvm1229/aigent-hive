@@ -637,7 +637,7 @@ fn normalize(
 ///
 /// - Field absent (older app-server): no signal; recovery stays inferred (`recovery_source: inferred`).
 /// - `null`: every window is `unknown`; recovery is never detected.
-/// - `false`, or any `rateLimitReachedType`: the account is blocked. Windows already at 0% are the
+/// - `false`, any `rateLimitReachedType`, or `spendControlReached` true: the account is blocked. Windows already at 0% are the
 ///   blocked ones; when none is at 0%, every window is treated as blocked and reported at 0%.
 /// - `true` with blocking evidence (a reached type or a window at 0%): contradiction, the
 ///   blocking side wins and the contradiction is recorded.
@@ -657,8 +657,9 @@ fn apply_recovery_signals(
         Some(Value::String(value)) if !value.trim().is_empty() => Some(value.clone()),
         Some(_) => return Err(SensorError::Malformed),
     };
+    let spend_reached = spend_control_reached(selected.get("spendControlReached"))?;
     let exhausted = windows.iter().any(|window| window.remaining_percent <= 0.0);
-    let blocked = ordinary == Some(Some(false)) || reached_type.is_some();
+    let blocked = ordinary == Some(Some(false)) || reached_type.is_some() || spend_reached;
     let mut blocked_windows = Vec::new();
     if blocked || (ordinary == Some(Some(true)) && exhausted) {
         for window in windows.iter_mut() {
@@ -682,6 +683,7 @@ fn apply_recovery_signals(
     }
     let contradiction = match ordinary {
         Some(true) if reached_type.is_some() => Some("allowed-but-limit-reached"),
+        Some(true) if spend_reached => Some("allowed-but-spend-control-reached"),
         Some(true) if exhausted => Some("allowed-but-exhausted"),
         Some(false) if !exhausted => Some("blocked-with-remaining-quota"),
         _ => None,
@@ -689,6 +691,7 @@ fn apply_recovery_signals(
     Ok(Some(RecoveryReport {
         ordinary_usage_allowed: ordinary,
         rate_limit_reached_type: reached_type,
+        spend_control_reached: spend_reached,
         blocked_windows,
         contradiction,
     }))
@@ -719,11 +722,123 @@ fn normalize_limit_windows(
             _ => return Err(SensorError::WrongWindows),
         }
     }
-    let windows = session.into_iter().chain(weekly).collect::<Vec<_>>();
+    let spend = normalize_spend_limit(
+        selected.get("individualLimit"),
+        spend_control_reached(selected.get("spendControlReached"))?,
+        now,
+    )?;
+    let windows = session
+        .into_iter()
+        .chain(weekly)
+        .chain(spend)
+        .collect::<Vec<_>>();
     if windows.is_empty() {
-        return Err(SensorError::WrongWindows);
+        // An uncapped spend limit and no other limit: there is nothing to measure, as for a
+        // relay's `not_applicable` answer. That is not a window-shape error.
+        let uncapped = selected
+            .get("individualLimit")
+            .and_then(|limit| limit.get("limit"))
+            .and_then(Value::as_str)
+            == Some("unlimited");
+        return Err(if uncapped {
+            SensorError::Unsupported
+        } else {
+            SensorError::WrongWindows
+        });
     }
     Ok(windows)
+}
+
+/// Quota pool of the Codex spend-limit window (gateway and workspace accounts).
+pub(crate) const SPEND_LIMIT_POOL: &str = "spend-limit";
+
+/// Codex `RateLimitSnapshot.individualLimit` (schema `SpendControlLimitSnapshot`, codex-cli 0.178.0
+/// `codex app-server generate-json-schema`, generated 2026-12-16).
+///
+/// - null or absent: no spend limit, no window.
+/// - `limit` `"unlimited"`: the schema says `remainingPercent` is 100 for compatibility and must be
+///   ignored, so no ratio window is produced, unless `spendControlReached` is true.
+/// - Any other `limit` must be a non-negative decimal amount. The window is a provider-defined
+///   window in its own quota pool, so it never conflicts with the 5-hour or weekly windows.
+///   `remainingPercent` below 0 is an overrun (0% left); above 100 is malformed.
+/// - `reached` (`spendControlReached` true) is a stop signal: the window is reported at 0%, its
+///   reset time stays the resume target.
+fn normalize_spend_limit(
+    value: Option<&Value>,
+    reached: bool,
+    now: u64,
+) -> Result<Option<NormalizedWindow>, SensorError> {
+    let Some(value) = value.filter(|value| !value.is_null()) else {
+        return Ok(None);
+    };
+    let object = value.as_object().ok_or(SensorError::Malformed)?;
+    let limit = object
+        .get("limit")
+        .and_then(Value::as_str)
+        .ok_or(SensorError::Malformed)?;
+    let used = object
+        .get("used")
+        .and_then(Value::as_str)
+        .ok_or(SensorError::Malformed)?;
+    if !is_decimal_amount(used) {
+        return Err(SensorError::Malformed);
+    }
+    match object.get("unit") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(unit)) if matches!(unit.as_str(), "credit" | "usd") => {}
+        Some(_) => return Err(SensorError::Malformed),
+    }
+    let remaining = object
+        .get("remainingPercent")
+        .and_then(Value::as_i64)
+        .ok_or(SensorError::Malformed)?;
+    let resets_at = object
+        .get("resetsAt")
+        .and_then(Value::as_u64)
+        .ok_or(SensorError::Malformed)?;
+    let unlimited = limit == "unlimited";
+    if unlimited && !reached {
+        return Ok(None);
+    }
+    if !unlimited && (!is_decimal_amount(limit) || remaining > 100) {
+        return Err(SensorError::Malformed);
+    }
+    if resets_at <= now {
+        return Err(SensorError::Stale);
+    }
+    let remaining_percent = if reached {
+        0.0
+    } else {
+        // `remaining` is in 0..=100 here, exact in f64.
+        f64::from(u8::try_from(remaining.max(0)).map_err(|_| SensorError::Malformed)?)
+    };
+    Ok(Some(NormalizedWindow {
+        name: "provider",
+        quota_pool: Some(SPEND_LIMIT_POOL),
+        window_minutes: None,
+        remaining_percent,
+        resets_at,
+        recovery_signal: None,
+    }))
+}
+
+/// A plain non-negative decimal such as `25`, `25.00` or `0.5`.
+fn is_decimal_amount(value: &str) -> bool {
+    let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
+    !whole.is_empty()
+        && whole.bytes().all(|byte| byte.is_ascii_digit())
+        && fraction.bytes().all(|byte| byte.is_ascii_digit())
+        && (!value.contains('.') || !fraction.is_empty())
+}
+
+/// Codex `RateLimitSnapshot.spendControlReached`. The schema says null is unavailable, not a
+/// recovery, so only `true` is a signal; `true` is a stop signal.
+fn spend_control_reached(value: Option<&Value>) -> Result<bool, SensorError> {
+    match value {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(value)) => Ok(*value),
+        Some(_) => Err(SensorError::Malformed),
+    }
 }
 
 fn normalize_window(value: &Value, now: u64) -> Result<NormalizedWindow, SensorError> {
@@ -1032,6 +1147,197 @@ mod tests {
             .windows
             .iter()
             .all(|window| window.remaining_percent == 0.0));
+    }
+
+    /// A gateway-style limit (schema `SpendControlLimitSnapshot`, codex-cli 0.178.0). `windows`
+    /// adds the 5-hour and weekly windows; gateway accounts may report neither.
+    fn spend_response(
+        windows: bool,
+        individual: &serde_json::Value,
+        reached: &serde_json::Value,
+        ordinary: Option<serde_json::Value>,
+    ) -> serde_json::Value {
+        let mut response = signal_response(10.0, 20.0, ordinary, &json!(null));
+        for key in ["rateLimits", "/rateLimitsByLimitId/codex"] {
+            let limit = if key == "rateLimits" {
+                &mut response["rateLimits"]
+            } else {
+                response.pointer_mut(key).expect("codex limit")
+            };
+            if !windows {
+                limit["primary"] = json!(null);
+                limit["secondary"] = json!(null);
+            }
+            limit["individualLimit"] = individual.clone();
+            limit["spendControlReached"] = reached.clone();
+        }
+        response
+    }
+
+    fn individual(limit: &str, remaining: i64) -> serde_json::Value {
+        json!({"limit": limit, "used": "12.50", "remainingPercent": remaining,
+            "resetsAt": 5_000, "unit": "usd"})
+    }
+
+    fn core_decision(
+        snapshot: &crate::usage::NormalizedSnapshot,
+    ) -> hive_core::usage_guard::UsageDecision {
+        let policy = hive_core::usage_guard::UsagePolicy::new(
+            snapshot.sensor_id.clone(),
+            snapshot.sensor_version.clone(),
+            snapshot.provider.clone(),
+            snapshot.account_digest.clone(),
+        );
+        hive_core::usage_guard::evaluate_usage(&policy, &snapshot.core_snapshots(), &[], 1_000)
+    }
+
+    fn read_spend(
+        response: &serde_json::Value,
+    ) -> Result<crate::usage::NormalizedSnapshot, SensorError> {
+        normalize(&signal_account(), response, "0.178.0", None, 1_000)
+    }
+
+    // Plan test 74 (1/4): a capped `individualLimit` becomes its own provider window.
+    #[test]
+    fn seventy_four_capped_spend_limit_is_its_own_window() {
+        use hive_core::usage_guard::{UsageDecision, UsageWindow};
+        // Next to the cadence windows.
+        let capped = read_spend(&spend_response(
+            true,
+            &individual("50.00", 75),
+            &json!(false),
+            None,
+        ))
+        .expect("capped spend limit normalizes");
+        assert_eq!(capped.windows.len(), 3);
+        let spend = &capped.windows[2];
+        assert_eq!(
+            (spend.name, spend.quota_pool, spend.window_minutes),
+            ("provider", Some(super::SPEND_LIMIT_POOL), None)
+        );
+        assert!((spend.remaining_percent - 75.0).abs() < f64::EPSILON);
+        assert_eq!(spend.resets_at, 5_000);
+        assert!(matches!(core_decision(&capped), UsageDecision::Allow(_)));
+
+        // Gateway shape: only the spend limit. No WrongWindows; a low ratio blocks.
+        let gateway = read_spend(&spend_response(
+            false,
+            &individual("50", 5),
+            &json!(null),
+            None,
+        ))
+        .expect("gateway spend-only shape normalizes");
+        assert_eq!(gateway.windows.len(), 1);
+        assert!(matches!(
+            core_decision(&gateway),
+            UsageDecision::Block(block) if block.window == UsageWindow::Provider
+        ));
+        // Overrun (negative remaining) is exhaustion.
+        let overrun = read_spend(&spend_response(
+            false,
+            &individual("50", -3),
+            &json!(null),
+            None,
+        ))
+        .expect("overrun spend limit normalizes");
+        assert_eq!(
+            overrun.windows[0].remaining_percent.to_bits(),
+            0.0_f64.to_bits()
+        );
+    }
+
+    // Plan test 74 (2/4): `unlimited` ignores the compatibility ratio.
+    #[test]
+    fn seventy_four_unlimited_spend_limit_ignores_the_ratio() {
+        let unlimited = read_spend(&spend_response(
+            true,
+            &individual("unlimited", 100),
+            &json!(false),
+            None,
+        ))
+        .expect("unlimited spend limit normalizes");
+        assert_eq!(unlimited.windows.len(), 2);
+        assert!(unlimited
+            .windows
+            .iter()
+            .all(|window| window.quota_pool.is_none()));
+        // Unlimited and nothing else: no measurement target, not a window-shape error.
+        assert_eq!(
+            read_spend(&spend_response(
+                false,
+                &individual("unlimited", 100),
+                &json!(null),
+                None
+            ))
+            .unwrap_err(),
+            SensorError::Unsupported
+        );
+    }
+
+    // Plan test 74 (3/4): `spendControlReached` true is a stop signal, even with ratio left or an
+    // uncapped limit.
+    #[test]
+    fn seventy_four_spend_control_reached_stops() {
+        use hive_core::usage_guard::{UsageDecision, UsageWindow};
+        for limit in [individual("50", 60), individual("unlimited", 100)] {
+            let stopped = read_spend(&spend_response(
+                true,
+                &limit,
+                &json!(true),
+                Some(json!(true)),
+            ))
+            .expect("reached spend control normalizes");
+            let spend = stopped.windows.last().expect("spend window");
+            assert_eq!(spend.quota_pool, Some(super::SPEND_LIMIT_POOL));
+            assert_eq!(spend.remaining_percent.to_bits(), 0.0_f64.to_bits());
+            assert_eq!(spend.recovery_signal, Some(RecoverySignal::Blocked));
+            assert_eq!(spend.resets_at, 5_000);
+            let report = stopped.recovery.as_ref().expect("official report");
+            assert!(report.spend_control_reached);
+            assert_eq!(report.blocked_windows, ["provider"]);
+            assert_eq!(
+                report.contradiction,
+                Some("allowed-but-spend-control-reached")
+            );
+            // The cadence windows keep their quota and stay allowed.
+            assert!((stopped.windows[0].remaining_percent - 90.0).abs() < f64::EPSILON);
+            assert!(matches!(
+                core_decision(&stopped),
+                UsageDecision::Block(block) if block.window == UsageWindow::Provider
+            ));
+        }
+        // Reached without any individual limit: every window is blocked.
+        let bare = read_spend(&spend_response(true, &json!(null), &json!(true), None))
+            .expect("reached without a limit normalizes");
+        assert!(bare
+            .windows
+            .iter()
+            .all(|window| window.remaining_percent == 0.0));
+    }
+
+    // Plan test 74 (4/4): wrong spend-limit shapes fail closed.
+    #[test]
+    fn seventy_four_wrong_spend_limit_shapes_fail_closed() {
+        for (limit, reached) in [
+            (individual("fifty", 50), json!(null)),
+            (individual("50", 101), json!(null)),
+            (
+                json!({"limit": "50", "remainingPercent": 50, "resetsAt": 5_000}),
+                json!(null),
+            ),
+            (individual("50", 50), json!("yes")),
+        ] {
+            assert_eq!(
+                read_spend(&spend_response(true, &limit, &reached, None)).unwrap_err(),
+                SensorError::Malformed
+            );
+        }
+        let mut stale = individual("50", 50);
+        stale["resetsAt"] = json!(900);
+        assert_eq!(
+            read_spend(&spend_response(true, &stale, &json!(null), None)).unwrap_err(),
+            SensorError::Stale
+        );
     }
 
     #[test]
