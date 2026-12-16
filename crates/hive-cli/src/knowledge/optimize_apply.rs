@@ -25,6 +25,8 @@ use std::fs;
 
 const RESTORE_RELATIVE: &str = ".hive/backups/knowledge-optimize";
 /// Full copies of the knowledge store made before each commit (plan section 4, decision 3).
+/// New copies go to the backup folder the user chose (OV170-109); only copies in the default
+/// folder are ever pruned, so Hive removes nothing in a folder of the user's choosing.
 const FULL_BACKUP_RELATIVE: &str = hive_core::workspace::BACKUP_DIR;
 const DRAFT_RELATIVE: &str = ".hive/state/knowledge-optimize/drafts";
 // A record costs about 2 KB per claim; this keeps it under the 4 MiB reader bound.
@@ -273,15 +275,22 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(usize, u64), WikiError> {
     Ok((files, bytes))
 }
 
-/// Copy the whole knowledge store to `<user-root>/hive-backups/` and verify the copy by file
-/// count and bytes before anything is changed (plan section 4, decision 3).
+/// Copy the whole knowledge store to the backup folder (`<user-root>/hive-backups/` unless the
+/// user chose another) and verify the copy by file count and bytes before anything is changed
+/// (plan section 4, decision 3).
 fn full_backup(user_root: &Path, operation_id: &str) -> Result<String, WikiError> {
     let source = user_root.join(".hive/knowledge");
-    let relative = format!(
-        "{FULL_BACKUP_RELATIVE}/{}-knowledge-optimize-{operation_id}",
+    let location =
+        crate::user_install::backup::location::load_path(user_root).map_err(WikiError::Io)?;
+    let name = format!(
+        "{}-knowledge-optimize-{operation_id}",
         super::lifetime::today()
     );
-    let target = user_root.join(&relative);
+    let relative = location.entry_text(&name);
+    let target = location
+        .prepare(user_root)
+        .map_err(WikiError::Io)?
+        .join(&name);
     if target.exists() {
         return Ok(relative);
     }

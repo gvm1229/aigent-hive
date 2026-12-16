@@ -39,15 +39,15 @@
 | 단계 7 검토 수정 | 9 | 0 | 100.0% |
 | 세션 작업 폴더 | 5 | 1 | 83.3% |
 | 정식판 전 수정 | 22 | 3 | 88.0% |
-| 갱신 실패 안내·계획 밖 작업 등록 | 7 | 1 | 87.5% |
+| 갱신 실패 안내·계획 밖 작업 등록 | 8 | 1 | 88.9% |
 | 전역 지식 오염 방지·고정 규칙 전달 | 3 | 0 | 100.0% |
-| 백업 폴더 위치 지정 | 0 | 1 | 0.0% |
+| 백업 폴더 위치 지정 | 1 | 0 | 100.0% |
 | 자율 루프 자동 재개와 이름 변경 | 2 | 0 | 100.0% |
 | orchestrator 소스 Skill과 지침 | 0 | 4 | 0.0% |
-| orchestrator 제품 Skill·자율 루프·출시 자격 | 0 | 12 | 0.0% |
+| orchestrator 제품 Skill·자율 루프·출시 자격 | 0 | 14 | 0.0% |
 | 서명된 모델 표 | 0 | 3 | 0.0% |
 | 사용량 보호 auto 방식 | 0 | 18 | 0.0% |
-| **현재 범위 합계** | **100** | **53** | **65.4%** |
+| **현재 범위 합계** | **102** | **54** | **65.4%** |
 <!-- HIVE:PLAN-STATE:END -->
 
 ## Active fragments
@@ -62,7 +62,7 @@
 | [0.17.0-review-fixes.md](active/0.17.0-review-fixes.md) | `OV170-037–045` | 단계 7 검토 수정 |
 | [0.17.0-home-workspace.md](active/0.17.0-home-workspace.md) | `OV170-046–051` | 세션 작업 폴더 |
 | [0.17.0-prerelease-fixes.md](active/0.17.0-prerelease-fixes.md) | `OV170-078–102` | 정식판 전 수정 |
-| [0.17.0-update-help.md](active/0.17.0-update-help.md) | `OV170-103–105`, `OV170-110`, `OV170-113–115`, `OV170-117` | 갱신 실패 안내·계획 밖 작업 등록 |
+| [0.17.0-update-help.md](active/0.17.0-update-help.md) | `OV170-103–105`, `OV170-110`, `OV170-113–117` | 갱신 실패 안내·계획 밖 작업 등록 |
 | [0.17.0-rule-scope.md](active/0.17.0-rule-scope.md) | `OV170-106–108` | 전역 지식 오염 방지·고정 규칙 전달 |
 | [0.17.0-backup-location.md](active/0.17.0-backup-location.md) | `OV170-109` | 백업 폴더 위치 지정 |
 | [0.17.0-loop-resume-rename.md](active/0.17.0-loop-resume-rename.md) | `OV170-111–112` | 자율 루프 자동 재개와 이름 변경 |

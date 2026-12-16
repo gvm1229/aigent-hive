@@ -377,8 +377,20 @@ fn preview(arguments: &UserUninstallArguments, executable: &Path) -> Result<Prev
         host_settings,
         core,
         native,
-        preserved: PRESERVED.iter().map(|s| (*s).to_owned()).collect(),
+        preserved: preserved(&arguments.user_root),
     })
+}
+
+/// What removal keeps. A backup folder the user chose (OV170-109) is named too; removal never
+/// enters it, wherever it is.
+fn preserved(user_root: &Path) -> Vec<String> {
+    let mut kept: Vec<String> = PRESERVED.iter().map(|s| (*s).to_owned()).collect();
+    if let Ok(location @ super::backup::BackupLocation::Custom(_)) =
+        super::backup::location::load_path(user_root)
+    {
+        kept.push(location.label());
+    }
+    kept
 }
 
 fn digest(preview: &Preview) -> Result<String, InstallError> {
@@ -464,7 +476,7 @@ fn describe(plan: &Preview, ko: bool, writer: &mut impl Write) -> Result<(), Ins
         writer,
         "{} {}",
         if ko { "보존:" } else { "Preserve:" },
-        PRESERVED.join(", ")
+        plan.preserved.join(", ")
     )
     .map_err(|e| InstallError::Internal(e.to_string()))?;
     writeln!(

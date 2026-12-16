@@ -438,7 +438,7 @@ fn execute(arguments: &Arguments) -> Result<ActionResult, Failure> {
         "other_settings_preserved": true,
         "existing_memory_files": "never read or deleted",
         "revert_command": format!("{COMMAND} revert"),
-        "backup_root": "hive-backups",
+        "backup_root": crate::user_install::backup::location::label(&root),
         "reasons": reasons(),
         "before_apply": BEFORE_APPLY,
         "memory_files_to_review": memory_file_count(&root),
