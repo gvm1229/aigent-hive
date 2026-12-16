@@ -271,13 +271,17 @@ class SyncScriptTests(unittest.TestCase):
         body = (self.tmp / "body.md").read_text(encoding="utf-8")
         for new in replace.values():
             self.assertIn(new, body)
-        # Only model and name lines change; every other table line stays byte-identical.
+        # Only model and name lines and the three release fields change; every other line stays.
         old_lines = self.before[0].decode("utf-8").splitlines()
         new_lines = self.table_copy.read_text(encoding="utf-8").splitlines()
         self.assertEqual(len(old_lines), len(new_lines))
         for old_line, new_line in zip(old_lines, new_lines):
             if old_line != new_line:
-                self.assertRegex(old_line, r"^(model|name) = ")
+                self.assertRegex(old_line, r"^(model|name|serial|published|expires) = ")
+        old_table = tomllib.loads(self.before[0].decode("utf-8"))
+        self.assertEqual(new_table["serial"], old_table["serial"] + 1)
+        lifetime = SYNC._date(new_table["expires"], "e") - SYNC._date(new_table["published"], "p")
+        self.assertEqual(lifetime.days, SYNC.TABLE_LIFETIME_DAYS)
 
     def test_html_slugs_do_not_read_as_versions(self) -> None:
         provider = next(p for p, h in self.table["hosts"].items() if SYNC.host_separator(h) == ".")

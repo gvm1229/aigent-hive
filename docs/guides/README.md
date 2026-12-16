@@ -17,6 +17,7 @@
 | [Release·update](release-update.md) | Verification·candidate·publication procedure |
 | [Code signing policy](code-signing-policy.md) | 무료 platform signing 상태·privacy·검증 경계 |
 | [npm Trusted Publisher](npm-trusted-publisher.md) | six npm package OIDC 연결·test·stable publication |
+| [모델 표 서명·게시](model-table-signing.md) | 키 세 종류·Environment·지문 변수·키 유출 복구 순서 |
 | [출시 검증용 빌드](release-verification-builds.md) | Developer test version의 목적·설치·수용 기준 |
 | [공개 HTML 디자인 원칙](public-html-design-principles.md) | Hive 안내 HTML의 브랜드·정보 구조·반응형·명령 정확성 기준 |
 | [업데이트 전후 대화 비교](release-comparison-mockups.md) | 소개 사이트의 버전 전후 대화 장면 작성·정확성 기준 |
