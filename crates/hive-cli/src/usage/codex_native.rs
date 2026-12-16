@@ -1191,16 +1191,18 @@ mod tests {
         hive_core::usage_guard::evaluate_usage(&policy, &snapshot.core_snapshots(), &[], 1_000)
     }
 
-    // Plan test 74: Codex `individualLimit` with a ratio, `unlimited`, and `spendControlReached`.
-    #[test]
-    fn seventy_four_codex_spend_limit_window() {
-        use hive_core::usage_guard::{UsageDecision, UsageWindow};
-        let read = |response: &serde_json::Value| {
-            normalize(&signal_account(), response, "0.178.0", None, 1_000)
-        };
+    fn read_spend(
+        response: &serde_json::Value,
+    ) -> Result<crate::usage::NormalizedSnapshot, SensorError> {
+        normalize(&signal_account(), response, "0.178.0", None, 1_000)
+    }
 
-        // A capped limit becomes its own provider window next to the cadence windows.
-        let capped = read(&spend_response(
+    // Plan test 74 (1/4): a capped `individualLimit` becomes its own provider window.
+    #[test]
+    fn seventy_four_capped_spend_limit_is_its_own_window() {
+        use hive_core::usage_guard::{UsageDecision, UsageWindow};
+        // Next to the cadence windows.
+        let capped = read_spend(&spend_response(
             true,
             &individual("50.00", 75),
             &json!(false),
@@ -1218,7 +1220,7 @@ mod tests {
         assert!(matches!(core_decision(&capped), UsageDecision::Allow(_)));
 
         // Gateway shape: only the spend limit. No WrongWindows; a low ratio blocks.
-        let gateway = read(&spend_response(
+        let gateway = read_spend(&spend_response(
             false,
             &individual("50", 5),
             &json!(null),
@@ -1231,7 +1233,7 @@ mod tests {
             UsageDecision::Block(block) if block.window == UsageWindow::Provider
         ));
         // Overrun (negative remaining) is exhaustion.
-        let overrun = read(&spend_response(
+        let overrun = read_spend(&spend_response(
             false,
             &individual("50", -3),
             &json!(null),
@@ -1242,9 +1244,12 @@ mod tests {
             overrun.windows[0].remaining_percent.to_bits(),
             0.0_f64.to_bits()
         );
+    }
 
-        // `unlimited`: the compatibility ratio (100) is ignored, no spend window.
-        let unlimited = read(&spend_response(
+    // Plan test 74 (2/4): `unlimited` ignores the compatibility ratio.
+    #[test]
+    fn seventy_four_unlimited_spend_limit_ignores_the_ratio() {
+        let unlimited = read_spend(&spend_response(
             true,
             &individual("unlimited", 100),
             &json!(false),
@@ -1258,7 +1263,7 @@ mod tests {
             .all(|window| window.quota_pool.is_none()));
         // Unlimited and nothing else: no measurement target, not a window-shape error.
         assert_eq!(
-            read(&spend_response(
+            read_spend(&spend_response(
                 false,
                 &individual("unlimited", 100),
                 &json!(null),
@@ -1267,10 +1272,15 @@ mod tests {
             .unwrap_err(),
             SensorError::Unsupported
         );
+    }
 
-        // `spendControlReached` true is a stop signal, even with ratio left or an uncapped limit.
+    // Plan test 74 (3/4): `spendControlReached` true is a stop signal, even with ratio left or an
+    // uncapped limit.
+    #[test]
+    fn seventy_four_spend_control_reached_stops() {
+        use hive_core::usage_guard::{UsageDecision, UsageWindow};
         for limit in [individual("50", 60), individual("unlimited", 100)] {
-            let stopped = read(&spend_response(
+            let stopped = read_spend(&spend_response(
                 true,
                 &limit,
                 &json!(true),
@@ -1297,14 +1307,17 @@ mod tests {
             ));
         }
         // Reached without any individual limit: every window is blocked.
-        let bare = read(&spend_response(true, &json!(null), &json!(true), None))
+        let bare = read_spend(&spend_response(true, &json!(null), &json!(true), None))
             .expect("reached without a limit normalizes");
         assert!(bare
             .windows
             .iter()
             .all(|window| window.remaining_percent == 0.0));
+    }
 
-        // Wrong shapes fail closed.
+    // Plan test 74 (4/4): wrong spend-limit shapes fail closed.
+    #[test]
+    fn seventy_four_wrong_spend_limit_shapes_fail_closed() {
         for (limit, reached) in [
             (individual("fifty", 50), json!(null)),
             (individual("50", 101), json!(null)),
@@ -1315,14 +1328,14 @@ mod tests {
             (individual("50", 50), json!("yes")),
         ] {
             assert_eq!(
-                read(&spend_response(true, &limit, &reached, None)).unwrap_err(),
+                read_spend(&spend_response(true, &limit, &reached, None)).unwrap_err(),
                 SensorError::Malformed
             );
         }
         let mut stale = individual("50", 50);
         stale["resetsAt"] = json!(900);
         assert_eq!(
-            read(&spend_response(true, &stale, &json!(null), None)).unwrap_err(),
+            read_spend(&spend_response(true, &stale, &json!(null), None)).unwrap_err(),
             SensorError::Stale
         );
     }
