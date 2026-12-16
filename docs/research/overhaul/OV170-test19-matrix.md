@@ -100,3 +100,14 @@
   - 위 실패 칸의 "project answer not carried unchanged"·첫 실행 표시 없음은 갱신 실패를 따라온 결과로 보임(따로 확인 안 함)
 - 이 PC 추가 칸(npm test.21, Windows 11, 격리 사용자 폴더, 실제 실행): 0.13.1 대화형 **통과**, 0.11.0 미등록 부모 **통과**. 둘 다 설치된 꾸러미 `0.17.0-test.21`, 위반 없음
 - 증명 범위: 대표 칸 15작업 중 6작업은 실패 없음(Linux 0.13.1·0.16.1·test.20, macOS test.20, Windows 0.13.1·0.16.1), 이 PC 두 칸 통과. 미증명: 위 네 갈래의 원인, 실제 사용자 갱신
+
+## 8. test.21 남은 실패 진단과 수정(OV170-089, 2026-12-16)
+
+행렬 run 49796492238의 실패 13실행을 영수증과 작업 기록으로 진단. 갈래마다 원인·고친 곳·증명 범위.
+
+- **Windows `0.17.0-test.20` 직접 설치(2실행)**: 제품 결함. `install.ps1`의 기존 설치 확인(`Assert-ExistingDirectInstall`)이 옛 `hive.exe --version` 출력을 호출한 쪽 콘솔 문자표(CP437)로 읽는 문제. 시험판 버전 줄의 가운데 점(U+00B7)이 깨져 자기 설치를 "direct installer 소유 아님"으로 거절. 정식판 버전 줄에는 가운데 점이 없어 0.10.1~0.16.1 직접 설치는 통과. test.20 갱신기와 `npx` 구조 경로가 같은 설치기를 부르므로 두 칸 모두 실패. 수정: 그 호출만 UTF-8로 읽고 원래 문자표 복원, 종료 코드 0 아니면 거절(PR #314). 이 PC(Windows 11)의 PowerShell 5.1·7에서 CP437 호출 시험이 고치기 전 실패, 고친 뒤 통과
+- **`host-removed` Linux·macOS 0.10.1·0.11.0(4실행)**: 제품 결함. Linux·macOS의 갱신 다리(bridge)는 0.13.1 계열 부모만 증명하므로 0.10.1·0.11.0 갱신기는 새 프로그램의 `update --scope user --hosts antigravity --apply`를 직접 부르는 구조. 호스트 프로그램(`agy`)이 없으면 이 명령이 종료 4("agy executable is unavailable")로 끝나 옛 갱신기가 실패. WSL Ubuntu 24.04에서 npm test.21로 재현. Windows는 다리가 모든 공개 부모를 증명해 setup 경로(없는 호스트를 보류로 기록)로 끝나서 통과. 수정: 전에 설치한 적 있는 호스트의 프로그램이 없으면 그 호스트는 바꾸지 않고 보류 기록(`pending-host-refresh.json`, Antigravity 옛 사본은 치움)·미확인 보고, 나머지만 갱신. 설치한 적 없는 호스트는 그대로 실패(PR #317)
+- **`crash-leftovers` 중 새 프로그램이 멈춘 4실행(Linux 0.11.0, macOS 0.10.1·0.11.0, Windows 0.11.0)**: 제품 결함. 파일 교체 절차는 claim 폴더를 만든 뒤 기존 파일을 `claimed.bin`으로 옮기고, 끝나면 `claimed.bin`을 지운 뒤 폴더를 지움. 그 사이에서 옛 버전 setup이 강제 종료되면 빈 claim 폴더만 남고, 복구가 `claimed.bin`을 요구해 "retained user installation claim omitted prior bytes"로 종료 5. 수정: 대상 파일이 기록된 이전 바이트·설치 바이트·끝난 삭제(없음) 중 하나일 때만 빈 폴더를 지우고, 이전 바이트는 지문 확인한 백업 사본에서 되돌림. 다른 바이트면 그대로 충돌(PR #317)
+- **`crash-leftovers` 중 옛 갱신기가 멈춘 3실행(Windows 0.10.1, macOS 0.13.1·0.16.1)**: 검사 스크립트 기준 보완. 옛 갱신기 자신이 끊긴 설정 흔적을 보고 새 프로그램을 받기 전에 거절("installed Hive projection is missing", 0.16.1의 "unresolved Forward host transition AntigravityPluginRefreshed cannot be attributed during recovery"). 두 번 시도 뒤에도 옛 프로그램 그대로. 공개된 옛 코드는 고칠 수 없으므로 이미 있는 설계상 막힘(묶음 A, 묶음 D 진행 기록 변조)과 같게 다룸: 사용자 바이트 보존 확인 뒤 구조 명령(`npx -y aigent-hive@<태그> update --confirm`)이 합격 기준 전체를 통과해야 함. 후보가 설치된 뒤의 실패는 그대로 실패(PR #316)
+- **"project answer not carried unchanged"·첫 실행 표시 없음**: 따로 고칠 결함 없음. 11실행 모두 갱신 종료 코드가 0이 아닌 칸에서만 나옴(종료 0 칸에는 없음). 프로젝트 답 이동과 `.done` 표시는 갱신이 성공한 뒤에만 실행되므로 위 실패를 따라온 결과
+- 증명 범위: 이 PC(Windows 11)에서 새 단위 시험·관련 Rust 시험 566개·행렬 스크립트 시험 39개 통과, PowerShell 5.1·7 설치기 시험 실행. 미증명: Linux·macOS 실제 행렬 칸과 옛 부모를 거친 끝까지 실행(다음 시험판 게시 뒤 행렬로 확인), 0.16.1 회복 흔적을 새 프로그램이 구조 명령에서 푸는지
