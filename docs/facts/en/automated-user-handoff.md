@@ -11,7 +11,7 @@ aliases: ["todo handoff", "user-owned steps"]
 sources:
   - "repo:.agents/directives/01-behavior.md#sha256:6c21a24e2876efcb2f27bda85d0d4d314f51d172caf1a3ebd3788d2433714f46"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:c0a0d65b64f3c4f1b5a68f1cadbfb1ce28ac92eaf6e8271e7ede4f3471f9ffea"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:81b80c38eb38bb2353bb691fd5d04a67c4e5479ab895e27c94810cd91b42c220"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:8eef8829dc76e7c7c92e97352d660f65a96ed06557fb41c99ba7708b2f8b5642"
   - "repo:harness/skills/usage-guard/references/control.md#sha256:f417dc32e0e1134e7726a482bd7911c7cfba14d9ee59a2e8cadc1e52816228bf"
   - "repo:harness/template/AGENTS.md.jinja#sha256:fe7f06cc88b566a9ab1ef2919d8ca43830aa963a98208c084c56b5c12f26c864"
 links: [language-consistency, source-development]

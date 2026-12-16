@@ -1584,7 +1584,85 @@ fn execute_command(
         }
         return result;
     }
+    if command.mode == UserMode::Validate {
+        if let Some(result) = validate_around_pending_hosts(operation, command, runner) {
+            return result;
+        }
+    }
     finish_command(operation, command, runner)
+}
+
+/// OV170-117: a host an update skipped (its program missing, or it held its own files open) has
+/// its refresh pending, and for Antigravity its older Hive copy is set aside until the host is
+/// usable again. Checking that host would name the set-aside files as missing. Like
+/// `hive setup --validate`, report it pending and unverified and check the other hosts: an older
+/// updater accepts the update only when this check succeeds.
+fn validate_around_pending_hosts(
+    operation: UserOperation,
+    command: &UserCommandArguments,
+    runner: &impl CommandRunner,
+) -> Option<ActionResult> {
+    let skipped = pending_host::pending(&command.user_root)
+        .into_iter()
+        .filter(|(pending, _)| {
+            command
+                .hosts
+                .iter()
+                .any(|host| host.as_str() == pending.as_str())
+        })
+        .collect::<Vec<_>>();
+    if skipped.is_empty() {
+        return None;
+    }
+    let rest = command
+        .hosts
+        .iter()
+        .copied()
+        .filter(|host| {
+            !skipped
+                .iter()
+                .any(|(pending, _)| pending.as_str() == host.as_str())
+        })
+        .collect::<Vec<_>>();
+    let mut result = if rest.is_empty() {
+        ActionResult {
+            schema_version: 1,
+            action: action_name(operation, command.mode),
+            status: "success",
+            exit_code: 0,
+            code: multi_host_success_code(operation, command.mode),
+            message: "user installation checked".to_owned(),
+            changed_paths: Vec::new(),
+            evidence: Vec::new(),
+            next_action: None,
+            data: Some(json!({
+                "hosts": command.hosts.iter().map(|host| host.as_str()).collect::<Vec<_>>(),
+                "scope": "user",
+                "results": []
+            })),
+        }
+    } else {
+        finish_command(
+            operation,
+            &UserCommandArguments {
+                hosts: rest,
+                mode: command.mode,
+                user_root: command.user_root.clone(),
+            },
+            runner,
+        )
+    };
+    if result.exit_code == 0 {
+        crate::user_setup::mark_unverified_hosts(&mut result, &skipped);
+        if let Some(data) = result.data.as_mut() {
+            data["hosts"] = json!(command
+                .hosts
+                .iter()
+                .map(|host| host.as_str())
+                .collect::<Vec<_>>());
+        }
+    }
+    Some(result)
 }
 
 /// OV170-103: an older Hive updater (a proven or an unproved Hive parent) shows little or none
@@ -6776,10 +6854,52 @@ fn restore_backup_files(
     backup_relative: &Path,
     backup: &UserBackupManifest,
 ) -> Result<Vec<String>, InstallError> {
+    restore_backup_files_under(arguments, backup_relative, backup, Path::new(""))
+}
+
+/// Restores only the backed-up files below `prefix` (all files for an empty prefix). A later
+/// full restore accepts files already put back, because each entry still matches its prior bytes.
+/// Below a non-empty prefix, folders left empty by removing newer files are removed too, so the
+/// tree is the earlier one exactly.
+fn restore_backup_files_under(
+    arguments: &UserArguments,
+    backup_relative: &Path,
+    backup: &UserBackupManifest,
+    prefix: &Path,
+) -> Result<Vec<String>, InstallError> {
+    let changed = restore_backup_entries_under(arguments, backup_relative, backup, prefix)?;
+    if prefix.as_os_str().is_empty() {
+        return Ok(changed);
+    }
+    let mut folders = BTreeSet::new();
+    for entry in backup.entries.iter().filter(|entry| !entry.existed) {
+        let mut folder = Path::new(&entry.path).parent();
+        while let Some(current) = folder.filter(|path| path.starts_with(prefix) && *path != prefix)
+        {
+            folders.insert(current.to_path_buf());
+            folder = current.parent();
+        }
+    }
+    // Deepest first, so a parent is empty once its children are gone.
+    for folder in folders.iter().rev() {
+        remove_owned_empty_dir(&arguments.root_cap, folder)?;
+    }
+    Ok(changed)
+}
+
+fn restore_backup_entries_under(
+    arguments: &UserArguments,
+    backup_relative: &Path,
+    backup: &UserBackupManifest,
+    prefix: &Path,
+) -> Result<Vec<String>, InstallError> {
     let mut changed = Vec::new();
     for entry in backup.entries.iter().rev() {
         let relative = PathBuf::from(&entry.path);
         validate_relative(&relative)?;
+        if !relative.starts_with(prefix) {
+            continue;
+        }
         reconcile_retained_claim(&arguments.root_cap, &relative, entry)?;
         if entry.existed {
             let bytes = read_optional_regular(
@@ -9322,6 +9442,9 @@ mod tests {
         /// `Some(enabled)` answers like Antigravity 1.5: a human `plugin list` and a
         /// `plugin list --json` array with the enabled flag, which `plugin install` keeps.
         listed_1_5_enabled: Mutex<Option<bool>>,
+        /// One `plugin install` leaves a stray file in its stage, so the update fails after
+        /// activation and rolls back.
+        stray_stage_file_on_install: Mutex<bool>,
     }
 
     impl AntigravityRunner {
@@ -9339,6 +9462,7 @@ mod tests {
                 old_version: Mutex::new(false),
                 listed: Mutex::new(("antigravity", vec!["skills", "hooks"])),
                 listed_1_5_enabled: Mutex::new(None),
+                stray_stage_file_on_install: Mutex::new(false),
             }
         }
 
@@ -9485,12 +9609,20 @@ mod tests {
                         stdout: Vec::new(),
                     });
                 }
-                Self::copy_tree(
-                    Path::new(arguments[2]),
-                    &self.root.join(ANTIGRAVITY_STAGE_RELATIVE),
-                );
+                let stage = self.root.join(ANTIGRAVITY_STAGE_RELATIVE);
+                Self::copy_tree(Path::new(arguments[2]), &stage);
+                let mut stray = self.stray_stage_file_on_install.lock().expect("stray");
+                if std::mem::take(&mut *stray) {
+                    fs::write(stage.join("stray.txt"), b"stray\n").expect("stray stage file");
+                }
                 *self.plugin_installed.lock().expect("plugin") = true;
-                *self.listed.lock().expect("listed") = ("antigravity", vec!["skills", "hooks"]);
+                // Like Antigravity, the registration lists hooks only when the source has them.
+                let components = if Path::new(arguments[2]).join("hooks.json").is_file() {
+                    vec!["skills", "hooks"]
+                } else {
+                    vec!["skills"]
+                };
+                *self.listed.lock().expect("listed") = ("antigravity", components);
                 return Ok(successful_output());
             }
             if arguments == ["plugin", "uninstall", "aigent-hive"] {
@@ -9854,6 +9986,66 @@ mod tests {
         assert_eq!(
             result.data.expect("aggregate data")["preflight_completed"],
             json!(true)
+        );
+    }
+
+    #[test]
+    fn validation_reports_a_host_with_a_pending_refresh_unverified_not_failed() {
+        // OV170-117: an older updater runs `--validate` after the update skipped a host whose
+        // program was gone; Hive set its older plugin copy aside, so a check would fail.
+        let temporary = tempdir().expect("tempdir");
+        write_operational_setup(temporary.path(), &["codex", "claude"]);
+        let user_root = temporary.path().canonicalize().expect("canonical root");
+        let runner = StatefulHostRunner::new(temporary.path(), HostSabotage::None);
+        let install = UserCommandArguments {
+            hosts: vec![UserHost::Codex, UserHost::Claude],
+            mode: UserMode::Apply,
+            user_root: user_root.clone(),
+        };
+        let installed = execute_command(UserOperation::Install, &install, &runner);
+        assert_eq!(installed.status, "success", "{}", installed.message);
+        pending_host::park(
+            &user_root,
+            crate::user_setup::SelectedHost::Claude,
+            "claude executable is unavailable",
+            "reinstall claude",
+        )
+        .expect("pending marker");
+        let plugin = temporary
+            .path()
+            .join(".hive/marketplaces/claude/plugins/aigent-hive");
+        fs::rename(&plugin, temporary.path().join("set-aside")).expect("set the copy aside");
+
+        for hosts in [
+            vec![UserHost::Claude],
+            vec![UserHost::Codex, UserHost::Claude],
+        ] {
+            let validate = UserCommandArguments {
+                hosts,
+                mode: UserMode::Validate,
+                user_root: user_root.clone(),
+            };
+            let result = execute_command(UserOperation::Update, &validate, &runner);
+            assert_eq!(result.action, "ValidateHiveUser");
+            assert_eq!(result.status, "success", "{}", result.message);
+            let data = result.data.expect("data");
+            assert_eq!(data["unverified_hosts"], json!(["claude"]));
+            assert!(data["hosts"]
+                .as_array()
+                .is_some_and(|hosts| hosts.contains(&json!("claude"))));
+        }
+
+        let codex_broken = temporary.path().join(".hive/install/codex.json");
+        fs::remove_file(&codex_broken).expect("break codex");
+        let both = UserCommandArguments {
+            hosts: vec![UserHost::Codex, UserHost::Claude],
+            mode: UserMode::Validate,
+            user_root,
+        };
+        assert_ne!(
+            execute_command(UserOperation::Update, &both, &runner).status,
+            "success",
+            "the other hosts are still checked"
         );
     }
 
@@ -12280,6 +12472,29 @@ mod tests {
     }
 
     #[test]
+    fn release_0_10_1_generated_judge_metadata_is_a_hive_original() {
+        // OV170-114: 0.10.1 wrote the project-base Codex metadata for these retired Skills.
+        for name in ["adversarial-judge", "judge-evidence"] {
+            let relative = PathBuf::from(format!(".agents/skills/{name}/agents/openai.yaml"));
+            let generated = fs::read(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../harness/project-bases/0.10.1/skills")
+                    .join(name)
+                    .join("agents/openai.yaml"),
+            )
+            .unwrap();
+            assert!(authentic_historical_user_skill(
+                "0.10.1", &relative, &generated
+            ));
+            let mut edited = generated.clone();
+            edited.extend_from_slice(b"# my note\n");
+            assert!(!authentic_historical_user_skill(
+                "0.10.1", &relative, &edited
+            ));
+        }
+    }
+
+    #[test]
     fn retired_skill_inventory_covers_every_host_projection_surface() {
         for (host, expected_count) in [
             (UserHost::Codex, 2),
@@ -14291,6 +14506,63 @@ mod tests {
             vec!["skills".to_owned()],
             "the backup keeps the earlier registration"
         );
+    }
+
+    #[test]
+    fn antigravity_rollback_restores_an_earlier_release_registration() {
+        // OV170-115: an older release's source had no hooks, so Antigravity listed only skills.
+        let temporary = tempdir().expect("tempdir");
+        seed_historical_09x_user_install(temporary.path(), "0.16.1", UserHost::Antigravity);
+        let source = temporary.path().join(ANTIGRAVITY_SOURCE_RELATIVE);
+        assert!(
+            !source.join("hooks.json").exists(),
+            "the earlier release shipped no hooks"
+        );
+        let runner = AntigravityRunner::new(temporary.path());
+        AntigravityRunner::copy_tree(&source, &temporary.path().join(ANTIGRAVITY_STAGE_RELATIVE));
+        *runner.plugin_installed.lock().expect("plugin") = true;
+        *runner.listed.lock().expect("listed") = ("antigravity", vec!["skills"]);
+        *runner.stray_stage_file_on_install.lock().expect("stray") = true;
+        let install = args(temporary.path(), UserHost::Antigravity, UserMode::Apply);
+
+        let error = execute(UserOperation::Update, &install, &runner)
+            .err()
+            .expect("the stray stage file fails the update after activation");
+
+        assert!(
+            runner
+                .calls
+                .lock()
+                .expect("calls")
+                .iter()
+                .filter(|call| call.starts_with("plugin install "))
+                .count()
+                == 2,
+            "the forward install and the compensating reinstall both ran: {}",
+            error.message()
+        );
+        assert!(
+            !error.message().contains("exact structured target state"),
+            "{}",
+            error.message()
+        );
+        assert_eq!(
+            probe_antigravity_state(&QualifiedExecutable::synthetic("agy"), &runner)
+                .expect("registered state")
+                .plugin
+                .expect("still registered")
+                .components,
+            vec!["skills".to_owned()],
+            "the rollback restores the earlier registration exactly"
+        );
+        assert!(
+            !source.join("hooks.json").exists(),
+            "the earlier source bytes are back"
+        );
+        assert!(!temporary
+            .path()
+            .join(".hive/install-transactions/antigravity.json")
+            .exists());
     }
 
     #[test]
