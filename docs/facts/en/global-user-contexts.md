@@ -9,7 +9,7 @@ summary: "Global setup stores multiple user contexts as background only and pres
 tags: [bootstrap, communication, onboarding]
 aliases: ["User contexts", "User profile"]
 sources:
-  - "repo:README.md#sha256:3b4607859ec955b323fea98e78f914f85f86db2408edee80aade5c5761935801"
+  - "repo:README.md#sha256:fbd7c15368548b8f3c677fe0a62eea6f9a4a3ab2f61aa18f57ad1ea106f28869"
   - "repo:crates/hive-cli/src/user_setup.rs#sha256:d2e0fd400238510100e20d37b690e5a0336813fb8e4d61aeff1ea2d5870b8f3d"
   - "repo:harness/skills/user-setup/SKILL.md#sha256:f8a6a0fd934528e28459007ec17804d12096e341ba015a3c2b59aa19c3bf8c6a"
   - "repo:harness/user-setup/catalog.yml#sha256:d72b7ef45b95e9ec168d058910c9849ebf27c505727e6288941baf8410995ec9"
