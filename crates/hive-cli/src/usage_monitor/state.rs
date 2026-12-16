@@ -1,6 +1,6 @@
 use crate::run::AdapterError;
 use hive_core::sha256_digest;
-use hive_core::usage_guard::{detect_usage_reset, UsageSnapshot};
+use hive_core::usage_guard::{detect_usage_reset, official_recovery_signal, UsageSnapshot};
 use serde::{Deserialize, Serialize};
 
 /// `control_error` and `stop_error` when Codex Desktop stop over `codex-ipc` is off.
@@ -328,8 +328,12 @@ impl MonitorState {
         let mut windows: Vec<String> = current
             .iter()
             .filter(|item| {
+                // A provider period rollover is inferred from reset times, so it is skipped
+                // when the provider sends an official recovery signal (OV170-170); then only
+                // `detect_usage_reset`'s blocked -> allowed transition counts.
                 self.baseline.iter().any(|old| {
                     same_window(item, old)
+                        && !official_recovery_signal(item, old)
                         && item.measured_at_unix_seconds >= old.resets_at_unix_seconds
                         && item.resets_at_unix_seconds
                             > old.resets_at_unix_seconds.saturating_add(2)
@@ -912,6 +916,74 @@ mod tests {
         assert_eq!(state.observation_count, 2);
         assert!(state.incident.is_none());
     }
+    /// Plan test 64: with an official recovery signal both reset paths
+    /// (`reset_windows` here and `detect_usage_reset` in `hive-core`) give the same answer,
+    /// and neither infers recovery from a rollover or a percentage rise.
+    #[test]
+    fn official_recovery_signal_drives_both_reset_paths_alike() {
+        use hive_core::usage_guard::RecoverySignal;
+        let signalled = |remaining: f64, now: u64, reset: i64, signal: Option<RecoverySignal>| {
+            let mut snapshots = sample(remaining, now, reset);
+            snapshots[0].recovery_signal = signal;
+            snapshots
+        };
+        let cases = [
+            // (baseline signal, current signal, current remaining, expect reset)
+            (
+                Some(RecoverySignal::Blocked),
+                Some(RecoverySignal::Allowed),
+                100.0,
+                true,
+            ),
+            (
+                Some(RecoverySignal::Blocked),
+                Some(RecoverySignal::Blocked),
+                100.0,
+                false,
+            ),
+            (
+                Some(RecoverySignal::Blocked),
+                Some(RecoverySignal::Unknown),
+                100.0,
+                false,
+            ),
+            (
+                Some(RecoverySignal::Unknown),
+                Some(RecoverySignal::Allowed),
+                100.0,
+                false,
+            ),
+            (
+                Some(RecoverySignal::Allowed),
+                Some(RecoverySignal::Allowed),
+                100.0,
+                false,
+            ),
+            // Legacy protocol keeps inference: a rise is a reset.
+            (None, None, 100.0, true),
+        ];
+        for (before, after, remaining, expected) in cases {
+            let mut state = MonitorState::new();
+            state.baseline = signalled(0.0, 100, 400, before);
+            // Measured after the old reset time with a new period: a rollover by inference.
+            let current = signalled(remaining, 130, 100_000, after);
+            state.baseline[0].expires_at_unix_seconds = 200;
+            let monitor = !state.reset_windows(&current).is_empty();
+            let core = detect_usage_reset(&current, &state.baseline).is_some();
+            assert_eq!(
+                monitor, expected,
+                "monitor path for {before:?} -> {after:?}"
+            );
+            assert_eq!(core, expected, "core path for {before:?} -> {after:?}");
+        }
+        // A rollover without a percentage rise is a reset only when inferred.
+        for (signal, expected) in [(None, true), (Some(RecoverySignal::Allowed), false)] {
+            let mut state = MonitorState::new();
+            state.baseline = signalled(50.0, 100, 120, signal);
+            let current = signalled(50.0, 130, 100_000, signal);
+            assert_eq!(!state.reset_windows(&current).is_empty(), expected);
+        }
+    }
     fn sample(remaining: f64, now: u64, reset: i64) -> Vec<UsageSnapshot> {
         vec![UsageSnapshot {
             schema_version: 1,
@@ -926,6 +998,7 @@ mod tests {
             expires_at_unix_seconds: i64::try_from(now).unwrap() + 60,
             resets_at_unix_seconds: reset,
             source_confidence: SourceConfidence::High,
+            recovery_signal: None,
         }]
     }
     #[test]

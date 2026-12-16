@@ -123,6 +123,7 @@ fn read_stored_antigravity(
                 window_minutes: None,
                 remaining_percent: entry.remaining_percent,
                 resets_at,
+                recovery_signal: None,
             });
         }
     }
@@ -140,6 +141,7 @@ fn read_stored_antigravity(
             .saturating_add(crate::usage_guard_tools::reading::STALE_AFTER_SECONDS),
         source_confidence: "local".to_owned(),
         windows,
+        recovery: None,
     })
 }
 
@@ -347,7 +349,9 @@ mod tests {
                 window_minutes: Some(300),
                 remaining_percent: 0.0,
                 resets_at: 2000,
+                recovery_signal: None,
             }],
+            recovery: None,
         }
     }
     #[test]

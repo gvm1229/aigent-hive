@@ -3960,6 +3960,7 @@ mod tests {
             expires_at_unix_seconds: 200,
             resets_at_unix_seconds: 300,
             source_confidence: hive_core::usage_guard::SourceConfidence::High,
+            recovery_signal: None,
         };
         let (path, before, _, _) =
             super::read_usage_history(&pinned, &account).expect("empty history");
