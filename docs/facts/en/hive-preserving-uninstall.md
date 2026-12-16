@@ -14,7 +14,7 @@ sources:
   - "repo:docs/archive/plans/cli-uninstall-0.14.0.md#sha256:2aff21e4cbebc76df071534d81e4567bfb78b6d22787ce987a119419d48bddd1"
   - "repo:docs/archive/plans/foundations/user-onboarding-shared-index.md#sha256:2253508f42511c793d5e96739eb3316d149e8112736926e6c04199232cf7326a"
   - "repo:docs/archive/plans/foundations/windows-global-setup-hardening.md#sha256:422649ef3ca475aca9e3a86a2ddd2bbbb3895221d7bc39fe4417010664dee47f"
-  - "repo:harness/skills/user-setup/SKILL.md#sha256:4db956a4d67aa07ac0e6006f601f0c5778db654281ddf4f3eb8004abacdeba65"
+  - "repo:harness/skills/user-setup/SKILL.md#sha256:fdd79e19294cd0edb044159250e5dc841113aa1f1f74523fcdc0b3e3212d3cb9"
 links: [global-onboarding, knowledge-preservation, release-verification]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
 status: active
