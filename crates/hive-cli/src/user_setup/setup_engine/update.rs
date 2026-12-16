@@ -771,6 +771,20 @@ mod tests {
             "selected_hosts":["codex"],"skills":{"mode":"all"},"usage_guard":{"enabled":false,"stop_remaining_percent":5}})).unwrap()).unwrap()
     }
 
+    /// OV170-189 (d): a setup made before 0.17.0 has no backup answer. Every update applies the
+    /// saved settings without asking, and the rewritten file still has no `backup` group, so
+    /// the default folder stays and the bytes do not change.
+    #[test]
+    fn a_setup_from_before_the_backup_question_updates_without_asking() {
+        let old = existing();
+        assert_eq!(old.backup, user_setup::BackupPreferences::default());
+        for mode in [InteractionMode::NonInteractive, InteractionMode::Terminal] {
+            assert_eq!(route(Some(&old), None, false, mode), Route::ApplySaved);
+        }
+        let saved = String::from_utf8(user_setup::canonical_config(&old).unwrap()).unwrap();
+        assert!(!saved.contains("backup"), "{saved}");
+    }
+
     #[test]
     fn machine_updates_preserve_existing_choices_and_unconfirmed_drafts() {
         let old = existing();
