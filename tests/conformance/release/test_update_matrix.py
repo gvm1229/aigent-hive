@@ -268,6 +268,27 @@ class StructureHelpers(unittest.TestCase):
             self.assertEqual(structure.catalog_violations(user), [])
 
 
+    def test_a_start_from_the_same_product_needs_no_first_run_marker(self):
+        with tempfile.TemporaryDirectory() as directory:
+            user = Path(directory)
+            self.assertEqual(structure.violations(user, "0.17.0", "0.17.0-test.19"), {})
+            self.assertIn("missing first-run migration marker: .hive/migrations/0.17.0.done",
+                          structure.violations(user, "0.17.0", "0.16.1")["user-root"])
+
+    def test_a_host_with_a_pending_refresh_keeps_its_older_guidance_until_refreshed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            user = Path(directory)
+            (user / ".gemini").mkdir()
+            (user / ".gemini/GEMINI.md").write_text(
+                "<!-- AIGENT-HIVE:USER:START -->\n`hive knowledge remember --user-root u --output json`\n"
+                "<!-- AIGENT-HIVE:USER:END -->\n", encoding="utf-8")
+            self.assertEqual(len(structure.remember_scope_violations(user)), 1)
+            (user / ".hive/install").mkdir(parents=True)
+            (user / structure.PENDING_HOST_REFRESH).write_text(
+                json.dumps({"schema_version": 1, "hosts": {"antigravity": {"reason": "agy is missing"}}}),
+                encoding="utf-8")
+            self.assertEqual(structure.remember_scope_violations(user), [])
+
 class AgentReplay(unittest.TestCase):
     def test_every_historical_skill_names_one_global_update_command(self):
         for version in matrix.load_fallback():
@@ -302,6 +323,13 @@ class AgentReplay(unittest.TestCase):
         # The exact 0.16.1 refusal the agent replay retries once with --confirm.
         self.assertEqual(cell_module.APPROVAL_REFUSAL,
                          "Software update approval is required. Run in a terminal or pass --confirm")
+
+    def test_follow_up_options_are_added_once(self):
+        self.assertEqual(
+            replay.channelize("npx -y aigent-hive@latest update --confirm", "test", ["--channel", "test", "--confirm"]),
+            ["npx", "-y", "aigent-hive@test", "update", "--confirm", "--channel", "test"])
+        self.assertEqual(replay.channelize("hive update --channel test", "test", ["--channel", "test"]),
+                         ["hive", "update", "--channel", "test"])
 
     def test_replay_follows_readme_once_and_never_repeats(self):
         calls = []

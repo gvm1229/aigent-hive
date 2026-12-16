@@ -345,7 +345,22 @@ class Cell:
                 return code, text
 
             def readme():
-                return self.npm(record, env, work, "view", f"aigent-hive@{self.tag}", "readme", expected=None)[1]
+                # The registry serves a README only for the `latest` version, so `npm view` is
+                # empty under the `test` tag. An agent reading the package page then sees the
+                # README packed in the tarball; read that one (OV170-116).
+                text = self.npm(record, env, work, "view", f"aigent-hive@{self.tag}", "readme", expected=None)[1]
+                if text.strip():
+                    return text
+                pack = work / "readme-pack"
+                pack.mkdir(exist_ok=True)
+                code, out, _ = self.npm(record, env, work, "pack", f"aigent-hive@{self.tag}",
+                                        "--pack-destination", pack, "--json", expected=None)
+                if code != 0:
+                    return ""
+                archive = pack / json.loads(out)[0]["filename"]
+                with tarfile.open(archive, "r:gz") as bundle:
+                    member = bundle.extractfile("package/README.md")
+                    return member.read().decode("utf-8", errors="replace") if member else ""
 
             receipt = agent_replay.replay(skill.read_text(encoding="utf-8"), execute, tag=self.tag,
                                           channel_args=self.channel_args(), readme=readme,
@@ -422,7 +437,7 @@ class Cell:
             problems += [f"user setting changed: {key}" for key in keys if stored.get(key) != expected[key]]
         if run.state not in HOST_STATES:
             problems += self.host_problems(work, ctx["user"], product)
-        for scope, found in structure.violations(ctx["user"], product).items():
+        for scope, found in structure.violations(ctx["user"], product, self.args.version).items():
             problems += [f"{'user root' if scope == 'user-root' else 'project ' + Path(scope).name}: {f}" for f in found]
         record["pending_questions_deferred"] = (ctx["user"] / ".hive/config/pending-questions.yml").is_file()
 
