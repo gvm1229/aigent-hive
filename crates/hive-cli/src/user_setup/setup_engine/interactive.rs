@@ -1439,10 +1439,16 @@ fn selected_question(
     options: &Options,
     quick: bool,
 ) -> bool {
-    // The backup folder is asked once, at first install, in quick and custom setup alike
-    // (OV170-189). Later it changes only when the person picks the backup group on purpose.
+    // The backup folder is asked once per install, in quick and custom setup alike (OV170-189):
+    // at first install, or in the first run after an update that brought the question, while
+    // no answer is saved. Later it changes only when the person picks the backup group.
     let backup = question.section == "backup";
-    if backup && !progress.fresh && progress.selected_section.as_deref() != Some("backup") {
+    if backup
+        && !progress.fresh
+        && progress.answers["backup"]["mode"].is_string()
+        && !progress.answered_questions.contains_key("user-backup-mode")
+        && progress.selected_section.as_deref() != Some("backup")
+    {
         return false;
     }
     if options.resume
@@ -4007,11 +4013,11 @@ mod backup_answer_tests {
         assert!(!will_ask_user(&progress, &question, &resume, true));
     }
 
-    /// OV170-189 (c)(d): with a saved setup, quick and custom setup, a resumed run and an update
-    /// that asks the questions again never ask the backup folder, also when the setup was made
-    /// before 0.17.0 and has no backup answer. Only choosing the backup group asks it.
+    /// OV170-189 (c): with a saved answer, quick and custom setup, a resumed run and an update
+    /// that asks the questions again never ask the backup folder. Only choosing the backup group
+    /// asks it.
     #[test]
-    fn a_saved_setup_never_asks_the_backup_folder_again() {
+    fn a_saved_answer_is_never_asked_again() {
         let question = backup_mode();
         let location = catalog()
             .unwrap()
@@ -4024,9 +4030,7 @@ mod backup_answer_tests {
         let mut chosen = answered.clone();
         chosen["backup"] = json!({"mode": "custom", "location": "F:\\hive-backups"});
         answered["backup"] = json!({"mode": "default"});
-        let mut before_017 = fresh_answers();
-        before_017["interface_language"] = json!("en");
-        for answers in [answered, chosen, before_017] {
+        for answers in [answered, chosen] {
             let root = tempfile::tempdir().unwrap();
             let store = ProgressStore::open(root.path(), None).unwrap();
             let mut progress = conversation(&store, answers.clone(), false);
@@ -4069,6 +4073,63 @@ mod backup_answer_tests {
                 &options(root.path()),
                 false
             ));
+        }
+    }
+
+    /// OV170-189 (d): a setup made before 0.17.0 has no saved answer, so the first quick or
+    /// custom setup after the update asks it once; once saved, the next run does not.
+    #[test]
+    fn a_setup_without_an_answer_is_asked_once_after_the_update() {
+        let question = backup_mode();
+        let mut before_017 = fresh_answers();
+        before_017["interface_language"] = json!("en");
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = conversation(&store, before_017, false);
+        progress.setup_mode = Some("expedited".into());
+        assert!(will_ask_user(
+            &progress,
+            &question,
+            &options(root.path()),
+            true
+        ));
+        let mut terminal = Terminal {
+            reader: Cursor::new(b"1\n1\n1\n".to_vec()),
+            writer: Vec::new(),
+            language: InterfaceLanguage::En,
+        };
+        assert!(collect(
+            &store,
+            &mut progress,
+            &catalog().unwrap().questions,
+            &options(root.path()),
+            &mut terminal
+        )
+        .unwrap());
+        let screen = String::from_utf8(terminal.writer).unwrap();
+        assert_eq!(screen.matches(PROMPT).count(), 1, "{screen}");
+        assert_eq!(progress.answers["backup"], json!({"mode": "default"}));
+        // The same run still offers it when going back; a later run with the saved answer
+        // does not.
+        assert!(will_ask_user(
+            &progress,
+            &question,
+            &options(root.path()),
+            true
+        ));
+        let later = tempfile::tempdir().unwrap();
+        let later_store = ProgressStore::open(later.path(), None).unwrap();
+        let mut again = conversation(&later_store, progress.answers.clone(), false);
+        for setup_mode in ["expedited", "custom"] {
+            again.setup_mode = Some(setup_mode.into());
+            for quick in [true, false] {
+                assert!(!will_ask_user(
+                    &again,
+                    &question,
+                    &options(later.path()),
+                    quick
+                ));
+            }
         }
     }
 }

@@ -23,10 +23,13 @@ question as one of its options, so the user can change an answer before it is sa
 language from the language of an unrelated user message.
 
 The backup folder question (`user-backup-mode`, then `user-backup-location` for a chosen folder)
-is asked once, at first setup when no setup is saved yet, in quick and custom setup alike. Save the
-answer even when it is the default folder. Never ask it again in later setup, reconfiguration or
-updates; a saved setup without a backup answer keeps the default folder. Change it only when the
-user asks: `--section backup`, `--backup-dir <path>|default` or `hive storage backup move`.
+is asked once per install while no backup answer is saved: at first setup, or in the first setup or
+terminal update after updating a setup made before 0.17.0. Ask it in quick and custom setup alike.
+Save the answer even when it is the default folder. Never ask it again after an answer is saved.
+An update without a terminal never asks: the default folder stays, the result has
+`data.backup_question_pending: true`, and the question waits for the next interactive run. Change
+the folder only when the user asks: `--section backup`, `--backup-dir <path>|default` or
+`hive storage backup move`.
 
 Per-host usage questions repeat once for each selected app, in the stored app order, only when
 usage protection is on. Ask them in this order for one app before the next app: (1) whether the
