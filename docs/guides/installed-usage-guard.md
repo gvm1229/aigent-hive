@@ -228,7 +228,7 @@ gateway·업무 공간 계정의 한도: 시간 창(5시간·주간) 대신, 또
 - `spendControlReached`가 `true`: 정지 신호. 지출 한도 창을 남은 0%로 기록하고 막힌 한도로 표시(재개 목표 시각은 그 창의 초기화 시각). `individualLimit`이 없으면 모든 창을 0%로 기록. `ordinaryUsageAllowed`가 `true`인데 이 신호가 오면 모순(`allowed-but-spend-control-reached`)으로 보고 막는 쪽 우선. 결과의 `data.recovery.spend_control_reached`에 표시
 - `null`: 스키마 설명대로 "알 수 없음". 회복 신호 아님
 - 근거 원문: 이 PC의 codex-cli 0.178.0에서 `codex app-server generate-json-schema --out <폴더>` 실행(2026-12-16)으로 만든 `v2/GetAccountRateLimitsResponse.json`의 `SpendControlLimitSnapshot`·`RateLimitSnapshot.spendControlReached`. 모델 제공자 API 호출 0건
-- 미확인: 실제 gateway 계정의 응답(이 PC에 gateway 계정 없음, 고정 자료 시험만). 실측은 OV170-185
+- 미확인: 실제 gateway 계정의 응답(이 PC에 gateway 계정 없음, 고정 자료 시험만). 실측은 OV170-185([OV170-176 기록](../research/overhaul/OV170-176.md))
 
 ### 데스크톱 앱의 에이전트 전달 측정(OV170-175)
 
