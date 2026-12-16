@@ -9,7 +9,7 @@ summary: "공유 지식 명령은 정규화 전 연결된 소비자 대상을 �
 tags: [index, security, symlink]
 aliases: ["공유 지식 대상 보호", "과거 stale 표지"]
 sources:
-  - "repo:crates/hive-cli/src/knowledge.rs#sha256:91c389e984e4c133cecc133e98d9eb554539db173489e48245f89efad4bbf0fa"
+  - "repo:crates/hive-cli/src/knowledge.rs#sha256:da4b1cc567829c8f222e351c184aecc0ae8c7478b66fc3063c683aa989ecb304"
 links: [knowledge-storage, shared-index]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active

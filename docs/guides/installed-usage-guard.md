@@ -219,13 +219,30 @@ hive usage monitor disable --user-root <user-root>
 - 자율 루프의 하한 정지 뒤 자동 재개(OV170-111): 재개 직전의 새 측정에 공식 신호가 `blocked`·`unknown`인 한도가 있으면 남은 비율이 하한 위여도 대기 유지. 신호가 없거나 `allowed`면 기존 조건(하한 + 5%) 그대로. 읽을 수 없는 신호 값은 `unknown` 취급. `auto-wait-reset`(OV170-167)은 그 항목에서 같은 규칙 적용
 - 미확인: Codex가 100 초과 값을 실제로 보내는 빈도(실측 없음)
 
+### 데스크톱 앱의 에이전트 전달 측정(OV170-175)
+
+데스크톱 앱 Code 탭은 상태 줄을 돌리지 않아 Hive가 사용량을 직접 읽지 못함. 대신 앱이 에이전트에게 주는 도구 `get_usage`의 답을 에이전트가 그대로 Hive에 넘김. Hive는 그 값이 진짜인지 증명하지 못하므로 "더 조심하는 쪽으로만" 사용([설계 결정 35](../plans/orchestrator-skill-design.md#에이전트-전달-측정8차-ov170-175-결정-35)).
+
+- 전달: `get_usage` 답 JSON 원문을 표준 입력으로 `hive usage relay --host claude --source ccd.get_usage --session-id <id> --process-id <pid> --stdin-json [--target <폴더>]`. 요약하거나 고친 값은 거부
+- 형식 검사: 아는 형식 판(`ccd.get_usage/2026-12-16`, 실제 답 고정 자료 `tests/fixtures/usage-control/ccd-get-usage-max-2026-12-16.json`)만 수용. 모르는 필드, 0–100 밖 비율, 지난 초기화 시각, 모르는 한도 이름, 숫자만 든 요약은 `hive.usage-relay-schema-unknown`으로 거부하고 기록 0건. 이때는 `hive update --check`로 Hive 갱신 확인, 그동안 자동 작업은 측정 없음으로 처리
+- 한도 이름: `5-hour limit` → 5시간(300분), `Weekly · all models` → 주간(10,080분), `Weekly · <모델>` → 모델별 주간(기록만, 판정 사용은 OV170-168). 5시간 한도가 시작 전(`percentUsed` 0, 초기화 시각 없음)이면 남은 100%로 기록
+- 상태: `ok`만 측정. `not_applicable`은 "측정 대상 없음", `unavailable`은 일시적 실패로 기록하고 앱의 설명 문구 보존
+- 시각과 묶음: 받은 순간 Hive 시계로 기록, 120초 동안 유효. 세션 ID와 프로세스 번호에 묶임. 같은 세션의 다른 프로세스나 다른 세션·하위 에이전트의 값은 거부(`hive.usage-relay-session-mismatch`)
+- 저장: 한도 이름·비율·초기화 시각·상태만. 요금제 이름·추가 사용량·문맥 창은 검사 대상일 뿐 저장 제외. 저장 위치는 상태 줄 기록 옆 `relayed/` 폴더
+- 더 조심하는 쪽으로만: 초기화 전인데 사용률이 직전 전달보다 2점 넘게 줄면 거부(`hive.usage-relay-regression`)하고 직전 값 유지. 소진(100%)은 즉시 반영. 상태 줄 측정이 함께 있으면 상태 줄 우선, 전달 값이 더 낮으면 그 값 적용
+- 자동 작업의 자리: 전달 값만 있는 세션은 자리 최대 `relayed_max_slots`(설정 `usage_guard.relayed_max_slots`, 1 또는 2, 기본 2). 자리 3개는 지역 측정에서만. 자리 예약 직전 `hive usage relay status --session-id <id> --process-id <pid>`가 120초 안의 전달이 없으면 `hive.usage-relay-required`로 거부. 순서는 예약마다 `get_usage` → `relay` → 예약
+- 사용량 확인(`hive usage enforce`): 상태 줄 기록이 없으면 그 세션의 새 전달 값으로 판정. 전달이 120초보다 오래되면 원인 `relay-required`와 전달 순서 안내
+- 직접 요청: 전달 없이도 진행(기존 경고 뒤 계속)
+- 하지 않는 일: 앱의 비공개 주소·쿠키·인증 파일 읽기, 에이전트가 요약한 숫자 받기
+- 한계: 전달 값은 에이전트가 넣는 값이라 위조를 완전히 막지 못함. 막는 것은 "넉넉하다고 속여 더 많이 쓰는 방향"뿐. `extraUsage`가 켜진 계정의 답 형식과 `not_applicable`·`unavailable` 답의 실제 형식은 미확인([OV170-175 기록](../research/overhaul/OV170-175.md))
+
 ### 알려진 한계
 
 "측정 불가"는 공식 경로를 다 찾아봐도 값이 없는 경우, "측정 대상 없음"은 구독 한도 자체가 없는 계정, "미확인"은 아직 실제로 확인하지 못한 경우. 미확인은 측정 불가로 치지 않고 확인 전까지 더 조심하는 쪽(일시적 실패와 같은 취급)으로 다룸.
 
 | 경우 | 분류 | 근거 |
 | --- | --- | --- |
-| Claude 데스크톱 앱 Code 탭(Pro·Max·Ultra) | 지금은 측정 불가, 전달 통로 출하 뒤 측정 가능 | 앱이 에이전트에게 주는 도구 `get_usage`가 5시간·주간·모델별 주간 한도를 줌. Hive 프로그램은 이 도구를 직접 부를 수 없어 에이전트가 값을 넘기는 통로 필요(OV170-175) |
+| Claude 데스크톱 앱 Code 탭(Pro·Max·Ultra) | 측정 가능(에이전트 전달, 지역 측정보다 낮은 신뢰) | 앱이 에이전트에게 주는 도구 `get_usage`가 5시간·주간·모델별 주간 한도를 줌. 에이전트가 답 원문을 `hive usage relay`로 전달(아래 "데스크톱 앱의 에이전트 전달 측정") |
 | Claude 터미널의 모델별 주간 한도 | 측정 불가 | 상태 줄 입력에 `five_hour`·`seven_day`·`spend_limit`만 있음. `claude --help`에 사용량 명령 없음 |
 | Claude API 키·Bedrock·Vertex | 측정 대상 없음 | 구독 한도가 없는 계정. `get_usage`도 `not_applicable` |
 | Claude gateway | 터미널은 지출 한도만 측정 가능(OV170-179), 데스크톱은 측정 불가 | 상태 줄 `rate_limits.spend_limit`. 데스크톱 `get_usage`는 gateway에서 `not_applicable` |

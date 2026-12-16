@@ -283,6 +283,7 @@ const USAGE_OPTIONS: &[&str] = &[
     "--request",
     "--run",
     "--session-id",
+    "--source",
     "--stdin-json",
     "--stop-remaining-percent",
     "--stop-used-percent",
@@ -544,7 +545,7 @@ pub(crate) const COMMANDS: &[Command] = &[
         &["verify"], &["--bundle"], &["hive release verify --bundle <release-dir>"]),
     command("usage", Group::Diagnose, "사용량 확인과 사용량 보호", "Check usage and the usage guard",
         &["check", "probe-native", "monitor", "show", "enforce", "status", "threshold", "session",
-          "capture", "statusline", "summarize-tokens", "fallback-install"], USAGE_OPTIONS,
+          "capture", "statusline", "relay", "summarize-tokens", "fallback-install"], USAGE_OPTIONS,
         &["hive usage threshold --user-root <user-root> --remaining-percent 20",
           "hive usage monitor status --user-root <user-root>",
           "hive usage status --target . --session-id <id> --process-id <pid>",
@@ -1185,8 +1186,8 @@ const KNOWLEDGE_HELP: Detailed = Detailed {
 const USAGE_HELP: Detailed = Detailed {
     title: "hive usage",
     summary: ("사용량 확인과 사용량 보호", "check usage and the usage guard"),
-    about: ("AI 도구 사용량을 확인하고, 남은 양이 기준보다 적으면 작업을 멈춤.\n하위 명령: show, status, threshold, session, monitor, enforce,\ncheck, probe-native, capture, summarize-tokens, fallback-install",
-            "Checks AI tool usage and stops work when too little remains.\nSubcommands: show, status, threshold, session, monitor, enforce,\ncheck, probe-native, capture, summarize-tokens, fallback-install"),
+    about: ("AI 도구 사용량을 확인하고, 남은 양이 기준보다 적으면 작업을 멈춤.\n하위 명령: show, status, threshold, session, monitor, enforce,\ncheck, probe-native, capture, relay, summarize-tokens, fallback-install",
+            "Checks AI tool usage and stops work when too little remains.\nSubcommands: show, status, threshold, session, monitor, enforce,\ncheck, probe-native, capture, relay, summarize-tokens, fallback-install"),
     required: &[
         ("--user-root <폴더>", "사용자 폴더 (show, threshold, monitor)", "User folder (show, threshold, monitor)"),
         ("--target <폴더>", "프로젝트 폴더 (status, enforce, session)", "Project folder (status, enforce, session)"),

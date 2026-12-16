@@ -330,7 +330,7 @@ hive usage: 사용량 확인과 사용량 보호
 
 AI 도구 사용량을 확인하고, 남은 양이 기준보다 적으면 작업을 멈춤.
 하위 명령: show, status, threshold, session, monitor, enforce,
-check, probe-native, capture, summarize-tokens, fallback-install
+check, probe-native, capture, relay, summarize-tokens, fallback-install
 
 필수 옵션
   --user-root <폴더>           사용자 폴더 (show, threshold, monitor)
@@ -376,6 +376,9 @@ check, probe-native, capture, summarize-tokens, fallback-install
     hive usage capture --host claude|antigravity (--target
         <dir>|--target-from-stdin) --stdin-json [--output json]
     hive usage summarize-tokens --request <normalized-events.json> [--output
+        json]
+    hive usage relay --host claude --source ccd.get_usage --session-id <id>
+        --process-id <positive-u32> --stdin-json [--target <dir>] [--output
         json]
     hive usage fallback-install --host codex|claude (--dry-run|--apply)
         [--confirm-install] [--output json]
@@ -750,7 +753,7 @@ hive usage: check usage and the usage guard
 
 Checks AI tool usage and stops work when too little remains.
 Subcommands: show, status, threshold, session, monitor, enforce,
-check, probe-native, capture, summarize-tokens, fallback-install
+check, probe-native, capture, relay, summarize-tokens, fallback-install
 
 Required options
   --user-root <폴더>           User folder (show, threshold, monitor)
@@ -796,6 +799,9 @@ Full syntax
     hive usage capture --host claude|antigravity (--target
         <dir>|--target-from-stdin) --stdin-json [--output json]
     hive usage summarize-tokens --request <normalized-events.json> [--output
+        json]
+    hive usage relay --host claude --source ccd.get_usage --session-id <id>
+        --process-id <positive-u32> --stdin-json [--target <dir>] [--output
         json]
     hive usage fallback-install --host codex|claude (--dry-run|--apply)
         [--confirm-install] [--output json]

@@ -1,7 +1,7 @@
 //! Retrieve command parsing and execution.
 
 use super::{
-    derive_optional_current_collection_authority, map_rag_error, optional, parse_bounded_usize,
+    derive_retrieval_collection_authority, map_rag_error, optional, parse_bounded_usize,
     parse_options, read_json_bounded, require_shared_wiki_enabled, required,
     resolve_collection_reference, success, vector, verify_and_consume_authorization, BTreeSet,
     CollectionResolution, FromStr, KnowledgeResult, Path, PathBuf, RagStore, RetrievalRequest,
@@ -190,8 +190,9 @@ pub(super) fn run_retrieve(arguments: &[String]) -> Result<KnowledgeResult, Wiki
     require_shared_wiki_enabled(&user_root)?;
     let store = RagStore::open(&user_root)?;
     let registry = store.load_registry()?;
+    // OV170-195: read-only; the Hive source workspace gets user-root and shared knowledge.
     let (canonical_target, current_collection_id) =
-        derive_optional_current_collection_authority(&registry, &target)?;
+        derive_retrieval_collection_authority(&registry, &target)?;
     request
         .current_collection_id
         .clone_from(&current_collection_id);
