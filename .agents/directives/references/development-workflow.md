@@ -27,6 +27,12 @@ The split into two session roles is permanent.
   that holds the repository (`C:` on the maintainer PC). When free space is below 10% of that
   drive's total size, start no new work; finish and clean up running work first. This rule is
   permanent (maintainer, 2026-12-16).
+- Start worker sessions, worktrees and subagents for unblocked plan items without asking the
+  user; the maintainer has given standing approval (maintainer, 2026-12-16). Only the free-space
+  rule above and actions that need approval elsewhere (stable release, `main`, npm `latest`)
+  still stop a start. When the app refuses a start on a turn the user did not begin (a timer or
+  another session's message), leave a proposal card and start it, without asking, on the next
+  turn the user begins.
 - A worker opens its PR, reports once and stops. All cleanup after the merge belongs to the
   orchestrator: it deletes the branch and the worktree registration, archives that worker session
   without asking (the app deletes the folder), removes any empty folder left under

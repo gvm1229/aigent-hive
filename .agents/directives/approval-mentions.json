@@ -236,6 +236,22 @@
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
+      "text": "- Start worker sessions, worktrees and subagents for unblocked plan items without asking the"
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
+      "text": "user; the maintainer has given standing approval (maintainer, 2026-12-16). Only the free-space"
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
+      "text": "rule above and actions that need approval elsewhere (stable release, `main`, npm `latest`)"
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
+      "text": "another session's message), leave a proposal card and start it, without asking, on the next"
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
       "text": "without asking (the app deletes the folder), removes any empty folder left under"
     },
     {
