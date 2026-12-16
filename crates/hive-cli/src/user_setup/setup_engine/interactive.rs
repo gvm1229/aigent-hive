@@ -1470,6 +1470,17 @@ fn selected_question(
                     .is_some_and(Vec::is_empty)))
 }
 
+/// The default folder answer is saved too, so a later run knows it was asked (OV170-189); only
+/// a folder typed before switching back to the default is dropped. A setup without a `backup`
+/// group keeps none: indexing with `[]` here would insert `backup: null`.
+fn drop_unused_backup_location(answers: &mut Value) {
+    if let Some(backup) = answers.get_mut("backup").and_then(Value::as_object_mut) {
+        if backup.get("mode").and_then(Value::as_str) != Some("custom") {
+            backup.remove("location");
+        }
+    }
+}
+
 pub(super) fn set_value(
     document: &mut Value,
     pointer: &str,
@@ -1519,13 +1530,7 @@ fn preview_apply<R: BufRead, W: Write>(
             .expect("persona object")
             .remove("custom_description");
     }
-    // The default folder answer is saved too, so a later run knows it was asked (OV170-189);
-    // only a folder typed before switching back to the default is dropped.
-    if progress.answers["backup"]["mode"] != "custom" {
-        if let Some(object) = progress.answers["backup"].as_object_mut() {
-            object.remove("location");
-        }
-    }
+    drop_unused_backup_location(&mut progress.answers);
     let bytes = serde_json::to_vec(&progress.answers)
         .map_err(|error| SetupError::Internal(error.to_string()))?;
     let mut input =
@@ -3942,6 +3947,23 @@ mod backup_answer_tests {
     }
 
     const PROMPT: &str = "Where should Hive keep the backups";
+
+    /// A run that never asked the backup folder (a first setup limited to another group, or a
+    /// setup made before 0.17.0) applies its answers without a `backup` group.
+    #[test]
+    fn a_setup_without_a_backup_group_keeps_none_before_applying() {
+        let mut answers = fresh_answers();
+        answers["interface_language"] = json!("en");
+        drop_unused_backup_location(&mut answers);
+        assert!(answers.get("backup").is_none(), "{answers}");
+        user_setup::parse_and_validate_config(&serde_json::to_vec(&answers).unwrap()).unwrap();
+        answers["backup"] = json!({"mode": "default", "location": "F:\\old"});
+        drop_unused_backup_location(&mut answers);
+        assert_eq!(answers["backup"], json!({"mode": "default"}));
+        answers["backup"] = json!({"mode": "custom", "location": "F:\\hive-backups"});
+        drop_unused_backup_location(&mut answers);
+        assert_eq!(answers["backup"]["location"], "F:\\hive-backups");
+    }
 
     /// OV170-189 (a)(b): a first install asks the backup folder once in quick setup, which
     /// skipped it before, and the default answer is saved instead of dropped.
