@@ -53,8 +53,8 @@ pub(super) fn run(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
         json!({
             "hosts": [
                 {"host": "claude", "files": files, "truncated": truncated},
-                {"host": "codex", "files": [], "status": "unsupported: no documented memory folder was verified"},
-                {"host": "antigravity", "files": [], "status": "unsupported: no documented memory folder was verified"},
+                {"host": "codex", "files": [], "status": "unsupported: Hive does not list Codex memories yet (Codex keeps them in memories/ or memories_v2/ under its Codex home, ~/.codex by default)"},
+                {"host": "antigravity", "files": [], "status": "unsupported: Antigravity documents no memory file format; its app data folder holds knowledge items Hive does not read"},
             ],
             "steps": STEPS,
         }),

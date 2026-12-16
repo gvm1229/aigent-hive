@@ -7422,7 +7422,7 @@ fn rollback_after_failure(
     primary: InstallError,
 ) -> InstallError {
     // Compensate host registrations while the Hive marketplace files they point at
-    // still exist; a host cannot list a registered marketplace whose manifest is gone.
+    // still exist; Codex cannot list a registered marketplace whose manifest is gone.
     // When a confirmed mutation cannot be compensated, keep the files and journal so the
     // registration stays loadable for explicit recovery. With no confirmed mutation, only
     // an unresolved first transition remains; files roll back as before and recovery

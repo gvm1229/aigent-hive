@@ -53,7 +53,8 @@ typing IDs. Without the token, a network or a visible channel it asks for IDs.
 
 Discord notification delivery remains outbound-only. Claude inbound handling is
 delegated to the official Claude Discord Channel plugin. Codex continuation is
-unsupported until an official compatible capability is verified.
+unsupported: Hive has not adopted Codex's session commands (`codex queue`,
+`codex exec resume`) for it yet.
 
 Overnight-loop decision requests (`hive loop ask|answer`) read one answer only as
 a reaction by an allowed user on the request's own message. bot-check checks the
@@ -939,7 +940,7 @@ fn inbound_result(host: &str) -> ActionResult {
             "unsupported",
             4,
             "hive.discord-inbound-unsupported",
-            "Codex Discord inbound session continuation is unsupported until an official compatible capability is verified",
+            "Codex Discord inbound session continuation is unsupported: Hive has not adopted Codex's session commands (`codex queue`, `codex exec resume`) for it yet",
             "none",
         ),
         "antigravity" => (

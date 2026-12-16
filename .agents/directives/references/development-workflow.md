@@ -64,6 +64,9 @@ Parallel work never loses a document.
 
 - Each task writes only its own record file, such as `docs/research/<area>/<ID>.md`.
 - Only the coordinator updates shared documents (plans, indexes and `docs/state/CURRENT.md`), and only when it merges.
+- If a worker change makes the generated `docs/plans/PLAN.md` or `docs/state/CURRENT.md` stale,
+  the worker leaves both files unchanged and reports the failing check; the coordinator runs
+  `python scripts/check-plan-state.py --write` at merge. Reason: two writers of one view conflict.
 - At each merge the coordinator checks that every record file of the merged task is on `develop`
   and linked from the shared documents.
 
