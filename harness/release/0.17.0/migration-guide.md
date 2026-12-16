@@ -197,14 +197,14 @@ check in order.
 ### 3.11 One Discord bot replaces the webhook
 
 - What changed: Hive uses one Discord bot for every Discord purpose (usage-guard alerts,
-  mediation notices, overnight-loop decisions) and no webhook. The token is always read from the
+  mediation notices, autonomous-loop decisions) and no webhook. The token is always read from the
   user environment variable `HIVE_DISCORD_BOT_TOKEN`; the user never chooses a variable name.
   The settings hold only plain channel IDs, which are not secrets.
 - Automatic: a saved `usage_guard.discord.webhook_url_env` and its choice record are dropped
   when Hive reads the settings. Discord stays enabled, and alerts report
   `channel-not-configured` until a channel ID is saved. A project `harness.toml` that still has
   `discord_webhook_url_env` is accepted and the value is ignored until the next project sync.
-  An overnight-loop `decision_channel.bot_token_env` equal to `HIVE_DISCORD_BOT_TOKEN` is
+  An autonomous-loop `decision_channel.bot_token_env` equal to `HIVE_DISCORD_BOT_TOKEN` is
   ignored; any other name is refused with a message that names `HIVE_DISCORD_BOT_TOKEN`.
 - Agent action: tell the user to create one bot (Developer Portal → New Application → Bot →
   Reset Token; OAuth2 URL with scope `bot` and View Channel, Send Messages, Add Reactions,
@@ -218,9 +218,9 @@ check in order.
 - What changed: Hive imposes no channel layout. The user setting `usage_guard.discord` holds one
   default channel (`default_channel_id`) and, with `layout: split`, an own channel for each
   category given one (`category_channels.<category>`; no entry means the default).
-  Categories: `usage-guard` (halt notices, missing-measurement warnings, usage-monitor alerts), `loop` (overnight-loop
+  Categories: `usage-guard` (halt notices, missing-measurement warnings, usage-monitor alerts), `loop` (autonomous-loop
   status), `decision` (questions answered by an emoji reaction) and `mediation` (`hive msg`
-  notices). A category goes to its own channel when set, else to the default. An overnight loop's
+  notices). A category goes to its own channel when set, else to the default. An autonomous loop's
   `decision_channel.channel_id` is now optional and, when set, still wins for that loop. With no
   channel at all the outcome is `channel-not-configured` and Discord is not called.
 - Automatic: a saved single `usage_guard.discord.channel_id` (and its choice record) moves to
@@ -237,7 +237,7 @@ check in order.
   `hive discord test --category <usage-guard|loop|decision|mediation>`.
 - Decision answerers (OV170-074): new optional user key `usage_guard.discord.allowed_user_ids`
   (0 to 8 unique Discord user IDs, absent while empty, removed when Discord is turned off). An
-  overnight loop's `decision_channel.allowed_user_ids` is now optional; without it the saved list
+  autonomous loop's `decision_channel.allowed_user_ids` is now optional; without it the saved list
   answers, and with neither `hive loop ask` reports `hive.loop-decision-users-not-configured`
   without calling Discord. A list already in a scorecard keeps the loop fingerprint and wins.
   To fill the key, the user runs `hive discord register` (or the new setup step "Decision
@@ -435,7 +435,7 @@ Other notes:
   `.hive/runtime/current-capability-resolution.json`, which Git ignores.
 - `.hive/setup-answers.yml` stays. It is the Copier answers file.
 
-### 4.9 Project roster table rename (OV170-072)
+### 4.9 Project roster renames (OV170-072, OV170-112)
 
 - `hive project sync` (also the session-start hook) renames `[gods]` to `[sub_functions]` in
   `.hive/roster.toml` when the version gate allows writing: inside the range and not older than
@@ -450,6 +450,12 @@ Other notes:
   needs 0.17.0-test.9 or later. If a teammate cannot update yet, the user may keep `[gods]`:
   `git checkout -- .hive/roster.toml` restores it, and `HIVE_PROJECT_SYNC=off` stops the next
   automatic sync from renaming it again. This Hive reads `[gods]` too.
+- The same sync and `hive update` (for `~/.hive/roster.toml`) also rename the old provider key
+  `overnight` to `autonomous_loop` inside `[providers.<name>]` (OV170-112). Autonomous loops run
+  until the work is done, not only at night. The old key still reads; when one table has both,
+  the new key wins and Hive leaves the file for the user to keep one. `data.renamed_settings`
+  lists each old name with its own entry. Older Hive builds refuse `autonomous_loop` with
+  `unknown field`, so the same teammate note applies.
 
 ## Refusal codes
 
