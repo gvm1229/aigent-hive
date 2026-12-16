@@ -10,7 +10,7 @@ tags: [installation, migration, projection, update]
 aliases: ["Post-update projection refresh"]
 sources:
   - "repo:crates/hive-cli/src/update_activation.rs#sha256:716414a3dc7859bcd4c92dbf94224211778ff79fecd977d81eaa9f9fb1030e7b"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:5137dc85af23930e960fd997927858cbc29ad6a33bcd5e6759100fde6ce97db0"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:582b1e07775f1a34a03002f26d30bf6696bba5508fe4227d9c3ef1edf5c811f3"
   - "repo:crates/hive-cli/src/user_setup.rs#sha256:3dc4af28282504eae3268f2f2c0fe2315a50b0b4a5e2b6e539ad41bc2c37746d"
   - "repo:docs/research/usage-upgrade-0.13.1.md#sha256:34eef7d725766ab1de07923d443623df1dd10b4e681950db813488249db2ace4"
   - "repo:scripts/accept-public-hive.py#sha256:b951e079d0974d4bf2a80e37337f2acf95d03e2e42a4bc428dd9fbde89a538a3"
