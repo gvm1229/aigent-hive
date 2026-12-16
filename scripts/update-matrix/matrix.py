@@ -123,6 +123,21 @@ def expected_old_update_block(version: str, state: str) -> str | None:
     return None
 
 
+def old_updater_refused_own_leftovers(state: str, exit_code: int, old_program_kept: bool) -> str | None:
+    """Why a frozen old updater stopped on its own interrupted setup, if it did (OV170-089).
+
+    Killing an old release's `setup --apply` can leave state that the old updater itself checks
+    before it downloads anything (0.10.1 "installed Hive projection is missing", the 0.13.1 and
+    0.16.1 host transition recovery). Released code cannot change, so this is treated like a
+    design block: the old bytes must stay and the rescue must pass every check. It applies only
+    while the old program is still the installed one; once the candidate was installed, any
+    failure belongs to the new release and still fails the cell."""
+    if state == "crash-leftovers" and exit_code != 0 and old_program_kept:
+        return ("old updater refused its own interrupted setup before installing the candidate "
+                "(released code cannot change); rescue required")
+    return None
+
+
 def provable(path: str, registry: str) -> bool:
     """Old release binaries read https://registry.npmjs.org directly over bundled TLS roots
     (update_discovery.rs REGISTRY_METADATA_URL, ureq + webpki-roots), so a local registry can
