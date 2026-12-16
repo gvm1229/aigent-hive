@@ -237,6 +237,14 @@
     .app .caveats .sub { color: var(--gray); }
     .app code { font-size: 12.5px; background: var(--soft); border-radius: 5px; padding: 0 4px; }
     .app .caveats code { background: var(--white); }
+    .limits { margin-top: 28px; }
+    .limits h3 { margin: 0 0 6px; font-size: 18px; color: var(--navy); }
+    .limits p { margin: 0 0 12px; font-size: 14px; color: var(--charcoal); }
+    .limits .scroll { overflow-x: auto; }
+    .limits table { width: 100%; border-collapse: collapse; font-size: 14px; background: var(--white); }
+    .limits th, .limits td { text-align: left; vertical-align: top; padding: 10px 12px; border-bottom: 1px solid var(--line); word-break: keep-all; }
+    .limits th { font-size: 12px; font-weight: 700; color: var(--gray); }
+    .limits td:nth-child(2) { font-weight: 600; color: var(--navy); white-space: nowrap; }
     /* News */
     .news { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
     .news a.item { display: block; text-decoration: none; border: 1px solid var(--line); border-top: 3px solid var(--gold); border-radius: 12px; padding: 16px 18px; background: var(--white); }
@@ -360,6 +368,7 @@
           <p data-i18n="appsLead"></p>
         </div>
         <div class="apps" id="apps-grid"></div>
+        <div class="limits" id="usage-limits"></div>
       </div>
     </section>
 
@@ -489,6 +498,9 @@
         appsTitle: "쓰던 AI 앱 그대로",
         appsLead: "Codex·Claude Code·Gemini Antigravity 중 여러 앱을 한 번의 설정으로. 앱마다 되는 것과 아직 확인 중인 것을 그대로 표시.",
         worksHead: "되는 것", caveatHead: "미검증·주의",
+        limitsTitle: "사용량을 읽지 못하는 경우",
+        limitsLead: "측정 불가는 공식 경로를 다 찾아봐도 값이 없는 경우, 측정 대상 없음은 구독 한도가 없는 계정, 미확인은 아직 실제로 확인하지 못한 경우. 이런 환경에서는 사용량을 모르는 상태로 취급.",
+        limitsHead: ["경우", "분류", "근거"],
         newsTitle: "최근 업데이트", newsAll: "전체 릴리스 보기 →",
         faqTitle: "자주 묻는 질문",
         closingTitle: "프로젝트를 기억하는 AI 에이전트, 지금 시작",
@@ -531,6 +543,9 @@
         appsTitle: "Keep the AI apps you already use",
         appsLead: "Set up Codex, Claude Code and Gemini Antigravity, in any combination, with a single setup. Each card shows what works and what is still being verified.",
         worksHead: "What works", caveatHead: "Not yet verified · caveats",
+        limitsTitle: "When usage can't be read",
+        limitsLead: "Not measurable: no official source has the value. Nothing to measure: the account has no subscription limit. Unconfirmed: not yet checked on a real account. In these setups Hive treats usage as unknown.",
+        limitsHead: ["Setup", "Status", "Why"],
         newsTitle: "Recent releases", newsAll: "All releases →",
         faqTitle: "Frequently asked questions",
         closingTitle: "An AI agent that remembers your project. Start now.",
@@ -573,6 +588,9 @@
         appsTitle: "いつもの AI アプリのままで",
         appsLead: "Codex・Claude Code・Gemini Antigravity のうち複数のアプリを一度の設定で。アプリごとに、できることとまだ確認中のことをそのまま表示。",
         worksHead: "できること", caveatHead: "未検証・注意点",
+        limitsTitle: "使用量を読み取れない場合",
+        limitsLead: "測定不可は公式の経路をすべて調べても値がない場合、測定対象なしはサブスクリプションの上限がないアカウント、未確認はまだ実際に確認していない場合。これらの環境では使用量を不明として扱う。",
+        limitsHead: ["環境", "分類", "根拠"],
         newsTitle: "最近のリリース", newsAll: "すべてのリリース →",
         faqTitle: "よくある質問",
         closingTitle: "プロジェクトを覚えている AI エージェントを、今すぐ",
@@ -1053,6 +1071,34 @@
       ]
     };
 
+    // Known usage limits: docs/guides/installed-usage-guard.md "알려진 한계" (checked 2026-12-16).
+    const USAGE_LIMITS = {
+      ko: [
+        ["Claude 데스크톱 앱 Code 탭", "측정 불가", "앱이 에이전트에게만 사용량 도구를 줌. Hive가 직접 읽는 경로 없음, 터미널에서 사용"],
+        ["Claude 모델별 주간 한도(터미널)", "측정 불가", "상태 표시줄 입력에 5시간·주간 한도만 있음"],
+        ["Claude API 키·Bedrock·Vertex", "측정 대상 없음", "구독 한도가 없는 계정"],
+        ["Claude Team·Enterprise", "미확인", "상태 표시줄 문서의 사용량 대상은 Pro·Max·Ultra뿐, 실제 계정 확인 전"],
+        ["Codex API 키 로그인", "측정 대상 없음", "구독 한도가 없는 계정"],
+        ["Antigravity IDE", "미확인", "공식 사용량 명령의 출력 확인 전"]
+      ],
+      en: [
+        ["Claude desktop app, Code tab", "Not measurable", "The app gives its usage tool only to the agent; Hive has no direct source. Use a terminal"],
+        ["Claude per-model weekly limits (terminal)", "Not measurable", "The status-line input has only the 5-hour and weekly limits"],
+        ["Claude API key, Bedrock, Vertex", "Nothing to measure", "The account has no subscription limit"],
+        ["Claude Team, Enterprise", "Unconfirmed", "The status-line docs list usage only for Pro, Max and Ultra; not checked on a real account"],
+        ["Codex API key sign-in", "Nothing to measure", "The account has no subscription limit"],
+        ["Antigravity IDE", "Unconfirmed", "The official usage command's output is not checked yet"]
+      ],
+      ja: [
+        ["Claude デスクトップアプリの Code タブ", "測定不可", "アプリは使用量ツールをエージェントにだけ渡す。Hive が直接読む経路はなし、ターミナルで使用"],
+        ["Claude のモデル別週間上限 (ターミナル)", "測定不可", "ステータスラインの入力には 5 時間と週間の上限だけ"],
+        ["Claude の API キー・Bedrock・Vertex", "測定対象なし", "サブスクリプションの上限がないアカウント"],
+        ["Claude Team・Enterprise", "未確認", "ステータスラインの文書で使用量の対象は Pro・Max・Ultra だけ、実際のアカウントで未確認"],
+        ["Codex の API キーでのログイン", "測定対象なし", "サブスクリプションの上限がないアカウント"],
+        ["Antigravity IDE", "未確認", "公式の使用量コマンドの出力を未確認"]
+      ]
+    };
+
     const REL = "https://github.com/gvm1229/aigent-hive/blob/main/docs/releases/";
     const NEWS = {
       ko: [
@@ -1315,6 +1361,10 @@
           <div><p class="sub">${esc(t.worksHead)}</p>${list(a.works)}</div>
           <div class="caveats"><p class="sub">${esc(t.caveatHead)}</p>${list(a.caveats)}</div>
         </article>`).join("");
+      const head = t.limitsHead.map((h) => `<th scope="col">${esc(h)}</th>`).join("");
+      const rows = USAGE_LIMITS[lang].map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join("")}</tr>`).join("");
+      document.getElementById("usage-limits").innerHTML = `<h3>${esc(t.limitsTitle)}</h3><p>${esc(t.limitsLead)}</p>
+        <div class="scroll"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
     }
     function renderNews() {
       document.getElementById("news-grid").innerHTML = NEWS[lang].map((n) => `

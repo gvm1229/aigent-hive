@@ -169,6 +169,7 @@ mod tests {
                 expires_at_unix_seconds: 160,
                 resets_at_unix_seconds: 1000,
                 source_confidence: SourceConfidence::High,
+                recovery_signal: None,
             };
             state
                 .observe_confirmed(&[sample.clone()], 100, false)

@@ -429,6 +429,8 @@ pub struct UsageReading {
     pub remaining_percent: f64,
     pub measured_at: u64,
     pub resets_at: Option<u64>,
+    /// Official provider recovery signal (Codex, OV170-170); `None` when the provider sends none.
+    pub recovery_signal: Option<crate::usage_guard::RecoverySignal>,
 }
 
 /// Margin above the floor every limit needs before a usage-floor pause resumes.
@@ -539,6 +541,21 @@ pub fn usage_resume(
     }
     if !fresh.iter().any(|reading| reading.window == "weekly") {
         return waiting("the weekly limit has no reading after the reset");
+    }
+    // OV170-170: where the provider sends an official recovery signal, it decides recovery
+    // first. A percentage above the floor does not resume a limit the provider still blocks
+    // or reports as unknown.
+    if fresh
+        .iter()
+        .any(|reading| reading.recovery_signal == Some(crate::usage_guard::RecoverySignal::Blocked))
+    {
+        return waiting("the provider still blocks ordinary usage");
+    }
+    if fresh
+        .iter()
+        .any(|reading| reading.recovery_signal == Some(crate::usage_guard::RecoverySignal::Unknown))
+    {
+        return waiting("the provider's recovery signal is unknown");
     }
     let needed = f64::from(input.budget.usage_floor_percent) + USAGE_RESUME_MARGIN;
     if fresh
@@ -1813,6 +1830,7 @@ mod tests {
             remaining_percent: remaining,
             measured_at,
             resets_at: Some(resets_at),
+            recovery_signal: None,
         }
     }
 
@@ -1945,6 +1963,39 @@ mod tests {
             reading("session", 90.0, at, at + 1_000),
             reading("weekly", 90.0, at, at + 9_000),
         ]
+    }
+
+    #[test]
+    fn official_recovery_signal_decides_usage_resume_first() {
+        use crate::usage_guard::RecoverySignal;
+        let input = input();
+        let mut run = paused_at_floor(&input, "s", 100);
+        run.usage_pause.as_mut().unwrap().resume_not_before = Some(1_000);
+        let healthy = |signal: Option<RecoverySignal>| {
+            let mut readings = [
+                reading("session", 90.0, 1_050, 2_000),
+                reading("weekly", 40.0, 1_050, 9_000),
+            ];
+            for item in &mut readings {
+                item.recovery_signal = signal;
+            }
+            readings
+        };
+        // Percentages above the floor do not resume what the provider still blocks or
+        // reports as unknown (OV170-170).
+        for signal in [RecoverySignal::Blocked, RecoverySignal::Unknown] {
+            assert!(matches!(
+                usage_resume(&run, &input, &healthy(Some(signal)), 1_100),
+                UsageResume::Waiting { .. }
+            ));
+        }
+        // Allowed, or no signal at all (older protocol), keeps the floor-plus-margin rule.
+        for signal in [Some(RecoverySignal::Allowed), None] {
+            assert_eq!(
+                usage_resume(&run, &input, &healthy(signal), 1_100),
+                UsageResume::Ready
+            );
+        }
     }
 
     #[test]

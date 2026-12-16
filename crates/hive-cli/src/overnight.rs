@@ -765,6 +765,11 @@ fn readings_at(user_root: &Path, now: u64) -> Vec<UsageReading> {
                         remaining_percent: remaining,
                         measured_at,
                         resets_at: unsigned(&snapshot["resets_at_unix_seconds"]),
+                        // An unreadable signal is never read as "no signal": it stays unknown.
+                        recovery_signal: snapshot.get("recovery_signal").map(|value| {
+                            serde_json::from_value(value.clone())
+                                .unwrap_or(hive_core::usage_guard::RecoverySignal::Unknown)
+                        }),
                     })
             })
             .collect()
@@ -1114,6 +1119,44 @@ mod review_fix_tests {
                 .run(&["record", "--loop", "site", "--event", &path])
                 .unwrap();
         }
+    }
+
+    #[test]
+    fn monitor_readings_carry_the_official_recovery_signal() {
+        use hive_core::usage_guard::RecoverySignal;
+        let user = tempfile::tempdir().unwrap();
+        let state = user.path().join(".hive/runtime/usage-monitor");
+        std::fs::create_dir_all(&state).unwrap();
+        let now = now();
+        let snapshot = |window: &str, signal: Option<Value>| {
+            let mut value = json!({"host_scope": "codex", "quota_window": window,
+                "remaining_percent": 50.0, "measured_at_unix_seconds": now,
+                "resets_at_unix_seconds": now + 600});
+            if let Some(signal) = signal {
+                value["recovery_signal"] = signal;
+            }
+            value
+        };
+        std::fs::write(
+            state.join("state.json"),
+            json!({"baseline": [snapshot("session", Some(json!("blocked"))),
+                snapshot("weekly", None), snapshot("provider", Some(json!("bogus")))]})
+            .to_string(),
+        )
+        .unwrap();
+        let signals: Vec<_> = readings_at(user.path(), now)
+            .into_iter()
+            .map(|reading| reading.recovery_signal)
+            .collect();
+        // An unreadable signal stays unknown rather than counting as "no signal".
+        assert_eq!(
+            signals,
+            [
+                Some(RecoverySignal::Blocked),
+                None,
+                Some(RecoverySignal::Unknown)
+            ]
+        );
     }
 
     #[test]
