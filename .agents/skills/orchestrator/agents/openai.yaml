@@ -1,0 +1,6 @@
+interface:
+  display_name: "지휘"
+  short_description: "독립 작업을 작업자 세션에 나눠 주고 최대 세 자리를 채우며 지휘"
+  default_prompt: "Use $orchestrator: split the plan into independent tasks, give each to a worker with its own worktree, keep at most three running, refill a slot when its task ends, and review and merge their PRs."
+policy:
+  allow_implicit_invocation: false
