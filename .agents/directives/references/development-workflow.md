@@ -18,15 +18,19 @@ The split into two session roles is permanent.
 
 - **Coordinator session:** reviews PRs, makes technical decisions and asks the user questions.
 - **Worker sessions:** write code, open PRs, build and release.
-- Run at most three worker sessions at the same time. Each has its own worktree and branch from
-  the latest `develop` ([06](../06-session-coordination.md) rule 7). Give parallel tasks only
-  non-overlapping files.
+- During 0.17.0 there is no limit on how many worker sessions run at once (maintainer,
+  2026-12-16). Each has its own worktree and branch from the latest `develop`
+  ([06](../06-session-coordination.md) rule 7). Give parallel tasks only non-overlapping files.
+- Before starting any new worker session, worktree or subagent, check free space on the drive
+  that holds the repository (`C:` on the maintainer PC). When free space is below 10% of that
+  drive's total size, start no new work; finish and clean up running work first. This rule is
+  permanent (maintainer, 2026-12-16).
 - When a worker task merges, the worker deletes its branch and its worktree registration. It
   cannot delete its own folder while it runs inside it, so right after the merge report the
   coordinator archives that worker session without asking (the app deletes the folder), removes
   any empty folder left under `.claude/worktrees/`, and confirms `git worktree list` holds no
-  finished worktree. Then start the next unblocked plan item in a new worker session so up to
-  three run at once (maintainer, 2026-12-15).
+  finished worktree. Then start the next unblocked plan item in a new worker session (maintainer,
+  2026-12-15).
 - Archive a worker session only after all its work is committed and pushed, so no progress is
   lost. Before archiving, check its worktree: `git status --porcelain` is empty and every commit
   on its HEAD is on a remote branch (`git branch -r --contains HEAD` is not empty). If either
