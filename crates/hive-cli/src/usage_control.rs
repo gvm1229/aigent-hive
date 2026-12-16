@@ -2825,6 +2825,7 @@ fn read_claude_capture_snapshot(
             window_minutes: Some(window.window_minutes),
             remaining_percent: window.remaining_percent,
             resets_at: window.resets_at_unix_seconds,
+            recovery_signal: None,
         };
         match normalized.name {
             "session" if session.is_none() => session = Some(normalized),
@@ -2845,6 +2846,7 @@ fn read_claude_capture_snapshot(
         expires_at: capture.expires_at_unix_seconds,
         source_confidence: "local".to_owned(),
         windows,
+        recovery: None,
     })
 }
 
@@ -2887,6 +2889,11 @@ fn allowed_result(
             "native_threshold": native_usage_value(&config.primary_host, config.threshold),
             "guarded_windows": config.guarded_windows.as_deref().map(guarded_windows_json),
             "measured_at": observation.measured_at,
+            "recovery_source": observation
+                .normalized
+                .as_ref()
+                .map_or("inferred", usage::NormalizedSnapshot::recovery_source),
+            "recovery": observation.normalized.as_ref().and_then(|snapshot| snapshot.recovery.as_ref()),
             "scope": "automatic-dispatch-preflight",
             "authorizes_dispatch": false,
         })),

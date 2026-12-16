@@ -10,8 +10,8 @@ tags: [guard, history, usage]
 aliases: []
 sources:
   - "repo:crates/hive-cli/src/usage_monitor.rs#sha256:e1550eff31b53f3b16307075d29bbcb1b7fa77b1754d11678de0c238e598d7c2"
-  - "repo:crates/hive-cli/src/usage_monitor/state.rs#sha256:620abc7085071de798d21fe20c2c0d02605b8d97711409eacdc693c65ffeca5e"
-  - "repo:crates/hive-cli/src/usage_monitor/threshold.rs#sha256:9172a1a7299b3f3705c369897e23699ccd23057d4b611309c04e118d86c1a19c"
+  - "repo:crates/hive-cli/src/usage_monitor/state.rs#sha256:e66c1d17e16e3d4132bc629c4a94571bedde9ac9e813348a65f8319106147be9"
+  - "repo:crates/hive-cli/src/usage_monitor/threshold.rs#sha256:b6bebaf4e9dcd571e9ae46eb0e5653a1c324133eea32ceffa1ea121a8cc4072e"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:4bb6c2a7483a874164a03909e94559e086b576c610472de9a2fb106e57ac6d11"
   - "repo:docs/archive/facts/usage-guard-before-0.13.2.md#sha256:2932a83938b49c193b67e38ba1400c25d3890070dba480674284dc9e2dee07fa"
   - "repo:docs/research/public-test-0.13.2.md#sha256:138f0f7939a701b13860e9aeaa3c32f85e2723387c4a183d40c5473e7d58435e"

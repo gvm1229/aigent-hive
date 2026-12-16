@@ -76,6 +76,10 @@
     },
     "source_confidence": {
       "enum": ["high", "medium", "low"]
+    },
+    "recovery_signal": {
+      "description": "Official provider recovery signal (Codex ordinaryUsageAllowed and rateLimitReachedType). Absent when the provider reports none; recovery is then inferred.",
+      "enum": ["allowed", "blocked", "unknown"]
     }
   }
 }

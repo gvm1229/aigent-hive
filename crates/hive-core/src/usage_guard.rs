@@ -36,6 +36,24 @@ pub enum SourceConfidence {
     Low,
 }
 
+/// Provider-reported permission for ordinary included usage on one quota window.
+///
+/// Codex app-server `account/rateLimits/read` reports `ordinaryUsageAllowed`
+/// (account-wide) and `rateLimitReachedType` (per limit). When a sensor reads
+/// that signal, recovery is decided only from it, never from percentages or
+/// reset times. A snapshot without this field comes from a sensor or protocol
+/// version that has no such signal; recovery is then inferred as before.
+#[derive(Debug, Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecoverySignal {
+    /// The provider allows ordinary usage and this window is not exhausted.
+    Allowed,
+    /// The provider blocks ordinary usage on this window, or the reported values contradict.
+    Blocked,
+    /// The provider returned the field as null: recovery is unknown.
+    Unknown,
+}
+
 /// A provider-neutral quota measurement from a side-effect-free local sensor.
 #[derive(Debug, Clone, Deserialize, PartialEq, Serialize)]
 pub struct UsageSnapshot {
@@ -64,6 +82,9 @@ pub struct UsageSnapshot {
     pub resets_at_unix_seconds: i64,
     /// Sensor confidence asserted for this measurement.
     pub source_confidence: SourceConfidence,
+    /// Official provider recovery signal; absent when the provider reports none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_signal: Option<RecoverySignal>,
 }
 
 /// Fixed provider-neutral requirements for automatic usage enforcement.
@@ -261,6 +282,11 @@ pub struct UsageReset {
 /// first measurement is therefore only a baseline. Measurements that move
 /// backwards in time are ignored here and remain the responsibility of normal
 /// monotonicity validation. An expired previous observation is not a reset baseline.
+///
+/// When either observation carries an official [`RecoverySignal`], recovery is
+/// decided only by that signal: a window recovers when the earlier observation
+/// was `blocked` and the current one is `allowed`. A rise in the remaining
+/// percentage alone is then not a recovery, and `unknown` never recovers.
 #[must_use]
 pub fn detect_usage_reset(
     current_snapshots: &[UsageSnapshot],
@@ -274,14 +300,32 @@ pub fn detect_usage_reset(
                 && current.quota_window == previous.quota_window
                 && current.measured_at_unix_seconds >= previous.measured_at_unix_seconds
                 && current.measured_at_unix_seconds < previous.expires_at_unix_seconds
-                && current.remaining_percent > previous.remaining_percent)
-                .then_some(UsageReset {
-                    window: current.quota_window,
-                    previous_percent: previous.remaining_percent,
-                    current_percent: current.remaining_percent,
-                })
+                && recovered(current, previous))
+            .then_some(UsageReset {
+                window: current.quota_window,
+                previous_percent: previous.remaining_percent,
+                current_percent: current.remaining_percent,
+            })
         })
     })
+}
+
+/// Whether an official recovery signal is present on either observation.
+///
+/// Callers that also infer a reset from reset times (for example, a provider
+/// period rollover) must skip that inference when this returns `true`.
+#[must_use]
+pub fn official_recovery_signal(current: &UsageSnapshot, previous: &UsageSnapshot) -> bool {
+    current.recovery_signal.is_some() || previous.recovery_signal.is_some()
+}
+
+fn recovered(current: &UsageSnapshot, previous: &UsageSnapshot) -> bool {
+    if official_recovery_signal(current, previous) {
+        current.recovery_signal == Some(RecoverySignal::Allowed)
+            && previous.recovery_signal == Some(RecoverySignal::Blocked)
+    } else {
+        current.remaining_percent > previous.remaining_percent
+    }
 }
 
 /// A non-cloneable, one-shot authorization for one automatic dispatch.
@@ -851,9 +895,9 @@ fn validate_monotonicity(
 mod tests {
     use super::{
         detect_usage_reset, evaluate_guarded_usage, evaluate_observation_only, evaluate_usage,
-        evaluate_zero_quota, select_guarded_snapshots, GuardedWindow, SourceConfidence,
-        UsageDecision, UsagePermitError, UsagePolicy, UsagePolicyError, UsageSnapshot,
-        UsageUnknownReason, UsageWindow,
+        evaluate_zero_quota, select_guarded_snapshots, GuardedWindow, RecoverySignal,
+        SourceConfidence, UsageDecision, UsagePermitError, UsagePolicy, UsagePolicyError,
+        UsageSnapshot, UsageUnknownReason, UsageWindow,
     };
 
     const NOW: i64 = 1_000;
@@ -1035,6 +1079,7 @@ mod tests {
             expires_at_unix_seconds: NOW + 30,
             resets_at_unix_seconds: NOW + 3_600,
             source_confidence: SourceConfidence::High,
+            recovery_signal: None,
         }
     }
 
@@ -1157,6 +1202,63 @@ mod tests {
         .is_some());
         current.measured_at_unix_seconds = previous.expires_at_unix_seconds;
         assert!(detect_usage_reset(&[current], &[previous]).is_none());
+    }
+
+    #[test]
+    fn official_recovery_signal_replaces_percentage_inference() {
+        let mut previous = scoped_snapshot("primary", UsageWindow::Session, 0.0);
+        previous.recovery_signal = Some(RecoverySignal::Blocked);
+        let mut current = previous.clone();
+        current.measured_at_unix_seconds += 1;
+        current.remaining_percent = 100.0;
+        // Blocked -> allowed is the only recovery.
+        current.recovery_signal = Some(RecoverySignal::Allowed);
+        assert!(detect_usage_reset(
+            std::slice::from_ref(&current),
+            std::slice::from_ref(&previous)
+        )
+        .is_some());
+        // Still blocked or unknown: no recovery, whatever the percentage says.
+        for signal in [RecoverySignal::Blocked, RecoverySignal::Unknown] {
+            current.recovery_signal = Some(signal);
+            assert!(detect_usage_reset(
+                std::slice::from_ref(&current),
+                std::slice::from_ref(&previous)
+            )
+            .is_none());
+        }
+        // Allowed before and after: a percentage rise alone is not a recovery.
+        previous.recovery_signal = Some(RecoverySignal::Allowed);
+        previous.remaining_percent = 30.0;
+        current.recovery_signal = Some(RecoverySignal::Allowed);
+        assert!(detect_usage_reset(
+            std::slice::from_ref(&current),
+            std::slice::from_ref(&previous)
+        )
+        .is_none());
+        // Unknown before: recovery cannot be inferred.
+        previous.recovery_signal = Some(RecoverySignal::Unknown);
+        assert!(detect_usage_reset(
+            std::slice::from_ref(&current),
+            std::slice::from_ref(&previous)
+        )
+        .is_none());
+        // A stale baseline carries a stale signal and is ignored.
+        previous.recovery_signal = Some(RecoverySignal::Blocked);
+        current.measured_at_unix_seconds = previous.expires_at_unix_seconds;
+        assert!(detect_usage_reset(&[current], &[previous]).is_none());
+    }
+
+    #[test]
+    fn signal_round_trips_and_is_omitted_when_absent() {
+        let mut snapshot = scoped_snapshot("primary", UsageWindow::Session, 30.0);
+        let legacy = serde_json::to_value(&snapshot).expect("serialize");
+        assert!(legacy.get("recovery_signal").is_none());
+        snapshot.recovery_signal = Some(RecoverySignal::Blocked);
+        let value = serde_json::to_value(&snapshot).expect("serialize");
+        assert_eq!(value["recovery_signal"], "blocked");
+        let parsed: UsageSnapshot = serde_json::from_value(legacy).expect("legacy parses");
+        assert_eq!(parsed.recovery_signal, None);
     }
 
     #[test]
