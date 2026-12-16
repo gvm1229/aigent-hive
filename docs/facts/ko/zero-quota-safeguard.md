@@ -10,7 +10,7 @@ tags: [exhaustion, session, usage, v0-12-0]
 aliases: []
 sources:
   - "repo:crates/hive-cli/src/usage_control.rs#sha256:d67b4c503687defbabfcf31d7e11cd51e444d4891ee9d7c9304e87e88de83fa9"
-  - "repo:crates/hive-cli/src/user_directives.rs#sha256:4bb6c2a7483a874164a03909e94559e086b576c610472de9a2fb106e57ac6d11"
+  - "repo:crates/hive-cli/src/user_directives.rs#sha256:c0a0d65b64f3c4f1b5a68f1cadbfb1ce28ac92eaf6e8271e7ede4f3471f9ffea"
   - "repo:crates/hive-core/src/preferences.rs#sha256:1c698b6dd329c29f407def324b4344e9e59301f62f8156f8ae2443e2f0bc31e9"
   - "repo:crates/hive-core/src/usage_guard.rs#sha256:e04d5c74b6e7378c7dd66fee7ed508517b1b282335239816d4ab1fc182e368af"
   - "repo:docs/archive/facts/usage-guard-before-0.13.2.md#sha256:2932a83938b49c193b67e38ba1400c25d3890070dba480674284dc9e2dee07fa"

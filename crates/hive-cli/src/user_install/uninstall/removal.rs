@@ -6,7 +6,7 @@ use super::super::{
     remove_regular_if_exists, replace_user_setup_file, valid_sha256, validate_relative,
     write_atomic, InstallError, UserUninstallArguments, UNINSTALL_FILES, UNINSTALL_TREES,
 };
-use super::{digest, tree, verify, Preview, MONITOR_VOLATILE, PRESERVED};
+use super::{digest, tree, verify, Preview, MONITOR_VOLATILE};
 use crate::{usage::SystemCommandRunner, ActionResult};
 use hive_core::sha256_digest;
 use serde::{Deserialize, Serialize};
@@ -318,7 +318,7 @@ fn finish(
     };
     output.data = Some(
         json!({"operation_id":receipt.operation_id,"phase":receipt.phase,
-        "completion_verified":complete,"preserved":PRESERVED,"receipt":path(&receipt.operation_id)?,
+        "completion_verified":complete,"preserved":receipt.plan.preserved,"receipt":path(&receipt.operation_id)?,
         "core":receipt.plan.core,"resume_command":output.next_action,"user_root":target.user_root,
         "helper":helper_exists.then_some(helper),"interface_language":receipt.language,
         "steps":{"monitor":if receipt.phase>=Phase::MonitorStopped {"stopped"}else{"unverified"},

@@ -116,6 +116,63 @@ fn measure(user_root: &Path) -> Result<(Vec<CategoryRow>, u64), String> {
     Ok((totals, total))
 }
 
+/// Bytes and files of every backup folder: the chosen one and the default one that earlier
+/// backups used (OV170-109). Measured only; nothing in them is ever a cleanup candidate.
+fn backup_folders(user_root: &Path) -> Vec<Value> {
+    use crate::user_install::backup::{location, BackupLocation};
+    let current = location::load_path(user_root).unwrap_or(BackupLocation::Default);
+    let mut folders = vec![(current.clone(), true)];
+    if current != BackupLocation::Default {
+        folders.push((BackupLocation::Default, false));
+    }
+    folders
+        .into_iter()
+        .map(|(folder, chosen)| {
+            let (bytes, files) = folder_size(&folder.path(user_root));
+            json!({"location": folder.label(), "current": chosen, "bytes": bytes, "files": files})
+        })
+        .collect()
+}
+
+/// Regular-file bytes and count below `folder`, without following links; unreadable parts
+/// count as empty.
+fn folder_size(folder: &Path) -> (u64, u64) {
+    let (mut bytes, mut files) = (0, 0);
+    let mut pending = vec![folder.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        let Ok(entries) = fs::read_dir(&directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(metadata) = fs::symlink_metadata(entry.path()) else {
+                continue;
+            };
+            if metadata.file_type().is_symlink() {
+                continue;
+            }
+            if metadata.is_dir() {
+                pending.push(entry.path());
+            } else if metadata.is_file() {
+                bytes += metadata.len();
+                files += 1;
+            }
+        }
+    }
+    (bytes, files)
+}
+
+/// A chosen backup folder directly under the home folder is never a tidy candidate.
+fn is_chosen_backup_folder(home: &Path, name: &str) -> bool {
+    matches!(
+        crate::user_install::backup::location::load_path(home),
+        Ok(crate::user_install::backup::BackupLocation::Custom(path))
+            if path.parent().is_some_and(|parent| {
+                parent.to_string_lossy().to_lowercase() == home.to_string_lossy().to_lowercase()
+                    || parent.canonicalize().ok() == home.canonicalize().ok()
+            }) && path.file_name().is_some_and(|file| file.to_string_lossy().eq_ignore_ascii_case(name))
+    )
+}
+
 fn result(
     action: &'static str,
     code: &'static str,
@@ -162,7 +219,7 @@ fn failure(action: &'static str, message: String) -> ExitCode {
     })
 }
 
-pub(crate) const STORAGE_USAGE: &str = "Usage:\n  hive storage [--user-root <path>] [--output json]\n  hive prune --dry-run|--confirm [--user-root <path>] [--output json]\n  hive storage backup list [--user-root <path>] [--output json]\n  hive storage backup restore --id <backup> [--path <file>] [--confirm <sha256>] [--user-root <path>] [--output json]\n  hive storage home [--move <name>]... [--confirm] [--date <YYYY-MM-DD>] [--user-root <path>] [--output json]\n  hive storage worktree register --path <worktree> [--base <branch>] [--host <name>] [--user-root <path>]\n  hive storage worktree unregister --path <worktree> | list | config [--idle-hours <n>]\n  hive storage scratch register --path <folder> --plan-item <id> [--user-root <path>]\n  hive storage scratch close --plan-item <id> | unregister --path <folder> | list\n\nstorage reports Hive file bytes by category and changes nothing.\nprune lists or removes monitor executables that the saved monitor records do not use and the\ntemporary items Hive left behind; Hive also removes those on its own before ordinary commands.\nstorage also lists cleanup items still waiting (in use, locked or inside a retention window).\nstorage backup lists or restores the copies that Hive keeps in hive-backups, outside .hive.\nstorage home lists items directly under the home folder that could be tidied; with --move and\n--confirm it moves only the named items to ~/hive-workspace/_archive-<date>/. Nothing is deleted.\nstorage worktree register records a Hades marker for a worktree an agent created. Hades removes\nit only when it is merged into its base branch, clean, without an open pull request, not any\nprocess's working folder and unused for the idle time (default 24 hours, see config).\nstorage scratch register records a scratch folder against a plan item; Hades removes it only\nafter scratch close marks that item closed. Hades never removes an unregistered folder; prune\n--dry-run lists those as unregistered and shows what would be removed and why.\n";
+pub(crate) const STORAGE_USAGE: &str = "Usage:\n  hive storage [--user-root <path>] [--output json]\n  hive prune --dry-run|--confirm [--user-root <path>] [--output json]\n  hive storage backup list [--user-root <path>] [--output json]\n  hive storage backup restore --id <backup> [--path <file>] [--confirm <sha256>] [--user-root <path>] [--output json]\n  hive storage backup move [--confirm <sha256>] [--user-root <path>] [--output json]\n  hive storage home [--move <name>]... [--confirm] [--date <YYYY-MM-DD>] [--user-root <path>] [--output json]\n  hive storage worktree register --path <worktree> [--base <branch>] [--host <name>] [--user-root <path>]\n  hive storage worktree unregister --path <worktree> | list | config [--idle-hours <n>]\n  hive storage scratch register --path <folder> --plan-item <id> [--user-root <path>]\n  hive storage scratch close --plan-item <id> | unregister --path <folder> | list\n\nstorage reports Hive file bytes by category and changes nothing.\nprune lists or removes monitor executables that the saved monitor records do not use and the\ntemporary items Hive left behind; Hive also removes those on its own before ordinary commands.\nstorage also lists cleanup items still waiting (in use, locked or inside a retention window).\nstorage backup lists or restores the copies that Hive keeps in hive-backups, outside .hive, or\nin the backup folder chosen in setup. After the folder changes, list also shows the backups\nstill in hive-backups; move copies them to the chosen folder, verifies each file by SHA-256\nand only then removes the old copies. Without --confirm it only previews.\nstorage home lists items directly under the home folder that could be tidied; with --move and\n--confirm it moves only the named items to ~/hive-workspace/_archive-<date>/. Nothing is deleted.\nstorage worktree register records a Hades marker for a worktree an agent created. Hades removes\nit only when it is merged into its base branch, clean, without an open pull request, not any\nprocess's working folder and unused for the idle time (default 24 hours, see config).\nstorage scratch register records a scratch folder against a plan item; Hades removes it only\nafter scratch close marks that item closed. Hades never removes an unregistered folder; prune\n--dry-run lists those as unregistered and shows what would be removed and why.\n";
 
 fn is_help(arguments: &[String]) -> bool {
     arguments
@@ -224,6 +281,7 @@ pub(crate) fn run_storage(arguments: &[String]) -> ExitCode {
         format!("{PREFIX} Hive storage measured without changes"),
         Vec::new(),
         json!({"user_root":options.user_root,"categories":rows,"total_bytes":total,
+            "backup_folders":backup_folders(&options.user_root),
             "cleanup_candidates":cleanup.candidates,"pending":cleanup.pending,
             "unregistered":cleanup.unregistered,
             "agent_worktree_idle_hours":cleanup.worktree_idle_hours
@@ -232,16 +290,17 @@ pub(crate) fn run_storage(arguments: &[String]) -> ExitCode {
     ))
 }
 
-/// `hive storage backup list|restore` (OV160-023).
+/// `hive storage backup list|restore|move` (OV160-023, OV170-109).
 fn run_backup(arguments: &[String]) -> ExitCode {
     let parsed = (|| -> Result<ActionResult, String> {
         let (mut user_root, mut id, mut path, mut confirm) = (None, None, None, None);
         let (action, options) = arguments
             .split_first()
-            .ok_or("storage backup requires list or restore")?;
-        let restoring = match action.as_str() {
-            "list" => false,
-            "restore" => true,
+            .ok_or("storage backup requires list, restore or move")?;
+        let (restoring, moving) = match action.as_str() {
+            "list" => (false, false),
+            "restore" => (true, false),
+            "move" => (false, true),
             other => return Err(format!("unsupported backup action: {other}")),
         };
         let mut options = options.iter();
@@ -254,7 +313,7 @@ fn run_backup(arguments: &[String]) -> ExitCode {
                 "--user-root" => &mut user_root,
                 "--id" if restoring => &mut id,
                 "--path" if restoring => &mut path,
-                "--confirm" if restoring => &mut confirm,
+                "--confirm" if restoring || moving => &mut confirm,
                 other => return Err(format!("unsupported option: {other}")),
             };
             if slot.replace(value.as_str()).is_some() {
@@ -271,6 +330,8 @@ fn run_backup(arguments: &[String]) -> ExitCode {
         Ok(if restoring {
             let id = id.ok_or("storage backup restore requires --id")?;
             crate::user_install::backup::restore_command(&root, id, path, confirm)
+        } else if moving {
+            crate::user_install::backup::move_command(&root, confirm)
         } else {
             crate::user_install::backup::list_command(&root)
         })
@@ -296,7 +357,8 @@ fn home_candidates(home: &Path) -> Result<Vec<HomeCandidate>, String> {
     for entry in entries {
         let entry = entry.map_err(|error| format!("read: cannot read directory entry: {error}"))?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if hive_core::workspace::is_cleanup_excluded(&name) {
+        if hive_core::workspace::is_cleanup_excluded(&name) || is_chosen_backup_folder(home, &name)
+        {
             continue;
         }
         let file_type = entry

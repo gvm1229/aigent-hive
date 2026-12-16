@@ -11,7 +11,7 @@ aliases: ["Dev install", "Local developer build"]
 sources:
   - "repo:crates/hive-cli/build.rs#sha256:798cac8d0ccfaab2c64b105efb1b5c39002a1e0beca1692bed0892f87071c7c4"
   - "repo:crates/hive-cli/src/main.rs#sha256:ac1d7a40bf7b95fd9cf87727f1cd885a875cdb967282ac4060687eb7627045c3"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:b47b4abd338cb0122278d5b626a30671bc0006e24587efbec44a4ef3aa406943"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:20d9f2f69fab162b4dff5a749e0b8c808d3953a8671a014d64677d858b599817"
   - "repo:docs/research/developer-install-recovery.md#sha256:552390190deb914cf2dfd84106461b994b7ee3587a5ce954102cfa62f74d9925"
   - "repo:scripts/dev-install.sh#sha256:49d7e923900b37bf30b8678e150bfb7f21ad4427876da5031b46aac04df8560e"
   - "repo:scripts/recover-dev-install.py#sha256:128ee7d1aa5dbd883f963df2ec9eb1449771d4343bda1deef1e94161d7bf964b"

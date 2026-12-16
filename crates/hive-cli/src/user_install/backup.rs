@@ -1,7 +1,8 @@
 //! Verified copies outside `.hive` (OV160-023).
 //!
 //! `.hive/backups` sits inside the trees that reinstall and uninstall of 0.15.3 and earlier
-//! delete, so recovery copies live in `<user-root>/hive-backups` and Hive never prunes them.
+//! delete, so recovery copies live in `<user-root>/hive-backups`, or in the folder the user
+//! chose ([`location`], OV170-109), and Hive never prunes them.
 use super::{
     capability_metadata, file_permissions, installed_unix_mode, io_internal, json_line,
     lock_user_setup, open_canonical_user_root, portable, read_optional_regular, unix_seconds,
@@ -18,7 +19,11 @@ use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 
-const ROOT: &str = "hive-backups";
+pub(crate) mod location;
+mod relocate;
+pub(crate) use location::BackupLocation;
+pub(crate) use relocate::move_command;
+
 const MANIFEST: &str = "manifest.json";
 const FILE_LIMIT: u64 = 128 * 1024 * 1024;
 const TOTAL_LIMIT: u64 = 512 * 1024 * 1024;
@@ -251,9 +256,45 @@ pub(super) fn create(
     }
 
     let created_at = unix_seconds()?;
-    let directory = Path::new(ROOT).join(format!("{operation}-{created_at}-{}", nonce()?));
-    publish(root, &directory, operation, created_at, copies, skipped)?;
-    Ok(Some(directory))
+    let (location, folder) = open_for_write(root)?;
+    let name = format!("{operation}-{created_at}-{}", nonce()?);
+    publish(
+        &folder,
+        Path::new(&name),
+        operation,
+        created_at,
+        copies,
+        skipped,
+    )?;
+    Ok(Some(location.entry(&name)))
+}
+
+/// The saved backup folder, created when missing.
+fn open_for_write(root: &Dir) -> Result<(BackupLocation, Dir), InstallError> {
+    let location = location::load(root)?;
+    let folder = location.open(root, true)?.ok_or_else(|| {
+        InstallError::Conflict(format!(
+            "cannot open the backup folder {}; nothing was changed",
+            location.label()
+        ))
+    })?;
+    Ok((location, folder))
+}
+
+/// Every folder a backup may be read from: the saved one first, then the default folder that
+/// earlier backups used.
+fn readable_folders(root: &Dir) -> Result<Vec<(BackupLocation, Dir)>, InstallError> {
+    let current = location::load(root)?;
+    let mut folders = Vec::new();
+    if current != BackupLocation::Default {
+        if let Some(folder) = current.open(root, false)? {
+            folders.push((current, folder));
+        }
+    }
+    if let Some(folder) = BackupLocation::Default.open(root, false)? {
+        folders.push((BackupLocation::Default, folder));
+    }
+    Ok(folders)
 }
 
 fn nonce() -> Result<String, InstallError> {
@@ -265,7 +306,7 @@ fn nonce() -> Result<String, InstallError> {
 
 /// Write verified copies and, last, the manifest that makes the folder restorable.
 fn publish(
-    root: &Dir,
+    folder: &Dir,
     directory: &Path,
     operation: &str,
     created_at: u64,
@@ -275,8 +316,8 @@ fn publish(
     let mut entries = Vec::new();
     for (path, bytes, executable) in copies {
         let copy = directory.join("files").join(&path);
-        write_private(root, &copy, &bytes)?;
-        if read_optional_regular(root, &copy, FILE_LIMIT)?.as_deref() != Some(bytes.as_slice()) {
+        write_private(folder, &copy, &bytes)?;
+        if read_optional_regular(folder, &copy, FILE_LIMIT)?.as_deref() != Some(bytes.as_slice()) {
             return Err(InstallError::Verification(format!(
                 "backup copy does not match its source; nothing was changed: {}",
                 path.display()
@@ -290,7 +331,7 @@ fn publish(
     }
     // Written last: a folder without a manifest is an incomplete backup and is never restored.
     write_private(
-        root,
+        folder,
         &directory.join(MANIFEST),
         &json_line(&Manifest {
             schema_version: 1,
@@ -313,7 +354,7 @@ pub(crate) struct Quarantined {
     pub(crate) field: String,
     /// Why it did not match, without file contents.
     pub(crate) reason: String,
-    /// The verified copy under `hive-backups/`.
+    /// The verified copy in the backup folder.
     pub(crate) backup: String,
     /// Where the file now lives under `.hive/quarantine/`.
     pub(crate) moved_to: String,
@@ -378,11 +419,11 @@ fn backup_then_remove_inner(
         return Ok((None, Vec::new()));
     }
     let created_at = unix_seconds()?;
-    let directory =
-        Path::new(ROOT).join(format!("{}-{operation}-{}", utc_date(created_at), nonce()?));
+    let (location, folder) = open_for_write(root)?;
+    let name = format!("{}-{operation}-{}", utc_date(created_at), nonce()?);
     publish(
-        root,
-        &directory,
+        &folder,
+        Path::new(&name),
         operation,
         created_at,
         copies.clone(),
@@ -393,7 +434,7 @@ fn backup_then_remove_inner(
         remove_exact(root, path, bytes)?;
         removed.push(portable(path));
     }
-    Ok((Some(portable(&directory)), removed))
+    Ok((Some(portable(&location.entry(&name))), removed))
 }
 
 /// Back up one derived file, move it to `.hive/quarantine/<date>/`, and report it. `None`
@@ -419,10 +460,11 @@ fn quarantine_inner(
     };
     let created_at = unix_seconds()?;
     let date = utc_date(created_at);
-    let backup = Path::new(ROOT).join(format!("{date}-quarantine-{}", nonce()?));
+    let (location, folder) = open_for_write(root)?;
+    let name = format!("{date}-quarantine-{}", nonce()?);
     publish(
-        root,
-        &backup,
+        &folder,
+        Path::new(&name),
         "quarantine",
         created_at,
         vec![(relative.to_path_buf(), bytes.clone(), false)],
@@ -448,7 +490,7 @@ fn quarantine_inner(
         path: portable(relative),
         field: field.to_owned(),
         reason: reason.to_owned(),
-        backup: portable(&backup),
+        backup: portable(&location.entry(&name)),
         moved_to: portable(&target),
         rebuild: match entry.rebuild {
             Rebuild::Keep => "keep",
@@ -466,9 +508,9 @@ fn valid_id(id: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
-fn read_manifest(root: &Dir, id: &str) -> Result<Option<Manifest>, InstallError> {
-    let path = Path::new(ROOT).join(id).join(MANIFEST);
-    let Some(bytes) = read_optional_regular(root, &path, FILE_LIMIT)? else {
+fn read_manifest(folder: &Dir, id: &str) -> Result<Option<Manifest>, InstallError> {
+    let path = Path::new(id).join(MANIFEST);
+    let Some(bytes) = read_optional_regular(folder, &path, FILE_LIMIT)? else {
         return Ok(None);
     };
     let manifest: Manifest = serde_json::from_slice(&bytes)
@@ -501,46 +543,70 @@ fn success(action: &'static str, code: &'static str, message: &str) -> ActionRes
     }
 }
 
-fn list(user_root: &Path) -> Result<ActionResult, InstallError> {
-    let (_, root) = open_canonical_user_root(user_root)?;
-    let base = Path::new(ROOT);
+/// Complete backups in one folder, newest first. Folders that a person made by hand, or that
+/// are incomplete, are left alone.
+fn complete_backups(folder: &Dir, label: &Path) -> Result<Vec<(u64, String, usize)>, InstallError> {
     let mut found = Vec::new();
-    match root.open_dir_nofollow(base) {
-        Ok(directory) => {
-            for entry in directory
-                .entries()
-                .map_err(|error| io_internal("list", base, error))?
-            {
-                let entry = entry.map_err(|error| io_internal("list", base, error))?;
-                let Some(id) = entry.file_name().to_str().map(str::to_owned) else {
-                    continue;
-                };
-                if !valid_id(&id) || !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                    continue;
-                }
-                // Folders that a person made by hand, or that are incomplete, are left alone.
-                let Ok(Some(manifest)) = read_manifest(&root, &id) else {
-                    continue;
-                };
-                found.push((manifest.created_at, id, manifest.entries.len()));
-            }
+    for entry in folder
+        .entries()
+        .map_err(|error| io_internal("list", label, error))?
+    {
+        let entry = entry.map_err(|error| io_internal("list", label, error))?;
+        let Some(id) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if !valid_id(&id) || !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(io_internal("open", base, error)),
+        let Ok(Some(manifest)) = read_manifest(folder, &id) else {
+            continue;
+        };
+        found.push((manifest.created_at, id, manifest.entries.len()));
     }
     found.sort_by(|left, right| right.cmp(left));
+    Ok(found)
+}
+
+fn items(found: Vec<(u64, String, usize)>) -> Vec<serde_json::Value> {
+    found
+        .into_iter()
+        .map(|(created_at, id, count)| json!({"name":id,"created_at":created_at,"count":count}))
+        .collect()
+}
+
+fn list(user_root: &Path) -> Result<ActionResult, InstallError> {
+    let (_, root) = open_canonical_user_root(user_root)?;
+    let current = location::load(&root)?;
     let mut result = success(
         "ListHiveBackups",
         "hive.backups-listed",
         "recovery backups were listed; nothing was changed",
     );
-    result.data = Some(json!({
-        "location": ROOT,
-        "items": found
-            .into_iter()
-            .map(|(created_at, id, count)| json!({"name":id,"created_at":created_at,"count":count}))
-            .collect::<Vec<_>>(),
-    }));
+    let found = match current.open(&root, false)? {
+        Some(folder) => complete_backups(&folder, Path::new(&current.label()))?,
+        None => Vec::new(),
+    };
+    let mut data = json!({
+        "location": current.label(),
+        "items": items(found),
+    });
+    // After the folder moved, backups made before stay in the default folder until the user
+    // moves them; they are listed and can still be restored.
+    if current != BackupLocation::Default {
+        let old = match BackupLocation::Default.open(&root, false)? {
+            Some(folder) => complete_backups(&folder, Path::new(location::DEFAULT_DIR))?,
+            None => Vec::new(),
+        };
+        if !old.is_empty() {
+            result.next_action = Some(format!(
+                "hive storage backup move --user-root \"{}\"",
+                user_root.display()
+            ));
+        }
+        data["old_location"] = json!(location::DEFAULT_DIR);
+        data["old_items"] = json!(items(old));
+    }
+    result.data = Some(data);
     Ok(result)
 }
 
@@ -553,7 +619,14 @@ struct Change {
 
 /// The verified files of one backup that differ from what is on disk now.
 fn planned_changes(root: &Dir, id: &str, only: Option<&str>) -> Result<Vec<Change>, InstallError> {
-    let manifest = read_manifest(root, id)?.ok_or_else(|| {
+    let mut found = None;
+    for (_, folder) in readable_folders(root)? {
+        if let Some(manifest) = read_manifest(&folder, id)? {
+            found = Some((folder, manifest));
+            break;
+        }
+    }
+    let (folder, manifest) = found.ok_or_else(|| {
         InstallError::Input(format!("no complete recovery backup has this id: {id}"))
     })?;
     if let Some(only) = only {
@@ -574,8 +647,8 @@ fn planned_changes(root: &Dir, id: &str, only: Option<&str>) -> Result<Vec<Chang
         if !selected {
             continue;
         }
-        let copy = Path::new(ROOT).join(id).join("files").join(&path);
-        let bytes = read_optional_regular(root, &copy, FILE_LIMIT)?
+        let copy = Path::new(id).join("files").join(&path);
+        let bytes = read_optional_regular(&folder, &copy, FILE_LIMIT)?
             .filter(|bytes| sha256_digest(bytes) == entry.digest)
             .ok_or_else(|| {
                 InstallError::Conflict(format!(
@@ -897,10 +970,65 @@ mod tests {
         assert!(create(&root, "install", [PathBuf::from(".codex/auth.json")]).is_err());
     }
 
+    fn choose(user: &Path, folder: &Path) {
+        fs::write(
+            user.join(".hive/config/user-setup.yml"),
+            format!(
+                "schema_version: 1\nbackup:\n  location: '{}'\n",
+                folder.display()
+            ),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_chosen_folder_elsewhere_receives_every_kind_of_backup() {
+        let (_temporary, user, root) = seeded();
+        let other = tempfile::tempdir().unwrap();
+        let folder = other.path().canonicalize().unwrap().join("Hive backups");
+        choose(&user, &folder);
+
+        let saved = create(&root, "install", Vec::new()).unwrap().unwrap();
+        assert!(saved.starts_with(&folder), "{}", saved.display());
+        assert!(!user.join(location::DEFAULT_DIR).exists());
+        assert_eq!(
+            fs::read(saved.join("files").join(PROJECTS)).unwrap(),
+            b"sixteen projects\n"
+        );
+        let id = id_of(&saved);
+        let listed = list(&user).unwrap().data.unwrap();
+        assert_eq!(listed["location"], folder.display().to_string());
+        assert_eq!(listed["items"][0]["name"], id);
+        assert_eq!(listed["old_items"], json!([]));
+
+        let derived = ".hive/index/knowledge.sqlite3";
+        fs::create_dir_all(user.join(".hive/index")).unwrap();
+        fs::write(user.join(derived), b"derived").unwrap();
+        let moved = quarantine(&root, Path::new(derived), "document", "test")
+            .unwrap()
+            .unwrap();
+        assert!(Path::new(&moved.backup).starts_with(portable(&folder)));
+        assert!(!user.join(location::DEFAULT_DIR).exists());
+    }
+
+    #[test]
+    fn an_unusable_chosen_folder_stops_the_backup_before_any_change() {
+        let (_temporary, user, root) = seeded();
+        let other = tempfile::tempdir().unwrap();
+        let blocker = other.path().canonicalize().unwrap().join("a-file");
+        fs::write(&blocker, b"x").unwrap();
+        choose(&user, &blocker.join("inside"));
+        assert!(create(&root, "install", Vec::new()).is_err());
+        assert!(before_update(&user).is_err());
+        assert!(!user.join(location::DEFAULT_DIR).exists());
+        choose(&user, Path::new("relative/folder"));
+        assert!(create(&root, "install", Vec::new()).is_err());
+    }
+
     #[test]
     fn a_backup_that_cannot_be_written_fails_and_an_empty_root_needs_none() {
         let (_temporary, user, root) = seeded();
-        fs::write(user.join(ROOT), b"not a folder").unwrap();
+        fs::write(user.join(location::DEFAULT_DIR), b"not a folder").unwrap();
         assert!(create(&root, "install", Vec::new()).is_err());
         assert_eq!(
             fs::read(user.join(PROJECTS)).unwrap(),

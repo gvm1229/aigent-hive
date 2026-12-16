@@ -111,6 +111,7 @@ class ProjectSyncConformance(Phase1CliTestCase):
         self.assertEqual(result["data"]["migration_guide"]["section"], "4.3")
         self.assertEqual(result["data"]["migration_guide"]["command"],
                          "hive migration guide")
+        self.assertIn("`hive migration guide` section 4.3", result["message"])
         self.assertEqual(snapshot_tree(target), before, "outside the range nothing changes")
 
         self.accept_range(target, "0.17")
