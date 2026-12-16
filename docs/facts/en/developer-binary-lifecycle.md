@@ -9,9 +9,9 @@ summary: "Global developer replacement is retired; authenticated Windows recover
 tags: [development, installation, version]
 aliases: ["Dev install", "Local developer build"]
 sources:
-  - "repo:crates/hive-cli/build.rs#sha256:c7738445caec1081e42e203eb5568eae0d997a0009037a1d74c8c4804e3de8b7"
+  - "repo:crates/hive-cli/build.rs#sha256:5e9f6b32b3d8eea306266a5aec8db686e544f9239f610edccef854d9e57341f5"
   - "repo:crates/hive-cli/src/main.rs#sha256:ac1d7a40bf7b95fd9cf87727f1cd885a875cdb967282ac4060687eb7627045c3"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:5137dc85af23930e960fd997927858cbc29ad6a33bcd5e6759100fde6ce97db0"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:27c89109299bd478bdb8388a6d667a4d8409b7becb23eccc9caa496f3c0772cb"
   - "repo:docs/research/developer-install-recovery.md#sha256:552390190deb914cf2dfd84106461b994b7ee3587a5ce954102cfa62f74d9925"
   - "repo:scripts/dev-install.sh#sha256:49d7e923900b37bf30b8678e150bfb7f21ad4427876da5031b46aac04df8560e"
   - "repo:scripts/recover-dev-install.py#sha256:128ee7d1aa5dbd883f963df2ec9eb1449771d4343bda1deef1e94161d7bf964b"

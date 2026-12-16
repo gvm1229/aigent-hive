@@ -37,10 +37,10 @@
 | 단계 7 검토 수정 | 9 | 0 | 100.0% |
 | 세션 작업 폴더 | 5 | 1 | 83.3% |
 | 정식판 전 수정 | 22 | 3 | 88.0% |
-| 갱신 실패 안내·계획 밖 작업 등록 | 3 | 1 | 75.0% |
+| 갱신 실패 안내·계획 밖 작업 등록 | 7 | 1 | 87.5% |
 | 전역 지식 오염 방지·고정 규칙 전달 | 3 | 0 | 100.0% |
 | 백업 폴더 위치 지정 | 0 | 1 | 0.0% |
-| **현재 범위 합계** | **94** | **16** | **85.5%** |
+| **현재 범위 합계** | **98** | **16** | **86.0%** |
 <!-- HIVE:PLAN-STATE:END -->
 
 ## Active fragments
@@ -55,7 +55,7 @@
 | [0.17.0-review-fixes.md](active/0.17.0-review-fixes.md) | `OV170-037–045` | 단계 7 검토 수정 |
 | [0.17.0-home-workspace.md](active/0.17.0-home-workspace.md) | `OV170-046–051` | 세션 작업 폴더 |
 | [0.17.0-prerelease-fixes.md](active/0.17.0-prerelease-fixes.md) | `OV170-078–102` | 정식판 전 수정 |
-| [0.17.0-update-help.md](active/0.17.0-update-help.md) | `OV170-103–105` | 갱신 실패 안내·계획 밖 작업 등록 |
+| [0.17.0-update-help.md](active/0.17.0-update-help.md) | `OV170-103–105`, `OV170-110`, `OV170-113–115`, `OV170-117` | 갱신 실패 안내·계획 밖 작업 등록 |
 | [0.17.0-rule-scope.md](active/0.17.0-rule-scope.md) | `OV170-106–108` | 전역 지식 오염 방지·고정 규칙 전달 |
 | [0.17.0-backup-location.md](active/0.17.0-backup-location.md) | `OV170-109` | 백업 폴더 위치 지정 |
 
