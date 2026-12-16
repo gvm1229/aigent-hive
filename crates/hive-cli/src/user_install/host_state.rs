@@ -1090,7 +1090,8 @@ pub(super) fn compensate_host_mutations(
     Ok(())
 }
 
-/// Codex cannot list (or remove) a registered marketplace whose manifest is gone. When a
+/// Codex cannot list a registered marketplace whose manifest is gone (codex-cli 0.178.0 still
+/// removes it by name, checked 2026-12-16). When a
 /// confirmed Hive marketplace registration outlived the Hive-created manifest, put back the
 /// exact recorded installed bytes so compensation can probe and remove the registration;
 /// the later file restore deletes them again.

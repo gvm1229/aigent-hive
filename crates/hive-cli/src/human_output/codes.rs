@@ -117,7 +117,7 @@ pub(super) const CODES: &[(&str, &str, &str)] = &[
     ("hive.msg-flow-check-drift", "흐름 시작 때 고정한 점수표·검사 파일이 바뀌어 흐름을 격리했습니다. 이어 가지 않습니다.", "A score or check file pinned at flow start changed, so the flow is quarantined and does not continue."),
     ("hive.msg-stopped", "중지가 걸려 있어 새 메시지·단계·재요청·소비권을 만들지 않았습니다.", "A stop is active, so no new message, step, requeue or claim was created."),
     ("hive.msg-cancel-recorded", "호스트의 공식 취소 확인증을 기록했습니다. Hive가 작업을 끊지는 않았고, 이후 결과는 격리합니다.", "The host's official cancel receipt is recorded. Hive interrupted nothing; any later result is quarantined."),
-    ("hive.msg-cancel-unsupported", "이 호스트는 공식 취소를 지원하지 않아 취소를 기록하지 않았습니다. 작업은 소비 기한이 끝날 때까지 취소 요청 상태입니다.", "This host has no supported official cancel, so no cancel was recorded. The work stays cancel-requested until its lease ends."),
+    ("hive.msg-cancel-unsupported", "Hive가 이 호스트의 공식 취소 경로를 쓰지 않아 취소를 기록하지 않았습니다. 작업은 소비 기한이 끝날 때까지 취소 요청 상태입니다.", "Hive uses no official cancel path for this host, so no cancel was recorded. The work stays cancel-requested until its lease ends."),
     ("hive.msg-claim-mismatch", "--claim이 이 메시지의 현재 소비권과 맞지 않아 아무것도 기록하지 않았습니다.", "--claim does not name the current claim of this message, so nothing was recorded."),
     ("hive.msg-clock-refused", "--now는 시험용 시계라 HIVE_TEST_CLOCK=1 없이는 받지 않습니다. 빼고 다시 실행하세요.", "--now is a test-only clock and is refused without HIVE_TEST_CLOCK=1. Run again without it."),
     ("hive.msg-cancel-refused", "취소 확인증이 현재 중지·소비권과 맞지 않거나 취소 요청 상태가 아니라 기록하지 않았습니다.", "The cancel receipt does not match the active stop and claim, or the work is not cancel-requested, so nothing was recorded."),
