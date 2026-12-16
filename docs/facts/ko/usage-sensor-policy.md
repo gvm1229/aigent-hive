@@ -9,7 +9,7 @@ summary: "검증된 기본 조회·동의한 보조 조회와 v2 비활성 보�
 tags: [sensor, usage]
 aliases: ["Native-first usage"]
 sources:
-  - "repo:crates/hive-cli/src/main.rs#sha256:ac1d7a40bf7b95fd9cf87727f1cd885a875cdb967282ac4060687eb7627045c3"
+  - "repo:crates/hive-cli/src/main.rs#sha256:2ef5fd30f15367973a47ae277d532b381ee85e060b7c7c3b5765019c5777de5a"
   - "repo:crates/hive-cli/src/usage.rs#sha256:36da1a29825662d425ff1aa7723ee0a11341fb0f52f46a4d9888f59a83602a43"
   - "repo:crates/hive-cli/src/usage_control.rs#sha256:d67b4c503687defbabfcf31d7e11cd51e444d4891ee9d7c9304e87e88de83fa9"
   - "repo:crates/hive-cli/src/usage_control/manual.rs#sha256:58106dc954511d64286c25ab841371da7511905b3b3ab312e313c1e496ffa1dc"

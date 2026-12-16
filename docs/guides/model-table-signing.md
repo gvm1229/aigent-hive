@@ -97,7 +97,8 @@ python scripts/model_table_publish.py keygen --key-id mt-2026-b --out /media/off
 
    `trust.json.sig`가 생기고 출력의 `recovery_public_key`가 `recovery-key.json`의 값과 같은지 확인
 3. 서명 뒤 `trust.json`을 한 바이트도 고치지 않음(줄 끝 문자 포함). 고치면 다시 서명
-4. 세 파일을 `feature/` branch의 PR로 `develop`에 병합
+4. 세 파일을 `feature/` branch의 PR로 `develop`에 병합. 빌드가 이 세 파일을 실행 파일의 신뢰 뿌리로 포함
+   (`crates/hive-cli/build.rs`, 일부만 있으면 빌드 실패). 그 출시부터 설치본의 받기 시작
 
 ### 3.3 GitHub Environment 등록
 
@@ -200,9 +201,9 @@ python scripts/model_table_publish.py fingerprint
 
 - 실제 GitHub Actions 실행: 키와 Environment 등록 전이라 서명·게시 job 실행 0회.
   키가 없으면 검증 job이 `recovery-key.json` 누락으로 실패(조용한 성공 없음)
-- unpkg 파일 단위 주소(`https://unpkg.com/<꾸러미>@<버전>/<파일>`)의 넘김 동작과 가용성. 확인 전까지
-  같은 바이트를 GitHub Release 주소(`https://github.com/gvm1229/aigent-hive/releases/download/model-table-<버전>/<파일>`)에도 게시.
-  받는 쪽의 주소 결정은 OV170-156
+- unpkg 가용성: 공식 문서상 보장 없음. 받는 쪽은 npm 등록소 `latest`와 unpkg 정확한 버전 주소를 쓰기로
+  결정(OV170-156, [모델 표 받기](model-table-receiving.md) 4절). GitHub Release 내려받기 주소는 다른 호스트로
+  넘기므로 받는 쪽에서 쓰지 않지만, 같은 바이트의 게시는 확인용으로 유지
 - 혼자 유지관리하는 저장소에서 `require_approval`: GitHub은 PR 작성자의 자기 승인 불허.
   주간 PR을 유지관리자 계정의 토큰으로 만들면 승인할 다른 허용 계정이 없어 서명 거부.
   다른 계정(GitHub App 등)으로 PR을 만들지, `require_approval`을 끌지는 유지관리자 결정
