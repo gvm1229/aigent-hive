@@ -499,6 +499,39 @@ def apply_changes_to_defaults(text: str, table: dict, changes: list[ModelChange]
     return "".join(updated)
 
 
+TABLE_LIFETIME_DAYS = 120
+RELEASE_FIELD_RE = re.compile(r'^(serial|published|expires)(\s*=\s*)("[^"]*"|\d+)(\s*(?:#.*)?)$')
+
+
+def bump_release_fields(text: str, today: dt.date) -> str:
+    """Set serial + 1, published = today and expires = today + 120 days; touch no other byte.
+
+    Every table change is a new signed publication (OV170-155), so the weekly sync and the
+    renewal PR both move these three top-level fields together and nothing else.
+    """
+    table = tomllib.loads(text)
+    values = {
+        "serial": str(int(table["serial"]) + 1),
+        "published": f'"{today.isoformat()}"',
+        "expires": f'"{(today + dt.timedelta(days=TABLE_LIFETIME_DAYS)).isoformat()}"',
+    }
+    lines = text.splitlines(keepends=True)
+    seen: set[str] = set()
+    for index, line in enumerate(lines):
+        stripped = line.rstrip("\r\n")
+        if stripped.lstrip().startswith("["):
+            break
+        match = RELEASE_FIELD_RE.match(stripped)
+        if not match or match.group(1) in seen:
+            continue
+        key = match.group(1)
+        seen.add(key)
+        lines[index] = f"{key}{match.group(2)}{values[key]}{match.group(4)}{line[len(stripped):]}"
+    if seen != set(values):
+        raise ValueError(f"model-tiers.toml top-level fields not found for release bump: {sorted(set(values) - seen)}")
+    return "".join(lines)
+
+
 def write_atomically(path: Path, text: str) -> None:
     handle, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:
@@ -547,6 +580,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--snapshot", type=Path, default=None, help="Offline JSON snapshot of provider pages or IDs")
     parser.add_argument("--apply", action="store_true", help="Write the updated table and defaults when changes exist")
     parser.add_argument("--check", action="store_true", help="Validate the table and defaults only; no fetch, no write")
+    parser.add_argument(
+        "--today",
+        type=dt.date.fromisoformat,
+        default=dt.datetime.now(dt.timezone.utc).date(),
+        help="Publication date written into a changed table (YYYY-MM-DD, default UTC today)",
+    )
     parser.add_argument("--pr-body", type=Path, default=None, help="Write the markdown PR summary to this path")
     args = parser.parse_args(argv)
 
@@ -588,6 +627,9 @@ def main(argv: list[str] | None = None) -> int:
             for c in changes
         ]
         new_table_text, review = apply_changes_to_table(table_text, changes)
+        if changes:
+            # A changed table is a new publication: the signing PR check requires serial + 1.
+            new_table_text = bump_release_fields(new_table_text, args.today)
         new_table = tomllib.loads(new_table_text)
         new_defaults_text = apply_changes_to_defaults(defaults_text, table, changes)
         validate_defaults(tomllib.loads(new_defaults_text), new_table)
