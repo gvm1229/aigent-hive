@@ -1958,7 +1958,7 @@ pub(crate) fn required<'a>(
         .ok_or_else(|| AdapterError::Input(format!("missing required option {name}")))
 }
 
-fn optional<'a>(options: &[(&'a str, &'a str)], name: &str) -> Option<&'a str> {
+pub(crate) fn optional<'a>(options: &[(&'a str, &'a str)], name: &str) -> Option<&'a str> {
     options
         .iter()
         .find_map(|(option, value)| (*option == name).then_some(*value))

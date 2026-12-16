@@ -1,0 +1,19 @@
+schema_version = 1
+serial = 1
+published = "2026-12-16"
+expires = "2027-04-15"
+key_id = "mt-fixture-a"
+
+[roles]
+orchestrator = { tier = 2, effort = "high" }
+worker = { tier = 2, effort = "medium" }
+advisor = { tier = 2, effort = "high" }
+
+[hosts.claude]
+provider = "fixture"
+
+[[hosts.claude.models]]
+tier = 2
+name = "Fixture Model"
+model = "fixture-model"
+efforts = ["low", "medium", "high"]

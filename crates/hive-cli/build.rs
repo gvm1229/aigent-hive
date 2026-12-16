@@ -75,6 +75,45 @@ fn main() {
         write!(digest, "{byte:02x}").expect("format policy digest");
     }
     println!("cargo:rustc-env=HIVE_NATIVE_POLICY_DIGEST={digest}");
+    write_model_table_trust_root(&manifest_dir);
+}
+
+/// Embed the model table trust root (OV170-156): `recovery-key.json`, `trust.json` and
+/// `trust.json.sig` from `harness/model-table/`. All three or none: before the maintainer
+/// creates the keys the build carries no root and `hive roster models` says so. A partial set
+/// fails the build instead of shipping a Hive that silently cannot verify tables.
+fn write_model_table_trust_root(manifest_dir: &Path) {
+    let dir = manifest_dir.join("../../harness/model-table");
+    let names = ["recovery-key.json", "trust.json", "trust.json.sig"];
+    println!("cargo:rerun-if-changed={}", dir.to_string_lossy());
+    let paths: Vec<PathBuf> = names.iter().map(|name| dir.join(name)).collect();
+    for path in &paths {
+        println!("cargo:rerun-if-changed={}", path.to_string_lossy());
+    }
+    let present = paths.iter().filter(|path| path.is_file()).count();
+    assert!(
+        present == 0 || present == names.len(),
+        "harness/model-table/ must hold all of recovery-key.json, trust.json and trust.json.sig, or none"
+    );
+    let body = if present == 0 {
+        "pub(crate) const MODEL_TABLE_TRUST_ROOT: Option<(&[u8], &[u8], &[u8])> = None;\n"
+            .to_owned()
+    } else {
+        let quoted: Vec<String> = paths
+            .iter()
+            .map(|path| {
+                let path = path.canonicalize().expect("trust root file resolves");
+                format!("include_bytes!({:?})", path.to_string_lossy())
+            })
+            .collect();
+        format!(
+            "pub(crate) const MODEL_TABLE_TRUST_ROOT: Option<(&[u8], &[u8], &[u8])> = Some(({}, {}, {}));\n",
+            quoted[0], quoted[1], quoted[2]
+        )
+    };
+    let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo provides OUT_DIR"))
+        .join("model_table_trust_root.rs");
+    fs::write(output, body).expect("write model table trust root");
 }
 
 fn write_historical_user_plugin_tables(manifest_dir: &Path) {

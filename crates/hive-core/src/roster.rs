@@ -203,6 +203,24 @@ pub struct Role {
     pub effort: Option<String>,
 }
 
+/// `[model_table]` in the user roster.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ModelTableSettings {
+    /// `auto` (default) refreshes when the model is chosen; `off` only with `--refresh`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refresh: Option<crate::model_table::store::RefreshMode>,
+}
+
+impl ModelTableSettings {
+    fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+/// Notice when a project roster sets `[model_table]`, which only the user roster may set.
+pub const PROJECT_MODEL_TABLE_NOTICE: &str = "the project roster's [model_table] is ignored; model table refresh is a user setting in ~/.hive/roster.toml";
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Roster {
@@ -217,6 +235,16 @@ pub struct Roster {
     /// is read as an alias and renamed by `hive update` and `hive project sync` (OV170-072).
     #[serde(alias = "gods")]
     pub sub_functions: BTreeMap<String, String>,
+    /// User limits on model choice per provider (OV170-156). Empty by default.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_policy: BTreeMap<String, crate::model_table::select::ModelPolicy>,
+    /// Signed model table settings; read from the user roster only.
+    #[serde(skip_serializing_if = "ModelTableSettings::is_default")]
+    pub model_table: ModelTableSettings,
+    /// Which roster layer set a model, effort or policy value: `user-roster` or
+    /// `project-roster`. Values from `defaults.toml` have no entry.
+    #[serde(skip)]
+    origins: BTreeMap<String, &'static str>,
     /// Load-time notices, such as an ignored Antigravity/Gemini provider table.
     #[serde(skip)]
     pub notices: Vec<String>,
@@ -232,7 +260,7 @@ impl Roster {
     /// Rejects malformed TOML, unknown keys, unsafe paths and invalid references.
     pub fn load(user_root: &Path, target: &Path) -> Result<Self, String> {
         let mut roster = Self::defaults()?;
-        for root in [user_root, target] {
+        for (root, layer) in [(user_root, "user-roster"), (target, "project-roster")] {
             let relative = Path::new(".hive/roster.toml");
             crate::ensure_no_symlink_ancestors(root, relative).map_err(|e| e.to_string())?;
             match fs::read_to_string(root.join(relative)) {
@@ -247,6 +275,14 @@ impl Roster {
                     }
                     roster.drop_terms_restricted_selections(&mut patch);
                     roster.ignore_terms_restricted_providers(&mut patch);
+                    if layer == "project-roster"
+                        && patch.model_table != ModelTableSettings::default()
+                        && root != user_root
+                    {
+                        patch.model_table = ModelTableSettings::default();
+                        patch.notices.push(PROJECT_MODEL_TABLE_NOTICE.to_owned());
+                    }
+                    roster.record_origins(&patch, layer);
                     roster.merge(patch);
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -416,6 +452,102 @@ impl Roster {
         for (name, role) in patch.sub_functions {
             self.sub_functions.insert(name, role);
         }
+        for (provider, policy) in patch.model_policy {
+            self.model_policy
+                .entry(provider)
+                .or_default()
+                .narrow(policy);
+        }
+        if patch.model_table.refresh.is_some() {
+            self.model_table = patch.model_table;
+        }
+    }
+
+    /// Remember which layer set each model, effort and policy value.
+    fn record_origins(&mut self, patch: &Self, layer: &'static str) {
+        let mut mark = |key: String| {
+            self.origins.insert(key, layer);
+        };
+        for (name, role) in &patch.roles {
+            for name in [name.as_str(), canonical_role_name(name)] {
+                if role.model.is_some() {
+                    mark(format!("roles.{name}.model"));
+                }
+                if role.effort.is_some() {
+                    mark(format!("roles.{name}.effort"));
+                }
+            }
+        }
+        for (provider, entry) in &patch.providers {
+            for (name, role) in &entry.roles {
+                for name in [name.as_str(), canonical_role_name(name)] {
+                    if role.model.is_some() {
+                        mark(format!("providers.{provider}.roles.{name}.model"));
+                    }
+                    if role.effort.is_some() {
+                        mark(format!("providers.{provider}.roles.{name}.effort"));
+                    }
+                }
+            }
+        }
+        for (provider, policy) in &patch.model_policy {
+            if policy.default_tier.is_some() {
+                mark(format!("model_policy.{provider}.default_tier"));
+            }
+        }
+    }
+
+    /// The layer that set `[model_policy.<provider>].<key>`.
+    #[must_use]
+    pub fn policy_source(&self, provider: &str, key: &str) -> &'static str {
+        self.origins
+            .get(&format!("model_policy.{provider}.{key}"))
+            .copied()
+            .unwrap_or("default")
+    }
+
+    /// A model the user or project roster names for `role` on `host`, with its effort when the
+    /// roster names one too. A model from `defaults.toml` is not a direct choice.
+    #[must_use]
+    pub fn direct_model(
+        &self,
+        host: &str,
+        role: &str,
+    ) -> Option<crate::model_table::select::Direct> {
+        let origin = |key: String| self.origins.get(&key).copied();
+        let role_entry = self.roles.get(role);
+        let same_provider = role_entry
+            .and_then(|r| r.provider.as_deref())
+            .is_none_or(|p| p == host);
+        let from_role = |field: &str, value: Option<&String>| {
+            let source = origin(format!("roles.{role}.{field}"))?;
+            same_provider.then_some((value?.clone(), source))
+        };
+        let from_provider = |field: &str| {
+            let entry = self.providers.get(host)?.roles.get(role)?;
+            let value = if field == "model" {
+                entry.model.as_ref()
+            } else {
+                entry.effort.as_ref()
+            };
+            let source = origin(format!("providers.{host}.roles.{role}.{field}"))?;
+            Some((value?.clone(), source))
+        };
+        let model = from_role("model", role_entry.and_then(|r| r.model.as_ref()))
+            .or_else(|| from_provider("model"))?;
+        let effort = from_role("effort", role_entry.and_then(|r| r.effort.as_ref()))
+            .or_else(|| from_provider("effort"));
+        Some(crate::model_table::select::Direct::new(
+            model.0, model.1, effort,
+        ))
+    }
+
+    /// The model and effort `defaults.toml` gives `role` on `host`: the seed of last resort.
+    #[must_use]
+    pub fn seed_role(&self, host: &str, role: &str) -> Option<(String, String)> {
+        let defaults = Self::defaults().ok()?;
+        let entry = defaults.providers.get(host)?.roles.get(role)?;
+        Some((entry.model.clone()?, entry.effort.clone()?))
     }
 
     /// Whether autonomous loops may give work to `provider`; only `"deny"` refuses.
@@ -456,6 +588,21 @@ impl Roster {
             if provider.roles.values().any(|role| role.provider.is_some()) {
                 return Err("provider role default cannot select another provider".into());
             }
+        }
+        if let Some(name) = self
+            .model_policy
+            .keys()
+            .find(|p| !matches!(p.as_str(), "codex" | "claude" | "antigravity"))
+        {
+            return Err(format!("unknown provider in [model_policy.{name}]"));
+        }
+        if self.model_policy.values().any(|p| {
+            [p.default_tier, p.max_tier]
+                .iter()
+                .flatten()
+                .any(|t| !(1..=9).contains(t))
+        }) {
+            return Err("[model_policy] tiers must be 1 to 9".into());
         }
         if self.sub_functions.keys().any(|name| {
             !crate::sub_functions::SUB_FUNCTIONS

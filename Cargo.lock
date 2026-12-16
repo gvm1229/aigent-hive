@@ -545,6 +545,7 @@ dependencies = [
 name = "hive-core"
 version = "0.17.0"
 dependencies = [
+ "base64",
  "cap-fs-ext",
  "cap-std",
  "ed25519-dalek",

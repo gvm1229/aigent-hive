@@ -1,0 +1,21 @@
+{
+  "expires": "2028-12-16",
+  "issued": "2026-12-16",
+  "min_serial": 1,
+  "recovery_key_id": "mt-recovery-fixture",
+  "revoked_key_ids": [],
+  "schema": "hive.model-table.trust/v1",
+  "signing_keys": [
+    {
+      "key_id": "mt-fixture-a",
+      "public_key": "C1E62bSSQBXKCQLtB5BE06xdvsIwbwaUjBDajrbjny0=",
+      "status": "active"
+    },
+    {
+      "key_id": "mt-fixture-b",
+      "public_key": "kaKKC3Q4FZOk2UaVeSCJJq/IrYLIg5t2RDWbnrqaSzo=",
+      "status": "standby"
+    }
+  ],
+  "trust_epoch": 1
+}
