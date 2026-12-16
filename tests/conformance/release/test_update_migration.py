@@ -1978,6 +1978,76 @@ try {
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_windows_installer_decodes_prior_test_build_version_and_restores_encoding(self) -> None:
+        # OV170-089: a direct install of a test build prints U+00B7 in --version.
+        # Under a CP437 caller the prior-ownership check refused its own install.
+        if sys.platform != "win32":
+            self.skipTest("native version decoding requires Windows PowerShell")
+        system = Path(os.environ["SystemRoot"])
+        shells = [system / "System32/WindowsPowerShell/v1.0/powershell.exe"]
+        if modern := shutil.which("pwsh.exe"):
+            shells.append(Path(modern))
+        with tempfile.TemporaryDirectory(prefix="hive-prior-version-") as temporary:
+            work = Path(temporary)
+            source, binary = work / "version.cs", work / "hive.exe"
+            source.write_text('''using System;
+using System.Text;
+public static class VersionFixture {
+    public static int Main() {
+        byte[] bytes=Encoding.UTF8.GetBytes(Environment.GetEnvironmentVariable("HIVE_TEST_VERSION")+"\\n");
+        Console.OpenStandardOutput().Write(bytes,0,bytes.Length);
+        return Int32.Parse(Environment.GetEnvironmentVariable("HIVE_TEST_EXIT"));
+    }
+}''', encoding="ascii")
+            compiler = system / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+            subprocess.run([str(compiler), "/nologo", "/target:exe", f"/out:{binary}", str(source)],
+                           capture_output=True, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+            script = work / "check.ps1"
+            script.write_text(r'''param([string]$Installer,[string]$Binary,[string]$Receipt)
+$ErrorActionPreference='Stop'
+$tokens=$null;$errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseFile($Installer,[ref]$tokens,[ref]$errors)
+if($errors.Count){throw 'installer syntax differs'}
+foreach($name in @('Test-HiveVersionOutput','Get-FileSha256','Get-ValidatedDirectReceipt','Assert-ExistingDirectInstall')){
+    $function=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
+    if($null -eq $function){throw "installer function missing: $name"}
+    Invoke-Expression $function.Extent.Text
+}
+$digest=Get-FileSha256 -Path $Binary
+@{schema_version=1;owner='direct';product='aigent-hive';version='0.17.0';package_version='0.17.0-test.20';artifact_sha256="sha256:$digest"} |
+    ConvertTo-Json -Compress | Set-Content -LiteralPath $Receipt -Encoding ascii
+foreach($case in @('valid','different-version','failed-command')) {
+    [Console]::OutputEncoding=[Text.Encoding]::GetEncoding(437)
+    $env:HIVE_TEST_VERSION='AIgent Hive v0.17.0-test #20 '+[char]0x00b7+' developer test build (released 2026-12-16)'
+    $env:HIVE_TEST_EXIT='0'
+    if($case -eq 'different-version'){$env:HIVE_TEST_VERSION='AIgent Hive v0.17.0-test #19 '+[char]0x00b7+' developer test build (released 2026-12-16)'}
+    if($case -eq 'failed-command'){$env:HIVE_TEST_EXIT='3'}
+    $accepted=$true
+    try {Assert-ExistingDirectInstall -Destination $Binary -ReceiptPath $Receipt} catch {
+        if($_.Exception.Message -ne 'existing hive binary is not owned by the direct installer'){throw}
+        $accepted=$false
+    }
+    if($accepted -ne ($case -eq 'valid')){throw ('wrong prior ownership result: '+$case)}
+    if([Console]::OutputEncoding.CodePage -ne 437){throw 'caller encoding was not restored'}
+}
+Write-Output 'prior test-build version accepted; mismatch and exit failure refused; encoding restored'
+''', encoding="ascii")
+            environment = {key: os.environ[key] for key in
+                           ("SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432")
+                           if key in os.environ}
+            for key in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "CODEX_HOME"):
+                environment[key] = str(work)
+            environment["PATH"] = str(system / "System32")
+            for shell in shells:
+                with self.subTest(shell=shell.name):
+                    result = subprocess.run([str(shell), "-NoProfile", "-NonInteractive", "-File", str(script),
+                                             "-Installer", str(ROOT / "scripts/install.ps1"), "-Binary", str(binary),
+                                             "-Receipt", str(work / "install-receipt.json")],
+                                            cwd=work, env=environment, input=b"", capture_output=True, timeout=30,
+                                            creationflags=subprocess.CREATE_NO_WINDOW)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertIn(b"encoding restored", result.stdout)
+
     def test_windows_installer_decodes_native_version_and_restores_encoding(self) -> None:
         if sys.platform != "win32":
             self.skipTest("native version decoding requires Windows PowerShell")
