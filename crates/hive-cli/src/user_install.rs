@@ -11747,6 +11747,7 @@ mod tests {
             browser: crate::user_setup::BrowserPreferences::default(),
             design: crate::user_setup::DesignPreferences::default(),
             backup: crate::user_setup::BackupPreferences::default(),
+            available_providers: None,
             usage_guard: UsageGuardPreferences {
                 enabled: false,
                 stop_remaining_percent: 20,
