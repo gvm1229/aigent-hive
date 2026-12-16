@@ -11,7 +11,7 @@ aliases: ["사용자 맥락", "사용자 프로필"]
 sources:
   - "repo:README.md#sha256:3b4607859ec955b323fea98e78f914f85f86db2408edee80aade5c5761935801"
   - "repo:crates/hive-cli/src/user_setup.rs#sha256:f172d7279e8338ed9d64834e880fa4ddbfa3e87b0f4edd6c0454208c23373621"
-  - "repo:harness/skills/user-setup/SKILL.md#sha256:dc2114ef67f308a108ac711a2bc07f08078314c03543661fd276a8d673b5696e"
+  - "repo:harness/skills/user-setup/SKILL.md#sha256:4db956a4d67aa07ac0e6006f601f0c5778db654281ddf4f3eb8004abacdeba65"
   - "repo:harness/user-setup/catalog.yml#sha256:d72b7ef45b95e9ec168d058910c9849ebf27c505727e6288941baf8410995ec9"
   - "repo:schemas/user-setup.schema.json#sha256:96340d59afa563e5fb640b056da416128d4a66c75dc8d65f14c248eda3541f6a"
 links: [global-onboarding, language-consistency]
