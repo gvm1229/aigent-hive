@@ -196,11 +196,11 @@
     },
     {
       "path": ".agents/directives/references/agent-delegation.md",
-      "text": "- Review as codebase owner beyond diffs: product purpose and architecture are the advisor's call. It may propose large edits/restructuring toward the goal and concrete tasks for the orchestrator to delegate (to a worker session). The orchestrator records proposals in review evidence and routes accepted ones to the owning plan or a new stage item; never silently drop them. Advisor stays read-only; executors edit. AGENTS always-on boundaries, 05 safety, no provider API calls, plan ownership and version-specific stable/publication approvals remain unchanged."
+      "text": "- Review as codebase owner beyond diffs: product purpose and architecture are the advisor's call. It may propose large edits/restructuring toward the goal and concrete tasks for the orchestrator to delegate (to a worker session). The orchestrator records proposals in review evidence and routes accepted ones to the owning plan or a new stage item; never silently drop them. Advisor stays read-only; workers edit. AGENTS always-on boundaries, 05 safety, no provider API calls, plan ownership and version-specific stable/publication approvals remain unchanged."
     },
     {
       "path": ".agents/directives/references/agent-delegation.md",
-      "text": "- Product order: fix -> tests -> notes -> coordinator PR review -> develop merge -> numbered test from develop (public-test workflows require develop) -> pre-stable Fable review -> stable via develop-to-main PR -> **maintainer PC** update. Existing [release qualification](release-qualification.md) and version-specific approval boundaries still apply."
+      "text": "- Product order: fix -> tests -> notes -> orchestrator PR review -> develop merge -> numbered test from develop (public-test workflows require develop) -> pre-stable Fable review -> stable via develop-to-main PR -> **maintainer PC** update. Existing [release qualification](release-qualification.md) and version-specific approval boundaries still apply."
     },
     {
       "path": ".agents/directives/references/agent-delegation.md",

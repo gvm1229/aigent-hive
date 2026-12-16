@@ -9,7 +9,7 @@ summary: "Codex·Claude Code·Gemini Antigravity의 연동과 실제 검증 범�
 tags: [host, support]
 aliases: ["Host 지원"]
 sources:
-  - "repo:docs/overview/product.md#sha256:b2d3c06313c03271ee66276eca24e10d3f8242d147e74b8df627e95d1537aa4e"
+  - "repo:docs/overview/product.md#sha256:76b26b60ba385d51e08cf2ff401e9a3ef7b796aab03c0fb397c9d844c522ea96"
   - "repo:docs/research/overhaul/OV150-001.md#sha256:3d4b1d642c7c3dfe3be45e8f4df4191994bdbe8832a586b729370eaa108192d9"
 links: [product-purpose, usage-sensor-policy]
 reviewed_revision: "git:5ac2241398eece800912f20c25e84bc13332304a"

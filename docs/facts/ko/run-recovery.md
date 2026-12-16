@@ -9,7 +9,7 @@ summary: "Canonical criterion·event·receipt·role state·evidence 기반 fresh
 tags: [recovery, run]
 aliases: ["Fresh-session resume"]
 sources:
-  - "repo:docs/architecture/run-lifecycle.md#sha256:0730945980e6cffc8ef7db26f575bc4204770e388b66d54e6fb29365b13b4710"
+  - "repo:docs/architecture/run-lifecycle.md#sha256:0726ec849ebde6fe4c98ab6429a22d09c5ac11c808698ebc5ebc23c9ebf16619"
 links: [automatic-dispatch-guard, role-state]
 reviewed_revision: "git:a86bb5bc4aa01c9823fa670e83cb538b9f031cbf"
 status: active
