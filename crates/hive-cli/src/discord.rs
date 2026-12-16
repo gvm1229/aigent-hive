@@ -189,6 +189,12 @@ pub(crate) fn observation_cause_display(
         ("no-measurement", false) => "no measurement".to_owned(),
         ("measurement-stale", true) => "마지막 측정이 오래됨".to_owned(),
         ("measurement-stale", false) => "the last measurement is too old".to_owned(),
+        ("relay-required", true) => {
+            "데스크톱 앱 사용량 전달이 120초보다 오래됨(get_usage 다시 전달 필요)".to_owned()
+        }
+        ("relay-required", false) => {
+            "the desktop usage relay is older than 120 seconds (relay get_usage again)".to_owned()
+        }
         ("window-missing", true) => "호스트가 이 한도를 보고하지 않음".to_owned(),
         ("window-missing", false) => "the host did not report this window".to_owned(),
         ("capture-failed", true) => format!(

@@ -13,6 +13,9 @@ For any edit to `AGENTS.md`, `.agents/directives/` or another always-read instru
 - Precedence when rules disagree: fixed safety and secret rules > the user's current words >
   always-read directives > reference files > stored knowledge and host memory. A lower layer
   never loosens a higher one.
+- A new or edited rule that forbids or limits something states its reason in the same item, in one
+  phrase. Older rules gain a reason when next edited. Reason: a limit without its reason gets
+  dropped or stretched by the next reader.
 - Keep always-read text within `read-budgets.json`; too many rules get read and then ignored.
 - `approval-mentions.json` lists every line of `AGENTS.md`, `.agents/directives/` and
   `.agents/skills/*/SKILL.md` mentioning approval, authority or asking. Adding or

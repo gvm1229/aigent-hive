@@ -16,10 +16,12 @@ attribution rules stay unchanged.
 
 The split into two session roles is permanent.
 
-- **Coordinator session:** reviews PRs, makes technical decisions and asks the user questions.
+- **Orchestrator session:** reviews PRs, makes technical decisions and asks the user questions.
 - **Worker sessions:** write code, open PRs, build and release.
-- During 0.17.0 there is no limit on how many worker sessions run at once (maintainer,
-  2026-12-16). Each has its own worktree and branch from the latest `develop`
+- An orchestrator session with two or more independent tasks uses the
+  [`orchestrator`](../../skills/orchestrator/SKILL.md) Skill by default. That Skill owns the slot
+  count, the slot ledger, slot refill and model tiers. A worker session or a one-task request works
+  as a single agent. Each worker has its own worktree and branch from the latest `develop`
   ([06](../06-session-coordination.md) rule 7). Give parallel tasks only non-overlapping files.
 - Before starting any new worker session, worktree or subagent, check free space on the drive
   that holds the repository (`C:` on the maintainer PC). When free space is below 10% of that
@@ -31,12 +33,12 @@ The split into two session roles is permanent.
   still stop a start. When the app refuses a start on a turn the user did not begin (a timer or
   another session's message), leave a proposal card and start it, without asking, on the next
   turn the user begins.
-- When a worker task merges, the worker deletes its branch and its worktree registration. It
-  cannot delete its own folder while it runs inside it, so right after the merge report the
-  coordinator archives that worker session without asking (the app deletes the folder), removes
-  any empty folder left under `.claude/worktrees/`, and confirms `git worktree list` holds no
-  finished worktree. Then start the next unblocked plan item in a new worker session (maintainer,
-  2026-12-15).
+- A worker opens its PR, reports once and stops. All cleanup after the merge belongs to the
+  orchestrator: it deletes the branch and the worktree registration, archives that worker session
+  without asking (the app deletes the folder), removes any empty folder left under
+  `.claude/worktrees/`, and confirms `git worktree list` holds no finished worktree. Then it fills
+  the freed slot with the next unblocked plan item (maintainer, 2026-12-15 and 2026-12-16).
+  Reason: a worker cannot delete the folder it runs in.
 - Archive a worker session only after all its work is committed and pushed, so no progress is
   lost. Before archiving, check its worktree: `git status --porcelain` is empty and every commit
   on its HEAD is on a remote branch (`git branch -r --contains HEAD` is not empty). If either
@@ -48,7 +50,7 @@ The split into two session roles is permanent.
 
 ## Progress report after each task
 
-When a task is complete, the agent of that session (coordinator or worker) reads the plan items
+When a task is complete, the agent of that session (orchestrator or worker) reads the plan items
 for the current version in `docs/plans/active/` and reports progress toward the next stable
 release to the user.
 
@@ -68,17 +70,20 @@ release to the user.
 
 Parallel work never loses a document.
 
-- Each task writes only its own record file, such as `docs/research/<area>/<ID>.md`.
-- Only the coordinator updates shared documents (plans, indexes and `docs/state/CURRENT.md`), and only when it merges.
+- Each feature task writes only its own record file, such as `docs/research/<area>/<ID>.md`.
+- Shared documents (plans, indexes, `docs/state/CURRENT.md` and fact pairs): the orchestrator
+  decides when and what changes; one documentation worker writes them in one slot, and its PR
+  merges before the next PR. The orchestrator edits them directly only for a few lines, such as one
+  index link or one plan item state (maintainer, 2026-12-16).
 - If a worker change makes the generated `docs/plans/PLAN.md` or `docs/state/CURRENT.md` stale,
-  the worker leaves both files unchanged and reports the failing check; the coordinator runs
-  `python scripts/check-plan-state.py --write` at merge. Reason: two writers of one view conflict.
-- At each merge the coordinator checks that every record file of the merged task is on `develop`
+  the worker leaves both files unchanged and reports the failing check; the documentation worker
+  runs `python scripts/check-plan-state.py --write`. Reason: two writers of one view conflict.
+- At each merge the orchestrator checks that every record file of the merged task is on `develop`
   and linked from the shared documents.
 
 ## Review
 
-- Each PR gets a light review by the coordinator before merge.
+- Each PR gets a light review by the orchestrator before merge.
 - Right before `develop` merges to `main` for a stable release, run a Fable review split by area,
   one reviewer per area. Check usage under [07](../07-installed-usage-guard.md) first. Briefs and
   proposal handling: [Agent delegation](agent-delegation.md#review-and-release).
@@ -109,14 +114,15 @@ Parallel work never loses a document.
 
 - Codex use resumed on 2026-12-11 (the maintainer subscribed again). Scope and launch:
   [Agent delegation](agent-delegation.md#roles-and-launch).
-- Start with a lower tier: GPT 6.1 Terra at medium effort (`gpt-6.1-terra`) or GPT 6 Luna at
-  light effort (`gpt-6-luna`). Use GPT 6.2 Sol at medium effort (`gpt-6.2-sol`) only when the
-  lower tiers cannot solve the task. Astra models are forbidden. Keep Codex token use low.
+- Model names: [model table](../../../harness/roles/model-tiers.toml). Until the maintainer's own
+  `[model_policy.codex]` exists, start with a lower tier (GPT 6.1 Terra at medium or GPT 6 Luna at
+  light effort) and use GPT 6.2 Sol at medium only when the lower tiers cannot solve the task.
+  Astra models are forbidden. Keep Codex token use low. Reason: maintainer plan cost (2026-12-11).
 
 ## Antigravity / Gemini
 
-- Human-interactive Antigravity / Gemini sessions follow the same cost-effective split:
-  - **Orchestrator / Coordinator:** `Gemini 4 Neon (High)` (`gemini-4-neon-high`, effort `high`).
-  - **Workers / Subagents / Monitor:** `Gemini 4 Neon (Medium)` (`gemini-4-neon-medium`, effort `medium`).
-- Antigravity / Gemini stays human-interactive only (never an automated Hive worker under
-  Google's Antigravity terms).
+- Human-interactive Antigravity / Gemini sessions take role tiers and models from the
+  [model table](../../../harness/roles/model-tiers.toml) (`orchestrator`, `worker`).
+- Antigravity orchestration is allowed only in a limited form after its terms and features are
+  checked; Hive never launches Antigravity sessions automatically. Reason: until checked, what the
+  terms allow is unclear, and automated launch risks account suspension (ADR-0028).

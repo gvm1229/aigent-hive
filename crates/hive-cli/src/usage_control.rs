@@ -5,6 +5,7 @@ mod manual;
 mod monitor;
 mod notices;
 mod observation_warning;
+mod relay;
 pub(crate) use manual::command as manual_usage_command;
 mod token_accounting;
 pub(crate) use monitor::{evaluate_monitor_policy, monitor_policy, MonitorPolicy};
@@ -43,6 +44,8 @@ USAGE:
     hive usage session --target <dir> --session-id <id> --process-id <positive-u32> [--host codex|claude|antigravity] [--user-root <dir>] --action enable|disable|toggle|enable-reset-guard|disable-reset-guard|enable-zero-quota-guard|disable-zero-quota-guard [--confirm-session-disable] [--confirm-reset-guard-disable] [--confirm-zero-quota-guard-disable] [--output json]
     hive usage capture --host claude|antigravity (--target <dir>|--target-from-stdin) --stdin-json [--user-root <dir>] [--output json]
     hive usage statusline --host claude|antigravity [--user-root <dir>]
+    hive usage relay --host claude --source ccd.get_usage --session-id <id> --process-id <positive-u32> --stdin-json [--target <dir>] [--user-root <dir>] [--output json]
+    hive usage relay status --session-id <id> --process-id <positive-u32> [--target <dir>] [--user-root <dir>] [--output json]
     hive usage summarize-tokens --request <normalized-events.json> [--output json]
 ";
 
@@ -683,6 +686,7 @@ pub(crate) fn run_usage_control(arguments: &[String]) -> ExitCode {
         || arguments == ["session", "--help"]
         || arguments == ["capture", "--help"]
         || arguments == ["summarize-tokens", "--help"]
+        || arguments == ["relay", "--help"]
     {
         print!("{USAGE_CONTROL}");
         return ExitCode::SUCCESS;
@@ -709,6 +713,7 @@ pub(crate) fn run_usage_control(arguments: &[String]) -> ExitCode {
             parse_session(&arguments[1..]).and_then(|parsed| control_session(&parsed)),
         ),
         Some("summarize-tokens") => ("CheckUsage", token_accounting::run(&arguments[1..])),
+        Some("relay") => ("RelayUsage", relay::run(&arguments[1..])),
         Some("capture") => (
             "CaptureUsage",
             parse_capture(&arguments[1..]).and_then(|parsed| {
@@ -937,41 +942,9 @@ fn capture_claude_bytes(
             .clone()
             .ok_or_else(|| AdapterError::Input("capture target is missing".to_owned()))?
     };
-    let inspected = PinnedTarget::open_usage(&target_path)?;
-    *scope = Some(target_scope_digest(inspected.requested_path()));
-    let source_workspace = inspected
-        .read_optional(Path::new("hive-source.json"), 4096)?
-        .is_some();
-    let configured = inspected
-        .read_optional(Path::new(CONFIG_PATH), MAX_CONFIG_BYTES)?
-        .is_some();
-    let (runtime, global_runtime) = if source_workspace {
-        let user_root = user_root.ok_or_else(|| {
-            AdapterError::Safety(
-                "Hive source usage capture requires the authenticated --user-root".to_owned(),
-            )
-        })?;
-        let config = read_effective_config(&inspected, Some(user_root), Some("claude"))?;
-        if !config.target_class.uses_global_runtime() {
-            return Err(AdapterError::Safety(
-                "Hive source usage capture requires the global runtime".to_owned(),
-            ));
-        }
-        (PinnedTarget::open(user_root)?, true)
-    } else if configured {
-        let target = PinnedTarget::open(&target_path)?;
-        let config = read_installed_config(&target)?;
-        // OV170-053 fix 5: any selected Claude host may record, not only a Claude-primary one.
-        if config.primary_host != "claude" && !host_selected(user_root, "claude") {
-            return Err(AdapterError::Safety(
-                "Claude usage capture requires Claude as a selected host of the global Hive setup"
-                    .to_owned(),
-            ));
-        }
-        (target, false)
-    } else {
-        // A globally wired status line also runs in ordinary folders; they have no usage controls.
-        *scope = None;
+    let Some((inspected, runtime, global_runtime)) =
+        claude_runtime(&target_path, user_root, scope)?
+    else {
         return Ok(ActionResult {
             schema_version: 1,
             action: "CaptureUsage",
@@ -1043,6 +1016,54 @@ fn capture_claude_bytes(
             "raw_input_persisted": false,
         })),
     })
+}
+
+/// Runtime that holds Claude usage records for `target_path`: `None` for a folder that is not a
+/// Hive project. A configured project keeps its own runtime; the Hive source workspace uses the
+/// digest-keyed runtime in the user root. Shared by the status line and `hive usage relay`.
+fn claude_runtime(
+    target_path: &Path,
+    user_root: Option<&Path>,
+    scope: &mut Option<String>,
+) -> Result<Option<(PinnedTarget, PinnedTarget, bool)>, AdapterError> {
+    let inspected = PinnedTarget::open_usage(target_path)?;
+    *scope = Some(target_scope_digest(inspected.requested_path()));
+    let source_workspace = inspected
+        .read_optional(Path::new("hive-source.json"), 4096)?
+        .is_some();
+    let configured = inspected
+        .read_optional(Path::new(CONFIG_PATH), MAX_CONFIG_BYTES)?
+        .is_some();
+    if source_workspace {
+        let user_root = user_root.ok_or_else(|| {
+            AdapterError::Safety(
+                "Hive source usage capture requires the authenticated --user-root".to_owned(),
+            )
+        })?;
+        let config = read_effective_config(&inspected, Some(user_root), Some("claude"))?;
+        if !config.target_class.uses_global_runtime() {
+            return Err(AdapterError::Safety(
+                "Hive source usage capture requires the global runtime".to_owned(),
+            ));
+        }
+        let runtime = PinnedTarget::open(user_root)?;
+        Ok(Some((inspected, runtime, true)))
+    } else if configured {
+        let target = PinnedTarget::open(target_path)?;
+        let config = read_installed_config(&target)?;
+        // OV170-053 fix 5: any selected Claude host may record, not only a Claude-primary one.
+        if config.primary_host != "claude" && !host_selected(user_root, "claude") {
+            return Err(AdapterError::Safety(
+                "Claude usage capture requires Claude as a selected host of the global Hive setup"
+                    .to_owned(),
+            ));
+        }
+        Ok(Some((inspected, target, false)))
+    } else {
+        // A globally wired status line also runs in ordinary folders; they have no usage controls.
+        *scope = None;
+        Ok(None)
+    }
 }
 
 /// The per-tool guard's Claude reading: remaining percent of each limit from `rate_limits`.
@@ -2482,11 +2503,13 @@ fn observe_usage(
             usage::SensorError::FallbackRequired(host) => {
                 Some(usage::fallback_install_next_action(host))
             }
+            usage::SensorError::RelayRequired => Some(relay::RELAY_STEPS.to_owned()),
             _ => Some(missing_measurement_next_action(config, &missing_windows)),
         };
         let cause = match error {
             usage::SensorError::Unavailable => "no-measurement",
             usage::SensorError::Stale => "measurement-stale",
+            usage::SensorError::RelayRequired => "relay-required",
             usage::SensorError::FallbackRequired(_) => "fallback-required",
             usage::SensorError::Unsupported
             | usage::SensorError::Timeout
@@ -2738,9 +2761,14 @@ fn read_usage_snapshot(
             account_digest,
             sampled_at,
         ),
+        // OV170-175: an agent relay of the desktop `get_usage` tool fills in for an absent
+        // status line and may only lower a local reading.
         "claude" => native_then_consented_fallback(
             usage::UsageHost::Claude,
-            read_claude_capture_snapshot(target, binding, sampled_at),
+            relay::combine(
+                read_claude_capture_snapshot(target, binding, sampled_at),
+                relay::read_snapshot(target, binding, sampled_at),
+            ),
             config.codexbar_fallback_enabled,
             || match account_digest {
                 Some(account_digest) => usage::check_codexbar_provider_with_runner(

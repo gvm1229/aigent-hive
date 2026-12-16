@@ -36,7 +36,7 @@
     },
     {
       "path": "AGENTS.md",
-      "text": "are explicitly authorized nonshipping source-project Skills; no separate tracked Skill inventory beyond these exceptions."
+      "text": "are authorized nonshipping source Skills; no separate tracked Skill inventory beyond these exceptions."
     },
     {
       "path": ".agents/directives/00-editing-discipline.md",
@@ -172,15 +172,15 @@
     },
     {
       "path": ".agents/directives/07-installed-usage-guard.md",
-      "text": "- Exit 3, limited, unknown or reset blocks dispatch. Allow exact controls, consented fallback,"
+      "text": "warns, goes on). Allow exact controls, consented fallback, same-binding threshold recheck or fresh"
     },
     {
       "path": ".agents/directives/07-installed-usage-guard.md",
-      "text": "Evaluation grants no dispatch or policy-change authority; retain v1 safeguards."
+      "text": "or policy-change authority; retain v1 safeguards. No per-tool recheck (slot-fill reads aside)"
     },
     {
       "path": ".agents/directives/07-installed-usage-guard.md",
-      "text": "- Native sensor first; CodexBar requires separate failure-fallback consent. No credentials,"
+      "text": "- Native sensor first; CodexBar needs separate failure-fallback consent. No credentials,"
     },
     {
       "path": ".agents/directives/07-installed-usage-guard.md",
@@ -192,7 +192,7 @@
     },
     {
       "path": ".agents/directives/references/agent-delegation.md",
-      "text": "- **Maintainer PC:** launch Codex through `python C:/Users/hojin/.claude/scripts/codex-run.py --brief <file> --workdir <dir> --log <log> --report <report>`; it starts with a lower tier, `gpt-6.1-terra` at medium effort or `gpt-6-luna` at light effort; it uses `gpt-6.2-sol` at medium effort only when the lower tiers cannot solve the task, never Astra, and keeps token use low ([model rule](development-workflow.md#codex)). It never sets a fast or priority tier. The watchdog runs `codex exec -m <model> --dangerously-bypass-approvals-and-sandbox`. The default sandbox cannot read its own PID for 07 or write `.agents/work/active-sessions/`."
+      "text": "- **Maintainer PC:** launch Codex through `python C:/Users/hojin/.claude/scripts/codex-run.py --brief <file> --workdir <dir> --log <log> --report <report>`; it follows the [Codex model rule](development-workflow.md#codex). It never sets a fast or priority tier. The watchdog runs `codex exec -m <model> --dangerously-bypass-approvals-and-sandbox`. The default sandbox cannot read its own PID for 07 or write `.agents/work/active-sessions/`."
     },
     {
       "path": ".agents/directives/references/agent-delegation.md",
@@ -232,7 +232,7 @@
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
-      "text": "- **Coordinator session:** reviews PRs, makes technical decisions and asks the user questions."
+      "text": "- **Orchestrator session:** reviews PRs, makes technical decisions and asks the user questions."
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
@@ -252,7 +252,7 @@
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
-      "text": "coordinator archives that worker session without asking (the app deletes the folder), removes"
+      "text": "without asking (the app deletes the folder), removes any empty folder left under"
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
@@ -549,6 +549,26 @@
     {
       "path": ".agents/skills/draft-devlog/SKILL.md",
       "text": "ask for a new token, and resume verification only."
+    },
+    {
+      "path": ".agents/skills/orchestrator/SKILL.md",
+      "text": "description: \"(orchestrator) Turn this session into the one commanding session of the repository: split the plan into independent tasks, give each to a worker session with its own worktree, keep at most three workers running, refill a slot when its task ends, and review and merge their PRs. Use when the user asks to orchestrate, to run work in parallel, or when two or more independent tasks are ready.\""
+    },
+    {
+      "path": ".agents/skills/orchestrator/SKILL.md",
+      "text": "hidden fallback. Reason: an unseen launch path skips usage and permission checks."
+    },
+    {
+      "path": ".agents/skills/orchestrator/SKILL.md",
+      "text": "up, ask the user, and make a fix of a few lines in one file. Do not read or write large documents"
+    },
+    {
+      "path": ".agents/skills/orchestrator/SKILL.md",
+      "text": "- `autonomous-workflow`: workers put deferred questions in their one report; you ask them all once"
+    },
+    {
+      "path": ".agents/skills/orchestrator/SKILL.md",
+      "text": "No Hive envelope, receipt or exactly-once claim. Approval-gated steps stay gated. Reason: this is"
     },
     {
       "path": ".agents/skills/update-summary/SKILL.md",

@@ -120,7 +120,7 @@ pub(super) fn describe(
     let cause = if failure.is_some()
         && matches!(
             observation.cause,
-            "no-measurement" | "measurement-stale" | "window-missing"
+            "no-measurement" | "measurement-stale" | "window-missing" | "relay-required"
         ) {
         "capture-failed"
     } else {
