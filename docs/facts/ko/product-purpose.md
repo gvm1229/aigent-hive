@@ -9,7 +9,7 @@ summary: "Subscription-authenticated agent host를 둘러싼 local harness 제�
 tags: [product, purpose]
 aliases: ["Hive 목적"]
 sources:
-  - "repo:docs/overview/product.md#sha256:b2d3c06313c03271ee66276eca24e10d3f8242d147e74b8df627e95d1537aa4e"
+  - "repo:docs/overview/product.md#sha256:76b26b60ba385d51e08cf2ff401e9a3ef7b796aab03c0fb397c9d844c522ea96"
 links: [product-non-goals, supported-hosts]
 reviewed_revision: "git:c5b13bc26c4b2485dcad7509bc8590f97d0831fe"
 status: active

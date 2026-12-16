@@ -184,7 +184,7 @@
 
 ### 타당한 부분
 
-- 지휘와 작업의 분리: `references/development-workflow.md`의 Coordinator·Worker 구분과 같은 방향
+- 지휘와 작업의 분리: `references/development-workflow.md`의 orchestrator·worker 구분과 같은 방향
 - 작업자마다 worktree·branch·빌드 출력 폴더 분리(`06-session-coordination.md` 규칙 7)
 - 모델 이름을 지침에 직접 쓰지 않기: `references/planning-contract.md`도 금지. 현재 `development-workflow.md` 95–97·102–103행과 `agent-delegation.md` 8·10–11행에 모델 ID 직접 기재
 
