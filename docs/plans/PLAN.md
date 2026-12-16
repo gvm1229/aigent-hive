@@ -38,7 +38,7 @@
 | 하위 기능 호출 안내 | 6 | 0 | 100.0% |
 | 단계 7 검토 수정 | 9 | 0 | 100.0% |
 | 세션 작업 폴더 | 5 | 1 | 83.3% |
-| 정식판 전 수정 | 22 | 3 | 88.0% |
+| 정식판 전 수정 | 23 | 3 | 88.5% |
 | 갱신 실패 안내·계획 밖 작업 등록 | 8 | 1 | 88.9% |
 | 전역 지식 오염 방지·고정 규칙 전달 | 3 | 0 | 100.0% |
 | 백업 폴더 위치 지정 | 1 | 1 | 50.0% |
@@ -47,7 +47,7 @@
 | orchestrator 제품 Skill·자율 루프·출시 자격 | 1 | 17 | 5.6% |
 | 서명된 모델 표 | 1 | 2 | 33.3% |
 | 사용량 보호 auto 방식 | 1 | 17 | 5.6% |
-| **현재 범위 합계** | **107** | **54** | **66.5%** |
+| **현재 범위 합계** | **108** | **54** | **66.7%** |
 <!-- HIVE:PLAN-STATE:END -->
 
 ## Active fragments
@@ -61,7 +61,7 @@
 | [0.17.0-subfunction-notices.md](active/0.17.0-subfunction-notices.md) | `OV170-034–035`, `OV170-069–071` | 하위 기능 호출 안내 |
 | [0.17.0-review-fixes.md](active/0.17.0-review-fixes.md) | `OV170-037–045` | 단계 7 검토 수정 |
 | [0.17.0-home-workspace.md](active/0.17.0-home-workspace.md) | `OV170-046–051` | 세션 작업 폴더 |
-| [0.17.0-prerelease-fixes.md](active/0.17.0-prerelease-fixes.md) | `OV170-078–102` | 정식판 전 수정 |
+| [0.17.0-prerelease-fixes.md](active/0.17.0-prerelease-fixes.md) | `OV170-078–102`, `OV170-195` | 정식판 전 수정 |
 | [0.17.0-update-help.md](active/0.17.0-update-help.md) | `OV170-103–105`, `OV170-110`, `OV170-113–117` | 갱신 실패 안내·계획 밖 작업 등록 |
 | [0.17.0-rule-scope.md](active/0.17.0-rule-scope.md) | `OV170-106–108` | 전역 지식 오염 방지·고정 규칙 전달 |
 | [0.17.0-backup-location.md](active/0.17.0-backup-location.md) | `OV170-109` | 백업 폴더 위치 지정 |
