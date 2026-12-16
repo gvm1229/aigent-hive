@@ -12093,7 +12093,7 @@ mod tests {
             let default = String::from_utf8(render_user_guidance(UserHost::Claude, Some(&config), false))
                 .unwrap();
             config.backup = crate::user_setup::BackupPreferences {
-                mode: crate::user_setup::BackupMode::Custom,
+                mode: Some(crate::user_setup::BackupMode::Custom),
                 location: Some(folder.to_owned()),
             };
             let chosen = String::from_utf8(render_user_guidance(UserHost::Claude, Some(&config), false))

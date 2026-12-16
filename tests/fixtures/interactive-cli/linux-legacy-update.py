@@ -189,6 +189,7 @@ if mode == "worker-unowned":
 command = [str(binary), "update", "--channel", "test", "--user-root", str(user)]
 answers = []
 terminal_runs = []
+terminal_outputs = []
 owned_children = set()
 
 
@@ -313,6 +314,7 @@ def terminal_run(command, stop=None):
         os.close(descriptor)
 
     terminal_runs.append({"stop": stop, "elapsed_seconds": round(time.monotonic() - began, 3), "status": status})
+    terminal_outputs.append(output[-6000:].decode(errors="replace"))
     return answers
 
 if mode in {"confirm", "migration-review"}:
@@ -331,7 +333,9 @@ else:
     answers = terminal_run(command, "cancel" if mode in {"cancel", "cancel-resume"} else "hold" if mode == "deadline" else mode if mode in {"slow", "late-slow", "parent-exit", "parent-exit-apply"} else None)
 
 config = user / ".hive/config/user-setup.yml"
-progress = (user / ".hive/config/setup-progress/user.yml").read_text()
+progress_file = user / ".hive/config/setup-progress/user.yml"
+assert progress_file.is_file(), (terminal_runs, terminal_outputs[-1:])
+progress = progress_file.read_text()
 if mode in {"cancel", "cancel-resume", "deadline", "slow", "late-slow", "parent-exit", "parent-exit-apply"}:
     assert "phase: complete" not in progress
     if mode not in {"slow", "late-slow", "parent-exit-apply"}:

@@ -788,6 +788,10 @@
     },
     {
       "path": "harness/skills/user-setup/SKILL.md",
+      "text": "before 0.17.0), also ask `user-backup-mode` once, in quick setup too; never ask it again."
+    },
+    {
+      "path": "harness/skills/user-setup/SKILL.md",
       "text": "For an authorized change, use the complete command:"
     },
     {

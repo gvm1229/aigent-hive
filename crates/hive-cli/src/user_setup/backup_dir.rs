@@ -200,8 +200,21 @@ mod tests {
         })
         .unwrap();
         assert_eq!(reset.code, "hive.backup-folder-set");
-        assert!(!saved(&root).contains("backup"), "{}", saved(&root));
+        // The default folder is saved as an answer (OV170-189), without a location.
+        let reset_config =
+            super::super::parse_and_validate_installed_config(saved(&root).as_bytes()).unwrap();
+        assert_eq!(
+            reset_config.backup,
+            super::super::BackupPreferences::default_answer()
+        );
+        assert!(saved(&root).contains("mode: default"), "{}", saved(&root));
         assert_eq!(location::load(&cap).unwrap(), BackupLocation::Default);
+        let same = execute(&Arguments {
+            folder: "default".to_owned(),
+            root: root.clone(),
+        })
+        .unwrap();
+        assert_eq!(same.code, "hive.backup-folder-unchanged");
     }
 
     #[test]
@@ -239,9 +252,20 @@ mod tests {
         assert!(parse("backup:\n  mode: custom\n  location: relative/x\n").is_err());
         assert!(parse("backup:\n  mode: custom\n  location: /x/../y\n").is_err());
         assert!(parse("backup:\n  mode: other\n").is_err());
-        // No choice writes no key, so an existing file keeps its bytes.
+        // No answer writes no key, so a setup made before 0.17.0 keeps its bytes.
         let canonical = super::super::canonical_config(&parse("").unwrap()).unwrap();
         assert!(!String::from_utf8(canonical).unwrap().contains("backup"));
+        // A default answer is kept, so later setup knows the question was asked (OV170-189).
+        let answered = parse("backup:\n  mode: default\n").unwrap();
+        assert_eq!(
+            answered.backup,
+            super::super::BackupPreferences::default_answer()
+        );
+        let canonical = super::super::canonical_config(&answered).unwrap();
+        assert!(String::from_utf8(canonical)
+            .unwrap()
+            .contains("backup:\n  mode: default\n"));
+        assert!(parse("backup:\n  mode: default\n  location: /x/y\n").is_err());
     }
 
     #[test]

@@ -20,6 +20,8 @@ Global setup never authorizes project inspection or setup.
    Use `--describe --question <question-id>` for exact options; skip saved choices. Always ask the
    interface language and `selected_hosts`; never invent them. Only after they are answered, an
    explicit "use defaults" keeps factory defaults for the remaining quick-setup choices; report each.
+   While no backup answer is saved (first setup, or the first run after updating a setup made
+   before 0.17.0), also ask `user-backup-mode` once, in quick setup too; never ask it again.
    The terminal `hive setup --scope user --user-root <user-root>` is optional, only on request.
    A hidden tool PTY is not a user terminal; never wait for hidden input.
 3. For a named setting, read only [reconfiguration](references/reconfiguration.md). Copy
