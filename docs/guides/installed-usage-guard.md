@@ -216,7 +216,8 @@ hive usage monitor disable --user-root <user-root>
 - 같은 판단을 두 곳에서 사용: `hive usage enforce`의 초기화 보호(`detect_usage_reset`)와 감시기의 한도별 초기화 사건(`reset_windows`). 신호가 있으면 감시기도 초기화 시각 경과만으로는 초기화 사건 없음. 앞선 측정이 낡았으면(유효 시간 경과) 그 신호도 비교 대상 제외
 - 결과 표시: 허용 결과(`hive.usage-allowed`)의 `data.recovery_source`(`official`·`inferred`)와 `data.recovery`(받은 신호, 막힌 한도, 모순)
 - 근거 원문: openai/codex 저장소 `codex-rs/app-server-protocol/schema/typescript/v2/`의 `GetAccountRateLimitsResponse.ts`·`RateLimitSnapshot.ts`·`RateLimitReachedType.ts`(2026-12-16 열람, 마지막 변경 2026-09-02). `ordinaryUsageAllowed` 설명: "Null means unavailable; clients must not infer recovery from percentages or reset times"
-- 미확인: Codex가 100 초과 값을 실제로 보내는 빈도(실측 없음). 자율 루프 재개 조건의 신호 우선 적용은 OV170-111·167 범위
+- 자율 루프의 하한 정지 뒤 자동 재개(OV170-111): 재개 직전의 새 측정에 공식 신호가 `blocked`·`unknown`인 한도가 있으면 남은 비율이 하한 위여도 대기 유지. 신호가 없거나 `allowed`면 기존 조건(하한 + 5%) 그대로. 읽을 수 없는 신호 값은 `unknown` 취급. `auto-wait-reset`(OV170-167)은 그 항목에서 같은 규칙 적용
+- 미확인: Codex가 100 초과 값을 실제로 보내는 빈도(실측 없음)
 
 ### 알려진 한계
 
