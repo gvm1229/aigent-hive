@@ -1576,17 +1576,27 @@ fn sync_with(
             };
             // OV170-052: a project from before 0.17.0 meets this result first, so it carries the
             // migration guide pointer to the part that moves one project (4.3).
-            let extra = if recorded < (0, 17, 0) {
+            let guided = recorded < (0, 17, 0);
+            let extra = if guided {
                 json!({"migration_guide": crate::migration::project_pointer("4.3")})
             } else {
                 json!({})
             };
+            let mut message = format!(
+                "global Hive {global} is outside this project's range {}; {how}",
+                range.render()
+            );
+            if guided {
+                write!(
+                    message,
+                    "; `{}` section 4.3 explains moving this project",
+                    crate::migration::GUIDE_COMMAND
+                )
+                .expect("formatting a String");
+            }
             return Ok(result(
                 "hive.project-sync-out-of-range",
-                format!(
-                    "global Hive {global} is outside this project's range {}; {how}",
-                    range.render()
-                ),
+                message,
                 Vec::new(),
                 data(extra),
             ));
@@ -1903,12 +1913,30 @@ pub(crate) fn hook_notice(result: &ProjectResult) -> (Repeat, String, Option<Str
         "hive.project-sync-out-of-range" => {
             let range = data["range"].as_str().unwrap_or("");
             let next = version(to).map_or_else(String::new, |v| Range::of(v).render());
-            once(match (data["settings_missing"].as_bool() == Some(true), ko) {
+            let mut line = match (data["settings_missing"].as_bool() == Some(true), ko) {
                 (true, true) => format!("Eileithyia 호출 · 전역 Hive {to}가 프로젝트 범위 {range} 밖이라 바꾸지 않음. 받으려면 .hive/project.toml에 `schema_version = 1`, `[hive]`, `range = \"{next}\"` 세 줄을 넣고 커밋"),
                 (true, false) => format!("Eileithyia called · global Hive {to} is outside the project range {range}; to accept it, create .hive/project.toml with the lines `schema_version = 1`, `[hive]`, `range = \"{next}\"` and commit it"),
                 (false, true) => format!("Eileithyia 호출 · 전역 Hive {to}가 프로젝트 범위 {range} 밖이라 바꾸지 않음. .hive/project.toml의 range를 올리면 적용"),
                 (false, false) => format!("Eileithyia called · global Hive {to} is outside the project range {range}; raise range in .hive/project.toml to apply it"),
-            })
+            };
+            // OV170-052: a project from before 0.17.0 also gets the guide part that moves it.
+            if let Some(section) = data["migration_guide"]["section"].as_str() {
+                if ko {
+                    write!(
+                        line,
+                        ". 안내: `{}` {section}",
+                        crate::migration::GUIDE_COMMAND
+                    )
+                } else {
+                    write!(
+                        line,
+                        ". Guide: `{}` section {section}",
+                        crate::migration::GUIDE_COMMAND
+                    )
+                }
+                .expect("formatting a String");
+            }
+            once(line)
         }
         "hive.project-sync-current"
         | "hive.project-sync-recorded"
@@ -2263,6 +2291,19 @@ mod tests {
         let line = line.unwrap();
         assert!(
             line.contains("schema_version = 1") && line.contains("range = \"0.17\""),
+            "{line}"
+        );
+        assert!(!line.contains('\n'));
+        assert!(!line.contains("hive migration guide"), "{line}");
+        // OV170-052: a pre-0.17.0 project's out-of-range line points at the guide too.
+        let guided = json!({"from_version": "0.16.1", "to_version": "0.17.0", "range": "0.16",
+            "settings_missing": false,
+            "migration_guide": crate::migration::project_pointer("4.3")});
+        let line = hook_notice(&outcome("hive.project-sync-out-of-range", guided))
+            .2
+            .unwrap();
+        assert!(
+            line.contains("`hive migration guide`") && line.contains("4.3"),
             "{line}"
         );
         assert!(!line.contains('\n'));
