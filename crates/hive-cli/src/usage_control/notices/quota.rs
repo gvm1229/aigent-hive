@@ -292,6 +292,7 @@ mod tests {
             expires_at_unix_seconds: measured + 120,
             resets_at_unix_seconds: 10000,
             source_confidence: SourceConfidence::High,
+            recovery_signal: None,
         }
     }
 

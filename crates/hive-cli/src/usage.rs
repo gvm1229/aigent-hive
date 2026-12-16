@@ -578,6 +578,9 @@ pub(crate) struct NormalizedWindow {
     pub(crate) window_minutes: Option<u32>,
     pub(crate) remaining_percent: f64,
     pub(crate) resets_at: u64,
+    /// Official provider recovery signal for this window (Codex only today).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) recovery_signal: Option<hive_core::usage_guard::RecoverySignal>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -590,6 +593,38 @@ pub(crate) struct NormalizedSnapshot {
     pub(crate) expires_at: u64,
     pub(crate) source_confidence: String,
     pub(crate) windows: Vec<NormalizedWindow>,
+    /// Official recovery signals the sensor read; `None` means recovery is inferred.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) recovery: Option<RecoveryReport>,
+}
+
+/// What a sensor read from the provider's official recovery signals (OV170-170).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub(crate) struct RecoveryReport {
+    /// Codex `ordinaryUsageAllowed`; `None` when the provider returned null (unknown).
+    pub(crate) ordinary_usage_allowed: Option<bool>,
+    /// Codex `rateLimitReachedType` of the selected limit, verbatim.
+    pub(crate) rate_limit_reached_type: Option<String>,
+    /// Windows the provider blocks; their remaining quota is reported as 0.
+    pub(crate) blocked_windows: Vec<&'static str>,
+    /// Set when the signals disagree with each other or with the percentages.
+    /// The blocking side wins.
+    pub(crate) contradiction: Option<&'static str>,
+}
+
+impl NormalizedSnapshot {
+    /// `official` when recovery is decided by provider signals, else `inferred`.
+    pub(crate) fn recovery_source(&self) -> &'static str {
+        if self
+            .windows
+            .iter()
+            .any(|window| window.recovery_signal.is_some())
+        {
+            "official"
+        } else {
+            "inferred"
+        }
+    }
 }
 
 impl NormalizedSnapshot {
@@ -623,6 +658,7 @@ impl NormalizedSnapshot {
                 resets_at_unix_seconds: i64::try_from(window.resets_at)
                     .expect("supported timestamps fit i64"),
                 source_confidence: SourceConfidence::High,
+                recovery_signal: window.recovery_signal,
             })
             .collect()
     }
@@ -1396,6 +1432,7 @@ fn normalize_output_for_account(
         expires_at,
         source_confidence: "local".to_owned(),
         windows,
+        recovery: None,
     })
 }
 
@@ -1475,6 +1512,7 @@ fn normalize_window(
         window_minutes: Some(expected_minutes),
         remaining_percent: 100.0 - window.used_percent,
         resets_at: parse_iso8601_z(window.resets_at.as_deref().ok_or(SensorError::Malformed)?)?,
+        recovery_signal: None,
     })
 }
 
@@ -1498,6 +1536,7 @@ fn normalize_antigravity_window(
         window_minutes,
         remaining_percent: 100.0 - window.used_percent,
         resets_at: parse_iso8601_z(window.resets_at.as_deref().ok_or(SensorError::Malformed)?)?,
+        recovery_signal: None,
     })
 }
 
@@ -1813,7 +1852,9 @@ mod tests {
                 window_minutes: Some(300),
                 resets_at: 1_300,
                 quota_pool: None,
+                recovery_signal: None,
             }],
+            recovery: None,
         }
     }
 
