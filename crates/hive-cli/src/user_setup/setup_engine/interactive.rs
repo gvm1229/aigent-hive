@@ -1465,6 +1465,14 @@ pub(super) fn set_value(
     let (parent, key) = pointer
         .rsplit_once('/')
         .ok_or_else(|| SetupError::Internal("invalid preference pointer".to_owned()))?;
+    // An optional group that an existing setup does not write yet, such as `backup`, starts
+    // empty below the top level.
+    if let Some(name) = parent.strip_prefix('/').filter(|name| !name.contains('/')) {
+        if let Some(root) = document.as_object_mut() {
+            root.entry(name.to_owned())
+                .or_insert_with(|| Value::Object(serde_json::Map::new()));
+        }
+    }
     let object = document
         .pointer_mut(parent)
         .and_then(Value::as_object_mut)
@@ -1497,6 +1505,12 @@ fn preview_apply<R: BufRead, W: Write>(
             .as_object_mut()
             .expect("persona object")
             .remove("custom_description");
+    }
+    // The default backup folder saves nothing, so a setup file without a choice keeps its bytes.
+    if progress.answers["backup"]["mode"] != "custom" {
+        if let Some(object) = progress.answers.as_object_mut() {
+            object.remove("backup");
+        }
     }
     let bytes = serde_json::to_vec(&progress.answers)
         .map_err(|error| SetupError::Internal(error.to_string()))?;
@@ -1676,7 +1690,8 @@ pub(super) fn display_preview<R: BufRead, W: Write>(
             "일반",
             "General",
             &[
-                "language", "setup", "persona", "review", "tools", "profile", "hosts", "updates",
+                "language", "setup", "persona", "review", "tools", "backup", "profile", "hosts",
+                "updates",
             ],
         ),
         ("기능", "Features", &["skills"]),
@@ -3845,5 +3860,32 @@ mod tests {
                 .collect();
             assert!(parse(&arguments).is_err(), "{extra}");
         }
+    }
+}
+
+#[cfg(test)]
+mod backup_answer_tests {
+    use super::*;
+
+    #[test]
+    fn a_backup_answer_starts_its_group_in_an_older_setup() {
+        // An existing setup file has no `backup` group; answering the new question adds it.
+        let mut answers = json!({"persona": {"id": "balanced"}});
+        set_value(&mut answers, "/backup/mode", json!("custom")).unwrap();
+        set_value(&mut answers, "/backup/location", json!("F:\\hive-backups")).unwrap();
+        assert_eq!(
+            answers["backup"],
+            json!({"mode": "custom", "location": "F:\\hive-backups"})
+        );
+        // Deeper missing groups are still refused.
+        assert!(set_value(&mut answers, "/a/b/c", json!(1)).is_err());
+        let questions = catalog().unwrap().questions;
+        let location = questions
+            .iter()
+            .find(|question| question.id == "user-backup-location")
+            .unwrap();
+        assert!(location.applicable(&answers));
+        assert!(!location.applicable(&json!({"backup": {"mode": "default"}})));
+        assert!(!location.applicable(&json!({})));
     }
 }

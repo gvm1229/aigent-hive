@@ -174,6 +174,16 @@ fn cwd(input: &Value) -> Option<PathBuf> {
         .filter(|path| path.is_absolute())
 }
 
+/// The backup folder as rule 1 names it: the earlier words unless the user chose another
+/// folder (OV170-109).
+fn backup_text(user_root: &Path) -> String {
+    use crate::user_install::backup::{location, BackupLocation};
+    location::guidance_text(
+        &location::load_path(user_root).unwrap_or(BackupLocation::Default),
+        false,
+    )
+}
+
 fn session_start_text(input: &Value, user_root: &Path, today: &str) -> Option<String> {
     let cwd = cwd(input)?;
     let choices = read_choices(user_root).unwrap_or_default();
@@ -182,8 +192,9 @@ fn session_start_text(input: &Value, user_root: &Path, today: &str) -> Option<St
         Decision::Home => (
             "home",
             format!(
-                "Hive session workspace, rule 1: this session started in the user home folder {home}. Do not ask. Create `{example}` for this task (pick a short name) and keep every new file and folder there. Editing existing files, dot-prefixed tool settings such as `~/.claude/`, `~/.gemini/`, and `~/hive-backups/` stay allowed. Hive refuses new files and folders directly under the home folder.",
+                "Hive session workspace, rule 1: this session started in the user home folder {home}. Do not ask. Create `{example}` for this task (pick a short name) and keep every new file and folder there. Editing existing files, dot-prefixed tool settings such as `~/.claude/`, `~/.gemini/`, and {backups} stay allowed. Hive refuses new files and folders directly under the home folder.",
                 home = user_root.display(),
+                backups = backup_text(user_root),
                 example = user_root.join(WORKSPACE_DIR).join(format!("{today}-<short-name>")).display(),
             ),
         ),
@@ -266,8 +277,9 @@ pub(crate) fn antigravity_pre_tool(input: &Value, user_root: &Path, today: &str)
     let folder = workspace_dir(user_root, today, &stem)
         .unwrap_or_else(|_| user_root.join(WORKSPACE_DIR).join(format!("{today}-task")));
     let reason = format!(
-        "Hive session workspace, rule 1: this session started in the user home folder, so `{name}` may not be created directly under it. Create it inside the task workspace folder instead, for example `{}`. Editing existing files, dot-prefixed tool settings and `~/hive-backups/` stay allowed.",
-        folder.join(&name).display()
+        "Hive session workspace, rule 1: this session started in the user home folder, so `{name}` may not be created directly under it. Create it inside the task workspace folder instead, for example `{}`. Editing existing files, dot-prefixed tool settings and {} stay allowed.",
+        folder.join(&name).display(),
+        backup_text(user_root)
     );
     Some(json!({"decision": "deny", "reason": reason}))
 }
@@ -305,8 +317,9 @@ pub(crate) fn pre_tool(input: &Value, user_root: &Path, today: &str) -> Option<V
     let folder = workspace_dir(user_root, today, &stem)
         .unwrap_or_else(|_| user_root.join(WORKSPACE_DIR).join(format!("{today}-task")));
     let reason = format!(
-        "Hive session workspace, rule 1: this session started in the user home folder, so `{name}` may not be created directly under it. Create it inside the task workspace folder instead, for example `{}`. Editing existing files, dot-prefixed tool settings and `~/hive-backups/` stay allowed.",
-        folder.join(&name).display()
+        "Hive session workspace, rule 1: this session started in the user home folder, so `{name}` may not be created directly under it. Create it inside the task workspace folder instead, for example `{}`. Editing existing files, dot-prefixed tool settings and {} stay allowed.",
+        folder.join(&name).display(),
+        backup_text(user_root)
     );
     Some(json!({"hookSpecificOutput": {
         "hookEventName": "PreToolUse",

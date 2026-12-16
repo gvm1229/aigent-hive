@@ -22,6 +22,7 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(crate) mod antigravity_statusline;
+mod backup_dir;
 pub(crate) mod claude_browser_deny;
 pub(crate) mod claude_memory;
 pub(crate) mod claude_statusline;
@@ -130,6 +131,7 @@ USAGE:
     hive setup --progress save --scope user --step <step> (--answers|--quick-answers) <yml> [--user-root <dir>] [--output json]
     hive setup --progress status|clear --scope user [--user-root <dir>] [--output json]
     hive setup --progress save|status|clear --scope project --target <dir> [--step <step> --answers <yml>] [--user-root <dir>] [--output json]
+    hive setup --scope user --backup-dir <absolute-folder>|default [--user-root <dir>] [--output json]
 
 MODES:
     --summary    Bound JSON status/completion output; not an approval preview
@@ -476,6 +478,42 @@ fn default_discord_message_fields() -> Vec<DiscordMessageField> {
     ]
 }
 
+/// Where recovery backups go (OV170-109). The default writes nothing, so a setup file without
+/// a choice keeps its exact bytes.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum BackupMode {
+    /// `<user-root>/hive-backups`.
+    #[default]
+    Default,
+    /// The folder in `location`.
+    Custom,
+}
+
+impl BackupMode {
+    // `skip_serializing_if` passes a reference.
+    #[allow(clippy::trivially_copy_pass_by_ref)]
+    fn is_default(&self) -> bool {
+        *self == Self::Default
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BackupPreferences {
+    #[serde(default, skip_serializing_if = "BackupMode::is_default")]
+    pub(crate) mode: BackupMode,
+    /// The chosen absolute folder; only with the custom mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) location: Option<String>,
+}
+
+impl BackupPreferences {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateCheckPreferences {
@@ -585,6 +623,8 @@ pub(crate) struct UserSetupConfig {
     pub(crate) browser: BrowserPreferences,
     #[serde(default)]
     pub(crate) design: DesignPreferences,
+    #[serde(default, skip_serializing_if = "BackupPreferences::is_default")]
+    pub(crate) backup: BackupPreferences,
     pub(crate) usage_guard: UsageGuardPreferences,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) preference_decisions: hive_core::preferences::PreferenceDecisions,
@@ -795,6 +835,9 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     }
     if arguments.first().map(String::as_str) == Some("feature") {
         return run_feature(&arguments[1..]);
+    }
+    if backup_dir::handles(arguments) {
+        return backup_dir::run(arguments);
     }
     if claude_memory::handles(arguments) {
         return claude_memory::run(arguments);
@@ -1750,6 +1793,11 @@ fn execute_answers(
         parse_and_validate_config(answer_bytes)?
     };
     validate_registered_project_overrides(&config, &arguments.user_root)?;
+    validate_backup_folder(
+        &config,
+        &arguments.user_root,
+        arguments.mode == SetupMode::Apply,
+    )?;
     let catalog = parse_and_validate_catalog()?;
     let resolved_skills = resolve_skills(&config, &catalog)?;
     let desired = canonical_config(&config)?;
@@ -2927,7 +2975,53 @@ fn validate_schema(schema_source: &str, value: &JsonValue, label: &str) -> Resul
 }
 
 #[allow(clippy::too_many_lines)]
+/// A chosen backup folder must be one this user root may use (OV170-109): checked against the
+/// real folders before a preview, and created and written once before an apply.
+fn validate_backup_folder(
+    config: &UserSetupConfig,
+    user_root: &Path,
+    apply: bool,
+) -> Result<(), SetupError> {
+    use crate::user_install::backup::{location, BackupLocation};
+    let Some(text) = config.backup.location.as_deref() else {
+        return Ok(());
+    };
+    match location::validate_choice(user_root, text).map_err(SetupError::Input)? {
+        BackupLocation::Default => Err(SetupError::Input(format!(
+            "backup folder {text} is the default folder; choose the default mode instead"
+        ))),
+        BackupLocation::Custom(path) => {
+            if !location::same_folder(&path, Path::new(text)) {
+                return Err(SetupError::Input(format!(
+                    "backup folder {text} must be written as its real path {}",
+                    path.display()
+                )));
+            }
+            if apply {
+                location::probe_writable(&path).map_err(SetupError::Input)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+fn validate_backup_preferences(backup: &BackupPreferences) -> Result<(), SetupError> {
+    match (backup.mode, backup.location.as_deref()) {
+        (BackupMode::Default, None) => Ok(()),
+        (BackupMode::Default, Some(_)) => Err(SetupError::Input(
+            "the default backup mode must not include a backup location".to_owned(),
+        )),
+        (BackupMode::Custom, None) => Err(SetupError::Input(
+            "the custom backup mode requires an absolute backup location".to_owned(),
+        )),
+        (BackupMode::Custom, Some(text)) => {
+            crate::user_install::backup::location::check_saved(text).map_err(SetupError::Input)
+        }
+    }
+}
+
 fn validate_config_semantics(config: &UserSetupConfig) -> Result<(), SetupError> {
+    validate_backup_preferences(&config.backup)?;
     if !matches!(config.schema_version, 1 | 2) {
         return Err(SetupError::Input(
             "user setup schema_version must be 1 or 2".to_owned(),
@@ -4586,6 +4680,68 @@ pub(crate) fn set_discord_allowed_users(
         publish_changed_user_config(user_root, &root, &prior_bytes, config, "Discord user")?;
     Ok(DiscordUsersUpdate {
         previous,
+        changed_paths,
+    })
+}
+
+/// Result of one `hive setup --scope user --backup-dir` change (OV170-109).
+#[derive(Debug)]
+pub(crate) struct BackupDirUpdate {
+    /// The chosen folder before the change; `None` for the default folder.
+    pub(crate) previous: Option<String>,
+    /// The chosen folder after the change; `None` for the default folder.
+    pub(crate) current: Option<String>,
+    /// Empty when the same choice was already saved.
+    pub(crate) changed_paths: Vec<String>,
+}
+
+/// Save the backup folder in the authenticated user setup with the same publish, reload and
+/// rollback path as the other single settings. `default` returns to `<user-root>/hive-backups`.
+/// A chosen folder is checked and written once first; earlier backups are never moved here.
+pub(crate) fn set_backup_dir(user_root: &Path, text: &str) -> Result<BackupDirUpdate, String> {
+    use crate::user_install::backup::{location, BackupLocation};
+    let (_canonical_root, root) =
+        super::user_install::open_canonical_user_root_for_setup(user_root)?;
+    let prior_bytes = super::user_install::read_user_setup_file(
+        &root,
+        Path::new(USER_SETUP_RELATIVE),
+        MAX_USER_SETUP_BYTES,
+    )?
+    .ok_or_else(|| {
+        "global Hive setup is required before choosing a backup folder; run hive setup --scope user"
+            .to_owned()
+    })?;
+    let mut config = parse_and_validate_installed_config(&prior_bytes)
+        .map_err(|error| error.message().to_owned())?;
+    let next = if text.trim().eq_ignore_ascii_case("default") {
+        BackupPreferences::default()
+    } else {
+        match location::validate_choice(user_root, text)? {
+            BackupLocation::Default => BackupPreferences::default(),
+            BackupLocation::Custom(path) => {
+                location::probe_writable(&path)?;
+                BackupPreferences {
+                    mode: BackupMode::Custom,
+                    location: Some(path.display().to_string()),
+                }
+            }
+        }
+    };
+    let previous = config.backup.location.clone();
+    if next == config.backup {
+        return Ok(BackupDirUpdate {
+            previous: previous.clone(),
+            current: previous,
+            changed_paths: Vec::new(),
+        });
+    }
+    let current = next.location.clone();
+    config.backup = next;
+    let changed_paths =
+        publish_changed_user_config(user_root, &root, &prior_bytes, config, "backup folder")?;
+    Ok(BackupDirUpdate {
+        previous,
+        current,
         changed_paths,
     })
 }

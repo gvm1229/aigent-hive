@@ -671,11 +671,24 @@ fn migrate(root: &Path, user_level: bool, only: Option<&[PathBuf]>) -> Outcome {
             outcome.user_failure = Some(result.message);
         }
     }
-    let backup_root = root
-        .join("hive-backups")
-        .join(today())
-        .join(format!("first-run-{}", product()));
     let projects = only.map_or_else(|| registered_projects(root), <[PathBuf]>::to_vec);
+    // The chosen backup folder (OV170-109). When it cannot be opened, such as an unplugged
+    // drive, no project changes: each is reported as failed with the reason.
+    let backup_root = match crate::user_install::backup::location::load_path(root)
+        .and_then(|location| location.prepare(root))
+    {
+        Ok(folder) => folder
+            .join(today())
+            .join(format!("first-run-{}", product())),
+        Err(reason) => {
+            for project in projects {
+                if needs_first_run(&project) {
+                    outcome.failed.push((project, reason.clone()));
+                }
+            }
+            return outcome;
+        }
+    };
     for project in projects {
         let changes = skill_changes(&project);
         match first_run_project(&project, root, &backup_root) {

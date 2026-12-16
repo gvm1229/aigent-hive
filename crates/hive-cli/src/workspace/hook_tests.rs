@@ -317,3 +317,37 @@ fn antigravity_hooks_handle_cli_and_ide_tools_with_protojson() {
     let denied_cmd = antigravity_pre_tool(&deny_cmd, &f.home, TODAY).expect("deny run_command");
     assert_eq!(denied_cmd["decision"], "deny");
 }
+
+#[test]
+fn rule_one_names_the_chosen_backup_folder_and_keeps_the_default_words() {
+    let f = fixture();
+    let refuse = || {
+        pre_tool(&write_input(&f.home, "Write", "report.md"), &f.home, TODAY).unwrap()
+            ["hookSpecificOutput"]["permissionDecisionReason"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let default = refuse();
+    assert!(
+        default.ends_with("dot-prefixed tool settings and `~/hive-backups/` stay allowed."),
+        "{default}"
+    );
+    let chosen = f.home.parent().unwrap().join("Backups");
+    fs::write(
+        f.home.join(".hive/config/user-setup.yml"),
+        format!(
+            "schema_version: 1\nbackup:\n  location: '{}'\n",
+            chosen.display()
+        ),
+    )
+    .unwrap();
+    let custom = refuse();
+    assert!(
+        custom.contains(&format!(
+            "`~/hive-backups/` (earlier backups) and the backup folder `{}` stay allowed",
+            chosen.display()
+        )),
+        "{custom}"
+    );
+}
