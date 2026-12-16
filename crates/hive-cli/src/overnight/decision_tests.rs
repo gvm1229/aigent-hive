@@ -573,7 +573,7 @@ fn a_denied_provider_gets_zero_loop_work() {
         &json!({"event":"continued","dedupe_key":key,"worker":"codex","now":0}),
     )
     .unwrap_err();
-    assert!(refused.contains("denied overnight work"), "{refused}");
+    assert!(refused.contains("denied autonomous-loop work"), "{refused}");
     assert_eq!(
         project.file(".hive/loops/site/run.json").unwrap(),
         run_before
@@ -600,7 +600,10 @@ fn a_denied_provider_gets_zero_loop_work() {
         &json!({"event":"critiqued","critic":"codex","score":0.5,"severe":0}),
     )
     .unwrap_err();
-    assert!(critique.contains("denied overnight work"), "{critique}");
+    assert!(
+        critique.contains("denied autonomous-loop work"),
+        "{critique}"
+    );
     let run: Value =
         serde_json::from_str(&project.file(".hive/loops/site/run.json").unwrap()).unwrap();
     assert_eq!(run["iterations"].as_array().unwrap().len(), 1);

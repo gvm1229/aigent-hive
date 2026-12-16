@@ -1661,24 +1661,51 @@ fn sync_with(
             changed.push(path);
         }
     }
-    // OV170-072: the project roster's old `[gods]` table becomes `[sub_functions]`. It is a
+    // OV170-072: the project roster's old `[gods]` table becomes `[sub_functions]`, and
+    // OV170-112 its old provider key `overnight` becomes `autonomous_loop`. It is a
     // people-written file outside the lock, renamed only inside the range like every write here.
+    let entries = |names: &[(&str, &str)], status: &str, reason: Option<&str>| {
+        let names = if names.is_empty() {
+            &[("[gods]", "[sub_functions]")][..]
+        } else {
+            names
+        };
+        names
+            .iter()
+            .map(|(from, to)| {
+                let mut entry = json!({"path": store::ROSTER_PATH, "from": from, "to": to,
+                    "status": status});
+                if let Some(reason) = reason {
+                    entry["reason"] = json!(reason);
+                }
+                entry
+            })
+            .collect::<Vec<_>>()
+    };
     let renamed_settings = match store::rename_roster_table(&dir)? {
         store::RosterRename::Unchanged => Vec::new(),
-        store::RosterRename::Renamed => {
+        store::RosterRename::Renamed(names) => {
             changed.push(store::ROSTER_PATH.to_owned());
-            vec![
-                json!({"path": store::ROSTER_PATH, "from": "[gods]", "to": "[sub_functions]",
-                "status": "renamed"}),
-            ]
+            entries(&names, "renamed", None)
         }
-        store::RosterRename::Refused(reason) => {
-            vec![
-                json!({"path": store::ROSTER_PATH, "from": "[gods]", "to": "[sub_functions]",
-                "status": "refused", "reason": reason}),
-            ]
-        }
+        store::RosterRename::Refused(reason, names) => entries(&names, "refused", Some(&reason)),
     };
+    let rename_text = renamed_settings
+        .iter()
+        .map(|entry| {
+            format!(
+                "{} to {}",
+                entry["from"].as_str().unwrap_or(""),
+                entry["to"].as_str().unwrap_or("")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" and ");
+    let old_names = renamed_settings
+        .iter()
+        .filter_map(|entry| entry["from"].as_str())
+        .collect::<Vec<_>>()
+        .join(" and ");
     let roster_renamed = renamed_settings
         .iter()
         .any(|entry| entry["status"] == "renamed");
@@ -1720,7 +1747,7 @@ fn sync_with(
     if roster_renamed {
         write!(
             message,
-            "; renamed [gods] to [sub_functions] in {}: commit the change; `{}` section 4.9 explains the rename",
+            "; renamed {rename_text} in {}: commit the change; `{}` section 4.9 explains the rename",
             store::ROSTER_PATH,
             crate::migration::GUIDE_COMMAND
         )
@@ -1731,7 +1758,7 @@ fn sync_with(
     {
         write!(
             message,
-            "; {} still uses [gods] and still works: {reason}",
+            "; {} still uses {old_names} and still works: {reason}",
             store::ROSTER_PATH
         )
         .expect("formatting a String");
@@ -1839,13 +1866,27 @@ pub(crate) fn hook_notice(result: &ProjectResult) -> (Repeat, String, Option<Str
                 renamed.iter().any(|entry| entry["status"] == "renamed")
             }) =>
         {
+            let renamed = data["renamed_settings"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|entry| entry["status"] == "renamed")
+                .map(|entry| {
+                    format!(
+                        "{} → {}",
+                        entry["from"].as_str().unwrap_or(""),
+                        entry["to"].as_str().unwrap_or("")
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
             (
                 Repeat::Once,
                 format!("{}:renamed", result.code),
                 Some(if ko {
-                    "Eileithyia 호출 · .hive/roster.toml의 옛 [gods] 표 이름을 [sub_functions]로 바꿈. 프로젝트와 함께 커밋. 안내: `hive migration guide` 4.9".to_owned()
+                    format!("Eileithyia 호출 · .hive/roster.toml의 옛 이름을 바꿈({renamed}). 프로젝트와 함께 커밋. 안내: `hive migration guide` 4.9")
                 } else {
-                    "Eileithyia called · renamed the old [gods] table in .hive/roster.toml to [sub_functions]; commit the change. Guide: `hive migration guide` section 4.9".to_owned()
+                    format!("Eileithyia called · renamed old names in .hive/roster.toml ({renamed}); commit the change. Guide: `hive migration guide` section 4.9")
                 }),
             )
         }

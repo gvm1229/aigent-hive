@@ -109,11 +109,11 @@ pub(crate) fn request_content(timeout: Duration, korean: bool) -> String {
     let wait = seconds_text(timeout, korean);
     if korean {
         format!(
-            "🙋 **Aigent Hive 결정 질문 답변자 등록**\n이 메시지의 ✅ 반응을 누르면 Hive 결정 질문(밤샘 반복 작업)에 답하는 사람으로 등록됩니다.\n처음 누른 한 사람만 등록합니다. 제한 시간: {wait}"
+            "🙋 **Aigent Hive 결정 질문 답변자 등록**\n이 메시지의 ✅ 반응을 누르면 Hive 결정 질문(자율 루프)에 답하는 사람으로 등록됩니다.\n처음 누른 한 사람만 등록합니다. 제한 시간: {wait}"
         )
     } else {
         format!(
-            "🙋 **Aigent Hive decision answerer registration**\nPress ✅ on this message to register as the person who answers Hive decision questions (overnight loops).\nOnly the first person to press it is registered. Time limit: {wait}"
+            "🙋 **Aigent Hive decision answerer registration**\nPress ✅ on this message to register as the person who answers Hive decision questions (autonomous loops).\nOnly the first person to press it is registered. Time limit: {wait}"
         )
     }
 }
