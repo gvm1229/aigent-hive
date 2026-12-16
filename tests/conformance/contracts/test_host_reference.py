@@ -4,6 +4,7 @@ import importlib.util
 import json
 from pathlib import Path
 import subprocess
+import tomllib
 import unittest
 
 from jsonschema import Draft202012Validator, FormatChecker
@@ -13,6 +14,13 @@ from tests.conformance.contracts.test_roster_subfunctions import SUB_FUNCTIONS
 SPEC = importlib.util.spec_from_file_location('host_reference', REPOSITORY_ROOT / 'tests/fixtures/host-handler/handler.py')
 HANDLER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(HANDLER)
+
+
+def default_codex_worker() -> dict[str, list[str]]:
+    """Report the embedded default Codex worker model and effort, so no model name is fixed here."""
+    defaults = tomllib.loads((REPOSITORY_ROOT / 'harness/roles/defaults.toml').read_text(encoding='utf-8'))
+    worker = defaults['providers']['codex']['roles']['worker']
+    return {worker['model']: [worker['effort']]}
 
 
 class HostReferenceTests(Phase1CliTestCase):
@@ -62,7 +70,7 @@ class HostReferenceTests(Phase1CliTestCase):
         report = dict(provider='codex', version='0.167.2', version_output='codex-cli 0.167.2',
                       help_output='--model -o, --output-last-message --sandbox --skip-git-repo-check --ephemeral -C, --cd',
                       login_status_output='Logged in using ChatGPT',
-                      models={'gpt-6-luna': ['low']},
+                      models=default_codex_worker(),
                       project_hook_events=['Stop', 'UserPromptSubmit'])
         capability = root / 'capabilities.json'
         capability.write_text(json.dumps(report), encoding='utf-8')
