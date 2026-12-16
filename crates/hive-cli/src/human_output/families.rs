@@ -226,9 +226,9 @@ fn stop_details(data: &Value, ko: bool, out: &mut String) {
         for entry in stop["in_progress"].as_array().into_iter().flatten() {
             let support = entry["host_cancel"].as_str().unwrap_or("-");
             let support_text = match (support, ko) {
-                ("unsupported", true) => "공식 취소 미지원",
+                ("unsupported", true) => "Hive 취소 경로 없음",
                 ("unverified", true) => "공식 취소 미검증, 호스트 확인증 필요",
-                ("unsupported", false) => "official cancel unsupported",
+                ("unsupported", false) => "no Hive cancel path",
                 ("unverified", false) => "official cancel unverified; host receipt needed",
                 _ => support,
             };
