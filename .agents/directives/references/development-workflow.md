@@ -21,6 +21,10 @@ The split into two session roles is permanent.
 - During 0.17.0 there is no limit on how many worker sessions run at once (maintainer,
   2026-12-16). Each has its own worktree and branch from the latest `develop`
   ([06](../06-session-coordination.md) rule 7). Give parallel tasks only non-overlapping files.
+- Before starting any new worker session, worktree or subagent, check free space on the drive
+  that holds the repository (`C:` on the maintainer PC). When free space is below 10% of that
+  drive's total size, start no new work; finish and clean up running work first. This rule is
+  permanent (maintainer, 2026-12-16).
 - When a worker task merges, the worker deletes its branch and its worktree registration. It
   cannot delete its own folder while it runs inside it, so right after the merge report the
   coordinator archives that worker session without asking (the app deletes the folder), removes
