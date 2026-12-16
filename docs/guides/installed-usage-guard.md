@@ -257,7 +257,7 @@ gateway·업무 공간 계정의 한도: 시간 창(5시간·주간) 대신, 또
 | Claude 터미널의 모델별 주간 한도 | 측정 불가 | 상태 줄 입력에 `five_hour`·`seven_day`·`spend_limit`만 있음. `claude --help`에 사용량 명령 없음 |
 | Claude API 키·Bedrock·Vertex | 측정 대상 없음 | 구독 한도가 없는 계정. `get_usage`도 `not_applicable` |
 | Claude gateway | 터미널은 지출 한도만 측정 가능(OV170-179), 데스크톱은 측정 불가 | 상태 줄 `rate_limits.spend_limit`. 데스크톱 `get_usage`는 gateway에서 `not_applicable` |
-| Claude Team·Enterprise | 미확인 | 상태 줄 문서의 `rate_limits` 대상은 Pro·Max·Ultra뿐. 실제 계정 확인 전(OV170-171) |
+| Claude Team·Enterprise | 미확인 | 도움말 문서상 Team과 좌석제 Enterprise는 5시간·주간 한도가 있고, 사용량 과금 Enterprise는 좌석별 한도가 없음. 상태 줄 문서의 `rate_limits` 대상은 Pro·Max·Ultra뿐. 계정이 없어 실제 답은 미확인([OV170-171 기록](../research/overhaul/OV170-171.md)) |
 | Codex API 키 로그인 | 측정 대상 없음 | 구독 한도가 없는 계정(`WrongProvider`) |
 | Codex gateway 계정(`individualLimit`) | 측정 가능(OV170-176). 상한이 `unlimited`이고 다른 창이 없으면 측정 대상 없음 | `individualLimit`의 남은 비율·초기화 시각, 정지 신호 `spendControlReached`. 실제 계정 응답은 미확인(OV170-185) |
 | Antigravity `agy usage --json`, Antigravity IDE | 미확인 | 이 PC의 `agy` 1.5.21은 `usage` 명령이 없음. 1.5.22 이상 실측 필요(OV170-181) |

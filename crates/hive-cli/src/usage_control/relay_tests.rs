@@ -583,3 +583,26 @@ fn enforce_reads_a_fresh_relay_and_names_an_old_one() {
         .as_deref()
         .is_some_and(|action| action.contains("hive usage relay")));
 }
+
+/// OV170-171: the decision never depends on the plan name. A Team or seat-based Enterprise
+/// answer with the same limit windows records the same three limits as the Max fixture; the
+/// real Team/Enterprise answer shape stays unverified until one is captured.
+#[test]
+fn team_and_enterprise_plan_names_record_like_max() {
+    for plan in ["Team", "Enterprise"] {
+        let workspace = workspace();
+        let arguments = arguments(&workspace, "desktop-session", 4242);
+        let mut value: Value = serde_json::from_slice(FIXTURE).unwrap();
+        value["plan"]["plan"] = json!(plan);
+        let input = serde_json::to_vec(&value).unwrap();
+        let result = relay_at(&arguments, &input, FIXTURE_NOW);
+        assert_eq!(result.code, RECORDED, "{plan}: {}", result.message);
+        let windows = result.data.as_ref().unwrap()["windows"]
+            .as_array()
+            .unwrap()
+            .len();
+        assert_eq!(windows, 3, "{plan}");
+        let stored = fs::read_to_string(record_path(&workspace, &arguments)).unwrap();
+        assert!(!stored.contains(plan), "{plan} leaked into {stored}");
+    }
+}
