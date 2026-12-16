@@ -48,6 +48,9 @@
         ]
       }
     },
+    "available_providers": {
+      "$ref": "#/$defs/available_providers"
+    },
     "skills": {
       "$ref": "#/$defs/skill_selection"
     },
@@ -278,6 +281,19 @@
         "target": { "enum": ["default-browser", "in-app"], "default": "default-browser" },
         "reuse_active_tab": { "type": "boolean", "default": true },
         "detected_default": { "type": "string", "minLength": 1, "maxLength": 200 }
+      }
+    },
+    "available_providers": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 2,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "claude",
+          "codex",
+          "none"
+        ]
       }
     },
     "backup": {

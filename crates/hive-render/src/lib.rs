@@ -419,6 +419,9 @@ struct SetupAnswers {
     persona: Option<ProjectPreferenceSelection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     skills: Option<ProjectSkillSelection>,
+    /// Narrows the user's declared providers for this project (OV170-163); never widens them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    available_providers: Option<Vec<String>>,
     primary_host: String,
     usage_stop_remaining_percent: u8,
     elevated_judge_quorum: String,
