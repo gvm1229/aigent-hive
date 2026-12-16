@@ -2394,7 +2394,7 @@ const HOST_FOLDER_LOCKED: &str =
 /// The next step for unverified hosts. A host app that holds its own folder open (Windows
 /// `Access is denied`, such as Antigravity while it runs during `agy plugin install`) only needs
 /// to be closed: Hive already restored that host's files, so the retry starts from where it was.
-fn retry_hint(hosts: &[(SelectedHost, String)], names: &str) -> String {
+pub(crate) fn retry_hint(hosts: &[(SelectedHost, String)], names: &str) -> String {
     let locked = hosts
         .iter()
         .filter(|(_, reason)| reason == HOST_FOLDER_LOCKED)
