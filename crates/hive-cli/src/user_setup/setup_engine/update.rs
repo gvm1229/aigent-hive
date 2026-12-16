@@ -167,6 +167,83 @@ fn route(
     Route::ApplySaved
 }
 
+/// Whether this update asks the one-time backup question (OV170-189): only a saved setup that
+/// never answered it, and only on a terminal update that no older parent drives.
+fn asks_backup(config: &UserSetupConfig, mode: InteractionMode, legacy_parent: bool) -> bool {
+    config.backup.mode.is_none() && mode == InteractionMode::Terminal && !legacy_parent
+}
+
+/// OV170-189: a setup without a backup answer (made before 0.17.0) gets the backup question
+/// once, on its first update with a terminal; the answer joins the saved settings. Without a
+/// terminal the update does not wait: the default folder stays and the question waits for the
+/// next interactive setup or update.
+fn with_backup_answer<R: BufRead, W: Write>(
+    root: &Path,
+    saved: &UserSetupConfig,
+    mode: InteractionMode,
+    legacy_parent: Option<&LegacyCompletion<'_>>,
+    terminal: &mut Terminal<R, W>,
+) -> Result<Option<UserSetupConfig>, SetupError> {
+    if !asks_backup(saved, mode, legacy_parent.is_some()) {
+        return Ok(None);
+    }
+    Ok(ask_backup_once(root, terminal)?.map(|backup| {
+        let mut config = saved.clone();
+        config.backup = backup;
+        config
+    }))
+}
+
+/// Ask the backup folder questions once. `None` when the person stops (end of input or
+/// `:cancel`): nothing is saved, the default folder stays and the question is asked later.
+fn ask_backup_once<R: BufRead, W: Write>(
+    root: &Path,
+    terminal: &mut Terminal<R, W>,
+) -> Result<Option<user_setup::BackupPreferences>, SetupError> {
+    use crate::user_install::backup::{location, BackupLocation};
+    use hive_core::setup::AnswerInput;
+    let catalog = super::catalog()?;
+    let question = |id: &str| {
+        catalog
+            .questions
+            .iter()
+            .find(|question| question.id == id)
+            .ok_or_else(|| SetupError::Internal(format!("missing setup question {id}")))
+    };
+    terminal.say(
+        "이번 버전부터 Hive가 만드는 백업의 위치를 고를 수 있습니다. 이 질문은 한 번만 묻습니다.",
+        "From this version you can choose where Hive keeps its backups. This is asked only once.",
+    )?;
+    let AnswerInput::Answered { value, .. } = terminal.ask(question("user-backup-mode")?, None)?
+    else {
+        return Ok(None);
+    };
+    if value != "custom" {
+        return Ok(Some(user_setup::BackupPreferences::default_answer()));
+    }
+    let location_question = question("user-backup-location")?;
+    loop {
+        let AnswerInput::Answered { value, .. } = terminal.ask(location_question, None)? else {
+            return Ok(None);
+        };
+        let text = value.as_str().unwrap_or_default();
+        let checked = location::validate_choice(root, text).and_then(|choice| match choice {
+            BackupLocation::Default => Ok(user_setup::BackupPreferences::default_answer()),
+            BackupLocation::Custom(path) => {
+                location::probe_writable(&path)?;
+                Ok(user_setup::BackupPreferences {
+                    mode: Some(user_setup::BackupMode::Custom),
+                    location: Some(path.display().to_string()),
+                })
+            }
+        });
+        match checked {
+            Ok(backup) => return Ok(Some(backup)),
+            Err(reason) => terminal.say(&reason, &reason)?,
+        }
+    }
+}
+
 pub(super) fn complete<R: BufRead, W: Write>(
     root: &Path,
     mode: InteractionMode,
@@ -315,15 +392,19 @@ fn complete_bound<R: BufRead, W: Write>(
             cap,
             existing.as_deref().expect("saved configuration"),
         ),
-        Route::ApplySaved => apply_saved(
-            &root,
-            cap,
-            &store,
-            &snapshot,
-            config.as_ref().expect("saved configuration"),
-            existing.as_deref(),
-            legacy_parent,
-        ),
+        Route::ApplySaved => {
+            let saved = config.as_ref().expect("saved configuration");
+            let answered = with_backup_answer(&root, saved, mode, legacy_parent, terminal)?;
+            apply_saved(
+                &root,
+                cap,
+                &store,
+                &snapshot,
+                answered.as_ref().unwrap_or(saved),
+                existing.as_deref(),
+                legacy_parent,
+            )
+        }
     };
     finish_result(
         &root,
@@ -619,6 +700,11 @@ fn finish_result<R: BufRead, W: Write>(
             InterfaceLanguage::Ko => if pending.is_empty() {"사용자 설정과 지침 갱신·검증 완료"} else {"사용자 지침 갱신·검증 완료. 기존 보호 선택을 보존했으며 선택 질문은 보류했습니다."},
             InterfaceLanguage::En => if pending.is_empty() {"User settings and guidance updated and verified"} else {"User guidance updated and verified. Existing protection was preserved; optional questions remain."},
         }.into();
+        if saved.backup.mode.is_none() {
+            // OV170-189: no terminal answered the one-time backup question; it waits. Only a
+            // flag, so the machine result stays within its 8 KiB budget.
+            result.data.get_or_insert_with(|| json!({}))["backup_question_pending"] = json!(true);
+        }
         rename_sub_function_settings(root, terminal.language, &mut result);
     }
     Ok(with_fresh_start_notice(result, fresh, terminal.language))
@@ -769,6 +855,106 @@ mod tests {
         user_setup::parse_and_validate_installed_config(&serde_json::to_vec(&json!({"schema_version":1,"interface_language":"ko",
             "wiki":{"language":"ko"},"profile":{"contexts":["non-developer"]},"persona":{"id":"balanced"},
             "selected_hosts":["codex"],"skills":{"mode":"all"},"usage_guard":{"enabled":false,"stop_remaining_percent":5}})).unwrap()).unwrap()
+    }
+
+    /// OV170-189 (d): a setup made before 0.17.0 has no backup answer. A terminal update asks
+    /// the backup question once; a machine update or an older parent's update never asks and
+    /// keeps the default folder. A setup that already answered is never asked.
+    #[test]
+    fn only_a_terminal_update_of_an_unanswered_setup_asks_the_backup_folder() {
+        let old = existing();
+        assert_eq!(old.backup, user_setup::BackupPreferences::default());
+        for mode in [InteractionMode::NonInteractive, InteractionMode::Terminal] {
+            assert_eq!(route(Some(&old), None, false, mode), Route::ApplySaved);
+        }
+        assert!(asks_backup(&old, InteractionMode::Terminal, false));
+        assert!(!asks_backup(&old, InteractionMode::Terminal, true));
+        assert!(!asks_backup(&old, InteractionMode::NonInteractive, false));
+        assert!(!asks_backup(&old, InteractionMode::NeedsInput, false));
+        // The unanswered setup is rewritten without a `backup` group: its bytes stay.
+        let saved = String::from_utf8(user_setup::canonical_config(&old).unwrap()).unwrap();
+        assert!(!saved.contains("backup"), "{saved}");
+        let mut answered = old.clone();
+        answered.backup = user_setup::BackupPreferences::default_answer();
+        assert!(!asks_backup(&answered, InteractionMode::Terminal, false));
+        answered.backup = user_setup::BackupPreferences {
+            mode: Some(user_setup::BackupMode::Custom),
+            location: Some("F:\\hive-backups".into()),
+        };
+        assert!(!asks_backup(&answered, InteractionMode::Terminal, false));
+    }
+
+    fn ask(root: &Path, input: &str) -> (Option<user_setup::BackupPreferences>, String) {
+        let mut terminal = Terminal {
+            reader: Cursor::new(input.as_bytes().to_vec()),
+            writer: Vec::new(),
+            language: InterfaceLanguage::En,
+        };
+        let answer = ask_backup_once(root, &mut terminal).unwrap();
+        (answer, String::from_utf8(terminal.writer).unwrap())
+    }
+
+    /// OV170-189 (b)(d): the update's one question saves the default answer too; stopping
+    /// saves nothing, so the question waits; a refused folder is asked again.
+    #[test]
+    fn the_update_backup_question_saves_an_answer_or_waits() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let (answer, screen) = ask(&root, "1\n");
+        assert_eq!(
+            answer,
+            Some(user_setup::BackupPreferences::default_answer())
+        );
+        assert_eq!(
+            screen.matches("Where should Hive keep the backups").count(),
+            1
+        );
+        assert!(screen.contains("This is asked"), "{screen}");
+        assert_eq!(
+            ask(&root, "\n").0,
+            Some(user_setup::BackupPreferences::default_answer())
+        );
+        assert_eq!(ask(&root, "").0, None);
+        assert_eq!(ask(&root, ":cancel\n").0, None);
+        assert_eq!(ask(&root, "2\n").0, None);
+        let other = tempfile::tempdir().unwrap();
+        let real = other.path().canonicalize().unwrap().display().to_string();
+        let folder = PathBuf::from(real.trim_start_matches(r"\\?\")).join("hive-backups");
+        let input = format!("2\nrelative\\folder\n{}\n", folder.display());
+        let (answer, screen) = ask(&root, &input);
+        assert_eq!(
+            answer,
+            Some(user_setup::BackupPreferences {
+                mode: Some(user_setup::BackupMode::Custom),
+                location: Some(folder.display().to_string()),
+            })
+        );
+        assert_eq!(screen.matches("Enter the full path").count(), 2, "{screen}");
+        assert!(folder.is_dir());
+    }
+
+    /// OV170-189 (d): a machine update (handoff, first run) of a setup without a backup answer
+    /// never reads input or shows the backup question, so it cannot wait for an answer.
+    #[test]
+    fn a_machine_update_never_waits_for_the_backup_question() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(user_setup::USER_SETUP_RELATIVE);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, user_setup::canonical_config(&existing()).unwrap()).unwrap();
+        let mut terminal = Terminal {
+            reader: Cursor::new(b"2\nF:\\hive-backups\n".to_vec()),
+            writer: Vec::new(),
+            language: InterfaceLanguage::En,
+        };
+        let _ = complete(root.path(), InteractionMode::NonInteractive, &mut terminal);
+        assert_eq!(terminal.reader.position(), 0);
+        let screen = String::from_utf8(terminal.writer).unwrap();
+        assert!(
+            !screen.contains("Where should Hive keep the backups"),
+            "{screen}"
+        );
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(!saved.contains("backup:"), "{saved}");
     }
 
     #[test]

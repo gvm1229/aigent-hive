@@ -1434,11 +1434,23 @@ fn cleared_description(answers: &Value, question: &Question) -> bool {
 }
 
 fn selected_question(
-    progress: &SetupProgress,
+    progress: &Conversation,
     question: &Question,
     options: &Options,
     quick: bool,
 ) -> bool {
+    // The backup folder is asked once per install, in quick and custom setup alike (OV170-189):
+    // at first install, or in the first run after an update that brought the question, while
+    // no answer is saved. Later it changes only when the person picks the backup group.
+    let backup = question.section == "backup";
+    if backup
+        && !progress.fresh
+        && progress.answers["backup"]["mode"].is_string()
+        && !progress.answered_questions.contains_key("user-backup-mode")
+        && progress.selected_section.as_deref() != Some("backup")
+    {
+        return false;
+    }
     if options.resume
         && progress.answered_questions.contains_key(&question.id)
         && !answered(progress, question)
@@ -1450,11 +1462,23 @@ fn selected_question(
         .as_ref()
         .is_none_or(|section| &question.section == section)
         && (!quick
+            || backup
             || matches!(question.id.as_str(), "user-contexts" | "user-hosts")
             || (question.id == "user-context-description"
                 && progress.answers["profile"]["contexts"]
                     .as_array()
                     .is_some_and(Vec::is_empty)))
+}
+
+/// The default folder answer is saved too, so a later run knows it was asked (OV170-189); only
+/// a folder typed before switching back to the default is dropped. A setup without a `backup`
+/// group keeps none: indexing with `[]` here would insert `backup: null`.
+fn drop_unused_backup_location(answers: &mut Value) {
+    if let Some(backup) = answers.get_mut("backup").and_then(Value::as_object_mut) {
+        if backup.get("mode").and_then(Value::as_str) != Some("custom") {
+            backup.remove("location");
+        }
+    }
 }
 
 pub(super) fn set_value(
@@ -1506,12 +1530,7 @@ fn preview_apply<R: BufRead, W: Write>(
             .expect("persona object")
             .remove("custom_description");
     }
-    // The default backup folder saves nothing, so a setup file without a choice keeps its bytes.
-    if progress.answers["backup"]["mode"] != "custom" {
-        if let Some(object) = progress.answers.as_object_mut() {
-            object.remove("backup");
-        }
-    }
+    drop_unused_backup_location(&mut progress.answers);
     let bytes = serde_json::to_vec(&progress.answers)
         .map_err(|error| SetupError::Internal(error.to_string()))?;
     let mut input =
@@ -2858,10 +2877,10 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let store = ProgressStore::open(root.path(), None).unwrap();
         let mut progress = conversation(&store);
-        // English, quick setup, then `<` twice from the first profile question back to the
-        // language, Korean, quick setup, a background and two apps.
+        // English, quick setup, then `<` twice from the backup folder question back to the
+        // language, Korean, quick setup, the default backup folder, a background and two apps.
         let mut terminal = Terminal {
-            reader: Cursor::new(b"2\n\n<\n<\n1\n\n1\n1 2\n".to_vec()),
+            reader: Cursor::new(b"2\n\n<\n<\n1\n\n1\n1\n1 2\n".to_vec()),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -3072,7 +3091,7 @@ mod tests {
         progress.answers = super::super::default_answers(Some(InterfaceLanguage::En));
         progress.setup_mode = Some("expedited".into());
         let mut first = Terminal {
-            reader: Cursor::new(b"[]\n:clear\n"),
+            reader: Cursor::new(b"1\n[]\n:clear\n"),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -3252,7 +3271,7 @@ mod tests {
         let store = ProgressStore::open(root.path(), None).unwrap();
         let mut progress = conversation(&store);
         let mut terminal = Terminal {
-            reader: Cursor::new("2\n\n1\n1\n".as_bytes()),
+            reader: Cursor::new("2\n\n1\n1\n1\n".as_bytes()),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -3289,7 +3308,7 @@ mod tests {
             let store = ProgressStore::open(root.path(), None).unwrap();
             let mut progress = conversation(&store);
             let mut terminal = Terminal {
-                reader: Cursor::new(format!("2\n\n1\n{hosts}\n").into_bytes()),
+                reader: Cursor::new(format!("2\n\n1\n1\n{hosts}\n").into_bytes()),
                 writer: Vec::new(),
                 language: InterfaceLanguage::En,
             };
@@ -3327,7 +3346,7 @@ mod tests {
         let store = ProgressStore::open(root.path(), None).unwrap();
         let mut progress = conversation(&store);
         let mut terminal = Terminal {
-            reader: Cursor::new("1\n\n1\n".as_bytes()),
+            reader: Cursor::new("1\n\n1\n1\n".as_bytes()),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -3401,7 +3420,7 @@ mod tests {
         );
         assert!(screen.contains("2. Start over"), "{screen}");
         let after = screen.split("Start over").nth(1).unwrap();
-        assert!(after.contains("[1/3] Setup mode"), "{screen}");
+        assert!(after.contains("[1/4] Setup mode"), "{screen}");
         let store = ProgressStore::open(root.path(), None).unwrap();
         assert_eq!(
             store.load().unwrap().progress.unwrap().operation_id,
@@ -3503,7 +3522,7 @@ mod tests {
         super::super::host_scope::bind(&mut progress.record, &["antigravity".into()], true, true)
             .unwrap();
         let mut terminal = Terminal {
-            reader: Cursor::new(b"1\n\n\n"),
+            reader: Cursor::new(b"1\n\n\n\n"),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -3529,7 +3548,7 @@ mod tests {
         let mut progress = conversation(&store);
         let questions = catalog().unwrap().questions;
         let mut initial = Terminal {
-            reader: Cursor::new(b"1\n\n1\n1\n"),
+            reader: Cursor::new(b"1\n\n1\n1\n1\n"),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -3866,6 +3885,7 @@ mod tests {
 #[cfg(test)]
 mod backup_answer_tests {
     use super::*;
+    use std::io::Cursor;
 
     #[test]
     fn a_backup_answer_starts_its_group_in_an_older_setup() {
@@ -3887,5 +3907,251 @@ mod backup_answer_tests {
         assert!(location.applicable(&answers));
         assert!(!location.applicable(&json!({"backup": {"mode": "default"}})));
         assert!(!location.applicable(&json!({})));
+    }
+
+    fn options(root: &Path) -> Options {
+        Options {
+            root: root.to_owned(),
+            interaction: InteractionRequest::default(),
+            resume: false,
+            review: false,
+            review_answers: None,
+            show: false,
+            dry_run: false,
+            section: None,
+            legacy_budget: None,
+            update_hosts: Vec::new(),
+            discard_pending: false,
+            discord_channels: super::super::discord_channels::no_channels,
+            discord_register: super::super::discord_decision_user::NO_TOKEN,
+        }
+    }
+
+    fn conversation(store: &ProgressStore, answers: Value, fresh: bool) -> Conversation {
+        Conversation {
+            record: store
+                .new_progress("user-language".to_owned(), answers)
+                .unwrap(),
+            snapshot: store.load().unwrap(),
+            fresh,
+        }
+    }
+
+    fn backup_mode() -> Question {
+        catalog()
+            .unwrap()
+            .questions
+            .into_iter()
+            .find(|question| question.id == "user-backup-mode")
+            .unwrap()
+    }
+
+    const PROMPT: &str = "Where should Hive keep the backups";
+
+    /// A run that never asked the backup folder (a first setup limited to another group, or a
+    /// setup made before 0.17.0) applies its answers without a `backup` group.
+    #[test]
+    fn a_setup_without_a_backup_group_keeps_none_before_applying() {
+        let mut answers = fresh_answers();
+        answers["interface_language"] = json!("en");
+        drop_unused_backup_location(&mut answers);
+        assert!(answers.get("backup").is_none(), "{answers}");
+        user_setup::parse_and_validate_config(&serde_json::to_vec(&answers).unwrap()).unwrap();
+        answers["backup"] = json!({"mode": "default", "location": "F:\\old"});
+        drop_unused_backup_location(&mut answers);
+        assert_eq!(answers["backup"], json!({"mode": "default"}));
+        answers["backup"] = json!({"mode": "custom", "location": "F:\\hive-backups"});
+        drop_unused_backup_location(&mut answers);
+        assert_eq!(answers["backup"]["location"], "F:\\hive-backups");
+    }
+
+    /// OV170-189 (a)(b): a first install asks the backup folder once in quick setup, which
+    /// skipped it before, and the default answer is saved instead of dropped.
+    #[test]
+    fn first_install_quick_setup_asks_once_and_saves_the_default_answer() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = conversation(&store, fresh_answers(), true);
+        // English, quick setup, default backup folder, a background, one app.
+        let mut terminal = Terminal {
+            reader: Cursor::new(b"2\n\n1\n1\n1\n".to_vec()),
+            writer: Vec::new(),
+            language: InterfaceLanguage::En,
+        };
+        assert!(collect(
+            &store,
+            &mut progress,
+            &catalog().unwrap().questions,
+            &options(root.path()),
+            &mut terminal
+        )
+        .unwrap());
+        assert_eq!(progress.setup_mode.as_deref(), Some("expedited"));
+        let screen = String::from_utf8(terminal.writer).unwrap();
+        assert_eq!(screen.matches(PROMPT).count(), 1, "{screen}");
+        assert_eq!(progress.answers["backup"], json!({"mode": "default"}));
+        let config =
+            user_setup::parse_and_validate_config(&serde_json::to_vec(&progress.answers).unwrap())
+                .unwrap();
+        assert_eq!(
+            config.backup,
+            user_setup::BackupPreferences::default_answer()
+        );
+        let saved = String::from_utf8(user_setup::canonical_config(&config).unwrap()).unwrap();
+        assert!(saved.contains("backup:\n  mode: default\n"), "{saved}");
+    }
+
+    /// OV170-189 (a): custom setup on a first install asks it too, once.
+    #[test]
+    fn first_install_custom_setup_asks_the_backup_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = conversation(&store, fresh_answers(), true);
+        progress.setup_mode = Some("custom".into());
+        let question = backup_mode();
+        assert!(will_ask_user(
+            &progress,
+            &question,
+            &options(root.path()),
+            false
+        ));
+        assert!(will_ask_user(
+            &progress,
+            &question,
+            &options(root.path()),
+            true
+        ));
+        // Once answered, resuming the same first install does not ask again.
+        progress.answers["backup"] = json!({"mode": "default"});
+        progress
+            .answered_questions
+            .insert(question.id.clone(), question.revision);
+        progress
+            .question_bindings
+            .insert(question.id.clone(), (&question).into());
+        let mut resume = options(root.path());
+        resume.resume = true;
+        assert!(!will_ask_user(&progress, &question, &resume, false));
+        assert!(!will_ask_user(&progress, &question, &resume, true));
+    }
+
+    /// OV170-189 (c): with a saved answer, quick and custom setup, a resumed run and an update
+    /// that asks the questions again never ask the backup folder. Only choosing the backup group
+    /// asks it.
+    #[test]
+    fn a_saved_answer_is_never_asked_again() {
+        let question = backup_mode();
+        let location = catalog()
+            .unwrap()
+            .questions
+            .into_iter()
+            .find(|question| question.id == "user-backup-location")
+            .unwrap();
+        let mut answered = fresh_answers();
+        answered["interface_language"] = json!("en");
+        let mut chosen = answered.clone();
+        chosen["backup"] = json!({"mode": "custom", "location": "F:\\hive-backups"});
+        answered["backup"] = json!({"mode": "default"});
+        for answers in [answered, chosen] {
+            let root = tempfile::tempdir().unwrap();
+            let store = ProgressStore::open(root.path(), None).unwrap();
+            let mut progress = conversation(&store, answers.clone(), false);
+            for (setup_mode, resume) in [
+                (None, false),
+                (Some("expedited"), false),
+                (Some("custom"), false),
+                (Some("custom"), true),
+            ] {
+                progress.setup_mode = setup_mode.map(str::to_owned);
+                let mut options = options(root.path());
+                options.resume = resume;
+                for quick in [true, false] {
+                    assert!(!will_ask_user(&progress, &question, &options, quick));
+                    assert!(!will_ask_user(&progress, &location, &options, quick));
+                }
+            }
+            // Reviewing all settings in custom setup skips it; the screen never shows it.
+            progress.setup_mode = None;
+            let mut terminal = Terminal {
+                reader: Cursor::new(b"all\n".to_vec()),
+                writer: Vec::new(),
+                language: InterfaceLanguage::En,
+            };
+            let _ = collect(
+                &store,
+                &mut progress,
+                &catalog().unwrap().questions,
+                &options(root.path()),
+                &mut terminal,
+            );
+            let screen = String::from_utf8(terminal.writer).unwrap();
+            assert!(!screen.contains(PROMPT), "{screen}");
+            assert_eq!(progress.answers.get("backup"), answers.get("backup"));
+            // The person picks the backup group on purpose: then it is asked.
+            progress.selected_section = Some("backup".into());
+            assert!(will_ask_user(
+                &progress,
+                &question,
+                &options(root.path()),
+                false
+            ));
+        }
+    }
+
+    /// OV170-189 (d): a setup made before 0.17.0 has no saved answer, so the first quick or
+    /// custom setup after the update asks it once; once saved, the next run does not.
+    #[test]
+    fn a_setup_without_an_answer_is_asked_once_after_the_update() {
+        let question = backup_mode();
+        let mut before_017 = fresh_answers();
+        before_017["interface_language"] = json!("en");
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = conversation(&store, before_017, false);
+        progress.setup_mode = Some("expedited".into());
+        assert!(will_ask_user(
+            &progress,
+            &question,
+            &options(root.path()),
+            true
+        ));
+        let mut terminal = Terminal {
+            reader: Cursor::new(b"1\n1\n1\n".to_vec()),
+            writer: Vec::new(),
+            language: InterfaceLanguage::En,
+        };
+        assert!(collect(
+            &store,
+            &mut progress,
+            &catalog().unwrap().questions,
+            &options(root.path()),
+            &mut terminal
+        )
+        .unwrap());
+        let screen = String::from_utf8(terminal.writer).unwrap();
+        assert_eq!(screen.matches(PROMPT).count(), 1, "{screen}");
+        assert_eq!(progress.answers["backup"], json!({"mode": "default"}));
+        // The same run still offers it when going back; a later run with the saved answer
+        // does not.
+        assert!(will_ask_user(
+            &progress,
+            &question,
+            &options(root.path()),
+            true
+        ));
+        let later = tempfile::tempdir().unwrap();
+        let later_store = ProgressStore::open(later.path(), None).unwrap();
+        let mut again = conversation(&later_store, progress.answers.clone(), false);
+        for setup_mode in ["expedited", "custom"] {
+            again.setup_mode = Some(setup_mode.into());
+            for quick in [true, false] {
+                assert!(!will_ask_user(
+                    &again,
+                    &question,
+                    &options(later.path()),
+                    quick
+                ));
+            }
+        }
     }
 }

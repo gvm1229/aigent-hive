@@ -22,8 +22,8 @@ The former names select modes of this Skill: `judge` routes to `advisor` (consul
 1. Frame the exact question, scope, and constraints from the user request before reading files.
 2. Inspect only the relevant files, symbols, tests, and recent diffs in read-only mode. Never write, patch, format, or run mutating commands.
 3. Ground every finding in verified file paths, symbols, or command output. Separate observed facts from inferences or open uncertainties.
-4. Present concise, prioritized findings (risks, structural gaps, edge cases) and concrete recommendations with clear tradeoffs and smallest safe next steps for the executor.
-5. Hand back control cleanly: the advisor recommends; the executor or user decides and edits.
+4. Present concise, prioritized findings (risks, structural gaps, edge cases) and concrete recommendations with clear tradeoffs and smallest safe next steps for the worker.
+5. Hand back control cleanly: the advisor recommends; the worker or user decides and edits.
 
 ## Shared rules
 

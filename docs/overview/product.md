@@ -75,7 +75,7 @@ flowchart LR
     B --> C["Installed consumer harness"]
     C --> D["Hive-native canonical control"]
     D --> E["Declarative execution envelope"]
-    E --> F["Authenticated host-native executor"]
+    E --> F["Authenticated host-native worker"]
     F --> G{"Supported exact hook event + scoped consent?"}
     G -->|"yes"| I["Project-local lifecycle hook"]
     G -->|"no"| J["Direct receipt path"]

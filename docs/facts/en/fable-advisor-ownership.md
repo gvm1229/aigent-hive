@@ -9,7 +9,7 @@ summary: "Fable 검토 요청의 관리자 원문 인용과 소유자 판단, �
 tags: [directives, review]
 aliases: []
 sources:
-  - "repo:.agents/directives/references/agent-delegation.md#sha256:017d33a36852abd390e82a93bb3a766a305a7aea4bb6d3876a3ab43fd1b6d80e"
+  - "repo:.agents/directives/references/agent-delegation.md#sha256:f21659ba3126d0ea47dd203a2f9de4c7dd145eb5340972e4cab3078a0a945d7e"
 links: [agent-directive-ownership]
 reviewed_revision: "git:23107415bcc1287ae88d92fdee2d303e732ef0a6"
 status: active
@@ -22,4 +22,4 @@ in agent-delegation.md. The read-only advisor owns product purpose and architect
 and may propose large changes and concrete tasks for delegation. The orchestrator records all
 proposals in review evidence and routes accepted ones to the owning plan or a new item. The per-stage review ended with the
 overhaul on 2026-12-11; the review now runs by area before the develop-to-main stable merge.
-Executors edit; existing safety, plan ownership and version-specific approvals remain in force.
+Workers edit; existing safety, plan ownership and version-specific approvals remain in force.

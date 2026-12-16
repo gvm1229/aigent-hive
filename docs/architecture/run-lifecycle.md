@@ -15,7 +15,7 @@
 | Run 상태 | Owner 결정 | 부족한 필수 capability |
 | --- | --- | --- |
 | 현재 새 v0.9 run | `host-native` prepare-only 기본값 | `unsupported|unverified` → `host_capability_unsupported`, exit `4`, mutation 0건 |
-| 신규 native orchestration | Hive control + host executor | Feasibility·ADR acceptance 전 default-off |
+| 신규 native orchestration | Hive control + host worker | Feasibility·ADR acceptance 전 default-off |
 | 기존 run | `STATUS.md`에 고정된 owner 유지 | 중간 owner 전환 없음 |
 | 기존 0.8.x external run | 고정 owner의 read-only provenance | 명시적 migration은 새 native run identity 생성 |
 

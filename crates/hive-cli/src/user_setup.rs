@@ -478,8 +478,7 @@ fn default_discord_message_fields() -> Vec<DiscordMessageField> {
     ]
 }
 
-/// Where recovery backups go (OV170-109). The default writes nothing, so a setup file without
-/// a choice keeps its exact bytes.
+/// Where recovery backups go (OV170-109).
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum BackupMode {
@@ -490,19 +489,15 @@ pub(crate) enum BackupMode {
     Custom,
 }
 
-impl BackupMode {
-    // `skip_serializing_if` passes a reference.
-    #[allow(clippy::trivially_copy_pass_by_ref)]
-    fn is_default(&self) -> bool {
-        *self == Self::Default
-    }
-}
-
+/// The backup folder answer (OV170-109, OV170-189). A setup that never answered the question,
+/// such as one made before 0.17.0, saves no `backup` group and keeps its exact bytes; an answer,
+/// even the default folder, saves `mode`, so later setup and updates know it was asked once.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct BackupPreferences {
-    #[serde(default, skip_serializing_if = "BackupMode::is_default")]
-    pub(crate) mode: BackupMode,
+    /// `None` when the question was never answered; the default folder is used then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) mode: Option<BackupMode>,
     /// The chosen absolute folder; only with the custom mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) location: Option<String>,
@@ -511,6 +506,14 @@ pub(crate) struct BackupPreferences {
 impl BackupPreferences {
     fn is_default(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// The saved answer that keeps the default folder.
+    pub(crate) fn default_answer() -> Self {
+        Self {
+            mode: Some(BackupMode::Default),
+            location: None,
+        }
     }
 }
 
@@ -3006,7 +3009,7 @@ fn validate_backup_folder(
 }
 
 fn validate_backup_preferences(backup: &BackupPreferences) -> Result<(), SetupError> {
-    match (backup.mode, backup.location.as_deref()) {
+    match (backup.mode.unwrap_or_default(), backup.location.as_deref()) {
         (BackupMode::Default, None) => Ok(()),
         (BackupMode::Default, Some(_)) => Err(SetupError::Input(
             "the default backup mode must not include a backup location".to_owned(),
@@ -4714,14 +4717,14 @@ pub(crate) fn set_backup_dir(user_root: &Path, text: &str) -> Result<BackupDirUp
     let mut config = parse_and_validate_installed_config(&prior_bytes)
         .map_err(|error| error.message().to_owned())?;
     let next = if text.trim().eq_ignore_ascii_case("default") {
-        BackupPreferences::default()
+        BackupPreferences::default_answer()
     } else {
         match location::validate_choice(user_root, text)? {
-            BackupLocation::Default => BackupPreferences::default(),
+            BackupLocation::Default => BackupPreferences::default_answer(),
             BackupLocation::Custom(path) => {
                 location::probe_writable(&path)?;
                 BackupPreferences {
-                    mode: BackupMode::Custom,
+                    mode: Some(BackupMode::Custom),
                     location: Some(path.display().to_string()),
                 }
             }
