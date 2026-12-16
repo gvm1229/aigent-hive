@@ -5,9 +5,12 @@ use serde_json::{json, Value};
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "hive roster [check --role <name> --capabilities <host-report.json>] --target <dir> --user-root <home> [--output json]\n";
+const USAGE: &str = "hive roster [check --role <name> --capabilities <host-report.json>] --target <dir> --user-root <home> [--output json]\n       hive roster models --help\n";
 
 pub(crate) fn run(arguments: &[String]) -> ExitCode {
+    if arguments.first().is_some_and(|s| s == "models") {
+        return crate::roster_models::run(&arguments[1..]);
+    }
     if arguments.iter().any(|s| s == "--help") {
         print!("{USAGE}");
         return ExitCode::SUCCESS;

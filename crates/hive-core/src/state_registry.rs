@@ -346,6 +346,14 @@ pub const STATE_REGISTRY: &[StateEntry] = &[
     ),
     derived(".hive/project.lock", Recompute, Keep, "project lock"),
     derived(".hive/state/", StartEmpty, Keep, "Hive counters"),
+    // Signed model table cache (OV170-156): every read verifies it again, and a damaged copy
+    // is fetched again. The accepted (trust epoch, serial) lives in `.hive/state/`.
+    derived(
+        ".hive/cache/model-tiers/",
+        StartEmpty,
+        Keep,
+        "model table cache",
+    ),
     derived(".hive/runtime/", StartEmpty, Keep, "runtime state"),
     derived(
         ".hive/runtime/update-journal.json",

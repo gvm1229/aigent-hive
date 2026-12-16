@@ -1,0 +1,555 @@
+//! Model choice for (host, role, difficulty) from the verified table, the roster and the
+//! user's `[model_policy.<provider>]` limits (OV170-156).
+//!
+//! Order, strongest first: a model the user or project roster names for the role, the policy
+//! limits, then the table's `[roles]` and `[difficulty]`. Limits only ever lower: a role above
+//! `max_tier` is lowered to it, an effort the model lacks goes to the nearest lower effort, and
+//! an empty set of allowed models runs nothing. Every value carries its source.
+
+use super::{HostModel, HostTable, ModelTable, EFFORTS};
+use crate::roster::Roster;
+use serde::{Deserialize, Serialize};
+
+pub const ROLES: [&str; 3] = ["orchestrator", "worker", "advisor"];
+pub const DIFFICULTIES: [&str; 3] = ["standard", "light", "trivial"];
+pub const HOSTS: [&str; 3] = ["claude", "codex", "antigravity"];
+
+/// `[model_policy.<provider>]` in the user or project roster. Empty by default: Hive adds no
+/// provider limit of its own.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ModelPolicy {
+    /// When present, only these models (ID, alias or name) may run; an empty list allows none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowed: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub forbidden: Vec<String>,
+    /// Base tier for every role of this provider instead of the table's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_tier: Option<u8>,
+    /// Strongest tier allowed (tier 1 is the strongest).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_tier: Option<u8>,
+}
+
+impl ModelPolicy {
+    /// Combine a later layer so it can only narrow: allowed lists intersect, forbidden lists
+    /// join, the stricter `max_tier` wins; `default_tier` follows the later layer.
+    pub fn narrow(&mut self, later: Self) {
+        self.allowed = match (self.allowed.take(), later.allowed) {
+            (Some(a), Some(b)) => Some(a.into_iter().filter(|m| b.contains(m)).collect()),
+            (a, b) => a.or(b),
+        };
+        for model in later.forbidden {
+            if !self.forbidden.contains(&model) {
+                self.forbidden.push(model);
+            }
+        }
+        self.max_tier = match (self.max_tier, later.max_tier) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        };
+        if later.default_tier.is_some() {
+            self.default_tier = later.default_tier;
+        }
+    }
+
+    fn names(model: &HostModel) -> [Option<&str>; 3] {
+        [
+            Some(model.model.as_str()),
+            model.alias.as_deref(),
+            Some(model.name.as_str()),
+        ]
+    }
+
+    fn permits_id(&self, id: &str) -> bool {
+        !self.forbidden.iter().any(|m| m == id)
+            && self
+                .allowed
+                .as_ref()
+                .is_none_or(|allowed| allowed.iter().any(|m| m == id))
+    }
+
+    fn permits(&self, model: &HostModel) -> bool {
+        let labels = Self::names(model);
+        let named = |list: &[String]| labels.iter().flatten().any(|n| list.iter().any(|m| m == n));
+        !named(&self.forbidden)
+            && self.allowed.as_deref().is_none_or(named)
+            && self.max_tier.is_none_or(|max| model.tier >= max)
+    }
+}
+
+/// A value and where it came from: `default`, `table`, `user-roster`, `project-roster`,
+/// `policy-capped` or `session`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct Sourced<T> {
+    pub value: T,
+    pub source: &'static str,
+}
+
+fn sourced<T>(value: T, source: &'static str) -> Sourced<T> {
+    Sourced { value, source }
+}
+
+/// One model choice.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct Answer {
+    pub role: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub difficulty: Option<String>,
+    pub model: Sourced<String>,
+    pub effort: Sourced<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tier: Option<Sourced<u8>>,
+    /// The value to pass to the host's spawn call.
+    pub spawn_id: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub adjustments: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<String>,
+}
+
+/// A refusal: nothing runs for this role.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct Refusal {
+    pub code: &'static str,
+    pub message: String,
+}
+
+fn refuse<T>(code: &'static str, message: String) -> Result<T, Refusal> {
+    Err(Refusal { code, message })
+}
+
+/// What is asked.
+#[derive(Clone, Copy, Debug)]
+pub struct Request<'a> {
+    pub host: &'a str,
+    pub role: &'a str,
+    pub difficulty: Option<&'a str>,
+    /// The session's own model, when the host cannot name a model for a new agent and the
+    /// agent would inherit it.
+    pub session_model: Option<&'a str>,
+}
+
+fn effort_rank(effort: &str) -> Option<usize> {
+    EFFORTS.iter().position(|e| *e == effort)
+}
+
+/// The requested effort, or the nearest lower one the model supports. Never higher.
+fn fit_effort(
+    model: &HostModel,
+    wanted: &str,
+    adjustments: &mut Vec<String>,
+) -> Result<String, Refusal> {
+    if model.efforts.iter().any(|e| e == wanted) {
+        return Ok(wanted.to_owned());
+    }
+    let rank = effort_rank(wanted).unwrap_or(0);
+    let lower = model
+        .efforts
+        .iter()
+        .filter(|e| effort_rank(e).is_some_and(|r| r < rank))
+        .max_by_key(|e| effort_rank(e));
+    match lower {
+        Some(effort) => {
+            adjustments.push(format!(
+                "{} does not support effort {wanted}; lowered to {effort}",
+                model.model
+            ));
+            Ok(effort.clone())
+        }
+        None => refuse(
+            "hive.model-effort-unsupported",
+            format!(
+                "{} supports no effort at or below {wanted}; a higher effort is never chosen",
+                model.model
+            ),
+        ),
+    }
+}
+
+/// The model of `tier`, else the nearest cheaper tier, else the nearest stronger one.
+fn pick<'t>(
+    candidates: &[&'t HostModel],
+    tier: u8,
+    adjustments: &mut Vec<String>,
+) -> Option<&'t HostModel> {
+    if let Some(model) = candidates.iter().find(|m| m.tier == tier) {
+        return Some(model);
+    }
+    let cheaper = candidates
+        .iter()
+        .filter(|m| m.tier > tier)
+        .min_by_key(|m| m.tier);
+    let chosen = cheaper.or_else(|| {
+        candidates
+            .iter()
+            .filter(|m| m.tier < tier)
+            .max_by_key(|m| m.tier)
+    })?;
+    adjustments.push(format!(
+        "no allowed model of tier {tier} on this host; using tier {} ({})",
+        chosen.tier, chosen.model
+    ));
+    Some(chosen)
+}
+
+fn spawn_id(
+    host: &HostTable,
+    model: &HostModel,
+    effort: &str,
+    notices: &mut Vec<String>,
+) -> String {
+    if let Some(template) = &host.id_template {
+        if host.id_verified == Some(false) {
+            notices.push(format!(
+                "the {template} model ID form is not confirmed for this host; check the host's model list"
+            ));
+        }
+        return template
+            .replace("{model}", &model.model)
+            .replace("{effort}", effort);
+    }
+    if host.spawn_id.as_deref() == Some("alias") {
+        if let Some(alias) = &model.alias {
+            return alias.clone();
+        }
+    }
+    model.model.clone()
+}
+
+/// Difficulty applies to `worker` only (default `standard`); other roles ignore it with a notice.
+fn worker_difficulty<'a>(
+    role: &str,
+    difficulty: Option<&'a str>,
+    notices: &mut Vec<String>,
+) -> Result<Option<&'a str>, Refusal> {
+    Ok(match (role, difficulty) {
+        ("worker", d) => {
+            let d = d.unwrap_or("standard");
+            if !DIFFICULTIES.contains(&d) {
+                return refuse(
+                    "hive.model-difficulty-unknown",
+                    format!("unknown difficulty {d}"),
+                );
+            }
+            Some(d)
+        }
+        (_, Some(d)) => {
+            notices.push(format!("difficulty {d} applies only to worker; ignored"));
+            None
+        }
+        _ => None,
+    })
+}
+
+/// Choose the model for one request.
+/// # Errors
+/// A refusal when policy and host leave no model, a named or inherited model is outside the
+/// policy, or no supported effort is at or below the request.
+pub fn select(
+    table: Option<&ModelTable>,
+    roster: &Roster,
+    request: Request<'_>,
+) -> Result<Answer, Refusal> {
+    let Request {
+        host,
+        role,
+        difficulty,
+        session_model,
+    } = request;
+    if !ROLES.contains(&role) {
+        return refuse("hive.model-role-unknown", format!("unknown role {role}"));
+    }
+    if !HOSTS.contains(&host) {
+        return refuse("hive.model-host-unknown", format!("unknown host {host}"));
+    }
+    let mut notices = Vec::new();
+    let mut adjustments = Vec::new();
+    let difficulty = worker_difficulty(role, difficulty, &mut notices)?;
+    let policy = roster.model_policy.get(host).cloned().unwrap_or_default();
+    let host_table = table.and_then(|t| t.hosts.get(host));
+    if table.is_some() && host_table.is_none() {
+        notices.push(format!(
+            "the model table has no {host} host; the seed answers"
+        ));
+    }
+
+    if let Some(session) = session_model {
+        return inherit(host_table, &policy, role, difficulty, session, notices);
+    }
+
+    let direct = roster.direct_model(host, role);
+    let (Some(table), Some(host_table)) = (table, host_table) else {
+        return seed(roster, host, role, difficulty, &policy, direct, notices);
+    };
+    let candidates: Vec<&HostModel> = host_table
+        .models
+        .iter()
+        .filter(|m| policy.permits(m))
+        .collect();
+    if candidates.is_empty() {
+        return refuse(
+            "hive.model-policy-empty",
+            format!(
+                "[model_policy.{host}] allows none of the {host} models in the table; nothing runs for {role}"
+            ),
+        );
+    }
+    let role_row = &table.roles[role];
+
+    if let Some(direct) = direct {
+        return select_direct(
+            direct, host, host_table, &policy, role, role_row, difficulty, notices,
+        );
+    }
+
+    let (mut tier, mut tier_source) = match policy.default_tier {
+        Some(t) => (t, roster.policy_source(host, "default_tier")),
+        None => (role_row.tier, "table"),
+    };
+    let mut effort = role_row.effort.clone();
+    if let Some(row) = difficulty.and_then(|d| table.difficulty.get(d)) {
+        tier = tier.saturating_add(row.tier_shift);
+        if let Some(e) = &row.effort {
+            effort.clone_from(e);
+        }
+    }
+    if let Some(max) = policy.max_tier {
+        if tier < max {
+            adjustments.push(format!(
+                "tier {tier} is above [model_policy.{host}] max_tier {max}; lowered to {max}"
+            ));
+            tier = max;
+            tier_source = "policy-capped";
+        }
+    }
+    let model = pick(&candidates, tier, &mut adjustments).ok_or_else(|| Refusal {
+        code: "hive.model-policy-empty",
+        message: format!("no allowed {host} model for {role}"),
+    })?;
+    let effort = fit_effort(model, &effort, &mut adjustments)?;
+    let spawn = spawn_id(host_table, model, &effort, &mut notices);
+    let model_source = if tier_source == "policy-capped" {
+        "policy-capped"
+    } else {
+        "table"
+    };
+    Ok(Answer {
+        role: role.to_owned(),
+        difficulty: difficulty.map(str::to_owned),
+        tier: Some(sourced(model.tier, tier_source)),
+        model: sourced(model.model.clone(), model_source),
+        effort: sourced(effort, "table"),
+        spawn_id: spawn,
+        adjustments,
+        notices,
+    })
+}
+
+/// The roster names the model for the role: it wins over the table, inside the policy.
+#[allow(clippy::too_many_arguments)]
+fn select_direct(
+    direct: Direct,
+    host: &str,
+    host_table: &HostTable,
+    policy: &ModelPolicy,
+    role: &str,
+    role_row: &super::RoleTier,
+    difficulty: Option<&str>,
+    mut notices: Vec<String>,
+) -> Result<Answer, Refusal> {
+    let mut adjustments = Vec::new();
+    if !policy.permits_id(&direct.model) {
+        return refuse(
+            "hive.model-policy-conflict",
+            format!(
+                "roster names {} for {role}, which [model_policy.{host}] does not allow; nothing runs",
+                direct.model
+            ),
+        );
+    }
+    let listed = host_table
+        .models
+        .iter()
+        .find(|m| PolicyNames::matches(m, &direct.model));
+    if let Some(model) = listed {
+        if !policy.permits(model) {
+            return refuse(
+                "hive.model-policy-conflict",
+                format!(
+                    "roster names {} (tier {}) for {role}, above the policy limit; nothing runs",
+                    direct.model, model.tier
+                ),
+            );
+        }
+    } else {
+        notices.push(format!(
+            "{} is not in the model table for {host}; used as named by the roster",
+            direct.model
+        ));
+    }
+    let (wanted, effort_source) = match &direct.effort {
+        Some(e) => (e.value.clone(), e.source),
+        None => (role_row.effort.clone(), "table"),
+    };
+    let effort = match listed {
+        Some(model) => fit_effort(model, &wanted, &mut adjustments)?,
+        None => wanted,
+    };
+    if difficulty.is_some_and(|d| d != "standard") {
+        notices.push("difficulty is not applied to a model the roster names directly".to_owned());
+    }
+    let spawn = listed.map_or_else(
+        || direct.model.clone(),
+        |m| spawn_id(host_table, m, &effort, &mut notices),
+    );
+    Ok(Answer {
+        role: role.to_owned(),
+        difficulty: difficulty.map(str::to_owned),
+        tier: listed.map(|m| sourced(m.tier, "table")),
+        model: sourced(direct.model, direct.source),
+        effort: sourced(effort, effort_source),
+        spawn_id: spawn,
+        adjustments,
+        notices,
+    })
+}
+
+struct PolicyNames;
+
+impl PolicyNames {
+    fn matches(model: &HostModel, name: &str) -> bool {
+        ModelPolicy::names(model)
+            .iter()
+            .flatten()
+            .any(|n| *n == name)
+    }
+}
+
+/// Inheriting the session model is allowed only inside the policy.
+fn inherit(
+    host_table: Option<&HostTable>,
+    policy: &ModelPolicy,
+    role: &str,
+    difficulty: Option<&str>,
+    session: &str,
+    mut notices: Vec<String>,
+) -> Result<Answer, Refusal> {
+    let listed =
+        host_table.and_then(|h| h.models.iter().find(|m| PolicyNames::matches(m, session)));
+    let allowed = if let Some(model) = listed {
+        policy.permits(model)
+    } else {
+        if policy.max_tier.is_some() {
+            notices.push(format!(
+                "{session} is not in the model table; its tier against max_tier is unknown"
+            ));
+        }
+        policy.permits_id(session) && policy.max_tier.is_none()
+    };
+    if !allowed {
+        return refuse(
+            "hive.model-inherit-refused",
+            format!(
+                "the session model {session} is outside the model policy; an agent that would inherit it is not started"
+            ),
+        );
+    }
+    Ok(Answer {
+        role: role.to_owned(),
+        difficulty: difficulty.map(str::to_owned),
+        tier: listed.map(|m| sourced(m.tier, "table")),
+        model: sourced(session.to_owned(), "session"),
+        effort: sourced("inherited".to_owned(), "session"),
+        spawn_id: String::new(),
+        adjustments: Vec::new(),
+        notices,
+    })
+}
+
+/// No usable table: the role defaults built into the executable (`defaults.toml`).
+fn seed(
+    roster: &Roster,
+    host: &str,
+    role: &str,
+    difficulty: Option<&str>,
+    policy: &ModelPolicy,
+    direct: Option<Direct>,
+    mut notices: Vec<String>,
+) -> Result<Answer, Refusal> {
+    let (model, effort) = match direct {
+        Some(direct) => {
+            let effort = direct.effort.clone().or_else(|| {
+                roster
+                    .seed_role(host, role)
+                    .map(|(_, e)| sourced(e, "default"))
+            });
+            let Some(effort) = effort else {
+                return refuse(
+                    "hive.model-seed-missing",
+                    format!("no effort for {role} on {host}"),
+                );
+            };
+            (sourced(direct.model, direct.source), effort)
+        }
+        None => match roster.seed_role(host, role) {
+            Some((model, effort)) => (sourced(model, "default"), sourced(effort, "default")),
+            None => {
+                return refuse(
+                    "hive.model-seed-missing",
+                    format!("the built-in defaults name no {role} model for {host}"),
+                )
+            }
+        },
+    };
+    if !policy.permits_id(&model.value) {
+        return refuse(
+            "hive.model-policy-conflict",
+            format!(
+                "{} is not allowed by [model_policy.{host}]; nothing runs for {role}",
+                model.value
+            ),
+        );
+    }
+    if policy.max_tier.is_some() || policy.default_tier.is_some() {
+        notices
+            .push("without a model table the tier limits of the policy cannot be checked".into());
+    }
+    if difficulty.is_some_and(|d| d != "standard") {
+        notices.push("without a model table the difficulty is not applied".into());
+    }
+    Ok(Answer {
+        role: role.to_owned(),
+        difficulty: difficulty.map(str::to_owned),
+        tier: None,
+        spawn_id: model.value.clone(),
+        model,
+        effort,
+        adjustments: Vec::new(),
+        notices,
+    })
+}
+
+/// A model the user or project roster names for a role.
+#[derive(Clone, Debug)]
+pub struct Direct {
+    pub model: String,
+    pub source: &'static str,
+    pub effort: Option<Sourced<String>>,
+}
+
+impl Direct {
+    #[must_use]
+    pub fn new(
+        model: String,
+        source: &'static str,
+        effort: Option<(String, &'static str)>,
+    ) -> Self {
+        Self {
+            model,
+            source,
+            effort: effort.map(|(value, source)| sourced(value, source)),
+        }
+    }
+}

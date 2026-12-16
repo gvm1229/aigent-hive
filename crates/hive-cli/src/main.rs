@@ -45,6 +45,7 @@ mod project_upgrade;
 mod report;
 mod role;
 mod roster;
+mod roster_models;
 mod run;
 mod session;
 mod source_wiki;

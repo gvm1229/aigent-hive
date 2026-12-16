@@ -20,6 +20,7 @@ pub mod judge_auth;
 pub mod korean;
 pub mod loop_graph;
 pub mod mediation;
+pub mod model_table;
 pub mod native_workflow;
 pub mod orchestration;
 pub mod overnight;

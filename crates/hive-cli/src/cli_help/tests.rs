@@ -182,7 +182,7 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
        "--quiet", "--show-toplevel", "--untracked-files=no"]),
     (&["report.rs"], &["report"], &[]),
     (&["role.rs"], &["role"], &[]),
-    (&["roster.rs"], &["roster"], &["--unknown"]),
+    (&["roster.rs", "roster_models.rs", "roster_models"], &["roster"], &["--unknown"]),
     (&["design.rs"], &["design"], &[]),
     (&["migration.rs"], &["migration"], &["--to"]),
     // First-run migration reads commands, never parses options of its own (OV170-089).

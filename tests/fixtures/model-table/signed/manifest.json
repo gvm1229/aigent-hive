@@ -1,0 +1,13 @@
+{
+  "expires": "2027-04-15",
+  "key_id": "mt-fixture-a",
+  "package": "aigent-hive-model-table",
+  "published": "2026-12-16",
+  "schema": "hive.model-table.manifest/v1",
+  "serial": 1,
+  "source_commit": "0000000000000000000000000000000000000000",
+  "table_sha256": "890fa6668971f40f36d8077e721a68477188d64cf7de28073129231e83966b60",
+  "trust_epoch": 1,
+  "version": "1.0.1",
+  "workflow_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+}
