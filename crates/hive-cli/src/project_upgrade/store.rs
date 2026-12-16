@@ -368,13 +368,15 @@ pub(super) const ROSTER_PATH: &str = ".hive/roster.toml";
 pub(super) enum RosterRename {
     /// No roster, or it already uses `[sub_functions]`.
     Unchanged,
-    /// `[gods]` became `[sub_functions]`; every other byte is the same.
-    Renamed,
-    /// Left as it was, with the reason; the old table still reads.
-    Refused(String),
+    /// The old names (`[gods]`, `overnight`) became the new ones, listed as `(old, new)`;
+    /// every other byte is the same.
+    Renamed(Vec<(&'static str, &'static str)>),
+    /// Left as it was, with the reason and the old names it holds; the old names still read.
+    Refused(String, Vec<(&'static str, &'static str)>),
 }
 
-/// Rename the old `[gods]` table of the project roster to `[sub_functions]` (OV170-072).
+/// Rename the old `[gods]` table of the project roster to `[sub_functions]` (OV170-072) and
+/// the old provider key `overnight` to `autonomous_loop` (OV170-112).
 ///
 /// A copy goes to `.hive/backups/project-store/` first and is removed after the new bytes are
 /// read back; a failed write puts the old bytes back.
@@ -384,12 +386,20 @@ pub(super) fn rename_roster_table(dir: &Dir) -> Result<RosterRename, UpdateError
         return Ok(RosterRename::Unchanged);
     };
     let Ok(old) = String::from_utf8(bytes.clone()) else {
-        return Ok(RosterRename::Refused(format!("{ROSTER_PATH} is not UTF-8")));
+        return Ok(RosterRename::Refused(
+            format!("{ROSTER_PATH} is not UTF-8"),
+            hive_core::roster::legacy_names(&String::from_utf8_lossy(&bytes)),
+        ));
     };
     let renamed = match hive_core::roster::rename_legacy_table(&old) {
         Ok(None) => return Ok(RosterRename::Unchanged),
         Ok(Some(renamed)) => renamed,
-        Err(reason) => return Ok(RosterRename::Refused(reason)),
+        Err(reason) => {
+            return Ok(RosterRename::Refused(
+                reason,
+                hive_core::roster::legacy_names(&old),
+            ))
+        }
     };
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -413,7 +423,7 @@ pub(super) fn rename_roster_table(dir: &Dir) -> Result<RosterRename, UpdateError
         return Err(error);
     }
     remove_backup(dir, &root);
-    Ok(RosterRename::Renamed)
+    Ok(RosterRename::Renamed(hive_core::roster::legacy_names(&old)))
 }
 
 /// What [`record`] wrote.

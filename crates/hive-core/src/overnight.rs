@@ -87,6 +87,9 @@ pub struct LoopBudget {
     pub plateau_iterations: u32,
     /// Stop after the same failing check set repeats this many times.
     pub repeated_failure_limit: u32,
+    /// Optional deadline (OV170-008): after it, a usage-floor pause is never resumed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deadline_unix_seconds: Option<u64>,
 }
 
 /// A point where a person must decide; the loop never decides it alone.
@@ -220,6 +223,9 @@ impl LoopInput {
         }
         if budget.usage_floor_percent > 99 {
             return Err("usage_floor_percent must be 0 to 99".into());
+        }
+        if budget.deadline_unix_seconds == Some(0) {
+            return Err("deadline_unix_seconds must be a real time, not 0".into());
         }
         if !(1..=20).contains(&budget.plateau_iterations)
             || !(1..=20).contains(&budget.repeated_failure_limit)
@@ -383,6 +389,165 @@ pub struct LoopRun {
     pub started_at: u64,
     pub status: LoopStatus,
     pub iterations: Vec<Iteration>,
+    /// Seconds spent paused at the usage floor; the time budget counts worked time only.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub paused_seconds: u64,
+    /// When the loop stopped at the usage floor, while that pause lasts (OV170-008).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage_pause: Option<UsagePause>,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+
+/// A usage-floor stop that may resume after the blocked limits reset (OV170-008).
+#[derive(Debug, Clone, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct UsagePause {
+    pub paused_at: u64,
+    /// Latest reset time among the limits at or under the floor, when the monitor knew it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume_not_before: Option<u64>,
+    /// Hosts whose limit stopped the loop. Each needs its own fresh readings, weekly included,
+    /// before the pause resumes; [`UNMEASURED_HOST`] marks a host-reported floor with no host.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocked_hosts: Vec<String>,
+}
+
+/// Blocked host name for a floor the host reported without naming itself. Hive has no reading
+/// for it, so the pause only notifies and never resumes on other hosts' readings.
+pub const UNMEASURED_HOST: &str = "unmeasured";
+
+/// One usage reading from Hive's usage monitor (never a provider API).
+#[derive(Debug, Clone, PartialEq)]
+pub struct UsageReading {
+    pub host: String,
+    /// `session`, `weekly` or another named window.
+    pub window: String,
+    pub remaining_percent: f64,
+    pub measured_at: u64,
+    pub resets_at: Option<u64>,
+}
+
+/// Margin above the floor every limit needs before a usage-floor pause resumes.
+pub const USAGE_RESUME_MARGIN: f64 = 5.0;
+
+/// Whether a usage-floor pause may resume now (OV170-008).
+#[derive(Debug, Clone, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case", tag = "state")]
+pub enum UsageResume {
+    /// The loop is not paused at the usage floor; nothing resumes automatically.
+    NotPaused,
+    /// Wait until the blocked limits reset, then check again.
+    Waiting {
+        reason: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        resume_not_before: Option<u64>,
+    },
+    /// Every fresh limit, the weekly one included, is above the floor plus the margin.
+    Ready,
+    /// The pause never resumes automatically (deadline passed).
+    Never { reason: String },
+}
+
+/// Hosts with a limit at or under `floor`, sorted and unique.
+#[must_use]
+pub fn usage_blocked_hosts(readings: &[UsageReading], floor: u8) -> Vec<String> {
+    readings
+        .iter()
+        .filter(|reading| reading.remaining_percent <= f64::from(floor))
+        .map(|reading| reading.host.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+/// The pause's target: the latest reset among limits at or under `floor`.
+#[must_use]
+pub fn usage_resume_not_before(readings: &[UsageReading], floor: u8) -> Option<u64> {
+    readings
+        .iter()
+        .filter(|reading| reading.remaining_percent <= f64::from(floor))
+        .filter_map(|reading| reading.resets_at)
+        .max()
+}
+
+/// Decide whether a usage-floor pause resumes. `readings` are fresh monitor readings.
+#[must_use]
+pub fn usage_resume(
+    run: &LoopRun,
+    input: &LoopInput,
+    readings: &[UsageReading],
+    now: u64,
+) -> UsageResume {
+    let Some(pause) = &run.usage_pause else {
+        return UsageResume::NotPaused;
+    };
+    if !matches!(
+        run.status,
+        LoopStatus::Stopped(StopReason::UsageFloor { .. })
+    ) {
+        return UsageResume::NotPaused;
+    }
+    if input
+        .budget
+        .deadline_unix_seconds
+        .is_some_and(|deadline| now >= deadline)
+    {
+        return UsageResume::Never {
+            reason: "the loop's deadline passed".into(),
+        };
+    }
+    if let Some(target) = pause.resume_not_before {
+        if now < target {
+            return UsageResume::Waiting {
+                reason: "the blocked usage limits have not reset yet".into(),
+                resume_not_before: Some(target),
+            };
+        }
+    }
+    let after = pause.resume_not_before.unwrap_or(pause.paused_at);
+    let fresh: Vec<&UsageReading> = readings
+        .iter()
+        .filter(|reading| reading.measured_at >= after)
+        .collect();
+    let waiting = |reason: &str| UsageResume::Waiting {
+        reason: reason.into(),
+        resume_not_before: pause.resume_not_before,
+    };
+    if pause
+        .blocked_hosts
+        .iter()
+        .any(|host| host == UNMEASURED_HOST)
+    {
+        return waiting(
+            "the limit that stopped the loop has no Hive reading; usage recovered must be checked and resumed by hand",
+        );
+    }
+    if fresh.is_empty() {
+        return waiting("no usage reading measured after the reset yet");
+    }
+    for host in &pause.blocked_hosts {
+        if !fresh
+            .iter()
+            .any(|reading| &reading.host == host && reading.window == "weekly")
+        {
+            return waiting("a blocked host has no weekly reading after the reset");
+        }
+    }
+    if !fresh.iter().any(|reading| reading.window == "weekly") {
+        return waiting("the weekly limit has no reading after the reset");
+    }
+    let needed = f64::from(input.budget.usage_floor_percent) + USAGE_RESUME_MARGIN;
+    if fresh
+        .iter()
+        .any(|reading| reading.remaining_percent <= needed)
+    {
+        return waiting("a usage limit is not above the floor plus 5 yet");
+    }
+    UsageResume::Ready
 }
 
 /// One state-changing event the host or a person reports.
@@ -454,6 +619,8 @@ impl LoopRun {
             started_at: now,
             status: LoopStatus::Running,
             iterations: Vec::new(),
+            paused_seconds: 0,
+            usage_pause: None,
         })
     }
 
@@ -484,6 +651,13 @@ impl LoopRun {
     pub fn apply(&mut self, input: &LoopInput, event: &LoopEvent) -> Result<(), String> {
         if input.digest()? != self.input_digest {
             return Err("loop input changed after start".into());
+        }
+        // OV170-008: a person's stop during a usage-floor pause ends the pause for good, so the
+        // loop never resumes after the reset.
+        if matches!(event, LoopEvent::Cancel) && self.usage_pause.is_some() {
+            self.usage_pause = None;
+            self.status = LoopStatus::Stopped(StopReason::Cancelled);
+            return Ok(());
         }
         if let LoopStatus::Stopped(reason) = &self.status {
             return Err(format!(
@@ -516,7 +690,8 @@ impl LoopRun {
                     return Err("continuation key does not belong to the next iteration".into());
                 }
                 // OV170-042: no new iteration after the wall-clock budget.
-                let elapsed = now.saturating_sub(next.started_at);
+                // OV170-008: worked time only; a usage-floor pause does not spend the budget.
+                let elapsed = next.worked_seconds(*now);
                 if elapsed >= input.budget.max_wall_seconds {
                     return Err(format!(
                         "time budget spent ({elapsed} of {} seconds); stop the loop with hive loop stop",
@@ -660,6 +835,13 @@ impl LoopRun {
         let reason = stop_condition(self, input, now, remaining_percent, irreversible_next);
         if let Some(reason) = &reason {
             self.status = LoopStatus::Stopped(reason.clone());
+            if matches!(reason, StopReason::UsageFloor { .. }) {
+                self.usage_pause = Some(UsagePause {
+                    paused_at: now,
+                    resume_not_before: None,
+                    blocked_hosts: Vec::new(),
+                });
+            }
         }
         Ok(reason)
     }
@@ -702,7 +884,7 @@ pub fn stop_condition(
             });
         }
     }
-    if now.saturating_sub(run.started_at) >= budget.max_wall_seconds {
+    if run.worked_seconds(now) >= budget.max_wall_seconds {
         return Some(StopReason::TimeBudget);
     }
     if judged.len() >= budget.max_iterations as usize {
@@ -816,11 +998,53 @@ impl LoopRun {
         true
     }
 
-    /// Seconds since start and whether the wall-clock budget is spent.
+    /// Worked seconds and whether the time budget is spent. Usage-floor pauses do not count.
     #[must_use]
     pub fn time_budget(&self, input: &LoopInput, now: u64) -> (u64, bool) {
-        let elapsed = now.saturating_sub(self.started_at);
+        let elapsed = self.worked_seconds(now);
         (elapsed, elapsed >= input.budget.max_wall_seconds)
+    }
+
+    /// Seconds since start minus the time paused at the usage floor (OV170-008).
+    #[must_use]
+    pub fn worked_seconds(&self, now: u64) -> u64 {
+        let paused_now = self
+            .usage_pause
+            .as_ref()
+            .map_or(0, |pause| now.saturating_sub(pause.paused_at));
+        now.saturating_sub(self.started_at)
+            .saturating_sub(self.paused_seconds)
+            .saturating_sub(paused_now)
+    }
+
+    /// Resume a usage-floor pause once [`usage_resume`] says ready (OV170-008). A loop stopped
+    /// for any other reason, a person's stop included, never resumes here.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reason when the pause is not ready.
+    pub fn resume_after_usage_reset(
+        &mut self,
+        input: &LoopInput,
+        readings: &[UsageReading],
+        now: u64,
+    ) -> Result<(), String> {
+        match usage_resume(self, input, readings, now) {
+            UsageResume::Ready => {}
+            UsageResume::NotPaused => {
+                return Err("only a loop paused at the usage floor resumes this way".into())
+            }
+            UsageResume::Waiting { reason, .. } | UsageResume::Never { reason } => {
+                return Err(reason)
+            }
+        }
+        if let Some(pause) = self.usage_pause.take() {
+            self.paused_seconds = self
+                .paused_seconds
+                .saturating_add(now.saturating_sub(pause.paused_at));
+        }
+        self.status = LoopStatus::Running;
+        Ok(())
     }
 }
 
@@ -836,7 +1060,7 @@ pub enum RecoveryAction {
     WaitForReceipt { iteration: u32 },
     /// The receipt is missing after the lease; a person must confirm a safe reclaim.
     NeedsReclaimConfirmation { iteration: u32 },
-    /// The loop already stopped; only the morning report remains.
+    /// The loop already stopped; only the loop report remains.
     Stopped,
 }
 
@@ -911,7 +1135,7 @@ pub fn cancel_proof(run: &LoopRun, host_cancel_receipt: bool) -> CancelProof {
     }
 }
 
-/// Morning report in Markdown: outcome, score trend, waiting decisions, changes and usage.
+/// Loop report in Markdown: outcome, score trend, waiting decisions, changes and usage.
 #[must_use]
 pub fn morning_report(
     run: &LoopRun,
@@ -933,9 +1157,9 @@ pub fn morning_report(
     };
     let mut lines = Vec::new();
     let heading = if korean {
-        "아침 보고서"
+        "루프 결과 보고서"
     } else {
-        "Morning report"
+        "Loop report"
     };
     lines.push(format!("# {heading}: {}", input.goal.title));
     lines.push(String::new());
@@ -1075,6 +1299,7 @@ mod tests {
                 usage_floor_percent: 15,
                 plateau_iterations: 3,
                 repeated_failure_limit: 3,
+                deadline_unix_seconds: None,
             },
             decision_points: vec![DecisionPoint {
                 id: "publish".into(),
@@ -1579,5 +1804,173 @@ mod tests {
             !run.resume_after_decision("publish"),
             "a cancelled loop stays"
         );
+    }
+
+    fn reading(window: &str, remaining: f64, measured_at: u64, resets_at: u64) -> UsageReading {
+        UsageReading {
+            host: "codex".into(),
+            window: window.into(),
+            remaining_percent: remaining,
+            measured_at,
+            resets_at: Some(resets_at),
+        }
+    }
+
+    fn paused_at_floor(input: &LoopInput, loop_id: &str, at: u64) -> LoopRun {
+        let mut run = LoopRun::start(loop_id, input, 0).unwrap();
+        let key = run.next_dedupe_key();
+        for event in [
+            LoopEvent::Continued {
+                dedupe_key: key.clone(),
+                worker: Provider::Claude,
+                now: 1,
+            },
+            LoopEvent::Planned {
+                plan_digest: digest("p"),
+            },
+            LoopEvent::Receipt {
+                dedupe_key: key,
+                receipt_digest: digest("r"),
+                changes_digest: digest("c"),
+            },
+            LoopEvent::Checked {
+                scores: BTreeMap::from([("build".into(), 0.0)]),
+            },
+            LoopEvent::Critiqued {
+                critic: Provider::Codex,
+                score: 0.1,
+                severe: 0,
+            },
+        ] {
+            run.apply(input, &event).unwrap();
+        }
+        assert!(matches!(
+            run.judge(input, at, Some(10), None).unwrap(),
+            Some(StopReason::UsageFloor { .. })
+        ));
+        run
+    }
+
+    #[test]
+    fn usage_floor_pause_resumes_only_after_the_latest_reset_with_margin() {
+        let input = input();
+        let mut run = paused_at_floor(&input, "u", 100);
+        let blocked = [
+            reading("session", 10.0, 100, 1_000),
+            reading("weekly", 40.0, 100, 9_000),
+        ];
+        // Only the limit at or under the floor sets the target.
+        let target = usage_resume_not_before(&blocked, 15).unwrap();
+        assert_eq!(target, 1_000);
+        run.usage_pause.as_mut().unwrap().resume_not_before = Some(target);
+        assert!(matches!(
+            usage_resume(&run, &input, &[], 500),
+            UsageResume::Waiting { .. }
+        ));
+        // After the reset: a reading measured before it proves nothing.
+        assert!(matches!(
+            usage_resume(&run, &input, &blocked, 1_100),
+            UsageResume::Waiting { .. }
+        ));
+        // The floor plus 5 is not enough; the weekly limit must be read too.
+        let thin = [
+            reading("session", 20.0, 1_050, 2_000),
+            reading("weekly", 40.0, 1_050, 9_000),
+        ];
+        assert!(matches!(
+            usage_resume(&run, &input, &thin, 1_100),
+            UsageResume::Waiting { .. }
+        ));
+        let no_weekly = [reading("session", 90.0, 1_050, 2_000)];
+        assert!(matches!(
+            usage_resume(&run, &input, &no_weekly, 1_100),
+            UsageResume::Waiting { .. }
+        ));
+        let healthy = [
+            reading("session", 90.0, 1_050, 2_000),
+            reading("weekly", 40.0, 1_050, 9_000),
+        ];
+        // The blocked host needs its own weekly reading; another host's reading proves nothing.
+        run.usage_pause.as_mut().unwrap().blocked_hosts = usage_blocked_hosts(&blocked, 15);
+        assert_eq!(run.usage_pause.as_ref().unwrap().blocked_hosts, ["codex"]);
+        let mut other_host = healthy.clone();
+        for item in &mut other_host {
+            item.host = "claude".into();
+        }
+        assert!(matches!(
+            usage_resume(&run, &input, &other_host, 1_100),
+            UsageResume::Waiting { .. }
+        ));
+        assert_eq!(
+            usage_resume(&run, &input, &healthy, 1_100),
+            UsageResume::Ready
+        );
+        run.resume_after_usage_reset(&input, &healthy, 1_100)
+            .unwrap();
+        assert_eq!(run.status, LoopStatus::Running);
+        // Worked time skips the 1000-second pause.
+        assert_eq!(run.paused_seconds, 1_000);
+        assert_eq!(run.worked_seconds(1_200), 200);
+        assert_eq!(
+            usage_resume(&run, &input, &healthy, 1_200),
+            UsageResume::NotPaused
+        );
+        // The pause did not spend the time budget: a continuation after it is accepted.
+        let mut short = input.clone();
+        short.budget.max_wall_seconds = 600;
+        let mut late = paused_at_floor(&short, "u2", 100);
+        late.resume_after_usage_reset(&short, &healthy_after(5_000), 5_000)
+            .unwrap();
+        let key = late.next_dedupe_key();
+        late.apply(
+            &short,
+            &LoopEvent::Continued {
+                dedupe_key: key,
+                worker: Provider::Codex,
+                now: 5_050,
+            },
+        )
+        .unwrap();
+        // A floor the host reported without a Hive reading never resumes on its own.
+        let mut unmeasured = paused_at_floor(&input, "u3", 100);
+        unmeasured.usage_pause.as_mut().unwrap().blocked_hosts = vec![UNMEASURED_HOST.into()];
+        assert!(matches!(
+            usage_resume(&unmeasured, &input, &healthy_after(5_000), 5_000),
+            UsageResume::Waiting { .. }
+        ));
+    }
+
+    fn healthy_after(at: u64) -> Vec<UsageReading> {
+        vec![
+            reading("session", 90.0, at, at + 1_000),
+            reading("weekly", 90.0, at, at + 9_000),
+        ]
+    }
+
+    #[test]
+    fn a_stopped_cancelled_or_late_loop_never_resumes_after_usage_reset() {
+        let mut input = input();
+        let healthy = [
+            reading("session", 90.0, 500, 2_000),
+            reading("weekly", 90.0, 500, 9_000),
+        ];
+        // A person's stop during the pause ends it for good.
+        let mut run = paused_at_floor(&input, "v", 100);
+        run.apply(&input, &LoopEvent::Cancel).unwrap();
+        assert_eq!(run.status, LoopStatus::Stopped(StopReason::Cancelled));
+        assert!(run.resume_after_usage_reset(&input, &healthy, 600).is_err());
+        // Another stop reason never resumes here.
+        let mut passed = LoopRun::start("w", &input, 0).unwrap();
+        iterate(&mut passed, &input, 10, (1.0, 1.0, 1.0), 0);
+        assert!(passed
+            .resume_after_usage_reset(&input, &healthy, 600)
+            .is_err());
+        // A passed deadline keeps the pause stopped.
+        input.budget.deadline_unix_seconds = Some(400);
+        let run = paused_at_floor(&input, "x", 100);
+        assert!(matches!(
+            usage_resume(&run, &input, &healthy, 600),
+            UsageResume::Never { .. }
+        ));
     }
 }

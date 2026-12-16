@@ -73,37 +73,42 @@ fn execute(arguments: &[String]) -> Result<Value, String> {
 /// The user roster, relative to the user root.
 const USER_ROSTER: &str = ".hive/roster.toml";
 
-/// Rename the old `[gods]` table of the user roster to `[sub_functions]` during `hive update`
-/// (OV170-072). A verified copy goes to `~/hive-backups/` first. Returns the entry for
-/// `data.renamed_settings`, or `None` when there is nothing to rename. A roster Hive cannot
-/// rename safely is left as it was and reported with the reason; the old table still reads.
-pub(crate) fn rename_user_roster(user_root: &Path) -> Result<Option<Value>, String> {
+/// Rename the old `[gods]` table of the user roster to `[sub_functions]` (OV170-072) and the
+/// old provider key `overnight` to `autonomous_loop` (OV170-112) during `hive update`. A
+/// verified copy goes to `~/hive-backups/` first. Returns one `data.renamed_settings` entry per
+/// old name, empty when there is nothing to rename. A roster Hive cannot rename safely is left
+/// as it was and reported with the reason; the old names still read.
+pub(crate) fn rename_user_roster(user_root: &Path) -> Result<Vec<Value>, String> {
     let cap = crate::user_install::open_user_root_for_setup(user_root)?;
     let Some(bytes) =
         crate::user_install::read_user_setup_file(&cap, Path::new(USER_ROSTER), 1024 * 1024)?
     else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
-    let entry = |status: &str| json!({"path": USER_ROSTER, "from": "[gods]", "to": "[sub_functions]", "status": status});
+    let entries = |names: &[(&str, &str)], status: &str, extra: (&str, Value)| {
+        names
+            .iter()
+            .map(|(from, to)| {
+                let mut entry =
+                    json!({"path": USER_ROSTER, "from": from, "to": to, "status": status});
+                entry[extra.0] = extra.1.clone();
+                entry
+            })
+            .collect::<Vec<_>>()
+    };
     let Ok(text) = String::from_utf8(bytes.clone()) else {
-        let mut refused = entry("refused");
-        refused["reason"] = json!(format!("{USER_ROSTER} is not UTF-8"));
-        return Ok(
-            hive_core::roster::has_legacy_table(&String::from_utf8_lossy(&bytes))
-                .then_some(refused),
-        );
+        let names = hive_core::roster::legacy_names(&String::from_utf8_lossy(&bytes));
+        return Ok(entries(
+            &names,
+            "refused",
+            ("reason", json!(format!("{USER_ROSTER} is not UTF-8"))),
+        ));
     };
+    let names = hive_core::roster::legacy_names(&text);
     let renamed = match hive_core::roster::rename_legacy_table(&text) {
-        Ok(None) => return Ok(None),
+        Ok(None) => return Ok(Vec::new()),
         Ok(Some(renamed)) => renamed,
-        Err(reason) => {
-            if !hive_core::roster::has_legacy_table(&text) {
-                return Ok(None);
-            }
-            let mut refused = entry("refused");
-            refused["reason"] = json!(reason);
-            return Ok(Some(refused));
-        }
+        Err(reason) => return Ok(entries(&names, "refused", ("reason", json!(reason)))),
     };
     let backup = crate::user_install::backup::before_roster_rename(user_root)?;
     crate::user_install::replace_user_setup_file(
@@ -112,9 +117,14 @@ pub(crate) fn rename_user_roster(user_root: &Path) -> Result<Option<Value>, Stri
         Some(&bytes),
         Some(renamed.as_bytes()),
     )?;
-    let mut renamed_entry = entry("renamed");
-    renamed_entry["backup"] = json!(backup.map(|path| path.to_string_lossy().replace('\\', "/")));
-    Ok(Some(renamed_entry))
+    Ok(entries(
+        &names,
+        "renamed",
+        (
+            "backup",
+            json!(backup.map(|path| path.to_string_lossy().replace('\\', "/"))),
+        ),
+    ))
 }
 
 #[cfg(test)]
@@ -126,10 +136,10 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let root = home.path().canonicalize().unwrap();
         std::fs::create_dir(root.join(".hive")).unwrap();
-        assert_eq!(rename_user_roster(&root).unwrap(), None);
+        assert_eq!(rename_user_roster(&root).unwrap(), Vec::<Value>::new());
         let old = "# mine\n[gods]\nhades = 'hive-independent-judge'\n";
         std::fs::write(root.join(USER_ROSTER), old).unwrap();
-        let entry = rename_user_roster(&root).unwrap().unwrap();
+        let entry = rename_user_roster(&root).unwrap().remove(0);
         assert_eq!(entry["status"], "renamed");
         assert_eq!(
             std::fs::read_to_string(root.join(USER_ROSTER)).unwrap(),
@@ -146,16 +156,31 @@ mod tests {
             .notices
             .contains(&hive_core::roster::LEGACY_TABLE_NOTICE.to_owned()));
         // A second update has nothing to rename.
-        assert_eq!(rename_user_roster(&root).unwrap(), None);
+        assert_eq!(rename_user_roster(&root).unwrap(), Vec::<Value>::new());
         // A form the text rewrite cannot prove is left alone and reported.
         let unsafe_form = "[gods]\nhades = 'x'\n[workspace]\ngods = 'y'\n";
         std::fs::write(root.join(USER_ROSTER), unsafe_form).unwrap();
-        let entry = rename_user_roster(&root).unwrap().unwrap();
+        let entry = rename_user_roster(&root).unwrap().remove(0);
         assert_eq!(entry["status"], "refused");
         assert_eq!(
             std::fs::read_to_string(root.join(USER_ROSTER)).unwrap(),
             unsafe_form
         );
+
+        // OV170-112: the old provider key is renamed with the table, one entry each.
+        let both = "[gods]\nhades = 'hive-independent-judge'\n\n[providers.codex]\n# kept\novernight = \"deny\"\n";
+        std::fs::write(root.join(USER_ROSTER), both).unwrap();
+        let entries = rename_user_roster(&root).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[1]["from"], "overnight");
+        assert_eq!(entries[1]["to"], "autonomous_loop");
+        assert_eq!(
+            std::fs::read_to_string(root.join(USER_ROSTER)).unwrap(),
+            "[sub_functions]\nhades = 'hive-independent-judge'\n\n[providers.codex]\n# kept\nautonomous_loop = \"deny\"\n"
+        );
+        assert!(!Roster::load(&root, &root)
+            .unwrap()
+            .overnight_allowed("codex"));
     }
 
     #[test]
