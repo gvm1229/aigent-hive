@@ -123,7 +123,12 @@ pub(crate) enum WorkspaceHookMode {
 }
 
 /// Session workspace folder rules (0.17.0, OV170-047), rendered into every host's user block.
-pub(crate) fn workspace_block(language: UserDirectiveLanguage, mode: WorkspaceHookMode) -> String {
+/// Rule 1 names the backup folder the user chose (OV170-109); the default keeps the words.
+pub(crate) fn workspace_block(
+    language: UserDirectiveLanguage,
+    mode: WorkspaceHookMode,
+    backup: crate::user_install::backup::BackupLocation,
+) -> String {
     let (rules, host) = match language {
         UserDirectiveLanguage::En => (
             "- Session workspace folder, rule 1: when a session starts in the user home folder itself (Windows `C:\\Users\\<name>`, macOS `/Users/<name>`), do not ask. Create `~/hive-workspace/<YYYY-MM-DD>-<short-name>/` for the task and keep every new file and folder there. Editing existing files, dot-prefixed tool settings (such as `~/.gitconfig`, `~/.claude/`, or `~/.gemini/`) and `~/hive-backups/` stay allowed; only new items directly under the home folder are refused. A subfolder of the home folder, such as `Documents`, follows rule 2.\n\
@@ -156,6 +161,17 @@ pub(crate) fn workspace_block(language: UserDirectiveLanguage, mode: WorkspaceHo
                     "- 이 호스트의 Hive 훅 지원은 미검증: 이 지침만으로 두 규칙 준수. 사용자 답 없이 항목 이동·삭제 금지.\n"
                 }
             },
+        ),
+    };
+    let rules = match backup {
+        crate::user_install::backup::BackupLocation::Default => rules.to_owned(),
+        custom @ crate::user_install::backup::BackupLocation::Custom(_) => rules.replacen(
+            "`~/hive-backups/`",
+            &crate::user_install::backup::location::guidance_text(
+                &custom,
+                matches!(language, UserDirectiveLanguage::Ko),
+            ),
+            1,
         ),
     };
     format!("{rules}{host}")

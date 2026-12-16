@@ -3210,7 +3210,7 @@ fn preserving_reinstall_dry_run(
                 ".hive/history"
             ],
             "backup_transaction_planned": true,
-            "backup_location": "hive-backups",
+            "backup_location": backup::location::label(&arguments.root_cap),
         })),
     }
 }
@@ -4462,6 +4462,10 @@ fn render_user_guidance(
                 UserHost::Antigravity => crate::user_directives::WorkspaceHookMode::Antigravity,
                 UserHost::Codex => crate::user_directives::WorkspaceHookMode::InstructionOnly,
             },
+            config.backup.location.as_deref().map(PathBuf::from).map_or(
+                backup::BackupLocation::Default,
+                backup::BackupLocation::Custom,
+            ),
         )
     });
     let optional_questions = if question_pending && setup.is_some() {
@@ -11435,6 +11439,7 @@ mod tests {
             ai_coauthor: crate::user_setup::AiCoauthor::default(),
             browser: crate::user_setup::BrowserPreferences::default(),
             design: crate::user_setup::DesignPreferences::default(),
+            backup: crate::user_setup::BackupPreferences::default(),
             usage_guard: UsageGuardPreferences {
                 enabled: false,
                 stop_remaining_percent: 20,
@@ -11756,6 +11761,39 @@ mod tests {
             fs::write(&path, &snapshot).expect("write snapshot");
         }
         assert_eq!(snapshot, fs::read_to_string(&path).expect("snapshot"));
+    }
+
+    #[test]
+    fn workspace_rules_name_a_chosen_backup_folder() {
+        use crate::user_setup::InterfaceLanguage;
+        let folder = if cfg!(windows) {
+            r"F:\hive-backups"
+        } else {
+            "/Volumes/Backup/hive-backups"
+        };
+        for (language, words) in [
+            (
+                InterfaceLanguage::En,
+                format!("`~/hive-backups/` (earlier backups) and the backup folder `{folder}` stay allowed"),
+            ),
+            (
+                InterfaceLanguage::Ko,
+                format!("`~/hive-backups/`(옛 백업)·백업 폴더 `{folder}`는 허용"),
+            ),
+        ] {
+            let mut config = operational_config(language);
+            let default = String::from_utf8(render_user_guidance(UserHost::Claude, Some(&config), false))
+                .unwrap();
+            config.backup = crate::user_setup::BackupPreferences {
+                mode: crate::user_setup::BackupMode::Custom,
+                location: Some(folder.to_owned()),
+            };
+            let chosen = String::from_utf8(render_user_guidance(UserHost::Claude, Some(&config), false))
+                .unwrap();
+            assert!(workspace_section(&chosen).contains(&words), "{chosen}");
+            assert_ne!(default, chosen);
+            assert!(!workspace_section(&default).contains("backup folder `"));
+        }
     }
 
     #[test]

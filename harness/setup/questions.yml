@@ -38,6 +38,7 @@ questions:
       - {"value":"hosts","label":{"ko":"사용할 앱","en":"Apps"}}
       - {"value":"review","label":{"ko":"독립 검토와 AI 공동 작성자","en":"Independent review and AI co-authors"}}
       - {"value":"tools","label":{"ko":"브라우저와 디자인","en":"Browser and design"}}
+      - {"value":"backup","label":{"ko":"백업 폴더","en":"Backup folder"}}
       - {"value":"skills","label":{"ko":"기능 선택","en":"Feature selection"}}
       - {"value":"updates","label":{"ko":"새 버전 확인","en":"Update checks"}}
       - {"value":"usage","label":{"ko":"사용량 보호","en":"Usage protection"}}
@@ -141,6 +142,27 @@ questions:
     help: {"ko":"끄면 기록한 디자인 선호와 프로젝트 DESIGN.md만 사용.","en":"When off, design work uses only your recorded design preferences and the project DESIGN.md."}
     default: "recommended"
     options: [{"value":"recommended","label":{"ko":"추천 묶음(권장)","en":"Recommended bundle (recommended)"}},{"value":"blank","label":{"ko":"빈 상태","en":"Blank"}}]
+  - id: user-backup-mode
+    revision: 1
+    scope: "user"
+    section: "backup"
+    key: "/backup/mode"
+    input: "choice"
+    prompt: {"ko":"Hive가 바꾸거나 지우기 전에 만드는 백업을 어디에 둘까요?","en":"Where should Hive keep the backups it makes before it changes or removes files?"}
+    help: {"ko":"기본 위치는 사용자 폴더의 hive-backups. 드라이브 공간이 부족하면 다른 드라이브의 폴더를 고를 수 있음. 이미 있는 백업은 저절로 옮기지 않음.","en":"The default is hive-backups in your home folder. If that drive is short of space, choose a folder on another drive. Existing backups are never moved on their own."}
+    default: "default"
+    options: [{"value":"default","label":{"ko":"기본 위치(권장)","en":"Default location (recommended)"}},{"value":"custom","label":{"ko":"직접 입력","en":"Enter a folder"}}]
+  - id: user-backup-location
+    revision: 1
+    scope: "user"
+    section: "backup"
+    key: "/backup/location"
+    input: "text"
+    prompt: {"ko":"백업 폴더의 전체 경로를 적어 주세요. 예: F:\\hive-backups","en":"Enter the full path of the backup folder, for example F:\\hive-backups."}
+    help: {"ko":"전체 경로만 가능. 링크·junction, 사용자 폴더 자체, .hive 같은 Hive 관리 폴더 안은 거절. 적용할 때 폴더를 만들고 시험 파일을 한 번 써 봄.","en":"Only a full path. Links, junctions, the home folder itself and folders Hive manages such as .hive are refused. Applying creates the folder and writes one test file."}
+    minimum: 2
+    maximum: 1000
+    when: [{"key":"/backup/mode","equals":"custom"}]
   - id: user-skills
     revision: 1
     scope: "user"

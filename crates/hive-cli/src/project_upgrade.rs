@@ -2732,7 +2732,7 @@ fn apply_retiring_leftover_claims(
 /// upgrade is about to change. Without a journal nothing can replay them, and they are Hive's
 /// own temporary copies. One that holds only `claimed.bin` equal to the current file is a
 /// redundant copy and is removed. Any other is moved whole, every byte kept, to
-/// `<user-root>/hive-backups/<date>/project-claims/<project>/<claim path>`, and the upgrade
+/// `<backup folder>/<date>/project-claims/<project>/<claim path>`, and the upgrade
 /// continues from the current file. Each move returns one report line.
 fn retire_leftover_claims(
     target: &Dir,
@@ -2813,8 +2813,9 @@ fn claim_backup_destination(
         .unwrap_or_else(|_| target_path.to_path_buf());
     let fingerprint = sha256_digest(project.to_string_lossy().as_bytes());
     let fingerprint = &fingerprint.trim_start_matches("sha256:")[..16];
-    let base = user_root
-        .join("hive-backups")
+    let base = crate::user_install::backup::location::load_path(user_root)
+        .and_then(|location| location.prepare(user_root))
+        .map_err(UpdateError::Input)?
         .join(hive_core::workspace::local_today())
         .join("project-claims")
         .join(fingerprint)
