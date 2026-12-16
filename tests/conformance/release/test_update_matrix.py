@@ -90,6 +90,18 @@ class VersionPlan(unittest.TestCase):
         self.assertFalse(matrix.supports_channel("0.9.4"))
         self.assertTrue(matrix.supports_channel("0.9.5"))
 
+    def test_old_updater_refusing_its_own_crash_leftovers_needs_the_rescue(self):
+        # OV170-089: 0.10.1 (Windows), 0.13.1 and 0.16.1 (macOS) old updaters stopped on their own
+        # interrupted setup before downloading; only that case goes to the rescue.
+        self.assertIsNotNone(matrix.old_updater_refused_own_leftovers("crash-leftovers", 2, True))
+        self.assertIsNotNone(matrix.old_updater_refused_own_leftovers("crash-leftovers", 5, True))
+        # The candidate was installed: its failure is the new release's and still fails.
+        self.assertIsNone(matrix.old_updater_refused_own_leftovers("crash-leftovers", 5, False))
+        self.assertIsNone(matrix.old_updater_refused_own_leftovers("crash-leftovers", 0, True))
+        for state in matrix.STALE_STATES + (matrix.CLEAN,):
+            if state != "crash-leftovers":
+                self.assertIsNone(matrix.old_updater_refused_own_leftovers(state, 2, True))
+
     def test_local_registry_cannot_prove_old_release_binaries(self):
         self.assertFalse(matrix.provable("old-update", "verdaccio"))
         self.assertFalse(matrix.provable("agent-replay", "verdaccio"))
