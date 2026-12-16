@@ -701,12 +701,9 @@ fn finish_result<R: BufRead, W: Write>(
             InterfaceLanguage::En => if pending.is_empty() {"User settings and guidance updated and verified"} else {"User guidance updated and verified. Existing protection was preserved; optional questions remain."},
         }.into();
         if saved.backup.mode.is_none() {
-            // OV170-189: no terminal answered the one-time backup question; it waits.
+            // OV170-189: no terminal answered the one-time backup question; it waits. Only a
+            // flag, so the machine result stays within its 8 KiB budget.
             result.data.get_or_insert_with(|| json!({}))["backup_question_pending"] = json!(true);
-            result.message.push_str(match terminal.language {
-                InterfaceLanguage::Ko => " 백업 위치는 기본 위치를 유지하며, 다음 `hive setup --scope user` 또는 터미널 업데이트 때 한 번 질문합니다.",
-                InterfaceLanguage::En => " Backups stay in the default folder; the backup folder is asked once at the next `hive setup --scope user` or terminal update.",
-            });
         }
         rename_sub_function_settings(root, terminal.language, &mut result);
     }
