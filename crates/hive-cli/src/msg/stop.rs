@@ -5,6 +5,8 @@
 //! is created in its scope. Claimed work is never interrupted: it is shown `cancel-requested`
 //! and ends only by the host's official cancel receipt (`msg cancel-ack`) or by its lease
 //! (`dispatch-uncertain`). Hosts where Hive uses no official cancel path are shown `unsupported`.
+//! A Claude receipt names its official route (`desktop-stop-session`, `claude-stop`,
+//! `print-sigint`; OV170-191).
 //! Hive sends no keys, kills no process and never claims a forced cancel. Resuming needs an
 //! explicit `hive stop clear --confirm <stop-digest>`.
 use super::{
@@ -14,8 +16,8 @@ use super::{
 use crate::run::{parse_options, read_explicit_file, required, PinnedTarget};
 use crate::{emit_action_result, ActionResult};
 use hive_core::containment::{
-    self, host_cancel_support, CancelReceipt, CancelSupport, StopClear, StopRecord, StopScope,
-    CONTAINMENT_SCHEMA_VERSION, STOPS_ROOT,
+    self, host_cancel_routes, host_cancel_support, CancelReceipt, CancelSupport, StopClear,
+    StopRecord, StopScope, CONTAINMENT_SCHEMA_VERSION, STOPS_ROOT,
 };
 use hive_core::flow::{self, FlowMessageLink};
 use hive_core::mediation::{self, MessageEnvelope, MessageState};
@@ -37,7 +39,10 @@ USAGE:
 
 Without a scope the whole project stops. `stop clear` without --confirm only previews the
 digest to confirm. A host with no official cancel is shown `unsupported`; its claimed work
-stays cancel-requested until its lease ends, and any later result is quarantined.
+stays cancel-requested until its lease ends, and any later result is quarantined. A Claude
+receipt names the official cancel the host used in `route`: desktop-stop-session (the desktop
+app's stop_session tool), claude-stop (`claude stop <id>`) or print-sigint (SIGINT to the
+`claude -p` process the host started).
 ";
 
 /// `hive stop ...` process entry.
@@ -250,10 +255,11 @@ fn in_progress(context: &Context, stop: &StopRecord) -> Result<Vec<Value>, MsgEr
             "lease_until": loaded.claim.as_ref().and_then(|c| c.as_ref().ok()).map(|c| c.lease_until),
             "host_cancel": support.as_str(),
             "host_cancel_reason": reason,
+            "cancel_routes": host_cancel_routes(&provider),
             "interrupted_by_hive": false,
             "next": match support {
                 CancelSupport::Unsupported => "Hive cannot cancel this work; it stays cancel-requested until its lease ends, and any later result is quarantined",
-                CancelSupport::Unverified => "the host may cancel with its own official control, then record the receipt with `hive msg cancel-ack`",
+                CancelSupport::Unverified => "the host may cancel with its own official control (naming one of `cancel_routes` as the receipt's `route` when listed), then record the receipt with `hive msg cancel-ack`",
             },
         }));
     }
@@ -522,7 +528,7 @@ pub(super) fn cancel_ack(arguments: &[String]) -> Result<ActionResult, MsgError>
         "hive.msg-cancel-recorded",
         format!("host official cancel receipt recorded ({}; Hive interrupted nothing); any later result is quarantined", support.as_str()),
         json!({"message": view(&context, &loaded)?, "duplicate": false, "forced": false,
-            "host_cancel": support.as_str(), "interrupted_by_hive": false}),
+            "host_cancel": support.as_str(), "route": receipt.route, "interrupted_by_hive": false}),
     );
     result.changed_paths = changed;
     Ok(result)

@@ -3,7 +3,8 @@
 use super::*;
 use std::path::PathBuf;
 
-/// Athena reviews on Claude (no Hive cancel path); Hephaistos and Artemis stay on Codex.
+/// Athena reviews on Claude (official cancel routes, OV170-191); Hephaistos and Artemis stay on
+/// Codex. Antigravity is never automated, so no roster role here lacks a cancel path.
 const ROSTER: &str = "[sub_functions]\nathena = 'hive-independent-judge'\n\n[roles.hive-independent-judge]\nprovider = 'claude'\nmodel = 'claude-fable-5-2'\neffort = 'high'\n";
 
 struct Fixture {
@@ -332,15 +333,20 @@ fn containment_stop_creates_zero_new_envelopes_and_waits_for_host_receipts() {
             .unwrap()
             .clone()
     };
-    assert_eq!(support(&claude_work)["host_cancel"], "unsupported");
+    assert_eq!(support(&claude_work)["host_cancel"], "unverified");
     assert_eq!(support(&claude_work)["state"], "cancel-requested");
+    assert_eq!(
+        support(&claude_work)["cancel_routes"],
+        json!(["desktop-stop-session", "claude-stop", "print-sigint"])
+    );
     assert_eq!(support(&codex_work)["host_cancel"], "unverified");
-    assert_eq!(view["unsupported_cancel"], 1);
-    assert!(stopped["message"].as_str().unwrap().contains("unsupported"));
-    // Human output says "unsupported" plainly and claims no forced cancel.
+    assert_eq!(support(&codex_work)["cancel_routes"], json!([]));
+    assert_eq!(view["unsupported_cancel"], 0);
+    // Human output names the host receipt and claims no forced cancel.
     let human =
         crate::human_output::render(&stopped, crate::user_setup::InterfaceLanguage::Ko, "stop");
-    assert!(human.contains("Hive 취소 경로 없음"), "{human}");
+    assert!(human.contains("호스트 확인증 필요"), "{human}");
+    assert!(!human.contains("Hive 취소 경로 없음"), "{human}");
     assert!(human.contains("강제 취소 없음"), "{human}");
     let again = f.stop(&["--now", "1011"]);
     assert_eq!(again["code"], "hive.stop-already-active");
@@ -394,7 +400,7 @@ fn containment_stop_creates_zero_new_envelopes_and_waits_for_host_receipts() {
     );
     assert_eq!(f.envelopes(), before, "zero new envelopes after the stop");
 
-    // Unsupported host: no cancel can be recorded; nothing claims a forced cancel.
+    // A Claude receipt without its official route is refused; nothing claims a forced cancel.
     let receipt_for = |id: &str, host: &str| {
         let message = f.run(&["status", "--id", id, "--now", "1015"]);
         let message = &message["data"]["message"];
@@ -412,7 +418,7 @@ fn containment_stop_creates_zero_new_envelopes_and_waits_for_host_receipts() {
     };
     let claude_receipt = receipt_for(&claude_work, "claude");
     let claude_token = super::test_claim_token(&f.target, &claude_work);
-    let unsupported = f.run(&[
+    let unrouted = f.run(&[
         "cancel-ack",
         "--id",
         &claude_work,
@@ -423,10 +429,11 @@ fn containment_stop_creates_zero_new_envelopes_and_waits_for_host_receipts() {
         "--now",
         "1015",
     ]);
-    assert_eq!(
-        unsupported["code"], "hive.msg-cancel-unsupported",
-        "{unsupported}"
-    );
+    assert_eq!(unrouted["code"], "hive.msg-cancel-refused", "{unrouted}");
+    assert!(unrouted["message"]
+        .as_str()
+        .unwrap()
+        .contains("desktop-stop-session"));
     assert!(!f
         .target
         .join(hive_core::containment::cancel_receipt_path(&claude_work))
@@ -497,7 +504,7 @@ fn containment_stop_creates_zero_new_envelopes_and_waits_for_host_receipts() {
     let status = f.run(&["status", "--id", &codex_work, "--now", "1018"]);
     assert_eq!(status["data"]["message"]["state"], "cancelled");
     assert!(status["data"]["message"]["result"].is_null());
-    // Without a receipt the unsupported work ends by its lease, never as "cancelled".
+    // Without a receipt the work ends by its lease, never as "cancelled".
     let ended = f.run(&["status", "--id", &claude_work, "--now", "1100"]);
     assert_eq!(ended["data"]["message"]["state"], "dispatch-uncertain");
 
@@ -521,6 +528,103 @@ fn containment_stop_creates_zero_new_envelopes_and_waits_for_host_receipts() {
     assert_eq!(resumed["code"], "hive.msg-queued", "{resumed}");
     let status = f.stop(&["status", "--now", "1103"]);
     assert_eq!(status["data"]["stopped"], false);
+}
+
+/// OV170-191: each Claude official cancel route records the cancel; an unknown route, a route
+/// on a Codex receipt, a forced stop and a key-sending "route" are refused.
+#[test]
+fn claude_cancel_receipts_record_each_official_route() {
+    let f = fixture();
+    let routes = ["desktop-stop-session", "claude-stop", "print-sigint"];
+    let works: Vec<String> = (0..routes.len())
+        .map(|index| f.sent_id("judge", "athena", &format!("task-{}", index + 1)))
+        .collect();
+    let codex_work = f.sent_id("research", "artemis", "task-7");
+    for id in &works {
+        assert_eq!(
+            f.claim(id, "athena", &["--lease", "60"])["code"],
+            "hive.msg-claimed"
+        );
+    }
+    assert_eq!(
+        f.claim(&codex_work, "artemis", &["--lease", "60"])["code"],
+        "hive.msg-claimed"
+    );
+    let stopped = f.stop(&["--now", "1010"]);
+    assert_eq!(stopped["code"], "hive.stop-requested", "{stopped}");
+    assert_eq!(stopped["data"]["stop"]["keystrokes_sent"], 0);
+    assert_eq!(stopped["data"]["stop"]["workers_interrupted"], 0);
+    let receipt = |id: &str, host: &str, route: Option<&str>, forced: bool| {
+        let message = f.run(&["status", "--id", id, "--now", "1015"]);
+        let message = &message["data"]["message"];
+        let mut value = json!({"schema_version": 1, "message_id": id,
+            "envelope_digest": message["envelope_digest"],
+            "claim_digest": message["claim_digest"],
+            "stop_id": message["stopped_by"], "host": host,
+            "method": "host-official-cancel", "cancelled_at": 1015, "forced": forced,
+            "trust": "untrusted-data"});
+        if let Some(route) = route {
+            value["route"] = json!(route);
+        }
+        f.file(
+            &format!("{id}-{}.json", route.unwrap_or("none")),
+            &value.to_string(),
+        )
+    };
+    let ack = |id: &str, file: &str| {
+        let token = super::test_claim_token(&f.target, id);
+        f.run(&[
+            "cancel-ack",
+            "--id",
+            id,
+            "--claim",
+            &token,
+            "--receipt",
+            file,
+            "--now",
+            "1016",
+        ])
+    };
+    let recorded = |id: &str| {
+        f.target
+            .join(hive_core::containment::cancel_receipt_path(id))
+            .exists()
+    };
+    for bad in [
+        receipt(&works[0], "claude", Some("send-escape-key"), false),
+        receipt(&works[0], "claude", Some("desktop-stop-session"), true),
+        receipt(&works[0], "codex", Some("desktop-stop-session"), false),
+    ] {
+        let refused = ack(&works[0], &bad);
+        assert_eq!(refused["code"], "hive.msg-cancel-refused", "{refused}");
+        assert!(!recorded(&works[0]));
+    }
+    let codex_routed = ack(
+        &codex_work,
+        &receipt(&codex_work, "codex", Some("print-sigint"), false),
+    );
+    assert_eq!(
+        codex_routed["code"], "hive.msg-cancel-refused",
+        "{codex_routed}"
+    );
+    assert!(!recorded(&codex_work));
+    for (id, route) in works.iter().zip(routes) {
+        let cancelled = ack(id, &receipt(id, "claude", Some(route), false));
+        assert_eq!(cancelled["code"], "hive.msg-cancel-recorded", "{cancelled}");
+        assert_eq!(cancelled["data"]["route"], route);
+        assert_eq!(cancelled["data"]["forced"], false);
+        assert_eq!(cancelled["data"]["interrupted_by_hive"], false);
+        assert_eq!(cancelled["data"]["message"]["state"], "cancelled");
+        let stored: Value = serde_json::from_slice(
+            &std::fs::read(
+                f.target
+                    .join(hive_core::containment::cancel_receipt_path(id)),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(stored["route"], route);
+    }
 }
 
 #[test]
