@@ -608,6 +608,9 @@ pub(crate) struct RecoveryReport {
     pub(crate) ordinary_usage_allowed: Option<bool>,
     /// Codex `rateLimitReachedType` of the selected limit, verbatim.
     pub(crate) rate_limit_reached_type: Option<String>,
+    /// Codex `spendControlReached` of the selected limit: `true` is a stop signal (OV170-176).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) spend_control_reached: bool,
     /// Windows the provider blocks; their remaining quota is reported as 0.
     pub(crate) blocked_windows: Vec<&'static str>,
     /// Set when the signals disagree with each other or with the percentages.
