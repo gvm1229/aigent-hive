@@ -6,9 +6,9 @@ path in every delegation brief.
 
 ## Planning
 
-- Run at most three parallel worker sessions on non-overlapping files (each with its own worktree
-  and branch from `develop`); never run parallel PRs that edit the same plan, fact or current-state
-  files.
+- Run parallel worker sessions only on non-overlapping files (each with its own worktree and
+  branch from `develop`; no count limit during 0.17.0); never run parallel PRs that edit the same
+  plan, fact or current-state files.
 - Keep one merge queue (merge one PR at a time onto `develop`). Rebase or update, and run CI on,
   only the PR at its head; leave later PRs stale until their turn.
 - Worker feature PRs leave shared `docs/plans/`, fact fingerprints and `docs/state/CURRENT.md` alone;
