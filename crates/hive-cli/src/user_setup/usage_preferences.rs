@@ -23,6 +23,9 @@ pub(crate) struct UsageGuardPreferences {
     /// Per-tool 5-hour and weekly floors (OV170-053 fix 3). A tool without an entry reads its
     /// floors from `host_windows` or the single legacy threshold.
     pub(crate) tools: BTreeMap<SelectedHost, ToolUsageLimits>,
+    /// Ceiling of automatic slots when the only measurement is an agent relay (OV170-175,
+    /// 1–2). `None` uses the default of 2.
+    pub(crate) relayed_max_slots: Option<u8>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -53,6 +56,8 @@ struct WirePreferences {
     preflight: Option<PreflightPreferences>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     midway: Option<MidwayPreferences>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    relayed_max_slots: Option<u8>,
 }
 
 impl<'de> Deserialize<'de> for UsageGuardPreferences {
@@ -84,6 +89,11 @@ impl<'de> Deserialize<'de> for UsageGuardPreferences {
                 ));
             }
         };
+        if let Some(slots) = wire.relayed_max_slots {
+            hive_core::usage_guard::relay::validate_relayed_max_slots(slots).map_err(|_| {
+                serde::de::Error::custom("usage_guard.relayed_max_slots must be 1 or 2")
+            })?;
+        }
         let popup_enabled = wire
             .popup_enabled
             .or_else(|| policy.is_some().then_some(false));
@@ -98,6 +108,7 @@ impl<'de> Deserialize<'de> for UsageGuardPreferences {
             project_overrides: wire.project_overrides,
             host_windows: wire.host_windows,
             tools: wire.tools,
+            relayed_max_slots: wire.relayed_max_slots,
         })
     }
 }
@@ -124,6 +135,7 @@ impl Serialize for UsageGuardPreferences {
             warnings_enabled: self.policy.as_ref().map(|policy| policy.warnings_enabled),
             preflight: self.policy.as_ref().map(|policy| policy.preflight.clone()),
             midway: self.policy.as_ref().map(|policy| policy.midway.clone()),
+            relayed_max_slots: self.relayed_max_slots,
         }
         .serialize(serializer)
     }

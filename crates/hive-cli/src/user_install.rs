@@ -11451,6 +11451,7 @@ mod tests {
                 project_overrides: BTreeMap::new(),
                 host_windows: BTreeMap::new(),
                 tools: BTreeMap::new(),
+                relayed_max_slots: None,
             },
             preference_decisions: BTreeMap::new(),
         }

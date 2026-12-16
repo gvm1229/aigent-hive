@@ -65,6 +65,8 @@ EXPECTED_ACTIONS = {
     "ControlUsageSession",
     "ManageUsageMonitor",
     "CaptureUsage",
+    "RelayUsage",
+    "CheckUsageRelay",
     "InstallUsageFallback",
     "AnswerSimpleQuestion",
     "RefinePrompt",

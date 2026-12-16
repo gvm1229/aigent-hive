@@ -1279,6 +1279,47 @@ class ShippingUsageControlConformance(Phase1CliTestCase):
         self.assertNotEqual(process.returncode, 0)
         self.assertEqual(capture_path.read_bytes(), before)
 
+    def test_desktop_get_usage_relay_is_strict_session_bound_and_gates_slots(self) -> None:
+        # OV170-175: the desktop get_usage answer reaches Hive only through an agent relay.
+        config = self.consumer / ".hive/config/harness.toml"
+        config.write_text(
+            config.read_text(encoding="utf-8").replace(
+                'primary_host = "codex"', 'primary_host = "claude"'
+            ),
+            encoding="utf-8",
+        )
+        reset = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() + 3600))
+        answer = {"plan": {"status": "ok", "plan": "Max", "windows": [
+            {"label": "5-hour limit", "percentUsed": 30, "resetsAt": reset, "resetsIn": "1h"},
+            {"label": "Weekly \u00b7 all models", "percentUsed": 37, "resetsAt": reset,
+             "resetsIn": "1h"},
+        ], "extraUsage": {"enabled": False, "currency": "USD"}}}
+        binding = ("--target", str(self.consumer), "--session-id", "desktop-session",
+            "--process-id", "77")
+        relay = ("usage", "relay", "--host", "claude", "--source", "ccd.get_usage")
+        process, result = self.invoke("usage", "relay", "status", *binding)
+        self.assert_result(process, result, action="CheckUsageRelay", exit_code=3,
+            status="blocked", code="hive.usage-relay-required")
+        process, result = self.invoke(*relay, *binding, "--stdin-json",
+            stdin=json.dumps({"five_hour": 30, "weekly": 37}))
+        self.assert_result(process, result, action="RelayUsage", exit_code=4,
+            status="unsupported", code="hive.usage-relay-schema-unknown")
+        process, result = self.invoke(*relay, *binding, "--stdin-json", stdin=json.dumps(answer))
+        self.assert_result(process, result, action="RelayUsage", exit_code=0,
+            status="success", code="hive.usage-relay-recorded")
+        self.assertEqual(result["data"]["trust"], "agent-relayed")
+        persisted = (self.consumer / result["changed_paths"][0]).read_text(encoding="utf-8")
+        for absent in ["Max", "USD", "desktop-session", "resetsIn"]:
+            self.assertNotIn(absent, persisted)
+        process, result = self.invoke("usage", "relay", "status", *binding)
+        self.assert_result(process, result, action="CheckUsageRelay", exit_code=0,
+            status="success", code="hive.usage-relay-current")
+        self.assertEqual(result["data"]["max_slots"], 2)
+        foreign = (*binding[:-1], "78")
+        process, result = self.invoke(*relay, *foreign, "--stdin-json", stdin=json.dumps(answer))
+        self.assert_result(process, result, action="RelayUsage", exit_code=3,
+            status="blocked", code="hive.usage-relay-session-mismatch")
+
     def test_antigravity_native_unsupported_never_uses_codexbar(self) -> None:
         # Google's Antigravity terms prohibit third-party tools such as CodexBar from
         # accessing Antigravity, so only its own statusLine callback counts.
