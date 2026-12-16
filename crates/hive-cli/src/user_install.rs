@@ -1584,7 +1584,65 @@ fn execute_command(
         }
         return result;
     }
+    if command.mode == UserMode::Validate {
+        if let Some(result) = validate_around_pending_hosts(operation, command, runner) {
+            return result;
+        }
+    }
     finish_command(operation, command, runner)
+}
+
+/// OV170-117: a host an update skipped (its program missing, or it held its own files open) has
+/// its refresh pending, and for Antigravity its older Hive copy is set aside until the host is
+/// usable again. Checking that host would name the set-aside files as missing. Like
+/// `hive setup --validate`, report it pending and unverified and check the other hosts: an older
+/// updater accepts the update only when this check succeeds.
+fn validate_around_pending_hosts(
+    operation: UserOperation,
+    command: &UserCommandArguments,
+    runner: &impl CommandRunner,
+) -> Option<ActionResult> {
+    let skipped = pending_host::pending(&command.user_root)
+        .into_iter()
+        .filter(|(pending, _)| command.hosts.iter().any(|host| host.as_str() == pending.as_str()))
+        .collect::<Vec<_>>();
+    if skipped.is_empty() {
+        return None;
+    }
+    let rest = command
+        .hosts
+        .iter()
+        .copied()
+        .filter(|host| !skipped.iter().any(|(pending, _)| pending.as_str() == host.as_str()))
+        .collect::<Vec<_>>();
+    let mut result = if rest.is_empty() {
+        ActionResult {
+            schema_version: 1,
+            action: action_name(operation, command.mode),
+            status: "success",
+            exit_code: 0,
+            code: multi_host_success_code(operation, command.mode),
+            message: "user installation checked".to_owned(),
+            changed_paths: Vec::new(),
+            evidence: Vec::new(),
+            next_action: None,
+            data: Some(json!({"hosts": [], "scope": "user", "results": []})),
+        }
+    } else {
+        finish_command(
+            operation,
+            &UserCommandArguments {
+                hosts: rest,
+                mode: command.mode,
+                user_root: command.user_root.clone(),
+            },
+            runner,
+        )
+    };
+    if result.exit_code == 0 {
+        crate::user_setup::mark_unverified_hosts(&mut result, &skipped);
+    }
+    Some(result)
 }
 
 /// OV170-103: an older Hive updater (a proven or an unproved Hive parent) shows little or none
@@ -9903,6 +9961,60 @@ mod tests {
         assert_eq!(
             result.data.expect("aggregate data")["preflight_completed"],
             json!(true)
+        );
+    }
+
+    #[test]
+    fn validation_reports_a_host_with_a_pending_refresh_unverified_not_failed() {
+        // OV170-117: an older updater runs `--validate` after the update skipped a host whose
+        // program was gone; Hive set its older plugin copy aside, so a check would fail.
+        let temporary = tempdir().expect("tempdir");
+        write_operational_setup(temporary.path(), &["codex", "claude"]);
+        let user_root = temporary.path().canonicalize().expect("canonical root");
+        let runner = StatefulHostRunner::new(temporary.path(), HostSabotage::None);
+        let install = UserCommandArguments {
+            hosts: vec![UserHost::Codex, UserHost::Claude],
+            mode: UserMode::Apply,
+            user_root: user_root.clone(),
+        };
+        let installed = execute_command(UserOperation::Install, &install, &runner);
+        assert_eq!(installed.status, "success", "{}", installed.message);
+        pending_host::park(
+            &user_root,
+            crate::user_setup::SelectedHost::Claude,
+            "claude executable is unavailable",
+            "reinstall claude",
+        )
+        .expect("pending marker");
+        let plugin = temporary.path().join(".hive/marketplaces/claude/plugins/aigent-hive");
+        fs::rename(&plugin, temporary.path().join("set-aside")).expect("set the copy aside");
+
+        for hosts in [vec![UserHost::Claude], vec![UserHost::Codex, UserHost::Claude]] {
+            let validate = UserCommandArguments {
+                hosts,
+                mode: UserMode::Validate,
+                user_root: user_root.clone(),
+            };
+            let result = execute_command(UserOperation::Update, &validate, &runner);
+            assert_eq!(result.action, "ValidateHiveUser");
+            assert_eq!(result.status, "success", "{}", result.message);
+            assert_eq!(
+                result.data.expect("data")["unverified_hosts"],
+                json!(["claude"])
+            );
+        }
+
+        let codex_broken = temporary.path().join(".hive/install/codex.json");
+        fs::remove_file(&codex_broken).expect("break codex");
+        let both = UserCommandArguments {
+            hosts: vec![UserHost::Codex, UserHost::Claude],
+            mode: UserMode::Validate,
+            user_root,
+        };
+        assert_ne!(
+            execute_command(UserOperation::Update, &both, &runner).status,
+            "success",
+            "the other hosts are still checked"
         );
     }
 
