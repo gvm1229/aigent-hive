@@ -54,6 +54,17 @@ impl LegacyBudget {
             .then_some(now + Duration::from_secs(90))
     }
 
+    /// The same time budget without the parent watch's connection flag. A Windows parent
+    /// check closes its helper session, which marks the shared flag disconnected, before an
+    /// unproved Hive parent finishes without any watch (OV170-113).
+    #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
+    fn unwatched(&self) -> Self {
+        Self {
+            started: self.started,
+            connected: Arc::new(AtomicBool::new(true)),
+        }
+    }
+
     pub(crate) fn is_connected(&self) -> bool {
         self.connected.load(Ordering::Acquire)
     }
@@ -131,7 +142,8 @@ fn unproved(
     budget: &LegacyBudget,
 ) -> Bridge {
     Bridge {
-        result: (failure == Unproved::HiveParent).then(|| self_finish(user_root, hosts, budget)),
+        result: (failure == Unproved::HiveParent)
+            .then(|| self_finish(user_root, hosts, &budget.unwatched())),
         parent_check: Some(failure.label()),
     }
 }
@@ -298,6 +310,22 @@ mod tests {
             assert_eq!(bridge.parent_check, Some(label));
         }
         assert_eq!(Unproved::HiveParent.label(), "hive-parent-unproved");
+    }
+
+    /// OV170-113: the closed Windows helper session must not turn an unproved Hive parent's
+    /// completion into `hive.update-input-pending` before it starts.
+    #[test]
+    fn an_unwatched_budget_keeps_the_deadline_without_the_closed_session() {
+        let budget = LegacyBudget {
+            started: Instant::now().checked_sub(Duration::from_secs(60)).unwrap(),
+            connected: Arc::new(AtomicBool::new(true)),
+        };
+        budget.disconnect();
+        let unwatched = budget.unwatched();
+        assert!(!budget.is_connected());
+        assert!(unwatched.is_connected());
+        assert_eq!(unwatched.overall_deadline(), budget.overall_deadline());
+        assert!(unwatched.apply_deadline().is_some());
     }
 
     #[test]
