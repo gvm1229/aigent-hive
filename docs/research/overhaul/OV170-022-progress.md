@@ -50,9 +50,25 @@
 
 - 결정(구현 세션, 남은 결정 대기 항목 처리): 레지스트리 라이브러리(`winreg`) 같은 새 의존성 없이, 설정에 판별 값이 없으면 지침을 쓸 때 운영체제의 읽기 전용 명령을 실행해 같은 값 조회. Windows `reg query HKCU\...\UrlAssociations\https\UserChoice /v ProgId`, macOS `defaults read com.apple.LaunchServices/com.apple.launchservices.secure LSHandlers`의 `https` 처리기, Linux `xdg-settings get default-web-browser`. 바꾸는 것 없음, 실패하면 지금처럼 Chrome
 - 적용 범위: `user-setup` Skill이 기록한 `browser.detected_default`가 있으면 그 값이 우선. 없을 때(터미널 설정, `hive update`, 설치)만 운영체제 조회
-- 시험: `reg query`·`defaults read` 출력 해석 단위 시험(시험 중에는 실제 기계를 조회하지 않음), 기존 지침 문구 시험 그대로 통과
+- 시험: `reg query`·`defaults read` 출력 해석 단위 시험(시험 중 실제 기계 조회 없음), 기존 지침 문구 시험 그대로 통과
 - 실측(Windows 11 이 PC, 2026-12-07): 실제 `reg query` 출력이 `ProgId    REG_SZ    WhaleHTM`으로 해석 형식과 일치. 판별 값을 지운 설정으로 임시 사용자 루트에 설치하니 Claude 전역 지침이 "항상 Whale에서 열기"와 Whale 안내 한 줄을 씀(이전에는 Chrome)
 - 미확인: macOS·Linux 실제 기계 조회(해석 시험만), 새 세션에서 실제 미리 보기 요청을 Whale로 여는지는 최종 시험판 뒤 이 PC 확인 묶음에서
 - 검토 194 반영: 해석 함수는 해당 운영체제와 시험 빌드에서만 컴파일(다른 운영체제의 안 쓰는 함수 오류 해결). 조회 명령은 3초 시간 제한(넘으면 명령 종료, Chrome으로 대체), 한 실행에서 한 번만 조회. `HIVE_BROWSER_DETECT=off`로 조회를 끄며 CI 전체에 이 값을 설정해 실행 기계의 기본 브라우저에 시험이 기대지 않게 함
 - 판별 값은 설정에 저장하지 않음(의도): 사용자가 기본 브라우저를 바꾸면 다음 갱신 때 지침 문구도 바뀜
 - 나중 보강: 최신 Windows 일부 판의 `UserChoiceLatest` 키(이 PC는 `UserChoice`로 `WhaleHTM` 확인)
+
+## 남은 Agent 몫 마무리(2026-12-17, local)
+
+- 실행 파일 위치: 기본 브라우저 판별 값으로 프로그램 위치를 읽기 전용으로 조회. Windows `reg query HKCR\<ProgId>\shell\open\command /ve`(값 이름이 `(Default)`·`(기본값)`처럼 언어마다 달라 첫 문자열 값 사용), macOS `mdfind`로 번들 ID 검색, Linux 데스크톱 파일의 `Exec=` 줄. 판별 값이 영문·숫자·`.`·`-`·`_`만일 때만 조회, 3초 제한과 `HIVE_BROWSER_DETECT=off`는 기존 조회와 동일
+- 기록 위치: `hive setup --scope user --section tools` 결과의 `browser` 항목(`preview_browser`, `detected_default`, `detected_from`(`setup`·`os`·`none`), `executable`, `reuse_active_tab`). 개인 경로라 호스트 지침과 설정 파일에는 쓰지 않음(의도)
+- Codex 한계 표시: 사용자 루트에 `.codex`가 있으면 같은 결과에 `codex.enforced: false`와 한계 문장(새 탭만 막는 도구별 스위치 없음, Hive의 Codex 설정 변경 없음, 지침 겹만 적용). 기능 스위치(`features.browser_use` 등)는 어느 브라우저를 끄는지 실행 확인 전이라 미사용
+- 시험: 해석 단위 시험(영문·한국어 `reg` 출력, 따옴표 없는 경로, 데스크톱 파일 절 구분, 판별 값 검사)과 결과 항목 시험(설정 값·운영체제 조회·판별 실패·앱 내장, Codex 표시). 시험 중 실제 기계 조회 없음
+
+## 사람 확인 대기(owner: 이 PC 사용자)
+
+1. Claude 강제 겹 실제 적용(선택, 사용자 승인 필요): `~/.claude/settings.json`을 바꾸므로 먼저 `F:\hive-backups`에 사본을 만든 뒤 진행
+   - `Copy-Item "$HOME\.claude\settings.json" "F:\hive-backups\claude-settings-$(Get-Date -Format yyyyMMdd-HHmmss).json"`
+   - `hive setup --scope user --section tools --claude-browser-deny preview --output json`에서 추가 항목(Whale 기본이면 `mcp__Claude_Browser__*`와 `mcp__claude-in-chrome__tabs_create_mcp`)과 `digest` 확인
+   - 승인하면 `hive setup --scope user --section tools --claude-browser-deny apply --confirm <digest> --output json`. 되돌리기는 `... revert` 미리 보기 뒤 `... revert --confirm <digest>`
+2. 최종 시험판 설치 뒤 새 세션 확인: Claude Code와 Codex 새 세션에서 "localhost 미리 보기 열어 줘" 요청 → Whale에서 열리고 새 탭 대신 보고 있는 탭을 쓰는지 기록. Codex는 지침 겹만이라 어기면 한계로 기록
+3. `hive setup --scope user --section tools --output json` 결과의 `browser.executable`이 Whale 설치 위치로 나오는지 확인. 2026-12-17 이 PC의 실제 `reg query HKCR\WhaleHTM\shell\open\command /ve` 출력은 `(Default)    REG_SZ    "C:\Program Files\Naver\Naver Whale\Application\whale.exe" --single-argument %1`로 해석 시험 형식과 일치, `hive` 명령을 거친 결과는 미확인
