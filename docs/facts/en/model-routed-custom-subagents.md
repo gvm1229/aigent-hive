@@ -9,7 +9,7 @@ summary: "Hive custom-agent activation requires exact runtime attestation indepe
 tags: [antigravity, claude, codex, model-routing, subagent, v0-10, v0-9]
 aliases: ["Sol Advisor parity", "Task-appropriate model routing"]
 sources:
-  - "repo:crates/hive-cli/src/custom_agent_cli.rs#sha256:e0aa1855ab2b2f2b864b494e623cac82aec2892bae4cb58a2e90b62a95e43962"
+  - "repo:crates/hive-cli/src/custom_agent_cli.rs#sha256:5057e11b12e6d8cf7237be446b4da7c52fc92842c96de5202e5ef7c797f9e6b4"
   - "repo:crates/hive-cli/src/user_setup.rs#sha256:3be5cb1bae0de967fc773cc675b4a16b637f7bbbc5a34521471b76ae1577ee78"
   - "repo:crates/hive-core/src/native_workflow.rs#sha256:246f845d21fe73c070abdfa4ffa78d28e829d84b3da498dcc1530355a54a0900"
   - "repo:docs/archive/plans/foundations/model-routed-custom-subagents.md#sha256:9fe4b79c4f4e0be1706600e06b74ab93ee8bbce01e767a38790bbf8bdd21b251"

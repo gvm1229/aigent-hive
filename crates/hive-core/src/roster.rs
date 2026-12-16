@@ -671,6 +671,56 @@ mod tests {
             Some("low")
         );
     }
+    /// Host spawn ID that `harness/roles/model-tiers.toml` gives a role: the tier model of
+    /// `[roles]`, through the host's `id_template` when it has one. Read at test time only; the
+    /// table is never embedded in the executable.
+    fn table_role_model(provider: &str, role: &str) -> (String, String) {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../harness/roles/model-tiers.toml");
+        let table: toml::Value = toml::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        let spec = &table["roles"][role];
+        let tier = spec["tier"].as_integer().unwrap();
+        let effort = spec["effort"].as_str().unwrap().to_owned();
+        let host = &table["hosts"][provider];
+        let model = host["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["tier"].as_integer() == Some(tier))
+            .unwrap()["model"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let id = host
+            .get("id_template")
+            .and_then(toml::Value::as_str)
+            .map_or(model.clone(), |template| {
+                template
+                    .replace("{model}", &model)
+                    .replace("{effort}", &effort)
+            });
+        (id, effort)
+    }
+    #[test]
+    fn roster_defaults_match_model_table_roles() {
+        let roster = Roster::defaults().unwrap();
+        for provider in ["codex", "claude", "antigravity"] {
+            for role in ["orchestrator", "worker", "advisor"] {
+                let (model, effort) = table_role_model(provider, role);
+                let entry = &roster.providers[provider].roles[role];
+                assert_eq!(
+                    entry.model.as_deref(),
+                    Some(model.as_str()),
+                    "{provider}.{role}"
+                );
+                assert_eq!(
+                    entry.effort.as_deref(),
+                    Some(effort.as_str()),
+                    "{provider}.{role}"
+                );
+            }
+        }
+    }
     #[test]
     fn roster_provider_defaults_do_not_cross_providers() {
         let mut roster = Roster::defaults().unwrap();
@@ -682,11 +732,11 @@ mod tests {
                 .1
                 .model
                 .as_deref(),
-            Some("claude-sonnet-5-5")
+            Some(table_role_model("claude", "worker").0.as_str())
         );
         assert_eq!(
             roster.resolve("advisor").unwrap().1.model.as_deref(),
-            Some("claude-opus-5-5")
+            Some(table_role_model("claude", "advisor").0.as_str())
         );
         roster.workspace.provider = Some("gemini".into());
         assert_eq!(
@@ -700,35 +750,27 @@ mod tests {
             crate::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL
         );
         // Embedded Antigravity/Gemini reference table is present for interactive hosts while automated routing stays refused.
-        assert_eq!(
-            roster.providers["antigravity"].roles["orchestrator"]
-                .model
-                .as_deref(),
-            Some("gemini-4-neon-high")
-        );
-        assert_eq!(
-            roster.providers["antigravity"].roles["worker"]
-                .model
-                .as_deref(),
-            Some("gemini-4-neon-medium")
-        );
-        assert_eq!(
-            roster.providers["antigravity"].roles["advisor"]
-                .model
-                .as_deref(),
-            Some("gemini-4-neon-high")
-        );
+        for role in ["orchestrator", "worker", "advisor"] {
+            assert_eq!(
+                roster.providers["antigravity"].roles[role].model.as_deref(),
+                Some(table_role_model("antigravity", role).0.as_str())
+            );
+        }
         roster.workspace.provider = Some("codex".into());
+        let (minerva, _, _) = roster.resolve_named("Minerva").unwrap();
         assert_eq!(
             roster.resolve("Minerva").unwrap().1.model.as_deref(),
-            Some("gpt-6.1-terra")
+            Some(table_role_model("codex", minerva).0.as_str())
         );
         let (name, provider, role) = roster
             .resolve_named_for("hive-routine-implementer", "claude")
             .unwrap();
         assert_eq!(name, "worker");
         assert_eq!(provider, "claude");
-        assert_eq!(role.model.as_deref(), Some("claude-sonnet-5-5"));
+        assert_eq!(
+            role.model.as_deref(),
+            Some(table_role_model("claude", "worker").0.as_str())
+        );
     }
     #[test]
     fn roster_rejects_unknown_keys_and_references() {
