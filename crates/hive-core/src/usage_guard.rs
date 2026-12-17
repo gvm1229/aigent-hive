@@ -894,11 +894,10 @@ fn validate_monotonicity(
         });
     }
     if !current.reset_time_known() || !previous.reset_time_known() {
-        // Reset times cannot be compared. A rise is accepted only with an official recovery
-        // signal, which then decides recovery (OV170-177).
-        if !official_recovery_signal(current, previous)
-            && current.remaining_percent > previous.remaining_percent
-        {
+        // Reset times cannot be compared. A rise is accepted only as an official recovery
+        // (previous `blocked`, current `allowed`); any other signal pair does not vouch for it
+        // (OV170-177).
+        if !recovered(current, previous) && current.remaining_percent > previous.remaining_percent {
             return Some(UsageUnknownReason::SameResetRemainingIncrease {
                 window: current.quota_window,
                 previous_percent: previous.remaining_percent,
@@ -1688,6 +1687,38 @@ mod tests {
             ),
             UsageDecision::Block(_)
         ));
+
+        // A signal that is not blocked -> allowed does not vouch for a rise.
+        for (before, after) in [
+            (Some(RecoverySignal::Allowed), None),
+            (Some(RecoverySignal::Blocked), None),
+            (Some(RecoverySignal::Allowed), Some(RecoverySignal::Allowed)),
+            (Some(RecoverySignal::Blocked), Some(RecoverySignal::Blocked)),
+            (None, Some(RecoverySignal::Allowed)),
+            (Some(RecoverySignal::Unknown), Some(RecoverySignal::Allowed)),
+        ] {
+            let mut earlier = low.clone();
+            earlier.remaining_percent = 20.0;
+            earlier.recovery_signal = before;
+            let mut later = rise.clone();
+            later.remaining_percent = 80.0;
+            later.recovery_signal = after;
+            assert!(detect_usage_reset(
+                std::slice::from_ref(&later),
+                std::slice::from_ref(&earlier)
+            )
+            .is_none());
+            assert_unknown(
+                std::slice::from_ref(&later),
+                std::slice::from_ref(&earlier),
+                |reason| {
+                    matches!(
+                        reason,
+                        UsageUnknownReason::SameResetRemainingIncrease { .. }
+                    )
+                },
+            );
+        }
 
         // The official signal decides: blocked -> allowed recovers and is accepted.
         low.recovery_signal = Some(RecoverySignal::Blocked);
