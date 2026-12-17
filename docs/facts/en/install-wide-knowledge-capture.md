@@ -18,7 +18,7 @@ sources:
   - "repo:docs/archive/plans/releases/0.9.0/v0.9.0-knowledge-autocapture-regression.md#sha256:44fcfa9e2c19c626eb8a7885afcaeb6405b454748e62349c1459958d4180236c"
   - "repo:harness/skills/knowledge-capture/SKILL.md#sha256:b8e40468709401600eeb39a9079dbaaf57a5ca272bf70583095ebd161c185d7a"
   - "repo:harness/skills/knowledge-recall/SKILL.md#sha256:be7505d79a188d1053531d5220223c817969b9bb725d8bd2af6b5b041465947b"
-  - "repo:harness/skills/usage-guard/references/control.md#sha256:48887854361dbe6f34014b497493c8922f21fa7202faf6599af1df615cd6739d"
+  - "repo:harness/skills/usage-guard/references/control.md#sha256:ad405626b3d65b99300993c6b19d8326699b52680d31d76ad2d59c5ec451d8f2"
 links: [global-knowledge-rag, knowledge-storage, shared-index]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
 status: active

@@ -16,7 +16,7 @@ sources:
   - "repo:crates/hive-cli/src/user_setup.rs#sha256:743a09a43b035d0e7e6ede603210a8f2b4c1e5be366b0ebeca812abe5e984512"
   - "repo:crates/hive-render/src/lib.rs#sha256:22ae732d6e076d7e43bd43a3bb6c6baf81e0bc2ae2137b0336e41d8e625d5213"
   - "repo:harness/directives/00-project-harness.md#sha256:2f12882c87ce25d5e3cc7f6c687d9945a6b867fa47629cf11a6432b4b620a5d4"
-  - "repo:harness/skills/usage-guard/references/control.md#sha256:48887854361dbe6f34014b497493c8922f21fa7202faf6599af1df615cd6739d"
+  - "repo:harness/skills/usage-guard/references/control.md#sha256:ad405626b3d65b99300993c6b19d8326699b52680d31d76ad2d59c5ec451d8f2"
   - "repo:harness/template/AGENTS.md.jinja#sha256:fe7f06cc88b566a9ab1ef2919d8ca43830aa963a98208c084c56b5c12f26c864"
   - "repo:tests/conformance/contracts/test_static_contracts.py#sha256:85bdc964038bbc2c313ab5fa64904789822071f06ff629c0dc9b4938cc6344ea"
 links: [automated-user-handoff, source-development, steering-preservation]
