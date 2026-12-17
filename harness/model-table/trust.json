@@ -1,0 +1,13 @@
+{
+  "expires": "2028-12-17",
+  "issued": "2026-12-17",
+  "min_serial": 1,
+  "recovery_key_id": "mt-recovery-2026",
+  "revoked_key_ids": [],
+  "schema": "hive.model-table.trust/v1",
+  "signing_keys": [
+    {"key_id": "mt-2026-a", "public_key": "cPsDezJ/WX++EJpqWNzs4VnD+eNSGnOnsChtqviH6+s=", "status": "active"},
+    {"key_id": "mt-2026-b", "public_key": "VjUT7xRtvhp6Nkc4/QZS03DwC0BlLy0thij7nAZ0v58=", "status": "standby"}
+  ],
+  "trust_epoch": 1
+}
