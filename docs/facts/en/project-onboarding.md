@@ -9,7 +9,7 @@ summary: "Project refresh updates facts while preserving a recorded kind choice.
 tags: [onboarding, project]
 aliases: ["Project setup"]
 sources:
-  - "repo:crates/hive-render/src/lib.rs#sha256:ad9d6b7ca2ce56855e05b1330ad6aa9643de1be436e24152b374d42ef7afeb9f"
+  - "repo:crates/hive-render/src/lib.rs#sha256:138c2fc4a37d572afc1bbce16d17e7409a1f9edb5ef858e16dfde8e703be44ff"
   - "repo:docs/decisions/ADR-0009-user-plugin-project-knowledge-boundary.md#sha256:68d3ff4ada0f4f64af24a1f11b881c51ae650de438af02c7bf0b84a459c5cc0f"
   - "repo:docs/research/overhaul/OV151-007.md#sha256:a1c37552749a42dc7e48ec0e2ae329af4e3c184a1340f2f5f6a72f240a2b9776"
 links: [global-onboarding, shared-index]

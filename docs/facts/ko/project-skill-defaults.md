@@ -9,7 +9,7 @@ summary: "프로젝트 기본 스킬"
 tags: [directive, project, skill]
 aliases: []
 sources:
-  - "repo:crates/hive-render/src/lib.rs#sha256:ad9d6b7ca2ce56855e05b1330ad6aa9643de1be436e24152b374d42ef7afeb9f"
+  - "repo:crates/hive-render/src/lib.rs#sha256:138c2fc4a37d572afc1bbce16d17e7409a1f9edb5ef858e16dfde8e703be44ff"
   - "repo:harness/project-setup/skill-suites.yml#sha256:ba348142434b1565b6c22af5cb9639076c0305a6304bf403fdb8aceea54e165e"
   - "repo:schemas/setup-answers.schema.json#sha256:3433328231cfe9da0c987e4bd972c5e914bad99bc8b2a6a6c551d9c89a443269"
 links: [agent-directive-ownership, codex-skill-delivery]
