@@ -1593,6 +1593,39 @@ mod tests {
         normalize(&signal_account(), &response, "0.178.0", None, 1_000)
     }
 
+    // Plan test 75: a real codex-cli 0.178.0 `account/rateLimits/read` result (Plus plan,
+    // read 2026-12-17, account id replaced) still reads as the two known windows.
+    #[test]
+    fn seventy_five_real_plus_response_keeps_the_known_windows() {
+        let response: serde_json::Value =
+            serde_json::from_str(include_str!("testdata/codex-0.178.0-plus-rate-limits.json"))
+                .expect("fixture json");
+        let snapshot = normalize(&json!({"account": {"type": "chatgpt", "email": "private@example.invalid", "planType": "plus"}}), &response, "0.178.0", None, 1_797_470_000)
+            .expect("the real response is read");
+        let windows: Vec<_> = snapshot
+            .windows
+            .iter()
+            .map(|window| {
+                (
+                    window.name,
+                    window.quota_pool,
+                    window.window_minutes,
+                    window.resets_at,
+                )
+            })
+            .collect();
+        assert_eq!(
+            windows,
+            [
+                ("session", None, Some(300), 1_797_478_540),
+                ("weekly", None, Some(10_080), 1_797_813_380),
+            ]
+        );
+        assert!((snapshot.windows[0].remaining_percent - 100.0).abs() < f64::EPSILON);
+        assert!((snapshot.windows[1].remaining_percent - 73.0).abs() < f64::EPSILON);
+        assert!(snapshot.recovery.is_some());
+    }
+
     // Plan test 75 (1/3): a null or new duration is kept as an unknown-cadence window.
     #[test]
     fn seventy_five_null_or_new_duration_is_an_unknown_cadence_window() {
