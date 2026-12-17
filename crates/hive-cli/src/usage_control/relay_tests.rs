@@ -606,3 +606,25 @@ fn team_and_enterprise_plan_names_record_like_max() {
         assert!(!stored.contains(plan), "{plan} leaked into {stored}");
     }
 }
+
+/// OV170-171: the real answer for an archived or processless idle session (2026-12-17) keeps
+/// the plan limits and reports only the context as unavailable; the plan is still recorded.
+#[test]
+fn unavailable_context_of_a_processless_session_still_records_the_plan() {
+    let workspace = workspace();
+    let arguments = arguments(&workspace, "desktop-session", 4242);
+    let mut value: Value = serde_json::from_slice(FIXTURE).unwrap();
+    value["context"] = json!({
+        "session": "local_00000000-0000-0000-0000-000000000000",
+        "status": "unavailable",
+        "note": "That session has no running Claude Code process (an idle session lets it go, an archived one never has one, a starting one is not ready), so its context window cannot be read until its next message."
+    });
+    let input = serde_json::to_vec(&value).unwrap();
+    let result = relay_at(&arguments, &input, FIXTURE_NOW);
+    assert_eq!(result.code, RECORDED, "{}", result.message);
+    let windows = result.data.as_ref().unwrap()["windows"]
+        .as_array()
+        .unwrap()
+        .len();
+    assert_eq!(windows, 3);
+}
