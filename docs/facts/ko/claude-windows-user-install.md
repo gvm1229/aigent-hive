@@ -9,7 +9,7 @@ summary: "Claude 명령의 일반 Windows 경로 전달과 제한된 안전 오�
 tags: [claude, installation, windows]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/usage.rs#sha256:a665eea78779ce25aa55d35d5a8afa63e60145fbb0837204a615901b07d2435b"
+  - "repo:crates/hive-cli/src/usage.rs#sha256:eea435b920ce6d4c8c34ceb5b5a854f2b675bcb2740c465efa0bebba49697433"
   - "repo:crates/hive-cli/src/user_install.rs#sha256:a5aa68504f3295c251a8d8f4661224a3653e13cc81636d172d18b001b0614021"
   - "repo:crates/hive-cli/src/user_install/host_state.rs#sha256:6f1fde70b3fe9b4db375ce2e1be57115401da6101d7aeb4156324bce674dfb3c"
   - "repo:scripts/qualify-claude-user-install.py#sha256:29efd013c8f258c979e14095297db8e277737bfdbb63620ec776dd315fe2de52"

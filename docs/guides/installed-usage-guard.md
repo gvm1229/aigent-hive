@@ -244,6 +244,19 @@ Codex는 한도 창의 길이(`windowDurationMins`)와 초기화 시각(`resetsA
 - 근거 원문: 이 PC의 codex-cli 0.178.0에서 `codex app-server generate-json-schema --out <폴더>` 실행(2026-12-17)으로 만든 `v2/GetAccountRateLimitsResponse.json`의 `RateLimitWindow`(필수는 `usedPercent`뿐). 모델 제공자 API 호출 0건
 - 미확인: 실제 계정이 길이 null·새 길이·초기화 시각 null을 보내는 경우(실측 없음, 고정 자료 시험만). 실측은 OV170-185([OV170-177 기록](../research/overhaul/OV170-177.md))
 
+### Codex 모델별 한도(OV170-178)
+
+Codex 답의 `rateLimitsByLimitId`는 한도를 묶음별로 나눠 보내는 자리. 계정 전체 한도는 `codex` 묶음. 다른 묶음은 특정 모델만의 한도(스키마 설명: `normalModelSlug`는 "이 한도 별칭을 설명하는 모델"). 이전 동작: `codex` 묶음만 읽고 나머지는 버림. 지금: 나머지 묶음을 모델별 한도로 기록.
+
+- 기록 위치: 감지 결과의 `model_windows`. `hive usage enforce`가 허용할 때의 답 `data.model_windows`에도 표시. 묶음이 없으면 이 칸 자체가 없음(기존 결과와 동일)
+- 묶음마다 담는 것: 묶음 이름(`limit_id`), 한도 이름(`limit_name`, Codex `limitName`), 모델(`model`, Codex `normalModelSlug`), 창(`windows`, 계정 한도와 같은 규칙: 5시간·주간·길이 미상·지출 한도), 정지 신호(`rate_limit_reached_type`, `spend_control_reached`)
+- 정지 신호가 온 묶음: 그 묶음의 창만 남은 0%로 기록. 계정 한도에는 영향 없음
+- 읽지 못한 묶음: 버리지 않고 이유(`unreadable`)와 함께 빈 창으로 기록. 이유 값: `malformed`(형식 오류), `limit-id-mismatch`(묶음 이름과 `limitId`가 다름), `plan-mismatch`(요금제가 계정과 다름), `stale`(지난 초기화 시각), `wrong-windows`(창 모양 오류), `no-windows`(창 없음). 읽지 못한 한도는 "넉넉"이 아니라 "알 수 없음"([설계 결정 26](../plans/orchestrator-skill-design.md)). 계정 한도 읽기는 그대로 성공
+- 답 전체를 거부하는 경우: 묶음 이름이 비었거나 128자를 넘거나 줄바꿈 같은 제어 문자를 담으면 형식 오류, 묶음이 32개를 넘으면 답이 너무 큰 것으로 처리. 이유: 안전하게 보여 줄 수 없는 답
+- 판정 미사용: 모델별 한도는 기록만. 사용량 확인의 허용·차단, 증거 요약값(`evidence_digest`), 감시기는 계정 한도만 사용. 모델을 고를 때 이 기록을 쓰는 일은 OV170-168
+- 근거 원문: 이 PC의 codex-cli 0.178.0에서 `codex app-server generate-json-schema --out <폴더>` 실행(2026-12-17)으로 만든 `v2/GetAccountRateLimitsResponse.json`의 `rateLimitsByLimitId`("`limit_id`별 묶음 보기")와 `RateLimitSnapshot.limitName`·`normalModelSlug`. 모델 제공자 API 호출 0건
+- 실제 계정 확인(2026-12-17, 이 PC의 Plus 계정, `account/rateLimits/read` 1회, 읽기 전용): `rateLimitsByLimitId`에 `codex` 묶음만 옴(`limitName`·`normalModelSlug`는 null). 그래서 `codex` 외 묶음의 실제 모양은 미확인, 고정 자료 시험만으로 출하([OV170-178 기록](../research/overhaul/OV170-178.md))
+
 ### 데스크톱 앱의 에이전트 전달 측정(OV170-175)
 
 데스크톱 앱 Code 탭은 상태 줄을 돌리지 않아 Hive가 사용량을 직접 읽지 못함. 대신 앱이 에이전트에게 주는 도구 `get_usage`의 답을 에이전트가 그대로 Hive에 넘김. Hive는 그 값이 진짜인지 증명하지 못하므로 "더 조심하는 쪽으로만" 사용([설계 결정 35](../plans/orchestrator-skill-design.md#에이전트-전달-측정8차-ov170-175-결정-35)).
@@ -274,6 +287,7 @@ Codex는 한도 창의 길이(`windowDurationMins`)와 초기화 시각(`resetsA
 | Claude Team·Enterprise | 미확인 | 상태 줄 문서의 `rate_limits` 대상은 Pro·Max·Ultra뿐. 실제 계정 확인 전(OV170-171) |
 | Codex API 키 로그인 | 측정 대상 없음 | 구독 한도가 없는 계정(`WrongProvider`) |
 | Codex 길이 미상 한도(길이·초기화 시각 null, 새 길이) | 측정 가능(OV170-177). 속도 계산만 불가 | 남은 비율·하한·공식 회복 신호 사용. 실제 계정 응답은 미확인(OV170-185) |
+| Codex 모델별 한도(`rateLimitsByLimitId`의 `codex` 외 묶음) | 측정 가능(OV170-178, 기록만). 판정 사용은 OV170-168 | 묶음마다 `limitName`·`normalModelSlug`와 창. 이 PC의 Plus 계정에는 `codex` 묶음만 와서 실제 모양은 미확인(OV170-185) |
 | Codex gateway 계정(`individualLimit`) | 측정 가능(OV170-176). 상한이 `unlimited`이고 다른 창이 없으면 측정 대상 없음 | `individualLimit`의 남은 비율·초기화 시각, 정지 신호 `spendControlReached`. 실제 계정 응답은 미확인(OV170-185) |
 | Antigravity `agy usage --json`, Antigravity IDE | 미확인 | 이 PC의 `agy` 1.5.21은 `usage` 명령이 없음. 1.5.22 이상 실측 필요(OV170-181) |
 | 한 세션 안 하위 에이전트 각각의 문맥 사용량 | 미확인 | 공식 필드를 찾지 못함 |
