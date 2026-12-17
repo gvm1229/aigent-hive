@@ -985,6 +985,32 @@ mod tests {
     }
 
     #[test]
+    fn defaults_never_name_gpt_6_2_but_a_user_choice_is_honored() {
+        // A GPT-6.2 model the user names in the roster still runs as named.
+        let role = Role {
+            provider: Some("codex".into()),
+            model: Some("gpt-6.2-sol".into()),
+            effort: Some("medium".into()),
+        };
+        let profile = Roster::worker_profile_resolved("worker", "codex", &role).unwrap();
+        assert!(profile
+            .argv
+            .windows(2)
+            .any(|p| p == ["--model", "gpt-6.2-sol"]));
+        // The built-in defaults never name the prohibited family.
+        let defaults = Roster::defaults().unwrap();
+        for provider in defaults.providers.values() {
+            for role in provider.roles.values() {
+                let model = role.model.as_deref().unwrap_or_default();
+                assert!(
+                    !crate::model_table::select::is_prohibited_model(model),
+                    "{model}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn roster_reads_the_old_gods_table_as_sub_functions_with_a_notice() {
         let user = tempfile::tempdir().unwrap();
         let project = tempfile::tempdir().unwrap();
