@@ -12,7 +12,7 @@ sources:
   - "repo:crates/hive-cli/src/usage_control.rs#sha256:0875086eacd25c05309789063734f40b38c6e134ae74b52631f7a529a4865526"
   - "repo:crates/hive-cli/src/usage_control/antigravity.rs#sha256:bdcf2d0bf3f6d8e6c8ec376e48b4d06e8ef16c11a652b8de1b27cc8682010d73"
   - "repo:crates/hive-cli/src/user_setup/setup_engine/host_windows.rs#sha256:abb4f33fd2f59b37dff1ccb65648442c64049fe381447a54fa3bbc0578048486"
-  - "repo:crates/hive-core/src/preferences.rs#sha256:38e76fc0710c4364a59a1cdd9eda55393aeb1391538c5c3c3dafe30609890fe5"
+  - "repo:crates/hive-core/src/preferences.rs#sha256:19c1b433e0f823668550e5b6c9488b6721053c81d79b1bf1a422d53a818d362c"
 links: [usage-guard-thresholds, usage-sensor-policy]
 reviewed_revision: "git:9c19940d54e90822e384a95b9482071620324e98"
 status: active

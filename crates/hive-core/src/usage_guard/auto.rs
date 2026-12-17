@@ -185,6 +185,24 @@ impl AutoOverrides {
         *self == Self::default()
     }
 
+    /// Whether a stored layer says nothing: missing or empty. An empty layer is never
+    /// written, so keeping every answer leaves the settings file as it was.
+    #[must_use]
+    pub fn is_absent(layer: &Option<Self>) -> bool {
+        layer.as_ref().is_none_or(Self::is_empty)
+    }
+
+    /// Read a stored layer; an empty one reads as missing, so a saved file and the settings
+    /// it was written from compare equal.
+    ///
+    /// # Errors
+    /// Whatever the stored layer's own reading refuses, such as an unknown key.
+    pub fn read_layer<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Self>, D::Error> {
+        Ok(Option::<Self>::deserialize(deserializer)?.filter(|layer| !layer.is_empty()))
+    }
+
     /// Refuse any value outside its documented range. Never clamps: a typo meant to be
     /// stricter must not quietly become a looser default.
     ///

@@ -263,7 +263,11 @@ pub struct ToolUsageLimits {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<crate::usage_guard::auto::GuardMode>,
     /// This tool's own `auto` settings over `usage_guard.auto`, such as its weekly floor.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "crate::usage_guard::auto::AutoOverrides::is_absent",
+        deserialize_with = "crate::usage_guard::auto::AutoOverrides::read_layer"
+    )]
     pub auto: Option<crate::usage_guard::auto::AutoOverrides>,
 }
 
