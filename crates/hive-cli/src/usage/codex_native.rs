@@ -4,7 +4,7 @@ use super::{
     RecoveryReport, SensorError, SystemCommandRunner, OUTPUT_LIMIT, VERSION_TIMEOUT,
 };
 use hive_core::sha256_digest;
-use hive_core::usage_guard::RecoverySignal;
+use hive_core::usage_guard::{RecoverySignal, UNKNOWN_RESET_UNIX_SECONDS};
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -711,14 +711,16 @@ fn normalize_limit_windows(
     }
     let mut session = None;
     let mut weekly = None;
+    let mut unknown_cadence = Vec::new();
     for name in ["primary", "secondary"] {
         let Some(value) = selected.get(name).filter(|value| !value.is_null()) else {
             continue;
         };
-        let window = normalize_window(value, now)?;
+        let window = normalize_window(value, name, now)?;
         match window.name {
             "session" if session.is_none() => session = Some(window),
             "weekly" if weekly.is_none() => weekly = Some(window),
+            "provider" => unknown_cadence.push(window),
             _ => return Err(SensorError::WrongWindows),
         }
     }
@@ -730,6 +732,7 @@ fn normalize_limit_windows(
     let windows = session
         .into_iter()
         .chain(weekly)
+        .chain(unknown_cadence)
         .chain(spend)
         .collect::<Vec<_>>();
     if windows.is_empty() {
@@ -841,7 +844,27 @@ fn spend_control_reached(value: Option<&Value>) -> Result<bool, SensorError> {
     }
 }
 
-fn normalize_window(value: &Value, now: u64) -> Result<NormalizedWindow, SensorError> {
+/// Quota pools of Codex windows whose cadence Hive does not know (OV170-177), one per slot so
+/// two such windows never collide with each other or with the 5-hour and weekly windows.
+pub(crate) const UNKNOWN_CADENCE_POOLS: [(&str, &str); 2] = [
+    ("primary", "unknown-cadence-primary"),
+    ("secondary", "unknown-cadence-secondary"),
+];
+
+/// `resets_at` of a window whose `resetsAt` is null ([`UNKNOWN_RESET_UNIX_SECONDS`]).
+pub(crate) const UNKNOWN_RESET_AT: u64 = UNKNOWN_RESET_UNIX_SECONDS.unsigned_abs();
+
+/// Codex `RateLimitWindow` (`usedPercent` required; `windowDurationMins` and `resetsAt` int64 or
+/// null, codex-cli 0.178.0 `codex app-server generate-json-schema`, 2026-12-17).
+///
+/// - 300 minutes is the 5-hour window; 10,080 and 43,200 (Codex 0.167's 30-day window) fill
+///   the weekly slot. The real duration stays in `window_minutes`.
+/// - A null, absent or other duration is kept as an unknown-cadence window (OV170-177): name
+///   `provider` in the slot's own quota pool, no `window_minutes`, so no pace is computed. Its
+///   remaining quota, reset time, the floor and the official recovery signals still apply.
+/// - A null or absent `resetsAt` is [`UNKNOWN_RESET_AT`]: shown as "reset time unknown", never
+///   stale, and recovered only through an official signal. A passed reset time is `Stale`.
+fn normalize_window(value: &Value, slot: &str, now: u64) -> Result<NormalizedWindow, SensorError> {
     let object = value.as_object().ok_or(SensorError::Malformed)?;
     // Codex can report more than 100% used once a limit is overrun. That is exhaustion
     // (0% left), not a malformed reading: treating it as malformed would drop the
@@ -852,27 +875,41 @@ fn normalize_window(value: &Value, now: u64) -> Result<NormalizedWindow, SensorE
         .filter(|value| value.is_finite() && *value >= 0.0)
         .ok_or(SensorError::Malformed)?
         .min(100.0);
-    let minutes = object
-        .get("windowDurationMins")
-        .and_then(Value::as_u64)
-        .and_then(|value| u32::try_from(value).ok())
-        .ok_or(SensorError::WrongWindows)?;
-    // The long-period limit fills the weekly slot. Codex 0.167 reports a 30-day window
-    // (43,200 minutes) for some plans; its real duration stays in `window_minutes`.
-    let name = match minutes {
-        300 => "session",
-        10_080 | 43_200 => "weekly",
-        _ => return Err(SensorError::WrongWindows),
+    let minutes = match object.get("windowDurationMins") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(
+            value
+                .as_u64()
+                .and_then(|value| u32::try_from(value).ok())
+                .filter(|value| *value > 0)
+                .ok_or(SensorError::WrongWindows)?,
+        ),
     };
-    let resets_at = object
-        .get("resetsAt")
-        .and_then(Value::as_u64)
-        .filter(|value| *value > now)
-        .ok_or(SensorError::Stale)?;
+    let (name, quota_pool, window_minutes) = match minutes {
+        Some(300) => ("session", None, minutes),
+        Some(10_080 | 43_200) => ("weekly", None, minutes),
+        _ => {
+            let pool = UNKNOWN_CADENCE_POOLS
+                .iter()
+                .find(|(name, _)| *name == slot)
+                .map(|(_, pool)| *pool)
+                .ok_or(SensorError::WrongWindows)?;
+            ("provider", Some(pool), None)
+        }
+    };
+    let resets_at = match object.get("resetsAt") {
+        None | Some(Value::Null) => UNKNOWN_RESET_AT,
+        Some(value) => match value.as_u64() {
+            // At or past the unknown-reset marker is no real reset time.
+            Some(value) if value >= UNKNOWN_RESET_AT => return Err(SensorError::Malformed),
+            Some(value) if value > now => value,
+            _ => return Err(SensorError::Stale),
+        },
+    };
     Ok(NormalizedWindow {
         name,
-        quota_pool: None,
-        window_minutes: Some(minutes),
+        quota_pool,
+        window_minutes,
         remaining_percent: 100.0 - used,
         resets_at,
         recovery_signal: None,
@@ -1375,10 +1412,20 @@ mod tests {
         .expect("5-hour plus 30-day shape");
         assert_eq!(both.windows[0].name, "session");
         assert_eq!(both.windows[1].name, "weekly");
+        // Two windows in one weekly slot, or an unusable duration, still fail closed. Other
+        // durations are unknown-cadence windows (plan test 75).
+        let mut zero = window(300);
+        zero["windowDurationMins"] = json!(0);
+        let mut negative = window(300);
+        negative["windowDurationMins"] = json!(-300);
+        let mut text = window(300);
+        text["windowDurationMins"] = json!("300");
         for (primary, secondary) in [
             (window(10_080), window(43_200)),
-            (window(1_440), json!(null)),
-            (window(43_201), json!(null)),
+            (window(300), window(300)),
+            (zero, json!(null)),
+            (negative, json!(null)),
+            (text, json!(null)),
         ] {
             assert_eq!(
                 normalize(
@@ -1392,6 +1439,224 @@ mod tests {
                 SensorError::WrongWindows
             );
         }
+    }
+
+    fn unknown_window(
+        minutes: &serde_json::Value,
+        resets_at: &serde_json::Value,
+    ) -> serde_json::Value {
+        json!({"usedPercent": 30, "windowDurationMins": minutes, "resetsAt": resets_at})
+    }
+
+    #[allow(clippy::needless_pass_by_value)]
+    fn read_windows(
+        primary: serde_json::Value,
+        secondary: serde_json::Value,
+        ordinary: Option<serde_json::Value>,
+    ) -> Result<crate::usage::NormalizedSnapshot, SensorError> {
+        let mut response = signal_response(10.0, 20.0, ordinary, &json!(null));
+        for key in ["/rateLimits", "/rateLimitsByLimitId/codex"] {
+            let limit = response.pointer_mut(key).expect("codex limit");
+            limit["primary"] = primary.clone();
+            limit["secondary"] = secondary.clone();
+        }
+        normalize(&signal_account(), &response, "0.178.0", None, 1_000)
+    }
+
+    // Plan test 75: a real codex-cli 0.178.0 `account/rateLimits/read` result (Plus plan,
+    // read 2026-12-17, account id replaced) still reads as the two known windows.
+    #[test]
+    fn seventy_five_real_plus_response_keeps_the_known_windows() {
+        let response: serde_json::Value =
+            serde_json::from_str(include_str!("testdata/codex-0.178.0-plus-rate-limits.json"))
+                .expect("fixture json");
+        let snapshot = normalize(&json!({"account": {"type": "chatgpt", "email": "private@example.invalid", "planType": "plus"}}), &response, "0.178.0", None, 1_797_470_000)
+            .expect("the real response is read");
+        let windows: Vec<_> = snapshot
+            .windows
+            .iter()
+            .map(|window| {
+                (
+                    window.name,
+                    window.quota_pool,
+                    window.window_minutes,
+                    window.resets_at,
+                )
+            })
+            .collect();
+        assert_eq!(
+            windows,
+            [
+                ("session", None, Some(300), 1_797_478_540),
+                ("weekly", None, Some(10_080), 1_797_813_380),
+            ]
+        );
+        assert!((snapshot.windows[0].remaining_percent - 100.0).abs() < f64::EPSILON);
+        assert!((snapshot.windows[1].remaining_percent - 73.0).abs() < f64::EPSILON);
+        assert!(snapshot.recovery.is_some());
+    }
+
+    // Plan test 75 (1/3): a null or new duration is kept as an unknown-cadence window.
+    #[test]
+    fn seventy_five_null_or_new_duration_is_an_unknown_cadence_window() {
+        use super::{UNKNOWN_CADENCE_POOLS, UNKNOWN_RESET_AT};
+        use hive_core::usage_guard::{UsageDecision, UsageWindow};
+        // A 1,440-minute primary next to the weekly window: kept, not WrongWindows.
+        let snapshot = read_windows(
+            unknown_window(&json!(1_440), &json!(3_000)),
+            json!({"usedPercent": 20, "windowDurationMins": 10_080, "resetsAt": 9_000}),
+            None,
+        )
+        .expect("a new duration is kept");
+        assert_eq!(snapshot.windows.len(), 2);
+        let weekly = &snapshot.windows[0];
+        assert_eq!((weekly.name, weekly.quota_pool), ("weekly", None));
+        let unknown = &snapshot.windows[1];
+        assert_eq!(
+            (unknown.name, unknown.quota_pool, unknown.window_minutes),
+            ("provider", Some(UNKNOWN_CADENCE_POOLS[0].1), None)
+        );
+        assert!((unknown.remaining_percent - 70.0).abs() < f64::EPSILON);
+        assert_eq!(unknown.resets_at, 3_000);
+        assert_ne!(unknown.resets_at, UNKNOWN_RESET_AT);
+        assert_eq!(snapshot.selected_window_label(), "multiple");
+        let core = snapshot.core_snapshots();
+        assert_eq!(core[1].quota_window, UsageWindow::Provider);
+        assert_eq!(
+            core[1].quota_pool.as_deref(),
+            Some("unknown-cadence-primary")
+        );
+        assert!(matches!(core_decision(&snapshot), UsageDecision::Allow(_)));
+
+        // A null duration in both slots: two windows in their own pools, no collision.
+        let both = read_windows(
+            unknown_window(&json!(null), &json!(3_000)),
+            unknown_window(&json!(null), &json!(9_000)),
+            None,
+        )
+        .expect("null durations are kept");
+        assert_eq!(
+            both.windows
+                .iter()
+                .map(|window| (window.name, window.quota_pool))
+                .collect::<Vec<_>>(),
+            [
+                ("provider", Some("unknown-cadence-primary")),
+                ("provider", Some("unknown-cadence-secondary")),
+            ]
+        );
+        // An absent duration is the same as null.
+        let mut absent = unknown_window(&json!(null), &json!(3_000));
+        absent
+            .as_object_mut()
+            .expect("window")
+            .remove("windowDurationMins");
+        assert_eq!(
+            read_windows(absent, json!(null), None)
+                .expect("absent duration")
+                .windows,
+            read_windows(
+                unknown_window(&json!(null), &json!(3_000)),
+                json!(null),
+                None
+            )
+            .expect("null duration")
+            .windows
+        );
+
+        // The floor applies: 5% left blocks at the default 10% floor.
+        let mut low = unknown_window(&json!(null), &json!(3_000));
+        low["usedPercent"] = json!(95);
+        let low = read_windows(low, json!(null), None).expect("low unknown window");
+        assert!(matches!(core_decision(&low), UsageDecision::Block(_)));
+        assert_ne!(UNKNOWN_RESET_AT, 3_000);
+    }
+
+    // Plan test 75 (2/3): a null reset time is kept as "reset time unknown".
+    #[test]
+    fn seventy_five_null_reset_time_is_unknown_not_stale() {
+        use super::UNKNOWN_RESET_AT;
+        use hive_core::usage_guard::{UsageDecision, UNKNOWN_RESET_UNIX_SECONDS};
+        for minutes in [json!(300), json!(null)] {
+            let snapshot = read_windows(unknown_window(&minutes, &json!(null)), json!(null), None)
+                .expect("a null reset time is kept");
+            let window = &snapshot.windows[0];
+            assert_eq!(window.resets_at, UNKNOWN_RESET_AT);
+            let core = snapshot.core_snapshots();
+            assert_eq!(core[0].resets_at_unix_seconds, UNKNOWN_RESET_UNIX_SECONDS);
+            assert!(!core[0].reset_time_known());
+            assert!(matches!(core_decision(&snapshot), UsageDecision::Allow(_)));
+        }
+        let mut absent = unknown_window(&json!(300), &json!(null));
+        absent.as_object_mut().expect("window").remove("resetsAt");
+        assert_eq!(
+            read_windows(absent, json!(null), None)
+                .expect("absent reset")
+                .windows[0]
+                .resets_at,
+            UNKNOWN_RESET_AT
+        );
+        // A passed reset time is still stale; the marker itself is no real reset time.
+        assert_eq!(
+            read_windows(unknown_window(&json!(null), &json!(900)), json!(null), None).unwrap_err(),
+            SensorError::Stale
+        );
+        assert_eq!(
+            read_windows(
+                unknown_window(&json!(null), &json!(UNKNOWN_RESET_AT)),
+                json!(null),
+                None
+            )
+            .unwrap_err(),
+            SensorError::Malformed
+        );
+    }
+
+    // Plan test 75 (3/3): the official recovery signals apply to unknown windows.
+    #[test]
+    fn seventy_five_official_signals_apply_to_unknown_windows() {
+        let blocked = read_windows(
+            unknown_window(&json!(null), &json!(null)),
+            json!(null),
+            Some(json!(false)),
+        )
+        .expect("blocked unknown window");
+        assert_eq!(
+            blocked.windows[0].remaining_percent.to_bits(),
+            0.0_f64.to_bits()
+        );
+        assert_eq!(
+            blocked.windows[0].recovery_signal,
+            Some(RecoverySignal::Blocked)
+        );
+        assert_eq!(blocked.recovery_source(), "official");
+        let allowed = read_windows(
+            unknown_window(&json!(null), &json!(null)),
+            json!(null),
+            Some(json!(true)),
+        )
+        .expect("allowed unknown window");
+        assert_eq!(
+            allowed.windows[0].recovery_signal,
+            Some(RecoverySignal::Allowed)
+        );
+        let mut later = allowed.core_snapshots();
+        later[0].measured_at_unix_seconds += 1;
+        assert!(
+            hive_core::usage_guard::detect_usage_reset(&later, &blocked.core_snapshots()).is_some()
+        );
+        // Without the account signal (older protocol) a rise is never a recovery.
+        let old = read_windows(
+            unknown_window(&json!(null), &json!(null)),
+            json!(null),
+            None,
+        )
+        .expect("unknown window without a signal");
+        let mut low = old.core_snapshots();
+        low[0].remaining_percent = 1.0;
+        let mut high = old.core_snapshots();
+        high[0].measured_at_unix_seconds += 1;
+        assert!(hive_core::usage_guard::detect_usage_reset(&high, &low).is_none());
     }
 
     #[test]
