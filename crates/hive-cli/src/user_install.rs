@@ -7127,6 +7127,27 @@ fn reconcile_retained_claim_bounded(
     }
     let prior_permissions = prior_backup_permissions(entry)?;
     let installed_permissions = installed_backup_permissions(entry)?;
+    if names
+        .iter()
+        .any(|name| name == OsStr::new("replacement.bin"))
+        && !retained_object_matches(
+            &claim,
+            Path::new("replacement.bin"),
+            entry.installed_digest.as_deref(),
+            installed_permissions,
+            maximum,
+        )?
+    {
+        // OV170-200: `stage_file` creates `replacement.bin` and then sets its mode and writes
+        // it; only a complete staged object is ever published (a hard link). A process killed
+        // while staging (an older release's `setup --apply` included) leaves a short or
+        // unconfigured private object that never reached the destination. It holds no user
+        // bytes, so it is removed and the claim recovers like one without a staged object.
+        claim.remove_file("replacement.bin").map_err(|error| {
+            retained_claim_error(relative, "clean unfinished staged replacement", error)
+        })?;
+        names.retain(|name| name != OsStr::new("replacement.bin"));
+    }
     if names.is_empty() && entry.existed {
         return reconcile_empty_replacement_claim(
             root,
@@ -7351,6 +7372,20 @@ fn validate_retained_object(
         label,
         MAX_USER_FILE_BYTES,
     )
+}
+
+fn retained_object_matches(
+    claim: &Dir,
+    name: &Path,
+    expected_digest: Option<&str>,
+    expected_permissions: Option<FilePermissions>,
+    maximum: u64,
+) -> Result<bool, InstallError> {
+    let Some(bytes) = read_optional_regular(claim, name, maximum)? else {
+        return Ok(false);
+    };
+    Ok(Some(sha256_digest(&bytes).as_str()) == expected_digest
+        && Some(file_permissions(claim, name)?) == expected_permissions)
 }
 
 fn validate_retained_object_bounded(
@@ -14265,6 +14300,59 @@ mod tests {
                 .expect("claim read")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn recovery_discards_an_unfinished_staged_replacement_and_restores_prior_bytes() {
+        // OV170-200: a process killed while `stage_file` wrote `replacement.bin` leaves a
+        // short private object beside the claimed prior file. It was never published, so
+        // recovery removes it and puts the prior bytes back (Windows 0.13.1 rescue, test.22).
+        let relative = Path::new(".gemini/config/plugins/aigent-hive/plugin.json");
+        let permissions = installed_file_permissions(false);
+        for (label, staged) in [
+            ("created but not written", b"".as_slice()),
+            ("partly written", b"installed".as_slice()),
+        ] {
+            let temporary = tempdir().expect("tempdir");
+            let root = open_user_root(temporary.path()).expect("root capability");
+            create_new_exclusive(&root, relative, b"prior owned bytes\n", permissions)
+                .expect("seed prior");
+            let (parent, destination) = capability_parent(&root, relative, false)
+                .expect("parent")
+                .expect("existing parent");
+            let claim_name = claim_name(relative);
+            parent.create_dir(&claim_name).expect("claim");
+            let claim = parent.open_dir_nofollow(&claim_name).expect("claim dir");
+            parent
+                .rename(&destination, &claim, OsStr::new("claimed.bin"))
+                .expect("claim prior");
+            stage_file(&claim, "replacement.bin", staged, permissions, relative)
+                .expect("unfinished replacement");
+            drop(claim);
+            let entry = UserBackupEntry {
+                path: portable(relative),
+                existed: true,
+                digest: Some(sha256_digest(b"prior owned bytes\n")),
+                installed_digest: Some(sha256_digest(b"installed bytes\n")),
+                installed_executable: Some(permissions.executable),
+                installed_unix_mode: permissions.unix_mode,
+                executable: permissions.executable,
+                unix_mode: permissions.unix_mode,
+            };
+            reconcile_retained_claim(&root, relative, &entry)
+                .unwrap_or_else(|error| panic!("{label}: {}", error.message()));
+            assert_eq!(
+                read_optional_regular(&root, relative, MAX_USER_FILE_BYTES)
+                    .expect("prior read")
+                    .as_deref(),
+                Some(b"prior owned bytes\n".as_slice()),
+                "{label}: prior bytes restored"
+            );
+            assert!(
+                parent.symlink_metadata(&claim_name).is_err(),
+                "{label}: claim removed"
+            );
+        }
     }
 
     #[test]
