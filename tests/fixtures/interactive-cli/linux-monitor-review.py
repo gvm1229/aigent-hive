@@ -7,7 +7,15 @@ from pathlib import Path
 import pty
 import select
 import subprocess
+import re
 import time
+
+ANSI = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+def at_input_marker(pending):
+    """True only when the last line is the bare `> ` input marker, not a "-> " split by a read."""
+    return ANSI.sub(b"", pending.rsplit(b"\n", 1)[-1]).lstrip(b"\r") == b"> "
 
 assert os.environ.get("HIVE_QUALIFICATION_CONTAINER") == "1"
 assert str(user).startswith("/tmp/hive-first-update/")
@@ -114,7 +122,7 @@ def review_terminal(replies, expected):
                     chunk = b""
                 output += chunk
                 pending += chunk
-                if pending.endswith(b"> ") and queue:
+                if at_input_marker(pending) and queue:
                     os.write(descriptor, queue.pop(0))
                     pending = b""
             done, raw = os.waitpid(pid, os.WNOHANG)

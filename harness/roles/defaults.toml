@@ -10,15 +10,15 @@ provider = "codex"
 minimum_version = "0.167.2"
 
 [providers.codex.roles.orchestrator]
-model = "gpt-6.2-sol"
+model = "gpt-6.1-sol"
 effort = "high"
 
 [providers.codex.roles.worker]
-model = "gpt-6.2-sol"
+model = "gpt-6.1-sol"
 effort = "medium"
 
 [providers.codex.roles.advisor]
-model = "gpt-6.2-sol"
+model = "gpt-6.1-sol"
 effort = "high"
 
 [providers.claude]

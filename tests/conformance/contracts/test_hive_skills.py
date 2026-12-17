@@ -230,6 +230,28 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
         text = source.decode("utf-8")
         for rule in ("Never stop midway to ask", "Ask once, at the end", "Approval-required actions stay"):
             self.assertIn(rule, text)
+        flat = " ".join(text.split())
+        for rule in (
+            "Never wait without a wake-up.",
+            "start one background command that blocks until that job ends",
+            "Never end a turn that only says \"waiting\", and never poll.",
+            "rerun jobs the host cancelled for lack of capacity, start a new watch and wait again",
+            "end your turn with a short final report",
+        ):
+            self.assertIn(rule, flat)
+
+    def test_wake_rule_reaches_the_source_orchestrator_brief_and_directive(self) -> None:
+        orchestrator = " ".join((ROOT / ".agents/skills/orchestrator/SKILL.md").read_text(encoding="utf-8").split())
+        brief = orchestrator.split("## 4. Brief", 1)[1].split("## 5.", 1)[0]
+        self.assertIn("Every brief also carries the wake rule", brief)
+        self.assertIn("a background command that blocks until the job ends is armed", brief)
+        self.assertIn("reruns jobs cancelled for lack of capacity", brief)
+        workflow = " ".join(
+            (ROOT / ".agents/directives/references/development-workflow.md").read_text(encoding="utf-8").split()
+        )
+        self.assertIn("unless a wake-up is armed", workflow)
+        self.assertIn("`gh pr checks <PR> --watch --interval 60; gh pr checks <PR>`", workflow)
+        self.assertIn('reruns macOS jobs cancelled with "job was not acquired by Runner"', workflow)
         ledger = yaml.safe_load((SKILL_ROOT / "retired-names.yml").read_text(encoding="utf-8"))
         self.assertEqual(ledger["retired_names"]["verified-workflow"], "autonomous-workflow")
         self.assertFalse((SKILL_ROOT / "verified-workflow").exists())
