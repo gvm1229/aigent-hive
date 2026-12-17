@@ -98,7 +98,11 @@ struct WirePreferences {
     structural_exception_hours: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mode: Option<GuardMode>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "AutoOverrides::is_absent",
+        deserialize_with = "AutoOverrides::read_layer"
+    )]
     auto: Option<AutoOverrides>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     mode_question_pending: bool,
@@ -374,6 +378,24 @@ mod tests {
             serde_json::from_value::<UsageGuardPreferences>(saved).unwrap(),
             guard
         );
+    }
+
+    /// Reviewing the `usage-auto-settings` question keeps its `{}` default; an empty layer,
+    /// global or per tool, is never written, so the settings file stays as it was.
+    #[test]
+    fn an_empty_auto_layer_is_never_written() {
+        let guard: UsageGuardPreferences = serde_json::from_value(json!({
+            "enabled": true, "stop_remaining_percent": 20, "mode": "auto", "auto": {},
+            "tools": {"codex": {"five_hour_remaining_percent": 20,
+                "weekly_remaining_percent": 20, "auto": {}}}
+        }))
+        .unwrap();
+        let saved = serde_json::to_value(&guard).unwrap();
+        assert!(saved.get("auto").is_none(), "{saved}");
+        assert!(saved["tools"]["codex"].get("auto").is_none(), "{saved}");
+        assert_eq!(saved["mode"], "auto");
+        assert_eq!(guard.auto, None);
+        assert_eq!(guard.tools[&SelectedHost::Codex].auto, None);
     }
 
     #[test]

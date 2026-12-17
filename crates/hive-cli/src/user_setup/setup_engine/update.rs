@@ -255,6 +255,9 @@ fn note_usage_mode_question(
         return;
     }
     result.data.get_or_insert_with(|| json!({}))["usage_mode_question_pending"] = json!(true);
+    if !result.message.ends_with('.') {
+        result.message.push('.');
+    }
     result.message.push_str(match language {
         InterfaceLanguage::Ko => {
             " 사용량 보호 방식 선택 필요: `hive setup --scope user --section usage`"
@@ -1109,9 +1112,14 @@ mod tests {
             result.data.as_ref().unwrap()["usage_mode_question_pending"],
             true
         );
-        assert!(result.message.ends_with(
-            "Choose a usage protection mode: `hive setup --scope user --section usage`"
-        ));
+        assert_eq!(
+            result.message,
+            "done. Choose a usage protection mode: `hive setup --scope user --section usage`"
+        );
+        let mut unpunctuated = fresh();
+        unpunctuated.message = "updated".into();
+        note_usage_mode_question(&old, InterfaceLanguage::En, &mut unpunctuated);
+        assert!(unpunctuated.message.starts_with("updated. Choose"));
         let mut chosen = old.clone();
         chosen.usage_guard.mode = Some(hive_core::usage_guard::auto::GuardMode::Auto);
         let mut quiet = fresh();
