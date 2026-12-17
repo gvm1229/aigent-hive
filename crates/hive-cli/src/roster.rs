@@ -360,7 +360,7 @@ mod tests {
                 "version_output": "codex-cli 0.167.2",
                 "help_output": "--model -o --output-last-message --sandbox --skip-git-repo-check --ephemeral -C --cd",
                 "login_status_output": login,
-                "models": {"gpt-6.2-sol": ["medium"]},
+                "models": {"gpt-6.1-sol": ["medium"]},
                 "project_hook_events": ["Stop", "UserPromptSubmit"]
             }))
             .unwrap(),
