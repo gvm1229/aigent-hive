@@ -99,8 +99,11 @@ The policy file names the message and, under `policy`, binds the role, provider,
   becomes `cancel-requested`. `hive stop status` shows active stops.
 - End claimed work only through the host's official cancel, then record it with
   `hive msg cancel-ack --id <message-id> --claim <claim_token or claim_digest> --receipt <host-cancel-receipt.json>`
-  (`hive stop` lists each in-progress `claim_digest`). Claude reports
-  `unsupported`; its work runs to its lease. Never force-kill or send interrupt keys.
+  (`hive stop` lists each in-progress `claim_digest` and `cancel_routes`). A Claude receipt
+  names its official cancel in `route`: `desktop-stop-session` (the desktop app's
+  `stop_session` tool), `claude-stop` (`claude stop <id>` for a background session) or
+  `print-sigint` (SIGINT to a `claude -p` worker that a non-Claude host started; the Claude
+  interactive host never runs `claude -p`). Never force-kill or send interrupt keys.
 - Resume with `hive stop clear` (preview and digest), then
   `hive stop clear --confirm <stop-digest>`. Nothing is re-sent after a clear.
 
