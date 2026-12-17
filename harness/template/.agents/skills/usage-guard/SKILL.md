@@ -18,7 +18,7 @@ Enforce or control only the installed Hive usage policy and the current host ses
 3. Run `hive usage enforce --help`. If unavailable, report the release unsupported; never
    reconstruct the control format. Take the exact current session ID and process ID
    from the host context. Never invent, reuse, persist, or transfer a binding.
-4. Run `hive usage enforce` before automatic dispatch, and in a Hive source workspace once before file edits, subagent delegation, or automatic loops; skip it for quick answers, read-only audits, and other manual work. Non-Codex automatic dispatch fails closed when required sensing has no qualified
+4. Run `hive usage enforce` before automatic dispatch, and in a Hive source workspace once before file edits, subagent delegation, or automatic loops; skip it for quick answers, ordinary read-only audits, other non-dispatch manual work. Non-Codex automatic dispatch fails closed when required sensing has no qualified
    local sensor. Read *Automatic-dispatch preflight*.
 5. Exit `0` from `enforce` never authorizes dispatch. Require a fresh same-binding
    `hive run resume --dispatch-intent automatic` result with
