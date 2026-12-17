@@ -45,6 +45,13 @@ permission for an action that no instruction marks as needing approval.
    explain any unfamiliar term inside it. Never refer only to an item number, file or earlier
    message the user would have to look up, such as "decision 25". Work that does not depend on
    the answers keeps going; start it before asking when the question tool waits for the answer.
+6. **Never wait without a wake-up.** Before you end a turn while CI or another long job still
+   runs, start one background command that blocks until that job ends, such as
+   `gh pr checks <PR> --watch`, so its end wakes this session again. Never end a turn that only
+   says "waiting", and never poll. When it wakes you, fix failures in a new commit, rerun jobs the
+   host cancelled for lack of capacity, start a new watch and wait again. When everything passes
+   or only the user can unblock it, end your turn with a short final report. If the host cannot
+   wake a session when a background command ends, run the watch in the foreground instead.
 
 ## Limits autonomy does not remove
 
