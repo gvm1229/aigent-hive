@@ -10,7 +10,7 @@ tags: [claude, installation, windows]
 aliases: []
 sources:
   - "repo:crates/hive-cli/src/usage.rs#sha256:a665eea78779ce25aa55d35d5a8afa63e60145fbb0837204a615901b07d2435b"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:a5aa68504f3295c251a8d8f4661224a3653e13cc81636d172d18b001b0614021"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:73a151689d1ae990f9096e4d759a8eca8b3f6d875339a487c29f53908d45593a"
   - "repo:crates/hive-cli/src/user_install/host_state.rs#sha256:6f1fde70b3fe9b4db375ce2e1be57115401da6101d7aeb4156324bce674dfb3c"
   - "repo:scripts/qualify-claude-user-install.py#sha256:29efd013c8f258c979e14095297db8e277737bfdbb63620ec776dd315fe2de52"
   - "repo:tests/results/legacy/af6a478d5074c2d3a277.md#sha256:ff1b2012dc26150493fa439cf4eab9f546d64549640d94622d9e1ee9704ff9bd"
