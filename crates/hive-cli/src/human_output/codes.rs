@@ -171,6 +171,16 @@ pub(super) const CODES: &[(&str, &str, &str)] = &[
     ("hive.session-host-owned-namespace", "앱이 관리하는 폴더라 예약할 수 없습니다.", ""),
     ("hive.session-recovered-stale-state", "끝난 세션의 남은 파일 예약을 정리했습니다.", "Leftover reservations from ended sessions were cleared."),
     ("hive.session-no-recoverable-stale-state", "정리할 남은 파일 예약이 없습니다.", "There were no leftover reservations to clear."),
+    // Shared slot record (OV170-157).
+    ("hive.slot-generation-taken", "이 세션이 작업자 자리 기록의 새 지휘 세대를 맡았습니다.", "This session now owns a new generation of the slot record."),
+    ("hive.slot-generation-owned", "다른 세션이 지휘 중이라 넘겨받지 않았습니다. 작업자 없이 혼자 진행하세요.", "Another session is orchestrating, so nothing was taken over. Work alone without workers."),
+    ("hive.slot-generation-changed", "다른 세션이 먼저 넘겨받아 아무것도 바꾸지 않았습니다.", "Another session took over first, so nothing changed."),
+    ("hive.slot-claimed", "작업자 자리 하나를 예약했습니다. 작업자 지시서에 예약표를 넣으세요.", "One worker slot is reserved. Put its ticket in the worker's brief."),
+    ("hive.slot-full", "작업자 자리가 모두 차 있어 예약하지 않았습니다.", "Every worker slot is taken, so nothing was reserved."),
+    ("hive.slot-ticket-stale", "예약표가 지난 세대의 것이거나 반환된 자리의 것이라 아무것도 바꾸지 않았습니다. 수정하지 말고 보고하세요.", "The ticket is from an older generation or a released slot, so nothing changed. Stop without editing and report."),
+    ("hive.slot-ticket-current", "예약이 유효합니다. 작업을 이어가도 됩니다.", "The reservation is current; the work may go on."),
+    ("hive.slot-released", "작업자 자리를 반환하고 끝난 작업으로 기록했습니다.", "The worker slot is free and the task is recorded as finished."),
+    ("hive.slot-task-done", "이미 끝난 작업이라 다시 실행하지 않습니다. 늦게 온 알림은 무시하세요.", "This task already finished and never runs again. Ignore any late notice for it."),
     // Problem reports.
     ("hive.report-preview", "문제 보고 자료를 미리 보았습니다. 대화 원문·비밀 정보·업로드는 포함하지 않습니다.", "Problem report previewed. It contains no conversation text, secrets or upload."),
     ("hive.report-collected", "문제 보고 자료를 이 컴퓨터에 모았습니다. 업로드하지 않았습니다.", "Problem report collected on this computer. Nothing was uploaded."),

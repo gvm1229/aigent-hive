@@ -188,7 +188,7 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     // First-run migration reads commands, never parses options of its own (OV170-089).
     (&["upgrade.rs", "upgrade"], &[], &[]),
     (&["run.rs", "run"], &["run"], &[]),
-    (&["session.rs"], &["session"], &[]),
+    (&["session.rs", "session"], &["session"], &[]),
     (&["storage.rs"], &["storage", "prune"], &[]),
     // The automatic cleanup reads --target from whichever ordinary command runs.
     // Its lane worktree step passes these to git.

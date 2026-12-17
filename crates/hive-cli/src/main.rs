@@ -138,6 +138,7 @@ USAGE:
     hive session begin|check|update --target <dir> --host codex|claude|antigravity --session-id <id> --process-id <positive-u32> --path <project-relative-path> [--path <project-relative-path>]... [--output json]
     hive session close --target <dir> --host codex|claude|antigravity --session-id <id> [--output json]
     hive session recover --target <dir> [--output json]
+    hive session slot status|takeover|claim|confirm-launch|verify|update|release --target <dir> [--output json] (hive session slot --help)
     hive index rebuild --target <dir> [--output json]
     hive advanced route --request <json> [--output json]
     hive advanced prompt validate --request <input.json> --result <result.json> [--output json]

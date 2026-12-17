@@ -585,9 +585,12 @@ pub(crate) const COMMANDS: &[Command] = &[
     command("korean", Group::Diagnose, "한국어 출력 검사", "Check Korean output",
         &["inspect", "verify", "sanitize", "pack"], KOREAN_OPTIONS, &["hive korean --help"]),
     command("session", Group::Advanced, "자동 편집 세션 예약·확인", "Reserve or check edit sessions",
-        &["begin", "check", "update", "close", "recover"],
-        &["--host", "--path", "--process-id", "--session-id", "--target"],
-        &["hive session recover --target ."]),
+        &["begin", "check", "update", "close", "recover", "slot"],
+        &["--branch", "--generation", "--host", "--model", "--outcome", "--output", "--path",
+          "--previous-owner-ended", "--process-id", "--pull-request", "--retry", "--session-id",
+          "--slot", "--state", "--target", "--task", "--ticket", "--user-root", "--worker",
+          "--worktree"],
+        &["hive session recover --target .", "hive session slot status --target ."]),
     command("run", Group::Advanced, "작업 체크포인트·재개·종료 확인", "Checkpoint, resume or close work",
         &["checkpoint", "resume", "closure", "continuation", "policy-review"], RUN_OPTIONS,
         &["hive run closure --target . --run <run-id>"]),
@@ -1422,6 +1425,13 @@ pub(crate) fn help_request(arguments: &[String], language: InterfaceLanguage) ->
             &syntax_lines(crate::USAGE, "hive usage"),
             ko,
         )),
+        // The shared slot record (OV170-157) has its own help, checked as a snapshot.
+        "session" => match rest {
+            [slot, rest @ ..] if slot == "slot" && asks_help(rest) => {
+                Some(crate::session::SLOT_USAGE.to_owned())
+            }
+            _ => None,
+        },
         "project" if asks_help(rest) => Some(detailed_text(
             &PROJECT_HELP,
             &syntax_lines(crate::USAGE, "hive project"),

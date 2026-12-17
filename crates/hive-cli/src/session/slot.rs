@@ -1,0 +1,1807 @@
+//! `hive session slot`: the shared slot record (OV170-157).
+//!
+//! The record lives in the main checkout's `.hive/runtime/orchestrator/`, so every worktree of
+//! one repository reads and writes the same copy, one command at a time under the record's
+//! lock. Generations, reservations and finished tasks are read and written inside that lock.
+//! The record shapes and the pure decisions live in [`hive_core::slot_ledger`].
+//!
+//! Every claim goes through the automatic-dispatch check (OV170-172) and spends its one-use
+//! permit before the reservation exists; a refused check reserves nothing.
+
+use super::{
+    acquire_named_lock, emit, open_or_create_directory, parse_host, parse_session_id,
+    process_liveness, Evidence, Liveness, Lock, SessionResult,
+};
+use crate::usage_control::{
+    authorize_automatic_dispatch, refusal_parts, AutomaticKind, AutomaticRequest,
+};
+use cap_fs_ext::OpenOptionsFollowExt;
+use cap_primitives::fs::FollowSymlinks;
+use cap_std::ambient_authority;
+use cap_std::fs::{Dir, OpenOptions};
+use hive_core::slot_ledger::{
+    check_field, classify_slot, classify_unowned, done_file_name, generation_folder,
+    parse_generation_folder, parse_slot_folder, records_to_trim, slot_folder, ticket_digest,
+    DoneRecord, Outcome, OwnerRecord, SlotRecovery, SlotState, SlotTask, Ticket, TrimmedRecord,
+    UnownedGeneration, MAX_WRITING_SLOTS, NON_GIT_WRITING_SLOTS, SLOT_LEDGER_DIRECTORY,
+};
+use hive_core::{ensure_consumer_target, sha256_digest};
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::io::{Read, Write};
+use std::path::{Component, Path, PathBuf};
+use std::process::ExitCode;
+
+/// The help text; `slot_help.snap` is checked by the help tests.
+pub(crate) const USAGE: &str = include_str!("slot_help.snap");
+
+const LOCK_FILE: &str = ".slot-record.lock";
+const GENERATIONS: &str = "generations";
+const SLOTS: &str = "slots";
+const DONE: &str = "done";
+const OWNER_FILE: &str = "owner.json";
+const TASK_FILE: &str = "task.json";
+const INDEX_FILE: &str = "index.jsonl";
+const MAX_RECORD_BYTES: u64 = 16 * 1024;
+const MAX_INDEX_BYTES: u64 = 32 * 1024 * 1024;
+/// How long a command waits for another command holding the record lock.
+const LOCK_ATTEMPTS: u32 = 400;
+const LOCK_PAUSE: std::time::Duration = std::time::Duration::from_millis(25);
+/// The first run and two more: design "작업당 추가 실행은 합쳐서 2회까지".
+const MAX_ATTEMPTS: u8 = 3;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Action {
+    Status,
+    Takeover,
+    Claim,
+    ConfirmLaunch,
+    Verify,
+    Update,
+    Release,
+}
+
+impl Action {
+    const fn result_name(self) -> &'static str {
+        match self {
+            Self::Status => "SlotStatus",
+            Self::Takeover => "SlotTakeover",
+            Self::Claim => "SlotClaim",
+            Self::ConfirmLaunch => "SlotConfirmLaunch",
+            Self::Verify => "SlotVerify",
+            Self::Update => "SlotUpdate",
+            Self::Release => "SlotRelease",
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct Arguments {
+    target: PathBuf,
+    host: Option<String>,
+    session_id: Option<String>,
+    process_id: Option<u32>,
+    user_root: Option<PathBuf>,
+    generation: Option<u32>,
+    task: Option<String>,
+    ticket: Option<String>,
+    worker: Option<String>,
+    branch: Option<String>,
+    worktree: Option<String>,
+    model: Option<String>,
+    pull_request: Option<String>,
+    state: Option<SlotState>,
+    outcome: Option<Outcome>,
+    slot: Option<u8>,
+    retry: bool,
+    previous_owner_ended: bool,
+}
+
+pub(super) fn run(arguments: &[String]) -> ExitCode {
+    if arguments.is_empty()
+        || arguments
+            .iter()
+            .any(|argument| argument == "--help" || argument == "-h")
+    {
+        print!("{USAGE}");
+        return ExitCode::from(if arguments.is_empty() { 2 } else { 0 });
+    }
+    let action = parse_action(arguments.first().map(String::as_str));
+    let named = action.as_ref().ok().copied();
+    let result = match action
+        .and_then(|action| parse(action, &arguments[1..]).map(|parsed| (action, parsed)))
+    {
+        Ok((action, parsed)) => execute(action, &parsed, now()).unwrap_or_else(|message| {
+            failure(action, "hive.slot-record-blocked", "conflict", 3, message)
+        }),
+        Err(message) => failure(
+            named.unwrap_or(Action::Status),
+            "hive.invalid-input",
+            "error",
+            2,
+            message,
+        ),
+    };
+    emit(&result);
+    ExitCode::from(result.exit_code)
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
+}
+
+fn parse_action(value: Option<&str>) -> Result<Action, String> {
+    Ok(match value {
+        Some("status") => Action::Status,
+        Some("takeover") => Action::Takeover,
+        Some("claim") => Action::Claim,
+        Some("confirm-launch") => Action::ConfirmLaunch,
+        Some("verify") => Action::Verify,
+        Some("update") => Action::Update,
+        Some("release") => Action::Release,
+        _ => {
+            return Err(
+                "session slot requires status, takeover, claim, confirm-launch, verify, update, or release"
+                    .to_owned(),
+            )
+        }
+    })
+}
+
+fn allowed(action: Action) -> &'static [&'static str] {
+    match action {
+        Action::Status => &["--target", "--task", "--output"],
+        Action::Takeover => &[
+            "--target",
+            "--host",
+            "--session-id",
+            "--process-id",
+            "--generation",
+            "--previous-owner-ended",
+            "--output",
+        ],
+        Action::Claim => &[
+            "--target",
+            "--host",
+            "--session-id",
+            "--process-id",
+            "--user-root",
+            "--generation",
+            "--task",
+            "--retry",
+            "--branch",
+            "--worktree",
+            "--model",
+            "--output",
+        ],
+        Action::ConfirmLaunch => &["--target", "--ticket", "--worker", "--output"],
+        Action::Verify => &["--target", "--ticket", "--output"],
+        Action::Update => &[
+            "--target",
+            "--ticket",
+            "--state",
+            "--worker",
+            "--branch",
+            "--worktree",
+            "--model",
+            "--pull-request",
+            "--output",
+        ],
+        Action::Release => &[
+            "--target",
+            "--ticket",
+            "--outcome",
+            "--pull-request",
+            "--host",
+            "--session-id",
+            "--generation",
+            "--slot",
+            "--output",
+        ],
+    }
+}
+
+fn field(name: &str, value: &str) -> Result<String, String> {
+    check_field(name, value)?;
+    Ok(value.to_owned())
+}
+
+fn set<T>(slot: &mut Option<T>, option: &str, value: T) -> Result<(), String> {
+    if slot.is_some() {
+        return Err(format!("duplicate session slot option: {option}"));
+    }
+    *slot = Some(value);
+    Ok(())
+}
+
+fn parse_positive<T: std::str::FromStr + Default + PartialEq>(
+    option: &str,
+    value: &str,
+    zero_allowed: bool,
+) -> Result<T, String> {
+    value
+        .parse::<T>()
+        .ok()
+        .filter(|parsed| zero_allowed || *parsed != T::default())
+        .ok_or_else(|| format!("{option} must be a positive whole number"))
+}
+
+#[allow(clippy::too_many_lines)]
+fn parse(action: Action, arguments: &[String]) -> Result<Arguments, String> {
+    let allowed = allowed(action);
+    let mut parsed = Arguments::default();
+    let mut target = None;
+    let mut output = None;
+    let mut index = 0;
+    while index < arguments.len() {
+        let option = arguments[index].as_str();
+        if !allowed.contains(&option) {
+            return Err(format!(
+                "unknown session slot {option} option for this action"
+            ));
+        }
+        if matches!(option, "--retry" | "--previous-owner-ended") {
+            let flag = if option == "--retry" {
+                &mut parsed.retry
+            } else {
+                &mut parsed.previous_owner_ended
+            };
+            if *flag {
+                return Err(format!("duplicate session slot option: {option}"));
+            }
+            *flag = true;
+            index += 1;
+            continue;
+        }
+        let value = arguments
+            .get(index + 1)
+            .ok_or_else(|| format!("missing value for {option}"))?;
+        match option {
+            "--target" => set(&mut target, option, PathBuf::from(value))?,
+            "--output" => set(&mut output, option, value.clone())?,
+            "--host" => set(&mut parsed.host, option, parse_host(value)?)?,
+            "--session-id" => set(&mut parsed.session_id, option, parse_session_id(value)?)?,
+            "--process-id" => set(
+                &mut parsed.process_id,
+                option,
+                parse_positive(option, value, false)?,
+            )?,
+            "--user-root" => set(&mut parsed.user_root, option, PathBuf::from(value))?,
+            "--generation" => set(
+                &mut parsed.generation,
+                option,
+                parse_positive(option, value, action == Action::Takeover)?,
+            )?,
+            "--slot" => set(
+                &mut parsed.slot,
+                option,
+                parse_positive(option, value, false)?,
+            )?,
+            "--task" => set(&mut parsed.task, option, field("--task", value)?)?,
+            "--ticket" => set(&mut parsed.ticket, option, value.clone())?,
+            "--worker" => set(&mut parsed.worker, option, field("--worker", value)?)?,
+            "--branch" => set(&mut parsed.branch, option, branch_name(value)?)?,
+            "--worktree" => set(&mut parsed.worktree, option, field("--worktree", value)?)?,
+            "--model" => set(&mut parsed.model, option, field("--model", value)?)?,
+            "--pull-request" => set(
+                &mut parsed.pull_request,
+                option,
+                field("--pull-request", value)?,
+            )?,
+            "--state" => set(
+                &mut parsed.state,
+                option,
+                SlotState::parse(value)
+                    .filter(|state| *state != SlotState::Launching)
+                    .ok_or_else(|| {
+                        "--state must be running, pr-open, merging, cleanup, or uncertain"
+                            .to_owned()
+                    })?,
+            )?,
+            "--outcome" => set(
+                &mut parsed.outcome,
+                option,
+                Outcome::parse(value).ok_or_else(|| {
+                    "--outcome must be done, never-started, failed, or cancelled".to_owned()
+                })?,
+            )?,
+            _ => return Err(format!("unknown session slot option: {option}")),
+        }
+        index += 2;
+    }
+    if output.as_deref().is_some_and(|value| value != "json") {
+        return Err("session slot requires --output json".to_owned());
+    }
+    parsed.target = target.ok_or_else(|| "missing required option --target".to_owned())?;
+    require(action, &parsed)?;
+    Ok(parsed)
+}
+
+fn require(action: Action, parsed: &Arguments) -> Result<(), String> {
+    let missing = |name: &str| Err(format!("missing required option {name}"));
+    let identity = |with_process: bool| -> Result<(), String> {
+        if parsed.host.is_none() {
+            return missing("--host");
+        }
+        if parsed.session_id.is_none() {
+            return missing("--session-id");
+        }
+        if with_process && parsed.process_id.is_none() {
+            return missing("--process-id");
+        }
+        if parsed.generation.is_none() {
+            return missing("--generation");
+        }
+        Ok(())
+    };
+    match action {
+        Action::Status => Ok(()),
+        Action::Takeover => identity(true),
+        Action::Claim => {
+            identity(true)?;
+            if parsed.task.is_none() {
+                return missing("--task");
+            }
+            Ok(())
+        }
+        Action::ConfirmLaunch | Action::Verify | Action::Update => {
+            if parsed.ticket.is_none() {
+                return missing("--ticket");
+            }
+            if action == Action::ConfirmLaunch && parsed.worker.is_none() {
+                return missing("--worker");
+            }
+            if action == Action::Update
+                && parsed.state.is_none()
+                && parsed.worker.is_none()
+                && parsed.branch.is_none()
+                && parsed.worktree.is_none()
+                && parsed.model.is_none()
+                && parsed.pull_request.is_none()
+            {
+                return Err("session slot update needs at least one change".to_owned());
+            }
+            Ok(())
+        }
+        Action::Release => match (&parsed.ticket, parsed.slot) {
+            (Some(_), None) => {
+                if parsed.outcome.is_none() {
+                    return missing("--outcome");
+                }
+                if parsed.host.is_some()
+                    || parsed.session_id.is_some()
+                    || parsed.generation.is_some()
+                {
+                    return Err(
+                        "session slot release with --ticket takes no --host, --session-id or --generation"
+                            .to_owned(),
+                    );
+                }
+                Ok(())
+            }
+            (None, Some(_)) => {
+                if parsed.outcome.is_some() || parsed.pull_request.is_some() {
+                    return Err(
+                        "session slot release --slot records never-started; it takes no --outcome or --pull-request"
+                            .to_owned(),
+                    );
+                }
+                identity(false)
+            }
+            _ => Err("session slot release needs either --ticket or --slot".to_owned()),
+        },
+    }
+}
+
+/// A local branch name as Git allows it, kept short; the record compares it with the ref files.
+fn branch_name(value: &str) -> Result<String, String> {
+    check_field("--branch", value)?;
+    let name = value.strip_prefix("refs/heads/").unwrap_or(value);
+    let valid = !name.is_empty()
+        && !name.starts_with('/')
+        && !name.ends_with('/')
+        && !Path::new(name)
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("lock"))
+        && !name.contains("..")
+        && !name.contains("//")
+        && !name.contains("@{")
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.'));
+    if !valid {
+        return Err("--branch must be a plain local branch name".to_owned());
+    }
+    Ok(name.to_owned())
+}
+
+// ---- Where the record lives ----
+
+/// The checkout that holds the shared record and, in a Git repository, its common Git folder.
+struct Checkout {
+    /// The target folder as an absolute path.
+    target: PathBuf,
+    /// The main checkout's copy of the target folder.
+    main: PathBuf,
+    /// The repository's common Git folder; `None` outside Git.
+    git_common: Option<PathBuf>,
+}
+
+/// Lexically resolve `.` and `..` without touching the file system.
+fn normalize(path: &Path) -> PathBuf {
+    let mut result = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                result.pop();
+            }
+            other => result.push(other),
+        }
+    }
+    result
+}
+
+fn read_small(path: &Path) -> Result<String, String> {
+    let file = std::fs::File::open(path)
+        .map_err(|error| format!("cannot read Git link {}: {error}", path.display()))?;
+    let mut text = String::new();
+    file.take(4096)
+        .read_to_string(&mut text)
+        .map_err(|error| format!("cannot read Git link {}: {error}", path.display()))?;
+    Ok(text)
+}
+
+/// Find the main checkout: `git worktree list --porcelain`'s first entry, read from the Git
+/// files so no Git program runs. A linked worktree's `.git` file names its Git folder, whose
+/// `commondir` names the main `.git`.
+fn resolve_checkout(target: &Path) -> Result<Checkout, String> {
+    let absolute = std::path::absolute(target)
+        .map_err(|error| format!("cannot resolve the target folder: {error}"))?;
+    let target = normalize(&absolute);
+    let target = target.as_path();
+    for root in target.ancestors().take(64) {
+        let dot_git = root.join(".git");
+        let metadata = match std::fs::symlink_metadata(&dot_git) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(format!("cannot inspect {}: {error}", dot_git.display())),
+        };
+        let relative = target
+            .strip_prefix(root)
+            .map_err(|_| "the target is outside its repository".to_owned())?
+            .to_path_buf();
+        if metadata.is_dir() {
+            return Ok(Checkout {
+                target: target.to_path_buf(),
+                main: target.to_path_buf(),
+                git_common: Some(dot_git),
+            });
+        }
+        if !metadata.is_file() {
+            return Err(format!("{} is not a Git folder or link", dot_git.display()));
+        }
+        let text = read_small(&dot_git)?;
+        let gitdir = text
+            .lines()
+            .next()
+            .and_then(|line| line.strip_prefix("gitdir:"))
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| format!("{} has no gitdir line", dot_git.display()))?;
+        let gitdir = normalize(&root.join(gitdir));
+        let common = match std::fs::read_to_string(gitdir.join("commondir")) {
+            Ok(value) => normalize(&gitdir.join(value.trim())),
+            // A submodule's Git folder has no `commondir`: the checkout is its own main.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Checkout {
+                    target: target.to_path_buf(),
+                    main: target.to_path_buf(),
+                    git_common: Some(gitdir),
+                });
+            }
+            Err(error) => return Err(format!("cannot read the worktree's commondir: {error}")),
+        };
+        let main_root = common
+            .file_name()
+            .filter(|name| *name == ".git")
+            .and(common.parent())
+            .ok_or_else(|| {
+                "the repository has no main checkout (bare repository); slots need one".to_owned()
+            })?;
+        return Ok(Checkout {
+            target: target.to_path_buf(),
+            main: main_root.join(relative),
+            git_common: Some(common),
+        });
+    }
+    Ok(Checkout {
+        target: target.to_path_buf(),
+        main: target.to_path_buf(),
+        git_common: None,
+    })
+}
+
+impl Checkout {
+    const fn capacity(&self) -> u8 {
+        if self.git_common.is_some() {
+            MAX_WRITING_SLOTS
+        } else {
+            NON_GIT_WRITING_SLOTS
+        }
+    }
+
+    /// Whether `branch` still exists as a local branch.
+    fn branch_exists(&self, branch: &str) -> bool {
+        let Some(common) = &self.git_common else {
+            return false;
+        };
+        if common.join("refs/heads").join(branch).is_file() {
+            return true;
+        }
+        let suffix = format!(" refs/heads/{branch}");
+        std::fs::read_to_string(common.join("packed-refs"))
+            .is_ok_and(|text| text.lines().any(|line| line.ends_with(&suffix)))
+    }
+
+    fn worktree_exists(&self, worktree: &str) -> bool {
+        let path = Path::new(worktree);
+        let path = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            self.main.join(path)
+        };
+        std::fs::symlink_metadata(path).is_ok()
+    }
+}
+
+// ---- Record files ----
+
+fn open_record(checkout: &Checkout) -> Result<Dir, String> {
+    ensure_consumer_target(&checkout.main).map_err(|error| error.to_string())?;
+    let root = Dir::open_ambient_dir(&checkout.main, ambient_authority())
+        .map_err(|error| format!("cannot open the main checkout: {error}"))?;
+    match root.symlink_metadata(".hive") {
+        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+        _ => {
+            return Err(
+                "the main checkout is not a Hive project (no .hive folder); the shared slot record lives there"
+                    .to_owned(),
+            )
+        }
+    }
+    let hive = root
+        .open_dir(".hive")
+        .map_err(|error| format!("cannot open .hive: {error}"))?;
+    let runtime = open_or_create_directory(&hive, "runtime")?;
+    open_or_create_directory(&runtime, "orchestrator")
+}
+
+fn lock(record: &Dir) -> Result<Lock<'_>, String> {
+    // Another command may hold the lock, be writing it or have just removed it; each of those
+    // reads as an error for a moment, so every lock error is retried for a few seconds.
+    let mut last = String::new();
+    for _ in 0..LOCK_ATTEMPTS {
+        match acquire_named_lock(record, LOCK_FILE) {
+            Ok(lock) => return Ok(lock),
+            Err(error) => {
+                last = error;
+                std::thread::sleep(LOCK_PAUSE);
+            }
+        }
+    }
+    Err(format!("the slot record stayed locked: {last}"))
+}
+
+fn read_bounded(dir: &Dir, name: &str, limit: u64) -> Result<Option<Vec<u8>>, String> {
+    let mut options = OpenOptions::new();
+    options.read(true).follow(FollowSymlinks::No);
+    let file = match dir.open_with(name, &options) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("cannot open slot record {name}: {error}")),
+    };
+    let mut bytes = Vec::new();
+    file.take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("cannot read slot record {name}: {error}"))?;
+    if bytes.len() as u64 > limit {
+        return Err(format!("slot record {name} exceeds its byte limit"));
+    }
+    Ok(Some(bytes))
+}
+
+fn read_json<T: DeserializeOwned>(dir: &Dir, name: &str) -> Result<Option<T>, String> {
+    read_bounded(dir, name, MAX_RECORD_BYTES)?
+        .map(|bytes| {
+            serde_json::from_slice(&bytes)
+                .map_err(|error| format!("slot record {name} is damaged: {error}"))
+        })
+        .transpose()
+}
+
+fn render<T: Serialize>(value: &T) -> Result<Vec<u8>, String> {
+    let mut bytes = serde_json::to_vec_pretty(value)
+        .map_err(|error| format!("cannot serialize slot record: {error}"))?;
+    bytes.push(b'\n');
+    Ok(bytes)
+}
+
+fn create_file(dir: &Dir, name: &str, bytes: &[u8]) -> Result<(), String> {
+    let mut options = OpenOptions::new();
+    options
+        .write(true)
+        .create_new(true)
+        .follow(FollowSymlinks::No);
+    let mut file = dir
+        .open_with(name, &options)
+        .map_err(|error| format!("cannot create slot record {name}: {error}"))?;
+    file.write_all(bytes)
+        .and_then(|()| file.sync_all())
+        .map_err(|error| format!("cannot write slot record {name}: {error}"))
+}
+
+/// Write `name` whole: a new file beside it, then a rename over it.
+fn replace_json<T: Serialize>(dir: &Dir, name: &str, value: &T) -> Result<(), String> {
+    let bytes = render(value)?;
+    let staged = format!(".{name}.{}.tmp", std::process::id());
+    let _ = dir.remove_file(&staged);
+    create_file(dir, &staged, &bytes)?;
+    dir.rename(&staged, dir, name).map_err(|error| {
+        let _ = dir.remove_file(&staged);
+        format!("cannot replace slot record {name}: {error}")
+    })
+}
+
+fn folder_age(dir: &Dir, name: &str, now: u64) -> u64 {
+    dir.symlink_metadata(name)
+        .ok()
+        .and_then(|metadata| metadata.modified().ok())
+        .and_then(|modified| {
+            modified
+                .into_std()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()
+        })
+        .map_or(0, |modified| now.saturating_sub(modified.as_secs()))
+}
+
+fn names(dir: &Dir) -> Result<Vec<String>, String> {
+    let mut names = Vec::new();
+    for entry in dir
+        .entries()
+        .map_err(|error| format!("cannot list the slot record: {error}"))?
+    {
+        let entry = entry.map_err(|error| format!("cannot list the slot record: {error}"))?;
+        if let Some(name) = entry.file_name().to_str() {
+            names.push(name.to_owned());
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
+/// The record folders, opened once per command under the lock.
+struct Record<'a> {
+    checkout: &'a Checkout,
+    generations: Dir,
+    slots: Dir,
+    done: Dir,
+    now: u64,
+}
+
+/// The current generation: the largest folder, with its owner when the record is complete.
+struct Current {
+    generation: u32,
+    owner: Option<OwnerRecord>,
+    unowned_age: u64,
+}
+
+struct SlotEntry {
+    slot: u8,
+    task: Result<Option<SlotTask>, String>,
+    age: u64,
+}
+
+enum TaskRecord {
+    Reserved(Box<SlotTask>),
+    Done(Box<DoneRecord>),
+    Trimmed(TrimmedRecord),
+    Unknown,
+}
+
+impl Record<'_> {
+    fn generation_numbers(&self) -> Result<Vec<u32>, String> {
+        Ok(names(&self.generations)?
+            .iter()
+            .filter_map(|name| parse_generation_folder(name))
+            .collect())
+    }
+
+    fn current(&self) -> Result<Option<Current>, String> {
+        let Some(generation) = self.generation_numbers()?.into_iter().max() else {
+            return Ok(None);
+        };
+        let folder = generation_folder(generation);
+        let owner = match self.generations.open_dir(&folder) {
+            Ok(dir) => read_json::<OwnerRecord>(&dir, OWNER_FILE)?,
+            Err(error) => return Err(format!("cannot open generation {folder}: {error}")),
+        };
+        if owner
+            .as_ref()
+            .is_some_and(|owner| owner.generation != generation || owner.schema_version != 1)
+        {
+            return Err(format!("generation {folder} names another generation"));
+        }
+        Ok(Some(Current {
+            generation,
+            owner,
+            unowned_age: folder_age(&self.generations, &folder, self.now),
+        }))
+    }
+
+    fn slot_entries(&self) -> Result<Vec<SlotEntry>, String> {
+        let mut entries = Vec::new();
+        for name in names(&self.slots)? {
+            let Some(slot) = parse_slot_folder(&name) else {
+                continue;
+            };
+            let task = self
+                .slots
+                .open_dir(&name)
+                .map_err(|error| format!("cannot open {name}: {error}"))
+                .and_then(|dir| read_json::<SlotTask>(&dir, TASK_FILE));
+            let task = task.and_then(|task| match task {
+                Some(task) if task.slot != slot || task.schema_version != 1 => {
+                    Err(format!("{name}/{TASK_FILE} names another slot"))
+                }
+                other => Ok(other),
+            });
+            entries.push(SlotEntry {
+                slot,
+                task,
+                age: folder_age(&self.slots, &name, self.now),
+            });
+        }
+        entries.sort_by_key(|entry| entry.slot);
+        Ok(entries)
+    }
+
+    fn done_records(&self) -> Result<Vec<(String, DoneRecord)>, String> {
+        let mut records = Vec::new();
+        for name in names(&self.done)? {
+            if name == INDEX_FILE
+                || name.starts_with('.')
+                || !Path::new(&name)
+                    .extension()
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+            {
+                continue;
+            }
+            if let Some(record) = read_json::<DoneRecord>(&self.done, &name)? {
+                records.push((name, record));
+            }
+        }
+        Ok(records)
+    }
+
+    fn trimmed(&self) -> Result<Vec<TrimmedRecord>, String> {
+        let Some(bytes) = read_bounded(&self.done, INDEX_FILE, MAX_INDEX_BYTES)? else {
+            return Ok(Vec::new());
+        };
+        let text =
+            String::from_utf8(bytes).map_err(|_| format!("{DONE}/{INDEX_FILE} is not UTF-8"))?;
+        text.lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| {
+                serde_json::from_str::<TrimmedRecord>(line)
+                    .map_err(|error| format!("{DONE}/{INDEX_FILE} is damaged: {error}"))
+            })
+            .collect()
+    }
+
+    fn find_task(&self, task_id: &str) -> Result<TaskRecord, String> {
+        for entry in self.slot_entries()? {
+            if let Ok(Some(task)) = entry.task {
+                if task.task_id == task_id {
+                    return Ok(TaskRecord::Reserved(Box::new(task)));
+                }
+            }
+        }
+        if let Some(record) = read_json::<DoneRecord>(&self.done, &done_file_name(task_id))? {
+            if record.task_id == task_id {
+                return Ok(TaskRecord::Done(Box::new(record)));
+            }
+        }
+        Ok(self
+            .trimmed()?
+            .into_iter()
+            .rev()
+            .find(|record| record.task_id == task_id)
+            .map_or(TaskRecord::Unknown, TaskRecord::Trimmed))
+    }
+
+    /// Write a finished record, then shrink the oldest past one hundred into the index. The
+    /// index line is written before its full record is removed, so nothing is lost.
+    fn finish(&self, record: &DoneRecord) -> Result<Vec<String>, String> {
+        let name = done_file_name(&record.task_id);
+        replace_json(&self.done, &name, record)?;
+        let mut changed = vec![format!("{SLOT_LEDGER_DIRECTORY}/{DONE}/{name}")];
+        let records = self.done_records()?;
+        let trim = records_to_trim(
+            &records
+                .iter()
+                .map(|(_, record)| record.clone())
+                .collect::<Vec<_>>(),
+        );
+        if trim.is_empty() {
+            return Ok(changed);
+        }
+        let mut lines = String::new();
+        for index in &trim {
+            lines.push_str(
+                &serde_json::to_string(&TrimmedRecord::from(&records[*index].1))
+                    .map_err(|error| format!("cannot serialize the index line: {error}"))?,
+            );
+            lines.push('\n');
+        }
+        let mut options = OpenOptions::new();
+        options.append(true).create(true).follow(FollowSymlinks::No);
+        let mut index = self
+            .done
+            .open_with(INDEX_FILE, &options)
+            .map_err(|error| format!("cannot open {DONE}/{INDEX_FILE}: {error}"))?;
+        index
+            .write_all(lines.as_bytes())
+            .and_then(|()| index.sync_all())
+            .map_err(|error| format!("cannot write {DONE}/{INDEX_FILE}: {error}"))?;
+        changed.push(format!("{SLOT_LEDGER_DIRECTORY}/{DONE}/{INDEX_FILE}"));
+        for index in trim {
+            self.done
+                .remove_file(&records[index].0)
+                .map_err(|error| format!("cannot shrink a finished record: {error}"))?;
+        }
+        Ok(changed)
+    }
+
+    fn remove_slot(&self, slot: u8) -> Result<String, String> {
+        let folder = slot_folder(slot);
+        if let Ok(dir) = self.slots.open_dir(&folder) {
+            for name in names(&dir)? {
+                dir.remove_file(&name)
+                    .map_err(|error| format!("cannot clear {folder}/{name}: {error}"))?;
+            }
+        }
+        self.slots
+            .remove_dir(&folder)
+            .map_err(|error| format!("cannot release {folder}: {error}"))?;
+        Ok(format!("{SLOT_LEDGER_DIRECTORY}/{SLOTS}/{folder}"))
+    }
+}
+
+// ---- Results ----
+
+fn result(
+    action: Action,
+    code: &'static str,
+    message: String,
+    changed_paths: Vec<String>,
+    next_action: Option<String>,
+    data: Value,
+) -> SessionResult {
+    SessionResult {
+        schema_version: 1,
+        action: action.result_name(),
+        status: "success",
+        exit_code: 0,
+        code,
+        message,
+        changed_paths,
+        evidence: Vec::new(),
+        next_action,
+        data: Some(data),
+    }
+}
+
+fn refused(action: Action, code: &'static str, message: String, next: &str) -> SessionResult {
+    SessionResult {
+        schema_version: 1,
+        action: action.result_name(),
+        status: "blocked",
+        exit_code: 3,
+        code,
+        message,
+        changed_paths: Vec::new(),
+        evidence: Vec::new(),
+        next_action: Some(next.to_owned()),
+        data: Some(json!({"changed": false, "started": false})),
+    }
+}
+
+fn failure(
+    action: Action,
+    code: &'static str,
+    status: &'static str,
+    exit_code: u8,
+    message: String,
+) -> SessionResult {
+    SessionResult {
+        schema_version: 1,
+        action: action.result_name(),
+        status,
+        exit_code,
+        code,
+        message,
+        changed_paths: Vec::new(),
+        evidence: Vec::new(),
+        next_action: Some(
+            "start no worker; fix the named problem and check `hive session slot status`"
+                .to_owned(),
+        ),
+        data: None,
+    }
+}
+
+const SINGLE_AGENT: &str =
+    "work as a single agent and start no worker; take over only after the host session list shows the owner ended";
+const STOP_WORKER: &str =
+    "stop without editing and report: this reservation belongs to an older generation or was released";
+
+// ---- Commands ----
+
+fn execute(action: Action, arguments: &Arguments, now: u64) -> Result<SessionResult, String> {
+    let checkout = resolve_checkout(&arguments.target)?;
+    let root = open_record(&checkout)?;
+    let _lock = lock(&root)?;
+    let record = Record {
+        checkout: &checkout,
+        generations: open_or_create_directory(&root, GENERATIONS)?,
+        slots: open_or_create_directory(&root, SLOTS)?,
+        done: open_or_create_directory(&root, DONE)?,
+        now,
+    };
+    match action {
+        Action::Status => status(&record, arguments),
+        Action::Takeover => takeover(&record, arguments),
+        Action::Claim => claim(&record, arguments),
+        Action::ConfirmLaunch | Action::Verify | Action::Update => {
+            with_ticket(&record, action, arguments)
+        }
+        Action::Release if arguments.slot.is_some() => release_orphan(&record, arguments),
+        Action::Release => with_ticket(&record, action, arguments),
+    }
+}
+
+fn owner_json(owner: &OwnerRecord) -> Value {
+    json!({
+        "host": owner.host,
+        "session_id": owner.session_id,
+        "started_at_unix_seconds": owner.started_at_unix_seconds,
+        "reason": owner.reason,
+    })
+}
+
+fn slot_json(entry: &SlotEntry, current: u32, now: u64) -> Value {
+    match &entry.task {
+        Ok(task) => {
+            let recovery = classify_slot(task.as_ref(), entry.age, current, now);
+            let mut value = task.as_ref().map_or_else(
+                || json!({}),
+                |task| {
+                    json!({
+                        "task_id": task.task_id,
+                        "generation": task.generation,
+                        "state": task.state.as_str(),
+                        "attempt": task.attempt,
+                        "worker": task.worker,
+                        "branch": task.branch,
+                        "worktree": task.worktree,
+                        "model": task.model,
+                        "pull_request": task.pull_request,
+                    })
+                },
+            );
+            value["slot"] = json!(entry.slot);
+            value["recovery"] = json!(recovery.as_str());
+            value
+        }
+        Err(error) => json!({"slot": entry.slot, "recovery": "damaged", "error": error}),
+    }
+}
+
+fn status(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, String> {
+    let current = record.current()?;
+    let (generation, generation_state, owner) = match &current {
+        None => (0, "none", Value::Null),
+        Some(Current {
+            generation,
+            owner: Some(owner),
+            ..
+        }) => (*generation, "owned", owner_json(owner)),
+        Some(Current {
+            generation,
+            unowned_age,
+            ..
+        }) => (
+            *generation,
+            match classify_unowned(*unowned_age) {
+                UnownedGeneration::Initializing => "initializing",
+                UnownedGeneration::Abandoned => "abandoned",
+            },
+            Value::Null,
+        ),
+    };
+    let slots: Vec<Value> = record
+        .slot_entries()?
+        .iter()
+        .map(|entry| slot_json(entry, generation, record.now))
+        .collect();
+    let capacity = record.checkout.capacity();
+    let mut data = json!({
+        "ledger": SLOT_LEDGER_DIRECTORY,
+        "shared_from_main_checkout": record.checkout.main != record.checkout.target,
+        "git": record.checkout.git_common.is_some(),
+        "capacity": capacity,
+        "occupied": slots.len(),
+        "generation": generation,
+        "generation_state": generation_state,
+        "owner": owner,
+        "slots": slots,
+        "done_full_records": record.done_records()?.len(),
+        "done_trimmed_records": record.trimmed()?.len(),
+    });
+    let mut message = format!(
+        "generation {generation} ({generation_state}); {} of {capacity} slots held",
+        data["occupied"]
+    );
+    if let Some(task_id) = &arguments.task {
+        let (state, late, outcome) = match record.find_task(task_id)? {
+            TaskRecord::Reserved(task) => ("reserved", false, Some(task.state.as_str())),
+            TaskRecord::Done(done) => ("done", true, Some(done.outcome.as_str())),
+            TaskRecord::Trimmed(line) => ("trimmed", true, Some(line.outcome.as_str())),
+            TaskRecord::Unknown => ("unknown", false, None),
+        };
+        data["task"] = json!({
+            "task_id": task_id,
+            "record": state,
+            "outcome": outcome,
+            "late_notice": if late { "ignore" } else { "check" },
+        });
+        if late {
+            message = format!(
+                "task {task_id} already finished; ignore any late notice for it without another tool call"
+            );
+        }
+    }
+    Ok(result(
+        Action::Status,
+        "hive.slot-status",
+        message,
+        Vec::new(),
+        None,
+        data,
+    ))
+}
+
+#[allow(clippy::too_many_lines)]
+fn takeover(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, String> {
+    let host = arguments.host.as_deref().unwrap_or_default();
+    let session_id = arguments.session_id.as_deref().unwrap_or_default();
+    let process_id = arguments.process_id.unwrap_or_default();
+    let seen = arguments.generation.unwrap_or_default();
+    let current = record.current()?;
+    let latest = current.as_ref().map_or(0, |current| current.generation);
+    if seen != latest {
+        return Ok(refused(
+            Action::Takeover,
+            "hive.slot-generation-changed",
+            format!(
+                "the record is at generation {latest}, not {seen}; another session took over first"
+            ),
+            SINGLE_AGENT,
+        ));
+    }
+    let mut abandoned = Vec::new();
+    let (reason, previous) = match &current {
+        None => ("first-start", None),
+        Some(current) => match &current.owner {
+            None => match classify_unowned(current.unowned_age) {
+                UnownedGeneration::Initializing => {
+                    return Ok(refused(
+                        Action::Takeover,
+                        "hive.slot-generation-initializing",
+                        format!(
+                            "generation {latest} is being started by another session; it is not complete yet"
+                        ),
+                        SINGLE_AGENT,
+                    ))
+                }
+                UnownedGeneration::Abandoned => {
+                    abandoned.push(latest);
+                    ("after-abandoned-initialization", Some(latest))
+                }
+            },
+            Some(owner) if owner.host == host && owner.session_id == session_id => {
+                ("same-session", Some(latest))
+            }
+            Some(owner) => {
+                if process_liveness(owner.process_id) == Liveness::Dead {
+                    ("owner-process-ended", Some(latest))
+                } else if arguments.previous_owner_ended {
+                    ("owner-ended-confirmed", Some(latest))
+                } else {
+                    return Ok(refused(
+                        Action::Takeover,
+                        "hive.slot-generation-owned",
+                        format!(
+                            "generation {latest} belongs to {} session {}, which may still run",
+                            owner.host, owner.session_id
+                        ),
+                        SINGLE_AGENT,
+                    ));
+                }
+            }
+        },
+    };
+    let next = latest
+        .checked_add(1)
+        .ok_or_else(|| "the generation number is exhausted".to_owned())?;
+    let folder = generation_folder(next);
+    match record.generations.create_dir(&folder) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Ok(refused(
+                Action::Takeover,
+                "hive.slot-generation-changed",
+                format!("generation {next} was created by another session at the same moment"),
+                SINGLE_AGENT,
+            ))
+        }
+        Err(error) => return Err(format!("cannot create generation {folder}: {error}")),
+    }
+    let mut changed = vec![format!("{SLOT_LEDGER_DIRECTORY}/{GENERATIONS}/{folder}")];
+    // Carry every reservation over with a new ticket, so the old tickets change nothing.
+    let mut tickets = Vec::new();
+    let mut transferred = Vec::new();
+    for entry in record.slot_entries()? {
+        let Ok(Some(mut task)) = entry.task else {
+            continue;
+        };
+        let ticket = new_ticket(next, entry.slot)?;
+        task.transferred_from_generation = Some(task.generation);
+        task.generation = next;
+        task.ticket_digest = ticket_digest(&ticket);
+        task.updated_at_unix_seconds = record.now;
+        let folder = slot_folder(entry.slot);
+        let dir = record
+            .slots
+            .open_dir(&folder)
+            .map_err(|error| format!("cannot open {folder}: {error}"))?;
+        replace_json(&dir, TASK_FILE, &task)?;
+        changed.push(format!(
+            "{SLOT_LEDGER_DIRECTORY}/{SLOTS}/{folder}/{TASK_FILE}"
+        ));
+        transferred.push(entry.slot);
+        tickets.push(json!({
+            "slot": entry.slot,
+            "task_id": task.task_id,
+            "state": task.state.as_str(),
+            "ticket": ticket,
+            "worktree": task.worktree,
+            "transferred_from_generation": task.transferred_from_generation,
+        }));
+    }
+    let owner = OwnerRecord {
+        schema_version: 1,
+        generation: next,
+        host: host.to_owned(),
+        session_id: session_id.to_owned(),
+        process_id,
+        started_at_unix_seconds: record.now,
+        reason: reason.to_owned(),
+        previous_generation: previous,
+        abandoned_generations: abandoned,
+        transferred_slots: transferred,
+    };
+    let dir = record
+        .generations
+        .open_dir(&folder)
+        .map_err(|error| format!("cannot open generation {folder}: {error}"))?;
+    create_file(&dir, OWNER_FILE, &render(&owner)?)?;
+    changed.push(format!(
+        "{SLOT_LEDGER_DIRECTORY}/{GENERATIONS}/{folder}/{OWNER_FILE}"
+    ));
+    let next_action = (!tickets.is_empty()).then(|| {
+        "record the carried-over worktrees as \"transferred from <session> gen N\" in your session record before removing any, then reconcile each slot with host sessions, `git worktree list`, branches and pull requests".to_owned()
+    });
+    Ok(result(
+        Action::Takeover,
+        "hive.slot-generation-taken",
+        format!("this session owns generation {next} ({reason})"),
+        changed,
+        next_action,
+        json!({
+            "generation": next,
+            "previous_generation": previous,
+            "reason": reason,
+            "abandoned_generations": owner.abandoned_generations,
+            "tickets": tickets,
+            "capacity": record.checkout.capacity(),
+        }),
+    ))
+}
+
+fn new_ticket(generation: u32, slot: u8) -> Result<String, String> {
+    let mut nonce = [0u8; 16];
+    getrandom::fill(&mut nonce).map_err(|error| format!("cannot draw a ticket: {error}"))?;
+    let nonce = nonce
+        .iter()
+        .fold(String::with_capacity(32), |mut text, byte| {
+            use std::fmt::Write as _;
+            let _ = write!(text, "{byte:02x}");
+            text
+        });
+    Ok(Ticket {
+        generation,
+        slot,
+        nonce,
+    }
+    .render())
+}
+
+/// The caller owns the current generation it names; `Err` is the refusal.
+fn check_owner(
+    record: &Record<'_>,
+    action: Action,
+    arguments: &Arguments,
+) -> Result<Result<u32, SessionResult>, String> {
+    let named = arguments.generation.unwrap_or_default();
+    let Some(current) = record.current()? else {
+        return Ok(Err(refused(
+            action,
+            "hive.slot-generation-missing",
+            "no orchestrator generation exists; run `hive session slot takeover --generation 0` first".to_owned(),
+            "take over generation 1 before reserving",
+        )));
+    };
+    if current.generation != named {
+        return Ok(Err(refused(
+            action,
+            "hive.slot-generation-stale",
+            format!(
+                "generation {named} is no longer current (now {}); this orchestrator stops",
+                current.generation
+            ),
+            "stop orchestrating at once and start no worker; another session owns the record",
+        )));
+    }
+    match &current.owner {
+        Some(owner)
+            if Some(owner.host.as_str()) == arguments.host.as_deref()
+                && Some(owner.session_id.as_str()) == arguments.session_id.as_deref() =>
+        {
+            Ok(Ok(current.generation))
+        }
+        _ => Ok(Err(refused(
+            action,
+            "hive.slot-not-owner",
+            format!("generation {named} belongs to another session or is not complete"),
+            SINGLE_AGENT,
+        ))),
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, String> {
+    let generation = match check_owner(record, Action::Claim, arguments)? {
+        Ok(generation) => generation,
+        Err(refusal) => return Ok(refusal),
+    };
+    let task_id = arguments.task.as_deref().unwrap_or_default();
+    let attempt = match record.find_task(task_id)? {
+        TaskRecord::Reserved(_) => {
+            return Ok(refused(
+                Action::Claim,
+                "hive.slot-task-reserved",
+                format!("task {task_id} already holds a slot"),
+                "do not start it again; check its slot with `hive session slot status`",
+            ))
+        }
+        TaskRecord::Done(done) if arguments.retry && done.outcome == Outcome::Failed => {
+            if done.attempt >= MAX_ATTEMPTS {
+                return Ok(refused(
+                    Action::Claim,
+                    "hive.slot-retry-exhausted",
+                    format!(
+                        "task {task_id} already ran {} times; record it as blocked",
+                        done.attempt
+                    ),
+                    "start nothing; record the task as blocked and report it",
+                ));
+            }
+            done.attempt + 1
+        }
+        TaskRecord::Done(_) | TaskRecord::Trimmed(_) => {
+            return Ok(refused(
+                Action::Claim,
+                "hive.slot-task-done",
+                format!("task {task_id} already finished; it never runs again"),
+                "ignore any late notice for it without another tool call",
+            ))
+        }
+        TaskRecord::Unknown if arguments.retry => {
+            return Ok(refused(
+                Action::Claim,
+                "hive.slot-retry-without-failure",
+                format!("task {task_id} has no failed run to retry"),
+                "claim it without --retry",
+            ))
+        }
+        TaskRecord::Unknown => 1,
+    };
+    let capacity = record.checkout.capacity();
+    let entries = record.slot_entries()?;
+    let occupied = u8::try_from(entries.len()).unwrap_or(u8::MAX);
+    if occupied >= capacity {
+        return Ok(refused(
+            Action::Claim,
+            "hive.slot-full",
+            format!(
+                "{occupied} of {capacity} slots are held across every worktree of this repository"
+            ),
+            "start nothing; wait until a slot is released",
+        ));
+    }
+    let host = arguments.host.as_deref().unwrap_or_default();
+    let session_id = arguments.session_id.as_deref().unwrap_or_default();
+    let process_id = arguments.process_id.unwrap_or_default();
+    let kind = if attempt > 1 {
+        AutomaticKind::Retry
+    } else {
+        AutomaticKind::Slot
+    };
+    let authorization = match authorize_automatic_dispatch(
+        &AutomaticRequest {
+            target: &arguments.target,
+            host,
+            session_id,
+            process_id,
+            user_root: arguments.user_root.as_deref(),
+            kind,
+            task_id,
+            run_id: None,
+            account: None,
+        },
+        |_| Ok(()),
+    ) {
+        Ok(authorization) => authorization,
+        Err(error) => {
+            return Ok(match refusal_parts(&error) {
+                Some((code, reason)) => refused(
+                    Action::Claim,
+                    code,
+                    reason,
+                    "start nothing automatically; report the reason",
+                ),
+                None => refused(
+                    Action::Claim,
+                    "hive.slot-usage-check-failed",
+                    error.message().to_owned(),
+                    "start nothing automatically; report the reason",
+                ),
+            })
+        }
+    };
+    let Some(permit) = authorization.permit.as_ref() else {
+        let usage = &authorization.preflight.result;
+        return Ok(refused(
+            Action::Claim,
+            usage.code,
+            usage.message.clone(),
+            "start nothing automatically; report the usage reason",
+        ));
+    };
+    if let Some(allowed) = permit.allowed_slots {
+        if occupied >= allowed {
+            return Ok(refused(
+                Action::Claim,
+                "hive.slot-usage-limit",
+                format!(
+                    "usage protection allows {allowed} slots now and {occupied} are held; running workers keep their slots"
+                ),
+                "start nothing; wait until a slot is released or usage allows more",
+            ));
+        }
+    }
+    let spent = authorization
+        .spend()
+        .map_err(|error| format!("cannot spend the usage permit: {}", error.message()))?;
+    let slot = (1..=capacity)
+        .find(|slot| !entries.iter().any(|entry| entry.slot == *slot))
+        .ok_or_else(|| "no free slot number".to_owned())?;
+    let folder = slot_folder(slot);
+    record
+        .slots
+        .create_dir(&folder)
+        .map_err(|error| format!("cannot reserve {folder}: {error}"))?;
+    let ticket = new_ticket(generation, slot)?;
+    let task = SlotTask {
+        schema_version: 1,
+        task_id: task_id.to_owned(),
+        generation,
+        slot,
+        ticket_digest: ticket_digest(&ticket),
+        attempt,
+        state: SlotState::Launching,
+        claimed_at_unix_seconds: record.now,
+        updated_at_unix_seconds: record.now,
+        permit_id: spent.permit_id.clone(),
+        usage_code: spent.usage_code.clone(),
+        worker: None,
+        branch: arguments.branch.clone(),
+        worktree: arguments.worktree.clone(),
+        model: arguments.model.clone(),
+        pull_request: None,
+        transferred_from_generation: None,
+    };
+    let dir = record
+        .slots
+        .open_dir(&folder)
+        .map_err(|error| format!("cannot open {folder}: {error}"))?;
+    if let Err(error) = create_file(&dir, TASK_FILE, &render(&task)?) {
+        let _ = record.slots.remove_dir(&folder);
+        return Err(error);
+    }
+    let path = format!("{SLOT_LEDGER_DIRECTORY}/{SLOTS}/{folder}/{TASK_FILE}");
+    let mut answer = result(
+        Action::Claim,
+        "hive.slot-claimed",
+        format!(
+            "slot {slot} is reserved for task {task_id} in generation {generation}; give the worker its ticket"
+        ),
+        vec![path.clone()],
+        Some(
+            "start the worker with the ticket in its brief, then run `hive session slot confirm-launch --ticket <ticket> --worker <id>`"
+                .to_owned(),
+        ),
+        json!({
+            "ticket": ticket,
+            "generation": generation,
+            "slot": slot,
+            "task_id": task_id,
+            "attempt": attempt,
+            "capacity": capacity,
+            "occupied": occupied + 1,
+            "permit_id": spent.permit_id,
+            "usage_code": spent.usage_code,
+            "allowed_slots": spent.allowed_slots,
+        }),
+    );
+    answer.evidence.push(Evidence {
+        kind: "slot-reservation",
+        locator: path,
+        digest: sha256_digest(&render(&task)?),
+    });
+    Ok(answer)
+}
+
+/// Check a ticket against the current generation and its reservation; `Err` is the refusal.
+fn check_ticket(
+    record: &Record<'_>,
+    action: Action,
+    ticket: &str,
+) -> Result<Result<(Dir, SlotTask), SessionResult>, String> {
+    let stale = |message: String| {
+        Ok(Err(refused(
+            action,
+            "hive.slot-ticket-stale",
+            message,
+            STOP_WORKER,
+        )))
+    };
+    let Some(parsed) = Ticket::parse(ticket) else {
+        return Ok(Err(refused(
+            action,
+            "hive.slot-ticket-invalid",
+            "the ticket is not a Hive slot ticket".to_owned(),
+            STOP_WORKER,
+        )));
+    };
+    let current = record.current()?.map_or(0, |current| current.generation);
+    if parsed.generation != current {
+        return stale(format!(
+            "the ticket is from generation {}, and generation {current} is current",
+            parsed.generation
+        ));
+    }
+    let folder = slot_folder(parsed.slot);
+    let Ok(dir) = record.slots.open_dir(&folder) else {
+        return stale(format!("slot {} was released", parsed.slot));
+    };
+    match read_json::<SlotTask>(&dir, TASK_FILE)? {
+        Some(task)
+            if task.generation == parsed.generation
+                && task.slot == parsed.slot
+                && task.ticket_digest == ticket_digest(ticket) =>
+        {
+            Ok(Ok((dir, task)))
+        }
+        _ => stale(format!(
+            "slot {} holds another reservation now",
+            parsed.slot
+        )),
+    }
+}
+
+fn task_json(task: &SlotTask) -> Value {
+    json!({
+        "task_id": task.task_id,
+        "generation": task.generation,
+        "slot": task.slot,
+        "state": task.state.as_str(),
+        "attempt": task.attempt,
+        "worker": task.worker,
+        "branch": task.branch,
+        "worktree": task.worktree,
+        "pull_request": task.pull_request,
+    })
+}
+
+#[allow(clippy::too_many_lines)]
+fn with_ticket(
+    record: &Record<'_>,
+    action: Action,
+    arguments: &Arguments,
+) -> Result<SessionResult, String> {
+    let ticket = arguments.ticket.as_deref().unwrap_or_default();
+    let (dir, mut task) = match check_ticket(record, action, ticket)? {
+        Ok(found) => found,
+        Err(refusal) => return Ok(refusal),
+    };
+    if action == Action::Release {
+        // Windows keeps an open folder from being removed.
+        drop(dir);
+        return release(record, &task, arguments);
+    }
+    let path = format!(
+        "{SLOT_LEDGER_DIRECTORY}/{SLOTS}/{}/{TASK_FILE}",
+        slot_folder(task.slot)
+    );
+    match action {
+        Action::Verify => Ok(result(
+            action,
+            "hive.slot-ticket-current",
+            format!(
+                "the reservation for task {} is current; the worker may go on",
+                task.task_id
+            ),
+            Vec::new(),
+            None,
+            task_json(&task),
+        )),
+        Action::ConfirmLaunch => {
+            if task.state != SlotState::Launching
+                && !(task.state == SlotState::Uncertain && task.worker.is_none())
+            {
+                return Ok(refused(
+                    action,
+                    "hive.slot-state-refused",
+                    format!(
+                        "slot {} is {}, not launching",
+                        task.slot,
+                        task.state.as_str()
+                    ),
+                    "do not start another worker for this reservation",
+                ));
+            }
+            task.state = SlotState::Running;
+            task.worker.clone_from(&arguments.worker);
+            task.updated_at_unix_seconds = record.now;
+            replace_json(&dir, TASK_FILE, &task)?;
+            Ok(result(
+                action,
+                "hive.slot-launch-confirmed",
+                format!("slot {} runs worker for task {}", task.slot, task.task_id),
+                vec![path],
+                None,
+                task_json(&task),
+            ))
+        }
+        Action::Update => {
+            if let Some(state) = arguments.state {
+                if state != task.state && !task.state.may_update_to(state) {
+                    return Ok(refused(
+                        action,
+                        "hive.slot-state-refused",
+                        format!(
+                            "slot {} cannot move from {} to {}",
+                            task.slot,
+                            task.state.as_str(),
+                            state.as_str()
+                        ),
+                        "keep the current state; reconcile first",
+                    ));
+                }
+                task.state = state;
+            }
+            for (value, field) in [
+                (&arguments.worker, &mut task.worker),
+                (&arguments.branch, &mut task.branch),
+                (&arguments.worktree, &mut task.worktree),
+                (&arguments.model, &mut task.model),
+                (&arguments.pull_request, &mut task.pull_request),
+            ] {
+                if value.is_some() {
+                    field.clone_from(value);
+                }
+            }
+            task.updated_at_unix_seconds = record.now;
+            replace_json(&dir, TASK_FILE, &task)?;
+            Ok(result(
+                action,
+                "hive.slot-updated",
+                format!("slot {} is {}", task.slot, task.state.as_str()),
+                vec![path],
+                None,
+                task_json(&task),
+            ))
+        }
+        _ => Err("unexpected ticket action".to_owned()),
+    }
+}
+
+fn release(
+    record: &Record<'_>,
+    task: &SlotTask,
+    arguments: &Arguments,
+) -> Result<SessionResult, String> {
+    let outcome = arguments.outcome.unwrap_or(Outcome::Done);
+    let mut traces = Vec::new();
+    if let Some(worktree) = &task.worktree {
+        if record.checkout.worktree_exists(worktree) {
+            traces.push(format!("worktree {worktree}"));
+        }
+    }
+    if let Some(branch) = &task.branch {
+        if record.checkout.branch_exists(branch) {
+            traces.push(format!("branch {branch}"));
+        }
+    }
+    if outcome == Outcome::NeverStarted {
+        if !matches!(task.state, SlotState::Launching | SlotState::Uncertain)
+            || task.worker.is_some()
+        {
+            return Ok(refused(
+                Action::Release,
+                "hive.slot-traces-found",
+                format!(
+                    "task {} has a confirmed worker, so it did start",
+                    task.task_id
+                ),
+                "mark it uncertain with `hive session slot update --state uncertain`, find the worker, and keep its worktree",
+            ));
+        }
+        if !traces.is_empty() {
+            return Ok(refused(
+                Action::Release,
+                "hive.slot-traces-found",
+                format!(
+                    "task {} left traces ({}), so it may have started",
+                    task.task_id,
+                    traces.join(", ")
+                ),
+                "mark it uncertain with `hive session slot update --state uncertain`; keep the worktree and report it",
+            ));
+        }
+    } else if !traces.is_empty() {
+        return Ok(refused(
+            Action::Release,
+            "hive.slot-cleanup-incomplete",
+            format!(
+                "task {} still has {}; the slot stays held",
+                task.task_id,
+                traces.join(", ")
+            ),
+            "remove the worktree (it is kept if it holds changes) and delete the branch, check `git worktree list`, then release again",
+        ));
+    }
+    let done = DoneRecord {
+        schema_version: 1,
+        task_id: task.task_id.clone(),
+        generation: task.generation,
+        slot: task.slot,
+        attempt: task.attempt,
+        outcome,
+        finished_at_unix_seconds: record.now,
+        pull_request: arguments
+            .pull_request
+            .clone()
+            .or_else(|| task.pull_request.clone()),
+        worker: task.worker.clone(),
+    };
+    let mut changed = record.finish(&done)?;
+    changed.push(record.remove_slot(task.slot)?);
+    Ok(result(
+        Action::Release,
+        "hive.slot-released",
+        format!(
+            "slot {} is free; task {} is recorded as {}",
+            task.slot,
+            task.task_id,
+            outcome.as_str()
+        ),
+        changed,
+        None,
+        json!({"slot": task.slot, "task_id": task.task_id, "outcome": outcome.as_str()}),
+    ))
+}
+
+/// Recovery row 2: a slot folder without `task.json`, left by a crash, is released as
+/// `never-started` by the current owner once it is old enough.
+fn release_orphan(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, String> {
+    let generation = match check_owner(record, Action::Release, arguments)? {
+        Ok(generation) => generation,
+        Err(refusal) => return Ok(refusal),
+    };
+    let slot = arguments.slot.unwrap_or_default();
+    let entry = record
+        .slot_entries()?
+        .into_iter()
+        .find(|entry| entry.slot == slot);
+    let Some(entry) = entry else {
+        return Ok(refused(
+            Action::Release,
+            "hive.slot-not-orphan",
+            format!("slot {slot} is not held"),
+            "nothing to release",
+        ));
+    };
+    let recovery = classify_slot(
+        entry.task.as_ref().ok().and_then(Option::as_ref),
+        entry.age,
+        generation,
+        record.now,
+    );
+    if !matches!(entry.task, Ok(None)) || recovery != SlotRecovery::OrphanFolder {
+        return Ok(refused(
+            Action::Release,
+            "hive.slot-not-orphan",
+            format!(
+                "slot {slot} has a reservation record or is still being written ({})",
+                recovery.as_str()
+            ),
+            "release a recorded reservation with its ticket",
+        ));
+    }
+    let done = DoneRecord {
+        schema_version: 1,
+        task_id: format!(
+            "unrecorded task in slot-{slot}, generation {generation}, at {}",
+            record.now
+        ),
+        generation,
+        slot,
+        attempt: 1,
+        outcome: Outcome::NeverStarted,
+        finished_at_unix_seconds: record.now,
+        pull_request: None,
+        worker: None,
+    };
+    let mut changed = record.finish(&done)?;
+    changed.push(record.remove_slot(slot)?);
+    Ok(result(
+        Action::Release,
+        "hive.slot-released",
+        format!("slot {slot} had no reservation record; it is free and recorded as never-started"),
+        changed,
+        None,
+        json!({"slot": slot, "outcome": Outcome::NeverStarted.as_str()}),
+    ))
+}
+
+#[cfg(test)]
+#[path = "slot_tests.rs"]
+mod tests;

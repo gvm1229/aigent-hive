@@ -77,7 +77,14 @@ enum Liveness {
     Unknown,
 }
 
+mod slot;
+
+pub(crate) use slot::USAGE as SLOT_USAGE;
+
 pub(crate) fn run(arguments: &[String]) -> ExitCode {
+    if arguments.first().map(String::as_str) == Some("slot") {
+        return slot::run(&arguments[1..]);
+    }
     let result = match parse(arguments) {
         Ok(arguments) => execute(&arguments).unwrap_or_else(|message| {
             failure(message, "hive.session-coordination-blocked", "conflict", 3)
@@ -102,7 +109,9 @@ fn parse(arguments: &[String]) -> Result<Arguments, String> {
         Some("update") => Action::Update,
         Some("close") => Action::Close,
         Some("recover") => Action::Recover,
-        _ => return Err("session requires begin, check, update, close, or recover".to_owned()),
+        _ => {
+            return Err("session requires begin, check, update, close, recover, or slot".to_owned())
+        }
     };
     let mut target = None;
     let mut host = None;
@@ -495,9 +504,17 @@ fn open_or_create_directory(parent: &Dir, name: &str) -> Result<Dir, String> {
                 "session state ancestor is not a safe directory: {name}"
             ))
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => parent
-            .create_dir(name)
-            .map_err(|error| format!("cannot create session state directory {name}: {error}"))?,
+        // Another command may create the same folder at the same moment; either way it exists.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => match parent.create_dir(name)
+        {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => {
+                return Err(format!(
+                    "cannot create session state directory {name}: {error}"
+                ))
+            }
+        },
         Err(error) => {
             return Err(format!(
                 "cannot inspect session state directory {name}: {error}"
@@ -511,6 +528,7 @@ fn open_or_create_directory(parent: &Dir, name: &str) -> Result<Dir, String> {
 
 struct Lock<'a> {
     directory: &'a Dir,
+    name: &'static str,
     owner: Vec<u8>,
 }
 
@@ -518,55 +536,68 @@ impl Drop for Lock<'_> {
     fn drop(&mut self) {
         // Remove only this process's own lock: if it was cleared as abandoned and another
         // process now holds a new lock, leave that lock in place.
-        if read_lock_bytes(self.directory).is_ok_and(|bytes| bytes == self.owner) {
-            let _ = self.directory.remove_file(LOCK_FILE);
+        if read_lock_bytes(self.directory, self.name).is_ok_and(|bytes| bytes == self.owner) {
+            let _ = self.directory.remove_file(self.name);
         }
     }
 }
 
 fn acquire_lock(sessions: &Dir) -> Result<Lock<'_>, String> {
+    acquire_named_lock(sessions, LOCK_FILE)
+}
+
+static LOCK_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Take the exclusive lock file `name` in `sessions`. A lock whose owner process ended, or an
+/// unreadable one older than [`ABANDONED_LOCK_AGE`], is cleared once.
+fn acquire_named_lock<'a>(sessions: &'a Dir, name: &'static str) -> Result<Lock<'a>, String> {
     let mut options = OpenOptions::new();
     options
         .write(true)
         .create_new(true)
         .follow(FollowSymlinks::No);
     for _ in 0..2 {
-        match sessions.open_with(LOCK_FILE, &options) {
+        match sessions.open_with(name, &options) {
             Ok(mut file) => {
                 let nonce = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |elapsed| elapsed.as_nanos());
-                let owner =
-                    format!("process_id={}\nowner={nonce:x}\n", std::process::id()).into_bytes();
+                let sequence = LOCK_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let owner = format!(
+                    "process_id={}\nowner={nonce:x}-{sequence:x}\n",
+                    std::process::id()
+                )
+                .into_bytes();
                 let initialized = file.write_all(&owner).and_then(|()| file.sync_all());
                 if let Err(error) = initialized {
-                    let _ = sessions.remove_file(LOCK_FILE);
+                    let _ = sessions.remove_file(name);
                     return Err(format!(
                         "cannot initialize session coordination lock: {error}"
                     ));
                 }
                 return Ok(Lock {
                     directory: sessions,
+                    name,
                     owner,
                 });
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                let stale = match read_lock_process_id(sessions) {
+                let stale = match read_lock_process_id(sessions, name) {
                     Ok(process_id) => match process_liveness(process_id) {
                         Liveness::Dead => true,
                         Liveness::Live => false,
                         // The owner cannot be checked. The lock is held only for one short
                         // coordination step, so a much older lock was left by a crash.
                         #[cfg(not(target_os = "linux"))]
-                        Liveness::Unknown => lock_is_abandoned(sessions),
+                        Liveness::Unknown => lock_is_abandoned(sessions, name),
                     },
                     // A crash before the process ID was written leaves an unreadable lock;
                     // once it is old it must not block every later session.
-                    Err(error) if !lock_is_abandoned(sessions) => return Err(error),
+                    Err(error) if !lock_is_abandoned(sessions, name) => return Err(error),
                     Err(_) => true,
                 };
                 if stale {
-                    sessions.remove_file(LOCK_FILE).map_err(|error| {
+                    sessions.remove_file(name).map_err(|error| {
                         format!("cannot clear verified stale session coordination lock: {error}")
                     })?;
                     continue;
@@ -588,9 +619,9 @@ fn acquire_lock(sessions: &Dir) -> Result<Lock<'_>, String> {
 /// How long a coordination lock may exist before it is treated as left behind by a crash.
 const ABANDONED_LOCK_AGE: std::time::Duration = std::time::Duration::from_mins(5);
 
-fn lock_is_abandoned(sessions: &Dir) -> bool {
+fn lock_is_abandoned(sessions: &Dir, name: &str) -> bool {
     sessions
-        .symlink_metadata(LOCK_FILE)
+        .symlink_metadata(name)
         .ok()
         .filter(|metadata| metadata.is_file() && !metadata.file_type().is_symlink())
         .and_then(|metadata| metadata.modified().ok())
@@ -598,9 +629,9 @@ fn lock_is_abandoned(sessions: &Dir) -> bool {
         .is_some_and(|age| age >= ABANDONED_LOCK_AGE)
 }
 
-fn read_lock_bytes(sessions: &Dir) -> Result<Vec<u8>, String> {
+fn read_lock_bytes(sessions: &Dir, name: &str) -> Result<Vec<u8>, String> {
     let metadata = sessions
-        .symlink_metadata(LOCK_FILE)
+        .symlink_metadata(name)
         .map_err(|error| format!("cannot inspect session coordination lock: {error}"))?;
     if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > 128 {
         return Err("session coordination lock is not a safe bounded regular file".to_owned());
@@ -608,7 +639,7 @@ fn read_lock_bytes(sessions: &Dir) -> Result<Vec<u8>, String> {
     let mut options = OpenOptions::new();
     options.read(true).follow(FollowSymlinks::No);
     let file = sessions
-        .open_with(LOCK_FILE, &options)
+        .open_with(name, &options)
         .map_err(|error| format!("cannot open session coordination lock: {error}"))?;
     let mut bytes = Vec::new();
     file.take(129)
@@ -617,8 +648,8 @@ fn read_lock_bytes(sessions: &Dir) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn read_lock_process_id(sessions: &Dir) -> Result<u32, String> {
-    let bytes = read_lock_bytes(sessions)?;
+fn read_lock_process_id(sessions: &Dir, name: &str) -> Result<u32, String> {
+    let bytes = read_lock_bytes(sessions, name)?;
     std::str::from_utf8(&bytes)
         .ok()
         .and_then(|text| text.split_inclusive('\n').next())

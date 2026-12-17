@@ -36,6 +36,7 @@ pub mod role;
 pub mod roster;
 pub mod run;
 pub mod setup;
+pub mod slot_ledger;
 pub mod state_registry;
 pub mod sub_functions;
 pub mod token_accounting;
