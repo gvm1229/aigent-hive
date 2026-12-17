@@ -32,7 +32,7 @@ overclock은 "잠깐 동안 작업자 수 제한을 푸는 스위치". 평소 �
 - OV170-187(작업자 상한 설정): overclock이 푸는 대상. 상한 검사 함수가 그 항목에서 생김
 - OV170-188(디스크 여유 공간 보호): 끝나는 조건 하나와 측정 함수
 - OV170-157(자리 기록)은 위 두 항목의 선행이라 간접 의존. 상태 파일 위치와 세대 번호가 거기서 생김
-- 사용량 보호의 `auto` 허용 자리 수(OV170-166)와 정지 판정(OV170-165)은 구현 시점에 있는 그대로 사용. 아직 없으면 지금의 정지 판정(`hive usage enforce`가 쓰는 판정) 사용. 그래서 계획의 `depends`에서 제외
+- 사용량 보호의 `auto` 상태·허용 자리 계산(OV170-166)과 정지 판정(OV170-165)은 구현 시점에 있는 그대로 사용하고, overclock 쪽에서는 아래 "사용량 보호와의 관계"의 구분만 적용. 아직 없으면 지금의 정지 판정(`hive usage enforce`가 쓰는 판정) 사용. 그래서 계획의 `depends`에서 제외
 
 ## 상한 계산
 
@@ -40,10 +40,31 @@ overclock은 "잠깐 동안 작업자 수 제한을 푸는 스위치". 평소 �
 
 1. 세대 확인(OV170-157)
 2. 디스크 기준 검사(OV170-188). 미달이면 거부
-3. 사용량 보호 허가와 허용 자리 수(OV170-172·166). 정지면 거부
+3. 사용량 보호 허가(OV170-172)와 허용 자리 계산(OV170-166). 정지(허용 자리 0 또는 거부 코드)면 거부
 4. overclock 평가: 상태 파일을 읽고 끝나는 조건을 모두 검사. 하나라도 맞으면 그 자리에서 끝 기록을 쓰고 꺼진 것으로 처리
 5. 상한 = overclock이 켜져 있으면 "제한 없음", 아니면 설정값(OV170-187)
-6. 실제 자리 수 = 상한과 사용량 보호 허용 자리 수 중 작은 값. 지금 쓰는 자리가 그 수 이상이면 거부
+6. 실제 자리 수
+   - overclock 꺼진 상태: 설정 상한과 사용량 보호 허용 자리 수 중 작은 값(OV170-187 그대로)
+   - overclock 켜진 상태: 측정 신뢰 상한이 있으면 그 값, 없으면 숫자 제한 없음. 아래 "사용량 보호와의 관계" 참조
+   - 지금 쓰는 자리가 그 수 이상이면 거부
+
+### 사용량 보호와의 관계(검토 반영, 2026-12-17)
+
+`auto`의 허용 자리 = min(상태의 자리, 길이 미상 상한, 사용자 `max_slots`, 예외 상한, 3)(orchestrator 설계 "사용량 보호의 auto 방식", 결정 23). 이 값을 그대로 상한으로 쓰면 최대 3이라 overclock으로도 4번째 작업자 실행 불가. 그래서 각 항을 두 종류로 구분:
+
+| 항 | 종류 | overclock 켜진 상태 |
+| --- | --- | --- |
+| 상태의 허용 자리가 0(`wait-reset`, 소진, 주간 하한, 측정 부재, 전달 값 필요 `hive.usage-relay-required`) | 정지선 | 그대로 거부, overclock 끝(`usage-stop`) |
+| 자동 실행 허가 검사의 거부 코드 전부 | 정지선 | 그대로 거부, overclock 끝(`usage-stop`) |
+| 상태의 허용 자리가 1 이상(`small-only`·`defer-large`·`normal` 등의 숫자) | 속도 조절 숫자 상한 | 해제 |
+| 상수 3, 사용자 `max_slots`, OV170-187 설정 상한 | 숫자 상한 | 해제 |
+| `hard-cap` 방식의 고정 3 | 숫자 상한 | 해제(정지선은 그대로) |
+| 전달 측정 상한 `relayed_max_slots`(기본 2), 길이 미상 상한 `unknown_pace_slots`(기본 2), 구조적 측정 불가 예외 상한 | 측정 신뢰 상한 | 유지 |
+| 모델별 상한 | 모델 상한 | 유지 |
+
+- 측정 신뢰 상한을 유지하는 이유: 측정이 늦거나 덜 정확하면 작업자가 많을 때 정지선을 넘은 뒤에야 알게 될 위험. 그래서 데스크톱 앱의 전달 측정처럼 측정이 약한 환경에서는 overclock을 켜도 그 상한까지. overclock의 4번째 이상 작업자는 지역 측정(터미널 상태 줄 등)이 되는 환경에서만
+- 정지선은 작업자를 띄우기 직전마다 다시 검사하므로, 속도 조절을 풀어도 정지선에 닿는 순간 새 작업자 0개와 overclock 끝
+- 속도 조절 해제가 overclock의 위험 그 자체. 켤 때 안내 문구의 "사용량이 빨리 줄어듦"이 이 뜻
 
 - 2·3에서 거부되면 4에서 overclock도 끝(이유 `disk-floor`·`usage-stop`). 같은 잠금 안이라 거부와 끝 기록이 함께 저장
 - overclock이 꺼져 상한이 줄어도 이미 띄운 작업자는 그대로. 새 예약만 상한 아래로 내려올 때까지 거부
@@ -107,7 +128,7 @@ OV170-088 상태 분류표(`crates/hive-core/src/state_registry.rs`)에 두 줄 
   "ended_at": "2026-12-17T11:02:41Z",
   "end_reason": "task-done",
   "end_detail": "done/OV170-158.md recorded",
-  "peak_workers": 6
+  "peak_workers": 7
 }
 ```
 
@@ -172,7 +193,7 @@ overclock 켜진 상태: 작업자 수 제한(설정 3개) 잠시 해제.
   - 작업 완료: OV170-158
   - 사용자가 끌 때: hive overclock off
   - 디스크 여유 공간이 전체의 10% 아래로 내려갈 때(지금 31%)
-  - 사용량 보호의 정지 판정(작업자 수는 사용량 보호가 주는 자리 수까지: 지금 5개)
+  - 사용량 보호의 정지 판정(속도 조절 숫자는 풀리지만 정지선은 그대로. 지금 상태: 평소)
   - 지휘 세션이 30분 동안 살아 있다는 신호를 보내지 않을 때
   - 지휘 세션이 바뀔 때
   끝나도 이미 일하는 작업자는 계속 진행, 새 작업자만 다시 3개까지.
@@ -184,7 +205,7 @@ overclock 켜진 상태: 작업자 수 제한(설정 3개) 잠시 해제.
 `off`·자동 끝:
 
 ```text
-overclock 꺼짐(이유: 시간 제한 4시간 지남). 사용 시간 4시간 0분, 가장 많을 때 작업자 6개.
+overclock 꺼짐(이유: 시간 제한 4시간 지남). 사용 시간 4시간 0분, 가장 많을 때 작업자 7개.
   새 작업자 상한은 다시 3개. 지금 7개가 일하는 중이라 3개 아래로 줄 때까지 새 작업자 0개.
 ```
 
@@ -204,7 +225,7 @@ Overclock on: the worker limit (setting: 3) is lifted for now.
   - task done: OV170-158
   - you turn it off: hive overclock off
   - free disk space falls below 10% of the drive (now 31%)
-  - the usage guard says stop (workers stay within its slot count: now 5)
+  - the usage guard says stop (its pacing slot count is lifted, its stop line is not; now: normal)
   - the orchestrator sends no keep-alive for 30 minutes
   - another orchestrator takes over
   Running workers are not stopped when it ends; new workers go back to the limit of 3.
@@ -212,7 +233,7 @@ Overclock on: the worker limit (setting: 3) is lifted for now.
 ```
 
 ```text
-Overclock off (reason: 4-hour time limit passed). Ran 4h 0m, peak 6 workers.
+Overclock off (reason: 4-hour time limit passed). Ran 4h 0m, peak 7 workers.
   New workers are limited to 3 again. 7 are running, so no new worker starts until fewer than 3 remain.
 ```
 
@@ -244,13 +265,15 @@ Overclock off (reason: 4-hour time limit passed). Ran 4h 0m, peak 6 workers.
     "running": 4,
     "setting_cap": 3,
     "effective_cap": null,
-    "usage_guard_slots": 5,
+    "usage_guard_state": "normal",
+    "usage_guard_slots": 3,
+    "measurement_cap": null,
     "disk_free_percent": 31.0
   }
 }
 ```
 
-- `effective_cap: null`은 "숫자 제한 없음". 실제로 띄울 수 있는 수는 `usage_guard_slots`가 정함
+- `effective_cap: null`은 "숫자 제한 없음". `usage_guard_slots`는 overclock이 없을 때의 `auto` 허용 자리(참고 값), `measurement_cap`은 유지되는 측정 신뢰 상한(없으면 null). overclock 켜진 상태의 `effective_cap` = `measurement_cap`
 - 코드: `hive.overclock-on`, `hive.overclock-off`(끈 결과와 꺼진 상태 모두), `hive.overclock-ended`(자동 끝을 이번 명령이 발견), 위 거부 코드들
 - `end_conditions`는 켤 때마다 출력의 일부라 Skill이 사람에게 그대로 전달 가능
 
@@ -282,14 +305,14 @@ Overclock lifts the orchestrator's worker limit for a limited time. It never lif
 1. Start only when the user explicitly asked for overclock in the current message. Never turn it on yourself, never renew an ended one, and never treat "hurry" or "keep going" as a request.
 2. Run `hive overclock --help`. If unavailable, report the release unsupported; never edit the state file.
 3. On: `hive overclock on --output json`, adding `--for <duration>` only when the user gave one (default 4h, max 24h) and `--task <id>` when the user named the task or goal. Do not raise the duration on your own.
-4. After `on`, tell the user every entry of `data.overclock.end_conditions` in plain words, the time limit, the current usage-guard slot count, and that running workers keep going when it ends.
+4. After `on`, tell the user every entry of `data.overclock.end_conditions` in plain words, the time limit, the current usage-guard state, any `data.workers.measurement_cap` that still limits workers, and that running workers keep going when it ends.
 5. If `on` is refused, report the exact code and `next_action`. Never retry with other options to get around a refusal.
 6. Off: `hive overclock off`. Status: `hive overclock status`. Report the end reason when it has ended.
 7. While orchestrating with overclock on, run `hive overclock renew` at least every 10 minutes, including each wake-up while waiting for CI. If it returns `hive.overclock-off`, go back to the setting limit and tell the user why it ended.
 
 ## Boundaries
 
-- Overclock changes only the worker count limit. Usage guard stops, the disk floor, model limits, and the one-orchestrator rule still apply.
+- Overclock lifts only count limits: the setting limit and the usage guard's pacing slot count. Usage guard stops, measurement-trust limits, the disk floor, model limits, and the one-orchestrator rule still apply.
 - Antigravity does not start automatic workers yet, so overclock has no effect there.
 - Discord and reports carry only the state, times, counts, and end reason.
 ```
@@ -321,7 +344,11 @@ policy:
 | 번호 | 시험 | 기대 |
 | --- | --- | --- |
 | OC-1 | 설정 상한 3, overclock 꺼진 상태, 4번째 예약 | 거부(OV170-187 코드) |
-| OC-2 | overclock 켬, 사용량 보호 허용 6, 7번째 예약 | 6개까지 성공, 7번째 거부 |
+| OC-2 | overclock 켬, 지역 측정 `normal`(허용 3), 설정 상한 3, 4·5·6번째 예약 | 모두 성공(숫자 상한 해제) |
+| OC-2a | overclock 켬, `small-only`(허용 1), 2번째 예약 | 성공(속도 조절 숫자 해제) |
+| OC-2b | overclock 켬, 전달 측정(`relayed_max_slots` 2), 3번째 예약 | 거부(측정 신뢰 상한 유지), overclock은 계속 |
+| OC-2c | overclock 켬, `wait-reset`(허용 0) | 거부, `usage-stop` |
+| OC-2d | overclock 켬, `hard-cap` 통과 상태, 4번째 예약 | 성공. 정지선 도달 뒤 예약은 거부와 `usage-stop` |
 | OC-3 | 켬 → 시간 제한 지난 시계 → 예약 | 거부, 끝 기록 `time-limit`, `overclock.json` 없음 |
 | OC-4 | 임대 30분 지난 시계 → `status` | 꺼진 상태, `lease-expired` |
 | OC-5 | 같은 세대의 `slot update` 뒤 25분 → 예약 | 성공(자동 갱신) |
@@ -345,7 +372,7 @@ policy:
 | OC-23 | 도움말·번역 | 도움말 스냅샷, 사람용 출력 번역 시험 |
 | OC-24 | Skill | 사본 4곳 바이트 동일, 본문 길이 한도, 경로 동작 고정 자료 2건, 소비자 Skill 수 |
 
-실제 동작 확인(OV170-174에 한 줄 추가): 데스크톱 앱에서 overclock을 켜고 상한 3을 넘는 4번째 작업자가 뜨는 것, `off` 뒤 새 작업자가 거부되는 것, 실제 끝 기록 1건. 증명 범위는 Claude Code만(orchestrator 실제 동작 시험과 같은 범위).
+실제 동작 확인(OV170-174에 한 줄 추가): 지역 측정이 되는 터미널 Claude Code에서 overclock을 켜고 상한 3을 넘는 4번째 작업자가 뜨는 것, `off` 뒤 새 작업자가 거부되는 것, 실제 끝 기록 1건. 데스크톱 앱 Code 탭에서는 전달 측정 상한(기본 2)이 유지되는 것 1건. 증명 범위는 Claude Code만(orchestrator 실제 동작 시험과 같은 범위).
 
 ## 사용자 문서(쉬운 한국어)
 
@@ -375,7 +402,7 @@ policy:
 - 지휘 세션이 30분 동안 "아직 일하는 중" 신호를 보내지 않았을 때
 - 다른 지휘 세션이 일을 넘겨받았을 때
 
-overclock이 켜져 있어도 사용량 보호와 디스크 보호는 그대로 적용.
+overclock이 켜져 있어도 사용량 보호의 "멈춤"과 디스크 보호는 그대로 적용. 풀리는 것은 작업자 수의 숫자 제한뿐.
 끝나도 이미 일하는 작업자는 계속 진행, 새 작업자만 다시 원래 수까지.
 켜고 끈 시각과 꺼진 이유의 기록 위치: `.hive/runtime/orchestrator/overclock-history/`.
 에이전트가 overclock을 켜는 경우는 사용자가 먼저 요청했을 때뿐.
