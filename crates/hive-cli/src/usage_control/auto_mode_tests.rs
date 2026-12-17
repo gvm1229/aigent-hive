@@ -3,19 +3,19 @@
 
 use super::super::tests::{installed_config, write_global_config};
 use super::super::{
-    bind_session, claude_capture_path, dispatch_preflight, enforce, status, AdapterError,
-    EnforceArguments, ParsedBinding, StatusArguments,
+    authorize_automatic_dispatch, bind_session, claude_capture_path, enforce, status, AdapterError,
+    AutomaticKind, AutomaticRequest, EnforceArguments, ParsedBinding, StatusArguments,
 };
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const SESSION: &str = "auto-mode-session";
+pub(crate) const SESSION: &str = "auto-mode-session";
 
-struct Fixture {
-    project: tempfile::TempDir,
-    user: tempfile::TempDir,
+pub(crate) struct Fixture {
+    pub(crate) project: tempfile::TempDir,
+    pub(crate) user: tempfile::TempDir,
 }
 
 fn temporary() -> tempfile::TempDir {
@@ -31,7 +31,7 @@ fn temporary() -> tempfile::TempDir {
         .expect("temporary directory")
 }
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock")
@@ -40,7 +40,7 @@ fn now() -> u64 {
 
 /// A Claude project and a user setup with `mode` (absent means a setup made before the
 /// modes, still waiting for the question).
-fn fixture(mode: Option<&str>, project_override: Option<u8>) -> Fixture {
+pub(crate) fn fixture(mode: Option<&str>, project_override: Option<u8>) -> Fixture {
     let project = temporary();
     let user = temporary();
     write_global_config(user.path(), 20);
@@ -67,12 +67,12 @@ fn fixture(mode: Option<&str>, project_override: Option<u8>) -> Fixture {
 }
 
 /// Write a current status-line capture: `(name, minutes, remaining, reset in minutes)`.
-fn capture(root: &Path, windows: &[(&str, u32, f64, u64)]) {
+pub(crate) fn capture(root: &Path, windows: &[(&str, u32, f64, u64)]) {
     capture_aged(root, windows, 0);
 }
 
 /// The same capture received `age` seconds ago; past 120 seconds it has expired.
-fn capture_aged(root: &Path, windows: &[(&str, u32, f64, u64)], age: u64) {
+pub(crate) fn capture_aged(root: &Path, windows: &[(&str, u32, f64, u64)], age: u64) {
     let bound = bind_session(
         &ParsedBinding {
             session_id: SESSION.into(),
@@ -104,7 +104,7 @@ fn capture_aged(root: &Path, windows: &[(&str, u32, f64, u64)], age: u64) {
     fs::write(path, serde_json::to_vec(&capture).unwrap()).unwrap();
 }
 
-fn arguments(fixture: &Fixture) -> EnforceArguments {
+pub(crate) fn arguments(fixture: &Fixture) -> EnforceArguments {
     EnforceArguments {
         target: fixture.project.path().into(),
         binding: ParsedBinding {
@@ -115,19 +115,25 @@ fn arguments(fixture: &Fixture) -> EnforceArguments {
         user_root: Some(fixture.user.path().into()),
         host: Some("claude".into()),
         run_id: None,
+        automatic: false,
     }
 }
 
+/// The automatic check for `hive run resume`, a path that existed before the modes.
 fn automatic(fixture: &Fixture) -> Result<(), String> {
     let user: PathBuf = fixture.user.path().into();
-    match dispatch_preflight(
-        fixture.project.path(),
-        "claude",
-        SESSION,
-        1,
-        Some(&user),
-        "auto-mode-run",
-        None,
+    match authorize_automatic_dispatch(
+        &AutomaticRequest {
+            target: fixture.project.path(),
+            host: "claude",
+            session_id: SESSION,
+            process_id: 1,
+            user_root: Some(&user),
+            kind: AutomaticKind::RunResume,
+            task_id: "auto-mode-run:exec",
+            run_id: None,
+            account: None,
+        },
         |_| Ok(()),
     ) {
         Ok(_) => Ok(()),
@@ -210,9 +216,10 @@ fn missing_measurement_after_a_chosen_mode_stops_only_automatic_work() {
         let result = enforce(&arguments(&fixture)).unwrap();
         assert_eq!(result.code, "hive.usage-observation-warning", "{mode}");
         assert_eq!(result.exit_code, 0);
+        // OV170-172: a Claude session without a local measurement needs a fresh relay.
         let refusal = automatic(&fixture).unwrap_err();
         assert!(
-            refusal.starts_with("hive.usage-unknown-automatic"),
+            refusal.starts_with("hive.usage-relay-required"),
             "{mode}: {refusal}"
         );
     }
@@ -231,9 +238,10 @@ fn stale_measurement_after_a_chosen_mode_stops_only_automatic_work() {
         let result = enforce(&arguments(&fixture)).unwrap();
         assert_eq!(result.code, "hive.usage-observation-warning", "{mode}");
         assert_eq!(result.exit_code, 0);
+        // OV170-172: a Claude session without a local measurement needs a fresh relay.
         let refusal = automatic(&fixture).unwrap_err();
         assert!(
-            refusal.starts_with("hive.usage-unknown-automatic"),
+            refusal.starts_with("hive.usage-relay-required"),
             "{mode}: {refusal}"
         );
     }

@@ -433,4 +433,4 @@ pub(crate) fn measurement_basis(cause: &str, host: &str) -> (&'static str, Strin
 
 #[cfg(test)]
 #[path = "auto_mode_tests.rs"]
-mod tests;
+pub(super) mod tests;
