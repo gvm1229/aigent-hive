@@ -382,3 +382,33 @@ fn permits_an_hour_past_expiry_are_pruned() {
         .join(permit_path(&current.permit_id).unwrap())
         .exists());
 }
+
+/// Row "호스트가 만드는 하위 에이전트": the hook spends one current `subagent` permit of the
+/// session, found from the folder the tool runs in; never one of another session or kind.
+#[test]
+fn the_hook_spends_one_subagent_permit_of_its_own_session() {
+    let fixture = fixture(Some("auto"), None);
+    let user = fixture.user.path().to_path_buf();
+    capture(fixture.project.path(), HEALTHY);
+    let nested = fixture.project.path().join("src/deep");
+    fs::create_dir_all(&nested).unwrap();
+    authorize(&fixture, AutomaticKind::Retry, "retry-1").unwrap();
+    assert!(!spend_hook_permit(&nested, &user, "claude", SESSION, now()));
+    authorize(&fixture, AutomaticKind::Subagent, "agent-1").unwrap();
+    assert!(!spend_hook_permit(
+        &nested,
+        &user,
+        "claude",
+        "other-session",
+        now()
+    ));
+    assert!(!spend_hook_permit(
+        &nested,
+        &user,
+        "claude",
+        SESSION,
+        now() + PERMIT_SECONDS + 1
+    ));
+    assert!(spend_hook_permit(&nested, &user, "claude", SESSION, now()));
+    assert!(!spend_hook_permit(&nested, &user, "claude", SESSION, now()));
+}

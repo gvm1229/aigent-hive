@@ -2,8 +2,8 @@ mod antigravity;
 mod auto_mode;
 mod automatic;
 pub(crate) use automatic::{
-    authorize_automatic_dispatch, consume_automatic_permit, AutomaticAuthorization, AutomaticKind,
-    AutomaticRequest, PermitUse,
+    authorize_automatic_dispatch, spend_hook_permit, AutomaticAuthorization, AutomaticKind,
+    AutomaticRequest,
 };
 mod capture_failure;
 mod disabled;

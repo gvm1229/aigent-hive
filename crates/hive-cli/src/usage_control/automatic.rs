@@ -555,6 +555,71 @@ pub(super) fn consume_at(
     }
 }
 
+/// The hook's way to honor a permit (OV170-172): a Claude `PreToolUse` hook knows the host
+/// session and its folder, not the process. It spends one current `subagent` permit of this
+/// session under the current policy, issued for the project that holds `cwd`. Any failure
+/// spends nothing and returns `false`.
+pub(crate) fn spend_hook_permit(
+    cwd: &Path,
+    user_root: &Path,
+    host: &str,
+    session_id: &str,
+    now: u64,
+) -> bool {
+    let Some(project) = cwd
+        .ancestors()
+        .take(64)
+        .find(|path| path.join(super::CONFIG_PATH).is_file())
+    else {
+        return false;
+    };
+    let Ok(target) = PinnedTarget::open(project) else {
+        return false;
+    };
+    let Ok(entries) = project.join(PERMITS).read_dir() else {
+        return false;
+    };
+    let session = session_digest(host, session_id, 0);
+    let Some(policy) = read_effective_config(&target, Some(user_root), Some(host))
+        .ok()
+        .and_then(|config| effective_policy_digest(&config).ok())
+    else {
+        return false;
+    };
+    for entry in entries.flatten().take(256) {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let relative = Path::new(PERMITS).join(name);
+        let Ok(Some(bytes)) = target.read_optional(&relative, MAX_PERMIT_BYTES) else {
+            continue;
+        };
+        let Ok(mut record) = serde_json::from_slice::<PermitRecord>(&bytes) else {
+            continue;
+        };
+        if record.state != "issued"
+            || record.kind != AutomaticKind::Subagent.as_str()
+            || record.host != host
+            || record.session_id_digest != session
+            || now > record.expires_at_unix_seconds
+            || record.policy_digest != policy
+        {
+            continue;
+        }
+        "consumed".clone_into(&mut record.state);
+        record.consumed_at_unix_seconds = Some(now);
+        let Ok(updated) = serde_json::to_vec(&record) else {
+            continue;
+        };
+        if matches!(
+            target.publish_runtime(&relative, &FileSnapshot::File(bytes), &updated),
+            Ok(true)
+        ) {
+            return true;
+        }
+    }
+    false
+}
+
 // ---- Command: `hive usage authorize` ----
 
 struct AuthorizeArguments {
