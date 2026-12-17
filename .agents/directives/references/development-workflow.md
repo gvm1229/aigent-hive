@@ -128,9 +128,10 @@ Parallel work never loses a document.
 - Codex use resumed on 2026-12-11 (the maintainer subscribed again). Scope and launch:
   [Agent delegation](agent-delegation.md#roles-and-launch).
 - Model names: [model table](../../../harness/roles/model-tiers.toml). Until the maintainer's own
-  `[model_policy.codex]` exists, start with a lower tier (GPT 6.1 Terra at medium or GPT 6 Luna at
-  light effort) and use GPT 6.2 Sol at medium only when the lower tiers cannot solve the task.
-  Astra models are forbidden. Keep Codex token use low. Reason: maintainer plan cost (2026-12-11).
+  `[model_policy.codex]` exists, Codex work defaults to GPT 6.1 Terra at medium or GPT 6 Luna at
+  light effort. Keep Codex token use low. Reason: maintainer plan cost (2026-12-11).
+- Never use the GPT 6.2 family (GPT 6.2 Sol included; it is faulty) or Astra models. When the
+  lower tiers cannot solve the task, use another model outside those two (maintainer, 2026-12-17).
 
 ## Antigravity / Gemini
 
