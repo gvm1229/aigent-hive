@@ -124,11 +124,24 @@ fn claude_memory_files(user_root: &std::path::Path) -> (Vec<serde_json::Value>, 
 fn codex_memory_files(user_root: &std::path::Path) -> (Vec<serde_json::Value>, bool) {
     let mut found = Vec::new();
     for folder in CODEX_MEMORY_FOLDERS {
+        if !is_real_folder_chain(user_root, folder) {
+            continue;
+        }
         if walk_codex_folder(&user_root.join(folder), folder, 0, &mut found) {
             return (found, true);
         }
     }
     (found, false)
+}
+
+/// True when every component of `relative` under `user_root` is a real folder, not a link, so a
+/// linked `.codex` or memory folder never leads the walk outside the Codex home.
+fn is_real_folder_chain(user_root: &std::path::Path, relative: &str) -> bool {
+    let mut path = user_root.to_path_buf();
+    relative.split('/').all(|part| {
+        path.push(part);
+        std::fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.file_type().is_dir())
+    })
 }
 
 /// Lists regular files in name order, descending into real folders (links are skipped so the
@@ -219,6 +232,40 @@ mod tests {
         let data = list(root.path());
         assert_eq!(data["hosts"][1]["files"], serde_json::json!([]));
         assert_eq!(data["hosts"][1]["truncated"], false);
+    }
+
+    #[test]
+    fn codex_listing_skips_a_linked_home_or_memory_folder() {
+        let root = tempfile::tempdir().expect("root");
+        let outside = root.path().join("Documents");
+        std::fs::create_dir_all(&outside).expect("outside");
+        std::fs::write(outside.join("private.md"), "outside").expect("file");
+        std::fs::create_dir_all(root.path().join(".codex")).expect("home");
+        let link = |target: &std::path::Path, at: &std::path::Path| {
+            #[cfg(unix)]
+            return std::os::unix::fs::symlink(target, at).is_ok();
+            // Without the symlink privilege a directory junction is the same kind of link.
+            #[cfg(windows)]
+            return std::os::windows::fs::symlink_dir(target, at).is_ok()
+                || std::process::Command::new("cmd")
+                    .arg("/C")
+                    .arg("mklink")
+                    .arg("/J")
+                    .arg(at.to_string_lossy().replace('/', "\\"))
+                    .arg(target.to_string_lossy().replace('/', "\\"))
+                    .output()
+                    .is_ok_and(|output| output.status.success());
+        };
+        assert!(link(&outside, &root.path().join(".codex/memories")));
+        let data = list(root.path());
+        assert_eq!(data["hosts"][1]["files"], serde_json::json!([]), "{data}");
+        let linked_home = tempfile::tempdir().expect("second root");
+        let real_home = linked_home.path().join("real-codex");
+        std::fs::create_dir_all(real_home.join("memories_v2")).expect("real");
+        std::fs::write(real_home.join("memories_v2/a.md"), "x").expect("memo");
+        assert!(link(&real_home, &linked_home.path().join(".codex")));
+        let data = list(linked_home.path());
+        assert_eq!(data["hosts"][1]["files"], serde_json::json!([]), "{data}");
     }
 
     #[test]
