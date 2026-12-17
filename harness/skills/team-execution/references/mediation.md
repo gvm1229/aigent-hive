@@ -122,7 +122,8 @@ then a resend with the same key is refused (`hive.msg-archived`).
 - `hive msg hooks preview --host claude|codex --role <r>` shows the exact project-only hook and
   its approval digest; `hive msg hooks apply ... --confirm <approval-digest>` writes it. Remove
   with `hive msg hooks remove`; inspect with `hive msg hooks status`.
-- Antigravity and Gemini hooks are refused permanently under Google's Antigravity terms.
+- Antigravity and Gemini hooks are refused permanently: the maintainer keeps Antigravity
+  human-run only (design decisions 6 and 21, kept on 2026-12-17).
 - Hooks never touch user-global `~/.claude`, `~/.codex` or `~/.gemini`. A hook only records the
   event and hands an acknowledged result back once; it never claims, dispatches or launches.
 

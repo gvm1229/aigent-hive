@@ -4875,7 +4875,7 @@ fn validate_hook_approvals(
 }
 
 /// Hooks that make the host run again on its own. Antigravity never receives them, because
-/// Google's Antigravity terms prohibit third-party tools from driving Antigravity.
+/// the maintainer keeps Antigravity human-run only (design decisions 6 and 21).
 fn automatic_reinvocation_refused(resolution: &CapabilityResolution, capability: &str) -> bool {
     hive_core::automation_terms::is_terms_restricted(&resolution.host)
         && matches!(capability, "continue-active-run" | "validate-korean-output")

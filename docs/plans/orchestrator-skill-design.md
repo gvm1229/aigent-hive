@@ -146,7 +146,7 @@
 3. 작업자 기본 단계는 tier 2 중간, 쉬운 일만 tier 3 중간
 4. `harness/roles/defaults.toml`은 모델 표 전달 작업에서 표의 `[roles]`와 함께 정렬
 5. Skill 이름 `orchestrator` 유지
-6. Antigravity는 약관·기능 확인 뒤 제한 허용. Hive의 Antigravity 세션 자동 실행은 계속 금지
+6. Antigravity는 약관·기능 확인 뒤 제한 허용. Hive의 Antigravity 세션 자동 실행은 계속 금지. 2026-12-17 유지관리자 결정으로 결정 21과 함께 유지. 이유: 유지관리자가 Antigravity를 사람만 쓰는 도구로 둠(약관 위반 단정 아님, [OV170-194](../research/overhaul/OV170-194.md))
 7. 기본값은 지휘 세션에서 독립 작업 2개 이상일 때만
 8. 병합 뒤 정리는 전부 지휘자. 작업자는 PR 보고 뒤 정지
 9. 문서 전담 작업자를 새 규칙으로 기록. 시점·내용 결정은 지휘자, 작성은 전담 작업자 1개, 지휘자 직접 수정은 몇 줄 이하

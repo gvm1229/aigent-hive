@@ -34,8 +34,8 @@ command-backed rewriting. Keep the original draft when unsure; do not claim CLI 
 Codex uses this instruction and final self-review because no verified final-response replacement
 hook is available. Claude `Stop` hooks are diagnostic-only and return neutral allow without retry or re-invocation. Antigravity uses
 this instruction and final self-review for final responses: while its plugin `hooks.json` includes non-reinvoking `SessionStart`,
-`PreInvocation`, and `PreToolUse` hooks, Hive never installs an automatic `Stop` retry or re-invocation hook for it because Google's
-Antigravity terms prohibit third-party tools from driving Antigravity.
+`PreInvocation`, and `PreToolUse` hooks, Hive never installs an automatic `Stop` retry or re-invocation hook for it because the maintainer
+keeps Antigravity human-run only (design decisions 6 and 21, kept on 2026-12-17).
 Unsupported host events remain instruction-only and must not be described as active hooks.
 
 ## Integrity boundary
