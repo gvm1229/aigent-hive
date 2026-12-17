@@ -9,7 +9,7 @@ use super::interactive::{self, Conversation, Flow};
 use super::terminal::{Reply, Terminal};
 use crate::user_setup::progress_store::ProgressStore;
 use crate::user_setup::SetupError;
-use hive_core::overnight_decision::DEFAULT_DECISION_TIMEOUT_SECONDS;
+use hive_core::loop_decision::DEFAULT_DECISION_TIMEOUT_SECONDS;
 use hive_core::setup::{Choice, InputKind, LocalizedText, Question};
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};

@@ -710,9 +710,9 @@ fn finish_result<R: BufRead, W: Write>(
     Ok(with_fresh_start_notice(result, fresh, terminal.language))
 }
 
-/// OV170-072 and OV170-112: rename the user roster's old `[gods]` table to `[sub_functions]`
-/// and old provider key `overnight` to `autonomous_loop`, and list them in
-/// `data.renamed_settings`. A roster that cannot be renamed safely stays readable as it is.
+/// OV170-072: rename the user roster's old `[gods]` table to `[sub_functions]`, and list it in
+/// `data.renamed_settings`. A roster that cannot be renamed safely is left as it is, reported
+/// for a rename by hand.
 fn rename_sub_function_settings(
     root: &Path,
     language: InterfaceLanguage,
@@ -753,11 +753,11 @@ fn rename_sub_function_settings(
         }
         (InterfaceLanguage::Ko, false) => {
             format!(
-                " ~/.hive/roster.toml은 옛 이름을 그대로 둡니다(그대로 읽힘, {pairs}): {reason}"
+                " ~/.hive/roster.toml은 옛 이름을 그대로 둡니다({pairs}). 직접 바꿔 주세요: {reason}"
             )
         }
         (InterfaceLanguage::En, false) => format!(
-            " ~/.hive/roster.toml keeps its old names, which still read ({pairs}): {reason}"
+            " ~/.hive/roster.toml keeps its old names ({pairs}); rename them by hand: {reason}"
         ),
     };
     result.message.push_str(&sentence);

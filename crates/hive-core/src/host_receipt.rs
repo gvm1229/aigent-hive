@@ -1,10 +1,10 @@
 //! One validator for receipts a host hands back to Hive (OV170-042).
 //!
 //! A host receipt is a small JSON file naming what it answers for: a receipt kind, the scope it
-//! belongs to (for the overnight loop, the loop id), the duplicate-call key of the exact
+//! belongs to (for the autonomous loop, the loop id), the duplicate-call key of the exact
 //! iteration, the host that produced it and a fingerprint Hive can recompute from its own
 //! records. A file that does not match Hive's records is refused, never trusted for its name or
-//! for merely existing. The overnight loop uses it first; judge and inbox receipts can move here
+//! for merely existing. The autonomous loop uses it first; judge and inbox receipts can move here
 //! after 0.17.0.
 use crate::sha256_digest;
 use serde::{Deserialize, Serialize};
@@ -19,7 +19,7 @@ pub const MAX_HOST_RECEIPT_BYTES: usize = 16 * 1024;
 #[serde(deny_unknown_fields)]
 pub struct HostReceipt {
     pub schema_version: u32,
-    /// What the receipt answers for, such as `overnight-worker` or `overnight-cancel`.
+    /// What the receipt answers for, such as `autonomous-loop-worker` or `autonomous-loop-cancel`.
     pub kind: String,
     /// The record the receipt belongs to, such as the loop id.
     pub scope_id: String,
@@ -114,7 +114,7 @@ mod tests {
 
     fn receipt(key: &str, host: &str, print: &str) -> Vec<u8> {
         serde_json::to_vec(&serde_json::json!({
-            "schema_version": 1, "kind": "overnight-worker", "scope_id": "site",
+            "schema_version": 1, "kind": "autonomous-loop-worker", "scope_id": "site",
             "dedupe_key": key, "host": host, "fingerprint": print,
         }))
         .unwrap()
@@ -124,13 +124,13 @@ mod tests {
     fn only_receipts_matching_hive_records_pass() {
         let open = [("sha256:key", "codex")];
         let expected = Expected {
-            kind: "overnight-worker",
+            kind: "autonomous-loop-worker",
             scope_id: "site",
             record_digest: "sha256:input",
             open: &open,
         };
         let good = fingerprint(
-            "overnight-worker",
+            "autonomous-loop-worker",
             "site",
             "sha256:input",
             "sha256:key",
