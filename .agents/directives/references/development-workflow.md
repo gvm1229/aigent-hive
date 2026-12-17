@@ -12,6 +12,19 @@ attribution rules stay unchanged.
 - The user decides structure choices. Do not continue on a structure choice by recommendation
   alone; park it as a question under `autonomous-workflow` and continue independent work.
 
+## Backward compatibility
+
+Maintainer decision, 2026-12-17:
+
+- Backward compatibility is owed only to what shipped in a stable release (npm `latest`, a
+  stable tag).
+- Before saying a change breaks compatibility, check whether the feature, name, key, file format
+  or behavior exists in any stable release, for example with `git grep` on the stable tags.
+- Anything that first appears in the version now being built, or only in its numbered test
+  releases, is brand new. Change it freely. Keep no old names, conversion code, aliases or read
+  paths for it, and raise no compatibility objection.
+- Test-channel installs are not owed migration.
+
 ## Sessions
 
 The split into two session roles is permanent.
@@ -115,9 +128,12 @@ Parallel work never loses a document.
 - Codex use resumed on 2026-12-11 (the maintainer subscribed again). Scope and launch:
   [Agent delegation](agent-delegation.md#roles-and-launch).
 - Model names: [model table](../../../harness/roles/model-tiers.toml). Until the maintainer's own
-  `[model_policy.codex]` exists, start with a lower tier (GPT 6.1 Terra at medium or GPT 6 Luna at
-  light effort) and use GPT 6.2 Sol at medium only when the lower tiers cannot solve the task.
-  Astra models are forbidden. Keep Codex token use low. Reason: maintainer plan cost (2026-12-11).
+  `[model_policy.codex]` exists, Codex work defaults to GPT 6.1 Terra at medium or GPT 6 Luna at
+  light effort. Keep Codex token use low. Reason: maintainer plan cost (2026-12-11).
+- Never use the GPT 6.2 family (GPT 6.2 Sol included; it is faulty) or Astra models. When the
+  lower tiers cannot solve the task, use another model outside those two; if that tier's newest
+  model is in the GPT 6.2 family, use the same tier's previous version (GPT 6.1 Sol, not GPT 6.2
+  Sol). A model the maintainer names explicitly wins (maintainer, 2026-12-17).
 
 ## Antigravity / Gemini
 
