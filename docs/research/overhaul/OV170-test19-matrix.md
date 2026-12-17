@@ -53,7 +53,7 @@
 
 - 사람용 출력은 `Help: <주소>` 한 줄, JSON은 `data.help_url`·`help_fallback_url`. 0.11.0 부모 화면에는 링크가 보이지 않음(0.11.0이 자식 출력을 삼킴, OV170-103 2장 묶음 C 예상과 일치)
 - 후속: `update_help/codes.json`의 `hive.update-needs-input` 대응 단계 수정. 사이트 사본(`aigent-hive-website` `content/update-help-codes.json`)과 함께 바꿔야 함
-- 수정(2026-12-17): CLI 정본 `update_help/codes.json`에서 `hive.update-needs-input`을 `unfinished`로 바꾸고 단위 시험 추가. 사이트 사본은 아직 `settings-missing`이라 사이트 저장소에서 같은 한 줄을 바꿔야 함
+- 수정(2026-12-17): CLI 정본 `update_help/codes.json`에서 `hive.update-needs-input`을 `unfinished`로 바꾸고 단위 시험 추가. 사이트 사본 `content/update-help-codes.json`도 같은 한 줄 변경([gvm1229/aigent-hive-website#1](https://github.com/gvm1229/aigent-hive-website/pull/1), 병합·배포 전)
 
 ## 5. test.20 준비(2026-12-16, 수정 PR #283 병합 뒤)
 
