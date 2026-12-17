@@ -9,7 +9,7 @@ summary: "제거 확인·소유 감시 종료와 설정·지식·목록·이력 
 tags: [bootstrap, onboarding, preservation, uninstall]
 aliases: ["clean reinstall", "hive uninstall"]
 sources:
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:d9c881509cb5b6b2187d175aa1d728bb9f2b792449383ee2d178fd97ce1dae8f"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:d96f13e62b4257aad2cfc82d78ead56d30ab4845426ef94117af8b23ad693d67"
   - "repo:crates/hive-cli/src/user_setup.rs#sha256:8c6463497db905b1c15864f694c01ac73211f54c1758b2e16f97496bfbc5d5b1"
   - "repo:docs/archive/plans/cli-uninstall-0.14.0.md#sha256:2aff21e4cbebc76df071534d81e4567bfb78b6d22787ce987a119419d48bddd1"
   - "repo:docs/archive/plans/foundations/user-onboarding-shared-index.md#sha256:2253508f42511c793d5e96739eb3316d149e8112736926e6c04199232cf7326a"
