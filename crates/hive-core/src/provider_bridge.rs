@@ -120,16 +120,17 @@ pub enum Decision {
 }
 
 /// Declared providers after a project's narrowing: the project may only remove providers.
-/// `None` means nothing was declared; `none` in a list declares no provider.
+/// `None` means nothing was declared; a list that holds `none` declares no provider, even
+/// when it wrongly mixes `none` with a provider, so a malformed list never widens use.
 #[must_use]
 pub fn effective_providers(user: Option<&[String]>, project: Option<&[String]>) -> Vec<String> {
     let declared = |list: Option<&[String]>| -> Option<Vec<String>> {
         list.map(|items| {
-            items
-                .iter()
-                .filter(|item| item.as_str() != "none")
-                .cloned()
-                .collect()
+            if items.iter().any(|item| item == "none") {
+                Vec::new()
+            } else {
+                items.to_vec()
+            }
         })
     };
     let user = declared(user).unwrap_or_default();
@@ -282,5 +283,18 @@ mod tests {
             Vec::<String>::new()
         );
         assert_eq!(effective_providers(None, Some(&user)), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_list_that_mixes_none_with_a_provider_declares_nothing() {
+        let user = list(&["claude", "codex"]);
+        assert_eq!(
+            effective_providers(Some(&user), Some(&list(&["none", "codex"]))),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            effective_providers(Some(&list(&["codex", "none"])), None),
+            Vec::<String>::new()
+        );
     }
 }

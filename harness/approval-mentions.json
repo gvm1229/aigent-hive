@@ -527,6 +527,10 @@
       "text": "authority is required for decomposition changes."
     },
     {
+      "path": "harness/skills/multi-goal/SKILL.md",
+      "text": "start passes `hive usage authorize` first, as in `team-execution`. Preserve"
+    },
+    {
       "path": "harness/skills/poseidon/SKILL.md",
       "text": "1. Read the project's AGENTS.md and preserve its scope, authority and usage boundaries."
     },
@@ -752,6 +756,10 @@
     },
     {
       "path": "harness/skills/team-execution/SKILL.md",
+      "text": "starts, run `hive usage authorize --kind lane|retry|advisor` for this session and spend the"
+    },
+    {
+      "path": "harness/skills/team-execution/SKILL.md",
       "text": "When the user asks to pass work between roles through `hive msg` or to stop it with `hive stop`,"
     },
     {
@@ -765,6 +773,10 @@
     {
       "path": "harness/skills/usage-guard/SKILL.md",
       "text": "`data.usage_guard.policy_evaluated=true`, one authorization ID, and exactly one dispatch brief."
+    },
+    {
+      "path": "harness/skills/usage-guard/SKILL.md",
+      "text": "Other automatic starts: `hive usage authorize` (*One automatic check*)."
     },
     {
       "path": "harness/skills/usage-guard/SKILL.md",

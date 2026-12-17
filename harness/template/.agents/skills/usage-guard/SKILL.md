@@ -9,21 +9,21 @@ Enforce or control only the installed Hive usage policy and the current host ses
 
 ## Workflow
 
-1. An explicit global Windows midway-monitor request, such as “중간 중단 감시를 꺼 줘” or “turn off
-   midway monitoring”, means the installed monitor's `disable`, never session-guard disable. Read
+1. An explicit global Windows midway-monitor request, such as “중간 중단 감시를 꺼 줘”,
+   means the installed monitor's `disable`, never session-guard disable. Read
    *Windows midway monitor*. If the request could mean either safeguard, ask which one.
 2. Otherwise classify the target first: installed project harness, Hive source workspace, or
    non-Hive folder. In a non-Hive folder do not invoke threshold, session, status, or enforce,
    and create no halt or runtime state. Read *Target and policy*.
 3. Run `hive usage enforce --help`. If unavailable, report the release unsupported; never
-   reconstruct the control format. Take the exact current host session ID and process ID
-   from the active host context. Never invent, reuse, persist, or transfer a binding.
-4. Run `hive usage enforce` before automatic dispatch, and in a Hive source workspace once before file edits, subagent delegation, or automatic loops; skip it for quick answers, ordinary read-only audits, and other non-dispatch manual work. Non-Codex automatic dispatch fails closed when required sensing has no qualified
+   reconstruct the control format. Take the exact current session ID and process ID
+   from the host context. Never invent, reuse, persist, or transfer a binding.
+4. Run `hive usage enforce` before automatic dispatch, and in a Hive source workspace once before file edits, subagent delegation, or automatic loops; skip it for quick answers, read-only audits, and other manual work. Non-Codex automatic dispatch fails closed when required sensing has no qualified
    local sensor. Read *Automatic-dispatch preflight*.
 5. Exit `0` from `enforce` never authorizes dispatch. Require a fresh same-binding
    `hive run resume --dispatch-intent automatic` result with
    `data.usage_guard.policy_evaluated=true`, one authorization ID, and exactly one dispatch brief.
-   Other automatic starts use `hive usage authorize`; read *One automatic check*.
+   Other automatic starts: `hive usage authorize` (*One automatic check*).
    Accept `enforced=true` with `outcome=authorized`; `outcome=disabled`, `enforced=false`,
    `observation_required=false` for disabled checks (`enforcement_enabled=false` is the v2 master
    opt-out); or `outcome=observation-unavailable` for missing usage or the v2 warning
@@ -33,8 +33,7 @@ Enforce or control only the installed Hive usage policy and the current host ses
    Never install a fallback without explicit current-action acceptance.
 7. Before any explicitly requested threshold or session control, read the control sections. Never
    guess a percentage or infer bypass from a bare continue, resume, finish, urgency, or an active run.
-8. Read `data.mode`: in `auto`, automatic work starts only within `data.auto.allowed_slots` and
-   typed requests continue with `data.auto_notice`. Read *Protection modes*.
+8. If `data.mode=auto`, read *Protection modes*.
 9. `status` is inspection only. Treat `session_override=absent` or `stale` as enabled.
 10. Report saved mode, thresholds, window, session state, changed path, and exact CLI code.
     Discord receives only run title and checklist count, never raw prompts or credentials.
