@@ -225,6 +225,57 @@ fn spec3_claude_hooks_deny_block_and_end_the_turn_at_the_floor() {
 }
 
 #[test]
+fn ov170_165_auto_mode_never_lets_the_floor_hooks_refuse_a_typed_request() {
+    // A fresh install saves `auto`; a stored 15% reading is under the 20% floor.
+    let root = root_with(&["codex", "claude", "antigravity"], "  mode: auto\n");
+    store(root.path(), &claude_reading(60, 15.0, 15.0));
+    store(
+        root.path(),
+        &ToolReading::new("antigravity", "antigravity-statusline", NOW - 60)
+            .with_limit(Limit::FiveHour, 15.0, NOW + 3600)
+            .with_limit(Limit::Weekly, 15.0, NOW + 86_400),
+    );
+    // A typed request is never refused; with the mode chosen it carries the OV170-172 notice.
+    for event in [Event::ClaudePreToolUse, Event::ClaudeUserPromptSubmit] {
+        let answer = decide(event, &Value::Null, root.path(), NOW);
+        assert!(answer["systemMessage"].is_string(), "{answer}");
+        assert!(answer.get("decision").is_none() && answer.get("continue").is_none());
+    }
+    assert_eq!(
+        decide(
+            Event::AntigravityPreInvocation,
+            &Value::Null,
+            root.path(),
+            NOW
+        ),
+        json!({})
+    );
+    assert_eq!(
+        decide(Event::AntigravityPreToolUse, &Value::Null, root.path(), NOW)["decision"],
+        "ask"
+    );
+    let config = load_config(root.path()).unwrap();
+    let status = tool_status(&config, root.path(), SelectedHost::Claude, NOW);
+    assert_eq!(status["guard_mode"], "auto");
+    assert_eq!(status["mode"], "notice-only");
+    assert_eq!(status["state"], "below-floor");
+    // A tool set to `hard-cap` keeps its floor stop while the others stay in `auto`.
+    let mixed = root_with(
+        &["codex", "claude", "antigravity"],
+        "  mode: auto\n  tools:\n    claude:\n      five_hour_remaining_percent: 20\n      weekly_remaining_percent: 20\n      mode: hard-cap\n",
+    );
+    store(mixed.path(), &claude_reading(60, 15.0, 15.0));
+    let blocked = decide(
+        Event::ClaudeUserPromptSubmit,
+        &Value::Null,
+        mixed.path(),
+        NOW,
+    );
+    assert_eq!(blocked["decision"], "block");
+    assert_eq!(blocked["continue"], false);
+}
+
+#[test]
 fn spec3_claude_stale_or_missing_reading_is_usage_unknown_and_never_blocks() {
     let root = all_hosts();
     assert_eq!(

@@ -1936,34 +1936,35 @@ fn status(arguments: &StatusArguments) -> Result<ActionResult, AdapterError> {
         })),
     };
     // OV170-165: `status` answers what automatic work may start from the current measurement.
-    // Reading it changes nothing; the same short freshness as enforcement applies, so an old
-    // per-tool reading never opens a slot.
-    let now = SystemTime::now();
-    let snapshot = config
+    // Reading it changes nothing; the measurement passes the same checks as enforcement (the
+    // sensor's freshness, then the policy's windows and expiry), so a reading enforcement
+    // would reject never opens a slot here.
+    let observation = config
         .mode_view
         .is_auto()
-        .then(|| read_usage_snapshot(runtime, &config, &binding, None, now));
+        .then(|| observe_usage(runtime, &config, &binding, None, false, false, false, &[]));
     let context = auto_mode::AutoContext::of(&config);
-    match &snapshot {
-        Some(Err(error)) => {
+    let accepted = observation.as_ref().and_then(|observation| {
+        if observation.decision == Some("usage-unknown") {
             if let Some(data) = result.data.as_mut() {
-                let cause = sensor_cause(error);
-                data["observation_cause"] = json!(cause);
-                data["missing_windows"] = json!(missing_window_labels(&config, None));
-                let (class, basis) = auto_mode::measurement_basis(cause, &config.primary_host);
+                data["observation_cause"] = json!(observation.cause);
+                data["missing_windows"] = json!(observation.missing_windows);
+                let (class, basis) =
+                    auto_mode::measurement_basis(observation.cause, &config.primary_host);
                 data["measurement_class"] = json!(class);
                 data["basis"] = json!(basis);
             }
-            auto_mode::attach(&mut result, &context, None, crate::usage_guard_tools::now());
+            None
+        } else {
+            observation.normalized.as_ref()
         }
-        Some(Ok(snapshot)) => auto_mode::attach(
-            &mut result,
-            &context,
-            Some(snapshot),
-            crate::usage_guard_tools::now(),
-        ),
-        None => auto_mode::attach(&mut result, &context, None, crate::usage_guard_tools::now()),
-    }
+    });
+    auto_mode::attach(
+        &mut result,
+        &context,
+        accepted,
+        crate::usage_guard_tools::now(),
+    );
     Ok(result)
 }
 
@@ -2115,7 +2116,12 @@ fn enforce_captured_inner(
         }
         if refreshed_digest == policy_digest {
             trace.auto = Some(auto_mode::AutoContext::of(&config));
-            trace.observed.clone_from(&observation.normalized);
+            // Only a measurement the policy accepted may answer for `auto`; a rejected one
+            // (missing window, expired at the boundary) is no measurement at all.
+            trace.observed = observation
+                .normalized
+                .clone()
+                .filter(|_| observation.decision != Some("usage-unknown"));
             break observation;
         }
         if attempts == 3 {
@@ -4326,7 +4332,9 @@ fn load_halt(target: &PinnedTarget, binding: &SessionBinding) -> Result<LoadedHa
         )
         || !matches!(
             marker.selected_window.as_str(),
-            "session" | "weekly" | "multiple" | "unknown"
+            // `provider`: a capture whose only window is a provider pool, such as a Claude
+            // gateway spend limit; enforcement writes that label, so it must read back.
+            "session" | "weekly" | "provider" | "multiple" | "unknown"
         )
         || !(0..=99).contains(&marker.threshold_remaining_percent)
         || marker
