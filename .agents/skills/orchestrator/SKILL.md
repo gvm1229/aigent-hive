@@ -42,6 +42,12 @@ Task ID, goal, file scope, done criteria, check commands, ledger generation, "op
 once, then stop", "you are a worker; launch no workers", and the paths of
 `.agents/directives/references/token-budget.md` and `06-session-coordination.md` rule 7.
 
+Every brief also carries the wake rule: never end a turn while CI or another long job still runs
+unless a background command that blocks until the job ends is armed, so its end wakes the worker.
+On wake the worker fixes failures in a new commit, reruns jobs cancelled for lack of capacity,
+arms a new watch, and when done reports once by ending its turn. Reason: a worker that ends its
+turn with only "waiting" is never woken and its slot stalls.
+
 ## 5. Slots and ledger
 
 Ledger: `.agents/work/orchestrator/` in the primary checkout (first entry of

@@ -4,9 +4,9 @@
 # Not embedded in the hive executable and not projected into any Skill folder; signing and
 # publishing are separate (OV170-155). `harness/roles/defaults.toml` must match `[roles]`.
 schema_version = 1
-serial = 1
-published = "2026-12-16"
-expires = "2027-04-15"
+serial = 2
+published = "2026-12-17"
+expires = "2027-04-16"
 key_id = "mt-2026-a"
 
 # Tier and effort per role, without model names.
@@ -69,7 +69,7 @@ sources = [
   "https://learn.chatgpt.com/docs/models",
   "https://developers.openai.com/api/docs/pricing",
 ]
-verified = "2026-12-16"
+verified = "2026-12-17"
 spawn_id = "model"
 # Only Light = `low` is spelled out as a config value on the Codex models page.
 efforts_verified = false
@@ -82,9 +82,11 @@ efforts = ["low", "medium", "high", "xhigh", "max", "ultra"]
 price_usd_per_mtok = [8, 40]
 
 [[hosts.codex.models]]
+# The GPT-6.2 family (`gpt-6.2-*`) is prohibited in Hive because it is faulty (maintainer
+# decision 2026-12-17): tier 2 keeps the previous Sol version, and the sync never adds 6.2.
 tier = 2
-name = "GPT-6.2 Sol"
-model = "gpt-6.2-sol"
+name = "GPT-6.1 Sol"
+model = "gpt-6.1-sol"
 efforts = ["low", "medium", "high", "xhigh", "max", "ultra"]
 price_usd_per_mtok = [2, 10]
 
