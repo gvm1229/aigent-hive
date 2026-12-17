@@ -162,6 +162,7 @@ pub(in crate::user_setup) fn run(arguments: &[String], summary: bool) -> ExitCod
             }
             // OV170-022: the tools section offers the consented Claude browser enforcement.
             if options.section.as_deref() == Some("tools") && result.exit_code == 0 {
+                crate::user_setup::browser_report::report(&options.root, &mut result);
                 crate::user_setup::claude_browser_deny::offer(&options.root, &mut result);
             }
             // OV170-076 S19: full setup and the tools section ask the host-memory question.
