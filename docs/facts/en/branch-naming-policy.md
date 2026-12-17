@@ -9,13 +9,13 @@ summary: "Source branches other than main and develop require a work-class prefi
 tags: [branch, git, policy]
 aliases: []
 sources:
-  - "repo:docs/guides/branching-rules.md#sha256:0edf6f7724538a73f59caa2e3297c7b1caa173f0f63007e6ada728bd56359a4f"
-  - "repo:scripts/branch-policy.py#sha256:91bce0aca720b1630729647a5a8d879edc27dc13f12370a39f0a03f6ff91fb79"
+  - "repo:docs/guides/branching-rules.md#sha256:ba1ebcafc5ff6ba00af03092553a4ff156defe82a90990c71346c9de0951cc0d"
+  - "repo:scripts/branch-policy.py#sha256:faec5a1cc36ea1dc818259454d526b933765c78937618a56f551a584820a6290"
 links: [git-worktree-lifecycle]
-reviewed_revision: "git:a642bd91e1cabdf80673b836f2e801a2c6cf9b61"
+reviewed_revision: "git:321cc18a4e8888741eb573010e4f51ab936e530d"
 status: active
 ---
 
 # Source Branch Naming Policy
 
-Only main, develop, or feature/, fix/, release/, docs/, test/, refactor/, build/, and chore/ work branches are allowed. Each task uses its own work branch from develop (2026-12-11); other branches still need explicit creation authority. One source policy checks syntax, creation, rename, commits, push destinations and PR direction, and generates remote restrictions. Local Git hooks and server naming rules enforce supported boundaries. Git 2.45 native rename can bypass reference hooks; use the rename helper, with commit and push checks as additional guards.
+Only main, develop, or feature/, fix/, release/, docs/, test/, refactor/, build/, and chore/ work branches are allowed. Each task uses its own work branch from develop (2026-12-11); other branches still need explicit creation authority. One source policy checks syntax, creation, rename, commits, push destinations and PR direction, and generates remote restrictions. Local Git hooks and server naming rules enforce supported boundaries. Git 2.45 native rename can bypass reference hooks; use the rename helper, with commit and push checks as additional guards. Rewriting an existing ref with its unchanged value (pack-refs, gc) passes; creating or moving a disallowed branch is refused.
