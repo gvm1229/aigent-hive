@@ -153,9 +153,11 @@ mod tests {
 
     #[test]
     fn dot_hive_with_setup_is_corrected_to_the_home_folder_with_a_notice() {
-        let home = tempdir().expect("home");
-        write_setup(&home.path().join(".hive"));
-        let dot_hive = home.path().join(".hive");
+        let home_dir = tempdir().expect("home");
+        // macOS temporary folders sit under the `/var` link; the result names the real path.
+        let home = hive_core::normalize_platform_root(home_dir.path());
+        write_setup(&home.join(".hive"));
+        let dot_hive = home.join(".hive");
         let mut arguments = vec![
             "knowledge".to_owned(),
             "retrieve".to_owned(),
@@ -164,19 +166,19 @@ mod tests {
             "--output".to_owned(),
             "json".to_owned(),
         ];
-        let corrected = correct_arguments(&mut arguments, home.path(), None).expect("corrected");
-        assert_eq!(arguments[3], home.path().display().to_string());
+        let corrected = correct_arguments(&mut arguments, home.as_path(), None).expect("corrected");
+        assert_eq!(arguments[3], home.as_path().display().to_string());
         assert_eq!(
             corrected,
-            vec![(dot_hive.clone(), home.path().to_path_buf())]
+            vec![(dot_hive.clone(), home.as_path().to_path_buf())]
         );
-        let english = notice(InterfaceLanguage::En, &dot_hive, home.path());
+        let english = notice(InterfaceLanguage::En, &dot_hive, home.as_path());
         assert!(english.contains("Hive data folder"), "{english}");
         assert!(
-            english.contains(&home.path().display().to_string()),
+            english.contains(&home.as_path().display().to_string()),
             "{english}"
         );
-        let korean = notice(InterfaceLanguage::Ko, &dot_hive, home.path());
+        let korean = notice(InterfaceLanguage::Ko, &dot_hive, home.as_path());
         assert!(
             korean.starts_with("안내: --user-root에 Hive 데이터 폴더"),
             "{korean}"
@@ -213,28 +215,29 @@ mod tests {
 
     #[test]
     fn relative_and_tilde_values_resolve_before_correction() {
-        let home = tempdir().expect("home");
-        write_setup(&home.path().join(".hive"));
+        let home_dir = tempdir().expect("home");
+        let home = hive_core::normalize_platform_root(home_dir.path());
+        write_setup(&home.join(".hive"));
         assert_eq!(
-            classify(".hive", home.path(), None),
+            classify(".hive", &home, None),
             Correction::Home {
-                given: home.path().join(".hive"),
-                home: home.path().to_path_buf()
+                given: home.join(".hive"),
+                home: home.clone()
             }
         );
         let elsewhere = tempdir().expect("elsewhere");
         for value in ["~/.hive", "~\\.hive"] {
             assert_eq!(
-                classify(value, elsewhere.path(), Some(home.path())),
+                classify(value, elsewhere.path(), Some(home.as_path())),
                 Correction::Home {
-                    given: home.path().join(".hive"),
-                    home: home.path().to_path_buf()
+                    given: home.as_path().join(".hive"),
+                    home: home.as_path().to_path_buf()
                 },
                 "{value}"
             );
         }
         assert_eq!(
-            classify("~", elsewhere.path(), Some(home.path())),
+            classify("~", elsewhere.path(), Some(home.as_path())),
             Correction::Keep
         );
     }

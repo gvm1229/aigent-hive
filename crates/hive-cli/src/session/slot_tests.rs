@@ -32,9 +32,11 @@ fn hive_project(dir: &Path) {
 /// A main checkout with a `.git` folder and one linked worktree, both Hive projects.
 fn repo() -> Repo {
     let root = tempfile::tempdir().unwrap();
-    let main = root.path().join("main");
-    let worktree = root.path().join("wt-1");
-    let home = root.path().join("home");
+    // macOS temporary folders sit under the `/var` link; project writes refuse a linked path.
+    let base = hive_core::normalize_platform_root(root.path());
+    let main = base.join("main");
+    let worktree = base.join("wt-1");
+    let home = base.join("home");
     fs::create_dir_all(main.join(".git/refs/heads")).unwrap();
     fs::create_dir_all(main.join(".git/worktrees/wt-1")).unwrap();
     fs::write(main.join(".git/worktrees/wt-1/commondir"), "../..\n").unwrap();
@@ -270,14 +272,15 @@ fn slots_total_three_across_worktrees() {
     assert_eq!(status["data"]["shared_from_main_checkout"], true);
 
     // A folder without Git has one writing worker.
-    let plain = tempfile::tempdir().unwrap();
-    hive_project(plain.path());
+    let plain_root = tempfile::tempdir().unwrap();
+    let plain = hive_core::normalize_platform_root(plain_root.path());
+    hive_project(&plain);
     let pid = pid();
     let home = repo.home.to_str().unwrap();
     let take = |seen: &str| {
         run_at(
             "takeover",
-            plain.path(),
+            &plain,
             &[
                 "--host",
                 "claude",
@@ -295,7 +298,7 @@ fn slots_total_three_across_worktrees() {
     let claim = |task: &str| {
         run_at(
             "claim",
-            plain.path(),
+            &plain,
             &[
                 "--host",
                 "claude",
