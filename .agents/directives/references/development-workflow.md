@@ -12,6 +12,19 @@ attribution rules stay unchanged.
 - The user decides structure choices. Do not continue on a structure choice by recommendation
   alone; park it as a question under `autonomous-workflow` and continue independent work.
 
+## Backward compatibility
+
+Maintainer decision, 2026-12-17:
+
+- Backward compatibility is owed only to what shipped in a stable release (npm `latest`, a
+  stable tag).
+- Before saying a change breaks compatibility, check whether the feature, name, key, file format
+  or behavior exists in any stable release, for example with `git grep` on the stable tags.
+- Anything that first appears in the version now being built, or only in its numbered test
+  releases, is brand new. Change it freely. Keep no old names, conversion code, aliases or read
+  paths for it, and raise no compatibility objection.
+- Test-channel installs are not owed migration.
+
 ## Sessions
 
 The split into two session roles is permanent.
@@ -19,7 +32,7 @@ The split into two session roles is permanent.
 - **Orchestrator session:** reviews PRs, makes technical decisions and asks the user questions.
 - **Worker sessions:** write code, open PRs, build and release.
 - An orchestrator session with two or more independent tasks uses the
-  [`orchestrator`](../../skills/orchestrator/SKILL.md) Skill by default. That Skill owns the slot
+  [`orchestrator`](../../skills/orchestrator/SKILL.md) Skill by default (확인 중, OV170-152). That Skill owns the slot
   count, the slot ledger, slot refill and model tiers. A worker session or a one-task request works
   as a single agent. Each worker has its own worktree and branch from the latest `develop`
   ([06](../06-session-coordination.md) rule 7). Give parallel tasks only non-overlapping files.
@@ -45,7 +58,12 @@ The split into two session roles is permanent.
   check fails, do not archive; tell the user what is unsaved (maintainer, 2026-12-16).
 - Merge one PR at a time onto the latest `develop`. Rebase or update the next branch before its
   merge.
-- Never poll CI. Start one blocking watch in the background and wait for its completion notice.
+- Never poll CI. A worker or loop never ends a turn while CI or another long job still runs
+  unless a wake-up is armed: one background command that blocks until the job ends, such as
+  `gh pr checks <PR> --watch --interval 60; gh pr checks <PR>`, so its end wakes the session. On
+  wake it fixes failures in a new commit, reruns macOS jobs cancelled with "job was not acquired
+  by Runner", arms a new watch, and when done reports by ending its turn. Reason: a turn that ends
+  with only "waiting" is never woken (maintainer, 2026-12-17).
 - Report to the user only at milestones, such as a merged task, a published test or a blocker.
 
 ## Progress report after each task
@@ -115,9 +133,12 @@ Parallel work never loses a document.
 - Codex use resumed on 2026-12-11 (the maintainer subscribed again). Scope and launch:
   [Agent delegation](agent-delegation.md#roles-and-launch).
 - Model names: [model table](../../../harness/roles/model-tiers.toml). Until the maintainer's own
-  `[model_policy.codex]` exists, start with a lower tier (GPT 6.1 Terra at medium or GPT 6 Luna at
-  light effort) and use GPT 6.2 Sol at medium only when the lower tiers cannot solve the task.
-  Astra models are forbidden. Keep Codex token use low. Reason: maintainer plan cost (2026-12-11).
+  `[model_policy.codex]` exists, Codex work defaults to GPT 6.1 Terra at medium or GPT 6 Luna at
+  light effort. Keep Codex token use low. Reason: maintainer plan cost (2026-12-11).
+- Never use the GPT 6.2 family (GPT 6.2 Sol included; it is faulty) or Astra models. When the
+  lower tiers cannot solve the task, use another model outside those two; if that tier's newest
+  model is in the GPT 6.2 family, use the same tier's previous version (GPT 6.1 Sol, not GPT 6.2
+  Sol). A model the maintainer names explicitly wins (maintainer, 2026-12-17).
 
 ## Antigravity / Gemini
 

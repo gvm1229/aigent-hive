@@ -8,7 +8,7 @@ Read only after a qualified native-sensor failure.
    hive usage fallback-install --host codex|claude --dry-run --output json
    ```
 
-   Antigravity has no CodexBar fallback: Google's Antigravity terms prohibit third-party tools from accessing Antigravity. Only Antigravity's own statusLine usage callback (`hive usage capture --host antigravity --stdin-json`, bundled as `bin/hive-antigravity-usage-capture` in the Antigravity plugin) counts. The plugin's root `hooks.json` registers `hive usage-guard hook --host antigravity` on `PreInvocation` and `PreToolUse`.
+   Antigravity has no CodexBar fallback: a CodexBar-style reader would use Antigravity sign-in credentials outside the official runtime, which Google's Antigravity terms forbid. Only Antigravity's own statusLine usage callback (`hive usage capture --host antigravity --stdin-json`, bundled as `bin/hive-antigravity-usage-capture` in the Antigravity plugin) counts. The plugin's root `hooks.json` registers `hive usage-guard hook --host antigravity` on `PreInvocation` and `PreToolUse`.
 
    Decline executes nothing, preserves core Hive use, and leaves automatic dispatch `hive.usage-unknown`. Package-manager unavailability remains a sanitized unsupported result.
 5. On explicit install acceptance, run the provider-specific dry run first and show its fixed package-manager command. Apply only after fresh current-action confirmation:

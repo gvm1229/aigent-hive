@@ -278,7 +278,7 @@ mod tests {
         )
         .unwrap();
         let codex = measure(root.path(), WorkerHost::Codex, "0123abcd-ef", "msg-1", 9).unwrap();
-        assert_eq!(codex.label(), "Codex gpt-6-sol · high");
+        assert_eq!(codex.label(), "Codex GPT-6 Sol · high");
         assert!(codex.log_digest.starts_with("sha256:"));
         let claude = measure(root.path(), WorkerHost::Claude, "a1b2c3d4e5", "msg-1", 9).unwrap();
         assert_eq!(claude.label(), "Claude Sonnet 5.5");

@@ -1,11 +1,14 @@
 """Exercise source branch policy at real Git reference and push boundaries."""
 
+import contextlib
 import importlib.util
+import io
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -231,7 +234,15 @@ class BranchPolicyTest(unittest.TestCase):
             with self.assertRaises(POLICY.PolicyError):
                 function(*args)
         POLICY.validate_transaction("bad", "committed", self.repo)
-        self.assertEqual(POLICY.main(["--repo", str(self.repo), "reference-transaction", "preparing"]), 0)
+        # Feed the hook input explicitly: the test must not read the runner's own stdin, which
+        # pytest replaces with a reader that raises and a terminal would block on.
+        for state, expected in (("preparing", 0), ("prepared", 1)):
+            with mock.patch.object(POLICY.sys, "stdin", io.StringIO("bad\n")), \
+                    contextlib.redirect_stderr(io.StringIO()) as stderr:
+                self.assertEqual(
+                    POLICY.main(["--repo", str(self.repo), "reference-transaction", state]), expected)
+            if expected:
+                self.assertIn("malformed reference-transaction input", stderr.getvalue())
         POLICY.validate_push("(delete) " + "0" * 40 + " refs/heads/codex/old " + "a" * 40, self.repo)
 
     def test_main_pr_requires_same_repository_develop(self):
