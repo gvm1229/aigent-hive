@@ -61,3 +61,9 @@ tests/fixtures/managed-blocks/*.md -text
 
 # Signed test bytes: a changed line ending breaks the signature.
 tests/fixtures/model-table/signed/** -text
+
+# Model table trust root (OV170-201): trust.json.sig signs the exact trust.json bytes, so the
+# three files keep their bytes on every host instead of being line-ending normalized.
+harness/model-table/recovery-key.json -text
+harness/model-table/trust.json -text
+harness/model-table/trust.json.sig -text

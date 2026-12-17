@@ -609,5 +609,34 @@ class WorkflowContractTests(unittest.TestCase):
                 self.assertNotIn("seed", text.lower())
 
 
+class RepositoryTrustRootTests(unittest.TestCase):
+    """The trust root the build embeds (OV170-201): all three files or none, byte-exact."""
+
+    TRUST_DIR = ROOT / "harness" / "model-table"
+    NAMES = ("recovery-key.json", "trust.json", "trust.json.sig")
+
+    def test_trust_root_files_keep_exact_bytes(self) -> None:
+        for name in self.NAMES:
+            result = subprocess.run(
+                ["git", "check-attr", "text", "--", f"harness/model-table/{name}"],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertTrue(result.stdout.strip().endswith(": text: unset"), result.stdout)
+
+    def test_repository_trust_root_is_all_or_none_and_verifies(self) -> None:
+        present = [name for name in self.NAMES if (self.TRUST_DIR / name).is_file()]
+        if not present:
+            self.skipTest("the maintainer has not added the trust root yet")
+        self.assertEqual(list(self.NAMES), present, "all three trust root files or none")
+        report = PUB.cmd_verify(type("Args", (), {"root": ROOT, "today": None})())
+        trust = json.loads((self.TRUST_DIR / "trust.json").read_bytes())
+        active = [key["key_id"] for key in trust["signing_keys"] if key["status"] == "active"]
+        self.assertIn(report["key_id"], active, "the table's key_id must be the active signing key")
+        self.assertLessEqual(trust["min_serial"], report["serial"])
+
+
 if __name__ == "__main__":
     unittest.main()
