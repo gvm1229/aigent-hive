@@ -263,7 +263,7 @@ hive usage monitor disable --user-root <user-root>
 
 ## 0.17.0 구조적 측정 불가 예외(OV170-173)
 
-쉬운 설명: API 키로 쓰는 계정처럼 구독 한도 자체가 없는 계정은 Hive가 잴 사용량이 없음. 재지 못한 사용량을 "넉넉하다"고 볼 수는 없으니 이런 계정의 자동 작업은 기본으로 막힘. 사용자가 "이번 세션에서는 자동 작업을 해도 된다"고 분명히 말하면, 자리 2개까지만 쓰는 좁은 허락(예외)을 줌. 허락은 그 세션에만, 정해진 시간 동안만 유효하고, 그동안 모든 보고에 "사용량 미확인 상태"가 붙음([설계 "구조적 측정 불가 예외"](../plans/orchestrator-skill-design.md#구조적-측정-불가-예외7차-ov170-173-결정-34)).
+쉬운 설명: API 키로 쓰는 계정처럼 구독 한도 자체가 없는 계정은 Hive가 잴 사용량이 없음. 재지 못한 사용량을 "넉넉하다"고 볼 수는 없으니 이런 계정의 자동 작업은 기본 차단. 사용자가 "이번 세션에서는 자동 작업을 해도 된다"고 분명히 말하면, 자리 2개까지만 쓰는 좁은 허락(예외)을 줌. 허락은 그 세션에만, 정해진 시간 동안만 유효하고, 그동안 모든 보고에 "사용량 미확인 상태"가 붙음([설계 "구조적 측정 불가 예외"](../plans/orchestrator-skill-design.md#구조적-측정-불가-예외7차-ov170-173-결정-34)).
 
 - 대상(호스트가 알려 준 사실만 근거): Claude 전달 값의 `not_applicable`(데스크톱의 API 키·Bedrock·Vertex·gateway 계정), Codex `account/rateLimits/read`의 `apiKey`·`amazonBedrock`·`gcp` 계정과 상한 없는 지출 한도뿐인 계정. 판정은 `hive usage enforce`의 `measurement_class`가 `no-measurement-target`인지로만 함
 - 대상 아님(`hive.usage-exception-not-eligible`): 측정값이 있는 세션(데스크톱 Code 탭의 구독 계정 포함, `get_usage` 전달로 측정 가능), 일시적 실패(`unavailable` 전달, 낡은 상태 줄 기록), 미확인 환경(Team·Enterprise, Antigravity IDE), 세션 해제를 이미 고른 세션. 이때는 측정을 고치는 것이 해결 방법
@@ -274,7 +274,7 @@ hive usage monitor disable --user-root <user-root>
 - 끝나는 조건: 허락 뒤 12시간(설정 `usage_guard.structural_exception_hours`, 1–24), 정책 변경(방식·하한 등), 유효한 측정 도착(그때부터 일반 규칙), `hive usage exception revoke --session-id <ID>`. 다른 세션·같은 세션의 다른 프로세스(하위 에이전트)·다음 세션은 기록을 쓰지 못함
 - 확인: `hive usage exception status --session-id <ID> --process-id <PID>`가 지금 상태(세 결과 코드 중 하나), 쓴 자리 수, 끝나는 시각 표시
 - 알림: 허락·종료(만료·정책 변경·측정 도착)·취소 때 `usage-guard` 경로 Discord 알림 1건씩
-- 기록: 사용자 루트 `.hive/runtime/usage-exceptions/<세션 요약값>.json`(호스트, 세션 요약값, 프로세스 번호, 정책 지문, 근거, 허락·만료 시각, 자리 상한, 쓴 자리 작업 요약값, 상태). 세션 ID 원문은 저장하지 않음. 손상되거나 없으면 허락 0건
+- 기록: 사용자 루트 `.hive/runtime/usage-exceptions/<세션 요약값>.json`(호스트, 세션 요약값, 프로세스 번호, 정책 지문, 근거, 허락·만료 시각, 자리 상한, 쓴 자리 작업 요약값, 상태). 세션 ID 원문 저장 없음. 손상되거나 없으면 허락 0건
 - 세션 해제와의 차이: 세션 해제(`--confirm-session-disable`, `hive.usage-session-bypassed`)는 그 세션의 보호를 통째로 끄며 자리 상한이 없음. 이 예외는 측정 대상이 없는 계정에만, 자리 2개까지만
 - 한계: 전달 값은 에이전트가 넣는 값이라 `not_applicable`을 거짓으로 넣는 일을 완전히 막지 못함. 막는 장치는 사용자의 확인 지문과 자리 상한 2
 
