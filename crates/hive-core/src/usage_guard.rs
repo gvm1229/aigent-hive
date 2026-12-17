@@ -13,6 +13,14 @@ pub const DEFAULT_QUOTA_POOL: &str = "default";
 pub const DEFAULT_MAX_FUTURE_SKEW_SECONDS: i64 = 5;
 /// Maximum lifetime of a permit after evaluation.
 pub const DEFAULT_PERMIT_DEADLINE_SECONDS: i64 = 5;
+/// `resets_at_unix_seconds` of a window whose provider reported no reset time
+/// (Codex `RateLimitWindow.resetsAt` null, OV170-177): 9999-12-31T23:59:59Z.
+///
+/// The value never passes, so the window is not stale and its permit expiry comes from the
+/// measurement alone. It stays the same across readings, so no period rollover is inferred
+/// from it. Reset times are then never compared, and a rise in remaining quota is a recovery
+/// only through an official [`RecoverySignal`]. Show it as "reset time unknown", never as a date.
+pub const UNKNOWN_RESET_UNIX_SECONDS: i64 = 253_402_300_799;
 
 /// A quota window required by the usage policy.
 #[derive(Debug, Clone, Copy, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -87,6 +95,14 @@ pub struct UsageSnapshot {
     /// Official provider recovery signal; absent when the provider reports none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery_signal: Option<RecoverySignal>,
+}
+
+impl UsageSnapshot {
+    /// False when the provider reported no reset time ([`UNKNOWN_RESET_UNIX_SECONDS`]).
+    #[must_use]
+    pub const fn reset_time_known(&self) -> bool {
+        self.resets_at_unix_seconds != UNKNOWN_RESET_UNIX_SECONDS
+    }
 }
 
 /// Fixed provider-neutral requirements for automatic usage enforcement.
@@ -326,7 +342,11 @@ fn recovered(current: &UsageSnapshot, previous: &UsageSnapshot) -> bool {
         current.recovery_signal == Some(RecoverySignal::Allowed)
             && previous.recovery_signal == Some(RecoverySignal::Blocked)
     } else {
-        current.remaining_percent > previous.remaining_percent
+        // Without a reset time a rise cannot be told from a correction: only an official
+        // signal recovers such a window (OV170-177).
+        current.reset_time_known()
+            && previous.reset_time_known()
+            && current.remaining_percent > previous.remaining_percent
     }
 }
 
@@ -873,6 +893,20 @@ fn validate_monotonicity(
             current_unix_seconds: current.measured_at_unix_seconds,
         });
     }
+    if !current.reset_time_known() || !previous.reset_time_known() {
+        // Reset times cannot be compared. A rise is accepted only as an official recovery
+        // (previous `blocked`, current `allowed`); any other signal pair does not vouch for it
+        // (OV170-177).
+        if !recovered(current, previous) && current.remaining_percent > previous.remaining_percent {
+            return Some(UsageUnknownReason::SameResetRemainingIncrease {
+                window: current.quota_window,
+                previous_percent: previous.remaining_percent,
+                current_percent: current.remaining_percent,
+                reset_at_unix_seconds: current.resets_at_unix_seconds,
+            });
+        }
+        return None;
+    }
     if current.resets_at_unix_seconds < previous.resets_at_unix_seconds {
         return Some(UsageUnknownReason::ResetRegression {
             window: current.quota_window,
@@ -899,7 +933,7 @@ mod tests {
         detect_usage_reset, evaluate_guarded_usage, evaluate_observation_only, evaluate_usage,
         evaluate_zero_quota, select_guarded_snapshots, GuardedWindow, RecoverySignal,
         SourceConfidence, UsageDecision, UsagePermitError, UsagePolicy, UsagePolicyError,
-        UsageSnapshot, UsageUnknownReason, UsageWindow,
+        UsageSnapshot, UsageUnknownReason, UsageWindow, UNKNOWN_RESET_UNIX_SECONDS,
     };
 
     const NOW: i64 = 1_000;
@@ -1596,6 +1630,109 @@ mod tests {
 
         assert!(matches!(
             evaluate_usage(&policy(), &current, &previous, NOW),
+            UsageDecision::Allow(_)
+        ));
+    }
+
+    #[test]
+    fn seventy_five_unknown_reset_time_keeps_the_window_and_needs_an_official_recovery() {
+        // A provider window with no reset time: not stale, the floor still applies.
+        let mut low = scoped_snapshot("unknown-cadence-primary", UsageWindow::Provider, 5.0);
+        low.resets_at_unix_seconds = UNKNOWN_RESET_UNIX_SECONDS;
+        assert!(!low.reset_time_known());
+        assert!(matches!(
+            evaluate_usage(&policy(), std::slice::from_ref(&low), &[], NOW),
+            UsageDecision::Block(_)
+        ));
+        let mut high = low.clone();
+        high.remaining_percent = 57.0;
+        let UsageDecision::Allow(permit) =
+            evaluate_usage(&policy(), std::slice::from_ref(&high), &[], NOW)
+        else {
+            panic!("an unknown reset time must not make the window stale");
+        };
+        assert_eq!(permit.expires_at_unix_seconds, NOW + 5);
+        assert!(matches!(
+            evaluate_zero_quota(&policy(), std::slice::from_ref(&high), NOW),
+            UsageDecision::Allow(_)
+        ));
+
+        // Without an official signal a rise is neither a recovery nor accepted.
+        let mut rise = high.clone();
+        rise.measured_at_unix_seconds = NOW + 1;
+        assert!(
+            detect_usage_reset(std::slice::from_ref(&rise), std::slice::from_ref(&low)).is_none()
+        );
+        assert_unknown(
+            std::slice::from_ref(&rise),
+            std::slice::from_ref(&low),
+            |reason| {
+                matches!(
+                    reason,
+                    UsageUnknownReason::SameResetRemainingIncrease { .. }
+                )
+            },
+        );
+        // A known reset time is not compared with an unknown one; a fall stays accepted.
+        let mut known = low.clone();
+        known.resets_at_unix_seconds = NOW + 3_600;
+        known.remaining_percent = 4.0;
+        known.measured_at_unix_seconds = NOW + 1;
+        assert!(matches!(
+            evaluate_usage(
+                &policy(),
+                std::slice::from_ref(&known),
+                std::slice::from_ref(&low),
+                NOW
+            ),
+            UsageDecision::Block(_)
+        ));
+
+        // A signal that is not blocked -> allowed does not vouch for a rise.
+        for (before, after) in [
+            (Some(RecoverySignal::Allowed), None),
+            (Some(RecoverySignal::Blocked), None),
+            (Some(RecoverySignal::Allowed), Some(RecoverySignal::Allowed)),
+            (Some(RecoverySignal::Blocked), Some(RecoverySignal::Blocked)),
+            (None, Some(RecoverySignal::Allowed)),
+            (Some(RecoverySignal::Unknown), Some(RecoverySignal::Allowed)),
+        ] {
+            let mut earlier = low.clone();
+            earlier.remaining_percent = 20.0;
+            earlier.recovery_signal = before;
+            let mut later = rise.clone();
+            later.remaining_percent = 80.0;
+            later.recovery_signal = after;
+            assert!(detect_usage_reset(
+                std::slice::from_ref(&later),
+                std::slice::from_ref(&earlier)
+            )
+            .is_none());
+            assert_unknown(
+                std::slice::from_ref(&later),
+                std::slice::from_ref(&earlier),
+                |reason| {
+                    matches!(
+                        reason,
+                        UsageUnknownReason::SameResetRemainingIncrease { .. }
+                    )
+                },
+            );
+        }
+
+        // The official signal decides: blocked -> allowed recovers and is accepted.
+        low.recovery_signal = Some(RecoverySignal::Blocked);
+        rise.recovery_signal = Some(RecoverySignal::Allowed);
+        assert!(
+            detect_usage_reset(std::slice::from_ref(&rise), std::slice::from_ref(&low)).is_some()
+        );
+        assert!(matches!(
+            evaluate_usage(
+                &policy(),
+                std::slice::from_ref(&rise),
+                std::slice::from_ref(&low),
+                NOW
+            ),
             UsageDecision::Allow(_)
         ));
     }

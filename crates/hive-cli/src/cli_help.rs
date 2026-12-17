@@ -495,7 +495,7 @@ pub(crate) const COMMANDS: &[Command] = &[
         &["validate", "handoff"], &["--request", "--role", "--target"],
         &["hive role validate --target . --role <role-id>"]),
     command("roster", Group::Setup, "하위 기능 이름 목록과 역할 배정 보기", "Show named roles and assignments",
-        &["check", "models"], &["--capabilities", "--difficulty", "--host", "--refresh", "--role",
+        &["check", "models"], &["--capabilities", "--difficulty", "--from-host", "--host", "--refresh", "--role",
           "--session-model", "--target", "--user-root"],
         &["hive roster --target . --user-root <user-root>",
           "hive roster models --host claude --role worker --target . --user-root <user-root> --output json"]),

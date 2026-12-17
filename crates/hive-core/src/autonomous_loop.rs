@@ -466,13 +466,16 @@ pub fn usage_blocked_hosts(readings: &[UsageReading], floor: u8) -> Vec<String> 
         .collect()
 }
 
-/// The pause's target: the latest reset among limits at or under `floor`.
+/// The pause's target: the latest reset among limits at or under `floor`. `None` when one of
+/// those limits has no reported reset time (OV170-177): no target is invented for it.
 #[must_use]
 pub fn usage_resume_not_before(readings: &[UsageReading], floor: u8) -> Option<u64> {
     readings
         .iter()
         .filter(|reading| reading.remaining_percent <= f64::from(floor))
-        .filter_map(|reading| reading.resets_at)
+        .map(|reading| reading.resets_at)
+        .collect::<Option<Vec<_>>>()?
+        .into_iter()
         .max()
 }
 
@@ -1880,6 +1883,13 @@ mod tests {
         // Only the limit at or under the floor sets the target.
         let target = usage_resume_not_before(&blocked, 15).unwrap();
         assert_eq!(target, 1_000);
+        // A floored limit without a reset time leaves the target unknown (OV170-177).
+        let mut untimed = blocked.clone();
+        untimed[0].resets_at = None;
+        assert_eq!(usage_resume_not_before(&untimed, 15), None);
+        untimed[1].resets_at = None;
+        untimed[0].resets_at = Some(1_000);
+        assert_eq!(usage_resume_not_before(&untimed, 15), Some(1_000));
         run.usage_pause.as_mut().unwrap().resume_not_before = Some(target);
         assert!(matches!(
             usage_resume(&run, &input, &[], 500),
