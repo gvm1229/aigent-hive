@@ -40,7 +40,7 @@
 | Codex gateway 계정(`individualLimit`) | 반증. `remainingPercent`·`resetsAt`·`spendControlReached` 존재, Hive가 `primary`·`secondary`만 읽어 버리던 것이 원인 | OV170-176 |
 | Codex 길이 null·새 길이 한도 | 일부 반증. 비율과 초기화 시각은 사용 가능, 속도 계산만 불가 | OV170-177 |
 | Codex 데스크톱 앱 | 측정은 원래 가능(계정 단위). 불가능한 것은 데스크톱 작업의 공식 중단 | 문구 정정 |
-| Antigravity `agy usage --json`, Antigravity IDE | 여전히 미확인(이 PC의 `agy`는 1.5.21이라 명령 부재, 출력 구조 미기재, 모델 사용량 소모 여부 미검증) | OV170-181로 분리(사용자 권한 대기) |
+| Antigravity `agy usage --json`, Antigravity IDE | `agy usage --json`은 1.5.32에서 확인(2026-12-17): 출력 구조 고정, 모델 사용량 미소모, 약관 허용 범위. 계정·대화 값이 없어 0.17.0 미채택. IDE는 미확인 | OV170-181 완료(미채택), IDE는 OV170-186 |
 | 상태 줄이 데스크톱 Code 탭에서 미실행 | 확인도 반박도 안 됨. 새 경로가 생겨 중요도 하락 | 조사 대상에서 제외 |
 
 검토자 의견(위험 2건):
@@ -146,7 +146,7 @@
 3. 작업자 기본 단계는 tier 2 중간, 쉬운 일만 tier 3 중간
 4. `harness/roles/defaults.toml`은 모델 표 전달 작업에서 표의 `[roles]`와 함께 정렬
 5. Skill 이름 `orchestrator` 유지
-6. Antigravity는 약관·기능 확인 뒤 제한 허용. Hive의 Antigravity 세션 자동 실행은 계속 금지
+6. Antigravity는 약관·기능 확인 뒤 제한 허용. Hive의 Antigravity 세션 자동 실행은 계속 금지. 2026-12-17 유지관리자 결정으로 결정 21과 함께 유지. 이유: 유지관리자가 Antigravity를 사람만 쓰는 도구로 둠(약관 위반 단정 아님, [OV170-194](../research/overhaul/OV170-194.md))
 7. 기본값은 지휘 세션에서 독립 작업 2개 이상일 때만
 8. 병합 뒤 정리는 전부 지휘자. 작업자는 PR 보고 뒤 정지
 9. 문서 전담 작업자를 새 규칙으로 기록. 시점·내용 결정은 지휘자, 작성은 전담 작업자 1개, 지휘자 직접 수정은 몇 줄 이하
@@ -452,7 +452,7 @@ orchestrator/
 | Codex gateway 계정 | 측정 가능(OV170-176) | `individualLimit`·`spendControlReached` |
 | Codex 길이를 모르는 한도 | 남은 양·초기화 시각은 가능, 속도 계산만 불가(OV170-177) | `usedPercent`는 필수 필드 |
 | Codex API 키 로그인 | 측정 대상 없음 | 구독 한도가 없는 계정(`WrongProvider`) |
-| Antigravity CLI의 `agy usage --json`, Antigravity IDE | 미확인 | 1.5.22 이상에서 실제 출력 확인 필요(OV170-181) |
+| Antigravity CLI의 `agy usage --json`, Antigravity IDE | CLI 명령은 확인, 0.17.0 미채택. IDE는 미확인 | [OV170-181](../research/overhaul/OV170-181.md), IDE는 OV170-186 |
 | 한 세션 안 하위 에이전트 각각의 문맥 사용량 | 미확인 | 공식 필드를 찾지 못함. 확인한 경로: `get_usage`, 상태 줄 문서, Codex 스키마 |
 
 - 이 환경에서 직접 작업은 경고 뒤 계속, 자동 새 작업은 차단. 차단 문구에 "이 환경은 사용량을 읽을 수 없음"과 해결 방법(터미널 CLI 사용, 상태 줄 연결, 세션 해제) 표시
@@ -691,7 +691,7 @@ orchestrator/
 | Codex `rateLimitsByLimitId`의 `codex` 외 키 | `codex` 키만 사용 | 한도별 묶음을 모델별 한도로(`limitName`·`normalModelSlug`) | OV170-178 |
 | Claude 상태 줄 `rate_limits.spend_limit` | 미사용 | gateway 지출 한도 창. `used_percentage` 100 초과는 소진 | OV170-179 |
 | 세션 문맥: 데스크톱 `get_usage`의 `context`, 터미널 상태 줄 `context_window`, Codex `thread/tokenUsage/updated` | 미사용 | 세션별 문맥 기록과 현황판 표시. 구독 한도와 다른 값이라 사용량 판정에는 미사용 | OV170-180 |
-| Antigravity `agy usage --json`(1.5.22 이상) | 미사용 | 출력 구조와 "모델 사용량을 쓰지 않음"이 확인된 뒤에만 채택 | OV170-181 |
+| Antigravity `agy usage --json`(1.5.22 이상) | 미사용 | 확인 통과(2026-12-17)했지만 계정·대화 값이 없어 0.17.0 미채택. IDE 비교(OV170-186) 뒤 재검토 가능 | OV170-181 |
 
 - 원천마다 공통 규칙: 실제 답 고정 자료 먼저, 형식 오류는 측정 부재가 아닌 오류로 구분, 100 초과는 소진, 계정 식별 정보 저장 금지
 - 원천이 늘어도 판정 함수와 자동 실행 허가 검사는 하나. 새 원천은 입력만 추가

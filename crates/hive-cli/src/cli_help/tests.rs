@@ -174,7 +174,7 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     (&["discord.rs", "discord"], &["discord"], &["--token-env", "--webhook-env"]),
     (&["judge.rs"], &["judge"], &[]),
     (&["korean.rs"], &["korean"], &[]),
-    (&["loop_engineering.rs", "overnight.rs", "overnight"], &["loop"], &[]),
+    (&["loop_engineering.rs", "autonomous_loop.rs", "autonomous_loop"], &["loop"], &[]),
     (&["orchestration.rs"], &["orchestration"], &[]),
     (&["policy.rs", "policy"], &["policy"], &[]),
     (&["project_upgrade.rs", "project_upgrade", "project_catalog.rs", "project_catalog"], &["project"],

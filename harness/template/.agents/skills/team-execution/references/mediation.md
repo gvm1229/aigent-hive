@@ -103,8 +103,11 @@ The policy file names the message and, under `policy`, binds the role, provider,
   becomes `cancel-requested`. `hive stop status` shows active stops.
 - End claimed work only through the host's official cancel, then record it with
   `hive msg cancel-ack --id <message-id> --claim <claim_token or claim_digest> --receipt <host-cancel-receipt.json>`
-  (`hive stop` lists each in-progress `claim_digest`). Claude reports
-  `unsupported`; its work runs to its lease. Never force-kill or send interrupt keys.
+  (`hive stop` lists each in-progress `claim_digest` and `cancel_routes`). A Claude receipt
+  names its official cancel in `route`: `desktop-stop-session` (the desktop app's
+  `stop_session` tool), `claude-stop` (`claude stop <id>` for a background session) or
+  `print-sigint` (SIGINT to a `claude -p` worker that a non-Claude host started; the Claude
+  interactive host never runs `claude -p`). Never force-kill or send interrupt keys.
 - Resume with `hive stop clear` (preview and digest), then
   `hive stop clear --confirm <stop-digest>`. Nothing is re-sent after a clear.
 
@@ -123,7 +126,8 @@ then a resend with the same key is refused (`hive.msg-archived`).
 - `hive msg hooks preview --host claude|codex --role <r>` shows the exact project-only hook and
   its approval digest; `hive msg hooks apply ... --confirm <approval-digest>` writes it. Remove
   with `hive msg hooks remove`; inspect with `hive msg hooks status`.
-- Antigravity and Gemini hooks are refused permanently under Google's Antigravity terms.
+- Antigravity and Gemini hooks are refused permanently: the maintainer keeps Antigravity
+  human-run only (design decisions 6 and 21, kept on 2026-12-17).
 - Hooks never touch user-global `~/.claude`, `~/.codex` or `~/.gemini`. A hook only records the
   event and hands an acknowledged result back once; it never claims, dispatches or launches.
 

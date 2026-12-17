@@ -11,11 +11,11 @@ mod decision;
 mod decision_tests;
 
 use crate::run::{parse_options, read_explicit_file, required, FileSnapshot, PinnedTarget};
-use hive_core::overnight::{
+use hive_core::autonomous_loop::{
     cancel_proof, morning_report, recover, usage_blocked_hosts, usage_resume,
     usage_resume_not_before, DecisionPoint, LoopBudget, LoopEvent, LoopGoal, LoopInput, LoopRun,
     LoopStatus, Scorecard, StopReason, UsagePause, UsageReading, UsageResume, CANCEL_RECEIPT,
-    OVERNIGHT_SCHEMA_VERSION, WORKER_RECEIPT,
+    LOOP_SCHEMA_VERSION, WORKER_RECEIPT,
 };
 use hive_core::roster::Roster;
 use hive_core::sha256_digest;
@@ -84,7 +84,7 @@ agent session, resume records that answer and runs the loop again.
 decision_channel.timeout_seconds is optional: without it the saved decision_wait_seconds
 applies, else 1800; the saved value is the maximum, so a longer loop value is cut to it.
 A provider with autonomous_loop = \"deny\" in roster.toml [providers.<name>] gets no loop
-work; the old key overnight is still read, and the new key wins when both are set.
+work.
 
 Usage-floor pause: a loop stopped at the usage floor resumes only after the blocked limits
 reset. status shows usage_resume: the target time is the latest reset among the limits at
@@ -103,7 +103,7 @@ struct ScorecardFile {
     #[serde(default)]
     decision_points: Vec<DecisionPoint>,
     #[serde(default)]
-    decision_channel: Option<hive_core::overnight_decision::DecisionChannel>,
+    decision_channel: Option<hive_core::loop_decision::DecisionChannel>,
 }
 
 #[derive(Deserialize)]
@@ -135,7 +135,7 @@ fn now() -> u64 {
         .map_or(0, |duration| duration.as_secs())
 }
 
-/// Whether the first argument names an overnight-loop subcommand.
+/// Whether the first argument names an autonomous-loop subcommand.
 pub(crate) fn handles(arguments: &[String]) -> bool {
     matches!(
         arguments.first().map(String::as_str),
@@ -158,7 +158,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
             (value, ExitCode::from(code))
         }
         Err(message) => (
-            json!({"schema_version":1,"action":"OvernightLoop","status":"error","exit_code":2,
+            json!({"schema_version":1,"action":"AutonomousLoop","status":"error","exit_code":2,
                    "code":"hive.loop-invalid-input","message":message}),
             ExitCode::from(2),
         ),
@@ -307,7 +307,7 @@ fn receipt_template(run: &LoopRun, kind: &str) -> Value {
     }
 }
 
-/// Overnight policy per provider from `roster.toml` (OV170-005). Loading fails closed.
+/// Autonomous-loop policy per provider from `roster.toml` (OV170-005). Loading fails closed.
 fn roster(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Roster, String> {
     let user = option(options, "--user-root")
         .map(PathBuf::from)
@@ -317,15 +317,13 @@ fn roster(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Roster, Str
 }
 
 fn guidance(run: &LoopRun, roster: &Roster) -> Value {
-    let claude = roster.overnight_allowed("claude");
-    let codex = roster.overnight_allowed("codex");
+    let claude = roster.autonomous_loop_allowed("claude");
+    let codex = roster.autonomous_loop_allowed("codex");
     json!({
         "worker_receipt": receipt_template(run, WORKER_RECEIPT),
         "claude": if claude { format!("In the interactive Claude host, continue with the official /loop or a scheduled task. Each iteration: read `hive loop status --loop {id}`, plan, record events with `hive loop record`, poll waiting decisions with `hive loop answer`, and stop when status is stopped.", id = run.loop_id) } else { "Claude is denied autonomous-loop work by roster.toml; do not schedule or continue it.".to_owned() },
         "codex": if codex { "A host-owned handler runs `codex exec` with the plan envelope and records the receipt with `hive loop record`." } else { "Codex is denied autonomous-loop work by roster.toml; no envelope is prepared for it." },
         "autonomous_loop": {"claude": if claude { "allow" } else { "deny" }, "codex": if codex { "allow" } else { "deny" }},
-        // Old key, same values, kept one release for readers of 0.16 output (OV170-008).
-        "overnight": {"claude": if claude { "allow" } else { "deny" }, "codex": if codex { "allow" } else { "deny" }},
         "usage_resume": {
             "claude": "After a usage-floor pause, keep the official /loop or scheduled task waking; when status shows usage_resume.state = ready, run `hive loop resume --loop <id> --target .` and continue.",
             "codex": "Codex CLI has no verified built-in schedule, so Hive only notifies: usage recovered, resume manually.",
@@ -377,7 +375,7 @@ fn start(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, Strin
         str::to_owned,
     );
     let input = LoopInput {
-        schema_version: OVERNIGHT_SCHEMA_VERSION,
+        schema_version: LOOP_SCHEMA_VERSION,
         goal: LoopGoal {
             goal_id: loop_id.clone(),
             title,
@@ -414,7 +412,7 @@ fn start(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, Strin
     )?;
     let report = report(target, &run, &input, None)?;
     Ok(
-        json!({"schema_version":1,"action":"OvernightLoop","status":"success","exit_code":0,
+        json!({"schema_version":1,"action":"AutonomousLoop","status":"success","exit_code":0,
         "code":"hive.loop-started","message":"autonomous loop prepared; the host continues it",
         "data":{"loop":run,"continuation":guidance(&run, &roster),"report":report}}),
     )
@@ -460,7 +458,7 @@ fn status(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, Stri
     let (elapsed, exceeded) = run.time_budget(&input, now);
     let report = report(target, &run, &input, None)?;
     Ok(
-        json!({"schema_version":1,"action":"OvernightLoop","status":"success","exit_code":0,
+        json!({"schema_version":1,"action":"AutonomousLoop","status":"success","exit_code":0,
         "code":"hive.loop-status","message":if exceeded && matches!(run.status, LoopStatus::Running) {
             "autonomous loop status: time budget spent; stop the loop"
         } else {"autonomous loop status"},
@@ -509,7 +507,7 @@ fn record(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, Stri
                     .as_ref()
                     .is_none_or(|host| !blocked.contains(host));
                 if unseen {
-                    blocked.push(hive_core::overnight::UNMEASURED_HOST.to_owned());
+                    blocked.push(hive_core::autonomous_loop::UNMEASURED_HOST.to_owned());
                 }
             }
             if let Some(pause) = run.usage_pause.as_mut() {
@@ -531,14 +529,14 @@ fn record(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, Stri
                 return Ok(decision::holding_refusal(&holding));
             }
         }
-        // OV170-005: a provider with overnight = "deny" gets no iteration and no critique.
+        // OV170-005: a provider with autonomous_loop = "deny" gets no iteration and no critique.
         let provider = match &event {
             LoopEvent::Continued { worker, .. } => Some(*worker),
             LoopEvent::Critiqued { critic, .. } => Some(*critic),
             _ => None,
         };
         if let Some(provider) = provider {
-            if !roster(target, options)?.overnight_allowed(provider.as_str()) {
+            if !roster(target, options)?.autonomous_loop_allowed(provider.as_str()) {
                 return Err(format!(
                     "{} is denied autonomous-loop work (roster.toml [providers.{}] autonomous_loop = \"deny\"); nothing was prepared for it",
                     provider.as_str(),
@@ -571,7 +569,7 @@ fn record(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, Stri
         _ => Value::Null,
     };
     Ok(
-        json!({"schema_version":1,"action":"OvernightLoop","status":"success","exit_code":0,
+        json!({"schema_version":1,"action":"AutonomousLoop","status":"success","exit_code":0,
         "code":"hive.loop-recorded","message":"event recorded",
         "data":{"loop":run,"stopped":stopped,"usage":usage,"discord":discord,"report":report}}),
     )
@@ -608,7 +606,7 @@ fn stop(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, String
     }
     let report = report(target, &run, &input, None)?;
     Ok(
-        json!({"schema_version":1,"action":"OvernightLoop","status":"success","exit_code":0,
+        json!({"schema_version":1,"action":"AutonomousLoop","status":"success","exit_code":0,
         "code":"hive.loop-stopped","message":"autonomous loop stopped; no new envelope will be prepared",
         "data":{"loop":run,"cancel_proof":proof,"new_envelopes":0,"report":report}}),
     )
@@ -624,7 +622,7 @@ fn usage_reset_resume(target: &PinnedTarget, options: &[(&str, &str)]) -> Result
     let view = usage_resume(&run, &input, &readings, now);
     if !matches!(view, UsageResume::Ready) {
         return Ok(
-            json!({"schema_version":1,"action":"OvernightLoop","status":"blocked","exit_code":3,
+            json!({"schema_version":1,"action":"AutonomousLoop","status":"blocked","exit_code":3,
             "code":"hive.loop-usage-resume-not-ready",
             "message":"the loop is not ready to resume after a usage reset; nothing changed",
             "data":{"loop":run,"usage_resume":view,"launched_processes":0}}),
@@ -642,7 +640,7 @@ fn usage_reset_resume(target: &PinnedTarget, options: &[(&str, &str)]) -> Result
         resume_notice_text(loop_id, korean)
     });
     Ok(
-        json!({"schema_version":1,"action":"OvernightLoop","status":"success","exit_code":0,
+        json!({"schema_version":1,"action":"AutonomousLoop","status":"success","exit_code":0,
         "code":"hive.loop-usage-resumed",
         "message":"usage recovered; the autonomous loop runs again",
         "data":{"loop":run,"discord":notice,"launched_processes":0,"report":report}}),
@@ -675,7 +673,7 @@ fn pause_notice_text(loop_id: &str, pause: &UsagePause, korean: bool) -> String 
     let manual = pause
         .blocked_hosts
         .iter()
-        .any(|host| host == hive_core::overnight::UNMEASURED_HOST);
+        .any(|host| host == hive_core::autonomous_loop::UNMEASURED_HOST);
     let mut lines = vec![if korean {
         format!("⏸️ **자율 루프 `{loop_id}` 일시 정지: 남은 사용량이 설정한 하한에 닿음**")
     } else {
@@ -689,6 +687,13 @@ fn pause_notice_text(loop_id: &str, pause: &UsagePause, korean: bool) -> String 
         });
         lines.push(format!("# ⏰ <t:{at}:F>"));
         lines.push(format!("({})", crate::discord::utc_time(at)));
+    } else if !manual {
+        // A measured limit without a reported reset time (OV170-177).
+        lines.push(if korean {
+            "사용량 초기화 시각 미상".to_owned()
+        } else {
+            "Usage reset time unknown".to_owned()
+        });
     }
     lines.push(match (manual, korean) {
         (false, true) => "초기화 뒤 새로 잰 사용량이 넉넉하면 공식 `/loop`·예약 작업이 자동으로 재개하고 다시 알려 드립니다.".to_owned(),
@@ -764,7 +769,11 @@ fn readings_at(user_root: &Path, now: u64) -> Vec<UsageReading> {
                         window: snapshot["quota_window"].as_str().unwrap_or("").to_owned(),
                         remaining_percent: remaining,
                         measured_at,
-                        resets_at: unsigned(&snapshot["resets_at_unix_seconds"]),
+                        // A limit without a reported reset time has none (OV170-177).
+                        resets_at: unsigned(&snapshot["resets_at_unix_seconds"]).filter(|at| {
+                            i64::try_from(*at).ok()
+                                != Some(hive_core::usage_guard::UNKNOWN_RESET_UNIX_SECONDS)
+                        }),
                         // An unreadable signal is never read as "no signal": it stays unknown.
                         recovery_signal: snapshot.get("recovery_signal").map(|value| {
                             serde_json::from_value(value.clone())
@@ -1200,7 +1209,7 @@ mod review_fix_tests {
 
     #[test]
     fn usage_notices_head_a_known_reset_time_and_celebrate_the_resume() {
-        use hive_core::overnight::{UsagePause, UNMEASURED_HOST};
+        use hive_core::autonomous_loop::{UsagePause, UNMEASURED_HOST};
         let timed = UsagePause {
             paused_at: 10,
             resume_not_before: Some(1_765_000_000),
@@ -1229,6 +1238,21 @@ mod review_fix_tests {
         assert!(text.contains("직접 재개"), "{text}");
         assert!(pause_notice_text("site", &untimed, false).contains("will not resume by itself"));
         // The shared sender adds exactly one separator line in front.
+        // A measured limit without a reported reset time says so instead of a date (OV170-177).
+        let unknown_reset = UsagePause {
+            paused_at: 10,
+            resume_not_before: None,
+            blocked_hosts: vec!["codex".into()],
+        };
+        let text = pause_notice_text("site", &unknown_reset, true);
+        assert!(
+            text.lines().any(|line| line == "사용량 초기화 시각 미상"),
+            "{text}"
+        );
+        assert!(!text.lines().any(|line| line.starts_with('#')), "{text}");
+        assert!(
+            pause_notice_text("site", &unknown_reset, false).contains("Usage reset time unknown")
+        );
         let sent = crate::discord::separated(&pause_notice_text("site", &timed, false));
         assert!(sent.starts_with(&format!("{}\n⏸️", crate::discord::MESSAGE_SEPARATOR)));
     }
@@ -1272,7 +1296,7 @@ mod review_fix_tests {
         assert_eq!(judged["data"]["stopped"]["reason"], "usage-floor");
         assert_eq!(
             judged["data"]["loop"]["usage_pause"]["blocked_hosts"],
-            json!([hive_core::overnight::UNMEASURED_HOST])
+            json!([hive_core::autonomous_loop::UNMEASURED_HOST])
         );
         let status = project
             .run(&["status", "--loop", "site", "--user-root", user_root])
@@ -1370,8 +1394,8 @@ mod review_fix_tests {
             .unwrap()
             .contains("/loop"));
         assert_eq!(
-            ready["data"]["continuation"]["autonomous_loop"],
-            ready["data"]["continuation"]["overnight"]
+            ready["data"]["continuation"]["autonomous_loop"]["claude"],
+            "allow"
         );
         let resumed = project
             .run(&["resume", "--loop", "site", "--user-root", user_root])

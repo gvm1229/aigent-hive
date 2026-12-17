@@ -130,7 +130,7 @@ pub(super) const CODES: &[(&str, &str, &str)] = &[
     ("hive.stop-cleared", "중지를 해제했습니다. 자동으로 다시 보낸 것은 없습니다.", "The stop is cleared. Nothing was re-sent automatically."),
     ("hive.stop-clear-refused", "해제할 중지가 없거나 확인 지문이 현재 중지와 달라 해제하지 않았습니다.", "There is no active stop for this scope or the confirm digest does not match, so nothing was cleared."),
     ("hive.summon-duplicate", "같은 소환 요청이 이미 준비되어 기존 상태·결과·확인증을 돌려줬습니다. 다시 준비하거나 실행하지 않았습니다.", "This summon was already prepared. Returned the existing state, result and receipts; nothing was prepared or run again."),
-    // Overnight-loop decision requests on Discord (OV170-005).
+    // Autonomous-loop decision requests on Discord (OV170-005).
     ("hive.loop-decision-asked", "결정 요청을 Discord에 올렸습니다. 그 메시지의 반응만 답으로 받습니다.", "Decision request posted to Discord. Only a reaction on that message answers it."),
     ("hive.loop-decision-already-asked", "이미 올린 결정 요청이라 새 메시지를 보내지 않았습니다.", "This decision was already asked. No new message was sent."),
     ("hive.loop-decision-waiting", "아직 허용된 사용자의 반응이 없습니다. 다음 반복에서 다시 확인하세요.", "No reaction from an allowed user yet. Check again on the next iteration."),

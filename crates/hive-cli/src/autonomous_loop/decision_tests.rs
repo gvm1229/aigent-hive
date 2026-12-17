@@ -547,15 +547,15 @@ fn record(project: &Project, name: &str, event: &Value) -> Result<Value, String>
 fn a_denied_provider_gets_zero_loop_work() {
     let project = project(
         "independent-work",
-        Some("[providers.codex]\novernight = \"deny\"\n"),
+        Some("[providers.codex]\nautonomous_loop = \"deny\"\n"),
     );
     let started = project.start("site");
     assert_eq!(
-        started["data"]["continuation"]["overnight"]["codex"],
+        started["data"]["continuation"]["autonomous_loop"]["codex"],
         "deny"
     );
     assert_eq!(
-        started["data"]["continuation"]["overnight"]["claude"],
+        started["data"]["continuation"]["autonomous_loop"]["claude"],
         "allow"
     );
     assert!(started["data"]["continuation"]["codex"]
@@ -807,7 +807,7 @@ fn nobody_to_answer_anywhere_is_not_configured_without_any_discord_call() {
 
 #[test]
 fn a_scorecard_with_its_own_users_keeps_its_fingerprint() {
-    use hive_core::overnight_decision::{DecisionChannel, TimeoutAction};
+    use hive_core::loop_decision::{DecisionChannel, TimeoutAction};
     let channel = DecisionChannel {
         bot_token_env: None,
         channel_id: Some(CHANNEL.into()),
@@ -949,7 +949,7 @@ fn an_existing_loop_with_explicit_values_keeps_its_digest() {
         "{stored}"
     );
     // Reading and writing it again gives the same bytes, so the digest stays the same.
-    let input: hive_core::overnight::LoopInput = serde_json::from_str(&stored).unwrap();
+    let input: hive_core::autonomous_loop::LoopInput = serde_json::from_str(&stored).unwrap();
     let rewritten = format!(
         "{}
 ",

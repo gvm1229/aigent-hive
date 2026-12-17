@@ -9,12 +9,12 @@ summary: "Historical project state 선인증 migration과 guard disable 없는 �
 tags: [migration, project-upgrade, usage, v0-10-1]
 aliases: ["0.10.1 upgrade repair"]
 sources:
-  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:71707c2f7956c5cfb8aa2255d85694091b28547bc2cadbd6f82b196830ead24e"
+  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:88675ebef8dfd1f6d6cb26f0875aceb842b5cd3c33c45a6eea6cf1ace6d3ee05"
   - "repo:crates/hive-cli/src/usage_control.rs#sha256:4df790b2d61a2ec2d8c9571128aab26af0825ac5a183dae3a630dfe25d942f1d"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:aabfa85d4180c9481c4ab8c16e3e532f8ce429c72dbdee08f23e975a853297b3"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:952c1d46fe9a8333ec377f65fd1c2f1c1d1d9f19e01e257b066dd39c85bb7151"
   - "repo:crates/hive-projection/src/lib.rs#sha256:b2388bd77861ce67f52ca8e0cfda01810d0f960099fbcc8c2596aad6399b186a"
-  - "repo:crates/hive-render/src/lib.rs#sha256:22ae732d6e076d7e43bd43a3bb6c6baf81e0bc2ae2137b0336e41d8e625d5213"
-  - "repo:docs/guides/installed-usage-guard.md#sha256:d022a54388c3b03a712b8c6469b6cc2652bffa0c5175d6147c4c614dba00c530"
+  - "repo:crates/hive-render/src/lib.rs#sha256:e85b42b696250b9854cc24007c48ae19bb12978ce752678a37bb0ad0642497db"
+  - "repo:docs/guides/installed-usage-guard.md#sha256:cd8421fdd56f638761940086fce4fe2df260422a4bc2ca9b43c0abe4c0b31c26"
   - "repo:docs/releases/0.10.3.md#sha256:94a75051e50352ff04de8e649b8382db81ee5b6b2ea95276203bdddeedcc2ea8"
   - "repo:harness/project-bases/registry.yml#sha256:6e9425b04b25538acca9e51671d3218789a5d42a44c89a79d9e97c69f06246d3"
 links: [historical-project-base-coverage, installed-usage-guard, skill-retirement-migration, usage-guard-thresholds]

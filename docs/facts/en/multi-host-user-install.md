@@ -9,8 +9,8 @@ summary: "Hive user install and update accept CSV or repeated host selections wi
 tags: [installation, multi-host, user-setup]
 aliases: ["multi-host Hive install", "repeatable host flag"]
 sources:
-  - "repo:crates/hive-cli/src/main.rs#sha256:c48be379e7d10a6db7da7ae5c1e44a5396b7f6eab61972bff0823e48214b5467"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:aabfa85d4180c9481c4ab8c16e3e532f8ce429c72dbdee08f23e975a853297b3"
+  - "repo:crates/hive-cli/src/main.rs#sha256:0f8bd1ebab0ef3e6056b8574d4aacbf629e3c97e8df670f430a8fa7baeb2df80"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:952c1d46fe9a8333ec377f65fd1c2f1c1d1d9f19e01e257b066dd39c85bb7151"
   - "repo:docs/archive/plans/foundations/multi-host-user-install.md#sha256:048a38d199eb35e838d0772e8162537708f0a006de50614992cd88be49bbb820"
 links: [global-onboarding, supported-hosts]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"

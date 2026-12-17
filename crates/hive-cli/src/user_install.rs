@@ -1693,7 +1693,7 @@ fn finish_command(
     command: &UserCommandArguments,
     runner: &impl CommandRunner,
 ) -> ActionResult {
-    let removed = removed_hosts(operation, command, runner);
+    let removed = removed_hosts(command, runner);
     let mut result = if removed.is_empty() {
         execute_hosts(operation, command, runner)
     } else {
@@ -1756,24 +1756,25 @@ fn finish_command(
         }
     }
     if result.exit_code == 0 && !removed.is_empty() {
-        park_removed_hosts(command, &mut result, &removed);
+        park_removed_hosts(operation, command, &mut result, &removed);
     }
     result
 }
 
 /// OV170-089: selected hosts whose program is gone although Hive installed for them before.
 ///
-/// An older updater (0.10.1 and 0.11.0 on Linux and macOS, whose parent image the update
-/// bridge does not prove) runs `update --scope user --hosts ... --apply` itself. Like the
-/// setup path (`is_missing_host_executable`), the update finishes without such a host: nothing
-/// of it changes here, and `park_removed_hosts` records its refresh as pending. A host Hive
-/// never installed and without a program is not removed and still fails.
+/// An older updater on Linux and macOS, whose parent image the update bridge does not prove,
+/// refreshes the user projection itself after its binary update: 0.11.0 and later run
+/// `update --scope user --hosts ... --apply`, and 0.10.1 runs `install --scope user --hosts
+/// ... --apply` (the test.22 matrix still failed there). Like the setup path
+/// (`is_missing_host_executable`), either command finishes without such a host: nothing of it
+/// changes here, and `park_removed_hosts` records its refresh as pending. A host Hive never
+/// installed and without a program is not removed and still fails.
 fn removed_hosts(
-    operation: UserOperation,
     command: &UserCommandArguments,
     runner: &impl CommandRunner,
 ) -> Vec<(UserHost, crate::user_setup::SelectedHost)> {
-    if operation != UserOperation::Update || command.mode != UserMode::Apply {
+    if command.mode != UserMode::Apply {
         return Vec::new();
     }
     command
@@ -1806,6 +1807,7 @@ const fn selected_host(host: UserHost) -> crate::user_setup::SelectedHost {
 /// Hive copy aside (`pending_host::park`), and report the host unverified. A marker that cannot
 /// be written fails the update: Hive never leaves an older copy stale without saying so.
 fn park_removed_hosts(
+    operation: UserOperation,
     command: &UserCommandArguments,
     result: &mut ActionResult,
     removed: &[(UserHost, crate::user_setup::SelectedHost)],
@@ -1840,7 +1842,7 @@ fn park_removed_hosts(
             }
             Err(error) => {
                 *result = failure(
-                    action_name(UserOperation::Update, command.mode),
+                    action_name(operation, command.mode),
                     &InstallError::Verification(format!(
                         "{} refresh could not be recorded as pending: {error}",
                         selected.as_str()
@@ -6635,6 +6637,11 @@ fn ensure_no_open_transaction(
     arguments: &UserArguments,
     journal_relative: &Path,
 ) -> Result<(), InstallError> {
+    settle_transaction_record_claim(
+        &arguments.root_cap,
+        journal_relative,
+        TransactionRecord::Journal,
+    )?;
     if read_optional_regular(&arguments.root_cap, journal_relative, MAX_USER_FILE_BYTES)?.is_some()
     {
         return Err(InstallError::Conflict(format!(
@@ -6646,6 +6653,11 @@ fn ensure_no_open_transaction(
 }
 
 fn has_open_transaction(arguments: &UserArguments) -> Result<bool, InstallError> {
+    settle_transaction_record_claim(
+        &arguments.root_cap,
+        &transaction_journal_relative(arguments.host),
+        TransactionRecord::Journal,
+    )?;
     read_optional_regular(
         &arguments.root_cap,
         &transaction_journal_relative(arguments.host),
@@ -6665,6 +6677,11 @@ fn has_recoverable_dangling_codex_marketplace(
         return Ok(false);
     };
     let backup_relative = PathBuf::from(journal.backup);
+    settle_transaction_record_claim(
+        &arguments.root_cap,
+        &backup_relative.join("manifest.json"),
+        TransactionRecord::BackupManifest,
+    )?;
     let backup_bytes = read_optional_regular(
         &arguments.root_cap,
         &backup_relative.join("manifest.json"),
@@ -6753,6 +6770,11 @@ fn recover(
             .map(PathBuf::from)?
     };
     validate_relative(&backup_relative)?;
+    settle_transaction_record_claim(
+        &arguments.root_cap,
+        &backup_relative.join("manifest.json"),
+        TransactionRecord::BackupManifest,
+    )?;
     let backup_bytes = read_optional_regular(
         &arguments.root_cap,
         &backup_relative.join("manifest.json"),
@@ -6918,6 +6940,102 @@ fn transaction_journal_relative(host: UserHost) -> PathBuf {
     PathBuf::from(format!(".hive/install-transactions/{}.json", host.as_str()))
 }
 
+/// One of Hive's own transaction records: the journal is only ever created and deleted, while a
+/// backup manifest is created and then rewritten once in place.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TransactionRecord {
+    Journal,
+    BackupManifest,
+}
+
+/// Finishes or undoes an atomic write of a transaction record that a killed process left as a
+/// claim folder beside it (OV170-199). A record that reached its place keeps it and loses the
+/// leftovers. An unpublished staged copy was never seen, so it goes. An unfinished journal
+/// deletion is completed, because deletion is the last step of a commit or recovery. A backup
+/// manifest moved aside for a rewrite goes back: every rewrite either records planned digests
+/// before any installed file changes, marks a host transition before its command runs, or
+/// settles a transition that the earlier copy already marks pending, so recovery can work from
+/// the earlier copy.
+fn settle_transaction_record_claim(
+    root: &Dir,
+    relative: &Path,
+    record: TransactionRecord,
+) -> Result<(), InstallError> {
+    let Some((parent, destination)) = capability_parent(root, relative, false)? else {
+        return Ok(());
+    };
+    let claim_name = claim_name(relative);
+    let claim = match parent.open_dir_nofollow(&claim_name) {
+        Ok(claim) => claim,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(retained_claim_error(
+                relative,
+                "open unfinished transaction record claim",
+                error,
+            ))
+        }
+    };
+    let names = claim
+        .entries()
+        .map_err(|error| {
+            retained_claim_error(relative, "enumerate transaction record claim", error)
+        })?
+        .map(|entry| {
+            entry.map(|entry| entry.file_name()).map_err(|error| {
+                retained_claim_error(relative, "read transaction record claim entry", error)
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if names
+        .iter()
+        .any(|name| name != OsStr::new("claimed.bin") && name != OsStr::new("replacement.bin"))
+    {
+        return Err(InstallError::Conflict(format!(
+            "transaction record claim contains foreign entries at {}",
+            recovery_locator(relative).display()
+        )));
+    }
+    let published = match parent.symlink_metadata(&destination) {
+        Ok(metadata) if metadata.is_file() => true,
+        Ok(_) => {
+            return Err(InstallError::Conflict(format!(
+                "transaction record is not a regular file: {}",
+                relative.display()
+            )))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(error) => {
+            return Err(retained_claim_error(
+                relative,
+                "inspect transaction record",
+                error,
+            ))
+        }
+    };
+    if names
+        .iter()
+        .any(|name| name == OsStr::new("replacement.bin"))
+    {
+        claim.remove_file("replacement.bin").map_err(|error| {
+            retained_claim_error(relative, "clean unfinished transaction record copy", error)
+        })?;
+    }
+    let claimed = names.iter().any(|name| name == OsStr::new("claimed.bin"));
+    if claimed && !published && record == TransactionRecord::BackupManifest {
+        return restore_claim(&parent, &destination, claim, &claim_name, relative);
+    }
+    if claimed {
+        claim.remove_file("claimed.bin").map_err(|error| {
+            retained_claim_error(relative, "finish transaction record removal", error)
+        })?;
+    }
+    drop(claim);
+    parent
+        .remove_dir(&claim_name)
+        .map_err(|error| retained_claim_error(relative, "clean transaction record claim", error))
+}
+
 fn persist_backup(
     arguments: &UserArguments,
     backup_relative: &Path,
@@ -6963,6 +7081,11 @@ fn read_transaction_journal(
     arguments: &UserArguments,
     journal_relative: &Path,
 ) -> Result<Option<UserTransactionJournal>, InstallError> {
+    settle_transaction_record_claim(
+        &arguments.root_cap,
+        journal_relative,
+        TransactionRecord::Journal,
+    )?;
     let Some(bytes) =
         read_optional_regular(&arguments.root_cap, journal_relative, MAX_USER_FILE_BYTES)?
     else {
@@ -7125,6 +7248,27 @@ fn reconcile_retained_claim_bounded(
     }
     let prior_permissions = prior_backup_permissions(entry)?;
     let installed_permissions = installed_backup_permissions(entry)?;
+    if names
+        .iter()
+        .any(|name| name == OsStr::new("replacement.bin"))
+        && !retained_object_matches(
+            &claim,
+            Path::new("replacement.bin"),
+            entry.installed_digest.as_deref(),
+            installed_permissions,
+            maximum,
+        )?
+    {
+        // OV170-200: `stage_file` creates `replacement.bin` and then sets its mode and writes
+        // it; only a complete staged object is ever published (a hard link). A process killed
+        // while staging (an older release's `setup --apply` included) leaves a short or
+        // unconfigured private object that never reached the destination. It holds no user
+        // bytes, so it is removed and the claim recovers like one without a staged object.
+        claim.remove_file("replacement.bin").map_err(|error| {
+            retained_claim_error(relative, "clean unfinished staged replacement", error)
+        })?;
+        names.retain(|name| name != OsStr::new("replacement.bin"));
+    }
     if names.is_empty() && entry.existed {
         return reconcile_empty_replacement_claim(
             root,
@@ -7349,6 +7493,20 @@ fn validate_retained_object(
         label,
         MAX_USER_FILE_BYTES,
     )
+}
+
+fn retained_object_matches(
+    claim: &Dir,
+    name: &Path,
+    expected_digest: Option<&str>,
+    expected_permissions: Option<FilePermissions>,
+    maximum: u64,
+) -> Result<bool, InstallError> {
+    let Some(bytes) = read_optional_regular(claim, name, maximum)? else {
+        return Ok(false);
+    };
+    Ok(Some(sha256_digest(&bytes).as_str()) == expected_digest
+        && Some(file_permissions(claim, name)?) == expected_permissions)
 }
 
 fn validate_retained_object_bounded(
@@ -10261,9 +10419,10 @@ mod tests {
     }
 
     #[test]
-    fn plain_update_apply_finishes_without_a_removed_host_and_records_it_pending() {
-        // OV170-089: a 0.10.1 or 0.11.0 updater on Linux or macOS runs this command itself
-        // after its binary update. A host app the user removed must not fail the update.
+    fn plain_user_apply_finishes_without_a_removed_host_and_records_it_pending() {
+        // OV170-089: after its binary update a 0.11.0 updater on Linux or macOS runs
+        // `update --scope user`, and a 0.10.1 updater runs `install --scope user`. A host app
+        // the user removed must fail neither.
         let temporary = tempdir().expect("tempdir");
         write_operational_setup(temporary.path(), &["codex", "claude"]);
         let user_root = temporary.path().canonicalize().expect("canonical root");
@@ -10283,14 +10442,27 @@ mod tests {
             program: "claude",
         };
 
-        for hosts in [both.clone(), vec![UserHost::Claude]] {
+        for (operation, action, hosts) in [
+            (UserOperation::Update, "UpdateHiveUser", both.clone()),
+            (
+                UserOperation::Update,
+                "UpdateHiveUser",
+                vec![UserHost::Claude],
+            ),
+            (UserOperation::Install, "InstallHiveUser", both.clone()),
+            (
+                UserOperation::Install,
+                "InstallHiveUser",
+                vec![UserHost::Claude],
+            ),
+        ] {
             let update = UserCommandArguments {
                 hosts: hosts.clone(),
                 mode: UserMode::Apply,
                 user_root: user_root.clone(),
             };
-            let result = execute_command(UserOperation::Update, &update, &gone);
-            assert_eq!(result.action, "UpdateHiveUser");
+            let result = execute_command(operation, &update, &gone);
+            assert_eq!(result.action, action);
             assert_eq!(result.status, "success", "{}", result.message);
             assert_eq!(result.exit_code, 0);
             let data = result.data.expect("data");
@@ -10326,13 +10498,14 @@ mod tests {
                 mode: UserMode::Validate,
                 user_root: user_root.clone(),
             };
-            let checked = execute_command(UserOperation::Update, &validate, &gone);
+            let checked = execute_command(operation, &validate, &gone);
+            assert_eq!(checked.action, "ValidateHiveUser");
             assert_eq!(checked.status, "success", "{}", checked.message);
         }
     }
 
     #[test]
-    fn plain_update_apply_still_fails_for_a_never_installed_host_without_a_program() {
+    fn plain_user_apply_still_fails_for_a_never_installed_host_without_a_program() {
         let temporary = tempdir().expect("tempdir");
         write_operational_setup(temporary.path(), &["codex", "claude"]);
         let user_root = temporary.path().canonicalize().expect("canonical root");
@@ -10346,14 +10519,16 @@ mod tests {
             mode: UserMode::Apply,
             user_root: user_root.clone(),
         };
-        let result = execute_command(UserOperation::Update, &update, &gone);
-        assert_ne!(result.status, "success");
-        assert!(
-            is_missing_host_executable(&result.message),
-            "{}",
-            result.message
-        );
-        assert_eq!(pending_host::pending(&user_root), Vec::new());
+        for operation in [UserOperation::Update, UserOperation::Install] {
+            let result = execute_command(operation, &update, &gone);
+            assert_ne!(result.status, "success");
+            assert!(
+                is_missing_host_executable(&result.message),
+                "{}",
+                result.message
+            );
+            assert_eq!(pending_host::pending(&user_root), Vec::new());
+        }
     }
 
     #[test]
@@ -14253,6 +14428,59 @@ mod tests {
     }
 
     #[test]
+    fn recovery_discards_an_unfinished_staged_replacement_and_restores_prior_bytes() {
+        // OV170-200: a process killed while `stage_file` wrote `replacement.bin` leaves a
+        // short private object beside the claimed prior file. It was never published, so
+        // recovery removes it and puts the prior bytes back (Windows 0.13.1 rescue, test.22).
+        let relative = Path::new(".gemini/config/plugins/aigent-hive/plugin.json");
+        let permissions = installed_file_permissions(false);
+        for (label, staged) in [
+            ("created but not written", b"".as_slice()),
+            ("partly written", b"installed".as_slice()),
+        ] {
+            let temporary = tempdir().expect("tempdir");
+            let root = open_user_root(temporary.path()).expect("root capability");
+            create_new_exclusive(&root, relative, b"prior owned bytes\n", permissions)
+                .expect("seed prior");
+            let (parent, destination) = capability_parent(&root, relative, false)
+                .expect("parent")
+                .expect("existing parent");
+            let claim_name = claim_name(relative);
+            parent.create_dir(&claim_name).expect("claim");
+            let claim = parent.open_dir_nofollow(&claim_name).expect("claim dir");
+            parent
+                .rename(&destination, &claim, OsStr::new("claimed.bin"))
+                .expect("claim prior");
+            stage_file(&claim, "replacement.bin", staged, permissions, relative)
+                .expect("unfinished replacement");
+            drop(claim);
+            let entry = UserBackupEntry {
+                path: portable(relative),
+                existed: true,
+                digest: Some(sha256_digest(b"prior owned bytes\n")),
+                installed_digest: Some(sha256_digest(b"installed bytes\n")),
+                installed_executable: Some(permissions.executable),
+                installed_unix_mode: permissions.unix_mode,
+                executable: permissions.executable,
+                unix_mode: permissions.unix_mode,
+            };
+            reconcile_retained_claim(&root, relative, &entry)
+                .unwrap_or_else(|error| panic!("{label}: {}", error.message()));
+            assert_eq!(
+                read_optional_regular(&root, relative, MAX_USER_FILE_BYTES)
+                    .expect("prior read")
+                    .as_deref(),
+                Some(b"prior owned bytes\n".as_slice()),
+                "{label}: prior bytes restored"
+            );
+            assert!(
+                parent.symlink_metadata(&claim_name).is_err(),
+                "{label}: claim removed"
+            );
+        }
+    }
+
+    #[test]
     fn recovery_removes_an_empty_claim_left_by_an_interrupted_replacement() {
         // OV170-089: a process killed after creating the claim directory (prior bytes still
         // in place), after cleaning `claimed.bin` (installed bytes in place), or after a
@@ -15741,6 +15969,142 @@ mod tests {
             .path()
             .join(".hive/install-transactions/antigravity.json")
             .exists());
+    }
+
+    #[test]
+    fn apply_settles_a_journal_write_interrupted_by_an_older_hive() {
+        // OV170-199: an older Hive killed while creating the transaction journal leaves the
+        // claim folder with only `replacement.bin`; killed while deleting it, with only
+        // `claimed.bin`. Neither copy is live, so the next apply settles the claim and starts
+        // instead of stopping on "prior user installation claim requires recovery" (WSL
+        // reproduction of the macOS 0.11.0 crash-leftovers cell, test.22).
+        let journal_bytes = br#"{"schema_version":1,"host":"antigravity","plan_digest":"sha256:00","backup":".hive/backups/user-install/antigravity/1-1"}
+"#;
+        for (label, entry, bytes) in [
+            ("creation not written", "replacement.bin", b"".as_slice()),
+            (
+                "creation partly written",
+                "replacement.bin",
+                b"{\"schema".as_slice(),
+            ),
+            (
+                "creation fully written",
+                "replacement.bin",
+                journal_bytes.as_slice(),
+            ),
+            ("deletion claimed", "claimed.bin", journal_bytes.as_slice()),
+        ] {
+            let temporary = tempdir().expect("tempdir");
+            let arguments = args(temporary.path(), UserHost::Antigravity, UserMode::Apply);
+            let journal = transaction_journal_relative(UserHost::Antigravity);
+            let (parent, _) = capability_parent(&arguments.root_cap, &journal, true)
+                .expect("journal parent")
+                .expect("created parent");
+            let claim_name = claim_name(&journal);
+            parent.create_dir(&claim_name).expect("claim");
+            let claim = parent.open_dir_nofollow(&claim_name).expect("claim dir");
+            stage_file(
+                &claim,
+                entry,
+                bytes,
+                installed_file_permissions(false),
+                &journal,
+            )
+            .expect("leftover object");
+            drop(claim);
+
+            let mut plan = build_plan(&arguments).expect("plan");
+            apply_plan(&arguments, &mut plan, None, None, None)
+                .unwrap_or_else(|error| panic!("{label}: {}", error.message()));
+            assert!(
+                parent.symlink_metadata(&claim_name).is_err(),
+                "{label}: claim removed"
+            );
+            let journal: UserTransactionJournal = serde_json::from_slice(
+                &fs::read(temporary.path().join(&journal)).expect("new journal"),
+            )
+            .expect("journal JSON");
+            assert_ne!(
+                journal.backup, ".hive/backups/user-install/antigravity/1-1",
+                "{label}: the leftover never became the live journal"
+            );
+        }
+    }
+
+    #[test]
+    fn recovery_restores_a_backup_manifest_moved_aside_by_an_interrupted_rewrite() {
+        // OV170-199: an older Hive killed while rewriting the backup manifest leaves it as
+        // `claimed.bin` in a claim folder, so the journal points at a backup without
+        // `manifest.json`. Recovery puts the earlier manifest back, drops any unfinished
+        // copy and recovers, instead of failing with "user backup manifest is missing"
+        // (macOS 0.11.0 crash-leftovers cell, test.22).
+        for (label, staged) in [
+            ("nothing staged", None),
+            ("partly staged", Some(b"{\"schema".as_slice())),
+        ] {
+            let temporary = tempdir().expect("tempdir");
+            fs::create_dir(temporary.path().join(".gemini")).expect("gemini");
+            fs::write(
+                temporary.path().join(".gemini/GEMINI.md"),
+                b"foreign guidance\n",
+            )
+            .expect("guidance");
+            let arguments = args(temporary.path(), UserHost::Antigravity, UserMode::Apply);
+            let mut plan = build_plan(&arguments).expect("plan");
+            apply_plan(&arguments, &mut plan, None, None, None).expect("partial apply");
+            let journal: UserTransactionJournal = serde_json::from_slice(
+                &fs::read(
+                    temporary
+                        .path()
+                        .join(transaction_journal_relative(UserHost::Antigravity)),
+                )
+                .expect("journal"),
+            )
+            .expect("journal JSON");
+            let manifest = PathBuf::from(&journal.backup).join("manifest.json");
+            let prior = fs::read(temporary.path().join(&manifest)).expect("backup manifest");
+            let (parent, destination) = capability_parent(&arguments.root_cap, &manifest, false)
+                .expect("backup parent")
+                .expect("existing backup");
+            let claim_name = claim_name(&manifest);
+            parent.create_dir(&claim_name).expect("claim");
+            let claim = parent.open_dir_nofollow(&claim_name).expect("claim dir");
+            parent
+                .rename(&destination, &claim, OsStr::new("claimed.bin"))
+                .expect("claim manifest");
+            if let Some(staged) = staged {
+                stage_file(
+                    &claim,
+                    "replacement.bin",
+                    staged,
+                    installed_file_permissions(false),
+                    &manifest,
+                )
+                .expect("unfinished rewrite");
+            }
+            drop(claim);
+
+            recover(&arguments, &FakeRunner::new())
+                .unwrap_or_else(|error| panic!("{label}: {}", error.message()));
+            assert_eq!(
+                fs::read(temporary.path().join(".gemini/GEMINI.md")).expect("guidance"),
+                b"foreign guidance\n",
+                "{label}: prior guidance restored"
+            );
+            assert_eq!(
+                fs::read(temporary.path().join(&manifest)).expect("restored manifest"),
+                prior,
+                "{label}: earlier manifest back in place"
+            );
+            assert!(
+                parent.symlink_metadata(&claim_name).is_err(),
+                "{label}: claim removed"
+            );
+            assert!(!temporary
+                .path()
+                .join(transaction_journal_relative(UserHost::Antigravity))
+                .exists());
+        }
     }
 
     #[test]

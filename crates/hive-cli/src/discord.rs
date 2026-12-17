@@ -14,7 +14,7 @@ pub(crate) mod register;
 
 use super::{emit_action_result, ActionResult};
 pub(crate) use crate::user_setup::DiscordCategory;
-pub(crate) use hive_core::overnight_decision::DISCORD_BOT_TOKEN_ENV as BOT_TOKEN_ENV;
+pub(crate) use hive_core::loop_decision::DISCORD_BOT_TOKEN_ENV as BOT_TOKEN_ENV;
 use serde::Serialize;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -53,10 +53,12 @@ typing IDs. Without the token, a network or a visible channel it asks for IDs.
 
 Discord notification delivery remains outbound-only. Claude inbound handling is
 delegated to the official Claude Discord Channel plugin. Codex continuation is
-unsupported: Hive has not adopted Codex's session commands (`codex queue`,
-`codex exec resume`) for it yet.
+unsupported by decision (OV170-192): forwarding Discord text with `codex queue
+--resume` or `codex exec resume` would make Hive start a Codex turn from untrusted
+remote text, and Hive starts no host or worker. Decision questions are answered by
+a reaction (`hive loop ask|answer`); Codex's own remote features stay the user's.
 
-Overnight-loop decision requests (`hive loop ask|answer`) read one answer only as
+Autonomous-loop decision requests (`hive loop ask|answer`) read one answer only as
 a reaction by an allowed user on the request's own message. bot-check checks the
 token's shape in HIVE_DISCORD_BOT_TOKEN locally; it never calls Discord and never
 prints the token.
@@ -340,7 +342,7 @@ pub(crate) struct DiscordRoutes {
     /// Saved people whose reactions answer decision questions (OV170-074).
     allowed_user_ids: Vec<String>,
     /// Saved no-reply mode and longest waiting time for decision questions (OV170-075).
-    no_reply_mode: Option<hive_core::overnight_decision::NoReplyMode>,
+    no_reply_mode: Option<hive_core::loop_decision::NoReplyMode>,
     decision_wait_seconds: Option<u64>,
 }
 
@@ -363,7 +365,7 @@ impl DiscordRoutes {
     }
 
     /// The saved no-reply mode for decision questions, only while Discord notices are on.
-    pub(crate) fn no_reply_mode(&self) -> Option<hive_core::overnight_decision::NoReplyMode> {
+    pub(crate) fn no_reply_mode(&self) -> Option<hive_core::loop_decision::NoReplyMode> {
         self.no_reply_mode.filter(|_| self.enabled)
     }
 
@@ -406,7 +408,7 @@ pub(crate) fn saved_routes(user_root: &Path) -> Result<DiscordRoutes, String> {
 
 /// A Discord channel ID: a plain snowflake, never a secret.
 pub(crate) fn valid_channel_id(value: &str) -> bool {
-    hive_core::overnight_decision::valid_snowflake(value)
+    hive_core::loop_decision::valid_snowflake(value)
 }
 
 /// Return the explicit host boundary for Discord-originated continuation.
@@ -952,7 +954,7 @@ fn inbound_result(host: &str) -> ActionResult {
             "unsupported",
             4,
             "hive.discord-inbound-unsupported",
-            "Codex Discord inbound session continuation is unsupported: Hive has not adopted Codex's session commands (`codex queue`, `codex exec resume`) for it yet",
+            "Codex Discord inbound session continuation is unsupported by decision: forwarding Discord text with `codex queue --resume` or `codex exec resume` would make Hive start a Codex turn from untrusted remote text, and Hive starts no host or worker; answer decision questions by reaction (`hive loop ask|answer`)",
             "none",
         ),
         "antigravity" => (
@@ -978,6 +980,8 @@ fn inbound_result(host: &str) -> ActionResult {
             "direction": "inbound",
             "owner": owner,
             "outbound_notification_only": true,
+            "decision": if host == "codex" { Some("not-adopted") } else { None },
+            "alternative": if host == "codex" { Some("hive loop ask|answer") } else { None },
         })),
     }
 }
@@ -1116,7 +1120,7 @@ where
         return NotificationOutcome::MissingBotToken;
     };
     let token = token.trim();
-    if !hive_core::overnight_decision::plausible_bot_token(token) {
+    if !hive_core::loop_decision::plausible_bot_token(token) {
         return NotificationOutcome::InvalidBotToken;
     }
     // Every message on this path starts with the one separator line and stays in the limit.
@@ -2103,5 +2107,12 @@ mod tests {
         assert_eq!(result.status, "unsupported");
         assert_eq!(result.code, "hive.discord-inbound-unsupported");
         assert_eq!(result.exit_code, 4);
+        assert!(result.message.contains("by decision"), "{}", result.message);
+        assert!(!result.message.contains("yet"), "{}", result.message);
+        let data = result.data.expect("data");
+        assert_eq!(data["decision"], "not-adopted");
+        assert_eq!(data["alternative"], "hive loop ask|answer");
+        assert_eq!(data["outbound_notification_only"], true);
+        assert!(inbound_result("claude").data.expect("data")["decision"].is_null());
     }
 }

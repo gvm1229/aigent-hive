@@ -2,7 +2,7 @@
 
 - 상태: accepted
 - 날짜: 2026-11-28
-- 범위: 단계 6 검토 P2([stage-6-review](../research/overhaul/stage-6-review.md)), 단계 7 OV170-012. 작업자 실행(야간 반복) 추가 전 결정
+- 범위: 단계 6 검토 P2([stage-6-review](../research/overhaul/stage-6-review.md)), 단계 7 OV170-012. 작업자 실행(자율 반복) 추가 전 결정
 - 관련: [ADR-0026](ADR-0026-official-cli-extension-points.md)
 
 ## 배경
@@ -21,7 +21,7 @@
   - 소비: 받는 역할만 `msg claim`, 동시 요청 중 하나만 성공
   - 확인: `msg ack`·`msg cancel-ack`는 `claim`이 돌려준 토큰(또는 지문) 필요
   - 중지 해제: `hive stop clear`는 중지 기록 지문 `--confirm` 필요
-- 야간 반복(OV170-003)의 작업자 실행은 조율 층 메시지로 시작할 수 없고, 서명 소환의 일회 권한을 거쳐야 함. 조율 층은 계획 봉투 전달·결과 반환·결정 요청에만 사용
+- 자율 반복(OV170-003)의 작업자 실행은 조율 층 메시지로 시작할 수 없고, 서명 소환의 일회 권한을 거쳐야 함. 조율 층은 계획 봉투 전달·결과 반환·결정 요청에만 사용
 - 공통 검증 함수(`valid_id`·`valid_digest`)는 `orchestration`에서 재사용해 형식 차이 방지
 
 ## 선택지
