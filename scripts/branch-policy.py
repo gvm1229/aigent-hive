@@ -148,9 +148,25 @@ def validate_transaction(lines: str, state: str, repo: Path) -> None:
         parts = line.split()
         if len(parts) != 3:
             raise PolicyError("malformed reference-transaction input")
-        _old, new, ref = parts
-        if ref.startswith("refs/heads/") and not zero_oid(new):
+        old, new, ref = parts
+        if not ref.startswith("refs/heads/") or zero_oid(new) or old == new:
+            continue
+        try:
             validate(ref[len("refs/heads/"):], repo)
+        except PolicyError:
+            if not already_points(ref, new, repo):
+                raise
+
+
+def already_points(ref: str, new: str, repo: Path) -> bool:
+    """True when ref already holds new, so the transaction leaves it unchanged.
+
+    pack-refs (and so gc) rewrites every existing loose ref into packed-refs as
+    "<zero> <current> <ref>" while the loose ref still holds <current>. Creation
+    and moves change the value and still reach the name check.
+    """
+    current = git(repo, "rev-parse", "--verify", "--quiet", ref, check=False)
+    return current.returncode == 0 and current.stdout.strip() == new
 
 
 def validate_push(lines: str, repo: Path) -> None:

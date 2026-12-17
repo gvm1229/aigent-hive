@@ -166,6 +166,58 @@ class BranchPolicyTest(unittest.TestCase):
         self.git("switch", "main")
         self.git("branch", "-d", "codex/old")
 
+    def test_pack_refs_and_gc_keep_existing_invalid_branch(self):
+        # Desktop hosts create claude/<name> worktree branches outside the
+        # helper; pack-refs replays them unchanged and must not be aborted.
+        self.git("branch", "claude/busy-host")
+        sha = self.git("rev-parse", "claude/busy-host").stdout.strip()
+        zero = "0" * len(sha)
+        # Git 2.45 pack-refs sends "<zero> <current> <ref>" for each loose ref.
+        POLICY.validate_transaction(f"{zero} {sha} refs/heads/claude/busy-host\n",
+                                    "prepared", self.repo)
+        with self.assertRaises(POLICY.PolicyError):
+            POLICY.validate_transaction(f"{zero} {sha} refs/heads/claude/absent\n",
+                                        "prepared", self.repo)
+        self.install()
+        before = self.refs()
+        self.git("pack-refs", "--all")
+        self.assertEqual(before, self.refs())
+        self.assertFalse((self.repo / ".git/refs/heads/claude/busy-host").exists())
+        self.assertIn("refs/heads/claude/busy-host",
+                      (self.repo / ".git/packed-refs").read_text(encoding="utf-8"))
+        self.git("gc", "--quiet")
+        self.assertEqual(before, self.refs())
+
+    def test_existing_invalid_branch_still_cannot_be_created_or_moved(self):
+        self.git("branch", "claude/existing")
+        old = self.git("rev-parse", "HEAD").stdout.strip()
+        self.install()
+        self.git("commit", "--allow-empty", "-m", "advance main")
+        new = self.git("rev-parse", "HEAD").stdout.strip()
+        before = self.refs()
+        for command in (("branch", "claude/new"),
+                        ("update-ref", "refs/heads/claude/new", new),
+                        # A forged unchanged line for a missing ref fails Git's own
+                        # old-value check before the hook sees a prepared state.
+                        ("update-ref", "refs/heads/claude/forged", new, new),
+                        ("branch", "-f", "claude/existing", "main"),
+                        ("update-ref", "refs/heads/claude/existing", new, old)):
+            with self.subTest(command=command):
+                self.git(*command, success=False)
+                self.assertEqual(before, self.refs())
+        self.git("update-ref", "refs/heads/claude/existing", old, old)
+        self.assertEqual(before, self.refs())
+
+    def test_transaction_skips_only_unchanged_lines(self):
+        old, new, zero = "1" * 40, "2" * 40, "0" * 40
+        POLICY.validate_transaction(f"{old} {old} refs/heads/claude/kept\n", "prepared", self.repo)
+        POLICY.validate_transaction(f"{old} {zero} refs/heads/claude/deleted\n", "prepared", self.repo)
+        for line in (f"{zero} {new} refs/heads/claude/created",
+                     f"{old} {new} refs/heads/claude/moved"):
+            with self.subTest(line=line), self.assertRaises(POLICY.PolicyError):
+                POLICY.validate_transaction(f"{old} {old} refs/heads/fix/ok\n{line}\n",
+                                            "prepared", self.repo)
+
     def test_tags_and_remote_tracking_refs_not_misclassified(self):
         self.install()
         self.git("tag", "codex/historical")
