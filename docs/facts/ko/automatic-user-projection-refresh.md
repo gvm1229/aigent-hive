@@ -11,7 +11,7 @@ aliases: ["갱신 뒤 투영 refresh"]
 sources:
   - "repo:crates/hive-cli/src/update_activation.rs#sha256:716414a3dc7859bcd4c92dbf94224211778ff79fecd977d81eaa9f9fb1030e7b"
   - "repo:crates/hive-cli/src/user_install.rs#sha256:a5aa68504f3295c251a8d8f4661224a3653e13cc81636d172d18b001b0614021"
-  - "repo:crates/hive-cli/src/user_setup.rs#sha256:034de6f40f00b9b619dbca55bc8cd6c1aa19d192c870a88578fcf5318c936d9d"
+  - "repo:crates/hive-cli/src/user_setup.rs#sha256:9ccb50275b50cd4c5bddc62f5eb1846ace868271faa57bea1df301221a3822ee"
   - "repo:docs/research/usage-upgrade-0.13.1.md#sha256:34eef7d725766ab1de07923d443623df1dd10b4e681950db813488249db2ace4"
   - "repo:scripts/accept-public-hive.py#sha256:b951e079d0974d4bf2a80e37337f2acf95d03e2e42a4bc428dd9fbde89a538a3"
 links: [interactive-binary-update, multi-host-user-install, projection-upgrade-purge]

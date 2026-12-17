@@ -10,7 +10,7 @@ tags: [antigravity, claude, codex, model-routing, subagent, v0-10, v0-9]
 aliases: ["Sol Advisor 기능 동등성", "Task별 model routing"]
 sources:
   - "repo:crates/hive-cli/src/custom_agent_cli.rs#sha256:5057e11b12e6d8cf7237be446b4da7c52fc92842c96de5202e5ef7c797f9e6b4"
-  - "repo:crates/hive-cli/src/user_setup.rs#sha256:034de6f40f00b9b619dbca55bc8cd6c1aa19d192c870a88578fcf5318c936d9d"
+  - "repo:crates/hive-cli/src/user_setup.rs#sha256:9ccb50275b50cd4c5bddc62f5eb1846ace868271faa57bea1df301221a3822ee"
   - "repo:crates/hive-core/src/native_workflow.rs#sha256:246f845d21fe73c070abdfa4ffa78d28e829d84b3da498dcc1530355a54a0900"
   - "repo:docs/archive/plans/foundations/model-routed-custom-subagents.md#sha256:9fe4b79c4f4e0be1706600e06b74ab93ee8bbce01e767a38790bbf8bdd21b251"
   - "repo:docs/research/host-work-delegation-2026-08-20.md#sha256:00e8c2821082ececec3cbef81538030fc9487a8ba0903f1ee1fb378d73aa6c74"
