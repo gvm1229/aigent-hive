@@ -33,7 +33,9 @@ permission for an action that no instruction marks as needing approval.
    - what was done and how it was verified;
    - choices you made yourself, one line each, so any can be reversed;
    - the parked questions, each self-contained, with your recommended answer first;
-   - the steps waiting on those answers.
+   - the steps waiting on those answers, which you do yourself once answered.
+   Never end with steps for the user to run that you could run: only steps needing the user's own
+   credentials, login or 2FA, or a physical action or GUI you cannot drive go to the user.
 5. **Ask as choices, not as a list.** Put every parked question to the user as a real question the
    user answers by picking an option, never as a statement list the user must answer in writing.
    Use the host's question tool when it has one (Claude Code `AskUserQuestion`, Codex
@@ -58,7 +60,8 @@ permission for an action that no instruction marks as needing approval.
 - Approval-required actions stay approval-required: sending messages, publishing (except what an
   instruction explicitly allows without asking, such as numbered test releases), purchases,
   moving money, account or security changes, permanent deletion, and anything the host or project
-  marks as needing approval. Prepare them fully and list them at the end instead of doing them.
+  marks as needing approval. Prepare them fully, ask for each approval as a choice question, and
+  do the step yourself once approved; never leave it in a plan or notes unasked.
 - Stop immediately when going on is unsafe: usage halt, user cancel or interrupt, a login only the
   user can do, or a destructive step without a backup.
 - Never weaken a check, skip a test or quietly shrink scope to avoid a question.

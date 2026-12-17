@@ -256,6 +256,10 @@
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
+      "text": "drive, goes to the user. Ask an approval-gated step at once as a choice question, then run it;"
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
       "text": "- Approval-gated release steps, such as the stable go, the `main` merge, the tag and the"
     },
     {
@@ -512,7 +516,11 @@
     },
     {
       "path": ".agents/skills/autonomous-workflow/SKILL.md",
-      "text": "marks as needing approval. Prepare them fully and list them at the end instead of doing them."
+      "text": "marks as needing approval. Prepare them fully, ask for each approval as a choice question, and"
+    },
+    {
+      "path": ".agents/skills/autonomous-workflow/SKILL.md",
+      "text": "do the step yourself once approved; never leave it in a plan or notes unasked."
     },
     {
       "path": ".agents/skills/draft-devlog/SKILL.md",
@@ -561,6 +569,10 @@
     {
       "path": ".agents/skills/orchestrator/SKILL.md",
       "text": "up, ask the user, and make a fix of a few lines in one file. Do not read or write large documents"
+    },
+    {
+      "path": ".agents/skills/orchestrator/SKILL.md",
+      "text": "action or GUI it cannot drive, go to the user; an approval-required step is asked as a choice"
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",

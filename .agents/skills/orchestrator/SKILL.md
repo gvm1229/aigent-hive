@@ -48,6 +48,12 @@ On wake the worker fixes failures in a new commit, reruns jobs cancelled for lac
 arms a new watch, and when done reports once by ending its turn. Reason: a worker that ends its
 turn with only "waiting" is never woken and its slot stalls.
 
+Every brief also carries the no-delegation rule: the worker runs every step it can itself and its
+report lists no commands for the user. Only steps needing the user's own login or 2FA, or a physical
+action or GUI it cannot drive, go to the user; an approval-required step is asked as a choice
+question at once, and a step waiting only for a merge is the worker's or your own follow-up.
+Reason: PR #363 ended with four git commands the worker could have run.
+
 ## 5. Slots and ledger
 
 Ledger: `.agents/work/orchestrator/` in the primary checkout (first entry of

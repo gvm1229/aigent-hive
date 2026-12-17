@@ -12008,6 +12008,13 @@ mod tests {
                 assert!(!text.contains("optional refinement suggestion"));
                 assert!(!text.contains("선택적 개선 제안"));
                 assert!(text.contains("decision 25") || text.contains("결정 25"));
+                // OV170-203: every host gets the same no-delegation rule.
+                assert_eq!(
+                    text.matches("Never hand the user a step you can do yourself").count()
+                        + text.matches("사용자에게 넘기기 과잉 금지").count(),
+                    1,
+                    "{host:?} {language:?}"
+                );
             }
         }
     }
