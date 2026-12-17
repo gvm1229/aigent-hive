@@ -946,7 +946,7 @@ GitHub 문서 확인([workflow 문법](https://docs.github.com/en/actions/refere
 | 단계 | Claude Code 호스트 | Codex 호스트 | Antigravity 호스트 |
 | --- | --- | --- | --- |
 | 1 | Claude Fable 5.2 `claude-fable-5-2` 8/40 | GPT-6.3 Astra `gpt-6.3-astra` 8/40 | Gemini 4 Carbon `gemini-4-carbon` 4/20 |
-| 2 | Claude Opus 5.5 `claude-opus-5-5` 4/20 | GPT-6.2 Sol `gpt-6.2-sol` 2/10 | Gemini 4 Neon `gemini-4-neon` 3/15 |
+| 2 | Claude Opus 5.5 `claude-opus-5-5` 4/20 | GPT-6.1 Sol `gpt-6.1-sol` 2/10(아래 9번) | Gemini 4 Neon `gemini-4-neon` 3/15 |
 | 3 | Claude Sonnet 5.5 `claude-sonnet-5-5` 2/10 | GPT-6.1 Terra `gpt-6.1-terra` 1/5 | Gemini 4 Hydrogen `gemini-4-hydrogen` 1.5/7.5 |
 | 4 | Claude Haiku 5.5 `claude-haiku-5-5` 0.10/0.50부터 | GPT-6 Luna `gpt-6-luna` 0.10/0.50 | Gemini 4에는 없음. 아래 4번 |
 
@@ -960,6 +960,7 @@ GitHub 문서 확인([workflow 문법](https://docs.github.com/en/actions/refere
 6. Astra는 Plus 요금제에서도 Light·Medium 선택 가능(문서 기재). 요금제가 막는 모델이 아니므로 쓰지 않으려면 각 사용자가 자기 정책에 기록
 7. Gemini 4 Argon은 폐기 예정. 표에서 제외
 8. 저장소의 `gemini-4-neon-high`·`gemini-4-neon-medium`은 Antigravity 문서에 직접 기재 없음. `agy models`로 확인 필요
+9. 2026-12-17 유지관리자 결정: GPT 6.2 계열(`gpt-6.2-sol`·`gpt-6.2-astra`·이후 `gpt-6.2-*`)은 결함이 있어 Hive에서 영구 금지. 등급의 최신 모델이 6.2 계열이면 같은 등급의 이전 버전을 씀. 그래서 Codex 2단계는 `gpt-6.2-sol` 대신 `gpt-6.1-sol`(가격 2/10은 2026-12-17 OpenAI 가격 표에서 확인). 주간 동기화와 모델 선택이 이 계열을 거부
 
 확인 못 한 것: 구독 요금제별 사용 가능 모델과 한도, Codex의 동시 실행 기본값, Antigravity 하위 에이전트의 모델 지정 방법.
 

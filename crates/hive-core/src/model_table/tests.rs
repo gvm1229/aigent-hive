@@ -860,6 +860,75 @@ fn an_unsupported_effort_goes_down_never_up() {
 }
 
 #[test]
+fn the_gpt_6_2_family_is_never_chosen() {
+    use super::select::is_prohibited_model;
+    for model in [
+        "gpt-6.2",
+        "gpt-6.2-sol",
+        "gpt-6.2-astra",
+        "GPT-6.2 Sol",
+        "gpt-6.2-new",
+    ] {
+        assert!(is_prohibited_model(model), "{model}");
+    }
+    for model in [
+        "gpt-6.1-sol",
+        "gpt-6-sol",
+        "gpt-6.3-astra",
+        "gpt-6.20-sol",
+        "gpt-5.2-sol",
+    ] {
+        assert!(!is_prohibited_model(model), "{model}");
+    }
+    // A table that still lists 6.2 at tier 2: the choice moves to another allowed tier.
+    let text = table_text(3, "mt-test-a", "2027-04-15").replace(
+        "[hosts.antigravity]",
+        r#"[hosts.codex]
+provider = "vendor-b"
+spawn_id = "model"
+
+[[hosts.codex.models]]
+tier = 2
+name = "GPT-6.2 Sol"
+model = "gpt-6.2-sol"
+efforts = ["low", "medium", "high"]
+
+[[hosts.codex.models]]
+tier = 3
+name = "GPT-6.1 Terra"
+model = "gpt-6.1-terra"
+efforts = ["low", "medium", "high"]
+
+[hosts.antigravity]"#,
+    );
+    let table = ModelTable::parse(text.as_bytes()).unwrap();
+    let (_h, _t, plain) = roster("", "");
+    let answer = select(Some(&table), &plain, ask("codex", "worker", None)).unwrap();
+    assert_eq!(answer.model.value, "gpt-6.1-terra");
+    // A roster that names it, with or without a table, and a session that runs it are refused.
+    let (_h, _t, named) = roster(
+        "[providers.codex.roles.worker]
+model = \"gpt-6.2-sol\"
+",
+        "",
+    );
+    for table in [Some(&table), None] {
+        let refusal = select(table, &named, ask("codex", "worker", None)).unwrap_err();
+        assert_eq!(refusal.code, "hive.model-prohibited");
+        assert!(refusal.message.contains("faulty"), "{}", refusal.message);
+    }
+    let mut request = ask("codex", "worker", None);
+    request.session_model = Some("gpt-6.2-sol");
+    assert_eq!(
+        select(Some(&table), &plain, request).unwrap_err().code,
+        "hive.model-prohibited"
+    );
+    // The built-in seed never names it.
+    let answer = select(None, &plain, ask("codex", "worker", None)).unwrap();
+    assert!(!is_prohibited_model(&answer.model.value));
+}
+
+#[test]
 fn inheriting_a_model_outside_the_policy_is_refused() {
     let table = table();
     let (_h, _t, policy) = roster(

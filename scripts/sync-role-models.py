@@ -48,6 +48,15 @@ FAMILY_RE = re.compile(
     r"(?P<pre>[a-z][a-z0-9]*(?:-[a-z][a-z0-9]*)*-)(?P<ver>\d{1,3}(?:[.-]\d{1,3}){0,2})(?P<suf>(?:-[a-z][a-z0-9]*)*)"
 )
 HTML_TAG_RE = re.compile(r"<[^>]*>")
+# The whole GPT-6.2 family is prohibited in Hive because it is faulty (maintainer decision
+# 2026-12-17). The table may never name it and the sync never moves a model to it, even when
+# it is the newest version on the official page; the previous version of the tier stays.
+PROHIBITED_MODEL_RE = re.compile(r"gpt-6\.2(?:-[a-z0-9][a-z0-9._-]*)?")
+
+
+def is_prohibited_model(model: str) -> bool:
+    """True for `gpt-6.2` and every `gpt-6.2-*` model ID."""
+    return PROHIBITED_MODEL_RE.fullmatch(model.strip().lower()) is not None
 
 
 class SyncError(Exception):
@@ -209,6 +218,8 @@ def validate_table(table: dict) -> None:
                 raise ValueError(f"{m_where}.model must be an exact lowercase model ID: {model!r}")
             if parse_family(model) is None:
                 raise ValueError(f"{m_where}.model has no version number to follow: {model!r}")
+            if is_prohibited_model(model):
+                raise ValueError(f"{m_where}.model {model!r} is in the prohibited GPT-6.2 family")
             if model in seen:
                 raise ValueError(f"{m_where}.model repeats {model!r}")
             seen.add(model)
@@ -286,6 +297,8 @@ def validate_defaults(defaults: dict, table: dict) -> None:
             where = f"providers.{provider}.roles.{role_name}"
             if not is_exact_model_id(model_id, table):
                 raise ValueError(f"{where}: {model_id!r} is not an exact model ID")
+            if is_prohibited_model(model_id):
+                raise ValueError(f"{where}: {model_id!r} is in the prohibited GPT-6.2 family")
             base, id_effort = split_host_id(host, model_id)
             if id_effort is not None and id_effort != effort:
                 raise ValueError(f"{where}: ID effort {id_effort!r} differs from effort {effort!r}")
@@ -395,12 +408,15 @@ def response_errors(table: dict, observed: dict[str, list[str]]) -> dict[str, st
 
 
 def plan_updates(table: dict, observed: dict[str, list[str]]) -> list[ModelChange]:
-    """Pick a newer version of the same family only; never change a tier or add a family."""
+    """Pick a newer version of the same family only; never change a tier or add a family.
+
+    A prohibited GPT-6.2 model is never picked, so its tier keeps the previous version.
+    """
     changes: list[ModelChange] = []
     for provider, host in table["hosts"].items():
         best: dict[tuple[str, str], tuple[tuple[int, int, int], str]] = {}
         for model in observed.get(provider, []):
-            if not is_exact_model_id(model, table):
+            if not is_exact_model_id(model, table) or is_prohibited_model(model):
                 continue
             parsed = parse_family(model)
             if parsed is None:

@@ -1084,6 +1084,37 @@ mod tests {
     }
 
     #[test]
+    fn a_gpt_6_2_model_never_gets_a_worker_profile() {
+        for model in ["gpt-6.2-sol", "gpt-6.2-astra", "GPT-6.2 Sol"] {
+            let role = Role {
+                provider: Some("codex".into()),
+                model: Some(model.into()),
+                effort: Some("medium".into()),
+            };
+            let error = Roster::worker_profile_resolved("worker", "codex", &role).unwrap_err();
+            assert!(error.contains("GPT-6.2 family"), "{error}");
+            assert!(error.contains("faulty"), "{error}");
+        }
+        let role = Role {
+            provider: Some("codex".into()),
+            model: Some("gpt-6.1-sol".into()),
+            effort: Some("medium".into()),
+        };
+        assert!(Roster::worker_profile_resolved("worker", "codex", &role).is_ok());
+        // The built-in defaults never name the prohibited family.
+        let defaults = Roster::defaults().unwrap();
+        for provider in defaults.providers.values() {
+            for role in provider.roles.values() {
+                let model = role.model.as_deref().unwrap_or_default();
+                assert!(
+                    !crate::model_table::select::is_prohibited_model(model),
+                    "{model}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn roster_reads_the_old_gods_table_as_sub_functions_with_a_notice() {
         let user = tempfile::tempdir().unwrap();
         let project = tempfile::tempdir().unwrap();
@@ -1441,6 +1472,9 @@ impl Roster {
             || model.chars().any(char::is_control)
         {
             return Err("exact model required".into());
+        }
+        if crate::model_table::select::is_prohibited_model(&model) {
+            return Err(crate::model_table::select::prohibited_model_message(&model));
         }
         let mut profile = WorkerProfile {
             provider: provider.into(),
