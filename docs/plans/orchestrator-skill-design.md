@@ -960,7 +960,7 @@ GitHub 문서 확인([workflow 문법](https://docs.github.com/en/actions/refere
 6. Astra는 Plus 요금제에서도 Light·Medium 선택 가능(문서 기재). 요금제가 막는 모델이 아니므로 쓰지 않으려면 각 사용자가 자기 정책에 기록
 7. Gemini 4 Argon은 폐기 예정. 표에서 제외
 8. 저장소의 `gemini-4-neon-high`·`gemini-4-neon-medium`은 Antigravity 문서에 직접 기재 없음. `agy models`로 확인 필요
-9. 2026-12-17 유지관리자 결정: GPT 6.2 계열(`gpt-6.2-sol`·`gpt-6.2-astra`·이후 `gpt-6.2-*`)은 결함이 있어 Hive에서 영구 금지. 등급의 최신 모델이 6.2 계열이면 같은 등급의 이전 버전을 씀. 그래서 Codex 2단계는 `gpt-6.2-sol` 대신 `gpt-6.1-sol`(가격 2/10은 2026-12-17 OpenAI 가격 표에서 확인). 주간 동기화와 모델 선택이 이 계열을 거부
+9. 2026-12-17 유지관리자 결정: GPT 6.2 계열(`gpt-6.2-sol`·`gpt-6.2-astra`·이후 `gpt-6.2-*`)은 결함이 있어 Hive에서 영구 금지. 등급의 최신 모델이 6.2 계열이면 같은 등급의 이전 버전을 씀. 그래서 Codex 2단계는 `gpt-6.2-sol` 대신 `gpt-6.1-sol`(가격 2/10은 2026-12-17 OpenAI 가격 표에서 확인). 금지는 Hive가 스스로 고르는 모델(표, 기본값, 주간 동기화, 자동 등급 선택·대체)에만 적용. 사용자가 설정·roster·명령에서 직접 고른 모델은 6.2라도 그대로 쓰고 한 줄 안내만 표시
 
 확인 못 한 것: 구독 요금제별 사용 가능 모델과 한도, Codex의 동시 실행 기본값, Antigravity 하위 에이전트의 모델 지정 방법.
 

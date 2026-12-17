@@ -860,7 +860,7 @@ fn an_unsupported_effort_goes_down_never_up() {
 }
 
 #[test]
-fn the_gpt_6_2_family_is_never_chosen() {
+fn hive_never_picks_the_gpt_6_2_family_on_its_own() {
     use super::select::is_prohibited_model;
     for model in [
         "gpt-6.2",
@@ -905,24 +905,25 @@ efforts = ["low", "medium", "high"]
     let (_h, _t, plain) = roster("", "");
     let answer = select(Some(&table), &plain, ask("codex", "worker", None)).unwrap();
     assert_eq!(answer.model.value, "gpt-6.1-terra");
-    // A roster that names it, with or without a table, and a session that runs it are refused.
+    // A model the user names in the roster, with or without a table, or a session the user
+    // runs it in, is honored with a one-line notice: the ban covers only Hive's own picks.
     let (_h, _t, named) = roster(
-        "[providers.codex.roles.worker]
-model = \"gpt-6.2-sol\"
-",
+        "[providers.codex.roles.worker]\nmodel = \"gpt-6.2-sol\"\n",
         "",
     );
     for table in [Some(&table), None] {
-        let refusal = select(table, &named, ask("codex", "worker", None)).unwrap_err();
-        assert_eq!(refusal.code, "hive.model-prohibited");
-        assert!(refusal.message.contains("faulty"), "{}", refusal.message);
+        let answer = select(table, &named, ask("codex", "worker", None)).unwrap();
+        assert_eq!(
+            (answer.model.value.as_str(), answer.model.source),
+            ("gpt-6.2-sol", "user-roster")
+        );
+        assert!(answer.notices.iter().any(|n| n.contains("you chose it")));
     }
     let mut request = ask("codex", "worker", None);
     request.session_model = Some("gpt-6.2-sol");
-    assert_eq!(
-        select(Some(&table), &plain, request).unwrap_err().code,
-        "hive.model-prohibited"
-    );
+    let answer = select(Some(&table), &plain, request).unwrap();
+    assert_eq!(answer.model.source, "session");
+    assert!(answer.notices.iter().any(|n| n.contains("faulty")));
     // The built-in seed never names it.
     let answer = select(None, &plain, ask("codex", "worker", None)).unwrap();
     assert!(!is_prohibited_model(&answer.model.value));

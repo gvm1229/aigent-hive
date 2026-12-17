@@ -11,7 +11,7 @@ aliases: []
 sources:
   - "repo:crates/hive-cli/src/orchestration.rs#sha256:ae7315022399d15a240b624944c6bf52408549fd0cc1b08f362e893b10be5789"
   - "repo:crates/hive-cli/src/summon.rs#sha256:0e89c820eb9c36a936be236abc2bb74bb64340d1465b18527b101a43a6b11250"
-  - "repo:crates/hive-core/src/roster.rs#sha256:e4f46219ba7ce427234146274c5a1f1a44c2796813bcdb5207e0ec5114ce2592"
+  - "repo:crates/hive-core/src/roster.rs#sha256:85ec0c484b07705e47437a5a50fce6b09bebce4131e4c81384d0776069b2a1d3"
   - "repo:docs/decisions/ADR-0026-official-cli-extension-points.md#sha256:40bf30a6e861a873f542dbe30e61d96574a955ceafa30c39d3d7891489796634"
 links: [hook-inbox-evidence, orchestration-ownership]
 reviewed_revision: "git:386bda71844336fe758acc906994991fa5c6f5f0"
