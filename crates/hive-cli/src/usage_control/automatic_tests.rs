@@ -412,3 +412,28 @@ fn the_hook_spends_one_subagent_permit_of_its_own_session() {
     assert!(spend_hook_permit(&nested, &user, "claude", SESSION, now()));
     assert!(!spend_hook_permit(&nested, &user, "claude", SESSION, now()));
 }
+
+/// Design "실행 중 감시의 중단 요청": a session that was given an automatic permit is one the
+/// live monitor may interrupt in `auto`; a subagent permit or another session does not count.
+#[test]
+fn a_session_with_an_automatic_permit_is_marked_for_the_monitor() {
+    let fixture = fixture(Some("auto"), None);
+    capture(fixture.project.path(), HEALTHY);
+    let target = PinnedTarget::open(fixture.project.path()).unwrap();
+    let digest = session_digest("claude", SESSION, 1);
+    assert!(!session_ran_automatic(&target, &digest, now()));
+    authorize(&fixture, AutomaticKind::Subagent, "agent-1").unwrap();
+    assert!(!session_ran_automatic(&target, &digest, now()));
+    authorize(&fixture, AutomaticKind::LoopIteration, "loop-1").unwrap();
+    assert!(session_ran_automatic(&target, &digest, now()));
+    assert!(!session_ran_automatic(
+        &target,
+        &session_digest("claude", "other", 1),
+        now()
+    ));
+    assert!(!session_ran_automatic(
+        &target,
+        &digest,
+        now() + PERMIT_SECONDS + PRUNE_AFTER_SECONDS + 1
+    ));
+}

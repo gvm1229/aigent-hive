@@ -26,6 +26,9 @@ pub(crate) struct MonitorPolicy {
     pub enabled: bool,
     pub zero_enabled: bool,
     pub turn_digest: Option<String>,
+    /// Whether a floor may interrupt this session. In `auto` (after the mode is chosen) only
+    /// sessions that ran automatic work do; a direct session gets a notice only (OV170-172).
+    pub interrupt: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -79,6 +82,12 @@ fn from_config(
                 .as_ref()
                 .is_none_or(|policy| policy.effective_midway().zero_quota_enabled),
         turn_digest: None,
+        interrupt: !(config.mode_view.is_auto() && config.mode_view.chosen())
+            || super::automatic::session_ran_automatic(
+                target,
+                &binding.session_digest,
+                crate::usage_guard_tools::now(),
+            ),
     })
 }
 

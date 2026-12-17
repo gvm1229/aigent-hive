@@ -36,8 +36,9 @@ pub(crate) const PERMIT_SECONDS: u64 = 60;
 const PERMITS: &str = ".hive/runtime/usage-permits";
 const MAX_PERMIT_BYTES: usize = 8 * 1024;
 const MAX_TASK_ID_BYTES: usize = 256;
-/// Permits this old are removed when a new one is issued; they can never be spent.
-const PRUNE_AFTER_SECONDS: u64 = 3_600;
+/// Permits this long past expiry are removed when a new one is issued; they can never be
+/// spent. They mark a session as automatic for the live monitor until then.
+const PRUNE_AFTER_SECONDS: u64 = 12 * 3_600;
 
 pub(crate) const AUTHORIZED: &str = "hive.usage-automatic-authorized";
 pub(crate) const CONSUMED: &str = "hive.usage-permit-consumed";
@@ -553,6 +554,33 @@ pub(super) fn consume_at(
         )),
         Err(other) => Err(other),
     }
+}
+
+/// Whether this session was given an automatic permit in the last 12 hours, so the live
+/// monitor may interrupt it in `auto` (design: "실행 중 감시의 중단 요청").
+pub(crate) fn session_ran_automatic(target: &PinnedTarget, session_digest: &str, now: u64) -> bool {
+    let Ok(entries) = target.requested_path().join(PERMITS).read_dir() else {
+        return false;
+    };
+    entries.flatten().take(256).any(|entry| {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            return false;
+        };
+        target
+            .read_optional(&Path::new(PERMITS).join(name), MAX_PERMIT_BYTES)
+            .ok()
+            .flatten()
+            .and_then(|bytes| serde_json::from_slice::<PermitRecord>(&bytes).ok())
+            .is_some_and(|record| {
+                record.session_id_digest == session_digest
+                    && record.kind != AutomaticKind::Subagent.as_str()
+                    && record
+                        .expires_at_unix_seconds
+                        .saturating_add(PRUNE_AFTER_SECONDS)
+                        >= now
+            })
+    })
 }
 
 /// The hook's way to honor a permit (OV170-172): a Claude `PreToolUse` hook knows the host

@@ -1134,7 +1134,10 @@ fn dispatch_halt(
         let Some((incident, should_notify)) = claim_halt(root, &incident.digest, &selected)? else {
             return Ok(());
         };
-        if selected.desktop_stop && sent_incident.as_deref() != Some(incident.digest.as_str()) {
+        if selected.desktop_stop
+            && incident.stop_method != threshold::NOTICE_STOP_METHOD
+            && sent_incident.as_deref() != Some(incident.digest.as_str())
+        {
             desktop.stop_scoped(
                 &incident.digest,
                 Some(

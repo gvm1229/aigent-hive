@@ -5,6 +5,11 @@ use hive_core::usage_guard::{UsageSnapshot, UsageWindow};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+/// `Incident::reason` of a floor reached in `auto` by direct sessions only: notice, no stop.
+pub(super) const NOTICE_REASON: &str = "usage-threshold-notice";
+/// `Incident::stop_method` of that notice.
+pub(super) const NOTICE_STOP_METHOD: &str = "notice-only";
+
 #[derive(Clone, Debug, Deserialize)]
 pub(super) struct ActiveSession {
     pub id: String,
@@ -108,6 +113,7 @@ pub(super) fn observe(
         })
     });
     let mut reached = Vec::new();
+    let mut interrupting = Vec::new();
     for policy in policies
         .iter()
         .filter(|policy| policy.enabled || policy.zero_enabled)
@@ -189,10 +195,30 @@ pub(super) fn observe(
             turn_digest: policy.turn_digest.clone(),
             zero_quota: Some(exhausted),
         };
+        if policy.interrupt {
+            interrupting.push(receipt.session_digest.clone());
+        }
         reached.push(receipt.clone());
         state.threshold_receipts.push(receipt);
     }
     if reached.is_empty() {
+        return;
+    }
+    if interrupting.is_empty() {
+        // OV170-172: in `auto` a floor reached only by direct sessions is a notice, never a
+        // stop. The record is finished at once; the notice is sent once like any incident.
+        if state.incident.as_ref().is_some_and(|incident| {
+            incident.stop_finished_at.is_none() && !incident.policy_suppressed
+        }) {
+            return;
+        }
+        state.halt(NOTICE_REASON, at);
+        if let Some(incident) = state.incident.as_mut() {
+            NOTICE_STOP_METHOD.clone_into(&mut incident.stop_method);
+            incident.stop_finished_at = Some(at);
+            incident.target_sessions = Some(Vec::new());
+            incident.threshold_details = reached;
+        }
         return;
     }
     let reset_pending = state.incident.as_ref().is_some_and(|incident| {
@@ -205,12 +231,7 @@ pub(super) fn observe(
     }
     if let Some(incident) = state.incident.as_mut() {
         if !reset_pending {
-            incident.target_sessions = Some(
-                reached
-                    .iter()
-                    .map(|receipt| receipt.session_digest.clone())
-                    .collect(),
-            );
+            incident.target_sessions = Some(interrupting);
         }
         incident.threshold_details = reached;
     }
@@ -256,6 +277,7 @@ mod tests {
             enabled: true,
             zero_enabled: true,
             turn_digest: Some(sha256_digest(b"first-turn")),
+            interrupt: true,
         }
     }
     fn sample(remaining: f64, at: u64) -> Vec<UsageSnapshot> {
@@ -338,6 +360,41 @@ mod tests {
         let mut state = MonitorState::new();
         observe(&mut state, &[legacy], &windows(50.0, 5.0, 100), 100);
         assert!(state.incident.is_none());
+    }
+
+    /// OV170-172: in `auto` the monitor stops only sessions that ran automatic work; a floor
+    /// reached by direct sessions only is a finished notice with no stop target.
+    #[test]
+    fn auto_mode_interrupts_only_automatic_sessions_and_notices_direct_ones() {
+        let mut direct = policy("direct", 20);
+        direct.interrupt = false;
+        let automatic = policy("automatic", 20);
+        let mut state = MonitorState::new();
+        observe(
+            &mut state,
+            &[direct.clone(), automatic.clone()],
+            &sample(15.0, 100),
+            100,
+        );
+        let incident = state.incident.as_ref().unwrap();
+        assert_eq!(incident.reason, "usage-threshold");
+        assert_eq!(
+            incident.target_sessions.as_deref(),
+            Some(&[automatic.session_digest.clone()][..])
+        );
+        assert_eq!(incident.threshold_details.len(), 2);
+
+        let mut state = MonitorState::new();
+        observe(&mut state, &[direct.clone()], &sample(15.0, 100), 100);
+        let incident = state.incident.clone().unwrap();
+        assert_eq!(incident.reason, NOTICE_REASON);
+        assert_eq!(incident.stop_method, NOTICE_STOP_METHOD);
+        assert_eq!(incident.stop_finished_at, Some(100));
+        assert_eq!(incident.target_sessions.as_deref(), Some(&[][..]));
+        assert_eq!(incident.notification, "pending");
+        // The same floor is not noticed again.
+        observe(&mut state, &[direct], &sample(14.0, 110), 110);
+        assert_eq!(state.incident.unwrap().digest, incident.digest);
     }
 
     #[test]
