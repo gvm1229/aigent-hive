@@ -263,9 +263,200 @@ fn query_default() -> Option<String> {
     }
 }
 
+/// Whether a raw default-browser answer is safe to pass on as one query argument.
+fn plain_identifier(raw: &str) -> bool {
+    // A leading letter or digit and no `..` keep `.`, `..` and similar out of registry keys
+    // and file paths.
+    raw.len() <= 200
+        && raw.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && !raw.contains("..")
+        && raw
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+}
+
+/// The program path of a `reg query HKCR\<ProgId>\shell\open\command /ve` answer. The value
+/// name is localized (`(Default)`, `(기본값)`), so the first string value line is used.
+#[cfg(any(test, windows))]
+fn parse_open_command(output: &str) -> Option<String> {
+    let value = output.lines().find_map(|line| {
+        ["REG_EXPAND_SZ", "REG_SZ"].iter().find_map(|kind| {
+            line.split_once(&format!(" {kind} "))
+                .map(|(_, value)| value.trim().to_owned())
+        })
+    })?;
+    let path = if let Some(rest) = value.strip_prefix('"') {
+        rest.split('"').next()?.to_owned()
+    } else {
+        let lower = value.to_ascii_lowercase();
+        lower.find(".exe").map_or_else(
+            || {
+                value
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned()
+            },
+            |end| value[..end + 4].to_owned(),
+        )
+    };
+    let path = path.trim();
+    (!path.is_empty()).then(|| path.to_owned())
+}
+
+/// The program of the first `Exec=` line of a Linux desktop file, without field codes.
+#[cfg(any(test, all(not(windows), not(target_os = "macos"))))]
+fn parse_desktop_exec(contents: &str) -> Option<String> {
+    let mut in_entry = false;
+    for line in contents.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_entry = line == "[Desktop Entry]";
+            continue;
+        }
+        if let Some(command) = line.strip_prefix("Exec=").filter(|_| in_entry) {
+            return desktop_program(command);
+        }
+    }
+    None
+}
+
+/// The program of one `Exec=` command: a leading `env` and its `KEY=VALUE` assignments are
+/// skipped, and a quoted program keeps its spaces.
+#[cfg(any(test, all(not(windows), not(target_os = "macos"))))]
+fn desktop_program(command: &str) -> Option<String> {
+    let mut rest = command.trim_start();
+    let mut after_env = false;
+    loop {
+        let (token, tail) = if let Some(quoted) = rest.strip_prefix('"') {
+            quoted.split_once('"')?
+        } else {
+            rest.split_once(char::is_whitespace).unwrap_or((rest, ""))
+        };
+        rest = tail.trim_start();
+        if token.is_empty() {
+            return None;
+        }
+        if !after_env && token == "env" {
+            after_env = true;
+        } else if !(after_env && token.contains('=')) {
+            return Some(token.to_owned());
+        }
+    }
+}
+
+/// Locate the program of a raw default-browser answer, read-only: Windows reads the
+/// `ProgId`'s open command, macOS asks Spotlight for the bundle ID, Linux reads the desktop
+/// file's `Exec=` line. `None` when not found, switched off, or under test. The path is
+/// reported in the setup result only, never written into host instructions.
+pub(crate) fn locate_executable(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if !plain_identifier(raw) {
+        return None;
+    }
+    #[cfg(test)]
+    {
+        None
+    }
+    #[cfg(not(test))]
+    {
+        if std::env::var(DETECT_SWITCH).is_ok_and(|value| value.eq_ignore_ascii_case("off")) {
+            return None;
+        }
+        locate_with_os(raw)
+    }
+}
+
+#[cfg(not(test))]
+fn locate_with_os(raw: &str) -> Option<String> {
+    #[cfg(windows)]
+    {
+        let key = format!(r"HKCR\{raw}\shell\open\command");
+        query("reg", &["query", &key, "/ve"])
+            .as_deref()
+            .and_then(parse_open_command)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let filter = format!("kMDItemCFBundleIdentifier == \"{raw}\"");
+        query("mdfind", &[&filter]).and_then(|output| {
+            output
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .map(str::to_owned)
+        })
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        let home_data = std::env::var_os("XDG_DATA_HOME")
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .map(|home| std::path::PathBuf::from(home).join(".local/share"))
+            });
+        let system = std::env::var("XDG_DATA_DIRS")
+            .ok()
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "/usr/local/share:/usr/share".to_owned());
+        home_data
+            .into_iter()
+            .chain(system.split(':').map(std::path::PathBuf::from))
+            .map(|dir| dir.join("applications").join(raw))
+            .find_map(|file| std::fs::read_to_string(file).ok())
+            .as_deref()
+            .and_then(parse_desktop_exec)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn executable_answers_are_parsed() {
+        let english = "\r\nHKEY_CLASSES_ROOT\\WhaleHTM\\shell\\open\\command\r\n    (Default)    REG_SZ    \"C:\\Program Files\\Naver\\Naver Whale\\Application\\whale.exe\" --single-argument %1\r\n";
+        assert_eq!(
+            parse_open_command(english).as_deref(),
+            Some(r"C:\Program Files\Naver\Naver Whale\Application\whale.exe")
+        );
+        let korean = "    (기본값)    REG_EXPAND_SZ    C:\\Apps\\Chrome App\\chrome.exe -- %1\r\n";
+        assert_eq!(
+            parse_open_command(korean).as_deref(),
+            Some(r"C:\Apps\Chrome App\chrome.exe")
+        );
+        assert_eq!(parse_open_command("ERROR: not found"), None);
+        let desktop = "[Desktop Action new]\nExec=/usr/bin/other\n[Desktop Entry]\nName=Brave\nExec=/usr/bin/brave-browser-stable %U\n";
+        assert_eq!(
+            parse_desktop_exec(desktop).as_deref(),
+            Some("/usr/bin/brave-browser-stable")
+        );
+        assert_eq!(parse_desktop_exec("[Desktop Entry]\nName=x\n"), None);
+        let env = "[Desktop Entry]\nExec=env BAMF_DESKTOP_FILE_HINT=/x.desktop LANG=C /usr/bin/google-chrome-stable %U\n";
+        assert_eq!(
+            parse_desktop_exec(env).as_deref(),
+            Some("/usr/bin/google-chrome-stable")
+        );
+        assert_eq!(
+            parse_desktop_exec("[Desktop Entry]\nExec=\"/opt/My Browser/run\" %U\n").as_deref(),
+            Some("/opt/My Browser/run")
+        );
+        assert_eq!(parse_desktop_exec("[Desktop Entry]\nExec=env A=1\n"), None);
+        assert!(!plain_identifier("."));
+        assert!(!plain_identifier(".."));
+        assert!(!plain_identifier("a..b"));
+        assert!(!plain_identifier(".desktop"));
+        assert!(!plain_identifier(""));
+        assert!(plain_identifier("WhaleHTM"));
+        assert!(plain_identifier("brave-browser.desktop"));
+        assert!(!plain_identifier(r"x\..\y"));
+        assert!(!plain_identifier("a b"));
+        assert_eq!(
+            locate_executable("WhaleHTM"),
+            None,
+            "tests never query the machine"
+        );
+    }
 
     #[test]
     fn os_query_answers_are_parsed() {
