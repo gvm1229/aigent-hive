@@ -140,12 +140,42 @@ Hive는 Gemini Antigravity를 Codex·Claude Code보다 좁은 범위로 지원.
 - **Hive가 Antigravity로 절대 하지 않는 일:** Hive가 스스로 Antigravity를 켜거나 조종하는 일. 작업자로
   일 맡기기, 다른 앱의 결과 검토·판정, 자율 루프, 자동 재시작 모두 해당. Codex와 Claude Code는
   각자의 공식 명령줄·훅 기능이 이런 사용을 허용하므로 이 일들도 담당 가능
-- **이유:** Google [Antigravity FAQ](https://antigravity.google/docs/faq/)는 제3자 소프트웨어로 Antigravity에 접근하면 약관 위반이고
-  계정이 정지·해지될 수 있다고 안내. Hive가 `agy`를 조종하면 Hive가 바로 그 제3자 소프트웨어. 다른
-  도구에서 한 번 사용한 뒤 정지됐다는 신고가 있고 이의 제기 기회도 제한적. 그래서 Hive는 이 일들을
-  항상 거부. 실수로 켤 수 있는 설정이 아닌 고정 규칙
-- **다른 도구에서 Gemini 모델 쓰기:** Google은 제3자 도구에 Gemini Enterprise나 Google AI Studio API
-  키를 권장. Hive는 모델 제공자 API 키를 묻거나 저장하지 않으므로 이 경로는 미제공
+- **이유:** Google [Antigravity 약관](https://antigravity.google/terms)(2026-12-17 확인)은 수정하지 않은
+  Antigravity CLI를 다른 도구에서 부르는 일은 허용. 다만 Antigravity 로그인 토큰을 다른 소프트웨어에서
+  쓰는 일과 Antigravity를 모델 중계 서버로 바꾸는 일은 금지, 어기면 Antigravity 사용 정지 가능. 허용
+  범위의 경계를 Hive가 아직 시험하지 않았으므로 이 일들을 항상 거부. 실수로 켤 수 있는 설정이 아닌
+  고정 규칙. 자세한 내용은 [다른 AI 제공자와 Hive가 하지 않는 호출](#다른-ai-제공자와-hive가-하지-않는-호출) 참고
+- **다른 도구에서 Gemini 모델 쓰기:** Google [Antigravity FAQ](https://antigravity.google/docs/faq/)는 제3자
+  도구에 Google AI Studio나 Gemini Platform API의 Gemini API 키를 권장. Hive는 모델 제공자 API 키를
+  묻거나 저장하지 않으므로 이 경로는 미제공
+
+## 다른 AI 제공자와 Hive가 하지 않는 호출
+
+AI 앱 사이의 호출 가운데 기술적으로는 가능해도 Hive가 일부러 빼 둔 호출 목록. 이유: 제공자 약관의
+제한이나 불분명한 허용, 약관 위반 때의 계정 손실 위험. 아래 약관은 2026-12-17에 원문 확인. "약관 위반"
+표현은 약관에 그렇게 적힌 경우에만 사용.
+
+| 호출 | 약관 내용 | Hive의 처리 |
+| --- | --- | --- |
+| Hive나 다른 앱이 Claude 구독 로그인으로 `claude -p`(Claude Code의 비대화형 실행) 실행 | Anthropic [소비자 약관](https://www.anthropic.com/legal/consumer-terms) 3조: API 키 사용이나 Anthropic의 명시적 허용이 없으면 봇·스크립트 같은 자동 방식의 접근 금지. [Claude Code 법률 안내](https://code.claude.com/docs/en/legal-and-compliance): 구독 로그인은 Claude Code의 일반 사용용, Claude를 쓰는 제품은 API 키 사용, Anthropic은 사전 통지 없이 제재 가능. 두 문서 모두 이 호출의 허용·금지 명시 없음 | 약관이 분명히 허용할 때까지 사용 보류 |
+| Hive가 `agy`나 Antigravity 앱을 작업자·검토자·루프로 실행 | Google [Antigravity 약관](https://antigravity.google/terms) 6조: 수정하지 않은 Antigravity CLI의 헤드리스 실행은 다른 도구에서 불러도 허용. Antigravity 로그인 토큰의 다른 소프트웨어 사용, 모델 중계 서버로 바꾸기, 요금제 공유는 금지. 어기면 Antigravity 사용 정지 가능 | 사용 안 함: 허용 범위를 Hive가 아직 시험하지 않았고, 그때까지 유지관리자가 꺼 둠 |
+| 앱의 로그인 토큰이나 자격 증명 파일을 읽거나 다시 사용 | Anthropic 법률 안내: Claude 로그인 토큰을 모으거나 저장하거나 중계하는 도구 금지. Antigravity 약관 6조 (a): 그 토큰의 다른 소프트웨어 사용 금지. OpenAI [Codex 로그인 안내](https://learn.chatgpt.com/docs/auth): `~/.codex/auth.json`을 비밀번호처럼 취급 | 항상 거부 |
+
+0.17.0부터 Hive는 다른 제공자를 쓰기 직전마다 세 가지를 차례로 확인: `hive setup`의 `user-providers`
+질문에서 그 제공자를 골랐는지, 지금 앱에서 그 제공자로 가는 확인된 다리(연결 수단)가 있는지, 그 다리의
+상태 확인이 통과했는지. 하나라도 실패하면 같은 제공자의 새 세션으로 이어 가고 한 줄로 알림. 이 이유의
+작업 정지 없음. 한 앱 안에서는 그 앱 자체의 세션과 하위 에이전트만 사용.
+
+<!-- provider-bridges:ko:start -->
+| 방향 | 상태 | 이유 |
+| --- | --- | --- |
+| Claude Code → Codex | 확인 뒤 사용 | OpenAI 공식 플러그인 [codex-plugin-cc](https://github.com/openai/codex-plugin-cc)가 사용자 자신의 로그인으로 이 컴퓨터의 Codex CLI 실행. 상태 확인은 `/codex:setup` |
+| Codex → Claude | 미확인, 사용 안 함 | 공식 수단을 찾지 못함. 제3자 플러그인은 위에서 보류한 `claude -p`를 실행 |
+| Antigravity → Claude | 미확인, 사용 안 함 | Antigravity 모델 선택지의 Claude 모델은 문서로만 확인, 실제 시험 전 |
+| Antigravity → Codex | 미확인, 사용 안 함 | 수단을 찾지 못함 |
+| Claude Code → Antigravity | 사용 금지 | Hive의 Antigravity 자동 실행 금지 |
+| Codex → Antigravity | 사용 금지 | Hive의 Antigravity 자동 실행 금지 |
+<!-- provider-bridges:ko:end -->
 
 ## 지원 플랫폼
 

@@ -151,14 +151,45 @@ Hive works with Gemini Antigravity in a narrower way than with Codex and Claude 
   it a task as a worker, no using it to review or judge another app's work, no autonomous loops,
   and no automatic restarts. Codex and Claude Code can do these jobs because their own official
   command-line and hook features allow it.
-- **Why:** Google's [Antigravity FAQ](https://antigravity.google/docs/faq/) says that using third-party software to access
-  Antigravity breaks its terms and can get the account suspended or closed. If Hive drove `agy`,
-  Hive would be that third-party software. People have reported suspensions after a single use
-  from another tool, and appeals are limited. Hive refuses these jobs so your Google account stays
-  safe; it does not depend on any setting you could switch on by mistake.
-- **Gemini models in other tools:** Google points third-party tools to a Gemini Enterprise or
-  Google AI Studio API key instead. Hive never asks for or stores model-provider API keys, so it
-  does not offer that route.
+- **Why:** Google's [Antigravity terms](https://antigravity.google/terms) (read 2026-12-17)
+  allow calling the unmodified Antigravity CLI from another tool. They forbid using Antigravity
+  sign-in tokens in other software and turning Antigravity into a model proxy, and breaking them
+  can suspend your Antigravity access. Hive has not yet tested where the allowed use ends, so it
+  refuses these jobs by a fixed rule, not a setting you could switch on by mistake. See
+  [Other AI providers](#other-ai-providers-and-calls-hive-does-not-make).
+- **Gemini models in other tools:** Google's [Antigravity FAQ](https://antigravity.google/docs/faq/)
+  points third-party tools to a Gemini API key from Google AI Studio or the Gemini Platform API
+  instead. Hive never asks for or stores model-provider API keys, so it does not offer that route.
+
+## Other AI providers and calls Hive does not make
+
+Some calls between AI apps are technically possible, but Hive leaves them out on purpose: a
+provider's terms limit them or do not clearly allow them, and breaking those terms can cost you
+your account. The terms below were read on 2026-12-17. Hive does not claim a call breaks the
+terms unless the terms say so.
+
+| Call | What the terms say | What Hive does |
+| --- | --- | --- |
+| `claude -p` (Claude Code's non-interactive mode) on your Claude subscription, started by Hive or by another app | Anthropic's [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) (section 3) forbid access by bots, scripts or other automated means unless you use an API key or Anthropic explicitly allows it. The [Claude Code legal page](https://code.claude.com/docs/en/legal-and-compliance) says subscription sign-in is for ordinary use of Claude Code, that products built on Claude should use API keys, and that Anthropic may enforce this without notice. Neither page clearly allows or forbids this call | Held back until the terms clearly allow it |
+| Hive starting `agy` or the Antigravity app as a worker, reviewer or loop | Google's [Antigravity terms](https://antigravity.google/terms) (section 6) allow running the unmodified Antigravity CLI in headless mode, also from another tool. They forbid using Antigravity sign-in tokens in other software, turning Antigravity into a model proxy, and sharing one plan between people. Breaking them can suspend your Antigravity access | Not used: Hive has not yet tested the allowed use, and the maintainer keeps it off until then |
+| Reading or reusing an app's sign-in token or credential file | Anthropic's legal page forbids tools that collect, store or pass on Claude sign-in tokens. Antigravity terms section 6(a) forbid using its tokens in other software. OpenAI's [Codex sign-in guide](https://learn.chatgpt.com/docs/auth) says to treat `~/.codex/auth.json` like a password | Never |
+
+From 0.17.0, Hive uses another provider only when three checks pass right before each use: you
+chose that provider in `hive setup` (the `user-providers` question), a confirmed bridge goes there
+from the app you are in, and that bridge's own status check passes. If any check fails, Hive
+continues in a fresh session of the same provider and tells you in one line; it never stops for
+this reason. Inside one app, Hive uses only that app's own sessions and subagents.
+
+<!-- provider-bridges:en:start -->
+| Direction | Status | Why |
+| --- | --- | --- |
+| Claude Code → Codex | Used after checks | OpenAI's official plugin [codex-plugin-cc](https://github.com/openai/codex-plugin-cc) runs your local Codex CLI with your own sign-in; status check `/codex:setup` |
+| Codex → Claude | Not used (unconfirmed) | No official way found; third-party plugins call `claude -p`, which is held back above |
+| Antigravity → Claude | Not used (unconfirmed) | Claude models in Antigravity's model picker are documented but not tested |
+| Antigravity → Codex | Not used (unconfirmed) | No way found |
+| Claude Code → Antigravity | Never used | Hive never starts Antigravity |
+| Codex → Antigravity | Never used | Hive never starts Antigravity |
+<!-- provider-bridges:en:end -->
 
 ## Supported platforms
 
