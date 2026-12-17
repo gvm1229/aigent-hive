@@ -9,15 +9,15 @@ summary: "Discord notifications remain supported; the Notion canonical backend p
 tags: [discord, integration, notion]
 aliases: ["Host integration priority"]
 sources:
-  - "repo:crates/hive-cli/src/discord.rs#sha256:7c240d4a27e73c6173f01729da6fa169787dbbbe604ccf226576049fd2f4b1c8"
-  - "repo:crates/hive-cli/src/usage_control.rs#sha256:4df790b2d61a2ec2d8c9571128aab26af0825ac5a183dae3a630dfe25d942f1d"
+  - "repo:crates/hive-cli/src/discord.rs#sha256:d9d29a598548531ea1f997c21a83983d15bd1411d9aaed57bea05b76c5ad61ff"
+  - "repo:crates/hive-cli/src/usage_control.rs#sha256:add17996d5a33f28b2bc9ea52e481a6988a7ee18cb4203d5dfaee2a1ca95fa12"
   - "repo:crates/hive-cli/src/user_setup.rs#sha256:743a09a43b035d0e7e6ede603210a8f2b4c1e5be366b0ebeca812abe5e984512"
   - "repo:docs/archive/plans/foundations/v0.10.0-notion-candidate.md#sha256:f863a6c59dde7c117e9b4b294cb0974e051ffca5970d830cfa75e50d9799dc4f"
   - "repo:docs/archive/plans/releases/0.9.0/discord-onboarding-v09.md#sha256:91a27ed57ddd259ac0a3270ee9242243f0a567bdae3fc756b90f76303c01c037"
   - "repo:docs/decisions/ADR-0018-notion-wiki-backend.md#sha256:160bc8bc434f1547e1fb3dad23902b740304323c800b92ece62ccda10a61114e"
   - "repo:docs/research/discord-notion-host-integrations.md#sha256:5b26108090c75343964f5452c3b7fd20a1df6300feda8561847bad6feb1748b9"
   - "repo:harness/skills/user-setup/SKILL.md#sha256:f8a6a0fd934528e28459007ec17804d12096e341ba015a3c2b59aa19c3bf8c6a"
-  - "repo:schemas/user-setup.schema.json#sha256:d177fd410659860ec4947190393d342abb7678933e332067fcc6a8c06d9853af"
+  - "repo:schemas/user-setup.schema.json#sha256:ca6b5bfa76910be6a5abd35262b34bfedaa06d16eaf7e00ce98ea3a4033e6100"
 links: [knowledge-storage, orchestration-ownership]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active

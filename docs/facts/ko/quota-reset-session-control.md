@@ -9,12 +9,12 @@ summary: "0.13.1 구현의 재시작·만료 이전값 비교 제외, 하한·0%
 tags: [reset, session, usage]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/usage_control.rs#sha256:4df790b2d61a2ec2d8c9571128aab26af0825ac5a183dae3a630dfe25d942f1d"
+  - "repo:crates/hive-cli/src/usage_control.rs#sha256:add17996d5a33f28b2bc9ea52e481a6988a7ee18cb4203d5dfaee2a1ca95fa12"
   - "repo:crates/hive-cli/src/usage_monitor.rs#sha256:14e64231a20faf7a3e832c55bf463506876c31da951ca56c4efd36d222fd16a8"
   - "repo:crates/hive-cli/src/usage_monitor/state.rs#sha256:e66c1d17e16e3d4132bc629c4a94571bedde9ac9e813348a65f8319106147be9"
   - "repo:crates/hive-core/src/usage_guard.rs#sha256:83563cd06aafd3e300e2a7546bd962e7da77f7516a1219d137b6ef5ff5e4e101"
   - "repo:docs/decisions/reset-stop-boundary.md#sha256:f8b3f933a7275d5375d60aa08b30e1434e2a9c5037125708d5627269b78b210a"
-  - "repo:docs/guides/installed-usage-guard.md#sha256:d022a54388c3b03a712b8c6469b6cc2652bffa0c5175d6147c4c614dba00c530"
+  - "repo:docs/guides/installed-usage-guard.md#sha256:376d55356ca61a03faafae97fba31378c2883c01d44a3a037e27a998acbb2c4a"
   - "repo:docs/research/public-test-0.13.0.md#sha256:c831b239c282a19ee42a0cbf9779484f044bd973425d61f319e9c9947de7a2f9"
   - "repo:docs/research/release-0.13.0.md#sha256:6b143f2aa5a5a0f4f6a484412470eef818af07151a983edfab5c3988e5cf7840"
   - "repo:docs/research/session-stop-0.12.1.md#sha256:a83c10e682047b37e2bf81c9eaa5a333f152fea87033b865ffb5a3cfd834ad31"
