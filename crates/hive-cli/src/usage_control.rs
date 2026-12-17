@@ -571,7 +571,14 @@ struct ClaudeRateLimits {
     five_hour: Option<ClaudeStatusWindow>,
     #[serde(default)]
     seven_day: Option<ClaudeStatusWindow>,
+    /// Gateway spend limit (Claude Code 2.1.251 or later). `used_percentage` passes 100 once
+    /// the limit is exceeded; the dollar fields and `period` are optional and not read.
+    #[serde(default)]
+    spend_limit: Option<ClaudeStatusWindow>,
 }
+
+/// Quota pool of the Claude gateway spend-limit window; same name as the Codex spend window.
+const CLAUDE_SPEND_LIMIT_POOL: &str = "spend-limit";
 
 #[derive(Clone, Debug, Deserialize)]
 struct ClaudeStatusWindow {
@@ -597,7 +604,9 @@ struct ClaudeCapture {
 #[serde(deny_unknown_fields)]
 struct ClaudeCaptureWindow {
     name: String,
-    window_minutes: u32,
+    /// Absent for the spend-limit window, whose period is not a fixed length.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    window_minutes: Option<u32>,
     remaining_percent: f64,
     resets_at_unix_seconds: u64,
 }
@@ -1193,6 +1202,9 @@ fn normalize_claude_capture(
             received_at,
         )?);
     }
+    if let Some(window) = input.rate_limits.spend_limit.as_ref() {
+        windows.push(normalize_claude_spend_limit(window, received_at)?);
+    }
     if windows.is_empty() {
         return Err(AdapterError::Unsupported(
             "Claude rate_limits are unavailable before the first subscriber response".to_owned(),
@@ -1233,8 +1245,31 @@ fn normalize_claude_window(
     }
     Ok(ClaudeCaptureWindow {
         name: name.to_owned(),
-        window_minutes,
+        window_minutes: Some(window_minutes),
         remaining_percent: 100.0 - window.used_percentage,
+        resets_at_unix_seconds: window.resets_at,
+    })
+}
+
+/// The gateway spend limit as the `provider` window. Use past 100% is exhaustion (0% left).
+fn normalize_claude_spend_limit(
+    window: &ClaudeStatusWindow,
+    received_at: u64,
+) -> Result<ClaudeCaptureWindow, AdapterError> {
+    if !window.used_percentage.is_finite() || window.used_percentage < 0.0 {
+        return Err(AdapterError::Input(
+            "Claude spend-limit percentage is invalid".to_owned(),
+        ));
+    }
+    if window.resets_at <= received_at {
+        return Err(AdapterError::Input(
+            "Claude spend-limit period is stale".to_owned(),
+        ));
+    }
+    Ok(ClaudeCaptureWindow {
+        name: "provider".to_owned(),
+        window_minutes: None,
+        remaining_percent: (100.0 - window.used_percentage).max(0.0),
         resets_at_unix_seconds: window.resets_at,
     })
 }
@@ -2835,6 +2870,7 @@ fn read_claude_capture_snapshot(
     }
     let mut session = None;
     let mut weekly = None;
+    let mut spend = None;
     for window in &capture.windows {
         if !window.remaining_percent.is_finite()
             || !(0.0..=100.0).contains(&window.remaining_percent)
@@ -2846,12 +2882,13 @@ fn read_claude_capture_snapshot(
         }
         let normalized = usage::NormalizedWindow {
             name: match (window.name.as_str(), window.window_minutes) {
-                ("session", 300) => "session",
-                ("weekly", 10_080) => "weekly",
+                ("session", Some(300)) => "session",
+                ("weekly", Some(10_080)) => "weekly",
+                ("provider", None) => "provider",
                 _ => return Err(usage::SensorError::WrongWindows),
             },
-            quota_pool: None,
-            window_minutes: Some(window.window_minutes),
+            quota_pool: (window.name == "provider").then_some(CLAUDE_SPEND_LIMIT_POOL),
+            window_minutes: window.window_minutes,
             remaining_percent: window.remaining_percent,
             resets_at: window.resets_at_unix_seconds,
             recovery_signal: None,
@@ -2859,10 +2896,15 @@ fn read_claude_capture_snapshot(
         match normalized.name {
             "session" if session.is_none() => session = Some(normalized),
             "weekly" if weekly.is_none() => weekly = Some(normalized),
+            "provider" if spend.is_none() => spend = Some(normalized),
             _ => return Err(usage::SensorError::WrongWindows),
         }
     }
-    let windows = session.into_iter().chain(weekly).collect::<Vec<_>>();
+    let windows = session
+        .into_iter()
+        .chain(weekly)
+        .chain(spend)
+        .collect::<Vec<_>>();
     if windows.is_empty() {
         return Err(usage::SensorError::WrongWindows);
     }
@@ -7007,6 +7049,170 @@ usage_guard:
 
         assert_no_fallback(native, SensorError::FilesystemSafety);
         assert!(external.exists());
+    }
+
+    fn status_input(rate_limits: &Value) -> super::ClaudeStatusInput {
+        serde_json::from_value(json!({
+            "session_id": "gateway-session",
+            "version": "2.1.284",
+            "rate_limits": rate_limits,
+        }))
+        .expect("status-line input parses")
+    }
+
+    /// Status-line input to the normalized snapshot the guard reads, through the stored capture.
+    fn spend_snapshot(rate_limits: &Value) -> Result<NormalizedSnapshot, SensorError> {
+        let capture = super::normalize_claude_capture(
+            &status_input(rate_limits),
+            NOW,
+            u128::from(NOW) * 1_000,
+        )
+        .expect("status-line input normalizes");
+        read_capture_bytes(
+            "gateway-session",
+            Some(&serde_json::to_vec(&capture).expect("capture serializes")),
+        )
+    }
+
+    fn spend_decision(snapshot: &NormalizedSnapshot) -> hive_core::usage_guard::UsageDecision {
+        let policy = hive_core::usage_guard::UsagePolicy::new(
+            snapshot.sensor_id.clone(),
+            snapshot.sensor_version.clone(),
+            snapshot.provider.clone(),
+            snapshot.account_digest.clone(),
+        );
+        hive_core::usage_guard::evaluate_usage(&policy, &snapshot.core_snapshots(), &[], 1_000)
+    }
+
+    // Plan test 77 (1/3): the official documentation example, a spend limit next to the cadence
+    // windows. The dollar fields and `period` are accepted and not read.
+    #[test]
+    fn seventy_seven_spend_limit_is_its_own_provider_window() {
+        use hive_core::usage_guard::UsageDecision;
+        let rate_limits = json!({
+            "five_hour": {"used_percentage": 23.5, "resets_at": 5_000},
+            "seven_day": {"used_percentage": 41.2, "resets_at": 9_000},
+            "spend_limit": {"used_percentage": 62.8, "resets_at": 7_000,
+                "used_usd": 314.12, "limit_usd": 500, "period": "monthly"},
+        });
+        let capture = super::normalize_claude_capture(&status_input(&rate_limits), NOW, 1_000_000)
+            .expect("normalizes");
+        let stored = serde_json::to_value(&capture).expect("capture serializes");
+        assert_eq!(stored["windows"][2]["name"], "provider");
+        assert!(stored["windows"][2].get("window_minutes").is_none());
+        assert!(stored["windows"][2].get("used_usd").is_none());
+
+        let snapshot = spend_snapshot(&rate_limits).expect("capture reads");
+        assert_eq!(snapshot.windows.len(), 3);
+        let spend = &snapshot.windows[2];
+        assert_eq!(
+            (spend.name, spend.quota_pool, spend.window_minutes),
+            ("provider", Some(super::CLAUDE_SPEND_LIMIT_POOL), None)
+        );
+        assert!((spend.remaining_percent - 37.2).abs() < 1e-9);
+        assert_eq!(spend.resets_at, 7_000);
+        assert!(matches!(spend_decision(&snapshot), UsageDecision::Allow(_)));
+
+        // Gateway shape with only the spend limit and low headroom: no WrongWindows, it blocks.
+        let gateway = spend_snapshot(&json!({
+            "spend_limit": {"used_percentage": 95.0, "resets_at": 7_000},
+        }))
+        .expect("spend-only capture reads");
+        assert_eq!(gateway.windows.len(), 1);
+        assert!(matches!(
+            spend_decision(&gateway),
+            UsageDecision::Block(block) if block.window == hive_core::usage_guard::UsageWindow::Provider
+        ));
+    }
+
+    // Plan test 77 (2/3): use past 100% is exhaustion, never a format error.
+    #[test]
+    fn seventy_seven_spend_limit_over_one_hundred_is_exhausted() {
+        use hive_core::usage_guard::{UsageDecision, UsageWindow};
+        let snapshot = spend_snapshot(&json!({
+            "five_hour": {"used_percentage": 10.0, "resets_at": 5_000},
+            "spend_limit": {"used_percentage": 104.5, "resets_at": 7_000},
+        }))
+        .expect("overrun capture reads");
+        let spend = snapshot.windows.last().expect("spend window");
+        assert_eq!(spend.remaining_percent.to_bits(), 0.0_f64.to_bits());
+        assert!(matches!(
+            spend_decision(&snapshot),
+            UsageDecision::Block(block) if block.window == UsageWindow::Provider
+        ));
+        // The cadence windows keep their 0..=100 contract.
+        let error = super::normalize_claude_capture(
+            &status_input(&json!({"five_hour": {"used_percentage": 104.5, "resets_at": 5_000}})),
+            NOW,
+            1_000_000,
+        )
+        .unwrap_err();
+        assert!(matches!(error, AdapterError::Input(_)));
+        // Negative, non-numeric or stale spend input fails closed.
+        for spend_limit in [
+            json!({"used_percentage": -1.0, "resets_at": 7_000}),
+            json!({"used_percentage": "62", "resets_at": 7_000}),
+            json!({"used_percentage": 62.0}),
+        ] {
+            let parsed = serde_json::from_value::<super::ClaudeStatusInput>(json!({
+                "session_id": "gateway-session", "version": "2.1.284",
+                "rate_limits": {"spend_limit": spend_limit},
+            }));
+            assert!(
+                parsed.is_err()
+                    || super::normalize_claude_capture(&parsed.unwrap(), NOW, 1_000_000).is_err()
+            );
+        }
+        let stale = super::normalize_claude_capture(
+            &status_input(&json!({"spend_limit": {"used_percentage": 10.0, "resets_at": NOW}})),
+            NOW,
+            1_000_000,
+        )
+        .unwrap_err();
+        assert!(matches!(stale, AdapterError::Input(_)));
+    }
+
+    // Plan test 77 (3/3): before Claude Code 2.1.251 there is no `spend_limit`; behavior and the
+    // stored capture are unchanged. A stored spend window of the wrong shape fails closed.
+    #[test]
+    fn seventy_seven_absent_spend_limit_keeps_the_existing_behavior() {
+        let rate_limits = json!({
+            "five_hour": {"used_percentage": 23.5, "resets_at": 5_000},
+            "seven_day": {"used_percentage": 41.2, "resets_at": 9_000},
+        });
+        let capture = super::normalize_claude_capture(&status_input(&rate_limits), NOW, 1_000_000)
+            .expect("normalizes");
+        let stored = serde_json::to_value(&capture).expect("capture serializes");
+        assert_eq!(stored["windows"][0]["window_minutes"], 300);
+        assert_eq!(stored["windows"][1]["window_minutes"], 10_080);
+        let snapshot = spend_snapshot(&rate_limits).expect("capture reads");
+        assert_eq!(
+            snapshot
+                .windows
+                .iter()
+                .map(|window| (window.name, window.quota_pool))
+                .collect::<Vec<_>>(),
+            [("session", None), ("weekly", None)]
+        );
+        assert!(
+            super::normalize_claude_capture(&status_input(&json!({})), NOW, 1_000_000).is_err()
+        );
+
+        let binding = binding("claude-session");
+        for window in [
+            json!({"name":"provider","window_minutes":300,"remaining_percent":50.0,"resets_at_unix_seconds":5_000}),
+            json!({"name":"session","remaining_percent":50.0,"resets_at_unix_seconds":5_000}),
+        ] {
+            let mut capture = valid_capture(&binding);
+            capture["windows"] = json!([window]);
+            assert_eq!(
+                read_capture_bytes(
+                    "claude-session",
+                    Some(&serde_json::to_vec(&capture).unwrap())
+                ),
+                Err(SensorError::WrongWindows)
+            );
+        }
     }
 }
 
