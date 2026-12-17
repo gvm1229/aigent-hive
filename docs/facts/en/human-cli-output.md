@@ -10,7 +10,7 @@ tags: [cli, compatibility, output]
 aliases: ["human-readable CLI"]
 sources:
   - "repo:.agents/directives/02-architecture.md#sha256:49d16104e49c986213d835110e4271b59e08741c3ed818c51df2999cbff80c40"
-  - "repo:crates/hive-cli/src/human_output.rs#sha256:c99a2cbdb0fe81cbc17799d821ed443acf84c9f8829c272cba0282d567609262"
+  - "repo:crates/hive-cli/src/human_output.rs#sha256:f6775fbb91ba82b1cff1719cd776abe6fbf1e2d61875fef058581d458b25b84c"
   - "repo:crates/hive-cli/src/main.rs#sha256:ba752796d40e023e81e0978ba182da2eca82876084c8057bff173d7eaf3a6790"
   - "repo:crates/hive-cli/tests/human_output.rs#sha256:bcfc4e23cf06ddd82244201adffbbd13a04764886d08a88ed1863ab39b5c6474"
 links: [inert-summon-contract, usage-threshold-provenance]

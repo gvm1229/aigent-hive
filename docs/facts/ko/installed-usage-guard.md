@@ -9,8 +9,8 @@ summary: "설정 대상 경계·앱 유지·잠금 없는 재개와 감시 상�
 tags: [guard, source, usage]
 aliases: ["Installed usage policy"]
 sources:
-  - "repo:crates/hive-cli/src/usage_control.rs#sha256:4e70e37ddb9001753c9e5fdafdc052d7ee02cafc6a72228826bb2dbe33f2c8e9"
-  - "repo:docs/guides/installed-usage-guard.md#sha256:fac653bb517df9d3d42168c44b496f7d5e3735cd275e98d1fae90d1b36551ec7"
+  - "repo:crates/hive-cli/src/usage_control.rs#sha256:9423162bd1dfd0c0b40bf13be64688a387063513e1fa4878fd64e0bc0dc8cb60"
+  - "repo:docs/guides/installed-usage-guard.md#sha256:1dc7ceb2f33dfd2bb3b776a725f7dddef3d30635433e4b1a9864f00573ff4f7d"
 links: [automatic-dispatch-guard, source-development, usage-guard-thresholds]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active

@@ -12,6 +12,8 @@ pub(super) fn trace(config: &InstalledUsageConfig) -> Result<EnforcementTrace, A
         policy_digest: effective_policy_digest(config)?,
         control_digest: "not-required".to_owned(),
         halt_digest: "not-required".to_owned(),
+        auto: None,
+        observed: None,
     })
 }
 

@@ -30,7 +30,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub(super) const SCHEMA_UNKNOWN: &str = "hive.usage-relay-schema-unknown";
 /// The session's only measurement is relayed and no relay arrived in the last 120 seconds.
 pub(super) const RELAY_REQUIRED: &str = "hive.usage-relay-required";
-const SESSION_MISMATCH: &str = "hive.usage-relay-session-mismatch";
+pub(super) const SESSION_MISMATCH: &str = "hive.usage-relay-session-mismatch";
 const REGRESSION: &str = "hive.usage-relay-regression";
 const RECORDED: &str = "hive.usage-relay-recorded";
 const CURRENT: &str = "hive.usage-relay-current";
@@ -596,6 +596,7 @@ fn recorded_result(
                 _ => "temporary-failure",
             },
             "note": record.note,
+            "basis": format!("claude: ccd.get_usage relay reported plan.status={}", record.plan_status),
             "session_id_digest": record.session_id_digest,
             "process_id": record.process_id,
             "received_at_unix_seconds": record.received_at_unix_seconds,
@@ -646,7 +647,7 @@ pub(super) fn read_snapshot(
     }
     match record.plan_status.as_str() {
         "ok" => {}
-        "not_applicable" => return Err(usage::SensorError::Unsupported),
+        "not_applicable" => return Err(usage::SensorError::NotApplicable),
         _ => return Err(usage::SensorError::Unavailable),
     }
     let mut windows = Vec::new();
@@ -935,6 +936,34 @@ fn not_configured(action: &'static str) -> ActionResult {
         next_action: None,
         data: Some(json!({"host_scope": "claude", "raw_input_persisted": false})),
     }
+}
+
+/// Record a desktop answer for `session` at `now`, as `hive usage relay` would (test helper
+/// for the automatic check, OV170-172). `used` is the 5-hour and weekly used percent.
+#[cfg(test)]
+pub(super) fn relay_answer_for_test(
+    target: &Path,
+    user_root: &Path,
+    session: &str,
+    process_id: u32,
+    used: (u8, u8),
+    now: u64,
+) -> ActionResult {
+    let arguments = RelayArguments {
+        target: target.to_path_buf(),
+        binding: ParsedBinding {
+            session_id: session.to_owned(),
+            process_id,
+        },
+        user_root: Some(user_root.to_path_buf()),
+    };
+    relay_bytes(
+        &arguments,
+        &tests::answer(used.0, used.1, now + 3_600),
+        now,
+        u128::from(now) * 1000,
+    )
+    .expect("relay result")
 }
 
 #[cfg(test)]

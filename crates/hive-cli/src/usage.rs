@@ -83,6 +83,9 @@ pub(crate) enum SensorError {
     TermsRestricted,
     /// The session's only measurement is an agent relay older than 120 seconds (OV170-175).
     RelayRequired,
+    /// The account has no subscription limit to measure: a relay's `not_applicable` answer,
+    /// a Codex API-key login or a Codex spend limit without a cap (OV170-165 `basis`).
+    NotApplicable,
     FallbackRequired(UsageHost),
 }
 
@@ -112,6 +115,7 @@ impl Display for SensorError {
             Self::ExecutableChanged => "usage sensor executable changed during qualification",
             Self::TermsRestricted => hive_core::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL,
             Self::RelayRequired => "the relayed usage measurement is older than 120 seconds",
+            Self::NotApplicable => "the account has no subscription usage limit to measure",
             Self::FallbackRequired(host) => {
                 return write!(
                     formatter,

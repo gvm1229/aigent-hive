@@ -2199,6 +2199,9 @@ pub(crate) struct DispatchAuthorizationRecord {
     pub(crate) usage_evidence_digest: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) session_guard_digest: Option<String>,
+    /// The one-use automatic permit this authorization spent (OV170-172).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) usage_permit_id: Option<String>,
     pub(crate) state: String,
     pub(crate) record_digest: String,
 }
@@ -2540,9 +2543,11 @@ fn issue_dispatch_authorization(
     role_id: &str,
     brief_digest: &str,
     usage_evidence_digest: &str,
-    preflight: &crate::usage_control::DispatchPreflight,
+    authorization: &crate::usage_control::AutomaticAuthorization,
 ) -> Result<bool, AdapterError> {
-    crate::usage_control::verify_dispatch_preflight(preflight)?;
+    // OV170-172: recheck the measurement and spend the one-use permit right before publishing.
+    let permit = authorization.spend()?;
+    let preflight = &authorization.preflight;
     let mut record = DispatchAuthorizationRecord {
         schema_version: 2,
         authorization_id: authorization_id.to_owned(),
@@ -2552,6 +2557,7 @@ fn issue_dispatch_authorization(
         brief_digest: brief_digest.to_owned(),
         usage_evidence_digest: usage_evidence_digest.to_owned(),
         session_guard_digest: Some(preflight.binding_digest()),
+        usage_permit_id: Some(permit.permit_id),
         state: "issued".to_owned(),
         record_digest: String::new(),
     };
@@ -2741,14 +2747,19 @@ fn resume_inner(
                 Host::Antigravity => "antigravity",
             };
             let mut history = None;
-            let preflight = crate::usage_control::dispatch_preflight(
-                &arguments.target,
-                host_name,
-                session_id,
-                process_id,
-                arguments.user_root.as_deref(),
-                &arguments.run_id,
-                requested_account_digest,
+            let task_id = format!("{}:{role_id}", arguments.run_id);
+            let authorization = crate::usage_control::authorize_automatic_dispatch(
+                &crate::usage_control::AutomaticRequest {
+                    target: &arguments.target,
+                    host: host_name,
+                    session_id,
+                    process_id,
+                    user_root: arguments.user_root.as_deref(),
+                    kind: crate::usage_control::AutomaticKind::RunResume,
+                    task_id: &task_id,
+                    run_id: Some(&arguments.run_id),
+                    account: requested_account_digest,
+                },
                 |snapshot| {
                     // Reject malformed/foreign history before shared enforcement can write runtime state.
                     if installed.policy_schema_version == 1 {
@@ -2757,6 +2768,7 @@ fn resume_inner(
                     Ok(())
                 },
             )?;
+            let preflight = &authorization.preflight;
             runtime_changed_paths.extend(preflight.result.changed_paths.iter().cloned());
             let configured_threshold = preflight
                 .result
@@ -2850,7 +2862,7 @@ fn resume_inner(
                     role_id,
                     &brief_digest,
                     &evidence_digest,
-                    &preflight,
+                    &authorization,
                 )? {
                     runtime_changed_paths.push(portable_relative_path(&authorization_path));
                 }
@@ -2921,7 +2933,7 @@ fn resume_inner(
                         role_id,
                         &brief_digest,
                         &evidence.digest,
-                        &preflight,
+                        &authorization,
                     )? {
                         runtime_changed_paths.push(portable_relative_path(&authorization_path));
                     }

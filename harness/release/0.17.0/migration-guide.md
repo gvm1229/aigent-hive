@@ -294,6 +294,22 @@ check in order.
   user the reason; the user renames the table by hand. Never edit message, flow or decision
   records.
 
+### 3.14 Usage protection modes (OV170-165)
+
+- What changed: `usage_guard.mode` is `auto` (new installs) or `hard-cap`. `auto` sets how many
+  automatic tasks may start and how large they are; typed requests continue with a notice.
+  `hard-cap` is the fixed remaining-percent floor of earlier releases.
+- Automatic: a setup without `usage_guard.mode` keeps `hard-cap` and its stored floors
+  (`mode_source: pending-question`). A terminal `hive update` asks the mode question once; any
+  other update only adds `usage_guard.mode_question_pending: true` and reports
+  `data.usage_mode_question_pending`. Nothing else changes until the user answers.
+- Agent action: when `usage_mode_question_pending` is set, tell the user once and offer
+  `hive setup --scope user --section usage` or `hive usage-guard set --mode auto|hard-cap`. Never
+  choose for the user and never edit the file.
+- Before a downgrade below 0.17.0: remove `mode`, `auto` and `mode_question_pending` from
+  `usage_guard` (and `mode`, `auto` from `usage_guard.tools.<tool>`); older releases refuse the
+  unknown keys.
+
 ## Step 4. Project-level migrations
 
 Do these steps in each project that has a `.hive/` folder.

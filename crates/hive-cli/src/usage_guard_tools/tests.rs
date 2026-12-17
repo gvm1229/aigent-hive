@@ -181,7 +181,9 @@ fn spec2_set_command_stores_one_tool_limit_and_names_the_tool_and_limit() {
     );
     let summary = status_summary(&status_report(root.path()), false);
     assert!(
-        summary.contains("Claude Code: auto-stop (claude-statusline, 2 min old)"),
+        summary.contains(
+            "Claude Code: hard cap (mode question pending), auto-stop (claude-statusline, 2 min old)"
+        ),
         "{summary}"
     );
     assert!(
@@ -194,7 +196,7 @@ fn spec2_set_command_stores_one_tool_limit_and_names_the_tool_and_limit() {
 fn spec3_claude_hooks_deny_block_and_end_the_turn_at_the_floor() {
     let root = all_hosts();
     store(root.path(), &claude_reading(300, 50.0, 12.0));
-    let denied = decide(Event::ClaudePreToolUse, root.path(), NOW);
+    let denied = decide(Event::ClaudePreToolUse, &Value::Null, root.path(), NOW);
     assert_eq!(denied["continue"], false);
     assert_eq!(denied["hookSpecificOutput"]["permissionDecision"], "deny");
     let reason = denied["hookSpecificOutput"]["permissionDecisionReason"]
@@ -202,7 +204,12 @@ fn spec3_claude_hooks_deny_block_and_end_the_turn_at_the_floor() {
         .unwrap();
     assert!(reason.contains("Claude Code") && reason.contains("weekly limit 12% left (floor 20%)"));
     assert!(reason.contains("5 min old (claude-statusline)"));
-    let blocked = decide(Event::ClaudeUserPromptSubmit, root.path(), NOW);
+    let blocked = decide(
+        Event::ClaudeUserPromptSubmit,
+        &Value::Null,
+        root.path(),
+        NOW,
+    );
     assert_eq!(blocked["decision"], "block");
     assert_eq!(blocked["continue"], false);
     assert!(blocked["stopReason"]
@@ -211,21 +218,32 @@ fn spec3_claude_hooks_deny_block_and_end_the_turn_at_the_floor() {
         .contains("weekly limit"));
     // Above every floor: nothing changes.
     store(root.path(), &claude_reading(0, 50.0, 60.0));
-    assert_eq!(decide(Event::ClaudePreToolUse, root.path(), NOW), json!({}));
+    assert_eq!(
+        decide(Event::ClaudePreToolUse, &Value::Null, root.path(), NOW),
+        json!({})
+    );
 }
 
 #[test]
 fn spec3_claude_stale_or_missing_reading_is_usage_unknown_and_never_blocks() {
     let root = all_hosts();
-    assert_eq!(decide(Event::ClaudePreToolUse, root.path(), NOW), json!({}));
+    assert_eq!(
+        decide(Event::ClaudePreToolUse, &Value::Null, root.path(), NOW),
+        json!({})
+    );
     // 15 minutes old still counts; one second more is stale.
     store(root.path(), &claude_reading(15 * 60, 5.0, 5.0));
     assert_eq!(
-        decide(Event::ClaudePreToolUse, root.path(), NOW)["continue"],
+        decide(Event::ClaudePreToolUse, &Value::Null, root.path(), NOW)["continue"],
         false
     );
     assert_eq!(
-        decide(Event::ClaudeUserPromptSubmit, root.path(), NOW + 1),
+        decide(
+            Event::ClaudeUserPromptSubmit,
+            &Value::Null,
+            root.path(),
+            NOW + 1
+        ),
         json!({})
     );
     let status = tool_status(
@@ -266,13 +284,18 @@ fn spec3_antigravity_hooks_terminate_and_deny_and_the_ide_stays_notice_only() {
         90.0
     );
     store(root.path(), &stored);
-    let terminated = decide(Event::AntigravityPreInvocation, root.path(), NOW);
+    let terminated = decide(
+        Event::AntigravityPreInvocation,
+        &Value::Null,
+        root.path(),
+        NOW,
+    );
     assert_eq!(terminated["terminationBehavior"], "terminate");
     assert!(terminated["injectSteps"][0]["errorMessage"]["userMessage"]
         .as_str()
         .unwrap()
         .contains("Antigravity"));
-    let denied = decide(Event::AntigravityPreToolUse, root.path(), NOW);
+    let denied = decide(Event::AntigravityPreToolUse, &Value::Null, root.path(), NOW);
     assert_eq!(denied["decision"], "deny");
     // Without the registered CLI hook the status is notice-only, and the IDE note says why.
     let status = tool_status(
@@ -299,11 +322,21 @@ fn spec3_antigravity_hooks_terminate_and_deny_and_the_ide_stays_notice_only() {
     // Unknown usage: PreToolUse keeps the host's own review, PreInvocation does nothing.
     let fresh = all_hosts();
     assert_eq!(
-        decide(Event::AntigravityPreToolUse, fresh.path(), NOW)["decision"],
+        decide(
+            Event::AntigravityPreToolUse,
+            &Value::Null,
+            fresh.path(),
+            NOW
+        )["decision"],
         "ask"
     );
     assert_eq!(
-        decide(Event::AntigravityPreInvocation, fresh.path(), NOW),
+        decide(
+            Event::AntigravityPreInvocation,
+            &Value::Null,
+            fresh.path(),
+            NOW
+        ),
         json!({})
     );
 }
@@ -584,4 +617,201 @@ fn spec6_status_and_doctor_list_each_tools_mode_source_and_age() {
         status_report(tempfile::tempdir().unwrap().path())["configured"],
         false
     );
+}
+
+/// OV170-165 plan tests 2 and 60: `--mode` and `--auto` persist, answer the pending
+/// question, and a refused value leaves the stored file byte for byte.
+#[test]
+fn ov170_165_mode_and_auto_settings_persist_and_refusals_keep_the_file() {
+    let root = all_hosts();
+    let path = root.path().join(".hive/config/user-setup.yml");
+    let user = root.path().to_string_lossy().into_owned();
+    assert_eq!(status_report(root.path())["mode_question_pending"], true);
+    let set = |arguments: &[&str]| {
+        let mut all: Vec<String> = arguments.iter().map(|value| (*value).to_owned()).collect();
+        all.push("--user-root".into());
+        all.push(user.clone());
+        run_set(&all)
+    };
+    let result = set(&["--mode", "auto"]);
+    assert_eq!(
+        result.code, "hive.usage-guard-updated",
+        "{}",
+        result.message
+    );
+    let stored: Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(stored["usage_guard"]["mode"], "auto");
+    assert!(stored["usage_guard"].get("mode_question_pending").is_none());
+    assert_eq!(
+        guard_of(root.path()).mode,
+        Some(hive_core::usage_guard::auto::GuardMode::Auto)
+    );
+    assert_eq!(set(&["--mode", "auto"]).code, "hive.usage-guard-unchanged");
+
+    let result = set(&["--auto", "weekly_floor_percent=10"]);
+    assert_eq!(
+        result.code, "hive.usage-guard-updated",
+        "{}",
+        result.message
+    );
+    let stored: Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(stored["usage_guard"]["auto"]["weekly_floor_percent"], 10);
+
+    let result = set(&["--tool", "codex", "--mode", "hard-cap"]);
+    assert_eq!(
+        result.code, "hive.usage-guard-updated",
+        "{}",
+        result.message
+    );
+    let guard = guard_of(root.path());
+    assert_eq!(
+        guard.effective_mode("codex").0,
+        hive_core::usage_guard::auto::GuardMode::HardCap
+    );
+    assert_eq!(
+        guard.effective_mode("claude").0,
+        hive_core::usage_guard::auto::GuardMode::Auto
+    );
+
+    let before = fs::read(&path).unwrap();
+    for refused in [
+        vec!["--auto", "weekly_floor_percent=100"],
+        vec!["--auto", "unknown_key=1"],
+        vec!["--auto", "max_slots=0"],
+        vec!["--mode", "loose"],
+        vec!["--mode", "auto", "--threshold", "10"],
+    ] {
+        let result = set(&refused);
+        assert_ne!(result.exit_code, 0, "{refused:?} was accepted");
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            before,
+            "{refused:?} changed the file"
+        );
+    }
+}
+
+fn tool_call(tool: &str) -> Value {
+    json!({"hook_event_name": "PreToolUse", "tool_name": tool, "session_id": "hook-session"})
+}
+
+/// Plan test 52 (OV170-172): in `auto` a direct tool call or prompt below the weekly floor
+/// continues with a notice, while a call that starts a subagent is stopped.
+#[test]
+fn fifty_two_auto_hook_notices_direct_calls_and_stops_subagent_starts() {
+    let root = root_with(&["claude", "antigravity"], "  mode: auto\n");
+    store(root.path(), &claude_reading(30, 50.0, 3.0));
+    let direct = decide(
+        Event::ClaudePreToolUse,
+        &tool_call("Bash"),
+        root.path(),
+        NOW,
+    );
+    assert!(direct.get("continue").is_none(), "{direct}");
+    assert!(direct["systemMessage"]
+        .as_str()
+        .is_some_and(|line| line.contains("weekly limit 3%")));
+    let prompt = decide(
+        Event::ClaudeUserPromptSubmit,
+        &Value::Null,
+        root.path(),
+        NOW,
+    );
+    assert!(prompt.get("decision").is_none(), "{prompt}");
+    assert!(prompt["systemMessage"].as_str().is_some());
+    for tool in super::hook::CLAUDE_SUBAGENT_TOOLS {
+        let stopped = decide(Event::ClaudePreToolUse, &tool_call(tool), root.path(), NOW);
+        assert_eq!(stopped["continue"], false, "{tool}");
+        assert_eq!(
+            stopped["hookSpecificOutput"]["permissionDecision"], "deny",
+            "{tool}"
+        );
+        assert!(stopped["stopReason"]
+            .as_str()
+            .unwrap()
+            .contains("hive.usage-auto-weekly-floor"));
+    }
+    // Antigravity: a direct tool call keeps its own permission review and gets the notice.
+    let antigravity = ToolReading::new("antigravity", "antigravity-statusline", NOW - 30)
+        .with_limit(Limit::Weekly, 3.0, NOW + 86_400);
+    store(root.path(), &antigravity);
+    let answer = decide(
+        Event::AntigravityPreToolUse,
+        &tool_call("run_command"),
+        root.path(),
+        NOW,
+    );
+    assert_eq!(answer["decision"], "ask");
+    assert!(answer["reason"].as_str().unwrap().contains("auto pacing"));
+    assert_eq!(
+        decide(
+            Event::AntigravityPreInvocation,
+            &Value::Null,
+            root.path(),
+            NOW
+        ),
+        json!({})
+    );
+}
+
+/// Plan test 49, row "호스트가 만드는 하위 에이전트": a subagent start needs a measurement from
+/// the last 120 seconds; a missing or older reading stops it and a direct call still passes.
+#[test]
+fn forty_nine_auto_hook_stops_subagent_starts_without_a_fresh_measurement() {
+    let root = root_with(&["claude"], "  mode: auto\n");
+    let agent = tool_call("Agent");
+    let stopped = decide(Event::ClaudePreToolUse, &agent, root.path(), NOW);
+    assert_eq!(stopped["continue"], false);
+    assert!(stopped["stopReason"]
+        .as_str()
+        .unwrap()
+        .contains("hive.usage-unknown-automatic"));
+    // 121 seconds old: too old for automatic work, fine for the 15-minute direct check.
+    store(root.path(), &claude_reading(121, 80.0, 80.0));
+    assert_eq!(
+        decide(Event::ClaudePreToolUse, &agent, root.path(), NOW)["continue"],
+        false
+    );
+    assert_eq!(
+        decide(
+            Event::ClaudePreToolUse,
+            &tool_call("Read"),
+            root.path(),
+            NOW
+        ),
+        json!({})
+    );
+    // A healthy reading from the last 120 seconds lets the subagent start.
+    store(root.path(), &claude_reading(120, 80.0, 80.0));
+    assert_eq!(
+        decide(Event::ClaudePreToolUse, &agent, root.path(), NOW),
+        json!({})
+    );
+}
+
+/// `hard-cap` and a setup still waiting for the mode question keep the old hook: a direct call
+/// under the floor stops, and a missing reading never blocks (design 7th round).
+#[test]
+fn hard_cap_and_pending_question_keep_the_old_hook() {
+    for extra in ["  mode: hard-cap\n", ""] {
+        let root = root_with(&["claude"], extra);
+        assert_eq!(
+            decide(
+                Event::ClaudePreToolUse,
+                &tool_call("Agent"),
+                root.path(),
+                NOW
+            ),
+            json!({}),
+            "{extra}"
+        );
+        store(root.path(), &claude_reading(30, 50.0, 3.0));
+        for tool in ["Bash", "Agent"] {
+            assert_eq!(
+                decide(Event::ClaudePreToolUse, &tool_call(tool), root.path(), NOW)["continue"],
+                false,
+                "{extra} {tool}"
+            );
+        }
+    }
 }

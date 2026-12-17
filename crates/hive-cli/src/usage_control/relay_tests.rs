@@ -91,7 +91,7 @@ fn iso(unix: u64) -> String {
 }
 
 /// A desktop answer shaped like the fixture, with chosen used percents and reset time.
-fn answer(five_hour_used: u8, weekly_used: u8, reset: u64) -> Vec<u8> {
+pub(super) fn answer(five_hour_used: u8, weekly_used: u8, reset: u64) -> Vec<u8> {
     serde_json::to_vec(&json!({
         "plan": {
             "status": "ok",
@@ -341,7 +341,7 @@ fn sixty_eight_not_applicable_and_unavailable_are_recorded_apart() {
     let sampled = UNIX_EPOCH + Duration::from_secs(now);
     assert_eq!(
         read_snapshot(&located.runtime, &located.binding, sampled),
-        Err(usage::SensorError::Unsupported)
+        Err(usage::SensorError::NotApplicable)
     );
 
     let unavailable = arguments(&workspace, "flaky-session", 12);
@@ -562,6 +562,7 @@ fn enforce_reads_a_fresh_relay_and_names_an_old_one() {
         user_root: Some(workspace.user.path().into()),
         host: Some("claude".into()),
         run_id: None,
+        automatic: false,
     };
     let fresh = arguments(&workspace, "desktop", 41);
     relay_at(&fresh, &answer(30, 37, now + 3_600), now);

@@ -2662,6 +2662,7 @@ mod tests {
                 )
                 .expect("session binding")
             }),
+            usage_permit_id: None,
             state: "issued".to_owned(),
             record_digest: String::new(),
         };
@@ -3156,18 +3157,26 @@ mod tests {
             for file in ["control.json", "halt.json"] {
                 fs::write(runtime.join(file), b"damaged old runtime").unwrap();
             }
-            let checked = crate::usage_control::dispatch_preflight(
-                &fixture.target,
-                "antigravity",
-                "loop-session",
-                4242,
-                Some(&user),
-                RUN_ID,
-                None,
+            let checked = crate::usage_control::authorize_automatic_dispatch(
+                &crate::usage_control::AutomaticRequest {
+                    target: &fixture.target,
+                    host: "antigravity",
+                    session_id: "loop-session",
+                    process_id: 4242,
+                    user_root: Some(&user),
+                    kind: crate::usage_control::AutomaticKind::LoopIteration,
+                    task_id: RUN_ID,
+                    run_id: Some(RUN_ID),
+                    account: None,
+                },
                 |_| panic!("disabled loop requested a sensor"),
             )
             .unwrap();
-            assert_eq!(checked.result.code, "hive.usage-disabled");
+            assert_eq!(checked.preflight.result.code, "hive.usage-disabled");
+            assert_eq!(
+                checked.permit.as_ref().unwrap().usage_code,
+                "hive.usage-disabled"
+            );
             initialize_fixture(&fixture);
             let brief = digest("master-off-loop");
             let current = usage_checkpoint(&fixture, LoopDispatchKind::Node, &brief);

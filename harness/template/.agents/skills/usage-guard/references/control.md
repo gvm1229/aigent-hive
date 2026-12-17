@@ -56,6 +56,44 @@ disable still needs its independent zero-quota check unless separately opted out
 
 Report saved global and project thresholds, active threshold, selected window, effective session state, changed Hive path, and exact CLI code. With a canonical `--run`, Discord receives only run title and checklist count; never raw prompts, session IDs, absolute paths, or credentials.
 
+## Protection modes
+
+`usage_guard.mode` is `auto` (the default for new installs) or `hard-cap`; read it from
+`data.mode` and `data.mode_source` (`user`, `tool`, or `pending-question` for a setup made
+before the modes, which keeps `hard-cap` until the person answers). Change it only on an
+explicit request with `hive usage-guard set [--tool <tool>] --mode auto|hard-cap` or one auto
+value with `hive usage-guard set [--tool <tool>] --auto <key>=<value>`; never edit the file.
+
+- `auto` governs automatic work only. `data.auto.allowed_slots`, `task_size`, `state` and
+  `reason_code` say what automatic work may start; `0` slots means start nothing and report the
+  reason (`hive.usage-auto-wait-reset`, `hive.usage-auto-weekly-floor`,
+  `hive.usage-auto-exhausted`, `hive.usage-unknown-automatic`). A request the user typed is
+  never refused by `auto`: show `data.auto_notice` once and continue.
+- After a mode is chosen, a missing measurement stops automatic work
+  (`hive.usage-unknown-automatic`) while a typed request continues with the warning. With
+  `mode_source=pending-question` the older behavior stays.
+- `hard-cap` keeps the fixed remaining-percent floors described below.
+- Credits or paid overage never move a floor or open a slot.
+
+## One automatic check
+
+Every automatic start goes through one check, with the exact current session and process:
+
+```text
+hive usage authorize --kind <slot|retry|advisor|loop-iteration|run-resume|lane|scheduled|subagent|delegation> --task-id <id> --target <project-root> --session-id <id> --process-id <pid> --user-root <user-root> --output json
+hive usage authorize consume --permit <data.permit.permit_id> --kind <same> --task-id <same> --target <project-root> --session-id <id> --process-id <pid> --user-root <user-root> --output json
+```
+
+`hive.usage-automatic-authorized` gives a one-use permit valid 60 seconds; spend it with
+`consume` right before the start. Any other code starts nothing: report it
+(`hive.usage-relay-required`: call `get_usage`, relay, check again). A permit never covers
+another session, process, kind or work ID, a second start, or a changed policy. A typed
+request's `enforce` pass never covers work it hands on (`delegation`). A run woken by a schedule
+checks `scheduled` before it continues. `hive run resume` and `hive msg flow` run this check
+themselves (`msg` needs `--session-id` and `--process-id`). In `auto` the Claude hook stops only
+tool calls that start a subagent unless a `subagent` permit of the session or a reading under 120
+seconds allows it; hosts without that hook rely on this check alone.
+
 ## Setup and manual inspection
 
 For ordinary global preference setup, use user-setup's single status/CLI/result flow. Do not turn

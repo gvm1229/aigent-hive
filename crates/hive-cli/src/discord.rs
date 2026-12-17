@@ -209,6 +209,12 @@ pub(crate) fn observation_cause_display(
         ),
         ("fallback-required", true) => "대체 측정 동의 필요".to_owned(),
         ("fallback-required", false) => "fallback measurement needs consent".to_owned(),
+        ("no-measurement-target", true) => {
+            "이 계정에는 측정할 구독 사용량 한도가 없음(API 키 등)".to_owned()
+        }
+        ("no-measurement-target", false) => {
+            "this account has no subscription usage limit to measure (such as an API key)".to_owned()
+        }
         ("sensor-unavailable", true) => "측정 도구 사용 불가".to_owned(),
         ("sensor-unavailable", false) => "usage sensor unavailable".to_owned(),
         (_, true) => "측정값 확인 불가".to_owned(),
