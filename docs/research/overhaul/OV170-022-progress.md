@@ -66,8 +66,8 @@
 
 ## 사람 확인 대기(owner: 이 PC 사용자)
 
-1. Claude 강제 겹 실제 적용(선택, 사용자 승인 필요): `~/.claude/settings.json`을 바꾸므로 먼저 `F:\hive-backups`에 사본을 만든 뒤 진행
-   - `Copy-Item "$HOME\.claude\settings.json" "F:\hive-backups\claude-settings-$(Get-Date -Format yyyyMMdd-HHmmss).json"`
+1. Claude 강제 겹 실제 적용(선택, 사용자 승인 필요): `~/.claude/settings.json`을 바꾸므로 먼저 사용자가 정한 백업 폴더(`<backup-dir>`, 기본 `~/hive-backups`)에 날짜 붙은 사본을 만든 뒤 진행
+   - `Copy-Item "$HOME\.claude\settings.json" "<backup-dir>\claude-settings-$(Get-Date -Format yyyyMMdd-HHmmss).json"`
    - `hive setup --scope user --section tools --claude-browser-deny preview --output json`에서 추가 항목(Whale 기본이면 `mcp__Claude_Browser__*`와 `mcp__claude-in-chrome__tabs_create_mcp`)과 `digest` 확인
    - 승인하면 `hive setup --scope user --section tools --claude-browser-deny apply --confirm <digest> --output json`. 되돌리기는 `... revert` 미리 보기 뒤 `... revert --confirm <digest>`
 2. 최종 시험판 설치 뒤 새 세션 확인: Claude Code와 Codex 새 세션에서 "localhost 미리 보기 열어 줘" 요청 → Whale에서 열리고 새 탭 대신 보고 있는 탭을 쓰는지 기록. Codex는 지침 겹만이라 어기면 한계로 기록

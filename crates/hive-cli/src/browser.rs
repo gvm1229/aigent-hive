@@ -265,8 +265,11 @@ fn query_default() -> Option<String> {
 
 /// Whether a raw default-browser answer is safe to pass on as one query argument.
 fn plain_identifier(raw: &str) -> bool {
-    !raw.is_empty()
-        && raw.len() <= 200
+    // A leading letter or digit and no `..` keep `.`, `..` and similar out of registry keys
+    // and file paths.
+    raw.len() <= 200
+        && raw.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && !raw.contains("..")
         && raw
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
@@ -312,15 +315,34 @@ fn parse_desktop_exec(contents: &str) -> Option<String> {
             continue;
         }
         if let Some(command) = line.strip_prefix("Exec=").filter(|_| in_entry) {
-            let program = if let Some(rest) = command.strip_prefix('"') {
-                rest.split('"').next()?
-            } else {
-                command.split_whitespace().next()?
-            };
-            return (!program.is_empty()).then(|| program.to_owned());
+            return desktop_program(command);
         }
     }
     None
+}
+
+/// The program of one `Exec=` command: a leading `env` and its `KEY=VALUE` assignments are
+/// skipped, and a quoted program keeps its spaces.
+#[cfg(any(test, all(not(windows), not(target_os = "macos"))))]
+fn desktop_program(command: &str) -> Option<String> {
+    let mut rest = command.trim_start();
+    let mut after_env = false;
+    loop {
+        let (token, tail) = if let Some(quoted) = rest.strip_prefix('"') {
+            quoted.split_once('"')?
+        } else {
+            rest.split_once(char::is_whitespace).unwrap_or((rest, ""))
+        };
+        rest = tail.trim_start();
+        if token.is_empty() {
+            return None;
+        }
+        if !after_env && token == "env" {
+            after_env = true;
+        } else if !(after_env && token.contains('=')) {
+            return Some(token.to_owned());
+        }
+    }
 }
 
 /// Locate the program of a raw default-browser answer, read-only: Windows reads the
@@ -410,6 +432,21 @@ mod tests {
             Some("/usr/bin/brave-browser-stable")
         );
         assert_eq!(parse_desktop_exec("[Desktop Entry]\nName=x\n"), None);
+        let env = "[Desktop Entry]\nExec=env BAMF_DESKTOP_FILE_HINT=/x.desktop LANG=C /usr/bin/google-chrome-stable %U\n";
+        assert_eq!(
+            parse_desktop_exec(env).as_deref(),
+            Some("/usr/bin/google-chrome-stable")
+        );
+        assert_eq!(
+            parse_desktop_exec("[Desktop Entry]\nExec=\"/opt/My Browser/run\" %U\n").as_deref(),
+            Some("/opt/My Browser/run")
+        );
+        assert_eq!(parse_desktop_exec("[Desktop Entry]\nExec=env A=1\n"), None);
+        assert!(!plain_identifier("."));
+        assert!(!plain_identifier(".."));
+        assert!(!plain_identifier("a..b"));
+        assert!(!plain_identifier(".desktop"));
+        assert!(!plain_identifier(""));
         assert!(plain_identifier("WhaleHTM"));
         assert!(plain_identifier("brave-browser.desktop"));
         assert!(!plain_identifier(r"x\..\y"));
