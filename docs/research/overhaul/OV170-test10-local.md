@@ -15,7 +15,7 @@
 - `hive discord register`: 첫 실행은 600초 안에 새 메시지 반응이 없어 `hive.discord-register-timed-out`(유지관리자가 메시지를 늦게 확인). 두 번째 실행에서 유지관리자의 ✅로 `hive.discord-user-registered`, 사용자 ID 저장, Eileithyia 안내 표시
 - 결정 수신: 허용 사용자 목록을 뺀 scorecard로 루프 alpha·beta 시작. 두 `ask` 모두 저장한 사용자 ID 사용, 봇의 ✅·❌ 미리 부착. 유지관리자가 alpha에 ✅, beta에 ❌. `answer` 결과 alpha `approve`, beta `reject`, 각 결정 기록에 응답자 ID. 다시 `answer` → `hive.loop-decision-final`, Discord 호출 0건
 - 메시지 구분선: 유지관리자가 Discord 화면에서 모든 메시지 맨 앞 굵은 구분선 확인
-- `overnight = "deny"`: 프로젝트 `.hive/roster.toml`의 `[providers.codex]` 거부 뒤 `hive loop status`의 `overnight.codex`가 `deny`, Codex 작업 봉투 준비 없음, 실행 프로세스 0건
+- `autonomous_loop = "deny"`: 프로젝트 `.hive/roster.toml`의 `[providers.codex]` 거부 뒤 `hive loop status`의 `autonomous_loop.codex`가 `deny`, Codex 작업 봉투 준비 없음, 실행 프로세스 0건
 - 토큰: 결정 기록에 토큰 문자열 없음
 - 미확인: 실제 미응답 경로. `palette` 질문은 제한 시간 300초를 넘긴 뒤 확인했으나 그 사이 유지관리자가 2️⃣를 눌러 `cool`로 답이 됨. 미응답·일시 정지 경로는 가짜 Discord 시험으로만 확인
 
