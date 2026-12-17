@@ -2153,6 +2153,7 @@ fn enforce_captured(
                 "threshold_resume_current_conversation".to_owned(),
                 json!(resumed_threshold),
             );
+            insert_model_windows(data, observation.normalized.as_ref());
         }
         if let Some(data) = result
             .data
@@ -2875,7 +2876,22 @@ fn read_claude_capture_snapshot(
         source_confidence: "local".to_owned(),
         windows,
         recovery: None,
+        model_windows: Vec::new(),
     })
+}
+
+/// Show the reading's per-model limits (OV170-178) when the provider reported any. They are
+/// informational: no decision in this module reads them.
+fn insert_model_windows(
+    data: &mut serde_json::Map<String, serde_json::Value>,
+    snapshot: Option<&usage::NormalizedSnapshot>,
+) {
+    if let Some(models) = snapshot
+        .map(|snapshot| &snapshot.model_windows)
+        .filter(|models| !models.is_empty())
+    {
+        data.insert("model_windows".to_owned(), json!(models));
+    }
 }
 
 fn allowed_result(
@@ -7079,5 +7095,55 @@ mod tool_guard_capture_tests {
             panic!("an unselected Claude host must be refused");
         };
         assert_eq!(capture_failure::reason_code(&refused), "host-not-enabled");
+    }
+
+    // Plan test 76: the enforce answer shows per-model limits only when the reading has some.
+    #[test]
+    fn seventy_six_enforce_answer_shows_model_limits_only_when_reported() {
+        let window = usage::NormalizedWindow {
+            name: "weekly",
+            quota_pool: None,
+            window_minutes: Some(10_080),
+            remaining_percent: 24.5,
+            resets_at: 9_500,
+            recovery_signal: None,
+        };
+        let mut snapshot = usage::NormalizedSnapshot {
+            sensor_id: "codex-app-server".to_owned(),
+            sensor_version: "0.178.0".to_owned(),
+            provider: "codex".to_owned(),
+            account_digest: "digest".to_owned(),
+            measured_at: 1_000,
+            expires_at: 1_060,
+            source_confidence: "local".to_owned(),
+            windows: vec![window.clone()],
+            recovery: None,
+            model_windows: Vec::new(),
+        };
+        let mut data = serde_json::Map::new();
+        super::insert_model_windows(&mut data, None);
+        super::insert_model_windows(&mut data, Some(&snapshot));
+        assert!(data.is_empty());
+        snapshot.model_windows.push(usage::ModelWindow {
+            limit_id: "codex_bengalfox".to_owned(),
+            limit_name: Some("GPT-5.3-Codex-Spark".to_owned()),
+            model: Some("gpt-5.3-codex-spark".to_owned()),
+            windows: vec![window],
+            rate_limit_reached_type: None,
+            spend_control_reached: false,
+            unreadable: None,
+        });
+        super::insert_model_windows(&mut data, Some(&snapshot));
+        assert_eq!(
+            data["model_windows"],
+            json!([{
+                "limit_id": "codex_bengalfox",
+                "limit_name": "GPT-5.3-Codex-Spark",
+                "model": "gpt-5.3-codex-spark",
+                "windows": [{"name": "weekly", "quota_pool": null, "window_minutes": 10_080,
+                    "remaining_percent": 24.5, "resets_at": 9_500}],
+                "rate_limit_reached_type": null,
+            }])
+        );
     }
 }

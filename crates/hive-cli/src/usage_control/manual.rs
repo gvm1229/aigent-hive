@@ -142,6 +142,7 @@ fn read_stored_antigravity(
         source_confidence: "local".to_owned(),
         windows,
         recovery: None,
+        model_windows: Vec::new(),
     })
 }
 
@@ -352,6 +353,7 @@ mod tests {
                 recovery_signal: None,
             }],
             recovery: None,
+            model_windows: Vec::new(),
         }
     }
     #[test]
