@@ -64,7 +64,7 @@ Antigravity는 5시간·주간 구분 없이 사용량 묶음(provider pool)만 
 - 세션 해제 뒤: `hive usage session --action disable --confirm-session-disable` 뒤 같은 연결의 `enforce`: 측정이 없어도 `hive.usage-session-bypassed`(종료 코드 0), 새 차단 기록 없음. `status`와 자동 실행 직전 재확인도 같은 판단(같은 연결이 계속 해제 상태일 때만). 측정된 0%는 0% 보호의 별도 해제 전까지 차단
 - 표시 기준: `enforce`·`status`의 `threshold_remaining_percent`는 고른 한도 기준 중 가장 높은 값, `guarded_windows`에 한도별 기준
 - 실행 중 감시(Codex): 시작 전 검사와 같은 앱별 선택·한도별 기준 적용. 앱 항목이 없으면 단일 기준. `hive usage monitor status`와 `hive setup --scope user --show`의 `usage_windows`에 같은 선택 표시
-- Codex 30일 한도: codex-cli 0.167의 43,200분 단일 창은 주간 자리의 긴 한도로 해석. 그 밖의 알 수 없는 창 길이는 계속 차단
+- Codex 30일 한도: codex-cli 0.167의 43,200분 단일 창은 주간 자리의 긴 한도로 해석. 그 밖의 창 길이는 0.17.0부터 길이 미상 창으로 기록(아래 "Codex 길이 미상 한도")
 
 ## Quota Reset Guard
 
@@ -333,6 +333,20 @@ Claude apps gateway를 거쳐 쓰는 계정의 한도: "쓸 수 있는 돈의 �
 - 근거 원문: 공식 문서 [Status line](https://code.claude.com/docs/en/statusline)의 "Spend limit fields"(2026-12-17 열람). 모델 제공자 API 호출 0건
 - 미확인: 실제 gateway 계정의 상태 줄 입력(이 PC에 gateway 계정 없음, 공식 문서 예시 기반 고정 자료 시험만). 데스크톱 앱 Code 탭의 gateway는 `get_usage`가 `not_applicable`이라 여전히 측정 불가([OV170-179 기록](../research/overhaul/OV170-179.md))
 
+### Codex 길이 미상 한도(OV170-177)
+
+Codex는 한도 창의 길이(`windowDurationMins`)와 초기화 시각(`resetsAt`)을 비워 보낼 수 있음(스키마에서 둘 다 "숫자 또는 null"). 이전 동작: 300·10,080·43,200분이 아닌 길이는 창 형식 오류(`WrongWindows`)로 측정 없음과 같은 취급, 초기화 시각이 없으면 낡은 측정(`Stale`). 지금: 버리지 않고 기록.
+
+- 길이 미상 창: 길이가 null·없음·새 값(예: 1,440분)이면 창 하나로 기록. 이름은 `provider`, 한도 묶음은 자리마다 따로(`unknown-cadence-primary`·`unknown-cadence-secondary`), 창 길이는 비움. 5시간·주간 창과 다른 묶음이라 서로 충돌 0건
+- 그대로 쓰는 것: 남은 비율, 초기화 시각, 하한(고른 기준 중 가장 엄한 값), 공식 회복 신호(`ordinaryUsageAllowed`·`rateLimitReachedType`)
+- 빼는 것: 속도 계산. 창 길이를 모르면 "초기화까지 남은 시간의 비율" 계산 불가. 길이가 숫자여도 Hive가 모르는 길이면 같은 취급
+- 초기화 시각 미상: `resetsAt`이 null·없음이면 "초기화 시각 미상"으로 기록. 판정에는 지나지 않는 표시값(9999-12-31 UTC, `UNKNOWN_RESET_UNIX_SECONDS`) 사용, 낡은 측정 취급 없음. 그 값의 날짜 표시 금지: 자율 루프 하한 정지 알림은 날짜 대신 "사용량 초기화 시각 미상" 표시, 재개 목표 시각 없음
+- 초기화 시각 미상 창의 회복: 공식 신호로만 판단. 신호가 없는 옛 app-server에서 남은 비율이 오르면 회복이 아니라 측정 불명(`hive.usage-unknown`) 처리, 자동 실행만 차단. 감시기도 이 창의 초기화 시각으로 초기화 사건 짐작 금지
+- 계속 형식 오류인 것: 길이 0·음수·문자열, 같은 자리 두 번(예: 300분 두 개), 지난 초기화 시각(`Stale`)
+- 기존 300·10,080·43,200분 창은 결과 변화 없음
+- 근거 원문: 이 PC의 codex-cli 0.178.0에서 `codex app-server generate-json-schema --out <폴더>` 실행(2026-12-17)으로 만든 `v2/GetAccountRateLimitsResponse.json`의 `RateLimitWindow`(필수는 `usedPercent`뿐). 모델 제공자 API 호출 0건
+- 미확인: 실제 계정이 길이 null·새 길이·초기화 시각 null을 보내는 경우(실측 없음, 고정 자료 시험만). 실측은 OV170-185([OV170-177 기록](../research/overhaul/OV170-177.md))
+
 ### 데스크톱 앱의 에이전트 전달 측정(OV170-175)
 
 데스크톱 앱 Code 탭은 상태 줄을 돌리지 않아 Hive가 사용량을 직접 읽지 못함. 대신 앱이 에이전트에게 주는 도구 `get_usage`의 답을 에이전트가 그대로 Hive에 넘김. Hive는 그 값이 진짜인지 증명하지 못하므로 "더 조심하는 쪽으로만" 사용([설계 결정 35](../plans/orchestrator-skill-design.md#에이전트-전달-측정8차-ov170-175-결정-35)).
@@ -360,10 +374,12 @@ Claude apps gateway를 거쳐 쓰는 계정의 한도: "쓸 수 있는 돈의 �
 | Claude 터미널의 모델별 주간 한도 | 측정 불가 | 상태 줄 입력에 `five_hour`·`seven_day`·`spend_limit`만 있음. `claude --help`에 사용량 명령 없음 |
 | Claude API 키·Bedrock·Vertex | 측정 대상 없음 | 구독 한도가 없는 계정. `get_usage`도 `not_applicable` |
 | Claude gateway | 터미널은 지출 한도만 측정 가능(OV170-179), 데스크톱은 측정 불가 | 상태 줄 `rate_limits.spend_limit`(2.1.251 이상, 100 초과는 소진). 실제 계정 입력은 미확인. 데스크톱 `get_usage`는 gateway에서 `not_applicable` |
-| Claude Team·Enterprise | 미확인 | 상태 줄 문서의 `rate_limits` 대상은 Pro·Max·Ultra뿐. 실제 계정 확인 전(OV170-171) |
+| Claude Team·Enterprise | 미확인 | 도움말 문서상 Team과 좌석제 Enterprise는 5시간·주간 한도가 있고, 사용량 과금 Enterprise는 좌석별 한도가 없음. 상태 줄 문서의 `rate_limits` 대상은 Pro·Max·Ultra뿐. 계정이 없어 실제 답은 미확인([OV170-171 기록](../research/overhaul/OV170-171.md)) |
 | Codex API 키 로그인 | 측정 대상 없음 | 구독 한도가 없는 계정(`WrongProvider`) |
+| Codex 길이 미상 한도(길이·초기화 시각 null, 새 길이) | 측정 가능(OV170-177). 속도 계산만 불가 | 남은 비율·하한·공식 회복 신호 사용. 실제 계정 응답은 미확인(OV170-185) |
 | Codex gateway 계정(`individualLimit`) | 측정 가능(OV170-176). 상한이 `unlimited`이고 다른 창이 없으면 측정 대상 없음 | `individualLimit`의 남은 비율·초기화 시각, 정지 신호 `spendControlReached`. 실제 계정 응답은 미확인(OV170-185) |
-| Antigravity `agy usage --json`, Antigravity IDE | 미확인 | 이 PC의 `agy` 1.5.21은 `usage` 명령이 없음. 1.5.22 이상 실측 필요(OV170-181) |
+| Antigravity `agy usage --json` | 0.17.0 미사용 | 1.5.32에서 1회 실측(2026-12-17): 대화 없이 4개 묶음의 남은 비율·초기화 시각을 줌. 출력에 계정·대화 값이 없어 측정 원천으로 넣지 않음([OV170-181](../research/overhaul/OV170-181.md)) |
+| Antigravity IDE | 미확인 | 사람이 여는 IDE 대화에서 확인 예정(OV170-186) |
 | 한 세션 안 하위 에이전트 각각의 문맥 사용량 | 미확인 | 공식 필드를 찾지 못함 |
 
 확인한 경로(2026-12-16, Windows 11 PC):
@@ -371,7 +387,7 @@ Claude apps gateway를 거쳐 쓰는 계정의 한도: "쓸 수 있는 돈의 �
 | 곳 | 방법 | 결과 |
 | --- | --- | --- |
 | 호스트 도구 | Claude Code 데스크톱 앱 세션에서 지연 로드 도구 조회(ToolSearch) | `mcp__ccd_session_mgmt__get_usage` 있음. 설명에 5시간·주간·모델별 주간 한도, `not_applicable`(API 키·Bedrock·Vertex·gateway), `unavailable` 구분 |
-| CLI | `claude --help`(2.1.337), `agy --help`(1.5.21) | 둘 다 사용량 명령 없음 |
+| CLI | `claude --help`(2.1.337), `agy --help`(1.5.21) | 둘 다 사용량 명령 없음. `agy`는 1.5.22부터 `agy usage` 있음(2026-12-17, 1.5.32에서 확인) |
 | CLI 형식 | Codex 0.178.0 스키마는 위 openai/codex 저장소의 생성 스키마로 확인, 지출 한도는 `codex app-server generate-json-schema`(codex-cli 0.178.0, 2026-12-16)로 확인 | `SpendControlLimitSnapshot`(`limit`·`used`·`remainingPercent`·`resetsAt`·`unit`), `spendControlReached` |
 | 상태 줄 입력 | 공식 문서 [Status line](https://code.claude.com/docs/en/statusline) | `rate_limits`는 Pro·Max·Ultra 또는 gateway에서만, 모델별 필드 없음, `spend_limit`은 100 초과 가능 |
 

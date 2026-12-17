@@ -1,4 +1,4 @@
-//! Overnight loop contracts: inputs, iteration state, stop conditions and recovery (0.17.0).
+//! Autonomous-loop contracts: inputs, iteration state, stop conditions and recovery (0.17.0).
 //!
 //! Hive owns only the goal, scorecard, budget and deterministic state. Every model call and
 //! worker process belongs to the host: Claude continues inside the interactive host with its
@@ -12,8 +12,8 @@ use crate::sha256_digest;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Current overnight-loop document schema version.
-pub const OVERNIGHT_SCHEMA_VERSION: u32 = 1;
+/// Current autonomous-loop document schema version.
+pub const LOOP_SCHEMA_VERSION: u32 = 1;
 /// Largest number of iterations one loop may run.
 pub const MAX_ITERATIONS: u32 = 200;
 /// Longest wall-clock budget: one day.
@@ -105,7 +105,7 @@ pub struct DecisionPoint {
     pub options: Vec<String>,
 }
 
-/// Complete, validated input for one overnight loop.
+/// Complete, validated input for one autonomous loop.
 #[derive(Debug, Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LoopInput {
@@ -116,7 +116,7 @@ pub struct LoopInput {
     pub decision_points: Vec<DecisionPoint>,
     /// Where decision requests go (OV170-005). Absent means no Discord decision requests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub decision_channel: Option<crate::overnight_decision::DecisionChannel>,
+    pub decision_channel: Option<crate::loop_decision::DecisionChannel>,
 }
 
 fn valid_slug(value: &str) -> bool {
@@ -158,9 +158,9 @@ impl LoopInput {
     ///
     /// Returns a human-readable reason for the first invalid field.
     pub fn validate(&self) -> Result<(), String> {
-        if self.schema_version != OVERNIGHT_SCHEMA_VERSION {
+        if self.schema_version != LOOP_SCHEMA_VERSION {
             return Err(format!(
-                "loop input schema_version must be {OVERNIGHT_SCHEMA_VERSION}"
+                "loop input schema_version must be {LOOP_SCHEMA_VERSION}"
             ));
         }
         let goal = &self.goal;
@@ -246,7 +246,7 @@ impl LoopInput {
                     point.id
                 ));
             }
-            crate::overnight_decision::validate_point_options(&point.options)
+            crate::loop_decision::validate_point_options(&point.options)
                 .map_err(|error| format!("decision point {}: {error}", point.id))?;
         }
         if let Some(channel) = &self.decision_channel {
@@ -466,13 +466,16 @@ pub fn usage_blocked_hosts(readings: &[UsageReading], floor: u8) -> Vec<String> 
         .collect()
 }
 
-/// The pause's target: the latest reset among limits at or under `floor`.
+/// The pause's target: the latest reset among limits at or under `floor`. `None` when one of
+/// those limits has no reported reset time (OV170-177): no target is invented for it.
 #[must_use]
 pub fn usage_resume_not_before(readings: &[UsageReading], floor: u8) -> Option<u64> {
     readings
         .iter()
         .filter(|reading| reading.remaining_percent <= f64::from(floor))
-        .filter_map(|reading| reading.resets_at)
+        .map(|reading| reading.resets_at)
+        .collect::<Option<Vec<_>>>()?
+        .into_iter()
         .max()
 }
 
@@ -629,7 +632,7 @@ impl LoopRun {
             return Err("loop id must be a lowercase slug".into());
         }
         Ok(Self {
-            schema_version: OVERNIGHT_SCHEMA_VERSION,
+            schema_version: LOOP_SCHEMA_VERSION,
             loop_id: loop_id.to_owned(),
             input_digest: input.digest()?,
             branch: loop_branch(loop_id),
@@ -933,9 +936,9 @@ pub fn stop_condition(
 }
 
 /// Receipt kind a worker host returns for one iteration.
-pub const WORKER_RECEIPT: &str = "overnight-worker";
+pub const WORKER_RECEIPT: &str = "autonomous-loop-worker";
 /// Receipt kind a host returns after cancelling in-flight work.
-pub const CANCEL_RECEIPT: &str = "overnight-cancel";
+pub const CANCEL_RECEIPT: &str = "autonomous-loop-cancel";
 
 impl Provider {
     /// Host name as written in receipts.
@@ -1260,7 +1263,7 @@ mod terms_tests {
     use super::Provider;
 
     #[test]
-    fn overnight_provider_refuses_gemini_and_antigravity() {
+    fn loop_provider_refuses_gemini_and_antigravity() {
         for name in ["gemini", "antigravity"] {
             assert!(serde_json::from_str::<Provider>(&format!("\"{name}\"")).is_err());
         }
@@ -1880,6 +1883,13 @@ mod tests {
         // Only the limit at or under the floor sets the target.
         let target = usage_resume_not_before(&blocked, 15).unwrap();
         assert_eq!(target, 1_000);
+        // A floored limit without a reset time leaves the target unknown (OV170-177).
+        let mut untimed = blocked.clone();
+        untimed[0].resets_at = None;
+        assert_eq!(usage_resume_not_before(&untimed, 15), None);
+        untimed[1].resets_at = None;
+        untimed[0].resets_at = Some(1_000);
+        assert_eq!(usage_resume_not_before(&untimed, 15), Some(1_000));
         run.usage_pause.as_mut().unwrap().resume_not_before = Some(target);
         assert!(matches!(
             usage_resume(&run, &input, &[], 500),

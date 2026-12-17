@@ -208,11 +208,10 @@ fn validate_project_providers(list: &[String]) -> Result<(), String> {
 /// The user roster, relative to the user root.
 const USER_ROSTER: &str = ".hive/roster.toml";
 
-/// Rename the old `[gods]` table of the user roster to `[sub_functions]` (OV170-072) and the
-/// old provider key `overnight` to `autonomous_loop` (OV170-112) during `hive update`. A
-/// verified copy goes to `~/hive-backups/` first. Returns one `data.renamed_settings` entry per
+/// Rename the old `[gods]` table of the user roster to `[sub_functions]` (OV170-072) during
+/// `hive update`. A verified copy goes to `~/hive-backups/` first. Returns one `data.renamed_settings` entry per
 /// old name, empty when there is nothing to rename. A roster Hive cannot rename safely is left
-/// as it was and reported with the reason; the old names still read.
+/// as it was and reported with the reason for a rename by hand.
 pub(crate) fn rename_user_roster(user_root: &Path) -> Result<Vec<Value>, String> {
     let cap = crate::user_install::open_user_root_for_setup(user_root)?;
     let Some(bytes) =
@@ -301,21 +300,6 @@ mod tests {
             std::fs::read_to_string(root.join(USER_ROSTER)).unwrap(),
             unsafe_form
         );
-
-        // OV170-112: the old provider key is renamed with the table, one entry each.
-        let both = "[gods]\nhades = 'hive-independent-judge'\n\n[providers.codex]\n# kept\novernight = \"deny\"\n";
-        std::fs::write(root.join(USER_ROSTER), both).unwrap();
-        let entries = rename_user_roster(&root).unwrap();
-        assert_eq!(entries.len(), 2);
-        assert_eq!(entries[1]["from"], "overnight");
-        assert_eq!(entries[1]["to"], "autonomous_loop");
-        assert_eq!(
-            std::fs::read_to_string(root.join(USER_ROSTER)).unwrap(),
-            "[sub_functions]\nhades = 'hive-independent-judge'\n\n[providers.codex]\n# kept\nautonomous_loop = \"deny\"\n"
-        );
-        assert!(!Roster::load(&root, &root)
-            .unwrap()
-            .overnight_allowed("codex"));
     }
 
     fn route_setup(providers: &str) -> tempfile::TempDir {
@@ -351,8 +335,23 @@ mod tests {
         execute(&args).unwrap()
     }
 
+    /// The shipped Codex worker model and effort, so the report follows the role table.
+    fn codex_worker() -> (String, String) {
+        let table: toml::Value = toml::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../harness/roles/defaults.toml"
+        )))
+        .unwrap();
+        let worker = &table["providers"]["codex"]["roles"]["worker"];
+        (
+            worker["model"].as_str().unwrap().to_owned(),
+            worker["effort"].as_str().unwrap().to_owned(),
+        )
+    }
+
     fn codex_report(root: &Path, login: &str) -> std::path::PathBuf {
         let path = root.join("capabilities.json");
+        let (model, effort) = codex_worker();
         std::fs::write(
             &path,
             serde_json::to_vec(&json!({
@@ -360,7 +359,7 @@ mod tests {
                 "version_output": "codex-cli 0.167.2",
                 "help_output": "--model -o --output-last-message --sandbox --skip-git-repo-check --ephemeral -C --cd",
                 "login_status_output": login,
-                "models": {"gpt-6.2-sol": ["medium"]},
+                "models": {model: [effort]},
                 "project_hook_events": ["Stop", "UserPromptSubmit"]
             }))
             .unwrap(),

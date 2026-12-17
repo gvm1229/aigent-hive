@@ -1,4 +1,4 @@
-//! `hive loop ask|answer`: overnight decision requests on Discord, answered only by a reaction on
+//! `hive loop ask|answer`: autonomous-loop decision requests on Discord, answered only by a reaction on
 //! the request's own message (OV170-005).
 //!
 //! `ask` posts one message per decision, adds one reaction per option and records the message
@@ -19,8 +19,8 @@
 use super::{json_bytes, load, loop_path, now, option, report, write, MAX_FILE_BYTES};
 use crate::discord::bot::{BotError, DiscordBot, RestBot};
 use crate::run::{FileSnapshot, PinnedTarget};
-use hive_core::overnight::{DecisionPoint, LoopInput, LoopRun, LoopStatus, StopReason};
-use hive_core::overnight_decision::{
+use hive_core::autonomous_loop::{DecisionPoint, LoopInput, LoopRun, LoopStatus, StopReason};
+use hive_core::loop_decision::{
     evaluate, final_content, reaction_options, request_content, resolve_no_reply, settle,
     DecisionChannel, DecisionRecord, PollOutcome, RequestState, SessionAnswer, TimeoutAction,
     DECISION_RECORD_SCHEMA_VERSION, DISCORD_BOT_TOKEN_ENV,
@@ -162,13 +162,13 @@ fn bot_message(error: BotError) -> String {
 }
 
 fn result(code: &str, message: &str, data: &Value) -> Value {
-    json!({"schema_version":1,"action":"OvernightLoop","status":"success","exit_code":0,
+    json!({"schema_version":1,"action":"AutonomousLoop","status":"success","exit_code":0,
         "code":code,"message":message,"data":data})
 }
 
 /// A refusal that changed nothing (exit code 3).
 fn refused(code: &str, message: &str, data: &Value) -> Value {
-    json!({"schema_version":1,"action":"OvernightLoop","status":"blocked","exit_code":3,
+    json!({"schema_version":1,"action":"AutonomousLoop","status":"blocked","exit_code":3,
         "code":code,"message":message,"data":data})
 }
 
@@ -233,7 +233,7 @@ pub(super) fn ask_with<B: DiscordBot>(
     let mut saved = || cached.get_or_insert_with(|| saved_routes(options)).clone();
     let Some(channel_id) = request_channel(&context.channel, &mut saved) else {
         return Ok(
-            json!({"schema_version":1,"action":"OvernightLoop","status":"not-configured",
+            json!({"schema_version":1,"action":"AutonomousLoop","status":"not-configured",
             "exit_code":0,"code":"hive.loop-decision-channel-not-configured",
             "message":"no Discord channel for this decision: the scorecard sets no decision_channel.channel_id and no Discord channel is saved for decisions; Discord was not called",
             "data":{"outcome":"channel-not-configured","discord_calls":0,
@@ -243,7 +243,7 @@ pub(super) fn ask_with<B: DiscordBot>(
     let allowed_user_ids = request_users(&context.channel, &mut saved);
     if allowed_user_ids.is_empty() {
         return Ok(
-            json!({"schema_version":1,"action":"OvernightLoop","status":"not-configured",
+            json!({"schema_version":1,"action":"AutonomousLoop","status":"not-configured",
             "exit_code":0,"code":"hive.loop-decision-users-not-configured",
             "message":"no one may answer this decision: the scorecard lists no decision_channel.allowed_user_ids and no Discord user is saved; register yourself with hive discord register; Discord was not called",
             "data":{"outcome":"users-not-configured","discord_calls":0,
@@ -393,7 +393,7 @@ pub(super) fn answer_with<B: DiscordBot>(
         // Without Discord the no-reply path still applies once the deadline passes.
         Err(_) if now >= record.deadline => PollOutcome::TimedOut,
         Err(error) => {
-            return Ok(json!({"schema_version":1,"action":"OvernightLoop",
+            return Ok(json!({"schema_version":1,"action":"AutonomousLoop",
                 "status":"verification-failed","exit_code":5,
                 "code":"hive.loop-decision-unreachable","message":bot_message(*error),
                 "data":with_mode(json!({"decision":record,"discord_calls":calls,
