@@ -1,0 +1,705 @@
+//! `hive session slot` (OV170-157): the design's reservation-table and recovery rows 1–4,
+//! concurrent takeovers, the three-slot total across worktrees and the automatic check.
+
+use super::*;
+use crate::usage_control::{write_test_capture, TEST_SESSION};
+use std::fs;
+use std::sync::{Arc, Barrier};
+
+const HEALTHY: &[(&str, u32, f64, u64)] =
+    &[("session", 300, 80.0, 60), ("weekly", 10_080, 80.0, 120)];
+/// The test clock starts at the real time, so folder ages read from the file system agree.
+static START: std::sync::LazyLock<u64> = std::sync::LazyLock::new(super::now);
+const OTHER: &str = "other-orchestrator";
+
+struct Repo {
+    _root: tempfile::TempDir,
+    main: PathBuf,
+    worktree: PathBuf,
+    home: PathBuf,
+}
+
+fn hive_project(dir: &Path) {
+    fs::create_dir_all(dir.join(".hive/config")).unwrap();
+    fs::write(
+        dir.join(".hive/config/harness.toml"),
+        crate::usage_control::test_installed_config("claude", true, false),
+    )
+    .unwrap();
+    write_test_capture(dir, HEALTHY);
+}
+
+/// A main checkout with a `.git` folder and one linked worktree, both Hive projects.
+fn repo() -> Repo {
+    let root = tempfile::tempdir().unwrap();
+    let main = root.path().join("main");
+    let worktree = root.path().join("wt-1");
+    let home = root.path().join("home");
+    fs::create_dir_all(main.join(".git/refs/heads")).unwrap();
+    fs::create_dir_all(main.join(".git/worktrees/wt-1")).unwrap();
+    fs::write(main.join(".git/worktrees/wt-1/commondir"), "../..\n").unwrap();
+    fs::create_dir_all(&worktree).unwrap();
+    fs::write(
+        worktree.join(".git"),
+        format!("gitdir: {}\n", main.join(".git/worktrees/wt-1").display()),
+    )
+    .unwrap();
+    hive_project(&main);
+    hive_project(&worktree);
+    fs::create_dir_all(home.join(".hive/config")).unwrap();
+    fs::write(
+        home.join(".hive/config/user-setup.yml"),
+        "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\nprofile:\n  id: web-developer\npersona:\n  id: balanced\nselected_hosts:\n  - claude\nskills:\n  mode: individual\n  selected:\n    - user-setup\nusage_guard:\n  enabled: true\n  mode: auto\n  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n",
+    )
+    .unwrap();
+    Repo {
+        _root: root,
+        main,
+        worktree,
+        home,
+    }
+}
+
+fn run_at(action: &str, target: &Path, extra: &[&str], now: u64) -> Value {
+    let action = parse_action(Some(action)).unwrap();
+    let mut arguments = vec!["--target".to_owned(), target.to_str().unwrap().to_owned()];
+    arguments.extend(extra.iter().map(|argument| (*argument).to_owned()));
+    let parsed = parse(action, &arguments).unwrap();
+    serde_json::to_value(execute(action, &parsed, now).unwrap()).unwrap()
+}
+
+fn pid() -> String {
+    std::process::id().to_string()
+}
+
+impl Repo {
+    fn takeover(&self, session: &str, seen: u32, ended: bool) -> Value {
+        let pid = pid();
+        let seen = seen.to_string();
+        let mut extra = vec![
+            "--host",
+            "claude",
+            "--session-id",
+            session,
+            "--process-id",
+            &pid,
+            "--generation",
+            &seen,
+        ];
+        if ended {
+            extra.push("--previous-owner-ended");
+        }
+        run_at("takeover", &self.main, &extra, *START)
+    }
+
+    fn claim_from(&self, target: &Path, generation: u32, task: &str, more: &[&str]) -> Value {
+        let generation = generation.to_string();
+        let home = self.home.to_str().unwrap().to_owned();
+        let mut extra = vec![
+            "--host",
+            "claude",
+            "--session-id",
+            TEST_SESSION,
+            "--process-id",
+            "1",
+            "--user-root",
+            &home,
+            "--generation",
+            &generation,
+            "--task",
+            task,
+        ];
+        extra.extend_from_slice(more);
+        run_at("claim", target, &extra, *START)
+    }
+
+    fn claim(&self, generation: u32, task: &str) -> Value {
+        self.claim_from(&self.main, generation, task, &[])
+    }
+
+    fn with_ticket(&self, action: &str, ticket: &Value, more: &[&str]) -> Value {
+        let mut extra = vec!["--ticket", ticket.as_str().unwrap()];
+        extra.extend_from_slice(more);
+        run_at(action, &self.main, &extra, *START)
+    }
+
+    fn record(&self) -> PathBuf {
+        self.main.join(SLOT_LEDGER_DIRECTORY)
+    }
+
+    fn slot_count(&self) -> usize {
+        fs::read_dir(self.record().join(SLOTS)).map_or(0, Iterator::count)
+    }
+
+    fn permits(target: &Path) -> usize {
+        fs::read_dir(target.join(".hive/runtime/usage-permits")).map_or(0, Iterator::count)
+    }
+}
+
+fn code(value: &Value) -> &str {
+    value["code"].as_str().unwrap()
+}
+
+#[test]
+fn the_first_takeover_starts_generation_one_and_a_second_orchestrator_works_alone() {
+    let repo = repo();
+    let first = repo.takeover(TEST_SESSION, 0, false);
+    assert_eq!(code(&first), "hive.slot-generation-taken", "{first}");
+    assert_eq!(first["data"]["generation"], 1);
+    assert_eq!(first["data"]["reason"], "first-start");
+    // A second session sees a live owner: no new generation, no worker.
+    let second = repo.takeover(OTHER, 1, false);
+    assert_eq!(code(&second), "hive.slot-generation-owned", "{second}");
+    assert!(second["next_action"]
+        .as_str()
+        .unwrap()
+        .contains("single agent"));
+    let pid = pid();
+    let claim = run_at(
+        "claim",
+        &repo.main,
+        &[
+            "--host",
+            "claude",
+            "--session-id",
+            OTHER,
+            "--process-id",
+            &pid,
+            "--generation",
+            "1",
+            "--task",
+            "t-1",
+        ],
+        *START,
+    );
+    assert_eq!(code(&claim), "hive.slot-not-owner", "{claim}");
+    assert_eq!(repo.slot_count(), 0);
+    // Once the host session list shows the owner ended, the takeover goes ahead.
+    let taken = repo.takeover(OTHER, 1, true);
+    assert_eq!(code(&taken), "hive.slot-generation-taken", "{taken}");
+    assert_eq!(taken["data"]["generation"], 2);
+    assert_eq!(taken["data"]["reason"], "owner-ended-confirmed");
+    // A takeover that names an older generation lost the race.
+    let late = repo.takeover(TEST_SESSION, 1, true);
+    assert_eq!(code(&late), "hive.slot-generation-changed", "{late}");
+}
+
+/// Design test "동시에 넘겨받기 2건": of two takeovers at once exactly one gets the generation.
+#[test]
+fn of_two_takeovers_at_once_exactly_one_succeeds() {
+    for seen in [0u32, 1, 2] {
+        let repo = repo();
+        for generation in 0..seen {
+            let step = repo.takeover(TEST_SESSION, generation, true);
+            assert_eq!(code(&step), "hive.slot-generation-taken", "{step}");
+        }
+        let barrier = Arc::new(Barrier::new(2));
+        let main = Arc::new(repo.main.clone());
+        let threads: Vec<_> = ["racer-a", "racer-b"]
+            .into_iter()
+            .map(|session| {
+                let barrier = Arc::clone(&barrier);
+                let main = Arc::clone(&main);
+                std::thread::spawn(move || {
+                    let pid = pid();
+                    let seen = seen.to_string();
+                    barrier.wait();
+                    run_at(
+                        "takeover",
+                        &main,
+                        &[
+                            "--host",
+                            "claude",
+                            "--session-id",
+                            session,
+                            "--process-id",
+                            &pid,
+                            "--generation",
+                            &seen,
+                            "--previous-owner-ended",
+                        ],
+                        *START,
+                    )
+                })
+            })
+            .collect();
+        let results: Vec<Value> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+        let won = results
+            .iter()
+            .filter(|result| code(result) == "hive.slot-generation-taken")
+            .count();
+        assert_eq!(won, 1, "{results:?}");
+        assert!(results
+            .iter()
+            .any(|result| code(result) == "hive.slot-generation-changed"));
+        let folders = fs::read_dir(repo.record().join(GENERATIONS))
+            .unwrap()
+            .count();
+        assert_eq!(folders, seen as usize + 1);
+    }
+}
+
+/// Design: "worktree가 여러 개여도 자리 합계 3 이하". Claims from the main checkout and a
+/// linked worktree share one record in the main checkout.
+#[test]
+fn slots_total_three_across_worktrees() {
+    let repo = repo();
+    repo.takeover(TEST_SESSION, 0, false);
+    for (target, task) in [
+        (&repo.main, "t-1"),
+        (&repo.worktree, "t-2"),
+        (&repo.main, "t-3"),
+    ] {
+        let claimed = repo.claim_from(target, 1, task, &[]);
+        assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+    }
+    let fourth = repo.claim_from(&repo.worktree, 1, "t-4", &[]);
+    assert_eq!(code(&fourth), "hive.slot-full", "{fourth}");
+    assert_eq!(
+        Repo::permits(&repo.worktree),
+        1,
+        "a full record spends no permit"
+    );
+    assert_eq!(repo.slot_count(), 3);
+    assert!(!repo.worktree.join(SLOT_LEDGER_DIRECTORY).exists());
+    let roundabout = resolve_checkout(&repo.worktree.join("sub/..")).unwrap();
+    assert_eq!(roundabout.main, normalize(&repo.main));
+    let status = run_at("status", &repo.worktree, &[], *START);
+    assert_eq!(status["data"]["occupied"], 3);
+    assert_eq!(status["data"]["capacity"], 3);
+    assert_eq!(status["data"]["shared_from_main_checkout"], true);
+
+    // A folder without Git has one writing worker.
+    let plain = tempfile::tempdir().unwrap();
+    hive_project(plain.path());
+    let pid = pid();
+    let home = repo.home.to_str().unwrap();
+    let take = |seen: &str| {
+        run_at(
+            "takeover",
+            plain.path(),
+            &[
+                "--host",
+                "claude",
+                "--session-id",
+                TEST_SESSION,
+                "--process-id",
+                &pid,
+                "--generation",
+                seen,
+            ],
+            *START,
+        )
+    };
+    assert_eq!(code(&take("0")), "hive.slot-generation-taken");
+    let claim = |task: &str| {
+        run_at(
+            "claim",
+            plain.path(),
+            &[
+                "--host",
+                "claude",
+                "--session-id",
+                TEST_SESSION,
+                "--process-id",
+                "1",
+                "--user-root",
+                home,
+                "--generation",
+                "1",
+                "--task",
+                task,
+            ],
+            *START,
+        )
+    };
+    assert_eq!(code(&claim("p-1")), "hive.slot-claimed");
+    let second = claim("p-2");
+    assert_eq!(code(&second), "hive.slot-full", "{second}");
+}
+
+/// Reservation row 1: after a takeover the old ticket's `confirm-launch`, `update` and
+/// `release` are all refused and the new owner's reservation is unchanged.
+#[test]
+fn row_one_stale_tickets_change_nothing_after_a_takeover() {
+    let repo = repo();
+    repo.takeover(TEST_SESSION, 0, false);
+    let claimed = repo.claim(1, "t-1");
+    let old = &claimed["data"]["ticket"];
+    let taken = repo.takeover(OTHER, 1, true);
+    assert_eq!(taken["data"]["tickets"].as_array().unwrap().len(), 1);
+    let task_file = repo.record().join("slots/slot-1/task.json");
+    let before = fs::read(&task_file).unwrap();
+    for (action, more) in [
+        ("confirm-launch", vec!["--worker", "w-1"]),
+        ("update", vec!["--state", "uncertain"]),
+        ("release", vec!["--outcome", "cancelled"]),
+    ] {
+        let answer = repo.with_ticket(action, old, &more);
+        assert_eq!(code(&answer), "hive.slot-ticket-stale", "{action} {answer}");
+        assert_eq!(answer["exit_code"], 3);
+        assert_eq!(fs::read(&task_file).unwrap(), before, "{action}");
+    }
+    // The carried-over ticket works for the new owner.
+    let new = &taken["data"]["tickets"][0]["ticket"];
+    let confirmed = repo.with_ticket("confirm-launch", new, &["--worker", "w-1"]);
+    assert_eq!(
+        code(&confirmed),
+        "hive.slot-launch-confirmed",
+        "{confirmed}"
+    );
+    let task: SlotTask = serde_json::from_slice(&fs::read(&task_file).unwrap()).unwrap();
+    assert_eq!(task.generation, 2);
+    assert_eq!(task.transferred_from_generation, Some(1));
+    // The stale orchestrator reserves nothing more.
+    let stale = repo.claim(1, "t-2");
+    assert_eq!(code(&stale), "hive.slot-generation-stale", "{stale}");
+    assert_eq!(repo.slot_count(), 1);
+}
+
+/// Reservation row 2: a worker started by an orchestrator that lost its generation stops at
+/// `verify` without editing.
+#[test]
+fn row_two_a_worker_of_a_stale_orchestrator_stops_at_verify() {
+    let repo = repo();
+    repo.takeover(TEST_SESSION, 0, false);
+    let claimed = repo.claim(1, "t-1");
+    let ticket = &claimed["data"]["ticket"];
+    let current = repo.with_ticket("verify", ticket, &[]);
+    assert_eq!(code(&current), "hive.slot-ticket-current", "{current}");
+    repo.takeover(OTHER, 1, true);
+    let stale = repo.with_ticket("verify", ticket, &[]);
+    assert_eq!(code(&stale), "hive.slot-ticket-stale", "{stale}");
+    assert_eq!(stale["exit_code"], 3);
+    assert!(stale["next_action"]
+        .as_str()
+        .unwrap()
+        .contains("stop without editing"));
+    let invalid = repo.with_ticket("verify", &json!("not-a-ticket"), &[]);
+    assert_eq!(code(&invalid), "hive.slot-ticket-invalid");
+}
+
+/// Reservation row 3, the recovery table: an abandoned initialization, a slot folder without
+/// `task.json` and a reservation stuck in `launching`; only a reservation without traces
+/// becomes `never-started`.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn row_three_recovery_follows_the_table() {
+    let repo = repo();
+    repo.takeover(TEST_SESSION, 0, false);
+    // Recovery row 1: generation 2's folder exists without its owner record.
+    fs::create_dir(repo.record().join("generations/gen-0002")).unwrap();
+    let young = repo.takeover(TEST_SESSION, 2, false);
+    assert_eq!(code(&young), "hive.slot-generation-initializing", "{young}");
+    let pid = pid();
+    let abandoned = run_at(
+        "takeover",
+        &repo.main,
+        &[
+            "--host",
+            "claude",
+            "--session-id",
+            TEST_SESSION,
+            "--process-id",
+            &pid,
+            "--generation",
+            "2",
+        ],
+        *START + 700,
+    );
+    assert_eq!(
+        code(&abandoned),
+        "hive.slot-generation-taken",
+        "{abandoned}"
+    );
+    assert_eq!(abandoned["data"]["generation"], 3);
+    assert_eq!(abandoned["data"]["abandoned_generations"], json!([2]));
+    assert_eq!(
+        abandoned["data"]["reason"],
+        "after-abandoned-initialization"
+    );
+
+    // Recovery row 2: a slot folder without `task.json`.
+    fs::create_dir_all(repo.record().join("slots/slot-2")).unwrap();
+    let release_orphan = |now: u64| {
+        run_at(
+            "release",
+            &repo.main,
+            &[
+                "--host",
+                "claude",
+                "--session-id",
+                TEST_SESSION,
+                "--generation",
+                "3",
+                "--slot",
+                "2",
+            ],
+            now,
+        )
+    };
+    let status = run_at("status", &repo.main, &[], *START);
+    assert_eq!(
+        status["data"]["slots"][0]["recovery"],
+        "folder-initializing"
+    );
+    assert_eq!(code(&release_orphan(*START)), "hive.slot-not-orphan");
+    let released = release_orphan(*START + 700);
+    assert_eq!(code(&released), "hive.slot-released", "{released}");
+    assert_eq!(repo.slot_count(), 0);
+    let done = fs::read_dir(repo.record().join(DONE)).unwrap().count();
+    assert_eq!(done, 1, "the orphan is recorded as never-started");
+
+    // Recovery row 3: `launching` without `confirm-launch`.
+    let worktree = repo.main.parent().unwrap().join("wt-task");
+    fs::create_dir_all(&worktree).unwrap();
+    let claimed = repo.claim_from(
+        &repo.main,
+        3,
+        "t-launch",
+        &[
+            "--branch",
+            "feature/t-launch",
+            "--worktree",
+            worktree.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+    let ticket = &claimed["data"]["ticket"];
+    let status = run_at("status", &repo.main, &[], *START + 700);
+    assert_eq!(status["data"]["slots"][0]["recovery"], "launch-unconfirmed");
+    // A worktree is a trace: never-started is refused, the slot stays held.
+    let traced = repo.with_ticket("release", ticket, &["--outcome", "never-started"]);
+    assert_eq!(code(&traced), "hive.slot-traces-found", "{traced}");
+    fs::remove_dir(&worktree).unwrap();
+    // So is a branch.
+    let branch = repo.main.join(".git/refs/heads/feature/t-launch");
+    fs::create_dir_all(branch.parent().unwrap()).unwrap();
+    fs::write(&branch, "0123456789abcdef0123456789abcdef01234567\n").unwrap();
+    let traced = repo.with_ticket("release", ticket, &["--outcome", "never-started"]);
+    assert_eq!(code(&traced), "hive.slot-traces-found", "{traced}");
+    let uncertain = repo.with_ticket("update", ticket, &["--state", "uncertain"]);
+    assert_eq!(code(&uncertain), "hive.slot-updated", "{uncertain}");
+    fs::remove_file(&branch).unwrap();
+    fs::write(
+        repo.main.join(".git/packed-refs"),
+        "# pack-refs with: peeled\n0123456789abcdef0123456789abcdef01234567 refs/heads/feature/t-launch\n",
+    )
+    .unwrap();
+    let traced = repo.with_ticket("release", ticket, &["--outcome", "never-started"]);
+    assert_eq!(code(&traced), "hive.slot-traces-found", "packed ref");
+    fs::remove_file(repo.main.join(".git/packed-refs")).unwrap();
+    // No trace left: never-started.
+    let released = repo.with_ticket("release", ticket, &["--outcome", "never-started"]);
+    assert_eq!(code(&released), "hive.slot-released", "{released}");
+
+    // A reservation with a confirmed worker did start.
+    let claimed = repo.claim(3, "t-started");
+    let ticket = &claimed["data"]["ticket"];
+    repo.with_ticket("confirm-launch", ticket, &["--worker", "w-9"]);
+    let refused = repo.with_ticket("release", ticket, &["--outcome", "never-started"]);
+    assert_eq!(code(&refused), "hive.slot-traces-found", "{refused}");
+    assert_eq!(repo.slot_count(), 1);
+}
+
+/// Reservation row 4: after more than one hundred finished tasks the oldest shrink to index
+/// lines, and a late notice for one of them starts nothing.
+#[test]
+fn row_four_a_late_notice_for_a_trimmed_task_starts_nothing() {
+    let repo = repo();
+    repo.takeover(TEST_SESSION, 0, false);
+    for index in 0..102 {
+        // A measurement is fresh for 120 seconds; a loaded test machine may need longer.
+        write_test_capture(&repo.main, HEALTHY);
+        let task = format!("task-{index:03}");
+        let claimed = repo.claim(1, &task);
+        assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+        let ticket = &claimed["data"]["ticket"];
+        repo.with_ticket("confirm-launch", ticket, &["--worker", "w"]);
+        repo.with_ticket("update", ticket, &["--state", "cleanup"]);
+        let released = run_at(
+            "release",
+            &repo.main,
+            &["--ticket", ticket.as_str().unwrap(), "--outcome", "done"],
+            *START + index,
+        );
+        assert_eq!(code(&released), "hive.slot-released", "{released}");
+    }
+    let done = repo.record().join(DONE);
+    let full = fs::read_dir(&done)
+        .unwrap()
+        .filter(|entry| {
+            Path::new(&entry.as_ref().unwrap().file_name())
+                .extension()
+                .is_some_and(|extension| extension == "json")
+        })
+        .count();
+    assert_eq!(full, 100);
+    let index = fs::read_to_string(done.join(INDEX_FILE)).unwrap();
+    assert_eq!(index.lines().count(), 2);
+    assert!(index.contains("\"task-000\""));
+    let late = run_at("status", &repo.main, &["--task", "task-000"], *START);
+    assert_eq!(late["data"]["task"]["record"], "trimmed", "{late}");
+    assert_eq!(late["data"]["task"]["late_notice"], "ignore");
+    let full_record = run_at("status", &repo.main, &["--task", "task-101"], *START);
+    assert_eq!(full_record["data"]["task"]["record"], "done");
+    let permits = Repo::permits(&repo.main);
+    let rerun = repo.claim(1, "task-000");
+    assert_eq!(code(&rerun), "hive.slot-task-done", "{rerun}");
+    assert_eq!(
+        Repo::permits(&repo.main),
+        permits,
+        "no usage check, no permit"
+    );
+    assert_eq!(repo.slot_count(), 0);
+}
+
+/// Every claim goes through the automatic check (OV170-172): without a measurement nothing is
+/// reserved; a reservation spends one `slot` permit, a retry one `retry` permit.
+#[test]
+fn claims_pass_the_automatic_check_and_retries_are_bounded() {
+    let repo = repo();
+    repo.takeover(TEST_SESSION, 0, false);
+    fs::remove_dir_all(repo.main.join(".hive/runtime/usage")).ok();
+    for entry in fs::read_dir(repo.main.join(".hive/runtime")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.file_name().unwrap() != "orchestrator" {
+            if path.is_dir() {
+                fs::remove_dir_all(&path).unwrap();
+            } else {
+                fs::remove_file(&path).unwrap();
+            }
+        }
+    }
+    let unmeasured = repo.claim(1, "t-1");
+    assert_eq!(unmeasured["exit_code"], 3, "{unmeasured}");
+    assert!(code(&unmeasured).starts_with("hive.usage-"), "{unmeasured}");
+    assert_eq!(repo.slot_count(), 0);
+    write_test_capture(&repo.main, HEALTHY);
+    let claimed = repo.claim(1, "t-1");
+    assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+    let permit = claimed["data"]["permit_id"].as_str().unwrap();
+    let permit_file = repo.main.join(format!(
+        ".hive/runtime/usage-permits/{}.json",
+        permit.trim_start_matches("sha256:")
+    ));
+    let permit: Value = serde_json::from_slice(&fs::read(permit_file).unwrap()).unwrap();
+    assert_eq!(permit["kind"], "slot");
+    assert_eq!(permit["state"], "consumed");
+    // A failed run may run twice more, then it is blocked.
+    let mut ticket = claimed["data"]["ticket"].clone();
+    for attempt in 1..=3 {
+        repo.with_ticket("confirm-launch", &ticket, &["--worker", "w"]);
+        let failed = repo.with_ticket("release", &ticket, &["--outcome", "failed"]);
+        assert_eq!(code(&failed), "hive.slot-released", "{failed}");
+        let retry = repo.claim_from(&repo.main, 1, "t-1", &["--retry"]);
+        if attempt == 3 {
+            assert_eq!(code(&retry), "hive.slot-retry-exhausted", "{retry}");
+        } else {
+            assert_eq!(code(&retry), "hive.slot-claimed", "{retry}");
+            assert_eq!(retry["data"]["attempt"], attempt + 1);
+            ticket = retry["data"]["ticket"].clone();
+        }
+    }
+    let fresh = repo.claim_from(&repo.main, 1, "t-new", &["--retry"]);
+    assert_eq!(code(&fresh), "hive.slot-retry-without-failure");
+    let rerun = repo.claim(1, "t-1");
+    assert_eq!(code(&rerun), "hive.slot-task-done");
+}
+
+/// Design: "변경이 남은 worktree → 제거 거부, 보존 경로 보고" and "PR 대기 중에는 계속 점유".
+#[test]
+fn a_slot_stays_held_while_its_worktree_remains() {
+    let repo = repo();
+    repo.takeover(TEST_SESSION, 0, false);
+    let claimed = repo.claim_from(&repo.main, 1, "t-1", &["--worktree", "../wt-1"]);
+    let ticket = &claimed["data"]["ticket"];
+    repo.with_ticket("confirm-launch", ticket, &["--worker", "w"]);
+    let open = repo.with_ticket(
+        "update",
+        ticket,
+        &["--state", "pr-open", "--pull-request", "#7"],
+    );
+    assert_eq!(code(&open), "hive.slot-updated", "{open}");
+    let back = repo.with_ticket("update", ticket, &["--state", "uncertain"]);
+    assert_eq!(code(&back), "hive.slot-updated");
+    let refused = repo.with_ticket("update", ticket, &["--state", "running"]);
+    assert_eq!(
+        code(&refused),
+        "hive.slot-updated",
+        "reconciled back to running"
+    );
+    let kept = repo.with_ticket("release", ticket, &["--outcome", "done"]);
+    assert_eq!(code(&kept), "hive.slot-cleanup-incomplete", "{kept}");
+    assert!(kept["message"].as_str().unwrap().contains("../wt-1"));
+    assert_eq!(repo.slot_count(), 1);
+}
+
+#[test]
+fn arguments_are_checked_before_anything_runs() {
+    let parse_err = |action: &str, arguments: &[&str]| {
+        let action = parse_action(Some(action)).unwrap();
+        let arguments: Vec<String> = arguments.iter().map(|a| (*a).to_owned()).collect();
+        parse(action, &arguments).unwrap_err()
+    };
+    assert!(parse_err("verify", &["--target", "."]).contains("--ticket"));
+    assert!(parse_err("update", &["--target", ".", "--ticket", "x"]).contains("one change"));
+    assert!(parse_err(
+        "update",
+        &["--target", ".", "--ticket", "x", "--state", "launching"]
+    )
+    .contains("--state"));
+    assert!(parse_err(
+        "release",
+        &[
+            "--target",
+            ".",
+            "--ticket",
+            "x",
+            "--slot",
+            "1",
+            "--outcome",
+            "done"
+        ]
+    )
+    .contains("either"));
+    assert!(parse_err("claim", &["--target", ".", "--worker", "w"]).contains("unknown"));
+    assert!(parse_err(
+        "claim",
+        &["--target", ".", "--branch", "../x", "--host", "claude"]
+    )
+    .contains("--branch"));
+    assert!(parse_action(Some("reserve")).is_err());
+}
+
+#[test]
+fn help_fits_eighty_columns_and_names_every_option() {
+    assert!(USAGE.lines().all(|line| line.chars().count() <= 80));
+    for action in [
+        Action::Status,
+        Action::Takeover,
+        Action::Claim,
+        Action::ConfirmLaunch,
+        Action::Verify,
+        Action::Update,
+        Action::Release,
+    ] {
+        for option in allowed(action) {
+            assert!(USAGE.contains(option), "{option}");
+        }
+    }
+    for word in [
+        "status",
+        "takeover",
+        "claim",
+        "confirm-launch",
+        "verify",
+        "update",
+        "release",
+    ] {
+        assert!(
+            USAGE.contains(&format!("hive session slot {word}")),
+            "{word}"
+        );
+    }
+}

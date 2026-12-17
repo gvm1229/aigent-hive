@@ -355,6 +355,14 @@ pub const STATE_REGISTRY: &[StateEntry] = &[
         "model table cache",
     ),
     derived(".hive/runtime/", StartEmpty, Keep, "runtime state"),
+    // Shared slot record (OV170-157): the main checkout's copy is the one every worktree
+    // uses. Finished tasks stay without a time limit so a late notice never starts a rerun.
+    derived(
+        ".hive/runtime/orchestrator/",
+        StartEmpty,
+        Keep,
+        "shared slot record",
+    ),
     derived(
         ".hive/runtime/update-journal.json",
         StartEmpty,

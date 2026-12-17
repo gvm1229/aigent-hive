@@ -342,7 +342,7 @@ orchestrator/
 - 복구: 지휘 시작과 루프 반복마다 기록을 먼저 읽고 호스트 세션 목록·`git worktree list`·PR 상태와 대조. 대조 전 새 실행 금지
 - 한계와 보완(7차): 셸의 `mkdir`와 세대 확인 사이에는 잠금이 없어 낡은 지휘자가 넘겨받기 직후 작업자를 띄울 가능성 잔존. 지휘자 쪽 확인만으로는 방지 불가라 작업자 쪽에서도 확인("예약 표와 복구"). 제품은 아래 CLI의 잠금과 예약 표로 해결
 
-제품(OV170-157): `.hive/runtime/`은 checkout마다 따로라 그대로는 공유 불가. 주 checkout의 `.hive/runtime/orchestrator/`를 정본으로 정하고 `hive session slot status|claim|reserve|update|release|takeover`가 기존 세션 조정 잠금 파일 방식으로 한 번에 하나씩 처리. 세대 번호·완료 ID·횟수를 같은 잠금 안에서 읽고 씀. Git 저장소가 아닌 프로젝트는 worktree가 없어 쓰는 작업자 1개 + 읽기 전용 병렬만.
+제품(OV170-157): `.hive/runtime/`은 checkout마다 따로라 그대로는 공유 불가. 주 checkout의 `.hive/runtime/orchestrator/`를 정본으로 정하고 `hive session slot status|takeover|claim|confirm-launch|verify|update|release`가 기존 세션 조정 잠금 파일 방식으로 한 번에 하나씩 처리. 세대 번호·완료 ID·횟수를 같은 잠금 안에서 읽고 씀. Git 저장소가 아닌 프로젝트는 worktree가 없어 쓰는 작업자 1개 + 읽기 전용 병렬만.
 
 ### 예약 표와 복구(7차, P0.5)
 
