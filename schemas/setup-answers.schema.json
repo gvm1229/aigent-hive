@@ -65,6 +65,20 @@
     "skills": {
       "$ref": "#/$defs/skill_selection"
     },
+    "available_providers": {
+      "description": "Narrows the user setup's available_providers for this project; never widens it.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 2,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "claude",
+          "codex",
+          "none"
+        ]
+      }
+    },
     "primary_host": {
       "enum": [
         "codex",
