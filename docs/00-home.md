@@ -20,6 +20,7 @@ Source 개발자와 agent를 위한 공통 문서 진입점.
 | 출시 안내 확인 | [Release 안내](releases/README.md) |
 | 외부 조사 확인 | [Research 안내](research/README.md) |
 | 원자 knowledge 검색 | [Fact 안내](facts/README.md) |
+| OV170-152 연습 파일 확인 | [연습 작업 목록](practice/ov170-152/index.md) |
 | README 언어 선택 | [English](../README.md) · [한국어](readme/README.ko.md) |
 
 ## 문서 종류
