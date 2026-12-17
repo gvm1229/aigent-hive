@@ -351,8 +351,23 @@ mod tests {
         execute(&args).unwrap()
     }
 
+    /// The shipped Codex worker model and effort, so the report follows the role table.
+    fn codex_worker() -> (String, String) {
+        let table: toml::Value = toml::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../harness/roles/defaults.toml"
+        )))
+        .unwrap();
+        let worker = &table["providers"]["codex"]["roles"]["worker"];
+        (
+            worker["model"].as_str().unwrap().to_owned(),
+            worker["effort"].as_str().unwrap().to_owned(),
+        )
+    }
+
     fn codex_report(root: &Path, login: &str) -> std::path::PathBuf {
         let path = root.join("capabilities.json");
+        let (model, effort) = codex_worker();
         std::fs::write(
             &path,
             serde_json::to_vec(&json!({
@@ -360,7 +375,7 @@ mod tests {
                 "version_output": "codex-cli 0.167.2",
                 "help_output": "--model -o --output-last-message --sandbox --skip-git-repo-check --ephemeral -C --cd",
                 "login_status_output": login,
-                "models": {"gpt-6.2-sol": ["medium"]},
+                "models": {model: [effort]},
                 "project_hook_events": ["Stop", "UserPromptSubmit"]
             }))
             .unwrap(),
