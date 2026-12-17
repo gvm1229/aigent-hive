@@ -12,7 +12,7 @@ sources:
   - "repo:crates/hive-cli/src/usage_control.rs#sha256:1714f46148d8a20d35f145f725fa6fe5fd7e890edefa7f7e1b1861ee07e7c4ff"
   - "repo:crates/hive-cli/src/usage_monitor.rs#sha256:e1550eff31b53f3b16307075d29bbcb1b7fa77b1754d11678de0c238e598d7c2"
   - "repo:crates/hive-cli/src/usage_monitor/state.rs#sha256:c79fd1735fa5b9bdc2b7e08e00a02b2f4e10ffae153b9573eac964747c3cfabb"
-  - "repo:crates/hive-core/src/usage_guard.rs#sha256:03e78c641587922ef1b3aa0ca379ee3b778bcc1c1defebe75ae2943c602fda8b"
+  - "repo:crates/hive-core/src/usage_guard.rs#sha256:39b21e42fb65704651dc006b06e3e7246eb87c34774dbb588a581d51e9227017"
   - "repo:docs/decisions/reset-stop-boundary.md#sha256:f8b3f933a7275d5375d60aa08b30e1434e2a9c5037125708d5627269b78b210a"
   - "repo:docs/guides/installed-usage-guard.md#sha256:a80a0d8f0f7ca58afb8a95a6da09273a679e5b7a98c53571f532f1fdcab22c38"
   - "repo:docs/research/public-test-0.13.0.md#sha256:c831b239c282a19ee42a0cbf9779484f044bd973425d61f319e9c9947de7a2f9"
