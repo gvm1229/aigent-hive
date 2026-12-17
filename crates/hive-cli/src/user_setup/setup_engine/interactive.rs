@@ -1232,6 +1232,11 @@ pub(super) fn begin(
     persist(store, progress)
 }
 
+/// Questions whose unanswered state already means the shown default: no other provider
+/// (OV170-163) and the default backup folder (OV170-109). Pressing Enter on them while nothing
+/// is stored keeps the key absent, so a review that changes nothing leaves the file unchanged.
+const ABSENT_MEANS_DEFAULT: [&str; 2] = ["user-providers", "user-backup-mode"];
+
 /// Ask one question; with `back`, `<` returns [`Flow::Back`] and keeps the saved answer.
 pub(super) fn ask_flow<R: BufRead, W: Write>(
     store: &ProgressStore,
@@ -1280,6 +1285,12 @@ pub(super) fn ask_flow<R: BufRead, W: Write>(
             "The structure does not match this setting. Enter this answer again.",
         )?;
     };
+    if origin == DecisionOrigin::AcceptedDefault
+        && current.is_none()
+        && ABSENT_MEANS_DEFAULT.contains(&question.id.as_str())
+    {
+        return Ok(Flow::Next);
+    }
     record(store, progress, question, value, origin)?;
     Ok(Flow::Next)
 }
@@ -4227,6 +4238,60 @@ mod provider_answer_tests {
                     .is_err(),
                 "{refused}"
             );
+        }
+    }
+
+    /// Pressing Enter on the shown default while nothing is stored keeps the key absent, so a
+    /// review that changes nothing leaves the file as it was; a typed `none` is still saved.
+    #[test]
+    fn enter_on_an_unset_default_keeps_the_key_absent() {
+        let catalog = catalog().unwrap();
+        for (id, key, typed, saved) in [
+            (
+                "user-providers",
+                "/available_providers",
+                "none",
+                json!(["none"]),
+            ),
+            (
+                "user-backup-mode",
+                "/backup/mode",
+                "custom",
+                json!("custom"),
+            ),
+        ] {
+            let question = catalog.questions.iter().find(|q| q.id == id).unwrap();
+            let root = tempfile::tempdir().unwrap();
+            let store = ProgressStore::open(root.path(), None).unwrap();
+            let mut progress = Conversation {
+                record: store
+                    .new_progress("user-language".to_owned(), fresh_answers())
+                    .unwrap(),
+                snapshot: store.load().unwrap(),
+                fresh: true,
+            };
+            assert!(progress.answers.pointer(key).is_none(), "{id}");
+            let mut terminal = Terminal {
+                reader: std::io::Cursor::new(b"\n".to_vec()),
+                writer: Vec::new(),
+                language: InterfaceLanguage::En,
+            };
+            assert_eq!(
+                ask_flow(&store, &mut progress, question, None, false, &mut terminal).unwrap(),
+                Flow::Next
+            );
+            assert!(progress.answers.pointer(key).is_none(), "{id}");
+
+            let mut terminal = Terminal {
+                reader: std::io::Cursor::new(format!("{typed}\n").into_bytes()),
+                writer: Vec::new(),
+                language: InterfaceLanguage::En,
+            };
+            assert_eq!(
+                ask_flow(&store, &mut progress, question, None, false, &mut terminal).unwrap(),
+                Flow::Next
+            );
+            assert_eq!(progress.answers.pointer(key), Some(&saved), "{id}");
         }
     }
 
