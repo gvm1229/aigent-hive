@@ -415,6 +415,16 @@ mod tests {
         assert!(help_url(None, None, "hive.other", "conflict", "linux")
             .ends_with("?code=hive.other&os=linux#conflict"));
         assert!(help_url(None, None, "hive.other", "odd", "macos").ends_with("#check-version"));
+        // `hive update` without a terminal or `--confirm` only lacks approval: rerun it in a
+        // terminal (the unfinished-update step), not the no-settings step (test.19 link check).
+        assert!(help_url(
+            None,
+            None,
+            "hive.update-needs-input",
+            "needs-input",
+            "linux"
+        )
+        .ends_with("#unfinished"));
         // Anything unsafe in a link is left out.
         assert!(!help_url(Some("1.0 & x"), None, "c", "error", "linux").contains("from="));
     }
