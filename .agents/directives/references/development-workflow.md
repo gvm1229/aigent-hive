@@ -131,7 +131,9 @@ Parallel work never loses a document.
   `[model_policy.codex]` exists, Codex work defaults to GPT 6.1 Terra at medium or GPT 6 Luna at
   light effort. Keep Codex token use low. Reason: maintainer plan cost (2026-12-11).
 - Never use the GPT 6.2 family (GPT 6.2 Sol included; it is faulty) or Astra models. When the
-  lower tiers cannot solve the task, use another model outside those two (maintainer, 2026-12-17).
+  lower tiers cannot solve the task, use another model outside those two; if that tier's newest
+  model is in the GPT 6.2 family, use the same tier's previous version (GPT 6.1 Sol, not GPT 6.2
+  Sol). A model the maintainer names explicitly wins (maintainer, 2026-12-17).
 
 ## Antigravity / Gemini
 
