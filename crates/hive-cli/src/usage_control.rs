@@ -1,10 +1,14 @@
 mod antigravity;
 mod auto_mode;
 mod automatic;
+#[cfg(test)]
+pub(crate) use auto_mode::tests::{capture as write_test_capture, SESSION as TEST_SESSION};
 pub(crate) use automatic::{
-    authorize_automatic_dispatch, spend_hook_permit, AutomaticAuthorization, AutomaticKind,
-    AutomaticRequest,
+    authorize_automatic_dispatch, automatic_check_host, refusal_parts, spend_hook_permit,
+    AutomaticAuthorization, AutomaticKind, AutomaticRequest,
 };
+#[cfg(test)]
+pub(crate) use tests::installed_config as test_installed_config;
 mod capture_failure;
 mod disabled;
 mod manual;
@@ -4671,7 +4675,7 @@ mod tests {
         assert_eq!(calls.get(), 0);
     }
 
-    pub(super) fn installed_config(host: &str, enabled: bool, fallback_enabled: bool) -> Vec<u8> {
+    pub(crate) fn installed_config(host: &str, enabled: bool, fallback_enabled: bool) -> Vec<u8> {
         let version = env!("CARGO_PKG_VERSION");
         format!(
             "schema_version = 1\nharness_version = \"{version}\"\nsource_release_version = \"{version}\"\ninterface_language = \"en\"\nprimary_host = \"{host}\"\nusage_guard_enabled = {enabled}\ncodexbar_fallback_enabled = {fallback_enabled}\nusage_stop_remaining_percent = 20\n"

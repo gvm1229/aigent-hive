@@ -711,12 +711,34 @@ fn kinds() -> String {
         .join(", ")
 }
 
-fn refused(action: &'static str, error: &AdapterError) -> Option<ActionResult> {
+/// Whether a session-less command must run the automatic check here, and for which host:
+/// `None` when the folder is not a Hive project or the user switched the check off.
+pub(crate) fn automatic_check_host(
+    target: &PinnedTarget,
+    user_root: &Path,
+) -> Result<Option<String>, AdapterError> {
+    let config = read_effective_config(target, Some(user_root), None)?;
+    if !config.target_class.is_configured()
+        || config.preflight_disabled()
+        || config.enforcement_disabled()
+    {
+        return Ok(None);
+    }
+    Ok(Some(config.primary_host))
+}
+
+/// The refusal code and reason of an automatic check error, for callers with their own result.
+pub(crate) fn refusal_parts(error: &AdapterError) -> Option<(&'static str, String)> {
     let (AdapterError::Safety(message) | AdapterError::Conflict(message)) = error else {
         return None;
     };
     let (code, reason) = message.split_once(": ")?;
-    let code: &'static str = [
+    let code = known_code(code)?;
+    Some((code, reason.to_owned()))
+}
+
+fn known_code(code: &str) -> Option<&'static str> {
+    [
         UNKNOWN_AUTOMATIC,
         relay::RELAY_REQUIRED,
         relay::SESSION_MISMATCH,
@@ -730,14 +752,19 @@ fn refused(action: &'static str, error: &AdapterError) -> Option<ActionResult> {
         PERMIT_POLICY_CHANGED,
     ]
     .into_iter()
-    .find(|known| *known == code)?;
+    .find(|known| *known == code)
+}
+
+fn refused(action: &'static str, error: &AdapterError) -> Option<ActionResult> {
+    let (code, reason) = refusal_parts(error)?;
+
     Some(ActionResult {
         schema_version: 1,
         action,
         status: "blocked",
         exit_code: 3,
         code,
-        message: reason.to_owned(),
+        message: reason,
         changed_paths: Vec::new(),
         evidence: Vec::new(),
         next_action: Some(

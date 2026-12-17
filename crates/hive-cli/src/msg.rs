@@ -50,11 +50,11 @@ USAGE:
     hive msg send --to <role|sub-function> --file <body> --from <role|sub-function> [--task <id>] [--key <idempotency-key>] [--provider <p>] [--model <m>] [--effort <e>] [--ttl <seconds>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
     hive msg inbox [--role <role|sub-function>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
     hive msg claim --id <message-id> --role <role|sub-function> [--lease <seconds>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
-    hive msg ack --id <message-id> --claim <claim-token|claim-digest> --result <file> [--worker codex:<session-id>|claude:<agent-id>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
+    hive msg ack --id <message-id> --claim <claim-token|claim-digest> --result <file> [--worker codex:<session-id>|claude:<agent-id>] [--session-id <id> --process-id <pid>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
     hive msg status --id <message-id|summon:<run>:<action>> [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
-    hive msg flow start --builder <role|sub-function> --reviewer <role|sub-function> [--reviewer-provider codex|claude] [--advisor <role|sub-function>] --task <id> --file <brief> [--kind review] [--from <role|sub-function>] [--key <flow-key>] [--allow-same-provider] [--ttl <seconds>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
-    hive msg flow advance|status --flow <flow-id> [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
-    hive msg flow requeue --flow <flow-id> --confirm <blocked-envelope-digest> [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
+    hive msg flow start --builder <role|sub-function> --reviewer <role|sub-function> [--reviewer-provider codex|claude] [--advisor <role|sub-function>] --task <id> --file <brief> [--kind review] [--from <role|sub-function>] [--key <flow-key>] [--allow-same-provider] [--ttl <seconds>] [--session-id <id> --process-id <pid>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
+    hive msg flow advance|status --flow <flow-id> [--session-id <id> --process-id <pid>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
+    hive msg flow requeue --flow <flow-id> --confirm <blocked-envelope-digest> [--session-id <id> --process-id <pid>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
     hive msg hooks preview|apply|remove --host claude|codex --role <role|sub-function> [--task <id>] [--return context|block] [--confirm <approval-digest>] --target <dir> --user-root <home> [--output json]
     hive msg hooks status --host claude|codex --target <dir> --user-root <home> [--output json]
     hive msg hook --host claude|codex --event <official-event> --role <role> [--task <id>] --binding <digest> --target <dir> --user-root <home> < hook-stdin.json
@@ -239,6 +239,40 @@ struct Context {
     target: PinnedTarget,
     roster: Roster,
     now: u64,
+    user_root: std::path::PathBuf,
+    /// The host session that runs a flow command, for the automatic usage check (OV170-172).
+    usage_session: Option<UsageSession>,
+}
+
+/// `--session-id` and `--process-id` of the host session that advances a flow.
+struct UsageSession {
+    session_id: String,
+    process_id: u32,
+}
+
+impl UsageSession {
+    fn parse(options: &[(&str, &str)]) -> Result<Option<Self>, MsgError> {
+        match (
+            option(options, "--session-id"),
+            option(options, "--process-id"),
+        ) {
+            (None, None) => Ok(None),
+            (Some(session_id), Some(process)) => {
+                let process_id = process
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|value| *value > 0)
+                    .ok_or_else(|| MsgError::input("--process-id must be a positive integer"))?;
+                Ok(Some(Self {
+                    session_id: session_id.to_owned(),
+                    process_id,
+                }))
+            }
+            _ => Err(MsgError::input(
+                "--session-id and --process-id are given together",
+            )),
+        }
+    }
 }
 
 impl Context {
@@ -266,6 +300,8 @@ impl Context {
             target,
             roster,
             now,
+            user_root: Path::new(required(options, "--user-root")?).to_path_buf(),
+            usage_session: UsageSession::parse(options)?,
         })
     }
 
@@ -1232,6 +1268,8 @@ fn ack(arguments: &[String]) -> Result<ActionResult, MsgError> {
             "--now",
             "--target",
             "--user-root",
+            "--session-id",
+            "--process-id",
         ],
     )?;
     let context = Context::open(&options)?;
