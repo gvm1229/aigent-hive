@@ -259,6 +259,18 @@ class UpdateRuleTests(unittest.TestCase):
         # The same edit is a normal content change outside the renewal branch.
         self.assertTrue(PUB.check_update(base, bad, "feature/x")["changed"])
 
+    def test_gpt_6_2_family_may_stay_in_the_base_but_never_in_the_head(self) -> None:
+        current = table_text(1)
+        sol = next(line for line in current.splitlines() if line.startswith('model = "gpt-') and line.endswith('-sol"'))
+        banned = current.replace(sol, 'model = "gpt-6.2-sol"', 1)
+        self.assertNotEqual(banned, current)
+        # The table published before the ban is a valid base for the PR that removes 6.2.
+        self.assertTrue(PUB.check_update(banned, table_text(2))["changed"])
+        with self.assertRaisesRegex(PUB.PublishError, "prohibited GPT-6.2"):
+            PUB.check_update(current, banned.replace("serial = 1", "serial = 2", 1))
+        with self.assertRaisesRegex(PUB.PublishError, "prohibited GPT-6.2"):
+            PUB.load_table_bytes(banned.encode("utf-8"))
+
     def test_check_update_cli_exit_code(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base, head = Path(tmp) / "base.toml", Path(tmp) / "head.toml"
