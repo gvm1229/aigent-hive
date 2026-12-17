@@ -10,8 +10,8 @@ tags: [automation, behavior, handoff]
 aliases: ["사용자 수행 단계", "할 일 인계"]
 sources:
   - "repo:.agents/directives/01-behavior.md#sha256:6c21a24e2876efcb2f27bda85d0d4d314f51d172caf1a3ebd3788d2433714f46"
-  - "repo:crates/hive-cli/src/user_directives.rs#sha256:c0a0d65b64f3c4f1b5a68f1cadbfb1ce28ac92eaf6e8271e7ede4f3471f9ffea"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:ddb6799192200c114ba7cb9e5b82e6ec519cb3f715853f89730b5ec49f90bfc2"
+  - "repo:crates/hive-cli/src/user_directives.rs#sha256:7105037fe778192405a5476d87e26926bf0a4a4464640a42f862c43e5fb84dd6"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:ce67e1f420ecdf9dcb598b468e60ed280ddedd66608d0f98bdf6770e0238cc32"
   - "repo:harness/skills/usage-guard/references/control.md#sha256:5930fb95ece16294d84aaf25853e7cd30efd06d570d0900c7a55930e02720ebd"
   - "repo:harness/template/AGENTS.md.jinja#sha256:fe7f06cc88b566a9ab1ef2919d8ca43830aa963a98208c084c56b5c12f26c864"
 links: [language-consistency, source-development]

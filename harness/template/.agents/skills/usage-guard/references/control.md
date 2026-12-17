@@ -80,8 +80,8 @@ value with `hive usage-guard set [--tool <tool>] --auto <key>=<value>`; never ed
 Every automatic start goes through one check, with the exact current session and process:
 
 ```text
-hive usage authorize --kind <slot|retry|advisor|loop-iteration|run-resume|lane|scheduled|subagent|delegation> --task-id <id> --target <project-root> --session-id <id> --process-id <pid> --user-root <user-root> --output json
-hive usage authorize consume --permit <data.permit.permit_id> --kind <same> --task-id <same> --target <project-root> --session-id <id> --process-id <pid> --user-root <user-root> --output json
+hive usage authorize --kind <slot|retry|advisor|loop-iteration|run-resume|lane|scheduled|subagent|delegation> --task-id <id> --target <project-root> --session-id <id> --process-id <pid> --user-root <home> --output json
+hive usage authorize consume --permit <data.permit.permit_id> --kind <same> --task-id <same> --target <project-root> --session-id <id> --process-id <pid> --user-root <home> --output json
 ```
 
 `hive.usage-automatic-authorized` gives a one-use permit valid 60 seconds; spend it with
