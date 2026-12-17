@@ -60,6 +60,9 @@ def bump(model: str) -> str:
     separator = next((c for c in match.group("ver") if c in ".-"), ".")
     major = version[0]
     minor = version[1] + 1 if len(version) > 1 else 1
+    # Skip the prohibited GPT-6.2 family: the sync never moves a model to it.
+    while SYNC.is_prohibited_model(f"{family.prefix}{major}{separator}{minor}{family.suffix}"):
+        minor += 1
     return f"{family.prefix}{major}{separator}{minor}{family.suffix}"
 
 
@@ -124,6 +127,23 @@ class ModelTableTests(unittest.TestCase):
             mutate(table)
             with self.assertRaises(ValueError):
                 SYNC.validate_table(table)
+
+    def test_prohibited_gpt_6_2_family_is_rejected(self) -> None:
+        for model in ["gpt-6.2", "gpt-6.2-sol", "gpt-6.2-astra", "GPT-6.2-Sol", "gpt-6.2-future-mini"]:
+            self.assertTrue(SYNC.is_prohibited_model(model), model)
+        for model in ["gpt-6.1-sol", "gpt-6-sol", "gpt-6.3-astra", "gpt-6.20-sol", "gpt-6.12-sol", "gpt-5.2-sol"]:
+            self.assertFalse(SYNC.is_prohibited_model(model), model)
+        for model in table_models(load_table(), "codex"):
+            self.assertFalse(SYNC.is_prohibited_model(model), model)
+        table = load_table()
+        table["hosts"]["codex"]["models"][-1]["model"] = "gpt-6.2-sol"
+        with self.assertRaisesRegex(ValueError, "prohibited GPT-6.2"):
+            SYNC.validate_table(table)
+        table = load_table()
+        defaults = load_defaults()
+        defaults["providers"]["codex"]["roles"]["worker"]["model"] = "gpt-6.2-sol"
+        with self.assertRaisesRegex(ValueError, "prohibited GPT-6.2"):
+            SYNC.validate_defaults(defaults, table)
 
     def test_table_is_not_embedded_or_projected(self) -> None:
         offenders: list[str] = []
@@ -282,6 +302,25 @@ class SyncScriptTests(unittest.TestCase):
         self.assertEqual(new_table["serial"], old_table["serial"] + 1)
         lifetime = SYNC._date(new_table["expires"], "e") - SYNC._date(new_table["published"], "p")
         self.assertEqual(lifetime.days, SYNC.TABLE_LIFETIME_DAYS)
+
+    def test_prohibited_gpt_6_2_family_is_never_picked(self) -> None:
+        # Official pages list 6.2 as the newest Sol and Astra; the table keeps its versions.
+        pages = self.pages()
+        for url in self.table["hosts"]["codex"]["sources"]:
+            pages[url] += "<code>gpt-6.2-sol</code><code>gpt-6.2-astra</code><code>gpt-6.2-new</code>"
+        observed = {"codex": SYNC.extract_model_ids(self.table["hosts"]["codex"], pages[url])}
+        self.assertIn("gpt-6.2-sol", observed["codex"])
+        self.assertEqual(SYNC.plan_updates(self.table, observed), [])
+        rc, report = self.run_apply(lambda url, timeout=0: pages[url])
+        self.assertEqual(rc, 0, report)
+        self.assertFalse(report["changed"])
+        self.assertEqual((self.table_copy.read_bytes(), self.defaults_copy.read_bytes()), self.before)
+        # A later allowed version beside 6.2 is still picked.
+        sol = next(m for m in table_models(self.table, "codex") if m.endswith("-sol"))
+        observed["codex"].append(bump(sol))
+        changes = SYNC.plan_updates(self.table, observed)
+        self.assertEqual([(c.old_model, c.new_model) for c in changes], [(sol, bump(sol))])
+        self.assertFalse(SYNC.is_prohibited_model(bump(sol)))
 
     def test_html_slugs_do_not_read_as_versions(self) -> None:
         provider = next(p for p, h in self.table["hosts"].items() if SYNC.host_separator(h) == ".")
