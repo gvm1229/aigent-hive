@@ -965,6 +965,28 @@ pub(super) fn relay_answer_for_test(
     .expect("relay result")
 }
 
+/// Record a raw desktop answer for `session` at `now` (test helper for the structural
+/// exception, OV170-173: `not_applicable`, `unavailable` and `ok` answers).
+#[cfg(test)]
+pub(super) fn relay_raw_for_test(
+    target: &Path,
+    user_root: &Path,
+    session: &str,
+    process_id: u32,
+    answer: &[u8],
+    now: u64,
+) -> ActionResult {
+    let arguments = RelayArguments {
+        target: target.to_path_buf(),
+        binding: ParsedBinding {
+            session_id: session.to_owned(),
+            process_id,
+        },
+        user_root: Some(user_root.to_path_buf()),
+    };
+    relay_bytes(&arguments, answer, now, u128::from(now) * 1000).expect("relay result")
+}
+
 #[cfg(test)]
 #[path = "relay_tests.rs"]
 mod tests;

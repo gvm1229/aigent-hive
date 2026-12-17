@@ -351,6 +351,12 @@
           "maximum": 2,
           "default": 2
         },
+        "structural_exception_hours": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 24,
+          "default": 12
+        },
         "mode": {
           "$ref": "#/$defs/usage_guard_mode"
         },
@@ -790,6 +796,12 @@
           "minimum": 1,
           "maximum": 2,
           "default": 2
+        },
+        "structural_exception_hours": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 24,
+          "default": 12
         },
         "mode": {
           "$ref": "#/$defs/usage_guard_mode"

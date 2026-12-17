@@ -93,6 +93,28 @@ checks `scheduled` before it continues. `hive run resume` and `hive msg flow` ru
 themselves (`msg` needs `--session-id` and `--process-id`). In `auto` the Claude hook stops only
 tool calls that start a subagent unless a `subagent` permit of the session or a reading under 120
 seconds allows it; hosts without that hook rely on this check alone.
+`hive.usage-structurally-unavailable`: read *Structural exception*.
+
+## Structural exception
+
+An account with nothing to measure (Claude relay `not_applicable`: API key, Bedrock, Vertex,
+desktop gateway; Codex API-key, Bedrock or Vertex login) starts no automatic work. Only the
+user's explicit yes for this session allows it; continuing, urgency or a goal text never does.
+Unconfirmed environments (Team, Enterprise, Antigravity IDE), temporary failures and desktop
+subscription accounts get `hive.usage-exception-not-eligible`: fix the measurement instead.
+
+```text
+hive usage exception grant --kind structural-unavailable --preview --target <project-root> --session-id <id> --process-id <pid> --output json
+hive usage exception grant --kind structural-unavailable --confirm <data.confirm> --target <project-root> --session-id <id> --process-id <pid> --output json
+hive usage exception status|revoke --target <project-root> --session-id <id> --process-id <pid> --output json
+```
+
+Show the preview's slots, hours and basis before asking. While it lasts, automatic checks pass
+as `hive.usage-structural-exception` with at most 2 slots (a third distinct `slot` is refused),
+and every orchestration, loop and board report says `data.report_label` ("사용량 미확인 상태").
+It ends on expiry (`usage_guard.structural_exception_hours`, default 12), a policy change, a
+measurement, or revoke; it never covers another session, process or subagent. Grant, end and
+revoke each send one `usage-guard` route notice.
 
 ## Setup and manual inspection
 

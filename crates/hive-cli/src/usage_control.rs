@@ -11,6 +11,7 @@ pub(crate) use automatic::{
 pub(crate) use tests::installed_config as test_installed_config;
 mod capture_failure;
 mod disabled;
+mod exception;
 mod manual;
 mod monitor;
 mod notices;
@@ -58,6 +59,9 @@ USAGE:
     hive usage relay status --session-id <id> --process-id <positive-u32> [--target <dir>] [--user-root <dir>] [--output json]
     hive usage authorize --kind <slot|retry|advisor|loop-iteration|run-resume|lane|scheduled|subagent|delegation> --task-id <id> --target <dir> --session-id <id> --process-id <positive-u32> [--host codex|claude|antigravity] [--user-root <dir>] [--output json]
     hive usage authorize consume --permit <sha256:...> --kind <kind> --task-id <id> --target <dir> --session-id <id> --process-id <positive-u32> [--host codex|claude|antigravity] [--user-root <dir>] [--output json]
+    hive usage exception grant --kind structural-unavailable (--preview|--confirm <fingerprint>) --session-id <id> --process-id <positive-u32> [--target <dir>] [--host codex|claude|antigravity] [--user-root <dir>] [--output json]
+    hive usage exception revoke --session-id <id> [--process-id <positive-u32>] [--target <dir>] [--host codex|claude|antigravity] [--user-root <dir>] [--output json]
+    hive usage exception status --session-id <id> --process-id <positive-u32> [--target <dir>] [--host codex|claude|antigravity] [--user-root <dir>] [--output json]
     hive usage summarize-tokens --request <normalized-events.json> [--output json]
 ";
 
@@ -722,6 +726,7 @@ pub(crate) fn run_usage_control(arguments: &[String]) -> ExitCode {
         || arguments == ["summarize-tokens", "--help"]
         || arguments == ["relay", "--help"]
         || arguments == ["authorize", "--help"]
+        || arguments == ["exception", "--help"]
     {
         print!("{USAGE_CONTROL}");
         return ExitCode::SUCCESS;
@@ -750,6 +755,7 @@ pub(crate) fn run_usage_control(arguments: &[String]) -> ExitCode {
         Some("summarize-tokens") => ("CheckUsage", token_accounting::run(&arguments[1..])),
         Some("relay") => ("RelayUsage", relay::run(&arguments[1..])),
         Some("authorize") => ("AuthorizeAutomaticWork", automatic::run(&arguments[1..])),
+        Some("exception") => ("ShowUsageException", exception::run(&arguments[1..])),
         Some("capture") => (
             "CaptureUsage",
             parse_capture(&arguments[1..]).and_then(|parsed| {
