@@ -6637,6 +6637,11 @@ fn ensure_no_open_transaction(
     arguments: &UserArguments,
     journal_relative: &Path,
 ) -> Result<(), InstallError> {
+    settle_transaction_record_claim(
+        &arguments.root_cap,
+        journal_relative,
+        TransactionRecord::Journal,
+    )?;
     if read_optional_regular(&arguments.root_cap, journal_relative, MAX_USER_FILE_BYTES)?.is_some()
     {
         return Err(InstallError::Conflict(format!(
@@ -6648,6 +6653,11 @@ fn ensure_no_open_transaction(
 }
 
 fn has_open_transaction(arguments: &UserArguments) -> Result<bool, InstallError> {
+    settle_transaction_record_claim(
+        &arguments.root_cap,
+        &transaction_journal_relative(arguments.host),
+        TransactionRecord::Journal,
+    )?;
     read_optional_regular(
         &arguments.root_cap,
         &transaction_journal_relative(arguments.host),
@@ -6667,6 +6677,11 @@ fn has_recoverable_dangling_codex_marketplace(
         return Ok(false);
     };
     let backup_relative = PathBuf::from(journal.backup);
+    settle_transaction_record_claim(
+        &arguments.root_cap,
+        &backup_relative.join("manifest.json"),
+        TransactionRecord::BackupManifest,
+    )?;
     let backup_bytes = read_optional_regular(
         &arguments.root_cap,
         &backup_relative.join("manifest.json"),
@@ -6755,6 +6770,11 @@ fn recover(
             .map(PathBuf::from)?
     };
     validate_relative(&backup_relative)?;
+    settle_transaction_record_claim(
+        &arguments.root_cap,
+        &backup_relative.join("manifest.json"),
+        TransactionRecord::BackupManifest,
+    )?;
     let backup_bytes = read_optional_regular(
         &arguments.root_cap,
         &backup_relative.join("manifest.json"),
@@ -6920,6 +6940,102 @@ fn transaction_journal_relative(host: UserHost) -> PathBuf {
     PathBuf::from(format!(".hive/install-transactions/{}.json", host.as_str()))
 }
 
+/// One of Hive's own transaction records: the journal is only ever created and deleted, while a
+/// backup manifest is created and then rewritten once in place.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TransactionRecord {
+    Journal,
+    BackupManifest,
+}
+
+/// Finishes or undoes an atomic write of a transaction record that a killed process left as a
+/// claim folder beside it (OV170-199). A record that reached its place keeps it and loses the
+/// leftovers. An unpublished staged copy was never seen, so it goes. An unfinished journal
+/// deletion is completed, because deletion is the last step of a commit or recovery. A backup
+/// manifest moved aside for a rewrite goes back: every rewrite either records planned digests
+/// before any installed file changes, marks a host transition before its command runs, or
+/// settles a transition that the earlier copy already marks pending, so recovery can work from
+/// the earlier copy.
+fn settle_transaction_record_claim(
+    root: &Dir,
+    relative: &Path,
+    record: TransactionRecord,
+) -> Result<(), InstallError> {
+    let Some((parent, destination)) = capability_parent(root, relative, false)? else {
+        return Ok(());
+    };
+    let claim_name = claim_name(relative);
+    let claim = match parent.open_dir_nofollow(&claim_name) {
+        Ok(claim) => claim,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(retained_claim_error(
+                relative,
+                "open unfinished transaction record claim",
+                error,
+            ))
+        }
+    };
+    let names = claim
+        .entries()
+        .map_err(|error| {
+            retained_claim_error(relative, "enumerate transaction record claim", error)
+        })?
+        .map(|entry| {
+            entry.map(|entry| entry.file_name()).map_err(|error| {
+                retained_claim_error(relative, "read transaction record claim entry", error)
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if names
+        .iter()
+        .any(|name| name != OsStr::new("claimed.bin") && name != OsStr::new("replacement.bin"))
+    {
+        return Err(InstallError::Conflict(format!(
+            "transaction record claim contains foreign entries at {}",
+            recovery_locator(relative).display()
+        )));
+    }
+    let published = match parent.symlink_metadata(&destination) {
+        Ok(metadata) if metadata.is_file() => true,
+        Ok(_) => {
+            return Err(InstallError::Conflict(format!(
+                "transaction record is not a regular file: {}",
+                relative.display()
+            )))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(error) => {
+            return Err(retained_claim_error(
+                relative,
+                "inspect transaction record",
+                error,
+            ))
+        }
+    };
+    if names
+        .iter()
+        .any(|name| name == OsStr::new("replacement.bin"))
+    {
+        claim.remove_file("replacement.bin").map_err(|error| {
+            retained_claim_error(relative, "clean unfinished transaction record copy", error)
+        })?;
+    }
+    let claimed = names.iter().any(|name| name == OsStr::new("claimed.bin"));
+    if claimed && !published && record == TransactionRecord::BackupManifest {
+        return restore_claim(&parent, &destination, claim, &claim_name, relative);
+    }
+    if claimed {
+        claim.remove_file("claimed.bin").map_err(|error| {
+            retained_claim_error(relative, "finish transaction record removal", error)
+        })?;
+    }
+    drop(claim);
+    parent
+        .remove_dir(&claim_name)
+        .map_err(|error| retained_claim_error(relative, "clean transaction record claim", error))
+}
+
 fn persist_backup(
     arguments: &UserArguments,
     backup_relative: &Path,
@@ -6965,6 +7081,11 @@ fn read_transaction_journal(
     arguments: &UserArguments,
     journal_relative: &Path,
 ) -> Result<Option<UserTransactionJournal>, InstallError> {
+    settle_transaction_record_claim(
+        &arguments.root_cap,
+        journal_relative,
+        TransactionRecord::Journal,
+    )?;
     let Some(bytes) =
         read_optional_regular(&arguments.root_cap, journal_relative, MAX_USER_FILE_BYTES)?
     else {
@@ -15845,6 +15966,142 @@ mod tests {
             .path()
             .join(".hive/install-transactions/antigravity.json")
             .exists());
+    }
+
+    #[test]
+    fn apply_settles_a_journal_write_interrupted_by_an_older_hive() {
+        // OV170-199: an older Hive killed while creating the transaction journal leaves the
+        // claim folder with only `replacement.bin`; killed while deleting it, with only
+        // `claimed.bin`. Neither copy is live, so the next apply settles the claim and starts
+        // instead of stopping on "prior user installation claim requires recovery" (WSL
+        // reproduction of the macOS 0.11.0 crash-leftovers cell, test.22).
+        let journal_bytes = br#"{"schema_version":1,"host":"antigravity","plan_digest":"sha256:00","backup":".hive/backups/user-install/antigravity/1-1"}
+"#;
+        for (label, entry, bytes) in [
+            ("creation not written", "replacement.bin", b"".as_slice()),
+            (
+                "creation partly written",
+                "replacement.bin",
+                b"{\"schema".as_slice(),
+            ),
+            (
+                "creation fully written",
+                "replacement.bin",
+                journal_bytes.as_slice(),
+            ),
+            ("deletion claimed", "claimed.bin", journal_bytes.as_slice()),
+        ] {
+            let temporary = tempdir().expect("tempdir");
+            let arguments = args(temporary.path(), UserHost::Antigravity, UserMode::Apply);
+            let journal = transaction_journal_relative(UserHost::Antigravity);
+            let (parent, _) = capability_parent(&arguments.root_cap, &journal, true)
+                .expect("journal parent")
+                .expect("created parent");
+            let claim_name = claim_name(&journal);
+            parent.create_dir(&claim_name).expect("claim");
+            let claim = parent.open_dir_nofollow(&claim_name).expect("claim dir");
+            stage_file(
+                &claim,
+                entry,
+                bytes,
+                installed_file_permissions(false),
+                &journal,
+            )
+            .expect("leftover object");
+            drop(claim);
+
+            let mut plan = build_plan(&arguments).expect("plan");
+            apply_plan(&arguments, &mut plan, None, None, None)
+                .unwrap_or_else(|error| panic!("{label}: {}", error.message()));
+            assert!(
+                parent.symlink_metadata(&claim_name).is_err(),
+                "{label}: claim removed"
+            );
+            let journal: UserTransactionJournal = serde_json::from_slice(
+                &fs::read(temporary.path().join(&journal)).expect("new journal"),
+            )
+            .expect("journal JSON");
+            assert_ne!(
+                journal.backup, ".hive/backups/user-install/antigravity/1-1",
+                "{label}: the leftover never became the live journal"
+            );
+        }
+    }
+
+    #[test]
+    fn recovery_restores_a_backup_manifest_moved_aside_by_an_interrupted_rewrite() {
+        // OV170-199: an older Hive killed while rewriting the backup manifest leaves it as
+        // `claimed.bin` in a claim folder, so the journal points at a backup without
+        // `manifest.json`. Recovery puts the earlier manifest back, drops any unfinished
+        // copy and recovers, instead of failing with "user backup manifest is missing"
+        // (macOS 0.11.0 crash-leftovers cell, test.22).
+        for (label, staged) in [
+            ("nothing staged", None),
+            ("partly staged", Some(b"{\"schema".as_slice())),
+        ] {
+            let temporary = tempdir().expect("tempdir");
+            fs::create_dir(temporary.path().join(".gemini")).expect("gemini");
+            fs::write(
+                temporary.path().join(".gemini/GEMINI.md"),
+                b"foreign guidance\n",
+            )
+            .expect("guidance");
+            let arguments = args(temporary.path(), UserHost::Antigravity, UserMode::Apply);
+            let mut plan = build_plan(&arguments).expect("plan");
+            apply_plan(&arguments, &mut plan, None, None, None).expect("partial apply");
+            let journal: UserTransactionJournal = serde_json::from_slice(
+                &fs::read(
+                    temporary
+                        .path()
+                        .join(transaction_journal_relative(UserHost::Antigravity)),
+                )
+                .expect("journal"),
+            )
+            .expect("journal JSON");
+            let manifest = PathBuf::from(&journal.backup).join("manifest.json");
+            let prior = fs::read(temporary.path().join(&manifest)).expect("backup manifest");
+            let (parent, destination) = capability_parent(&arguments.root_cap, &manifest, false)
+                .expect("backup parent")
+                .expect("existing backup");
+            let claim_name = claim_name(&manifest);
+            parent.create_dir(&claim_name).expect("claim");
+            let claim = parent.open_dir_nofollow(&claim_name).expect("claim dir");
+            parent
+                .rename(&destination, &claim, OsStr::new("claimed.bin"))
+                .expect("claim manifest");
+            if let Some(staged) = staged {
+                stage_file(
+                    &claim,
+                    "replacement.bin",
+                    staged,
+                    installed_file_permissions(false),
+                    &manifest,
+                )
+                .expect("unfinished rewrite");
+            }
+            drop(claim);
+
+            recover(&arguments, &FakeRunner::new())
+                .unwrap_or_else(|error| panic!("{label}: {}", error.message()));
+            assert_eq!(
+                fs::read(temporary.path().join(".gemini/GEMINI.md")).expect("guidance"),
+                b"foreign guidance\n",
+                "{label}: prior guidance restored"
+            );
+            assert_eq!(
+                fs::read(temporary.path().join(&manifest)).expect("restored manifest"),
+                prior,
+                "{label}: earlier manifest back in place"
+            );
+            assert!(
+                parent.symlink_metadata(&claim_name).is_err(),
+                "{label}: claim removed"
+            );
+            assert!(!temporary
+                .path()
+                .join(transaction_journal_relative(UserHost::Antigravity))
+                .exists());
+        }
     }
 
     #[test]
