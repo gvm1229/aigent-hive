@@ -348,7 +348,7 @@ fn sanitize_manual_summary(value: &str) -> Result<String, AdapterError> {
     .any(|needle| lower.contains(needle))
         || normalized
             .split_whitespace()
-            .any(hive_core::overnight_decision::plausible_bot_token);
+            .any(hive_core::loop_decision::plausible_bot_token);
     if secret_like {
         Ok("[redacted: possible credential]".to_owned())
     } else {

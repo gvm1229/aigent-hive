@@ -1,4 +1,4 @@
-//! Overnight-loop decision requests answered by one reaction on their own Discord message
+//! Autonomous-loop decision requests answered by one reaction on their own Discord message
 //! (OV170-005).
 //!
 //! Each request is one message. Every option is one reaction emoji on that message, and the
