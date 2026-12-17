@@ -23,6 +23,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(crate) mod antigravity_statusline;
 mod backup_dir;
+pub(crate) mod browser_report;
 pub(crate) mod claude_browser_deny;
 pub(crate) mod claude_memory;
 pub(crate) mod claude_statusline;
