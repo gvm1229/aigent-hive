@@ -128,8 +128,11 @@ def _effort(value: object, where: str) -> str:
     return value
 
 
-def validate_table(table: dict) -> None:
-    """Strictly check the model-table source; fail on anything that is not plain data."""
+def validate_table(table: dict, *, allow_prohibited: bool = False) -> None:
+    """Strictly check the model-table source; fail on anything that is not plain data.
+
+    `allow_prohibited` is only for reading an older base table that predates the GPT-6.2 ban.
+    """
     _unknown_keys(table, TOP_KEYS, "model-tiers.toml")
     if table.get("schema_version") != SCHEMA_VERSION:
         raise ValueError(f"model-tiers.toml schema_version must be {SCHEMA_VERSION}")
@@ -218,7 +221,7 @@ def validate_table(table: dict) -> None:
                 raise ValueError(f"{m_where}.model must be an exact lowercase model ID: {model!r}")
             if parse_family(model) is None:
                 raise ValueError(f"{m_where}.model has no version number to follow: {model!r}")
-            if is_prohibited_model(model):
+            if is_prohibited_model(model) and not allow_prohibited:
                 raise ValueError(f"{m_where}.model {model!r} is in the prohibited GPT-6.2 family")
             if model in seen:
                 raise ValueError(f"{m_where}.model repeats {model!r}")
