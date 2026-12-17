@@ -11,7 +11,7 @@ aliases: ["Native-first usage"]
 sources:
   - "repo:crates/hive-cli/src/main.rs#sha256:95e73e6997db400a23c46dbe448f197f6c8141076ca838bb35102394bebbda84"
   - "repo:crates/hive-cli/src/usage.rs#sha256:2786b39e858b9f8fb7d5b18506098a2cbdc7c92bbf07d57546029cd66e97b876"
-  - "repo:crates/hive-cli/src/usage_control.rs#sha256:8cab75d910a1a4952def4c668afc66e0dbb423ceab10f0e9a9d53f8147c04827"
+  - "repo:crates/hive-cli/src/usage_control.rs#sha256:8f8d1f08f60240b38e084bcd81f3603ca98a1b89af0d33df6f5ac785dd88982e"
   - "repo:crates/hive-cli/src/usage_control/manual.rs#sha256:624f4d5e927e4ed2c3943d867b5b400addab2916c4406722c28b01ef955952ff"
   - "repo:crates/hive-cli/src/usage_monitor/sensor.rs#sha256:16030efe5ef70df9040e251fb46f05cd204e7819c42c692721cb5a5782f4cdeb"
   - "repo:crates/hive-cli/src/user_setup.rs#sha256:fa98f7b1234a6e73ac8bafcc682249267cf7f0c90bbffa890d78f75f8d0a0d38"
