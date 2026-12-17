@@ -368,15 +368,14 @@ pub(super) const ROSTER_PATH: &str = ".hive/roster.toml";
 pub(super) enum RosterRename {
     /// No roster, or it already uses `[sub_functions]`.
     Unchanged,
-    /// The old names (`[gods]`, `overnight`) became the new ones, listed as `(old, new)`;
-    /// every other byte is the same.
+    /// The old `[gods]` name became the new one, listed as `(old, new)`; every other byte is
+    /// the same.
     Renamed(Vec<(&'static str, &'static str)>),
-    /// Left as it was, with the reason and the old names it holds; the old names still read.
+    /// Left as it was, with the reason and the old names it holds, for a rename by hand.
     Refused(String, Vec<(&'static str, &'static str)>),
 }
 
-/// Rename the old `[gods]` table of the project roster to `[sub_functions]` (OV170-072) and
-/// the old provider key `overnight` to `autonomous_loop` (OV170-112).
+/// Rename the old `[gods]` table of the project roster to `[sub_functions]` (OV170-072).
 ///
 /// A copy goes to `.hive/backups/project-store/` first and is removed after the new bytes are
 /// read back; a failed write puts the old bytes back.

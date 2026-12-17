@@ -325,7 +325,7 @@ pub(crate) struct DiscordGuardPreferences {
     pub(crate) request_privacy: DiscordRequestPrivacy,
     #[serde(default = "default_discord_message_fields")]
     pub(crate) message_fields: Vec<DiscordMessageField>,
-    /// Discord user IDs whose reactions answer overnight-loop decision questions when a loop
+    /// Discord user IDs whose reactions answer autonomous-loop decision questions when a loop
     /// names none of its own (OV170-074). Plain IDs, not secrets; usually learned by
     /// `hive discord register`. Absent while empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -334,7 +334,7 @@ pub(crate) struct DiscordGuardPreferences {
     /// agent choose per loop, `manual` always pauses and holds all work, `independent` always
     /// keeps working. Absent means `auto`; written once setup asks it, removed with Discord off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) no_reply_mode: Option<hive_core::overnight_decision::NoReplyMode>,
+    pub(crate) no_reply_mode: Option<hive_core::loop_decision::NoReplyMode>,
     /// The longest time a decision question waits, in seconds (60 to 86400, OV170-075). Absent
     /// means 30 minutes. A loop's own shorter `timeout_seconds` still applies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -386,7 +386,7 @@ pub(crate) enum DiscordLayout {
 pub(crate) enum DiscordCategory {
     /// Usage-guard halt notices, missing-measurement warnings and usage-monitor alerts.
     UsageGuard,
-    /// Overnight-loop status notifications.
+    /// Autonomous-loop status notifications.
     Loop,
     /// Decision questions answered by tapping an emoji reaction.
     Decision,
@@ -1657,7 +1657,7 @@ fn progress_contains_secret(value: &JsonValue) -> bool {
         JsonValue::String(value) => {
             value.starts_with("https://")
                 || value.starts_with("http://")
-                || hive_core::overnight_decision::plausible_bot_token(value.trim())
+                || hive_core::loop_decision::plausible_bot_token(value.trim())
         }
         _ => false,
     }
@@ -2686,9 +2686,7 @@ fn validate_discord_channels(config: &UserSetupConfig) -> Result<(), SetupError>
 /// The saved no-reply mode and waiting time (OV170-075): only while Discord is on, and the
 /// waiting time from 60 seconds to 24 hours.
 fn validate_discord_no_reply(discord: &DiscordGuardPreferences) -> Result<(), SetupError> {
-    use hive_core::overnight_decision::{
-        MAX_DECISION_TIMEOUT_SECONDS, MIN_DECISION_TIMEOUT_SECONDS,
-    };
+    use hive_core::loop_decision::{MAX_DECISION_TIMEOUT_SECONDS, MIN_DECISION_TIMEOUT_SECONDS};
     if !discord.enabled
         && (discord.no_reply_mode.is_some() || discord.decision_wait_seconds.is_some())
     {
@@ -2715,14 +2713,14 @@ fn validate_discord_allowed_users(discord: &DiscordGuardPreferences) -> Result<(
     }
     let reason = if !discord.enabled {
         "must be absent while Discord notification is disabled".to_owned()
-    } else if users.len() > hive_core::overnight_decision::MAX_ALLOWED_USERS {
+    } else if users.len() > hive_core::loop_decision::MAX_ALLOWED_USERS {
         format!(
             "holds at most {} Discord user IDs",
-            hive_core::overnight_decision::MAX_ALLOWED_USERS
+            hive_core::loop_decision::MAX_ALLOWED_USERS
         )
     } else if !users
         .iter()
-        .all(|id| hive_core::overnight_decision::valid_snowflake(id))
+        .all(|id| hive_core::loop_decision::valid_snowflake(id))
     {
         "must hold Discord user IDs (17 to 20 digits)".to_owned()
     } else if users.iter().collect::<BTreeSet<_>>().len() != users.len() {

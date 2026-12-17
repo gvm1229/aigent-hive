@@ -6327,37 +6327,6 @@ mod tests {
             kept.message
         );
         assert_eq!(fs::read_to_string(&roster).unwrap(), unsafe_form);
-
-        // OV170-112: the old provider key `overnight` is renamed the same way.
-        let old_key = "[providers.codex]\n# no loops\novernight = \"deny\"\n";
-        fs::write(&roster, old_key).unwrap();
-        commit_all(&root);
-        let synced = sync::sync_as(&root, product).unwrap();
-        assert!(
-            synced
-                .message
-                .contains("renamed overnight to autonomous_loop"),
-            "{}",
-            synced.message
-        );
-        let data = synced.data.clone().unwrap();
-        assert_eq!(data["renamed_settings"][0]["from"], "overnight");
-        assert_eq!(data["renamed_settings"][0]["to"], "autonomous_loop");
-        assert_eq!(
-            fs::read_to_string(&roster).unwrap(),
-            "[providers.codex]\n# no loops\nautonomous_loop = \"deny\"\n"
-        );
-        let notice = ProjectResult {
-            code: "hive.project-sync-recorded",
-            ..synced
-        };
-        assert!(sync::hook_notice(&notice)
-            .2
-            .unwrap()
-            .contains("overnight → autonomous_loop"));
-        assert!(!hive_core::roster::Roster::load(&root, &root)
-            .unwrap()
-            .overnight_allowed("codex"));
     }
 
     /// OV170-045: packages of one product are ordered, so a project written by a later package
