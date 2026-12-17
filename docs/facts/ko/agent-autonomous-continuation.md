@@ -13,7 +13,7 @@ sources:
   - "repo:AGENTS.md#sha256:5881dbff9dcc4bc27d72add4f745c6f49c040318ffba5b719698af7236fc35de"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:c0a0d65b64f3c4f1b5a68f1cadbfb1ce28ac92eaf6e8271e7ede4f3471f9ffea"
   - "repo:crates/hive-cli/src/user_install.rs#sha256:aabfa85d4180c9481c4ab8c16e3e532f8ce429c72dbdee08f23e975a853297b3"
-  - "repo:crates/hive-cli/src/user_setup.rs#sha256:743a09a43b035d0e7e6ede603210a8f2b4c1e5be366b0ebeca812abe5e984512"
+  - "repo:crates/hive-cli/src/user_setup.rs#sha256:5414bd2514c02e2a6a9ef3f0e6d8073165dec0cec376845e515a7d8a8e433922"
   - "repo:crates/hive-render/src/lib.rs#sha256:22ae732d6e076d7e43bd43a3bb6c6baf81e0bc2ae2137b0336e41d8e625d5213"
   - "repo:harness/directives/00-project-harness.md#sha256:2f12882c87ce25d5e3cc7f6c687d9945a6b867fa47629cf11a6432b4b620a5d4"
   - "repo:harness/skills/usage-guard/references/control.md#sha256:ad405626b3d65b99300993c6b19d8326699b52680d31d76ad2d59c5ec451d8f2"
