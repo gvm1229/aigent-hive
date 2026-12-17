@@ -792,6 +792,10 @@
     },
     {
       "path": "harness/skills/user-setup/SKILL.md",
+      "text": "In custom setup or the apps group, ask `user-providers` (other providers for review or"
+    },
+    {
+      "path": "harness/skills/user-setup/SKILL.md",
       "text": "For an authorized change, use the complete command:"
     },
     {
