@@ -175,16 +175,34 @@ fn declared_providers(user_root: &Path, target: &Path) -> Result<(Declared, Decl
         let value: serde_yaml::Value = serde_yaml::from_slice(&bytes)
             .map_err(|error| format!("project setup answers are invalid: {error}"))?;
         match value.get("available_providers") {
-            None => None,
-            Some(list) => Some(
-                serde_yaml::from_value::<Vec<String>>(list.clone())
-                    .map_err(|error| format!("project available_providers is invalid: {error}"))?,
-            ),
+            None | Some(serde_yaml::Value::Null) => None,
+            Some(list) => {
+                let list = serde_yaml::from_value::<Vec<String>>(list.clone())
+                    .map_err(|error| format!("project available_providers is invalid: {error}"))?;
+                validate_project_providers(&list)?;
+                Some(list)
+            }
         }
     } else {
         None
     };
     Ok((user, project))
+}
+
+/// Apply the user setup's rules to the project list: known providers only, and `none` alone.
+fn validate_project_providers(list: &[String]) -> Result<(), String> {
+    if let Some(unknown) = list
+        .iter()
+        .find(|item| !matches!(item.as_str(), "claude" | "codex" | "none"))
+    {
+        return Err(format!(
+            "project available_providers lists an unsupported provider: {unknown}"
+        ));
+    }
+    if list.len() > 1 && list.iter().any(|item| item == "none") {
+        return Err("project available_providers lists none only on its own".to_owned());
+    }
+    Ok(())
 }
 
 /// The user roster, relative to the user root.
@@ -404,6 +422,44 @@ mod tests {
         assert_eq!(value["failed_check"], "provider-not-declared", "{value}");
 
         assert_eq!(route(root.path(), "codex", None)["status"], "same-provider");
+    }
+
+    #[test]
+    fn the_project_list_follows_the_user_setup_rules() {
+        let root = route_setup("available_providers:\n  - codex\n");
+        let ready = codex_report(root.path(), "Logged in using ChatGPT");
+        let answers = root.path().join(".hive/setup-answers.yml");
+        let args = |host: &str| {
+            let path = root.path().to_str().unwrap().to_owned();
+            [
+                "check",
+                "--role",
+                "worker",
+                "--from-host",
+                host,
+                "--target",
+                &path,
+                "--user-root",
+                &path,
+                "--capabilities",
+            ]
+            .map(str::to_owned)
+            .into_iter()
+            .chain([ready.display().to_string()])
+            .collect::<Vec<_>>()
+        };
+
+        // An explicit null is the same as leaving the key out.
+        std::fs::write(&answers, "available_providers: null\n").unwrap();
+        let value = route(root.path(), "claude", Some(&ready));
+        assert_eq!(value["status"], "cross-provider-ready", "{value}");
+
+        // none mixed with a provider, or an unknown provider, is refused and never widens use.
+        for bad in ["[none, codex]", "[gemini]", "[antigravity]"] {
+            std::fs::write(&answers, format!("available_providers: {bad}\n")).unwrap();
+            let error = execute(&args("claude")).unwrap_err();
+            assert!(error.contains("available_providers"), "{bad}: {error}");
+        }
     }
 
     #[test]
