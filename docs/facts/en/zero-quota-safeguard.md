@@ -15,7 +15,7 @@ sources:
   - "repo:crates/hive-core/src/usage_guard.rs#sha256:03e78c641587922ef1b3aa0ca379ee3b778bcc1c1defebe75ae2943c602fda8b"
   - "repo:docs/archive/facts/usage-guard-before-0.13.2.md#sha256:2932a83938b49c193b67e38ba1400c25d3890070dba480674284dc9e2dee07fa"
   - "repo:docs/archive/plans/usage-defaults-0.14.0.md#sha256:3f64e2281b9184166dc381fb32fd27322bbcfc2dfa6aa093fb070a25a9cbc8dd"
-  - "repo:docs/guides/installed-usage-guard.md#sha256:7331a8b8fa6bfbc468904f800fdadd28c2cb7190ffc05f5e18689bc2def98ec6"
+  - "repo:docs/guides/installed-usage-guard.md#sha256:a80a0d8f0f7ca58afb8a95a6da09273a679e5b7a98c53571f532f1fdcab22c38"
   - "repo:docs/research/usage-compatibility-0.13.2.md#sha256:c1a0af5322029735ffdd296e80f561ece89e43e938b94977201be71e29f9cb8b"
   - "repo:harness/skills/usage-guard/references/control.md#sha256:f417dc32e0e1134e7726a482bd7911c7cfba14d9ee59a2e8cadc1e52816228bf"
   - "repo:tests/results/public-zero-0.12.0-test.2.json#sha256:f64d29840b056f157c60f0a5f6556c2e5b62990beb8c9c6bfb3285b4aafd7354"
