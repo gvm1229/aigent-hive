@@ -9,7 +9,7 @@ summary: "Legacy exhaustion protection is preserved by migration; new 0.14.0 v2 
 tags: [exhaustion, session, usage, v0-12-0]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/usage_control.rs#sha256:c11d1d6e981729c7c64b5b541648e7bcc62a5fa583aae70ae061c802001bdefa"
+  - "repo:crates/hive-cli/src/usage_control.rs#sha256:0875086eacd25c05309789063734f40b38c6e134ae74b52631f7a529a4865526"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:c0a0d65b64f3c4f1b5a68f1cadbfb1ce28ac92eaf6e8271e7ede4f3471f9ffea"
   - "repo:crates/hive-core/src/preferences.rs#sha256:38e76fc0710c4364a59a1cdd9eda55393aeb1391538c5c3c3dafe30609890fe5"
   - "repo:crates/hive-core/src/usage_guard.rs#sha256:83563cd06aafd3e300e2a7546bd962e7da77f7516a1219d137b6ef5ff5e4e101"

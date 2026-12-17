@@ -73,6 +73,19 @@ fn capture(root: &Path, windows: &[(&str, u32, f64, u64)]) {
 
 /// The same capture received `age` seconds ago; past 120 seconds it has expired.
 fn capture_aged(root: &Path, windows: &[(&str, u32, f64, u64)], age: u64) {
+    let received = now() - age;
+    let windows = windows
+        .iter()
+        .map(|(name, minutes, remaining, reset)| {
+            json!({"name": name, "window_minutes": minutes, "remaining_percent": remaining,
+                "resets_at_unix_seconds": received + reset * 60})
+        })
+        .collect::<Vec<_>>();
+    capture_windows(root, &windows, received);
+}
+
+/// Write a capture with raw window objects, received at `now`.
+fn capture_windows(root: &Path, windows: &[Value], now: u64) {
     let bound = bind_session(
         &ParsedBinding {
             session_id: SESSION.into(),
@@ -80,14 +93,6 @@ fn capture_aged(root: &Path, windows: &[(&str, u32, f64, u64)], age: u64) {
         },
         "claude",
     );
-    let now = now() - age;
-    let windows = windows
-        .iter()
-        .map(|(name, minutes, remaining, reset)| {
-            json!({"name": name, "window_minutes": minutes, "remaining_percent": remaining,
-                "resets_at_unix_seconds": now + reset * 60})
-        })
-        .collect::<Vec<_>>();
     let capture = json!({
         "schema_version": 1,
         "sensor_id": "claude-statusline",
@@ -290,8 +295,8 @@ fn a_low_five_hour_limit_is_a_state_and_not_a_floor() {
 fn pending_question_keeps_the_old_behavior() {
     let fixture = fixture(None, None);
     let result = enforce(&arguments(&fixture)).unwrap();
-    assert_eq!(result.code, "hive.usage-observation-warning");
-    let data = result.data.unwrap();
+    let data = result.data.clone().unwrap();
+    assert_eq!(result.code, "hive.usage-observation-warning", "{data}");
     assert_eq!(data["mode"], "hard-cap");
     assert_eq!(data["mode_source"], "pending-question");
     assert!(data.get("auto").is_none());
@@ -318,6 +323,78 @@ fn project_threshold_raises_the_weekly_floor() {
     assert_eq!(data["auto"]["effective"]["weekly_floor_source"], "project");
     assert_eq!(data["auto"]["reason_code"], "hive.usage-auto-weekly-floor");
     assert!(automatic(&fixture).is_err());
+}
+
+fn status_data(fixture: &Fixture) -> Value {
+    status(&StatusArguments {
+        target: fixture.project.path().into(),
+        binding: ParsedBinding {
+            session_id: SESSION.into(),
+            process_id: 1,
+        },
+        user_root: Some(fixture.user.path().into()),
+        host: Some("claude".into()),
+    })
+    .unwrap()
+    .data
+    .unwrap()
+}
+
+/// A gateway account has only the spend limit. In `auto` the floor check is off, so the
+/// guarded session and weekly windows are not required and the policy accepts the capture;
+/// `auto` judges the spend pool alone and, its length being unknown, never as plentiful.
+#[test]
+fn a_gateway_spend_limit_alone_is_judged_as_its_own_pool_in_auto() {
+    let fixture = fixture(Some("auto"), None);
+    let path = fixture.user.path().join(".hive/config/user-setup.yml");
+    let mut config: Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
+    config["usage_guard"]["host_windows"] = json!({"claude": {"five_hour_limit": true,
+        "guard": "both", "five_hour_stop_remaining_percent": 20,
+        "weekly_stop_remaining_percent": 20}});
+    fs::write(&path, serde_yaml::to_string(&config).unwrap()).unwrap();
+    let received = now();
+    capture_windows(
+        fixture.project.path(),
+        &[
+            json!({"name": "provider", "window_minutes": null, "remaining_percent": 90.0,
+            "resets_at_unix_seconds": received + 86_400}),
+        ],
+        received,
+    );
+    let result = enforce(&arguments(&fixture)).unwrap();
+    assert_eq!(result.code, "hive.usage-allowed");
+    let data = result.data.unwrap();
+    assert_eq!(data["auto"]["windows"][0]["quota_pool"], "spend-limit");
+    assert_eq!(data["auto"]["windows"][0]["pace"], "unknown-cadence");
+    assert_eq!(data["auto"]["allowed_slots"], 2, "{data}");
+    // The marker that enforcement wrote reads back on the next call.
+    assert_eq!(status_data(&fixture)["auto"]["allowed_slots"], 2);
+    assert_eq!(
+        enforce(&arguments(&fixture)).unwrap().code,
+        "hive.usage-allowed"
+    );
+}
+
+/// A capture read at its expiry second: the sensor's `>` lets it through, the policy's `<=`
+/// rejects it, and `auto` follows the policy in `enforce` and in `status` alike.
+#[test]
+fn a_capture_at_its_expiry_second_never_opens_automatic_slots() {
+    let fixture = fixture(Some("auto"), None);
+    let windows = [("session", 300, 80.0, 600), ("weekly", 10_080, 80.0, 6_000)];
+    capture_aged(fixture.project.path(), &windows, 120);
+    let result = enforce(&arguments(&fixture)).unwrap();
+    assert_ne!(result.code, "hive.usage-allowed");
+    let data = result.data.unwrap();
+    assert_eq!(data["auto"]["allowed_slots"], 0, "{data}");
+    assert_eq!(data["auto"]["reason_code"], "hive.usage-unknown-automatic");
+    assert!(automatic(&fixture).is_err());
+    capture_aged(fixture.project.path(), &windows, 120);
+    let status = status_data(&fixture);
+    assert_eq!(status["auto"]["allowed_slots"], 0, "{status}");
+    assert_eq!(
+        status["auto"]["reason_code"],
+        "hive.usage-unknown-automatic"
+    );
 }
 
 /// Plan test 80: status names the measurement class and the evidence behind it.

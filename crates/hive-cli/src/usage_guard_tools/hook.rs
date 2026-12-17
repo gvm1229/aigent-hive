@@ -3,10 +3,12 @@
 //! Claude Code: `PreToolUse` denies the tool call and `UserPromptSubmit` blocks the prompt; both
 //! also return `continue: false` so the turn ends. Antigravity CLI: `PreInvocation` terminates
 //! before the model call and `PreToolUse` denies the tool call. A missing or stale reading, a
-//! guard that is off, or any error returns the host's "no decision" answer: usage unknown never
+//! guard that is off, a tool in `auto` mode, or any error returns the host's "no decision" answer: usage unknown never
 //! blocks. The hook only reads; it never writes, senses or sends anything.
 use super::reading::{self, Limit};
-use super::{effective_limits, evaluate, korean, load_config, stop_enabled, tool_name, Verdict};
+use super::{
+    effective_limits, evaluate, floor_stop_enabled, korean, load_config, tool_name, Verdict,
+};
 use crate::user_setup::SelectedHost;
 use serde_json::{json, Value};
 use std::io::Read;
@@ -137,7 +139,7 @@ pub(super) fn decide(event: Event, user_root: &Path, now: u64) -> Value {
         return event.pass();
     };
     let tool = event.tool();
-    if !config.selected_hosts.contains(&tool) || !stop_enabled(&config.usage_guard) {
+    if !config.selected_hosts.contains(&tool) || !floor_stop_enabled(&config.usage_guard, tool) {
         return event.pass();
     }
     let limits = effective_limits(&config.usage_guard, tool);

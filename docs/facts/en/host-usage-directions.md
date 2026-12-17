@@ -9,7 +9,7 @@ summary: "One host sensor table sets accepted percentage direction, guarded wind
 tags: [guard, sensor, usage]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/usage_control.rs#sha256:c11d1d6e981729c7c64b5b541648e7bcc62a5fa583aae70ae061c802001bdefa"
+  - "repo:crates/hive-cli/src/usage_control.rs#sha256:0875086eacd25c05309789063734f40b38c6e134ae74b52631f7a529a4865526"
   - "repo:crates/hive-cli/src/usage_control/antigravity.rs#sha256:bdcf2d0bf3f6d8e6c8ec376e48b4d06e8ef16c11a652b8de1b27cc8682010d73"
   - "repo:crates/hive-cli/src/user_setup/setup_engine/host_windows.rs#sha256:abb4f33fd2f59b37dff1ccb65648442c64049fe381447a54fa3bbc0578048486"
   - "repo:crates/hive-core/src/preferences.rs#sha256:38e76fc0710c4364a59a1cdd9eda55393aeb1391538c5c3c3dafe30609890fe5"

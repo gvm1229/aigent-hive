@@ -156,6 +156,14 @@ pub(crate) fn stop_enabled(guard: &UsageGuardPreferences) -> bool {
                 .is_some_and(|policy| policy.effective_midway().threshold_enabled))
 }
 
+/// Whether the fixed floors may stop this tool: the guard may stop work and the tool's mode is
+/// `hard-cap`. In `auto` a request the user typed is never refused (OV170-165), so the host
+/// hooks and the Codex interrupt stay quiet; automatic work is held by the dispatch preflight.
+pub(crate) fn floor_stop_enabled(guard: &UsageGuardPreferences, tool: SelectedHost) -> bool {
+    stop_enabled(guard)
+        && guard.effective_mode(tool.as_str()).0 != hive_core::usage_guard::auto::GuardMode::Auto
+}
+
 /// One limit at or below its floor.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Crossing {
@@ -309,7 +317,7 @@ pub(crate) fn tool_status(
         "off"
     } else if matches!(verdict, Verdict::Unknown(_)) {
         "usage-unknown"
-    } else if !stop_enabled(guard) {
+    } else if !floor_stop_enabled(guard, tool) {
         "notice-only"
     } else {
         path_mode

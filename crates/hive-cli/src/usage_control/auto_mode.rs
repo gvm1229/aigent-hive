@@ -316,6 +316,13 @@ pub(super) fn attach(
     {
         return;
     }
+    // A result that reports the measurement as unknown never lets a snapshot answer for `auto`.
+    let snapshot = snapshot.filter(|_| {
+        !matches!(
+            code,
+            "hive.usage-observation-warning" | "hive.usage-unknown"
+        )
+    });
     let decision: Result<AutoDecision, (String, Vec<String>)> = match snapshot {
         Some(snapshot) => decide(view, &context.host, snapshot, now).map_err(|unknown| {
             (

@@ -318,7 +318,7 @@ pub enum Pace {
 }
 
 /// The five `auto` states, in the order the first match wins.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum AutoState {
     /// A long limit is tight: one small task at a time.
@@ -343,6 +343,18 @@ impl AutoState {
             Self::WaitReset => "wait-reset",
             Self::SmallOnly => "small-only",
             Self::Normal => "normal",
+        }
+    }
+
+    /// How much this state holds back, lowest first: a tie on slots between quota pools is
+    /// broken by the stricter state, never by declaration order.
+    const fn strictness(self) -> u8 {
+        match self {
+            Self::WaitReset => 0,
+            Self::DeferLarge => 1,
+            Self::SmallOnly => 2,
+            Self::Normal => 3,
+            Self::LargeNow => 4,
         }
     }
 
@@ -612,7 +624,8 @@ fn judge_group(
 ///
 /// `required` names windows of the main (unpooled) group that must be measured, such as
 /// `session` and `weekly` for a Claude subscription. Windows are judged per quota pool and
-/// the strictest pool answers for the host (fewest slots; on a tie, the earlier state).
+/// the strictest pool answers for the host (fewest slots; on a tie, the stricter state:
+/// wait-reset, defer-large, small-only, normal, then large-now).
 ///
 /// # Errors
 /// Returns why no state can be computed; automatic work then starts nothing.
@@ -682,7 +695,7 @@ pub fn evaluate_auto(
     let strictest = groups
         .values()
         .map(|group| judge_group(group, &evaluations, now, *settings))
-        .min_by_key(|result| (result.slots, result.state))
+        .min_by_key(|result| (result.slots, result.state.strictness()))
         .ok_or(AutoUnknown::NoWindows)?;
     let exhausted = measured
         .iter()
@@ -974,6 +987,36 @@ mod tests {
         let decision = decide(&[third, gemini]);
         assert_eq!(decision.state, AutoState::DeferLarge);
         assert_eq!(decision.allowed_slots, 1);
+    }
+
+    fn pooled(mut window: AutoWindow, pool: &str) -> AutoWindow {
+        window.quota_pool = Some(pool.to_owned());
+        window
+    }
+
+    #[test]
+    fn a_slot_tie_between_pools_takes_the_stricter_state() {
+        // Pool a: large-now capped to 2 slots by a limit of unknown length.
+        // Pool b: 30% of the short limit left, resetting in 60 minutes: small-only.
+        let decision = decide(&[
+            pooled(healthy_weekly(), "a"),
+            pooled(session(90.0, 100), "a"),
+            pooled(window("other", Some(1_440), 90.0, 100), "a"),
+            pooled(healthy_weekly(), "b"),
+            pooled(session(30.0, 60), "b"),
+        ]);
+        assert_eq!(decision.allowed_slots, 2);
+        assert_eq!(decision.state, AutoState::SmallOnly);
+        assert_eq!(decision.task_size, "small");
+        // With the defaults, large-now (3) against normal (3) answers normal.
+        let decision = decide(&[
+            pooled(healthy_weekly(), "a"),
+            pooled(session(90.0, 100), "a"),
+            pooled(healthy_weekly(), "b"),
+        ]);
+        assert_eq!(decision.allowed_slots, 3);
+        assert_eq!(decision.state, AutoState::Normal);
+        assert_eq!(decision.task_size, "normal");
     }
 
     #[test]
