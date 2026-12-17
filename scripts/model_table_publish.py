@@ -143,13 +143,15 @@ def canonical_json(value: dict) -> bytes:
     return (json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8")
 
 
-def load_table_bytes(data: bytes) -> dict:
+def load_table_bytes(data: bytes, *, base: bool = False) -> dict:
+    """Parse and check a table. `base` reads the previous table, which may predate the GPT-6.2
+    ban; a table that is checked, signed or published never names that family."""
     try:
         table = tomllib.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         raise PublishError(f"model-tiers.toml is not valid UTF-8 TOML: {exc}") from exc
     try:
-        SYNC.validate_table(table)
+        SYNC.validate_table(table, allow_prohibited=base)
     except ValueError as exc:
         raise PublishError(str(exc)) from exc
     return table
@@ -284,7 +286,7 @@ def check_update(base_text: str | None, head_text: str, head_ref: str = "") -> d
         raise PublishError(f"expires must be published + {SYNC.TABLE_LIFETIME_DAYS} days")
     if base_text is None:
         return report
-    base = load_table_bytes(base_text.encode("utf-8"))
+    base = load_table_bytes(base_text.encode("utf-8"), base=True)
     if head["serial"] != base["serial"] + 1:
         raise PublishError(f"serial must be {base['serial'] + 1} (base {base['serial']} + 1), got {head['serial']}")
     base_published, _ = table_dates(base)
