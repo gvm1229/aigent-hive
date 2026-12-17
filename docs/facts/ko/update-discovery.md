@@ -19,4 +19,5 @@ status: active
 
 일일 update 확인은 explicit opt-in. 성공 확인 뒤 24시간 registry 요청 throttle.
 Offline·malformed 결과는 성공 시각을 기록하지 않고 다음 host session에서 재시도.
+시험판 설치는 npm test 시험판과 비교하고 시험판 번호까지 보고.
 확인은 availability만 알리고 설치 금지.

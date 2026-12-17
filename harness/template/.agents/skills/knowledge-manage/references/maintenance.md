@@ -15,19 +15,19 @@ use the user root as both `--target` and `--user-root`.
 - Validate an enabled registered project without mutation:
 
   ```text
-  hive knowledge lint --target <project-root> --user-root <user-root> --output json
+  hive knowledge lint --target <project-root> --user-root <home> --output json
   ```
 
 - Validate user-root knowledge from an unregistered project without mutation:
 
   ```text
-  hive knowledge lint --target <user-root> --user-root <user-root> --output json
+  hive knowledge lint --target <home> --user-root <home> --output json
   ```
 
 - Rebuild the disposable index from tracked sources:
 
   ```text
-  hive index rebuild --user-root <user-root> --output json
+  hive index rebuild --user-root <home> --output json
   ```
 
 - Rescan a previously imported repository with a new digest-bound review. The apply flow updates
@@ -35,19 +35,19 @@ use the user root as both `--target` and `--user-root`.
   derivative when its exact source claim no longer applies:
 
   ```text
-  hive knowledge scan --target <directory> --apply <review.json> --user-root <user-root> --output json
+  hive knowledge scan --target <directory> --apply <review.json> --user-root <home> --output json
   ```
 
 - Delete a canonical Wiki page and record minimal suppression metadata:
 
   ```text
-  hive knowledge delete --target <project-root> --user-root <user-root> --page-id <id> --reason <reason> [--replacement <locator>] --timestamp <RFC3339> --output json
+  hive knowledge delete --target <project-root> --user-root <home> --page-id <id> --reason <reason> [--replacement <locator>] --timestamp <RFC3339> --output json
   ```
 
 - Suppress a deleted source fingerprint from re-ingest:
 
   ```text
-  hive knowledge suppress --target <project-root> --user-root <user-root> --fingerprint <sha256:digest> --source-locator <locator> --reason <reason> [--replacement <locator>] --timestamp <RFC3339> --output json
+  hive knowledge suppress --target <project-root> --user-root <home> --fingerprint <sha256:digest> --source-locator <locator> --reason <reason> [--replacement <locator>] --timestamp <RFC3339> --output json
   ```
 
 - Give existing user-root facts a subject only on an explicit maintenance request. Preview
@@ -58,10 +58,10 @@ use the user root as both `--target` and `--user-root`.
   after showing the user the planned subjects; keep the returned `operation_id` for restore:
 
   ```text
-  hive knowledge subjects list --user-root <user-root> --output json
-  hive knowledge subjects preview --user-root <user-root> --limit 200 --offset 0 --output json
-  hive knowledge subjects apply --user-root <user-root> --review <review.json> --confirm-subject-assignment yes --output json
-  hive knowledge subjects restore --user-root <user-root> --operation <operation-id> --confirm-subject-restore yes --output json
+  hive knowledge subjects list --user-root <home> --output json
+  hive knowledge subjects preview --user-root <home> --limit 200 --offset 0 --output json
+  hive knowledge subjects apply --user-root <home> --review <review.json> --confirm-subject-assignment yes --output json
+  hive knowledge subjects restore --user-root <home> --operation <operation-id> --confirm-subject-restore yes --output json
   ```
 
 ## Optional vector maintenance

@@ -1,7 +1,7 @@
 //! Consented Claude Code status-line connection for usage measurement (OV160-013 U4).
 //!
 //! Claude subscription usage is readable only from the status-line command input. This module
-//! changes only the `statusLine` member of `<user-root>/.claude/settings.json`, and only after
+//! changes only the `statusLine` member of `<home>/.claude/settings.json`, and only after
 //! the user approves the exact digest that a preview showed. An existing status-line command
 //! keeps running: Hive passes the same input through to it. Other settings bytes stay unchanged,
 //! and `revert` restores the previous state from a Hive-owned record.

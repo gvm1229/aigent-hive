@@ -503,8 +503,8 @@ pub(crate) const COMMANDS: &[Command] = &[
     command("roster", Group::Setup, "하위 기능 이름 목록과 역할 배정 보기", "Show named roles and assignments",
         &["check", "models"], &["--capabilities", "--difficulty", "--from-host", "--host", "--refresh", "--role",
           "--session-model", "--target", "--user-root"],
-        &["hive roster --target . --user-root <user-root>",
-          "hive roster models --host claude --role worker --target . --user-root <user-root> --output json"]),
+        &["hive roster --target . --user-root <home>",
+          "hive roster models --host claude --role worker --target . --user-root <home> --output json"]),
     command("design", Group::Setup, "동봉 디자인 묶음 보기", "Show the bundled design sources",
         &["status"], &["--output"], &["hive design status"]),
     command("summon", Group::Setup, "하위 기능 이름으로 호출", "Call a function by its named role",
@@ -529,8 +529,8 @@ pub(crate) const COMMANDS: &[Command] = &[
           "vector"], KNOWLEDGE_OPTIONS,
         &["hive knowledge lint --target .",
           "hive knowledge query --target . --text build",
-          "hive knowledge retrieve --user-root <user-root> --target . --query build",
-          "hive knowledge remember --user-root <user-root> --scope global --user-statement \"Use pnpm\" --claim-key build-tool",
+          "hive knowledge retrieve --user-root <home> --target . --query build",
+          "hive knowledge remember --user-root <home> --scope global --user-statement \"Use pnpm\" --claim-key build-tool",
           "hive knowledge list --target ."]),
     command("source-wiki", Group::Knowledge, "Hive 소스 위키 검사·검색", "Check or search the Hive source Wiki",
         &["lint", "index", "query", "graph", "vector"], SOURCE_WIKI_OPTIONS,
@@ -541,7 +541,7 @@ pub(crate) const COMMANDS: &[Command] = &[
     command("update", Group::Update, "Hive 갱신 또는 새 버전 확인", "Update Hive or check for a new version",
         &[], UPDATE_OPTIONS,
         &["hive update", "hive update --channel test --confirm",
-          "hive update --check --user-root <user-root>"]),
+          "hive update --check"]),
     command("migration", Group::Update, "갱신 뒤 AI 에이전트용 이전 안내", "Show the AI agent migration guide",
         &["guide"], &["--from", "--user-root"],
         &["hive migration guide", "hive migration guide --from 0.16.1 --output json"]),
@@ -554,10 +554,10 @@ pub(crate) const COMMANDS: &[Command] = &[
           "capture", "statusline", "relay", "summarize-tokens", "fallback-install", "authorize",
           "exception"],
         USAGE_OPTIONS,
-        &["hive usage threshold --user-root <user-root> --remaining-percent 20",
-          "hive usage monitor status --user-root <user-root>",
+        &["hive usage threshold --user-root <home> --remaining-percent 20",
+          "hive usage monitor status --user-root <home>",
           "hive usage status --target . --session-id <id> --process-id <pid>",
-          "hive usage show --host codex --user-root <user-root>"]),
+          "hive usage show --host codex --user-root <home>"]),
     command("usage-guard", Group::Diagnose, "도구별·한도별 사용량 보호 상태와 하한", "Per-tool, per-limit usage guard status and floors",
         &["status", "set", "hook"],
         &["--auto", "--desktop-stop", "--event", "--host", "--limit", "--mode", "--refresh", "--stdin-json", "--threshold", "--tool", "--user-root"],
@@ -1168,7 +1168,7 @@ const UPDATE_HELP: Detailed = Detailed {
         ("--output json", "기계용 JSON 출력", "Machine-readable JSON output"),
     ],
     examples: &["hive update", "hive update --channel test --confirm",
-                "hive update --check --user-root <user-root>"],
+                "hive update --check"],
 };
 
 #[rustfmt::skip]
@@ -1189,7 +1189,7 @@ const KNOWLEDGE_HELP: Detailed = Detailed {
     ],
     examples: &["hive knowledge lint --target .",
                 "hive knowledge query --target . --text build",
-                "hive knowledge retrieve --user-root <user-root> --target . --query build"],
+                "hive knowledge retrieve --user-root <home> --target . --query build"],
 };
 
 #[rustfmt::skip]
@@ -1213,9 +1213,9 @@ const USAGE_HELP: Detailed = Detailed {
         ("--remaining-percent <0..99>", "모든 보호 한도의 남은 양 기준 % (threshold)", "Threshold %, all guarded limits (threshold)"),
         ("--output json", "기계용 JSON 출력", "Machine-readable JSON output"),
     ],
-    examples: &["hive usage threshold --user-root <user-root> --remaining-percent 20",
-                "hive usage threshold --user-root <user-root> --host claude --window weekly --stop-used-percent 80",
-                "hive usage monitor status --user-root <user-root>"],
+    examples: &["hive usage threshold --user-root <home> --remaining-percent 20",
+                "hive usage threshold --user-root <home> --host claude --window weekly --stop-used-percent 80",
+                "hive usage monitor status --user-root <home>"],
 };
 
 #[rustfmt::skip]

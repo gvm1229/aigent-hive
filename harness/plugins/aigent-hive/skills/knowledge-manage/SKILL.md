@@ -26,11 +26,11 @@ former name, say the new name `knowledge-manage` and its area once, then continu
 ## Cleanup on request
 
 When the user asks to clean up knowledge now (also with the period `off`), use the same order as
-the periodic reminder: `hive knowledge optimize plan --user-root <user-root> --output json`, then
+the periodic reminder: `hive knowledge optimize plan --user-root <home> --output json`, then
 `optimize apply --plan-digest <digest>` (safe items apply at once), then ask every review decision
 of `plan.groups` together as choice questions in one round, most likely conflicts first, then
 `optimize adopt` for the approved draft, and report the result as an Apollon call. To change the
-period, run `hive knowledge optimize schedule --user-root <user-root> --period <weekly|biweekly|monthly|off>`.
+period, run `hive knowledge optimize schedule --user-root <home> --period <weekly|biweekly|monthly|off>`.
 Cleanup conflict and stale-fact questions belong to the periodic or requested cleanup run; never
 raise them one by one as they come up during normal sessions.
 

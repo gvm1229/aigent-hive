@@ -19,4 +19,5 @@ status: active
 
 Daily update discovery is explicit opt-in. A successful check throttles the next registry
 request for 24 hours; offline or malformed results write no success time and retry in the next
-host session. Discovery reports availability but never installs.
+host session. A test install compares with the npm test release and reports its full version
+with the test number. Discovery reports availability but never installs.

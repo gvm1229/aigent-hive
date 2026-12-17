@@ -670,7 +670,7 @@ else:
         )
         replacements = {
             "<project-root>": str(self.project),
-            "<user-root>": str(self.user_root),
+            "<home>": str(self.user_root),
             "<id>": "alpha",
             "<category>": "fact",
         }
@@ -694,7 +694,7 @@ else:
             "--scope auto --query <query>",
             {
                 "<current-project-root>": str(self.project),
-                "<user-root>": str(self.user_root),
+                "<home>": str(self.user_root),
                 "<query>": "deterministic",
             },
         )

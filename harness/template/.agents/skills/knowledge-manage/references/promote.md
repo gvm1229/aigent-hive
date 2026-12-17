@@ -7,25 +7,25 @@ Use only when the user identifies or approves an exact project Wiki page or revi
 
 1. Reject confidential, credential-adjacent, project-exclusive, private-path, unrelated,
    ambiguous, or excluded content.
-2. Resolve the user store bound during project setup as `<user-root>`.
+2. Resolve the user store bound during project setup as `<home>`.
 3. For an existing Wiki page, classify it as exactly one of `fact`, `preference`, or `workflow`
    and preview:
 
-   `hive knowledge promote --target <project-root> --user-root <user-root> --page-id <id> --category <category> --dry-run --output json`.
+   `hive knowledge promote --target <project-root> --user-root <home> --page-id <id> --category <category> --dry-run --output json`.
 
 4. For a reviewed scan candidate, preview the exact claim and its current source digest:
 
-   `hive knowledge promote --user-root <user-root> --collection <id-or-alias> --review-id <review-id> --dry-run --output json`.
+   `hive knowledge promote --user-root <home> --collection <id-or-alias> --review-id <review-id> --dry-run --output json`.
 
 5. Show redaction, provenance, deduplication, contradiction, and replacement decisions. A blocked
    contradiction requires a new reviewed decision; never infer a replacement.
 6. Apply only after the user approves that exact preview. For a Wiki page, run:
 
-   `hive knowledge promote --target <project-root> --user-root <user-root> --page-id <id> --category <category> --apply --output json`.
+   `hive knowledge promote --target <project-root> --user-root <home> --page-id <id> --category <category> --apply --output json`.
 
    For a reviewed scan claim, bind apply to the preview digest:
 
-   `hive knowledge promote --user-root <user-root> --collection <id-or-alias> --review-id <review-id> --expected-source-digest <sha256:...> --confirm-global-promotion --apply --output json`.
+   `hive knowledge promote --user-root <home> --collection <id-or-alias> --review-id <review-id> --expected-source-digest <sha256:...> --confirm-global-promotion --apply --output json`.
 
    Reject stale digests, non-candidates, rejected claims, or missing current-action approval
    without mutation.

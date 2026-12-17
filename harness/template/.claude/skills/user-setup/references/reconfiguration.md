@@ -2,7 +2,7 @@
 
 Inspect the same user root once with `--show --summary --output json`. Ask the requested area's
 choices in chat. Only if the user prefers the terminal, use
-`hive setup --scope user --user-root <user-root> --section <catalog-section>`.
+`hive setup --scope user --user-root <home> --section <catalog-section>`.
 The CLI owns the question text and preview. Do not ask an already answered choice again in chat.
 
 For the user's choices, a small local JSON/YAML transport can contain:
@@ -32,7 +32,7 @@ Save that JSON to a regular local file. Do not pipe it into Hive or omit `--answ
 Apply an already authorized ordinary change through the same engine:
 
 ```text
-hive setup --scope user --user-root <user-root> --answers <patch-file> --input-channel agent --apply --summary --output json
+hive setup --scope user --user-root <home> --answers <patch-file> --input-channel agent --apply --summary --output json
 ```
 
 User-supplied complete answer files remain supported. Agent input records its channel, not a direct
@@ -49,13 +49,13 @@ notes; program removal is a separate explicit request covered by recovery.md.
 
 Use this route only when an installed instruction or an explicit request calls for the standalone
 vector-search feature API. Normal CLI setup already owns its vector question; do not ask twice.
-Run `hive setup feature claim --id vector-search --user-root <user-root> --output json`.
+Run `hive setup feature claim --id vector-search --user-root <home> --output json`.
 Ask only if `question_required` is true. Explain that exact search remains available and first
 preparation takes time; the measured Windows runtime is about 376MB. If another session holds the
 unanswered claim, wait until that claim expires; never store a host session identifier.
 For an explicit yes, run `hive setup feature answer --id vector-search --answer yes --user-root
-<user-root> --output json`, then `hive setup feature prompt --id vector-search --user-root
-<user-root> --output json`. Give its `prompt` field for a new session. Preserve the fixed collection
+<home> --output json`, then `hive setup feature prompt --id vector-search --user-root
+<home> --output json`. Give its `prompt` field for a new session. Preserve the fixed collection
 list and `setup_request_digest`; changed scope needs a new preview. Download and index preparation
 retain separate consent. For an explicit no, save `--answer no` and do not ask again unless requested.
 Silence, cancellation and an interrupted response are never a no answer or activation consent.

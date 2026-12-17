@@ -12,7 +12,7 @@
   the exact user root and the authenticated CLI recovery result; global setup does not authorize
   project inspection. Preserve saved answers and independent completed setup steps.
 - Recover an interrupted install only with the matching authenticated
-  `hive install --scope user --host <host> --recover --user-root <user-root> --output json`.
+  `hive install --scope user --host <host> --recover --user-root <home> --output json`.
   If recovery cannot attribute the pending host transition, preserve its journal and external
   state. Explain the exact unresolved action; never bypass the refusal with automatic uninstall,
   manual host edits, or a new apply.
@@ -29,9 +29,9 @@ Never replace this verification with manual directory deletion.
 - Use removal only when the user requests it. Structural
   validity of a manifest or a version string alone is not ownership proof. Unverified ownership
   requires read-only diagnosis while preserving files; never uninstall to make validation succeed.
-- Inspect `hive uninstall --dry-run --user-root <user-root> --output json`. Show the program,
+- Inspect `hive uninstall --dry-run --user-root <home> --output json`. Show the program,
   host registrations, removal paths and preserved data. After authority for that exact scope,
-  run `hive uninstall --confirm --user-root <user-root> --output json`. JSON alone is no consent.
+  run `hive uninstall --confirm --user-root <home> --output json`. JSON alone is no consent.
   Changed ownership or files must stop removal; never substitute manual deletion.
 - Check `completion_verified` and the exit code. A pending result is incomplete, including a
   Windows helper handoff or an unknown program owner. Use the returned `resume_command` and
@@ -44,7 +44,7 @@ Never replace this verification with manual directory deletion.
 
 - Prefer authenticated CLI repair for an installed program; removal is not a validation bypass.
   Reinstall the selected saved host with `hive install --scope user --host <saved-host> --apply
-  --user-root <user-root> --output json`. A valid saved preference file is reused without setup
+  --user-root <home> --output json`. A valid saved preference file is reused without setup
   questions. Then run the saved-answer `dry-run`, `apply`, and `validate` sequence.
 - If the program was removed, restore it with its authenticated npm or direct installer before
   running these commands. Keep the same user root and preserved choices.

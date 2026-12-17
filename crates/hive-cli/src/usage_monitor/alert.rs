@@ -522,10 +522,10 @@ pub(super) fn session_line(notice: &UndeliveredNotice, korean: bool) -> (String,
     };
     let when = crate::discord::utc_time(notice.detected_at);
     let text = match (notice.outcome.as_str(), korean) {
-        (NOT_CONFIGURED, true) => format!("Aigent Hive 사용량 보호 · {when} {what} Discord 사용량 알림이 설정되지 않아 이 알림을 보내지 못함(창은 더 이상 띄우지 않음). 연결: `hive setup --scope user --section notifications`, 기록: `hive usage monitor status --user-root <user-root>`"),
-        (NOT_CONFIGURED, false) => format!("Aigent Hive usage guard · {when} {what} Discord usage notices are not set up, so this notice was not delivered (Hive no longer opens a window). Connect: `hive setup --scope user --section notifications`; record: `hive usage monitor status --user-root <user-root>`"),
-        (_, true) => format!("Aigent Hive 사용량 보호 · {when} {what} Discord 전송 실패({}). 기록: `hive usage monitor status --user-root <user-root>`", notice.outcome),
-        (_, false) => format!("Aigent Hive usage guard · {when} {what} Discord delivery failed ({}). Record: `hive usage monitor status --user-root <user-root>`", notice.outcome),
+        (NOT_CONFIGURED, true) => format!("Aigent Hive 사용량 보호 · {when} {what} Discord 사용량 알림이 설정되지 않아 이 알림을 보내지 못함(창은 더 이상 띄우지 않음). 연결: `hive setup --scope user --section notifications`, 기록: `hive usage monitor status --user-root <home>`"),
+        (NOT_CONFIGURED, false) => format!("Aigent Hive usage guard · {when} {what} Discord usage notices are not set up, so this notice was not delivered (Hive no longer opens a window). Connect: `hive setup --scope user --section notifications`; record: `hive usage monitor status --user-root <home>`"),
+        (_, true) => format!("Aigent Hive 사용량 보호 · {when} {what} Discord 전송 실패({}). 기록: `hive usage monitor status --user-root <home>`", notice.outcome),
+        (_, false) => format!("Aigent Hive usage guard · {when} {what} Discord delivery failed ({}). Record: `hive usage monitor status --user-root <home>`", notice.outcome),
     };
     (key, text)
 }

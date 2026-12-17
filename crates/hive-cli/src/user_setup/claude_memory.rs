@@ -3,8 +3,8 @@
 //! Two memories drift apart: the same rule gets saved in Claude's memory files and in Hive
 //! knowledge, and only one copy gets fixed. Setup therefore recommends keeping memory in Hive
 //! only. Turning Claude's memory off changes only the documented `autoMemoryEnabled` member of
-//! `<user-root>/.claude/settings.json`, only after the user approves the exact digest a preview
-//! showed, and only after a verified backup in `<user-root>/hive-backups`. `revert` undoes Hive's
+//! `<home>/.claude/settings.json`, only after the user approves the exact digest a preview
+//! showed, and only after a verified backup in `<home>/hive-backups`. `revert` undoes Hive's
 //! one edit from the host-settings ledger. Existing memory files are never read or deleted.
 //! Codex and Antigravity are not changed automatically: their keys are shown as manual steps.
 use crate::user_install::{

@@ -11,7 +11,7 @@ Global setup never authorizes project inspection or setup.
 
 1. Use the CLI-selected default user root or the already identified explicit user root. Keep it
    consistent; do not guess another root from the current repository. Inspect once with
-   `hive setup --scope user --user-root <user-root> --show --summary --output json`.
+   `hive setup --scope user --user-root <home> --show --summary --output json`.
    For inspection-only requests, report this state without starting setup. For executable discovery
    problems only, read [workflow](references/workflow.md).
 2. Ask the needed choices in chat as choice questions (fixed rule, no setting turns it off), one
@@ -24,13 +24,13 @@ Global setup never authorizes project inspection or setup.
    before 0.17.0), also ask `user-backup-mode` once, in quick setup too; never ask it again.
    In custom setup or the apps group, ask `user-providers` (other providers for review or
    delegation; separate from `selected_hosts`). Unanswered means none: work stays on this provider.
-   The terminal `hive setup --scope user --user-root <user-root>` is optional, only on request.
+   The terminal `hive setup --scope user --user-root <home>` is optional, only on request.
    A hidden tool PTY is not a user terminal; never wait for hidden input.
 3. For a named setting, read only [reconfiguration](references/reconfiguration.md). Copy
    `answer_patch_template` from the status result without changing its `kind` or `schema_version`;
    fill only `answers` with the user's choices. Save the complete document as `<patch-file>`.
    For an authorized change, use the complete command:
-   `hive setup --scope user --user-root <user-root> --answers <patch-file> --input-channel agent --apply --summary --output json`.
+   `hive setup --scope user --user-root <home> --answers <patch-file> --input-channel agent --apply --summary --output json`.
    Keep the explicit `--apply` mode; use the full preview if separate consent is needed.
    The CLI does not read answer documents from stdin. Get any unknown field key from the CLI's
    relevant question section; never translate labels into guessed keys. Never regenerate the

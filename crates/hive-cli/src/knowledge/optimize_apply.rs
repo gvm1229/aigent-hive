@@ -275,7 +275,7 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(usize, u64), WikiError> {
     Ok((files, bytes))
 }
 
-/// Copy the whole knowledge store to the backup folder (`<user-root>/hive-backups/` unless the
+/// Copy the whole knowledge store to the backup folder (`<home>/hive-backups/` unless the
 /// user chose another) and verify the copy by file count and bytes before anything is changed
 /// (plan section 4, decision 3).
 fn full_backup(user_root: &Path, operation_id: &str) -> Result<String, WikiError> {
@@ -380,7 +380,7 @@ fn commit_with_record(
 }
 
 fn restore_command(operation_id: &str) -> String {
-    format!("hive knowledge optimize restore --user-root <user-root> --operation {operation_id} --confirm-optimize-restore yes --output json")
+    format!("hive knowledge optimize restore --user-root <home> --operation {operation_id} --confirm-optimize-restore yes --output json")
 }
 
 /// Safe changes of the plan: exact duplicates with the same labels. Pinned claims are skipped.
@@ -927,10 +927,10 @@ pub(super) fn apply(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
             "cross_check": {
                 "recommended": true,
                 "required": false,
-                "input": format!("hive knowledge optimize recheck --user-root <user-root> --draft {draft_id} --output json"),
+                "input": format!("hive knowledge optimize recheck --user-root <home> --draft {draft_id} --output json"),
                 "why": "a second host (for example a Codex session that had no memory injected) checks the same facts and report items without this review's conclusions",
             },
-            "adopt": format!("hive knowledge optimize adopt --user-root <user-root> --draft {draft_id} --confirm-optimize-adopt yes --output json"),
+            "adopt": format!("hive knowledge optimize adopt --user-root <home> --draft {draft_id} --confirm-optimize-adopt yes --output json"),
         });
     }
     Ok(success(

@@ -7,7 +7,7 @@ not authorize resetting existing choices. New blocking and live interruption con
 For an explicitly requested explanation, a pending question ID, or an unknown input key, use:
 
 ```text
-hive setup --scope user --user-root <user-root> --describe --question <question-id> --output json
+hive setup --scope user --user-root <home> --describe --question <question-id> --output json
 ```
 
 The response contains one localized question, its current value and source, within 8KiB. A value

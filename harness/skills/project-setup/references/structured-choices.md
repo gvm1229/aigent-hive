@@ -23,7 +23,7 @@ follow the existing schema and mode rules. Never invent a role, optional Skill, 
 scope or higher threshold.
 
 ```text
-hive setup --target <project-root> --user-root <user-root> --answers <patch-file> --input-channel agent --apply --summary --output json
+hive setup --target <project-root> --user-root <home> --answers <patch-file> --input-channel agent --apply --summary --output json
 ```
 
 Complete supplied answer files remain supported. If new consent is required, use the full

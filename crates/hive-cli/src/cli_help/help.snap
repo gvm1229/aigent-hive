@@ -156,7 +156,7 @@ hive update: Hive 갱신 또는 새 버전 확인
 예시
   hive update
   hive update --channel test --confirm
-  hive update --check --user-root <user-root>
+  hive update --check
 
 전체 형식
     hive update [--channel stable|test] [--user-root <absolute-dir>] [--confirm]
@@ -190,7 +190,7 @@ export, import, transfer, scan, graph, vector
 예시
   hive knowledge lint --target .
   hive knowledge query --target . --text build
-  hive knowledge retrieve --user-root <user-root> --target . --query build
+  hive knowledge retrieve --user-root <home> --target . --query build
 
 전체 형식
     hive knowledge ingest --target <dir> --source <file> --wiki <draft.md>
@@ -321,7 +321,7 @@ hive knowledge retrieve
         <json> --usage <json>] [--output json]
 
 예시
-  hive knowledge retrieve --user-root <user-root> --target . --query build
+  hive knowledge retrieve --user-root <home> --target . --query build
 
 전체 지식 명령: hive knowledge --help
 
@@ -350,10 +350,10 @@ check, probe-native, capture, relay, summarize-tokens, fallback-install
   --output json                기계용 JSON 출력
 
 예시
-  hive usage threshold --user-root <user-root> --remaining-percent 20
-  hive usage threshold --user-root <user-root> --host claude --window weekly
+  hive usage threshold --user-root <home> --remaining-percent 20
+  hive usage threshold --user-root <home> --host claude --window weekly
       --stop-used-percent 80
-  hive usage monitor status --user-root <user-root>
+  hive usage monitor status --user-root <home>
 
 전체 형식
     hive usage check --account-digest <sha256:...> [--threshold <0..99>]
@@ -367,7 +367,7 @@ check, probe-native, capture, relay, summarize-tokens, fallback-install
     hive usage status --target <dir> --session-id <id> --process-id
         <positive-u32> [--host codex|claude|antigravity] [--user-root <dir>]
         [--output json]
-    hive usage threshold (--target <configured-project>|--user-root <user-root>)
+    hive usage threshold (--target <configured-project>|--user-root <home>)
         --remaining-percent <0..99> [--output json]
     hive usage session --target <dir> --session-id <id> --process-id
         <positive-u32> [--host codex|claude|antigravity] [--user-root <dir>]
@@ -579,7 +579,7 @@ Optional
 Examples
   hive update
   hive update --channel test --confirm
-  hive update --check --user-root <user-root>
+  hive update --check
 
 Full syntax
     hive update [--channel stable|test] [--user-root <absolute-dir>] [--confirm]
@@ -613,7 +613,7 @@ Optional
 Examples
   hive knowledge lint --target .
   hive knowledge query --target . --text build
-  hive knowledge retrieve --user-root <user-root> --target . --query build
+  hive knowledge retrieve --user-root <home> --target . --query build
 
 Full syntax
     hive knowledge ingest --target <dir> --source <file> --wiki <draft.md>
@@ -744,7 +744,7 @@ Syntax
         <json> --usage <json>] [--output json]
 
 Example
-  hive knowledge retrieve --user-root <user-root> --target . --query build
+  hive knowledge retrieve --user-root <home> --target . --query build
 
 All knowledge commands: hive knowledge --help
 
@@ -773,10 +773,10 @@ Optional
   --output json                Machine-readable JSON output
 
 Examples
-  hive usage threshold --user-root <user-root> --remaining-percent 20
-  hive usage threshold --user-root <user-root> --host claude --window weekly
+  hive usage threshold --user-root <home> --remaining-percent 20
+  hive usage threshold --user-root <home> --host claude --window weekly
       --stop-used-percent 80
-  hive usage monitor status --user-root <user-root>
+  hive usage monitor status --user-root <home>
 
 Full syntax
     hive usage check --account-digest <sha256:...> [--threshold <0..99>]
@@ -790,7 +790,7 @@ Full syntax
     hive usage status --target <dir> --session-id <id> --process-id
         <positive-u32> [--host codex|claude|antigravity] [--user-root <dir>]
         [--output json]
-    hive usage threshold (--target <configured-project>|--user-root <user-root>)
+    hive usage threshold (--target <configured-project>|--user-root <home>)
         --remaining-percent <0..99> [--output json]
     hive usage session --target <dir> --session-id <id> --process-id
         <positive-u32> [--host codex|claude|antigravity] [--user-root <dir>]
