@@ -44,10 +44,10 @@
 | 백업 폴더 위치 지정 | 2 | 0 | 100.0% |
 | 자율 루프 자동 재개와 이름 변경 | 2 | 0 | 100.0% |
 | orchestrator 소스 Skill과 지침 | 3 | 1 | 75.0% |
-| orchestrator 제품 Skill·자율 루프·출시 자격 | 3 | 15 | 16.7% |
+| orchestrator 제품 Skill·자율 루프·출시 자격 | 3 | 16 | 15.8% |
 | 서명된 모델 표 | 3 | 0 | 100.0% |
 | 사용량 보호 auto 방식 | 3 | 15 | 16.7% |
-| **현재 범위 합계** | **117** | **45** | **72.2%** |
+| **현재 범위 합계** | **117** | **46** | **71.8%** |
 <!-- HIVE:PLAN-STATE:END -->
 
 ## Active fragments
@@ -67,7 +67,7 @@
 | [0.17.0-backup-location.md](active/0.17.0-backup-location.md) | `OV170-109` | 백업 폴더 위치 지정 |
 | [0.17.0-loop-resume-rename.md](active/0.17.0-loop-resume-rename.md) | `OV170-111–112` | 자율 루프 자동 재개와 이름 변경 |
 | [0.17.0-orchestrator-source.md](active/0.17.0-orchestrator-source.md) | `OV170-150–152`, `OV170-182` | orchestrator 소스 Skill과 지침 |
-| [0.17.0-orchestrator-skill.md](active/0.17.0-orchestrator-skill.md) | `OV170-153`, `OV170-157–164`, `OV170-174`, `OV170-183–184`, `OV170-187–188`, `OV170-191–194` | orchestrator 제품 Skill·자율 루프·출시 자격 |
+| [0.17.0-orchestrator-skill.md](active/0.17.0-orchestrator-skill.md) | `OV170-153`, `OV170-157–164`, `OV170-174`, `OV170-183–184`, `OV170-187–188`, `OV170-191–194`, `OV170-197` | orchestrator 제품 Skill·자율 루프·출시 자격 |
 | [0.17.0-model-table.md](active/0.17.0-model-table.md) | `OV170-154–156` | 서명된 모델 표 |
 | [0.17.0-usage-auto.md](active/0.17.0-usage-auto.md) | `OV170-165–173`, `OV170-175–181`, `OV170-185–186` | 사용량 보호 auto 방식 |
 
