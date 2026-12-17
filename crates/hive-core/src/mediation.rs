@@ -925,6 +925,7 @@ mod tests {
             cancelled_at: 300,
             forced: false,
             trust: UNTRUSTED_DATA.into(),
+            route: None,
         };
         let observe = |requested, receipt, quarantined_result, now| {
             derive_state(&Observation {

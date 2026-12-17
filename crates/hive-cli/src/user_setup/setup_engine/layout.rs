@@ -280,6 +280,7 @@ pub(super) fn question_title(id: &str, korean: bool) -> &'static str {
         "user-design-bundle" => ("디자인 묶음", "Design bundle"),
         "user-backup-mode" => ("백업 폴더", "Backup folder"),
         "user-backup-location" => ("백업 폴더 경로", "Backup folder path"),
+        "user-providers" => ("다른 AI 제공자", "Other AI providers"),
         "user-skills" | "project-skills" => ("기능 묶음", "Feature bundle"),
         "user-contexts" => ("배경과 관심사", "Background"),
         "user-context-description" => ("추가 배경", "More background"),

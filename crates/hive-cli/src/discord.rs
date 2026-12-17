@@ -53,8 +53,10 @@ typing IDs. Without the token, a network or a visible channel it asks for IDs.
 
 Discord notification delivery remains outbound-only. Claude inbound handling is
 delegated to the official Claude Discord Channel plugin. Codex continuation is
-unsupported: Hive has not adopted Codex's session commands (`codex queue`,
-`codex exec resume`) for it yet.
+unsupported by decision (OV170-192): forwarding Discord text with `codex queue
+--resume` or `codex exec resume` would make Hive start a Codex turn from untrusted
+remote text, and Hive starts no host or worker. Decision questions are answered by
+a reaction (`hive loop ask|answer`); Codex's own remote features stay the user's.
 
 Overnight-loop decision requests (`hive loop ask|answer`) read one answer only as
 a reaction by an allowed user on the request's own message. bot-check checks the
@@ -946,7 +948,7 @@ fn inbound_result(host: &str) -> ActionResult {
             "unsupported",
             4,
             "hive.discord-inbound-unsupported",
-            "Codex Discord inbound session continuation is unsupported: Hive has not adopted Codex's session commands (`codex queue`, `codex exec resume`) for it yet",
+            "Codex Discord inbound session continuation is unsupported by decision: forwarding Discord text with `codex queue --resume` or `codex exec resume` would make Hive start a Codex turn from untrusted remote text, and Hive starts no host or worker; answer decision questions by reaction (`hive loop ask|answer`)",
             "none",
         ),
         "antigravity" => (
@@ -972,6 +974,8 @@ fn inbound_result(host: &str) -> ActionResult {
             "direction": "inbound",
             "owner": owner,
             "outbound_notification_only": true,
+            "decision": if host == "codex" { Some("not-adopted") } else { None },
+            "alternative": if host == "codex" { Some("hive loop ask|answer") } else { None },
         })),
     }
 }
@@ -2097,5 +2101,12 @@ mod tests {
         assert_eq!(result.status, "unsupported");
         assert_eq!(result.code, "hive.discord-inbound-unsupported");
         assert_eq!(result.exit_code, 4);
+        assert!(result.message.contains("by decision"), "{}", result.message);
+        assert!(!result.message.contains("yet"), "{}", result.message);
+        let data = result.data.expect("data");
+        assert_eq!(data["decision"], "not-adopted");
+        assert_eq!(data["alternative"], "hive loop ask|answer");
+        assert_eq!(data["outbound_notification_only"], true);
+        assert!(inbound_result("claude").data.expect("data")["decision"].is_null());
     }
 }
