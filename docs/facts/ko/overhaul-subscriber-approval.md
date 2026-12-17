@@ -9,7 +9,7 @@ summary: "재정비 구독자 안내 사전 승인 종료, 정식 승인이 안�
 tags: [overhaul, release, subscriber]
 aliases: [overhaul-subscriber-approval]
 sources:
-  - "repo:docs/plans/overhaul/README.md#sha256:14636d1c8500dc2a39e4629ab4e96a7fa39c9cb96e30f84202793035054726bb"
+  - "repo:docs/plans/overhaul/README.md#sha256:2a3d9a4d1b5708deffa87374556c6e2189d21d97c610699dc7a7ec450042c122"
 links: [stable-release-discord-subscriber-notification]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
 status: active
