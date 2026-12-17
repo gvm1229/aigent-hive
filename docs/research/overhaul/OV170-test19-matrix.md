@@ -115,7 +115,7 @@
 
 ## 9. test.22 게시와 대표 칸 행렬(2026-12-17)
 
-test.21 행렬 수정 PR #314(Windows `install.ps1` UTF-8 버전 읽기)·#316(옛 갱신기 자기 막힘 처리)·#317(없는 호스트 보류·빈 claim 폴더 정리)을 실제 칸에서 확인하려고 게시.
+test.21 행렬 수정 PR #314(Windows `install.ps1` UTF-8 버전 읽기)·#316(옛 갱신기가 스스로를 막는 문제 처리)·#317(없는 호스트 보류·빈 claim 폴더 정리)의 실제 칸 확인용 게시
 
 - 의도 PR #325(`3087c5207`, 제품 지문 `sha256:81ebf43d…2fe1`, 완료 항목 OV170-052·153·154·155·156·170·175·176·189·195 추가). 의도 병합 직전 develop 머리가 기록한 `a148bc1e4`인지 확인하고 병합, 게시까지 조정 세션이 제품 병합을 멈춤
 - 후보 run 49924230057 성공. 실제 PC 영수증 PR #338(이 PC, Windows 11, 버려지는 사용자 루트): 새 설치·Claude·Codex·Antigravity·test.21에서 갱신·사용량 감시 통과, 미확인 호스트 없음. Claude 새 세션 확인은 미확인(이 작업 세션에서 새 세션 열기 불가). #338 CI의 macOS 작업 하나가 실행 서버를 받지 못해 1시간 40분 뒤 실패, 실패 작업만 다시 실행해 통과
@@ -144,9 +144,9 @@ test.21 행렬 수정 PR #314(Windows `install.ps1` UTF-8 버전 읽기)·#316(�
 
 - 수정 확인:
   - #314: Windows 직전 시험판 직접 설치 갱신과 `npx` 구조 경로 둘 다 통과
-  - #317 `update` 경로: Linux·macOS 0.11.0 `host-removed` 통과(0.11.0 부모는 새 프로그램의 `update --scope user`를 부름)
+  - #317 `update` 경로: Linux·macOS 0.11.0 `host-removed` 통과(0.11.0 부모가 부르는 명령: 새 프로그램의 `update --scope user`)
   - #317 빈 claim 폴더·#316: test.21의 `crash-leftovers` 실패 7칸 중 6칸 통과(Linux 0.11.0, macOS 0.10.1·0.13.1·0.16.1, Windows 0.10.1·0.11.0). macOS 0.11.0은 다른 문구로 실패(아래)
-- **macOS 0.16.1 "unresolved Forward host transition AntigravityPluginRefreshed"**: 이번 행렬에서는 **나타나지 않음**(모든 영수증에서 문구 0건). 이 칸은 통과했지만 옛 0.16.1 갱신기가 첫 시도에서 끊긴 설정을 스스로 마치고(프로그램 교체 안 함) 두 번째 시도에서 test.22로 갱신한 경로. 끊는 시점이 시간 기준(`stale_state.kill_delays`)이라 칸마다 남는 흔적이 달라짐. 따라서 새 프로그램이 이 흔적을 푸는지는 **미증명**(해결 확인 아님)
+- **macOS 0.16.1 "unresolved Forward host transition AntigravityPluginRefreshed"**: 이번 행렬에서는 **나타나지 않음**(모든 영수증에서 문구 0건). 이 칸은 통과했지만 옛 0.16.1 갱신기가 첫 시도에서 끊긴 설정을 스스로 마치고(프로그램 교체 안 함) 두 번째 시도에서 test.22로 갱신한 경로. 끊는 시점이 시간 기준(`stale_state.kill_delays`)이라 칸마다 남는 흔적의 모양에 차이 발생. 따라서 새 프로그램이 이 흔적을 푸는지는 **미증명**(해결 확인 아님)
 - 남은 실패 4실행:
   - **`host-removed` Linux·macOS 0.10.1(2실행)**: 제품 결함, 원인 확인. 0.10.1 부모는 새 프로그램을 `install --scope user --hosts antigravity --apply`로 부름(0.11.0부터 `update`). #317은 `update` 경로만 고쳐서 `install` 경로는 호스트 프로그램(`agy`)이 없으면 여전히 종료 4("agy executable is unavailable; user installation was not changed"), 이어서 `--validate`도 종료 5(drift). WSL Ubuntu 24.04에서 npm 0.10.1 설정 → `agy` 제거 → npm test.22 실행 파일로 재현. 고칠 곳: 전에 설치한 적 있는 호스트가 사라졌을 때 `install --scope user`도 `update`와 같게 보류 기록 후 성공 보고
   - **`crash-leftovers` macOS 0.11.0(1실행)**: 제품 결함, 근본 원인 미진단. 옛 갱신기가 test.22를 설치한 뒤 자식 갱신이 실패하고, 두 번째 시도에서 새 프로그램이 종료 5: "antigravity host activation failed after user setup validation: user backup manifest is missing; antigravity recovery also failed: user backup manifest is missing"
