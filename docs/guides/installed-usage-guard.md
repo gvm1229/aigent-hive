@@ -199,7 +199,7 @@ hive usage monitor disable --user-root <user-root>
 - 주간 하한: 긴 한도(주간, Codex 30일 한도 포함)의 남은 5% 이하에서 자동 작업 시작 0건. 결과 코드 `hive.usage-auto-weekly-floor`. 소진(0%)은 `hive.usage-auto-exhausted`. 크레딧·추가 요금으로 하한 이동 0건
 - 측정 없음: 방식을 고른 뒤에는 자동 작업 시작 0건(`hive.usage-unknown-automatic`, 빠진 한도·원인·해결 명령 표시), 직접 시킨 일은 경고 뒤 계속
 - 프로젝트 기준: `auto`에서 프로젝트 기준(`hive usage threshold --target`)이 전역 기준보다 높으면 그 값이 그 프로젝트의 주간 하한이 됨(`weekly_floor_source: project`)
-- 자동 작업 판정 위치: `hive usage enforce`와 `hive usage status`의 `data.auto`, 자동 실행 사전 확인(`hive run resume --dispatch-intent automatic` 등)의 거부. 자리 예약(OV170-157·166), 통합 허가 검사와 훅(OV170-172), 루프 재개(OV170-167), 모델별 한도(OV170-168)는 각 항목에서 이 답을 사용
+- 자동 작업 판정 위치: `hive usage enforce`와 `hive usage status`의 `data.auto`, 자동 실행 사전 확인(`hive run resume --dispatch-intent automatic` 등)의 거부. 자리 예약(OV170-157·166), [통합 허가 검사와 훅(OV170-172)](#0170-자동-실행-허가-검사ov170-172), 루프 재개(OV170-167), 모델별 한도(OV170-168)는 각 항목에서 이 답을 사용
 
 기본값(`usage_guard.auto`, 도구별 `usage_guard.tools.<도구>.auto`로 덮어쓰기 가능):
 
@@ -245,6 +245,21 @@ hive usage monitor disable --user-root <user-root>
 - 되돌리기: 0.17.0 전 판으로 내리기 전에 `usage_guard`의 `mode`·`auto`·`mode_question_pending`(도구별 `mode`·`auto` 포함) 키 삭제. 옛 판은 모르는 키가 있는 설정 거부
 - 측정 분류 근거: 측정이 없을 때 `status`·경고 결과에 `measurement_class`(`no-measurement-target`·`invalid`·`temporary-failure`)와 근거 문장 `basis`. Codex API 키·Bedrock·GCP 계정과 Claude의 `not_applicable` 전달은 `no-measurement-target`
 - 미확인: 실제 PC의 다섯 상태 관측(이 PC는 측정 없음 상태만 관측, 나머지는 고정 자료 시험으로 증명, [OV170-165 기록](../research/overhaul/OV170-165.md))
+
+## 0.17.0 자동 실행 허가 검사(OV170-172)
+
+사람이 직접 시키지 않았는데 사용량을 쓰는 일(자동 작업)은 모두 검사 하나를 거침. 검사의 답 없이 자동 작업 시작 0건([설계 "자동 실행 허가 검사"](../plans/orchestrator-skill-design.md#자동-실행-허가-검사7차-ov170-172)).
+
+- 쉬운 설명: 놀이기구 표와 비슷. 표(허가)는 한 사람(세션·프로세스), 한 놀이기구(작업 종류·작업 ID)에 한 번만 쓸 수 있고 60초가 지나거나 규칙(정책)이 바뀌면 못 씀. 직접 시킨 일의 통과와 그 일에서 넘겨주는 다음 일(위임)의 표는 별개
+- 명령: `hive usage authorize --kind <종류> --task-id <ID> --target <폴더> --session-id <ID> --process-id <PID>`가 표를 주고(`hive.usage-automatic-authorized`, `data.permit`), 시작 직전에 `hive usage authorize consume --permit <ID> ...`가 표를 씀(`hive.usage-permit-consumed`). 표는 `.hive/runtime/usage-permits/`에 저장, 쓴 표·만료 뒤 12시간 지난 표는 새 표를 줄 때 정리
+- 작업 종류: `slot`(작업자 자리), `retry`(재시도), `advisor`(검토자·읽기 전용 에이전트), `loop-iteration`(루프 시작·반복·재개), `run-resume`(`hive run resume`), `lane`(`team-execution`·`multi-goal`의 실행 단계, `hive msg flow`의 단계), `scheduled`(예약으로 깨어난 실행), `subagent`(호스트가 띄우는 하위 에이전트·새 세션), `delegation`(직접 요청 뒤의 위임)
+- 거부 코드: 측정 없음 `hive.usage-unknown-automatic`, Claude 세션에 지역 측정과 120초 안의 전달 값이 모두 없음 `hive.usage-relay-required`, 다른 프로세스의 전달 값 `hive.usage-relay-session-mismatch`, `auto`의 0자리(`hive.usage-auto-wait-reset`·`hive.usage-auto-weekly-floor`·`hive.usage-auto-exhausted`), 표 문제 `hive.usage-permit-unknown`·`-used`·`-expired`·`-mismatch`·`-policy-changed`. 하한 정지·이전 정지 기록은 `enforce`의 원래 코드 그대로
+- 관찰 경고: 방식을 고른 뒤에는 `hive.usage-observation-warning`이 자동 작업의 통과가 아님. 방식 선택 대기 중에는 0.17.0 전부터 있던 경로(`run-resume`·`loop-iteration`·`lane`)만 옛 동작(경고 뒤 계속), 새 경로는 거부
+- 통과로 남는 것: 사용자가 고른 세션 해제(`hive.usage-session-bypassed`)와 보호 끔(`hive.usage-disabled`·`hive.usage-preflight-disabled`). 표의 `usage_code`에 기록
+- 바뀐 호출부: `hive run resume`은 이 검사를 직접 부르고 실행 허가 기록(`dispatch-authorizations`)을 쓰기 직전에 표를 씀(기록의 `usage_permit_id`). 자율 루프의 준비는 그 실행 허가를 다시 확인. `hive msg flow start|advance|requeue`와 `hive msg ack`은 Hive 프로젝트에서 사용량 보호가 켜져 있으면 `--session-id`·`--process-id`가 필요하고, 없거나 거부되면 단계 메시지 생성 0건(`hive.msg-flow-usage-session-required` 또는 거부 코드). 거부된 `flow start`의 파일 쓰기 0건
+- 도구별 훅(`auto`를 고른 뒤): 직접 도구 호출과 요청은 하한 아래여도 멈추지 않고 안내 한 줄(Claude `systemMessage`, Antigravity `PreToolUse`의 `reason`). 하위 에이전트를 띄우는 Claude 도구(`Agent`·`Task`·`Workflow`·`mcp__ccd_session__start_session`·`mcp__ccd_session__hand_off_to_session`)만 판정: 그 세션의 쓰지 않은 `subagent` 표가 있으면 그 표를 쓰고 통과, 없으면 120초 안의 기록으로 `auto` 답을 내어 0자리·측정 없음이면 정지. `hard-cap`과 방식 선택 대기 중에는 옛 훅 그대로
+- 실행 중 감시(Windows Codex, `auto`를 고른 뒤): 최근 12시간 안에 자동 작업 표를 받은 세션만 중단 대상. 직접 작업 세션만 하한에 닿으면 중단 없이 알림 1건(`usage-threshold-notice`, `stop_method: notice-only`). `hard-cap`은 그대로
+- 한계: 훅이 없는 호스트(Codex, 훅이 등록되지 않은 Antigravity)와 Antigravity의 하위 에이전트 도구(훅 문서에 이름 없음)는 Skill 문장과 이 검사 명령만으로 지킴. 호스트가 띄우는 하위 에이전트를 Hive가 직접 막지 못함. 훅은 세션만 알고 프로세스는 모르므로 `subagent` 표는 같은 세션의 어느 프로세스든 사용 가능. 전달 값은 에이전트가 넣는 값이라 위조의 완전한 차단은 불가(OV170-175와 동일)
 
 ## 0.17.0 도구별·한도별 사용량 보호(수정 3)
 

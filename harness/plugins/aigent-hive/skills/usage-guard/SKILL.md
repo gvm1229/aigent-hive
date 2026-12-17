@@ -23,6 +23,7 @@ Enforce or control only the installed Hive usage policy and the current host ses
 5. Exit `0` from `enforce` never authorizes dispatch. Require a fresh same-binding
    `hive run resume --dispatch-intent automatic` result with
    `data.usage_guard.policy_evaluated=true`, one authorization ID, and exactly one dispatch brief.
+   Other automatic starts use `hive usage authorize`; read *One automatic check*.
    Accept `enforced=true` with `outcome=authorized`; `outcome=disabled`, `enforced=false`,
    `observation_required=false` for disabled checks (`enforcement_enabled=false` is the v2 master
    opt-out); or `outcome=observation-unavailable` for missing usage or the v2 warning

@@ -683,12 +683,11 @@ fn parse(arguments: &[String], consume: bool) -> Result<AuthorizeArguments, Adap
     })?;
     let target = PathBuf::from(super::required(&options, "--target")?);
     let user_root = super::optional(&options, "--user-root").map(PathBuf::from);
-    let host = match super::parse_optional_host(&options)? {
-        Some(host) => host,
-        None => {
-            let pinned = PinnedTarget::open_usage(&target)?;
-            read_effective_config(&pinned, user_root.as_deref(), None)?.primary_host
-        }
+    let host = if let Some(host) = super::parse_optional_host(&options)? {
+        host
+    } else {
+        let pinned = PinnedTarget::open_usage(&target)?;
+        read_effective_config(&pinned, user_root.as_deref(), None)?.primary_host
     };
     Ok(AuthorizeArguments {
         target,

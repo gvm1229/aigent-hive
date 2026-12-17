@@ -75,6 +75,25 @@ value with `hive usage-guard set [--tool <tool>] --auto <key>=<value>`; never ed
 - `hard-cap` keeps the fixed remaining-percent floors described below.
 - Credits or paid overage never move a floor or open a slot.
 
+## One automatic check
+
+Every automatic start goes through one check, with the exact current session and process:
+
+```text
+hive usage authorize --kind <slot|retry|advisor|loop-iteration|run-resume|lane|scheduled|subagent|delegation> --task-id <id> --target <project-root> --session-id <id> --process-id <pid> --user-root <user-root> --output json
+hive usage authorize consume --permit <data.permit.permit_id> --kind <same> --task-id <same> --target <project-root> --session-id <id> --process-id <pid> --user-root <user-root> --output json
+```
+
+`hive.usage-automatic-authorized` gives a one-use permit valid 60 seconds; spend it with
+`consume` right before the start. Any other code starts nothing: report it
+(`hive.usage-relay-required`: call `get_usage`, relay, check again). A permit never covers
+another session, process, kind or work ID, a second start, or a changed policy. A typed
+request's `enforce` pass never covers work it hands on (`delegation`). A run woken by a schedule
+checks `scheduled` before it continues. `hive run resume` and `hive msg flow` run this check
+themselves (`msg` needs `--session-id` and `--process-id`). In `auto` the Claude hook stops only
+tool calls that start a subagent unless a `subagent` permit of the session or a reading under 120
+seconds allows it; hosts without that hook rely on this check alone.
+
 ## Setup and manual inspection
 
 For ordinary global preference setup, use user-setup's single status/CLI/result flow. Do not turn
