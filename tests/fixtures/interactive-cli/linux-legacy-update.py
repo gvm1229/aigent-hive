@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import shutil
 import subprocess
@@ -214,6 +215,18 @@ def mac_process_alive(pid):
                             capture_output=True, text=True, timeout=5)
     return bool(result.stdout.strip()) and not result.stdout.strip().startswith("Z")
 
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+def at_input_marker(text):
+    """True only when the last line is the bare `> ` input marker.
+
+    The predecessor writes its update line in pieces ("0.13.2-test.1", " -> ", ...),
+    so a read can end on "-> "; that must not count as a question.
+    """
+    return ANSI.sub("", text.rsplit("\n", 1)[-1]).lstrip("\r") == "> "
+
+
 def terminal_run(command, stop=None):
     answers = []
     pid, descriptor = pty.fork()
@@ -242,7 +255,7 @@ def terminal_run(command, stop=None):
                         reply, kind = "yes", "software"
                     elif "comma-separated): " in text:
                         reply, kind = "antigravity", "old-host"
-                    elif text.endswith("> "):
+                    elif at_input_marker(text):
                         if first_question is None:
                             first_question = time.monotonic()
                         if stop == "ctrl-c":
