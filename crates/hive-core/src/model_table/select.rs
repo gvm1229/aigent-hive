@@ -14,6 +14,30 @@ pub const ROLES: [&str; 3] = ["orchestrator", "worker", "advisor"];
 pub const DIFFICULTIES: [&str; 3] = ["standard", "light", "trivial"];
 pub const HOSTS: [&str; 3] = ["claude", "codex", "antigravity"];
 
+/// The GPT-6.2 family (`gpt-6.2` and every `gpt-6.2-*`, also written `GPT-6.2 Sol`) is
+/// prohibited in Hive because it is faulty (maintainer decision 2026-12-17). Hive never picks
+/// it on its own (table, defaults, tier fallback); the previous version of the same tier is
+/// used. A model the user names directly is honored, with a one-line notice.
+#[must_use]
+pub fn is_prohibited_model(model: &str) -> bool {
+    let id = model.trim().to_ascii_lowercase().replace(' ', "-");
+    id == "gpt-6.2" || id.starts_with("gpt-6.2-")
+}
+
+/// The one-line notice when the user names a prohibited model themselves; it never blocks.
+#[must_use]
+pub fn prohibited_model_notice(model: &str) -> String {
+    format!(
+        "{model} is in the GPT-6.2 family, which Hive never picks on its own because it is faulty; used because you chose it"
+    )
+}
+
+fn note_prohibited(model: &str, notices: &mut Vec<String>) {
+    if is_prohibited_model(model) {
+        notices.push(prohibited_model_notice(model));
+    }
+}
+
 /// `[model_policy.<provider>]` in the user or project roster. Empty by default: Hive adds no
 /// provider limit of its own.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -276,6 +300,7 @@ pub fn select(
     }
 
     if let Some(session) = session_model {
+        note_prohibited(session, &mut notices);
         return inherit(host_table, &policy, role, difficulty, session, notices);
     }
 
@@ -286,7 +311,7 @@ pub fn select(
     let candidates: Vec<&HostModel> = host_table
         .models
         .iter()
-        .filter(|m| policy.permits(m))
+        .filter(|m| policy.permits(m) && !is_prohibited_model(&m.model))
         .collect();
     if candidates.is_empty() {
         return refuse(
@@ -360,6 +385,7 @@ fn select_direct(
     mut notices: Vec<String>,
 ) -> Result<Answer, Refusal> {
     let mut adjustments = Vec::new();
+    note_prohibited(&direct.model, &mut notices);
     if !policy.permits_id(&direct.model) {
         return refuse(
             "hive.model-policy-conflict",
@@ -503,6 +529,18 @@ fn seed(
             }
         },
     };
+    if is_prohibited_model(&model.value) {
+        if model.source == "default" {
+            return refuse(
+                "hive.model-prohibited",
+                format!(
+                    "the built-in default {} for {role} is in the prohibited GPT-6.2 family; nothing runs",
+                    model.value
+                ),
+            );
+        }
+        note_prohibited(&model.value, &mut notices);
+    }
     if !policy.permits_id(&model.value) {
         return refuse(
             "hive.model-policy-conflict",
