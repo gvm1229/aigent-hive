@@ -32,8 +32,7 @@ Enforce or control only the installed Hive usage policy and the current host ses
    Never install a fallback without explicit current-action acceptance.
 7. Before any explicitly requested threshold or session control, read the control sections. Never
    guess a percentage or infer bypass from a bare continue, resume, finish, urgency, or an active run.
-8. Read `data.mode`: in `auto`, automatic work starts only within `data.auto.allowed_slots` and
-   typed requests continue with `data.auto_notice`. Read *Protection modes*.
+8. If `data.mode=auto`, read *Protection modes*.
 9. `status` is inspection only. Treat `session_override=absent` or `stale` as enabled.
 10. Report saved mode, thresholds, window, session state, changed path, and exact CLI code.
     Discord receives only run title and checklist count, never raw prompts or credentials.
