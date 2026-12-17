@@ -9,7 +9,7 @@ summary: "과거 기록의 무결성과 현재 원본의 일치 여부를 분리
 tags: [freshness, knowledge, portability]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/knowledge/retrieve.rs#sha256:eb3aaf2a110d7b9384d609a6d04411d0c30799a80f7cd98abad37170e8c6da91"
+  - "repo:crates/hive-cli/src/knowledge/retrieve.rs#sha256:1b770d59087cf77a9547275491477b78427156af7ca15fae505c78845bc3d129"
   - "repo:crates/hive-wiki/src/store/freshness.rs#sha256:aaea806d5543632cf6ebf6c9faee349e6d67a97f9b8c8bd753bd0da9e02582b7"
   - "repo:docs/decisions/ADR-0023-foundation-refactor.md#sha256:e609abd004c690bcdce2822313645ba7dd733fa9114e778c6305314c4ada0813"
   - "repo:schemas/knowledge-retrieval-result.schema.json#sha256:b57bb4de85f0e851dabf1dc0a39ccc6992c608a9a06ae44e0404e0f433f4f32a"

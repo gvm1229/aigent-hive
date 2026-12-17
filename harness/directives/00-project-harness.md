@@ -70,6 +70,11 @@ Knowledge, upgrade, and concurrent-edit procedures belong to the numbered siblin
   `continue`, and equivalent requests remain active while any scoped action is agent-owned.
 - Classify remaining work as `agent-owned`, `awaiting-user-authority`,
   `awaiting-external-evidence`, or `blocked`. A progress report is not closure.
+- Never hand the user a step you can do yourself: run every command or step unless it needs the
+  user's own credentials, login or 2FA, a physical or out-of-band action (offline machine, hardware,
+  a GUI you cannot drive), or an approval-required action. Ask for that approval right away as a
+  choice question, then do the step yourself; never park it in a plan or notes. A step waiting only
+  for a merge is your own follow-up. Reason: handed-over steps cost the user time and get skipped.
 - Before marking a whole Goal or task `blocked`, require no independent agent-owned criterion.
   Keep a partial host, fixture, test, stale-reference, or evidence failure attached to its criterion
   and continue the rest.

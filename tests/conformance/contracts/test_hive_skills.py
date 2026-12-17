@@ -240,6 +240,44 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
         ):
             self.assertIn(rule, flat)
 
+    def test_no_user_delegation_rule_reaches_every_guidance_surface(self) -> None:
+        """OV170-203: steps the agent can run are never handed to the user (PR #363's four git commands)."""
+
+        def flat(path: str) -> str:
+            return " ".join((ROOT / path).read_text(encoding="utf-8").split())
+
+        for path in (
+            "harness/skills/autonomous-workflow/SKILL.md",
+            "harness/plugins/aigent-hive/skills/autonomous-workflow/SKILL.md",
+            "harness/template/.agents/skills/autonomous-workflow/SKILL.md",
+            "harness/template/.claude/skills/autonomous-workflow/SKILL.md",
+            ".agents/skills/autonomous-workflow/SKILL.md",
+        ):
+            text = flat(path)
+            self.assertIn("the steps waiting on those answers, which you do yourself once answered.", text, path)
+            self.assertIn("Never end with steps for the user to run that you could run", text, path)
+            self.assertIn("do the step yourself once approved; never leave it in a plan or notes unasked.", text, path)
+            self.assertNotIn("list them at the end instead of doing them", text, path)
+        for path in ("harness/directives/00-project-harness.md", "harness/template/.agents/directives/00-project-harness.md"):
+            text = flat(path)
+            self.assertIn("Never hand the user a step you can do yourself", text, path)
+            self.assertIn("never park it in a plan or notes", text, path)
+            self.assertIn("A step waiting only for a merge is your own follow-up", text, path)
+        brief = flat(".agents/skills/orchestrator/SKILL.md").split("## 4. Brief", 1)[1].split("## 5.", 1)[0]
+        self.assertIn("Every brief also carries the no-delegation rule", brief)
+        self.assertIn("its report lists no commands for the user", brief)
+        self.assertIn("Never hand the user a step you can run", flat(".agents/directives/references/development-workflow.md"))
+        rust = (ROOT / "crates/hive-cli/src/user_directives.rs").read_text(encoding="utf-8")
+        english = [line for line in rust.splitlines() if line.startswith("- Never hand the user a step you can do yourself")]
+        korean = [line for line in rust.splitlines() if line.startswith("- 사용자에게 넘기기 과잉 금지")]
+        self.assertEqual((len(english), len(korean)), (1, 1))
+        for words in (("2FA", "2단계 인증"), ("GUI you cannot drive", "조작 못 하는 화면"),
+                      ("approval-required", "승인 필요"), ("choice question", "선택형 질문"),
+                      ("never park an approval", "묻어 두기 금지"),
+                      ("your own follow-up after the merge", "병합 뒤 Agent의 후속 작업")):
+            self.assertIn(words[0], english[0])
+            self.assertIn(words[1], korean[0])
+
     def test_wake_rule_reaches_the_source_orchestrator_brief_and_directive(self) -> None:
         orchestrator = " ".join((ROOT / ".agents/skills/orchestrator/SKILL.md").read_text(encoding="utf-8").split())
         brief = orchestrator.split("## 4. Brief", 1)[1].split("## 5.", 1)[0]

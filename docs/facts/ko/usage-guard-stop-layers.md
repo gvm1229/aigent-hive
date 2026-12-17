@@ -9,7 +9,7 @@ summary: "0.13.2 소스의 통신 호환 검사·현재 Windows의 초기화와 
 tags: [guard, history, usage]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/usage_monitor.rs#sha256:14e64231a20faf7a3e832c55bf463506876c31da951ca56c4efd36d222fd16a8"
+  - "repo:crates/hive-cli/src/usage_monitor.rs#sha256:0f5d2ef1c26e40e83d4159bdc564ec94c924fe8899caf2f17b4890bdd3701fe0"
   - "repo:crates/hive-cli/src/usage_monitor/state.rs#sha256:c79fd1735fa5b9bdc2b7e08e00a02b2f4e10ffae153b9573eac964747c3cfabb"
   - "repo:crates/hive-cli/src/usage_monitor/threshold.rs#sha256:d05c881b16ebda4e05d6748019f788c02f4edaa9747de28aeabb91787dc50ec8"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:c0a0d65b64f3c4f1b5a68f1cadbfb1ce28ac92eaf6e8271e7ede4f3471f9ffea"
@@ -19,7 +19,7 @@ sources:
   - "repo:docs/research/usage-compatibility-0.13.2.md#sha256:c1a0af5322029735ffdd296e80f561ece89e43e938b94977201be71e29f9cb8b"
   - "repo:docs/research/usage-guard-0.13.1.md#sha256:dfe5f7286915bdfb77cf392444bf70ae13fe2a1f54915ff915c73d5d1468937e"
   - "repo:docs/research/usage-guard-stop-comparison.md#sha256:6819e9b5a746e525e045d0a9f0a1e38509f9d9ab04e19efc9944e269c35b3203"
-  - "repo:harness/skills/usage-guard/references/control.md#sha256:70daf89a909e18f2e44ea5bc337b96fe3df1f73219444b81215f9ac6dcf1edc7"
+  - "repo:harness/skills/usage-guard/references/control.md#sha256:5930fb95ece16294d84aaf25853e7cd30efd06d570d0900c7a55930e02720ebd"
   - "repo:tests/results/public-test-0.13.2-test.2.json#sha256:7eb3e11914f44421bbaa13db06d2b3edfc2c791170586eee259355ec75587005"
   - "repo:tests/results/release-0.13.1-stable.md#sha256:a8c2566122cb825217755f8c9901570e63517e114fbe7a484a7ce6af229e1420"
   - "repo:tests/results/usage-compatibility-live-0.13.2.json#sha256:76abaa5e2595b9aeee3797fd612694112e9c8efbbcb43ccfaed49653907aeafc"

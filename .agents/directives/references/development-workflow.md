@@ -65,6 +65,12 @@ The split into two session roles is permanent.
   by Runner", arms a new watch, and when done reports by ending its turn. Reason: a turn that ends
   with only "waiting" is never woken (maintainer, 2026-12-17).
 - Report to the user only at milestones, such as a merged task, a published test or a blocker.
+- Never hand the user a step you can run, such as git, install, hook or cleanup commands: run it
+  yourself. Only a step needing the user's own login or 2FA, or a physical action or GUI you cannot
+  drive, goes to the user. Ask an approval-gated step at once as a choice question, then run it;
+  never park it in a plan or notes. A step waiting only for a merge is your own follow-up after the
+  merge. Reason: PR #363 ended with four git commands its worker could have run (maintainer,
+  2026-12-18, OV170-203).
 
 ## Progress report after each task
 

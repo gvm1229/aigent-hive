@@ -9,7 +9,7 @@ summary: "Opt-in update discovery checks once per successful day without install
 tags: [discovery, update]
 aliases: ["Daily update check"]
 sources:
-  - "repo:crates/hive-cli/src/update_discovery.rs#sha256:0483b74da88d8ac4e1dff72210c971b19bcf19ef086c85157c0f96f7d76f4c43"
+  - "repo:crates/hive-cli/src/update_discovery.rs#sha256:ec4b78cb5389eea65e708a9d4aabadd20dda2382726123740639199419f1b04f"
 links: [global-onboarding, test-distribution]
 reviewed_revision: "git:bd6d9249b8641590269d32deb97d13b2816ba75e"
 status: active
