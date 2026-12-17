@@ -5,9 +5,9 @@ mutations. If `hive` is not available, use this Skill's `../scripts/resolve-hive
 or `command -v hive` on POSIX. Keep the returned executable and the same selected user root.
 Do not recursively search package/plugin folders or recreate the renderer manually.
 
-Inspect state once: `hive setup --scope user --user-root <user-root> --show --summary --output json`.
+Inspect state once: `hive setup --scope user --user-root <home> --show --summary --output json`.
 The agent asks the user's choices in chat and applies them with `--answers <patch-file>
---input-channel agent --apply`. The terminal `hive setup --scope user --user-root <user-root>` is
+--input-channel agent --apply`. The terminal `hive setup --scope user --user-root <home>` is
 optional, only on request; a tool-only PTY does not supply human input. The CLI validates choices,
 previews, applies, activates apps and validates. It preserves prior choices, unknown migration origins and foreign bytes.
 

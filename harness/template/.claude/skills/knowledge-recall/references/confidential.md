@@ -7,8 +7,8 @@ Read only for an explicitly approved confidential query.
    capability and usage snapshots. Target identity alone never authorizes confidential data:
 
    ```text
-   hive knowledge authorize-confidential --user-root <user-root> --target <current-project-root> --collection <id-or-alias> --query <query> --capabilities <current-capabilities.json> --usage <current-usage.json> --expires-at <unix-seconds-within-60-seconds> --nonce <unique-current-action-nonce> --confirm-current-action --output json
-   hive knowledge retrieve --user-root <user-root> --target <current-project-root> --scope collection:<resolved-id> --query <query> --top-k 5 --byte-budget 16384 --authorization-id <authorization-id> --authorization-token <authorization-token> --capabilities <same-current-capabilities.json> --usage <same-current-usage.json> --output json
+   hive knowledge authorize-confidential --user-root <home> --target <current-project-root> --collection <id-or-alias> --query <query> --capabilities <current-capabilities.json> --usage <current-usage.json> --expires-at <unix-seconds-within-60-seconds> --nonce <unique-current-action-nonce> --confirm-current-action --output json
+   hive knowledge retrieve --user-root <home> --target <current-project-root> --scope collection:<resolved-id> --query <query> --top-k 5 --byte-budget 16384 --authorization-id <authorization-id> --authorization-token <authorization-token> --capabilities <same-current-capabilities.json> --usage <same-current-usage.json> --output json
    ```
 
    Use the returned token once, in the same action, with the same query and snapshots. Never log,

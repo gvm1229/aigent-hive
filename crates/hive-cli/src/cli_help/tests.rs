@@ -205,7 +205,8 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     (&["usage.rs", "usage"], &[], &["--all-accounts", "--format", "--json-only", "--provider",
        "--source", "--stdio", "--version"]),
     (&["cli_help.rs", "cli_help", "display_options.rs", "sub_functions.rs", "human_output.rs",
-       "human_output", "user_directives.rs", "browser.rs", "notice.rs"], &[], &["--output"]),
+       "human_output", "user_directives.rs", "browser.rs", "notice.rs", "user_root_argument.rs"],
+     &[], &["--output"]),
 ];
 
 #[test]

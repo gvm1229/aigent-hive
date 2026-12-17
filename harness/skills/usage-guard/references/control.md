@@ -29,7 +29,7 @@ mode performs this shared preflight internally with the same session, process, a
 do not sample twice for that dispatch. For a standalone preflight, run:
 
 ```text
-hive usage enforce --target <project-root> --session-id <current-session-id> --process-id <current-process-id> --user-root <user-root> [--host codex|claude|antigravity] [--run <canonical-run-id>] [--account-digest <active-account-digest>] --output json
+hive usage enforce --target <project-root> --session-id <current-session-id> --process-id <current-process-id> --user-root <home> [--host codex|claude|antigravity] [--run <canonical-run-id>] [--account-digest <active-account-digest>] --output json
 ```
 
 Supply an exposed active account digest when sensing is required; omit it for a CLI-confirmed
@@ -72,7 +72,7 @@ After a confirmed session disable, a missing measurement returns `hive.usage-ses
 without a new halt and still authorizes automatic dispatch for that same disabled binding; a
 measured zero quota still blocks until its separate opt-out. Existing
 preflight, session and monitor authority below still applies to their exact operations.
-`hive usage show --host <selected-host> --user-root <user-root> --output json` is a manual reading,
+`hive usage show --host <selected-host> --user-root <home> --output json` is a manual reading,
 not a dispatch permit or policy change. A settings summary does not query a sensor.
 
 ## Boundaries detail
@@ -104,14 +104,14 @@ Handle explicit global Windows midway-monitor intent before folder classificatio
 means the installed monitor's `disable`, never ordinary session-guard disable. This global
 monitor control is allowed in non-Hive folders, requires no project setup or session binding,
 and creates no project state. Read `hive usage monitor --help`, execute
-`hive usage monitor disable --user-root <user-root> --output json` on the user's behalf, then
+`hive usage monitor disable --user-root <home> --output json` on the user's behalf, then
 inspect `status`. Report whether configuration is disabled and the controller has stopped.
 Do not ask the user to type PowerShell or add confirmation to their explicit disable request.
 If the request could mean either safeguard, ask which one; do not change both.
 
 `hive usage monitor --help` exposes the installed version's monitor commands. Only its confirmed
 installation may create the current-user scheduled monitor. First show `preview --user-root
-<user-root> --output json`; `enable` requires that exact `--confirm <preview_digest>` and
+<home> --output json`; `enable` requires that exact `--confirm <preview_digest>` and
 `--confirm-session-interruption`. Do not infer current-version installation authority.
 
 This narrow Windows Codex protection exception permits the installed monitor, not this Skill,
@@ -162,7 +162,7 @@ policy. Never report an AI child as stopped based only on its parent turn stoppi
 ## Global policy and legacy compatibility
 
 - For an explicit request to change the whole v2 policy, use
-  `hive setup --scope user --section usage --user-root <user-root>` and its confirmed CLI flow.
+  `hive setup --scope user --section usage --user-root <home>` and its confirmed CLI flow.
   If the installed CLI rejects this input, report unsupported and preserve the policy.
   Do not turn a global request into a session override or write settings by hand.
 - New v2 protection defaults off. `enforcement_enabled=false` disables all blocking and midway
@@ -185,7 +185,7 @@ policy. Never report an AI child as stopped based only on its parent turn stoppi
    - A global threshold requires explicit global intent and an integer from 0 through 99:
 
      ```text
-     hive usage threshold --user-root <user-root> --remaining-percent <percent> --output json
+     hive usage threshold --user-root <home> --remaining-percent <percent> --output json
      ```
 
      This sets the default threshold and the threshold of every guarded limit of every app with
@@ -240,7 +240,7 @@ promise zero credit consumption from periodic client-side interruption.
 - For an explicit request to ignore quota resets only in the current task, use installed help to confirm support, then run:
 
   ```text
-  hive usage session --target <hive-target> --host <host> --user-root <user-root> --session-id <current-session-id> --process-id <current-process-id> --action disable-reset-guard --confirm-reset-guard-disable --output json
+  hive usage session --target <hive-target> --host <host> --user-root <home> --session-id <current-session-id> --process-id <current-process-id> --action disable-reset-guard --confirm-reset-guard-disable --output json
   ```
 
 - Restore reset detection with `--action enable-reset-guard`, without the disable confirmation. Both actions require the overall usage guard to remain enabled.
@@ -261,7 +261,7 @@ promise zero credit consumption from periodic client-side interruption.
   command support and run:
 
   ```text
-  hive usage session --target <hive-target> --host <host> --user-root <user-root> --session-id <current-session-id> --process-id <current-process-id> --action disable-zero-quota-guard --confirm-zero-quota-guard-disable --output json
+  hive usage session --target <hive-target> --host <host> --user-root <home> --session-id <current-session-id> --process-id <current-process-id> --action disable-zero-quota-guard --confirm-zero-quota-guard-disable --output json
   ```
 
 - Restore with `--action enable-zero-quota-guard`, without the disable confirmation. General

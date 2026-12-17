@@ -320,7 +320,7 @@ fn apply(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
         SHARED_INDEX_RELATIVE,
         &committed.manifest_digest,
         json!({"operation_id": operation_id, "assigned": pairs.len(), "store": committed,
-               "restore": format!("hive knowledge subjects restore --user-root <user-root> --operation {operation_id} --confirm-subject-restore yes --output json")}),
+               "restore": format!("hive knowledge subjects restore --user-root <home> --operation {operation_id} --confirm-subject-restore yes --output json")}),
     ))
 }
 

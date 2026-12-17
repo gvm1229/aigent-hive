@@ -730,7 +730,7 @@ fn preview_bound(
         "poll_seconds":POLL_SECONDS,"sample_timeout_seconds":5,"retry_seconds":2,"unresponsive_seconds":BLIND_SECONDS,
         "scope":"all-local-chats-in-current-user-OpenAI.Codex-package","emergency_termination":false,"session_interrupt":available,"app_preserved":available,"compatibility_policy":"protocol","automatic_control_available":available,
         "changed_paths":changed,"scheduled_task_operation":if available {"register-current-user-login"} else {"none-unsupported-os"},
-        "remove":"hive usage monitor disable --user-root <user-root> --output json",
+        "remove":"hive usage monitor disable --user-root <home> --output json",
         "supports_current_os":available,"remote_execution_supported":false,"activation_binding":binding});
     pinned.verify_current()?;
     let digest = sha256_digest(&serialize(&data)?);

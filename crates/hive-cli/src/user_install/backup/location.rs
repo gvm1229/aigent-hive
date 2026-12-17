@@ -1,6 +1,6 @@
 //! Where Hive keeps recovery backups (OV170-109).
 //!
-//! Without a saved choice backups stay in `<user-root>/hive-backups`, exactly as before. A saved
+//! Without a saved choice backups stay in `<home>/hive-backups`, exactly as before. A saved
 //! choice is one absolute folder, which may sit on another drive. Every backup path in the
 //! product comes from [`BackupLocation`]; no other code spells the folder name.
 //!
@@ -32,7 +32,7 @@ const MANAGED: &[&str] = &[
 /// Where backups are written.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum BackupLocation {
-    /// `<user-root>/hive-backups`.
+    /// `<home>/hive-backups`.
     Default,
     /// A chosen absolute folder.
     Custom(PathBuf),

@@ -19,13 +19,13 @@ non-installation. Source-workspace and already activated user-level contracts re
    acknowledgement, an exact context-free command, or a turn that already completed retrieval.
 2. If the target contains `hive-source.json`, use `hive source-wiki` for the explicit
    source lookup; never use consumer knowledge paths in the source workspace.
-3. Otherwise resolve the bound `<user-root>`, keep the exact verified
+3. Otherwise resolve the bound `<home>`, keep the exact verified
    `<current-project-root>`, and run one automatic lookup. Add `--expansions` with up to eight
    comma-separated Korean, English and inflected forms of the query's key words, quoted as one
    argument, for example `"디자인,design,styles"` for a short Korean query:
 
    ```text
-   hive knowledge retrieve --user-root <user-root> --target <current-project-root> --scope auto --query <query> --expansions "<term,term>" --top-k 5 --byte-budget 16384 --output json
+   hive knowledge retrieve --user-root <home> --target <current-project-root> --scope auto --query <query> --expansions "<term,term>" --top-k 5 --byte-budget 16384 --output json
    ```
 
    A claim hit with a `subject` arrives with up to 16 more facts of that subject, newest
