@@ -186,6 +186,66 @@ hive usage monitor disable --user-root <user-root>
 - disable은 소유 예약만 제거, 사건과 고정 실행 파일 보존. 관리된 개발 설치 원복은 별도 백업 경로
 - [공개0.13.0 수용](../research/public-test-0.13.0.md)·[이전 개발 설치 영수증](../../tests/results/session-stop-one-shot-installation-0.12.1.json). 개발판 수용과 현재 사용자 감시의 실제 정상 여부 구분
 
+## 0.17.0 사용량 보호의 두 방식(OV170-165)
+
+사용량 보호 방식은 `auto`(자동 조절)와 `hard-cap`(고정 하한) 둘. 새 설치의 기본은 `auto`([설계 결정 22–37](../plans/orchestrator-skill-design.md#사용량-보호의-auto-방식)).
+
+| 방식 | 정하는 것 | 직접 시킨 일 | 자동으로 도는 일 |
+| --- | --- | --- | --- |
+| `auto` | 남은 양·초기화 시각으로 자동 작업의 자리 수(0–3)와 크기 | 한 줄 안내 뒤 계속 | 허용 자리 안에서만 시작. 0자리면 시작 0건 |
+| `hard-cap` | 정한 남은 비율(기본 20%) 이하에서 정지 | 하한 이하에서 정지 | 하한 이하에서 정지 |
+
+- 다섯 상태: `defer-large`(주간 한도가 시간보다 빨리 줄어듦, 1자리·작은 일만), `large-now`(5시간 한도 넉넉, 3자리), `wait-reset`(5시간 한도가 적고 30분 안에 초기화, 0자리·초기화 뒤 재개), `small-only`(5시간 한도 부족, 1–2자리), `normal`(긴 한도만 있음, 3자리)
+- 주간 하한: 긴 한도(주간, Codex 30일 한도 포함)의 남은 5% 이하에서 자동 작업 시작 0건. 결과 코드 `hive.usage-auto-weekly-floor`. 소진(0%)은 `hive.usage-auto-exhausted`. 크레딧·추가 요금으로 하한 이동 0건
+- 측정 없음: 방식을 고른 뒤에는 자동 작업 시작 0건(`hive.usage-unknown-automatic`, 빠진 한도·원인·해결 명령 표시), 직접 시킨 일은 경고 뒤 계속
+- 프로젝트 기준: `auto`에서 프로젝트 기준(`hive usage threshold --target`)이 전역 기준보다 높으면 그 값이 그 프로젝트의 주간 하한이 됨(`weekly_floor_source: project`)
+- 자동 작업 판정 위치: `hive usage enforce`와 `hive usage status`의 `data.auto`, 자동 실행 사전 확인(`hive run resume --dispatch-intent automatic` 등)의 거부. 자리 예약(OV170-157·166), 통합 허가 검사와 훅(OV170-172), 루프 재개(OV170-167), 모델별 한도(OV170-168)는 각 항목에서 이 답을 사용
+
+기본값(`usage_guard.auto`, 도구별 `usage_guard.tools.<도구>.auto`로 덮어쓰기 가능):
+
+| 키 | 기본 | 범위 | 뜻 |
+| --- | --- | --- | --- |
+| `pace_margin` | 0.10 | 0.00–0.50 | 남은 양과 남은 시간의 차이를 "빠듯"으로 보는 폭 |
+| `large_task_floor` | 0.40 | 0.05–0.95 | 5시간 한도가 이 비율 이상이면 큰 작업 가능 |
+| `reset_soon_minutes` | 30 | 1–120 | 이 시간 안의 초기화는 기다림 |
+| `weekly_floor_percent` | 5 | 0–99 | 긴 한도의 자동 작업 하한 |
+| `unknown_pace_slots` | 2 | 0–3 | 길이를 모르는 한도가 있을 때 자리 상한 |
+| `max_slots` | 3 | 1–3 | 자리 상한 |
+
+결과 모양(`hive usage enforce --output json`의 `data`):
+
+```json
+{
+  "mode": "auto",
+  "mode_source": "user",
+  "auto": {
+    "state": "small-only",
+    "allowed_slots": 2,
+    "task_size": "small",
+    "tier_bias": "lower",
+    "wait": null,
+    "block": null,
+    "applies_to": "automatic",
+    "windows": [
+      {"name": "session", "window_minutes": 300, "length": "5-hour", "cadence": "short", "left": 0.3, "time_left": 0.2, "pace": "spare", "resets_at_unix_seconds": 1765003600},
+      {"name": "weekly", "window_minutes": 10080, "length": "weekly", "cadence": "long", "left": 0.8, "time_left": 0.6, "pace": "spare", "resets_at_unix_seconds": 1765362880, "floor": 0.05}
+    ],
+    "model_windows": [],
+    "effective": {"pace_margin": 0.1, "large_task_floor": 0.4, "reset_soon_minutes": 30, "weekly_floor_percent": 5, "weekly_floor_source": "default", "unknown_pace_slots": 2, "max_slots": 3},
+    "measurement": {"trust": "local", "measured_at": 1765000000},
+    "reason_code": "hive.usage-auto-small-only"
+  },
+  "auto_notice": "Auto pacing: the 5-hour limit is low, so automatic work is limited to 2 small task(s). This request continues"
+}
+```
+
+- 바꾸기: `hive usage-guard set [--tool <도구>] --mode auto|hard-cap`, 값 하나는 `hive usage-guard set [--tool <도구>] --auto weekly_floor_percent=10`. 범위 밖·모르는 키는 거부하고 파일은 그대로. 설정 질문은 `hive setup --scope user --section usage`
+- 확인: `hive usage-guard status`가 도구마다 방식(자동 조절·고정 하한·방식 선택 대기)과 `auto`의 주간 하한 표시
+- 0.17.0 전 설정: `usage_guard.mode`가 없는 설정은 저장된 하한 그대로 `hard-cap`(`mode_source: pending-question`). 측정 없음의 동작도 그대로. `hive update`는 터미널에서 방식을 한 번 묻고, 터미널이 아니면 `mode_question_pending: true` 표시만 추가. 정책 지문은 고르기 전까지 변경 0건
+- 되돌리기: 0.17.0 전 판으로 내리기 전에 `usage_guard`의 `mode`·`auto`·`mode_question_pending`(도구별 `mode`·`auto` 포함) 키 삭제. 옛 판은 모르는 키가 있는 설정 거부
+- 측정 분류 근거: 측정이 없을 때 `status`·경고 결과에 `measurement_class`(`no-measurement-target`·`invalid`·`temporary-failure`)와 근거 문장 `basis`. Codex API 키·Bedrock·GCP 계정과 Claude의 `not_applicable` 전달은 `no-measurement-target`
+- 미확인: 실제 PC의 다섯 상태 관측(이 PC는 측정 없음 상태만 관측, 나머지는 고정 자료 시험으로 증명, [OV170-165 기록](../research/overhaul/OV170-165.md))
+
 ## 0.17.0 도구별·한도별 사용량 보호(수정 3)
 
 사용량 보호가 대표 앱 하나가 아니라 고른 모든 도구(Codex·Claude Code·Antigravity)를 지킴([OV170-053 수정 3](../research/overhaul/OV170-053-fix3.md)).
@@ -283,7 +343,7 @@ Claude apps gateway를 거쳐 쓰는 계정의 한도: "쓸 수 있는 돈의 �
 | CLI 형식 | Codex 0.178.0 스키마는 위 openai/codex 저장소의 생성 스키마로 확인, 지출 한도는 `codex app-server generate-json-schema`(codex-cli 0.178.0, 2026-12-16)로 확인 | `SpendControlLimitSnapshot`(`limit`·`used`·`remainingPercent`·`resetsAt`·`unit`), `spendControlReached` |
 | 상태 줄 입력 | 공식 문서 [Status line](https://code.claude.com/docs/en/statusline) | `rate_limits`는 Pro·Max·Ultra 또는 gateway에서만, 모델별 필드 없음, `spend_limit`은 100 초과 가능 |
 
-- 이 표의 환경을 자동 실행에서 어떻게 막고 허용할지(차단 문구, 세션 허용)는 자동 조절 항목(OV170-165·172)이 정함
+- 이 표의 환경에서 방식을 고른 뒤의 자동 작업은 측정 없음으로 시작 0건(`hive.usage-unknown-automatic`, OV170-165). 구조적 측정 불가 예외(세션 허용)는 OV170-173
 
 ## 0.17.0 Discord 사용량 보호 알림
 

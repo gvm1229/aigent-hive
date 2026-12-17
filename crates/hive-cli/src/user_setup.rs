@@ -32,7 +32,7 @@ mod progress_store;
 mod projection_journal;
 mod setup_engine;
 mod usage_preferences;
-pub(crate) use usage_preferences::UsageGuardPreferences;
+pub(crate) use usage_preferences::{ModeSource, UsageGuardPreferences};
 
 pub(crate) fn run_apply_worker() -> ExitCode {
     setup_engine::run_apply_worker()
@@ -4848,6 +4848,138 @@ pub(crate) fn set_tool_guard(
     let changed_paths =
         publish_changed_user_config(user_root, &root, &prior_bytes, config, "usage guard")?;
     Ok(ToolGuardUpdate {
+        previous,
+        current,
+        changed_paths,
+    })
+}
+
+/// One change for `hive usage-guard set --mode` or `--auto` (OV170-165).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum UsageModeChange {
+    /// Choose the protection mode, for every tool or for one.
+    Mode(hive_core::usage_guard::auto::GuardMode),
+    /// Store one `auto` setting (`key`, JSON value), for every tool or for one.
+    Auto {
+        key: String,
+        value: serde_json::Value,
+    },
+}
+
+/// Result of one usage mode change.
+#[derive(Debug)]
+pub(crate) struct UsageModeUpdate {
+    /// The mode and its origin for the tool (or `claude` as the global view) before.
+    pub(crate) previous: serde_json::Value,
+    /// The same after the change.
+    pub(crate) current: serde_json::Value,
+    /// Empty when the same value was already stored.
+    pub(crate) changed_paths: Vec<String>,
+}
+
+fn mode_summary(guard: &UsageGuardPreferences, tool: Option<SelectedHost>) -> serde_json::Value {
+    let (mode, source) = match tool {
+        Some(tool) => guard.effective_mode(tool.as_str()),
+        None => guard.mode.map_or(
+            (
+                hive_core::usage_guard::auto::GuardMode::HardCap,
+                ModeSource::PendingQuestion,
+            ),
+            |mode| (mode, ModeSource::User),
+        ),
+    };
+    let auto = match tool {
+        Some(tool) => guard
+            .tools
+            .get(&tool)
+            .and_then(|limits| limits.auto)
+            .unwrap_or_default(),
+        None => guard.auto.unwrap_or_default(),
+    };
+    serde_json::json!({
+        "mode": mode.as_str(),
+        "mode_source": source.as_str(),
+        "auto": auto,
+        "mode_question_pending": guard.mode_question_pending,
+    })
+}
+
+/// Store a usage protection mode or one `auto` setting. Saving the global mode answers the
+/// pending mode question. The file is replaced atomically with its projection; on any failure
+/// the original bytes stay (plan test 60). Values are validated before anything is written.
+pub(crate) fn set_usage_mode(
+    user_root: &Path,
+    tool: Option<SelectedHost>,
+    change: &UsageModeChange,
+) -> Result<UsageModeUpdate, String> {
+    let (_canonical_root, root) =
+        super::user_install::open_canonical_user_root_for_setup(user_root)?;
+    let prior_bytes = super::user_install::read_user_setup_file(
+        &root,
+        Path::new(USER_SETUP_RELATIVE),
+        MAX_USER_SETUP_BYTES,
+    )?
+    .ok_or_else(|| {
+        "global Hive setup is required before changing the usage guard; run hive setup --scope user --section usage".to_owned()
+    })?;
+    let mut config = parse_and_validate_installed_config(&prior_bytes)
+        .map_err(|error| error.message().to_owned())?;
+    if let Some(tool) = tool {
+        if !config.selected_hosts.contains(&tool) {
+            return Err(format!(
+                "{} is not a selected host; add it with hive setup --scope user first",
+                tool.as_str()
+            ));
+        }
+    }
+    let previous = mode_summary(&config.usage_guard, tool);
+    let guard = &mut config.usage_guard;
+    match (change, tool) {
+        (UsageModeChange::Mode(mode), None) => {
+            guard.mode = Some(*mode);
+            guard.mode_question_pending = false;
+        }
+        (UsageModeChange::Mode(mode), Some(tool)) => {
+            let mut limits = crate::usage_guard_tools::stored_or_migrated(guard, tool);
+            limits.mode = Some(*mode);
+            guard.tools.insert(tool, limits);
+        }
+        (UsageModeChange::Auto { key, value }, tool) => {
+            let mut layer = match tool {
+                Some(tool) => guard
+                    .tools
+                    .get(&tool)
+                    .and_then(|limits| limits.auto)
+                    .unwrap_or_default(),
+                None => guard.auto.unwrap_or_default(),
+            };
+            let mut encoded = serde_json::to_value(layer)
+                .map_err(|error| format!("cannot encode auto settings: {error}"))?;
+            encoded[key.as_str()] = value.clone();
+            layer = serde_json::from_value(encoded)
+                .map_err(|_| format!("unknown auto setting or wrong value type: {key}"))?;
+            layer.validate()?;
+            match tool {
+                Some(tool) => {
+                    let mut limits = crate::usage_guard_tools::stored_or_migrated(guard, tool);
+                    limits.auto = Some(layer);
+                    guard.tools.insert(tool, limits);
+                }
+                None => guard.auto = Some(layer),
+            }
+        }
+    }
+    let current = mode_summary(&config.usage_guard, tool);
+    if canonical_config(&config).map_err(|error| error.message().to_owned())? == prior_bytes {
+        return Ok(UsageModeUpdate {
+            previous,
+            current,
+            changed_paths: Vec::new(),
+        });
+    }
+    let changed_paths =
+        publish_changed_user_config(user_root, &root, &prior_bytes, config, "usage mode")?;
+    Ok(UsageModeUpdate {
         previous,
         current,
         changed_paths,

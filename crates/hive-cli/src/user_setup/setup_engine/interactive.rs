@@ -1451,6 +1451,18 @@ fn selected_question(
     {
         return false;
     }
+    // The usage protection mode is asked once per install in quick and custom setup alike
+    // (OV170-165, decision 29): at first install, or while a setup made before the modes has
+    // none saved. Later it changes only when the person picks the usage group.
+    let usage_mode = question.id == "usage-mode";
+    if usage_mode
+        && !progress.fresh
+        && progress.answers["usage_guard"]["mode"].is_string()
+        && !progress.answered_questions.contains_key("usage-mode")
+        && progress.selected_section.as_deref() != Some("usage")
+    {
+        return false;
+    }
     if options.resume
         && progress.answered_questions.contains_key(&question.id)
         && !answered(progress, question)
@@ -1463,6 +1475,7 @@ fn selected_question(
         .is_none_or(|section| &question.section == section)
         && (!quick
             || backup
+            || usage_mode
             || matches!(question.id.as_str(), "user-contexts" | "user-hosts")
             || (question.id == "user-context-description"
                 && progress.answers["profile"]["contexts"]
@@ -2880,7 +2893,7 @@ mod tests {
         // English, quick setup, then `<` twice from the backup folder question back to the
         // language, Korean, quick setup, the default backup folder, a background and two apps.
         let mut terminal = Terminal {
-            reader: Cursor::new(b"2\n\n<\n<\n1\n\n1\n1\n1 2\n".to_vec()),
+            reader: Cursor::new(b"2\n\n<\n<\n1\n\n1\n1\n1 2\n\n".to_vec()),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -2960,7 +2973,7 @@ mod tests {
             progress.setup_mode = Some("custom".into());
             progress.selected_section = Some("usage".into());
             // Protection on, then defaults for notices, threshold and project thresholds.
-            let input = format!("yes\n\n\n\n{host_answers}{}", "\n".repeat(20));
+            let input = format!("\n\nyes\n\n\n\n{host_answers}{}", "\n".repeat(20));
             let mut terminal = Terminal {
                 reader: Cursor::new(input.into_bytes()),
                 writer: Vec::new(),
@@ -3112,7 +3125,7 @@ mod tests {
         let mut resume_options = options(root.path());
         resume_options.resume = true;
         let mut resumed = Terminal {
-            reader: Cursor::new(b"Local work\n1\n"),
+            reader: Cursor::new(b"Local work\n1\n\n"),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -3271,7 +3284,7 @@ mod tests {
         let store = ProgressStore::open(root.path(), None).unwrap();
         let mut progress = conversation(&store);
         let mut terminal = Terminal {
-            reader: Cursor::new("2\n\n1\n1\n1\n".as_bytes()),
+            reader: Cursor::new("2\n\n1\n1\n1\n\n".as_bytes()),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -3308,7 +3321,7 @@ mod tests {
             let store = ProgressStore::open(root.path(), None).unwrap();
             let mut progress = conversation(&store);
             let mut terminal = Terminal {
-                reader: Cursor::new(format!("2\n\n1\n1\n{hosts}\n").into_bytes()),
+                reader: Cursor::new(format!("2\n\n1\n1\n{hosts}\n\n").into_bytes()),
                 writer: Vec::new(),
                 language: InterfaceLanguage::En,
             };
@@ -3362,7 +3375,7 @@ mod tests {
         let mut options = options(root.path());
         options.resume = true;
         let mut resumed = Terminal {
-            reader: Cursor::new("1\n".as_bytes()),
+            reader: Cursor::new("1\n\n".as_bytes()),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -3420,7 +3433,7 @@ mod tests {
         );
         assert!(screen.contains("2. Start over"), "{screen}");
         let after = screen.split("Start over").nth(1).unwrap();
-        assert!(after.contains("[1/4] Setup mode"), "{screen}");
+        assert!(after.contains("[1/5] Setup mode"), "{screen}");
         let store = ProgressStore::open(root.path(), None).unwrap();
         assert_eq!(
             store.load().unwrap().progress.unwrap().operation_id,
@@ -3522,7 +3535,7 @@ mod tests {
         super::super::host_scope::bind(&mut progress.record, &["antigravity".into()], true, true)
             .unwrap();
         let mut terminal = Terminal {
-            reader: Cursor::new(b"1\n\n\n\n"),
+            reader: Cursor::new(b"1\n\n\n\n\n"),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -3548,7 +3561,7 @@ mod tests {
         let mut progress = conversation(&store);
         let questions = catalog().unwrap().questions;
         let mut initial = Terminal {
-            reader: Cursor::new(b"1\n\n1\n1\n1\n"),
+            reader: Cursor::new(b"1\n\n1\n1\n1\n\n"),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -3974,7 +3987,7 @@ mod backup_answer_tests {
         let mut progress = conversation(&store, fresh_answers(), true);
         // English, quick setup, default backup folder, a background, one app.
         let mut terminal = Terminal {
-            reader: Cursor::new(b"2\n\n1\n1\n1\n".to_vec()),
+            reader: Cursor::new(b"2\n\n1\n1\n1\n\n".to_vec()),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };

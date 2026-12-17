@@ -9,11 +9,11 @@ summary: "Global setup stores multiple user contexts as background only and pres
 tags: [bootstrap, communication, onboarding]
 aliases: ["User contexts", "User profile"]
 sources:
-  - "repo:README.md#sha256:3b4607859ec955b323fea98e78f914f85f86db2408edee80aade5c5761935801"
-  - "repo:crates/hive-cli/src/user_setup.rs#sha256:d2e0fd400238510100e20d37b690e5a0336813fb8e4d61aeff1ea2d5870b8f3d"
+  - "repo:README.md#sha256:dd3cd568ab53e68fbfd618569e842680e8809c2ec65060fe4b387a3e30bfe1e7"
+  - "repo:crates/hive-cli/src/user_setup.rs#sha256:743a09a43b035d0e7e6ede603210a8f2b4c1e5be366b0ebeca812abe5e984512"
   - "repo:harness/skills/user-setup/SKILL.md#sha256:f8a6a0fd934528e28459007ec17804d12096e341ba015a3c2b59aa19c3bf8c6a"
   - "repo:harness/user-setup/catalog.yml#sha256:d72b7ef45b95e9ec168d058910c9849ebf27c505727e6288941baf8410995ec9"
-  - "repo:schemas/user-setup.schema.json#sha256:0ad45277448a8f891d0ced17ab01d3d8790103606f6bbc4234550541321dde43"
+  - "repo:schemas/user-setup.schema.json#sha256:d177fd410659860ec4947190393d342abb7678933e332067fcc6a8c06d9853af"
 links: [global-onboarding, language-consistency]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active

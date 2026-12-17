@@ -136,10 +136,13 @@ pub(crate) fn stored_or_migrated(
     tool: SelectedHost,
 ) -> ToolUsageLimits {
     let limits = effective_limits(guard, tool);
+    let stored = guard.tools.get(&tool);
     ToolUsageLimits {
         five_hour_remaining_percent: limits.five_hour.unwrap_or(guard.stop_remaining_percent),
         weekly_remaining_percent: limits.weekly.unwrap_or(guard.stop_remaining_percent),
         desktop_stop: limits.desktop_stop,
+        mode: stored.and_then(|limits| limits.mode),
+        auto: stored.and_then(|limits| limits.auto),
     }
 }
 
@@ -316,8 +319,15 @@ pub(crate) fn tool_status(
         Verdict::Above => ("above-floor", None, Vec::new()),
         Verdict::Unknown(reason) => ("unknown", Some(*reason), Vec::new()),
     };
+    let (guard_mode, guard_mode_source) = guard.effective_mode(tool.as_str());
     json!({
         "tool": tool.as_str(),
+        "guard_mode": guard_mode.as_str(),
+        "guard_mode_source": guard_mode_source.as_str(),
+        "auto": (guard_mode == hive_core::usage_guard::auto::GuardMode::Auto).then(|| json!({
+            "effective": guard.auto_settings(tool.as_str()),
+            "weekly_floor": guard.weekly_floor(tool.as_str(), None),
+        })),
         "mode": mode,
         "stop_path": path_mode,
         "state": state,
@@ -350,6 +360,8 @@ pub(crate) fn status_report(user_root: &Path) -> Value {
         .collect::<Vec<_>>();
     json!({
         "configured": true,
+        "guard_mode": config.usage_guard.mode.map(hive_core::usage_guard::auto::GuardMode::as_str),
+        "mode_question_pending": config.usage_guard.mode.is_none(),
         "enabled": config.usage_guard.projection_enabled(),
         "stop_enabled": stop_enabled(&config.usage_guard),
         "tools": tools,
@@ -400,7 +412,19 @@ pub(crate) fn status_summary(report: &Value, korean: bool) -> String {
                 })
                 .collect::<Vec<_>>()
                 .join("; ");
-            format!("{name}: {mode} ({source}{age}) — {floors}")
+            let guard_mode = match (tool["guard_mode"].as_str(), korean) {
+                (Some("auto"), true) => "자동 조절",
+                (Some("auto"), false) => "auto pacing",
+                (_, true) if tool["guard_mode_source"] == "pending-question" => {
+                    "고정 하한(방식 선택 대기)"
+                }
+                (_, false) if tool["guard_mode_source"] == "pending-question" => {
+                    "hard cap (mode question pending)"
+                }
+                (_, true) => "고정 하한",
+                (_, false) => "hard cap",
+            };
+            format!("{name}: {guard_mode}, {mode} ({source}{age}) — {floors}")
         })
         .collect::<Vec<_>>();
     lines.join("\n")
@@ -434,6 +458,8 @@ struct Options {
     limit: Option<String>,
     threshold: Option<String>,
     desktop_stop: Option<String>,
+    guard_mode: Option<String>,
+    auto: Option<String>,
     host: Option<String>,
     event: Option<String>,
     stdin_json: bool,
@@ -447,6 +473,8 @@ fn parse_options(arguments: &[String]) -> Result<Options, String> {
         limit: None,
         threshold: None,
         desktop_stop: None,
+        guard_mode: None,
+        auto: None,
         host: None,
         event: None,
         stdin_json: false,
@@ -482,6 +510,8 @@ fn parse_options(arguments: &[String]) -> Result<Options, String> {
             "--limit" => &mut options.limit,
             "--threshold" => &mut options.threshold,
             "--desktop-stop" => &mut options.desktop_stop,
+            "--mode" => &mut options.guard_mode,
+            "--auto" => &mut options.auto,
             "--host" => &mut options.host,
             "--event" => &mut options.event,
             "--output" if value == "json" => {
@@ -508,6 +538,8 @@ fn user_root(options: &Options) -> Result<PathBuf, String> {
 pub(crate) const USAGE: &str = "hive usage-guard status [--refresh] [--user-root <dir>] [--output json]
 hive usage-guard set --tool <claude|codex|antigravity> --limit <five-hour|weekly> --threshold <0..99> [--user-root <dir>] [--output json]
 hive usage-guard set --tool codex --desktop-stop <on|off> [--user-root <dir>] [--output json]
+hive usage-guard set --mode <auto|hard-cap> [--tool <claude|codex|antigravity>] [--user-root <dir>] [--output json]
+hive usage-guard set --auto <key>=<value> [--tool <claude|codex|antigravity>] [--user-root <dir>] [--output json]
 hive usage-guard hook --host <claude|antigravity> --event <PreToolUse|UserPromptSubmit|PreInvocation> --stdin-json [--user-root <dir>]
 ";
 
@@ -607,6 +639,9 @@ fn run_set(arguments: &[String]) -> ActionResult {
         Ok(options) => options,
         Err(message) => return invalid(message),
     };
+    if options.guard_mode.is_some() || options.auto.is_some() {
+        return run_set_mode(&options);
+    }
     let Some(tool) = options.tool.as_deref().and_then(parse_tool) else {
         return invalid("--tool must be claude, codex or antigravity".to_owned());
     };
@@ -690,5 +725,114 @@ fn run_set(arguments: &[String]) -> ActionResult {
             Vec::new(),
             None,
         ),
+    }
+}
+
+/// `hive usage-guard set --mode` and `--auto` (OV170-165).
+fn run_set_mode(options: &Options) -> ActionResult {
+    if options.limit.is_some() || options.threshold.is_some() || options.desktop_stop.is_some() {
+        return invalid(
+            "give --mode or --auto alone, without --limit, --threshold or --desktop-stop"
+                .to_owned(),
+        );
+    }
+    let tool = match options.tool.as_deref() {
+        None => None,
+        Some(value) => match parse_tool(value) {
+            Some(tool) => Some(tool),
+            None => return invalid("--tool must be claude, codex or antigravity".to_owned()),
+        },
+    };
+    let change = match (&options.guard_mode, &options.auto) {
+        (Some(mode), None) => match hive_core::usage_guard::auto::GuardMode::parse(mode) {
+            Some(mode) => crate::user_setup::UsageModeChange::Mode(mode),
+            None => return invalid("--mode must be auto or hard-cap".to_owned()),
+        },
+        (None, Some(setting)) => {
+            let Some((key, value)) = setting.split_once('=') else {
+                return invalid(
+                    "--auto needs <key>=<value>, for example weekly_floor_percent=10".to_owned(),
+                );
+            };
+            let Ok(value) = serde_json::from_str::<Value>(value) else {
+                return invalid("--auto value must be a number".to_owned());
+            };
+            if !value.is_number() {
+                return invalid("--auto value must be a number".to_owned());
+            }
+            crate::user_setup::UsageModeChange::Auto {
+                key: key.to_owned(),
+                value,
+            }
+        }
+        _ => return invalid("give either --mode or --auto".to_owned()),
+    };
+    let root = match user_root(options) {
+        Ok(root) => root,
+        Err(message) => return invalid(message),
+    };
+    let korean = load_config(&root).is_some_and(|config| korean(&config));
+    match crate::user_setup::set_usage_mode(&root, tool, &change) {
+        Ok(update) => {
+            let scope = tool.map_or(
+                if korean {
+                    "모든 도구"
+                } else {
+                    "every tool"
+                },
+                tool_name,
+            );
+            let message = match (&change, korean) {
+                (crate::user_setup::UsageModeChange::Mode(mode), true) => format!(
+                    "{scope} 사용량 보호 방식: {} → {}",
+                    mode_label(update.previous["mode"].as_str(), true),
+                    mode_label(Some(mode.as_str()), true)
+                ),
+                (crate::user_setup::UsageModeChange::Mode(mode), false) => format!(
+                    "{scope} usage protection mode: {} → {}",
+                    mode_label(update.previous["mode"].as_str(), false),
+                    mode_label(Some(mode.as_str()), false)
+                ),
+                (crate::user_setup::UsageModeChange::Auto { key, value }, true) => {
+                    format!("{scope} 자동 조절 설정 {key} = {value}")
+                }
+                (crate::user_setup::UsageModeChange::Auto { key, value }, false) => {
+                    format!("{scope} auto pacing setting {key} = {value}")
+                }
+            };
+            result(
+                if update.changed_paths.is_empty() {
+                    "hive.usage-guard-unchanged"
+                } else {
+                    "hive.usage-guard-updated"
+                },
+                message,
+                0,
+                json!({
+                    "tool": tool.map(SelectedHost::as_str),
+                    "previous": update.previous,
+                    "current": update.current,
+                }),
+                update.changed_paths,
+                None,
+            )
+        }
+        Err(message) => result(
+            "hive.usage-guard-set-failed",
+            message,
+            3,
+            json!({"tool": tool.map(SelectedHost::as_str)}),
+            Vec::new(),
+            None,
+        ),
+    }
+}
+
+fn mode_label(mode: Option<&str>, korean: bool) -> &'static str {
+    match (mode, korean) {
+        (Some("auto"), true) => "자동 조절(auto)",
+        (Some("auto"), false) => "auto pacing (auto)",
+        (_, true) => "고정 하한(hard-cap)",
+        (_, false) => "hard cap (hard-cap)",
     }
 }

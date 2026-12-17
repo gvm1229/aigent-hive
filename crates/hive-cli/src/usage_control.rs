@@ -1,4 +1,5 @@
 mod antigravity;
+mod auto_mode;
 mod capture_failure;
 mod disabled;
 mod manual;
@@ -141,6 +142,8 @@ pub(crate) struct InstalledUsageConfig {
     pub(crate) bytes: Vec<u8>,
     pub(crate) config_locator: String,
     target_class: UsageTargetClass,
+    /// The host's protection mode and `auto` settings (OV170-165).
+    pub(crate) mode_view: auto_mode::ModeView,
 }
 
 pub(crate) use crate::discord::DiscordCategory;
@@ -255,6 +258,10 @@ struct EnforcementTrace {
     policy_digest: String,
     control_digest: String,
     halt_digest: String,
+    /// The mode of the policy that decided, for the `auto` bundle (OV170-165).
+    auto: Option<auto_mode::AutoContext>,
+    /// The measurement `auto` judges; kept even when the result is only a warning.
+    observed: Option<usage::NormalizedSnapshot>,
 }
 
 /// One in-memory observation shared with dispatch qualification; never a stored permission cache.
@@ -341,6 +348,8 @@ pub(crate) fn current_dispatch_binding(
                 policy_digest: effective_policy_digest(&config)?,
                 control_digest: runtime_digest(control.snapshot.bytes()),
                 halt_digest: "absent".to_owned(),
+                auto: None,
+                observed: None,
             },
         ));
     }
@@ -367,6 +376,8 @@ pub(crate) fn current_dispatch_binding(
             policy_digest: effective_policy_digest(&config)?,
             control_digest: runtime_digest(control.snapshot.bytes()),
             halt_digest: runtime_digest(halt.snapshot.bytes()),
+            auto: None,
+            observed: None,
         },
     ))
 }
@@ -409,6 +420,11 @@ pub(crate) fn dispatch_preflight(
     };
     let mut trace = EnforcementTrace::default();
     let result = enforce_captured(&arguments, &mut trace, &mut validate_observation)?;
+    // OV170-165: after a mode is chosen, a missing measurement and an `auto` answer of zero
+    // slots stop automatic work, while the same request typed by the user continues.
+    if let Some(refusal) = auto_mode::automatic_refusal(&result) {
+        return Err(AdapterError::Safety(refusal));
+    }
     if result.exit_code == 0
         && !matches!(
             result.code,
@@ -1837,7 +1853,7 @@ fn status(arguments: &StatusArguments) -> Result<ActionResult, AdapterError> {
             digest: sha256_digest(bytes),
         });
     }
-    Ok(ActionResult {
+    let mut result = ActionResult {
         schema_version: 1,
         action: "ShowUsageStatus",
         status: if halted || recheck_required {
@@ -1906,7 +1922,37 @@ fn status(arguments: &StatusArguments) -> Result<ActionResult, AdapterError> {
                 .flatten()
                 .map(|failure| failure.to_json()),
         })),
-    })
+    };
+    // OV170-165: `status` answers what automatic work may start from the current measurement.
+    // Reading it changes nothing; the same short freshness as enforcement applies, so an old
+    // per-tool reading never opens a slot.
+    let now = SystemTime::now();
+    let snapshot = config
+        .mode_view
+        .is_auto()
+        .then(|| read_usage_snapshot(runtime, &config, &binding, None, now));
+    let context = auto_mode::AutoContext::of(&config);
+    match &snapshot {
+        Some(Err(error)) => {
+            if let Some(data) = result.data.as_mut() {
+                let cause = sensor_cause(error);
+                data["observation_cause"] = json!(cause);
+                data["missing_windows"] = json!(missing_window_labels(&config, None));
+                let (class, basis) = auto_mode::measurement_basis(cause, &config.primary_host);
+                data["measurement_class"] = json!(class);
+                data["basis"] = json!(basis);
+            }
+            auto_mode::attach(&mut result, &context, None, crate::usage_guard_tools::now());
+        }
+        Some(Ok(snapshot)) => auto_mode::attach(
+            &mut result,
+            &context,
+            Some(snapshot),
+            crate::usage_guard_tools::now(),
+        ),
+        None => auto_mode::attach(&mut result, &context, None, crate::usage_guard_tools::now()),
+    }
+    Ok(result)
 }
 
 fn enforce(arguments: &EnforceArguments) -> Result<ActionResult, AdapterError> {
@@ -1921,8 +1967,26 @@ fn enforce(arguments: &EnforceArguments) -> Result<ActionResult, AdapterError> {
     Ok(result)
 }
 
-#[allow(clippy::too_many_lines)]
+/// Enforce, then report the mode and, in `auto`, what automatic work may start (OV170-165).
 fn enforce_captured(
+    arguments: &EnforceArguments,
+    trace: &mut EnforcementTrace,
+    validate_observation: &mut impl FnMut(&usage::NormalizedSnapshot) -> Result<(), AdapterError>,
+) -> Result<ActionResult, AdapterError> {
+    let mut result = enforce_captured_inner(arguments, trace, validate_observation)?;
+    if let Some(context) = trace.auto.take() {
+        auto_mode::attach(
+            &mut result,
+            &context,
+            trace.observed.as_ref(),
+            crate::usage_guard_tools::now(),
+        );
+    }
+    Ok(result)
+}
+
+#[allow(clippy::too_many_lines)]
+fn enforce_captured_inner(
     arguments: &EnforceArguments,
     trace: &mut EnforcementTrace,
     validate_observation: &mut impl FnMut(&usage::NormalizedSnapshot) -> Result<(), AdapterError>,
@@ -2006,13 +2070,16 @@ fn enforce_captured(
     let mut attempts = 0_u8;
     let mut observation = loop {
         attempts += 1;
+        // OV170-165: `auto` never refuses the request itself for a floor or a used-up limit
+        // (decision 31); it reports them and limits automatic work instead.
+        let auto = config.mode_view.is_auto();
         let observation = observe_usage(
             runtime,
             &config,
             &binding,
             arguments.account_digest.as_deref(),
-            effective_enabled(&loaded, config.guard_enabled),
-            config.preflight_zero_enabled(&loaded),
+            effective_enabled(&loaded, config.guard_enabled) && !auto,
+            config.preflight_zero_enabled(&loaded) && !auto,
             config.preflight_reset_enabled(&loaded),
             if config.preflight_reset_enabled(&loaded) {
                 halt.marker
@@ -2035,6 +2102,8 @@ fn enforce_captured(
             return Ok(disabled::result("CheckUsage", &binding, &refreshed));
         }
         if refreshed_digest == policy_digest {
+            trace.auto = Some(auto_mode::AutoContext::of(&config));
+            trace.observed.clone_from(&observation.normalized);
             break observation;
         }
         if attempts == 3 {
@@ -2541,16 +2610,7 @@ fn observe_usage(
             usage::SensorError::RelayRequired => Some(relay::RELAY_STEPS.to_owned()),
             _ => Some(missing_measurement_next_action(config, &missing_windows)),
         };
-        let cause = match error {
-            usage::SensorError::Unavailable => "no-measurement",
-            usage::SensorError::Stale => "measurement-stale",
-            usage::SensorError::RelayRequired => "relay-required",
-            usage::SensorError::FallbackRequired(_) => "fallback-required",
-            usage::SensorError::Unsupported
-            | usage::SensorError::Timeout
-            | usage::SensorError::Failed => "sensor-unavailable",
-            _ => "measurement-invalid",
-        };
+        let cause = sensor_cause(&error);
         return TurnObservation {
             decision: Some("usage-unknown"),
             selected_window: "unknown",
@@ -2690,6 +2750,21 @@ fn observe_usage(
         missing_measurement: cause == "window-missing",
         snapshots: core_snapshots,
         normalized: Some(snapshot),
+    }
+}
+
+/// Why a sensor gave no measurement, as reported in `observation_cause`.
+fn sensor_cause(error: &usage::SensorError) -> &'static str {
+    match error {
+        usage::SensorError::NotApplicable => "no-measurement-target",
+        usage::SensorError::Unavailable => "no-measurement",
+        usage::SensorError::Stale => "measurement-stale",
+        usage::SensorError::RelayRequired => "relay-required",
+        usage::SensorError::FallbackRequired(_) => "fallback-required",
+        usage::SensorError::Unsupported
+        | usage::SensorError::Timeout
+        | usage::SensorError::Failed => "sensor-unavailable",
+        _ => "measurement-invalid",
     }
 }
 
@@ -3050,6 +3125,11 @@ pub(crate) fn effective_policy_digest(
     }
     if let Some(guarded) = &config.guarded_windows {
         value["guarded_windows"] = guarded_windows_json(guarded);
+    }
+    // OV170-165: a chosen mode is part of the policy. A setup still waiting for the question
+    // keeps the digest it had before the update.
+    if let Some(mode) = config.mode_view.digest_value() {
+        value["usage_mode"] = mode;
     }
     let bytes = serde_json_canonicalizer::to_vec(&value).map_err(|error| {
         AdapterError::Internal(format!("cannot encode effective usage policy: {error}"))
@@ -3542,6 +3622,7 @@ pub(crate) fn read_effective_config(
             bytes: Vec::new(),
             config_locator: "usage-guard:not-configured".to_owned(),
             target_class: UsageTargetClass::NonHive,
+            mode_view: auto_mode::ModeView::legacy(),
         });
     }
     if let (Some(config), Some(host)) = (installed.as_ref(), requested_host) {
@@ -3624,6 +3705,7 @@ pub(crate) fn read_effective_config(
         bytes: global_bytes.clone(),
         config_locator: USER_CONFIG_PATH.to_owned(),
         target_class: UsageTargetClass::Source,
+        mode_view: auto_mode::ModeView::legacy(),
     });
     // The requested selected host, which may differ from the project's primary host.
     effective.primary_host = guarded_host;
@@ -3635,6 +3717,12 @@ pub(crate) fn read_effective_config(
                 .copied()
         })
         .flatten();
+    // In `auto` a project threshold raises the weekly floor only when the project raised it:
+    // an explicit override, or a project threshold above the global one (OV170-165).
+    let project_raise = configured_project_threshold.or_else(|| {
+        (installed_project && effective.threshold > guard.stop_remaining_percent)
+            .then_some(effective.threshold)
+    });
     let project_threshold =
         installed_project.then_some(configured_project_threshold.unwrap_or(effective.threshold));
     let thresholds = effective_thresholds(
@@ -3644,6 +3732,8 @@ pub(crate) fn read_effective_config(
         configured_project_threshold,
     )?;
     effective.threshold = thresholds.strictest();
+    effective.mode_view =
+        auto_mode::ModeView::from_preferences(guard, &effective.primary_host, project_raise);
     effective.global_threshold = Some(guard.stop_remaining_percent);
     effective.project_threshold = project_threshold;
     effective.guarded_windows = thresholds.windows;
@@ -3950,6 +4040,7 @@ fn parse_installed_config(bytes: Vec<u8>) -> Result<InstalledUsageConfig, Adapte
         bytes,
         config_locator: CONFIG_PATH.to_owned(),
         target_class: UsageTargetClass::Project,
+        mode_view: auto_mode::ModeView::legacy(),
     })
 }
 

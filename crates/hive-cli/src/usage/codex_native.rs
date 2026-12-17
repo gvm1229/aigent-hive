@@ -584,8 +584,12 @@ fn normalize(
         .get("account")
         .and_then(Value::as_object)
         .ok_or(SensorError::MissingIdentity)?;
-    if account.get("type").and_then(Value::as_str) != Some("chatgpt") {
-        return Err(SensorError::WrongProvider);
+    match account.get("type").and_then(Value::as_str) {
+        Some("chatgpt") => {}
+        // API-key, Amazon Bedrock and Google Cloud Vertex logins have no subscription limit:
+        // nothing to measure (OV170-165 `basis`; `Account` in the codex-cli 0.178.0 schema).
+        Some("apiKey" | "amazonBedrock" | "gcp") => return Err(SensorError::NotApplicable),
+        _ => return Err(SensorError::WrongProvider),
     }
     let email = account
         .get("email")
@@ -741,7 +745,7 @@ fn normalize_limit_windows(
             .and_then(Value::as_str)
             == Some("unlimited");
         return Err(if uncapped {
-            SensorError::Unsupported
+            SensorError::NotApplicable
         } else {
             SensorError::WrongWindows
         });
@@ -976,6 +980,38 @@ mod tests {
     }
 
     // Plan test 40: usedPercent over 100 is exhaustion, never Malformed.
+    /// OV170-165 test 80: accounts without a subscription limit are "nothing to measure",
+    /// distinct from a wrong provider (`Account` in the codex-cli 0.178.0 schema).
+    #[test]
+    fn subscription_less_accounts_have_nothing_to_measure() {
+        let response = signal_response(10.0, 20.0, None, &json!(null));
+        for kind in ["apiKey", "amazonBedrock", "gcp"] {
+            assert_eq!(
+                normalize(
+                    &json!({"account": {"type": kind}}),
+                    &response,
+                    "0.178.0",
+                    None,
+                    1_000
+                )
+                .unwrap_err(),
+                SensorError::NotApplicable,
+                "{kind}"
+            );
+        }
+        assert_eq!(
+            normalize(
+                &json!({"account": {"type": "other"}}),
+                &response,
+                "0.178.0",
+                None,
+                1_000
+            )
+            .unwrap_err(),
+            SensorError::WrongProvider
+        );
+    }
+
     #[test]
     fn used_percent_over_one_hundred_is_exhaustion_not_malformed() {
         let snapshot = normalize(
@@ -1270,7 +1306,7 @@ mod tests {
                 None
             ))
             .unwrap_err(),
-            SensorError::Unsupported
+            SensorError::NotApplicable
         );
     }
 

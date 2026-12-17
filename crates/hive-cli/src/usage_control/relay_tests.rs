@@ -341,7 +341,7 @@ fn sixty_eight_not_applicable_and_unavailable_are_recorded_apart() {
     let sampled = UNIX_EPOCH + Duration::from_secs(now);
     assert_eq!(
         read_snapshot(&located.runtime, &located.binding, sampled),
-        Err(usage::SensorError::Unsupported)
+        Err(usage::SensorError::NotApplicable)
     );
 
     let unavailable = arguments(&workspace, "flaky-session", 12);

@@ -1,0 +1,357 @@
+//! `auto` and `hard-cap` through `hive usage enforce`, `hive usage status` and the automatic
+//! dispatch gate (OV170-165, plan tests 9, 10, 33, 36, 37, 46, 48, 59 and 80).
+
+use super::super::tests::{installed_config, write_global_config};
+use super::super::{
+    bind_session, claude_capture_path, dispatch_preflight, enforce, status, AdapterError,
+    EnforceArguments, ParsedBinding, StatusArguments,
+};
+use serde_json::{json, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const SESSION: &str = "auto-mode-session";
+
+struct Fixture {
+    project: tempfile::TempDir,
+    user: tempfile::TempDir,
+}
+
+fn temporary() -> tempfile::TempDir {
+    let work = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .expect("workspace root")
+        .join("tests/work");
+    fs::create_dir_all(&work).expect("owned test work directory");
+    tempfile::Builder::new()
+        .prefix("hive-usage-auto-")
+        .tempdir_in(work)
+        .expect("temporary directory")
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_secs()
+}
+
+/// A Claude project and a user setup with `mode` (absent means a setup made before the
+/// modes, still waiting for the question).
+fn fixture(mode: Option<&str>, project_override: Option<u8>) -> Fixture {
+    let project = temporary();
+    let user = temporary();
+    write_global_config(user.path(), 20);
+    let path = user.path().join(".hive/config/user-setup.yml");
+    let mut config: Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
+    config["selected_hosts"] = json!(["claude"]);
+    if let Some(mode) = mode {
+        config["usage_guard"]["mode"] = json!(mode);
+    }
+    if let Some(percent) = project_override {
+        config["usage_guard"]["project_overrides"] = json!({ "project-a": percent });
+    }
+    fs::write(&path, serde_yaml::to_string(&config).unwrap()).unwrap();
+    let config_dir = project.path().join(".hive/config");
+    fs::create_dir_all(&config_dir).unwrap();
+    let installed = String::from_utf8(installed_config("claude", true, false))
+        .unwrap()
+        .replace(
+            "interface_language = \"en\"\n",
+            "interface_language = \"en\"\nproject_identity = \"project-a\"\n",
+        );
+    fs::write(config_dir.join("harness.toml"), installed).unwrap();
+    Fixture { project, user }
+}
+
+/// Write a current status-line capture: `(name, minutes, remaining, reset in minutes)`.
+fn capture(root: &Path, windows: &[(&str, u32, f64, u64)]) {
+    capture_aged(root, windows, 0);
+}
+
+/// The same capture received `age` seconds ago; past 120 seconds it has expired.
+fn capture_aged(root: &Path, windows: &[(&str, u32, f64, u64)], age: u64) {
+    let bound = bind_session(
+        &ParsedBinding {
+            session_id: SESSION.into(),
+            process_id: 1,
+        },
+        "claude",
+    );
+    let now = now() - age;
+    let windows = windows
+        .iter()
+        .map(|(name, minutes, remaining, reset)| {
+            json!({"name": name, "window_minutes": minutes, "remaining_percent": remaining,
+                "resets_at_unix_seconds": now + reset * 60})
+        })
+        .collect::<Vec<_>>();
+    let capture = json!({
+        "schema_version": 1,
+        "sensor_id": "claude-statusline",
+        "sensor_version": "2.1.0",
+        "host_scope": "claude",
+        "session_id_digest": bound.session_digest,
+        "received_at_unix_seconds": now,
+        "received_at_unix_millis": now * 1000,
+        "expires_at_unix_seconds": now + 120,
+        "windows": windows,
+    });
+    let path = root.join(claude_capture_path(&bound.session_digest).unwrap());
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, serde_json::to_vec(&capture).unwrap()).unwrap();
+}
+
+fn arguments(fixture: &Fixture) -> EnforceArguments {
+    EnforceArguments {
+        target: fixture.project.path().into(),
+        binding: ParsedBinding {
+            session_id: SESSION.into(),
+            process_id: 1,
+        },
+        account_digest: None,
+        user_root: Some(fixture.user.path().into()),
+        host: Some("claude".into()),
+        run_id: None,
+    }
+}
+
+fn automatic(fixture: &Fixture) -> Result<(), String> {
+    let user: PathBuf = fixture.user.path().into();
+    match dispatch_preflight(
+        fixture.project.path(),
+        "claude",
+        SESSION,
+        1,
+        Some(&user),
+        "auto-mode-run",
+        None,
+        |_| Ok(()),
+    ) {
+        Ok(_) => Ok(()),
+        Err(AdapterError::Safety(reason)) => Err(reason),
+        Err(other) => panic!("unexpected dispatch error: {other:?}"),
+    }
+}
+
+#[test]
+fn healthy_auto_reports_slots_and_lets_automatic_work_start() {
+    let fixture = fixture(Some("auto"), None);
+    capture(
+        fixture.project.path(),
+        &[("session", 300, 80.0, 60), ("weekly", 10_080, 80.0, 120)],
+    );
+    let result = enforce(&arguments(&fixture)).unwrap();
+    assert_eq!(result.code, "hive.usage-allowed");
+    let data = result.data.unwrap();
+    assert_eq!(data["mode"], "auto");
+    assert_eq!(data["mode_source"], "user");
+    let auto = &data["auto"];
+    assert_eq!(auto["state"], "large-now");
+    assert_eq!(auto["allowed_slots"], 3);
+    assert_eq!(auto["applies_to"], "automatic");
+    assert_eq!(auto["effective"]["weekly_floor_percent"], 5);
+    assert_eq!(auto["effective"]["weekly_floor_source"], "default");
+    assert!(automatic(&fixture).is_ok());
+}
+
+/// Plan tests 9 and 10: at the weekly floor a typed request continues with one notice, while
+/// automatic work starts nothing. Credits never move the floor.
+#[test]
+fn weekly_floor_lets_direct_work_continue_and_stops_automatic_work() {
+    let fixture = fixture(Some("auto"), None);
+    capture(
+        fixture.project.path(),
+        &[("session", 300, 90.0, 60), ("weekly", 10_080, 4.0, 120)],
+    );
+    let result = enforce(&arguments(&fixture)).unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(result.code, "hive.usage-allowed");
+    let data = result.data.unwrap();
+    assert_eq!(data["auto"]["allowed_slots"], 0);
+    assert_eq!(data["auto"]["reason_code"], "hive.usage-auto-weekly-floor");
+    assert!(data["auto_notice"].as_str().is_some());
+    assert_eq!(result.message, data["auto_notice"].as_str().unwrap());
+    let refusal = automatic(&fixture).unwrap_err();
+    assert!(
+        refusal.starts_with("hive.usage-auto-weekly-floor"),
+        "{refusal}"
+    );
+}
+
+/// Plan test 37: a low 5-hour limit that resets soon makes automatic work wait for the reset.
+#[test]
+fn low_short_limit_near_reset_waits_for_the_reset() {
+    let fixture = fixture(Some("auto"), None);
+    capture(
+        fixture.project.path(),
+        &[("session", 300, 10.0, 20), ("weekly", 10_080, 80.0, 120)],
+    );
+    let result = enforce(&arguments(&fixture)).unwrap();
+    assert_eq!(result.code, "hive.usage-allowed");
+    let data = result.data.unwrap();
+    assert_eq!(data["auto"]["state"], "wait-reset");
+    assert_eq!(data["auto"]["allowed_slots"], 0);
+    let refusal = automatic(&fixture).unwrap_err();
+    assert!(
+        refusal.starts_with("hive.usage-auto-wait-reset"),
+        "{refusal}"
+    );
+}
+
+/// Plan tests 46 and 48: after a mode is chosen, a missing measurement warns a typed request
+/// and stops automatic work, naming the missing windows.
+#[test]
+fn missing_measurement_after_a_chosen_mode_stops_only_automatic_work() {
+    for mode in ["auto", "hard-cap"] {
+        let fixture = fixture(Some(mode), None);
+        let result = enforce(&arguments(&fixture)).unwrap();
+        assert_eq!(result.code, "hive.usage-observation-warning", "{mode}");
+        assert_eq!(result.exit_code, 0);
+        let refusal = automatic(&fixture).unwrap_err();
+        assert!(
+            refusal.starts_with("hive.usage-unknown-automatic"),
+            "{mode}: {refusal}"
+        );
+    }
+}
+
+/// Plan test 10: an expired measurement counts as missing in both modes.
+#[test]
+fn stale_measurement_after_a_chosen_mode_stops_only_automatic_work() {
+    for mode in ["auto", "hard-cap"] {
+        let fixture = fixture(Some(mode), None);
+        capture_aged(
+            fixture.project.path(),
+            &[("session", 300, 80.0, 600), ("weekly", 10_080, 80.0, 6_000)],
+            600,
+        );
+        let result = enforce(&arguments(&fixture)).unwrap();
+        assert_eq!(result.code, "hive.usage-observation-warning", "{mode}");
+        assert_eq!(result.exit_code, 0);
+        let refusal = automatic(&fixture).unwrap_err();
+        assert!(
+            refusal.starts_with("hive.usage-unknown-automatic"),
+            "{mode}: {refusal}"
+        );
+    }
+}
+
+/// Plan test 37: in `auto` a used-up limit stops automatic work, while a typed request gets the
+/// fact and the reset time and no Hive refusal.
+#[test]
+fn exhausted_limit_in_auto_reports_the_reset_and_stops_only_automatic_work() {
+    let fixture = fixture(Some("auto"), None);
+    capture(
+        fixture.project.path(),
+        &[("session", 300, 0.0, 90), ("weekly", 10_080, 60.0, 6_000)],
+    );
+    let result = enforce(&arguments(&fixture)).unwrap();
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(result.code, "hive.usage-allowed");
+    let data = result.data.unwrap();
+    assert_eq!(data["auto"]["reason_code"], "hive.usage-auto-exhausted");
+    assert_eq!(data["auto"]["block"]["window"], "session");
+    assert!(data["auto"]["block"]["resets_at_unix_seconds"]
+        .as_u64()
+        .is_some());
+    assert!(
+        result.message.contains("used up") && result.message.contains("resets in"),
+        "{}",
+        result.message
+    );
+    let refusal = automatic(&fixture).unwrap_err();
+    assert!(
+        refusal.starts_with("hive.usage-auto-exhausted"),
+        "{refusal}"
+    );
+}
+
+/// Plan test 9 (second half): a 5-hour limit at 4% is a state, not a floor stop.
+#[test]
+fn a_low_five_hour_limit_is_a_state_and_not_a_floor() {
+    let fixture = fixture(Some("auto"), None);
+    capture(
+        fixture.project.path(),
+        &[("session", 300, 4.0, 120), ("weekly", 10_080, 80.0, 6_000)],
+    );
+    let data = enforce(&arguments(&fixture)).unwrap().data.unwrap();
+    assert_eq!(data["auto"]["state"], "small-only");
+    assert!(data["auto"]["block"].is_null());
+    assert!(data["auto"]["allowed_slots"].as_u64().unwrap() >= 1);
+    assert!(automatic(&fixture).is_ok());
+}
+
+/// Plan tests 33 and 59: a setup still waiting for the mode question keeps hard-cap and the
+/// old missing-measurement behavior, so automatic work is not newly stopped.
+#[test]
+fn pending_question_keeps_the_old_behavior() {
+    let fixture = fixture(None, None);
+    let result = enforce(&arguments(&fixture)).unwrap();
+    assert_eq!(result.code, "hive.usage-observation-warning");
+    let data = result.data.unwrap();
+    assert_eq!(data["mode"], "hard-cap");
+    assert_eq!(data["mode_source"], "pending-question");
+    assert!(data.get("auto").is_none());
+    assert!(automatic(&fixture).is_ok());
+
+    capture(
+        fixture.project.path(),
+        &[("session", 300, 15.0, 60), ("weekly", 10_080, 80.0, 120)],
+    );
+    let result = enforce(&arguments(&fixture)).unwrap();
+    assert_eq!(result.code, "hive.usage-limited");
+}
+
+/// Plan test 36: a project threshold above the global one raises the weekly floor in `auto`.
+#[test]
+fn project_threshold_raises_the_weekly_floor() {
+    let fixture = fixture(Some("auto"), Some(40));
+    capture(
+        fixture.project.path(),
+        &[("session", 300, 90.0, 60), ("weekly", 10_080, 30.0, 120)],
+    );
+    let data = enforce(&arguments(&fixture)).unwrap().data.unwrap();
+    assert_eq!(data["auto"]["effective"]["weekly_floor_percent"], 40);
+    assert_eq!(data["auto"]["effective"]["weekly_floor_source"], "project");
+    assert_eq!(data["auto"]["reason_code"], "hive.usage-auto-weekly-floor");
+    assert!(automatic(&fixture).is_err());
+}
+
+/// Plan test 80: status names the measurement class and the evidence behind it.
+#[test]
+fn status_reports_the_auto_answer_and_the_measurement_basis() {
+    let fixture = fixture(Some("auto"), None);
+    let status_of = || {
+        status(&StatusArguments {
+            target: fixture.project.path().into(),
+            binding: ParsedBinding {
+                session_id: SESSION.into(),
+                process_id: 1,
+            },
+            user_root: Some(fixture.user.path().into()),
+            host: Some("claude".into()),
+        })
+        .unwrap()
+        .data
+        .unwrap()
+    };
+    let missing = status_of();
+    assert_eq!(missing["mode"], "auto");
+    assert!(missing["measurement_class"].as_str().is_some());
+    assert!(missing["basis"].as_str().unwrap().starts_with("claude"));
+    assert_eq!(
+        missing["auto"]["reason_code"],
+        "hive.usage-unknown-automatic"
+    );
+
+    capture(
+        fixture.project.path(),
+        &[("session", 300, 80.0, 60), ("weekly", 10_080, 80.0, 120)],
+    );
+    let measured = status_of();
+    assert_eq!(measured["auto"]["state"], "large-now");
+    assert_eq!(measured["auto"]["allowed_slots"], 3);
+}

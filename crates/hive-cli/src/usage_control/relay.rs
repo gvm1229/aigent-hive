@@ -596,6 +596,7 @@ fn recorded_result(
                 _ => "temporary-failure",
             },
             "note": record.note,
+            "basis": format!("claude: ccd.get_usage relay reported plan.status={}", record.plan_status),
             "session_id_digest": record.session_id_digest,
             "process_id": record.process_id,
             "received_at_unix_seconds": record.received_at_unix_seconds,
@@ -646,7 +647,7 @@ pub(super) fn read_snapshot(
     }
     match record.plan_status.as_str() {
         "ok" => {}
-        "not_applicable" => return Err(usage::SensorError::Unsupported),
+        "not_applicable" => return Err(usage::SensorError::NotApplicable),
         _ => return Err(usage::SensorError::Unavailable),
     }
     let mut windows = Vec::new();

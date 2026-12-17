@@ -131,6 +131,15 @@ hive knowledge import --user-root $env:USERPROFILE --bundle "$env:USERPROFILE\Do
 hive usage enforce --target <project> --session-id <id> --process-id <pid> --output json
 ```
 
+사용량 보호 방식은 둘. 새 설치의 기본인 `auto`(자동 조절)는 남은 양과 초기화 시각을 보고 자동으로 도는
+작업의 수와 크기를 정하고, 초기화가 가까우면 기다리며, 주간 한도의 마지막 5%는 자동 작업에서 제외.
+직접 시킨 일은 한 줄 안내 뒤 계속. `hard-cap`(고정 하한)은 정한 남은 비율(기본 20%)에서 멈춤.
+0.17.0 전에 만든 설정은 고를 때까지 `hard-cap` 유지:
+
+```console
+hive usage-guard set --mode auto
+```
+
 ## Gemini Antigravity 지원 범위
 
 Hive는 Gemini Antigravity를 Codex·Claude Code보다 좁은 범위로 지원.

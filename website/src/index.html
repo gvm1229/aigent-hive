@@ -721,7 +721,7 @@
             { t: "aside", s: "며칠 뒤, 사용량을 읽지 못한 상황" },
             { t: "warn", title: "사용량을 읽지 못함 · Claude 주간 한도", lines: ["원인: 상태 표시줄 연결 없음", "해결: `" + STATUSLINE + "`", "작업은 경고와 함께 계속"] }
           ], outcome: "화면과 같은 숫자, 막히지 않는 작업" },
-          notes: ["상태 표시줄 연결은 미리보기 뒤 승인. 기존 표시줄 유지, 되돌리기 가능", "터미널의 Claude Code에서 사용. 데스크톱 앱 Code 탭은 미확인"]
+          notes: ["상태 표시줄 연결은 미리보기 뒤 승인. 기존 표시줄 유지, 되돌리기 가능", "터미널의 Claude Code에서 사용. 데스크톱 앱 Code 탭은 미확인", "예시는 정한 %에서 멈추는 고정 하한 방식. 새 설치의 기본은 자동 조절: 남은 양과 초기화 시각에 맞춰 자동으로 도는 작업의 수와 크기를 정하고 주간 한도의 마지막 5%는 자동 작업에 쓰지 않음. 직접 시킨 일은 안내만 하고 계속"]
         },
         {
           id: "msg", tab: "AI 간 검토 전달", experimental: true, title: "창을 오가며 복사하지 않는 작성·검토 흐름",
@@ -855,7 +855,7 @@
             { t: "aside", s: "A few days later, usage can't be read" },
             { t: "warn", title: "Usage unreadable · Claude weekly limit", lines: ["Cause: status line not connected", "Fix: `" + STATUSLINE + "`", "Work continues with a warning"] }
           ], outcome: "Same numbers as your app, and work keeps going" },
-          notes: ["The status-line connection is previewed and needs your approval. Your existing status line keeps working and the change can be reverted", "For Claude Code in a terminal. The desktop app's Code tab is not confirmed"]
+          notes: ["The status-line connection is previewed and needs your approval. Your existing status line keeps working and the change can be reverted", "For Claude Code in a terminal. The desktop app's Code tab is not confirmed", "The example uses the hard cap, which stops at the percentage you set. New installs default to auto pacing: it sizes and counts automatic work from the usage left and the reset time, and keeps the last 5% of the weekly limit away from automatic work. Work you ask for gets a notice and continues"]
         },
         {
           id: "msg", tab: "AI-to-AI review", experimental: true, title: "Build and review without copying between windows",
@@ -989,7 +989,7 @@
             { t: "aside", s: "数日後、使用量を読み取れない状況" },
             { t: "warn", title: "使用量を読み取れません · Claude 週間上限", lines: ["原因: ステータスラインが未接続", "対処: `" + STATUSLINE + "`", "警告を出しつつ作業は続行"] }
           ], outcome: "画面と同じ数字で、作業も止まらない" },
-          notes: ["ステータスラインの接続はプレビューしてから承認。既存のステータスラインはそのまま使え、元に戻すことも可能", "ターミナルの Claude Code で使用。デスクトップアプリの Code タブは未確認"]
+          notes: ["ステータスラインの接続はプレビューしてから承認。既存のステータスラインはそのまま使え、元に戻すことも可能", "ターミナルの Claude Code で使用。デスクトップアプリの Code タブは未確認", "例は決めた % で止める固定下限の方式。新規インストールの既定は自動調整: 残量とリセット時刻に合わせて自動で動く作業の数と大きさを決め、週間上限の最後の 5% は自動作業に使わない。直接頼んだ作業は案内だけ出して続行"]
         },
         {
           id: "msg", tab: "AI 間のレビュー受け渡し", experimental: true, title: "ウィンドウ間でコピーしない作成・レビューの流れ",

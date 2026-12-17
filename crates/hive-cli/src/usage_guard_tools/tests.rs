@@ -181,7 +181,9 @@ fn spec2_set_command_stores_one_tool_limit_and_names_the_tool_and_limit() {
     );
     let summary = status_summary(&status_report(root.path()), false);
     assert!(
-        summary.contains("Claude Code: auto-stop (claude-statusline, 2 min old)"),
+        summary.contains(
+            "Claude Code: hard cap (mode question pending), auto-stop (claude-statusline, 2 min old)"
+        ),
         "{summary}"
     );
     assert!(
@@ -584,4 +586,76 @@ fn spec6_status_and_doctor_list_each_tools_mode_source_and_age() {
         status_report(tempfile::tempdir().unwrap().path())["configured"],
         false
     );
+}
+
+/// OV170-165 plan tests 2 and 60: `--mode` and `--auto` persist, answer the pending
+/// question, and a refused value leaves the stored file byte for byte.
+#[test]
+fn ov170_165_mode_and_auto_settings_persist_and_refusals_keep_the_file() {
+    let root = all_hosts();
+    let path = root.path().join(".hive/config/user-setup.yml");
+    let user = root.path().to_string_lossy().into_owned();
+    assert_eq!(status_report(root.path())["mode_question_pending"], true);
+    let set = |arguments: &[&str]| {
+        let mut all: Vec<String> = arguments.iter().map(|value| (*value).to_owned()).collect();
+        all.push("--user-root".into());
+        all.push(user.clone());
+        run_set(&all)
+    };
+    let result = set(&["--mode", "auto"]);
+    assert_eq!(
+        result.code, "hive.usage-guard-updated",
+        "{}",
+        result.message
+    );
+    let stored: Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(stored["usage_guard"]["mode"], "auto");
+    assert!(stored["usage_guard"].get("mode_question_pending").is_none());
+    assert_eq!(
+        guard_of(root.path()).mode,
+        Some(hive_core::usage_guard::auto::GuardMode::Auto)
+    );
+    assert_eq!(set(&["--mode", "auto"]).code, "hive.usage-guard-unchanged");
+
+    let result = set(&["--auto", "weekly_floor_percent=10"]);
+    assert_eq!(
+        result.code, "hive.usage-guard-updated",
+        "{}",
+        result.message
+    );
+    let stored: Value = serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(stored["usage_guard"]["auto"]["weekly_floor_percent"], 10);
+
+    let result = set(&["--tool", "codex", "--mode", "hard-cap"]);
+    assert_eq!(
+        result.code, "hive.usage-guard-updated",
+        "{}",
+        result.message
+    );
+    let guard = guard_of(root.path());
+    assert_eq!(
+        guard.effective_mode("codex").0,
+        hive_core::usage_guard::auto::GuardMode::HardCap
+    );
+    assert_eq!(
+        guard.effective_mode("claude").0,
+        hive_core::usage_guard::auto::GuardMode::Auto
+    );
+
+    let before = fs::read(&path).unwrap();
+    for refused in [
+        vec!["--auto", "weekly_floor_percent=100"],
+        vec!["--auto", "unknown_key=1"],
+        vec!["--auto", "max_slots=0"],
+        vec!["--mode", "loose"],
+        vec!["--mode", "auto", "--threshold", "10"],
+    ] {
+        let result = set(&refused);
+        assert_ne!(result.exit_code, 0, "{refused:?} was accepted");
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            before,
+            "{refused:?} changed the file"
+        );
+    }
 }

@@ -140,6 +140,16 @@ authorizes dispatch by itself. Ordinary answers and manual work do not run it:
 hive usage enforce --target <project> --session-id <id> --process-id <pid> --output json
 ```
 
+Usage protection has two modes. `auto`, the default for new installs, decides how many
+automatic tasks may start and how large they are from the usage left and the reset time, waits
+for a reset that is close, and keeps the last 5% of the weekly limit away from automatic work.
+Work you ask for directly gets a one-line notice and continues. `hard-cap` stops at a fixed
+share left (20% by default). Setups made before 0.17.0 keep `hard-cap` until you choose:
+
+```console
+hive usage-guard set --mode auto
+```
+
 ## Gemini Antigravity support
 
 Hive works with Gemini Antigravity in a narrower way than with Codex and Claude Code.

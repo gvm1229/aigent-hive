@@ -21,6 +21,7 @@ Knowledge
   Knowledge language : English
 
 Usage
+  Usage protection mode     : Auto pacing (recommended)
   Usage protection          : no
   Usage notices             : yes
   Remaining-quota threshold : 20
