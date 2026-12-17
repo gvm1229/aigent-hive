@@ -1693,7 +1693,7 @@ fn finish_command(
     command: &UserCommandArguments,
     runner: &impl CommandRunner,
 ) -> ActionResult {
-    let removed = removed_hosts(operation, command, runner);
+    let removed = removed_hosts(command, runner);
     let mut result = if removed.is_empty() {
         execute_hosts(operation, command, runner)
     } else {
@@ -1756,24 +1756,25 @@ fn finish_command(
         }
     }
     if result.exit_code == 0 && !removed.is_empty() {
-        park_removed_hosts(command, &mut result, &removed);
+        park_removed_hosts(operation, command, &mut result, &removed);
     }
     result
 }
 
 /// OV170-089: selected hosts whose program is gone although Hive installed for them before.
 ///
-/// An older updater (0.10.1 and 0.11.0 on Linux and macOS, whose parent image the update
-/// bridge does not prove) runs `update --scope user --hosts ... --apply` itself. Like the
-/// setup path (`is_missing_host_executable`), the update finishes without such a host: nothing
-/// of it changes here, and `park_removed_hosts` records its refresh as pending. A host Hive
-/// never installed and without a program is not removed and still fails.
+/// An older updater on Linux and macOS, whose parent image the update bridge does not prove,
+/// refreshes the user projection itself after its binary update: 0.11.0 and later run
+/// `update --scope user --hosts ... --apply`, and 0.10.1 runs `install --scope user --hosts
+/// ... --apply` (the test.22 matrix still failed there). Like the setup path
+/// (`is_missing_host_executable`), either command finishes without such a host: nothing of it
+/// changes here, and `park_removed_hosts` records its refresh as pending. A host Hive never
+/// installed and without a program is not removed and still fails.
 fn removed_hosts(
-    operation: UserOperation,
     command: &UserCommandArguments,
     runner: &impl CommandRunner,
 ) -> Vec<(UserHost, crate::user_setup::SelectedHost)> {
-    if operation != UserOperation::Update || command.mode != UserMode::Apply {
+    if command.mode != UserMode::Apply {
         return Vec::new();
     }
     command
@@ -1806,6 +1807,7 @@ const fn selected_host(host: UserHost) -> crate::user_setup::SelectedHost {
 /// Hive copy aside (`pending_host::park`), and report the host unverified. A marker that cannot
 /// be written fails the update: Hive never leaves an older copy stale without saying so.
 fn park_removed_hosts(
+    operation: UserOperation,
     command: &UserCommandArguments,
     result: &mut ActionResult,
     removed: &[(UserHost, crate::user_setup::SelectedHost)],
@@ -1840,7 +1842,7 @@ fn park_removed_hosts(
             }
             Err(error) => {
                 *result = failure(
-                    action_name(UserOperation::Update, command.mode),
+                    action_name(operation, command.mode),
                     &InstallError::Verification(format!(
                         "{} refresh could not be recorded as pending: {error}",
                         selected.as_str()
@@ -10261,9 +10263,10 @@ mod tests {
     }
 
     #[test]
-    fn plain_update_apply_finishes_without_a_removed_host_and_records_it_pending() {
-        // OV170-089: a 0.10.1 or 0.11.0 updater on Linux or macOS runs this command itself
-        // after its binary update. A host app the user removed must not fail the update.
+    fn plain_user_apply_finishes_without_a_removed_host_and_records_it_pending() {
+        // OV170-089: after its binary update a 0.11.0 updater on Linux or macOS runs
+        // `update --scope user`, and a 0.10.1 updater runs `install --scope user`. A host app
+        // the user removed must fail neither.
         let temporary = tempdir().expect("tempdir");
         write_operational_setup(temporary.path(), &["codex", "claude"]);
         let user_root = temporary.path().canonicalize().expect("canonical root");
@@ -10283,14 +10286,27 @@ mod tests {
             program: "claude",
         };
 
-        for hosts in [both.clone(), vec![UserHost::Claude]] {
+        for (operation, action, hosts) in [
+            (UserOperation::Update, "UpdateHiveUser", both.clone()),
+            (
+                UserOperation::Update,
+                "UpdateHiveUser",
+                vec![UserHost::Claude],
+            ),
+            (UserOperation::Install, "InstallHiveUser", both.clone()),
+            (
+                UserOperation::Install,
+                "InstallHiveUser",
+                vec![UserHost::Claude],
+            ),
+        ] {
             let update = UserCommandArguments {
                 hosts: hosts.clone(),
                 mode: UserMode::Apply,
                 user_root: user_root.clone(),
             };
-            let result = execute_command(UserOperation::Update, &update, &gone);
-            assert_eq!(result.action, "UpdateHiveUser");
+            let result = execute_command(operation, &update, &gone);
+            assert_eq!(result.action, action);
             assert_eq!(result.status, "success", "{}", result.message);
             assert_eq!(result.exit_code, 0);
             let data = result.data.expect("data");
@@ -10326,13 +10342,14 @@ mod tests {
                 mode: UserMode::Validate,
                 user_root: user_root.clone(),
             };
-            let checked = execute_command(UserOperation::Update, &validate, &gone);
+            let checked = execute_command(operation, &validate, &gone);
+            assert_eq!(checked.action, "ValidateHiveUser");
             assert_eq!(checked.status, "success", "{}", checked.message);
         }
     }
 
     #[test]
-    fn plain_update_apply_still_fails_for_a_never_installed_host_without_a_program() {
+    fn plain_user_apply_still_fails_for_a_never_installed_host_without_a_program() {
         let temporary = tempdir().expect("tempdir");
         write_operational_setup(temporary.path(), &["codex", "claude"]);
         let user_root = temporary.path().canonicalize().expect("canonical root");
@@ -10346,14 +10363,16 @@ mod tests {
             mode: UserMode::Apply,
             user_root: user_root.clone(),
         };
-        let result = execute_command(UserOperation::Update, &update, &gone);
-        assert_ne!(result.status, "success");
-        assert!(
-            is_missing_host_executable(&result.message),
-            "{}",
-            result.message
-        );
-        assert_eq!(pending_host::pending(&user_root), Vec::new());
+        for operation in [UserOperation::Update, UserOperation::Install] {
+            let result = execute_command(operation, &update, &gone);
+            assert_ne!(result.status, "success");
+            assert!(
+                is_missing_host_executable(&result.message),
+                "{}",
+                result.message
+            );
+            assert_eq!(pending_host::pending(&user_root), Vec::new());
+        }
     }
 
     #[test]
