@@ -84,8 +84,7 @@ agent session, resume records that answer and runs the loop again.
 decision_channel.timeout_seconds is optional: without it the saved decision_wait_seconds
 applies, else 1800; the saved value is the maximum, so a longer loop value is cut to it.
 A provider with autonomous_loop = \"deny\" in roster.toml [providers.<name>] gets no loop
-work. A roster still using the key from before 0.17.0 is refused until `hive update`
-(user roster) or `hive project sync` (project roster) converts it.
+work.
 
 Usage-floor pause: a loop stopped at the usage floor resumes only after the blocked limits
 reset. status shows usage_resume: the target time is the latest reset among the limits at
@@ -1006,73 +1005,6 @@ mod review_fix_tests {
         assert!(project.start().unwrap_err().contains("already exists"));
     }
 
-    /// OV170-161: a loop record written before the rename (an iteration in flight) holds no old
-    /// loop name, so it loads unchanged. Only a receipt with the new kind proves the iteration;
-    /// one with the kind from before 0.17.0 is refused even with a matching fingerprint.
-    #[test]
-    fn a_loop_record_from_before_the_rename_loads_and_only_new_receipt_kinds_validate() {
-        let project = fixture(true);
-        let stored = project.target.join(".hive/loops/site");
-        std::fs::create_dir_all(&stored).unwrap();
-        for (name, bytes) in [
-            (
-                "input.json",
-                &include_bytes!("../../../tests/fixtures/loops/in-flight/input.json")[..],
-            ),
-            (
-                "run.json",
-                &include_bytes!("../../../tests/fixtures/loops/in-flight/run.json")[..],
-            ),
-        ] {
-            assert!(!String::from_utf8_lossy(bytes).contains(hive_core::roster::LEGACY_LOOP_KEY));
-            std::fs::write(stored.join(name), bytes).unwrap();
-        }
-        let status = project.run(&["status", "--loop", "site"]).unwrap();
-        let template = status["data"]["continuation"]["worker_receipt"].clone();
-        assert_eq!(template["kind"], WORKER_RECEIPT);
-        assert_eq!(WORKER_RECEIPT, "autonomous-loop-worker");
-        assert_eq!(CANCEL_RECEIPT, "autonomous-loop-cancel");
-        assert_eq!(status["action"], "AutonomousLoop");
-
-        let old_kind = format!("{}-worker", hive_core::roster::LEGACY_LOOP_KEY);
-        let mut old = template.clone();
-        old["kind"] = json!(old_kind);
-        old["fingerprint"] = json!(hive_core::host_receipt::fingerprint(
-            &old_kind,
-            "site",
-            status["data"]["loop"]["input_digest"].as_str().unwrap(),
-            template["dedupe_key"].as_str().unwrap(),
-            "codex",
-        ));
-        let receipts = project.root.path().join("receipts");
-        std::fs::create_dir(&receipts).unwrap();
-        std::fs::write(receipts.join("old.json"), old.to_string()).unwrap();
-        let receipts_arg = receipts.to_str().unwrap();
-        let refused = project
-            .run(&["status", "--loop", "site", "--receipts", receipts_arg])
-            .unwrap();
-        assert_eq!(
-            refused["data"]["rejected_receipts"]
-                .as_array()
-                .unwrap()
-                .len(),
-            1
-        );
-        assert_ne!(refused["data"]["recovery"]["action"], "adopt-receipt");
-        std::fs::write(receipts.join("old.json"), template.to_string()).unwrap();
-        let adopted = project
-            .run(&["status", "--loop", "site", "--receipts", receipts_arg])
-            .unwrap();
-        assert_eq!(
-            adopted["data"]["rejected_receipts"]
-                .as_array()
-                .unwrap()
-                .len(),
-            0
-        );
-        assert_eq!(adopted["data"]["recovery"]["action"], "adopt-receipt");
-    }
-
     #[test]
     fn receipts_are_checked_against_the_run_record() {
         let project = fixture(true);
@@ -1439,9 +1371,6 @@ mod review_fix_tests {
             ready["data"]["continuation"]["autonomous_loop"]["claude"],
             "allow"
         );
-        assert!(ready["data"]["continuation"]
-            .get(hive_core::roster::LEGACY_LOOP_KEY)
-            .is_none());
         let resumed = project
             .run(&["resume", "--loop", "site", "--user-root", user_root])
             .unwrap();

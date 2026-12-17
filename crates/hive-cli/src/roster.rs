@@ -76,9 +76,8 @@ fn execute(arguments: &[String]) -> Result<Value, String> {
 /// The user roster, relative to the user root.
 const USER_ROSTER: &str = ".hive/roster.toml";
 
-/// Rename the old `[gods]` table of the user roster to `[sub_functions]` (OV170-072) and the
-/// provider key from before 0.17.0 to `autonomous_loop` (OV170-161) during `hive update`. A
-/// verified copy goes to `~/hive-backups/` first. Returns one `data.renamed_settings` entry per
+/// Rename the old `[gods]` table of the user roster to `[sub_functions]` (OV170-072) during
+/// `hive update`. A verified copy goes to `~/hive-backups/` first. Returns one `data.renamed_settings` entry per
 /// old name, empty when there is nothing to rename. A roster Hive cannot rename safely is left
 /// as it was and reported with the reason for a rename by hand.
 pub(crate) fn rename_user_roster(user_root: &Path) -> Result<Vec<Value>, String> {
@@ -169,21 +168,6 @@ mod tests {
             std::fs::read_to_string(root.join(USER_ROSTER)).unwrap(),
             unsafe_form
         );
-
-        // OV170-112: the old provider key is renamed with the table, one entry each.
-        let both = "[gods]\nhades = 'hive-independent-judge'\n\n[providers.codex]\n# kept\novernight = \"deny\"\n";
-        std::fs::write(root.join(USER_ROSTER), both).unwrap();
-        let entries = rename_user_roster(&root).unwrap();
-        assert_eq!(entries.len(), 2);
-        assert_eq!(entries[1]["from"], "overnight");
-        assert_eq!(entries[1]["to"], "autonomous_loop");
-        assert_eq!(
-            std::fs::read_to_string(root.join(USER_ROSTER)).unwrap(),
-            "[sub_functions]\nhades = 'hive-independent-judge'\n\n[providers.codex]\n# kept\nautonomous_loop = \"deny\"\n"
-        );
-        assert!(!Roster::load(&root, &root)
-            .unwrap()
-            .autonomous_loop_allowed("codex"));
     }
 
     #[test]

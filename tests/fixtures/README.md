@@ -13,4 +13,3 @@ Live setup/render test는 `tests/work/`의 disposable directory에서 실행.
 - `release/`: migration·platform signer·versioned release fixture
 - `native-orchestration/`: host capability fixture
 - `managed-blocks/`: 공개 실행 파일이 쓴 Hive 사용자 지침 블록과 앞뒤 사용자 글
-- `loops/`: 자율 루프 이름 변경 전 형식으로 저장된 진행 중 루프 기록(`input.json`·`run.json`)

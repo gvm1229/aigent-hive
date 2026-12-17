@@ -1671,8 +1671,7 @@ fn sync_with(
             changed.push(path);
         }
     }
-    // OV170-072: the project roster's old `[gods]` table becomes `[sub_functions]`, and
-    // OV170-161 its provider key from before 0.17.0 becomes `autonomous_loop`. It is a
+    // OV170-072: the project roster's old `[gods]` table becomes `[sub_functions]`. It is a
     // people-written file outside the lock, renamed only inside the range like every write here.
     let entries = |names: &[(&str, &str)], status: &str, reason: Option<&str>| {
         let names = if names.is_empty() {

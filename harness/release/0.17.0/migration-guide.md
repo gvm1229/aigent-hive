@@ -435,7 +435,7 @@ Other notes:
   `.hive/runtime/current-capability-resolution.json`, which Git ignores.
 - `.hive/setup-answers.yml` stays. It is the Copier answers file.
 
-### 4.9 Project roster renames (OV170-072, OV170-112, OV170-161)
+### 4.9 Project roster renames (OV170-072)
 
 - `hive project sync` (also the session-start hook) renames `[gods]` to `[sub_functions]` in
   `.hive/roster.toml` when the version gate allows writing: inside the range and not older than
@@ -450,20 +450,6 @@ Other notes:
   needs 0.17.0-test.9 or later. If a teammate cannot update yet, the user may keep `[gods]`:
   `git checkout -- .hive/roster.toml` restores it, and `HIVE_PROJECT_SYNC=off` stops the next
   automatic sync from renaming it again. This Hive reads `[gods]` too.
-- The same sync and `hive update` (for `~/.hive/roster.toml`) also rename the old provider key
-  `overnight` to `autonomous_loop` inside `[providers.<name>]` (OV170-112, OV170-161).
-  Autonomous loops run until the work is done, not only at night. This conversion is the only
-  place Hive names the old key: loading a roster that still has it stops with "run
-  `hive update` ... or `hive project sync`" and reads nothing from it. A table with both keys
-  is refused (`status` `refused`) for the user to keep only `autonomous_loop`.
-  `data.renamed_settings` lists each old name with its own entry. Older Hive builds refuse
-  `autonomous_loop` with `unknown field`, so the same teammate note applies.
-- Autonomous-loop identifiers changed with no old-name reading path (OV170-161): host receipt
-  kinds are `autonomous-loop-worker` and `autonomous-loop-cancel`, `hive loop` JSON reports
-  `action` `AutonomousLoop`, and `continuation` keeps only the `autonomous_loop` key. Loop
-  records in `.hive/loops/<id>/` carry none of these names and load unchanged. A receipt a host
-  wrote before the update for the iteration in flight is refused; copy the new
-  `continuation.worker_receipt` from `hive loop status --loop <id>` and write it again.
 
 ## Refusal codes
 
