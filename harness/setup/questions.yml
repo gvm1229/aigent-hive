@@ -273,6 +273,18 @@ questions:
     options: [{"value":"codex","label":{"ko":"Codex","en":"Codex"}},{"value":"claude","label":{"ko":"Claude Code","en":"Claude Code"}},{"value":"antigravity","label":{"ko":"Antigravity","en":"Antigravity"}}]
     minimum: 1
     maximum: 3
+  - id: user-providers
+    revision: 1
+    scope: "user"
+    section: "hosts"
+    key: "/available_providers"
+    input: "list"
+    prompt: {"ko":"Hive를 설치한 앱 말고 검토나 위임에 쓸 수 있는 다른 AI 제공자를 골라 주세요.","en":"Besides the apps where Hive is installed, which other AI providers can review or take delegated work?"}
+    help: {"ko":"고른 제공자만 쓰며, 쓰기 직전에 확인된 연결 수단과 상태 확인이 통과해야 함. 어느 하나라도 실패하면 멈추지 않고 같은 제공자의 새 대화로 대신함. Antigravity·Gemini는 자동 작업 금지라 선택지에 없음.","en":"Only chosen providers are used, and only when a confirmed bridge and its status check pass right before use. If any check fails, work continues in a fresh session of the same provider instead of stopping. Antigravity and Gemini are not offered because automated work there is not allowed."}
+    options: [{"value":"claude","label":{"ko":"Claude","en":"Claude"}},{"value":"codex","label":{"ko":"Codex(GPT)","en":"Codex (GPT)"}},{"value":"none","label":{"ko":"없음","en":"None"}}]
+    default: ["none"]
+    minimum: 1
+    maximum: 2
   - id: user-update-check
     revision: 1
     scope: "user"

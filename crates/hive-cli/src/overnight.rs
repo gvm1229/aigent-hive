@@ -689,6 +689,13 @@ fn pause_notice_text(loop_id: &str, pause: &UsagePause, korean: bool) -> String 
         });
         lines.push(format!("# ⏰ <t:{at}:F>"));
         lines.push(format!("({})", crate::discord::utc_time(at)));
+    } else if !manual {
+        // A measured limit without a reported reset time (OV170-177).
+        lines.push(if korean {
+            "사용량 초기화 시각 미상".to_owned()
+        } else {
+            "Usage reset time unknown".to_owned()
+        });
     }
     lines.push(match (manual, korean) {
         (false, true) => "초기화 뒤 새로 잰 사용량이 넉넉하면 공식 `/loop`·예약 작업이 자동으로 재개하고 다시 알려 드립니다.".to_owned(),
@@ -764,7 +771,11 @@ fn readings_at(user_root: &Path, now: u64) -> Vec<UsageReading> {
                         window: snapshot["quota_window"].as_str().unwrap_or("").to_owned(),
                         remaining_percent: remaining,
                         measured_at,
-                        resets_at: unsigned(&snapshot["resets_at_unix_seconds"]),
+                        // A limit without a reported reset time has none (OV170-177).
+                        resets_at: unsigned(&snapshot["resets_at_unix_seconds"]).filter(|at| {
+                            i64::try_from(*at).ok()
+                                != Some(hive_core::usage_guard::UNKNOWN_RESET_UNIX_SECONDS)
+                        }),
                         // An unreadable signal is never read as "no signal": it stays unknown.
                         recovery_signal: snapshot.get("recovery_signal").map(|value| {
                             serde_json::from_value(value.clone())
@@ -1229,6 +1240,21 @@ mod review_fix_tests {
         assert!(text.contains("직접 재개"), "{text}");
         assert!(pause_notice_text("site", &untimed, false).contains("will not resume by itself"));
         // The shared sender adds exactly one separator line in front.
+        // A measured limit without a reported reset time says so instead of a date (OV170-177).
+        let unknown_reset = UsagePause {
+            paused_at: 10,
+            resume_not_before: None,
+            blocked_hosts: vec!["codex".into()],
+        };
+        let text = pause_notice_text("site", &unknown_reset, true);
+        assert!(
+            text.lines().any(|line| line == "사용량 초기화 시각 미상"),
+            "{text}"
+        );
+        assert!(!text.lines().any(|line| line.starts_with('#')), "{text}");
+        assert!(
+            pause_notice_text("site", &unknown_reset, false).contains("Usage reset time unknown")
+        );
         let sent = crate::discord::separated(&pause_notice_text("site", &timed, false));
         assert!(sent.starts_with(&format!("{}\n⏸️", crate::discord::MESSAGE_SEPARATOR)));
     }

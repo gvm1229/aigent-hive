@@ -616,6 +616,10 @@ pub(crate) struct UserSetupConfig {
     pub(crate) profile: UserProfile,
     pub(crate) persona: CatalogSelection,
     pub(crate) selected_hosts: Vec<SelectedHost>,
+    /// Other providers this person can use for review or delegation (OV170-163): `claude`,
+    /// `codex`, or only `none`. Absent until asked, so older setup files keep their bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) available_providers: Option<Vec<String>>,
     pub(crate) skills: SkillPreferences,
     #[serde(default)]
     pub(crate) update_check: UpdateCheckPreferences,
@@ -3024,8 +3028,24 @@ fn validate_backup_preferences(backup: &BackupPreferences) -> Result<(), SetupEr
     }
 }
 
-fn validate_config_semantics(config: &UserSetupConfig) -> Result<(), SetupError> {
+/// `none` declares no other provider and stands alone (OV170-163).
+fn validate_available_providers(providers: Option<&[String]>) -> Result<(), SetupError> {
+    if providers.is_some_and(|items| items.len() > 1 && items.iter().any(|item| item == "none")) {
+        return Err(SetupError::Input(
+            "available_providers lists none only on its own".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// Groups an older setup file may not write yet: the backup folder and other providers.
+fn validate_optional_groups(config: &UserSetupConfig) -> Result<(), SetupError> {
     validate_backup_preferences(&config.backup)?;
+    validate_available_providers(config.available_providers.as_deref())
+}
+
+fn validate_config_semantics(config: &UserSetupConfig) -> Result<(), SetupError> {
+    validate_optional_groups(config)?;
     if !matches!(config.schema_version, 1 | 2) {
         return Err(SetupError::Input(
             "user setup schema_version must be 1 or 2".to_owned(),

@@ -721,14 +721,28 @@ pub fn host_cancel_support(provider: &str) -> (CancelSupport, &'static str) {
             "the host that ran `codex exec` owns that process and may end it with its own process control; Hive has not verified a cancel round trip",
         ),
         "claude" => (
-            CancelSupport::Unsupported,
-            "Hive has not adopted a Claude cancel path yet: the desktop app's `stop_session` tool interrupts another session's turn and `claude stop <id>` stops a background session (Claude Code 2.1.337, checked 2026-12-16), but Hive uses neither and accepts no Claude cancel receipt; Hive never sends keys",
+            CancelSupport::Unverified,
+            "the host ends Claude work with one of its official cancels and names it in the receipt's `route`: `desktop-stop-session` (the desktop app's `stop_session` tool, the same as pressing Stop in that session), `claude-stop` (`claude stop <id>` for a background session) or `print-sigint` (SIGINT to the `claude -p` process the host started); Hive itself sends no keys and kills no process",
         ),
         "gemini" | "antigravity" => (
             CancelSupport::Unsupported,
             crate::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL,
         ),
         _ => (CancelSupport::Unsupported, "unknown provider"),
+    }
+}
+
+/// Claude's official cancels (Claude Code 2.1.337, checked 2026-12-16), named in a receipt's
+/// `route`: the desktop app's `stop_session` tool, `claude stop <id>` for a background session,
+/// and SIGINT to a `claude -p` process the host itself started.
+pub const CLAUDE_CANCEL_ROUTES: &[&str] = &["desktop-stop-session", "claude-stop", "print-sigint"];
+
+/// Official cancel routes a receipt from `host` must name; empty when the receipt names none.
+#[must_use]
+pub fn host_cancel_routes(host: &str) -> &'static [&'static str] {
+    match host {
+        "claude" => CLAUDE_CANCEL_ROUTES,
+        _ => &[],
     }
 }
 
@@ -748,6 +762,10 @@ pub struct CancelReceipt {
     /// recorded as a cancel.
     pub forced: bool,
     pub trust: String,
+    /// Which official cancel ended the work, required exactly when the host has named routes
+    /// (`host_cancel_routes`); absent for a host without them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<String>,
 }
 
 impl CancelReceipt {
@@ -768,7 +786,17 @@ impl CancelReceipt {
         {
             return Err("cancel receipt does not bind this message and claim".into());
         }
-        Ok(())
+        let routes = host_cancel_routes(&self.host);
+        match self.route.as_deref() {
+            None if routes.is_empty() => Ok(()),
+            Some(route) if routes.contains(&route) => Ok(()),
+            _ if routes.is_empty() => Err(format!("a {} cancel receipt names no route", self.host)),
+            _ => Err(format!(
+                "a {} cancel receipt must name its official route: {}",
+                self.host,
+                routes.join(", ")
+            )),
+        }
     }
 }
 
@@ -1112,7 +1140,12 @@ mod tests {
         let mut wrong = clear;
         wrong.stop_digest = crate::sha256_digest(b"other");
         assert!(wrong.validate(&stop).is_err());
-        assert_eq!(host_cancel_support("claude").0, CancelSupport::Unsupported);
+        assert_eq!(host_cancel_support("claude").0, CancelSupport::Unverified);
+        assert_eq!(
+            host_cancel_routes("claude"),
+            ["desktop-stop-session", "claude-stop", "print-sigint"]
+        );
+        assert_eq!(host_cancel_routes("codex"), &[] as &[&str]);
         assert_eq!(host_cancel_support("gemini").0, CancelSupport::Unsupported);
         assert_eq!(
             host_cancel_support("antigravity").1,

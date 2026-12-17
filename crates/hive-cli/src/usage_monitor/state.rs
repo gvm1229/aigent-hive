@@ -334,6 +334,9 @@ impl MonitorState {
                 self.baseline.iter().any(|old| {
                     same_window(item, old)
                         && !official_recovery_signal(item, old)
+                        // No rollover is inferred without both reset times (OV170-177).
+                        && item.reset_time_known()
+                        && old.reset_time_known()
                         && item.measured_at_unix_seconds >= old.resets_at_unix_seconds
                         && item.resets_at_unix_seconds
                             > old.resets_at_unix_seconds.saturating_add(2)
@@ -559,6 +562,8 @@ impl MonitorState {
             if current.iter().any(|item| {
                 self.baseline.iter().any(|old| {
                     same_window(item, old)
+                        && item.reset_time_known()
+                        && old.reset_time_known()
                         && item.resets_at_unix_seconds.saturating_add(2)
                             < old.resets_at_unix_seconds
                 })
