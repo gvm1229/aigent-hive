@@ -583,3 +583,48 @@ fn enforce_reads_a_fresh_relay_and_names_an_old_one() {
         .as_deref()
         .is_some_and(|action| action.contains("hive usage relay")));
 }
+
+/// OV170-171: the decision never depends on the plan name. A Team or seat-based Enterprise
+/// answer with the same limit windows records the same three limits as the Max fixture; the
+/// real Team/Enterprise answer shape stays unverified until one is captured.
+#[test]
+fn team_and_enterprise_plan_names_record_like_max() {
+    for plan in ["Team", "Enterprise"] {
+        let workspace = workspace();
+        let arguments = arguments(&workspace, "desktop-session", 4242);
+        let mut value: Value = serde_json::from_slice(FIXTURE).unwrap();
+        value["plan"]["plan"] = json!(plan);
+        let input = serde_json::to_vec(&value).unwrap();
+        let result = relay_at(&arguments, &input, FIXTURE_NOW);
+        assert_eq!(result.code, RECORDED, "{plan}: {}", result.message);
+        let windows = result.data.as_ref().unwrap()["windows"]
+            .as_array()
+            .unwrap()
+            .len();
+        assert_eq!(windows, 3, "{plan}");
+        let stored = fs::read_to_string(record_path(&workspace, &arguments)).unwrap();
+        assert!(!stored.contains(plan), "{plan} leaked into {stored}");
+    }
+}
+
+/// OV170-171: the real answer for an archived or processless idle session (2026-12-17) keeps
+/// the plan limits and reports only the context as unavailable; the plan is still recorded.
+#[test]
+fn unavailable_context_of_a_processless_session_still_records_the_plan() {
+    let workspace = workspace();
+    let arguments = arguments(&workspace, "desktop-session", 4242);
+    let mut value: Value = serde_json::from_slice(FIXTURE).unwrap();
+    value["context"] = json!({
+        "session": "local_00000000-0000-0000-0000-000000000000",
+        "status": "unavailable",
+        "note": "That session has no running Claude Code process (an idle session lets it go, an archived one never has one, a starting one is not ready), so its context window cannot be read until its next message."
+    });
+    let input = serde_json::to_vec(&value).unwrap();
+    let result = relay_at(&arguments, &input, FIXTURE_NOW);
+    assert_eq!(result.code, RECORDED, "{}", result.message);
+    let windows = result.data.as_ref().unwrap()["windows"]
+        .as_array()
+        .unwrap()
+        .len();
+    assert_eq!(windows, 3);
+}

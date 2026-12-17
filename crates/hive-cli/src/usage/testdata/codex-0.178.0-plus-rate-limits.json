@@ -1,0 +1,59 @@
+{
+  "accountId": "redacted",
+  "ordinaryUsageAllowed": true,
+  "rateLimitResetCredits": {
+    "availableCount": 0,
+    "credits": []
+  },
+  "rateLimitUpsell": null,
+  "rateLimits": {
+    "credits": {
+      "balance": "0",
+      "hasCredits": false,
+      "unlimited": false
+    },
+    "individualLimit": null,
+    "limitId": "codex",
+    "limitName": null,
+    "normalModelSlug": null,
+    "planType": "plus",
+    "primary": {
+      "resetsAt": 1797478540,
+      "usedPercent": 0,
+      "windowDurationMins": 300
+    },
+    "rateLimitReachedType": null,
+    "secondary": {
+      "resetsAt": 1797813380,
+      "usedPercent": 27,
+      "windowDurationMins": 10080
+    },
+    "spendControlReached": false
+  },
+  "rateLimitsByLimitId": {
+    "codex": {
+      "credits": {
+        "balance": "0",
+        "hasCredits": false,
+        "unlimited": false
+      },
+      "individualLimit": null,
+      "limitId": "codex",
+      "limitName": null,
+      "normalModelSlug": null,
+      "planType": "plus",
+      "primary": {
+        "resetsAt": 1797478540,
+        "usedPercent": 0,
+        "windowDurationMins": 300
+      },
+      "rateLimitReachedType": null,
+      "secondary": {
+        "resetsAt": 1797813380,
+        "usedPercent": 27,
+        "windowDurationMins": 10080
+      },
+      "spendControlReached": false
+    }
+  }
+}
