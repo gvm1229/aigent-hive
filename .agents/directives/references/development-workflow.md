@@ -12,6 +12,19 @@ attribution rules stay unchanged.
 - The user decides structure choices. Do not continue on a structure choice by recommendation
   alone; park it as a question under `autonomous-workflow` and continue independent work.
 
+## Backward compatibility
+
+Maintainer decision, 2026-12-17:
+
+- Backward compatibility is owed only to what shipped in a stable release (npm `latest`, a
+  stable tag).
+- Before saying a change breaks compatibility, check whether the feature, name, key, file format
+  or behavior exists in any stable release, for example with `git grep` on the stable tags.
+- Anything that first appears in the version now being built, or only in its numbered test
+  releases, is brand new. Change it freely. Keep no old names, conversion code, aliases or read
+  paths for it, and raise no compatibility objection.
+- Test-channel installs are not owed migration.
+
 ## Sessions
 
 The split into two session roles is permanent.
