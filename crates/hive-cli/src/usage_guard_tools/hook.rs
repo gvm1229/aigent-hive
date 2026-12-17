@@ -3,7 +3,7 @@
 //! Claude Code: `PreToolUse` denies the tool call and `UserPromptSubmit` blocks the prompt; both
 //! also return `continue: false` so the turn ends. Antigravity CLI: `PreInvocation` terminates
 //! before the model call and `PreToolUse` denies the tool call. A missing or stale reading, a
-//! guard that is off, or any error returns the host's "no decision" answer: usage unknown never
+//! guard that is off, a tool in `auto` mode, or any error returns the host's "no decision" answer: usage unknown never
 //! blocks. The hook only reads; it never writes, senses or sends anything.
 //!
 //! `auto` mode after the mode is chosen (OV170-172, decision 31): a direct tool call or prompt
@@ -14,7 +14,10 @@
 //! permit is the one write the hook makes. `hard-cap` and a setup still waiting for the mode
 //! question keep the behavior above.
 use super::reading::{self, Limit, ToolReading};
-use super::{effective_limits, evaluate, korean, load_config, stop_enabled, tool_name, Verdict};
+use super::{
+    effective_limits, evaluate, floor_stop_enabled, korean, load_config, stop_enabled, tool_name,
+    Verdict,
+};
 use crate::user_setup::{ModeSource, SelectedHost, UserSetupConfig};
 use hive_core::usage_guard::auto::{evaluate_auto, AutoWindow, GuardMode};
 use serde_json::{json, Value};
@@ -290,6 +293,8 @@ pub(super) fn decide(event: Event, input: &Value, user_root: &Path, now: u64) ->
     let limits = effective_limits(&config.usage_guard, tool);
     let stored = reading::read(user_root, tool.as_str());
     let (mode, source) = config.usage_guard.effective_mode(tool.as_str());
+    // `auto` with a chosen mode judges subagent starts here (OV170-172); every other `auto`
+    // stays quiet because `floor_stop_enabled` keeps typed requests from floor stops (OV170-165).
     if mode == GuardMode::Auto && source != ModeSource::PendingQuestion {
         if event.starts_subagent(input) {
             return subagent(event, &config, input, user_root, stored.as_ref(), now);
@@ -300,6 +305,9 @@ pub(super) fn decide(event: Event, input: &Value, user_root: &Path, now: u64) ->
             }
             Verdict::Above | Verdict::Unknown(_) => event.pass(),
         };
+    }
+    if !floor_stop_enabled(&config.usage_guard, tool) {
+        return event.pass();
     }
     match evaluate(&limits, stored.as_ref(), now) {
         Verdict::Below(crossings) => {
