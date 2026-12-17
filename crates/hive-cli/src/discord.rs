@@ -261,6 +261,65 @@ pub(crate) fn observation_warning_content(warning: &UsageObservationWarning<'_>)
     }
 }
 
+/// What happened to a structural-unavailability exception (OV170-173).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum StructuralExceptionEvent {
+    Granted,
+    /// Ended by expiry, a policy change or a measurement that arrived.
+    Ended,
+    Revoked,
+}
+
+/// Non-sensitive fields of a structural-unavailability exception notice (OV170-173).
+pub(crate) struct StructuralExceptionNotice<'a> {
+    pub(crate) event: StructuralExceptionEvent,
+    pub(crate) project_name: &'a str,
+    pub(crate) host_scope: &'a str,
+    pub(crate) max_slots: u8,
+    pub(crate) expires_at: u64,
+    /// Why it ended (`expired`, `policy-changed`, `measured`); only for [`StructuralExceptionEvent::Ended`].
+    pub(crate) reason: &'a str,
+    pub(crate) interface_language: &'a str,
+}
+
+/// One notice per grant, end and revoke of the exception. Each names the "usage unconfirmed"
+/// state while it lasts.
+pub(crate) fn structural_exception_content(notice: &StructuralExceptionNotice<'_>) -> String {
+    let korean = notice.interface_language == "ko";
+    let project = display_project_name(notice.project_name);
+    let host = host_display(notice.host_scope);
+    let slots = notice.max_slots;
+    let at = notice.expires_at;
+    let time = utc_time(at);
+    match (notice.event, korean) {
+        (StructuralExceptionEvent::Granted, true) => format!(
+            "🟡 **Aigent Hive 사용량 미확인 상태 시작**\n사용량을 잴 대상이 없는 계정이라 이번 세션에 한해 자동 작업을 자리 {slots}개까지 허용했습니다.\n\n📋 **작업 정보**\n프로젝트: {project}\n호스트: {host}\n끝나는 때: <t:{at}:F> ({time})\n\n🔧 **취소**\n`hive usage exception revoke`"
+        ),
+        (StructuralExceptionEvent::Granted, false) => format!(
+            "🟡 **Aigent Hive usage unconfirmed: exception granted**\nThis account has no usage limit to measure, so automatic work may use up to {slots} slot(s) in this session only.\n\n📋 **Task details**\nproject: {project}\nhost: {host}\nends: <t:{at}:F> ({time})\n\n🔧 **To cancel**\n`hive usage exception revoke`"
+        ),
+        (StructuralExceptionEvent::Ended, true) => format!(
+            "⏹️ **Aigent Hive 사용량 미확인 예외 종료**\n자동 작업 허용이 끝났습니다(이유: {}). 이제 자동 작업은 일반 규칙을 따릅니다.\n\n📋 **작업 정보**\n프로젝트: {project}\n호스트: {host}",
+            match notice.reason {
+                "expired" => "허용 시간 만료",
+                "policy-changed" => "사용량 보호 설정 변경",
+                "measured" => "사용량 측정값 도착",
+                other => other,
+            }
+        ),
+        (StructuralExceptionEvent::Ended, false) => format!(
+            "⏹️ **Aigent Hive usage-unconfirmed exception ended**\nAutomatic work is no longer allowed by the exception (reason: {}). Automatic work follows the usual rules again.\n\n📋 **Task details**\nproject: {project}\nhost: {host}",
+            notice.reason
+        ),
+        (StructuralExceptionEvent::Revoked, true) => format!(
+            "⏹️ **Aigent Hive 사용량 미확인 예외 취소**\n사용자가 자동 작업 허용을 취소했습니다. 이제 자동 작업은 일반 규칙을 따릅니다.\n\n📋 **작업 정보**\n프로젝트: {project}\n호스트: {host}"
+        ),
+        (StructuralExceptionEvent::Revoked, false) => format!(
+            "⏹️ **Aigent Hive usage-unconfirmed exception revoked**\nThe user revoked the exception. Automatic work follows the usual rules again.\n\n📋 **Task details**\nproject: {project}\nhost: {host}"
+        ),
+    }
+}
+
 pub(crate) fn default_message_fields() -> Vec<String> {
     [
         "remaining-usage",

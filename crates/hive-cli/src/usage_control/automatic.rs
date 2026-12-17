@@ -15,10 +15,14 @@
 //! - `auto` with zero allowed slots starts nothing.
 //! - `hive.usage-session-bypassed` and `hive.usage-disabled` stay passes because the user chose
 //!   them; the permit records the code so reports can show it.
+//! - An account with nothing to measure is refused (`hive.usage-structurally-unavailable`)
+//!   unless the user granted this session the structural exception (OV170-173); then it passes
+//!   as `hive.usage-structural-exception` with at most 2 slots and the "usage unconfirmed" label.
 
 use super::{
-    auto_mode, bind_session, dispatch_preflight, effective_policy_digest, read_effective_config,
-    relay, verify_dispatch_preflight, ActionResult, AdapterError, DispatchPreflight, ParsedBinding,
+    auto_mode, bind_session, dispatch_preflight, effective_policy_digest, exception,
+    read_effective_config, relay, verify_dispatch_preflight, ActionResult, AdapterError,
+    DispatchPreflight, ParsedBinding,
 };
 use crate::run::{FileSnapshot, PinnedTarget};
 use crate::usage;
@@ -149,6 +153,10 @@ pub(crate) struct PermitRecord {
     pub(crate) state: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) consumed_at_unix_seconds: Option<u64>,
+    /// "사용량 미확인 상태" (or its English words) while the structural exception admits this
+    /// work; every report of the work shows it (OV170-173).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) report_label: Option<String>,
 }
 
 /// The answer of [`authorize_automatic_dispatch`]: the usage check and, when it passed, the
@@ -336,6 +344,20 @@ pub(crate) fn authorize_automatic_dispatch(
     };
     let result = &preflight.result;
     let strict = mode_chosen(result) || !request.kind.existed_before_modes();
+    // OV170-173: nothing to measure needs the user's exception; a measurement ends it.
+    let structural = if strict {
+        exception::gate(request, &preflight)?
+    } else {
+        exception::Gate::Usual
+    };
+    if let exception::Gate::Pass { max_slots, label } = structural {
+        let permit = issue(request, &preflight, Some((max_slots, label)))?;
+        return Ok(AutomaticAuthorization {
+            preflight,
+            permit: Some(permit),
+            owner,
+        });
+    }
     // A missing, old or foreign relay may also have halted the session; name the relay rule.
     if strict
         && matches!(
@@ -370,7 +392,7 @@ pub(crate) fn authorize_automatic_dispatch(
     if let Some(reason) = auto_mode::automatic_refusal(result) {
         return Err(AdapterError::Safety(reason));
     }
-    let permit = issue(request, &preflight)?;
+    let permit = issue(request, &preflight, None)?;
     Ok(AutomaticAuthorization {
         preflight,
         permit: Some(permit),
@@ -388,9 +410,11 @@ fn permit_path(permit_id: &str) -> Result<PathBuf, AdapterError> {
     Ok(Path::new(PERMITS).join(format!("{hex}.json")))
 }
 
+/// Issue the permit. `exception` is the structural exception's slot cap and report label.
 fn issue(
     request: &AutomaticRequest<'_>,
     preflight: &DispatchPreflight,
+    exception: Option<(u8, &str)>,
 ) -> Result<PermitRecord, AdapterError> {
     let issued = now_millis()?;
     let observed = preflight.observed();
@@ -398,12 +422,14 @@ fn issue(
         || "absent".to_owned(),
         usage::NormalizedSnapshot::evidence_digest,
     );
-    let allowed_slots = preflight
-        .result
-        .data
-        .as_ref()
-        .and_then(|data| data["auto"]["allowed_slots"].as_u64())
-        .and_then(|slots| u8::try_from(slots).ok());
+    let allowed_slots = exception.map(|(slots, _)| slots).or_else(|| {
+        preflight
+            .result
+            .data
+            .as_ref()
+            .and_then(|data| data["auto"]["allowed_slots"].as_u64())
+            .and_then(|slots| u8::try_from(slots).ok())
+    });
     let session_id_digest = session_digest(request.host, request.session_id, request.process_id);
     let task_id_digest = sha256_digest(request.task_id.as_bytes());
     let policy_digest = preflight.policy_digest().to_owned();
@@ -435,7 +461,11 @@ fn issue(
         policy_digest,
         measurement_digest,
         session_guard_digest: preflight.binding_digest(),
-        usage_code: preflight.result.code.to_owned(),
+        usage_code: if exception.is_some() {
+            exception::STRUCTURAL_EXCEPTION.to_owned()
+        } else {
+            preflight.result.code.to_owned()
+        },
         allowed_slots,
         measurement_trust: observed.map(|snapshot| {
             if snapshot.source_confidence == MeasurementTrust::AgentRelayed.as_str() {
@@ -448,6 +478,7 @@ fn issue(
         expires_at_unix_seconds: issued / 1000 + PERMIT_SECONDS,
         state: "issued".to_owned(),
         consumed_at_unix_seconds: None,
+        report_label: exception.map(|(_, label)| label.to_owned()),
     };
     let target = PinnedTarget::open(request.target)?;
     prune(&target, issued / 1000);
@@ -739,6 +770,8 @@ pub(crate) fn refusal_parts(error: &AdapterError) -> Option<(&'static str, Strin
 fn known_code(code: &str) -> Option<&'static str> {
     [
         UNKNOWN_AUTOMATIC,
+        exception::STRUCTURALLY_UNAVAILABLE,
+        exception::STRUCTURAL_EXCEPTION,
         relay::RELAY_REQUIRED,
         relay::SESSION_MISMATCH,
         "hive.usage-auto-wait-reset",
@@ -769,6 +802,8 @@ fn refused(action: &'static str, error: &AdapterError) -> Option<ActionResult> {
         next_action: Some(
             if code == relay::RELAY_REQUIRED {
                 relay::RELAY_STEPS
+            } else if code == exception::STRUCTURALLY_UNAVAILABLE {
+                exception::GRANT_STEPS
             } else {
                 "start nothing automatically; report the reason, and check again with `hive usage authorize` when it changes"
             }
@@ -830,12 +865,18 @@ pub(super) fn run(arguments: &[String]) -> Result<ActionResult, AdapterError> {
                 }
                 return Ok(result);
             };
-            let usage_code = result.code;
+            let usage_code = permit.usage_code.clone();
             result.code = AUTHORIZED;
             result.message = format!(
                 "this {} may start once within {PERMIT_SECONDS} seconds; spend the permit with `hive usage authorize consume --permit {}` right before it starts",
                 permit.kind, permit.permit_id
             );
+            if let Some(label) = &permit.report_label {
+                result.message = format!(
+                    "{label}: {}; every report of this work shows \"{label}\"",
+                    result.message
+                );
+            }
             result
                 .changed_paths
                 .push(super::portable_relative_path(&permit_path(
@@ -843,6 +884,10 @@ pub(super) fn run(arguments: &[String]) -> Result<ActionResult, AdapterError> {
                 )?));
             let data = result.data.get_or_insert_with(|| json!({}));
             data["usage_code"] = json!(usage_code);
+            if let Some(label) = &permit.report_label {
+                data["report_label"] = json!(label);
+                data["allowed_slots"] = json!(permit.allowed_slots);
+            }
             data["permit"] = serde_json::to_value(&permit)
                 .map_err(|error| AdapterError::Internal(error.to_string()))?;
             Ok(result)

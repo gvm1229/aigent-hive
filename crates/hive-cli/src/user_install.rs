@@ -11935,6 +11935,7 @@ mod tests {
                 host_windows: BTreeMap::new(),
                 tools: BTreeMap::new(),
                 relayed_max_slots: None,
+                structural_exception_hours: None,
                 mode: None,
                 auto: None,
                 mode_question_pending: false,

@@ -31,6 +31,8 @@ pub(crate) struct UsageGuardPreferences {
     /// Ceiling of automatic slots when the only measurement is an agent relay (OV170-175,
     /// 1–2). `None` uses the default of 2.
     pub(crate) relayed_max_slots: Option<u8>,
+    /// Hours a structural-unavailability exception lasts (OV170-173, 1–24). `None` uses 12.
+    pub(crate) structural_exception_hours: Option<u8>,
     /// The protection mode the user chose (OV170-165). `None` means not chosen yet: the
     /// stored floors keep working as `hard-cap` until the user answers.
     pub(crate) mode: Option<GuardMode>,
@@ -93,6 +95,8 @@ struct WirePreferences {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     relayed_max_slots: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    structural_exception_hours: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     mode: Option<GuardMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     auto: Option<AutoOverrides>,
@@ -134,6 +138,14 @@ impl<'de> Deserialize<'de> for UsageGuardPreferences {
                 serde::de::Error::custom("usage_guard.relayed_max_slots must be 1 or 2")
             })?;
         }
+        if wire
+            .structural_exception_hours
+            .is_some_and(|hours| !(1..=24).contains(&hours))
+        {
+            return Err(serde::de::Error::custom(
+                "usage_guard.structural_exception_hours must be 1 to 24",
+            ));
+        }
         if let Some(auto) = &wire.auto {
             auto.validate().map_err(serde::de::Error::custom)?;
         }
@@ -152,6 +164,7 @@ impl<'de> Deserialize<'de> for UsageGuardPreferences {
             host_windows: wire.host_windows,
             tools: wire.tools,
             relayed_max_slots: wire.relayed_max_slots,
+            structural_exception_hours: wire.structural_exception_hours,
             mode: wire.mode,
             auto: wire.auto,
             // A saved mode answers the question, whichever path saved it.
@@ -183,6 +196,7 @@ impl Serialize for UsageGuardPreferences {
             preflight: self.policy.as_ref().map(|policy| policy.preflight.clone()),
             midway: self.policy.as_ref().map(|policy| policy.midway.clone()),
             relayed_max_slots: self.relayed_max_slots,
+            structural_exception_hours: self.structural_exception_hours,
             mode: self.mode,
             auto: self.auto,
             mode_question_pending: self.mode_question_pending,

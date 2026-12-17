@@ -261,6 +261,23 @@ hive usage monitor disable --user-root <user-root>
 - 실행 중 감시(Windows Codex, `auto`를 고른 뒤): 최근 12시간 안에 자동 작업 표를 받은 세션만 중단 대상. 직접 작업 세션만 하한에 닿으면 중단 없이 알림 1건(`usage-threshold-notice`, `stop_method: notice-only`). `hard-cap`은 그대로
 - 한계: 훅이 없는 호스트(Codex, 훅이 등록되지 않은 Antigravity)와 Antigravity의 하위 에이전트 도구(훅 문서에 이름 없음)는 Skill 문장과 이 검사 명령만으로 지킴. 호스트가 띄우는 하위 에이전트를 Hive가 직접 막지 못함. 훅은 세션만 알고 프로세스는 모르므로 `subagent` 표는 같은 세션의 어느 프로세스든 사용 가능. 전달 값은 에이전트가 넣는 값이라 위조의 완전한 차단은 불가(OV170-175와 동일)
 
+## 0.17.0 구조적 측정 불가 예외(OV170-173)
+
+쉬운 설명: API 키로 쓰는 계정처럼 구독 한도 자체가 없는 계정은 Hive가 잴 사용량이 없음. 재지 못한 사용량을 "넉넉하다"고 볼 수는 없으니 이런 계정의 자동 작업은 기본으로 막힘. 사용자가 "이번 세션에서는 자동 작업을 해도 된다"고 분명히 말하면, 자리 2개까지만 쓰는 좁은 허락(예외)을 줌. 허락은 그 세션에만, 정해진 시간 동안만 유효하고, 그동안 모든 보고에 "사용량 미확인 상태"가 붙음([설계 "구조적 측정 불가 예외"](../plans/orchestrator-skill-design.md#구조적-측정-불가-예외7차-ov170-173-결정-34)).
+
+- 대상(호스트가 알려 준 사실만 근거): Claude 전달 값의 `not_applicable`(데스크톱의 API 키·Bedrock·Vertex·gateway 계정), Codex `account/rateLimits/read`의 `apiKey`·`amazonBedrock`·`gcp` 계정과 상한 없는 지출 한도뿐인 계정. 판정은 `hive usage enforce`의 `measurement_class`가 `no-measurement-target`인지로만 함
+- 대상 아님(`hive.usage-exception-not-eligible`): 측정값이 있는 세션(데스크톱 Code 탭의 구독 계정 포함, `get_usage` 전달로 측정 가능), 일시적 실패(`unavailable` 전달, 낡은 상태 줄 기록), 미확인 환경(Team·Enterprise, Antigravity IDE), 세션 해제를 이미 고른 세션. 이때는 측정을 고치는 것이 해결 방법
+- 판정 근거 미확인: 터미널 Claude의 API 키·Bedrock·Vertex와 Gemini API 키로 쓰는 Antigravity는 호스트가 "측정 대상 없음"을 알려 주는 경로를 아직 찾지 못함(상태 줄 입력에는 `rate_limits`가 빠질 뿐 계정 종류 필드가 없고, Antigravity 콜백에도 계정 종류 필드가 없음). 확정 전까지 일시적 실패와 같은 쪽(더 엄격한 쪽)으로 처리. 확인한 경로는 [OV170-173 기록](../research/overhaul/OV170-173.md)
+- 순서: 먼저 `hive usage exception grant --kind structural-unavailable --preview --session-id <ID> --process-id <PID> [--target <폴더>]`로 미리보기(결과 `hive.usage-structurally-unavailable`, `data.confirm` 확인 지문, 자리 수, 시간, 근거). 사용자가 이 세션에 한해 분명히 허락했을 때만 `... --confirm <확인 지문>`(결과 `hive.usage-structural-exception`). 이어가기·급함·목표 문구는 허락이 아님(세션 해제와 같은 규칙). 지문은 세션·프로세스·정책 지문·근거·시간 설정에 묶여, 그중 하나라도 바뀌면 다시 미리보기
+- 효과: 자동 실행 허가 검사(`hive usage authorize`)가 `hive.usage-structural-exception`으로 통과하고 표(`data.permit`)에 `allowed_slots`(= `min(unknown_pace_slots, 2)`)와 `report_label` 기록. 서로 다른 `slot` 작업은 허락 하나당 2개까지, 세 번째는 거부(같은 작업 ID의 재확인은 같은 자리). 자리를 쓰지 않는 작업(검토자 등)도 같은 표시로 통과. 루프 예산·정책·프로젝트 기준 같은 다른 제한은 그대로
+- 보고: 허락 중의 모든 지휘·루프 보고와 현황판에 `report_label`("사용량 미확인 상태", 영어 설정은 `usage unconfirmed`)
+- 끝나는 조건: 허락 뒤 12시간(설정 `usage_guard.structural_exception_hours`, 1–24), 정책 변경(방식·하한 등), 유효한 측정 도착(그때부터 일반 규칙), `hive usage exception revoke --session-id <ID>`. 다른 세션·같은 세션의 다른 프로세스(하위 에이전트)·다음 세션은 기록을 쓰지 못함
+- 확인: `hive usage exception status --session-id <ID> --process-id <PID>`가 지금 상태(세 결과 코드 중 하나), 쓴 자리 수, 끝나는 시각 표시
+- 알림: 허락·종료(만료·정책 변경·측정 도착)·취소 때 `usage-guard` 경로 Discord 알림 1건씩
+- 기록: 사용자 루트 `.hive/runtime/usage-exceptions/<세션 요약값>.json`(호스트, 세션 요약값, 프로세스 번호, 정책 지문, 근거, 허락·만료 시각, 자리 상한, 쓴 자리 작업 요약값, 상태). 세션 ID 원문은 저장하지 않음. 손상되거나 없으면 허락 0건
+- 세션 해제와의 차이: 세션 해제(`--confirm-session-disable`, `hive.usage-session-bypassed`)는 그 세션의 보호를 통째로 끄며 자리 상한이 없음. 이 예외는 측정 대상이 없는 계정에만, 자리 2개까지만
+- 한계: 전달 값은 에이전트가 넣는 값이라 `not_applicable`을 거짓으로 넣는 일을 완전히 막지 못함. 막는 장치는 사용자의 확인 지문과 자리 상한 2
+
 ## 0.17.0 도구별·한도별 사용량 보호(수정 3)
 
 사용량 보호가 대표 앱 하나가 아니라 고른 모든 도구(Codex·Claude Code·Antigravity)를 지킴([OV170-053 수정 3](../research/overhaul/OV170-053-fix3.md)).
@@ -388,7 +405,7 @@ Codex 답의 `rateLimitsByLimitId`는 한도를 묶음별로 나눠 보내는 �
 | CLI 형식 | Codex 0.178.0 스키마는 위 openai/codex 저장소의 생성 스키마로 확인, 지출 한도는 `codex app-server generate-json-schema`(codex-cli 0.178.0, 2026-12-16)로 확인 | `SpendControlLimitSnapshot`(`limit`·`used`·`remainingPercent`·`resetsAt`·`unit`), `spendControlReached` |
 | 상태 줄 입력 | 공식 문서 [Status line](https://code.claude.com/docs/en/statusline) | `rate_limits`는 Pro·Max·Ultra 또는 gateway에서만, 모델별 필드 없음, `spend_limit`은 100 초과 가능 |
 
-- 이 표의 환경에서 방식을 고른 뒤의 자동 작업은 측정 없음으로 시작 0건(`hive.usage-unknown-automatic`, OV170-165). 구조적 측정 불가 예외(세션 허용)는 OV170-173
+- 이 표의 환경에서 방식을 고른 뒤의 자동 작업은 측정 없음으로 시작 0건(`hive.usage-unknown-automatic`, OV170-165). "측정 대상 없음"인 계정은 `hive.usage-structurally-unavailable`로 막히고, 사용자가 그 세션에 한해 허락하면 아래 "구조적 측정 불가 예외"로 자리 2개까지 진행
 
 ## 0.17.0 Discord 사용량 보호 알림
 
