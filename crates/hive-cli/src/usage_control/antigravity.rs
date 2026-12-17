@@ -487,6 +487,7 @@ fn snapshot(
         source_confidence: "local".to_owned(),
         windows,
         recovery: None,
+        model_windows: Vec::new(),
     })
 }
 

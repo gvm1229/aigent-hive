@@ -689,6 +689,7 @@ pub(super) fn read_snapshot(
         source_confidence: MeasurementTrust::AgentRelayed.as_str().to_owned(),
         windows,
         recovery: None,
+        model_windows: Vec::new(),
     }))
 }
 

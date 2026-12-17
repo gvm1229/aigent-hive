@@ -434,6 +434,7 @@ fn seventy_a_relay_admits_two_slots_and_a_local_measurement_three() {
         source_confidence: "local".into(),
         windows: Vec::new(),
         recovery: None,
+        model_windows: Vec::new(),
     };
     assert_eq!(
         slot_admission(true, &Ok(Some(local)), 2),
@@ -509,6 +510,7 @@ fn seventy_two_local_measurement_leads_and_the_more_cautious_value_applies() {
         source_confidence: confidence.into(),
         windows: vec![window(remaining)],
         recovery: None,
+        model_windows: Vec::new(),
     };
     let lowered = combine(
         Ok(snapshot("claude-statusline", "local", 60.0)),

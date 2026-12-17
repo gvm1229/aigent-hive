@@ -763,6 +763,7 @@ fn label(key: &str, language: InterfaceLanguage) -> Option<String> {
         "host" | "provider" => ("사용하는 앱", "Host"),
         "role" => ("역할", "Role"),
         "model" => ("모델", "Model"),
+        "model_windows" => ("모델별 한도", "Per-model limits"),
         "name" | "title" => ("이름", "Name"),
         "text" | "content" | "body" | "excerpt" | "snippet" => ("내용", "Content"),
         "path" | "relative_path" | "locator" => ("위치", "Location"),
