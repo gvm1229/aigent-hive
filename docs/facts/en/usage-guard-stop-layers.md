@@ -9,7 +9,7 @@ summary: "The 0.13.2 source validates protocol compatibility and qualifies reset
 tags: [guard, history, usage]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/usage_monitor.rs#sha256:e1550eff31b53f3b16307075d29bbcb1b7fa77b1754d11678de0c238e598d7c2"
+  - "repo:crates/hive-cli/src/usage_monitor.rs#sha256:a38664147c2fbbc6f7592239bcd91a75adf12a5cedafbfdecb4d940f681b9c10"
   - "repo:crates/hive-cli/src/usage_monitor/state.rs#sha256:c79fd1735fa5b9bdc2b7e08e00a02b2f4e10ffae153b9573eac964747c3cfabb"
   - "repo:crates/hive-cli/src/usage_monitor/threshold.rs#sha256:b6bebaf4e9dcd571e9ae46eb0e5653a1c324133eea32ceffa1ea121a8cc4072e"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:c0a0d65b64f3c4f1b5a68f1cadbfb1ce28ac92eaf6e8271e7ede4f3471f9ffea"
@@ -19,7 +19,7 @@ sources:
   - "repo:docs/research/usage-compatibility-0.13.2.md#sha256:c1a0af5322029735ffdd296e80f561ece89e43e938b94977201be71e29f9cb8b"
   - "repo:docs/research/usage-guard-0.13.1.md#sha256:dfe5f7286915bdfb77cf392444bf70ae13fe2a1f54915ff915c73d5d1468937e"
   - "repo:docs/research/usage-guard-stop-comparison.md#sha256:6819e9b5a746e525e045d0a9f0a1e38509f9d9ab04e19efc9944e269c35b3203"
-  - "repo:harness/skills/usage-guard/references/control.md#sha256:f417dc32e0e1134e7726a482bd7911c7cfba14d9ee59a2e8cadc1e52816228bf"
+  - "repo:harness/skills/usage-guard/references/control.md#sha256:6ae0b5a2fd796bc3dfe010f54958013a473c776c3a7d7794dcd2214b105937ca"
   - "repo:tests/results/public-test-0.13.2-test.2.json#sha256:7eb3e11914f44421bbaa13db06d2b3edfc2c791170586eee259355ec75587005"
   - "repo:tests/results/release-0.13.1-stable.md#sha256:a8c2566122cb825217755f8c9901570e63517e114fbe7a484a7ce6af229e1420"
   - "repo:tests/results/usage-compatibility-live-0.13.2.json#sha256:76abaa5e2595b9aeee3797fd612694112e9c8efbbcb43ccfaed49653907aeafc"

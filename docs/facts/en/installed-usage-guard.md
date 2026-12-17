@@ -9,7 +9,7 @@ summary: "Configured targets and opt-in app-preserving interruption remain separ
 tags: [guard, source, usage]
 aliases: ["Installed usage policy"]
 sources:
-  - "repo:crates/hive-cli/src/usage_control.rs#sha256:4e70e37ddb9001753c9e5fdafdc052d7ee02cafc6a72228826bb2dbe33f2c8e9"
+  - "repo:crates/hive-cli/src/usage_control.rs#sha256:43398b7c14c56a987f0bb2041153fc9f9d48e93b038ae549efd890019a43b9b3"
   - "repo:docs/guides/installed-usage-guard.md#sha256:fac653bb517df9d3d42168c44b496f7d5e3735cd275e98d1fae90d1b36551ec7"
 links: [automatic-dispatch-guard, source-development, usage-guard-thresholds]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"

@@ -9,8 +9,8 @@ summary: "0.13.1 구현의 재시작·만료 이전값 비교 제외, 하한·0%
 tags: [reset, session, usage]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/usage_control.rs#sha256:4e70e37ddb9001753c9e5fdafdc052d7ee02cafc6a72228826bb2dbe33f2c8e9"
-  - "repo:crates/hive-cli/src/usage_monitor.rs#sha256:e1550eff31b53f3b16307075d29bbcb1b7fa77b1754d11678de0c238e598d7c2"
+  - "repo:crates/hive-cli/src/usage_control.rs#sha256:43398b7c14c56a987f0bb2041153fc9f9d48e93b038ae549efd890019a43b9b3"
+  - "repo:crates/hive-cli/src/usage_monitor.rs#sha256:a38664147c2fbbc6f7592239bcd91a75adf12a5cedafbfdecb4d940f681b9c10"
   - "repo:crates/hive-cli/src/usage_monitor/state.rs#sha256:c79fd1735fa5b9bdc2b7e08e00a02b2f4e10ffae153b9573eac964747c3cfabb"
   - "repo:crates/hive-core/src/usage_guard.rs#sha256:39b21e42fb65704651dc006b06e3e7246eb87c34774dbb588a581d51e9227017"
   - "repo:docs/decisions/reset-stop-boundary.md#sha256:f8b3f933a7275d5375d60aa08b30e1434e2a9c5037125708d5627269b78b210a"
