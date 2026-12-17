@@ -9,7 +9,7 @@
     "hive.update-handoff-unfinished": "unfinished",
     "hive.setup-input-pending": "unfinished",
     "hive.update-cleanup-pending": "close-apps",
-    "hive.update-needs-input": "settings-missing",
+    "hive.update-needs-input": "unfinished",
     "hive.setup-needs-input": "settings-missing",
     "hive.setup-resume-required": "unfinished",
     "hive.user-setup-verification-failed": "verification",
