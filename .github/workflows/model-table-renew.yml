@@ -21,7 +21,7 @@ jobs:
     name: Model table renew
     runs-on: ubuntu-24.04
     env:
-      BRANCH: chore/model-table-renew
+      BRANCH: build/model-table-renew
       GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
