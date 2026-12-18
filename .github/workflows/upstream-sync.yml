@@ -20,7 +20,7 @@ jobs:
     name: Upstream sync
     runs-on: ubuntu-latest
     env:
-      BRANCH: chore/upstream-sync
+      BRANCH: build/upstream-sync
       # Pull requests opened with the default token do not start CI. A maintainer may add
       # UPSTREAM_SYNC_TOKEN (contents and pull-requests write) so the sync pull request runs checks.
       GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}

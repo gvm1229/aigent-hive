@@ -2,7 +2,7 @@ name: Model table check
 
 # Required PR check for harness/roles/model-tiers.toml (OV170-155). Runs on every PR into develop
 # so a required status never waits on a skipped run. A changed table must move serial + 1,
-# published and expires (published + 120 days); a renewal PR (chore/model-table-renew) may change
+# published and expires (published + 120 days); a renewal PR (build/model-table-renew) may change
 # only those three lines. No secret and no write permission. The sign job repeats this rule.
 on:
   pull_request:

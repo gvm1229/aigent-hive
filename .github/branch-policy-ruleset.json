@@ -24,9 +24,7 @@
         "refs/heads/refactor/*",
         "refs/heads/refactor/**/*",
         "refs/heads/build/*",
-        "refs/heads/build/**/*",
-        "refs/heads/chore/*",
-        "refs/heads/chore/**/*"
+        "refs/heads/build/**/*"
       ]
     }
   },
