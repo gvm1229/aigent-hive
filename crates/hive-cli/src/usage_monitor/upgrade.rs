@@ -726,8 +726,21 @@ fn upgrade_with_choice(
 
 /// The monitor copy comes from this program, so one host installation of this same product
 /// version must exist. Any selected host counts; the monitor does not need Codex selected.
+/// A host this update parked (`pending-host-refresh.json`: its app was locked or missing) keeps
+/// its older record until the next `hive update`; when every older record belongs to a parked
+/// host, the update itself reached this version and the monitor follows it (#407 defect 4).
 fn require_matching_installation(root: &PinnedTarget) -> Result<(), AdapterError> {
+    let parked: std::collections::BTreeSet<String> = root
+        .read_optional(Path::new(".hive/install/pending-host-refresh.json"), 65536)?
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|marker| {
+            marker["hosts"]
+                .as_object()
+                .map(|hosts| hosts.keys().cloned().collect())
+        })
+        .unwrap_or_default();
     let mut found = false;
+    let mut older_unparked = false;
     for host in ["codex", "claude", "antigravity"] {
         let manifest: Option<Value> = root
             .read_optional(Path::new(&format!(".hive/install/{host}.json")), 65536)?
@@ -737,7 +750,11 @@ fn require_matching_installation(root: &PinnedTarget) -> Result<(), AdapterError
                 return Ok(());
             }
             found = true;
+            older_unparked |= !parked.contains(host);
         }
+    }
+    if found && !older_unparked {
+        return Ok(());
     }
     Err(error(if found {
         "Hive installation and upgraded monitor versions differ"
@@ -2146,7 +2163,6 @@ mod tests {
     /// its older `product_version`. The monitor upgrade that follows must not fail the update
     /// because no host manifest names this version yet (U2).
     #[test]
-    #[ignore = "#407 defect 4 reproduction"]
     fn issue_407_defect_4_parked_single_host_does_not_fail_monitor_upgrade() {
         let (directory, root) = fixture(false);
         std::fs::write(
