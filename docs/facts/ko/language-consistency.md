@@ -11,7 +11,7 @@ aliases: ["언어 일관성", "영어 통제 언어", "한국어 응답"]
 sources:
   - "repo:.agents/directives/01-behavior.md#sha256:6c21a24e2876efcb2f27bda85d0d4d314f51d172caf1a3ebd3788d2433714f46"
   - "repo:.agents/directives/08-human-documentation-style.md#sha256:f1e7452fd01c9c289092d1dae7299c120134c525a7092239961361a38e381bb0"
-  - "repo:crates/hive-cli/src/user_setup.rs#sha256:fa98f7b1234a6e73ac8bafcc682249267cf7f0c90bbffa890d78f75f8d0a0d38"
+  - "repo:crates/hive-cli/src/user_setup.rs#sha256:35ab691316d1251b5a5306c8556b3f040dfa0ddb16e284e8998751a947911b60"
   - "repo:harness/project-bases/0.9.0/AGENTS.md.template#sha256:1aefece59d56d610227b64cfcfff8c634e47202f8e224916b248a8e8ecd9de51"
   - "repo:harness/skills/prompt-refine/SKILL.md#sha256:bbd9a76fed57e1276aa94266709d79f656eafebc98e58723c5f8286b979399ed"
   - "repo:harness/skills/user-setup/SKILL.md#sha256:1e3cc58dd20217e79a0074bae71b244c4f0ed5dca764396cbbcd5cccfcbd72c3"
