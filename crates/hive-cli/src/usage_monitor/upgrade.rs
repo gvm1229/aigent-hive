@@ -2140,4 +2140,38 @@ mod tests {
         .unwrap();
         require_matching_installation(&root).unwrap();
     }
+
+    // #407 결함 4 재현 시작
+    /// A single selected host that `hive update` parked (app locked or program removed) keeps
+    /// its older `product_version`. The monitor upgrade that follows must not fail the update
+    /// because no host manifest names this version yet (U2).
+    #[test]
+    #[ignore = "#407 결함 4 재현"]
+    fn issue_407_defect_4_parked_single_host_does_not_fail_monitor_upgrade() {
+        let (directory, root) = fixture(false);
+        std::fs::write(
+            directory.path().join(".hive/install/codex.json"),
+            br#"{"product_version":"0.16.1"}"#,
+        )
+        .unwrap();
+        crate::user_install::pending_host::park(
+            directory.path(),
+            crate::user_setup::SelectedHost::Codex,
+            "codex executable is unavailable; user installation was not changed",
+            "run hive update again",
+        )
+        .unwrap();
+        let outcome = upgrade_existing_with(
+            &root,
+            |_, _| panic!("disabled monitor cannot change scheduler"),
+            |_, _| panic!("disabled monitor cannot inspect live health"),
+            || Ok(()),
+        );
+        assert!(
+            outcome.is_ok(),
+            "parked host blocked the monitor upgrade: {}",
+            outcome.err().map_or_default(|e| e.message().to_owned())
+        );
+    }
+    // #407 결함 4 재현 끝
 }

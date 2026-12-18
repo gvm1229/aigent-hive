@@ -1826,4 +1826,100 @@ mod tests {
             assert!(!root.path().join(".hive").exists());
         }
     }
+
+    // #407 결함 7 재현 (시작)
+    /// `.hive/runtime/usage-monitor/` is registered as derived (`StartEmpty`), so U4 asks a
+    /// damaged copy to be backed up, quarantined and started again. Today the saved-update
+    /// route (`apply_saved` -> `legacy::transition_progress` -> `migration::review` ->
+    /// `inspect_saved_choice`) returns `SetupError::Verification` instead.
+    #[test]
+    #[ignore = "#407 결함 7 재현"]
+    fn issue_407_defect_7_damaged_derived_monitor_state_does_not_block_an_update() {
+        assert!(matches!(
+            hive_core::state_registry::classify(".hive/runtime/usage-monitor/config.json")
+                .map(|entry| entry.class),
+            Some(hive_core::state_registry::StateClass::Derived)
+        ));
+        for (path, bytes) in [
+            (
+                ".hive/runtime/usage-monitor/config.json",
+                &b"{\"enabled\": tr"[..],
+            ),
+            (".hive/runtime/usage-monitor/state.json", &b"{}"[..]),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let file = root.path().join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, bytes).unwrap();
+            let review = user_setup::migration::review(root.path(), &existing());
+            assert!(review.is_ok(), "{path}: {:?}", review.err());
+        }
+    }
+    // #407 결함 7 재현 (끝)
+
+    // #407 결함 12 재현: an old parent's update with a draft left by the old
+    // `.hive/config/user-setup-progress.yml` ends in needs-input (exit 2).
+    #[test]
+    #[ignore = "#407 결함 12 재현"]
+    fn issue_407_defect_12_legacy_parent_with_an_old_progress_file_finishes() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(user_setup::USER_SETUP_RELATIVE);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, user_setup::canonical_config(&existing()).unwrap()).unwrap();
+        std::fs::write(
+            root.path().join(".hive/config/user-setup-progress.yml"),
+            b"schema_version: 1\nstep: profile\nanswers: {}\n",
+        )
+        .unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        assert_eq!(
+            store
+                .load()
+                .unwrap()
+                .progress
+                .map(|progress| progress.phase),
+            Some(ProgressPhase::AwaitingAnswers),
+            "precondition: the old file becomes an unconfirmed draft"
+        );
+        let budget = crate::update_bridge::LegacyBudget::testing();
+        let context = LegacyCompletion {
+            budget: &budget,
+            hosts: &["codex".into()],
+        };
+        let mut terminal = Terminal {
+            reader: Cursor::new(b""),
+            writer: Vec::new(),
+            language: InterfaceLanguage::En,
+        };
+        let result = complete_bound(
+            root.path(),
+            InteractionMode::NonInteractive,
+            &mut terminal,
+            Some(&context),
+        )
+        .unwrap();
+        assert_ne!(
+            (result.status, result.code),
+            ("needs-input", "hive.update-input-pending")
+        );
+    }
+
+    // #407 결함 12 재현: `preserve_draft` hands the saved v1 bytes to the strict parser, so a
+    // `skills.mode: all` setup without `usage_guard.stop_remaining_percent` (0.8.0) fails.
+    #[test]
+    #[ignore = "#407 결함 12 재현"]
+    fn issue_407_defect_12_preserve_draft_accepts_an_installed_v1_setup() {
+        let root = tempfile::tempdir().unwrap();
+        let bytes = b"schema_version: 1\ninterface_language: ko\nwiki:\n  language: ko\nprofile:\n  contexts: [non-developer]\npersona:\n  id: balanced\nselected_hosts: [codex]\nskills:\n  mode: all\nusage_guard:\n  enabled: false\n";
+        user_setup::parse_and_validate_installed_config(bytes)
+            .expect("precondition: the installed setup is valid");
+        let path = root.path().join(user_setup::USER_SETUP_RELATIVE);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+        let (root, cap) =
+            crate::user_install::open_canonical_user_root_for_setup(root.path()).unwrap();
+        let result = preserve_draft(&root, cap, bytes);
+        assert!(result.is_ok(), "{:?}", result.err());
+    }
+    // #407 결함 12 재현 끝
 }

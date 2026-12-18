@@ -701,4 +701,28 @@ mod tests {
             "schema_version = 1\n\n[[files]]\npath = \"a\"\ndigest = \"b\"\n"
         );
     }
+
+    // #407 결함 10 재현: a CRLF checkout of an old settings file next to its LF stored copy is
+    // the same record (`record()` compares through `lf`), but `unfold()` compares raw bytes.
+    #[test]
+    #[ignore = "#407 결함 10 재현"]
+    fn issue_407_defect_10_unfold_accepts_a_crlf_copy_of_the_stored_record() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path();
+        std::fs::create_dir_all(root.join(".hive/config")).unwrap();
+        let approvals = ".hive/config/approved-skills.yml";
+        let mut contents = Contents::new();
+        contents.insert(approvals, "schema_version: 1\nskills: []\n".to_owned());
+        let head = "schema_version = 1\n\n[hive]\nrange = \"0.17\"\n\n";
+        std::fs::write(
+            root.join(SETTINGS_PATH),
+            replace_region(head, &contents).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(root.join(approvals), b"schema_version: 1\r\nskills: []\r\n").unwrap();
+        let dir = super::super::open_target_capability(root).unwrap();
+        let unfolded = unfold(&dir);
+        assert!(unfolded.is_ok(), "{:?}", unfolded.err());
+    }
+    // #407 결함 10 재현 끝
 }
