@@ -1436,6 +1436,7 @@ fn copy_tree(source: &Path, destination: &Path) -> Result<(), std::io::Error> {
 /// bytes exactly; everything around it converts. The backup already holds the same bytes.
 fn keep_user_bytes(dir: &Dir, plan: &mut super::UpgradePlan) -> Result<(), UpdateError> {
     let needs = plan.review_needs();
+    let mut kept = std::collections::BTreeMap::new();
     for path in needs.protected.iter().chain(&needs.overlapping) {
         let current = super::read_full_optional(dir, Path::new(path))?;
         let incoming = plan.final_files.get(path).cloned().flatten();
@@ -1443,7 +1444,57 @@ fn keep_user_bytes(dir: &Dir, plan: &mut super::UpgradePlan) -> Result<(), Updat
             plan.changed_paths.retain(|changed| changed != path);
             plan.final_files.remove(path);
             plan.expected_before.remove(path);
+            if let Some(current) = current {
+                kept.insert(path.clone(), current);
+            }
         }
+    }
+    record_kept_overrides(plan, &kept)
+}
+
+/// The override ledger records the bytes each overridden file keeps. When the conversion keeps
+/// a file's current bytes instead of the merge, its entry records those bytes (LF, like every
+/// other digest in the ledger), not the merge it no longer writes (#407 defect 11).
+fn record_kept_overrides(
+    plan: &mut super::UpgradePlan,
+    kept: &std::collections::BTreeMap<String, Vec<u8>>,
+) -> Result<(), UpdateError> {
+    if kept.is_empty() {
+        return Ok(());
+    }
+    let Some(Some(bytes)) = plan.final_files.get(super::OVERRIDES_PATH) else {
+        return Ok(());
+    };
+    let ledger: Value = serde_json::from_slice(bytes)
+        .map_err(|error| UpdateError::Internal(format!("override ledger: {error}")))?;
+    let product_version = ledger["product_version"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let mut files = Vec::new();
+    let mut touched = false;
+    for file in ledger["files"].as_array().into_iter().flatten() {
+        let path = file["path"].as_str().unwrap_or_default().to_owned();
+        let mut local_digest = file["local_digest"].as_str().unwrap_or_default().to_owned();
+        if let Some(current) = kept.get(&path) {
+            let digest = sha256_digest(&super::lf_line_ends(current.clone()));
+            touched |= digest != local_digest;
+            local_digest = digest;
+        }
+        files.push(super::OverrideFile {
+            path,
+            base_digest: file["base_digest"].as_str().unwrap_or_default().to_owned(),
+            local_digest,
+            omitted_incoming_hunks: file["omitted_incoming_hunks"]
+                .as_u64()
+                .and_then(|count| usize::try_from(count).ok())
+                .unwrap_or_default(),
+        });
+    }
+    if touched {
+        let rendered = super::render_override_ledger(&product_version, files)?;
+        plan.final_files
+            .insert(super::OVERRIDES_PATH.to_owned(), Some(rendered));
     }
     Ok(())
 }
@@ -2465,7 +2516,6 @@ mod tests {
     // #407 결함 11 재현: when the first-run conversion keeps the current bytes of a file with an
     // overlapping edit, the override ledger it writes must record those bytes, not the merge.
     #[test]
-    #[ignore = "#407 defect 11 reproduction"]
     fn issue_407_defect_11_kept_user_bytes_are_the_recorded_override() {
         let temporary = tempfile::tempdir().unwrap();
         let root = temporary.path();
