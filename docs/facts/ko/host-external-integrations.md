@@ -11,13 +11,13 @@ aliases: ["Host integration priority"]
 sources:
   - "repo:crates/hive-cli/src/discord.rs#sha256:c784e4717999c72615a7853a6af822e21d9980adb79d5d55762fc142ace9aa57"
   - "repo:crates/hive-cli/src/usage_control.rs#sha256:8f8d1f08f60240b38e084bcd81f3603ca98a1b89af0d33df6f5ac785dd88982e"
-  - "repo:crates/hive-cli/src/user_setup.rs#sha256:35ab691316d1251b5a5306c8556b3f040dfa0ddb16e284e8998751a947911b60"
+  - "repo:crates/hive-cli/src/user_setup.rs#sha256:b62719b659baa740fa9d10a80ddc17a3b5f7227e52a6b7827991b84eb20f9e73"
   - "repo:docs/archive/plans/foundations/v0.10.0-notion-candidate.md#sha256:f863a6c59dde7c117e9b4b294cb0974e051ffca5970d830cfa75e50d9799dc4f"
   - "repo:docs/archive/plans/releases/0.9.0/discord-onboarding-v09.md#sha256:91a27ed57ddd259ac0a3270ee9242243f0a567bdae3fc756b90f76303c01c037"
   - "repo:docs/decisions/ADR-0018-notion-wiki-backend.md#sha256:160bc8bc434f1547e1fb3dad23902b740304323c800b92ece62ccda10a61114e"
   - "repo:docs/research/discord-notion-host-integrations.md#sha256:5b26108090c75343964f5452c3b7fd20a1df6300feda8561847bad6feb1748b9"
-  - "repo:harness/skills/user-setup/SKILL.md#sha256:1e3cc58dd20217e79a0074bae71b244c4f0ed5dca764396cbbcd5cccfcbd72c3"
-  - "repo:schemas/user-setup.schema.json#sha256:ca6b5bfa76910be6a5abd35262b34bfedaa06d16eaf7e00ce98ea3a4033e6100"
+  - "repo:harness/skills/user-setup/SKILL.md#sha256:c5b5782ffcb87d70ff7440cf66807307340743ec210432e708a95d3cd74a8af6"
+  - "repo:schemas/user-setup.schema.json#sha256:e97c735ec9c54d9f9637d99cfc77e1aa75b7363802790ba5c2f85239aa7f052f"
 links: [knowledge-storage, orchestration-ownership]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active

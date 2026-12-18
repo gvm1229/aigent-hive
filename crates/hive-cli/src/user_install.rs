@@ -11924,6 +11924,7 @@ mod tests {
             design: crate::user_setup::DesignPreferences::default(),
             backup: crate::user_setup::BackupPreferences::default(),
             available_providers: None,
+            worker_limit: crate::user_setup::WorkerLimitPreferences::default(),
             usage_guard: UsageGuardPreferences {
                 enabled: false,
                 stop_remaining_percent: 20,

@@ -10,8 +10,8 @@ tags: [installation, migration, projection, update]
 aliases: ["갱신 뒤 투영 refresh"]
 sources:
   - "repo:crates/hive-cli/src/update_activation.rs#sha256:5bb314a2dc407779fcf2b9314db0c1061dfda439e65f91145fec98bd95384328"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:a72fadd6865a5696523732aa8ff3ed241b23cb650709865ac2f21c8845858743"
-  - "repo:crates/hive-cli/src/user_setup.rs#sha256:35ab691316d1251b5a5306c8556b3f040dfa0ddb16e284e8998751a947911b60"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:52b48642d047d0db0adce8bde0a536290c8e9434a49def79b901b22902a483b8"
+  - "repo:crates/hive-cli/src/user_setup.rs#sha256:b62719b659baa740fa9d10a80ddc17a3b5f7227e52a6b7827991b84eb20f9e73"
   - "repo:docs/research/usage-upgrade-0.13.1.md#sha256:34eef7d725766ab1de07923d443623df1dd10b4e681950db813488249db2ace4"
   - "repo:scripts/accept-public-hive.py#sha256:b951e079d0974d4bf2a80e37337f2acf95d03e2e42a4bc428dd9fbde89a538a3"
 links: [interactive-binary-update, multi-host-user-install, projection-upgrade-purge]

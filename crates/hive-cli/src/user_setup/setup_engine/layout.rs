@@ -281,6 +281,8 @@ pub(super) fn question_title(id: &str, korean: bool) -> &'static str {
         "user-backup-mode" => ("백업 폴더", "Backup folder"),
         "user-backup-location" => ("백업 폴더 경로", "Backup folder path"),
         "user-providers" => ("다른 AI 제공자", "Other AI providers"),
+        "user-worker-limit" => ("작업자 최대 개수", "Most workers at once"),
+        "user-worker-limit-count" => ("작업자 개수", "Worker count"),
         "usage-mode" => ("사용량 보호 방식", "Usage protection mode"),
         "usage-auto-settings" => ("자동 조절 세부 값", "Auto pacing details"),
         "user-skills" | "project-skills" => ("기능 묶음", "Feature bundle"),
