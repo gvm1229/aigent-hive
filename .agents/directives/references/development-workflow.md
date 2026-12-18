@@ -32,7 +32,7 @@ The split into two session roles is permanent.
 - **Orchestrator session:** reviews PRs, makes technical decisions and asks the user questions.
 - **Worker sessions:** write code, open PRs, build and release.
 - An orchestrator session with two or more independent tasks uses the
-  [`orchestrator`](../../skills/orchestrator/SKILL.md) Skill by default (확인 중, OV170-152). That Skill owns the slot
+  [`orchestrator`](../../skills/orchestrator/SKILL.md) Skill by default. That Skill owns the slot
   count, the slot ledger, slot refill and model tiers. A worker session or a one-task request works
   as a single agent. Each worker has its own worktree and branch from the latest `develop`
   ([06](../06-session-coordination.md) rule 7). Give parallel tasks only non-overlapping files.
