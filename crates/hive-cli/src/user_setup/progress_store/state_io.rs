@@ -183,7 +183,7 @@ impl ProgressStore {
     /// Under the caller's lease: set aside a write that cannot be finished (upgrade contract
     /// U4). Its claim objects and the write record get a verified backup and move to
     /// `.hive/quarantine/`. The published file stays; `load()` checks it like any progress.
-    fn reset_interrupted_write(&self, reason: &str) -> Result<(), SetupError> {
+    pub(super) fn reset_interrupted_write(&self, reason: &str) -> Result<(), SetupError> {
         let journal = self.intent_path();
         let record = read_user_setup_file(&self.root, &journal, LIMIT)
             .ok()
@@ -797,7 +797,6 @@ mod tests {
 
     // #407 결함 18 재현
     #[test]
-    #[ignore = "#407 defect 18 repro: an interrupted write claim resurrects progress after --progress clear"]
     fn clear_after_an_interrupted_write_leaves_no_progress_to_resurrect() {
         let root = crate::test_tempdir();
         let store = ProgressStore::open(root.path(), None).unwrap();
@@ -816,5 +815,6 @@ mod tests {
             store.load().unwrap().progress.is_none(),
             "cleared progress came back from the interrupted write claim"
         );
+        assert!(!root.path().join(store.intent_path()).exists());
     }
 }
