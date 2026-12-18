@@ -19,8 +19,12 @@ use serde::{Deserialize, Serialize};
 
 /// The record folder, relative to the main checkout.
 pub const SLOT_LEDGER_DIRECTORY: &str = ".hive/runtime/orchestrator";
-/// Writing workers at once in a Git repository, whatever the number of worktrees.
-pub const MAX_WRITING_SLOTS: u8 = 3;
+/// Writing workers at once in a Git repository, whatever the number of worktrees, when the user
+/// setup chose no other limit (OV170-187): a setup without the answer keeps this.
+pub const DEFAULT_WRITING_SLOTS: u8 = 3;
+/// The record's own ceiling (slot numbers are `u8`): the capacity under "no limit" in the user
+/// setup (OV170-187). Every claim still stops at the slots usage protection allows now.
+pub const UNLIMITED_WRITING_SLOTS: u8 = u8::MAX;
 /// A folder that is not a Git repository has no worktrees: one writing worker.
 pub const NON_GIT_WRITING_SLOTS: u8 = 1;
 /// Full finished records kept before the oldest shrink to one index line.
@@ -295,6 +299,18 @@ pub fn parse_generation_folder(name: &str) -> Option<u32> {
         .filter(|generation| *generation > 0 && generation_folder(*generation) == name)
 }
 
+/// The writing slots of one repository (OV170-187). `limit` is the user's setting: `Some(n)` for
+/// a number, `None` for "no limit". A folder without Git keeps its single slot. Usage
+/// protection's allowed slots are checked separately on every claim, so the slots that may be
+/// taken now are the smaller of the two.
+#[must_use]
+pub fn writing_capacity(git: bool, limit: Option<u8>) -> u8 {
+    if !git {
+        return NON_GIT_WRITING_SLOTS;
+    }
+    limit.map_or(UNLIMITED_WRITING_SLOTS, |limit| limit.max(1))
+}
+
 /// `slot-2` for slot 2.
 #[must_use]
 pub fn slot_folder(slot: u8) -> String {
@@ -447,6 +463,18 @@ mod tests {
         ] {
             assert_eq!(Ticket::parse(bad), None, "{bad}");
         }
+    }
+
+    /// OV170-187: the user's number, "no limit" up to the record's ceiling, one slot without Git.
+    #[test]
+    fn writing_capacity_follows_the_setting() {
+        assert_eq!(writing_capacity(true, Some(DEFAULT_WRITING_SLOTS)), 3);
+        assert_eq!(writing_capacity(true, Some(5)), 5);
+        assert_eq!(writing_capacity(true, Some(1)), 1);
+        assert_eq!(writing_capacity(true, Some(0)), 1);
+        assert_eq!(writing_capacity(true, None), UNLIMITED_WRITING_SLOTS);
+        assert_eq!(writing_capacity(false, Some(5)), NON_GIT_WRITING_SLOTS);
+        assert_eq!(writing_capacity(false, None), NON_GIT_WRITING_SLOTS);
     }
 
     #[test]
