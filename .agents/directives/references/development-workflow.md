@@ -79,6 +79,13 @@ The split into two session roles is permanent.
   lost. Before archiving, check its worktree: `git status --porcelain` is empty and every commit
   on its HEAD is on a remote branch (`git branch -r --contains HEAD` is not empty). If either
   check fails, do not archive; tell the user what is unsaved (maintainer, 2026-12-16).
+- Before suggesting, reporting or doing an archive, and before calling any session done, idle with
+  nothing left, or finished, read that session's latest report and result (its transcript, not
+  only its title, state or PR status). A session that reports a failed, skipped, unverified or
+  not-done item is not finished: do not archive or suggest archiving it until that item passes or
+  is tracked in an open issue or PR that names it, and name the item to the user with its link
+  (maintainer, 2026-12-18). Reason: a session was once called finished while its report showed a
+  failed check.
 - Merge one PR at a time onto the latest `develop`. Rebase or update the next branch before its
   merge.
 - Never poll CI. A worker or loop never ends a turn while CI or another long job still runs
