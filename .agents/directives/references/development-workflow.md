@@ -47,6 +47,10 @@ most of the time to save electricity.
   and stops when no cloud-doable work remains. Reason: an idle schedule spends usage for nothing.
   It never does the `main` merge, stable tags, stable releases, npm `latest` or the subscriber
   notice; those keep needing the maintainer's explicit approval (`gate/release-approval`).
+- While a host still adds its own AI footer to GitHub posts and no setting turns it off, cloud
+  merges into `develop` continue; the local coordinator removes those footers when the PC is on
+  (maintainer, 2026-12-18). Reason: commits stay clean through CI, and the footers are removable
+  text. The watermark rule itself: [Git commits](git-commits.md).
 
 ## Sessions
 
@@ -60,8 +64,24 @@ The split into two session roles is permanent.
   as a single agent. Each worker has its own worktree and branch from the latest `develop`
   ([06](../06-session-coordination.md) rule 7). Parallel tasks may touch the same files
   ([Parallel work and conflicts](#parallel-work-and-conflicts)).
-- Effort (maintainer, 2026-12-18): only the coordinator session runs at high effort. Every session
-  or subagent it starts runs at medium effort; pass the effort explicitly on each launch, because a
+- One issue per task (maintainer, 2026-12-18): every piece of work is one GitHub issue handled by
+  one separate worker session, which the maintainer can see, answer and run in parallel in the
+  Claude app. Reason: the maintainer follows and answers each task in its own session.
+  - Cloud work: an issue labelled `cloud-worker`, set when the issue is created. Each such issue
+    starts one cloud worker session automatically.
+  - PC work: an issue labelled `local-task`. When the PC is on, the local coordinator starts one
+    local worker session per issue, at medium effort in its own worktree. An issue that needs only
+    the maintainer's own action, such as moving a signing key to USB, starts no session.
+  - The issue body stands alone: goal, exact steps, files or area, done criteria, checks, branch
+    name, and which shared document the worker may edit (normally none).
+  - A worker, cloud or local, marks the issue `claimed` with a `CLAIMED` comment, changes only its
+    task's files, reports results as an issue comment, asks its questions in its own session,
+    posts important answers to the Decision inbox, and opens a non-draft PR into `develop`. The
+    coordinator merges it.
+  - The coordinator starts no worker session in any other way. Agent tool subagents serve only
+    small helper work.
+- Effort (maintainer, 2026-12-18): only the coordinator session runs at high effort. Every worker
+  session and subagent runs at medium effort; pass the effort explicitly on each launch, because a
   subagent otherwise inherits the coordinator's. Reason: workers do not need that much thinking,
   and high effort costs usage.
 - Before starting any new worker session, worktree or subagent, check free space on the drive
