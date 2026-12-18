@@ -963,14 +963,28 @@ pub(super) fn validate_antigravity_stage(
 }
 
 /// Windows refuses to move a folder that a running app keeps open (`Access is denied`, or a
-/// sharing violation). Closing the host app and retrying is the whole fix.
+/// sharing or lock violation). Closing the host app and retrying is the whole fix.
 fn host_folder_locked(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
+    ["access is denied", "(os error 5)"]
+        .iter()
+        .any(|marker| lower.contains(marker))
+        || file_locked_or_busy(text)
+}
+
+/// A file another process holds open or locked: Windows sharing or lock violation (os error 32
+/// or 33) and "resource busy" (os error 16, Node `EBUSY`). The one list for host command output
+/// and for Hive's own reads and writes of host files (#407 defect 14).
+pub(crate) fn file_locked_or_busy(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
     [
-        "access is denied",
-        "(os error 5)",
         "(os error 32)",
+        "(os error 33)",
+        "(os error 16)",
         "being used by another process",
+        "another process has locked a portion",
+        "resource busy",
+        "ebusy",
     ]
     .iter()
     .any(|marker| lower.contains(marker))
@@ -1816,9 +1830,8 @@ pub(super) fn run_compensation_transition(
 mod tests {
     use super::*;
 
-    // #407 결함 14 재현
+    // #407 결함 14
     #[test]
-    #[ignore = "#407 defect 14 repro: os error 33/16 lock output is sanitized to reason=unclassified"]
     fn lock_violation_and_busy_outputs_classify_as_host_folder_locked() {
         for stderr in [
             "Error: failed to rename plugin folder: The process cannot access the file because another process has locked a portion of the file. (os error 33)",

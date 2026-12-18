@@ -1,6 +1,7 @@
 pub(crate) mod backup;
 pub(crate) mod deactivation;
 mod host_state;
+pub(crate) use host_state::file_locked_or_busy;
 mod index_removal;
 mod monitor_claim_retirement;
 pub(crate) mod pending_host;
