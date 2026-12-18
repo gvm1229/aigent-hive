@@ -209,9 +209,11 @@ fn migrate_before(arguments: &[String], kind: Kind) {
     if !root.join(".hive").is_dir() {
         return;
     }
-    if kind == Kind::Run && (marker(&root, "done").exists() || older_installation(&root).is_none())
-    {
-        // A host an earlier update skipped is refreshed once it is usable again.
+    if kind == Kind::Run {
+        // A host an earlier update skipped is refreshed once it is usable again. This does not
+        // wait for the done marker or for every host record to be current: a project left
+        // waiting, or the skipped host's own older record, would otherwise stop the retry
+        // forever (#407 defect 9). With nothing pending it returns at once.
         crate::user_setup::retry_pending_hosts(&root);
     }
     if marker(&root, "done").exists() {
