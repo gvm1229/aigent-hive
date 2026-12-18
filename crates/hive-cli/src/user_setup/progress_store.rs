@@ -1465,4 +1465,21 @@ mod tests {
         assert!(store.load().is_err());
         assert!(fs::read_dir(outside.path()).unwrap().next().is_none());
     }
+
+    // #407 결함 18 재현
+    #[test]
+    #[ignore = "#407 defect 18 repro: --progress clear fails when a folder sits at the progress file path"]
+    fn clear_works_when_a_folder_sits_where_the_progress_file_belongs() {
+        let root = crate::test_tempdir();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let path = root.path().join(&store.relative);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(path.join("stray"), b"x").unwrap();
+        // `hive setup --progress clear` is the escape command for damaged progress (U8).
+        let cleared = store.clear_unchecked();
+        assert!(
+            cleared.is_ok(),
+            "clear failed on damaged state: {cleared:?}"
+        );
+    }
 }

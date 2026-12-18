@@ -794,4 +794,27 @@ mod tests {
             b"{damaged"
         );
     }
+
+    // #407 결함 18 재현
+    #[test]
+    #[ignore = "#407 defect 18 repro: an interrupted write claim resurrects progress after --progress clear"]
+    fn clear_after_an_interrupted_write_leaves_no_progress_to_resurrect() {
+        let root = crate::test_tempdir();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let before_progress = sample(&store);
+        let before = fs::read(root.path().join(&store.relative)).unwrap();
+        let mut after_progress = before_progress.clone();
+        after_progress.answers["interface_language"] = json!("en");
+        let after = serde_yaml::to_string(&after_progress).unwrap().into_bytes();
+        arm(&store, &store.relative, &before, &after);
+        // Interrupted before publication: the published file is moved into the claim.
+        interrupt_setup_replace(&store.root, &store.relative, &before, &after, false);
+        assert!(!root.path().join(&store.relative).exists());
+        // `hive setup --progress clear` (U8) must leave nothing to read back.
+        store.clear_unchecked().unwrap();
+        assert!(
+            store.load().unwrap().progress.is_none(),
+            "cleared progress came back from the interrupted write claim"
+        );
+    }
 }
