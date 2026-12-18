@@ -2465,5 +2465,65 @@ class Phase6CliContracts(unittest.TestCase):
         self.assertEqual(result["changed_paths"], [])
 
 
+class Issue407InstallShRepro(unittest.TestCase):
+    """Reproductions for #407 defects 22 and 24. Marked expectedFailure until fixed."""
+
+    # #407 결함 22 재현: install.sh의 mktemp 이름은 `.`으로 끝나는 접두사를 쓰는데
+    # CLEANUP_TARGETS는 `-` 접두사만 등록해 Hades가 macOS/Linux 잔여물을 찾지 못한다.
+    @unittest.expectedFailure
+    def test_issue_407_defect_22_install_sh_staging_names_have_cleanup_targets(self) -> None:
+        registry = (ROOT / "crates/hive-core/src/state_registry.rs").read_text(encoding="utf-8")
+        body = registry.split("pub const CLEANUP_TARGETS", 1)[1].split("];", 1)[0]
+        prefixes = re.findall(
+            r'target\(\s*Base::(?:InstallPrefix|TempDir)\s*,\s*(?:"[^"]*"|[A-Z_]+)\s*,\s*"([^"]+)"',
+            body,
+        )
+        self.assertTrue(prefixes)
+        installer = (ROOT / "scripts/install.sh").read_text(encoding="utf-8")
+        templates = re.findall(r'mktemp (?:-d )?"[^"]*/([^"/]+)"', installer)
+        self.assertEqual(len(templates), 3, templates)
+        uncovered = [
+            template
+            for template in templates
+            if not any(template.replace("XXXXXX", "a1B2c3").startswith(p) for p in prefixes)
+        ]
+        self.assertEqual(uncovered, [], f"cleanup prefixes: {prefixes}")
+
+    # #407 결함 24 재현: setgid(2755) 부모 아래에서 `mkdir -m 0755`가 2755 폴더를 만들어
+    # directory_mode 검사가 755와 달라 install.sh가 exit 3으로 멈춘다(Linux 전용).
+    @unittest.expectedFailure
+    def test_issue_407_defect_24_prefix_under_setgid_parent_is_created(self) -> None:
+        if not sys.platform.startswith("linux"):
+            raise unittest.SkipTest("setgid directory inheritance is reproduced on Linux only")
+        source = (ROOT / "scripts/install.sh").read_text(encoding="utf-8")
+        functions = []
+        for name in ("directory_mode", "ensure_safe_directory_chain"):
+            match = re.search(rf"^{name}\(\) {{\n.*?^}}\n", source, re.MULTILINE | re.DOTALL)
+            self.assertIsNotNone(match, name)
+            functions.append(match.group(0))
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            shared = root / "shared"
+            shared.mkdir()
+            os.chmod(shared, 0o2755)
+            if not os.stat(shared).st_mode & stat.S_ISGID:
+                raise unittest.SkipTest("this file system does not keep the setgid bit")
+            script = root / "chain.sh"
+            script.write_text(
+                "operating_system=Linux\n"
+                + "".join(functions)
+                + 'ensure_safe_directory_chain "$1"\n',
+                encoding="utf-8",
+            )
+            process = subprocess.run(
+                ["sh", str(script), str(shared / "prefix" / "bin")],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(process.returncode, 0, process.stderr)
+            self.assertTrue((shared / "prefix" / "bin").is_dir())
+
+
 if __name__ == "__main__":
     unittest.main()
