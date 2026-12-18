@@ -631,3 +631,78 @@ fn unavailable_context_of_a_processless_session_still_records_the_plan() {
         .len();
     assert_eq!(windows, 3);
 }
+
+/// OV170-180 (design test 78): the answer's `context` never changes the usage record or the
+/// slot answer; in a folder without a slot record it is reported, not written.
+#[test]
+fn seventy_eight_the_context_never_changes_the_usage_record() {
+    let workspace = workspace();
+    let arguments = arguments(&workspace, "desktop-session", 4242);
+    let mut stored = Vec::new();
+    for (tokens, percent) in [(97_549, 24), (396_000, 99)] {
+        let mut value: Value = serde_json::from_slice(FIXTURE).unwrap();
+        value["context"]["tokensUsed"] = json!(tokens);
+        value["context"]["percentUsed"] = json!(percent);
+        let result = relay_at(
+            &arguments,
+            &serde_json::to_vec(&value).unwrap(),
+            FIXTURE_NOW,
+        );
+        assert_eq!(result.code, RECORDED, "{}", result.message);
+        let report = &result.data.as_ref().unwrap()["session_context"];
+        assert_eq!(report["source"], "ccd.get_usage", "{report}");
+        assert_eq!(report["reason"], "no-slot-record", "{report}");
+        let record = fs::read(record_path(&workspace, &arguments)).unwrap();
+        let status = status_at(&arguments, FIXTURE_NOW + 1);
+        stored.push((record, status.code, status.data));
+    }
+    assert_eq!(stored[0], stored[1]);
+}
+
+/// OV170-180: `"session": "self"` is the relaying session; another session's answer is kept for
+/// the session it names. A context the record cannot use is reported, and the plan still counts.
+#[test]
+fn a_context_is_kept_for_the_session_it_names() {
+    use hive_core::session_context::{context_file_name, desktop_reading, SessionContextRecord};
+    let root = temporary();
+    let project = root.path().join("project");
+    fs::create_dir_all(project.join(".git")).unwrap();
+    fs::create_dir_all(project.join(".hive")).unwrap();
+    let direct = RelayArguments {
+        target: project.clone(),
+        binding: ParsedBinding {
+            session_id: "relaying-session".into(),
+            process_id: 7,
+        },
+        user_root: None,
+    };
+    let reading = desktop_reading("ok", Some(10), Some(100), Some(10.0), None).unwrap();
+    let folder = project.join(".hive/runtime/orchestrator/context");
+    for (named, kept) in [
+        ("self", "relaying-session"),
+        ("local_other-session", "local_other-session"),
+    ] {
+        let report = record_context(&direct, Ok((named.to_owned(), reading.clone())), 5);
+        assert_eq!(report["recorded"], true, "{report}");
+        let record: SessionContextRecord =
+            serde_json::from_slice(&fs::read(folder.join(context_file_name(kept))).unwrap())
+                .unwrap();
+        assert_eq!(record.reading, reading);
+    }
+    let refused = record_context(&direct, Err("context tokensUsed is missing".into()), 5);
+    assert_eq!(refused["reason"], "shape-unknown", "{refused}");
+
+    let workspace = workspace();
+    let relay = arguments(&workspace, "desktop-session", 4242);
+    let mut value: Value = serde_json::from_slice(FIXTURE).unwrap();
+    value["context"]
+        .as_object_mut()
+        .unwrap()
+        .remove("tokensUsed");
+    let result = relay_at(&relay, &serde_json::to_vec(&value).unwrap(), FIXTURE_NOW);
+    assert_eq!(result.code, RECORDED, "{}", result.message);
+    assert_eq!(
+        result.data.as_ref().unwrap()["session_context"]["reason"],
+        "shape-unknown"
+    );
+}
