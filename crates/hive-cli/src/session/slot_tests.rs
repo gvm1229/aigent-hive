@@ -321,6 +321,146 @@ fn slots_total_three_across_worktrees() {
     assert_eq!(code(&second), "hive.slot-full", "{second}");
 }
 
+/// Rewrite the fixture's user setup with another usage mode and an optional worker limit.
+fn user_setup(repo: &Repo, mode: &str, worker_limit: &str) {
+    fs::write(
+        repo.home.join(".hive/config/user-setup.yml"),
+        format!("schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\nprofile:\n  id: web-developer\npersona:\n  id: balanced\nselected_hosts:\n  - claude\nskills:\n  mode: individual\n  selected:\n    - user-setup\n{worker_limit}usage_guard:\n  enabled: true\n  mode: {mode}\n  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n"),
+    )
+    .unwrap();
+}
+
+/// Claim tasks `w-1`, `w-2`, … and return the codes, stopping at the first refusal.
+fn claim_until_refused(repo: &Repo, most: usize) -> Vec<String> {
+    let mut codes = Vec::new();
+    for task in 1..=most {
+        let result = repo.claim(1, &format!("w-{task}"));
+        codes.push(code(&result).to_owned());
+        if code(&result) != "hive.slot-claimed" {
+            break;
+        }
+    }
+    codes
+}
+
+/// OV170-187: with the setting N the N+1th claim is refused, and status shows the setting.
+#[test]
+fn the_worker_limit_setting_bounds_the_claims() {
+    let repo = repo();
+    user_setup(&repo, "auto", "worker_limit:\n  mode: custom\n  count: 2\n");
+    repo.takeover(TEST_SESSION, 0, false);
+    let codes = claim_until_refused(&repo, 5);
+    assert_eq!(
+        codes,
+        ["hive.slot-claimed", "hive.slot-claimed", "hive.slot-full"]
+    );
+    let home = repo.home.to_str().unwrap();
+    let status = run_at("status", &repo.main, &["--user-root", home], *START);
+    assert_eq!(status["data"]["capacity"], 2, "{status}");
+    assert_eq!(status["data"]["worker_limit"]["setting"], 2);
+    assert_eq!(status["data"]["worker_limit"]["source"], "user-setup");
+    // Without the user root the status cannot read the setting and names the default.
+    let plain = run_at("status", &repo.main, &[], *START);
+    assert_eq!(plain["data"]["worker_limit"]["source"], "default");
+}
+
+/// OV170-187: a number above 3 still stops at the slots `auto` allows now (3 at most), and
+/// "no limit" claims exactly up to that number.
+#[test]
+fn usage_protection_allowed_slots_cap_a_larger_setting() {
+    for setting in [
+        "worker_limit:\n  mode: custom\n  count: 5\n",
+        "worker_limit:\n  mode: unlimited\n",
+    ] {
+        let repo = repo();
+        user_setup(&repo, "auto", setting);
+        repo.takeover(TEST_SESSION, 0, false);
+        let codes = claim_until_refused(&repo, 6);
+        assert_eq!(codes.len(), 4, "{setting}: {codes:?}");
+        assert_eq!(codes[3], "hive.slot-usage-limit", "{setting}: {codes:?}");
+    }
+}
+
+/// OV170-187: `hard-cap` gives no `auto` number and keeps its fixed 3 (design test 18): a
+/// larger setting or "no limit" stops there, a smaller setting stops earlier.
+#[test]
+fn hard_cap_keeps_its_fixed_three_under_any_setting() {
+    for (setting, codes) in [
+        (
+            "worker_limit:\n  mode: custom\n  count: 4\n",
+            &["hive.slot-claimed"; 3][..],
+        ),
+        (
+            "worker_limit:\n  mode: unlimited\n",
+            &["hive.slot-claimed"; 3][..],
+        ),
+        (
+            "worker_limit:\n  mode: custom\n  count: 2\n",
+            &["hive.slot-claimed"; 2][..],
+        ),
+    ] {
+        let repo = repo();
+        user_setup(&repo, "hard-cap", setting);
+        repo.takeover(TEST_SESSION, 0, false);
+        let got = claim_until_refused(&repo, 6);
+        assert_eq!(&got[..got.len() - 1], codes, "{setting}: {got:?}");
+        let last = got.last().unwrap();
+        let expected = if codes.len() == 2 {
+            "hive.slot-full"
+        } else {
+            "hive.slot-usage-limit"
+        };
+        assert_eq!(last, expected, "{setting}: {got:?}");
+    }
+    let repo = repo();
+    user_setup(&repo, "hard-cap", "worker_limit:\n  mode: unlimited\n");
+    let home = repo.home.to_str().unwrap();
+    let status = run_at("status", &repo.main, &["--user-root", home], *START);
+    assert_eq!(status["data"]["worker_limit"]["setting"], "unlimited");
+    assert_eq!(status["data"]["capacity"], u8::MAX);
+}
+
+/// OV170-187: a setup without the answer keeps 3; a project can lower the user's limit but
+/// never raise it; a damaged project value refuses the claim.
+#[test]
+fn an_older_setup_keeps_three_and_a_project_only_lowers_it() {
+    let repo = repo();
+    repo.takeover(TEST_SESSION, 0, false);
+    let codes = claim_until_refused(&repo, 5);
+    assert_eq!(codes.len(), 4, "{codes:?}");
+    assert_eq!(codes[3], "hive.slot-full");
+
+    let repo = self::repo();
+    user_setup(&repo, "auto", "worker_limit:\n  mode: custom\n  count: 3\n");
+    let answers = repo.main.join(".hive/setup-answers.yml");
+    fs::write(&answers, "worker_limit:\n  mode: unlimited\n").unwrap();
+    repo.takeover(TEST_SESSION, 0, false);
+    let home = repo.home.to_str().unwrap();
+    let status = run_at("status", &repo.worktree, &["--user-root", home], *START);
+    assert_eq!(status["data"]["capacity"], 3, "a project never raises it");
+    assert_eq!(status["data"]["worker_limit"]["source"], "user-setup");
+    fs::write(&answers, "worker_limit:\n  mode: custom\n  count: 1\n").unwrap();
+    let status = run_at("status", &repo.worktree, &["--user-root", home], *START);
+    assert_eq!(status["data"]["capacity"], 1);
+    assert_eq!(status["data"]["worker_limit"]["source"], "project");
+    let codes = claim_until_refused(&repo, 3);
+    assert_eq!(codes, ["hive.slot-claimed", "hive.slot-full"]);
+    fs::write(&answers, "worker_limit:\n  mode: custom\n").unwrap();
+    let action = parse_action(Some("status")).unwrap();
+    let parsed = parse(
+        action,
+        &[
+            "--target".to_owned(),
+            repo.main.to_str().unwrap().to_owned(),
+        ],
+    )
+    .unwrap();
+    let Err(error) = execute(action, &parsed, *START) else {
+        panic!("a damaged project worker_limit must refuse");
+    };
+    assert!(error.contains("worker_limit"), "{error}");
+}
+
 /// Reservation row 1: after a takeover the old ticket's `confirm-launch`, `update` and
 /// `release` are all refused and the new owner's reservation is unchanged.
 #[test]

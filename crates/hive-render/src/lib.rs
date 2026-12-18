@@ -422,6 +422,10 @@ struct SetupAnswers {
     /// Narrows the user's declared providers for this project (OV170-163); never widens them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     available_providers: Option<Vec<String>>,
+    /// Lowers the user's worker limit for this repository (OV170-187); the schema checks its
+    /// shape and `hive session slot claim` reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    worker_limit: Option<JsonValue>,
     primary_host: String,
     usage_stop_remaining_percent: u8,
     elevated_judge_quorum: String,
