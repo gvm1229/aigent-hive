@@ -9,7 +9,7 @@ summary: "The product ship Skill treats all-changes requests as scope, not as pe
 tags: [commit, git, skill, workflow]
 aliases: ["Atomic ship commits"]
 sources:
-  - "repo:docs/skills.md#sha256:9bf7022bd348065a789b939d3257298c5cf65a3032275c828e8c7d800064e965"
+  - "repo:docs/skills.md#sha256:a3c60a548840a17973d707073b5c34ccd07577393c4b861449bd154f7cb4bbfc"
 links: [public-skill-identity, source-development]
 reviewed_revision: "git:23dafb9d646ea893ce06f6ec2cc9ea22b7eed673"
 status: active
