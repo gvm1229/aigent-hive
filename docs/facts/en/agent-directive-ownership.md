@@ -14,7 +14,7 @@ sources:
   - "repo:AGENTS.md#sha256:0c905da6f999559917e559f2808a1d094328debc3b35b24aaead02f08aacb464"
   - "repo:docs/architecture/agent-directive-ownership.md#sha256:c9ba6d31d4274da731672541cee9360104cb1d4e2ffd4d5e4eb09ab54714cab7"
   - "repo:harness/template/AGENTS.md.jinja#sha256:fe7f06cc88b566a9ab1ef2919d8ca43830aa963a98208c084c56b5c12f26c864"
-  - "repo:scripts/check-agent-directives.py#sha256:dc604367a0d08ddd360f11afd5cd6faa1a7dd554be71272dd3350df2baf0a602"
+  - "repo:scripts/check-agent-directives.py#sha256:5d43b581164cedd62ae75c0355a54d0a1c57ce3b0a5c23f56c8a8fd6b7b85684"
 links: [agent-autonomous-continuation, artifact-boundaries, historical-project-base-coverage]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
 status: active

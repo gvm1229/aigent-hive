@@ -10,12 +10,12 @@ tags: [migration, project-upgrade, regression, release]
 aliases: ["과거 기준본 정합성"]
 sources:
   - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:88675ebef8dfd1f6d6cb26f0875aceb842b5cd3c33c45a6eea6cf1ace6d3ee05"
-  - "repo:crates/hive-cli/tests/historical_project_upgrade.rs#sha256:cf808e9fe89315f02fa2f708ccb53a93196dd7b9dd55a009fe080367279355a1"
-  - "repo:crates/hive-render/src/lib.rs#sha256:6c5675a0a2c2f73da0fa6dbd3df28209a5485dbdc4e5279234567e2daac36f65"
+  - "repo:crates/hive-cli/tests/historical_project_upgrade.rs#sha256:52138ed10b4ae4a1a4ea16fbb7f084a0079674f3da21bac1c601e661814af28c"
+  - "repo:crates/hive-render/src/lib.rs#sha256:1727eb16947f185eeecfe943f5aaa53382a6ef1d6ba200973880988f984d108f"
   - "repo:docs/archive/plans/releases/0.9.5/release-0.9.5-stable-publication.md#sha256:70ed823701fa0ae8be728d97b8705846f0eaa50e6e8758425d439bfee4d1334c"
   - "repo:scripts/accept-public-hive.py#sha256:b951e079d0974d4bf2a80e37337f2acf95d03e2e42a4bc428dd9fbde89a538a3"
   - "repo:scripts/check-project-base-coverage.py#sha256:9fb5bf18a2bc89f0f990c89d5dda633455e22fa5e3fbf527f83f08ae0519dff2"
-  - "repo:scripts/qualify-project-predecessors.py#sha256:df5be492c56c1b932e9f9e4507bac97bd4583150e048b1d4004e5170472aac9f"
+  - "repo:scripts/qualify-project-predecessors.py#sha256:b8053d6f4a4c96884d7311ad8b3cc8cd404b584973aae4be6faa89fcee1d7953"
 links: [projection-upgrade-purge, update-transaction, version-policy]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
 status: active
