@@ -192,6 +192,12 @@ this section says how.
 - No standing pre-approval exists for the subscriber notice. Show its draft together with the
   stable-go question; the stable go under `gate/release-approval` covers the notice.
 - Stable readiness includes Codex checks wherever Hive supports Codex as a host.
+- One recorded `main` exception: on 2026-12-18 the maintainer approved taking only `.gitignore`
+  and `.claude/settings.json`, copied whole from `develop`, to `main` in one commit. It is not a
+  precedent. Before any `develop → main` merge, read the
+  [exception record](../../../docs/decisions/main-attribution-cherry-pick-2026-12-18.md); keep the
+  `attribution` block and that `main`-only commit. Reason: a wrong merge of those two files drops
+  the permission list or the attribution setting.
 
 ## Codex
 

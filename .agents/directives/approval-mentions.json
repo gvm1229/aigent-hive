@@ -311,6 +311,14 @@
       "text": "stable-go question; the stable go under `gate/release-approval` covers the notice."
     },
     {
+      "path": ".agents/directives/references/development-workflow.md",
+      "text": "- One recorded `main` exception: on 2026-12-18 the maintainer approved taking only `.gitignore`"
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
+      "text": "the permission list or the attribution setting."
+    },
+    {
       "path": ".agents/directives/references/documentation-verification.md",
       "text": "Do not use this tier for shipped Skills/directives affecting execution, consent, routing or closure;"
     },

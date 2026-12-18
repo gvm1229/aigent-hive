@@ -31,7 +31,7 @@ use hive_core::usage_guard::{
     UsageUnknownReason, UsageWindow,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -584,6 +584,10 @@ struct ClaudeStatusInput {
     /// Absent before the first subscriber response; normalization then names that cause.
     #[serde(default)]
     rate_limits: ClaudeRateLimits,
+    /// The session context window (OV170-180), kept beside the slot record for display only.
+    /// Read loosely here so a new shape never breaks the usage capture.
+    #[serde(default)]
+    context_window: Option<Value>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -1004,6 +1008,9 @@ fn capture_claude_bytes(
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| AdapterError::Internal("system clock is before Unix epoch".to_owned()))?;
+    // OV170-180: the context reading is recorded before the usage windows are checked, because
+    // a session without plan limits still has a context window. It never changes the capture.
+    let session_context = statusline_context(&target_path, &parsed, now.as_secs());
     let capture = normalize_claude_capture(&parsed, now.as_secs(), now.as_millis())?;
     let binding = bind_runtime_session(
         &ParsedBinding {
@@ -1056,8 +1063,22 @@ fn capture_claude_bytes(
             "windows": capture.windows.iter().map(|window| window.name.as_str()).collect::<Vec<_>>(),
             "runtime": if global_runtime { "user-root" } else { "project" },
             "raw_input_persisted": false,
+            "session_context": session_context,
         })),
     })
+}
+
+/// OV170-180: the status line's `context_window` for this session, beside the slot record.
+fn statusline_context(target: &Path, input: &ClaudeStatusInput, now: u64) -> Value {
+    use hive_core::session_context::{statusline_reading, ContextSource};
+    let source = ContextSource::ClaudeStatusLine;
+    match input.context_window.as_ref().map(statusline_reading) {
+        None => json!({"recorded": false, "source": source.as_str(), "reason": "absent"}),
+        Some(Ok(reading)) => {
+            crate::session::slot_context::record(target, source, &input.session_id, reading, now)
+        }
+        Some(Err(reason)) => crate::session::slot_context::refused(source, &reason),
+    }
 }
 
 /// Runtime that holds Claude usage records for `target_path`: `None` for a folder that is not a
@@ -6794,6 +6815,71 @@ usage_guard:
         let notice = crate::discord::halt_content(&super::halt_notification(&config, &marker));
         assert!(notice.contains("사용한 양: 97.00%"), "{notice}");
         assert!(!notice.contains("남은 사용량"), "{notice}");
+    }
+
+    /// OV170-180 (design test 78): the status line's `context_window` is kept for its session
+    /// beside the slot record, a broken one is reported without failing the usage capture, and
+    /// the usage record is the same either way.
+    #[test]
+    fn seventy_eight_statusline_context_is_recorded_beside_the_slot_record_only() {
+        use hive_core::session_context::{context_file_name, SessionContextRecord};
+        const FIXTURE: &[u8] = include_bytes!(
+            "../../../tests/fixtures/usage-control/claude-statusline-context-window-schema-2026-12-18.json"
+        );
+        let user = claude_user_root();
+        let root = temporary_target();
+        let project = root.path().join("project");
+        fs::create_dir_all(project.join(".git")).unwrap();
+        fs::create_dir_all(project.join(".hive/config")).unwrap();
+        fs::write(
+            project.join(super::CONFIG_PATH),
+            installed_config("claude", true, false),
+        )
+        .unwrap();
+        let reset = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 3600;
+        let mut input: Value = serde_json::from_slice(FIXTURE).unwrap();
+        let session = input["session_id"].as_str().unwrap().to_owned();
+        input["workspace"]["project_dir"] = json!(project.to_str().unwrap());
+        input["workspace"]["current_dir"] = json!(project.to_str().unwrap());
+        input["rate_limits"] = json!({
+            "five_hour": {"used_percentage": 10.0, "resets_at": reset},
+            "seven_day": {"used_percentage": 20.0, "resets_at": reset},
+        });
+        let recorded = capture_from(user.path(), &serde_json::to_vec(&input).unwrap()).unwrap();
+        let data = recorded.data.as_ref().unwrap();
+        assert_eq!(data["session_context"]["recorded"], true, "{data}");
+        let stored = project
+            .join(".hive/runtime/orchestrator/context")
+            .join(context_file_name(&session));
+        let record: SessionContextRecord =
+            serde_json::from_slice(&fs::read(&stored).unwrap()).unwrap();
+        assert_eq!(record.source.as_str(), "claude.statusline");
+        assert_eq!(record.reading.tokens, Some(15_500));
+        assert_eq!(record.reading.context_window, Some(200_000));
+        assert_eq!(record.reading.used_percent, Some(8.0));
+        let capture = project.join(&recorded.changed_paths[0]);
+        let windows = |path: &Path| {
+            let value: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+            value["windows"].clone()
+        };
+        let before = windows(&capture);
+        input["context_window"] = json!("not an object");
+        let broken = capture_from(user.path(), &serde_json::to_vec(&input).unwrap()).unwrap();
+        let data = broken.data.as_ref().unwrap();
+        assert_eq!(data["session_context"]["reason"], "shape-unknown", "{data}");
+        assert_eq!(windows(&capture), before);
+        // Without plan limits (an API-key session) the context is still recorded.
+        input["context_window"] = json!({"total_input_tokens": 0, "context_window_size": 200_000, "used_percentage": null});
+        input.as_object_mut().unwrap().remove("rate_limits");
+        fs::remove_file(&stored).unwrap();
+        let _ = capture_from(user.path(), &serde_json::to_vec(&input).unwrap());
+        let record: SessionContextRecord =
+            serde_json::from_slice(&fs::read(&stored).unwrap()).unwrap();
+        assert_eq!(record.reading.used_percent, None);
     }
 
     #[test]
