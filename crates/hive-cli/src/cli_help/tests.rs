@@ -189,7 +189,7 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     (&["upgrade.rs", "upgrade"], &[], &[]),
     (&["run.rs", "run"], &["run"], &[]),
     (&["session.rs", "session"], &["session"], &[]),
-    (&["storage.rs"], &["storage", "prune"], &[]),
+    (&["storage.rs", "disk_space.rs"], &["storage", "prune"], &[]),
     // The automatic cleanup reads --target from whichever ordinary command runs.
     // Its lane worktree step passes these to git.
     // Its agent worktree step passes these to git and gh.
