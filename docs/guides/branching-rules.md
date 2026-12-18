@@ -81,7 +81,7 @@ python scripts/branch-policy.py install-hooks --apply
   원본을 그 경로에 복사, `install-hooks` 미리 보기의 빈 `paths`로 일치 확인
 - 값이 그대로인 참조 재기록(`git pack-refs`, 자동 `git gc`)은 규칙 밖 기존 이름도 통과. 새로 만들기·옮기기는 거부
 - 로컬 참조 검사: 변경 확정 전 거부, 게시 검사: 로컬 이름과 다른 원격 목적지도 검사
-- `dev-check.py pre-push`: 이름 검사 후 기존 전체 시험 실행
+- `dev-check.py quick`: push 전 1–3분 빠른 검사. `dev-check.py pre-push`: 이름 검사 후 기존 전체 시험 실행
 - 원격 규칙 정본: `scripts/branch-policy.py`; `.github/branch-policy-ruleset.json`은 생성 결과
 - 로컬 훅의 우회 가능성 때문에 GitHub 이름 규칙과 PR 검사 병행
 - Git 2.45.1의 직접 `git branch -m`은 참조 훅 우회 가능. 이름 변경은 `rename` 도구 사용, 우회된 이름의 커밋·게시도 별도 거부
