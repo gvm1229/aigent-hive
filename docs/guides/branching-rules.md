@@ -10,8 +10,8 @@ named developer branch 유지 없음.
 purpose·snapshot branch 생성 금지.
 
 작업 branch와 명시 승인 예외 branch: 작업 성격 접두사 사용. `feature/`, `fix/`, `release/`, `docs/`,
-`test/`, `refactor/`, `build/`, `chore/` 중 가장 좁은 분류 선택. agent·model·assistant·사람
-이름 접두사 사용 금지.
+`test/`, `refactor/`, `build/` 중 가장 좁은 분류 선택. `chore/`는 프로젝트 전체 금지(2026-12-18
+유지관리자). `stack/`, `claude/` 같은 agent·model·assistant·사람 이름 접두사 사용 금지.
 
 접두사 없는 이름: `main`·`develop`만 허용. `codex/` 등 도구 기본 제안의 예외 적용 금지.
 

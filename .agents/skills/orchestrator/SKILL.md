@@ -72,7 +72,8 @@ checkout's `.hive/runtime/orchestrator/`.
   generation means stop commanding at once.
 - Writing slots: the user's worker cap (default 3), lowered by the project and by the slots usage
   protection allows now; `claim` enforces both. Read-only helpers: up to 2 more, not counted.
-- Fill a slot only when an unblocked task remains, its files overlap no running task, the run
+- Fill a slot only when an unblocked task remains, it does not heavily rewrite the same core
+  logic as a running task (other file overlap across worktrees is settled at merge), the run
   budget is left, and the drive keeps free space of at least 10% of its size. If free space or
   usage cannot be measured, start nothing new and say why; `claim` refuses both
   (`hive.disk-floor`, `hive.disk-unmeasured`). In the Claude desktop app, relay a fresh

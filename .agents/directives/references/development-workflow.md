@@ -47,6 +47,10 @@ most of the time to save electricity.
   and stops when no cloud-doable work remains. Reason: an idle schedule spends usage for nothing.
   It never does the `main` merge, stable tags, stable releases, npm `latest` or the subscriber
   notice; those keep needing the maintainer's explicit approval (`gate/release-approval`).
+- While a host still adds its own AI footer to GitHub posts and no setting turns it off, cloud
+  merges into `develop` continue; the local coordinator removes those footers when the PC is on
+  (maintainer, 2026-12-18). Reason: commits stay clean through CI, and the footers are removable
+  text. The watermark rule itself: [Git commits](git-commits.md).
 
 ## Sessions
 
@@ -58,7 +62,28 @@ The split into two session roles is permanent.
   [`orchestrator`](../../skills/orchestrator/SKILL.md) Skill by default. That Skill owns the slot
   count, the slot ledger, slot refill and model tiers. A worker session or a one-task request works
   as a single agent. Each worker has its own worktree and branch from the latest `develop`
-  ([06](../06-session-coordination.md) rule 7). Give parallel tasks only non-overlapping files.
+  ([06](../06-session-coordination.md) rule 7). Parallel tasks may touch the same files
+  ([Parallel work and conflicts](#parallel-work-and-conflicts)).
+- One issue per task (maintainer, 2026-12-18): every piece of work is one GitHub issue handled by
+  one separate worker session, which the maintainer can see, answer and run in parallel in the
+  Claude app. Reason: the maintainer follows and answers each task in its own session.
+  - Cloud work: an issue labelled `cloud-worker`, set when the issue is created. Each such issue
+    starts one cloud worker session automatically.
+  - PC work: an issue labelled `local-task`. When the PC is on, the local coordinator starts one
+    local worker session per issue, at medium effort in its own worktree. An issue that needs only
+    the maintainer's own action, such as moving a signing key to USB, starts no session.
+  - The issue body stands alone: goal, exact steps, files or area, done criteria, checks, branch
+    name, and which shared document the worker may edit (normally none).
+  - A worker, cloud or local, marks the issue `claimed` with a `CLAIMED` comment, changes only its
+    task's files, reports results as an issue comment, asks its questions in its own session,
+    posts important answers to the Decision inbox, and opens a non-draft PR into `develop`. The
+    coordinator merges it.
+  - The coordinator starts no worker session in any other way. Agent tool subagents serve only
+    small helper work.
+- Effort (maintainer, 2026-12-18): only the coordinator session runs at high effort. Every worker
+  session and subagent runs at medium effort; pass the effort explicitly on each launch, because a
+  subagent otherwise inherits the coordinator's. Reason: workers do not need that much thinking,
+  and high effort costs usage.
 - Before starting any new worker session, worktree or subagent, check free space on the drive
   that holds the repository (`C:` on the maintainer PC). When free space is below 10% of that
   drive's total size, start no new work; finish and clean up running work first. This rule is
@@ -86,8 +111,8 @@ The split into two session roles is permanent.
   is tracked in an open issue or PR that names it, and name the item to the user with its link
   (maintainer, 2026-12-18). Reason: a session was once called finished while its report showed a
   failed check.
-- Merge one PR at a time onto the latest `develop`. Rebase or update the next branch before its
-  merge.
+- Merge one PR at a time onto the latest `develop`. Update the next branch before its merge by
+  merging `develop` into it ([Parallel work and conflicts](#parallel-work-and-conflicts)).
 - Never poll CI. A worker or loop never ends a turn while CI or another long job still runs
   unless a wake-up is armed: one background command that blocks until the job ends, such as
   `gh pr checks <PR> --watch --interval 60; gh pr checks <PR>`, so its end wakes the session. On
@@ -126,15 +151,43 @@ release to the user.
 Parallel work never loses a document.
 
 - Each feature task writes only its own record file, such as `docs/research/<area>/<ID>.md`.
-- Shared documents (plans, indexes, `docs/state/CURRENT.md` and fact pairs): the orchestrator
-  decides when and what changes; one documentation worker writes them in one slot, and its PR
-  merges before the next PR. The orchestrator edits them directly only for a few lines, such as one
-  index link or one plan item state (maintainer, 2026-12-16).
+- Shared documents have one owner, the coordinator session (maintainer, 2026-12-18): the cloud
+  coordinator, or the orchestrator session on the maintainer PC while no cloud coordinator runs.
+  Shared documents are `docs/state/`, `docs/plans/`, `docs/decisions/`, `AGENTS.md`, `CLAUDE.md`,
+  `.agents/directives/` and `.agents/skills/`, with their `.claude/` copies. Other sessions change
+  only the files of their own task. When a worker PR touches a shared document, the coordinator
+  moves that change into its own follow-up PR, or reviews it like any other change when it is only
+  the plan or state entry of that PR's own item. After merges the coordinator updates
+  `docs/state/CURRENT.md` and the plans in a `docs(state)` PR that batches several items. Reason:
+  two writers of one shared document conflict and lose entries.
+- Decision inbox (maintainer, 2026-12-18): the maintainer answers questions in the Claude app, in
+  whichever session asked, not on GitHub. A session that receives an important answer (it changes
+  product behavior, a rule or a plan, or other sessions must know it) posts one comment on the open
+  GitHub issue `Decision inbox` with the question, the answer word for word, the date, the session
+  and the related PR. The coordinator writes each such decision into its plan, decision record or
+  directive in its next documentation PR, then edits that comment to start with
+  `[recorded] <path>`. Reason: a decision kept only in one session is lost to the others.
 - If a worker change makes the generated `docs/plans/PLAN.md` or `docs/state/CURRENT.md` stale,
   the worker leaves both files unchanged and reports the failing check; the documentation worker
   runs `python scripts/check-plan-state.py --write`. Reason: two writers of one view conflict.
 - At each merge the orchestrator checks that every record file of the merged task is on `develop`
   and linked from the shared documents.
+
+## Parallel work and conflicts
+
+Maintainer decision, 2026-12-18. Reason: progress first, without losing any side's work.
+
+- Never block or delay a task because another open PR touches the same files. Separate branches
+  and worktrees may edit the same file. Order, without blocking, only two tasks that would both
+  heavily rewrite the same core logic.
+- Protect progress at merge time. Never rebase, force-push or rewrite history. Resolve a conflict
+  by merging the latest `develop` into the PR branch with a normal merge commit, so both sides stay
+  in history.
+- After resolving, check that every change of the PR (its diff against its merge base) is still in
+  the result, and that the other side's changes are too. Run the tests of the touched crates and
+  the checks of both sides.
+- When the two sides change the same behavior differently and the right result is unclear, do not
+  merge that PR. Ask the maintainer and continue other work.
 
 ## Review
 
