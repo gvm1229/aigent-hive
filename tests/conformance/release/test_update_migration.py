@@ -2489,9 +2489,8 @@ class Issue407InstallShRepro(unittest.TestCase):
         ]
         self.assertEqual(uncovered, [], f"cleanup prefixes: {prefixes}")
 
-    # #407 결함 24 재현: setgid(2755) 부모 아래에서 `mkdir -m 0755`가 2755 폴더를 만들어
-    # directory_mode 검사가 755와 달라 install.sh가 exit 3으로 멈춘다(Linux 전용).
-    @unittest.expectedFailure
+    # #407 결함 24: setgid(2755) 부모 아래에서 `mkdir -m 0755`가 2755 폴더를 만들어도
+    # install.sh가 특수 비트를 지우고 755 검사를 통과해야 함(Linux 전용).
     def test_issue_407_defect_24_prefix_under_setgid_parent_is_created(self) -> None:
         if not sys.platform.startswith("linux"):
             raise unittest.SkipTest("setgid directory inheritance is reproduced on Linux only")
