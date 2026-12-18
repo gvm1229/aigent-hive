@@ -2146,7 +2146,7 @@ mod tests {
     /// its older `product_version`. The monitor upgrade that follows must not fail the update
     /// because no host manifest names this version yet (U2).
     #[test]
-    #[ignore = "#407 결함 4 재현"]
+    #[ignore = "#407 defect 4 reproduction"]
     fn issue_407_defect_4_parked_single_host_does_not_fail_monitor_upgrade() {
         let (directory, root) = fixture(false);
         std::fs::write(

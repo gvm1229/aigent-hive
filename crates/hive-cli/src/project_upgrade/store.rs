@@ -705,7 +705,7 @@ mod tests {
     // #407 결함 10 재현: a CRLF checkout of an old settings file next to its LF stored copy is
     // the same record (`record()` compares through `lf`), but `unfold()` compares raw bytes.
     #[test]
-    #[ignore = "#407 결함 10 재현"]
+    #[ignore = "#407 defect 10 reproduction"]
     fn issue_407_defect_10_unfold_accepts_a_crlf_copy_of_the_stored_record() {
         let temporary = tempfile::tempdir().unwrap();
         let root = temporary.path();

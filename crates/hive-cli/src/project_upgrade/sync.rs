@@ -2424,7 +2424,7 @@ mod tests {
     // #407 결함 10 재현: a CRLF checkout of an unchanged Hive file is still the file the old
     // base recorded (LF digest), so the rebuild takes the fresh bytes and removes retired files.
     #[test]
-    #[ignore = "#407 결함 10 재현"]
+    #[ignore = "#407 defect 10 reproduction"]
     fn issue_407_defect_10_merge_fresh_treats_a_crlf_checkout_as_unchanged() {
         let temporary = tempfile::tempdir().unwrap();
         let target = temporary.path().join("project");
@@ -2465,7 +2465,7 @@ mod tests {
     // #407 결함 11 재현: when the first-run conversion keeps the current bytes of a file with an
     // overlapping edit, the override ledger it writes must record those bytes, not the merge.
     #[test]
-    #[ignore = "#407 결함 11 재현"]
+    #[ignore = "#407 defect 11 reproduction"]
     fn issue_407_defect_11_kept_user_bytes_are_the_recorded_override() {
         let temporary = tempfile::tempdir().unwrap();
         let root = temporary.path();

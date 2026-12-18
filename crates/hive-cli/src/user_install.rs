@@ -17282,7 +17282,7 @@ mod tests {
     /// reconciled from scratch. Today `recover()` fails ("user backup manifest is missing"),
     /// the journal stays, and every later update for this host stops at the same place.
     #[test]
-    #[ignore = "#407 결함 5 재현"]
+    #[ignore = "#407 defect 5 reproduction"]
     fn issue_407_defect_5_leftover_journal_without_backup_is_archived_and_reconciled() {
         let temporary = tempdir().expect("tempdir");
         let runner = StatefulHostRunner::new(temporary.path(), HostSabotage::None);
@@ -17327,7 +17327,7 @@ mod tests {
     /// `refresher.authenticated_hosts(..)?`), so it must not fail before the handoff that puts
     /// the copy back (`pending_host::restore` in `__complete-user-update`).
     #[test]
-    #[ignore = "#407 결함 1 재현"]
+    #[ignore = "#407 defect 1 reproduction"]
     fn issue_407_defect_1_parked_single_antigravity_host_keeps_the_saved_scope_readable() {
         let temporary = tempdir().expect("tempdir");
         write_operational_setup(temporary.path(), &["antigravity"]);
@@ -17359,7 +17359,7 @@ mod tests {
     /// The record must still authenticate for update; the same record at `.codex/AGENTS.md`
     /// does, so only the guidance path differs.
     #[test]
-    #[ignore = "#407 결함 2 재현"]
+    #[ignore = "#407 defect 2 reproduction"]
     fn issue_407_defect_2_codex_override_guidance_of_09x_releases_authenticates() {
         let host = UserHost::Codex;
         let authenticates = |version: &str, files: &[(&str, &str)], guidance: &str| {

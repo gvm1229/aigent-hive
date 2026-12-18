@@ -1833,7 +1833,7 @@ mod tests {
     /// route (`apply_saved` -> `legacy::transition_progress` -> `migration::review` ->
     /// `inspect_saved_choice`) returns `SetupError::Verification` instead.
     #[test]
-    #[ignore = "#407 결함 7 재현"]
+    #[ignore = "#407 defect 7 reproduction"]
     fn issue_407_defect_7_damaged_derived_monitor_state_does_not_block_an_update() {
         assert!(matches!(
             hive_core::state_registry::classify(".hive/runtime/usage-monitor/config.json")
@@ -1860,7 +1860,7 @@ mod tests {
     // #407 결함 12 재현: an old parent's update with a draft left by the old
     // `.hive/config/user-setup-progress.yml` ends in needs-input (exit 2).
     #[test]
-    #[ignore = "#407 결함 12 재현"]
+    #[ignore = "#407 defect 12 reproduction"]
     fn issue_407_defect_12_legacy_parent_with_an_old_progress_file_finishes() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join(user_setup::USER_SETUP_RELATIVE);
@@ -1907,7 +1907,7 @@ mod tests {
     // #407 결함 12 재현: `preserve_draft` hands the saved v1 bytes to the strict parser, so a
     // `skills.mode: all` setup without `usage_guard.stop_remaining_percent` (0.8.0) fails.
     #[test]
-    #[ignore = "#407 결함 12 재현"]
+    #[ignore = "#407 defect 12 reproduction"]
     fn issue_407_defect_12_preserve_draft_accepts_an_installed_v1_setup() {
         let root = tempfile::tempdir().unwrap();
         let bytes = b"schema_version: 1\ninterface_language: ko\nwiki:\n  language: ko\nprofile:\n  contexts: [non-developer]\npersona:\n  id: balanced\nselected_hosts: [codex]\nskills:\n  mode: all\nusage_guard:\n  enabled: false\n";
