@@ -83,7 +83,9 @@ checkout's `.hive/runtime/orchestrator/`.
 - Workers run `verify` with their ticket before their first edit and before opening the PR, and
   stop without edits when it fails.
 - Free a slot (`release`) after merge (or a checked result), archived worker session, removed
-  worktree and deleted branch. Never relaunch a finished task; its late notices get no tool calls.
+  worktree and deleted branch. Read the worker's latest report before archiving it: a failed,
+  skipped or unverified item keeps it unarchived until that item passes or an open issue or PR
+  tracks it. Never relaunch a finished task; its late notices get no tool calls.
 - Refill a freed slot at once; after a merge the documentation worker comes first. At start and
   each loop pass, compare `status` with host sessions, `git worktree list` and PRs first.
 - Where project rules forbid `.hive/` (the Hive source repository), keep the same ledger as folders
