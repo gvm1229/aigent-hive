@@ -5105,7 +5105,7 @@ fn hive_exclusive_entry(host: UserHost, entry: &UserOwnershipEntry) -> bool {
     }
     match entry.ownership.as_str() {
         "shared-marker" => {
-            return entry.path == historical_guidance_path(host) && !entry.executable
+            return historical_guidance_path_allowed(host, &entry.path) && !entry.executable
         }
         "canonical-data-protected" => {
             return historical_canonical_user_path(&entry.path) && !entry.executable
@@ -5162,7 +5162,7 @@ fn location_owned_user_inventory(
     if recorded < (0, 9, 0)
         || recorded > running
         || request.installed_host_version_range.is_empty()
-        || portable(request.installed_guidance_path) != historical_guidance_path(host)
+        || !historical_guidance_path_allowed(host, &portable(request.installed_guidance_path))
         || request.installed_entries.is_empty()
         || request.source_release_digest
             != source_release_digest_from_entries(request.installed_entries)
@@ -5172,6 +5172,8 @@ fn location_owned_user_inventory(
             .all(|pair| pair[0].path < pair[1].path)
         || !request.installed_entries.iter().all(|entry| {
             hive_exclusive_entry(host, entry)
+                && (entry.ownership != "shared-marker"
+                    || entry.path == portable(request.installed_guidance_path))
                 && (!is_managed_ownership(&entry.ownership)
                     || current.contains(entry.path.as_str())
                     || retirable_hive_tree_entry(entry))
@@ -5773,7 +5775,7 @@ fn historical_09x_user_inventory(
         UserHost::Antigravity => ">=1.1.7 <1.2.0",
     };
     if request.installed_host_version_range != expected_range
-        || portable(request.installed_guidance_path) != historical_guidance_path(host)
+        || !historical_guidance_path_allowed(host, &portable(request.installed_guidance_path))
         || request.installed_entries.is_empty()
         || request.source_release_digest
             != source_release_digest_from_entries(request.installed_entries)
@@ -5826,7 +5828,7 @@ fn historical_09x_user_inventory(
                 }
             }
             "shared-marker" => {
-                if entry.path != historical_guidance_path(host) || entry.executable {
+                if entry.path != portable(request.installed_guidance_path) || entry.executable {
                     return None;
                 }
             }
@@ -5977,6 +5979,14 @@ fn historical_guidance_path(host: UserHost) -> String {
         UserHost::Antigravity => ".gemini/GEMINI.md",
     }
     .to_owned()
+}
+
+/// Whether a 0.9.0-0.16.1 release could have recorded `path` as its guidance file. Those
+/// releases' `guidance_path` wrote Codex guidance to `.codex/AGENTS.override.md` whenever that
+/// file was non-empty, and to `.codex/AGENTS.md` otherwise (#407 defect 2, OV170-206).
+fn historical_guidance_path_allowed(host: UserHost, path: &str) -> bool {
+    path == historical_guidance_path(host)
+        || (host == UserHost::Codex && path == ".codex/AGENTS.override.md")
 }
 
 fn historical_canonical_user_path(path: &str) -> bool {
@@ -17448,7 +17458,6 @@ mod tests {
     /// The record must still authenticate for update; the same record at `.codex/AGENTS.md`
     /// does, so only the guidance path differs.
     #[test]
-    #[ignore = "#407 defect 2 reproduction"]
     fn issue_407_defect_2_codex_override_guidance_of_09x_releases_authenticates() {
         let host = UserHost::Codex;
         let authenticates = |version: &str, files: &[(&str, &str)], guidance: &str| {
