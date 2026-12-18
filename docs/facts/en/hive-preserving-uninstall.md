@@ -9,7 +9,7 @@ summary: "Confirmed removal stops the owned monitor and preserves settings, know
 tags: [bootstrap, onboarding, preservation, uninstall]
 aliases: ["clean reinstall", "hive uninstall"]
 sources:
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:a4ff9d0d4d883553cd0771567533b9bcc05464e6b28d1334805da480f9676e92"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:12c8b219805824c02e2cbde0d773e2223194acddb1ecba2257e8abe22878e94a"
   - "repo:crates/hive-cli/src/user_setup.rs#sha256:df2746538fd47b1e2c970913c72900878b9325b04dbc509f1bef20802a6f128c"
   - "repo:docs/archive/plans/cli-uninstall-0.14.0.md#sha256:2aff21e4cbebc76df071534d81e4567bfb78b6d22787ce987a119419d48bddd1"
   - "repo:docs/archive/plans/foundations/user-onboarding-shared-index.md#sha256:2253508f42511c793d5e96739eb3316d149e8112736926e6c04199232cf7326a"

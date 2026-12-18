@@ -2300,12 +2300,24 @@ pub(crate) fn saved_projection_scope(
 
     let mut hosts = Vec::new();
     let mut rejected = Vec::new();
+    let pending = pending_host::pending(user_root);
     for selected in &operational.0.selected_hosts {
         let host = match selected {
             crate::user_setup::SelectedHost::Codex => UserHost::Codex,
             crate::user_setup::SelectedHost::Claude => UserHost::Claude,
             crate::user_setup::SelectedHost::Antigravity => UserHost::Antigravity,
         };
+        if pending
+            .iter()
+            .any(|(parked, _)| parked.as_str() == host.as_str())
+        {
+            // U1/U2 (#407 defect 1): an earlier update parked this host and may have set its
+            // older Hive copy aside, so its saved bytes cannot be checked here. It stays in
+            // scope as a waiting host, like `validate_around_pending_hosts`; the completion
+            // after the handoff restores or refreshes it with the install path's own checks.
+            hosts.push(host.as_str().to_owned());
+            continue;
+        }
         let manifest_relative = PathBuf::from(format!(".hive/install/{}.json", host.as_str()));
         let manifest = match read_installed_manifest(&root_cap, &manifest_relative, host) {
             Ok(Some(manifest)) => manifest,
@@ -17476,7 +17488,6 @@ mod tests {
     /// `refresher.authenticated_hosts(..)?`), so it must not fail before the handoff that puts
     /// the copy back (`pending_host::restore` in `__complete-user-update`).
     #[test]
-    #[ignore = "#407 defect 1 reproduction"]
     fn issue_407_defect_1_parked_single_antigravity_host_keeps_the_saved_scope_readable() {
         let temporary = tempdir().expect("tempdir");
         write_operational_setup(temporary.path(), &["antigravity"]);
@@ -17499,6 +17510,11 @@ mod tests {
             scope.is_ok(),
             "re-running `hive update` stops before the handoff: {:?}",
             scope.err()
+        );
+        assert_eq!(
+            scope.unwrap(),
+            ["antigravity"],
+            "the parked host stays in scope"
         );
     }
     // #407 결함 1 재현 끝
