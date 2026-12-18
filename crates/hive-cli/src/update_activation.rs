@@ -1300,7 +1300,7 @@ fn install_direct(
 fn validate_direct_installer(bytes: &[u8], target: &PackageVersion) -> Result<(), String> {
     let text =
         std::str::from_utf8(bytes).map_err(|_| "direct installer is not valid UTF-8".to_owned())?;
-    if text.lines().any(|line| line.contains("= \"__AIGENT_HIVE_")) {
+    if unresolved_release_marker(text) {
         return Err("direct installer contains unresolved release markers".to_owned());
     }
     let expected_product = if cfg!(windows) {
@@ -1317,6 +1317,30 @@ fn validate_direct_installer(bytes: &[u8], target: &PackageVersion) -> Result<()
         return Err("direct installer does not bind the exact requested release".to_owned());
     }
     Ok(())
+}
+
+/// A release marker `__AIGENT_HIVE_<NAME>__` the release renderer left in place, in any quoting
+/// (`'…'` in `install.sh`, `"…"` in `install.ps1`, bare in `install.cmd`). Only the optional
+/// signer identities may stay unset; the installers check those themselves (#407 defect 23).
+fn unresolved_release_marker(text: &str) -> bool {
+    const OPTIONAL: [&str; 2] = ["APPLE_TEAM_ID", "WINDOWS_CERTIFICATE_THUMBPRINT"];
+    const PREFIX: &str = "__AIGENT_HIVE_";
+    let mut rest = text;
+    while let Some(start) = rest.find(PREFIX) {
+        let after = &rest[start + PREFIX.len()..];
+        let name_len = after
+            .bytes()
+            .take_while(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || *byte == b'_')
+            .count();
+        let candidate = &after[..name_len];
+        if let Some(name) = candidate.strip_suffix("__") {
+            if !name.is_empty() && !OPTIONAL.contains(&name) {
+                return true;
+            }
+        }
+        rest = after;
+    }
+    false
 }
 
 fn accepted(language: Language, answer: &str) -> bool {
@@ -2526,10 +2550,33 @@ unknown_future_field: 1
         );
     }
 
-    // #407 결함 23 재현
+    #[test]
+    fn release_markers_are_found_in_any_quoting_but_optional_signers_may_stay() {
+        assert!(unresolved_release_marker("sha='__AIGENT_HIVE_SHA256_X__'"));
+        assert!(unresolved_release_marker(
+            "$Version = \"__AIGENT_HIVE_PRODUCT_VERSION__\""
+        ));
+        assert!(unresolved_release_marker(
+            "set \"V=__AIGENT_HIVE_PACKAGE_VERSION__\""
+        ));
+        assert!(!unresolved_release_marker(
+            "team='__AIGENT_HIVE_APPLE_TEAM_ID__'"
+        ));
+        assert!(!unresolved_release_marker(
+            "$T = \"__AIGENT_HIVE_WINDOWS_CERTIFICATE_THUMBPRINT__\""
+        ));
+        assert!(!unresolved_release_marker(
+            "  __AIGENT_HIVE_*) authorized_team_id= ;;"
+        ));
+        assert!(!unresolved_release_marker(
+            "if ($T -like \"__AIGENT_HIVE_*\") {"
+        ));
+        assert!(!unresolved_release_marker("sha='0123abcd'"));
+    }
+
+    // #407 결함 23
     #[cfg(not(windows))]
     #[test]
-    #[ignore = "#407 defect 23 repro: unresolved install.sh SHA-256 placeholder passes pre-validation"]
     fn issue_407_defect_23_unresolved_shell_sha_placeholder_is_rejected() {
         let product = env!("CARGO_PKG_VERSION");
         let target = parse_package_version(product).expect("test package");
