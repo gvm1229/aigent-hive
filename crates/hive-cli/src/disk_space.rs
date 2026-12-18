@@ -119,7 +119,7 @@ fn holds(mount_point: &Path, path: &Path) -> Option<usize> {
 pub(crate) fn measure(path: &Path) -> Result<Measured, String> {
     if let Some(fake) = fake() {
         return fake.map(|space| Measured {
-            path: path.to_path_buf(),
+            path: strip_verbatim(path),
             mount_point: PathBuf::from("test"),
             space,
         });
@@ -144,7 +144,7 @@ pub(crate) fn measure(path: &Path) -> Result<Measured, String> {
         ));
     }
     Ok(Measured {
-        path: path.to_path_buf(),
+        path: strip_verbatim(path),
         mount_point: disk.mount_point().to_path_buf(),
         space,
     })
@@ -156,7 +156,9 @@ pub(crate) fn report(paths: &[&Path]) -> Value {
         .iter()
         .map(|path| match measure(path) {
             Ok(measured) => measured.json(),
-            Err(reason) => json!({"path": path, "measured": false, "reason": reason}),
+            Err(reason) => {
+                json!({"path": strip_verbatim(path), "measured": false, "reason": reason})
+            }
         })
         .collect();
     json!({
@@ -173,7 +175,7 @@ pub(crate) fn automatic_check(paths: &[&Path]) -> Result<(), (&'static str, Stri
                 DISK_UNMEASURED_CODE,
                 format!(
                     "free space on the drive of {} could not be measured ({reason}), so new automatic work waits. Work you ask for directly still runs",
-                    path.display()
+                    strip_verbatim(path).display()
                 ),
             )
         })?;
@@ -317,6 +319,23 @@ mod tests {
         assert_eq!(drive["free_percent"], 25);
         assert_eq!(drive["meets_floor"], true);
         set_fake(None);
+    }
+
+    /// Windows: the user root may arrive as `\\?\C:\...`; reports show the plain path.
+    #[test]
+    fn reported_paths_drop_the_windows_verbatim_prefix() {
+        assert_eq!(
+            strip_verbatim(Path::new(r"\\?\C:\Users\me")),
+            PathBuf::from(r"C:\Users\me")
+        );
+        assert_eq!(
+            strip_verbatim(Path::new(r"\\?\UNC\server\share")),
+            PathBuf::from(r"\\?\UNC\server\share")
+        );
+        set_fake(Some(Ok(space(50, 100))));
+        let shown = report(&[Path::new(r"\\?\C:\Users\me")]);
+        set_fake(None);
+        assert_eq!(shown["drives"][0]["path"], r"C:\Users\me");
     }
 
     #[test]
