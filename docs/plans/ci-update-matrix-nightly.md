@@ -2,7 +2,7 @@
 
 > Plan version: 없음(제품 버전과 별개인 CI 기반 작업)
 > Scope: infrastructure
-> State: 2026-12-18 계획 저장, 구현 시작
+> State: 2026-12-18 구현 완료, PR #382 검토 대기
 
 - 진입: 0.11.0→0.16.1 갱신 실패가 사용자에게 도달(2026-12-15 보고). 옛 버전 갱신 행렬이 시험판 게시 뒤에만 돌아 출시 전 발견 실패. 유지관리자 요청(2026-12-18): 대표 옛 정식판(0.10.1·0.11.0·0.13.1·0.16.1) × 세 운영체제 행렬의 매일 밤 자동 실행
 - 집계 제외: `PLAN.md`의 `Active fragments`에 등록하지 않는 문서. 0.17.0 출시 기준 수(현재 170)와 완료율 변화 없음(`scripts/check-plan-state.py` 결과 동일)
@@ -47,6 +47,8 @@
    - 확인: 작업 파일 모양 시험 갱신, actionlint
 6. **N6 문서**(N5 뒤): [갱신 행렬 문서](../architecture/update-matrix.md) 6장에 밤 실행·main 제약·수동 시작 명령·문제 글
 7. **N7 실제 확인**(N6 뒤): `--start-nightly`로 수동 실행 한 번, 실행 번호를 PR에 기록, 판정 뒤 브랜치 삭제. `schedule` 실행 자체와 문제 글 생성은 main 반영 전 증명 불가(미증명으로 기록)
+   - 결과(2026-12-18): `--start-nightly --base build/update-matrix-nightly`, 후보 `0.17.0-test.23`, 실행 [50211982552](https://github.com/gvm1229/aigent-hive/actions/runs/50211982552) 12작업 전부 성공(02:46–02:55 UTC, 약 9분), 판정 성공, `update-matrix-nightly-0.17.0-test.23` 표시 묶음 생성, `verified_run()` 실제 조회에서 이 실행 번호 반환(test.22는 없음), 통과라서 `report` 작업 건너뜀
+   - 남은 일: 요청 브랜치 삭제. 이 cloud 세션의 GitHub 프록시가 브랜치 삭제 거부(HTTP 403), 조정자 몫
 
 ## 완료 조건
 
