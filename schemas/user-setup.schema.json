@@ -72,6 +72,9 @@
     "backup": {
       "$ref": "#/$defs/backup"
     },
+    "worker_limit": {
+      "$ref": "#/$defs/worker_limit"
+    },
     "usage_guard": {
       "type": "object"
     },
@@ -311,6 +314,26 @@
           "type": "string",
           "minLength": 2,
           "maxLength": 1000
+        }
+      }
+    },
+    "worker_limit": {
+      "description": "Writing workers an orchestrator runs at once (OV170-187). Absent means 3; usage protection's allowed slots still apply.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "enum": [
+            "default",
+            "custom",
+            "unlimited"
+          ],
+          "default": "default"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 99
         }
       }
     },
