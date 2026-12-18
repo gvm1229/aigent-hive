@@ -2468,9 +2468,8 @@ class Phase6CliContracts(unittest.TestCase):
 class Issue407InstallShRepro(unittest.TestCase):
     """Reproductions for #407 defects 22 and 24. Marked expectedFailure until fixed."""
 
-    # #407 결함 22 재현: install.sh의 mktemp 이름은 `.`으로 끝나는 접두사를 쓰는데
-    # CLEANUP_TARGETS는 `-` 접두사만 등록해 Hades가 macOS/Linux 잔여물을 찾지 못한다.
-    @unittest.expectedFailure
+    # #407 결함 22: install.sh의 mktemp 이름(`.`으로 끝나는 접두사)도 CLEANUP_TARGETS에 있어야
+    # Hades가 macOS/Linux 잔여물을 정리함.
     def test_issue_407_defect_22_install_sh_staging_names_have_cleanup_targets(self) -> None:
         registry = (ROOT / "crates/hive-core/src/state_registry.rs").read_text(encoding="utf-8")
         body = registry.split("pub const CLEANUP_TARGETS", 1)[1].split("];", 1)[0]
