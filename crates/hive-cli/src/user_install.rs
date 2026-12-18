@@ -17366,6 +17366,154 @@ mod tests {
             resource
         );
     }
+    // #407 결함 5 재현 시작
+    /// U6: a leftover host journal whose backup manifest is gone must be archived and the host
+    /// reconciled from scratch. Today `recover()` fails ("user backup manifest is missing"),
+    /// the journal stays, and every later update for this host stops at the same place.
+    #[test]
+    #[ignore = "#407 defect 5 reproduction"]
+    fn issue_407_defect_5_leftover_journal_without_backup_is_archived_and_reconciled() {
+        let temporary = tempdir().expect("tempdir");
+        let runner = StatefulHostRunner::new(temporary.path(), HostSabotage::None);
+        let arguments = args(temporary.path(), UserHost::Codex, UserMode::Apply);
+        let installed = execute(UserOperation::Install, &arguments, &runner).expect("install");
+        let backup = installed.data.as_ref().unwrap()["backup"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let journal = temporary
+            .path()
+            .join(transaction_journal_relative(UserHost::Codex));
+        fs::create_dir_all(journal.parent().unwrap()).unwrap();
+        fs::write(
+            &journal,
+            json_line(&UserTransactionJournal {
+                schema_version: 1,
+                host: UserHost::Codex,
+                plan_digest: sha256_digest(b"crashed run"),
+                backup: format!("{backup}-lost"),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        // Same order as `apply_configured_host`: recover the open transaction, then update.
+        let recovery = args(temporary.path(), UserHost::Codex, UserMode::Recover);
+        let recovered = execute(UserOperation::Install, &recovery, &runner);
+        let updated = execute(UserOperation::Update, &arguments, &runner);
+        assert!(
+            recovered.is_ok() && updated.is_ok(),
+            "leftover journal blocked the host: recover={:?} update={:?}",
+            recovered.err().map(|error| error.message().to_owned()),
+            updated.err().map(|error| error.message().to_owned())
+        );
+        assert!(!journal.exists(), "leftover journal must be archived");
+    }
+    // #407 결함 5 재현 끝
+    // #407 결함 1 재현 시작
+    /// U1/U2: an update parked the only selected host (Antigravity app open or `agy` removed)
+    /// and set its older Hive copy aside, while its ownership record still names that copy.
+    /// Re-running `hive update` reads this saved scope first (`update_activation.rs`
+    /// `refresher.authenticated_hosts(..)?`), so it must not fail before the handoff that puts
+    /// the copy back (`pending_host::restore` in `__complete-user-update`).
+    #[test]
+    #[ignore = "#407 defect 1 reproduction"]
+    fn issue_407_defect_1_parked_single_antigravity_host_keeps_the_saved_scope_readable() {
+        let temporary = tempdir().expect("tempdir");
+        write_operational_setup(temporary.path(), &["antigravity"]);
+        seed_historical_09x_user_install(temporary.path(), "0.16.1", UserHost::Antigravity);
+        assert_eq!(
+            authenticated_saved_projection_hosts(temporary.path()).expect("before park"),
+            ["antigravity"]
+        );
+        let user_root = temporary.path().canonicalize().expect("canonical root");
+        let set_aside = pending_host::park(
+            &user_root,
+            crate::user_setup::SelectedHost::Antigravity,
+            "agy executable is unavailable",
+            "reinstall antigravity, then run hive update",
+        )
+        .expect("park");
+        assert!(set_aside, "the older Hive copy is set aside");
+        let scope = authenticated_saved_projection_hosts(temporary.path());
+        assert!(
+            scope.is_ok(),
+            "re-running `hive update` stops before the handoff: {:?}",
+            scope.err()
+        );
+    }
+    // #407 결함 1 재현 끝
+    // #407 결함 2 재현 시작
+    /// A 0.9.0-0.16.1 Codex install wrote its guidance block to a non-empty
+    /// `.codex/AGENTS.override.md` (`guidance_path` of those releases) and recorded that path.
+    /// The record must still authenticate for update; the same record at `.codex/AGENTS.md`
+    /// does, so only the guidance path differs.
+    #[test]
+    #[ignore = "#407 defect 2 reproduction"]
+    fn issue_407_defect_2_codex_override_guidance_of_09x_releases_authenticates() {
+        let host = UserHost::Codex;
+        let authenticates = |version: &str, files: &[(&str, &str)], guidance: &str| {
+            let mut entries = files
+                .iter()
+                .filter(|(relative, _)| published_install_contains(host, relative))
+                .map(|(relative, digest)| {
+                    let executable = relative.starts_with("bin/");
+                    UserOwnershipEntry {
+                        path: format!(".hive/marketplaces/codex/plugins/aigent-hive/{relative}"),
+                        digest: (*digest).to_owned(),
+                        executable,
+                        unix_mode: installed_unix_mode(executable),
+                        ownership: "immutable-plugin-package".to_owned(),
+                    }
+                })
+                .collect::<Vec<_>>();
+            entries.push(UserOwnershipEntry {
+                path: ".hive/marketplaces/codex/.agents/plugins/marketplace.json".to_owned(),
+                digest: USER_070_CODEX_MARKETPLACE_DIGEST.to_owned(),
+                executable: false,
+                unix_mode: installed_unix_mode(false),
+                ownership: "host-adapter-metadata".to_owned(),
+            });
+            entries.push(UserOwnershipEntry {
+                path: guidance.to_owned(),
+                digest: sha256_digest(b"historical guidance"),
+                executable: false,
+                unix_mode: installed_unix_mode(false),
+                ownership: "shared-marker".to_owned(),
+            });
+            entries.sort_by(|left, right| left.path.cmp(&right.path));
+            let source_release_digest = source_release_digest_from_entries(&entries);
+            authenticated_user_inventory(
+                host,
+                &InventoryAuthentication {
+                    product_version: version,
+                    installed_host_version_range: ">=0.145.0 <1.0.0",
+                    source_release_digest: &source_release_digest,
+                    installed_entries: &entries,
+                    installed_guidance_path: Path::new(guidance),
+                    current_guidance_path: Path::new(guidance),
+                    current_source_release_digest: "sha256:0",
+                    current_entries: &[],
+                    authenticated_prior: None,
+                },
+            )
+            .is_some()
+        };
+        let mut refused = Vec::new();
+        for &(version, files) in HISTORICAL_USER_PLUGIN_RELEASES {
+            assert!(
+                authenticates(version, files, ".codex/AGENTS.md"),
+                "control {version}"
+            );
+            if !authenticates(version, files, ".codex/AGENTS.override.md") {
+                refused.push(version);
+            }
+        }
+        assert!(
+            refused.is_empty(),
+            "AGENTS.override.md records are refused for {refused:?}"
+        );
+    }
+    // #407 결함 2 재현 끝
 }
 
 #[cfg(test)]

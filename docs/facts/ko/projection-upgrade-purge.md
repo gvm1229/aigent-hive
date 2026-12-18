@@ -9,8 +9,8 @@ summary: "Hive는 이전 Hive projection을 인증한 뒤 retired Skill과 직�
 tags: [consumer-harness, preservation, skills, upgrade]
 aliases: ["PUG93"]
 sources:
-  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:88675ebef8dfd1f6d6cb26f0875aceb842b5cd3c33c45a6eea6cf1ace6d3ee05"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:fc2e775cb47ab4905b96e8ecf69053e921148faa42817ede4611a896b21d6dd5"
+  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:f28c6086b9beeb00d4bc41598796b0711b16dff8813d431771b99cba9c3a2895"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:3a71cccafff031d4052967e91445658ccce112ae4907787b1ea5c8f2eb54d4d0"
   - "repo:crates/hive-cli/src/user_setup.rs#sha256:b62719b659baa740fa9d10a80ddc17a3b5f7227e52a6b7827991b84eb20f9e73"
   - "repo:crates/hive-update/src/merge.rs#sha256:f9c983dc6fb71aa50994332395faaa55058d8e95add818221bed9c8073510558"
   - "repo:harness/skills/project-refresh/SKILL.md#sha256:e0ba936b3097f564589fdc0b8d587ee83dbbca831115d94d2676dcb0037788a1"

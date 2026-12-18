@@ -2420,4 +2420,129 @@ mod tests {
             "no file may appear"
         );
     }
+
+    // #407 결함 10 재현: a CRLF checkout of an unchanged Hive file is still the file the old
+    // base recorded (LF digest), so the rebuild takes the fresh bytes and removes retired files.
+    #[test]
+    #[ignore = "#407 defect 10 reproduction"]
+    fn issue_407_defect_10_merge_fresh_treats_a_crlf_checkout_as_unchanged() {
+        let temporary = tempfile::tempdir().unwrap();
+        let target = temporary.path().join("project");
+        let stage = temporary.path().join("stage");
+        let kept = ".agents/directives/01-behavior.md";
+        let retired = ".agents/directives/99-retired.md";
+        let old_kept = b"old rule\nsecond line\n";
+        let old_retired = b"retired rule\n";
+        let fresh = b"fresh rule\n";
+        std::fs::create_dir_all(target.join(".hive/config")).unwrap();
+        std::fs::create_dir_all(target.join(".agents/directives")).unwrap();
+        std::fs::create_dir_all(stage.join(".agents/directives")).unwrap();
+        std::fs::write(
+            target.join(BASE_PATH),
+            serde_json::to_vec(&json!({"files": [
+                {"path": kept, "content_digest": sha256_digest(old_kept)},
+                {"path": retired, "content_digest": sha256_digest(old_retired)},
+            ]}))
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::write(target.join(kept), b"old rule\r\nsecond line\r\n").unwrap();
+        std::fs::write(target.join(retired), b"retired rule\r\n").unwrap();
+        std::fs::write(stage.join(kept), fresh).unwrap();
+        merge_fresh(&target, &stage).unwrap();
+        assert_eq!(
+            std::fs::read(target.join(kept)).unwrap(),
+            fresh,
+            "an unchanged CRLF Hive file was kept as a user edit"
+        );
+        assert!(
+            !target.join(retired).exists(),
+            "an unchanged CRLF retired Hive file was not removed"
+        );
+    }
+    // #407 결함 10 재현 끝
+
+    // #407 결함 11 재현: when the first-run conversion keeps the current bytes of a file with an
+    // overlapping edit, the override ledger it writes must record those bytes, not the merge.
+    #[test]
+    #[ignore = "#407 defect 11 reproduction"]
+    fn issue_407_defect_11_kept_user_bytes_are_the_recorded_override() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path();
+        let path = ".agents/directives/01-behavior.md";
+        let base = b"a\nb\nc\nd\ne\nf\ng\n";
+        let incoming = b"a\nB\nc\nd\ne\nf\nG\n";
+        let local = b"a\nX\nc\nd\ne\nf\ng\n";
+        std::fs::create_dir_all(root.join(".agents/directives")).unwrap();
+        std::fs::write(root.join(path), local).unwrap();
+        let merged =
+            hive_update::three_way_merge(Path::new(path), Some(base), Some(local), Some(incoming))
+                .unwrap();
+        assert!(merged.omitted_incoming_hunks > 0, "precondition: overlap");
+        let merged_bytes = merged.bytes.clone().unwrap();
+        assert_ne!(merged_bytes, local, "precondition: a disjoint hunk merged");
+        let overrides = super::super::render_override_ledger(
+            "0.17.0",
+            vec![super::super::OverrideFile {
+                path: path.to_owned(),
+                base_digest: sha256_digest(incoming),
+                local_digest: sha256_digest(&merged_bytes),
+                omitted_incoming_hunks: 0,
+            }],
+        )
+        .unwrap();
+        let mut plan = super::super::UpgradePlan {
+            source_version: "0.16.1".to_owned(),
+            source_snapshot_digest: None,
+            target_version: "0.17.0".to_owned(),
+            migration_id: "test".to_owned(),
+            normalized_fields: Vec::new(),
+            skill_merges: Vec::new(),
+            reports: vec![super::super::PathReport {
+                path: path.to_owned(),
+                base_digest: Some(sha256_digest(base)),
+                local_digest: Some(sha256_digest(local)),
+                incoming_digest: Some(sha256_digest(incoming)),
+                final_digest: Some(sha256_digest(&merged_bytes)),
+                disposition: merged.disposition,
+                omitted_incoming_hunks: merged.omitted_incoming_hunks,
+                local_priority: merged.local_priority,
+            }],
+            change_reasons: Vec::new(),
+            final_files: std::collections::BTreeMap::from([
+                (path.to_owned(), Some(merged_bytes.clone())),
+                (OVERRIDES_PATH.to_owned(), Some(overrides)),
+            ]),
+            expected_before: std::collections::BTreeMap::new(),
+            changed_paths: vec![path.to_owned(), OVERRIDES_PATH.to_owned()],
+            plan_digest: sha256_digest(b"test-plan"),
+        };
+        let dir = open_target_capability(root).unwrap();
+        keep_user_bytes(&dir, &mut plan).unwrap();
+        assert!(
+            !plan.final_files.contains_key(path),
+            "current bytes are kept"
+        );
+        let ledger = plan
+            .final_files
+            .get(OVERRIDES_PATH)
+            .cloned()
+            .flatten()
+            .expect("override ledger still written");
+        let ledger: Value = serde_json::from_slice(&ledger).unwrap();
+        let recorded = ledger["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|file| file["path"] == path)
+            .and_then(|file| file["local_digest"].as_str())
+            .map(str::to_owned);
+        assert_eq!(
+            recorded,
+            Some(sha256_digest(local)),
+            "the override ledger records the merge ({}) while the disk keeps the current bytes",
+            sha256_digest(&merged_bytes)
+        );
+    }
+    // #407 결함 11 재현 끝
 }
