@@ -73,4 +73,6 @@
 - `python scripts/test-lanes.py --lane documentation </dev/null`
 - `python scripts/check-agent-directives.py`, `check-human-documentation-style.py --all`, `check-markdown-links.py`, `check-plan-state.py`
 - Rust 변경 없음: clippy 생략
-- Windows 시간 측정: `local-task` 이슈로 유지관리자 PC에 넘김
+- Windows 시간 측정([#381](https://github.com/gvm1229/aigent-hive/issues/381), 2026-12-18, 유지관리자 PC Windows 11 Pro, Python 3.12.0, `develop` `9c25e4cb`, 각 1회): `dev-check.py quick` 17.2초(목표 1–3분 안, 종료 0), 문체 검사 `--all` 7.1초(이전 기록 2분 44초), `--changed` 1.0초
+  - quick 단계: fmt 6.4초, Markdown 링크 8.8초, 나머지 1초 미만. Linux cloud 4.9초보다 약 3.5배 느리고 차이는 주로 fmt와 링크 검사
+  - 한계: 1회 측정, cold cache 미측정, 변경 파일 0개 트리라 문체 단계 대상 없음, `--all` 시간이 크게 줄어든 원인 미조사
