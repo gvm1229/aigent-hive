@@ -9,7 +9,7 @@ summary: "Decode the exact native version as UTF-8 and restore the caller encodi
 tags: [encoding, installation, windows]
 aliases: []
 sources:
-  - "repo:scripts/install.ps1#sha256:10f57d651118b153357ba0a20903f5551c1b12b0e52d038e02dd8119136c76d3"
+  - "repo:scripts/install.ps1#sha256:1495555237c83dfd0b6e38ccd5b71f9349bdee362fbc24c25621af67e085d10e"
   - "repo:tests/results/runs/20261029T223136-9775bcc685b1.md#sha256:0026fabac51fcd69914724f52efcbe3dc2b84aa9370f5f0ca8c389b657914806"
   - "repo:tests/results/runs/20261029T223512-967275e97cca.md#sha256:edb5ca20375ade65d829c7df22a353456f0d4e7f1c5b517ef848ba42597d93a4"
 links: [windows-direct-replacement, windows-powershell-module-isolation]
