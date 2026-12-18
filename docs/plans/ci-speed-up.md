@@ -5,6 +5,7 @@
 - 제외: `scripts/dev-check.py`·`scripts/check-human-documentation-style.py`·`scripts/test-artifacts.py`·`scripts/test-lanes.py`(묶음 A), `.github/workflows/update-matrix.yml`(묶음 C), 출시 작업 파일
 - 승인: 작업 브랜치 `build/ci-speed-up` push, `develop` 대상 PR 생성. 병합은 조정 세션 담당
 - 완료 조건: PR CI 초록, 이전·이후 전체 시간과 작업별 시간 기록, 필수 검사 이름 유지
+- 운영 안내: [CI 구성과 속도](../guides/ci-pipeline.md)
 
 ## 측정 근거
 
