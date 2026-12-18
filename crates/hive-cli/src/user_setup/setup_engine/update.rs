@@ -1031,6 +1031,48 @@ mod tests {
         assert!(!saved.contains("backup:"), "{saved}");
     }
 
+    /// OV170-187: an update never asks the worker limit, answered or not; a saved answer stays
+    /// and a setup without one keeps its bytes (3 workers).
+    #[test]
+    fn an_update_never_asks_the_worker_limit() {
+        let mut answered = existing();
+        answered.backup = user_setup::BackupPreferences::default_answer();
+        answered.usage_guard.mode = Some(hive_core::usage_guard::auto::GuardMode::HardCap);
+        let mut custom = answered.clone();
+        custom.worker_limit = user_setup::WorkerLimitPreferences {
+            mode: Some(user_setup::WorkerLimitMode::Custom),
+            count: Some(5),
+        };
+        for (saved, expected) in [(answered, None), (custom, Some(5))] {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join(user_setup::USER_SETUP_RELATIVE);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let bytes = user_setup::canonical_config(&saved).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            for mode in [InteractionMode::NonInteractive, InteractionMode::Terminal] {
+                let mut terminal = Terminal {
+                    reader: Cursor::new(b"3\n7\n".to_vec()),
+                    writer: Vec::new(),
+                    language: InterfaceLanguage::En,
+                };
+                let _ = complete(root.path(), mode, &mut terminal);
+                assert_eq!(terminal.reader.position(), 0);
+                let screen = String::from_utf8(terminal.writer).unwrap();
+                assert!(!screen.contains("How many workers"), "{screen}");
+            }
+            let reread =
+                user_setup::parse_and_validate_installed_config(&std::fs::read(&path).unwrap())
+                    .unwrap();
+            assert_eq!(reread.worker_limit.count, expected);
+            if expected.is_none() {
+                assert_eq!(reread.worker_limit.limit(), Some(3));
+                assert!(!String::from_utf8(std::fs::read(&path).unwrap())
+                    .unwrap()
+                    .contains("worker_limit"));
+            }
+        }
+    }
+
     fn mode_update(
         saved: &UserSetupConfig,
         mode: InteractionMode,

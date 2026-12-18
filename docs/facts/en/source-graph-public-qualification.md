@@ -9,7 +9,7 @@ summary: "The 0.10.0 source graph combines source Wiki FTS with grounded Markdow
 tags: [graph, knowledge, qualification, v0-10]
 aliases: ["source graph acceptance", "source relationship qualification"]
 sources:
-  - "repo:.github/workflows/release.yml#sha256:acb99c819b60e353f5f2a11520f23fb66ff3c78bf08c6812b2f33fa04b630674"
+  - "repo:.github/workflows/release.yml#sha256:8930b0661f1011b56e930b48ae199a1e63f98b0592a14c2eafc1e17f49cbadac"
   - "repo:crates/hive-cli/src/knowledge.rs#sha256:da4b1cc567829c8f222e351c184aecc0ae8c7478b66fc3063c683aa989ecb304"
   - "repo:crates/hive-wiki/src/source.rs#sha256:2f145123287ca3b82e025b9cfa2f95769aa64c49198bd9544e6047f6de491a36"
   - "repo:scripts/qualify-source-graph.py#sha256:62e74cb2994404d7607f33a38da73b1973592609fc1b6af3686a7920c2086710"

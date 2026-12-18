@@ -405,6 +405,71 @@ class ArtifactTests(unittest.TestCase):
             self.assertIn("skipped=1", text)
             self.assertNotIn(str(self.root), text)
 
+    def finished(self, code, command=("synthetic",), lanes=None, status=None):
+        run = a.Run("fixture", list(command), root=self.root)
+        if lanes is not None:
+            run.data["lanes"] = lanes
+        report = run.finish(code, status=status)
+        return run, report
+
+    def test_pass_after_failure_on_the_same_source_is_recorded_as_flaky(self):
+        _, failed = self.finished(1)
+        run, report = self.finished(0)
+        self.assertEqual("passed", run.data["status"])
+        self.assertEqual(0, run.data["exit_code"])
+        flaky = run.data["flaky"]
+        self.assertEqual("failed-then-passed-on-rerun", flaky["kind"])
+        self.assertEqual([failed], [item["report"] for item in flaky["earlier_failures"]])
+        text = (self.root / report).read_text(encoding="utf-8")
+        self.assertIn('"flaky"', text)
+        self.assertIn("## 불안정 시험", text)
+
+    def test_no_flaky_record_without_a_matching_earlier_failure(self):
+        self.finished(130, status="cancelled")  # cancelled is not a failure
+        self.finished(1, command=("other",))  # another command
+        run, report = self.finished(0)
+        self.assertNotIn("flaky", run.data)
+        self.assertNotIn("## 불안정 시험", (self.root / report).read_text(encoding="utf-8"))
+        self.finished(1)
+        (self.root / "hive-source.json").write_text('{"changed": true}', encoding="utf-8")
+        run, _ = self.finished(0)
+        self.assertNotIn("flaky", run.data, "a different source is a fix, not a flaky pass")
+        failed_again, _ = self.finished(1)
+        self.assertNotIn("flaky", failed_again.data, "a failure is never marked flaky")
+
+    def test_lane_that_failed_in_another_command_and_passed_now_is_flaky(self):
+        self.finished(1, command=("lanes", "--all"),
+                      lanes=[{"name": "security", "status": "passed"}, {"name": "documentation", "status": "failed"}])
+        run, _ = self.finished(0, command=("lanes", "--lane", "documentation"),
+                               lanes=[{"name": "documentation", "status": "passed"}])
+        self.assertEqual(["documentation"], run.data["flaky"]["lanes"])
+        other, _ = self.finished(0, command=("lanes", "--lane", "security"),
+                                 lanes=[{"name": "security", "status": "passed"}])
+        self.assertNotIn("flaky", other.data)
+
+    def test_flaky_check_errors_are_recorded_without_changing_the_result(self):
+        run = a.Run("fixture", ["synthetic"], root=self.root)
+        with patch.object(a.Run, "earlier_reports", side_effect=OSError("unreadable history")):
+            run.finish(0)
+        self.assertEqual("passed", run.data["status"])
+        self.assertIn("unreadable history", run.data["flaky_check_error"])
+        self.assertNotIn("flaky", run.data)
+
+    def test_result_index_marks_flaky_passes_and_ci_attempt_is_recorded(self):
+        with patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "GITHUB_RUN_ATTEMPT": "2"}):
+            failed = a.Run("fixture", ["synthetic"], root=self.root, keep_evidence=True)
+            failed.finish(1)
+            passed = a.Run("fixture", ["synthetic"], root=self.root, keep_evidence=True)
+            passed.finish(0)
+        self.assertEqual(2, passed.data["ci_run_attempt"])
+        self.assertTrue(passed.data["flaky"])
+        a.result_index(self.root)
+        index = (self.root / "tests/results/INDEX.md").read_text(encoding="utf-8")
+        self.assertIn("[passed (flaky)]", index)
+        self.assertIn("[failed]", index)
+        with patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "GITHUB_RUN_ATTEMPT": "1"}):
+            self.assertNotIn("ci_run_attempt", a.Run("fixture", ["first"], root=self.root).data)
+
     def test_inventory_refusal_preserves_result_without_cleanup_authority(self):
         run = a.Run("fixture", ["synthetic"], root=self.root, paths=["tests/work/old"], keep_evidence=True)
         for reason in ("linked descendant refused", "special file refused"):

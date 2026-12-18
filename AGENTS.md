@@ -29,7 +29,7 @@ local harness. Agent directives are English; human documentation is concise Kore
 - Use [PLAN](docs/plans/PLAN.md)'s active version and next numbered public test for product work,
   unless the current user names another.
   Never invent a later destination. Continuation/stop: `01`.
-- Verify completion with fresh evidence.
+- Verify completion with fresh evidence. Before each push run `python scripts/dev-check.py quick`.
   Use a task branch from develop; other branches need explicit authority.
   Before branch creation/rename run `python scripts/branch-policy.py check <name>`.
   Only main, develop or approved work-class prefixes; never agent-name prefixes (codex/).
@@ -38,8 +38,8 @@ local harness. Agent directives are English; human documentation is concise Kore
 
 First source action: [installed usage guard](.agents/directives/07-installed-usage-guard.md) (before edits, delegation or automatic dispatch).
 Then read only matching rows. Linked references are conditional, not recursive.
-Reuse unchanged material within a phase; after compaction, re-read needed rules (unchanged files
-are not instructions still in context). Bare directive filenames refer to `.agents/directives/`; other unlinked paths are repo-relative.
+Reuse unchanged material within a phase; after compaction, re-read needed rules.
+Bare directive filenames refer to `.agents/directives/`; other unlinked paths are repo-relative.
 
 | When | Owner |
 | --- | --- |
