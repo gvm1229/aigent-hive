@@ -25,11 +25,13 @@
   uniquely numbered public test version from the qualified `develop` commit. A local build, candidate
   artifact, CI result, or prior stable install never replaces that test. Stable publication cannot
   create missing qualification evidence or be described as testing.
-- Order is real-client local test, then publication; never the reverse (OV170-068). Before any
-  numbered test, run `scripts/qualify-real-host-clients.py` on a real PC with the real host CLIs
-  for the exact candidate and commit `docs/releases/local-client/<package-version>.json`. The gate
-  refuses a missing, failed or digest-mismatched receipt. A host may end `unverified` only with a
-  reason that the release notes repeat; fake-host CI never replaces this receipt.
+- Order is real-client test, then publication (OV170-068). `Release candidate` job
+  `windows-candidate-check` runs `scripts/qualify-real-host-clients.py` on the run's Windows npm
+  package in a throwaway root with real host CLIs, no sign-in; publication needs its receipt
+  bound to run, commit and artifact digests. Older runs: committed
+  `docs/releases/local-client/<package-version>.json`. A host may end `unverified` only with a
+  reason the release notes repeat; fake-host CI never replaces this receipt. Maintainer-PC-only
+  work is a `local-task` GitHub issue, never a pre-publication wait (2026-12-18).
 - Install the exact public test artifact on every required acceptance host and run the active
   plan's clean-install, upgrade, rollback, recovery, fresh-session, data-preservation, and
   performance checks. Bind the evidence to the test version, source commit, artifact digest,

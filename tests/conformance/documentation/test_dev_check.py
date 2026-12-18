@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import os
 import subprocess
@@ -256,6 +257,153 @@ class DevCheckTest(unittest.TestCase):
             MODULE.run_python((), keep_evidence=True)
         self.assertEqual(commands[0][-2:], ["--all", "--keep-evidence"])
         self.assertEqual(keep_flags, [True])
+
+
+class QuickModeTest(unittest.TestCase):
+    """`dev-check.py quick`: fast pre-push checks that stop at the first failure."""
+
+    def test_quick_runs_every_step_in_order_and_stops_at_the_first_failure(self) -> None:
+        calls: list[str] = []
+
+        def passing(name: str):
+            return lambda: calls.append(name)
+
+        def failing() -> None:
+            calls.append("broken")
+            raise MODULE.DevCheckError("exit code 1")
+
+        steps = [("first", passing("first")), ("broken", failing), ("never", passing("never"))]
+        with (
+            mock.patch.object(MODULE, "quick_steps", return_value=steps) as quick_steps,
+            mock.patch.object(MODULE.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")),
+        ):
+            self.assertEqual(MODULE.main(["quick"]), 2)
+        quick_steps.assert_called_once_with("origin/develop")
+        self.assertEqual(calls, ["first", "broken"])
+
+    def test_quick_step_inventory_and_base_argument(self) -> None:
+        names = [name for name, _ in MODULE.quick_steps("origin/develop")]
+        self.assertEqual(names, [
+            "cargo fmt --all --check",
+            "plan state",
+            "Markdown links",
+            "state registry",
+            "built-in Skill digests",
+            "docs/facts source pins",
+            "human documentation style (changed files)",
+        ])
+        with (
+            mock.patch.object(MODULE, "quick_steps", return_value=[]) as quick_steps,
+            mock.patch.object(MODULE.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")),
+        ):
+            self.assertEqual(MODULE.main(["quick", "--base", "develop"]), 0)
+            quick_steps.assert_called_once_with("develop")
+            for arguments in (["quick", "--all"], ["quick", "--base"], ["quick", "--base", "a", "b"],
+                              ["--keep-evidence", "quick"]):
+                self.assertEqual(MODULE.main(arguments), 2, arguments)
+
+    def test_style_step_checks_changed_files_against_the_base(self) -> None:
+        steps = dict(MODULE.quick_steps("feature/base"))
+        completed = subprocess.CompletedProcess([], 0, '{"reviewed_count": 0}', "")
+        with mock.patch.object(MODULE.subprocess, "run", return_value=completed) as run:
+            steps["human documentation style (changed files)"]()
+        command = run.call_args.args[0]
+        self.assertTrue(command[1].endswith("check-human-documentation-style.py"))
+        self.assertEqual(command[2:5], ["--changed", "--base", "feature/base"])
+        self.assertNotIn("--all", command)
+
+    def test_real_skill_ledger_parses_every_built_in_entry(self) -> None:
+        text = (ROOT / MODULE.SKILL_LEDGER).read_text(encoding="utf-8")
+        entries = MODULE.skill_ledger_entries(text)
+        self.assertEqual(len(entries), text.count("content_digest: sha256:"))
+        self.assertGreaterEqual(len(entries), 20)
+        for name, _digest in entries:
+            self.assertTrue((ROOT / f"harness/skills/{name}/SKILL.md").is_file(), name)
+
+
+class QuickDigestChecksTest(unittest.TestCase):
+    """Skill digests and docs/facts pins are compared with committed HEAD bytes."""
+
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+
+    def write(self, relative: str, payload: bytes) -> None:
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(payload)
+
+    def commit(self) -> None:
+        subprocess.run(["git", "add", "-A"], cwd=self.root, check=True)
+        subprocess.run(
+            ["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+             "-c", "core.autocrlf=false", "commit", "-qm", "fixture"],
+            cwd=self.root, check=True,
+        )
+
+    def ledger(self, **digests: str) -> bytes:
+        lines = ["schema_version: 1", "skills:"]
+        for name, digest in digests.items():
+            lines += [f"{{% if '{name}' in selected_project_skills -%}}", f"- name: {name}",
+                      "  source_type: built-in", f"  content_digest: sha256:{digest}", "{% endif -%}"]
+        return ("\n".join(lines) + "\n").encode("utf-8")
+
+    def test_skill_digest_mismatch_and_missing_source_are_reported(self) -> None:
+        body = b"---\nname: alpha\n---\n# Alpha\n"
+        self.write("harness/skills/alpha/SKILL.md", body)
+        good = hashlib.sha256(body).hexdigest()
+        self.write(MODULE.SKILL_LEDGER, self.ledger(alpha=good))
+        self.commit()
+        self.assertEqual(MODULE.check_skill_digests(root=self.root), [])
+
+        self.write("harness/skills/alpha/SKILL.md", body + b"changed\n")
+        self.commit()
+        failures = MODULE.check_skill_digests(root=self.root)
+        self.assertEqual(len(failures), 1)
+        self.assertIn(f"alpha: ledger sha256:{good}", failures[0])
+
+        self.write(MODULE.SKILL_LEDGER, self.ledger(alpha=good, beta="0" * 64))
+        self.commit()
+        self.assertTrue(any("harness/skills/beta/SKILL.md: missing" in item
+                            for item in MODULE.check_skill_digests(root=self.root)))
+
+    def test_uncommitted_skill_bytes_do_not_change_the_result(self) -> None:
+        body = b"# Alpha\n"
+        self.write("harness/skills/alpha/SKILL.md", body)
+        self.write(MODULE.SKILL_LEDGER, self.ledger(alpha=hashlib.sha256(body).hexdigest()))
+        self.commit()
+        self.write("harness/skills/alpha/SKILL.md", body.replace(b"\n", b"\r\n"))
+        self.assertEqual(MODULE.check_skill_digests(root=self.root), [])
+
+    def fact(self, *sources: str) -> bytes:
+        listed = "".join(f"- {source}\n" for source in sources)
+        return f"---\ntopic_slug: x\nsources:\n{listed}---\n\n# X\n".encode("utf-8")
+
+    def test_fact_pins_follow_head_blobs(self) -> None:
+        source = b"print('v1')\n"
+        script = b"Write-Host one\n"
+        self.write("scripts/tool.py", source)
+        self.write("scripts/tool.ps1", script)
+        pins = (f"repo:scripts/tool.py#sha256:{hashlib.sha256(source).hexdigest()}",
+                f"repo:scripts/tool.ps1#sha256:{hashlib.sha256(script).hexdigest()}")
+        self.write("docs/facts/en/x.md", self.fact(*pins))
+        self.write("docs/facts/ko/x.md", self.fact(*pins))
+        self.write("docs/facts/README.md", b"repo:scripts/none.py#sha256:" + b"0" * 64 + b"\n")
+        self.commit()
+        self.assertEqual(MODULE.check_fact_pins(root=self.root), [])
+
+        self.write("scripts/tool.py", b"print('v2')\n")
+        self.assertEqual(MODULE.check_fact_pins(root=self.root), [], "uncommitted bytes are not pushed")
+        self.commit()
+        failures = MODULE.check_fact_pins(root=self.root)
+        self.assertEqual(len(failures), 2)
+        self.assertTrue(all("stale pin for scripts/tool.py" in item for item in failures))
+
+        subprocess.run(["git", "rm", "-q", "scripts/tool.py"], cwd=self.root, check=True)
+        self.commit()
+        self.assertTrue(all("missing from HEAD" in item for item in MODULE.check_fact_pins(root=self.root)))
 
 
 if __name__ == "__main__":

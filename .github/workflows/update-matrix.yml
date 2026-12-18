@@ -4,6 +4,13 @@ name: Update matrix
 # in a disposable user root with a registered project. How to run and read results:
 # docs/architecture/update-matrix.md.
 on:
+  # Nightly: the `nightly` tier (representative old stables x three OS) against the numbered test
+  # that holds the npm `test` tag, resolved in the plan job. A version that already has a nightly
+  # verdict, or a `test` tag that is not a numbered test, skips quietly. GitHub fires `schedule`
+  # only from the default branch (main), and main changes only at stable releases, so this takes
+  # effect after the next stable. Until then: python scripts/update-matrix/request.py --start-nightly
+  schedule:
+    - cron: "17 18 * * *"
   # GitHub dispatches only workflows on the default branch. Until this file is on main, a run
   # starts by pushing a test/update-matrix-run/** branch with .github/update-matrix-request.json;
   # scripts/update-matrix/request.py applies the dispatch rules to that file. Delete the branch
@@ -59,7 +66,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: update-matrix-${{ github.event_name == 'push' && github.ref || format('{0}-{1}-{2}', inputs.package_version, inputs.scope, inputs.registry) }}
+  group: update-matrix-${{ github.event_name == 'push' && github.ref || github.event_name == 'schedule' && 'schedule' || format('{0}-{1}-{2}', inputs.package_version, inputs.scope, inputs.registry) }}
   cancel-in-progress: false
 
 env:
@@ -70,7 +77,11 @@ jobs:
   plan:
     name: Plan update matrix
     runs-on: ubuntu-24.04
+    permissions:
+      actions: read # nightly: look up the verdict marker of earlier runs
+      contents: read
     outputs:
+      skip: ${{ steps.request.outputs.skip }}
       matrix: ${{ steps.plan.outputs.matrix }}
       product_version: ${{ steps.request.outputs.product_version }}
       scope: ${{ steps.request.outputs.scope }}
@@ -102,9 +113,19 @@ jobs:
           INPUT_VERSIONS: ${{ inputs.versions }}
           INPUT_EXPECTED_INTEGRITY: ${{ inputs.expected_integrity }}
           INPUT_RELEASE_RUN_ID: ${{ inputs.release_run_id }}
+          GH_TOKEN: ${{ github.token }}
         run: python scripts/update-matrix/request.py --event "$GITHUB_EVENT_NAME" --github-output "$GITHUB_OUTPUT"
+      - name: Skip a nightly with nothing new
+        if: steps.request.outputs.skip == 'true'
+        shell: bash
+        env:
+          SKIP_REASON: ${{ steps.request.outputs.skip_reason }}
+        run: |
+          echo "Update matrix skipped: $SKIP_REASON"
+          printf '## 갱신 행렬 건너뜀\n\n- 이유: %s\n' "$SKIP_REASON" >>"$GITHUB_STEP_SUMMARY"
       - name: Plan jobs from the npm stable list
         id: plan
+        if: steps.request.outputs.skip != 'true'
         shell: bash
         env:
           SCOPE: ${{ steps.request.outputs.scope }}
@@ -118,6 +139,7 @@ jobs:
           python scripts/update-matrix/matrix.py "${args[@]}" >"$RUNNER_TEMP/update-matrix-plan.json"
           cat "$RUNNER_TEMP/update-matrix-plan.json"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: steps.request.outputs.skip != 'true'
         with:
           name: update-matrix-plan
           path: ${{ runner.temp }}/update-matrix-plan.json
@@ -162,7 +184,7 @@ jobs:
   cell:
     name: ${{ matrix.os }} ${{ matrix.version }} (${{ matrix.bundle }}, ${{ matrix.runs }} runs)
     needs: [plan, candidate]
-    if: always() && needs.plan.result == 'success' && (needs.candidate.result == 'success' || needs.candidate.result == 'skipped')
+    if: always() && needs.plan.result == 'success' && needs.plan.outputs.skip != 'true' && (needs.candidate.result == 'success' || needs.candidate.result == 'skipped')
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 240
     strategy:
@@ -228,7 +250,7 @@ jobs:
   verdict:
     name: Update matrix verdict
     needs: [plan, cell]
-    if: always() && needs.plan.result == 'success'
+    if: always() && needs.plan.result == 'success' && needs.plan.outputs.skip != 'true'
     runs-on: ubuntu-24.04
     permissions:
       actions: read
@@ -265,12 +287,72 @@ jobs:
           name: release-npm-umbrella
           path: release
       - name: Judge every planned job, run, and installed byte
+        id: judge
         shell: bash
         run: |
+          mkdir -p verdict
           args=(--plan plan/update-matrix-plan.json --receipts receipts --summary "$GITHUB_STEP_SUMMARY"
-            --trigger "$TRIGGER" --request-commit "$REQUEST_COMMIT" --run-attempt "$GITHUB_RUN_ATTEMPT")
+            --trigger "$TRIGGER" --request-commit "$REQUEST_COMMIT" --run-attempt "$GITHUB_RUN_ATTEMPT"
+            --failures-json verdict/result.json)
           if [[ -n "$REQUEST_SHA256" ]]; then args+=(--request-sha256 "$REQUEST_SHA256"); fi
           if [[ -n "$EXPECTED_INTEGRITY" ]]; then args+=(--expected-integrity "$EXPECTED_INTEGRITY"); fi
           if [[ -n "$RELEASE_RUN" ]]; then args+=(--release-tarball "release/aigent-hive-$PACKAGE_VERSION.tgz"); fi
           if [[ "$SCOPE" == stable-full ]]; then args+=(--require-expected); fi
           python scripts/update-matrix/aggregate.py "${args[@]}"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always() && (steps.judge.outcome == 'success' || steps.judge.outcome == 'failure')
+        with:
+          name: update-matrix-verdict
+          path: verdict/result.json
+          overwrite: true
+          if-no-files-found: warn
+      - name: Mark this numbered test as judged by a nightly
+        # request.py skips a later nightly while this marker exists (pass or fail): one nightly per
+        # test version. A rerun of failed jobs judges again and replaces the marker.
+        if: >-
+          always() && (steps.judge.outcome == 'success' || steps.judge.outcome == 'failure')
+          && needs.plan.outputs.scope == 'nightly' && needs.plan.outputs.registry == 'public-test'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: update-matrix-nightly-${{ needs.plan.outputs.package_version }}
+          path: verdict/result.json
+          overwrite: true
+          retention-days: 90
+          if-no-files-found: error
+
+  report:
+    name: Report a failed nightly
+    needs: [plan, cell, verdict]
+    # The schedule, and nightly runs started by request.py --start-nightly until the schedule works.
+    if: >-
+      always() && needs.plan.outputs.skip != 'true'
+      && (github.event_name == 'schedule'
+        || (needs.plan.outputs.scope == 'nightly' && startsWith(github.ref, 'refs/heads/test/update-matrix-run/nightly-')))
+      && (needs.plan.result != 'success' || needs.verdict.result == 'failure' || needs.verdict.result == 'cancelled')
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        # No verdict record means the plan failed or the run was cancelled; the issue says so.
+        continue-on-error: true
+        with:
+          name: update-matrix-verdict
+          path: verdict
+      - name: Open or update the update-matrix issue
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          SERVER_URL: ${{ github.server_url }}
+          PACKAGE_VERSION: ${{ needs.plan.outputs.package_version }}
+        run: |
+          python scripts/update-matrix/nightly_issue.py --result verdict/result.json --repository "$REPOSITORY" \
+            --run-id "$RUN_ID" --server-url "$SERVER_URL" --package-version "$PACKAGE_VERSION"

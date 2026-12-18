@@ -4,12 +4,16 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
-from typing import Sequence
+from typing import Callable, Sequence
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,7 +21,13 @@ REQUIREMENTS = ROOT / "requirements-conformance.txt"
 TEST_LANES = ROOT / "scripts" / "test-lanes.py"
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+from scripts.plan_state import repository_digest
 from scripts.test_artifacts import ArtifactError, Run
+
+QUICK_BASE = "origin/develop"
+QUICK_OUTPUT_LINES = 60
+SKILL_LEDGER = "harness/template/.hive/config/active-skills.yml.jinja"
+FACT_SOURCE = re.compile(r"repo:([^#\s]+)#sha256:([0-9a-f]{64})")
 
 
 class DevCheckError(RuntimeError):
@@ -155,6 +165,191 @@ def run_python(arguments: Sequence[str], *, keep_evidence: bool = False) -> None
         run(lane_command, environment=environment, keep_evidence=keep_evidence)
 
 
+def head_blobs(paths: Sequence[str], *, root: Path = ROOT) -> dict[str, bytes | None]:
+    """Read committed HEAD bytes; a path missing from HEAD maps to None."""
+    request = "".join(f"HEAD:{path}\n" for path in paths).encode("utf-8")
+    completed = subprocess.run(
+        ["git", "cat-file", "--batch"], cwd=root, input=request, capture_output=True, check=False
+    )
+    if completed.returncode:
+        raise DevCheckError("cannot read HEAD blobs: " + completed.stderr.decode("utf-8", "replace").strip())
+    output, offset, result = completed.stdout, 0, {}
+    for path in paths:
+        end = output.index(b"\n", offset)
+        header = output[offset:end].split()
+        offset = end + 1
+        if header[-1] == b"missing" or len(header) != 3:
+            result[path] = None
+            continue
+        size = int(header[2])
+        result[path] = output[offset:offset + size] if header[1] == b"blob" else None
+        offset += size + 1
+    return result
+
+
+def head_listing(prefix: str, *, root: Path = ROOT) -> list[str]:
+    completed = subprocess.run(
+        ["git", "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", prefix],
+        cwd=root, capture_output=True, check=False,
+    )
+    if completed.returncode:
+        raise DevCheckError("cannot list HEAD tree: " + completed.stderr.decode("utf-8", "replace").strip())
+    return sorted(value.decode("utf-8") for value in completed.stdout.split(b"\0") if value)
+
+
+def skill_ledger_entries(text: str) -> list[tuple[str, str]]:
+    """Return (name, sha256 hex) for each `- name:` entry and its `content_digest:` line."""
+    entries: list[tuple[str, str]] = []
+    name = None
+    for line in text.splitlines():
+        named = re.fullmatch(r"- name: (\S+)", line.strip())
+        if named:
+            name = named[1]
+            continue
+        digest = re.fullmatch(r"content_digest: sha256:([0-9a-f]{64})", line.strip())
+        if digest and name:
+            entries.append((name, digest[1]))
+            name = None
+    return entries
+
+
+def check_skill_digests(*, root: Path = ROOT) -> list[str]:
+    """Compare built-in Skill ledger digests with committed SKILL.md bytes.
+
+    Same rule as tests/validate_scaffold.py: sha256 of harness/skills/<name>/SKILL.md.
+    """
+    ledger = head_blobs([SKILL_LEDGER], root=root)[SKILL_LEDGER]
+    if ledger is None:
+        return [f"{SKILL_LEDGER}: missing from HEAD"]
+    entries = skill_ledger_entries(ledger.decode("utf-8"))
+    if not entries:
+        return [f"{SKILL_LEDGER}: no built-in Skill digests found"]
+    sources = head_blobs([f"harness/skills/{name}/SKILL.md" for name, _ in entries], root=root)
+    failures = []
+    for name, expected in entries:
+        payload = sources[f"harness/skills/{name}/SKILL.md"]
+        if payload is None:
+            failures.append(f"harness/skills/{name}/SKILL.md: missing from HEAD")
+        elif hashlib.sha256(payload).hexdigest() != expected:
+            failures.append(
+                f"{name}: ledger sha256:{expected} != SKILL.md sha256:{hashlib.sha256(payload).hexdigest()}"
+            )
+    return failures
+
+
+def check_fact_pins(*, root: Path = ROOT) -> list[str]:
+    """Compare docs/facts `repo:<path>#sha256:` source pins with committed HEAD blobs."""
+    pages = [path for path in head_listing("docs/facts", root=root)
+             if re.fullmatch(r"docs/facts/(?:en|ko)/[^/]+\.md", path)]
+    texts = head_blobs(pages, root=root)
+    pins: list[tuple[str, str, str]] = []
+    for page in pages:
+        text = (texts[page] or b"").decode("utf-8")
+        if text.startswith("---\n") and "\n---\n" in text[4:]:
+            frontmatter = text[4:].split("\n---\n", 1)[0]
+            pins.extend((page, match[1], match[2]) for match in FACT_SOURCE.finditer(frontmatter))
+    sources = head_blobs(sorted({path for _, path, _ in pins}), root=root)
+    failures = []
+    for page, path, expected in pins:
+        payload = sources[path]
+        if payload is None:
+            failures.append(f"{page}: pinned source {path} is missing from HEAD")
+        elif repository_digest(payload, path) != expected:
+            failures.append(
+                f"{page}: stale pin for {path} (pinned {expected[:12]}, HEAD {repository_digest(payload, path)[:12]})"
+            )
+    return failures
+
+
+def quick_steps(base: str) -> list[tuple[str, Callable[[], None]]]:
+    def command(*arguments: str, tool: Path | None = None) -> Callable[[], None]:
+        def step() -> None:
+            executable = [str(tool)] if tool else [sys.executable]
+            completed = subprocess.run(
+                [*executable, *arguments], cwd=ROOT, capture_output=True, text=True,
+                encoding="utf-8", errors="replace", check=False,
+            )
+            if completed.returncode:
+                # Output only on failure; a passing check stays one line.
+                output = (completed.stdout + completed.stderr).rstrip().splitlines()
+                for line in output[-QUICK_OUTPUT_LINES:]:
+                    print("  " + line, flush=True)
+                raise DevCheckError(f"exit code {completed.returncode}")
+        return step
+
+    def in_process(check: Callable[[], list[str]]) -> Callable[[], None]:
+        def step() -> None:
+            failures = check()
+            for failure in failures:
+                print("  " + failure, flush=True)
+            if failures:
+                raise DevCheckError(f"{len(failures)} mismatch(es)")
+        return step
+
+    def cargo_fmt() -> None:
+        cargo = resolve_tool("cargo", rust_tool=True)
+        command("fmt", "--all", "--check", tool=cargo)()
+
+    def style() -> None:
+        completed = subprocess.run(
+            [sys.executable, str(ROOT / "scripts/check-human-documentation-style.py"),
+             "--changed", "--base", base, "--output", "json"],
+            cwd=ROOT, capture_output=True, text=True, encoding="utf-8", check=False,
+        )
+        try:
+            report = json.loads(completed.stdout)
+        except ValueError:
+            report = {}
+        for item in report.get("findings", []):
+            print(f"  {item['path']}:{item['line']}: {item['reason']}", flush=True)
+        for item in report.get("failures", []):
+            print(f"  {item['path']}: {item['reason']}", flush=True)
+        if report.get("status") == "invalid":
+            print("  " + report.get("message", ""), flush=True)
+        if completed.returncode:
+            raise DevCheckError(f"exit code {completed.returncode}")
+        print(f"  {report.get('reviewed_count', 0)} changed file(s) since {base}", flush=True)
+
+    return [
+        ("cargo fmt --all --check", cargo_fmt),
+        ("plan state", command(str(ROOT / "scripts/check-plan-state.py"))),
+        ("Markdown links", command(str(ROOT / "scripts/check-markdown-links.py"), "--output", "json")),
+        ("state registry", command(str(ROOT / "scripts/check-state-registry.py"))),
+        ("built-in Skill digests", in_process(check_skill_digests)),
+        ("docs/facts source pins", in_process(check_fact_pins)),
+        ("human documentation style (changed files)", style),
+    ]
+
+
+def run_quick(arguments: Sequence[str]) -> None:
+    """Fast pre-push checks; stop at the first failure. Not run evidence and not a CI substitute."""
+    base = QUICK_BASE
+    if arguments:
+        if len(arguments) != 2 or arguments[0] != "--base" or not arguments[1]:
+            raise DevCheckError("quick accepts only '--base <git-ref>'")
+        base = arguments[1]
+    dirty = subprocess.run(
+        ["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True, check=False
+    ).stdout.strip()
+    if dirty:
+        print(
+            "dev-check quick: uncommitted changes; Skill digests and docs/facts pins read HEAD, "
+            "the other checks read the working tree",
+            file=sys.stderr,
+            flush=True,
+        )
+    started = time.monotonic()
+    for name, step in quick_steps(base):
+        step_started = time.monotonic()
+        print(f"+ quick: {name}", flush=True)
+        try:
+            step()
+        except DevCheckError as error:
+            raise DevCheckError(f"quick check '{name}' failed: {error}") from error
+        print(f"  ok ({time.monotonic() - step_started:.1f}s)", flush=True)
+    print(f"dev-check quick: all checks passed in {time.monotonic() - started:.1f}s", flush=True)
+
+
 def parser() -> argparse.ArgumentParser:
     command_parser = argparse.ArgumentParser(
         description="Run reproducible local verification."
@@ -164,11 +359,12 @@ def parser() -> argparse.ArgumentParser:
         action="store_true",
         help="write run reports under tests/results/runs/ instead of tests/work/runs/",
     )
-    command_parser.add_argument("mode", choices=("rust", "python", "pre-push"))
+    command_parser.add_argument("mode", choices=("rust", "python", "pre-push", "quick"))
     command_parser.add_argument(
         "arguments",
         nargs=argparse.REMAINDER,
-        help="targeted cargo or unittest arguments for rust/python mode",
+        help="targeted cargo or unittest arguments for rust/python mode; "
+        "'--base <git-ref>' for quick mode (default: origin/develop)",
     )
     return command_parser
 
@@ -185,6 +381,10 @@ def main(arguments: Sequence[str] | None = None) -> int:
                 run_rust(passthrough, keep_evidence=True)
             else:
                 run_rust(passthrough)
+        elif parsed.mode == "quick":
+            if parsed.keep_evidence:
+                raise DevCheckError("quick does not record run evidence; drop --keep-evidence")
+            run_quick(passthrough)
         elif parsed.mode == "python":
             if parsed.keep_evidence:
                 run_python(passthrough, keep_evidence=True)

@@ -115,6 +115,7 @@ owner = "release-engineering"
 contract = "package layout, signed update behavior, and public update discovery"
 release_gate = true
 modules = [
+  "tests.conformance.release.test_ci_pipeline",
   "tests.conformance.release.test_legacy_update_images",
   "tests.conformance.release.test_historical_project_bases",
   "tests.conformance.release.test_project_base_coverage",

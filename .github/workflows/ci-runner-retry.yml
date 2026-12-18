@@ -1,0 +1,38 @@
+name: CI runner-loss retry
+
+# Re-runs a finished CI run once or twice when a job was cancelled because no hosted
+# runner picked it up (seen on macOS). Real failures, superseded runs and runs that a
+# person cancelled are left alone; scripts/ci/retry-runner-loss.py holds the rules.
+# GitHub runs workflow_run workflows from the default branch only, so this file takes
+# effect once it is on main.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+concurrency:
+  group: ci-runner-retry-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    name: Retry jobs that lost their runner
+    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The default branch's copy of the script runs; no code from the CI run is executed.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+      - name: Re-run failed and cancelled jobs after a runner loss
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: python3 scripts/ci/retry-runner-loss.py --run-id "$RUN_ID"
