@@ -51,6 +51,7 @@ EXPECTED_SKILLS = frozenset(
         "project-refresh",
         "advisor",
         "team-execution",
+        "orchestrator",
     }
 )
 
@@ -239,6 +240,32 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             "end your turn with a short final report",
         ):
             self.assertIn(rule, flat)
+
+    def test_orchestrator_product_body_matches_the_source_copy_and_carries_worker_rules(self) -> None:
+        """OV170-158: one orchestrator body for the product and this source repository."""
+        source = (SOURCE_SKILL_ROOT / "orchestrator" / "SKILL.md").read_bytes()
+        self.assertEqual((SKILL_ROOT / "orchestrator" / "SKILL.md").read_bytes(), source)
+        for destination in (PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+            self.assertEqual((destination / "orchestrator" / "SKILL.md").read_bytes(), source)
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT):
+            self.assertEqual(
+                {path.relative_to(root / "orchestrator").as_posix() for path in (root / "orchestrator").rglob("*") if path.is_file()},
+                {"SKILL.md", "agents/openai.yaml"},
+            )
+        self.assertEqual([path.name for path in (CLAUDE_TEMPLATE_ROOT / "orchestrator").iterdir()], ["SKILL.md"])
+        flat = " ".join(source.decode("utf-8").split())
+        brief = flat.split("## 4. Brief", 1)[1].split("## 5.", 1)[0]
+        for rule in (
+            "Every brief also carries the wake rule",
+            "a background command that blocks until the job ends is armed",
+            "reruns jobs cancelled for lack of capacity",
+            "Every brief also carries the no-delegation rule",
+            "\"you are a worker; launch no workers\"",
+        ):
+            self.assertIn(rule, brief)
+        for rule in ("hive session slot", "hive roster models", "terms-unverified", "No Hive envelope, receipt or exactly-once claim"):
+            self.assertIn(rule, flat)
+        self.assertLessEqual(len(source.splitlines()), 120)
 
     def test_no_user_delegation_rule_reaches_every_guidance_surface(self) -> None:
         """OV170-203: steps the agent can run are never handed to the user (PR #363's four git commands)."""

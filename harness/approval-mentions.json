@@ -551,16 +551,40 @@
       "text": "start passes `hive usage authorize` first, as in `team-execution`. Preserve"
     },
     {
+      "path": "harness/skills/orchestrator/SKILL.md",
+      "text": "description: \"(orchestrator) Turn this session into the one commanding session of the repository: split the plan into independent tasks, give each to a worker session with its own worktree, keep the writing workers within the worker cap (3 by default), refill a slot when its task ends, and review and merge their PRs. Use when the user asks to orchestrate, to run work in parallel, or when two or more independent tasks are ready.\""
+    },
+    {
+      "path": "harness/skills/orchestrator/SKILL.md",
+      "text": "use a hidden fallback. Reason: an unseen launch path skips usage and permission checks. Codex"
+    },
+    {
+      "path": "harness/skills/orchestrator/SKILL.md",
+      "text": "up, ask the user, and make a fix of a few lines in one file. Do not read or write large documents"
+    },
+    {
+      "path": "harness/skills/orchestrator/SKILL.md",
+      "text": "action or GUI it cannot drive, go to the user; an approval-required step is asked as a choice"
+    },
+    {
+      "path": "harness/skills/orchestrator/SKILL.md",
+      "text": "- `autonomous-workflow`: workers put deferred questions in their one report; you ask them all once"
+    },
+    {
+      "path": "harness/skills/orchestrator/SKILL.md",
+      "text": "No Hive envelope, receipt or exactly-once claim. Approval-gated steps stay gated. Reason: this is"
+    },
+    {
       "path": "harness/skills/poseidon/SKILL.md",
       "text": "1. Read the project's AGENTS.md and preserve its scope, authority and usage boundaries."
     },
     {
       "path": "harness/skills/poseidon/SKILL.md",
-      "text": "2. Open only the relevant owned Skill: [team-execution](../team-execution/SKILL.md). Follow its procedure; this entry grants no additional authority."
+      "text": "2. Open only the relevant owned Skill: [team-execution](../team-execution/SKILL.md), [orchestrator](../orchestrator/SKILL.md). Follow its procedure; this entry grants no additional authority."
     },
     {
       "path": "harness/skills/poseidon/SKILL.md",
-      "text": "3. Use team-execution for bounded team coordination; record a role handoff only through the handoff mode of the run Skill. Preserve exact run, authority, receipt and cancellation bindings."
+      "text": "4. Use team-execution for bounded team coordination; record a role handoff only through the handoff mode of the run Skill. Preserve exact run, authority, receipt and cancellation bindings."
     },
     {
       "path": "harness/skills/product-update/SKILL.md",

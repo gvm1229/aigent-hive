@@ -9127,6 +9127,7 @@ mod tests {
             "advisor",
             "team-execution",
             "multi-goal",
+            "orchestrator",
         ];
         let mut expected = new_body_skills
             .iter()
@@ -11285,9 +11286,10 @@ mod tests {
         let deletions = &transition.deletions;
 
         // Vendored upstream files and ai-slop-cleaner references belong to the Claude projection.
-        // 51 includes amend-directive's rule-writing.md reference (OV170-077 S14).
+        // 52 includes amend-directive's rule-writing.md reference (OV170-077 S14) and the
+        // orchestrator Skill (OV170-158).
         let upstream = hive_projection::upstream_resources::UPSTREAM_RESOURCES.len();
-        assert_eq!(deletions.len(), 51 + upstream);
+        assert_eq!(deletions.len(), 52 + upstream);
         assert!(deletions
             .iter()
             .all(|path| path.starts_with(".claude/skills")));

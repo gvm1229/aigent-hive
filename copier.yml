@@ -53,6 +53,8 @@ _exclude:
   - "{% if 'knowledge-recall' not in selected_project_skills %}.claude/skills/knowledge-recall{% endif %}"
   - "{% if 'multi-goal' not in selected_project_skills %}.agents/skills/multi-goal{% endif %}"
   - "{% if 'multi-goal' not in selected_project_skills %}.claude/skills/multi-goal{% endif %}"
+  - "{% if 'orchestrator' not in selected_project_skills %}.agents/skills/orchestrator{% endif %}"
+  - "{% if 'orchestrator' not in selected_project_skills %}.claude/skills/orchestrator{% endif %}"
   - "{% if 'product-update' not in selected_project_skills %}.agents/skills/product-update{% endif %}"
   - "{% if 'product-update' not in selected_project_skills %}.claude/skills/product-update{% endif %}"
   - "{% if 'project-refresh' not in selected_project_skills %}.agents/skills/project-refresh{% endif %}"
@@ -325,6 +327,7 @@ selected_project_skills:
     - knowledge-manage
     - knowledge-recall
     - multi-goal
+    - orchestrator
     - poseidon
     - product-update
     - project-refresh

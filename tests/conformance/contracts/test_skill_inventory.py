@@ -157,7 +157,7 @@ CURRENT_CONSUMER_SKILLS = frozenset(
         "knowledge-manage", "knowledge-capture", "prompt-refine", "research-best-practices",
         "knowledge-recall", "usage-guard", "ship", "amend-directive", "user-setup",
         "run", "project-transition", "product-update", "project-refresh", "advisor",
-        "team-execution", "multi-goal", "custom-subagent-create",
+        "team-execution", "multi-goal", "orchestrator", "custom-subagent-create",
     }
 )
 CURRENT_SHARED_SKILLS = CURRENT_SOURCE_SKILLS & CURRENT_CONSUMER_SKILLS
@@ -478,8 +478,8 @@ class V09SkillInventoryDocumentContract(unittest.TestCase):
         self.assertEqual(actual_source, CURRENT_SOURCE_SKILLS)
         self.assertEqual(actual_consumer, CURRENT_CONSUMER_SKILLS)
         self.assertEqual(len(CURRENT_SOURCE_SKILLS), 4)
-        self.assertEqual(len(CURRENT_CONSUMER_SKILLS), 33)
-        self.assertEqual(CURRENT_SHARED_SKILLS, frozenset({"autonomous-workflow"}))
+        self.assertEqual(len(CURRENT_CONSUMER_SKILLS), 34)
+        self.assertEqual(CURRENT_SHARED_SKILLS, frozenset({"autonomous-workflow", "orchestrator"}))
 
         catalog_text = (REPOSITORY_ROOT / "docs/skills.md").read_text(encoding="utf-8")
         consumer_values = re.findall(
