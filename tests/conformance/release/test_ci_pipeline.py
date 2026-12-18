@@ -1,4 +1,4 @@
-"""CI pipeline helpers: change classification and Windows test shards."""
+"""CI pipeline helpers: change classification, runner-loss retry and Windows test shards."""
 from __future__ import annotations
 
 import importlib.util
@@ -22,6 +22,7 @@ def load(name: str):
 
 
 CLASSIFY = load("classify-changes.py")
+RETRY = load("retry-runner-loss.py")
 
 
 class ChangeClassification(unittest.TestCase):
@@ -78,6 +79,65 @@ class ChangeClassification(unittest.TestCase):
             paths.write_text("scripts/check-plan-state.py\n", encoding="utf-8")
             CLASSIFY.main(["--event", "pull_request", "--paths-from", str(paths), "--github-output", str(output)])
             self.assertEqual(output.read_text(encoding="utf-8"), "scope=product\nplatform=skip\n")
+
+
+def job(identifier, name, conclusion):
+    return {"id": identifier, "name": name, "conclusion": conclusion}
+
+
+class RunnerLossRetry(unittest.TestCase):
+    # Shapes copied from CI runs 50138293605 and 50075663542 (2026-12-17).
+    lost = "The job was not acquired by Runner of type hosted even after multiple attempts"
+    superseded = "Canceling since a higher priority waiting request for ci-CI-pull_request-x exists"
+    by_person = "The run was canceled by @maintainer."
+
+    def run_record(self, attempt=1, conclusion="failure"):
+        return {"id": 10, "status": "completed", "conclusion": conclusion, "run_attempt": attempt}
+
+    def lost_macos_jobs(self):
+        return [job(1, "Rust (Linux build and lint)", "success"),
+                job(2, "Transfer producer (macos-latest)", "cancelled"),
+                job(3, "Transfer ${{ matrix.producer }} to ${{ matrix.os }}", "skipped"),
+                job(4, "Protected merge gate", "failure")]
+
+    def test_runner_loss_alone_is_retried(self) -> None:
+        rerun, reason = RETRY.decide(self.run_record(), self.lost_macos_jobs(), {2: [self.lost]}, 10)
+        self.assertTrue(rerun)
+        self.assertIn("Transfer producer (macos-latest)", reason)
+
+    def test_real_failures_are_never_retried(self) -> None:
+        jobs = self.lost_macos_jobs() + [job(5, "Contract and Copier conformance", "failure")]
+        self.assertEqual(RETRY.decide(self.run_record(), jobs, {2: [self.lost]}, 10),
+                         (False, "job failure: Contract and Copier conformance"))
+        jobs = self.lost_macos_jobs() + [job(6, "Rust (Linux full · shard 1/4)", "timed_out")]
+        self.assertFalse(RETRY.decide(self.run_record(), jobs, {2: [self.lost]}, 10)[0])
+
+    def test_superseded_or_person_cancelled_runs_are_left_alone(self) -> None:
+        jobs = self.lost_macos_jobs() + [job(7, "Platform smoke (windows-latest)", "cancelled")]
+        for message in (self.superseded, self.by_person):
+            with self.subTest(message=message):
+                rerun, reason = RETRY.decide(self.run_record(), jobs, {2: [self.lost], 7: [message]}, 10)
+                self.assertFalse(rerun)
+                self.assertIn("another reason", reason)
+        self.assertEqual(RETRY.decide(self.run_record(), self.lost_macos_jobs(), {2: [self.lost]}, 11),
+                         (False, "superseded by run 11"))
+
+    def test_attempt_limit_and_finished_runs(self) -> None:
+        self.assertTrue(RETRY.decide(self.run_record(attempt=2), self.lost_macos_jobs(), {2: [self.lost]}, 10)[0])
+        self.assertFalse(RETRY.decide(self.run_record(attempt=3), self.lost_macos_jobs(), {2: [self.lost]}, 10)[0])
+        self.assertFalse(RETRY.decide(self.run_record(conclusion="success"), [], {}, 10)[0])
+        running = dict(self.run_record(), status="in_progress")
+        self.assertFalse(RETRY.decide(running, self.lost_macos_jobs(), {2: [self.lost]}, 10)[0])
+        self.assertEqual(RETRY.decide(self.run_record(), [job(4, "Protected merge gate", "failure")], {}, 10),
+                         (False, "no job lost its runner"))
+
+    def test_workflow_only_reacts_to_finished_ci_runs(self) -> None:
+        workflow = yaml.safe_load((ROOT / ".github/workflows/ci-runner-retry.yml").read_text(encoding="utf-8"))
+        self.assertEqual(workflow[True]["workflow_run"], {"workflows": ["CI"], "types": ["completed"]})
+        self.assertEqual(workflow["permissions"]["actions"], "write")
+        retry = workflow["jobs"]["retry"]
+        self.assertIn("run_attempt < 3", retry["if"])
+        self.assertIn("scripts/ci/retry-runner-loss.py", str(retry["steps"]))
 
 
 class UnittestShards(unittest.TestCase):
