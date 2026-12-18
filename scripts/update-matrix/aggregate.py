@@ -101,8 +101,9 @@ def integrity_gate(receipts: list[dict], expected: str | None, *, require_expect
     return errors, {"package_version": version, "integrity": integrity, "expected_integrity": expected}
 
 
-def summarize(planned: list[dict], receipts: list[dict], expected: str | None = None,
-              require_expected: bool = False, origin: dict | None = None) -> tuple[bool, str]:
+def judge(planned: list[dict], receipts: list[dict], expected: str | None = None,
+          require_expected: bool = False) -> dict:
+    """Verdict, counts, table rows and failure lines for every planned job."""
     by_job = {(r["os"], r["version"]): r for r in receipts}
     counts: Counter[str] = Counter()
     rows, failures = [], []
@@ -127,14 +128,22 @@ def summarize(planned: list[dict], receipts: list[dict], expected: str | None = 
                 failures.append(f"- {job['os']} {job['version']} `{run['id']}`: {run['status']} — {detail}")
     byte_errors, candidate = integrity_gate(receipts, expected, require_expected=require_expected)
     failures += byte_errors
-    passed = not failures and bool(planned)
+    return {"passed": not failures and bool(planned), "candidate": candidate,
+            "counts": dict(sorted(counts.items())), "rows": rows, "failures": failures}
+
+
+def summarize(planned: list[dict], receipts: list[dict], expected: str | None = None,
+              require_expected: bool = False, origin: dict | None = None) -> tuple[bool, str]:
+    result = judge(planned, receipts, expected, require_expected)
+    passed, candidate, failures = result["passed"], result["candidate"], result["failures"]
     lines = ["## 갱신 행렬 결과", "",
              f"- 판정: {'통과' if passed else '실패'}",
              f"- 후보: {candidate['package_version'] or '하나로 정해지지 않음'}, integrity {candidate['integrity'] or '-'}",
              f"- 출시 영수증 기대 integrity: {candidate['expected_integrity'] or '지정 안 함'}",
              *origin_lines(origin),
-             "- 실행 수: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())), "",
-             "| 운영체제 | 옛 버전 | 묶음 | 실행 결과 | 작업 판정 | 시도 |", "| --- | --- | --- | --- | --- | --- |", *rows]
+             "- 실행 수: " + ", ".join(f"{k} {v}" for k, v in result["counts"].items()), "",
+             "| 운영체제 | 옛 버전 | 묶음 | 실행 결과 | 작업 판정 | 시도 |", "| --- | --- | --- | --- | --- | --- |",
+             *result["rows"]]
     if failures:
         lines += ["", "### 통과하지 못한 항목", "", *failures[:200]]
     return passed, "\n".join(lines) + "\n"
@@ -165,14 +174,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--request-commit", help="commit whose request started the run")
     parser.add_argument("--request-sha256", help="sha256 of the push request file")
     parser.add_argument("--run-attempt", help="GitHub run attempt number")
+    parser.add_argument("--failures-json", type=Path,
+                        help="write {passed, package_version, counts, failures} for the nightly issue")
     args = parser.parse_args(argv)
     planned = json.loads(args.plan.read_text(encoding="utf-8"))["include"]
     expected = expected_integrity(args.expected_integrity, args.release_tarball, args.release_receipt)
     origin = {"trigger": args.trigger, "request_commit": args.request_commit,
               "request_sha256": args.request_sha256, "run_attempt": args.run_attempt}
     origin = origin if any(origin.values()) else None
-    passed, text = summarize(planned, load(args.receipts), expected, args.require_expected, origin)
+    receipts = load(args.receipts)
+    passed, text = summarize(planned, receipts, expected, args.require_expected, origin)
     print(text)
+    if args.failures_json:
+        result = judge(planned, receipts, expected, args.require_expected)
+        record = {"passed": result["passed"], "package_version": result["candidate"]["package_version"],
+                  "counts": result["counts"], "failures": result["failures"]}
+        args.failures_json.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     if args.summary:
         with args.summary.open("a", encoding="utf-8") as summary:
             summary.write(text)
