@@ -1225,9 +1225,14 @@ fn old_ledger_digests(target: &Path) -> std::collections::BTreeMap<String, Strin
 
 fn merge_fresh(target: &Path, stage: &Path) -> Result<(), String> {
     let old = old_ledger_digests(target);
+    // The old base records LF digests; a `core.autocrlf=true` checkout of an unchanged Hive file
+    // holds the same text with CRLF line ends (#407 defect 10).
     let untouched_hive_file = |portable: &str| {
         old.get(portable).is_some_and(|digest| {
-            std::fs::read(target.join(portable)).is_ok_and(|bytes| &sha256_digest(&bytes) == digest)
+            std::fs::read(target.join(portable)).is_ok_and(|bytes| {
+                &sha256_digest(&bytes) == digest
+                    || &sha256_digest(&super::lf_line_ends(bytes)) == digest
+            })
         })
     };
     let fresh: Vec<PathBuf> = relative_files(stage);
@@ -2424,7 +2429,6 @@ mod tests {
     // #407 결함 10 재현: a CRLF checkout of an unchanged Hive file is still the file the old
     // base recorded (LF digest), so the rebuild takes the fresh bytes and removes retired files.
     #[test]
-    #[ignore = "#407 defect 10 reproduction"]
     fn issue_407_defect_10_merge_fresh_treats_a_crlf_checkout_as_unchanged() {
         let temporary = tempfile::tempdir().unwrap();
         let target = temporary.path().join("project");
