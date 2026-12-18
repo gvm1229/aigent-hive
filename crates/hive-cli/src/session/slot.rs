@@ -22,8 +22,8 @@ use cap_std::fs::{Dir, OpenOptions};
 use hive_core::slot_ledger::{
     check_field, classify_slot, classify_unowned, done_file_name, generation_folder,
     parse_generation_folder, parse_slot_folder, records_to_trim, slot_folder, ticket_digest,
-    DoneRecord, Outcome, OwnerRecord, SlotRecovery, SlotState, SlotTask, Ticket, TrimmedRecord,
-    UnownedGeneration, MAX_WRITING_SLOTS, NON_GIT_WRITING_SLOTS, SLOT_LEDGER_DIRECTORY,
+    writing_capacity, DoneRecord, Outcome, OwnerRecord, SlotRecovery, SlotState, SlotTask, Ticket,
+    TrimmedRecord, UnownedGeneration, SLOT_LEDGER_DIRECTORY,
 };
 use hive_core::{ensure_consumer_target, sha256_digest};
 use serde::de::DeserializeOwned;
@@ -153,12 +153,13 @@ fn parse_action(value: Option<&str>) -> Result<Action, String> {
 
 fn allowed(action: Action) -> &'static [&'static str] {
     match action {
-        Action::Status => &["--target", "--task", "--output"],
+        Action::Status => &["--target", "--task", "--user-root", "--output"],
         Action::Takeover => &[
             "--target",
             "--host",
             "--session-id",
             "--process-id",
+            "--user-root",
             "--generation",
             "--previous-owner-ended",
             "--output",
@@ -525,13 +526,84 @@ fn resolve_checkout(target: &Path) -> Result<Checkout, String> {
     })
 }
 
-impl Checkout {
-    const fn capacity(&self) -> u8 {
-        if self.git_common.is_some() {
-            MAX_WRITING_SLOTS
-        } else {
-            NON_GIT_WRITING_SLOTS
+/// The worker limit in force (OV170-187): `None` is "no limit".
+struct WorkerLimit {
+    limit: Option<u8>,
+    /// `default` (nothing chosen), `user-setup` or `project` (the project lowered it).
+    source: &'static str,
+}
+
+impl WorkerLimit {
+    fn json(&self) -> Value {
+        json!({
+            "setting": self.limit.map_or_else(|| json!("unlimited"), |limit| json!(limit)),
+            "source": self.source,
+        })
+    }
+}
+
+/// The project's `.hive/setup-answers.yml` in the main checkout may lower the user's limit.
+const PROJECT_ANSWERS: &str = ".hive/setup-answers.yml";
+const MAX_PROJECT_ANSWERS_BYTES: usize = 1024 * 1024;
+
+/// Read the worker limit: the user setup's answer under `user_root`, lowered by the project's
+/// setup answers. Without either answer it is 3, the limit before the setting existed.
+fn worker_limit(checkout: &Checkout, user_root: Option<&Path>) -> Result<WorkerLimit, String> {
+    let user = match user_root.map(crate::user_install::open_user_root_for_setup) {
+        Some(Ok(root)) => crate::user_setup::load_operational_config(&root)
+            .map_err(|error| error.message().to_owned())?
+            .map(|config| config.worker_limit),
+        // An unreadable user root is refused by the usage check of the claim itself.
+        Some(Err(_)) | None => None,
+    };
+    let mut answer = match &user {
+        Some(preferences) if preferences.mode.is_some() => WorkerLimit {
+            limit: preferences.limit(),
+            source: "user-setup",
+        },
+        _ => WorkerLimit {
+            limit: Some(hive_core::slot_ledger::DEFAULT_WRITING_SLOTS),
+            source: "default",
+        },
+    };
+    let path = checkout.main.join(PROJECT_ANSWERS);
+    if !path.is_file() {
+        return Ok(answer);
+    }
+    let bytes = crate::run::read_explicit_file(&path, MAX_PROJECT_ANSWERS_BYTES)
+        .map_err(|error| error.message().to_owned())?;
+    let value: serde_yaml::Value = serde_yaml::from_slice(&bytes)
+        .map_err(|error| format!("project setup answers are invalid: {error}"))?;
+    let project = match value.get("worker_limit") {
+        None | Some(serde_yaml::Value::Null) => return Ok(answer),
+        Some(group) => {
+            serde_yaml::from_value::<crate::user_setup::WorkerLimitPreferences>(group.clone())
+                .map_err(|error| format!("project worker_limit is invalid: {error}"))?
         }
+    };
+    crate::user_setup::validate_worker_limit(&project)
+        .map_err(|error| format!("project worker_limit is invalid: {}", error.message()))?;
+    if project.mode.is_none() {
+        return Ok(answer);
+    }
+    let lowered = match (answer.limit, project.limit()) {
+        (Some(user), Some(project)) => project < user,
+        (None, Some(_)) => true,
+        (_, None) => false,
+    };
+    if lowered {
+        answer = WorkerLimit {
+            limit: project.limit(),
+            source: "project",
+        };
+    }
+    Ok(answer)
+}
+
+impl Checkout {
+    /// The writing slots under `limit`: the setting in a Git repository, one without Git.
+    fn capacity(&self, limit: &WorkerLimit) -> u8 {
+        writing_capacity(self.git_common.is_some(), limit.limit)
     }
 
     /// Whether `branch` still exists as a local branch.
@@ -1039,12 +1111,14 @@ fn status(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, S
         .iter()
         .map(|entry| slot_json(entry, generation, record.now))
         .collect();
-    let capacity = record.checkout.capacity();
+    let limit = worker_limit(record.checkout, arguments.user_root.as_deref())?;
+    let capacity = record.checkout.capacity(&limit);
     let mut data = json!({
         "ledger": SLOT_LEDGER_DIRECTORY,
         "shared_from_main_checkout": record.checkout.main != record.checkout.target,
         "git": record.checkout.git_common.is_some(),
         "capacity": capacity,
+        "worker_limit": limit.json(),
         "occupied": slots.len(),
         "generation": generation,
         "generation_state": generation_state,
@@ -1092,6 +1166,8 @@ fn takeover(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult,
     let session_id = arguments.session_id.as_deref().unwrap_or_default();
     let process_id = arguments.process_id.unwrap_or_default();
     let seen = arguments.generation.unwrap_or_default();
+    // Read before anything changes, so an unreadable setting leaves the record as it was.
+    let limit = worker_limit(record.checkout, arguments.user_root.as_deref())?;
     let current = record.current()?;
     let latest = current.as_ref().map_or(0, |current| current.generation);
     if seen != latest {
@@ -1229,7 +1305,8 @@ fn takeover(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult,
             "reason": reason,
             "abandoned_generations": owner.abandoned_generations,
             "tickets": tickets,
-            "capacity": record.checkout.capacity(),
+            "capacity": record.checkout.capacity(&limit),
+            "worker_limit": limit.json(),
         }),
     ))
 }
@@ -1342,7 +1419,9 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         }
         TaskRecord::Unknown => 1,
     };
-    let capacity = record.checkout.capacity();
+    // The setting is read under the record lock, so every claim uses the value saved now.
+    let limit = worker_limit(record.checkout, arguments.user_root.as_deref())?;
+    let capacity = record.checkout.capacity(&limit);
     let entries = record.slot_entries()?;
     let occupied = u8::try_from(entries.len()).unwrap_or(u8::MAX);
     if occupied >= capacity {
@@ -1404,17 +1483,21 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
             "start nothing automatically; report the usage reason",
         ));
     };
-    if let Some(allowed) = permit.allowed_slots {
-        if occupied >= allowed {
-            return Ok(refused(
-                Action::Claim,
-                "hive.slot-usage-limit",
-                format!(
-                    "usage protection allows {allowed} slots now and {occupied} are held; running workers keep their slots"
-                ),
-                "start nothing; wait until a slot is released or usage allows more",
-            ));
-        }
+    // The slots usage protection allows now: the `auto` number, or the fixed 3 of `hard-cap`
+    // and of every result without one (design "사용량 보호의 auto 방식", test 18). A larger
+    // setting or "no limit" never passes it (OV170-187).
+    let allowed = permit
+        .allowed_slots
+        .unwrap_or(hive_core::slot_ledger::DEFAULT_WRITING_SLOTS);
+    if occupied >= allowed {
+        return Ok(refused(
+            Action::Claim,
+            "hive.slot-usage-limit",
+            format!(
+                "usage protection allows {allowed} slots now and {occupied} are held; running workers keep their slots"
+            ),
+            "start nothing; wait until a slot is released or usage allows more",
+        ));
     }
     let spent = authorization
         .spend()
@@ -1474,6 +1557,7 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
             "task_id": task_id,
             "attempt": attempt,
             "capacity": capacity,
+            "worker_limit": limit.json(),
             "occupied": occupied + 1,
             "permit_id": spent.permit_id,
             "usage_code": spent.usage_code,

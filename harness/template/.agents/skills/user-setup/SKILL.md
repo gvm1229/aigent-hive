@@ -24,6 +24,8 @@ Global setup never authorizes project inspection or setup.
    before 0.17.0), also ask `user-backup-mode` once, in quick setup too; never ask it again.
    In custom setup or the apps group, ask `user-providers` (other providers for review or
    delegation; separate from `selected_hosts`). Unanswered means none: work stays on this provider.
+   There also ask `user-worker-limit` (most workers an orchestrator runs at once: 3, a number
+   through `user-worker-limit-count`, or no limit). Unanswered means 3; updates never ask it.
    The terminal `hive setup --scope user --user-root <home>` is optional, only on request.
    A hidden tool PTY is not a user terminal; never wait for hidden input.
 3. For a named setting, read only [reconfiguration](references/reconfiguration.md). Copy

@@ -518,6 +518,53 @@ impl BackupPreferences {
     }
 }
 
+/// How many writing workers an orchestrator may run at once (OV170-187).
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum WorkerLimitMode {
+    /// [`hive_core::slot_ledger::DEFAULT_WRITING_SLOTS`] (3).
+    #[default]
+    Default,
+    /// The number in `count`.
+    Custom,
+    /// No number of its own: usage protection's allowed slots alone bound it.
+    Unlimited,
+}
+
+/// The worker limit answer (OV170-187). A setup that never answered it saves no `worker_limit`
+/// group, keeps its exact bytes and runs 3 workers at most.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WorkerLimitPreferences {
+    /// `None` when the question was never answered; the default 3 is used then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) mode: Option<WorkerLimitMode>,
+    /// The chosen number, 1 to 99; only with the custom mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) count: Option<u8>,
+}
+
+/// The largest number the worker limit question accepts.
+pub(crate) const MAX_WORKER_LIMIT: u8 = 99;
+
+impl WorkerLimitPreferences {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The limit in force: `Some(n)` for a number, `None` for no limit.
+    pub(crate) fn limit(&self) -> Option<u8> {
+        match self.mode.unwrap_or_default() {
+            WorkerLimitMode::Default => Some(hive_core::slot_ledger::DEFAULT_WRITING_SLOTS),
+            WorkerLimitMode::Custom => Some(
+                self.count
+                    .unwrap_or(hive_core::slot_ledger::DEFAULT_WRITING_SLOTS),
+            ),
+            WorkerLimitMode::Unlimited => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateCheckPreferences {
@@ -633,6 +680,9 @@ pub(crate) struct UserSetupConfig {
     pub(crate) design: DesignPreferences,
     #[serde(default, skip_serializing_if = "BackupPreferences::is_default")]
     pub(crate) backup: BackupPreferences,
+    /// Writing workers at once (OV170-187); absent until asked, which means 3.
+    #[serde(default, skip_serializing_if = "WorkerLimitPreferences::is_default")]
+    pub(crate) worker_limit: WorkerLimitPreferences,
     pub(crate) usage_guard: UsageGuardPreferences,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) preference_decisions: hive_core::preferences::PreferenceDecisions,
@@ -3036,10 +3086,26 @@ fn validate_available_providers(providers: Option<&[String]>) -> Result<(), Setu
     Ok(())
 }
 
-/// Groups an older setup file may not write yet: the backup folder and other providers.
+/// A number only with the custom mode, from 1 to 99 (OV170-187).
+pub(crate) fn validate_worker_limit(limit: &WorkerLimitPreferences) -> Result<(), SetupError> {
+    match (limit.mode.unwrap_or_default(), limit.count) {
+        (WorkerLimitMode::Custom, Some(count)) if (1..=MAX_WORKER_LIMIT).contains(&count) => Ok(()),
+        (WorkerLimitMode::Custom, _) => Err(SetupError::Input(format!(
+            "the custom worker limit needs a count from 1 to {MAX_WORKER_LIMIT}"
+        ))),
+        (_, Some(_)) => Err(SetupError::Input(
+            "only the custom worker limit takes a count".to_owned(),
+        )),
+        (_, None) => Ok(()),
+    }
+}
+
+/// Groups an older setup file may not write yet: the backup folder, other providers and the
+/// worker limit.
 fn validate_optional_groups(config: &UserSetupConfig) -> Result<(), SetupError> {
     validate_backup_preferences(&config.backup)?;
-    validate_available_providers(config.available_providers.as_deref())
+    validate_available_providers(config.available_providers.as_deref())?;
+    validate_worker_limit(&config.worker_limit)
 }
 
 fn validate_config_semantics(config: &UserSetupConfig) -> Result<(), SetupError> {
