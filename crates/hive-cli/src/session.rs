@@ -79,6 +79,8 @@ enum Liveness {
 
 mod slot;
 
+pub(crate) use slot::context as slot_context;
+
 pub(crate) use slot::USAGE as SLOT_USAGE;
 
 pub(crate) fn run(arguments: &[String]) -> ExitCode {

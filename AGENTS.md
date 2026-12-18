@@ -17,7 +17,7 @@ local harness. Agent directives are English; human documentation is concise Kore
   version-specific maintainer approval. A numbered public test is built, published, accepted and
   installed without asking when every check passes and no structural question needs the user; ask
   only that question. This rule outranks the user-level approval check. New product bytes after
-  stable require a newer version and its test.1.
+  stable require a newer version and its test.1. Numbered-test PC install: development workflow.
 - `gate/token-budget`: plans and execution follow the
   [token budget](.agents/directives/references/token-budget.md).
 - `gate/local-task`: the maintainer PC is off to save power; never use it for work Claude cloud

@@ -7,6 +7,8 @@
 - 현재 위치: 아래 `HIVE:PLAN-STATE` 기준. 완료 근거: [OV170-001](../research/overhaul/OV170-001.md)·[자율 루프](../research/overhaul/OV170-loop.md)·[OV170-012](../research/overhaul/OV170-012.md)·[OV170-025](../research/overhaul/OV170-025.md)·[OV170-015](../research/overhaul/OV170-015.md)·[OV170-016](../research/overhaul/OV170-016.md)·[OV170-017](../research/overhaul/OV170-017.md)·[OV170-018](../research/overhaul/OV170-018.md)·[OV170-019](../research/overhaul/OV170-019.md)·[OV170-023](../research/overhaul/OV170-023.md). [0.17.0 인계](../research/overhaul/OV170-handoff-2026-12-14.md)
 - **다음 시작점**(2026-12-15): [0.17.0 인계](../research/overhaul/OV170-handoff-2026-12-14.md). 열린 PR 검토, OV170-077 계획, OV170-103 갱신 실패 안내([근거](../research/overhaul/OV170-103.md)), `0.17.0-test.19`, 대표 칸 갱신 행렬(0.10.1·0.11.0·0.13.1·0.16.1 × 3 OS, 2026-12-15 결정), 이 PC 확인, OV170-008 실제 실행, 정식판 질문 순서. PR #262는 0.17.0 유지([OV170-104](../research/overhaul/OV170-104.md))
 - 2026-12-09 병합: PR #233(setup·갱신이 항상 새 프로젝트 구조), #234(Hades 자동 정리·팀 작업 레인 폴더 정리), #235(Apollon 저장 위치별 알림, `remember --scope`·프로젝트 collection 저장·기록 안 함 알림, 제품 규칙 지침 이전). [프로젝트 맞추기](../plans/active/0.17.0-project-sync.md)·[하위 기능 호출 안내](../plans/active/0.17.0-subfunction-notices.md)에 기록
+- 2026-12-18 병합: #393(번호 시험판 Windows 후보 확인을 GitHub Actions로), #388(OV170-204 npm 갱신 뒤 활성 확인), #392(OV170-188 디스크 여유 공간 10% 기준), #378(cloud 우선·`local-task` 이슈), #398(cloud 작성 표시 끄기), #386(번호 시험판 PC 설치 지침)
+- 2026-12-18부터 운영: PC가 꺼진 동안 cloud coordinator가 검토·병합·공유 문서 담당(실행 기록 [#390](https://github.com/gvm1229/aigent-hive/issues/390), [Decision inbox #394](https://github.com/gvm1229/aigent-hive/issues/394), [질문 #395](https://github.com/gvm1229/aigent-hive/issues/395)). 작업은 이슈 하나당 세션 하나: cloud는 `cloud-worker`, PC는 `local-task` 이슈
 - [0.16.1 종료 상태](../archive/state/0.16.1-closeout.md) 보존
 
 ## 생성된 구현·수용 항목
@@ -15,9 +17,9 @@
 - 구현 목표: `0.17.0`
 - 현재 등록 항목: 140/171 완료
 
-- `agent-owned`: `OV170-008`, `OV170-009`, `OV170-010`, `OV170-088`, `OV170-089`, `OV170-090`, `OV170-203`, `OV170-103`, `OV170-197`, `OV170-158`, `OV170-159`, `OV170-174`, `OV170-183`, `OV170-162`, `OV170-166`, `OV170-167`, `OV170-168`, `OV170-180`, `OV170-169`, `OV170-185`, `OV170-186`
+- `agent-owned`: `OV170-008`, `OV170-009`, `OV170-010`, `OV170-088`, `OV170-089`, `OV170-090`, `OV170-203`, `OV170-103`, `OV170-197`, `OV170-158`, `OV170-159`, `OV170-174`, `OV170-183`, `OV170-162`, `OV170-166`, `OV170-167`, `OV170-168`, `OV170-169`, `OV170-185`, `OV170-186`
 - `awaiting-user-authority`: `OV170-011`, `OV170-201`
-- `awaiting-external-evidence`: `OV170-014`, `OV170-053`, `OV170-022`, `OV170-031`, `OV170-032`, `OV170-051`, `OV170-204`, `OV170-160`
+- `awaiting-external-evidence`: `OV170-014`, `OV170-053`, `OV170-022`, `OV170-031`, `OV170-032`, `OV170-051`, `OV170-204`, `OV170-160`, `OV170-180`
 - `blocked`: 없음
 - `reopened`: 없음
 <!-- HIVE:PLAN-STATE:END -->

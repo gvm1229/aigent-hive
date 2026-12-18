@@ -296,11 +296,27 @@
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
+      "text": "maintainer approval under `gate/release-approval`: do not ask again for the version or for its"
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
+      "text": "approval; each needs the maintainer's explicit go for that version (`gate/release-approval`)."
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
       "text": "- No standing pre-approval exists for the subscriber notice. Show its draft together with the"
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
       "text": "stable-go question; the stable go under `gate/release-approval` covers the notice."
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
+      "text": "- One recorded `main` exception: on 2026-12-18 the maintainer approved taking only `.gitignore`"
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
+      "text": "the permission list or the attribution setting."
     },
     {
       "path": ".agents/directives/references/documentation-verification.md",
