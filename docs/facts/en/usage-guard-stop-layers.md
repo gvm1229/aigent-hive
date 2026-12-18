@@ -9,7 +9,7 @@ summary: "The 0.13.2 source validates protocol compatibility and qualifies reset
 tags: [guard, history, usage]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/usage_monitor.rs#sha256:0f5d2ef1c26e40e83d4159bdc564ec94c924fe8899caf2f17b4890bdd3701fe0"
+  - "repo:crates/hive-cli/src/usage_monitor.rs#sha256:628ffb93540315259eb1a5cf15ab7e27cbf316c1d5804800cf289ca6fc7541ca"
   - "repo:crates/hive-cli/src/usage_monitor/state.rs#sha256:c79fd1735fa5b9bdc2b7e08e00a02b2f4e10ffae153b9573eac964747c3cfabb"
   - "repo:crates/hive-cli/src/usage_monitor/threshold.rs#sha256:d05c881b16ebda4e05d6748019f788c02f4edaa9747de28aeabb91787dc50ec8"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:7105037fe778192405a5476d87e26926bf0a4a4464640a42f862c43e5fb84dd6"

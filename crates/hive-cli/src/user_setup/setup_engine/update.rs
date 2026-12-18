@@ -1833,7 +1833,6 @@ mod tests {
     /// route (`apply_saved` -> `legacy::transition_progress` -> `migration::review` ->
     /// `inspect_saved_choice`) returns `SetupError::Verification` instead.
     #[test]
-    #[ignore = "#407 defect 7 reproduction"]
     fn issue_407_defect_7_damaged_derived_monitor_state_does_not_block_an_update() {
         assert!(matches!(
             hive_core::state_registry::classify(".hive/runtime/usage-monitor/config.json")
@@ -1853,6 +1852,23 @@ mod tests {
             std::fs::write(&file, bytes).unwrap();
             let review = user_setup::migration::review(root.path(), &existing());
             assert!(review.is_ok(), "{path}: {:?}", review.err());
+            let review = review.unwrap();
+            assert!(!review.monitor_choice.configured, "{path}");
+            assert!(!file.exists(), "{path} was not set aside");
+            let moved = root
+                .path()
+                .join(".hive/quarantine")
+                .read_dir()
+                .unwrap()
+                .flatten()
+                .map(|day| {
+                    day.path()
+                        .join("runtime/usage-monitor")
+                        .join(file.file_name().unwrap())
+                })
+                .find(|moved| moved.exists())
+                .unwrap_or_else(|| panic!("{path} has no quarantined copy"));
+            assert_eq!(std::fs::read(moved).unwrap(), bytes, "{path}");
         }
     }
     // #407 결함 7 재현 (끝)
