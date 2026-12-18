@@ -6797,8 +6797,13 @@ fn recover(
         Ok(backup) => backup,
         // U6 (#407 defect 5): a journal whose backup record is missing or unusable can never be
         // compensated, so keeping it would stop every later update of this host at the same
-        // place. It is set aside instead and the following update reconciles the host.
+        // place. It is set aside instead and the following update reconciles the host. While
+        // the host program is unavailable its state cannot even be inspected, so the
+        // transaction stays open with its host until then (OV170-085 B5).
         Err(InstallError::Verification(reason)) if journal.is_some() => {
+            if runner.qualify(host_program(arguments.host)).is_err() {
+                return Err(InstallError::Verification(reason));
+            }
             return archive_unrecoverable_journal(arguments, &journal_relative, &reason);
         }
         Err(error) => return Err(error),
@@ -7791,11 +7796,7 @@ fn qualify_recovery_host(
     if backup.host_mutations.is_empty() && backup.pending_host_transition.is_none() {
         return Ok(None);
     }
-    let program = match arguments.host {
-        UserHost::Codex => "codex",
-        UserHost::Claude => "claude",
-        UserHost::Antigravity => "agy",
-    };
+    let program = host_program(arguments.host);
     let executable = runner.qualify(program).map_err(|error| {
         InstallError::Unsupported(format!(
             "cannot compensate {} host state because {program} is unavailable: {error}",
