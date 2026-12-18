@@ -50,7 +50,9 @@ most of the time to save electricity.
 - While a host still adds its own AI footer to GitHub posts and no setting turns it off, cloud
   merges into `develop` continue; the local coordinator removes those footers when the PC is on
   (maintainer, 2026-12-18). Reason: commits stay clean through CI, and the footers are removable
-  text. The watermark rule itself: [Git commits](git-commits.md).
+  text. The PR-body check (`branch-policy.py text --pr-body`) therefore exempts exactly one
+  trailing host footer block and nothing else (maintainer, 2026-12-18). The watermark rule
+  itself: [Git commits](git-commits.md).
 
 ## Sessions
 
