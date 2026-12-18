@@ -1,0 +1,26 @@
+---
+schema_version: 1
+pair_id: windows-candidate-check
+topic_slug: windows-candidate-check
+language: ko
+counterpart: ../en/windows-candidate-check.md
+title: "GitHub Actions의 Windows 후보 확인"
+summary: "번호 시험판 후보는 유지관리자 PC 대신 GitHub Actions Windows 실행기의 임시 사용자 폴더에서 확인"
+tags: [ci, release, windows]
+aliases: ["Windows 후보 영수증"]
+sources:
+  - "repo:.github/workflows/release-publish.yml#sha256:a2502b19abaa4e2065a1fc92ee4fc8ca3d38cb6e17246cd918012fcbafd7d7d4"
+  - "repo:.github/workflows/release.yml#sha256:8930b0661f1011b56e930b48ae199a1e63f98b0592a14c2eafc1e17f49cbadac"
+  - "repo:scripts/check-test-release-gate.py#sha256:e731d6d5596df4e18adcade302d11ec2a0735205b25a1689e8461d6ceedb5ae7"
+  - "repo:scripts/qualify-real-host-clients.py#sha256:1b5e9a467121c633101f0de1783eb3457873d42a1ef5649999f59c1ce7f6ce7c"
+links: [automatic-test-release-gate, release-verification]
+reviewed_revision: "git:4f1ec88842fa290c9e6fa40de3394b6624b06076"
+status: active
+---
+
+# GitHub Actions의 Windows 후보 확인
+
+2026-12-18부터 번호 시험판 후보 확인에 유지관리자 PC 불필요. `Release candidate`의 `windows-candidate-check`가
+그 run의 Windows npm 꾸러미를 임시 사용자 폴더에 설치하고 실제 Claude Code·Codex CLI로 새 설치·호스트 확인·
+직전 판에서 갱신 확인. 비밀값·로그인 없음. 영수증은 run·커밋·꾸러미 지문에 묶이고 게시가 확인.
+Antigravity·새 Claude 세션은 이유와 함께 미확인, 실제 PC 일은 `local-task` 이슈. 이 작업 전 run은 커밋된 PC 영수증 필요.
