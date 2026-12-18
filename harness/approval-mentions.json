@@ -828,6 +828,14 @@
     },
     {
       "path": "harness/skills/user-setup/SKILL.md",
+      "text": "There also ask `user-worker-limit` (most workers an orchestrator runs at once: 3, a number"
+    },
+    {
+      "path": "harness/skills/user-setup/SKILL.md",
+      "text": "through `user-worker-limit-count`, or no limit). Unanswered means 3; updates never ask it."
+    },
+    {
+      "path": "harness/skills/user-setup/SKILL.md",
       "text": "For an authorized change, use the complete command:"
     },
     {

@@ -1,0 +1,29 @@
+---
+schema_version: 1
+pair_id: windows-candidate-check
+topic_slug: windows-candidate-check
+language: en
+counterpart: ../ko/windows-candidate-check.md
+title: "Windows Candidate Check in GitHub Actions"
+summary: "Numbered test candidates are checked on a GitHub Actions Windows runner in a throwaway user root, not on the maintainer PC."
+tags: [ci, release, windows]
+aliases: ["windows candidate receipt"]
+sources:
+  - "repo:.github/workflows/release-publish.yml#sha256:a2502b19abaa4e2065a1fc92ee4fc8ca3d38cb6e17246cd918012fcbafd7d7d4"
+  - "repo:.github/workflows/release.yml#sha256:8930b0661f1011b56e930b48ae199a1e63f98b0592a14c2eafc1e17f49cbadac"
+  - "repo:scripts/check-test-release-gate.py#sha256:e731d6d5596df4e18adcade302d11ec2a0735205b25a1689e8461d6ceedb5ae7"
+  - "repo:scripts/qualify-real-host-clients.py#sha256:8d10caa3f430f98f4ded56117add8e36ddd7523f9946ed8a4a390f7352848a78"
+links: [automatic-test-release-gate, release-verification]
+reviewed_revision: "git:4f1ec88842fa290c9e6fa40de3394b6624b06076"
+status: active
+---
+
+# Windows Candidate Check in GitHub Actions
+
+Since 2026-12-18 the maintainer PC no longer checks numbered test candidates. `Release candidate`
+job `windows-candidate-check` (test channel) installs the run's exact Windows npm platform package
+into a throwaway user root and runs `qualify-real-host-clients.py` with current Claude Code and
+Codex CLIs: fresh install, host validation, update from the newest older npm release. No secret or
+sign-in. The receipt binds run ID, commit and Windows artifact digests; test publication refuses
+any other. Antigravity and a new Claude session stay unverified with reasons; real-PC work is a
+`local-task` issue. Runs built before this job need the committed real-PC receipt.

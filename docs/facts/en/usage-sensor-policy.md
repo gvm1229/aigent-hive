@@ -14,11 +14,11 @@ sources:
   - "repo:crates/hive-cli/src/usage_control.rs#sha256:8f8d1f08f60240b38e084bcd81f3603ca98a1b89af0d33df6f5ac785dd88982e"
   - "repo:crates/hive-cli/src/usage_control/manual.rs#sha256:624f4d5e927e4ed2c3943d867b5b400addab2916c4406722c28b01ef955952ff"
   - "repo:crates/hive-cli/src/usage_monitor/sensor.rs#sha256:16030efe5ef70df9040e251fb46f05cd204e7819c42c692721cb5a5782f4cdeb"
-  - "repo:crates/hive-cli/src/user_setup.rs#sha256:fa98f7b1234a6e73ac8bafcc682249267cf7f0c90bbffa890d78f75f8d0a0d38"
+  - "repo:crates/hive-cli/src/user_setup.rs#sha256:c722f782c617d84d495f2f3abb11956cc91d795b68ab539632f4a4e75edf3091"
   - "repo:crates/hive-core/src/preferences.rs#sha256:19c1b433e0f823668550e5b6c9488b6721053c81d79b1bf1a422d53a818d362c"
   - "repo:docs/decisions/ADR-0010-native-first-usage-sensors.md#sha256:4e753ff25c9c2c604b59b60d27cace205a8e5f7cf377538db6dd6156835f0408"
   - "repo:docs/research/usage-guard-0.13.1.md#sha256:dfe5f7286915bdfb77cf392444bf70ae13fe2a1f54915ff915c73d5d1468937e"
-  - "repo:harness/skills/user-setup/SKILL.md#sha256:1e3cc58dd20217e79a0074bae71b244c4f0ed5dca764396cbbcd5cccfcbd72c3"
+  - "repo:harness/skills/user-setup/SKILL.md#sha256:c5b5782ffcb87d70ff7440cf66807307340743ec210432e708a95d3cd74a8af6"
   - "repo:tests/results/usage-current-app-0.13.1.json#sha256:107a03e8a27f3c3a64de9c34a9b74de7d83f8ced835b318a547d04914c9476c9"
   - "repo:tests/results/usage-sensor-soak-0.13.1.json#sha256:0765e3e50a78ec7b1d58be1fc030a0641ea82413ec1c43b46ddb335fe7079df7"
 links: [automatic-dispatch-guard, supported-hosts]

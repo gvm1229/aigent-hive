@@ -285,6 +285,28 @@ questions:
     default: ["none"]
     minimum: 1
     maximum: 2
+  - id: user-worker-limit
+    revision: 1
+    scope: "user"
+    section: "hosts"
+    key: "/worker_limit/mode"
+    input: "choice"
+    prompt: {"ko":"지휘 세션이 동시에 돌리는 작업자(worktree)를 몇 개까지 둘까요?","en":"How many workers (worktrees) may one orchestrator session run at once?"}
+    help: {"ko":"기본 3개. 사용량 보호가 지금 허용하는 수(자동 조절은 그때의 수, 고정 하한은 3)가 더 작으면 그 수까지만 시작. 제한 없음도 그 수까지. Git 없는 폴더는 1개. 실행 중인 작업자는 멈추지 않음.","en":"3 by default. When usage protection allows fewer right now (auto pacing: its current number; hard cap: 3), only that many start, and No limit stops there too. A folder without Git runs one. Running workers are never stopped."}
+    default: "default"
+    options: [{"value":"default","label":{"ko":"3개(권장)","en":"3 (recommended)"}},{"value":"custom","label":{"ko":"숫자 직접 입력","en":"Enter a number"}},{"value":"unlimited","label":{"ko":"제한 없음","en":"No limit"}}]
+  - id: user-worker-limit-count
+    revision: 1
+    scope: "user"
+    section: "hosts"
+    key: "/worker_limit/count"
+    input: "integer"
+    prompt: {"ko":"작업자 최대 개수를 1부터 99 사이 정수로 입력해 주세요.","en":"Enter the most workers at once, from 1 to 99."}
+    help: {"ko":"사용량 보호가 허용한 수가 더 작으면 그 수가 우선.","en":"When usage protection allows fewer, that number wins."}
+    default: 3
+    minimum: 1
+    maximum: 99
+    when: [{"key":"/worker_limit/mode","equals":"custom"}]
   - id: user-update-check
     revision: 1
     scope: "user"

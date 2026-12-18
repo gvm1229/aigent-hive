@@ -2,9 +2,10 @@ Share writing-worker slots across every worktree of one repository.
 
 USAGE:
     hive session slot status --target <dir> [--task <id>]
+        [--user-root <home>]
     hive session slot takeover --target <dir> --host <host>
         --session-id <id> --process-id <pid> --generation <seen>
-        [--previous-owner-ended]
+        [--previous-owner-ended] [--user-root <home>]
     hive session slot claim --target <dir> --host <host> --session-id <id>
         --process-id <pid> --generation <n> --task <id> [--retry]
         [--branch <name>] [--worktree <path>] [--model <id>]
@@ -25,7 +26,11 @@ Every form accepts --output json. <host> is codex, claude or antigravity.
 
 The record lives in the main checkout's .hive/runtime/orchestrator/, so
 every worktree shares one copy: at most 3 writing workers per repository,
-1 in a folder without Git. The largest generation owns the record.
+or the user setup's worker_limit read from --user-root (a project's
+.hive/setup-answers.yml may lower it), 1 in a folder without Git. claim
+also stops at the slots usage protection allows now: the auto number, or
+3 otherwise, so "unlimited" reaches exactly that. The largest generation
+owns the record.
 takeover makes the next generation (--generation 0 when there is none);
 of two at the same time only one succeeds. Another live owner refuses it
 until --previous-owner-ended says the host session list shows it ended.

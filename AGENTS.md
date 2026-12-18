@@ -31,7 +31,8 @@ local harness. Agent directives are English; human documentation is concise Kore
 - Use [PLAN](docs/plans/PLAN.md)'s active version and next numbered public test for product work,
   unless the current user names another.
   Never invent a later destination.
-- Before branch creation/rename run `python scripts/branch-policy.py check <name>`.
+- Before each push run `python scripts/dev-check.py quick`.
+  Before branch creation/rename run `python scripts/branch-policy.py check <name>`.
   Only main, develop or approved work-class prefixes; never agent-name prefixes (codex/).
 
 ## Read by phase
@@ -55,8 +56,7 @@ Bare directive filenames refer to `.agents/directives/`; other unlinked paths ar
 
 Source knowledge: `hive source-wiki query --target <source-root> --language en|ko --text <q>`, never
 `hive knowledge retrieve` (on stale index `exit 5`, run `hive source-wiki index --target <source-root> --output json` or read `docs/facts/`).
-Plans carry decisions, ordered file/symbol changes and verification; implementers read the owning
-step, not every reference. Author/revise plans: [handoff contract](.agents/directives/references/planning-contract.md).
+Author/revise plans: [handoff contract](.agents/directives/references/planning-contract.md).
 
 ## Navigation and shipping
 

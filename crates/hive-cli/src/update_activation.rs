@@ -1,5 +1,6 @@
 mod completion;
 mod direct_replacement;
+mod launcher;
 mod output;
 #[cfg(debug_assertions)]
 pub(crate) mod qualification;
@@ -866,15 +867,24 @@ fn update_flow_with_projection_channel(
     }
     core_update.status = "unverified";
     core_update.to_version = None;
+    // OV170-204: where the running program sat before the install. On Windows npm moves the
+    // locked old program aside, so its own path can lead to the old package afterwards.
+    let installed_from = context.executable.canonicalize().ok();
     installer.install(rescue.as_ref().unwrap_or(&owner), &target)?;
-    let activated_owner = discover_owner(context.executable, target.product)?;
+    let program = launcher::activated_program(
+        context.executable,
+        installed_from.as_deref(),
+        &owner,
+        rescue.is_some(),
+    );
+    let activated_owner = discover_owner(&program, target.product)?;
     if activated_owner.label() != owner.label() || activated_owner.package_version() != &target {
         return Err("the install owner did not activate the exact requested package".to_owned());
     }
     core_update.status = "verified";
     core_update.to_version = Some(target.exact.clone());
     if refresher.completes_in_new_program() {
-        return finish_in_new_program(context, refresher, &target, output);
+        return finish_in_new_program(context, &program, refresher, &target, output);
     }
     let mut hosts = refresher.authenticated_hosts(context.user_root).map_err(|error| {
         format!(
@@ -887,7 +897,7 @@ fn update_flow_with_projection_channel(
     }
     if bootstrap {
         refresher
-            .bootstrap_and_validate(context.executable, context.user_root, &hosts)
+            .bootstrap_and_validate(&program, context.user_root, &hosts)
             .map_err(|error| {
                 format!(
                     "Aigent Hive binary update completed, but initial user projection bootstrap failed: {error}"
@@ -895,7 +905,7 @@ fn update_flow_with_projection_channel(
             })?;
     } else {
         refresher
-            .refresh_and_validate(context.executable, context.user_root, &hosts)
+            .refresh_and_validate(&program, context.user_root, &hosts)
             .map_err(|error| {
                 format!(
                     "Aigent Hive binary update completed, but the authenticated user projection refresh failed: {error}"
@@ -908,14 +918,16 @@ fn update_flow_with_projection_channel(
 }
 
 /// OV170-103 A1: the newly installed program reads, repairs and refreshes the saved user state.
+/// `program` is the program the install activated, not the running one (OV170-204).
 fn finish_in_new_program(
     context: &UpdateFlowContext<'_>,
+    program: &Path,
     refresher: &impl ProjectionRefresher,
     target: &PackageVersion,
     output: &mut impl Write,
 ) -> Result<FlowOutcome, String> {
     refresher
-        .refresh_and_validate(context.executable, context.user_root, &[])
+        .refresh_and_validate(program, context.user_root, &[])
         .map_err(|error| {
             format!(
                 "Aigent Hive binary update completed, but the new version could not finish the user settings update: {error}"
@@ -2283,5 +2295,156 @@ unknown_future_field: 1
             &FakeRegistry(b"invalid".to_vec())
         )
         .is_err());
+    }
+
+    /// OV170-204: npm on Windows cannot overwrite the running `hive.exe`. This fake first does
+    /// what Windows npm did to the old package (`retire`), then writes the new package where
+    /// the launcher (`aigent-hive/bin/hive.cjs`) looks.
+    struct LockedImageNpmInstaller<F: Fn()> {
+        live: PathBuf,
+        retire: F,
+    }
+
+    impl<F: Fn()> Installer for LockedImageNpmInstaller<F> {
+        fn install(&self, _owner: &InstallOwner, target: &PackageVersion) -> Result<(), String> {
+            (self.retire)();
+            write_npm_platform_package(&self.live, &target.exact);
+            Ok(())
+        }
+    }
+
+    fn npm_platform_folder(modules: &Path) -> PathBuf {
+        let (scope, platform) = platform_package_name()
+            .expect("supported test platform")
+            .split_once('/')
+            .expect("scoped platform package");
+        modules.join(scope).join(platform)
+    }
+
+    fn write_npm_platform_package(folder: &Path, package_version: &str) -> PathBuf {
+        let binary = folder
+            .join("bin")
+            .join(if cfg!(windows) { "hive.exe" } else { "hive" });
+        fs::create_dir_all(binary.parent().expect("bin parent")).expect("bin");
+        fs::write(&binary, package_version).expect("binary");
+        fs::write(
+            folder.join("package.json"),
+            format!(
+                r#"{{"name":"{}","version":"{}","aigentHive":{{"productVersion":"{}"}}}}"#,
+                platform_package_name().expect("supported test platform"),
+                package_version,
+                env!("CARGO_PKG_VERSION")
+            ),
+        )
+        .expect("manifest");
+        binary
+    }
+
+    fn locked_image_update(
+        running: &Path,
+        installer: &impl Installer,
+        refresher: &FakeProjectionRefresher,
+    ) -> Result<FlowOutcome, String> {
+        let user_root = tempdir().expect("user root");
+        update_flow_with_projection(
+            &UpdateFlowContext {
+                executable: running,
+                user_root: user_root.path(),
+                language: Language::En,
+            },
+            &metadata(&stable_package()),
+            installer,
+            refresher,
+            &mut Cursor::new(b"y\n"),
+            &mut Vec::new(),
+        )
+    }
+
+    fn assert_new_program_finished(refresher: &FakeProjectionRefresher, live: &Path) {
+        let calls = refresher.calls.borrow();
+        assert_eq!(
+            calls.len(),
+            1,
+            "the new program finishes the user level once"
+        );
+        assert_eq!(
+            calls[0].0.canonicalize().expect("handed-off program"),
+            live.join("bin")
+                .join(if cfg!(windows) { "hive.exe" } else { "hive" })
+                .canonicalize()
+                .expect("live program"),
+        );
+    }
+
+    /// The 0.17.0-test.18 → test.23 Windows report: npm installed the exact package and a new
+    /// `hive` ran it, but the old program checked the copy it was running from and stopped with
+    /// "the install owner did not activate the exact requested package".
+    #[test]
+    fn npm_update_checks_the_package_the_launcher_starts_not_the_locked_old_copy() {
+        let root = tempdir().expect("npm global root");
+        let modules = root.path().join("node_modules");
+        let running = write_npm_platform_package(&npm_platform_folder(&modules), &package(1));
+        let live = npm_platform_folder(&modules.join("aigent-hive/node_modules"));
+        let installer = LockedImageNpmInstaller {
+            live: live.clone(),
+            retire: || {},
+        };
+        let refresher = FakeProjectionRefresher::ready(&["codex"]);
+
+        let outcome = locked_image_update(&running, &installer, &refresher)
+            .expect("the launcher's package is the exact target");
+
+        assert_eq!(outcome, FlowOutcome::Installed);
+        let product: SemVersion = env!("CARGO_PKG_VERSION").parse().expect("product");
+        assert_eq!(
+            discover_owner(&running, product)
+                .expect("old copy")
+                .package_version()
+                .exact,
+            package(1),
+            "the running program's own package keeps the old version"
+        );
+        assert_new_program_finished(&refresher, &live);
+    }
+
+    /// The running program's path follows the package npm moved aside, as `/proc/self/exe`
+    /// does on Linux and a moved Windows image can. The install location is the path taken
+    /// before the install.
+    #[cfg(unix)]
+    #[test]
+    fn npm_update_checks_the_install_location_after_the_running_program_moved() {
+        let root = tempdir().expect("npm global root");
+        let modules = root.path().join("lib/node_modules");
+        let live = npm_platform_folder(&modules.join("aigent-hive/node_modules"));
+        let old_program = write_npm_platform_package(&live, &package(1));
+        let running = root.path().join("image/hive");
+        fs::create_dir_all(running.parent().expect("image folder")).expect("image folder");
+        std::os::unix::fs::symlink(&old_program, &running).expect("running image");
+        let retired = modules.join(".aigent-hive-retired");
+        let moved = npm_platform_folder(&retired.join("node_modules")).join("bin/hive");
+        let installer = LockedImageNpmInstaller {
+            live: live.clone(),
+            retire: || {
+                fs::rename(modules.join("aigent-hive"), &retired).expect("retire old package");
+                fs::remove_file(&running).expect("old image link");
+                std::os::unix::fs::symlink(&moved, &running).expect("moved image");
+            },
+        };
+        let refresher = FakeProjectionRefresher::ready(&["codex"]);
+
+        let outcome = locked_image_update(&running, &installer, &refresher)
+            .expect("the install location holds the exact target");
+
+        assert_eq!(outcome, FlowOutcome::Installed);
+        let product: SemVersion = env!("CARGO_PKG_VERSION").parse().expect("product");
+        assert_eq!(
+            discover_owner(&running, product)
+                .expect("moved old program")
+                .package_version()
+                .exact,
+            package(1),
+            "the running program's own path now leads to the retired package"
+        );
+        assert_new_program_finished(&refresher, &live);
     }
 }

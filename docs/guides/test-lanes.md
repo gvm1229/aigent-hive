@@ -51,6 +51,9 @@ critical path: 356.39초, 순차 실행 대비 48.0% 단축 모델. checkout·de
 - 시험 자식 프로세스의 기본 `CARGO_INCREMENTAL=0`: 수정마다 쌓이는 Rust 중간 파일 억제, 명시 설정 보존
 - 검사별 별도 빌드 폴더 생성 제외, 공통 빌드 폴더 재사용과 완료 결과 커밋 뒤 같은 작업에서 정리
 - [매일 정리](test-cleanup.md): 관리 대상 합계 20GiB 초과·미검토·기한 만료 점검
+- 불안정 시험: 같은 컴퓨터의 이전 실행 기록 중 같은 시작 소스 지문에서 같은 명령 또는 같은 lane이 실패했으면 이번 통과 기록에 `flaky` 항목과 `## 불안정 시험` 절 추가, 결과 색인에 `passed (flaky)`. 통과·실패 판정과 종료 코드 불변
+- CI 재실행 job(`GITHUB_RUN_ATTEMPT` 2 이상)은 이전 기록이 다른 runner에 있어 `ci_run_attempt` 번호만 기록
+- lane 실행 기록의 각 lane에 `status`(`passed`·`failed`), 실패 lane도 기록에 보존
 
 ## CI
 

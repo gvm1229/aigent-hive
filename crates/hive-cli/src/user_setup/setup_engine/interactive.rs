@@ -1234,9 +1234,10 @@ pub(super) fn begin(
 }
 
 /// Questions whose unanswered state already means the shown default: no other provider
-/// (OV170-163) and the default backup folder (OV170-109). Pressing Enter on them while nothing
-/// is stored keeps the key absent, so a review that changes nothing leaves the file unchanged.
-const ABSENT_MEANS_DEFAULT: [&str; 2] = ["user-providers", "user-backup-mode"];
+/// (OV170-163), the default backup folder (OV170-109) and 3 workers (OV170-187). Pressing Enter
+/// on them while nothing is stored keeps the key absent, so a review that changes nothing leaves
+/// the file unchanged.
+const ABSENT_MEANS_DEFAULT: [&str; 3] = ["user-providers", "user-backup-mode", "user-worker-limit"];
 
 /// Ask one question; with `back`, `<` returns [`Flow::Back`] and keeps the saved answer.
 pub(super) fn ask_flow<R: BufRead, W: Write>(
@@ -1506,6 +1507,19 @@ fn drop_unused_backup_location(answers: &mut Value) {
     }
 }
 
+/// A worker count typed before switching away from the custom limit is dropped (OV170-187).
+/// A setup without a `worker_limit` group keeps none.
+fn drop_unused_worker_count(answers: &mut Value) {
+    if let Some(limit) = answers
+        .get_mut("worker_limit")
+        .and_then(Value::as_object_mut)
+    {
+        if limit.get("mode").and_then(Value::as_str) != Some("custom") {
+            limit.remove("count");
+        }
+    }
+}
+
 pub(super) fn set_value(
     document: &mut Value,
     pointer: &str,
@@ -1556,6 +1570,7 @@ fn preview_apply<R: BufRead, W: Write>(
             .remove("custom_description");
     }
     drop_unused_backup_location(&mut progress.answers);
+    drop_unused_worker_count(&mut progress.answers);
     let bytes = serde_json::to_vec(&progress.answers)
         .map_err(|error| SetupError::Internal(error.to_string()))?;
     let mut input =
@@ -4325,5 +4340,129 @@ mod provider_answer_tests {
             discord_channels: super::super::discord_channels::no_channels,
             discord_register: super::super::discord_decision_user::NO_TOKEN,
         }
+    }
+}
+
+#[cfg(test)]
+mod worker_limit_answer_tests {
+    use super::*;
+
+    fn question(id: &str) -> Question {
+        catalog()
+            .unwrap()
+            .questions
+            .into_iter()
+            .find(|question| question.id == id)
+            .unwrap()
+    }
+
+    /// OV170-187: custom setup and the apps group ask the worker limit, quick setup does not;
+    /// the number is asked only for the custom choice.
+    #[test]
+    fn custom_setup_and_the_apps_group_ask_the_worker_limit() {
+        let mode = question("user-worker-limit");
+        assert_eq!(mode.section, "hosts");
+        assert_eq!(mode.key, "/worker_limit/mode");
+        let values: Vec<_> = mode.options.iter().map(|o| o.value.as_str()).collect();
+        assert_eq!(values, ["default", "custom", "unlimited"]);
+        let count = question("user-worker-limit-count");
+        assert_eq!(count.key, "/worker_limit/count");
+        assert!(count.applicable(&json!({"worker_limit": {"mode": "custom"}})));
+        assert!(!count.applicable(&json!({"worker_limit": {"mode": "unlimited"}})));
+        assert!(!count.applicable(&json!({})));
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = Conversation {
+            record: store
+                .new_progress("user-language".to_owned(), fresh_answers())
+                .unwrap(),
+            snapshot: store.load().unwrap(),
+            fresh: true,
+        };
+        let options = Options {
+            root: root.path().to_owned(),
+            interaction: InteractionRequest::default(),
+            resume: false,
+            review: false,
+            review_answers: None,
+            show: false,
+            dry_run: false,
+            section: None,
+            legacy_budget: None,
+            update_hosts: Vec::new(),
+            discard_pending: false,
+            discord_channels: super::super::discord_channels::no_channels,
+            discord_register: super::super::discord_decision_user::NO_TOKEN,
+        };
+        assert!(will_ask_user(&progress, &mode, &options, false));
+        assert!(!will_ask_user(&progress, &mode, &options, true));
+        progress.selected_section = Some("hosts".into());
+        assert!(will_ask_user(&progress, &mode, &options, false));
+        progress.selected_section = Some("usage".into());
+        assert!(!will_ask_user(&progress, &mode, &options, false));
+    }
+
+    /// The answer is saved in the user setup and read back; a setup without it keeps its bytes
+    /// and means 3; a count goes only with the custom choice.
+    #[test]
+    fn the_answer_is_saved_and_reused() {
+        let mut answers = fresh_answers();
+        answers["interface_language"] = json!("en");
+        let older =
+            user_setup::parse_and_validate_config(&serde_json::to_vec(&answers).unwrap()).unwrap();
+        assert_eq!(older.worker_limit.limit(), Some(3));
+        let saved = String::from_utf8(user_setup::canonical_config(&older).unwrap()).unwrap();
+        assert!(!saved.contains("worker_limit"), "{saved}");
+
+        for (group, limit, text) in [
+            (
+                json!({"mode": "custom", "count": 7}),
+                Some(7),
+                "worker_limit:\n  mode: custom\n  count: 7\n",
+            ),
+            (
+                json!({"mode": "unlimited"}),
+                None,
+                "worker_limit:\n  mode: unlimited\n",
+            ),
+            (
+                json!({"mode": "default"}),
+                Some(3),
+                "worker_limit:\n  mode: default\n",
+            ),
+        ] {
+            answers["worker_limit"] = group;
+            let config =
+                user_setup::parse_and_validate_config(&serde_json::to_vec(&answers).unwrap())
+                    .unwrap();
+            assert_eq!(config.worker_limit.limit(), limit);
+            let saved = String::from_utf8(user_setup::canonical_config(&config).unwrap()).unwrap();
+            assert!(saved.contains(text), "{saved}");
+            let reread = user_setup::parse_and_validate_config(saved.as_bytes()).unwrap();
+            assert_eq!(reread.worker_limit, config.worker_limit);
+        }
+
+        for refused in [
+            json!({"mode": "custom"}),
+            json!({"mode": "custom", "count": 0}),
+            json!({"mode": "custom", "count": 100}),
+            json!({"mode": "unlimited", "count": 3}),
+            json!({"mode": "many"}),
+            json!({"limit": 3}),
+        ] {
+            answers["worker_limit"] = refused.clone();
+            assert!(
+                user_setup::parse_and_validate_config(&serde_json::to_vec(&answers).unwrap())
+                    .is_err(),
+                "{refused}"
+            );
+        }
+
+        answers["worker_limit"] = json!({"mode": "unlimited", "count": 4});
+        drop_unused_worker_count(&mut answers);
+        assert_eq!(answers["worker_limit"], json!({"mode": "unlimited"}));
+        answers.as_object_mut().unwrap().remove("worker_limit");
+        drop_unused_worker_count(&mut answers);
+        assert!(answers.get("worker_limit").is_none());
     }
 }

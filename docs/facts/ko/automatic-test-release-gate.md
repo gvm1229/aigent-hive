@@ -10,9 +10,9 @@ tags: [automation, product, release]
 aliases: ["번호 공개 시험 gate"]
 sources:
   - "repo:.agents/directives/references/ci-and-candidates.md#sha256:92d7bcb7c62d0e86e4903e48196fe7d0af5a9e1ecb602621193b6a7255b93c2c"
-  - "repo:.github/workflows/release.yml#sha256:acb99c819b60e353f5f2a11520f23fb66ff3c78bf08c6812b2f33fa04b630674"
+  - "repo:.github/workflows/release.yml#sha256:8930b0661f1011b56e930b48ae199a1e63f98b0592a14c2eafc1e17f49cbadac"
   - "repo:docs/public-test-product.json#sha256:5b06c1f6a99ee71b9cd6eda8c04cdfa90ab91b9b222645b2d2305d905b8fe017"
-  - "repo:scripts/check-test-release-gate.py#sha256:c87d3f321eff85f7d68c7b67d6ebc2aad2bae44aa9815f106e416c06518e8996"
+  - "repo:scripts/check-test-release-gate.py#sha256:e731d6d5596df4e18adcade302d11ec2a0735205b25a1689e8461d6ceedb5ae7"
 links: [source-development, v0-9-full-release]
 reviewed_revision: "git:140913559ab6a428546e25fba7c7efbb775e5eef"
 status: active

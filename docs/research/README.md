@@ -12,6 +12,8 @@
 
 - [npm 채널 태그 확인 실패 조사](npm-tag-propagation-2026-12-12.md)
 
+- [CI를 통과한 뒤 발견된 결함](ci/escaped-bugs.md)
+
 현재 계획에 영향을 준 외부 근거:
 
 - Andrej Karpathy Wiki gist
