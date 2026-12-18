@@ -28,6 +28,7 @@ mod cli_help;
 mod custom_agent_cli;
 mod design;
 mod discord;
+mod disk_space;
 mod display_options;
 mod human_output;
 mod judge;
