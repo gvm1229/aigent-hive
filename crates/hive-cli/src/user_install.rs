@@ -4696,7 +4696,8 @@ fn scope_rules(config: &crate::user_setup::UserSetupConfig) -> String {
     rules
 }
 
-/// Preview-browser and active-tab rules rendered into the global Hive user block.
+/// Preview-browser and session-tab rules rendered into the global Hive user block. A host browser
+/// tool sees only the tabs its own session opened, never the tab the user is viewing (OV170-022).
 fn browser_rules(browser: &crate::user_setup::BrowserPreferences, ko: bool) -> String {
     use std::fmt::Write as _;
     let mut rules = String::new();
@@ -4729,9 +4730,9 @@ fn browser_rules(browser: &crate::user_setup::BrowserPreferences, ko: bool) -> S
     }
     if browser.reuse_active_tab {
         rules.push_str(if ko {
-            "- 사용자가 따로 말하지 않으면 사용자가 지금 보고 있는 탭에서 작업하며 호스트 브라우저 Skill의 새 탭 지시보다 우선. 요청 대상이 열려 있지 않을 때만 새 탭. 변경: `hive setup --scope user --section tools`.\n"
+            "- 사용자가 따로 말하지 않으면 이 세션이 이미 연 탭을 다시 쓰며 호스트 브라우저 Skill의 새 탭 지시보다 우선. 세션이 연 탭이 없을 때만 새 탭. 변경: `hive setup --scope user --section tools`.\n"
         } else {
-            "- Unless the user says otherwise, work in the tab the user is viewing; this outranks a host browser Skill's new-tab instruction. Open a new tab only when the target is not open. Change with `hive setup --scope user --section tools`.\n"
+            "- Unless the user says otherwise, reuse a tab this session already opened; this outranks a host browser Skill's new-tab instruction. Open a new tab only when the session has none. Change with `hive setup --scope user --section tools`.\n"
         });
     }
     rules
@@ -12085,9 +12086,11 @@ mod tests {
         let legacy: crate::user_setup::AiCoauthor =
             serde_json::from_value(serde_json::json!("forbid")).expect("forbid");
         assert_eq!(legacy, crate::user_setup::AiCoauthor::default());
-        // Preview browser: default Chromium browser (Chrome fallback) and the active tab.
+        // Preview browser: default Chromium browser (Chrome fallback) and the session's own tab.
         assert!(english.contains("Always open web and localhost previews in Chrome"));
-        assert!(english.contains("work in the tab the user is viewing"));
+        assert!(english.contains("reuse a tab this session already opened"));
+        assert!(english.contains("Open a new tab only when the session has none"));
+        assert!(!english.contains("tab the user is viewing"));
         assert!(!english.contains("design bundle is off"));
         // Visual requests default to Aphrodite's design-curate with the HTML page first.
         assert!(english.contains("use Aphrodite's `design-curate` Skill by default"));
@@ -12100,6 +12103,9 @@ mod tests {
             .expect("whale guidance");
         assert!(whale.contains("미리 보기는 항상 Whale에서 열기"));
         assert!(whale.contains("Whale에서 Claude in Chrome이 연결되지 않으면 Chrome으로 안내"));
+        assert!(whale.contains("이 세션이 이미 연 탭을 다시 쓰며"));
+        assert!(whale.contains("세션이 연 탭이 없을 때만 새 탭"));
+        assert!(!whale.contains("보고 있는 탭"));
         assert!(!whale.contains("지원 미검증"));
         assert!(whale.contains("`design.bundle: blank`"));
         assert!(whale.contains("Aphrodite의 `design-curate` Skill을 기본 사용"));
@@ -12110,7 +12116,7 @@ mod tests {
         let in_app = String::from_utf8(render_user_guidance(UserHost::Codex, Some(&in_app), false))
             .expect("in-app guidance");
         assert!(in_app.contains("app's built-in browser"));
-        assert!(!in_app.contains("tab the user is viewing"));
+        assert!(!in_app.contains("reuse a tab this session already opened"));
         let legacy: crate::user_setup::BrowserPreferences =
             serde_json::from_value(serde_json::json!({})).expect("empty browser preferences");
         assert_eq!(legacy, crate::user_setup::BrowserPreferences::default());

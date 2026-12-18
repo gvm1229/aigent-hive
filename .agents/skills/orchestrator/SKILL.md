@@ -65,7 +65,8 @@ Ledger: `.agents/work/orchestrator/` in the primary checkout (first entry of
 - Start: `mkdir gen-0001`. Take over only after 06 rule 3 shows the owner ended: `mkdir` the next
   number; on failure work alone. Before every ledger write and launch, check newest generation =
   yours; if not, stop commanding at once.
-- Fill a slot only when an unblocked task remains, its files overlap no running task, the
+- Fill a slot only when an unblocked task remains, it does not heavily rewrite the same core
+  logic as a running task (other file overlap across worktrees is settled at merge), the
   [07](../../directives/07-installed-usage-guard.md) check allows a new run, the run budget is left,
   and the repository drive has free space of at least 10% of its total size. If free space cannot
   be measured, start nothing new and say why. `hive session slot claim` enforces both
