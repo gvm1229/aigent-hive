@@ -10,7 +10,7 @@ tags: [communication, reporting, verification]
 aliases: ["skip reporting", "verification qualifiers"]
 sources:
   - "repo:.agents/directives/01-behavior.md#sha256:6c21a24e2876efcb2f27bda85d0d4d314f51d172caf1a3ebd3788d2433714f46"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:3a71cccafff031d4052967e91445658ccce112ae4907787b1ea5c8f2eb54d4d0"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:5ea22867cbf1d571be728435ab250bb1fa46f4876185deac1ad44e387c363e73"
   - "repo:docs/guidance-schema.md#sha256:eae385d284f448a27a5243d8e7846aa69d9568e0849d3457147fb814229416ad"
   - "repo:harness/template/AGENTS.md.jinja#sha256:fe7f06cc88b566a9ab1ef2919d8ca43830aa963a98208c084c56b5c12f26c864"
 links: [language-consistency, release-verification]
