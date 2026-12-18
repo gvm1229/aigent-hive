@@ -27,7 +27,8 @@
 - Use concise Korean titles without sentence-ending punctuation.
 - Keep technical identifiers in English where clearer.
 - For non-trivial commits, use concise file/path-scoped body bullets.
-- Never add `Co-Authored-By` trailers for an AI, bot, agent, OMX, Codex, Claude, or Gemini.
+- Never add an AI watermark from any provider to commits or GitHub posts
+  ([AI watermarks](ai-watermarks.md)).
 
 Before every commit:
 
