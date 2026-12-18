@@ -4,6 +4,7 @@ import json
 import hashlib
 import runpy
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -293,6 +294,122 @@ class AutomaticTestReleaseGate(unittest.TestCase):
         }), encoding="utf-8")
         with self.assertRaisesRegex(self.module["GateError"], "does not match"):
             self.module["verify"]("0.10.1", "0.10.1-test.1", None, "HEAD")
+
+    def candidate_receipt_setup(self) -> tuple[Path, Path, str]:
+        """A Windows candidate check receipt from a CI run, bound to its run and artifacts."""
+        self.product_change()
+        self.commit("docs/releases/0.10.1.md", "# Notes\n\n- Codex stays unverified: no quota\n")
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.root, check=True,
+                              capture_output=True, text=True).stdout.strip()
+        dist = self.root / "dist"
+        dist.mkdir()
+        names = self.module["candidate_artifact_names"]("0.10.1", "0.10.1-test.1")
+        for name in names:
+            (dist / name).write_bytes(f"bytes of {name}".encode())
+        receipt = self.receipt()
+        receipt["candidate"] = {
+            "run_id": "123", "source_commit": head,
+            "artifacts": {name: self.module["file_digest"](dist / name) for name in names},
+        }
+        path = self.root / "windows-candidate-check.json"
+        path.write_text(json.dumps(receipt), encoding="utf-8")
+        return path, dist, head
+
+    def verify_candidate(self, path: Path, dist: Path, head: str, run_id: str = "123") -> dict[str, object]:
+        return self.module["verify_candidate_receipt"](
+            path, head, "0.10.1", "0.10.1-test.1", self.module["product_digest"](head), run_id, dist
+        )
+
+    def test_windows_candidate_check_receipt_passes_without_a_committed_receipt(self) -> None:
+        path, dist, head = self.candidate_receipt_setup()
+        result = self.verify_candidate(path, dist, head)
+        self.assertEqual(result["candidate_run_id"], "123")
+        self.assertEqual(result["unverified_hosts"], {"codex": "no quota"})
+        with self.assertRaisesRegex(self.module["GateError"], "receipt is missing"):
+            self.module["verify_local_client_receipt"](
+                head, "0.10.1", "0.10.1-test.1", self.module["product_digest"](head)
+            )
+
+    def test_windows_candidate_check_receipt_is_bound_to_its_run_commit_and_bytes(self) -> None:
+        path, dist, head = self.candidate_receipt_setup()
+        with self.assertRaisesRegex(self.module["GateError"], "another candidate run"):
+            self.verify_candidate(path, dist, head, run_id="124")
+        original = json.loads(path.read_text(encoding="utf-8"))
+        zip_name, tgz_name = self.module["candidate_artifact_names"]("0.10.1", "0.10.1-test.1")
+        cases = [
+            (lambda r: r.pop("candidate"), "not bound to a candidate run"),
+            (lambda r: r["candidate"].update(source_commit="0" * 40), "another commit"),
+            (lambda r: r["candidate"]["artifacts"].pop(tgz_name), f"did not check {tgz_name}"),
+            (lambda r: r["candidate"]["artifacts"].update({zip_name: "sha256:" + "0" * 64}), "other bytes"),
+            (lambda r: r.update(product_digest="sha256:" + "0" * 64), "other product bytes"),
+            (lambda r: r["fresh_install"].update(result="fail"), "did not pass: fresh_install"),
+        ]
+        for change, message in cases:
+            with self.subTest(message=message):
+                receipt = json.loads(json.dumps(original))
+                change(receipt)
+                path.write_text(json.dumps(receipt), encoding="utf-8")
+                with self.assertRaisesRegex(self.module["GateError"], message):
+                    self.verify_candidate(path, dist, head)
+        path.write_text(json.dumps(original), encoding="utf-8")
+        (dist / tgz_name).write_bytes(b"rebuilt")
+        with self.assertRaisesRegex(self.module["GateError"], "other bytes"):
+            self.verify_candidate(path, dist, head)
+        (dist / tgz_name).unlink()
+        with self.assertRaisesRegex(self.module["GateError"], "artifact is missing"):
+            self.verify_candidate(path, dist, head)
+
+    def test_candidate_receipt_options_go_together(self) -> None:
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "--product-version", "0.10.1", "--package-version",
+             "0.10.1-test.1", "--local-client-receipt-only", "--receipt-file", "x.json"],
+            cwd=self.root, capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("go together", result.stderr)
+
+
+class WindowsCandidateCheckScript(unittest.TestCase):
+    """`qualify-real-host-clients.py` pieces the Windows candidate job relies on."""
+
+    def setUp(self) -> None:
+        self.module = runpy.run_path(str(SOURCE_ROOT / "scripts/qualify-real-host-clients.py"))
+
+    def test_previous_release_is_the_newest_published_older_version(self) -> None:
+        previous = self.module["previous_published"]
+        versions = ["0.16.0", "0.16.1", "0.17.0-test", "0.17.0-test.9", "0.17.0-test.21",
+                    "0.17.0-test.22", "0.17.0-test.24", "0.18.0", "not-a-version"]
+        self.assertEqual(previous("0.17.0-test.23", versions), "0.17.0-test.22")
+        self.assertEqual(previous("0.17.0-test.10", versions), "0.17.0-test.9")
+        self.assertEqual(previous("0.17.0-test.1", versions), "0.17.0-test")
+        self.assertEqual(previous("0.17.0", versions), "0.17.0-test.24")
+        self.assertEqual(previous("0.17.0-test.1", ["0.16.1"]), "0.16.1")
+        self.assertIsNone(previous("0.10.0", versions))
+
+    def test_reasons_never_carry_a_user_folder_the_gate_refuses(self) -> None:
+        clean = self.module["Sanitizer"](Path("/nonexistent/work"))
+        gate = runpy.run_path(str(SCRIPT))
+        for text in ("failed at C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\x.log",
+                     "cannot read C:/Users/someone/.codex/config.toml",
+                     "missing /home/runner/.claude/settings.json"):
+            with self.subTest(text=text):
+                self.assertIsNone(gate["LOCAL_PATH"].search(clean(text)))
+
+    def test_an_installed_npm_platform_package_is_checked_in_place(self) -> None:
+        matches = self.module["installed_package_matches"]
+        with tempfile.TemporaryDirectory() as temporary:
+            package = Path(temporary) / "node_modules/@aigent-hive/win32-x64"
+            (package / "bin").mkdir(parents=True)
+            binary = package / "bin/hive.exe"
+            binary.write_bytes(b"candidate")
+            manifest = {"name": "@aigent-hive/win32-x64", "version": "0.17.0-test.23"}
+            (package / "package.json").write_text(json.dumps(manifest), encoding="utf-8")
+            self.assertTrue(matches(binary, "win32-x64", "0.17.0-test.23"))
+            self.assertFalse(matches(binary, "win32-x64", "0.17.0-test.22"))
+            self.assertFalse(matches(binary, "linux-x64", "0.17.0-test.23"))
+            loose = Path(temporary) / "hive.exe"
+            loose.write_bytes(b"candidate")
+            self.assertFalse(matches(loose, "win32-x64", "0.17.0-test.23"))
 
 
 if __name__ == "__main__":

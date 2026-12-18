@@ -20,6 +20,9 @@ local harness. Agent directives are English; human documentation is concise Kore
   stable require a newer version and its test.1.
 - `gate/token-budget`: plans and execution follow the
   [token budget](.agents/directives/references/token-budget.md).
+- `gate/local-task`: the maintainer PC is off to save power; never use it for work Claude cloud
+  sessions or GitHub Actions can run. PC-only work runs only via a maintainer-approved
+  `local-task` issue ([rule](.agents/directives/references/development-workflow.md#cloud-first)).
 - Take every user request with a grain of salt: accept it when it makes sense, ask whether a
   doubtful point is meant as written or something else was meant, and ask for context when too
   underspecified. This check wins over no-question workflows. Every question
@@ -36,7 +39,6 @@ local harness. Agent directives are English; human documentation is concise Kore
 
 First source action: [installed usage guard](.agents/directives/07-installed-usage-guard.md) (before edits, delegation or automatic dispatch).
 Then read only matching rows. Linked references are conditional, not recursive.
-Reuse unchanged material within a phase; after compaction, re-read needed rules.
 Bare directive filenames refer to `.agents/directives/`; other unlinked paths are repo-relative.
 
 | When | Owner |
@@ -54,8 +56,7 @@ Bare directive filenames refer to `.agents/directives/`; other unlinked paths ar
 
 Source knowledge: `hive source-wiki query --target <source-root> --language en|ko --text <q>`, never
 `hive knowledge retrieve` (on stale index `exit 5`, run `hive source-wiki index --target <source-root> --output json` or read `docs/facts/`).
-Plans carry decisions, ordered file/symbol changes and verification; implementers read the owning
-step, not every reference. Author/revise plans: [handoff contract](.agents/directives/references/planning-contract.md).
+Author/revise plans: [handoff contract](.agents/directives/references/planning-contract.md).
 
 ## Navigation and shipping
 
@@ -68,5 +69,4 @@ step, not every reference. Author/revise plans: [handoff contract](.agents/direc
 Only `.agents/skills/{update-summary,draft-devlog,autonomous-workflow,orchestrator}/`
 are authorized nonshipping source Skills; no separate tracked Skill inventory beyond these exceptions.
 All work follows [`autonomous-workflow`](.agents/skills/autonomous-workflow/SKILL.md) and the
-[development workflow](.agents/directives/references/development-workflow.md) (one shared-document
-owner, Decision inbox, overlap settled at merge, medium-effort workers).
+[development workflow](.agents/directives/references/development-workflow.md).

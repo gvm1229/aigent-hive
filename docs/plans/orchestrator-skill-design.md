@@ -1056,6 +1056,7 @@ OV170-158 뒤에는 소스 사본이 제품 Skill과 바이트 동일(`autonomou
 - 시험·고정 자료: `test_hive_skills.py`의 `EXPECTED_SKILLS`, `test_skill_inventory.py`(소비자 Skill 33 → 34, 공유 Skill에 추가), `test_static_contracts.py`, `tests/fixtures/skills/routes/`, `tests/fixtures/setup/screens/project-quick.{en,ko}.txt`, 0.17.0 `release-surface-inventory.json`, orchestrator 폴더의 `references/` 금지 시험, 설치·갱신 시험(Skill 사본 도달, 옛 버전에서 갱신 뒤 존재)
 - 검사기: `scripts/check-agent-directives.py`에 소스 사본 바이트 동일 검사
 - 문서: `docs/skills.md` 제품 Skill 표, `docs/architecture/subfunction-ownership.md`, 출시 노트
+- 제품 Skill 본문의 자리 채우기 조건에 디스크 기준 문장(OV170-188): 드라이브 여유 공간이 전체의 10% 이상일 때만, 측정 실패면 새로 시작하지 않고 이유 보고. `hive session slot claim`이 `hive.disk-floor`·`hive.disk-unmeasured`로 거부. 소스 Skill 5번과 같은 뜻
 - `autonomous-workflow`·`team-execution`·`multi-goal` 본문과 과거 release base 변경 금지
 
 ## 완료 기준과 확인

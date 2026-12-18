@@ -18,6 +18,9 @@
 //! - An account with nothing to measure is refused (`hive.usage-structurally-unavailable`)
 //!   unless the user granted this session the structural exception (OV170-173); then it passes
 //!   as `hive.usage-structural-exception` with at most 2 slots and the "usage unconfirmed" label.
+//! - A drive under the work folder or the user root with less free space than 10% of its size
+//!   refuses new automatic work (`hive.disk-floor`), and so does a failed measurement
+//!   (`hive.disk-unmeasured`, OV170-188). Usage choices never pass this floor.
 
 use super::{
     auto_mode, bind_session, dispatch_preflight, effective_policy_digest, exception,
@@ -323,6 +326,7 @@ pub(crate) fn authorize_automatic_dispatch(
     validate_observation: impl FnMut(&usage::NormalizedSnapshot) -> Result<(), AdapterError>,
 ) -> Result<AutomaticAuthorization, AdapterError> {
     check_task_id(request.task_id)?;
+    disk_floor(request)?;
     let preflight = dispatch_preflight(
         request.target,
         request.host,
@@ -397,6 +401,18 @@ pub(crate) fn authorize_automatic_dispatch(
         preflight,
         permit: Some(permit),
         owner,
+    })
+}
+
+/// OV170-188: new automatic work needs 10% free space on the drives it writes to.
+fn disk_floor(request: &AutomaticRequest<'_>) -> Result<(), AdapterError> {
+    let mut paths = vec![request.target];
+    paths.extend(request.user_root);
+    crate::disk_space::automatic_check(&paths).map_err(|(code, reason)| {
+        if code == hive_core::disk_floor::DISK_FLOOR_CODE {
+            crate::disk_space::notify_floor(request.user_root, &reason);
+        }
+        refusal(code, reason)
     })
 }
 
@@ -782,6 +798,8 @@ fn known_code(code: &str) -> Option<&'static str> {
         PERMIT_EXPIRED,
         PERMIT_MISMATCH,
         PERMIT_POLICY_CHANGED,
+        hive_core::disk_floor::DISK_FLOOR_CODE,
+        hive_core::disk_floor::DISK_UNMEASURED_CODE,
     ]
     .into_iter()
     .find(|known| *known == code)

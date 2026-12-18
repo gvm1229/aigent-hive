@@ -437,3 +437,40 @@ fn a_session_with_an_automatic_permit_is_marked_for_the_monitor() {
         now() + PERMIT_SECONDS + PRUNE_AFTER_SECONDS + 1
     ));
 }
+
+/// OV170-188: every automatic kind stops below 10% free space and without a measurement, even
+/// with healthy usage, and issues no permit; at the floor it passes as before.
+#[test]
+fn the_disk_floor_refuses_every_automatic_kind() {
+    use hive_core::disk_floor::DiskSpace;
+    let fixture = super::super::auto_mode::tests::fixture(Some("auto"), None);
+    capture(fixture.project.path(), HEALTHY);
+    let space = |available_bytes| {
+        Some(Ok(DiskSpace {
+            available_bytes,
+            total_bytes: 100,
+        }))
+    };
+    let mut codes = Vec::new();
+    for kind in [
+        AutomaticKind::Slot,
+        AutomaticKind::LoopIteration,
+        AutomaticKind::RunResume,
+    ] {
+        crate::disk_space::set_fake(space(9));
+        codes.push(refusal_code(authorize(&fixture, kind, "disk-1")));
+        crate::disk_space::set_fake(Some(Err("no drive".to_owned())));
+        codes.push(refusal_code(authorize(&fixture, kind, "disk-1")));
+    }
+    let before = permits(&fixture);
+    crate::disk_space::set_fake(space(10));
+    let passed = authorize(&fixture, AutomaticKind::LoopIteration, "disk-2");
+    crate::disk_space::set_fake(None);
+    assert_eq!(
+        codes,
+        ["hive.disk-floor", "hive.disk-unmeasured"].repeat(3),
+        "{codes:?}"
+    );
+    assert_eq!(before, 0);
+    assert!(passed.unwrap().permit.is_some());
+}
