@@ -23,9 +23,8 @@ After bootstrap:
 - Stable authority approves only the final `develop → main` integration.
 - No named, purpose, or snapshot branches beyond task branches.
 - Create another branch only when the user explicitly authorizes that exception for a specific task.
-- A task or authorized branch name must start with its work class: `feature/`, `fix/`,
-  `release/`, `docs/`, `test/`, `refactor/`, `build/`, or `chore/`. Do not prefix a branch with
-  an agent, model, assistant, or person name. Use the narrowest truthful work class.
-- Use `scripts/branch-policy.py` for authorized branch creation and rename; see the guide below.
-
-[Branch operation guide](../../../docs/guides/branching-rules.md).
+- A task or authorized branch name starts with its narrowest truthful work class: `feature/`,
+  `fix/`, `release/`, `docs/`, `test/`, `refactor/` or `build/`. Never `chore/` (too vague;
+  maintainer, 2026-12-18), `stack/`, or an agent, model, assistant or person name (`claude/`).
+- Use `scripts/branch-policy.py` for authorized branch creation and rename
+  ([guide](../../../docs/guides/branching-rules.md)).

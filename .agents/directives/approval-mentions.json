@@ -252,6 +252,10 @@
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
+      "text": "task's files, reports results as an issue comment, asks its questions in its own session,"
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
       "text": "- Start worker sessions, worktrees and subagents for unblocked plan items without asking the"
     },
     {
@@ -277,6 +281,14 @@
     {
       "path": ".agents/directives/references/development-workflow.md",
       "text": "- Approval-gated release steps, such as the stable go, the `main` merge, the tag and the"
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
+      "text": "whichever session asked, not on GitHub. A session that receives an important answer (it changes"
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
+      "text": "merge that PR. Ask the maintainer and continue other work."
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
@@ -372,11 +384,11 @@
     },
     {
       "path": ".agents/directives/references/git-branches.md",
-      "text": "- A task or authorized branch name must start with its work class: `feature/`, `fix/`,"
+      "text": "- A task or authorized branch name starts with its narrowest truthful work class: `feature/`,"
     },
     {
       "path": ".agents/directives/references/git-branches.md",
-      "text": "- Use `scripts/branch-policy.py` for authorized branch creation and rename; see the guide below."
+      "text": "- Use `scripts/branch-policy.py` for authorized branch creation and rename"
     },
     {
       "path": ".agents/directives/references/git-commits.md",

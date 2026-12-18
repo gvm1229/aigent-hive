@@ -74,6 +74,12 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
 
 /// The deny entries for a browser choice, in a fixed order. A new-tab tool already covered by
 /// the wildcard of the denied browser is not repeated.
+///
+/// With tab reuse on, the chosen browser's explicit new-tab tool stays denied: the rule is to
+/// reuse a tab the session already opened, and a session with no tab still gets its first one
+/// because `navigate` opens it when the session has none (Windows check, issue #373, OV170-022).
+/// Keeping the same entries also keeps records applied by earlier test releases current and
+/// revertible.
 fn deny_entries(browser: &BrowserPreferences) -> Vec<String> {
     let mut entries = Vec::new();
     match browser.target {

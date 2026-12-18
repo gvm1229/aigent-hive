@@ -597,6 +597,8 @@ pub(crate) enum BrowserTarget {
 pub(crate) struct BrowserPreferences {
     #[serde(default)]
     pub(crate) target: BrowserTarget,
+    /// Reuse a tab the agent's own session already opened; a new tab only when it has none. The
+    /// key keeps its 0.17.0-test name; a host browser tool cannot see the user's tab (OV170-022).
     #[serde(default = "default_true")]
     pub(crate) reuse_active_tab: bool,
     /// Raw default-browser answer the setup Skill read from the operating system.
