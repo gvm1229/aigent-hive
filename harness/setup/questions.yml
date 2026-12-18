@@ -129,7 +129,7 @@ questions:
     key: "/browser/target"
     input: "choice"
     prompt: {"ko":"웹·localhost 미리 보기를 어디서 열까요?","en":"Where should web and localhost previews open?"}
-    help: {"ko":"기본 브라우저는 Chromium 계열일 때만 사용하고, 아니면 Chrome. 따로 말하지 않으면 지금 보고 있는 탭에서 작업.","en":"The default browser is used only when it is Chromium based; otherwise Chrome. Unless told otherwise, agents work in the tab you are viewing."}
+    help: {"ko":"기본 브라우저는 Chromium 계열일 때만 사용하고, 아니면 Chrome. 따로 말하지 않으면 세션이 이미 연 탭을 다시 쓰고, 없을 때만 새 탭.","en":"The default browser is used only when it is Chromium based; otherwise Chrome. Unless told otherwise, agents reuse a tab their session already opened and open a new one only when it has none."}
     default: "default-browser"
     options: [{"value":"default-browser","label":{"ko":"기본 브라우저(권장)","en":"Default browser (recommended)"}},{"value":"in-app","label":{"ko":"앱 내장 브라우저","en":"In-app browser"}}]
   - id: user-design-bundle
