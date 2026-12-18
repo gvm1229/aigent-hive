@@ -100,11 +100,29 @@ def is_candidate(name: str) -> bool:
     return name.endswith(CANDIDATE_SUFFIXES) or name.startswith(CANDIDATE_PREFIXES)
 
 
+EXCLUDED_DIRECTORIES = {".agents/work", ".omx", "target", "tests/work", "hive-workspace"}
+
+
+def excluded_directory(relative_directory: str) -> bool:
+    return relative_directory in EXCLUDED_DIRECTORIES or "hive-workspace" in relative_directory.split("/")
+
+
+def included(relative: str) -> bool:
+    """Apply the full-inventory candidate rules to one repository-relative file path."""
+
+    parts = relative.split("/")
+    if ".git" in parts[:-1] or not is_candidate(parts[-1]):
+        return False
+    if any(excluded_directory("/".join(parts[:index])) for index in range(1, len(parts))):
+        return False
+    return not (relative.startswith("docs/archive/") and relative not in ARCHIVE_NAVIGATION)
+
+
 def inventory(root: Path) -> list[Path]:
     paths: list[Path] = []
     for directory, names, files in os.walk(root, followlinks=False):
         relative_directory = Path(directory).relative_to(root).as_posix()
-        if relative_directory in {".agents/work", ".omx", "target", "tests/work", "hive-workspace"} or "hive-workspace" in relative_directory.split("/"):
+        if excluded_directory(relative_directory):
             names[:] = []
             continue
         names[:] = sorted(name for name in names if name != ".git")
@@ -116,6 +134,58 @@ def inventory(root: Path) -> list[Path]:
                     continue
                 paths.append(path)
     return sorted(paths, key=lambda path: path.relative_to(root).as_posix())
+
+
+class ChangedFilesError(RuntimeError):
+    """The changed-file set cannot be computed; no guessed fallback."""
+
+
+def _git(root: Path, *arguments: str) -> bytes:
+    result = subprocess.run(["git", *arguments], cwd=root, check=False, capture_output=True)
+    if result.returncode:
+        message = result.stderr.decode("utf-8", errors="replace").strip()
+        raise ChangedFilesError(f"git {' '.join(arguments)} failed: {message}")
+    return result.stdout
+
+
+def changed_candidates(
+    root: Path,
+    base: str,
+    allowlist: list[dict[str, object]] | None = None,
+    allowlist_path: Path = ALLOWLIST_PATH,
+) -> tuple[str, list[Path]]:
+    """Return the merge base and the candidates changed since it.
+
+    The set holds committed and uncommitted changes against `git merge-base <base> HEAD`
+    (deleted files excluded) plus untracked, non-ignored files. When the literal
+    allowlist itself changed, every path it names is checked too.
+    """
+
+    root = root.resolve()
+    merge_base = _git(root, "merge-base", base, "HEAD").decode("utf-8").strip()
+    if not merge_base:
+        raise ChangedFilesError(f"no merge base between {base} and HEAD")
+    changed = {
+        value.decode("utf-8")
+        for value in _git(root, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=d", merge_base, "--").split(b"\0")
+        if value
+    }
+    changed.update(
+        value.decode("utf-8")
+        for value in _git(root, "ls-files", "--others", "--exclude-standard", "-z").split(b"\0")
+        if value
+    )
+    allowlist_relative = None
+    try:
+        allowlist_relative = allowlist_path.resolve().relative_to(root).as_posix()
+    except ValueError:
+        pass
+    if allowlist_relative in changed:
+        for entry in allowlist or []:
+            if isinstance(entry, dict) and isinstance(entry.get("path"), str):
+                changed.add(entry["path"])
+    paths = [root / relative for relative in sorted(changed) if included(relative) and (root / relative).is_file()]
+    return merge_base, paths
 
 
 def _hangul_syllable_count(value: str) -> int:
@@ -402,10 +472,18 @@ def content_sha256(records: list[dict[str, object]]) -> str:
     return digest.hexdigest()
 
 
-def scan(root: Path, allowlist_path: Path = ALLOWLIST_PATH) -> dict[str, object]:
+def scan(root: Path, allowlist_path: Path = ALLOWLIST_PATH, candidates: list[Path] | None = None) -> dict[str, object]:
+    """Check the full inventory, or only `candidates` when given.
+
+    With a candidate list, a stale allowlist entry is reported only for a checked path:
+    entries for files outside the list are neither matched nor judged.
+    """
+
     root = root.resolve()
     tracked = tracked_paths(root)
-    candidates = inventory(root)
+    partial = candidates is not None
+    candidates = inventory(root) if candidates is None else candidates
+    checked_paths = {path.relative_to(root).as_posix() for path in candidates}
     records: list[dict[str, object]] = []
     failures: list[dict[str, str]] = []
     all_findings: list[Finding] = []
@@ -464,6 +542,8 @@ def scan(root: Path, allowlist_path: Path = ALLOWLIST_PATH) -> dict[str, object]
         )
     for entry in valid_allowlist:
         key = _literal_key(entry)
+        if partial and entry["path"] not in checked_paths:
+            continue
         if key not in matched_allowlist:
             failures.append({"path": str(entry["path"]), "reason": "stale-literal-allowlist-entry"})
     counts = {name: 0 for name in sorted(DISPOSITIONS)}
@@ -491,7 +571,14 @@ def scan(root: Path, allowlist_path: Path = ALLOWLIST_PATH) -> dict[str, object]
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--all", action="store_true", help="scan the full workspace inventory")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--all", action="store_true", help="scan the full workspace inventory")
+    scope.add_argument(
+        "--changed",
+        action="store_true",
+        help="scan only candidates changed since the merge base with --base, plus untracked files",
+    )
+    parser.add_argument("--base", help="Git ref for --changed (default: origin/develop)")
     parser.add_argument("--output", choices=("json",), default="json")
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--allowlist", type=Path, default=ALLOWLIST_PATH)
@@ -499,8 +586,14 @@ def main() -> int:
     parser.add_argument("--expect-inventory-sha256")
     parser.add_argument("--expect-inventory-from", type=Path, help="read inventory_sha256 from a previous JSON audit")
     arguments = parser.parse_args()
-    if not arguments.all:
-        parser.error("--all is required")
+    if not arguments.all and not arguments.changed:
+        parser.error("--all or --changed is required")
+    if arguments.base is not None and not arguments.changed:
+        parser.error("--base is only valid with --changed")
+    if arguments.changed:
+        if arguments.expect_inventory_sha256 or arguments.expect_inventory_from:
+            parser.error("inventory expectations are only valid with --all")
+        return main_changed(arguments)
     expected_inventory = arguments.expect_inventory_sha256
     if arguments.expect_inventory_from:
         prior = json.loads(arguments.expect_inventory_from.read_text(encoding="utf-8"))
@@ -520,6 +613,27 @@ def main() -> int:
         arguments.write_audit.write_text(rendered, encoding="utf-8")
     sys.stdout.write(rendered)
     return 1 if report["unreviewed_count"] or report["finding_count"] or inventory_drift else 0
+
+
+def main_changed(arguments: argparse.Namespace) -> int:
+    base = arguments.base or "origin/develop"
+    root = arguments.root.resolve()
+    try:
+        allowlist = load_allowlist(arguments.allowlist)
+        merge_base, candidates = changed_candidates(root, base, allowlist, arguments.allowlist)
+    except (ChangedFilesError, OSError, ValueError) as error:
+        sys.stdout.write(json.dumps({"status": "invalid", "mode": "changed", "base": base, "message": str(error)}, ensure_ascii=False) + "\n")
+        return 2
+    report = scan(root, arguments.allowlist, candidates)
+    report["mode"] = "changed"
+    report["base"] = base
+    report["merge_base"] = merge_base
+    rendered = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
+    if arguments.write_audit:
+        arguments.write_audit.parent.mkdir(parents=True, exist_ok=True)
+        arguments.write_audit.write_text(rendered, encoding="utf-8")
+    sys.stdout.write(rendered)
+    return 1 if report["unreviewed_count"] or report["finding_count"] else 0
 
 
 if __name__ == "__main__":

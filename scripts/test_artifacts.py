@@ -27,6 +27,11 @@ MAX_REUSE = timedelta(hours=72)
 DEFAULT_MAX_BYTES = 20 * 1024**3
 INVENTORY_SCHEMA_VERSION = 2
 BUILD_ROOTS = ("target/debug", "target/release", "target/x86_64-pc-windows-gnu")
+RUN_ROOTS = ("tests/work/runs", "tests/results/runs")
+# Newest earlier reports read for the flaky check; bounded so a long history stays fast.
+FLAKY_HISTORY_LIMIT = 500
+FLAKY_LIMIT = ("same command or lane and same starting source fingerprint on this machine only; "
+               "a CI rerun on a fresh runner has no earlier report here and is recorded only as ci_run_attempt")
 
 
 class ArtifactError(RuntimeError):
@@ -151,6 +156,8 @@ def result_index(root=ROOT):
                 continue
             record = json.loads(match.group(1))
             label = record.get("status", record.get("result", "unknown"))
+            if isinstance(record, dict) and record.get("flaky"):
+                label = f"{label} (flaky)"
             purpose = record.get("original_locator", record.get("purpose", ""))
             source = record.get("source_commit", "unknown")
             environment = record.get("platform", "원본 JSON 참조")
@@ -560,6 +567,10 @@ class Run:
                      "fixture_tree_sha256": hashlib.sha256(self.manager.git("ls-tree", "-r", "HEAD", "--", "tests/fixtures")).hexdigest(),
                      "binary_sha256": sha(binary) if binary else None,
                      "input_limit": "fixture tree and tracked diff only; external inputs not fingerprinted"}
+        attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
+        if os.environ.get("GITHUB_ACTIONS") == "true" and attempt.isdigit() and int(attempt) > 1:
+            # A rerun job; the earlier attempt ran on another runner, so only the number is known.
+            self.data["ci_run_attempt"] = int(attempt)
         self.output = []
         with self.manager.lock():
             identity = next(p for p in processes() if p["pid"] == os.getpid())
@@ -585,6 +596,9 @@ class Run:
         data = scrub(self.data, self.manager.root)
         body = "# 시험 실행 기록\n\n```json\n" + json.dumps(data, ensure_ascii=False, indent=2) + "\n```\n\n"
         body += "## 증명 범위와 한계\n\n- 위 명령·소스·실행 환경에 한정한 결과\n- 다른 소스·운영체제·실행하지 않은 시험의 통과 근거에서 제외\n- 변경 지문은 식별용이며 미커밋 소스 복구 수단에서 제외\n"
+        if self.data.get("flaky"):
+            body += ("\n## 불안정 시험\n\n- 같은 소스에서 실패 뒤 다시 실행해 통과, 위 `flaky` 항목 참조\n"
+                     "- 통과 판정은 그대로, 원인 조사 대상\n")
         if self.output:
             body += "\n## 실행 요약\n\n```text\n" + clean_text("\n".join(self.output), self.manager.root).replace("```", "~~~") + "\n```\n"
         atomic(report, body)
@@ -617,6 +631,8 @@ class Run:
             raise ArtifactError("invalid terminal result")
         with self.manager.lock():
             self.data.update(status=status or ("passed" if code == 0 else "failed"), exit_code=code, finished_at=stamp())
+            if self.data["status"] == "passed":
+                self._record_flaky()
             self.data["source_end"] = {
                 "commit": self.manager.git("rev-parse", "HEAD").decode().strip(),
                 "tracked_diff_sha256": hashlib.sha256(self.manager.git("diff", "HEAD", "--binary")).hexdigest(),
@@ -661,6 +677,66 @@ class Run:
                             record.update(state="review", reason="artifact inventory requires review: " + str(error))
                     self.manager.save(record)
         return self.relative
+
+    def _record_flaky(self):
+        """Report-only: mark a pass that follows a failure of the same work on the same source.
+
+        Never changes status or exit code; a broken history is recorded, not raised.
+        """
+        try:
+            flaky = self.flaky_evidence()
+        except (OSError, ValueError, TypeError, KeyError, ArtifactError, subprocess.SubprocessError) as error:
+            self.data["flaky_check_error"] = clean_text(error, self.manager.root)
+            return
+        if flaky:
+            self.data["flaky"] = flaky
+            names = ", ".join(flaky["lanes"]) if flaky["lanes"] else "this command"
+            print(f"test-artifacts: flaky: {names} failed earlier on the same source and passed now", file=sys.stderr)
+
+    def earlier_reports(self):
+        """Newest earlier run reports of this checkout, both untracked and kept evidence."""
+        reports = []
+        for run_root in RUN_ROOTS:
+            folder = self.manager.root / run_root
+            if not folder.is_dir():
+                continue
+            for path in folder.glob("*.md"):
+                if path.stem != self.id and not linked(path):
+                    reports.append(path)
+        reports.sort(key=lambda path: path.stem, reverse=True)
+        for path in reports[:FLAKY_HISTORY_LIMIT]:
+            match = re.search(r"```json\n(.*?)\n```", path.read_text(encoding="utf-8"), re.S)
+            if not match:
+                continue
+            try:
+                record = json.loads(match.group(1))
+            except json.JSONDecodeError:
+                continue
+            if isinstance(record, dict):
+                yield path.relative_to(self.manager.root).as_posix(), record
+
+    def flaky_evidence(self):
+        """Earlier failures of this command, or of a lane that passed now, on the same source."""
+        fingerprint = ("source_commit", "tracked_diff_sha256", "untracked_source_sha256")
+        command = scrub(self.data["command"], self.manager.root)
+        passed_lanes = {lane.get("name") for lane in self.data.get("lanes", [])
+                        if isinstance(lane, dict) and lane.get("status") == "passed"}
+        failures, lanes = [], set()
+        for relative, record in self.earlier_reports():
+            if (record.get("status") != "failed" or record.get("source_changed_during_run") is True
+                    or any(record.get(key) != self.data.get(key) for key in fingerprint)):
+                continue
+            failed_lanes = {lane.get("name") for lane in record.get("lanes", [])
+                            if isinstance(lane, dict) and lane.get("status") == "failed"} & passed_lanes
+            if record.get("command") != command and not failed_lanes:
+                continue
+            lanes.update(failed_lanes)
+            failures.append({"report": relative, "finished_at": record.get("finished_at"),
+                             "lanes": sorted(failed_lanes)})
+        if not failures:
+            return None
+        return {"kind": "failed-then-passed-on-rerun", "lanes": sorted(lanes),
+                "earlier_failures": failures[:20], "limit": FLAKY_LIMIT}
 
     def archive_json(self, source, *, name="receipt.json"):
         """Preserve the existing JSON shape, redact private values, and bind its hash."""
