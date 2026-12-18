@@ -797,7 +797,7 @@ mod tests {
 
     // #407 결함 18 재현
     #[test]
-    #[ignore = "#407 결함 18 재현: 중단된 쓰기 claim이 남으면 --progress clear 뒤 진행 기록이 되살아남"]
+    #[ignore = "#407 defect 18 repro: an interrupted write claim resurrects progress after --progress clear"]
     fn clear_after_an_interrupted_write_leaves_no_progress_to_resurrect() {
         let root = crate::test_tempdir();
         let store = ProgressStore::open(root.path(), None).unwrap();

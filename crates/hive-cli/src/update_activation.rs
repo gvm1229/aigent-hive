@@ -2453,7 +2453,7 @@ unknown_future_field: 1
     /// program it is running, so an install that never touched the global program still
     /// reports `verified`.
     #[test]
-    #[ignore = "#407 결함 13 재현: npx 구제 후 전역 설치 대신 _npx 캐시를 검증해 verified 오보고"]
+    #[ignore = "#407 defect 13 repro: npx rescue verifies the _npx cache instead of the global install"]
     fn issue_407_defect_13_npx_rescue_verifies_the_global_install_not_the_cache() {
         struct UntouchedGlobalInstaller(RefCell<Vec<&'static str>>);
         impl Installer for UntouchedGlobalInstaller {
@@ -2529,7 +2529,7 @@ unknown_future_field: 1
     // #407 결함 23 재현
     #[cfg(not(windows))]
     #[test]
-    #[ignore = "#407 결함 23 재현: install.sh 미치환 SHA-256 플레이스홀더를 사전 검증이 통과시킴"]
+    #[ignore = "#407 defect 23 repro: unresolved install.sh SHA-256 placeholder passes pre-validation"]
     fn issue_407_defect_23_unresolved_shell_sha_placeholder_is_rejected() {
         let product = env!("CARGO_PKG_VERSION");
         let target = parse_package_version(product).expect("test package");

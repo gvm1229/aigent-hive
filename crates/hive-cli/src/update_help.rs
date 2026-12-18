@@ -541,7 +541,7 @@ mod tests {
 
     // #407 결함 16 재현
     #[test]
-    #[ignore = "#407 결함 16 재현: 같은 버전 .done 뒤에도 미완료 갱신 경고가 남음"]
+    #[ignore = "#407 defect 16 repro: unfinished-update warning survives a same-version .done"]
     fn a_first_run_that_finished_this_version_makes_its_own_marker_stale() {
         let root = tempfile::tempdir().unwrap();
         let marker = root.path().join(MARKER);

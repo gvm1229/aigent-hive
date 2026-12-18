@@ -96,7 +96,7 @@ mod tests {
     /// behind it is not the program the user runs and must not be chosen as the rescue owner.
     #[cfg(unix)]
     #[test]
-    #[ignore = "#407 결함 13 재현: PATH 앞의 npm hive 대신 가려진 직접 설치를 구제 대상으로 고름"]
+    #[ignore = "#407 defect 13 repro: rescue picks a shadowed direct install over the earlier npm hive on PATH"]
     fn issue_407_defect_13_an_npm_launcher_earlier_on_path_wins_over_a_shadowed_direct_install() {
         let temporary = tempfile::tempdir().unwrap();
         // Global npm prefix: bin/hive is a symlink to the package launcher.

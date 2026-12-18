@@ -13282,7 +13282,7 @@ mod tests {
     // (각 릴리스의 CARGO_PKG_VERSION, 0.9.0만 owner "Aigent Hive maintainers")로 만든
     // Claude 기록이 릴리스 표 인증(historical_09x_user_inventory)을 통과해야 한다.
     #[test]
-    #[ignore = "#407 결함 19 재현: PUBLISHED_CLAUDE_MARKETPLACE_DIGESTS가 0.9.0–0.14.2를 누락해 0.7.0 다이제스트로 폴백함"]
+    #[ignore = "#407 defect 19 repro: 0.9.0-0.14.2 Claude marketplace digests are missing from the release table"]
     fn issue_407_defect_19_real_09_to_014_claude_marketplace_authenticates_by_release_table() {
         let mut failures = Vec::new();
         for version in [

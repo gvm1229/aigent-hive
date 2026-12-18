@@ -843,7 +843,7 @@ mod tests {
     // #407 결함 21 재현: Antigravity 상태 줄 원장은 Claude 원장과 같은 사용자 데이터인데
     // `.hive/state/` 파생 접두사에 떨어지고, 제품이 쓰는 몇몇 `.hive/` 경로는 등록되지 않았다.
     #[test]
-    #[ignore = "#407 결함 21 재현: antigravity-statusline.json 오분류와 .hive/ 상태 경로 미등록"]
+    #[ignore = "#407 defect 21 repro: antigravity-statusline.json misclassified and .hive/ state paths unregistered"]
     fn issue_407_defect_21_every_written_state_path_is_registered_correctly() {
         let mut problems = Vec::new();
         if may_quarantine(".hive/state/antigravity-statusline.json") {

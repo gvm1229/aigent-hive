@@ -1468,7 +1468,7 @@ mod tests {
 
     // #407 결함 18 재현
     #[test]
-    #[ignore = "#407 결함 18 재현: 진행 기록 자리에 폴더가 있으면 --progress clear가 실패함"]
+    #[ignore = "#407 defect 18 repro: --progress clear fails when a folder sits at the progress file path"]
     fn clear_works_when_a_folder_sits_where_the_progress_file_belongs() {
         let root = crate::test_tempdir();
         let store = ProgressStore::open(root.path(), None).unwrap();

@@ -1818,7 +1818,7 @@ mod tests {
 
     // #407 결함 14 재현
     #[test]
-    #[ignore = "#407 결함 14 재현: os error 33/16 잠금 출력이 reason=unclassified로 정제됨"]
+    #[ignore = "#407 defect 14 repro: os error 33/16 lock output is sanitized to reason=unclassified"]
     fn lock_violation_and_busy_outputs_classify_as_host_folder_locked() {
         for stderr in [
             "Error: failed to rename plugin folder: The process cannot access the file because another process has locked a portion of the file. (os error 33)",
