@@ -75,7 +75,38 @@ fn storage_details(data: &Value, ko: bool, out: &mut String) -> Option<()> {
             write!(out, "\n- {name}: {bytes} ({files} {noun})")
         };
     }
+    disk_details(&data["disk"], ko, out);
     Some(())
+}
+
+/// OV170-188: each drive's free space against the 10% floor for new automatic work.
+fn disk_details(disk: &Value, ko: bool, out: &mut String) {
+    for drive in disk["drives"].as_array().into_iter().flatten() {
+        let path = drive["path"].as_str().unwrap_or("?");
+        if drive["measured"] == false {
+            let _ = if ko {
+                write!(out, "\n디스크({path}): 여유 공간을 측정하지 못해 새 자동 작업을 보류합니다")
+            } else {
+                write!(out, "\nDisk ({path}): free space could not be measured, so new automatic work waits")
+            };
+            continue;
+        }
+        let free = size(drive["available_bytes"].as_u64().unwrap_or(0));
+        let all = size(drive["total_bytes"].as_u64().unwrap_or(0));
+        let floor = size(drive["floor_bytes"].as_u64().unwrap_or(0));
+        let percent = drive["free_percent"].as_u64().unwrap_or(0);
+        let state = match (drive["meets_floor"] == true, ko) {
+            (true, true) => "기준 이상",
+            (false, true) => "기준 미달, 새 자동 작업 중단",
+            (true, false) => "above the floor",
+            (false, false) => "below the floor, no new automatic work",
+        };
+        let _ = if ko {
+            write!(out, "\n디스크({path}): 여유 {free} / 전체 {all} ({percent}%), 기준 {floor}(10%), {state}")
+        } else {
+            write!(out, "\nDisk ({path}): {free} free of {all} ({percent}%), floor {floor} (10%), {state}")
+        };
+    }
 }
 
 fn monitor_details(data: &Value, language: InterfaceLanguage, out: &mut String) {

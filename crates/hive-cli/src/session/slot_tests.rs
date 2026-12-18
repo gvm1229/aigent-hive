@@ -846,3 +846,35 @@ fn help_fits_eighty_columns_and_names_every_option() {
         );
     }
 }
+
+/// OV170-188: below 10% free space, or without a measurement, a claim reserves nothing and
+/// spends no permit; at the floor it reserves as before.
+#[test]
+fn the_disk_floor_refuses_new_claims() {
+    use hive_core::disk_floor::DiskSpace;
+    let repo = repo();
+    repo.takeover(TEST_SESSION, 0, false);
+    let space = |available_bytes| {
+        Some(Ok(DiskSpace {
+            available_bytes,
+            total_bytes: 1_000,
+        }))
+    };
+    crate::disk_space::set_fake(space(99));
+    let below = repo.claim(1, "t-disk");
+    crate::disk_space::set_fake(Some(Err("no drive".to_owned())));
+    let unmeasured = repo.claim(1, "t-disk");
+    crate::disk_space::set_fake(space(100));
+    let at_floor = repo.claim(1, "t-disk");
+    crate::disk_space::set_fake(None);
+    assert_eq!(code(&below), "hive.disk-floor", "{below}");
+    assert_eq!(below["exit_code"], 3, "{below}");
+    assert!(
+        below["message"].as_str().unwrap().contains("(9%)"),
+        "{below}"
+    );
+    assert_eq!(code(&unmeasured), "hive.disk-unmeasured", "{unmeasured}");
+    assert_eq!(code(&at_floor), "hive.slot-claimed", "{at_floor}");
+    assert_eq!(repo.slot_count(), 1);
+    assert_eq!(Repo::permits(&repo.main), 1);
+}
