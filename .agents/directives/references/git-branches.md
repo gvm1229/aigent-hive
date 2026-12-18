@@ -21,12 +21,11 @@ After bootstrap:
 - Every branch merges to `develop` first; every `main` pull request has `develop` as its head.
 - Delete merged local and remote task branches so only `main` and `develop` remain.
 - Stable authority approves only the final `develop → main` integration.
-- One recorded exception: on 2026-12-18 the maintainer approved cherry-picking only the
-  `.claude/settings.json` attribution change to `main`. It is not a precedent. Before any
-  `develop → main` merge, read the
-  [exception record](../../../docs/decisions/main-attribution-cherry-pick-2026-12-18.md): resolve
-  the expected `.claude/settings.json` add/add conflict by taking the whole `develop` file, and
-  keep its `attribution` block.
+- One recorded exception: on 2026-12-18 the maintainer approved taking only `.gitignore` and
+  `.claude/settings.json`, copied whole from `develop`, to `main` in one commit. It is not a
+  precedent. Before any `develop → main` merge, read the
+  [exception record](../../../docs/decisions/main-attribution-cherry-pick-2026-12-18.md); keep the
+  `attribution` block and that `main`-only commit.
 - No named, purpose, or snapshot branches beyond task branches.
 - Create another branch only when the user explicitly authorizes that exception for a specific task.
 - A task or authorized branch name must start with its work class: `feature/`, `fix/`,

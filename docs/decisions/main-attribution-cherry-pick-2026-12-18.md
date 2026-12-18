@@ -1,8 +1,8 @@
-# main에 작성 표시 끄기만 cherry-pick한 예외
+# main에 두 파일만 먼저 반영한 예외
 
 - 결정일: 2026-12-18
 - 결정자: 유지관리자(Claude 앱 로컬 coordinator 세션의 답)
-- 범위: `main`에 커밋 하나만 반영. 제품 파일·버전·출시 변경 없음
+- 범위: `main`에 커밋 하나로 `.gitignore`와 `.claude/settings.json`만 반영. 제품 파일·버전·출시 변경 없음
 - 관련 PR: develop 쪽 #398(`build/cloud-attribution-off`), main 쪽 `build/cloud-attribution-off-main`의 PR
 
 ## 예외 이유
@@ -11,7 +11,8 @@
 - 끄는 설정 후보: `.claude/settings.json`의 `attribution`
 - cloud 세션의 설정 출처: 보통 저장소 기본 브랜치인 `main`. `develop`에만 두면 효과 불확실
 - 규칙상 `main`은 `develop` 전체 병합으로만 바뀜. 지금 `develop`에는 `main`에 없는 커밋이 수천 개라 전체 병합 불가
-- 그래서 이번 한 번만 이 커밋 하나를 `main`에 cherry-pick(다른 브랜치의 커밋 하나만 복사해 붙이기)
+- 그래서 이번 한 번만 이 변경을 `main`에 cherry-pick(다른 브랜치의 변경만 골라 붙이기)
+- 유지관리자 지시(2026-12-18): 강제 추적(`git add -f`)으로 `.gitignore`를 우회하지 않고 `.gitignore`도 함께 반영. 두 파일 모두 `develop` 내용 그대로
 - `main` 병합은 CI 검사만 실행. 출시·npm 게시·Discord 알림 워크플로는 수동 시작이나 일정 실행만 있고 배포도 없음(2026-12-18 확인)
 
 ## 규칙과의 관계
@@ -20,29 +21,25 @@
 - 같은 일을 다시 하려면 유지관리자의 새 명시 승인 필요
 - main 쪽 PR의 Branch policy 검사는 실패 표시. 필수 검사인 Protected merge gate 통과 뒤 병합
 
-## main과 develop의 차이
+## main에 들어간 내용
 
-이 예외로 `main`에 `develop`에 없는 커밋 하나가 생김. 두 브랜치의 파일 차이:
-
-| 파일 | `develop` | `main`(예외 뒤) |
-| --- | --- | --- |
-| `.gitignore` | `/.claude/*`와 `!/.claude/settings.json`(설정 파일만 추적) | `/.claude/`(폴더 전체 무시) |
-| `.claude/settings.json` | 권한 목록(`permissions`)과 `attribution` 설정이 모두 있는 전체 파일 | `$schema`와 `attribution`만 있는 작은 파일. `.gitignore` 무시 대상이라 `git add -f`로 추적 |
-
-`main`에 `develop`의 전체 파일을 넣지 않은 이유: "이 변경 하나만"이라는 유지관리자 지시. 권한 목록까지 넣으면 `develop`에만 있던 다른 변경이 `main`에 먼저 들어감.
+- 커밋 하나, 파일 두 개: `.gitignore`와 `.claude/settings.json`을 `develop`(#398 반영 뒤) 내용 그대로 복사
+- `.gitignore`: `/.claude/` 대신 `/.claude/*`와 `!/.claude/settings.json`으로 설정 파일만 정상 추적. 함께 따라온 무시 규칙(시험 결과 파일, `*.tmp.py`, `.gradle`, `*.stackdump`)도 포함
+- `.claude/settings.json`: 권한 목록(`permissions`)과 `attribution` 설정(`commit`·`pr`은 빈 문자열, `sessionUrl`은 `false`)
+- 결과: 이 두 파일은 `main`과 `develop`이 바이트 단위로 동일. 다른 파일 차이는 그대로
 
 ## 다음 develop→main 병합의 처리
 
-0.17.0 정식 출시(OV170-011)처럼 `develop`을 `main`에 병합하는 세션의 순서:
+0.17.0 정식 출시(OV170-011)처럼 `develop`을 `main`에 병합하는 세션의 확인:
 
-1. 충돌 예상: 두 브랜치가 `.claude/settings.json`을 각자 새로 만들어 add/add 충돌 발생. `.gitignore`는 `develop`만 바꿔 보통 충돌 없이 `develop` 쪽 반영
-2. 해결: `.claude/settings.json`은 `develop` 쪽 파일 전체 선택(`git checkout --theirs` 또는 같은 내용 직접 작성). 두 파일의 줄 단위 혼합 금지
-3. 확인: 해결한 파일에 `permissions` 목록과 `attribution` 설정(`commit`·`pr`은 빈 문자열, `sessionUrl`은 `false`)이 모두 있는지 확인. `attribution`이 빠졌으면 다시 추가. `.gitignore`는 `develop` 쪽 두 줄
-4. 금지: 충돌 회피용 rebase·강제 push·`main` 이력 재작성. `main`에만 있는 cherry-pick 커밋은 병합 커밋 안에 그대로 보존
-5. 출시 검사: "수용 소스 대비 제품 파일 변경 0건" 같은 검사의 `.claude/settings.json` 차이는 이 예외 때문. 제품 파일이 아니라 실패 이유 아님. 다른 파일 차이는 그대로 검사
+1. 충돌 없음 예상: 양쪽 두 파일 내용이 같아 Git이 자동 병합. 2026-12-18 `git merge-tree` 시험에서 충돌 0건
+2. 그 사이 `develop`에서 두 파일이 또 바뀌었으면 `develop` 쪽 내용 선택. `attribution` 설정은 항상 유지
+3. `main`에만 있는 이 커밋은 병합 커밋 안에 그대로 보존. rebase·강제 push·`main` 이력 재작성 금지
+4. 출시 검사의 "수용 소스 대비 제품 파일 변경" 판단에서 두 파일은 제품 파일 아님
 
 ## 검증 범위
 
-- 확인: main 쪽 커밋의 작성자·커미터가 `Hojin Jeong <hojini1229@gmail.com>`이고 바뀐 파일이 `.claude/settings.json` 하나
+- 확인: main 쪽 커밋의 작성자·커미터가 `Hojin Jeong <hojini1229@gmail.com>`이고 바뀐 파일이 두 개
+- 확인: `develop`(#398 반영)과 main 쪽 브랜치의 두 파일 동일, 둘을 합치는 `git merge-tree` 시험 충돌 0건
 - 확인: `main` push가 시작하는 워크플로는 `ci.yml`과 `branch-policy.yml`뿐
 - 미확인: `attribution` 설정이 GitHub 프록시가 붙이는 꼬리말까지 끄는지는 공식 문서에 없음. 병합 뒤 cloud 실행에서 시험. 꺼지지 않으면 유지관리자 PC의 coordinator가 새 꼬리말 삭제
