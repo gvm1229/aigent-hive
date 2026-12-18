@@ -1,0 +1,51 @@
+# CI 구성과 속도
+
+`.github/workflows/ci.yml`의 작업 구성, 변경 분류, 시간 측정 근거. 결정 기록: [CI 시간 단축 계획](../plans/ci-speed-up.md).
+
+## 변경 분류
+
+`Classify tracked change risk` 작업이 `scripts/ci/classify-changes.py`로 두 값 출력.
+
+| 값 | 의미 |
+| --- | --- |
+| `scope=documentation` | 빌드가 읽지 않는 사람용 문서만 변경. 문서 lane만 실행 |
+| `scope=product` | 그 밖의 변경. Linux Rust·적합성·Copier 실행 |
+| `platform=full` | Windows·macOS 작업 실행(`Conformance (Windows …)`, `Platform smoke`, `Transfer …`) |
+| `platform=skip` | 모든 제품 경로가 분류기의 Linux 전용 목록에 속할 때만 생략 |
+
+- push(main·develop): 항상 `product`·`full`
+- 제품 Markdown: `harness/`·`crates/`·`vendor/`·`tests/fixtures/`·`schemas/`·`packaging/` 아래 파일과 crate가 `include_str!`·`include_bytes!`로 읽는 파일
+- Linux 전용 목록: `.agents/`·`docs/`·`website/`, `ci.yml` 밖의 작업 파일, 검사·출시용 스크립트, Windows·macOS에서 실행하지 않는 Python 적합성 시험
+- 목록 밖 새 경로: 항상 `full`. 새 스크립트·시험을 Windows·macOS에서 실행하지 않는다면 목록 추가와 `tests/conformance/release/test_ci_pipeline.py` 시험 추가 필요
+
+## 병합 관문
+
+필수 검사 `Protected merge gate`(main 규칙) 하나. 판정:
+
+- `documentation`: 문서 lane 성공 필요
+- `product`: Rust·Linux 적합성·Copier 성공 필요
+- `full`: Windows·macOS 작업 성공 필요
+- `skip`: Windows·macOS 작업 결과가 모두 `skipped`일 때만 통과. 생략 대상 작업의 실행·실패·취소는 관문 실패
+
+## 속도 요인
+
+- 시험 빌드의 `sha2`: `Cargo.toml`의 `[profile.dev.package.sha2] opt-level = 3`. 시험이 400MB가 넘는 디버그 시험 바이너리 전체를 여러 번 해시하므로 최적화 없는 SHA-256에서 시험 하나에 최대 15분. 출시 빌드(release profile) 영향 없음
+- Rust 캐시: `Swatinem/rust-cache`. 의존성만 저장, 작업 공간 crate는 매번 빌드. main·develop push만 저장, PR은 읽기만 해서 PR 캐시의 공용 캐시 밀어내기 방지
+- Windows 적합성: `scripts/ci/unittest-shard.py`로 시험 id 정렬 뒤 두 작업에 순환 배정. 가져오기 실패 모듈은 두 작업 모두에서 실패
+
+## 실행기 미할당 재실행
+
+- `.github/workflows/ci-runner-retry.yml`: CI 실행 종료 뒤 `scripts/ci/retry-runner-loss.py` 실행
+- 재실행 조건: `The job was not acquired by Runner` 주석이 붙은 취소 작업 존재, 실제 실패·시간 초과·다른 이유의 취소 없음, 같은 브랜치의 더 새 실행 없음, 시도 3회 미만
+- 관문 작업의 실패: 다른 작업 결과의 반영이므로 판정에서 제외
+- `workflow_run` 작업 파일은 기본 브랜치(main)의 사본만 실행. main 반영 전까지 미작동
+
+## 측정 근거
+
+| 항목 | 이전 | 이후 |
+| --- | ---: | ---: |
+| Linux Rust 전체 시험, 로컬 4코어 `cargo test` | 측정 안 함(CI 37.3분) | 5.8분 |
+| 같은 시험, 로컬 4코어 nextest | 17.8분 | 4.5분 |
+| 가장 느린 시험 `activation_phase_recovery_preserves_one_registration_and_start` | 943초 | 164초 |
+
+CI 작업별 시간: PR 설명과 [계획](../plans/ci-speed-up.md)의 결과 절.

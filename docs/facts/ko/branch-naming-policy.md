@@ -9,7 +9,7 @@ summary: "main·develop 외 소스 브랜치의 작업 종류 접두사 의무�
 tags: [branch, git, policy]
 aliases: []
 sources:
-  - "repo:docs/guides/branching-rules.md#sha256:ba1ebcafc5ff6ba00af03092553a4ff156defe82a90990c71346c9de0951cc0d"
+  - "repo:docs/guides/branching-rules.md#sha256:ce688ddaf8e334b0830e730a0dd9323cd912eef4fa1090799af3a75b1ab6e40d"
   - "repo:scripts/branch-policy.py#sha256:faec5a1cc36ea1dc818259454d526b933765c78937618a56f551a584820a6290"
 links: [git-worktree-lifecycle]
 reviewed_revision: "git:321cc18a4e8888741eb573010e4f51ab936e530d"

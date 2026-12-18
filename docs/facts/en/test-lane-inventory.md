@@ -10,12 +10,12 @@ tags: [release, test, verification]
 aliases: ["conformance lanes", "test inventory"]
 sources:
   - "repo:docs/guides/test-cleanup.md#sha256:ff6a2ce93c809bf773968f020f432235b43e0ee07a0251a78708839fe3332272"
-  - "repo:docs/guides/test-lanes.md#sha256:ac5e2863835c6c3605986ff71600d6b6a626676dc745a781cc2d0e18a28fa451"
-  - "repo:scripts/test-lanes.py#sha256:fc946a3f8b35cbd78c84712e581218812c5d5b9287a876f39ac43edda777abed"
-  - "repo:scripts/test_artifacts.py#sha256:a44432d55f9835b276b04f961c31c5adac1a44cc696bc52118e8a774b0d6ec5f"
+  - "repo:docs/guides/test-lanes.md#sha256:626693d07deaaf79bde89db640f6e09f0654f417d99cbaf57823fc9cd162012e"
+  - "repo:scripts/test-lanes.py#sha256:8e25bd910be7c4557fab7a170011398407afb40f6944e079923e265bb2753545"
+  - "repo:scripts/test_artifacts.py#sha256:07b6644f90e9133eb624eb7089a287bd2a1e41faffbb695105ee2c1cfcb857a7"
   - "repo:tests/conformance/contracts/test_run_role_contracts.py#sha256:76b3ca6dea80f0da390d90e4c0a3e26daac0f4026d1ba56409b6397b002e78cb"
   - "repo:tests/conformance/integration/test_connected_setup_lifecycle.py#sha256:8d12b9bdf2b19806fc6a492b87b89ac1ba956ca20c2fd1ec368752ae5600c823"
-  - "repo:tests/conformance/lanes.toml#sha256:e67cc8df4d455f181f7be3584f03931218b8b0774fb94471304fd1acb67588f7"
+  - "repo:tests/conformance/lanes.toml#sha256:0cfbeeb0ac158012ffb0f0aae486ef0da708ecf4cf43385a2236fc0d6947ba3c"
 links: [release-verification, test-fault-isolation]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active
