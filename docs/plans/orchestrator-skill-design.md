@@ -14,7 +14,7 @@
 
 1. 지휘 세션 자신의 모델은 사용자가 선택. 작업자(새 세션·하위 에이전트)의 모델·수준은 Skill이 작업마다 골라 지정
 2. 띄우는 세션·하위 에이전트는 호스트의 제공자 계열 사용(Claude Code → Claude, Codex → GPT, Antigravity → Gemini). 다른 제공자는 선언되고 확인된 다리로만 호출
-3. 저장소당 지휘자 1명, 세대 번호가 붙은 공유 자리 기록, 쓰는 작업자 동시 3개
+3. 저장소당 지휘자 1명, 세대 번호가 붙은 공유 자리 기록, 쓰는 작업자 동시 상한은 설정값(기본 3, OV170-187)
 4. 지휘자는 검토·병합·몇 줄짜리 수정만 직접, 문서 작성은 문서 전담 작업자 1개
 5. 자율 루프 단독은 단일 에이전트, 자율 루프 + orchestrator는 병렬 자리. 검토는 같은 제공자의 새 문맥이 기본 허용, 다른 제공자가 실제로 쓸 수 있을 때만 그쪽 우선. "다른 제공자가 없어서 정지"는 금지된 정지 이유
 6. 모델 표는 서명된 자료로 따로 발행하고 설치된 Hive가 직접 수신. Skill 폴더에 고정 모델 파일 없음
@@ -319,7 +319,7 @@
 
 ### 자리 기록
 
-목적: 저장소 하나에 지휘자 1명, 쓰는 작업자 동시 3개를 worktree가 여러 개여도 보장.
+목적: 저장소 하나에 지휘자 1명, 쓰는 작업자 동시 상한(설정값, 기본 3)을 worktree가 여러 개여도 보장.
 
 구조(이 저장소: 주 checkout의 `.agents/work/orchestrator/`, 주 checkout은 `git worktree list --porcelain`의 첫 줄):
 
@@ -343,6 +343,14 @@ orchestrator/
 - 한계와 보완(7차): 셸의 `mkdir`와 세대 확인 사이에는 잠금이 없어 낡은 지휘자가 넘겨받기 직후 작업자를 띄울 가능성 잔존. 지휘자 쪽 확인만으로는 방지 불가라 작업자 쪽에서도 확인("예약 표와 복구"). 제품은 아래 CLI의 잠금과 예약 표로 해결
 
 제품(OV170-157): `.hive/runtime/`은 checkout마다 따로라 그대로는 공유 불가. 주 checkout의 `.hive/runtime/orchestrator/`를 정본으로 정하고 `hive session slot status|takeover|claim|confirm-launch|verify|update|release`가 기존 세션 조정 잠금 파일 방식으로 한 번에 하나씩 처리. 세대 번호·완료 ID·횟수를 같은 잠금 안에서 읽고 씀. Git 저장소가 아닌 프로젝트는 worktree가 없어 쓰는 작업자 1개 + 읽기 전용 병렬만.
+
+작업자 상한 설정(OV170-187):
+
+- 저장 위치: 사용자 설정 `worker_limit`(`mode`: `default`·`custom`·`unlimited`, `custom`일 때만 `count` 1–99). 값이 없으면 3
+- 질문: `hive setup --scope user`의 맞춤 설정과 "사용할 앱" 묶음, `user-setup` Skill. 빠른 설정과 업데이트는 질문 없음
+- 프로젝트: `.hive/setup-answers.yml`의 같은 모양 `worker_limit`은 낮추기만 가능, 높이기 불가
+- 예약: `hive session slot claim --user-root <home>`의 잠금 안에서 매번 설정 재확인. 실제 자리 수는 설정 상한과 사용량 보호 허용 자리 수 중 작은 값
+- 제한 없음: 사용량 보호 허용 자리 수가 상한. `auto`는 그 상태의 수(최대 3), 허용 자리 수를 주지 않는 `hard-cap`은 고정 3(시험 18). 3을 넘는 설정값도 같은 상한이며, 숫자 상한 해제는 overclock(OV170-197)의 몫. 상태 출력의 `capacity`는 설정 상한(제한 없음은 자리 기록 형식의 한계 255)
 
 ### 예약 표와 복구(7차, P0.5)
 
