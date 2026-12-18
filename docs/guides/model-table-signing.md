@@ -152,7 +152,7 @@ python scripts/model_table_publish.py fingerprint
 | 단계 | 무엇이 일어나는가 |
 | --- | --- |
 | 표 변경 | 주간 `role-models-sync.yml`이 표를 고치면 `serial` + 1, `published` = 오늘, `expires` = 오늘 + 120일을 함께 바꾼 PR 생성 |
-| 만료 방지 | 주간 `model-table-renew.yml`이 만료 30일 안이면 세 줄만 바꾼 PR을 `chore/model-table-renew`로 생성 |
+| 만료 방지 | 주간 `model-table-renew.yml`이 만료 30일 안이면 세 줄만 바꾼 PR을 `build/model-table-renew`로 생성 |
 | 필수 검사 | `model-table-check.yml`: 표가 바뀌면 `serial` = 기준 + 1, `published` 후퇴 금지, `expires` = `published` + 120일. 갱신 branch는 세 줄 밖 변경 0줄 |
 | 승인 | 검토 승인 뒤 병합. 처음 보는 모델 계열이 든 PR은 유지관리자가 직접 병합 |
 | 검증 job | 비밀 값 없이 표, `defaults.toml` 일치, 신뢰 문서 서명, 허용 목록 확인 |

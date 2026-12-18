@@ -360,7 +360,7 @@ class SignGateTests(unittest.TestCase):
             "merged_at": "2026-12-20T00:00:00Z",
             "merge_commit_sha": self.source,
             "base": {"ref": "develop"},
-            "head": {"ref": "chore/role-models-sync"},
+            "head": {"ref": "build/role-models-sync"},
             "user": {"login": "hive-sync-bot"},
             "merged_by": {"login": "gvm1229"},
         }
