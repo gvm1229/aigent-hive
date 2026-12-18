@@ -6,16 +6,22 @@
 
 # Disposable test and render work
 /tests/work/
+# 추적 근거로 남길 때만 git add -f 사용
+/tests/results/runs/*.md
+/tests/results/runs/*/
 /.copier-answers.yml
 __pycache__/
 *.py[cod]
+*.tmp.py
+**/.gradle/
 
 # Local runtime and external orchestration state
 /.hive/
 /.omx/
 /.omc/
 /.codex/
-/.claude/
+/.claude/*
+!/.claude/settings.json
 /.agents/work/
 /.agents/policy-hooks/
 /.agents/hooks.json
@@ -51,3 +57,4 @@ docs/.obsidian/workspace-mobile.json
 *.swp
 *.tmp
 *.bak
+*.stackdump
