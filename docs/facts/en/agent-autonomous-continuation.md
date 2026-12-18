@@ -10,9 +10,9 @@ tags: [agent, completion, regression]
 aliases: ["No premature closure"]
 sources:
   - "repo:.agents/directives/01-behavior.md#sha256:6c21a24e2876efcb2f27bda85d0d4d314f51d172caf1a3ebd3788d2433714f46"
-  - "repo:AGENTS.md#sha256:a66bb0839423ed5c6b054285edd1c9f6ea970a2a5d4bbd29d4bc43a936ebfc52"
+  - "repo:AGENTS.md#sha256:0d23c92605d01cd59b768910bd2128c2cc5626295080e5d8dde2ec81fdfb0394"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:7105037fe778192405a5476d87e26926bf0a4a4464640a42f862c43e5fb84dd6"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:52b48642d047d0db0adce8bde0a536290c8e9434a49def79b901b22902a483b8"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:05f389507ce6ffab313fa8f940b9269eac462df073337b07cab9fbca0dd550c0"
   - "repo:crates/hive-cli/src/user_setup.rs#sha256:b62719b659baa740fa9d10a80ddc17a3b5f7227e52a6b7827991b84eb20f9e73"
   - "repo:crates/hive-render/src/lib.rs#sha256:6c5675a0a2c2f73da0fa6dbd3df28209a5485dbdc4e5279234567e2daac36f65"
   - "repo:harness/directives/00-project-harness.md#sha256:c459a59e956b03af64026d56534bbcddb1787b8c2e411eab9b3df5f67fe9e782"
