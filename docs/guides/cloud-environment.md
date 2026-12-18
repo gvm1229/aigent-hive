@@ -64,12 +64,14 @@ HIVE_DISCORD_WEBHOOK_URL
 첫 `cargo build` 약 73초를 컨테이너 준비 단계로 이동.
 
 ```bash
-cd "${CLAUDE_PROJECT_DIR:-$PWD}"
-git fetch --quiet origin develop
-cargo fetch --locked
+if [ -d aigent-hive ]; then
+  cd aigent-hive
+  git fetch --quiet origin develop
+  cargo fetch --locked
+fi
 ```
 
-- 미검증: 스크립트 시작 폴더. 실패하면 첫 줄의 경로를 저장소 위치로 수정
+- 스크립트는 저장소 안이 아니라 저장소를 담은 폴더에서 시작하고 `CLAUDE_PROJECT_DIR`은 비어 있음. 예전 첫 줄 `cd "${CLAUDE_PROJECT_DIR:-$PWD}"`는 저장소 밖에서 `git fetch`를 실행해 실패(종료 코드 128, 2026-12-18 확인)
 - 도구 설치 불필요: Rust 1.97(clippy·rustfmt 포함), Python 3.13·PyYAML, Node 22·npm, `gh`, `jq`, `unzip` 기본 포함
 
 ### 5. 세션 시작할 때

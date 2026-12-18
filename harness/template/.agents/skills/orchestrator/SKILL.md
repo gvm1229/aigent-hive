@@ -74,7 +74,8 @@ checkout's `.hive/runtime/orchestrator/`.
   protection allows now; `claim` enforces both. Read-only helpers: up to 2 more, not counted.
 - Fill a slot only when an unblocked task remains, its files overlap no running task, the run
   budget is left, and the drive keeps free space of at least 10% of its size. If free space or
-  usage cannot be measured, start nothing new and say why. In the Claude desktop app, relay a fresh
+  usage cannot be measured, start nothing new and say why; `claim` refuses both
+  (`hive.disk-floor`, `hive.disk-unmeasured`). In the Claude desktop app, relay a fresh
   `get_usage` answer with `hive usage relay` right before each `claim`.
 - Launch: `claim --task <id>` returns a ticket; record the worktree in your session record; launch
   with the ticket in the brief; then `confirm-launch`. Move the state with `update`: `running`,
