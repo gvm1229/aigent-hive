@@ -90,4 +90,34 @@ mod tests {
             InstallOwner::Npm { .. } => panic!("the direct install on PATH is the owner"),
         }
     }
+
+    // #407 결함 13 재현
+    /// The first `hive` on `PATH` is the global npm launcher; a direct install shadowed
+    /// behind it is not the program the user runs and must not be chosen as the rescue owner.
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "#407 결함 13 재현: PATH 앞의 npm hive 대신 가려진 직접 설치를 구제 대상으로 고름"]
+    fn issue_407_defect_13_an_npm_launcher_earlier_on_path_wins_over_a_shadowed_direct_install() {
+        let temporary = tempfile::tempdir().unwrap();
+        // Global npm prefix: bin/hive is a symlink to the package launcher.
+        let npm_prefix = temporary.path().join("npm-global");
+        let launcher = npm_prefix.join("lib/node_modules/aigent-hive/bin/hive.cjs");
+        std::fs::create_dir_all(launcher.parent().unwrap()).unwrap();
+        std::fs::write(&launcher, b"#!/usr/bin/env node").unwrap();
+        std::fs::create_dir_all(npm_prefix.join("bin")).unwrap();
+        std::os::unix::fs::symlink(&launcher, npm_prefix.join("bin/hive")).unwrap();
+        // An older direct install later on PATH.
+        let direct = temporary.path().join("direct");
+        std::fs::create_dir_all(direct.join("bin")).unwrap();
+        std::fs::create_dir_all(direct.join("share/aigent-hive")).unwrap();
+        std::fs::write(direct.join("bin/hive"), b"direct").unwrap();
+        std::fs::write(direct.join("share/aigent-hive/install-receipt.json"), b"{}").unwrap();
+        match owner_on_path(&[npm_prefix.join("bin"), direct.join("bin")], &version()) {
+            InstallOwner::Npm { .. } => {}
+            InstallOwner::Direct { prefix, .. } => panic!(
+                "the shadowed direct install {} was chosen over the npm hive first on PATH",
+                prefix.display()
+            ),
+        }
+    }
 }

@@ -538,4 +538,29 @@ mod tests {
         std::fs::write(done, b"{}").unwrap();
         assert!(next_run_notice(root.path(), false).is_none());
     }
+
+    // #407 결함 16 재현
+    #[test]
+    #[ignore = "#407 결함 16 재현: 같은 버전 .done 뒤에도 미완료 갱신 경고가 남음"]
+    fn a_first_run_that_finished_this_version_makes_its_own_marker_stale() {
+        let root = tempfile::tempdir().unwrap();
+        let marker = root.path().join(MARKER);
+        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        std::fs::write(
+            &marker,
+            serde_json::to_vec(
+                &json!({"schema_version":1,"target_version":product_version(),"stage":"user-settings",
+                "code":"hive.update-input-pending","status":"needs-input","guidance":"resume"}),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(next_run_notice(root.path(), false).is_some());
+        let done = root
+            .path()
+            .join(format!(".hive/migrations/{}.done", product_version()));
+        std::fs::create_dir_all(done.parent().unwrap()).unwrap();
+        std::fs::write(done, b"{}").unwrap();
+        assert_eq!(next_run_notice(root.path(), false), None);
+    }
 }
