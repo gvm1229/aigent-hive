@@ -6972,7 +6972,6 @@ mod tests {
     /// `sync_with` is still out of range (status success), `rebuild` returns `Rebuilt` and
     /// `first_run` skips `rollback.restore()`.
     #[test]
-    #[ignore = "#407 defect 8 reproduction"]
     fn issue_407_defect_8_an_out_of_range_rebuild_is_all_or_nothing() {
         let temporary = tempdir().unwrap();
         let root = temporary.path().canonicalize().unwrap();

@@ -936,6 +936,13 @@ fn convert(
             reason: result.message,
         },
         Ok(_) | Err(UpdateError::Verification(_) | UpdateError::Input(_)) => {
+            // The ordinary sync may have written part of the conversion before it stopped; the
+            // rebuild starts from the original bytes (U2, all or nothing; #407 defect 8).
+            if let Err(error) = rollback.restore() {
+                return FirstRun::Failed {
+                    reason: format!("putting the project back before the rebuild failed: {error}"),
+                };
+            }
             rebuild(target, user_root, global, rollback)
         }
         Err(error) => FirstRun::Failed {
@@ -1051,7 +1058,19 @@ fn rebuild(
         Some(Range::of(global)),
         true,
     ) {
-        Ok(result) if result.code == "hive.project-sync-skipped" => FirstRun::WaitsForMerge,
+        // The fresh render is already merged in: a sync that does not finish the conversion
+        // leaves the project as it was before (U2, all or nothing; #407 defect 8).
+        Ok(result) if result.code == "hive.project-sync-skipped" => match rollback.restore() {
+            Ok(()) => FirstRun::WaitsForMerge,
+            Err(error) => FirstRun::Failed {
+                reason: format!("putting the project back failed: {error}"),
+            },
+        },
+        // Still outside the recorded range: nothing was converted, so the first run fails and
+        // its rollback restores the rebuilt files.
+        Ok(result) if result.code == "hive.project-sync-out-of-range" => FirstRun::Failed {
+            reason: format!("{}: {}", result.code, result.message),
+        },
         Ok(result) if result.status == "success" => FirstRun::Rebuilt,
         Ok(result) => FirstRun::Failed {
             reason: format!("{}: {}", result.code, result.message),
