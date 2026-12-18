@@ -31,10 +31,8 @@ yourself; a worker does. Reason: your context is shared by every slot.
   very complex work). The user picks it; if theirs differs, say so once and continue.
 - Per task pick role `worker` (or `advisor` for read-only review) and difficulty `standard`, `light`
   or `trivial`. Read tier and effort from `[roles]` and `[difficulty]`, then the model for the
-  current host from `[hosts.<host>]`, and pass it to the launch call. In this repository pass
-  medium effort on every launch
-  ([development workflow](../../directives/references/development-workflow.md#sessions)). Until
-  `hive roster models` exists this source Skill reads the file directly. Never write a model name here or in a brief;
+  current host from `[hosts.<host>]`, and pass it to the launch call. Until `hive roster models`
+  exists this source Skill reads the file directly. Never write a model name here or in a brief;
   never pick a model missing from the table or the host list. Reason: names change outside releases.
   No table or no model parameter: inherit the session model and report "no model table".
 
@@ -68,8 +66,7 @@ Ledger: `.agents/work/orchestrator/` in the primary checkout (first entry of
   number; on failure work alone. Before every ledger write and launch, check newest generation =
   yours; if not, stop commanding at once.
 - Fill a slot only when an unblocked task remains, it does not heavily rewrite the same core
-  logic as a running task (other file overlap is fine; merge settles it, see
-  [development workflow](../../directives/references/development-workflow.md#parallel-work-and-conflicts)), the
+  logic as a running task (other file overlap across worktrees is settled at merge), the
   [07](../../directives/07-installed-usage-guard.md) check allows a new run, the run budget is left,
   and the repository drive has free space of at least 10% of its total size. If free space cannot
   be measured, start nothing new and say why. `hive session slot claim` enforces both
