@@ -36,6 +36,7 @@ mod provider_bridge_docs;
 pub mod role;
 pub mod roster;
 pub mod run;
+pub mod session_context;
 pub mod setup;
 pub mod slot_ledger;
 pub mod state_registry;
