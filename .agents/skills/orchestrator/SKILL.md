@@ -68,7 +68,8 @@ Ledger: `.agents/work/orchestrator/` in the primary checkout (first entry of
 - Fill a slot only when an unblocked task remains, its files overlap no running task, the
   [07](../../directives/07-installed-usage-guard.md) check allows a new run, the run budget is left,
   and the repository drive has free space of at least 10% of its total size. If free space cannot
-  be measured, start nothing new and say why.
+  be measured, start nothing new and say why. `hive session slot claim` enforces both
+  (`hive.disk-floor`, `hive.disk-unmeasured`).
 - Reserve with `mkdir slots/slot-N`, then record the worktree in your manifest
   ([Git worktrees](../../directives/references/git-worktrees.md)), then launch. `task.md` state:
   `launching`, `running`, `pr-open`, `merging`, `cleanup`, or `uncertain` when unconfirmed. A
@@ -76,7 +77,8 @@ Ledger: `.agents/work/orchestrator/` in the primary checkout (first entry of
 - Workers check newest generation = theirs before their first edit and before opening the PR. No
   lock closes the gap between your check and a launch; this check is the safeguard.
 - Free a slot after merge (or a checked result), archived worker session, removed worktree and
-  deleted branch. Write `done/<task-id>.md` first. Never relaunch a task found in `done/`,
+  deleted branch. Read the worker's latest report before archiving it: a failed, skipped or
+  unverified item keeps it unarchived until that item passes or an open issue or PR tracks it. Write `done/<task-id>.md` first. Never relaunch a task found in `done/`,
   `done/index.md` or `slots/`; late notices for it get no tool calls.
 - Refill a freed slot at once; after a merge the documentation worker comes first. At start and
   each loop pass, compare the ledger with host sessions, `git worktree list` and PRs first.
