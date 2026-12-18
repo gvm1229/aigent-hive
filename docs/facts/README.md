@@ -164,6 +164,7 @@
 | 재정비 구독자 안내 사전 승인 종료 | [English](en/overhaul-subscriber-approval.md) | [한국어](ko/overhaul-subscriber-approval.md) |
 | 감시 실행 파일 보관 | [en](en/monitor-executable-retention.md) | [ko](ko/monitor-executable-retention.md) |
 | 점수 기반 Hive 개선 방향 | [en](en/harness-improvement-research.md) | [ko](ko/harness-improvement-research.md) |
+| GitHub Actions의 Windows 후보 확인 | [en](en/windows-candidate-check.md) | [ko](ko/windows-candidate-check.md) |
 
 ## 정본 관계
 
