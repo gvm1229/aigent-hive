@@ -77,6 +77,22 @@
 
 ## 6. 실행 방법
 
+- 밤 실행(`schedule`, 매일 18:17 UTC = 한국 03:17, [계획](../plans/ci-update-matrix-nightly.md))
+  - 범위: `nightly` 단계, `public-test`. 후보는 계획 작업이 `npm view aigent-hive dist-tags.test`로 읽은 번호 시험판
+  - 조용한 건너뜀(칸 0개, 성공 종료, 요약에 이유): `test` 태그가 번호 시험판(`X.Y.Z-test.N`)이 아님, 또는 그 버전에 `update-matrix-nightly-<버전>` 표시 묶음이 이미 있음
+  - 표시 묶음: 판정을 낸 `nightly`·`public-test` 실행(밤 실행·수동 시작·push 요청, 통과·실패 모두)의 업로드, 90일 보관. 같은 시험판의 밤 재실행은 판정 한 번 뒤 중단. 표시 조회 실패 때는 건너뜀 없이 실행
+  - 실패 알림: 밤 실행(그리고 아래 `--start-nightly` 실행)의 계획 실패, 판정 실패, 취소 때 `update-matrix` 표시 문제 글 하나를 열거나 갱신(열린 글이 있으면 본문 교체 + 실행 링크 댓글). 내용은 후보 버전, 실행 링크, 실행 수, 통과하지 못한 칸 최대 50줄. 절대 경로는 `<path>`, 토큰 모양 값은 `<redacted>`, 목록은 코드 블록 안([`nightly_issue.py`](../../scripts/update-matrix/nightly_issue.py))
+  - 일시적 실패(실행기 부족·취소): `gh run rerun <실행 번호> --failed`. 판정 작업 재실행으로 표시 묶음과 판정 기록 교체. 다음 통과 확인 뒤 문제 글 닫기는 사람 몫
+  - 제약: GitHub은 기본 브랜치(`main`)의 작업 파일로만 `schedule`을 실행. `main`은 정식판 출시 때만 바뀌므로 밤 실행은 다음 정식판(0.17.0) 뒤부터 작동
+- 밤 단계 수동 시작(한 명령, `main` 반영 전 대체 수단)
+
+  ```bash
+  python scripts/update-matrix/request.py --start-nightly
+  ```
+
+  - 동작: npm `test` 태그 조회와 같은 요청 검사 → `origin/develop` 위에 요청 파일 하나만 더한 커밋 생성(작업 트리·현재 브랜치 변경 없음) → 브랜치 정책·커밋 작성자 검사 → `test/update-matrix-run/nightly-<버전>-<UTC 시각>`로 푸시
+  - `--dry-run`: 커밋만 만들고 푸시 안 함. `--remote`·`--base`로 원격·기준 브랜치 변경
+  - 필요: [커밋 규칙](../guides/commit-rules.md)의 git 작성자 설정, npm, 푸시 권한. 판정 기록 뒤 출력된 삭제 명령으로 브랜치 삭제
 - GitHub Actions의 `Update matrix` 수동 실행(`workflow_dispatch`)
   - `scope`: `pr`·`nightly`·`test-release`·`stable-full`
   - `registry`: `public-test`(기본) 또는 `verdaccio`
@@ -134,6 +150,7 @@
 
 - 로컬 확인(Windows 11): Python 단위·계약 시험, 작업 파일 YAML 읽기, 계획 출력, 가짜 후보 묶음을 로컬 Verdaccio 6.11.4에 게시해 `latest`가 후보만 가리키는지 확인
 - 증명(GitHub Linux 실행기, push 실행): 다시 실행 영수증 수집, 묶음 대표 네 버전의 옛 갱신이 후보 바이트를 정확히 설치(B·C·D), 묶음 A 옛 갱신의 설계상 거부와 구조 경로 종료 0
+- 증명(세 운영체제, 밤 단계 수동 시작 실행 [50211982552](https://github.com/gvm1229/aigent-hive/actions/runs/50211982552), 후보 test.23): 대표 12작업 판정 통과, 밤 실행 표시 묶음 생성과 조회
 - 미증명: macOS·Windows 칸, 묶음 A 옛 갱신이 터미널에서 `latest`를 따라 내려받는 단계(10장), 0.17.0 변환 기능이 들어간 후보(test.15)의 칸 통과(GitHub 호스트 실행기 필요), macOS·Windows 실행기 동작, 각 옛 버전의 `--quick-answers` 형식 수용(0.13.1·0.16.1만 기존 공개 갱신 시험에서 확인), 1실행 시간
 
 ## 10. 정식판 게시 뒤 확인(묶음 A)

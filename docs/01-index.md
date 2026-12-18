@@ -77,6 +77,7 @@ current catalog.
 | [Guide 안내](guides/README.md) | Guide MOC |
 | [Development](guides/development.md) | Dependency·build·test |
 | [Test lanes](guides/test-lanes.md) | Python 대장·실행 lane·fixture 경계 |
+| [CI 구성과 속도](guides/ci-pipeline.md) | 변경 분류·병합 관문·캐시·실행기 미할당 재실행 |
 | [선택형 의미 검색](guides/vector-search.md) | 질문별 검색 선택과 승인형 설치·복구 |
 | [Branching](guides/branching-rules.md) | `develop`·`main` integration |
 | [Commit](guides/commit-rules.md) | Task별 independent commit |
@@ -395,6 +396,7 @@ Fact별 catalog는 migration 완료 뒤 이 section과 [Fact 안내](facts/READM
 
 - [OV142-007 공개 시험 근거](research/overhaul/OV142-007.md)
 - [에이전트 작업 규칙 저장](plans/agent-orchestration-rules.md)
+- [CI 시간 단축과 취소 낭비 감소](plans/ci-speed-up.md)
 
 - [OV142-008 정식 게시와 PC 갱신 근거](research/overhaul/OV142-008.md)
 

@@ -61,6 +61,26 @@ Model provider SDK·network model client dependency 없음.
 
 ## 빠른 검증
 
+push 전마다 먼저 실행:
+
+```console
+python scripts/dev-check.py quick
+python scripts/dev-check.py quick --base origin/develop
+```
+
+- 목표 1–3분, 첫 실패에서 중단. Linux cloud 컨테이너와 Windows 공통, 추가 Python 패키지 불필요(`cargo`만 필요)
+- 순서: `cargo fmt --all --check` → 계획 상태 → Markdown 링크 → 상태 등록 → 동봉 Skill 지문 → `docs/facts` 고정 지문 → 바뀐 파일 문체 검사
+- Skill 지문과 `docs/facts` 고정 지문은 HEAD 커밋 기준(push 대상 바이트). 나머지는 작업 트리 기준, 커밋 안 된 변경이 있으면 경고 한 줄
+- 문체 검사는 `--base`(기본 `origin/develop`)와의 분기점 이후 바뀐 파일과 추적 안 된 새 파일만. 전체 검사는 CI의 `--all`
+- CI 대체 아님, git 훅 자동 설치 없음. 기준 ref가 오래되었으면 먼저 `git fetch origin develop`
+
+```console
+python scripts/check-human-documentation-style.py --changed --base origin/develop
+python scripts/check-human-documentation-style.py --all --output json
+```
+
+전체 검사:
+
 ```console
 python scripts/dev-check.py rust
 python scripts/dev-check.py python
