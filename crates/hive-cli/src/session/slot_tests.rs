@@ -846,3 +846,233 @@ fn help_fits_eighty_columns_and_names_every_option() {
         );
     }
 }
+
+/// OV170-188: below 10% free space, or without a measurement, a claim reserves nothing and
+/// spends no permit; at the floor it reserves as before.
+#[test]
+fn the_disk_floor_refuses_new_claims() {
+    use hive_core::disk_floor::DiskSpace;
+    let repo = repo();
+    repo.takeover(TEST_SESSION, 0, false);
+    let space = |available_bytes| {
+        Some(Ok(DiskSpace {
+            available_bytes,
+            total_bytes: 1_000,
+        }))
+    };
+    crate::disk_space::set_fake(space(99));
+    let below = repo.claim(1, "t-disk");
+    crate::disk_space::set_fake(Some(Err("no drive".to_owned())));
+    let unmeasured = repo.claim(1, "t-disk");
+    crate::disk_space::set_fake(space(100));
+    let at_floor = repo.claim(1, "t-disk");
+    crate::disk_space::set_fake(None);
+    assert_eq!(code(&below), "hive.disk-floor", "{below}");
+    assert_eq!(below["exit_code"], 3, "{below}");
+    assert!(
+        below["message"].as_str().unwrap().contains("(9%)"),
+        "{below}"
+    );
+    assert_eq!(code(&unmeasured), "hive.disk-unmeasured", "{unmeasured}");
+    assert_eq!(code(&at_floor), "hive.slot-claimed", "{at_floor}");
+    assert_eq!(repo.slot_count(), 1);
+    assert_eq!(Repo::permits(&repo.main), 1);
+}
+
+// ---- OV170-180: per-session context records ----
+
+const DESKTOP_FIXTURE: &[u8] =
+    include_bytes!("../../../../tests/fixtures/usage-control/ccd-get-usage-max-2026-12-16.json");
+const STATUSLINE_FIXTURE: &[u8] = include_bytes!(
+    "../../../../tests/fixtures/usage-control/claude-statusline-context-window-schema-2026-12-18.json"
+);
+const CODEX_FIXTURE: &[u8] = include_bytes!(
+    "../../../../tests/fixtures/usage-control/codex-thread-token-usage-updated-schema-2026-12-18.json"
+);
+
+fn desktop_fixture_reading() -> hive_core::session_context::ContextReading {
+    let answer: Value = serde_json::from_slice(DESKTOP_FIXTURE).unwrap();
+    let context = &answer["context"];
+    hive_core::session_context::desktop_reading(
+        context["status"].as_str().unwrap(),
+        context["tokensUsed"].as_u64(),
+        context["contextWindow"].as_u64(),
+        context["percentUsed"].as_f64(),
+        context["autoCompactsAtPercent"].as_f64(),
+    )
+    .unwrap()
+}
+
+/// Design test 78: the three sources' fixtures become one record per session in the main
+/// checkout, `slot status` shows each worker's value with its source, and no claim decision
+/// reads them.
+#[test]
+fn seventy_eight_three_source_fixtures_record_per_session_and_show_in_slot_status() {
+    use hive_core::session_context::{statusline_reading, ContextSource};
+    let repo = repo();
+    repo.takeover(TEST_SESSION, 0, false);
+    let statusline: Value = serde_json::from_slice(STATUSLINE_FIXTURE).unwrap();
+    let statusline_session = statusline["session_id"].as_str().unwrap();
+    let codex: Value = serde_json::from_slice(CODEX_FIXTURE).unwrap();
+    let codex_thread = codex["params"]["threadId"].as_str().unwrap();
+    let desktop_session = "local_desktop-worker";
+
+    // Readings arrive from the linked worktree; the record is the main checkout's.
+    let desktop = context::record(
+        &repo.worktree,
+        ContextSource::DesktopGetUsage,
+        desktop_session,
+        desktop_fixture_reading(),
+        *START,
+    );
+    assert_eq!(desktop["recorded"], true, "{desktop}");
+    let terminal = context::record(
+        &repo.worktree,
+        ContextSource::ClaudeStatusLine,
+        statusline_session,
+        statusline_reading(&statusline["context_window"]).unwrap(),
+        *START,
+    );
+    assert_eq!(terminal["recorded"], true, "{terminal}");
+    let threads = vec![codex_thread.to_owned()];
+    let thread = context::record_codex_notification(&repo.worktree, &codex, &threads, *START);
+    assert_eq!(thread["recorded"], true, "{thread}");
+    let foreign = context::record_codex_notification(&repo.worktree, &codex, &[], *START);
+    assert_eq!(foreign["reason"], "not-a-hive-thread", "{foreign}");
+    let folder = repo
+        .record()
+        .join(hive_core::session_context::CONTEXT_FOLDER);
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 3);
+    assert!(!repo.worktree.join(SLOT_LEDGER_DIRECTORY).exists());
+    for file in fs::read_dir(&folder).unwrap() {
+        let text = fs::read_to_string(file.unwrap().path()).unwrap();
+        for id in [desktop_session, statusline_session, codex_thread] {
+            assert!(!text.contains(id), "the session ID itself is never stored");
+        }
+    }
+    // An older reading never replaces a newer one.
+    let stale = context::record(
+        &repo.main,
+        ContextSource::ClaudeStatusLine,
+        desktop_session,
+        statusline_reading(&statusline["context_window"]).unwrap(),
+        *START - 60,
+    );
+    assert_eq!(stale["recorded"], true);
+
+    // Not used for decisions: three claims with these records pass exactly as without them.
+    let permits = Repo::permits(&repo.main);
+    let mut tickets = Vec::new();
+    for (task, worker) in [
+        ("t-1", desktop_session),
+        ("t-2", statusline_session),
+        ("t-3", codex_thread),
+    ] {
+        let claimed = repo.claim(1, task);
+        assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+        let ticket = claimed["data"]["ticket"].clone();
+        repo.with_ticket("confirm-launch", &ticket, &["--worker", worker]);
+        tickets.push(ticket);
+    }
+    assert_eq!(Repo::permits(&repo.main), permits + 3);
+
+    let status = run_at("status", &repo.worktree, &[], *START);
+    let slots = status["data"]["slots"].as_array().unwrap();
+    let context_of =
+        |task: &str| slots.iter().find(|slot| slot["task_id"] == task).unwrap()["context"].clone();
+    let first = context_of("t-1");
+    assert_eq!(first["session"]["source"], "ccd.get_usage", "{first}");
+    assert_eq!(first["session"]["tokens"], 97_549);
+    assert_eq!(first["session"]["context_window"], 400_000);
+    assert_eq!(first["session"]["used_percent"], 24.0);
+    assert_eq!(first["used_for_usage_decisions"], false);
+    assert_eq!(
+        first["display"]["ko"][0],
+        "문맥 24% (97,549 / 400,000 토큰, 출처: 데스크톱 get_usage)"
+    );
+    let second = context_of("t-2");
+    assert_eq!(second["session"]["source"], "claude.statusline");
+    assert_eq!(second["session"]["tokens"], 15_500);
+    assert_eq!(second["session"]["used_percent"], 8.0);
+    assert_eq!(
+        second["display"]["en"][0],
+        "context 8% (15,500 / 200,000 tokens, source: terminal status line)"
+    );
+    let third = context_of("t-3");
+    assert_eq!(third["session"]["source"], "codex.thread-token-usage");
+    assert_eq!(third["session"]["tokens"], 21_480);
+    assert_eq!(third["session"]["used_percent"], Value::Null);
+    assert_eq!(
+        third["display"]["ko"][0],
+        "문맥 (21,480 / 258,400 토큰, 마지막 턴, 출처: Codex 스레드 알림)"
+    );
+}
+
+/// Design test 29: a worker with a session value shows the number and its source; each subagent
+/// is "not measured" and no number is estimated for it or for a worker without a record.
+#[test]
+fn twenty_nine_session_values_show_with_source_and_subagents_are_not_measured() {
+    let repo = repo();
+    repo.takeover(TEST_SESSION, 0, false);
+    context::record(
+        &repo.main,
+        hive_core::session_context::ContextSource::DesktopGetUsage,
+        "worker-with-value",
+        desktop_fixture_reading(),
+        *START,
+    );
+    for (task, worker) in [
+        ("t-1", "worker-with-value"),
+        ("t-2", "worker-without-value"),
+    ] {
+        let claimed = repo.claim(1, task);
+        repo.with_ticket(
+            "confirm-launch",
+            &claimed["data"]["ticket"],
+            &["--worker", worker],
+        );
+    }
+    let unlaunched = repo.claim(1, "t-3");
+    assert_eq!(code(&unlaunched), "hive.slot-claimed", "{unlaunched}");
+    let status = run_at("status", &repo.main, &[], *START);
+    for slot in status["data"]["slots"].as_array().unwrap() {
+        let context = &slot["context"];
+        assert_eq!(context["subagents"]["status"], "not-measured", "{slot}");
+        for language in ["ko", "en"] {
+            let subagent = context["display"][language][1].as_str().unwrap();
+            assert!(!subagent.chars().any(|c| c.is_ascii_digit()), "{subagent}");
+        }
+        if slot["task_id"] == "t-1" {
+            assert_eq!(context["session"]["status"], "measured");
+            assert!(context["display"]["ko"][0]
+                .as_str()
+                .unwrap()
+                .contains("출처: 데스크톱 get_usage"));
+        } else {
+            assert_eq!(
+                context["session"],
+                json!({"status": "not-measured"}),
+                "{slot}"
+            );
+            assert_eq!(context["display"]["ko"][0], "문맥: 측정 없음");
+            assert_eq!(context["display"]["en"][0], "context: not measured");
+        }
+    }
+}
+
+/// A folder that is not a Hive project gets no record and no `.hive` folder.
+#[test]
+fn context_readings_never_create_a_hive_project() {
+    let root = tempfile::tempdir().unwrap();
+    let plain = hive_core::normalize_platform_root(root.path()).join("plain");
+    fs::create_dir_all(plain.join(".git")).unwrap();
+    let answer = context::record(
+        &plain,
+        hive_core::session_context::ContextSource::ClaudeStatusLine,
+        "s",
+        desktop_fixture_reading(),
+        *START,
+    );
+    assert_eq!(answer["reason"], "no-slot-record", "{answer}");
+    assert!(!plain.join(".hive").exists());
+}

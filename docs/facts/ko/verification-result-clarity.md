@@ -10,7 +10,7 @@ tags: [communication, reporting, verification]
 aliases: ["건너뜀 보고", "검증 한정 조건"]
 sources:
   - "repo:.agents/directives/01-behavior.md#sha256:6c21a24e2876efcb2f27bda85d0d4d314f51d172caf1a3ebd3788d2433714f46"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:c1e380f91841b7e3de13b72d36802c22bd89eb48ab6a9d5a39ac2281d0fa79f1"
+  - "repo:crates/hive-cli/src/user_install.rs#sha256:f5317b0d84a1d9384c9fc852cb151ddcee9004443bd001f60d2c05208ec2e164"
   - "repo:docs/guidance-schema.md#sha256:eae385d284f448a27a5243d8e7846aa69d9568e0849d3457147fb814229416ad"
   - "repo:harness/template/AGENTS.md.jinja#sha256:fe7f06cc88b566a9ab1ef2919d8ca43830aa963a98208c084c56b5c12f26c864"
 links: [language-consistency, release-verification]

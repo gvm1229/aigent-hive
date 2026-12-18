@@ -1,0 +1,29 @@
+{
+  "cwd": "/fixture/project",
+  "session_id": "00000000-0000-4000-8000-000000000180",
+  "transcript_path": "/fixture/transcript.jsonl",
+  "model": {
+    "id": "claude-opus-5-5",
+    "display_name": "Opus"
+  },
+  "workspace": {
+    "current_dir": "/fixture/project",
+    "project_dir": "/fixture/project",
+    "added_dirs": []
+  },
+  "version": "2.1.336",
+  "context_window": {
+    "total_input_tokens": 15500,
+    "total_output_tokens": 1200,
+    "context_window_size": 200000,
+    "used_percentage": 8,
+    "remaining_percentage": 92,
+    "current_usage": {
+      "input_tokens": 8500,
+      "output_tokens": 1200,
+      "cache_creation_input_tokens": 5000,
+      "cache_read_input_tokens": 2000
+    }
+  },
+  "exceeds_200k_tokens": false
+}

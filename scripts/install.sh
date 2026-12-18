@@ -274,6 +274,9 @@ ensure_safe_directory_chain() {
       fi
     else
       mkdir -m 0755 "$next_path"
+      # A setgid parent (2755) passes its setgid bit to new folders on Linux; clear it so the
+      # strict 755 check below holds (#407 defect 24).
+      chmod u-s,g-s "$next_path"
       if [ "$(directory_mode "$next_path")" != 755 ]; then
         echo "install path contains a symlink or non-directory" >&2
         exit 3

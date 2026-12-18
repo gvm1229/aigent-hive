@@ -597,6 +597,8 @@ pub(crate) enum BrowserTarget {
 pub(crate) struct BrowserPreferences {
     #[serde(default)]
     pub(crate) target: BrowserTarget,
+    /// Reuse a tab the agent's own session already opened; a new tab only when it has none. The
+    /// key keeps its 0.17.0-test name; a host browser tool cannot see the user's tab (OV170-022).
     #[serde(default = "default_true")]
     pub(crate) reuse_active_tab: bool,
     /// Raw default-browser answer the setup Skill read from the operating system.
@@ -2429,18 +2431,9 @@ pub(crate) fn mark_unverified_hosts(result: &mut ActionResult, hosts: &[(Selecte
 
 /// A host failure caused by the host app holding its own files open: a classified host command
 /// (`reason=host-folder-locked`), or Hive's own read or write of a host file refused because
-/// another process holds it (Windows sharing or lock violation, os error 32 or 33; Unix
-/// "resource busy", os error 16).
+/// another process holds it (the shared list in `user_install`).
 fn host_folder_locked(error: &str) -> bool {
-    error.contains("reason=host-folder-locked")
-        || [
-            "(os error 32)",
-            "(os error 33)",
-            "being used by another process",
-        ]
-        .iter()
-        .any(|marker| error.contains(marker))
-        || (cfg!(unix) && error.contains("(os error 16)"))
+    error.contains("reason=host-folder-locked") || crate::user_install::file_locked_or_busy(error)
 }
 
 const HOST_FOLDER_LOCKED: &str =

@@ -6964,4 +6964,72 @@ mod tests {
             ]
         );
     }
+
+    // #407 결함 8 재현 (시작)
+    /// A project still in the old structure whose `project.toml` range excludes this Hive: the
+    /// first run must either convert it or leave it byte-equal (U2, all or nothing). Today
+    /// `convert` falls into `rebuild`, `merge_fresh` rewrites the base ledger, the second
+    /// `sync_with` is still out of range (status success), `rebuild` returns `Rebuilt` and
+    /// `first_run` skips `rollback.restore()`.
+    #[test]
+    fn issue_407_defect_8_an_out_of_range_rebuild_is_all_or_nothing() {
+        let temporary = tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        let project = root.join("old-out-of-range");
+        fs::create_dir_all(&project).unwrap();
+        plugin_project_fixture(&project);
+        let cap = target_dir(&project);
+        let empty = hive_render::skill_delivery::VerifiedPlugins::default();
+        apply(&cap, &prepare_with_plugin(&cap, &empty).unwrap()).unwrap();
+        commit_all(&project);
+        sync::sync(&project).unwrap();
+        store::unfold(&cap).unwrap();
+        // A development base (no package, one directive fewer), so a rebuild rewrites it.
+        let path = project.join(BASE_PATH);
+        let mut value: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let object = value.as_object_mut().unwrap();
+        object.remove("ledger_digest");
+        object.remove("package_version");
+        let files = object["files"].as_array_mut().unwrap();
+        let dropped = files
+            .iter()
+            .filter_map(|file| file["path"].as_str())
+            .rfind(|path| path.starts_with(".agents/directives/"))
+            .unwrap()
+            .to_owned();
+        files.retain(|file| file["path"].as_str() != Some(dropped.as_str()));
+        let digest = sha256_digest(&serde_json_canonicalizer::to_vec(&value).unwrap());
+        value["ledger_digest"] = json!(digest);
+        let mut bytes = serde_json_canonicalizer::to_vec(&value).unwrap();
+        bytes.push(b'\n');
+        fs::write(&path, bytes).unwrap();
+        // project.toml whose range excludes this Hive; project.lock missing (old structure).
+        fs::write(
+            project.join(sync::PROJECT_TOML),
+            "schema_version = 1\n\n[hive]\nrange = \"0.16\"\n",
+        )
+        .unwrap();
+        let _ = fs::remove_file(project.join(sync::PROJECT_LOCK));
+        commit_all(&project);
+        assert!(needs_first_run(&project));
+        let before = snapshot(&project);
+        let home = root.join("home");
+        let backups = home.join("hive-backups");
+
+        let outcome = first_run_project(&project, &home, &backups);
+        if needs_first_run(&project) {
+            let after = snapshot(&project);
+            let changed: std::collections::BTreeSet<&PathBuf> = before
+                .keys()
+                .chain(after.keys())
+                .filter(|path| before.get(*path) != after.get(*path))
+                .collect();
+            assert!(
+                changed.is_empty(),
+                "an unfinished conversion ({outcome:?}) must leave the project byte-equal; \
+                 changed: {changed:?}"
+            );
+        }
+    }
+    // #407 결함 8 재현 (끝)
 }

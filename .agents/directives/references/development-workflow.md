@@ -25,6 +25,33 @@ Maintainer decision, 2026-12-17:
   paths for it, and raise no compatibility objection.
 - Test-channel installs are not owed migration.
 
+## Cloud first
+
+Owner of `gate/local-task` (maintainer, 2026-12-18). Reason: the maintainer's Windows PC is off
+most of the time to save electricity.
+
+- "Cloud" means Claude cloud sessions and GitHub Actions. Work that can run in either runs there,
+  never on the maintainer PC.
+- Every workflow, current and future, first splits its work into cloud tasks and local tasks.
+  Cloud tasks go first; local tasks wait until the PC is on.
+- A local task needs that specific PC: installing a test release on it, its real user settings
+  (`~/.claude`, `~/.codex`, `~/.gemini`, `~/.hive`), backups to its `F:` drive, real host app
+  sessions (Claude desktop, Codex, Antigravity), the Whale browser, or offline signing keys.
+- Each local task is one GitHub issue labelled `local-task` with exact steps, why it is local and
+  what it blocks. When the PC is on, the maintainer reviews the open issues and approves; then an
+  agent runs the approved tasks under the [05](../05-security-safety.md) backup rules. Never run a
+  local task without that approval. Hand the maintainer only steps an agent cannot run
+  ([Sessions](#sessions)).
+- A cloud scheduled coordinator may review and merge PRs into `develop` while the PC is off, each
+  after review and green CI on the exact head SHA. It runs only while development is in progress
+  and stops when no cloud-doable work remains. Reason: an idle schedule spends usage for nothing.
+  It never does the `main` merge, stable tags, stable releases, npm `latest` or the subscriber
+  notice; those keep needing the maintainer's explicit approval (`gate/release-approval`).
+- While a host still adds its own AI footer to GitHub posts and no setting turns it off, cloud
+  merges into `develop` continue; the local coordinator removes those footers when the PC is on
+  (maintainer, 2026-12-18). Reason: commits stay clean through CI, and the footers are removable
+  text. The watermark rule itself: [Git commits](git-commits.md).
+
 ## Sessions
 
 The split into two session roles is permanent.
@@ -35,7 +62,28 @@ The split into two session roles is permanent.
   [`orchestrator`](../../skills/orchestrator/SKILL.md) Skill by default. That Skill owns the slot
   count, the slot ledger, slot refill and model tiers. A worker session or a one-task request works
   as a single agent. Each worker has its own worktree and branch from the latest `develop`
-  ([06](../06-session-coordination.md) rule 7). Give parallel tasks only non-overlapping files.
+  ([06](../06-session-coordination.md) rule 7). Parallel tasks may touch the same files
+  ([Parallel work and conflicts](#parallel-work-and-conflicts)).
+- One issue per task (maintainer, 2026-12-18): every piece of work is one GitHub issue handled by
+  one separate worker session, which the maintainer can see, answer and run in parallel in the
+  Claude app. Reason: the maintainer follows and answers each task in its own session.
+  - Cloud work: an issue labelled `cloud-worker`, set when the issue is created. Each such issue
+    starts one cloud worker session automatically.
+  - PC work: an issue labelled `local-task`. When the PC is on, the local coordinator starts one
+    local worker session per issue, at medium effort in its own worktree. An issue that needs only
+    the maintainer's own action, such as moving a signing key to USB, starts no session.
+  - The issue body stands alone: goal, exact steps, files or area, done criteria, checks, branch
+    name, and which shared document the worker may edit (normally none).
+  - A worker, cloud or local, marks the issue `claimed` with a `CLAIMED` comment, changes only its
+    task's files, reports results as an issue comment, asks its questions in its own session,
+    posts important answers to the Decision inbox, and opens a non-draft PR into `develop`. The
+    coordinator merges it.
+  - The coordinator starts no worker session in any other way. Agent tool subagents serve only
+    small helper work.
+- Effort (maintainer, 2026-12-18): only the coordinator session runs at high effort. Every worker
+  session and subagent runs at medium effort; pass the effort explicitly on each launch, because a
+  subagent otherwise inherits the coordinator's. Reason: workers do not need that much thinking,
+  and high effort costs usage.
 - Before starting any new worker session, worktree or subagent, check free space on the drive
   that holds the repository (`C:` on the maintainer PC). When free space is below 10% of that
   drive's total size, start no new work; finish and clean up running work first. This rule is
@@ -56,8 +104,15 @@ The split into two session roles is permanent.
   lost. Before archiving, check its worktree: `git status --porcelain` is empty and every commit
   on its HEAD is on a remote branch (`git branch -r --contains HEAD` is not empty). If either
   check fails, do not archive; tell the user what is unsaved (maintainer, 2026-12-16).
-- Merge one PR at a time onto the latest `develop`. Rebase or update the next branch before its
-  merge.
+- Before suggesting, reporting or doing an archive, and before calling any session done, idle with
+  nothing left, or finished, read that session's latest report and result (its transcript, not
+  only its title, state or PR status). A session that reports a failed, skipped, unverified or
+  not-done item is not finished: do not archive or suggest archiving it until that item passes or
+  is tracked in an open issue or PR that names it, and name the item to the user with its link
+  (maintainer, 2026-12-18). Reason: a session was once called finished while its report showed a
+  failed check.
+- Merge one PR at a time onto the latest `develop`. Update the next branch before its merge by
+  merging `develop` into it ([Parallel work and conflicts](#parallel-work-and-conflicts)).
 - Never poll CI. A worker or loop never ends a turn while CI or another long job still runs
   unless a wake-up is armed: one background command that blocks until the job ends, such as
   `gh pr checks <PR> --watch --interval 60; gh pr checks <PR>`, so its end wakes the session. On
@@ -68,7 +123,8 @@ The split into two session roles is permanent.
 - Never hand the user a step you can run, such as git, install, hook or cleanup commands: run it
   yourself. Only a step needing the user's own login or 2FA, or a physical action or GUI you cannot
   drive, goes to the user. Ask an approval-gated step at once as a choice question, then run it;
-  never park it in a plan or notes. A step waiting only for a merge is your own follow-up after the
+  never park it in a plan or notes; a local task alone waits as its `local-task` issue
+  ([Cloud first](#cloud-first)). A step waiting only for a merge is your own follow-up after the
   merge. Reason: PR #363 ended with four git commands its worker could have run (maintainer,
   2026-12-18, OV170-203).
 
@@ -95,15 +151,43 @@ release to the user.
 Parallel work never loses a document.
 
 - Each feature task writes only its own record file, such as `docs/research/<area>/<ID>.md`.
-- Shared documents (plans, indexes, `docs/state/CURRENT.md` and fact pairs): the orchestrator
-  decides when and what changes; one documentation worker writes them in one slot, and its PR
-  merges before the next PR. The orchestrator edits them directly only for a few lines, such as one
-  index link or one plan item state (maintainer, 2026-12-16).
+- Shared documents have one owner, the coordinator session (maintainer, 2026-12-18): the cloud
+  coordinator, or the orchestrator session on the maintainer PC while no cloud coordinator runs.
+  Shared documents are `docs/state/`, `docs/plans/`, `docs/decisions/`, `AGENTS.md`, `CLAUDE.md`,
+  `.agents/directives/` and `.agents/skills/`, with their `.claude/` copies. Other sessions change
+  only the files of their own task. When a worker PR touches a shared document, the coordinator
+  moves that change into its own follow-up PR, or reviews it like any other change when it is only
+  the plan or state entry of that PR's own item. After merges the coordinator updates
+  `docs/state/CURRENT.md` and the plans in a `docs(state)` PR that batches several items. Reason:
+  two writers of one shared document conflict and lose entries.
+- Decision inbox (maintainer, 2026-12-18): the maintainer answers questions in the Claude app, in
+  whichever session asked, not on GitHub. A session that receives an important answer (it changes
+  product behavior, a rule or a plan, or other sessions must know it) posts one comment on the open
+  GitHub issue `Decision inbox` with the question, the answer word for word, the date, the session
+  and the related PR. The coordinator writes each such decision into its plan, decision record or
+  directive in its next documentation PR, then edits that comment to start with
+  `[recorded] <path>`. Reason: a decision kept only in one session is lost to the others.
 - If a worker change makes the generated `docs/plans/PLAN.md` or `docs/state/CURRENT.md` stale,
   the worker leaves both files unchanged and reports the failing check; the documentation worker
   runs `python scripts/check-plan-state.py --write`. Reason: two writers of one view conflict.
 - At each merge the orchestrator checks that every record file of the merged task is on `develop`
   and linked from the shared documents.
+
+## Parallel work and conflicts
+
+Maintainer decision, 2026-12-18. Reason: progress first, without losing any side's work.
+
+- Never block or delay a task because another open PR touches the same files. Separate branches
+  and worktrees may edit the same file. Order, without blocking, only two tasks that would both
+  heavily rewrite the same core logic.
+- Protect progress at merge time. Never rebase, force-push or rewrite history. Resolve a conflict
+  by merging the latest `develop` into the PR branch with a normal merge commit, so both sides stay
+  in history.
+- After resolving, check that every change of the PR (its diff against its merge base) is still in
+  the result, and that the other side's changes are too. Run the tests of the touched crates and
+  the checks of both sides.
+- When the two sides change the same behavior differently and the right result is unclear, do not
+  merge that PR. Ask the maintainer and continue other work.
 
 ## Review
 
@@ -128,11 +212,45 @@ Parallel work never loses a document.
 - Agents never accept a permission prompt or a trust prompt. Stop at the prompt and give the user
   the exact action.
 
+## Test release install
+
+Owner of installing numbered tests on the maintainer's Windows PC (maintainer, 2026-12-18).
+[Release qualification](release-qualification.md) keeps the latest published test installed there;
+this section says how.
+
+- Install every numbered test release on that PC right after it is published. This is standing
+  maintainer approval under `gate/release-approval`: do not ask again for the version or for its
+  issue. Reason: the PC is off most of the time, and a test not yet verified there blocks stable.
+- It is a local task: right after publication open one GitHub issue labelled `local-task` for the
+  version, with the steps below, and run it the next time the PC is on. Cloud work never waits
+  for it.
+- Run the steps in order and stop at the first failure; report it on the issue and keep the issue
+  open. Reason: an install over a missing or bad backup can lose the maintainer's settings.
+  1. Backup: copy `~/.hive`, `~/.claude/settings.json`, `~/.claude/CLAUDE.md`,
+     `~/.codex/AGENTS.md` and the guidance files under `~/.gemini` (such as `GEMINI.md`) to a new
+     dated folder `F:\hive-backups\<YYYY-MM-DD>-<version>\`. Verify that every file is there with
+     the same SHA-256 as its source, then record the path. Reason: `F:` keeps the copy off the
+     drive the install rewrites (the maintainer's choice for this PC, in place of 05's default
+     `~/hive-backups/`).
+  2. Install that exact version, such as `npm install -g aigent-hive@<version>`, never `@test`.
+  3. Check: `hive --version` shows that version; the files backed up in step 1 keep the user's own
+     content, with changes only inside Hive marker blocks or Hive paths; `hive doctor` passes and
+     each host Hive set up on that PC (Claude, Codex, Antigravity) reports connected.
+- Record the results and the backup path on the issue, then close it.
+- The stable release, the `main` merge, the stable tag and npm `latest` stay outside this
+  approval; each needs the maintainer's explicit go for that version (`gate/release-approval`).
+
 ## Stable release
 
 - No standing pre-approval exists for the subscriber notice. Show its draft together with the
   stable-go question; the stable go under `gate/release-approval` covers the notice.
 - Stable readiness includes Codex checks wherever Hive supports Codex as a host.
+- One recorded `main` exception: on 2026-12-18 the maintainer approved taking only `.gitignore`
+  and `.claude/settings.json`, copied whole from `develop`, to `main` in one commit. It is not a
+  precedent. Before any `develop → main` merge, read the
+  [exception record](../../../docs/decisions/main-attribution-cherry-pick-2026-12-18.md); keep the
+  `attribution` block and that `main`-only commit. Reason: a wrong merge of those two files drops
+  the permission list or the attribution setting.
 
 ## Codex
 

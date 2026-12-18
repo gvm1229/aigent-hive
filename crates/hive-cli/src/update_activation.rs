@@ -1300,7 +1300,7 @@ fn install_direct(
 fn validate_direct_installer(bytes: &[u8], target: &PackageVersion) -> Result<(), String> {
     let text =
         std::str::from_utf8(bytes).map_err(|_| "direct installer is not valid UTF-8".to_owned())?;
-    if text.lines().any(|line| line.contains("= \"__AIGENT_HIVE_")) {
+    if unresolved_release_marker(text) {
         return Err("direct installer contains unresolved release markers".to_owned());
     }
     let expected_product = if cfg!(windows) {
@@ -1317,6 +1317,30 @@ fn validate_direct_installer(bytes: &[u8], target: &PackageVersion) -> Result<()
         return Err("direct installer does not bind the exact requested release".to_owned());
     }
     Ok(())
+}
+
+/// A release marker `__AIGENT_HIVE_<NAME>__` the release renderer left in place, in any quoting
+/// (`'…'` in `install.sh`, `"…"` in `install.ps1`, bare in `install.cmd`). Only the optional
+/// signer identities may stay unset; the installers check those themselves (#407 defect 23).
+fn unresolved_release_marker(text: &str) -> bool {
+    const OPTIONAL: [&str; 2] = ["APPLE_TEAM_ID", "WINDOWS_CERTIFICATE_THUMBPRINT"];
+    const PREFIX: &str = "__AIGENT_HIVE_";
+    let mut rest = text;
+    while let Some(start) = rest.find(PREFIX) {
+        let after = &rest[start + PREFIX.len()..];
+        let name_len = after
+            .bytes()
+            .take_while(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || *byte == b'_')
+            .count();
+        let candidate = &after[..name_len];
+        if let Some(name) = candidate.strip_suffix("__") {
+            if !name.is_empty() && !OPTIONAL.contains(&name) {
+                return true;
+            }
+        }
+        rest = after;
+    }
+    false
 }
 
 fn accepted(language: Language, answer: &str) -> bool {
@@ -2446,5 +2470,122 @@ unknown_future_field: 1
             "the running program's own path now leads to the retired package"
         );
         assert_new_program_finished(&refresher, &live);
+    }
+
+    // #407 결함 13 재현
+    /// The `npx` rescue installs into the global owner but then verifies the `_npx` cache
+    /// program it is running, so an install that never touched the global program still
+    /// reports `verified`.
+    #[test]
+    #[ignore = "#407 defect 13 repro: npx rescue verifies the _npx cache instead of the global install"]
+    fn issue_407_defect_13_npx_rescue_verifies_the_global_install_not_the_cache() {
+        struct UntouchedGlobalInstaller(RefCell<Vec<&'static str>>);
+        impl Installer for UntouchedGlobalInstaller {
+            fn install(
+                &self,
+                owner: &InstallOwner,
+                _target: &PackageVersion,
+            ) -> Result<(), String> {
+                // The global install is left at its old version (or lands elsewhere).
+                self.0.borrow_mut().push(owner.label());
+                Ok(())
+            }
+        }
+        let target = stable_package();
+        let root = tempdir().expect("npx cache root");
+        let (scope, platform) = platform_package_name()
+            .expect("supported test platform")
+            .split_once('/')
+            .expect("scoped platform package");
+        let package_root = root
+            .path()
+            .join("_npx/1a2b/node_modules")
+            .join(scope)
+            .join(platform);
+        let binary = package_root
+            .join("bin")
+            .join(if cfg!(windows) { "hive.exe" } else { "hive" });
+        fs::create_dir_all(binary.parent().expect("bin")).expect("bin");
+        fs::write(&binary, b"npx cache hive").expect("binary");
+        fs::write(
+            package_root.join("package.json"),
+            format!(
+                r#"{{"name":"{}","version":"{target}","aigentHive":{{"productVersion":"{}"}}}}"#,
+                platform_package_name().expect("supported test platform"),
+                env!("CARGO_PKG_VERSION")
+            ),
+        )
+        .expect("manifest");
+        assert!(rescue::in_npx_cache(&binary));
+        let installer = UntouchedGlobalInstaller(RefCell::new(Vec::new()));
+        let refresher = FakeProjectionRefresher::ready(&["codex"]);
+        let user_root = tempdir().expect("user root");
+        let mut core = output::CoreUpdate::default();
+        let outcome = update_flow_with_projection_channel(
+            &UpdateFlowContext {
+                executable: &binary,
+                user_root: user_root.path(),
+                language: Language::En,
+            },
+            &metadata(&target),
+            &installer,
+            &refresher,
+            UpdateSelection {
+                channel: UpdateChannel::Stable,
+                confirmed: true,
+            },
+            &mut Cursor::new(Vec::new()),
+            &mut Vec::new(),
+            &mut core,
+        );
+        assert_eq!(
+            installer.0.borrow().len(),
+            1,
+            "the rescue owner was installed"
+        );
+        assert!(
+            outcome.is_err() && core.status != "verified",
+            "the untouched global install must not be reported as verified: {outcome:?}, status {}",
+            core.status
+        );
+    }
+
+    #[test]
+    fn release_markers_are_found_in_any_quoting_but_optional_signers_may_stay() {
+        assert!(unresolved_release_marker("sha='__AIGENT_HIVE_SHA256_X__'"));
+        assert!(unresolved_release_marker(
+            "$Version = \"__AIGENT_HIVE_PRODUCT_VERSION__\""
+        ));
+        assert!(unresolved_release_marker(
+            "set \"V=__AIGENT_HIVE_PACKAGE_VERSION__\""
+        ));
+        assert!(!unresolved_release_marker(
+            "team='__AIGENT_HIVE_APPLE_TEAM_ID__'"
+        ));
+        assert!(!unresolved_release_marker(
+            "$T = \"__AIGENT_HIVE_WINDOWS_CERTIFICATE_THUMBPRINT__\""
+        ));
+        assert!(!unresolved_release_marker(
+            "  __AIGENT_HIVE_*) authorized_team_id= ;;"
+        ));
+        assert!(!unresolved_release_marker(
+            "if ($T -like \"__AIGENT_HIVE_*\") {"
+        ));
+        assert!(!unresolved_release_marker("sha='0123abcd'"));
+    }
+
+    // #407 결함 23
+    #[cfg(not(windows))]
+    #[test]
+    fn issue_407_defect_23_unresolved_shell_sha_placeholder_is_rejected() {
+        let product = env!("CARGO_PKG_VERSION");
+        let target = parse_package_version(product).expect("test package");
+        let installer = format!(
+            "#!/bin/sh\nembedded_product_version='{product}'\nembedded_package_version='{product}'\nsha_x86_64_linux_musl='__AIGENT_HIVE_SHA256_X86_64_UNKNOWN_LINUX_MUSL__'\n"
+        );
+        assert!(
+            validate_direct_installer(installer.as_bytes(), &target).is_err(),
+            "an unresolved shell SHA-256 marker must fail before `sh` runs the installer"
+        );
     }
 }

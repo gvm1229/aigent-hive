@@ -693,3 +693,33 @@ fn compiled_cli_moves_old_settings_files_after_upgrading_older_projects() {
         );
     }
 }
+
+#[test]
+fn compiled_cli_adds_the_orchestrator_skill_when_a_016_project_upgrades() {
+    // OV170-158: the product orchestrator Skill reaches a project set up by the last stable
+    // release, byte-identical to the shipped body, through the ordinary project upgrade.
+    let temporary = secure_tempdir();
+    let target = temporary.path().join("consumer");
+    fs::create_dir_all(&target).expect("consumer directory");
+    seed_historical_project(&target, "0.16.1");
+    let skill = target.join(".agents/skills/orchestrator/SKILL.md");
+    assert!(!skill.exists());
+    for mode in ["--apply", "--validate"] {
+        require_success(
+            &run_hive(&[
+                "project",
+                "upgrade",
+                "--target",
+                target.to_str().expect("target UTF-8"),
+                mode,
+                "--output",
+                "json",
+            ]),
+            mode,
+        );
+    }
+    assert_eq!(
+        fs::read(&skill).expect("orchestrator Skill after upgrade"),
+        fs::read(root().join("harness/skills/orchestrator/SKILL.md")).expect("shipped Skill")
+    );
+}

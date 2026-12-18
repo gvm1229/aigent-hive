@@ -963,14 +963,28 @@ pub(super) fn validate_antigravity_stage(
 }
 
 /// Windows refuses to move a folder that a running app keeps open (`Access is denied`, or a
-/// sharing violation). Closing the host app and retrying is the whole fix.
+/// sharing or lock violation). Closing the host app and retrying is the whole fix.
 fn host_folder_locked(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
+    ["access is denied", "(os error 5)"]
+        .iter()
+        .any(|marker| lower.contains(marker))
+        || file_locked_or_busy(text)
+}
+
+/// A file another process holds open or locked: Windows sharing or lock violation (os error 32
+/// or 33) and "resource busy" (os error 16, Node `EBUSY`). The one list for host command output
+/// and for Hive's own reads and writes of host files (#407 defect 14).
+pub(crate) fn file_locked_or_busy(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
     [
-        "access is denied",
-        "(os error 5)",
         "(os error 32)",
+        "(os error 33)",
+        "(os error 16)",
         "being used by another process",
+        "another process has locked a portion",
+        "resource busy",
+        "ebusy",
     ]
     .iter()
     .any(|marker| lower.contains(marker))
@@ -1809,5 +1823,32 @@ pub(super) fn run_compensation_transition(
             context.arguments.host.as_str(),
             command.join(" ")
         ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // #407 결함 14
+    #[test]
+    fn lock_violation_and_busy_outputs_classify_as_host_folder_locked() {
+        for stderr in [
+            "Error: failed to rename plugin folder: The process cannot access the file because another process has locked a portion of the file. (os error 33)",
+            "Error: failed to rename plugin folder: Device or resource busy (os error 16)",
+        ] {
+            let output = CommandOutput {
+                stderr: stderr.as_bytes().to_vec(),
+                exit_code: Some(1),
+                success: false,
+                stdout: Vec::new(),
+            };
+            let diagnostic =
+                sanitized_command_diagnostic(&["plugin", "install", "source"], &output);
+            assert!(
+                diagnostic.contains("reason=host-folder-locked"),
+                "{stderr} -> {diagnostic}"
+            );
+        }
     }
 }

@@ -109,7 +109,7 @@ def skill_text(sub_function: SubFunction) -> str:
         steps.append("Open only the relevant owned Skill: " + ", ".join(f"[{name}](../{name}/SKILL.md)" for name in routed) + ". Follow its procedure; this entry grants no additional authority.")
     steps.extend(sub_function.steps)
     if sub_function.name == "poseidon":
-        steps.append("Keep model calls and process launch host-owned. New orchestration stays disabled until qualified host receipts, cancellation and reclaim exist.")
+        steps.append("Keep model calls and process launch host-owned. Hive-delivered orchestration stays disabled until qualified host receipts, cancellation and reclaim exist; orchestrator delegates only through host tools.")
     return (
         f"---\nname: {sub_function.name}\ndescription: {quote(sub_function.description_en)}\n---\n\n"
         f"# {sub_function.title}\n\n"

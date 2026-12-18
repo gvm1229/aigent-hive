@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import unittest
 
 from jsonschema import Draft202012Validator
 from tests.conformance.support.harness import ACTION_RESULT_SCHEMA, Phase1CliTestCase, REPOSITORY_ROOT, read_yaml, snapshot_tree
@@ -344,4 +345,27 @@ class SkippedHostRefreshConformance(Phase1CliTestCase):
             self.assertTrue(self.marker.is_file())
         finally:
             kernel32.CloseHandle(handle)
+        self.assert_refreshed_by_the_next_command()
+
+    # #407 결함 9 재현: 등록 프로젝트 하나가 남아(`<version>.pending`, done 없음) 있고 더 오래된
+    # 호스트 기록이 있으면 `first_run::migrate_before`가 `retry_pending_hosts`를 건너뛰어
+    # 다시 쓸 수 있게 된 보류 호스트가 갱신되지 않는다.
+    @unittest.expectedFailure
+    def test_407_defect_9_a_project_left_behind_does_not_block_the_skipped_host_refresh(self):
+        self.prepare()
+        without_host = {**self.with_host, "PATH": str(self.work_root / "no-commands")}
+        self.assert_skipped(self.complete_update(without_host), "executable is unavailable", "reinstall antigravity")
+        version = next(line.split('"')[1] for line in (REPOSITORY_ROOT / "Cargo.toml").read_text(encoding="utf-8").splitlines()
+                       if line.startswith("version = "))
+        # A host record an older Hive left (the skipped host keeps its older record in a real update).
+        (self.setup_user_root / ".hive/install/codex.json").write_text(
+            json.dumps({"schema_version": 1, "product_version": "0.16.1"}), encoding="utf-8")
+        migrations = self.setup_user_root / ".hive/migrations"
+        migrations.mkdir(parents=True, exist_ok=True)
+        (migrations / f"{version}.done").unlink(missing_ok=True)
+        merging = self.work_root / "merging-project"
+        merging.mkdir()
+        (migrations / f"{version}.pending").write_text(json.dumps({
+            "schema_version": 1, "to_version": version, "from_version": "0.16.1", "status": "finished",
+            "pending_projects": [str(merging)], "waiting_for_merge": []}), encoding="utf-8")
         self.assert_refreshed_by_the_next_command()

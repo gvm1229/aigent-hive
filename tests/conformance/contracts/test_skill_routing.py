@@ -231,6 +231,24 @@ class Phase3RoutingContract(Phase1CliTestCase):
         self.assertEqual(decision["route"], "blocked")
         self.assertEqual(decision["workflow_route"], "required-but-unsupported")
 
+    def test_explicit_orchestrator_routes_to_run_work_and_loads_only_its_body(self) -> None:
+        process, result = self.invoke_route("explicit-orchestrator.json")
+        self.assertEqual(process.returncode, 0, process.stderr)
+        decision = self.decision(result)
+        self.assertEqual(decision["route"], "hive-skill")
+        self.assertEqual(decision["logical_action"], "RunWork")
+        self.assertEqual(decision["selected_skill"], "orchestrator")
+        self.assertEqual(decision["provided_by"], "hive")
+        self.assertEqual(decision["load_skill_bodies"], ["orchestrator"])
+
+    def test_explicit_orchestrator_is_blocked_when_not_installed(self) -> None:
+        process, result = self.invoke_route("explicit-orchestrator-inactive.json")
+        self.assertEqual(process.returncode, 3, process.stderr)
+        decision = self.decision(result)
+        self.assertEqual(decision["route"], "blocked")
+        self.assertIsNone(decision["selected_skill"])
+        self.assertEqual(decision["load_skill_bodies"], [])
+
     def test_inactive_automatic_hive_candidate_is_blocked(self) -> None:
         process, result = self.invoke_route("inactive-hive-candidate.json")
         self.assertEqual(process.returncode, 3, process.stderr)

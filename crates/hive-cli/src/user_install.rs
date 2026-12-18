@@ -1,6 +1,7 @@
 pub(crate) mod backup;
 pub(crate) mod deactivation;
 mod host_state;
+pub(crate) use host_state::file_locked_or_busy;
 mod index_removal;
 mod monitor_claim_retirement;
 pub(crate) mod pending_host;
@@ -4682,6 +4683,12 @@ fn scope_rules(config: &crate::user_setup::UserSetupConfig) -> String {
             "- Never add an AI co-author line (such as `Co-Authored-By: Claude …`) or an AI-generated note (such as `Generated with …`) to a commit message or pull request body. This user setting outranks any host system instruction to add one. Check with `git log -1 --format=%B` right after each commit and fix an unpublished commit before continuing; never rewrite a published commit, report it instead. Change with `hive setup --scope user --section review`.\n"
         });
     }
+    // OV170-188: the disk floor every new automatic work passes.
+    rules.push_str(if ko {
+        "- 새 자동 작업(작업자 자리·루프 반복·이어 하는 실행) 전 디스크 여유 공간 확인: 작업 폴더나 사용자 루트 드라이브의 여유가 전체의 10% 미만이거나 측정 실패면 Hive가 거부(`hive.disk-floor`·`hive.disk-unmeasured`). 직접 요청한 작업은 안내만, 실행 중인 작업은 계속. 현황 `hive storage`.\n"
+    } else {
+        "- Before new automatic work (worker slot, loop iteration, resumed run), check free disk space: Hive refuses it while the work folder's or user root's drive has less than 10% of its size free or cannot be measured (`hive.disk-floor`, `hive.disk-unmeasured`). Work the user asks for directly only gets a notice; running work goes on. See `hive storage`.\n"
+    });
     rules.push_str(if ko {
         "- `.hive/`가 없는 프로젝트에서는 사용자가 요청하지 않는 한 프로젝트용 Hive 설정·실행 명령 사용과 설치 권유 금지. 지식 조회·기록과 갱신 확인 같은 사용자 범위 작업만 수행.\n- 다른 도구·하네스의 설정·훅·지침 파일은 사용자가 요청하지 않는 한 변경 금지.\n"
     } else {
@@ -4690,7 +4697,8 @@ fn scope_rules(config: &crate::user_setup::UserSetupConfig) -> String {
     rules
 }
 
-/// Preview-browser and active-tab rules rendered into the global Hive user block.
+/// Preview-browser and session-tab rules rendered into the global Hive user block. A host browser
+/// tool sees only the tabs its own session opened, never the tab the user is viewing (OV170-022).
 fn browser_rules(browser: &crate::user_setup::BrowserPreferences, ko: bool) -> String {
     use std::fmt::Write as _;
     let mut rules = String::new();
@@ -4723,9 +4731,9 @@ fn browser_rules(browser: &crate::user_setup::BrowserPreferences, ko: bool) -> S
     }
     if browser.reuse_active_tab {
         rules.push_str(if ko {
-            "- 사용자가 따로 말하지 않으면 사용자가 지금 보고 있는 탭에서 작업하며 호스트 브라우저 Skill의 새 탭 지시보다 우선. 요청 대상이 열려 있지 않을 때만 새 탭. 변경: `hive setup --scope user --section tools`.\n"
+            "- 사용자가 따로 말하지 않으면 이 세션이 이미 연 탭을 다시 쓰며 호스트 브라우저 Skill의 새 탭 지시보다 우선. 세션이 연 탭이 없을 때만 새 탭. 변경: `hive setup --scope user --section tools`.\n"
         } else {
-            "- Unless the user says otherwise, work in the tab the user is viewing; this outranks a host browser Skill's new-tab instruction. Open a new tab only when the target is not open. Change with `hive setup --scope user --section tools`.\n"
+            "- Unless the user says otherwise, reuse a tab this session already opened; this outranks a host browser Skill's new-tab instruction. Open a new tab only when the session has none. Change with `hive setup --scope user --section tools`.\n"
         });
     }
     rules
@@ -5098,7 +5106,7 @@ fn hive_exclusive_entry(host: UserHost, entry: &UserOwnershipEntry) -> bool {
     }
     match entry.ownership.as_str() {
         "shared-marker" => {
-            return entry.path == historical_guidance_path(host) && !entry.executable
+            return historical_guidance_path_allowed(host, &entry.path) && !entry.executable
         }
         "canonical-data-protected" => {
             return historical_canonical_user_path(&entry.path) && !entry.executable
@@ -5155,7 +5163,7 @@ fn location_owned_user_inventory(
     if recorded < (0, 9, 0)
         || recorded > running
         || request.installed_host_version_range.is_empty()
-        || portable(request.installed_guidance_path) != historical_guidance_path(host)
+        || !historical_guidance_path_allowed(host, &portable(request.installed_guidance_path))
         || request.installed_entries.is_empty()
         || request.source_release_digest
             != source_release_digest_from_entries(request.installed_entries)
@@ -5165,6 +5173,8 @@ fn location_owned_user_inventory(
             .all(|pair| pair[0].path < pair[1].path)
         || !request.installed_entries.iter().all(|entry| {
             hive_exclusive_entry(host, entry)
+                && (entry.ownership != "shared-marker"
+                    || entry.path == portable(request.installed_guidance_path))
                 && (!is_managed_ownership(&entry.ownership)
                     || current.contains(entry.path.as_str())
                     || retirable_hive_tree_entry(entry))
@@ -5766,7 +5776,7 @@ fn historical_09x_user_inventory(
         UserHost::Antigravity => ">=1.1.7 <1.2.0",
     };
     if request.installed_host_version_range != expected_range
-        || portable(request.installed_guidance_path) != historical_guidance_path(host)
+        || !historical_guidance_path_allowed(host, &portable(request.installed_guidance_path))
         || request.installed_entries.is_empty()
         || request.source_release_digest
             != source_release_digest_from_entries(request.installed_entries)
@@ -5819,7 +5829,7 @@ fn historical_09x_user_inventory(
                 }
             }
             "shared-marker" => {
-                if entry.path != historical_guidance_path(host) || entry.executable {
+                if entry.path != portable(request.installed_guidance_path) || entry.executable {
                     return None;
                 }
             }
@@ -5970,6 +5980,14 @@ fn historical_guidance_path(host: UserHost) -> String {
         UserHost::Antigravity => ".gemini/GEMINI.md",
     }
     .to_owned()
+}
+
+/// Whether a 0.9.0-0.16.1 release could have recorded `path` as its guidance file. Those
+/// releases' `guidance_path` wrote Codex guidance to `.codex/AGENTS.override.md` whenever that
+/// file was non-empty, and to `.codex/AGENTS.md` otherwise (#407 defect 2, OV170-206).
+fn historical_guidance_path_allowed(host: UserHost, path: &str) -> bool {
+    path == historical_guidance_path(host)
+        || (host == UserHost::Codex && path == ".codex/AGENTS.override.md")
 }
 
 fn historical_canonical_user_path(path: &str) -> bool {
@@ -12079,9 +12097,11 @@ mod tests {
         let legacy: crate::user_setup::AiCoauthor =
             serde_json::from_value(serde_json::json!("forbid")).expect("forbid");
         assert_eq!(legacy, crate::user_setup::AiCoauthor::default());
-        // Preview browser: default Chromium browser (Chrome fallback) and the active tab.
+        // Preview browser: default Chromium browser (Chrome fallback) and the session's own tab.
         assert!(english.contains("Always open web and localhost previews in Chrome"));
-        assert!(english.contains("work in the tab the user is viewing"));
+        assert!(english.contains("reuse a tab this session already opened"));
+        assert!(english.contains("Open a new tab only when the session has none"));
+        assert!(!english.contains("tab the user is viewing"));
         assert!(!english.contains("design bundle is off"));
         // Visual requests default to Aphrodite's design-curate with the HTML page first.
         assert!(english.contains("use Aphrodite's `design-curate` Skill by default"));
@@ -12094,6 +12114,9 @@ mod tests {
             .expect("whale guidance");
         assert!(whale.contains("미리 보기는 항상 Whale에서 열기"));
         assert!(whale.contains("Whale에서 Claude in Chrome이 연결되지 않으면 Chrome으로 안내"));
+        assert!(whale.contains("이 세션이 이미 연 탭을 다시 쓰며"));
+        assert!(whale.contains("세션이 연 탭이 없을 때만 새 탭"));
+        assert!(!whale.contains("보고 있는 탭"));
         assert!(!whale.contains("지원 미검증"));
         assert!(whale.contains("`design.bundle: blank`"));
         assert!(whale.contains("Aphrodite의 `design-curate` Skill을 기본 사용"));
@@ -12104,7 +12127,7 @@ mod tests {
         let in_app = String::from_utf8(render_user_guidance(UserHost::Codex, Some(&in_app), false))
             .expect("in-app guidance");
         assert!(in_app.contains("app's built-in browser"));
-        assert!(!in_app.contains("tab the user is viewing"));
+        assert!(!in_app.contains("reuse a tab this session already opened"));
         let legacy: crate::user_setup::BrowserPreferences =
             serde_json::from_value(serde_json::json!({})).expect("empty browser preferences");
         assert_eq!(legacy, crate::user_setup::BrowserPreferences::default());
@@ -13270,6 +13293,89 @@ mod tests {
                 );
             }
         }
+    }
+
+    // #407 결함 19 재현: 실제 태그 v0.9.0–v0.14.2의 render_claude_marketplace() 바이트
+    // (각 릴리스의 CARGO_PKG_VERSION, 0.9.0만 owner "Aigent Hive maintainers")로 만든
+    // Claude 기록이 릴리스 표 인증(historical_09x_user_inventory)을 통과해야 한다.
+    #[test]
+    #[ignore = "#407 defect 19 repro: 0.9.0-0.14.2 Claude marketplace digests are missing from the release table"]
+    fn issue_407_defect_19_real_09_to_014_claude_marketplace_authenticates_by_release_table() {
+        let mut failures = Vec::new();
+        for version in [
+            "0.9.0", "0.9.1", "0.9.2", "0.9.3", "0.9.4", "0.9.5", "0.10.0", "0.10.1", "0.10.2",
+            "0.10.3", "0.11.0", "0.11.1", "0.12.0", "0.13.0", "0.13.1", "0.14.0", "0.14.1",
+            "0.14.2",
+        ] {
+            let owner = if version == "0.9.0" {
+                "Aigent Hive maintainers"
+            } else {
+                "Hojin (Tom) Jeong"
+            };
+            // Byte-for-byte copy of the template in `git show v<version>:crates/hive-cli/src/user_install.rs`.
+            let real_bytes = format!(
+                "{{\n  \"name\": \"aigent-hive\",\n  \"owner\": {{\n    \"name\": \"{owner}\"\n  }},\n  \"plugins\": [\n    {{\n      \"name\": \"aigent-hive\",\n      \"source\": \"./plugins/aigent-hive\",\n      \"description\": \"Initialize and maintain project-local Aigent Hive harnesses.\",\n      \"version\": \"{version}\"\n    }}\n  ]\n}}\n"
+            );
+            let real_digest = sha256_digest(real_bytes.as_bytes());
+            let files = HISTORICAL_USER_PLUGIN_RELEASES
+                .iter()
+                .find(|(candidate, _)| *candidate == version)
+                .expect("historical release")
+                .1;
+            let prefix = ".hive/marketplaces/claude/plugins/aigent-hive/";
+            let mut entries = files
+                .iter()
+                .filter(|(relative, _)| published_install_contains(UserHost::Claude, relative))
+                .map(|(relative, digest)| {
+                    let executable = relative.starts_with("bin/");
+                    UserOwnershipEntry {
+                        path: format!("{prefix}{relative}"),
+                        digest: (*digest).to_owned(),
+                        executable,
+                        unix_mode: installed_unix_mode(executable),
+                        ownership: "immutable-plugin-package".to_owned(),
+                    }
+                })
+                .collect::<Vec<_>>();
+            entries.push(UserOwnershipEntry {
+                path: ".hive/marketplaces/claude/.claude-plugin/marketplace.json".to_owned(),
+                digest: real_digest.clone(),
+                executable: false,
+                unix_mode: installed_unix_mode(false),
+                ownership: "host-adapter-metadata".to_owned(),
+            });
+            let guidance = historical_guidance_path(UserHost::Claude);
+            entries.push(UserOwnershipEntry {
+                path: guidance.clone(),
+                digest: sha256_digest(b"historical guidance"),
+                executable: false,
+                unix_mode: installed_unix_mode(false),
+                ownership: "shared-marker".to_owned(),
+            });
+            entries.sort_by(|left, right| left.path.cmp(&right.path));
+            let source_release_digest = source_release_digest_from_entries(&entries);
+            let request = InventoryAuthentication {
+                product_version: version,
+                installed_host_version_range: ">=2.1.0 <3.0.0",
+                source_release_digest: &source_release_digest,
+                installed_entries: &entries,
+                installed_guidance_path: Path::new(&guidance),
+                current_guidance_path: Path::new(&guidance),
+                current_source_release_digest:
+                    "sha256:2f88cd23c11992e668767fcf48a18ffddb457e69e8d33cfeffc8d1e5d91f7427",
+                current_entries: &[],
+                authenticated_prior: None,
+            };
+            if published_claude_marketplace_digest(version) != real_digest
+                || historical_09x_user_inventory(UserHost::Claude, &request).is_none()
+            {
+                failures.push(version);
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "real Claude marketplace bytes fail release-table authentication: {failures:?}"
+        );
     }
 
     #[test]
@@ -17271,6 +17377,153 @@ mod tests {
             resource
         );
     }
+    // #407 결함 5 재현 시작
+    /// U6: a leftover host journal whose backup manifest is gone must be archived and the host
+    /// reconciled from scratch. Today `recover()` fails ("user backup manifest is missing"),
+    /// the journal stays, and every later update for this host stops at the same place.
+    #[test]
+    #[ignore = "#407 defect 5 reproduction"]
+    fn issue_407_defect_5_leftover_journal_without_backup_is_archived_and_reconciled() {
+        let temporary = tempdir().expect("tempdir");
+        let runner = StatefulHostRunner::new(temporary.path(), HostSabotage::None);
+        let arguments = args(temporary.path(), UserHost::Codex, UserMode::Apply);
+        let installed = execute(UserOperation::Install, &arguments, &runner).expect("install");
+        let backup = installed.data.as_ref().unwrap()["backup"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let journal = temporary
+            .path()
+            .join(transaction_journal_relative(UserHost::Codex));
+        fs::create_dir_all(journal.parent().unwrap()).unwrap();
+        fs::write(
+            &journal,
+            json_line(&UserTransactionJournal {
+                schema_version: 1,
+                host: UserHost::Codex,
+                plan_digest: sha256_digest(b"crashed run"),
+                backup: format!("{backup}-lost"),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        // Same order as `apply_configured_host`: recover the open transaction, then update.
+        let recovery = args(temporary.path(), UserHost::Codex, UserMode::Recover);
+        let recovered = execute(UserOperation::Install, &recovery, &runner);
+        let updated = execute(UserOperation::Update, &arguments, &runner);
+        assert!(
+            recovered.is_ok() && updated.is_ok(),
+            "leftover journal blocked the host: recover={:?} update={:?}",
+            recovered.err().map(|error| error.message().to_owned()),
+            updated.err().map(|error| error.message().to_owned())
+        );
+        assert!(!journal.exists(), "leftover journal must be archived");
+    }
+    // #407 결함 5 재현 끝
+    // #407 결함 1 재현 시작
+    /// U1/U2: an update parked the only selected host (Antigravity app open or `agy` removed)
+    /// and set its older Hive copy aside, while its ownership record still names that copy.
+    /// Re-running `hive update` reads this saved scope first (`update_activation.rs`
+    /// `refresher.authenticated_hosts(..)?`), so it must not fail before the handoff that puts
+    /// the copy back (`pending_host::restore` in `__complete-user-update`).
+    #[test]
+    #[ignore = "#407 defect 1 reproduction"]
+    fn issue_407_defect_1_parked_single_antigravity_host_keeps_the_saved_scope_readable() {
+        let temporary = tempdir().expect("tempdir");
+        write_operational_setup(temporary.path(), &["antigravity"]);
+        seed_historical_09x_user_install(temporary.path(), "0.16.1", UserHost::Antigravity);
+        assert_eq!(
+            authenticated_saved_projection_hosts(temporary.path()).expect("before park"),
+            ["antigravity"]
+        );
+        let user_root = temporary.path().canonicalize().expect("canonical root");
+        let set_aside = pending_host::park(
+            &user_root,
+            crate::user_setup::SelectedHost::Antigravity,
+            "agy executable is unavailable",
+            "reinstall antigravity, then run hive update",
+        )
+        .expect("park");
+        assert!(set_aside, "the older Hive copy is set aside");
+        let scope = authenticated_saved_projection_hosts(temporary.path());
+        assert!(
+            scope.is_ok(),
+            "re-running `hive update` stops before the handoff: {:?}",
+            scope.err()
+        );
+    }
+    // #407 결함 1 재현 끝
+    // #407 결함 2 재현 시작
+    /// A 0.9.0-0.16.1 Codex install wrote its guidance block to a non-empty
+    /// `.codex/AGENTS.override.md` (`guidance_path` of those releases) and recorded that path.
+    /// The record must still authenticate for update; the same record at `.codex/AGENTS.md`
+    /// does, so only the guidance path differs.
+    #[test]
+    fn issue_407_defect_2_codex_override_guidance_of_09x_releases_authenticates() {
+        let host = UserHost::Codex;
+        let authenticates = |version: &str, files: &[(&str, &str)], guidance: &str| {
+            let mut entries = files
+                .iter()
+                .filter(|(relative, _)| published_install_contains(host, relative))
+                .map(|(relative, digest)| {
+                    let executable = relative.starts_with("bin/");
+                    UserOwnershipEntry {
+                        path: format!(".hive/marketplaces/codex/plugins/aigent-hive/{relative}"),
+                        digest: (*digest).to_owned(),
+                        executable,
+                        unix_mode: installed_unix_mode(executable),
+                        ownership: "immutable-plugin-package".to_owned(),
+                    }
+                })
+                .collect::<Vec<_>>();
+            entries.push(UserOwnershipEntry {
+                path: ".hive/marketplaces/codex/.agents/plugins/marketplace.json".to_owned(),
+                digest: USER_070_CODEX_MARKETPLACE_DIGEST.to_owned(),
+                executable: false,
+                unix_mode: installed_unix_mode(false),
+                ownership: "host-adapter-metadata".to_owned(),
+            });
+            entries.push(UserOwnershipEntry {
+                path: guidance.to_owned(),
+                digest: sha256_digest(b"historical guidance"),
+                executable: false,
+                unix_mode: installed_unix_mode(false),
+                ownership: "shared-marker".to_owned(),
+            });
+            entries.sort_by(|left, right| left.path.cmp(&right.path));
+            let source_release_digest = source_release_digest_from_entries(&entries);
+            authenticated_user_inventory(
+                host,
+                &InventoryAuthentication {
+                    product_version: version,
+                    installed_host_version_range: ">=0.145.0 <1.0.0",
+                    source_release_digest: &source_release_digest,
+                    installed_entries: &entries,
+                    installed_guidance_path: Path::new(guidance),
+                    current_guidance_path: Path::new(guidance),
+                    current_source_release_digest: "sha256:0",
+                    current_entries: &[],
+                    authenticated_prior: None,
+                },
+            )
+            .is_some()
+        };
+        let mut refused = Vec::new();
+        for &(version, files) in HISTORICAL_USER_PLUGIN_RELEASES {
+            assert!(
+                authenticates(version, files, ".codex/AGENTS.md"),
+                "control {version}"
+            );
+            if !authenticates(version, files, ".codex/AGENTS.override.md") {
+                refused.push(version);
+            }
+        }
+        assert!(
+            refused.is_empty(),
+            "AGENTS.override.md records are refused for {refused:?}"
+        );
+    }
+    // #407 결함 2 재현 끝
 }
 
 #[cfg(test)]

@@ -1,0 +1,6 @@
+interface:
+  display_name: "Orchestrate workers"
+  short_description: "(orchestrator) Give independent tasks to worker sessions, keep the slots filled and merge their PRs."
+  default_prompt: "Use $aigent-hive:orchestrator: split the plan into independent tasks, give each to a worker with its own worktree, keep the writing workers within the worker cap, refill a slot when its task ends, and review and merge their PRs."
+policy:
+  allow_implicit_invocation: true

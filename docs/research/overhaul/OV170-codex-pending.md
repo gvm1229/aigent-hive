@@ -15,7 +15,7 @@
 | 항목 | Codex 단계 | 통과 기준 | 근거 |
 | --- | --- | --- | --- |
 | OV170-014 | Codex CLI 새 세션과 Codex 앱 새 대화에서 Hive Skill 목록 보기 | 33개 이름(`autonomous-workflow`·`ai-slop-cleaner`·`design-curate`·`aphrodite` 포함), `verified-workflow`·`code-polish` 미표시 | [OV170-014](OV170-014.md) |
-| OV170-022 | Codex 세션에서 localhost 미리 보기 요청 | 지침대로 Whale 사용, 보고 있는 탭 사용 | [OV170-022](OV170-022.md) |
+| OV170-022 | Codex 세션에서 localhost 미리 보기 요청 | 지침대로 Whale 사용, 세션이 이미 연 탭 다시 쓰기(탭 없을 때만 새 탭) | [OV170-022](OV170-022.md) |
 | OV170-031 | Codex 실제 세션에서 프로젝트 동기화 훅 확인(`hive project sync --hook codex`) | 훅 등록 위치 확인, 세션 시작 때 한 줄 안내 출력 | [OV170-031](OV170-031.md) |
 | OV170-035 | 4단계(Codex 쪽 지식 기록·조회) | Claude 단계와 같은 결과 | [OV170-035](OV170-035.md) |
 | OV170-042 | 실제 Codex가 확인증을 쓰는 흐름 | 확인증 기록과 검증 통과 | [OV170-042](OV170-042.md) |

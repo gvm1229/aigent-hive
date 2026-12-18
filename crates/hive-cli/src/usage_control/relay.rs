@@ -15,6 +15,7 @@ use super::{
 use crate::run::{portable_relative_path, AdapterError, PinnedTarget};
 use crate::usage;
 use crate::{ActionResult, Evidence};
+use hive_core::session_context::{desktop_reading, ContextReading, ContextSource};
 use hive_core::sha256_digest;
 use hive_core::usage_guard::relay::{
     cap_slots, check_relay_regression, relay_is_fresh, MeasurementTrust, RelayedWindowUse,
@@ -54,7 +55,8 @@ const WEEKLY_MODEL_PREFIX: &str = "Weekly \u{b7} ";
 #[serde(deny_unknown_fields)]
 struct GetUsageAnswer {
     plan: PlanWire,
-    /// The session context window (OV170-180 records it). Checked here, never stored.
+    /// The session context window. Never part of the usage record; OV170-180 keeps it per
+    /// session beside the slot record for display only.
     #[serde(default)]
     context: Option<ContextWire>,
 }
@@ -98,7 +100,6 @@ struct ExtraUsageWire {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-#[allow(dead_code)]
 struct ContextWire {
     session: String,
     status: String,
@@ -110,11 +111,18 @@ struct ContextWire {
     percent_used: Option<f64>,
     #[serde(default)]
     auto_compacts_at_percent: Option<f64>,
+    /// Checked, never stored.
     #[serde(default)]
+    #[allow(dead_code)]
     categories: Option<Vec<CategoryWire>>,
+    /// Checked, never stored.
     #[serde(default)]
+    #[allow(dead_code)]
     note: Option<String>,
 }
+
+/// `context.session` names the relaying session itself with this value.
+const CONTEXT_SELF: &str = "self";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -185,6 +193,9 @@ struct Validated {
     plan_status: &'static str,
     note: Option<String>,
     windows: Vec<RelayedWindow>,
+    /// The `context` object for OV170-180: the session it names and its reading, or why the
+    /// reading was not usable. It never affects the usage record.
+    context: Option<Result<(String, ContextReading), String>>,
 }
 
 /// Check one raw answer. The error is a short reason naming what is unknown.
@@ -213,6 +224,16 @@ fn validate(bytes: &[u8], now: u64) -> Result<Validated, String> {
             return Err(format!("unknown context status `{}`", context.status));
         }
     }
+    let context = answer.context.as_ref().map(|context| {
+        desktop_reading(
+            &context.status,
+            context.tokens_used,
+            context.context_window,
+            context.percent_used,
+            context.auto_compacts_at_percent,
+        )
+        .map(|reading| (context.session.clone(), reading))
+    });
     let note = answer
         .plan
         .note
@@ -234,6 +255,7 @@ fn validate(bytes: &[u8], now: u64) -> Result<Validated, String> {
             plan_status,
             note,
             windows: Vec::new(),
+            context,
         });
     }
     let mut normalized: Vec<RelayedWindow> = Vec::new();
@@ -254,6 +276,7 @@ fn validate(bytes: &[u8], now: u64) -> Result<Validated, String> {
         plan_status,
         note,
         windows: normalized,
+        context,
     })
 }
 
@@ -546,12 +569,32 @@ fn relay_bytes(
         now_millis,
         |old| old.received_at_unix_millis,
     )?;
-    Ok(recorded_result(
-        &record,
-        &located.relative,
-        changed,
-        &desired,
-    ))
+    let mut result = recorded_result(&record, &located.relative, changed, &desired);
+    if let (Some(context), Some(data)) = (validated.context, result.data.as_mut()) {
+        data["session_context"] = record_context(arguments, context, now);
+    }
+    Ok(result)
+}
+
+/// OV170-180: keep the answer's `context` for its session beside the slot record. Display only;
+/// the usage record above is the same with or without it.
+fn record_context(
+    arguments: &RelayArguments,
+    context: Result<(String, ContextReading), String>,
+    now: u64,
+) -> serde_json::Value {
+    let source = ContextSource::DesktopGetUsage;
+    match context {
+        Ok((session, reading)) => {
+            let session = if session == CONTEXT_SELF {
+                arguments.binding.session_id.as_str()
+            } else {
+                session.as_str()
+            };
+            crate::session::slot_context::record(&arguments.target, source, session, reading, now)
+        }
+        Err(reason) => crate::session::slot_context::refused(source, &reason),
+    }
 }
 
 fn recorded_result(
