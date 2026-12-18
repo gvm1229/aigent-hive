@@ -27,9 +27,8 @@ local harness. Agent directives are English; human documentation is concise Kore
   earlier message to look up (such as "decision 25").
 - Use [PLAN](docs/plans/PLAN.md)'s active version and next numbered public test for product work,
   unless the current user names another.
-  Never invent a later destination. Continuation/stop: `01`.
-- Verify completion with fresh evidence. Before each push run `python scripts/dev-check.py quick`.
-  Use a task branch from develop; other branches need explicit authority.
+  Never invent a later destination.
+- Before each push run `python scripts/dev-check.py quick`.
   Before branch creation/rename run `python scripts/branch-policy.py check <name>`.
   Only main, develop or approved work-class prefixes; never agent-name prefixes (codex/).
 
@@ -69,4 +68,5 @@ step, not every reference. Author/revise plans: [handoff contract](.agents/direc
 Only `.agents/skills/{update-summary,draft-devlog,autonomous-workflow,orchestrator}/`
 are authorized nonshipping source Skills; no separate tracked Skill inventory beyond these exceptions.
 All work follows [`autonomous-workflow`](.agents/skills/autonomous-workflow/SKILL.md) and the
-[development workflow](.agents/directives/references/development-workflow.md).
+[development workflow](.agents/directives/references/development-workflow.md) (one shared-document
+owner, Decision inbox, overlap settled at merge, medium-effort workers).

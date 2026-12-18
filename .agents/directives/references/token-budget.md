@@ -6,13 +6,13 @@ path in every delegation brief.
 
 ## Planning
 
-- Run parallel worker sessions only on non-overlapping files, each with its own worktree and
-  branch from `develop`; slot count and refill: [`orchestrator`](../../skills/orchestrator/SKILL.md).
-  Never run parallel PRs that edit the same plan, fact or current-state files.
-- Keep one merge queue (merge one PR at a time onto `develop`). Rebase or update, and run CI on,
-  only the PR at its head; leave later PRs stale until their turn.
+- Run parallel worker sessions each with its own worktree and branch from `develop`; slot count
+  and refill: [`orchestrator`](../../skills/orchestrator/SKILL.md). File overlap across worktrees
+  is settled at merge ([development workflow](development-workflow.md#parallel-work-and-conflicts)).
+- Keep one merge queue (merge one PR at a time onto `develop`). Update (merge `develop` in, never
+  rebase) and run CI on only the PR at its head; leave later PRs stale until their turn.
 - Worker feature PRs leave shared `docs/plans/`, fact fingerprints and `docs/state/CURRENT.md` alone;
-  the documentation worker writes them ([development workflow](development-workflow.md#documents-in-parallel-work)).
+  the coordinator writes them ([development workflow](development-workflow.md#documents-in-parallel-work)).
 - Use direct tool calls for known targets; delegate only independent work that would otherwise
   flood this context.
 - Each plan step names its checks and how their results are read (summary first, failures only).

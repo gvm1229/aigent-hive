@@ -12,6 +12,10 @@ Ignored runtime state; never canonical knowledge or committed.
 
 ## Conflict check
 
+Rules 1–6 bind only sessions and subagents sharing one checkout or worktree. Reason: the ignored
+`.agents/work/` exists per worktree. Other worktrees may edit the same path; merge settles it
+([rule](references/development-workflow.md#parallel-work-and-conflicts)).
+
 1. Read every manifest not marked `done` or `complete`.
 2. Compare exact paths and ancestor/descendant scopes.
 3. Stop before an overlapping automated write from another live session.
@@ -21,7 +25,7 @@ Ignored runtime state; never canonical knowledge or committed.
    overlapping writes only and continue independent work. Ask only when the evidence cannot be resolved.
 4. Update this session's reservation before adding a path.
 5. Assign each edited path to exactly one commit concern.
-6. Serialize a shared foundational file; do not let agents edit it concurrently.
+6. Serialize a shared foundational file.
 7. Parallel agents (maintainer, 2026-11-30): every spawned agent that writes files gets its own
    worktree from the latest base, its own branch and its own build output directory (for example
    `CARGO_TARGET_DIR`). Never let two writing agents share a checkout, including the primary one.

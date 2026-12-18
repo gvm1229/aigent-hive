@@ -28,10 +28,6 @@
     },
     {
       "path": "AGENTS.md",
-      "text": "Use a task branch from develop; other branches need explicit authority."
-    },
-    {
-      "path": "AGENTS.md",
       "text": "Only main, develop or approved work-class prefixes; never agent-name prefixes (codex/)."
     },
     {
@@ -261,6 +257,14 @@
     {
       "path": ".agents/directives/references/development-workflow.md",
       "text": "- Approval-gated release steps, such as the stable go, the `main` merge, the tag and the"
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
+      "text": "whichever session asked, not on GitHub. A session that receives an important answer (it changes"
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
+      "text": "merge that PR. Ask the maintainer and continue other work."
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
