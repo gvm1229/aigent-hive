@@ -1,4 +1,4 @@
-# OV170-022 진행 기록 — 브라우저 선택과 기존 탭 사용
+# OV170-022 진행 기록 — 브라우저 선택과 세션 탭 다시 쓰기
 
 - 기준일: 2026-11-28, 실행 장소: cloud 세션. 항목은 아직 미완료
 
@@ -6,7 +6,7 @@
 
 - 전역 설정 `tools` 절의 `user-browser`: `default-browser`(기본)·`in-app`. 사용자 설정 `browser.target`, `browser.reuse_active_tab`(기본 `true`), `browser.detected_default`
 - 판별: 설정 Skill이 운영체제 기본 브라우저를 읽기 전용 질의로 한 번 읽어 기록(Windows `UserChoice` ProgId, macOS LaunchServices `https` 처리기, Linux `xdg-settings`). `crates/hive-cli/src/browser.rs`가 Chromium 계열(Chrome·Chromium·Edge·Brave·Whale·Vivaldi·Opera·Arc)과 대조, 아니거나 실패면 Chrome. Hive 자체 프로세스 실행 없음
-- 지침 겹: 전역 Hive 블록에 미리 보기 브라우저, 새 탭 대신 보고 있는 탭에서 작업, Whale의 Claude in Chrome 지원 미검증 안내
+- 지침 겹: 전역 Hive 블록에 미리 보기 브라우저, 탭 규칙(2026-12-18부터 세션이 이미 연 탭 다시 쓰기, 아래 결정), Whale의 Claude in Chrome 지원 미검증 안내
 - 시험: 세 OS 고정물(Chromium·비 Chromium·판별 실패), 지침 문구(기본·Whale·앱 내장·탭 재사용 끔), 빈 설정 기본값, 설정 화면 스냅샷
 
 ## 남은 범위
@@ -70,5 +70,15 @@
    - `Copy-Item "$HOME\.claude\settings.json" "<backup-dir>\claude-settings-$(Get-Date -Format yyyyMMdd-HHmmss).json"`
    - `hive setup --scope user --section tools --claude-browser-deny preview --output json`에서 추가 항목(Whale 기본이면 `mcp__Claude_Browser__*`와 `mcp__claude-in-chrome__tabs_create_mcp`)과 `digest` 확인
    - 승인하면 `hive setup --scope user --section tools --claude-browser-deny apply --confirm <digest> --output json`. 되돌리기는 `... revert` 미리 보기 뒤 `... revert --confirm <digest>`
-2. 최종 시험판 설치 뒤 새 세션 확인: Claude Code와 Codex 새 세션에서 "localhost 미리 보기 열어 줘" 요청 → Whale에서 열리고 새 탭 대신 보고 있는 탭을 쓰는지 기록. Codex는 지침 겹만이라 어기면 한계로 기록
+2. 최종 시험판 설치 뒤 새 세션 확인: Claude Code와 Codex 새 세션에서 "localhost 미리 보기 열어 줘" 요청 → Whale에서 열리는지 기록. 탭 확인은 아래 "탭 규칙 변경"의 다시 확인 항목으로 대체. Codex는 지침 겹만이라 어기면 한계로 기록
 3. `hive setup --scope user --section tools --output json` 결과의 `browser.executable`이 Whale 설치 위치로 나오는지 확인. 2026-12-17 이 PC의 실제 `reg query HKCR\WhaleHTM\shell\open\command /ve` 출력은 `(Default)    REG_SZ    "C:\Program Files\Naver\Naver Whale\Application\whale.exe" --single-argument %1`로 해석 시험 형식과 일치, `hive` 명령을 거친 결과는 미확인
+
+## 탭 규칙 변경(2026-12-18, cloud)
+
+- 근거: 이슈 #373의 Windows 확인(`0.17.0-test.23`, Claude 데스크톱 앱 Code 탭). Claude in Chrome의 `tabs_context_mcp`가 "This session has no tab group of its own"을 돌려주고 사용자의 현재 탭은 안 보임. `navigate`가 빈 세션에서 새 창·새 탭 묶음을 만들어 그 탭에서 열림. 호스트 브라우저 도구는 세션이 연 탭만 다루므로 "사용자가 지금 보고 있는 탭에서 작업" 규칙은 도구 수준에서 지키기 불가
+- 결정(유지관리자): 에이전트는 자기 세션이 이미 연 탭을 다시 쓰고, 세션이 연 탭이 없을 때만 새 탭을 엶. 사용자가 따로 말하면 그 말이 우선
+- 바꾼 곳: Claude·Codex·Antigravity 전역 지침 블록의 탭 줄(`user_install.rs` `browser_rules`), 설정 질문 `user-browser` 도움말(`harness/setup/questions.yml`), 이 기록·계획·출시 문서. 설정 키 `browser.reuse_active_tab`은 이름 유지(기존 설정 호환), 뜻만 "세션 탭 다시 쓰기"로 바뀜. 질문 `revision`은 그대로(답의 뜻이 같아 재질문 불필요)
+- 그대로 둔 곳: `tests/fixtures/managed-blocks/0.17.0-test.14-*.md`는 출시된 바이트 고정물이라 옛 문구 유지. 갱신하면 새 블록으로 바뀌는지 기존 시험이 확인. 위 2026-11-30 기록(OV170-022.md)도 당시 관찰이라 유지
+- Claude 강제 겹 결정: `mcp__claude-in-chrome__tabs_create_mcp`(앱 내장 선택이면 `mcp__Claude_Browser__tabs_create`) 차단 유지. 새 규칙은 이미 연 탭이 있으면 새 탭을 막는 것이라 이 차단과 일치. 첫 탭은 위 확인처럼 `navigate`가 세션에 탭이 없을 때 스스로 만들어 차단 상태에서도 얻기 가능. 차단 항목이 그대로라 이미 적용된 기록(이 PC의 test.23 적용 포함)은 `current`로 남고 `revert`도 그대로 동작
+- 위험: 첫 탭을 `navigate`의 자동 생성에 기댐. 확장이 이 동작을 바꾸면 차단 상태의 세션이 탭을 못 얻을 위험. 그때는 `... --claude-browser-deny revert` 뒤 다시 결정
+- 다시 확인(local, 출시 뒤 PC 작업): 차단이 적용된 Whale PC의 새 Claude 세션에서 ① 첫 `navigate`가 새 탭 하나를 열고 ② 두 번째 미리 보기 요청이 같은 탭을 다시 쓰며 새 탭을 만들지 않는지, 새 전역 지침에 "이 세션이 이미 연 탭" 줄이 있고 "보고 있는 탭" 문구가 없는지 기록. Codex 새 세션은 지침 겹만이라 어기면 한계로 기록
