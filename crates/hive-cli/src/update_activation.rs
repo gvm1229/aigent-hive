@@ -2447,4 +2447,98 @@ unknown_future_field: 1
         );
         assert_new_program_finished(&refresher, &live);
     }
+
+    // #407 결함 13 재현
+    /// The `npx` rescue installs into the global owner but then verifies the `_npx` cache
+    /// program it is running, so an install that never touched the global program still
+    /// reports `verified`.
+    #[test]
+    #[ignore = "#407 defect 13 repro: npx rescue verifies the _npx cache instead of the global install"]
+    fn issue_407_defect_13_npx_rescue_verifies_the_global_install_not_the_cache() {
+        struct UntouchedGlobalInstaller(RefCell<Vec<&'static str>>);
+        impl Installer for UntouchedGlobalInstaller {
+            fn install(
+                &self,
+                owner: &InstallOwner,
+                _target: &PackageVersion,
+            ) -> Result<(), String> {
+                // The global install is left at its old version (or lands elsewhere).
+                self.0.borrow_mut().push(owner.label());
+                Ok(())
+            }
+        }
+        let target = stable_package();
+        let root = tempdir().expect("npx cache root");
+        let (scope, platform) = platform_package_name()
+            .expect("supported test platform")
+            .split_once('/')
+            .expect("scoped platform package");
+        let package_root = root
+            .path()
+            .join("_npx/1a2b/node_modules")
+            .join(scope)
+            .join(platform);
+        let binary = package_root
+            .join("bin")
+            .join(if cfg!(windows) { "hive.exe" } else { "hive" });
+        fs::create_dir_all(binary.parent().expect("bin")).expect("bin");
+        fs::write(&binary, b"npx cache hive").expect("binary");
+        fs::write(
+            package_root.join("package.json"),
+            format!(
+                r#"{{"name":"{}","version":"{target}","aigentHive":{{"productVersion":"{}"}}}}"#,
+                platform_package_name().expect("supported test platform"),
+                env!("CARGO_PKG_VERSION")
+            ),
+        )
+        .expect("manifest");
+        assert!(rescue::in_npx_cache(&binary));
+        let installer = UntouchedGlobalInstaller(RefCell::new(Vec::new()));
+        let refresher = FakeProjectionRefresher::ready(&["codex"]);
+        let user_root = tempdir().expect("user root");
+        let mut core = output::CoreUpdate::default();
+        let outcome = update_flow_with_projection_channel(
+            &UpdateFlowContext {
+                executable: &binary,
+                user_root: user_root.path(),
+                language: Language::En,
+            },
+            &metadata(&target),
+            &installer,
+            &refresher,
+            UpdateSelection {
+                channel: UpdateChannel::Stable,
+                confirmed: true,
+            },
+            &mut Cursor::new(Vec::new()),
+            &mut Vec::new(),
+            &mut core,
+        );
+        assert_eq!(
+            installer.0.borrow().len(),
+            1,
+            "the rescue owner was installed"
+        );
+        assert!(
+            outcome.is_err() && core.status != "verified",
+            "the untouched global install must not be reported as verified: {outcome:?}, status {}",
+            core.status
+        );
+    }
+
+    // #407 결함 23 재현
+    #[cfg(not(windows))]
+    #[test]
+    #[ignore = "#407 defect 23 repro: unresolved install.sh SHA-256 placeholder passes pre-validation"]
+    fn issue_407_defect_23_unresolved_shell_sha_placeholder_is_rejected() {
+        let product = env!("CARGO_PKG_VERSION");
+        let target = parse_package_version(product).expect("test package");
+        let installer = format!(
+            "#!/bin/sh\nembedded_product_version='{product}'\nembedded_package_version='{product}'\nsha_x86_64_linux_musl='__AIGENT_HIVE_SHA256_X86_64_UNKNOWN_LINUX_MUSL__'\n"
+        );
+        assert!(
+            validate_direct_installer(installer.as_bytes(), &target).is_err(),
+            "an unresolved shell SHA-256 marker must fail before `sh` runs the installer"
+        );
+    }
 }

@@ -13284,6 +13284,89 @@ mod tests {
         }
     }
 
+    // #407 결함 19 재현: 실제 태그 v0.9.0–v0.14.2의 render_claude_marketplace() 바이트
+    // (각 릴리스의 CARGO_PKG_VERSION, 0.9.0만 owner "Aigent Hive maintainers")로 만든
+    // Claude 기록이 릴리스 표 인증(historical_09x_user_inventory)을 통과해야 한다.
+    #[test]
+    #[ignore = "#407 defect 19 repro: 0.9.0-0.14.2 Claude marketplace digests are missing from the release table"]
+    fn issue_407_defect_19_real_09_to_014_claude_marketplace_authenticates_by_release_table() {
+        let mut failures = Vec::new();
+        for version in [
+            "0.9.0", "0.9.1", "0.9.2", "0.9.3", "0.9.4", "0.9.5", "0.10.0", "0.10.1", "0.10.2",
+            "0.10.3", "0.11.0", "0.11.1", "0.12.0", "0.13.0", "0.13.1", "0.14.0", "0.14.1",
+            "0.14.2",
+        ] {
+            let owner = if version == "0.9.0" {
+                "Aigent Hive maintainers"
+            } else {
+                "Hojin (Tom) Jeong"
+            };
+            // Byte-for-byte copy of the template in `git show v<version>:crates/hive-cli/src/user_install.rs`.
+            let real_bytes = format!(
+                "{{\n  \"name\": \"aigent-hive\",\n  \"owner\": {{\n    \"name\": \"{owner}\"\n  }},\n  \"plugins\": [\n    {{\n      \"name\": \"aigent-hive\",\n      \"source\": \"./plugins/aigent-hive\",\n      \"description\": \"Initialize and maintain project-local Aigent Hive harnesses.\",\n      \"version\": \"{version}\"\n    }}\n  ]\n}}\n"
+            );
+            let real_digest = sha256_digest(real_bytes.as_bytes());
+            let files = HISTORICAL_USER_PLUGIN_RELEASES
+                .iter()
+                .find(|(candidate, _)| *candidate == version)
+                .expect("historical release")
+                .1;
+            let prefix = ".hive/marketplaces/claude/plugins/aigent-hive/";
+            let mut entries = files
+                .iter()
+                .filter(|(relative, _)| published_install_contains(UserHost::Claude, relative))
+                .map(|(relative, digest)| {
+                    let executable = relative.starts_with("bin/");
+                    UserOwnershipEntry {
+                        path: format!("{prefix}{relative}"),
+                        digest: (*digest).to_owned(),
+                        executable,
+                        unix_mode: installed_unix_mode(executable),
+                        ownership: "immutable-plugin-package".to_owned(),
+                    }
+                })
+                .collect::<Vec<_>>();
+            entries.push(UserOwnershipEntry {
+                path: ".hive/marketplaces/claude/.claude-plugin/marketplace.json".to_owned(),
+                digest: real_digest.clone(),
+                executable: false,
+                unix_mode: installed_unix_mode(false),
+                ownership: "host-adapter-metadata".to_owned(),
+            });
+            let guidance = historical_guidance_path(UserHost::Claude);
+            entries.push(UserOwnershipEntry {
+                path: guidance.clone(),
+                digest: sha256_digest(b"historical guidance"),
+                executable: false,
+                unix_mode: installed_unix_mode(false),
+                ownership: "shared-marker".to_owned(),
+            });
+            entries.sort_by(|left, right| left.path.cmp(&right.path));
+            let source_release_digest = source_release_digest_from_entries(&entries);
+            let request = InventoryAuthentication {
+                product_version: version,
+                installed_host_version_range: ">=2.1.0 <3.0.0",
+                source_release_digest: &source_release_digest,
+                installed_entries: &entries,
+                installed_guidance_path: Path::new(&guidance),
+                current_guidance_path: Path::new(&guidance),
+                current_source_release_digest:
+                    "sha256:2f88cd23c11992e668767fcf48a18ffddb457e69e8d33cfeffc8d1e5d91f7427",
+                current_entries: &[],
+                authenticated_prior: None,
+            };
+            if published_claude_marketplace_digest(version) != real_digest
+                || historical_09x_user_inventory(UserHost::Claude, &request).is_none()
+            {
+                failures.push(version);
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "real Claude marketplace bytes fail release-table authentication: {failures:?}"
+        );
+    }
+
     #[test]
     fn every_historical_stable_plans_a_direct_jump_with_declared_cleanup() {
         for &(version, _) in HISTORICAL_USER_PLUGIN_RELEASES {
