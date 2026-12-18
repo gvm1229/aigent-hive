@@ -115,6 +115,9 @@ CLI 선택지 등록 시험은 파서 원본의 `"--…"` 문자열을 시험 �
 - `cli_help.rs`에 등록한 모든 명령은 `harness/subfunctions.toml`에 담당 하위 기능 필요(`notice.rs` 시험). 바꾼 뒤 `scripts/generate-subfunctions.py`로 재생성
 - 시험이 인용하는 원본을 고치면 `docs/facts`의 `repo:<경로>#sha256:` 지문 갱신 필요
 - 클라우드 컨테이너의 contract lane은 Copier 부재·root 실행·Windows 전용 시험 때문에 변경과 무관한 실패 다수. 판단 전 develop 기준 결과와 비교
+- 클라우드 컨테이너의 Rust가 CI의 stable보다 오래되면 `cargo build`가 불안정 기능 오류(E0658)로 멈춤. `rustup update stable --no-self-update` 뒤 빌드
+- 클라우드 컨테이너의 HTTPS 프록시 인증서를 `hive`가 믿지 않아 `hive update`의 npm 조회가 `invalid peer certificate: UnknownIssuer`로 실패(`SSL_CERT_FILE` 무시). GitHub 실행기·실제 PC에는 없는 제약
+- 옛 릴리스 태그가 없는 clone에서는 `tests/conformance/release`의 `test_historical_project_bases`·`test_project_base_coverage` 6건이 변경과 무관하게 실패
 
 ## Claude Code 클라우드 세션 권한
 

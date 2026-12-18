@@ -9,7 +9,7 @@ summary: "Rust stable·Python conformance와 Windows source 전용 PowerShell 7.
 tags: [development, toolchain]
 aliases: ["Development dependency"]
 sources:
-  - "repo:docs/guides/development.md#sha256:2956e2fa2e6156dd4f9ba7182903b636fcf8641e98fd2db1e5b0c1b573413b6f"
+  - "repo:docs/guides/development.md#sha256:a136311d69263b1d8d969351c0dede0ee6171b848d2ce7bc76a59413a31e9f04"
 links: [crate-ownership, installed-usage-guard]
 reviewed_revision: "git:3dd17aa264523dabaaf4e39ac0836451aa7e9edc"
 status: active

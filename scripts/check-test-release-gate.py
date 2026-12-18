@@ -143,7 +143,11 @@ def has_reason(entry: object) -> bool:
 def verify_local_client_receipt(
     head: str, product_version: str, package_version: str, digest: str
 ) -> dict[str, object]:
-    """Publication order: a real-PC test of this exact candidate comes first (OV170-068)."""
+    """Publication order: a real-PC test of this exact candidate comes first (OV170-068).
+
+    This reads the receipt committed in the candidate. Candidate runs that carry the
+    `windows-candidate-check` artifact are checked with `verify_candidate_receipt` instead.
+    """
     relative = f"{LOCAL_CLIENT_RECEIPTS}{package_version}.json"
     try:
         text = git("show", f"{head}:{relative}")
@@ -151,6 +155,12 @@ def verify_local_client_receipt(
         raise GateError(
             f"local real-client receipt is missing: run scripts/qualify-real-host-clients.py and commit {relative}"
         ) from error
+    return check_receipt_text(text, relative, head, product_version, package_version, digest)[0]
+
+
+def check_receipt_text(
+    text: str, relative: str, head: str, product_version: str, package_version: str, digest: str
+) -> tuple[dict[str, object], dict[str, object]]:
     try:
         receipt = json.loads(text)
     except json.JSONDecodeError as error:
@@ -199,7 +209,59 @@ def verify_local_client_receipt(
         missing = sorted(host for host in unverified if host not in notes.lower())
         if missing:
             raise GateError("release notes must name each unverified host and its reason: " + ",".join(missing))
-    return {"path": relative, "date": receipt["date"], "os": receipt["os"], "unverified_hosts": unverified}
+    return {"path": relative, "date": receipt["date"], "os": receipt["os"], "unverified_hosts": unverified}, receipt
+
+
+def candidate_artifact_names(product_version: str, package_version: str) -> tuple[str, str]:
+    return (f"aigent-hive-{product_version}-x86_64-pc-windows-msvc.zip",
+            f"aigent-hive-win32-x64-{package_version}.tgz")
+
+
+def file_digest(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return "sha256:" + digest.hexdigest()
+
+
+def verify_candidate_receipt(
+    path: Path, head: str, product_version: str, package_version: str, digest: str,
+    run_id: str, dist: Path,
+) -> dict[str, object]:
+    """The Windows candidate check of the `Release candidate` run (2026-12-18).
+
+    Same checks as a committed real-PC receipt, plus a binding to the exact candidate run,
+    source commit and Windows artifact bytes, so another candidate's receipt cannot pass.
+    """
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise GateError("Windows candidate check receipt is missing") from error
+    result, receipt = check_receipt_text(
+        text, path.name, head, product_version, package_version, digest
+    )
+    candidate = receipt.get("candidate")
+    if not isinstance(candidate, dict):
+        raise GateError("Windows candidate check receipt is not bound to a candidate run")
+    if candidate.get("run_id") != run_id:
+        raise GateError("Windows candidate check receipt belongs to another candidate run")
+    if candidate.get("source_commit") != head:
+        raise GateError("Windows candidate check receipt was made from another commit")
+    artifacts = candidate.get("artifacts")
+    if not isinstance(artifacts, dict):
+        raise GateError("Windows candidate check receipt names no candidate artifacts")
+    for name in candidate_artifact_names(product_version, package_version):
+        recorded = artifacts.get(name)
+        if not isinstance(recorded, str):
+            raise GateError(f"Windows candidate check receipt did not check {name}")
+        try:
+            actual = file_digest(dist / name)
+        except OSError as error:
+            raise GateError(f"candidate artifact is missing: {name}") from error
+        if recorded != actual:
+            raise GateError(f"Windows candidate check receipt was made for other bytes: {name}")
+    return {**result, "candidate_run_id": run_id, "source_commit": head}
 
 
 def verify(product_version: str, package_version: str, plan_ids: str | None, head: str, candidate_build: bool = False) -> dict[str, object]:
@@ -278,17 +340,35 @@ def main() -> int:
         help="only verify the committed real-PC receipt against the HEAD product digest",
     )
     parser.add_argument(
+        "--receipt-file", type=Path,
+        help="with --local-client-receipt-only: the windows-candidate-check receipt of the candidate run",
+    )
+    parser.add_argument("--candidate-run-id", help="with --receipt-file: the candidate run id")
+    parser.add_argument("--candidate-dist", type=Path, help="with --receipt-file: the candidate artifacts")
+    parser.add_argument(
         "--candidate-build", action="store_true",
         help="authorize only the private candidate build; publication still needs the receipt",
     )
     parser.add_argument("--output", choices=("json",), default="json")
     args = parser.parse_args()
+    candidate_options = (args.receipt_file, args.candidate_run_id, args.candidate_dist)
+    if any(candidate_options) and not (all(candidate_options) and args.local_client_receipt_only):
+        parser.error("--receipt-file, --candidate-run-id and --candidate-dist go together "
+                     "with --local-client-receipt-only")
+    if args.candidate_run_id and re.fullmatch(r"[1-9][0-9]*", args.candidate_run_id) is None:
+        parser.error("--candidate-run-id must be a workflow run id")
     try:
         if args.local_client_receipt_only:
             head = git("rev-parse", "--verify", "--end-of-options", f"{args.head}^{{commit}}").strip()
-            receipt = verify_local_client_receipt(
-                head, args.product_version, args.package_version, product_digest(head)
-            )
+            if args.receipt_file:
+                receipt = verify_candidate_receipt(
+                    args.receipt_file, head, args.product_version, args.package_version,
+                    product_digest(head), args.candidate_run_id, args.candidate_dist,
+                )
+            else:
+                receipt = verify_local_client_receipt(
+                    head, args.product_version, args.package_version, product_digest(head)
+                )
             print(json.dumps({"schema_version": 1, "status": "authorized", "package_version": args.package_version,
                               "local_client_receipt": receipt}))
             return 0

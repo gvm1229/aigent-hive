@@ -408,10 +408,20 @@ class Phase6StaticContracts(unittest.TestCase):
                 "predecessor-recovery",
                 "unix",
                 "windows",
+                "windows-candidate-check",
                 "npm-umbrella",
                 "integrity-bundle",
             },
         )
+        # 2026-12-18: the Windows candidate check runs in the candidate run, for test channel
+        # candidates only, and test publication verifies its run-bound receipt.
+        windows_check = candidate_workflow["jobs"]["windows-candidate-check"]
+        self.assertEqual(windows_check["needs"], "windows")
+        self.assertEqual(windows_check["if"], "${{ inputs.channel == 'test' }}")
+        self.assertNotIn("secrets.", json.dumps(windows_check))
+        self.assertIn("--receipt-file", json.dumps(windows_check))
+        self.assertIn("--candidate-run-id \"$RUN_ID\"", publication)
+        self.assertIn("--candidate-dist dist", publication)
         self.assertEqual(set(publication_workflow["jobs"]), {"publish"})
         publication_triggers = publication_workflow.get(
             "on", publication_workflow.get(True)
