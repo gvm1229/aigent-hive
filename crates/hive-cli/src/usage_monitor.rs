@@ -258,6 +258,49 @@ pub(crate) fn inspect_saved_choice(user_root: &Path) -> Result<SavedMonitorChoic
     })
 }
 
+/// Upgrade contract U4 for the routes that write setup progress: damaged derived monitor
+/// records never block them. A choice that cannot be read is read again under the monitor
+/// control lock (a live writer keeps the original error). If it is still unreadable, the
+/// monitor's choice and history files get a verified backup and move to `.hive/quarantine/`,
+/// and the choice reads as not configured. Returns the files set aside.
+pub(crate) fn inspect_saved_choice_or_reset(
+    user_root: &Path,
+) -> Result<
+    (
+        SavedMonitorChoice,
+        Vec<crate::user_install::backup::Quarantined>,
+    ),
+    AdapterError,
+> {
+    let failure = match inspect_saved_choice(user_root) {
+        Ok(choice) => return Ok((choice, Vec::new())),
+        Err(failure) => failure,
+    };
+    let root = PinnedTarget::open_usage(user_root)?;
+    let Ok(_control) = lock(&root, "control.lock") else {
+        return Err(failure);
+    };
+    if let Ok(choice) = inspect_saved_choice(user_root) {
+        return Ok((choice, Vec::new()));
+    }
+    let Ok(dir) = crate::user_install::open_user_root_for_setup(user_root) else {
+        return Err(failure);
+    };
+    let mut moved = Vec::new();
+    for path in [CONFIG, STATE, STARTUP] {
+        moved.extend(
+            crate::user_install::backup::quarantine(
+                &dir,
+                Path::new(path),
+                "usage_monitor",
+                failure.message(),
+            )
+            .map_err(|message| error(&message))?,
+        );
+    }
+    Ok((inspect_saved_choice(user_root)?, moved))
+}
+
 /// Whether `disable.json` records this setup operation's stop from `expected_digest` to the
 /// current configuration, the same match `quiesce_for_setup` accepts. Only the latest stop is
 /// journaled, so a later operation's stop overwrites the record and both checks then miss it.
