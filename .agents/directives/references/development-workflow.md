@@ -79,6 +79,13 @@ The split into two session roles is permanent.
   lost. Before archiving, check its worktree: `git status --porcelain` is empty and every commit
   on its HEAD is on a remote branch (`git branch -r --contains HEAD` is not empty). If either
   check fails, do not archive; tell the user what is unsaved (maintainer, 2026-12-16).
+- Before suggesting, reporting or doing an archive, and before calling any session done, idle with
+  nothing left, or finished, read that session's latest report and result (its transcript, not
+  only its title, state or PR status). A session that reports a failed, skipped, unverified or
+  not-done item is not finished: do not archive or suggest archiving it until that item passes or
+  is tracked in an open issue or PR that names it, and name the item to the user with its link
+  (maintainer, 2026-12-18). Reason: a session was once called finished while its report showed a
+  failed check.
 - Merge one PR at a time onto the latest `develop`. Rebase or update the next branch before its
   merge.
 - Never poll CI. A worker or loop never ends a turn while CI or another long job still runs
@@ -152,11 +159,45 @@ Parallel work never loses a document.
 - Agents never accept a permission prompt or a trust prompt. Stop at the prompt and give the user
   the exact action.
 
+## Test release install
+
+Owner of installing numbered tests on the maintainer's Windows PC (maintainer, 2026-12-18).
+[Release qualification](release-qualification.md) keeps the latest published test installed there;
+this section says how.
+
+- Install every numbered test release on that PC right after it is published. This is standing
+  maintainer approval under `gate/release-approval`: do not ask again for the version or for its
+  issue. Reason: the PC is off most of the time, and a test not yet verified there blocks stable.
+- It is a local task: right after publication open one GitHub issue labelled `local-task` for the
+  version, with the steps below, and run it the next time the PC is on. Cloud work never waits
+  for it.
+- Run the steps in order and stop at the first failure; report it on the issue and keep the issue
+  open. Reason: an install over a missing or bad backup can lose the maintainer's settings.
+  1. Backup: copy `~/.hive`, `~/.claude/settings.json`, `~/.claude/CLAUDE.md`,
+     `~/.codex/AGENTS.md` and the guidance files under `~/.gemini` (such as `GEMINI.md`) to a new
+     dated folder `F:\hive-backups\<YYYY-MM-DD>-<version>\`. Verify that every file is there with
+     the same SHA-256 as its source, then record the path. Reason: `F:` keeps the copy off the
+     drive the install rewrites (the maintainer's choice for this PC, in place of 05's default
+     `~/hive-backups/`).
+  2. Install that exact version, such as `npm install -g aigent-hive@<version>`, never `@test`.
+  3. Check: `hive --version` shows that version; the files backed up in step 1 keep the user's own
+     content, with changes only inside Hive marker blocks or Hive paths; `hive doctor` passes and
+     each host Hive set up on that PC (Claude, Codex, Antigravity) reports connected.
+- Record the results and the backup path on the issue, then close it.
+- The stable release, the `main` merge, the stable tag and npm `latest` stay outside this
+  approval; each needs the maintainer's explicit go for that version (`gate/release-approval`).
+
 ## Stable release
 
 - No standing pre-approval exists for the subscriber notice. Show its draft together with the
   stable-go question; the stable go under `gate/release-approval` covers the notice.
 - Stable readiness includes Codex checks wherever Hive supports Codex as a host.
+- One recorded `main` exception: on 2026-12-18 the maintainer approved taking only `.gitignore`
+  and `.claude/settings.json`, copied whole from `develop`, to `main` in one commit. It is not a
+  precedent. Before any `develop → main` merge, read the
+  [exception record](../../../docs/decisions/main-attribution-cherry-pick-2026-12-18.md); keep the
+  `attribution` block and that `main`-only commit. Reason: a wrong merge of those two files drops
+  the permission list or the attribution setting.
 
 ## Codex
 

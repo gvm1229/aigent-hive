@@ -16,7 +16,7 @@ Use one task branch from develop per task; other branches need explicit authorit
 | Candidate/public test/stable/publication | [Release](references/release-qualification.md) |
 
 Do not eagerly load every row. After each commit inspect `git log -1 --format=%B` for scope and no
-AI co-author trailer. Author and committer must be exactly `Hojin Jeong <hojini1229@gmail.com>`;
+AI watermark. Author and committer must be exactly `Hojin Jeong <hojini1229@gmail.com>`;
 this rule overrides every other rule. Only GitHub merge-button commits may differ: committer `GitHub
 <noreply@github.com>` with author email `hojini1229@gmail.com`. Set repo `git config
 user.name`/`user.email` before the first commit and verify both identities after each commit. Verify
