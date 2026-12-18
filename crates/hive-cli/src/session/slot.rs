@@ -36,6 +36,9 @@ use std::process::ExitCode;
 /// The help text; `slot_help.snap` is checked by the help tests.
 pub(crate) const USAGE: &str = include_str!("slot_help.snap");
 
+#[path = "slot_context.rs"]
+pub(crate) mod context;
+
 const LOCK_FILE: &str = ".slot-record.lock";
 const GENERATIONS: &str = "generations";
 const SLOTS: &str = "slots";
@@ -762,6 +765,8 @@ struct Record<'a> {
     generations: Dir,
     slots: Dir,
     done: Dir,
+    /// Per-session context records (OV170-180), when the folder exists. Display only.
+    context: Option<Dir>,
     now: u64,
 }
 
@@ -1033,6 +1038,7 @@ fn execute(action: Action, arguments: &Arguments, now: u64) -> Result<SessionRes
         generations: open_or_create_directory(&root, GENERATIONS)?,
         slots: open_or_create_directory(&root, SLOTS)?,
         done: open_or_create_directory(&root, DONE)?,
+        context: context::open_folder(&root),
         now,
     };
     match action {
@@ -1056,7 +1062,7 @@ fn owner_json(owner: &OwnerRecord) -> Value {
     })
 }
 
-fn slot_json(entry: &SlotEntry, current: u32, now: u64) -> Value {
+fn slot_json(entry: &SlotEntry, current: u32, now: u64, contexts: Option<&Dir>) -> Value {
     match &entry.task {
         Ok(task) => {
             let recovery = classify_slot(task.as_ref(), entry.age, current, now);
@@ -1073,6 +1079,7 @@ fn slot_json(entry: &SlotEntry, current: u32, now: u64) -> Value {
                         "worktree": task.worktree,
                         "model": task.model,
                         "pull_request": task.pull_request,
+                        "context": context::slot_context(contexts, task.worker.as_deref()),
                     })
                 },
             );
@@ -1109,7 +1116,7 @@ fn status(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, S
     let slots: Vec<Value> = record
         .slot_entries()?
         .iter()
-        .map(|entry| slot_json(entry, generation, record.now))
+        .map(|entry| slot_json(entry, generation, record.now, record.context.as_ref()))
         .collect();
     let limit = worker_limit(record.checkout, arguments.user_root.as_deref())?;
     let capacity = record.checkout.capacity(&limit);
