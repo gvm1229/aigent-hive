@@ -32,8 +32,11 @@ HIVE_TARGET = re.compile(
     r'\btarget\(\s*Base::HiveRoot\s*,\s*"([^"]*)"\s*,\s*"[^"]*"\s*,\s*([A-Za-z]+(?:\(\d+\))?)\s*,'
 )
 TARGET = re.compile(r'\btarget\(\s*Base::\w+\s*,\s*(?:"[^"]*"|[A-Z_]+)\s*,\s*"([^"]*)"')
-INSTALLERS = (Path("scripts/install.ps1"), Path("scripts/install.cmd"))
-STAGED = re.compile(r"""['"](\.?[A-Za-z][A-Za-z0-9.-]*-)['"]\s*\+\s*\[Guid\]|%TEMP%\\([A-Za-z][A-Za-z0-9-]*-)%RANDOM%""")
+INSTALLERS = (Path("scripts/install.ps1"), Path("scripts/install.cmd"), Path("scripts/install.sh"))
+STAGED = re.compile(
+    r"""['"](\.?[A-Za-z][A-Za-z0-9.-]*-)['"]\s*\+\s*\[Guid\]|%TEMP%\\([A-Za-z][A-Za-z0-9-]*-)%RANDOM%"""
+    r"""|mktemp (?:-d )?"[^"]*/(\.?[A-Za-z][A-Za-z0-9-]*\.)XXXXXX"""
+)
 
 
 def registry_entries(root: Path) -> list[tuple[str, str]]:
@@ -86,7 +89,7 @@ def uncovered_staging(root: Path) -> list[dict[str, str]]:
         if not source.is_file():
             continue
         for match in STAGED.finditer(source.read_text(encoding="utf-8")):
-            name = match.group(1) or match.group(2)
+            name = match.group(1) or match.group(2) or match.group(3)
             if not any(name.startswith(prefix) for prefix in prefixes):
                 found.append({"file": installer.as_posix(), "name": name})
     return found

@@ -711,6 +711,29 @@ pub const CLEANUP_TARGETS: &[CleanupTarget] = &[
         StaleUnlocked,
         "installer download folder",
     ),
+    // `scripts/install.sh` (macOS/Linux) names its `mktemp` staging with a `.` before the random
+    // part, unlike the Windows installers' `-` (#407 defect 22).
+    target(
+        Base::InstallPrefix,
+        "bin",
+        ".hive-install.",
+        StaleUnlocked,
+        "staged program (shell installer)",
+    ),
+    target(
+        Base::InstallPrefix,
+        "share/aigent-hive",
+        ".install-receipt.",
+        StaleUnlocked,
+        "staged install receipt (shell installer)",
+    ),
+    target(
+        Base::TempDir,
+        "",
+        "aigent-hive-install.",
+        StaleUnlocked,
+        "installer download folder (shell installer)",
+    ),
 ];
 
 /// The entry that decides `relative` (with `/` or `\` separators), if any.
