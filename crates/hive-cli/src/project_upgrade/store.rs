@@ -306,11 +306,15 @@ pub(super) fn unfold(dir: &Dir) -> Result<Option<Snapshot>, UpdateError> {
         .chain(lock.iter())
         .map(|(k, v)| (*k, v.clone()))
         .collect();
+    // A CRLF checkout of a stored record holds the same record, as in `record()` (#407 defect 10).
     let mut differing = Vec::new();
+    let mut crlf_files = std::collections::BTreeSet::new();
     for (path, bytes) in &snapshot.files {
         if let (Some(bytes), Some(content)) = (bytes, stored.get(path)) {
-            if bytes != content.as_bytes() {
+            if lf(path, Some(bytes)).as_deref() != Some(content.as_bytes()) {
                 differing.push(*path);
+            } else if crlf(Some(bytes)) {
+                crlf_files.insert(*path);
             }
         }
     }
@@ -319,7 +323,8 @@ pub(super) fn unfold(dir: &Dir) -> Result<Option<Snapshot>, UpdateError> {
     }
     guarded(dir, &snapshot, || {
         for (path, content) in &stored {
-            write_file(dir, path, content.as_bytes())?;
+            // A CRLF checkout keeps its line ends; only the region in project.toml moves.
+            write_file(dir, path, &line_ends(content, crlf_files.contains(path)))?;
         }
         if let Some(bytes) = lf(SETTINGS_PATH, snapshot.settings.as_deref()) {
             let rewritten = replace_region(&text(&bytes, SETTINGS_PATH)?, &Contents::new())?;
@@ -705,7 +710,6 @@ mod tests {
     // #407 결함 10 재현: a CRLF checkout of an old settings file next to its LF stored copy is
     // the same record (`record()` compares through `lf`), but `unfold()` compares raw bytes.
     #[test]
-    #[ignore = "#407 defect 10 reproduction"]
     fn issue_407_defect_10_unfold_accepts_a_crlf_copy_of_the_stored_record() {
         let temporary = tempfile::tempdir().unwrap();
         let root = temporary.path();
@@ -723,6 +727,11 @@ mod tests {
         let dir = super::super::open_target_capability(root).unwrap();
         let unfolded = unfold(&dir);
         assert!(unfolded.is_ok(), "{:?}", unfolded.err());
+        assert_eq!(
+            std::fs::read(root.join(approvals)).unwrap(),
+            b"schema_version: 1\r\nskills: []\r\n",
+            "a CRLF checkout keeps its line ends"
+        );
     }
     // #407 결함 10 재현 끝
 }
