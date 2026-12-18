@@ -1,0 +1,176 @@
+"""CI pipeline helpers: change classification and Windows test shards."""
+from __future__ import annotations
+
+import importlib.util
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def load(name: str):
+    path = ROOT / "scripts/ci" / name
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_").removesuffix(".py"), path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+CLASSIFY = load("classify-changes.py")
+
+
+class ChangeClassification(unittest.TestCase):
+    compiled = CLASSIFY.compiled_markdown(ROOT)
+
+    def classify(self, *paths, event="pull_request"):
+        return CLASSIFY.classify(event, list(paths), self.compiled)
+
+    def test_pushes_and_empty_diffs_run_every_lane(self) -> None:
+        for event in ("push", "workflow_dispatch"):
+            self.assertEqual(self.classify("docs/a.md", event=event)["platform"], "full")
+            self.assertEqual(self.classify("docs/a.md", event=event)["scope"], "product")
+        self.assertEqual(self.classify()["scope"], "product")
+        self.assertEqual(self.classify()["platform"], "full")
+
+    def test_documentation_only_changes_keep_the_documentation_lane(self) -> None:
+        result = self.classify("README.md", "docs/guides/x.md", "docs/site/page.html", ".github/workflows/ci.yml")
+        self.assertEqual((result["scope"], result["platform"]), ("documentation", "skip"))
+
+    def test_markdown_that_builds_read_is_product_and_platform(self) -> None:
+        self.assertIn("docs/decisions/host-memory-off.md", self.compiled)
+        for path in ("harness/skills/x/SKILL.md", "tests/fixtures/managed-blocks/a.md",
+                     "docs/decisions/host-memory-off.md", "crates/hive-cli/src/a.md"):
+            with self.subTest(path=path):
+                result = self.classify(path)
+                self.assertEqual((result["scope"], result["platform"]), ("product", "full"))
+
+    def test_rust_install_and_platform_harness_paths_run_windows_and_macos(self) -> None:
+        for path in ("crates/hive-cli/src/main.rs", "Cargo.lock", "rust-toolchain.toml", "vendor/x/lib.rs",
+                     "scripts/install.ps1", "scripts/install.sh", "scripts/qualify-interactive-cli.py",
+                     "scripts/test_artifacts.py", "tests/conformance/integration/test_project_sync.py",
+                     "tests/conformance/support/harness.py", "tests/conformance/__init__.py",
+                     "harness/manifest.toml", "schemas/run-status.schema.json", "packaging/npm/x.json",
+                     "scripts/ci/classify-changes.py", ".config/nextest.toml", "copier.yml",
+                     "requirements-conformance.txt", ".gitattributes", "a-new-top-level-file.txt"):
+            with self.subTest(path=path):
+                self.assertEqual(self.classify(path)["platform"], "full")
+
+    def test_linux_only_product_paths_skip_windows_and_macos(self) -> None:
+        result = self.classify("scripts/check-plan-state.py", "tests/conformance/documentation/test_plan_state.py",
+                               ".github/workflows/release.yml", "website/index.html", "docs/plans/data.json",
+                               "scripts/update-matrix/run.py", "tests/conformance/lanes.toml", "docs/a.md")
+        self.assertEqual((result["scope"], result["platform"]), ("product", "skip"))
+        self.assertIn("Linux-only", result["reason"])
+
+    def test_ci_workflow_with_product_changes_runs_every_platform(self) -> None:
+        result = self.classify(".github/workflows/ci.yml", "scripts/check-plan-state.py")
+        self.assertEqual((result["scope"], result["platform"]), ("product", "full"))
+
+    def test_command_line_writes_github_outputs(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            paths = Path(directory) / "paths.txt"
+            output = Path(directory) / "output"
+            paths.write_text("scripts/check-plan-state.py\n", encoding="utf-8")
+            CLASSIFY.main(["--event", "pull_request", "--paths-from", str(paths), "--github-output", str(output)])
+            self.assertEqual(output.read_text(encoding="utf-8"), "scope=product\nplatform=skip\n")
+
+
+class UnittestShards(unittest.TestCase):
+    shard = load("unittest-shard.py")
+
+    def test_every_test_runs_in_exactly_one_shard(self) -> None:
+        tests = self.shard.flatten(unittest.defaultTestLoader.loadTestsFromName(
+            "tests.conformance.release.test_ci_pipeline.ChangeClassification"))
+        self.assertGreater(len(tests), 3)
+        chosen = [test.id() for index in (1, 2, 3) for test in self.shard.select(tests, index, 3)]
+        self.assertEqual(sorted(chosen), sorted(test.id() for test in tests))
+        self.assertEqual(len(chosen), len(set(chosen)))
+
+    def test_import_failures_appear_in_every_shard(self) -> None:
+        tests = self.shard.flatten(unittest.defaultTestLoader.loadTestsFromNames(["tests.conformance.no_such_module"]))
+        for index in (1, 2):
+            self.assertEqual(len(self.shard.select(tests, index, 2)), 1)
+        result = unittest.TestResult()
+        unittest.TestSuite(self.shard.select(tests, 2, 2)).run(result)
+        self.assertFalse(result.wasSuccessful())
+
+    def test_command_line_runs_modules_from_the_repository_root(self) -> None:
+        module = "tests.conformance.release.test_ci_pipeline.NextestFreeWorkflow"
+        outputs = []
+        for index in (1, 2):
+            completed = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/ci/unittest-shard.py"), "--shard", f"{index}/2", module],
+                cwd=ROOT, capture_output=True, text=True, timeout=120, check=False)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            outputs.append(completed.stdout + completed.stderr)
+        self.assertIn("shard 1/2: 1 of 2 tests", outputs[0])
+        self.assertIn("shard 2/2: 1 of 2 tests", outputs[1])
+
+    def test_shard_argument_is_bounded(self) -> None:
+        self.assertEqual(self.shard.parse_shard("2/3"), (2, 3))
+        for value in ("0/3", "4/3", "x/3", "3"):
+            with self.subTest(value=value), self.assertRaises(Exception):
+                self.shard.parse_shard(value)
+
+
+class NextestFreeWorkflow(unittest.TestCase):
+    """Target of the shard command-line test: exactly two quick tests."""
+
+    def test_first(self) -> None:
+        self.assertTrue(True)
+
+    def test_second(self) -> None:
+        self.assertTrue(True)
+
+
+class WorkflowShape(unittest.TestCase):
+    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+
+    def test_platform_jobs_run_only_for_platform_relevant_changes(self) -> None:
+        jobs = self.workflow["jobs"]
+        self.assertEqual(jobs["changes"]["outputs"]["platform"], "${{ steps.classify.outputs.platform }}")
+        self.assertIn("scripts/ci/classify-changes.py", jobs["changes"]["steps"][1]["run"])
+        for job_id in ("conformance-windows", "platform-smoke", "transfer-produce"):
+            with self.subTest(job=job_id):
+                self.assertIn("needs.changes.outputs.platform == 'full'", jobs[job_id]["if"])
+        for job_id in ("rust", "conformance", "copier"):
+            with self.subTest(job=job_id):
+                self.assertEqual(jobs[job_id]["if"], "needs.changes.outputs.scope == 'product'")
+
+    def test_gate_requires_platform_lanes_unless_the_classifier_skipped_them(self) -> None:
+        gate = self.workflow["jobs"]["protected-merge-gate"]["steps"][0]["run"]
+        common = gate[:gate.index("full)")]
+        full = gate[gate.index("full)"):gate.index("skip)")]
+        skip = gate[gate.index("skip)"):]
+        for result in ("CONFORMANCE_WINDOWS", "PLATFORM", "TRANSFER"):
+            with self.subTest(result=result):
+                self.assertIn(f'test "${result}_RESULT" = success', full)
+                self.assertIn(f'test "${result}_RESULT" = skipped', skip)
+                self.assertNotIn(f"${result}_RESULT", common.replace("grep '_RESULT='", ""))
+        for result in ("RUST", "CONFORMANCE", "COPIER"):
+            self.assertIn(f'test "${result}_RESULT" = success', common)
+
+    def test_windows_conformance_shards_cover_every_slice_once(self) -> None:
+        job = self.workflow["jobs"]["conformance-windows"]
+        matrix = job["strategy"]["matrix"]
+        self.assertEqual(matrix["shard"], list(range(1, matrix["total"][0] + 1)))
+        self.assertFalse(job["strategy"]["fail-fast"])
+        self.assertIn("--shard ${{ matrix.shard }}/${{ matrix.total }}", str(job["steps"]))
+
+    def test_rust_caches_are_saved_only_by_branch_pushes(self) -> None:
+        caches = [step for job in self.workflow["jobs"].values() for step in job.get("steps", [])
+                  if str(step.get("uses", "")).startswith("Swatinem/rust-cache@")]
+        self.assertGreaterEqual(len(caches), 6)
+        for step in caches:
+            self.assertRegex(step["uses"], r"@[0-9a-f]{40}$")
+            self.assertIn("github.event_name == 'push'", step["with"]["save-if"])
+        self.assertNotIn("actions/cache@", (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main()
