@@ -49,3 +49,8 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 all = "warn"
 pedantic = "warn"
+
+# Dev and test builds only (release is unchanged): tests hash the whole unoptimized test
+# binary (over 400 MB) many times, which took minutes per test with an unoptimized SHA-256.
+[profile.dev.package.sha2]
+opt-level = 3
