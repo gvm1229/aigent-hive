@@ -280,6 +280,14 @@
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
+      "text": "maintainer approval under `gate/release-approval`: do not ask again for the version or for its"
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
+      "text": "approval; each needs the maintainer's explicit go for that version (`gate/release-approval`)."
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
       "text": "- No standing pre-approval exists for the subscriber notice. Show its draft together with the"
     },
     {

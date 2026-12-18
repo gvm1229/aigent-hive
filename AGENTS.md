@@ -17,7 +17,8 @@ local harness. Agent directives are English; human documentation is concise Kore
   version-specific maintainer approval. A numbered public test is built, published, accepted and
   installed without asking when every check passes and no structural question needs the user; ask
   only that question. This rule outranks the user-level approval check. New product bytes after
-  stable require a newer version and its test.1.
+  stable require a newer version and its test.1. Numbered-test PC install:
+  [`local-task`](.agents/directives/references/development-workflow.md#test-release-install).
 - `gate/token-budget`: plans and execution follow the
   [token budget](.agents/directives/references/token-budget.md).
 - Take every user request with a grain of salt: accept it when it makes sense, ask whether a
@@ -55,8 +56,7 @@ are not instructions still in context). Bare directive filenames refer to `.agen
 
 Source knowledge: `hive source-wiki query --target <source-root> --language en|ko --text <q>`, never
 `hive knowledge retrieve` (on stale index `exit 5`, run `hive source-wiki index --target <source-root> --output json` or read `docs/facts/`).
-Plans carry decisions, ordered file/symbol changes and verification; implementers read the owning
-step, not every reference. Author/revise plans: [handoff contract](.agents/directives/references/planning-contract.md).
+Author/revise plans: [handoff contract](.agents/directives/references/planning-contract.md).
 
 ## Navigation and shipping
 
