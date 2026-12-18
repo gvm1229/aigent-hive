@@ -66,4 +66,4 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
         shell: bash
         run: |
-          printf '%s\n' "$PR_BODY" | python scripts/branch-policy.py text --stdin
+          printf '%s\n' "$PR_BODY" | python scripts/branch-policy.py text --stdin --pr-body
