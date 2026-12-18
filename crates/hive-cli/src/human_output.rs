@@ -592,9 +592,6 @@ fn roster_notice_ko(notice: &str) -> String {
     {
         return format!("roster.toml의 {role} 역할이 지정한 {provider}는 자동 작업에 쓰지 않으므로 그 층의 제공자·모델·노력 수준 설정을 무시합니다.");
     }
-    if notice == hive_core::roster::LEGACY_LOOP_KEY_NOTICE {
-        return "roster.toml의 [providers.<이름>] 표가 옛 overnight 키를 씁니다. autonomous_loop로 읽습니다. 사용자 roster는 `hive update`, 프로젝트 roster는 `hive project sync`가 이름을 바꿉니다.".to_owned();
-    }
     if notice == hive_core::roster::LEGACY_TABLE_NOTICE {
         return "roster.toml이 옛 [gods] 표를 씁니다. [sub_functions]로 읽습니다. 사용자 roster는 `hive update`, 프로젝트 roster는 `hive project sync`가 이름을 바꿉니다.".to_owned();
     }
@@ -766,6 +763,7 @@ fn label(key: &str, language: InterfaceLanguage) -> Option<String> {
         "host" | "provider" => ("사용하는 앱", "Host"),
         "role" => ("역할", "Role"),
         "model" => ("모델", "Model"),
+        "model_windows" => ("모델별 한도", "Per-model limits"),
         "name" | "title" => ("이름", "Name"),
         "text" | "content" | "body" | "excerpt" | "snippet" => ("내용", "Content"),
         "path" | "relative_path" | "locator" => ("위치", "Location"),

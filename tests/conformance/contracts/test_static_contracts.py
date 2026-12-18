@@ -276,7 +276,7 @@ class Phase3SkillSourceContract(unittest.TestCase):
             normalized = " ".join(text.split())
             self.assertIn("hive knowledge lint --target", normalized)
             self.assertIn(
-                "hive knowledge lint --target <user-root> --user-root <user-root>",
+                "hive knowledge lint --target <home> --user-root <home>",
                 normalized,
             )
             self.assertIn("hive source-wiki lint", normalized)
@@ -421,7 +421,7 @@ class Phase3SkillSourceContract(unittest.TestCase):
         normalized = " ".join(skill.split())
         for required in (
             "--show --summary --output json",
-            "hive setup --scope user --user-root <user-root>",
+            "hive setup --scope user --user-root <home>",
             "--describe --question <question-id> --output json",
             "--input-channel agent",
             "--resume --review",

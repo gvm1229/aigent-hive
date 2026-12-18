@@ -1,6 +1,6 @@
 use super::{
     command_timeout, parse_strict_native_json, qualify_program, unix_seconds,
-    verify_executable_identity, CommandRunner, NormalizedSnapshot, NormalizedWindow,
+    verify_executable_identity, CommandRunner, ModelWindow, NormalizedSnapshot, NormalizedWindow,
     RecoveryReport, SensorError, SystemCommandRunner, OUTPUT_LIMIT, VERSION_TIMEOUT,
 };
 use hive_core::sha256_digest;
@@ -584,8 +584,12 @@ fn normalize(
         .get("account")
         .and_then(Value::as_object)
         .ok_or(SensorError::MissingIdentity)?;
-    if account.get("type").and_then(Value::as_str) != Some("chatgpt") {
-        return Err(SensorError::WrongProvider);
+    match account.get("type").and_then(Value::as_str) {
+        Some("chatgpt") => {}
+        // API-key, Amazon Bedrock and Google Cloud Vertex logins have no subscription limit:
+        // nothing to measure (OV170-165 `basis`; `Account` in the codex-cli 0.178.0 schema).
+        Some("apiKey" | "amazonBedrock" | "gcp") => return Err(SensorError::NotApplicable),
+        _ => return Err(SensorError::WrongProvider),
     }
     let email = account
         .get("email")
@@ -617,6 +621,7 @@ fn normalize(
         }
     }
     let recovery = apply_recovery_signals(response, selected, &mut windows)?;
+    let model_windows = normalize_model_windows(response, plan, now)?;
     Ok(NormalizedSnapshot {
         sensor_id: SENSOR_ID.to_owned(),
         sensor_version: version.to_owned(),
@@ -627,6 +632,7 @@ fn normalize(
         source_confidence: "local".to_owned(),
         windows,
         recovery,
+        model_windows,
     })
 }
 
@@ -709,6 +715,30 @@ fn normalize_limit_windows(
     if selected.get("planType").and_then(Value::as_str) != Some(plan) {
         return Err(SensorError::AmbiguousData);
     }
+    let windows = normalize_bucket_windows(selected, now)?;
+    if windows.is_empty() {
+        // An uncapped spend limit and no other limit: there is nothing to measure, as for a
+        // relay's `not_applicable` answer. That is not a window-shape error.
+        let uncapped = selected
+            .get("individualLimit")
+            .and_then(|limit| limit.get("limit"))
+            .and_then(Value::as_str)
+            == Some("unlimited");
+        return Err(if uncapped {
+            SensorError::NotApplicable
+        } else {
+            SensorError::WrongWindows
+        });
+    }
+    Ok(windows)
+}
+
+/// The 5-hour, weekly, unknown-cadence and spend-limit windows of one Codex `RateLimitSnapshot`,
+/// in that order. Shared by the account limit (`codex`) and the per-model limits.
+fn normalize_bucket_windows(
+    selected: &serde_json::Map<String, Value>,
+    now: u64,
+) -> Result<Vec<NormalizedWindow>, SensorError> {
     let mut session = None;
     let mut weekly = None;
     let mut unknown_cadence = Vec::new();
@@ -729,27 +759,131 @@ fn normalize_limit_windows(
         spend_control_reached(selected.get("spendControlReached"))?,
         now,
     )?;
-    let windows = session
+    Ok(session
         .into_iter()
         .chain(weekly)
         .chain(unknown_cadence)
         .chain(spend)
-        .collect::<Vec<_>>();
-    if windows.is_empty() {
-        // An uncapped spend limit and no other limit: there is nothing to measure, as for a
-        // relay's `not_applicable` answer. That is not a window-shape error.
-        let uncapped = selected
-            .get("individualLimit")
-            .and_then(|limit| limit.get("limit"))
-            .and_then(Value::as_str)
-            == Some("unlimited");
-        return Err(if uncapped {
-            SensorError::Unsupported
-        } else {
-            SensorError::WrongWindows
-        });
+        .collect())
+}
+
+/// Most per-model buckets one response may carry. More is treated as an oversized answer.
+const MAX_MODEL_BUCKETS: usize = 32;
+/// Longest bucket key, `limitName` or `normalModelSlug` kept verbatim.
+const MAX_MODEL_TEXT: usize = 128;
+
+/// Per-model limits (OV170-178): every `rateLimitsByLimitId` bucket other than `codex`
+/// (schema `GetAccountRateLimitsResponse.rateLimitsByLimitId`, "multi-bucket view keyed by
+/// metered `limit_id`"; `RateLimitSnapshot.limitName` and `normalModelSlug`, "normal model whose
+/// display name and reasoning options describe this quota alias", codex-cli 0.178.0
+/// `codex app-server generate-json-schema`, 2026-12-17).
+///
+/// - No map, or only `codex`: no per-model limit, the reading is unchanged.
+/// - Each bucket is normalized like the account limit and recorded in key order. It never
+///   joins the account windows, the guard decision or the evidence digest; consumers that
+///   choose a model (OV170-168) read it from here.
+/// - A bucket Hive cannot read is still recorded, with its reason and no windows, so that limit
+///   is unknown rather than plenty (design decision 26). It does not fail the account reading.
+/// - `rateLimitReachedType` or `spendControlReached` true reports that bucket's windows at 0%.
+/// - A key that is not short single-line text, or more than [`MAX_MODEL_BUCKETS`] buckets, fails
+///   the whole reading (`Malformed`, `OutputTooLarge`): such an answer cannot be shown safely.
+fn normalize_model_windows(
+    response: &Value,
+    plan: &str,
+    now: u64,
+) -> Result<Vec<ModelWindow>, SensorError> {
+    let Some(buckets) = response
+        .get("rateLimitsByLimitId")
+        .and_then(Value::as_object)
+    else {
+        return Ok(Vec::new());
+    };
+    let mut models = Vec::new();
+    for (key, bucket) in buckets {
+        if key == "codex" || bucket.is_null() {
+            continue;
+        }
+        if models.len() == MAX_MODEL_BUCKETS {
+            return Err(SensorError::OutputTooLarge);
+        }
+        if !model_text_is_plain(key) {
+            return Err(SensorError::Malformed);
+        }
+        models.push(normalize_model_bucket(key, bucket, plan, now));
     }
-    Ok(windows)
+    Ok(models)
+}
+
+fn normalize_model_bucket(key: &str, bucket: &Value, plan: &str, now: u64) -> ModelWindow {
+    let mut model = ModelWindow {
+        limit_id: key.to_owned(),
+        limit_name: None,
+        model: None,
+        windows: Vec::new(),
+        rate_limit_reached_type: None,
+        spend_control_reached: false,
+        unreadable: None,
+    };
+    let Some(object) = bucket.as_object() else {
+        model.unreadable = Some("malformed");
+        return model;
+    };
+    let text = |field: &str| match object.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) if model_text_is_plain(value) => Ok(Some(value.clone())),
+        Some(_) => Err("malformed"),
+    };
+    let read = (|| {
+        if text("limitId")?.is_some_and(|id| id != key) {
+            return Err("limit-id-mismatch");
+        }
+        match object.get("planType") {
+            None | Some(Value::Null) => {}
+            Some(Value::String(value)) if value == plan => {}
+            Some(_) => return Err("plan-mismatch"),
+        }
+        let limit_name = text("limitName")?;
+        let slug = text("normalModelSlug")?;
+        let reached_type = match object.get("rateLimitReachedType") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(value)) if model_text_is_plain(value) => Some(value.clone()),
+            Some(_) => return Err("malformed"),
+        };
+        let spend_reached =
+            spend_control_reached(object.get("spendControlReached")).map_err(|_| "malformed")?;
+        let mut windows = normalize_bucket_windows(object, now).map_err(|error| match error {
+            SensorError::Stale => "stale",
+            SensorError::WrongWindows => "wrong-windows",
+            _ => "malformed",
+        })?;
+        if windows.is_empty() {
+            return Err("no-windows");
+        }
+        if reached_type.is_some() || spend_reached {
+            for window in &mut windows {
+                window.remaining_percent = 0.0;
+            }
+        }
+        Ok((limit_name, slug, windows, reached_type, spend_reached))
+    })();
+    match read {
+        Ok((limit_name, slug, windows, reached_type, spend_reached)) => {
+            model.limit_name = limit_name;
+            model.model = slug;
+            model.windows = windows;
+            model.rate_limit_reached_type = reached_type;
+            model.spend_control_reached = spend_reached;
+        }
+        Err(reason) => model.unreadable = Some(reason),
+    }
+    model
+}
+
+/// A short single-line provider string kept verbatim in the detection result.
+fn model_text_is_plain(value: &str) -> bool {
+    !value.trim().is_empty()
+        && value.len() <= MAX_MODEL_TEXT
+        && !value.chars().any(char::is_control)
 }
 
 /// Quota pool of the Codex spend-limit window (gateway and workspace accounts).
@@ -1013,6 +1147,38 @@ mod tests {
     }
 
     // Plan test 40: usedPercent over 100 is exhaustion, never Malformed.
+    /// OV170-165 test 80: accounts without a subscription limit are "nothing to measure",
+    /// distinct from a wrong provider (`Account` in the codex-cli 0.178.0 schema).
+    #[test]
+    fn subscription_less_accounts_have_nothing_to_measure() {
+        let response = signal_response(10.0, 20.0, None, &json!(null));
+        for kind in ["apiKey", "amazonBedrock", "gcp"] {
+            assert_eq!(
+                normalize(
+                    &json!({"account": {"type": kind}}),
+                    &response,
+                    "0.178.0",
+                    None,
+                    1_000
+                )
+                .unwrap_err(),
+                SensorError::NotApplicable,
+                "{kind}"
+            );
+        }
+        assert_eq!(
+            normalize(
+                &json!({"account": {"type": "other"}}),
+                &response,
+                "0.178.0",
+                None,
+                1_000
+            )
+            .unwrap_err(),
+            SensorError::WrongProvider
+        );
+    }
+
     #[test]
     fn used_percent_over_one_hundred_is_exhaustion_not_malformed() {
         let snapshot = normalize(
@@ -1307,7 +1473,7 @@ mod tests {
                 None
             ))
             .unwrap_err(),
-            SensorError::Unsupported
+            SensorError::NotApplicable
         );
     }
 
@@ -1821,5 +1987,307 @@ mod tests {
             finish_child(&mut child, Instant::now(), Duration::from_secs(1)),
             Err(SensorError::Failed)
         );
+    }
+
+    /// The plan-test-40 response with extra `rateLimitsByLimitId` buckets beside `codex`.
+    fn with_model_buckets(buckets: &[(&str, serde_json::Value)]) -> serde_json::Value {
+        let mut response = signal_response(10.0, 20.0, Some(json!(true)), &json!(null));
+        for (key, bucket) in buckets {
+            response["rateLimitsByLimitId"][*key] = bucket.clone();
+        }
+        response
+    }
+
+    /// A per-model bucket shaped like the codex-cli 0.178.0 schema `RateLimitSnapshot`.
+    fn model_bucket(key: &str, session_used: f64, weekly_used: f64) -> serde_json::Value {
+        json!({
+            "limitId": key, "limitName": "GPT-5.3-Codex-Spark", "planType": "pro",
+            "normalModelSlug": "gpt-5.3-codex-spark",
+            "primary": {"usedPercent": session_used, "windowDurationMins": 300, "resetsAt": 3_000},
+            "secondary": {"usedPercent": weekly_used, "windowDurationMins": 10_080, "resetsAt": 9_500},
+            "credits": null, "individualLimit": null,
+            "rateLimitReachedType": null, "spendControlReached": false,
+        })
+    }
+
+    // Plan test 76 (1/3): without other buckets the reading is unchanged; with one, it is
+    // recorded as a per-model limit and the account reading, decision input and digest stay
+    // the same.
+    #[test]
+    fn seventy_six_other_limit_ids_are_recorded_as_model_limits() {
+        let plain = normalize(
+            &signal_account(),
+            &with_model_buckets(&[]),
+            "0.178.0",
+            None,
+            1_000,
+        )
+        .expect("codex bucket only");
+        assert_eq!(plain.model_windows.len(), 0);
+        assert!(serde_json::to_value(&plain)
+            .expect("serialize")
+            .get("model_windows")
+            .is_none());
+        // The legacy single-bucket answer has no map at all.
+        let mut legacy = signal_response(10.0, 20.0, None, &json!(null));
+        legacy
+            .as_object_mut()
+            .expect("object")
+            .remove("rateLimitsByLimitId");
+        let legacy =
+            normalize(&signal_account(), &legacy, "0.145.0", None, 1_000).expect("legacy answer");
+        assert_eq!(legacy.model_windows.len(), 0);
+
+        let with_model = normalize(
+            &signal_account(),
+            &with_model_buckets(&[(
+                "codex_bengalfox",
+                model_bucket("codex_bengalfox", 40.0, 75.5),
+            )]),
+            "0.178.0",
+            None,
+            1_000,
+        )
+        .expect("model bucket beside codex");
+        assert_eq!(with_model.windows, plain.windows);
+        assert_eq!(with_model.recovery, plain.recovery);
+        assert_eq!(with_model.evidence_digest(), plain.evidence_digest());
+        assert_eq!(with_model.core_snapshots(), plain.core_snapshots());
+        assert_eq!(with_model.model_windows.len(), 1);
+        let model = &with_model.model_windows[0];
+        assert_eq!(model.limit_id, "codex_bengalfox");
+        assert_eq!(model.limit_name.as_deref(), Some("GPT-5.3-Codex-Spark"));
+        assert_eq!(model.model.as_deref(), Some("gpt-5.3-codex-spark"));
+        assert_eq!(model.unreadable, None);
+        assert_eq!(model.windows.len(), 2);
+        assert_eq!(model.windows[0].name, "session");
+        assert_eq!(model.windows[0].window_minutes, Some(300));
+        assert!((model.windows[0].remaining_percent - 60.0).abs() < f64::EPSILON);
+        assert_eq!(model.windows[0].resets_at, 3_000);
+        assert_eq!(model.windows[1].name, "weekly");
+        assert!((model.windows[1].remaining_percent - 24.5).abs() < f64::EPSILON);
+        assert_eq!(model.windows[1].resets_at, 9_500);
+        let shown = serde_json::to_value(&with_model).expect("serialize");
+        assert_eq!(shown["model_windows"][0]["limit_id"], "codex_bengalfox");
+        assert_eq!(shown["model_windows"][0]["model"], "gpt-5.3-codex-spark");
+        assert!(shown["model_windows"][0].get("unreadable").is_none());
+
+        // A bucket without the optional names, an unknown-cadence window and a capped spend
+        // limit is read with the same rules as the account limit; keys stay in order.
+        let sparse = json!({
+            "limitId": null,
+            "primary": {"usedPercent": 5, "windowDurationMins": 1_440, "resetsAt": null},
+            "individualLimit": {"limit": "25.00", "used": "5", "remainingPercent": 80,
+                "resetsAt": 9_000, "unit": "usd"},
+        });
+        let two = normalize(
+            &signal_account(),
+            &with_model_buckets(&[
+                ("z_model", sparse),
+                ("a_model", model_bucket("a_model", 0.0, 0.0)),
+            ]),
+            "0.178.0",
+            None,
+            1_000,
+        )
+        .expect("two model buckets");
+        let ids = two
+            .model_windows
+            .iter()
+            .map(|model| model.limit_id.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(ids, ["a_model", "z_model"]);
+        let sparse = &two.model_windows[1];
+        assert_eq!(
+            (sparse.limit_name.as_deref(), sparse.model.as_deref()),
+            (None, None)
+        );
+        assert_eq!(sparse.unreadable, None);
+        assert_eq!(sparse.windows.len(), 2);
+        assert_eq!(sparse.windows[0].name, "provider");
+        assert_eq!(sparse.windows[0].window_minutes, None);
+        assert_eq!(sparse.windows[0].resets_at, super::UNKNOWN_RESET_AT);
+        assert_eq!(sparse.windows[1].quota_pool, Some(super::SPEND_LIMIT_POOL));
+        assert!((sparse.windows[1].remaining_percent - 80.0).abs() < f64::EPSILON);
+        // A null bucket is no bucket.
+        let null = normalize(
+            &signal_account(),
+            &with_model_buckets(&[("codex_other", json!(null))]),
+            "0.178.0",
+            None,
+            1_000,
+        )
+        .expect("null bucket");
+        assert_eq!(null.model_windows.len(), 0);
+    }
+
+    // Plan test 76 (2/3): a model bucket's own stop signals report that bucket at 0% and leave
+    // the account reading alone.
+    #[test]
+    fn seventy_six_model_limit_stop_signals_stay_on_that_model() {
+        let mut reached = model_bucket("codex_bengalfox", 40.0, 75.5);
+        reached["rateLimitReachedType"] = json!("rate_limit_reached");
+        let mut spend = model_bucket("codex_spend", 10.0, 10.0);
+        spend["spendControlReached"] = json!(true);
+        let snapshot = normalize(
+            &signal_account(),
+            &with_model_buckets(&[("codex_bengalfox", reached), ("codex_spend", spend)]),
+            "0.178.0",
+            None,
+            1_000,
+        )
+        .expect("model stop signals");
+        let plain = normalize(
+            &signal_account(),
+            &with_model_buckets(&[]),
+            "0.178.0",
+            None,
+            1_000,
+        )
+        .expect("codex bucket only");
+        assert_eq!(snapshot.windows, plain.windows);
+        assert_eq!(snapshot.recovery, plain.recovery);
+        let reached = &snapshot.model_windows[0];
+        assert_eq!(
+            reached.rate_limit_reached_type.as_deref(),
+            Some("rate_limit_reached")
+        );
+        assert!(reached
+            .windows
+            .iter()
+            .all(|window| window.remaining_percent == 0.0));
+        let spend = &snapshot.model_windows[1];
+        assert!(spend.spend_control_reached);
+        assert!(spend
+            .windows
+            .iter()
+            .all(|window| window.remaining_percent == 0.0));
+        assert_eq!(
+            serde_json::to_value(&snapshot).expect("serialize")["model_windows"][1]
+                ["spend_control_reached"],
+            true
+        );
+    }
+
+    // Plan test 76 (3/3): a model bucket Hive cannot read is recorded as unreadable (unknown,
+    // never plenty) without failing the account reading; an unsafe key or too many buckets
+    // fails the reading.
+    #[test]
+    fn seventy_six_unreadable_model_limits_are_unknown_not_dropped() {
+        let bucket = || model_bucket("m", 10.0, 10.0);
+        let mut mismatch = bucket();
+        mismatch["limitId"] = json!("other");
+        let mut plan = bucket();
+        plan["planType"] = json!("free");
+        let mut stale = bucket();
+        stale["primary"]["resetsAt"] = json!(900);
+        let mut doubled = bucket();
+        doubled["secondary"]["windowDurationMins"] = json!(300);
+        let mut empty = bucket();
+        empty["primary"] = json!(null);
+        empty["secondary"] = json!(null);
+        let mut bad_name = bucket();
+        bad_name["limitName"] = json!(7);
+        let mut bad_used = bucket();
+        bad_used["primary"]["usedPercent"] = json!("10");
+        for (value, reason) in [
+            (mismatch, "limit-id-mismatch"),
+            (plan, "plan-mismatch"),
+            (stale, "stale"),
+            (doubled, "wrong-windows"),
+            (empty, "no-windows"),
+            (bad_name, "malformed"),
+            (bad_used, "malformed"),
+            (json!("text"), "malformed"),
+        ] {
+            let snapshot = normalize(
+                &signal_account(),
+                &with_model_buckets(&[("m", value)]),
+                "0.178.0",
+                None,
+                1_000,
+            )
+            .unwrap_or_else(|error| panic!("{reason}: account reading kept, got {error:?}"));
+            assert_eq!(snapshot.windows.len(), 2, "{reason}");
+            let model = &snapshot.model_windows[0];
+            assert_eq!(model.limit_id, "m");
+            assert_eq!(model.unreadable, Some(reason));
+            assert!(model.windows.is_empty(), "{reason}");
+            assert_eq!(
+                serde_json::to_value(&snapshot).expect("serialize")["model_windows"][0]
+                    ["unreadable"],
+                reason
+            );
+        }
+        for key in ["bad\nkey", " ", &"k".repeat(129)] {
+            assert_eq!(
+                normalize(
+                    &signal_account(),
+                    &with_model_buckets(&[(key, bucket())]),
+                    "0.178.0",
+                    None,
+                    1_000,
+                )
+                .unwrap_err(),
+                SensorError::Malformed,
+                "{key:?}"
+            );
+        }
+        let many = (0..33)
+            .map(|index| (format!("model_{index:02}"), bucket()))
+            .collect::<Vec<_>>();
+        let many = many
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.clone()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            normalize(
+                &signal_account(),
+                &with_model_buckets(&many),
+                "0.178.0",
+                None,
+                1_000
+            )
+            .unwrap_err(),
+            SensorError::OutputTooLarge
+        );
+        assert_eq!(
+            normalize(
+                &signal_account(),
+                &with_model_buckets(&many[..32]),
+                "0.178.0",
+                None,
+                1_000
+            )
+            .expect("32 buckets fit")
+            .model_windows
+            .len(),
+            32
+        );
+    }
+
+    // Plan test 76 against one real answer (the OV170-177 fixture, codex-cli 0.178.0, Plus,
+    // 2026-12-17): only the `codex` bucket arrives, so the reading has no per-model limit.
+    #[test]
+    fn seventy_six_real_plus_answer_has_only_the_codex_bucket() {
+        let response = parse_strict_native_json(include_bytes!(
+            "testdata/codex-0.178.0-plus-rate-limits.json"
+        ))
+        .expect("real answer parses");
+        let buckets = response["rateLimitsByLimitId"]
+            .as_object()
+            .expect("multi-bucket view")
+            .keys()
+            .collect::<Vec<_>>();
+        assert_eq!(buckets, ["codex"]);
+        let account = json!({"account": {"type": "chatgpt", "email": "private@example.invalid",
+            "planType": "plus"}});
+        let snapshot = normalize(&account, &response, "0.178.0", None, 1_797_400_000)
+            .expect("real answer normalizes");
+        assert_eq!(snapshot.model_windows.len(), 0);
+        assert!(serde_json::to_value(&snapshot)
+            .expect("serialize")
+            .get("model_windows")
+            .is_none());
     }
 }

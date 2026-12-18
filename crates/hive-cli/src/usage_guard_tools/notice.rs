@@ -6,9 +6,8 @@
 //! change nothing. The claim is written before the send, so two writers never both send.
 use super::reading::{self, ToolReading};
 use super::{
-    effective_limits, evaluate, korean, load_config, stop_enabled, tool_name, Crossing,
-    EffectiveLimits, Verdict, DESKTOP_STOP_ENABLE, DESKTOP_STOP_WARNING_EN,
-    DESKTOP_STOP_WARNING_KO,
+    effective_limits, evaluate, korean, load_config, tool_name, Crossing, EffectiveLimits, Verdict,
+    DESKTOP_STOP_ENABLE, DESKTOP_STOP_WARNING_EN, DESKTOP_STOP_WARNING_KO,
 };
 use crate::discord::NotificationOutcome;
 use crate::user_setup::{SelectedHost, UserSetupConfig};
@@ -260,7 +259,7 @@ where
         tool,
         &crossings,
         &limits,
-        stop_enabled(guard),
+        super::floor_stop_enabled(guard, tool),
         stored,
         now,
         korean(config),

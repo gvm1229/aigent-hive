@@ -14,7 +14,7 @@ pub(crate) mod register;
 
 use super::{emit_action_result, ActionResult};
 pub(crate) use crate::user_setup::DiscordCategory;
-pub(crate) use hive_core::overnight_decision::DISCORD_BOT_TOKEN_ENV as BOT_TOKEN_ENV;
+pub(crate) use hive_core::loop_decision::DISCORD_BOT_TOKEN_ENV as BOT_TOKEN_ENV;
 use serde::Serialize;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -58,7 +58,7 @@ unsupported by decision (OV170-192): forwarding Discord text with `codex queue
 remote text, and Hive starts no host or worker. Decision questions are answered by
 a reaction (`hive loop ask|answer`); Codex's own remote features stay the user's.
 
-Overnight-loop decision requests (`hive loop ask|answer`) read one answer only as
+Autonomous-loop decision requests (`hive loop ask|answer`) read one answer only as
 a reaction by an allowed user on the request's own message. bot-check checks the
 token's shape in HIVE_DISCORD_BOT_TOKEN locally; it never calls Discord and never
 prints the token.
@@ -209,6 +209,12 @@ pub(crate) fn observation_cause_display(
         ),
         ("fallback-required", true) => "대체 측정 동의 필요".to_owned(),
         ("fallback-required", false) => "fallback measurement needs consent".to_owned(),
+        ("no-measurement-target", true) => {
+            "이 계정에는 측정할 구독 사용량 한도가 없음(API 키 등)".to_owned()
+        }
+        ("no-measurement-target", false) => {
+            "this account has no subscription usage limit to measure (such as an API key)".to_owned()
+        }
         ("sensor-unavailable", true) => "측정 도구 사용 불가".to_owned(),
         ("sensor-unavailable", false) => "usage sensor unavailable".to_owned(),
         (_, true) => "측정값 확인 불가".to_owned(),
@@ -252,6 +258,65 @@ pub(crate) fn observation_warning_content(warning: &UsageObservationWarning<'_>)
         format!(
             "⚠️ **Aigent Hive usage check warning**\nUsage could not be measured. Work continues with this warning.\n\n📊 **Missing measurement**\nwindows: {windows}\ncause: {cause}\n\n📋 **Task details**\nproject: {project}\nhost: {host}\n\n🔧 **To fix**\n`{fix}`"
         )
+    }
+}
+
+/// What happened to a structural-unavailability exception (OV170-173).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum StructuralExceptionEvent {
+    Granted,
+    /// Ended by expiry, a policy change or a measurement that arrived.
+    Ended,
+    Revoked,
+}
+
+/// Non-sensitive fields of a structural-unavailability exception notice (OV170-173).
+pub(crate) struct StructuralExceptionNotice<'a> {
+    pub(crate) event: StructuralExceptionEvent,
+    pub(crate) project_name: &'a str,
+    pub(crate) host_scope: &'a str,
+    pub(crate) max_slots: u8,
+    pub(crate) expires_at: u64,
+    /// Why it ended (`expired`, `policy-changed`, `measured`); only for [`StructuralExceptionEvent::Ended`].
+    pub(crate) reason: &'a str,
+    pub(crate) interface_language: &'a str,
+}
+
+/// One notice per grant, end and revoke of the exception. Each names the "usage unconfirmed"
+/// state while it lasts.
+pub(crate) fn structural_exception_content(notice: &StructuralExceptionNotice<'_>) -> String {
+    let korean = notice.interface_language == "ko";
+    let project = display_project_name(notice.project_name);
+    let host = host_display(notice.host_scope);
+    let slots = notice.max_slots;
+    let at = notice.expires_at;
+    let time = utc_time(at);
+    match (notice.event, korean) {
+        (StructuralExceptionEvent::Granted, true) => format!(
+            "🟡 **Aigent Hive 사용량 미확인 상태 시작**\n사용량을 잴 대상이 없는 계정이라 이번 세션에 한해 자동 작업을 자리 {slots}개까지 허용했습니다.\n\n📋 **작업 정보**\n프로젝트: {project}\n호스트: {host}\n끝나는 때: <t:{at}:F> ({time})\n\n🔧 **취소**\n`hive usage exception revoke`"
+        ),
+        (StructuralExceptionEvent::Granted, false) => format!(
+            "🟡 **Aigent Hive usage unconfirmed: exception granted**\nThis account has no usage limit to measure, so automatic work may use up to {slots} slot(s) in this session only.\n\n📋 **Task details**\nproject: {project}\nhost: {host}\nends: <t:{at}:F> ({time})\n\n🔧 **To cancel**\n`hive usage exception revoke`"
+        ),
+        (StructuralExceptionEvent::Ended, true) => format!(
+            "⏹️ **Aigent Hive 사용량 미확인 예외 종료**\n자동 작업 허용이 끝났습니다(이유: {}). 이제 자동 작업은 일반 규칙을 따릅니다.\n\n📋 **작업 정보**\n프로젝트: {project}\n호스트: {host}",
+            match notice.reason {
+                "expired" => "허용 시간 만료",
+                "policy-changed" => "사용량 보호 설정 변경",
+                "measured" => "사용량 측정값 도착",
+                other => other,
+            }
+        ),
+        (StructuralExceptionEvent::Ended, false) => format!(
+            "⏹️ **Aigent Hive usage-unconfirmed exception ended**\nAutomatic work is no longer allowed by the exception (reason: {}). Automatic work follows the usual rules again.\n\n📋 **Task details**\nproject: {project}\nhost: {host}",
+            notice.reason
+        ),
+        (StructuralExceptionEvent::Revoked, true) => format!(
+            "⏹️ **Aigent Hive 사용량 미확인 예외 취소**\n사용자가 자동 작업 허용을 취소했습니다. 이제 자동 작업은 일반 규칙을 따릅니다.\n\n📋 **작업 정보**\n프로젝트: {project}\n호스트: {host}"
+        ),
+        (StructuralExceptionEvent::Revoked, false) => format!(
+            "⏹️ **Aigent Hive usage-unconfirmed exception revoked**\nThe user revoked the exception. Automatic work follows the usual rules again.\n\n📋 **Task details**\nproject: {project}\nhost: {host}"
+        ),
     }
 }
 
@@ -336,7 +401,7 @@ pub(crate) struct DiscordRoutes {
     /// Saved people whose reactions answer decision questions (OV170-074).
     allowed_user_ids: Vec<String>,
     /// Saved no-reply mode and longest waiting time for decision questions (OV170-075).
-    no_reply_mode: Option<hive_core::overnight_decision::NoReplyMode>,
+    no_reply_mode: Option<hive_core::loop_decision::NoReplyMode>,
     decision_wait_seconds: Option<u64>,
 }
 
@@ -359,7 +424,7 @@ impl DiscordRoutes {
     }
 
     /// The saved no-reply mode for decision questions, only while Discord notices are on.
-    pub(crate) fn no_reply_mode(&self) -> Option<hive_core::overnight_decision::NoReplyMode> {
+    pub(crate) fn no_reply_mode(&self) -> Option<hive_core::loop_decision::NoReplyMode> {
         self.no_reply_mode.filter(|_| self.enabled)
     }
 
@@ -402,7 +467,7 @@ pub(crate) fn saved_routes(user_root: &Path) -> Result<DiscordRoutes, String> {
 
 /// A Discord channel ID: a plain snowflake, never a secret.
 pub(crate) fn valid_channel_id(value: &str) -> bool {
-    hive_core::overnight_decision::valid_snowflake(value)
+    hive_core::loop_decision::valid_snowflake(value)
 }
 
 /// Return the explicit host boundary for Discord-originated continuation.
@@ -1114,7 +1179,7 @@ where
         return NotificationOutcome::MissingBotToken;
     };
     let token = token.trim();
-    if !hive_core::overnight_decision::plausible_bot_token(token) {
+    if !hive_core::loop_decision::plausible_bot_token(token) {
         return NotificationOutcome::InvalidBotToken;
     }
     // Every message on this path starts with the one separator line and stays in the limit.

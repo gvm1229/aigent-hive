@@ -789,7 +789,7 @@ mod tests {
         let config = user_setup::parse_and_validate_config(&merged).unwrap();
         assert_eq!(
             config.usage_guard.discord.no_reply_mode,
-            Some(hive_core::overnight_decision::NoReplyMode::Manual)
+            Some(hive_core::loop_decision::NoReplyMode::Manual)
         );
         assert_eq!(config.usage_guard.discord.decision_wait_seconds, Some(3600));
         // Absent values stay absent: auto and 30 minutes.

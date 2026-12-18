@@ -174,7 +174,7 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     (&["discord.rs", "discord"], &["discord"], &["--token-env", "--webhook-env"]),
     (&["judge.rs"], &["judge"], &[]),
     (&["korean.rs"], &["korean"], &[]),
-    (&["loop_engineering.rs", "overnight.rs", "overnight"], &["loop"], &[]),
+    (&["loop_engineering.rs", "autonomous_loop.rs", "autonomous_loop"], &["loop"], &[]),
     (&["orchestration.rs"], &["orchestration"], &[]),
     (&["policy.rs", "policy"], &["policy"], &[]),
     (&["project_upgrade.rs", "project_upgrade", "project_catalog.rs", "project_catalog"], &["project"],
@@ -188,7 +188,7 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     // First-run migration reads commands, never parses options of its own (OV170-089).
     (&["upgrade.rs", "upgrade"], &[], &[]),
     (&["run.rs", "run"], &["run"], &[]),
-    (&["session.rs"], &["session"], &[]),
+    (&["session.rs", "session"], &["session"], &[]),
     (&["storage.rs"], &["storage", "prune"], &[]),
     // The automatic cleanup reads --target from whichever ordinary command runs.
     // Its lane worktree step passes these to git.
@@ -205,7 +205,8 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     (&["usage.rs", "usage"], &[], &["--all-accounts", "--format", "--json-only", "--provider",
        "--source", "--stdio", "--version"]),
     (&["cli_help.rs", "cli_help", "display_options.rs", "sub_functions.rs", "human_output.rs",
-       "human_output", "user_directives.rs", "browser.rs", "notice.rs"], &[], &["--output"]),
+       "human_output", "user_directives.rs", "browser.rs", "notice.rs", "user_root_argument.rs"],
+     &[], &["--output"]),
 ];
 
 #[test]

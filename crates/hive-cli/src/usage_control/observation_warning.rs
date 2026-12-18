@@ -150,6 +150,10 @@ pub(super) fn describe(
     if let Some(data) = result.data.as_mut() {
         data["missing_windows"] = json!(missing_windows);
         data["observation_cause"] = json!(cause);
+        // OV170-165 test 80: every measurement class carries the evidence that decided it.
+        let (class, basis) = super::auto_mode::measurement_basis(cause, &config.primary_host);
+        data["measurement_class"] = json!(class);
+        data["basis"] = json!(basis);
         data["missing_measurement"] = json!(observation.missing_measurement);
         data["capture_failure"] = failure.map_or(serde_json::Value::Null, CaptureFailure::to_json);
         data["fix_command"] = json!(fix);

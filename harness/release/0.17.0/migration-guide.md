@@ -294,6 +294,22 @@ check in order.
   user the reason; the user renames the table by hand. Never edit message, flow or decision
   records.
 
+### 3.14 Usage protection modes (OV170-165)
+
+- What changed: `usage_guard.mode` is `auto` (new installs) or `hard-cap`. `auto` sets how many
+  automatic tasks may start and how large they are; typed requests continue with a notice.
+  `hard-cap` is the fixed remaining-percent floor of earlier releases.
+- Automatic: a setup without `usage_guard.mode` keeps `hard-cap` and its stored floors
+  (`mode_source: pending-question`). A terminal `hive update` asks the mode question once; any
+  other update only adds `usage_guard.mode_question_pending: true` and reports
+  `data.usage_mode_question_pending`. Nothing else changes until the user answers.
+- Agent action: when `usage_mode_question_pending` is set, tell the user once and offer
+  `hive setup --scope user --section usage` or `hive usage-guard set --mode auto|hard-cap`. Never
+  choose for the user and never edit the file.
+- Before a downgrade below 0.17.0: remove `mode`, `auto` and `mode_question_pending` from
+  `usage_guard` (and `mode`, `auto` from `usage_guard.tools.<tool>`); older releases refuse the
+  unknown keys.
+
 ## Step 4. Project-level migrations
 
 Do these steps in each project that has a `.hive/` folder.
@@ -435,7 +451,7 @@ Other notes:
   `.hive/runtime/current-capability-resolution.json`, which Git ignores.
 - `.hive/setup-answers.yml` stays. It is the Copier answers file.
 
-### 4.9 Project roster renames (OV170-072, OV170-112)
+### 4.9 Project roster renames (OV170-072)
 
 - `hive project sync` (also the session-start hook) renames `[gods]` to `[sub_functions]` in
   `.hive/roster.toml` when the version gate allows writing: inside the range and not older than
@@ -450,12 +466,6 @@ Other notes:
   needs 0.17.0-test.9 or later. If a teammate cannot update yet, the user may keep `[gods]`:
   `git checkout -- .hive/roster.toml` restores it, and `HIVE_PROJECT_SYNC=off` stops the next
   automatic sync from renaming it again. This Hive reads `[gods]` too.
-- The same sync and `hive update` (for `~/.hive/roster.toml`) also rename the old provider key
-  `overnight` to `autonomous_loop` inside `[providers.<name>]` (OV170-112). Autonomous loops run
-  until the work is done, not only at night. The old key still reads; when one table has both,
-  the new key wins and Hive leaves the file for the user to keep one. `data.renamed_settings`
-  lists each old name with its own entry. Older Hive builds refuse `autonomous_loop` with
-  `unknown field`, so the same teammate note applies.
 
 ## Refusal codes
 

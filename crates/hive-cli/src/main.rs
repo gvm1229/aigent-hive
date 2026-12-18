@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod autonomous_loop;
 mod browser;
 mod cleanup;
 mod cli_help;
@@ -38,7 +39,6 @@ mod migration;
 mod msg;
 mod notice;
 mod orchestration;
-mod overnight;
 mod policy;
 mod project_catalog;
 mod project_upgrade;
@@ -96,6 +96,7 @@ pub(crate) fn test_tempdir() -> tempfile::TempDir {
 }
 mod user_directives;
 mod user_install;
+mod user_root_argument;
 mod user_setup;
 mod workspace;
 
@@ -137,6 +138,7 @@ USAGE:
     hive session begin|check|update --target <dir> --host codex|claude|antigravity --session-id <id> --process-id <positive-u32> --path <project-relative-path> [--path <project-relative-path>]... [--output json]
     hive session close --target <dir> --host codex|claude|antigravity --session-id <id> [--output json]
     hive session recover --target <dir> [--output json]
+    hive session slot status|takeover|claim|confirm-launch|verify|update|release --target <dir> [--output json] (hive session slot --help)
     hive index rebuild --target <dir> [--output json]
     hive advanced route --request <json> [--output json]
     hive advanced prompt validate --request <input.json> --result <result.json> [--output json]
@@ -152,7 +154,7 @@ USAGE:
     hive prune --dry-run|--confirm [--user-root <dir>] [--output json]
     hive usage enforce --target <dir> --session-id <id> --process-id <positive-u32> [--host codex|claude|antigravity] [--account-digest <sha256:...>] [--user-root <dir>] [--output json]
     hive usage status --target <dir> --session-id <id> --process-id <positive-u32> [--host codex|claude|antigravity] [--user-root <dir>] [--output json]
-    hive usage threshold (--target <configured-project>|--user-root <user-root>) --remaining-percent <0..99> [--output json]
+    hive usage threshold (--target <configured-project>|--user-root <home>) --remaining-percent <0..99> [--output json]
     hive usage session --target <dir> --session-id <id> --process-id <positive-u32> [--host codex|claude|antigravity] [--user-root <dir>] --action enable|disable|toggle [--confirm-session-disable] [--output json]
     hive usage capture --host claude|antigravity (--target <dir>|--target-from-stdin) --stdin-json [--output json]
     hive usage summarize-tokens --request <normalized-events.json> [--output json]
@@ -285,7 +287,13 @@ fn main() -> ExitCode {
     update_bridge::mark_process_start();
     let mut arguments: Vec<String> = env::args().skip(1).collect();
     display_options::configure(&mut arguments);
+    // OV170-202: `--user-root ~/.hive` runs with the home folder instead of failing.
+    let user_root = user_root_argument::correct_process_arguments(&mut arguments);
     human_output::configure(&arguments);
+    match user_root {
+        Ok(corrected) => user_root_argument::emit_notices(&corrected),
+        Err(message) => return human_output::error(&message),
+    }
     if arguments == ["__setup-apply-worker"] {
         return user_setup::run_apply_worker();
     }

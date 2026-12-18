@@ -570,3 +570,82 @@ fn msg_flow_status_uses_recorded_profiles_and_refuses_gemini_reviewers() {
     }
     assert_eq!(g.messages(), 0);
 }
+
+/// OV170-172, design row "`hive msg` 흐름의 다음 단계 대기열": in a Hive project with usage
+/// protection, creating a step is automatic work (kind `lane`). Without a host session, or
+/// with one that has no measurement, nothing is queued; a measured session queues the step and
+/// spends one permit.
+#[test]
+fn msg_flow_steps_pass_the_automatic_usage_check() {
+    let f = fixture();
+    std::fs::create_dir_all(f.target.join(".hive/config")).unwrap();
+    std::fs::write(
+        f.target.join(".hive/config/harness.toml"),
+        crate::usage_control::test_installed_config("claude", true, false),
+    )
+    .unwrap();
+    let setup = f.home.join(".hive/config/user-setup.yml");
+    let text = std::fs::read_to_string(&setup)
+        .unwrap()
+        .replace("  enabled: false\n", "  enabled: true\n  mode: auto\n");
+    std::fs::write(&setup, text).unwrap();
+    let session = crate::usage_control::TEST_SESSION;
+    let unbound = f.start(&[]);
+    assert_eq!(
+        unbound["code"], "hive.msg-flow-usage-session-required",
+        "{unbound}"
+    );
+    assert_eq!(f.messages(), 0);
+    let unmeasured = f.start(&["--session-id", session, "--process-id", "1"]);
+    assert_eq!(
+        unmeasured["code"], "hive.usage-relay-required",
+        "{unmeasured}"
+    );
+    assert_eq!(f.messages(), 0);
+    assert!(
+        !f.target.join(".hive/mediation/flows").exists(),
+        "a refused start writes nothing"
+    );
+    crate::usage_control::write_test_capture(
+        &f.target,
+        &[("session", 300, 80.0, 60), ("weekly", 10_080, 80.0, 120)],
+    );
+    let started = f.start(&["--session-id", session, "--process-id", "1"]);
+    assert_eq!(started["code"], "hive.msg-flow-started", "{started}");
+    assert_eq!(f.messages(), 1);
+    let permits = std::fs::read_dir(f.target.join(".hive/runtime/usage-permits"))
+        .unwrap()
+        .map(|entry| {
+            serde_json::from_slice::<Value>(&std::fs::read(entry.unwrap().path()).unwrap()).unwrap()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(permits.len(), 1);
+    assert_eq!(permits[0]["kind"], "lane");
+    assert_eq!(permits[0]["state"], "consumed");
+    // The next step after an acknowledgement without a session stays unqueued, and the flow
+    // records why; `msg flow advance` with the session queues it.
+    let builder = id(&started, 0);
+    f.claim(&builder, "hephaistos", "1010");
+    let acked = f.ack(&builder, "Changed parser.rs; tests pass.", "1020");
+    assert_eq!(acked["code"], "hive.msg-acknowledged", "{acked}");
+    assert_eq!(
+        acked["data"]["flow_error"]["code"],
+        "hive.msg-flow-usage-session-required"
+    );
+    assert_eq!(f.messages(), 1);
+    let flow = flow_id(&started);
+    let advanced = f.run(&[
+        "flow",
+        "advance",
+        "--flow",
+        &flow,
+        "--session-id",
+        session,
+        "--process-id",
+        "1",
+        "--now",
+        "1021",
+    ]);
+    assert_eq!(advanced["code"], "hive.msg-flow-advanced", "{advanced}");
+    assert_eq!(f.messages(), 2);
+}

@@ -11,7 +11,7 @@ aliases: ["public stable docs"]
 sources:
   - "repo:.github/workflows/release-publish.yml#sha256:03c169f16c276511d95bfaac6d24152a11a76227459d6d27352ae9082177ba15"
   - "repo:.github/workflows/release.yml#sha256:acb99c819b60e353f5f2a11520f23fb66ff3c78bf08c6812b2f33fa04b630674"
-  - "repo:README.md#sha256:3b4607859ec955b323fea98e78f914f85f86db2408edee80aade5c5761935801"
+  - "repo:README.md#sha256:dc2c1e084950d1e629f2b29474c27db397fcc8cb98819c2b62a4de3469353583"
   - "repo:docs/public-stable-release.json#sha256:45913c2779432631e5873c9f9f221c76673fea90a878a05cb5fee827aaf46474"
   - "repo:scripts/check-public-stable-docs.py#sha256:1b0ff65b6c7b7d37fd45554d2465885515ab5f9f06c6f3f46a0c08b99d5a89f9"
   - "repo:tests/conformance/release/test_release_notes.py#sha256:8adcec35619f4e934ca20bc314da6dd34f5d1babdb983122fff430284cf28e8d"

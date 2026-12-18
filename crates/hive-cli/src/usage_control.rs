@@ -1,6 +1,17 @@
 mod antigravity;
+mod auto_mode;
+mod automatic;
+#[cfg(test)]
+pub(crate) use auto_mode::tests::{capture as write_test_capture, SESSION as TEST_SESSION};
+pub(crate) use automatic::{
+    authorize_automatic_dispatch, automatic_check_host, refusal_parts, spend_hook_permit,
+    AutomaticAuthorization, AutomaticKind, AutomaticRequest,
+};
+#[cfg(test)]
+pub(crate) use tests::installed_config as test_installed_config;
 mod capture_failure;
 mod disabled;
+mod exception;
 mod manual;
 mod monitor;
 mod notices;
@@ -39,13 +50,18 @@ USAGE:
     hive usage show --host codex|claude|antigravity --user-root <dir> [--account-digest <sha256:...>] [--output json]
     hive usage enforce --target <dir> --session-id <id> --process-id <positive-u32> [--host codex|claude|antigravity] [--account-digest <sha256:...>] [--user-root <dir>] [--output json]
     hive usage status --target <dir> --session-id <id> --process-id <positive-u32> [--host codex|claude|antigravity] [--user-root <dir>] [--output json]
-    hive usage threshold (--target <configured-project>|--user-root <user-root>) --remaining-percent <0..99> [--output json]
-    hive usage threshold --user-root <user-root> --host <codex|claude|antigravity> --window <five-hour|weekly|all> (--stop-used-percent <1..100>|--stop-remaining-percent <0..99>) [--confirm] [--output json]
+    hive usage threshold (--target <configured-project>|--user-root <home>) --remaining-percent <0..99> [--output json]
+    hive usage threshold --user-root <home> --host <codex|claude|antigravity> --window <five-hour|weekly|all> (--stop-used-percent <1..100>|--stop-remaining-percent <0..99>) [--confirm] [--output json]
     hive usage session --target <dir> --session-id <id> --process-id <positive-u32> [--host codex|claude|antigravity] [--user-root <dir>] --action enable|disable|toggle|enable-reset-guard|disable-reset-guard|enable-zero-quota-guard|disable-zero-quota-guard [--confirm-session-disable] [--confirm-reset-guard-disable] [--confirm-zero-quota-guard-disable] [--output json]
     hive usage capture --host claude|antigravity (--target <dir>|--target-from-stdin) --stdin-json [--user-root <dir>] [--output json]
     hive usage statusline --host claude|antigravity [--user-root <dir>]
     hive usage relay --host claude --source ccd.get_usage --session-id <id> --process-id <positive-u32> --stdin-json [--target <dir>] [--user-root <dir>] [--output json]
     hive usage relay status --session-id <id> --process-id <positive-u32> [--target <dir>] [--user-root <dir>] [--output json]
+    hive usage authorize --kind <slot|retry|advisor|loop-iteration|run-resume|lane|scheduled|subagent|delegation> --task-id <id> --target <dir> --session-id <id> --process-id <positive-u32> [--host codex|claude|antigravity] [--user-root <dir>] [--output json]
+    hive usage authorize consume --permit <sha256:...> --kind <kind> --task-id <id> --target <dir> --session-id <id> --process-id <positive-u32> [--host codex|claude|antigravity] [--user-root <dir>] [--output json]
+    hive usage exception grant --kind structural-unavailable (--preview|--confirm <fingerprint>) --session-id <id> --process-id <positive-u32> [--target <dir>] [--host codex|claude|antigravity] [--user-root <dir>] [--output json]
+    hive usage exception revoke --session-id <id> [--process-id <positive-u32>] [--target <dir>] [--host codex|claude|antigravity] [--user-root <dir>] [--output json]
+    hive usage exception status --session-id <id> --process-id <positive-u32> [--target <dir>] [--host codex|claude|antigravity] [--user-root <dir>] [--output json]
     hive usage summarize-tokens --request <normalized-events.json> [--output json]
 ";
 
@@ -65,6 +81,8 @@ struct EnforceArguments {
     user_root: Option<PathBuf>,
     host: Option<String>,
     run_id: Option<String>,
+    /// Automatic work never reuses a verified monitor stop (OV170-172).
+    automatic: bool,
 }
 
 #[derive(Debug)]
@@ -141,6 +159,8 @@ pub(crate) struct InstalledUsageConfig {
     pub(crate) bytes: Vec<u8>,
     pub(crate) config_locator: String,
     target_class: UsageTargetClass,
+    /// The host's protection mode and `auto` settings (OV170-165).
+    pub(crate) mode_view: auto_mode::ModeView,
 }
 
 pub(crate) use crate::discord::DiscordCategory;
@@ -255,6 +275,10 @@ struct EnforcementTrace {
     policy_digest: String,
     control_digest: String,
     halt_digest: String,
+    /// The mode of the policy that decided, for the `auto` bundle (OV170-165).
+    auto: Option<auto_mode::AutoContext>,
+    /// The measurement `auto` judges; kept even when the result is only a warning.
+    observed: Option<usage::NormalizedSnapshot>,
 }
 
 /// One in-memory observation shared with dispatch qualification; never a stored permission cache.
@@ -267,6 +291,18 @@ pub(crate) struct DispatchPreflight {
 impl DispatchPreflight {
     pub(crate) fn snapshot(&self) -> Option<&usage::NormalizedSnapshot> {
         self.trace.normalized.as_ref()
+    }
+
+    /// The measurement `auto` judged; present even when the result is only a warning.
+    pub(crate) fn observed(&self) -> Option<&usage::NormalizedSnapshot> {
+        self.trace
+            .observed
+            .as_ref()
+            .or(self.trace.normalized.as_ref())
+    }
+
+    pub(crate) fn policy_digest(&self) -> &str {
+        &self.trace.policy_digest
     }
 
     pub(crate) fn binding_digest(&self) -> String {
@@ -341,6 +377,8 @@ pub(crate) fn current_dispatch_binding(
                 policy_digest: effective_policy_digest(&config)?,
                 control_digest: runtime_digest(control.snapshot.bytes()),
                 halt_digest: "absent".to_owned(),
+                auto: None,
+                observed: None,
             },
         ));
     }
@@ -367,6 +405,8 @@ pub(crate) fn current_dispatch_binding(
             policy_digest: effective_policy_digest(&config)?,
             control_digest: runtime_digest(control.snapshot.bytes()),
             halt_digest: runtime_digest(halt.snapshot.bytes()),
+            auto: None,
+            observed: None,
         },
     ))
 }
@@ -375,14 +415,16 @@ fn runtime_digest(bytes: Option<&[u8]>) -> String {
     bytes.map_or_else(|| "absent".to_owned(), sha256_digest)
 }
 
+/// Run `hive usage enforce` for automatic work and keep what the permit needs. Only
+/// [`automatic::authorize_automatic_dispatch`] calls this; it adds the automatic rules.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn dispatch_preflight(
+fn dispatch_preflight(
     target: &Path,
     host: &str,
     session: &str,
     process: u32,
     user_root: Option<&Path>,
-    run_id: &str,
+    run_id: Option<&str>,
     account: Option<&str>,
     mut validate_observation: impl FnMut(&usage::NormalizedSnapshot) -> Result<(), AdapterError>,
 ) -> Result<DispatchPreflight, AdapterError> {
@@ -405,24 +447,11 @@ pub(crate) fn dispatch_preflight(
         account_digest: account.map(str::to_owned),
         user_root: user_root.map(Path::to_path_buf),
         host: Some(host.to_owned()),
-        run_id: Some(run_id.to_owned()),
+        run_id: run_id.map(str::to_owned),
+        automatic: true,
     };
     let mut trace = EnforcementTrace::default();
     let result = enforce_captured(&arguments, &mut trace, &mut validate_observation)?;
-    if result.exit_code == 0
-        && !matches!(
-            result.code,
-            "hive.usage-allowed"
-                | "hive.usage-session-bypassed"
-                | "hive.usage-disabled"
-                | "hive.usage-preflight-disabled"
-                | "hive.usage-observation-warning"
-        )
-    {
-        return Err(AdapterError::Safety(
-            "automatic dispatch requires configured current usage protection".to_owned(),
-        ));
-    }
     Ok(DispatchPreflight {
         result,
         arguments,
@@ -432,7 +461,7 @@ pub(crate) fn dispatch_preflight(
 
 /// Reread mutable policy and session records immediately before an authorization is published.
 #[allow(clippy::too_many_lines)]
-pub(crate) fn verify_dispatch_preflight(preflight: &DispatchPreflight) -> Result<(), AdapterError> {
+fn verify_dispatch_preflight(preflight: &DispatchPreflight) -> Result<(), AdapterError> {
     if preflight.result.exit_code != 0 {
         return Err(AdapterError::Safety(
             "blocked preflight cannot authorize dispatch".to_owned(),
@@ -696,6 +725,8 @@ pub(crate) fn run_usage_control(arguments: &[String]) -> ExitCode {
         || arguments == ["capture", "--help"]
         || arguments == ["summarize-tokens", "--help"]
         || arguments == ["relay", "--help"]
+        || arguments == ["authorize", "--help"]
+        || arguments == ["exception", "--help"]
     {
         print!("{USAGE_CONTROL}");
         return ExitCode::SUCCESS;
@@ -723,6 +754,8 @@ pub(crate) fn run_usage_control(arguments: &[String]) -> ExitCode {
         ),
         Some("summarize-tokens") => ("CheckUsage", token_accounting::run(&arguments[1..])),
         Some("relay") => ("RelayUsage", relay::run(&arguments[1..])),
+        Some("authorize") => ("AuthorizeAutomaticWork", automatic::run(&arguments[1..])),
+        Some("exception") => ("ShowUsageException", exception::run(&arguments[1..])),
         Some("capture") => (
             "CaptureUsage",
             parse_capture(&arguments[1..]).and_then(|parsed| {
@@ -1368,6 +1401,7 @@ fn parse_enforce(arguments: &[String]) -> Result<EnforceArguments, AdapterError>
         user_root: optional(&options, "--user-root").map(PathBuf::from),
         host: parse_optional_host(&options)?,
         run_id: optional(&options, "--run").map(str::to_owned),
+        automatic: false,
     })
 }
 
@@ -1837,7 +1871,7 @@ fn status(arguments: &StatusArguments) -> Result<ActionResult, AdapterError> {
             digest: sha256_digest(bytes),
         });
     }
-    Ok(ActionResult {
+    let mut result = ActionResult {
         schema_version: 1,
         action: "ShowUsageStatus",
         status: if halted || recheck_required {
@@ -1906,7 +1940,38 @@ fn status(arguments: &StatusArguments) -> Result<ActionResult, AdapterError> {
                 .flatten()
                 .map(|failure| failure.to_json()),
         })),
-    })
+    };
+    // OV170-165: `status` answers what automatic work may start from the current measurement.
+    // Reading it changes nothing; the measurement passes the same checks as enforcement (the
+    // sensor's freshness, then the policy's windows and expiry), so a reading enforcement
+    // would reject never opens a slot here.
+    let observation = config
+        .mode_view
+        .is_auto()
+        .then(|| observe_usage(runtime, &config, &binding, None, false, false, false, &[]));
+    let context = auto_mode::AutoContext::of(&config);
+    let accepted = observation.as_ref().and_then(|observation| {
+        if observation.decision == Some("usage-unknown") {
+            if let Some(data) = result.data.as_mut() {
+                data["observation_cause"] = json!(observation.cause);
+                data["missing_windows"] = json!(observation.missing_windows);
+                let (class, basis) =
+                    auto_mode::measurement_basis(observation.cause, &config.primary_host);
+                data["measurement_class"] = json!(class);
+                data["basis"] = json!(basis);
+            }
+            None
+        } else {
+            observation.normalized.as_ref()
+        }
+    });
+    auto_mode::attach(
+        &mut result,
+        &context,
+        accepted,
+        crate::usage_guard_tools::now(),
+    );
+    Ok(result)
 }
 
 fn enforce(arguments: &EnforceArguments) -> Result<ActionResult, AdapterError> {
@@ -1921,8 +1986,26 @@ fn enforce(arguments: &EnforceArguments) -> Result<ActionResult, AdapterError> {
     Ok(result)
 }
 
-#[allow(clippy::too_many_lines)]
+/// Enforce, then report the mode and, in `auto`, what automatic work may start (OV170-165).
 fn enforce_captured(
+    arguments: &EnforceArguments,
+    trace: &mut EnforcementTrace,
+    validate_observation: &mut impl FnMut(&usage::NormalizedSnapshot) -> Result<(), AdapterError>,
+) -> Result<ActionResult, AdapterError> {
+    let mut result = enforce_captured_inner(arguments, trace, validate_observation)?;
+    if let Some(context) = trace.auto.take() {
+        auto_mode::attach(
+            &mut result,
+            &context,
+            trace.observed.as_ref(),
+            crate::usage_guard_tools::now(),
+        );
+    }
+    Ok(result)
+}
+
+#[allow(clippy::too_many_lines)]
+fn enforce_captured_inner(
     arguments: &EnforceArguments,
     trace: &mut EnforcementTrace,
     validate_observation: &mut impl FnMut(&usage::NormalizedSnapshot) -> Result<(), AdapterError>,
@@ -2006,13 +2089,16 @@ fn enforce_captured(
     let mut attempts = 0_u8;
     let mut observation = loop {
         attempts += 1;
+        // OV170-165: `auto` never refuses the request itself for a floor or a used-up limit
+        // (decision 31); it reports them and limits automatic work instead.
+        let auto = config.mode_view.is_auto();
         let observation = observe_usage(
             runtime,
             &config,
             &binding,
             arguments.account_digest.as_deref(),
-            effective_enabled(&loaded, config.guard_enabled),
-            config.preflight_zero_enabled(&loaded),
+            effective_enabled(&loaded, config.guard_enabled) && !auto,
+            config.preflight_zero_enabled(&loaded) && !auto,
             config.preflight_reset_enabled(&loaded),
             if config.preflight_reset_enabled(&loaded) {
                 halt.marker
@@ -2035,6 +2121,13 @@ fn enforce_captured(
             return Ok(disabled::result("CheckUsage", &binding, &refreshed));
         }
         if refreshed_digest == policy_digest {
+            trace.auto = Some(auto_mode::AutoContext::of(&config));
+            // Only a measurement the policy accepted may answer for `auto`; a rejected one
+            // (missing window, expired at the boundary) is no measurement at all.
+            trace.observed = observation
+                .normalized
+                .clone()
+                .filter(|_| observation.decision != Some("usage-unknown"));
             break observation;
         }
         if attempts == 3 {
@@ -2157,7 +2250,7 @@ fn enforce_captured(
             runtime,
             &monitor::current_policy(&config, &binding, &loaded, &target)?,
             &observation.snapshots,
-            arguments.run_id.is_some(),
+            arguments.run_id.is_some() || arguments.automatic,
         );
     if resumed_threshold {
         observation.decision = None;
@@ -2188,6 +2281,7 @@ fn enforce_captured(
                 "threshold_resume_current_conversation".to_owned(),
                 json!(resumed_threshold),
             );
+            insert_model_windows(data, observation.normalized.as_ref());
         }
         if let Some(data) = result
             .data
@@ -2541,16 +2635,7 @@ fn observe_usage(
             usage::SensorError::RelayRequired => Some(relay::RELAY_STEPS.to_owned()),
             _ => Some(missing_measurement_next_action(config, &missing_windows)),
         };
-        let cause = match error {
-            usage::SensorError::Unavailable => "no-measurement",
-            usage::SensorError::Stale => "measurement-stale",
-            usage::SensorError::RelayRequired => "relay-required",
-            usage::SensorError::FallbackRequired(_) => "fallback-required",
-            usage::SensorError::Unsupported
-            | usage::SensorError::Timeout
-            | usage::SensorError::Failed => "sensor-unavailable",
-            _ => "measurement-invalid",
-        };
+        let cause = sensor_cause(&error);
         return TurnObservation {
             decision: Some("usage-unknown"),
             selected_window: "unknown",
@@ -2690,6 +2775,21 @@ fn observe_usage(
         missing_measurement: cause == "window-missing",
         snapshots: core_snapshots,
         normalized: Some(snapshot),
+    }
+}
+
+/// Why a sensor gave no measurement, as reported in `observation_cause`.
+fn sensor_cause(error: &usage::SensorError) -> &'static str {
+    match error {
+        usage::SensorError::NotApplicable => "no-measurement-target",
+        usage::SensorError::Unavailable => "no-measurement",
+        usage::SensorError::Stale => "measurement-stale",
+        usage::SensorError::RelayRequired => "relay-required",
+        usage::SensorError::FallbackRequired(_) => "fallback-required",
+        usage::SensorError::Unsupported
+        | usage::SensorError::Timeout
+        | usage::SensorError::Failed => "sensor-unavailable",
+        _ => "measurement-invalid",
     }
 }
 
@@ -2917,7 +3017,22 @@ fn read_claude_capture_snapshot(
         source_confidence: "local".to_owned(),
         windows,
         recovery: None,
+        model_windows: Vec::new(),
     })
+}
+
+/// Show the reading's per-model limits (OV170-178) when the provider reported any. They are
+/// informational: no decision in this module reads them.
+fn insert_model_windows(
+    data: &mut serde_json::Map<String, serde_json::Value>,
+    snapshot: Option<&usage::NormalizedSnapshot>,
+) {
+    if let Some(models) = snapshot
+        .map(|snapshot| &snapshot.model_windows)
+        .filter(|models| !models.is_empty())
+    {
+        data.insert("model_windows".to_owned(), json!(models));
+    }
 }
 
 fn allowed_result(
@@ -3050,6 +3165,11 @@ pub(crate) fn effective_policy_digest(
     }
     if let Some(guarded) = &config.guarded_windows {
         value["guarded_windows"] = guarded_windows_json(guarded);
+    }
+    // OV170-165: a chosen mode is part of the policy. A setup still waiting for the question
+    // keeps the digest it had before the update.
+    if let Some(mode) = config.mode_view.digest_value() {
+        value["usage_mode"] = mode;
     }
     let bytes = serde_json_canonicalizer::to_vec(&value).map_err(|error| {
         AdapterError::Internal(format!("cannot encode effective usage policy: {error}"))
@@ -3542,6 +3662,7 @@ pub(crate) fn read_effective_config(
             bytes: Vec::new(),
             config_locator: "usage-guard:not-configured".to_owned(),
             target_class: UsageTargetClass::NonHive,
+            mode_view: auto_mode::ModeView::legacy(),
         });
     }
     if let (Some(config), Some(host)) = (installed.as_ref(), requested_host) {
@@ -3624,6 +3745,7 @@ pub(crate) fn read_effective_config(
         bytes: global_bytes.clone(),
         config_locator: USER_CONFIG_PATH.to_owned(),
         target_class: UsageTargetClass::Source,
+        mode_view: auto_mode::ModeView::legacy(),
     });
     // The requested selected host, which may differ from the project's primary host.
     effective.primary_host = guarded_host;
@@ -3635,6 +3757,12 @@ pub(crate) fn read_effective_config(
                 .copied()
         })
         .flatten();
+    // In `auto` a project threshold raises the weekly floor only when the project raised it:
+    // an explicit override, or a project threshold above the global one (OV170-165).
+    let project_raise = configured_project_threshold.or_else(|| {
+        (installed_project && effective.threshold > guard.stop_remaining_percent)
+            .then_some(effective.threshold)
+    });
     let project_threshold =
         installed_project.then_some(configured_project_threshold.unwrap_or(effective.threshold));
     let thresholds = effective_thresholds(
@@ -3644,6 +3772,8 @@ pub(crate) fn read_effective_config(
         configured_project_threshold,
     )?;
     effective.threshold = thresholds.strictest();
+    effective.mode_view =
+        auto_mode::ModeView::from_preferences(guard, &effective.primary_host, project_raise);
     effective.global_threshold = Some(guard.stop_remaining_percent);
     effective.project_threshold = project_threshold;
     effective.guarded_windows = thresholds.windows;
@@ -3950,6 +4080,7 @@ fn parse_installed_config(bytes: Vec<u8>) -> Result<InstalledUsageConfig, Adapte
         bytes,
         config_locator: CONFIG_PATH.to_owned(),
         target_class: UsageTargetClass::Project,
+        mode_view: auto_mode::ModeView::legacy(),
     })
 }
 
@@ -4223,7 +4354,9 @@ fn load_halt(target: &PinnedTarget, binding: &SessionBinding) -> Result<LoadedHa
         )
         || !matches!(
             marker.selected_window.as_str(),
-            "session" | "weekly" | "multiple" | "unknown"
+            // `provider`: a capture whose only window is a provider pool, such as a Claude
+            // gateway spend limit; enforcement writes that label, so it must read back.
+            "session" | "weekly" | "provider" | "multiple" | "unknown"
         )
         || !(0..=99).contains(&marker.threshold_remaining_percent)
         || marker
@@ -4488,7 +4621,7 @@ mod tests {
             session,
             1,
             None,
-            "absent-run",
+            Some("absent-run"),
             None,
             |_| Ok(()),
         );
@@ -4572,7 +4705,7 @@ mod tests {
         assert_eq!(calls.get(), 0);
     }
 
-    pub(super) fn installed_config(host: &str, enabled: bool, fallback_enabled: bool) -> Vec<u8> {
+    pub(crate) fn installed_config(host: &str, enabled: bool, fallback_enabled: bool) -> Vec<u8> {
         let version = env!("CARGO_PKG_VERSION");
         format!(
             "schema_version = 1\nharness_version = \"{version}\"\nsource_release_version = \"{version}\"\ninterface_language = \"en\"\nprimary_host = \"{host}\"\nusage_guard_enabled = {enabled}\ncodexbar_fallback_enabled = {fallback_enabled}\nusage_stop_remaining_percent = 20\n"
@@ -4655,6 +4788,7 @@ mod tests {
             user_root: Some(user.path().into()),
             host: Some("claude".into()),
             run_id: None,
+            automatic: false,
         };
         let reset = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -4884,6 +5018,7 @@ mod tests {
             user_root: Some(user.path().into()),
             host: Some("claude".into()),
             run_id: None,
+            automatic: false,
         };
         write_windows(project.path(), &bound, Some(20.0), Some(50.0));
         let before = enforce(&args).unwrap();
@@ -4977,6 +5112,7 @@ mod tests {
             user_root: Some(user.path().into()),
             host: Some("claude".into()),
             run_id: None,
+            automatic: false,
         };
         let check = |windows: Option<Value>, session: Option<f64>, weekly: Option<f64>| {
             set_host_windows(user.path(), windows);
@@ -5095,6 +5231,7 @@ mod tests {
             user_root: None,
             host: Some("claude".into()),
             run_id: None,
+            automatic: false,
         };
         let unknown = enforce(&args).unwrap();
         assert_eq!(unknown.code, "hive.usage-observation-warning");
@@ -5159,7 +5296,7 @@ mod tests {
             WarnOnMissing,
             NonHive,
         }
-        // (setup, enforce code, exit code, dispatch_preflight accepts, verify passes)
+        // (setup, enforce code, exit code, the automatic check permits, verify passes)
         let table = [
             (Setup::Measured(75.0), "hive.usage-allowed", 0, true, true),
             // OV160-013 U1: a missing measurement warns and dispatch may continue.
@@ -5268,18 +5405,28 @@ mod tests {
             if matches!(setup, Setup::SessionDisabledZeroOff) {
                 control_session(&session(SessionAction::DisableZeroQuotaGuard, true)).unwrap();
             }
-            let preflight = super::dispatch_preflight(
-                project.path(),
-                "claude",
-                "dispatch-contract",
-                9,
-                Some(user.path()),
-                "no-run",
-                None,
+            // OV170-172: the automatic check for `hive run resume`, a path older than the modes.
+            let answer = super::authorize_automatic_dispatch(
+                &super::AutomaticRequest {
+                    target: project.path(),
+                    host: "claude",
+                    session_id: "dispatch-contract",
+                    process_id: 9,
+                    user_root: Some(user.path()),
+                    kind: super::AutomaticKind::RunResume,
+                    task_id: "no-run:exec",
+                    run_id: Some("no-run"),
+                    account: None,
+                },
                 |_| Ok(()),
             );
-            assert_eq!(preflight.is_ok(), accepted, "{code}: {:?}", preflight.err());
-            let Ok(preflight) = preflight else {
+            let permitted = answer.as_ref().is_ok_and(|answer| answer.permit.is_some());
+            assert_eq!(permitted, accepted, "{code}: {:?}", answer.as_ref().err());
+            let Some(preflight) = answer
+                .ok()
+                .filter(|answer| answer.permit.is_some())
+                .map(|answer| answer.preflight)
+            else {
                 let direct = enforce(&EnforceArguments {
                     target: project.path().into(),
                     binding: parsed.clone(),
@@ -5287,6 +5434,7 @@ mod tests {
                     user_root: Some(user.path().to_owned()),
                     host: Some("claude".into()),
                     run_id: None,
+                    automatic: false,
                 })
                 .unwrap();
                 assert_eq!((direct.code, direct.exit_code), (code, exit));
@@ -5363,6 +5511,7 @@ mod tests {
                 host: Some("claude".to_owned()),
                 account_digest: None,
                 run_id: None,
+                automatic: false,
             };
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -5419,7 +5568,7 @@ mod tests {
                         "independent-flags",
                         7,
                         Some(user.path()),
-                        "no-run",
+                        Some("no-run"),
                         None,
                         |_| Ok(()),
                     )
@@ -5459,6 +5608,7 @@ mod tests {
             host: Some("claude".to_owned()),
             account_digest: None,
             run_id: None,
+            automatic: false,
         };
         let reset = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -5501,7 +5651,7 @@ mod tests {
             "warning-session",
             7,
             Some(user.path()),
-            "no-run",
+            Some("no-run"),
             None,
             |_| panic!("a missing observation was passed as valid"),
         )
@@ -5537,6 +5687,7 @@ mod tests {
                 host: Some("claude".to_owned()),
                 account_digest: None,
                 run_id: None,
+                automatic: false,
             })
             .unwrap();
             assert_eq!(result.code, "hive.usage-observation-warning");
@@ -5565,6 +5716,7 @@ mod tests {
             host: Some("claude".to_owned()),
             account_digest: None,
             run_id: None,
+            automatic: false,
         })
         .unwrap();
         // OV160-013 U1: the strict choice no longer blocks an absent measurement.
@@ -5598,6 +5750,7 @@ mod tests {
             host: Some("claude".to_owned()),
             account_digest: None,
             run_id: None,
+            automatic: false,
         };
         let bound = bind_session(&args.binding, "claude");
         let now = SystemTime::now()
@@ -5655,6 +5808,7 @@ mod tests {
             host: Some("claude".to_owned()),
             account_digest: None,
             run_id: None,
+            automatic: false,
         };
         let hidden = enforce(&args).unwrap();
         assert_eq!(hidden.exit_code, 0);
@@ -5705,6 +5859,7 @@ mod tests {
                 user_root: Some(user.path().to_owned()),
                 host: Some(host.to_owned()),
                 run_id: None,
+                automatic: false,
             };
             let enforced = enforce(&args).unwrap();
             assert_eq!(enforced.code, "hive.usage-disabled");
@@ -5750,7 +5905,7 @@ mod tests {
             "disabled-session",
             7,
             Some(user.path()),
-            "not-created",
+            Some("not-created"),
             None,
             |_| panic!("disabled guard requested an observation"),
         )
@@ -5961,6 +6116,7 @@ mod tests {
                 user_root: None,
                 host: None,
                 run_id: None,
+                automatic: false,
             })
             .expect("installed disable still checks exhaustion");
 
@@ -6012,6 +6168,7 @@ mod tests {
             user_root: None,
             host: Some("claude".to_owned()),
             run_id: None,
+            automatic: false,
         };
         let capture_path = project
             .path()
@@ -6088,7 +6245,7 @@ mod tests {
             "zero-quota-test",
             7,
             None,
-            "absent-run",
+            Some("absent-run"),
             None,
             |_| Ok(()),
         )
@@ -6207,6 +6364,7 @@ mod tests {
             user_root: None,
             host: Some("claude".to_owned()),
             run_id: None,
+            automatic: false,
         };
         let blocked = enforce(&arguments).expect("initial enforcement");
         assert_eq!(blocked.code, "hive.usage-limited");
@@ -6417,6 +6575,7 @@ usage_guard:
                 user_root: Some(user.path().to_owned()),
                 host: Some("codex".to_owned()),
                 run_id: None,
+                automatic: false,
             })
             .expect("inactive enforce");
             assert_eq!(checked.code, "hive.usage-not-configured");
@@ -6577,6 +6736,7 @@ usage_guard:
             user_root: Some(user.into()),
             host: Some("claude".into()),
             run_id: None,
+            automatic: false,
         }
     }
 
@@ -7285,5 +7445,55 @@ mod tool_guard_capture_tests {
             panic!("an unselected Claude host must be refused");
         };
         assert_eq!(capture_failure::reason_code(&refused), "host-not-enabled");
+    }
+
+    // Plan test 76: the enforce answer shows per-model limits only when the reading has some.
+    #[test]
+    fn seventy_six_enforce_answer_shows_model_limits_only_when_reported() {
+        let window = usage::NormalizedWindow {
+            name: "weekly",
+            quota_pool: None,
+            window_minutes: Some(10_080),
+            remaining_percent: 24.5,
+            resets_at: 9_500,
+            recovery_signal: None,
+        };
+        let mut snapshot = usage::NormalizedSnapshot {
+            sensor_id: "codex-app-server".to_owned(),
+            sensor_version: "0.178.0".to_owned(),
+            provider: "codex".to_owned(),
+            account_digest: "digest".to_owned(),
+            measured_at: 1_000,
+            expires_at: 1_060,
+            source_confidence: "local".to_owned(),
+            windows: vec![window.clone()],
+            recovery: None,
+            model_windows: Vec::new(),
+        };
+        let mut data = serde_json::Map::new();
+        super::insert_model_windows(&mut data, None);
+        super::insert_model_windows(&mut data, Some(&snapshot));
+        assert!(data.is_empty());
+        snapshot.model_windows.push(usage::ModelWindow {
+            limit_id: "codex_bengalfox".to_owned(),
+            limit_name: Some("GPT-5.3-Codex-Spark".to_owned()),
+            model: Some("gpt-5.3-codex-spark".to_owned()),
+            windows: vec![window],
+            rate_limit_reached_type: None,
+            spend_control_reached: false,
+            unreadable: None,
+        });
+        super::insert_model_windows(&mut data, Some(&snapshot));
+        assert_eq!(
+            data["model_windows"],
+            json!([{
+                "limit_id": "codex_bengalfox",
+                "limit_name": "GPT-5.3-Codex-Spark",
+                "model": "gpt-5.3-codex-spark",
+                "windows": [{"name": "weekly", "quota_pool": null, "window_minutes": 10_080,
+                    "remaining_percent": 24.5, "resets_at": 9_500}],
+                "rate_limit_reached_type": null,
+            }])
+        );
     }
 }

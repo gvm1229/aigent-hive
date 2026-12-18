@@ -85,7 +85,7 @@ where
         .map(|token| token.trim().to_owned())
         .filter(|token| !token.is_empty())
         .ok_or(BotError::MissingToken)?;
-    if !hive_core::overnight_decision::plausible_bot_token(&token) {
+    if !hive_core::loop_decision::plausible_bot_token(&token) {
         return Err(BotError::InvalidToken);
     }
     let authorization = format!("Bot {token}");
@@ -153,7 +153,7 @@ where
 fn snowflake(value: &Value) -> Option<&str> {
     value
         .as_str()
-        .filter(|id| hive_core::overnight_decision::valid_snowflake(id))
+        .filter(|id| hive_core::loop_decision::valid_snowflake(id))
 }
 
 /// A name safe for one terminal line: no control characters, bounded length.

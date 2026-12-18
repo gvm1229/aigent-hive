@@ -281,6 +281,8 @@ pub(super) fn question_title(id: &str, korean: bool) -> &'static str {
         "user-backup-mode" => ("백업 폴더", "Backup folder"),
         "user-backup-location" => ("백업 폴더 경로", "Backup folder path"),
         "user-providers" => ("다른 AI 제공자", "Other AI providers"),
+        "usage-mode" => ("사용량 보호 방식", "Usage protection mode"),
+        "usage-auto-settings" => ("자동 조절 세부 값", "Auto pacing details"),
         "user-skills" | "project-skills" => ("기능 묶음", "Feature bundle"),
         "user-contexts" => ("배경과 관심사", "Background"),
         "user-context-description" => ("추가 배경", "More background"),

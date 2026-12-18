@@ -104,7 +104,18 @@ pub(super) fn complete(
     data["settings_schema"] = json!(saved.schema_version);
     data["interface_language"] = json!(saved.interface_language);
     data["selected_hosts"] = json!(saved.selected_hosts);
-    data["stored_usage_policy"] = json!(saved.usage_guard);
+    // OV170-165: only the protection policy itself. Notification channels and an empty
+    // project override table stay behind `settings_command`, so the machine result keeps
+    // real room under its 8 KiB budget for the update notes that follow.
+    let mut stored = json!(saved.usage_guard);
+    if let Some(stored) = stored.as_object_mut() {
+        stored.retain(|key, value| match key.as_str() {
+            "discord" | "popup_enabled" | "codexbar_fallback_enabled" => false,
+            "project_overrides" => !value.as_object().is_some_and(serde_json::Map::is_empty),
+            _ => true,
+        });
+    }
+    data["stored_usage_policy"] = stored;
     data["model_calls"] = json!(0);
     data["steps"] = json!({"settings":"verified","harness":"verified",
         "monitor":if monitor["controller_state"] == "unverified"
@@ -128,6 +139,11 @@ pub(super) fn complete(
         data["migration_guide"] = pointer;
     }
     let path = root.to_string_lossy();
+    // A Windows `\\?\C:\...` root is shown as the plain path a person would type.
+    let path = match path.strip_prefix(r"\\?\") {
+        Some(plain) if !plain.starts_with("UNC\\") => plain,
+        _ => &path,
+    };
     let quoted = if cfg!(windows) {
         path.replace('\'', "''")
     } else {

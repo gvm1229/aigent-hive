@@ -1,7 +1,7 @@
 //! One Hive-owned ledger of what Hive changed in host settings files (OV170-043).
 //!
 //! The Claude status-line connection and the browser deny entries both edit
-//! `<user-root>/.claude/settings.json`. Each owner keeps its revert record in this one ledger,
+//! `<home>/.claude/settings.json`. Each owner keeps its revert record in this one ledger,
 //! `.hive/state/host-settings.json`, under its own name. A record holds digests and the exact
 //! values Hive added, never a copy of the settings file. Records written by 0.17.0 test packages
 //! in their own files are still read, and move into the ledger on the next write.

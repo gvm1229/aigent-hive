@@ -285,7 +285,7 @@ pub(super) fn run_retrieve(arguments: &[String]) -> Result<KnowledgeResult, Wiki
         outcome.next_action = Some("Historical knowledge is available, but original sources are unavailable locally. Do not treat these items as current source evidence; restore the sources or explicitly rescan and review before current-code use.".to_owned());
     } else if stale > 0 {
         outcome.next_action = Some(format!(
-            "{stale} result(s) were left out because their source changed after indexing; run `hive index rebuild --user-root <user-root>` to search them again."
+            "{stale} result(s) were left out because their source changed after indexing; run `hive index rebuild --user-root <home>` to search them again."
         ));
     }
     Ok(outcome)

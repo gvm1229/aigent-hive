@@ -1,7 +1,7 @@
 //! Verified copies outside `.hive` (OV160-023).
 //!
 //! `.hive/backups` sits inside the trees that reinstall and uninstall of 0.15.3 and earlier
-//! delete, so recovery copies live in `<user-root>/hive-backups`, or in the folder the user
+//! delete, so recovery copies live in `<home>/hive-backups`, or in the folder the user
 //! chose ([`location`], OV170-109), and Hive never prunes them.
 use super::{
     capability_metadata, file_permissions, installed_unix_mode, io_internal, json_line,

@@ -2,8 +2,8 @@
 //!
 //! The guidance block asks agents to use the chosen browser; this optional layer makes Claude Code
 //! refuse the other browser's tools. It adds entries only to `permissions.deny` of
-//! `<user-root>/.claude/settings.json`, only after the user approves the exact digest that a
-//! preview showed, and only after a verified copy in `<user-root>/hive-backups`. Every other
+//! `<home>/.claude/settings.json`, only after the user approves the exact digest that a
+//! preview showed, and only after a verified copy in `<home>/hive-backups`. Every other
 //! settings byte stays unchanged, and `revert` removes only the entries Hive added, from a
 //! Hive-owned record.
 use super::claude_statusline::{skip_space, skip_value, top_level_members, Members};

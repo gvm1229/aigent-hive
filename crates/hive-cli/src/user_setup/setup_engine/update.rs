@@ -244,6 +244,83 @@ fn ask_backup_once<R: BufRead, W: Write>(
     }
 }
 
+/// OV170-165: while the mode question waits, the update says so once; the stored floors keep
+/// working as before.
+fn note_usage_mode_question(
+    saved: &UserSetupConfig,
+    language: InterfaceLanguage,
+    result: &mut ActionResult,
+) {
+    if saved.usage_guard.mode.is_some() {
+        return;
+    }
+    result.data.get_or_insert_with(|| json!({}))["usage_mode_question_pending"] = json!(true);
+    if !result.message.ends_with('.') {
+        result.message.push('.');
+    }
+    result.message.push_str(match language {
+        InterfaceLanguage::Ko => {
+            " 사용량 보호 방식 선택 필요: `hive setup --scope user --section usage`"
+        }
+        InterfaceLanguage::En => {
+            " Choose a usage protection mode: `hive setup --scope user --section usage`"
+        }
+    });
+}
+
+/// OV170-165, decision 29: a setup made before the two usage protection modes keeps its
+/// stored floors as `hard-cap` until the person chooses. A terminal update asks once; any other
+/// update only marks the question as pending, so nothing changes without an answer.
+fn with_usage_mode<R: BufRead, W: Write>(
+    saved: &UserSetupConfig,
+    mode: InteractionMode,
+    legacy_parent: Option<&LegacyCompletion<'_>>,
+    terminal: &mut Terminal<R, W>,
+) -> Result<Option<UserSetupConfig>, SetupError> {
+    if saved.usage_guard.mode.is_some() {
+        return Ok(None);
+    }
+    let mut config = saved.clone();
+    if mode == InteractionMode::Terminal && legacy_parent.is_none() {
+        if let Some(answer) = ask_usage_mode_once(saved, terminal)? {
+            config.usage_guard.mode = Some(answer);
+            config.usage_guard.mode_question_pending = false;
+            return Ok(Some(config));
+        }
+    }
+    if saved.usage_guard.mode_question_pending {
+        return Ok(None);
+    }
+    config.usage_guard.mode_question_pending = true;
+    Ok(Some(config))
+}
+
+/// Ask the mode question once, with the current setting. `None` when the person stops: the
+/// stored floors stay and the question waits for the next setup.
+fn ask_usage_mode_once<R: BufRead, W: Write>(
+    saved: &UserSetupConfig,
+    terminal: &mut Terminal<R, W>,
+) -> Result<Option<hive_core::usage_guard::auto::GuardMode>, SetupError> {
+    use hive_core::setup::AnswerInput;
+    let catalog = super::catalog()?;
+    let question = catalog
+        .questions
+        .iter()
+        .find(|question| question.id == "usage-mode")
+        .ok_or_else(|| SetupError::Internal("missing setup question usage-mode".to_owned()))?;
+    let floor = saved.usage_guard.stop_remaining_percent;
+    terminal.say(
+        &format!("이번 버전부터 사용량 보호 방식을 고를 수 있습니다. 지금 설정은 고정 하한(남은 {floor}% 아래에서 정지)이며 고르기 전까지 그대로입니다. 자동 조절을 고르면 자동으로 도는 작업의 수와 크기를 사용량에 맞추고 주간 한도의 마지막 5%는 자동 작업에 쓰지 않으며, 직접 시키는 일은 그대로 진행합니다. 고정 하한을 고르면 지금과 같습니다. 이 질문은 한 번만 묻습니다."),
+        &format!("From this version you can choose how usage is protected. Your current setting is a hard cap (stop below {floor}% left), and it stays until you choose. Auto pacing sets how many automatic tasks run and how large they are from your usage, keeps the last 5% of the weekly limit away from automatic work, and lets work you ask for continue. Hard cap keeps today's behavior. This is asked only once."),
+    )?;
+    let AnswerInput::Answered { value, .. } = terminal.ask(question, None)? else {
+        return Ok(None);
+    };
+    Ok(value
+        .as_str()
+        .and_then(hive_core::usage_guard::auto::GuardMode::parse))
+}
+
 pub(super) fn complete<R: BufRead, W: Write>(
     root: &Path,
     mode: InteractionMode,
@@ -395,15 +472,11 @@ fn complete_bound<R: BufRead, W: Write>(
         Route::ApplySaved => {
             let saved = config.as_ref().expect("saved configuration");
             let answered = with_backup_answer(&root, saved, mode, legacy_parent, terminal)?;
-            apply_saved(
-                &root,
-                cap,
-                &store,
-                &snapshot,
-                answered.as_ref().unwrap_or(saved),
-                existing.as_deref(),
-                legacy_parent,
-            )
+            let base = answered.as_ref().unwrap_or(saved);
+            let moded = with_usage_mode(base, mode, legacy_parent, terminal)?;
+            let chosen = moded.as_ref().unwrap_or(base);
+            let prior = existing.as_deref();
+            apply_saved(&root, cap, &store, &snapshot, chosen, prior, legacy_parent)
         }
     };
     finish_result(
@@ -700,6 +773,7 @@ fn finish_result<R: BufRead, W: Write>(
             InterfaceLanguage::Ko => if pending.is_empty() {"사용자 설정과 지침 갱신·검증 완료"} else {"사용자 지침 갱신·검증 완료. 기존 보호 선택을 보존했으며 선택 질문은 보류했습니다."},
             InterfaceLanguage::En => if pending.is_empty() {"User settings and guidance updated and verified"} else {"User guidance updated and verified. Existing protection was preserved; optional questions remain."},
         }.into();
+        note_usage_mode_question(&saved, terminal.language, &mut result);
         if saved.backup.mode.is_none() {
             // OV170-189: no terminal answered the one-time backup question; it waits. Only a
             // flag, so the machine result stays within its 8 KiB budget.
@@ -710,9 +784,9 @@ fn finish_result<R: BufRead, W: Write>(
     Ok(with_fresh_start_notice(result, fresh, terminal.language))
 }
 
-/// OV170-072 and OV170-112: rename the user roster's old `[gods]` table to `[sub_functions]`
-/// and old provider key `overnight` to `autonomous_loop`, and list them in
-/// `data.renamed_settings`. A roster that cannot be renamed safely stays readable as it is.
+/// OV170-072: rename the user roster's old `[gods]` table to `[sub_functions]`, and list it in
+/// `data.renamed_settings`. A roster that cannot be renamed safely is left as it is, reported
+/// for a rename by hand.
 fn rename_sub_function_settings(
     root: &Path,
     language: InterfaceLanguage,
@@ -753,11 +827,11 @@ fn rename_sub_function_settings(
         }
         (InterfaceLanguage::Ko, false) => {
             format!(
-                " ~/.hive/roster.toml은 옛 이름을 그대로 둡니다(그대로 읽힘, {pairs}): {reason}"
+                " ~/.hive/roster.toml은 옛 이름을 그대로 둡니다({pairs}). 직접 바꿔 주세요: {reason}"
             )
         }
         (InterfaceLanguage::En, false) => format!(
-            " ~/.hive/roster.toml keeps its old names, which still read ({pairs}): {reason}"
+            " ~/.hive/roster.toml keeps its old names ({pairs}); rename them by hand: {reason}"
         ),
     };
     result.message.push_str(&sentence);
@@ -955,6 +1029,102 @@ mod tests {
         );
         let saved = std::fs::read_to_string(&path).unwrap();
         assert!(!saved.contains("backup:"), "{saved}");
+    }
+
+    fn mode_update(
+        saved: &UserSetupConfig,
+        mode: InteractionMode,
+        input: &str,
+    ) -> (Option<UserSetupConfig>, String, u64) {
+        let mut terminal = Terminal {
+            reader: Cursor::new(input.as_bytes().to_vec()),
+            writer: Vec::new(),
+            language: InterfaceLanguage::En,
+        };
+        let updated = with_usage_mode(saved, mode, None, &mut terminal).unwrap();
+        (
+            updated,
+            String::from_utf8(terminal.writer).unwrap(),
+            terminal.reader.position(),
+        )
+    }
+
+    /// OV170-165 plan tests 33 and 34 (decision 29): a setup made before the two modes keeps
+    /// hard-cap. A terminal update asks once and saves the answer; a machine update, or a
+    /// terminal update the person stops, only marks the question pending. An answered setup
+    /// is never asked.
+    #[test]
+    fn an_update_asks_the_usage_mode_once_or_marks_it_pending() {
+        use hive_core::usage_guard::auto::GuardMode;
+        let old = existing();
+        assert_eq!(old.usage_guard.mode, None);
+        let (marked, screen, read) = mode_update(&old, InteractionMode::NonInteractive, "1\n");
+        let marked = marked.unwrap();
+        assert_eq!((screen.as_str(), read), ("", 0));
+        assert_eq!(marked.usage_guard.mode, None);
+        assert!(marked.usage_guard.mode_question_pending);
+        assert_eq!(
+            marked.usage_guard.effective_mode("codex"),
+            (GuardMode::HardCap, user_setup::ModeSource::PendingQuestion)
+        );
+        // Marking twice changes nothing.
+        assert!(mode_update(&marked, InteractionMode::NonInteractive, "")
+            .0
+            .is_none());
+
+        let (answered, screen, _) = mode_update(&old, InteractionMode::Terminal, "1\n");
+        let answered = answered.unwrap();
+        assert_eq!(answered.usage_guard.mode, Some(GuardMode::Auto));
+        assert!(!answered.usage_guard.mode_question_pending);
+        assert!(screen.contains("This is asked only once"), "{screen}");
+        assert!(screen.contains("stop below 5% left"), "{screen}");
+        let (hard, _, _) = mode_update(&marked, InteractionMode::Terminal, "2\n");
+        assert_eq!(hard.unwrap().usage_guard.mode, Some(GuardMode::HardCap));
+        let (stopped, _, _) = mode_update(&old, InteractionMode::Terminal, "");
+        let stopped = stopped.unwrap();
+        assert_eq!(stopped.usage_guard.mode, None);
+        assert!(stopped.usage_guard.mode_question_pending);
+        let (again, screen, read) = mode_update(&answered, InteractionMode::Terminal, "2\n");
+        assert!(again.is_none());
+        assert_eq!((screen.as_str(), read), ("", 0));
+    }
+
+    /// OV170-165 plan test 33: the update result says once that the mode question waits,
+    /// and says nothing once a mode is saved.
+    #[test]
+    fn the_update_result_names_a_pending_usage_mode_question() {
+        let old = existing();
+        let fresh = || ActionResult {
+            schema_version: 1,
+            action: "update",
+            status: "ok",
+            exit_code: 0,
+            code: "hive.user-update-complete",
+            message: "done.".into(),
+            changed_paths: Vec::new(),
+            evidence: Vec::new(),
+            next_action: None,
+            data: None,
+        };
+        let mut result = fresh();
+        note_usage_mode_question(&old, InterfaceLanguage::En, &mut result);
+        assert_eq!(
+            result.data.as_ref().unwrap()["usage_mode_question_pending"],
+            true
+        );
+        assert_eq!(
+            result.message,
+            "done. Choose a usage protection mode: `hive setup --scope user --section usage`"
+        );
+        let mut unpunctuated = fresh();
+        unpunctuated.message = "updated".into();
+        note_usage_mode_question(&old, InterfaceLanguage::En, &mut unpunctuated);
+        assert!(unpunctuated.message.starts_with("updated. Choose"));
+        let mut chosen = old.clone();
+        chosen.usage_guard.mode = Some(hive_core::usage_guard::auto::GuardMode::Auto);
+        let mut quiet = fresh();
+        note_usage_mode_question(&chosen, InterfaceLanguage::En, &mut quiet);
+        assert_eq!((quiet.data, quiet.message.as_str()), (None, "done."));
     }
 
     #[test]

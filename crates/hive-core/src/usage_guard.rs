@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+pub mod auto;
 pub mod relay;
 
 /// Remaining percentage at or below which automatic work must stop.

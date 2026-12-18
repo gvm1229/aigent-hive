@@ -74,6 +74,8 @@ pub(in crate::user_setup) fn default_answers(language: Option<InterfaceLanguage>
     guard["discord"] =
         serde_json::to_value(super::DiscordGuardPreferences::default()).expect("typed notices");
     guard["project_overrides"] = json!({});
+    // OV170-165: a new install recommends and selects `auto`.
+    guard["mode"] = json!(hive_core::usage_guard::auto::DEFAULT_MODE.as_str());
     let wiki_language = if language == Some(InterfaceLanguage::Ko) {
         "ko"
     } else {

@@ -259,6 +259,16 @@ pub struct ToolUsageLimits {
     /// Codex only: stop Codex Desktop work over `codex-ipc`. Off by default.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub desktop_stop: bool,
+    /// This tool's own protection mode (OV170-165); `None` follows `usage_guard.mode`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<crate::usage_guard::auto::GuardMode>,
+    /// This tool's own `auto` settings over `usage_guard.auto`, such as its weekly floor.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::usage_guard::auto::AutoOverrides::is_absent",
+        deserialize_with = "crate::usage_guard::auto::AutoOverrides::read_layer"
+    )]
+    pub auto: Option<crate::usage_guard::auto::AutoOverrides>,
 }
 
 impl ToolUsageLimits {
@@ -275,6 +285,9 @@ impl ToolUsageLimits {
         }
         if self.desktop_stop && tool != "codex" {
             return Err("desktop_stop is available only for codex".into());
+        }
+        if let Some(auto) = &self.auto {
+            auto.validate()?;
         }
         Ok(())
     }

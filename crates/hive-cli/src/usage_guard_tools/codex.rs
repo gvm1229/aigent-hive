@@ -5,7 +5,7 @@
 //! recorded as [`HiveTurn`]s; it never touches turns another client started. Codex Desktop work
 //! is a separate, opt-in path over `codex-ipc` owned by the usage monitor.
 use super::reading::{self, ToolReading};
-use super::{effective_limits, evaluate, load_config, stop_enabled, Verdict};
+use super::{effective_limits, evaluate, floor_stop_enabled, load_config, Verdict};
 use crate::user_setup::SelectedHost;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -81,7 +81,7 @@ pub(crate) fn guard_hive_turns(
     };
     if !matches!(verdict, Verdict::Below(_))
         || !config.selected_hosts.contains(&SelectedHost::Codex)
-        || !stop_enabled(&config.usage_guard)
+        || !floor_stop_enabled(&config.usage_guard, SelectedHost::Codex)
     {
         return outcome;
     }

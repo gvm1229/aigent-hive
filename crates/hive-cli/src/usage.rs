@@ -83,6 +83,9 @@ pub(crate) enum SensorError {
     TermsRestricted,
     /// The session's only measurement is an agent relay older than 120 seconds (OV170-175).
     RelayRequired,
+    /// The account has no subscription limit to measure: a relay's `not_applicable` answer,
+    /// a Codex API-key login or a Codex spend limit without a cap (OV170-165 `basis`).
+    NotApplicable,
     FallbackRequired(UsageHost),
 }
 
@@ -112,6 +115,7 @@ impl Display for SensorError {
             Self::ExecutableChanged => "usage sensor executable changed during qualification",
             Self::TermsRestricted => hive_core::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL,
             Self::RelayRequired => "the relayed usage measurement is older than 120 seconds",
+            Self::NotApplicable => "the account has no subscription usage limit to measure",
             Self::FallbackRequired(host) => {
                 return write!(
                     formatter,
@@ -599,6 +603,31 @@ pub(crate) struct NormalizedSnapshot {
     /// Official recovery signals the sensor read; `None` means recovery is inferred.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) recovery: Option<RecoveryReport>,
+    /// Per-model limits the provider reports beside the account limit (OV170-178). Recorded
+    /// only: they never enter `windows`, the guard decision or the evidence digest.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) model_windows: Vec<ModelWindow>,
+}
+
+/// One per-model limit (Codex `rateLimitsByLimitId` bucket other than `codex`, OV170-178).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub(crate) struct ModelWindow {
+    /// The provider's bucket key, verbatim (for example a model alias).
+    pub(crate) limit_id: String,
+    /// Codex `limitName`, verbatim.
+    pub(crate) limit_name: Option<String>,
+    /// Codex `normalModelSlug`: the model this limit applies to.
+    pub(crate) model: Option<String>,
+    /// The bucket's windows, normalized like the account windows. Empty when `unreadable`.
+    pub(crate) windows: Vec<NormalizedWindow>,
+    /// Codex `rateLimitReachedType` of this bucket; its windows are then reported at 0%.
+    pub(crate) rate_limit_reached_type: Option<String>,
+    /// Codex `spendControlReached` of this bucket; `true` reports its windows at 0%.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) spend_control_reached: bool,
+    /// Why the bucket could not be read. An unreadable limit is unknown, never plenty.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) unreadable: Option<&'static str>,
 }
 
 /// What a sensor read from the provider's official recovery signals (OV170-170).
@@ -1439,6 +1468,7 @@ fn normalize_output_for_account(
         source_confidence: "local".to_owned(),
         windows,
         recovery: None,
+        model_windows: Vec::new(),
     })
 }
 
@@ -1861,6 +1891,7 @@ mod tests {
                 recovery_signal: None,
             }],
             recovery: None,
+            model_windows: Vec::new(),
         }
     }
 

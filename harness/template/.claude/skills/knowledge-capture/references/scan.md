@@ -32,7 +32,7 @@ reviewed collection and automatically promotes only reviewed safe-general knowle
 4. Apply the unchanged, agent-reviewed inventory:
 
    ```text
-   hive knowledge scan --target <directory> --apply <review.json> --user-root <user-root> [--include-untracked] [--prior-inventory <inventory.json>] --output json
+   hive knowledge scan --target <directory> --apply <review.json> --user-root <home> [--include-untracked] [--prior-inventory <inventory.json>] --output json
    ```
 
 5. Hive automatically promotes only reviewed safe-general `decision`, `convention`, or `workflow`

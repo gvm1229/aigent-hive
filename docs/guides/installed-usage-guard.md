@@ -186,6 +186,98 @@ hive usage monitor disable --user-root <user-root>
 - disable은 소유 예약만 제거, 사건과 고정 실행 파일 보존. 관리된 개발 설치 원복은 별도 백업 경로
 - [공개0.13.0 수용](../research/public-test-0.13.0.md)·[이전 개발 설치 영수증](../../tests/results/session-stop-one-shot-installation-0.12.1.json). 개발판 수용과 현재 사용자 감시의 실제 정상 여부 구분
 
+## 0.17.0 사용량 보호의 두 방식(OV170-165)
+
+사용량 보호 방식은 `auto`(자동 조절)와 `hard-cap`(고정 하한) 둘. 새 설치의 기본은 `auto`([설계 결정 22–37](../plans/orchestrator-skill-design.md#사용량-보호의-auto-방식)).
+
+| 방식 | 정하는 것 | 직접 시킨 일 | 자동으로 도는 일 |
+| --- | --- | --- | --- |
+| `auto` | 남은 양·초기화 시각으로 자동 작업의 자리 수(0–3)와 크기 | 한 줄 안내 뒤 계속 | 허용 자리 안에서만 시작. 0자리면 시작 0건 |
+| `hard-cap` | 정한 남은 비율(기본 20%) 이하에서 정지 | 하한 이하에서 정지 | 하한 이하에서 정지 |
+
+- 다섯 상태: `defer-large`(주간 한도가 시간보다 빨리 줄어듦, 1자리·작은 일만), `large-now`(5시간 한도 넉넉, 3자리), `wait-reset`(5시간 한도가 적고 30분 안에 초기화, 0자리·초기화 뒤 재개), `small-only`(5시간 한도 부족, 1–2자리), `normal`(긴 한도만 있음, 3자리)
+- 주간 하한: 긴 한도(주간, Codex 30일 한도 포함)의 남은 5% 이하에서 자동 작업 시작 0건. 결과 코드 `hive.usage-auto-weekly-floor`. 소진(0%)은 `hive.usage-auto-exhausted`. 크레딧·추가 요금으로 하한 이동 0건
+- 측정 없음: 방식을 고른 뒤에는 자동 작업 시작 0건(`hive.usage-unknown-automatic`, 빠진 한도·원인·해결 명령 표시), 직접 시킨 일은 경고 뒤 계속
+- 프로젝트 기준: `auto`에서 프로젝트 기준(`hive usage threshold --target`)이 전역 기준보다 높으면 그 값이 그 프로젝트의 주간 하한이 됨(`weekly_floor_source: project`)
+- 자동 작업 판정 위치: `hive usage enforce`와 `hive usage status`의 `data.auto`, 자동 실행 사전 확인(`hive run resume --dispatch-intent automatic` 등)의 거부. 자리 예약(OV170-157·166), [통합 허가 검사와 훅(OV170-172)](#0170-자동-실행-허가-검사ov170-172), 루프 재개(OV170-167), 모델별 한도(OV170-168)는 각 항목에서 이 답을 사용
+
+기본값(`usage_guard.auto`, 도구별 `usage_guard.tools.<도구>.auto`로 덮어쓰기 가능):
+
+| 키 | 기본 | 범위 | 뜻 |
+| --- | --- | --- | --- |
+| `pace_margin` | 0.10 | 0.00–0.50 | 남은 양과 남은 시간의 차이를 "빠듯"으로 보는 폭 |
+| `large_task_floor` | 0.40 | 0.05–0.95 | 5시간 한도가 이 비율 이상이면 큰 작업 가능 |
+| `reset_soon_minutes` | 30 | 1–120 | 이 시간 안의 초기화는 기다림 |
+| `weekly_floor_percent` | 5 | 0–99 | 긴 한도의 자동 작업 하한 |
+| `unknown_pace_slots` | 2 | 0–3 | 길이를 모르는 한도가 있을 때 자리 상한 |
+| `max_slots` | 3 | 1–3 | 자리 상한 |
+
+결과 모양(`hive usage enforce --output json`의 `data`):
+
+```json
+{
+  "mode": "auto",
+  "mode_source": "user",
+  "auto": {
+    "state": "small-only",
+    "allowed_slots": 2,
+    "task_size": "small",
+    "tier_bias": "lower",
+    "wait": null,
+    "block": null,
+    "applies_to": "automatic",
+    "windows": [
+      {"name": "session", "window_minutes": 300, "length": "5-hour", "cadence": "short", "left": 0.3, "time_left": 0.2, "pace": "spare", "resets_at_unix_seconds": 1765003600},
+      {"name": "weekly", "window_minutes": 10080, "length": "weekly", "cadence": "long", "left": 0.8, "time_left": 0.6, "pace": "spare", "resets_at_unix_seconds": 1765362880, "floor": 0.05}
+    ],
+    "model_windows": [],
+    "effective": {"pace_margin": 0.1, "large_task_floor": 0.4, "reset_soon_minutes": 30, "weekly_floor_percent": 5, "weekly_floor_source": "default", "unknown_pace_slots": 2, "max_slots": 3},
+    "measurement": {"trust": "local", "measured_at": 1765000000},
+    "reason_code": "hive.usage-auto-small-only"
+  },
+  "auto_notice": "Auto pacing: the 5-hour limit is low, so automatic work is limited to 2 small task(s). This request continues"
+}
+```
+
+- 바꾸기: `hive usage-guard set [--tool <도구>] --mode auto|hard-cap`, 값 하나는 `hive usage-guard set [--tool <도구>] --auto weekly_floor_percent=10`. 범위 밖·모르는 키는 거부하고 파일은 그대로. 설정 질문은 `hive setup --scope user --section usage`
+- 확인: `hive usage-guard status`가 도구마다 방식(자동 조절·고정 하한·방식 선택 대기)과 `auto`의 주간 하한 표시
+- 0.17.0 전 설정: `usage_guard.mode`가 없는 설정은 저장된 하한 그대로 `hard-cap`(`mode_source: pending-question`). 측정 없음의 동작도 그대로. `hive update`는 터미널에서 방식을 한 번 묻고, 터미널이 아니면 `mode_question_pending: true` 표시만 추가. 정책 지문은 고르기 전까지 변경 0건
+- 되돌리기: 0.17.0 전 판으로 내리기 전에 `usage_guard`의 `mode`·`auto`·`mode_question_pending`(도구별 `mode`·`auto` 포함) 키 삭제. 옛 판은 모르는 키가 있는 설정 거부
+- 측정 분류 근거: 측정이 없을 때 `status`·경고 결과에 `measurement_class`(`no-measurement-target`·`invalid`·`temporary-failure`)와 근거 문장 `basis`. Codex API 키·Bedrock·GCP 계정과 Claude의 `not_applicable` 전달은 `no-measurement-target`
+- 미확인: 실제 PC의 다섯 상태 관측(이 PC는 측정 없음 상태만 관측, 나머지는 고정 자료 시험으로 증명, [OV170-165 기록](../research/overhaul/OV170-165.md))
+
+## 0.17.0 자동 실행 허가 검사(OV170-172)
+
+사람이 직접 시키지 않았는데 사용량을 쓰는 일(자동 작업)은 모두 검사 하나를 거침. 검사의 답 없이 자동 작업 시작 0건([설계 "자동 실행 허가 검사"](../plans/orchestrator-skill-design.md#자동-실행-허가-검사7차-ov170-172)).
+
+- 쉬운 설명: 놀이기구 표와 비슷. 표(허가)는 한 사람(세션·프로세스), 한 놀이기구(작업 종류·작업 ID)에 한 번만 쓸 수 있고 60초가 지나거나 규칙(정책)이 바뀌면 못 씀. 직접 시킨 일의 통과와 그 일에서 넘겨주는 다음 일(위임)의 표는 별개
+- 명령: `hive usage authorize --kind <종류> --task-id <ID> --target <폴더> --session-id <ID> --process-id <PID>`가 표를 주고(`hive.usage-automatic-authorized`, `data.permit`), 시작 직전에 `hive usage authorize consume --permit <ID> ...`가 표를 씀(`hive.usage-permit-consumed`). 표는 `.hive/runtime/usage-permits/`에 저장, 쓴 표·만료 뒤 12시간 지난 표는 새 표를 줄 때 정리
+- 작업 종류: `slot`(작업자 자리), `retry`(재시도), `advisor`(검토자·읽기 전용 에이전트), `loop-iteration`(루프 시작·반복·재개), `run-resume`(`hive run resume`), `lane`(`team-execution`·`multi-goal`의 실행 단계, `hive msg flow`의 단계), `scheduled`(예약으로 깨어난 실행), `subagent`(호스트가 띄우는 하위 에이전트·새 세션), `delegation`(직접 요청 뒤의 위임)
+- 거부 코드: 측정 없음 `hive.usage-unknown-automatic`, Claude 세션에 지역 측정과 120초 안의 전달 값이 모두 없음 `hive.usage-relay-required`, 다른 프로세스의 전달 값 `hive.usage-relay-session-mismatch`, `auto`의 0자리(`hive.usage-auto-wait-reset`·`hive.usage-auto-weekly-floor`·`hive.usage-auto-exhausted`), 표 문제 `hive.usage-permit-unknown`·`-used`·`-expired`·`-mismatch`·`-policy-changed`. 하한 정지·이전 정지 기록은 `enforce`의 원래 코드 그대로
+- 관찰 경고: 방식을 고른 뒤에는 `hive.usage-observation-warning`이 자동 작업의 통과가 아님. 방식 선택 대기 중에는 0.17.0 전부터 있던 경로(`run-resume`·`loop-iteration`·`lane`)만 옛 동작(경고 뒤 계속), 새 경로는 거부
+- 통과로 남는 것: 사용자가 고른 세션 해제(`hive.usage-session-bypassed`)와 보호 끔(`hive.usage-disabled`·`hive.usage-preflight-disabled`). 표의 `usage_code`에 기록
+- 바뀐 호출부: `hive run resume`은 이 검사를 직접 부르고 실행 허가 기록(`dispatch-authorizations`)을 쓰기 직전에 표를 씀(기록의 `usage_permit_id`). 자율 루프의 준비는 그 실행 허가를 다시 확인. `hive msg flow start|advance|requeue`와 `hive msg ack`은 Hive 프로젝트에서 사용량 보호가 켜져 있으면 `--session-id`·`--process-id`가 필요하고, 없거나 거부되면 단계 메시지 생성 0건(`hive.msg-flow-usage-session-required` 또는 거부 코드). 거부된 `flow start`의 파일 쓰기 0건
+- 도구별 훅(`auto`를 고른 뒤): 직접 도구 호출과 요청은 하한 아래여도 멈추지 않고 안내 한 줄(Claude `systemMessage`, Antigravity `PreToolUse`의 `reason`). 하위 에이전트를 띄우는 Claude 도구(`Agent`·`Task`·`Workflow`·`mcp__ccd_session__start_session`·`mcp__ccd_session__hand_off_to_session`)만 판정: 그 세션의 쓰지 않은 `subagent` 표가 있으면 그 표를 쓰고 통과, 없으면 120초 안의 기록으로 `auto` 답을 내어 0자리·측정 없음이면 정지. `hard-cap`과 방식 선택 대기 중에는 옛 훅 그대로
+- 실행 중 감시(Windows Codex, `auto`를 고른 뒤): 최근 12시간 안에 자동 작업 표를 받은 세션만 중단 대상. 직접 작업 세션만 하한에 닿으면 중단 없이 알림 1건(`usage-threshold-notice`, `stop_method: notice-only`). `hard-cap`은 그대로
+- 한계: 훅이 없는 호스트(Codex, 훅이 등록되지 않은 Antigravity)와 Antigravity의 하위 에이전트 도구(훅 문서에 이름 없음)는 Skill 문장과 이 검사 명령만으로 지킴. 호스트가 띄우는 하위 에이전트를 Hive가 직접 막지 못함. 훅은 세션만 알고 프로세스는 모르므로 `subagent` 표는 같은 세션의 어느 프로세스든 사용 가능. 전달 값은 에이전트가 넣는 값이라 위조의 완전한 차단은 불가(OV170-175와 동일)
+
+## 0.17.0 구조적 측정 불가 예외(OV170-173)
+
+쉬운 설명: API 키로 쓰는 계정처럼 구독 한도 자체가 없는 계정은 Hive가 잴 사용량이 없음. 재지 못한 사용량을 "넉넉하다"고 볼 수는 없으니 이런 계정의 자동 작업은 기본 차단. 사용자가 "이번 세션에서는 자동 작업을 해도 된다"고 분명히 말하면, 자리 2개까지만 쓰는 좁은 허락(예외)을 줌. 허락은 그 세션에만, 정해진 시간 동안만 유효하고, 그동안 모든 보고에 "사용량 미확인 상태"가 붙음([설계 "구조적 측정 불가 예외"](../plans/orchestrator-skill-design.md#구조적-측정-불가-예외7차-ov170-173-결정-34)).
+
+- 대상(호스트가 알려 준 사실만 근거): Claude 전달 값의 `not_applicable`(데스크톱의 API 키·Bedrock·Vertex·gateway 계정), Codex `account/rateLimits/read`의 `apiKey`·`amazonBedrock`·`gcp` 계정과 상한 없는 지출 한도뿐인 계정. 판정은 `hive usage enforce`의 `measurement_class`가 `no-measurement-target`인지로만 함
+- 대상 아님(`hive.usage-exception-not-eligible`): 측정값이 있는 세션(데스크톱 Code 탭의 구독 계정 포함, `get_usage` 전달로 측정 가능), 일시적 실패(`unavailable` 전달, 낡은 상태 줄 기록), 미확인 환경(Team·Enterprise, Antigravity IDE), 세션 해제를 이미 고른 세션. 이때는 측정을 고치는 것이 해결 방법
+- 판정 근거 미확인: 터미널 Claude의 API 키·Bedrock·Vertex와 Gemini API 키로 쓰는 Antigravity는 호스트가 "측정 대상 없음"을 알려 주는 경로를 아직 찾지 못함(상태 줄 입력에는 `rate_limits`가 빠질 뿐 계정 종류 필드가 없고, Antigravity 콜백에도 계정 종류 필드가 없음). 확정 전까지 일시적 실패와 같은 쪽(더 엄격한 쪽)으로 처리. 확인한 경로는 [OV170-173 기록](../research/overhaul/OV170-173.md)
+- 순서: 먼저 `hive usage exception grant --kind structural-unavailable --preview --session-id <ID> --process-id <PID> [--target <폴더>]`로 미리보기(결과 `hive.usage-structurally-unavailable`, `data.confirm` 확인 지문, 자리 수, 시간, 근거). 사용자가 이 세션에 한해 분명히 허락했을 때만 `... --confirm <확인 지문>`(결과 `hive.usage-structural-exception`). 이어가기·급함·목표 문구는 허락이 아님(세션 해제와 같은 규칙). 지문은 세션·프로세스·정책 지문·근거·시간 설정에 묶여, 그중 하나라도 바뀌면 다시 미리보기
+- 효과: 자동 실행 허가 검사(`hive usage authorize`)가 `hive.usage-structural-exception`으로 통과하고 표(`data.permit`)에 `allowed_slots`(= `min(unknown_pace_slots, 2)`)와 `report_label` 기록. 서로 다른 `slot` 작업은 허락 하나당 2개까지, 세 번째는 거부(같은 작업 ID의 재확인은 같은 자리). 자리를 쓰지 않는 작업(검토자 등)도 같은 표시로 통과. 루프 예산·정책·프로젝트 기준 같은 다른 제한은 그대로
+- 보고: 허락 중의 모든 지휘·루프 보고와 현황판에 `report_label`("사용량 미확인 상태", 영어 설정은 `usage unconfirmed`)
+- 끝나는 조건: 허락 뒤 12시간(설정 `usage_guard.structural_exception_hours`, 1–24), 정책 변경(방식·하한 등), 유효한 측정 도착(그때부터 일반 규칙), `hive usage exception revoke --session-id <ID>`. 다른 세션·같은 세션의 다른 프로세스(하위 에이전트)·다음 세션은 기록을 쓰지 못함
+- 확인: `hive usage exception status --session-id <ID> --process-id <PID>`가 지금 상태(세 결과 코드 중 하나), 쓴 자리 수, 끝나는 시각 표시
+- 알림: 허락·종료(만료·정책 변경·측정 도착)·취소 때 `usage-guard` 경로 Discord 알림 1건씩
+- 기록: 사용자 루트 `.hive/runtime/usage-exceptions/<세션 요약값>.json`(호스트, 세션 요약값, 프로세스 번호, 정책 지문, 근거, 허락·만료 시각, 자리 상한, 쓴 자리 작업 요약값, 상태). 세션 ID 원문 저장 없음. 손상되거나 없으면 허락 0건
+- 세션 해제와의 차이: 세션 해제(`--confirm-session-disable`, `hive.usage-session-bypassed`)는 그 세션의 보호를 통째로 끄며 자리 상한이 없음. 이 예외는 측정 대상이 없는 계정에만, 자리 2개까지만
+- 한계: 전달 값은 에이전트가 넣는 값이라 `not_applicable`을 거짓으로 넣는 일을 완전히 막지 못함. 막는 장치는 사용자의 확인 지문과 자리 상한 2
+
 ## 0.17.0 도구별·한도별 사용량 보호(수정 3)
 
 사용량 보호가 대표 앱 하나가 아니라 고른 모든 도구(Codex·Claude Code·Antigravity)를 지킴([OV170-053 수정 3](../research/overhaul/OV170-053-fix3.md)).
@@ -255,6 +347,19 @@ Codex는 한도 창의 길이(`windowDurationMins`)와 초기화 시각(`resetsA
 - 근거 원문: 이 PC의 codex-cli 0.178.0에서 `codex app-server generate-json-schema --out <폴더>` 실행(2026-12-17)으로 만든 `v2/GetAccountRateLimitsResponse.json`의 `RateLimitWindow`(필수는 `usedPercent`뿐). 모델 제공자 API 호출 0건
 - 미확인: 실제 계정이 길이 null·새 길이·초기화 시각 null을 보내는 경우(실측 없음, 고정 자료 시험만). 실측은 OV170-185([OV170-177 기록](../research/overhaul/OV170-177.md))
 
+### Codex 모델별 한도(OV170-178)
+
+Codex 답의 `rateLimitsByLimitId`는 한도를 묶음별로 나눠 보내는 자리. 계정 전체 한도는 `codex` 묶음. 다른 묶음은 특정 모델만의 한도(스키마 설명: `normalModelSlug`는 "이 한도 별칭을 설명하는 모델"). 이전 동작: `codex` 묶음만 읽고 나머지는 버림. 지금: 나머지 묶음을 모델별 한도로 기록.
+
+- 기록 위치: 감지 결과의 `model_windows`. `hive usage enforce`가 허용할 때의 답 `data.model_windows`에도 표시. 묶음이 없으면 이 칸 자체가 없음(기존 결과와 동일)
+- 묶음마다 담는 것: 묶음 이름(`limit_id`), 한도 이름(`limit_name`, Codex `limitName`), 모델(`model`, Codex `normalModelSlug`), 창(`windows`, 계정 한도와 같은 규칙: 5시간·주간·길이 미상·지출 한도), 정지 신호(`rate_limit_reached_type`, `spend_control_reached`)
+- 정지 신호가 온 묶음: 그 묶음의 창만 남은 0%로 기록. 계정 한도에는 영향 없음
+- 읽지 못한 묶음: 버리지 않고 이유(`unreadable`)와 함께 빈 창으로 기록. 이유 값: `malformed`(형식 오류), `limit-id-mismatch`(묶음 이름과 `limitId`가 다름), `plan-mismatch`(요금제가 계정과 다름), `stale`(지난 초기화 시각), `wrong-windows`(창 모양 오류), `no-windows`(창 없음). 읽지 못한 한도는 "넉넉"이 아니라 "알 수 없음"([설계 결정 26](../plans/orchestrator-skill-design.md)). 계정 한도 읽기는 그대로 성공
+- 답 전체를 거부하는 경우: 묶음 이름이 비었거나 128자를 넘거나 줄바꿈 같은 제어 문자를 담으면 형식 오류, 묶음이 32개를 넘으면 답이 너무 큰 것으로 처리. 이유: 안전하게 보여 줄 수 없는 답
+- 판정 미사용: 모델별 한도는 기록만. 사용량 확인의 허용·차단, 증거 요약값(`evidence_digest`), 감시기는 계정 한도만 사용. 모델을 고를 때 이 기록을 쓰는 일은 OV170-168
+- 근거 원문: 이 PC의 codex-cli 0.178.0에서 `codex app-server generate-json-schema --out <폴더>` 실행(2026-12-17)으로 만든 `v2/GetAccountRateLimitsResponse.json`의 `rateLimitsByLimitId`("`limit_id`별 묶음 보기")와 `RateLimitSnapshot.limitName`·`normalModelSlug`. 모델 제공자 API 호출 0건
+- 실제 계정 확인(2026-12-17, 이 PC의 Plus 계정, `account/rateLimits/read` 1회, 읽기 전용): `rateLimitsByLimitId`에 `codex` 묶음만 옴(`limitName`·`normalModelSlug`는 null). 그 답은 고정 자료 `crates/hive-cli/src/usage/testdata/codex-0.178.0-plus-rate-limits.json`(계정 ID 제거, OV170-177과 공용)으로 시험. `codex` 외 묶음의 실제 모양은 미확인, 스키마 기반 고정 자료 시험만으로 출하([OV170-178 기록](../research/overhaul/OV170-178.md))
+
 ### 데스크톱 앱의 에이전트 전달 측정(OV170-175)
 
 데스크톱 앱 Code 탭은 상태 줄을 돌리지 않아 Hive가 사용량을 직접 읽지 못함. 대신 앱이 에이전트에게 주는 도구 `get_usage`의 답을 에이전트가 그대로 Hive에 넘김. Hive는 그 값이 진짜인지 증명하지 못하므로 "더 조심하는 쪽으로만" 사용([설계 결정 35](../plans/orchestrator-skill-design.md#에이전트-전달-측정8차-ov170-175-결정-35)).
@@ -285,6 +390,7 @@ Codex는 한도 창의 길이(`windowDurationMins`)와 초기화 시각(`resetsA
 | Claude Team·Enterprise | 미확인 | 도움말 문서상 Team과 좌석제 Enterprise는 5시간·주간 한도가 있고, 사용량 과금 Enterprise는 좌석별 한도가 없음. 상태 줄 문서의 `rate_limits` 대상은 Pro·Max·Ultra뿐. 계정이 없어 실제 답은 미확인([OV170-171 기록](../research/overhaul/OV170-171.md)) |
 | Codex API 키 로그인 | 측정 대상 없음 | 구독 한도가 없는 계정(`WrongProvider`) |
 | Codex 길이 미상 한도(길이·초기화 시각 null, 새 길이) | 측정 가능(OV170-177). 속도 계산만 불가 | 남은 비율·하한·공식 회복 신호 사용. 실제 계정 응답은 미확인(OV170-185) |
+| Codex 모델별 한도(`rateLimitsByLimitId`의 `codex` 외 묶음) | 측정 가능(OV170-178, 기록만). 판정 사용은 OV170-168 | 묶음마다 `limitName`·`normalModelSlug`와 창. 이 PC의 Plus 계정에는 `codex` 묶음만 와서 실제 모양은 미확인(OV170-185) |
 | Codex gateway 계정(`individualLimit`) | 측정 가능(OV170-176). 상한이 `unlimited`이고 다른 창이 없으면 측정 대상 없음 | `individualLimit`의 남은 비율·초기화 시각, 정지 신호 `spendControlReached`. 실제 계정 응답은 미확인(OV170-185) |
 | Antigravity `agy usage --json` | 0.17.0 미사용 | 1.5.32에서 1회 실측(2026-12-17): 대화 없이 4개 묶음의 남은 비율·초기화 시각을 줌. 출력에 계정·대화 값이 없어 측정 원천으로 넣지 않음([OV170-181](../research/overhaul/OV170-181.md)) |
 | Antigravity IDE | 미확인 | 사람이 여는 IDE 대화에서 확인 예정(OV170-186) |
@@ -299,7 +405,7 @@ Codex는 한도 창의 길이(`windowDurationMins`)와 초기화 시각(`resetsA
 | CLI 형식 | Codex 0.178.0 스키마는 위 openai/codex 저장소의 생성 스키마로 확인, 지출 한도는 `codex app-server generate-json-schema`(codex-cli 0.178.0, 2026-12-16)로 확인 | `SpendControlLimitSnapshot`(`limit`·`used`·`remainingPercent`·`resetsAt`·`unit`), `spendControlReached` |
 | 상태 줄 입력 | 공식 문서 [Status line](https://code.claude.com/docs/en/statusline) | `rate_limits`는 Pro·Max·Ultra 또는 gateway에서만, 모델별 필드 없음, `spend_limit`은 100 초과 가능 |
 
-- 이 표의 환경을 자동 실행에서 어떻게 막고 허용할지(차단 문구, 세션 허용)는 자동 조절 항목(OV170-165·172)이 정함
+- 이 표의 환경에서 방식을 고른 뒤의 자동 작업은 측정 없음으로 시작 0건(`hive.usage-unknown-automatic`, OV170-165). "측정 대상 없음"인 계정은 `hive.usage-structurally-unavailable`로 막히고, 사용자가 그 세션에 한해 허락하면 아래 "구조적 측정 불가 예외"로 자리 2개까지 진행
 
 ## 0.17.0 Discord 사용량 보호 알림
 

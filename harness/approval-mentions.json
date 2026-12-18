@@ -44,6 +44,10 @@
     },
     {
       "path": "harness/directives/00-project-harness.md",
+      "text": "a GUI you cannot drive), or an approval-required action. Ask for that approval right away as a"
+    },
+    {
+      "path": "harness/directives/00-project-harness.md",
       "text": "- Hive hooks may return only their bounded approved result. They never mutate the host Goal, task,"
     },
     {
@@ -88,6 +92,10 @@
     },
     {
       "path": "crates/hive-cli/src/user_directives.rs",
+      "text": "- Never hand the user a step you can do yourself (excessive delegation): before telling the user to run a command or do a step, run it yourself unless it needs (a) the user's own credentials, login or 2FA, (b) a physical or out-of-band action such as an offline machine, hardware or a GUI you cannot drive, or (c) an action an instruction marks as approval-required. For (c), ask for approval right away as a choice question, then do the step yourself; never park an approval in a plan or notes. A step that only waits for a merge is your own follow-up after the merge, not a user to-do. Reason: a handed-over step costs the user time and is often skipped or done wrong.\\n\\"
+    },
+    {
+      "path": "crates/hive-cli/src/user_directives.rs",
       "text": "- Every release request defaults to implementation, verification, or a numbered public test. Stable tag, protected-branch integration, stable publication, and stable installation require current version-specific user approval.\\n\\"
     },
     {
@@ -97,6 +105,10 @@
     {
       "path": "crates/hive-cli/src/user_directives.rs",
       "text": "- 남은 작업 분류: `agent-owned|awaiting-user-authority|awaiting-external-evidence|blocked`. 인계 전 안전한 Agent 소유 작업 완료.\\n\\"
+    },
+    {
+      "path": "crates/hive-cli/src/user_directives.rs",
+      "text": "- 사용자에게 넘기기 과잉 금지: 사용자에게 명령 실행·단계를 맡기기 전 Agent가 직접 실행. 예외는 (a) 사용자 본인의 자격 증명·로그인·2단계 인증, (b) 꺼진 컴퓨터·장치·Agent가 조작 못 하는 화면 같은 물리·외부 행동, (c) 지침이 승인 필요로 적은 행동뿐. (c)는 바로 선택형 질문으로 승인을 받은 뒤 그 단계도 Agent가 실행하고, 승인을 계획·메모에 묻어 두기 금지. 병합만 기다리는 단계는 사용자 할 일이 아닌 병합 뒤 Agent의 후속 작업. 이유: 넘긴 단계는 사용자 시간을 쓰고 자주 빠지거나 틀림.\\n\\"
     },
     {
       "path": "crates/hive-cli/src/user_directives.rs",
@@ -209,6 +221,10 @@
     {
       "path": "crates/hive-cli/src/user_directives.rs",
       "text": "assert!(!block.contains(\"without asking\") && !block.contains(\"묻지 않고\"));"
+    },
+    {
+      "path": "crates/hive-cli/src/user_directives.rs",
+      "text": "assert!(block.contains(\"never park an approval\") || block.contains(\"묻어 두기 금지\"));"
     },
     {
       "path": "crates/hive-cli/src/user_directives.rs",
@@ -372,7 +388,11 @@
     },
     {
       "path": "harness/skills/autonomous-workflow/SKILL.md",
-      "text": "marks as needing approval. Prepare them fully and list them at the end instead of doing them."
+      "text": "marks as needing approval. Prepare them fully, ask for each approval as a choice question, and"
+    },
+    {
+      "path": "harness/skills/autonomous-workflow/SKILL.md",
+      "text": "do the step yourself once approved; never leave it in a plan or notes unasked."
     },
     {
       "path": "harness/skills/custom-subagent-create/SKILL.md",
@@ -525,6 +545,10 @@
     {
       "path": "harness/skills/multi-goal/SKILL.md",
       "text": "authority is required for decomposition changes."
+    },
+    {
+      "path": "harness/skills/multi-goal/SKILL.md",
+      "text": "start passes `hive usage authorize` first, as in `team-execution`. Preserve"
     },
     {
       "path": "harness/skills/poseidon/SKILL.md",
@@ -752,6 +776,10 @@
     },
     {
       "path": "harness/skills/team-execution/SKILL.md",
+      "text": "starts, run `hive usage authorize --kind lane|retry|advisor` for this session and spend the"
+    },
+    {
+      "path": "harness/skills/team-execution/SKILL.md",
       "text": "When the user asks to pass work between roles through `hive msg` or to stop it with `hive stop`,"
     },
     {
@@ -765,6 +793,10 @@
     {
       "path": "harness/skills/usage-guard/SKILL.md",
       "text": "`data.usage_guard.policy_evaluated=true`, one authorization ID, and exactly one dispatch brief."
+    },
+    {
+      "path": "harness/skills/usage-guard/SKILL.md",
+      "text": "Other automatic starts: `hive usage authorize` (*One automatic check*)."
     },
     {
       "path": "harness/skills/usage-guard/SKILL.md",

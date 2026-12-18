@@ -29,7 +29,7 @@ mode performs this shared preflight internally with the same session, process, a
 do not sample twice for that dispatch. For a standalone preflight, run:
 
 ```text
-hive usage enforce --target <project-root> --session-id <current-session-id> --process-id <current-process-id> --user-root <user-root> [--host codex|claude|antigravity] [--run <canonical-run-id>] [--account-digest <active-account-digest>] --output json
+hive usage enforce --target <project-root> --session-id <current-session-id> --process-id <current-process-id> --user-root <home> [--host codex|claude|antigravity] [--run <canonical-run-id>] [--account-digest <active-account-digest>] --output json
 ```
 
 Supply an exposed active account digest when sensing is required; omit it for a CLI-confirmed
@@ -56,6 +56,66 @@ disable still needs its independent zero-quota check unless separately opted out
 
 Report saved global and project thresholds, active threshold, selected window, effective session state, changed Hive path, and exact CLI code. With a canonical `--run`, Discord receives only run title and checklist count; never raw prompts, session IDs, absolute paths, or credentials.
 
+## Protection modes
+
+`usage_guard.mode` is `auto` (the default for new installs) or `hard-cap`; read it from
+`data.mode` and `data.mode_source` (`user`, `tool`, or `pending-question` for a setup made
+before the modes, which keeps `hard-cap` until the person answers). Change it only on an
+explicit request with `hive usage-guard set [--tool <tool>] --mode auto|hard-cap` or one auto
+value with `hive usage-guard set [--tool <tool>] --auto <key>=<value>`; never edit the file.
+
+- `auto` governs automatic work only. `data.auto.allowed_slots`, `task_size`, `state` and
+  `reason_code` say what automatic work may start; `0` slots means start nothing and report the
+  reason (`hive.usage-auto-wait-reset`, `hive.usage-auto-weekly-floor`,
+  `hive.usage-auto-exhausted`, `hive.usage-unknown-automatic`). A request the user typed is
+  never refused by `auto`: show `data.auto_notice` once and continue.
+- After a mode is chosen, a missing measurement stops automatic work
+  (`hive.usage-unknown-automatic`) while a typed request continues with the warning. With
+  `mode_source=pending-question` the older behavior stays.
+- `hard-cap` keeps the fixed remaining-percent floors described below.
+- Credits or paid overage never move a floor or open a slot.
+
+## One automatic check
+
+Every automatic start goes through one check, with the exact current session and process:
+
+```text
+hive usage authorize --kind <slot|retry|advisor|loop-iteration|run-resume|lane|scheduled|subagent|delegation> --task-id <id> --target <project-root> --session-id <id> --process-id <pid> --user-root <home> --output json
+hive usage authorize consume --permit <data.permit.permit_id> --kind <same> --task-id <same> --target <project-root> --session-id <id> --process-id <pid> --user-root <home> --output json
+```
+
+`hive.usage-automatic-authorized` gives a one-use permit valid 60 seconds; spend it with
+`consume` right before the start. Any other code starts nothing: report it
+(`hive.usage-relay-required`: call `get_usage`, relay, check again). A permit never covers
+another session, process, kind or work ID, a second start, or a changed policy. A typed
+request's `enforce` pass never covers work it hands on (`delegation`). A run woken by a schedule
+checks `scheduled` before it continues. `hive run resume` and `hive msg flow` run this check
+themselves (`msg` needs `--session-id` and `--process-id`). In `auto` the Claude hook stops only
+tool calls that start a subagent unless a `subagent` permit of the session or a reading under 120
+seconds allows it; hosts without that hook rely on this check alone.
+`hive.usage-structurally-unavailable`: read *Structural exception*.
+
+## Structural exception
+
+An account with nothing to measure (Claude relay `not_applicable`: API key, Bedrock, Vertex,
+desktop gateway; Codex API-key, Bedrock or Vertex login) starts no automatic work. Only the
+user's explicit yes for this session allows it; continuing, urgency or a goal text never does.
+Unconfirmed environments (Team, Enterprise, Antigravity IDE), temporary failures and desktop
+subscription accounts get `hive.usage-exception-not-eligible`: fix the measurement instead.
+
+```text
+hive usage exception grant --kind structural-unavailable --preview --target <project-root> --session-id <id> --process-id <pid> --output json
+hive usage exception grant --kind structural-unavailable --confirm <data.confirm> --target <project-root> --session-id <id> --process-id <pid> --output json
+hive usage exception status|revoke --target <project-root> --session-id <id> --process-id <pid> --output json
+```
+
+Show the preview's slots, hours and basis before asking. While it lasts, automatic checks pass
+as `hive.usage-structural-exception` with at most 2 slots (a third distinct `slot` is refused),
+and every orchestration, loop and board report says `data.report_label` ("사용량 미확인 상태").
+It ends on expiry (`usage_guard.structural_exception_hours`, default 12), a policy change, a
+measurement, or revoke; it never covers another session, process or subagent. Grant, end and
+revoke each send one `usage-guard` route notice.
+
 ## Setup and manual inspection
 
 For ordinary global preference setup, use user-setup's single status/CLI/result flow. Do not turn
@@ -72,7 +132,7 @@ After a confirmed session disable, a missing measurement returns `hive.usage-ses
 without a new halt and still authorizes automatic dispatch for that same disabled binding; a
 measured zero quota still blocks until its separate opt-out. Existing
 preflight, session and monitor authority below still applies to their exact operations.
-`hive usage show --host <selected-host> --user-root <user-root> --output json` is a manual reading,
+`hive usage show --host <selected-host> --user-root <home> --output json` is a manual reading,
 not a dispatch permit or policy change. A settings summary does not query a sensor.
 
 ## Boundaries detail
@@ -104,14 +164,14 @@ Handle explicit global Windows midway-monitor intent before folder classificatio
 means the installed monitor's `disable`, never ordinary session-guard disable. This global
 monitor control is allowed in non-Hive folders, requires no project setup or session binding,
 and creates no project state. Read `hive usage monitor --help`, execute
-`hive usage monitor disable --user-root <user-root> --output json` on the user's behalf, then
+`hive usage monitor disable --user-root <home> --output json` on the user's behalf, then
 inspect `status`. Report whether configuration is disabled and the controller has stopped.
 Do not ask the user to type PowerShell or add confirmation to their explicit disable request.
 If the request could mean either safeguard, ask which one; do not change both.
 
 `hive usage monitor --help` exposes the installed version's monitor commands. Only its confirmed
 installation may create the current-user scheduled monitor. First show `preview --user-root
-<user-root> --output json`; `enable` requires that exact `--confirm <preview_digest>` and
+<home> --output json`; `enable` requires that exact `--confirm <preview_digest>` and
 `--confirm-session-interruption`. Do not infer current-version installation authority.
 
 This narrow Windows Codex protection exception permits the installed monitor, not this Skill,
@@ -162,7 +222,7 @@ policy. Never report an AI child as stopped based only on its parent turn stoppi
 ## Global policy and legacy compatibility
 
 - For an explicit request to change the whole v2 policy, use
-  `hive setup --scope user --section usage --user-root <user-root>` and its confirmed CLI flow.
+  `hive setup --scope user --section usage --user-root <home>` and its confirmed CLI flow.
   If the installed CLI rejects this input, report unsupported and preserve the policy.
   Do not turn a global request into a session override or write settings by hand.
 - New v2 protection defaults off. `enforcement_enabled=false` disables all blocking and midway
@@ -185,7 +245,7 @@ policy. Never report an AI child as stopped based only on its parent turn stoppi
    - A global threshold requires explicit global intent and an integer from 0 through 99:
 
      ```text
-     hive usage threshold --user-root <user-root> --remaining-percent <percent> --output json
+     hive usage threshold --user-root <home> --remaining-percent <percent> --output json
      ```
 
      This sets the default threshold and the threshold of every guarded limit of every app with
@@ -240,7 +300,7 @@ promise zero credit consumption from periodic client-side interruption.
 - For an explicit request to ignore quota resets only in the current task, use installed help to confirm support, then run:
 
   ```text
-  hive usage session --target <hive-target> --host <host> --user-root <user-root> --session-id <current-session-id> --process-id <current-process-id> --action disable-reset-guard --confirm-reset-guard-disable --output json
+  hive usage session --target <hive-target> --host <host> --user-root <home> --session-id <current-session-id> --process-id <current-process-id> --action disable-reset-guard --confirm-reset-guard-disable --output json
   ```
 
 - Restore reset detection with `--action enable-reset-guard`, without the disable confirmation. Both actions require the overall usage guard to remain enabled.
@@ -261,7 +321,7 @@ promise zero credit consumption from periodic client-side interruption.
   command support and run:
 
   ```text
-  hive usage session --target <hive-target> --host <host> --user-root <user-root> --session-id <current-session-id> --process-id <current-process-id> --action disable-zero-quota-guard --confirm-zero-quota-guard-disable --output json
+  hive usage session --target <hive-target> --host <host> --user-root <home> --session-id <current-session-id> --process-id <current-process-id> --action disable-zero-quota-guard --confirm-zero-quota-guard-disable --output json
   ```
 
 - Restore with `--action enable-zero-quota-guard`, without the disable confirmation. General

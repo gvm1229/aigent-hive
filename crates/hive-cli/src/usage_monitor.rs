@@ -730,7 +730,7 @@ fn preview_bound(
         "poll_seconds":POLL_SECONDS,"sample_timeout_seconds":5,"retry_seconds":2,"unresponsive_seconds":BLIND_SECONDS,
         "scope":"all-local-chats-in-current-user-OpenAI.Codex-package","emergency_termination":false,"session_interrupt":available,"app_preserved":available,"compatibility_policy":"protocol","automatic_control_available":available,
         "changed_paths":changed,"scheduled_task_operation":if available {"register-current-user-login"} else {"none-unsupported-os"},
-        "remove":"hive usage monitor disable --user-root <user-root> --output json",
+        "remove":"hive usage monitor disable --user-root <home> --output json",
         "supports_current_os":available,"remote_execution_supported":false,"activation_binding":binding});
     pinned.verify_current()?;
     let digest = sha256_digest(&serialize(&data)?);
@@ -1134,7 +1134,10 @@ fn dispatch_halt(
         let Some((incident, should_notify)) = claim_halt(root, &incident.digest, &selected)? else {
             return Ok(());
         };
-        if selected.desktop_stop && sent_incident.as_deref() != Some(incident.digest.as_str()) {
+        if selected.desktop_stop
+            && incident.stop_method != threshold::NOTICE_STOP_METHOD
+            && sent_incident.as_deref() != Some(incident.digest.as_str())
+        {
             desktop.stop_scoped(
                 &incident.digest,
                 Some(

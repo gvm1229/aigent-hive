@@ -9,12 +9,12 @@ summary: "직접 사용자 편집 통제 주장 없이 작은 경로 점유로 �
 tags: [consumer-harness, preservation, session, upgrade]
 aliases: ["CHS93"]
 sources:
-  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:71707c2f7956c5cfb8aa2255d85694091b28547bc2cadbd6f82b196830ead24e"
-  - "repo:crates/hive-cli/src/session.rs#sha256:80274c387a137cab1e3c33ec95021e3c23ea519703d40b04be485dd1b5ddb8be"
+  - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:88675ebef8dfd1f6d6cb26f0875aceb842b5cd3c33c45a6eea6cf1ace6d3ee05"
+  - "repo:crates/hive-cli/src/session.rs#sha256:13f5bd14cd838e29a766238576092c0cdd16b8a1ba0be8daea436b02af5cb809"
   - "repo:docs/archive/plans/release-0.10.0.md#sha256:2b8007e0cbf5a0f89ebb654ee7f6b44a1b203eee905205fe7ea90629941e4cad"
   - "repo:docs/decisions/product-release-decisions.md#sha256:3620f38dc575abdd65508175d3a33b7e998b957d70b05c8c807337eafa5a0321"
   - "repo:harness/directives/03-session-coordination.md#sha256:bdef62f4f837e3c0c84a794a9f4c7bca1b8947a92b5b3ea66ff8314bb2c7dfec"
-  - "repo:harness/skills/project-setup/SKILL.md#sha256:efa5f9f28381427246bd9e645f6678dfdf710aa96db49d894a9d07c36a89e018"
+  - "repo:harness/skills/project-setup/SKILL.md#sha256:44071c29f58053121d3fec6c9c0579f6cfb5883bacd335ba14a7c50b2f895c55"
   - "repo:tests/conformance/integration/test_project_lifecycle.py#sha256:9a24b23904b849b62dfc40f2932d80250938b457d0de9c6098e47f8ebb8ed421"
 links: [knowledge-preservation, project-onboarding]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"

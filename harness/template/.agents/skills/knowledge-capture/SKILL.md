@@ -57,7 +57,7 @@ only after a new request receives fresh allowed usage; never write during the ha
    Give each fact one subject of one or two lowercase English levels, such as
    `design/visual-style`, even for a Korean fact. Facts that answer the same later question
    share a subject. Before choosing a new subject, read the existing ones once per turn with
-   `hive knowledge subjects list --user-root <user-root> --output json` and reuse a matching
+   `hive knowledge subjects list --user-root <home> --output json` and reuse a matching
    subject. Restating a stored fact with a subject relabels it in place; it never duplicates it.
    After the write, if `data.subjects` (one entry per fact for `--batch`) lists
    `near_duplicates`, relabel the new fact to the existing subject in the next turn. If
@@ -82,7 +82,7 @@ only after a new request receives fresh allowed usage; never write during the ha
    user-statement route:
 
    ```text
-   hive knowledge remember --user-root <user-root> --scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key> --kind <preference|workflow|decision|convention|project-profile> --subject <area/topic> --output json
+   hive knowledge remember --user-root <home> --scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key> --kind <preference|workflow|decision|convention|project-profile> --subject <area/topic> --output json
    ```
 
    For two to eight facts, write a temporary batch file outside the project and run one
@@ -92,13 +92,13 @@ only after a new request receives fresh allowed usage; never write during the ha
 
    ```text
    {"schema_version":1,"facts":[{"normalized_fact":"<fact>","claim_key":"<stable-key>","kind":"preference","subject":"<area/topic>","scope":"global"}]}
-   hive knowledge remember --user-root <user-root> --batch <facts.json> --output json
+   hive knowledge remember --user-root <home> --batch <facts.json> --output json
    ```
 
    For a reviewed artifact, use the request's own collection with the matching scope:
 
    ```text
-   hive knowledge remember --user-root <user-root> --request <request.json> --scope <global|project|both> --output json
+   hive knowledge remember --user-root <home> --request <request.json> --scope <global|project|both> --output json
    ```
 
    Every write names where each fact goes. Without it Hive records nothing and returns
@@ -142,9 +142,9 @@ only after a new request receives fresh allowed usage; never write during the ha
 6. Require a schema-valid canonical Markdown and derived-index receipt before the final response.
    After a successful write, route lint by target class. A valid `hive-source.json` selects `hive
    source-wiki lint --target <source-root> --output json`. An enabled registered consumer project
-   selects `hive knowledge lint --target <current-project-root> --user-root <user-root> --output
-   json`. An unregistered consumer project selects `hive knowledge lint --target <user-root>
-   --user-root <user-root> --output json`, which validates the canonical user-root store and its
+   selects `hive knowledge lint --target <current-project-root> --user-root <home> --output
+   json`. An unregistered consumer project selects `hive knowledge lint --target <home>
+   --user-root <home> --output json`, which validates the canonical user-root store and its
    derived shared index. Missing project setup, a project marker, or an attached collection never
    skips lint. Identical input is a no-op. A contradiction, ambiguous scope, failed secret gate,
    or stale replacement digest stops the write and preserves current truth.
@@ -168,7 +168,7 @@ bounded batch using the current host. Never enable the feature from a pending no
 Preserve the original capture result: a graph failure cannot undo or relabel that write.
 
 Use `hive knowledge graph prepare --engine host-semantic --target <current-target>
---user-root <user-root> --collection <reported-collection> --visibility <reported-visibility>
+--user-root <home> --collection <reported-collection> --visibility <reported-visibility>
 --host <active-host> --output json`. Source indexing instead returns language entries under
 `graph_update`; use `hive source-wiki graph prepare --engine host-semantic --target <source-root>
 --language en|ko --host <active-host> --output json`. Preserve the exact target class.
@@ -200,7 +200,7 @@ For an explicitly selected source or a source created by the authorized task, re
 ## Moving host memory
 
 When the user asks to move a host's own memory into Hive, or before turning host memory off,
-run `hive knowledge host-memory list --user-root <user-root> --output json`. It lists the memory
+run `hive knowledge host-memory list --user-root <home> --output json`. It lists the memory
 files (path, size) without copying their text and changes nothing. Read the files yourself,
 propose the memos worth keeping as atomic facts, and ask once, as a choice question, which to
 move. Record only the picked facts through the gate above with one `--batch` write. Never edit

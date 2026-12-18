@@ -150,6 +150,7 @@ impl Notice {
 #[cfg(test)]
 pub(super) fn event(reason: &str, stopped: bool) -> &'static str {
     match (reason, stopped) {
+        ("usage-threshold-notice", _) => "threshold-notice",
         ("usage-threshold", false) => "threshold-stop-requested",
         ("usage-threshold", true) => "threshold-stopped",
         ("sensor-unresponsive", false) => "sensor-unresponsive-stop-requested",
@@ -168,6 +169,8 @@ pub(super) fn event(reason: &str, stopped: bool) -> &'static str {
 /// The headline: the same sentences the removed window and its fallback text used.
 fn headline(reason: &str, stopped: bool, korean: bool, host: Host) -> String {
     let template = match (reason, stopped, korean) {
+        ("usage-threshold-notice", _, true) => "사용량 하한에 도달했지만 자동 조절 방식이라 직접 시킨 {host} 작업은 멈추지 않았습니다. 자동 작업은 새로 시작하지 않습니다.",
+        ("usage-threshold-notice", _, false) => "The usage floor was reached, but in auto pacing Hive did not stop the {host} work you asked for. No new automatic work starts.",
         ("usage-threshold", false, true) => "설정한 사용량 하한에 도달해 해당 {host} 작업의 중단을 요청했습니다.",
         ("usage-threshold", false, false) => "The usage floor you set was reached, so Hive asked {host} to stop that task.",
         ("usage-threshold", true, true) => "설정한 사용량 하한에 도달해 해당 {host} 작업을 중단했습니다.",
@@ -221,6 +224,8 @@ fn unavailable_headline(korean: bool, host: Host, stop_off: bool) -> String {
 
 fn cause(reason: &str, korean: bool) -> &'static str {
     match (reason, korean) {
+        ("usage-threshold-notice", true) => "사용량 하한 도달(자동 조절: 알림만)",
+        ("usage-threshold-notice", false) => "usage floor reached (auto pacing: notice only)",
         ("usage-threshold", true) => "설정한 사용량 하한 도달",
         ("usage-threshold", false) => "the usage floor you set was reached",
         ("sensor-unresponsive", true) => "60초 동안 정상 사용량 조회 없음",
@@ -517,10 +522,10 @@ pub(super) fn session_line(notice: &UndeliveredNotice, korean: bool) -> (String,
     };
     let when = crate::discord::utc_time(notice.detected_at);
     let text = match (notice.outcome.as_str(), korean) {
-        (NOT_CONFIGURED, true) => format!("Aigent Hive 사용량 보호 · {when} {what} Discord 사용량 알림이 설정되지 않아 이 알림을 보내지 못함(창은 더 이상 띄우지 않음). 연결: `hive setup --scope user --section notifications`, 기록: `hive usage monitor status --user-root <user-root>`"),
-        (NOT_CONFIGURED, false) => format!("Aigent Hive usage guard · {when} {what} Discord usage notices are not set up, so this notice was not delivered (Hive no longer opens a window). Connect: `hive setup --scope user --section notifications`; record: `hive usage monitor status --user-root <user-root>`"),
-        (_, true) => format!("Aigent Hive 사용량 보호 · {when} {what} Discord 전송 실패({}). 기록: `hive usage monitor status --user-root <user-root>`", notice.outcome),
-        (_, false) => format!("Aigent Hive usage guard · {when} {what} Discord delivery failed ({}). Record: `hive usage monitor status --user-root <user-root>`", notice.outcome),
+        (NOT_CONFIGURED, true) => format!("Aigent Hive 사용량 보호 · {when} {what} Discord 사용량 알림이 설정되지 않아 이 알림을 보내지 못함(창은 더 이상 띄우지 않음). 연결: `hive setup --scope user --section notifications`, 기록: `hive usage monitor status --user-root <home>`"),
+        (NOT_CONFIGURED, false) => format!("Aigent Hive usage guard · {when} {what} Discord usage notices are not set up, so this notice was not delivered (Hive no longer opens a window). Connect: `hive setup --scope user --section notifications`; record: `hive usage monitor status --user-root <home>`"),
+        (_, true) => format!("Aigent Hive 사용량 보호 · {when} {what} Discord 전송 실패({}). 기록: `hive usage monitor status --user-root <home>`", notice.outcome),
+        (_, false) => format!("Aigent Hive usage guard · {when} {what} Discord delivery failed ({}). Record: `hive usage monitor status --user-root <home>`", notice.outcome),
     };
     (key, text)
 }

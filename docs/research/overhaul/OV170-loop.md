@@ -1,7 +1,7 @@
-# OV170-002·003·004·006·007 — 야간 루프 입력·반복·정지·복구·명령
+# OV170-002·003·004·006·007 — 자율 루프 입력·반복·정지·복구·명령
 
 - 기준일: 2026-11-28, 실행 장소: cloud 세션
-- 구현: `crates/hive-core/src/overnight.rs`(순수 상태·검증, 입출력·프로세스·제공자 호출 없음), `crates/hive-cli/src/overnight.rs`(`hive loop start|status|record|stop`)
+- 구현: `crates/hive-core/src/autonomous_loop.rs`(순수 상태·검증, 입출력·프로세스·제공자 호출 없음), `crates/hive-cli/src/autonomous_loop.rs`(`hive loop start|status|record|stop`)
 - 권한 경계: [ADR-0027](../../decisions/ADR-0027-envelope-receipt-layers.md). 작업자 실행 권한은 서명 소환, 루프 기록은 계획 봉투·결과·결정만
 
 ## OV170-002 루프 입력
@@ -43,10 +43,10 @@
 
 | 항목 | 결과 |
 | --- | --- |
-| Rust | `hive-core` overnight 5, `hive-cli` overnight·도움말 39 통과, 전체 clippy(1.100) 경고 0, fmt 통과 |
+| Rust | `hive-core` autonomous_loop 5, `hive-cli` autonomous_loop·도움말 39 통과, 전체 clippy(1.100) 경고 0, fmt 통과 |
 | 도움말 | `hive loop` 등록 갱신과 스냅샷 재생성 |
 
 ## 한계
 
-- 모의 사건 시험은 실제 모델·호스트 반복 성공 근거가 아님. 실제 야간 시나리오는 OV170-008(local, 사용자 동의)
+- 모의 사건 시험은 실제 모델·호스트 반복 성공 근거가 아님. 실제 자율 시나리오는 OV170-008(local, 사용자 동의)
 - Claude 예약 작업 해제의 실제 확인과 Discord 결정 수신은 OV170-005(사용자 승인)

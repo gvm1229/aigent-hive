@@ -950,6 +950,70 @@ fn target_package(bytes: &[u8], channel: UpdateChannel) -> Result<PackageVersion
     Ok(target)
 }
 
+/// What `hive update --check` compares the installed package with (OV170-202).
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) struct CheckTarget {
+    /// The exact npm package version, such as `0.17.0-test.22`.
+    pub(crate) exact: String,
+    /// The target is a numbered test release, installed with `hive update --channel test`.
+    pub(crate) test_channel: bool,
+    /// The target is newer than the installed package.
+    pub(crate) newer: bool,
+}
+
+/// A test install compares with the npm `test` dist-tag (or a newer stable `latest`); any other
+/// install compares with `latest`. These are the tags `hive update` itself installs.
+pub(crate) fn check_target(metadata: &[u8], installed: &str) -> Result<CheckTarget, String> {
+    #[derive(Deserialize)]
+    struct Tags {
+        #[serde(rename = "dist-tags")]
+        dist_tags: DistTags,
+    }
+    let tags: Tags = serde_json::from_slice(metadata)
+        .map_err(|error| format!("registry response has no readable dist-tags: {error}"))?;
+    let installed = installed_package_version(installed)?;
+    let latest = parse_package_version(&tags.dist_tags.latest)?;
+    let target = match (&installed.channel, tags.dist_tags.test.as_deref()) {
+        (PackageChannel::Test(_), Some(test)) => parse_package_version(test)?.max(latest),
+        _ => latest,
+    };
+    Ok(compare_check_target(target, &installed))
+}
+
+/// A target recorded by an earlier check, compared again without the network.
+pub(crate) fn recorded_check_target(
+    recorded: &str,
+    installed: &str,
+) -> Result<CheckTarget, String> {
+    let installed = installed_package_version(installed)?;
+    Ok(compare_check_target(
+        parse_package_version(recorded)?,
+        &installed,
+    ))
+}
+
+fn compare_check_target(target: PackageVersion, installed: &PackageVersion) -> CheckTarget {
+    CheckTarget {
+        newer: target > *installed,
+        test_channel: matches!(target.channel, PackageChannel::Test(_)),
+        exact: target.exact,
+    }
+}
+
+fn installed_package_version(installed: &str) -> Result<PackageVersion, String> {
+    match installed.strip_suffix("-dev") {
+        // A local developer build compares by its product version only.
+        Some(product) => Ok(PackageVersion {
+            product: product
+                .parse()
+                .map_err(|error| format!("installed product version is invalid: {error}"))?,
+            channel: PackageChannel::Stable,
+            exact: installed.to_owned(),
+        }),
+        None => parse_package_version(installed),
+    }
+}
+
 fn parse_package_version(value: &str) -> Result<PackageVersion, String> {
     let (product, channel) = if let Some(product) = value.strip_suffix("-test") {
         (product, PackageChannel::Test(None))
