@@ -176,6 +176,8 @@ pub(super) const CODES: &[(&str, &str, &str)] = &[
     ("hive.slot-generation-owned", "다른 세션이 지휘 중이라 넘겨받지 않았습니다. 작업자 없이 혼자 진행하세요.", "Another session is orchestrating, so nothing was taken over. Work alone without workers."),
     ("hive.slot-generation-changed", "다른 세션이 먼저 넘겨받아 아무것도 바꾸지 않았습니다.", "Another session took over first, so nothing changed."),
     ("hive.slot-claimed", "작업자 자리 하나를 예약했습니다. 작업자 지시서에 예약표를 넣으세요.", "One worker slot is reserved. Put its ticket in the worker's brief."),
+    ("hive.disk-floor", "디스크 여유 공간이 전체의 10%보다 적어 새 자동 작업을 시작하지 않았습니다. 실행 중인 작업과 직접 요청한 작업은 계속됩니다.", "Free disk space is below 10% of the drive, so no new automatic work started. Running work and work you ask for directly go on."),
+    ("hive.disk-unmeasured", "디스크 여유 공간을 측정하지 못해 새 자동 작업을 보류했습니다.", "Free disk space could not be measured, so new automatic work waits."),
     ("hive.slot-full", "작업자 자리가 모두 차 있어 예약하지 않았습니다.", "Every worker slot is taken, so nothing was reserved."),
     ("hive.slot-ticket-stale", "예약표가 지난 세대의 것이거나 반환된 자리의 것이라 아무것도 바꾸지 않았습니다. 수정하지 말고 보고하세요.", "The ticket is from an older generation or a released slot, so nothing changed. Stop without editing and report."),
     ("hive.slot-ticket-current", "예약이 유효합니다. 작업을 이어가도 됩니다.", "The reservation is current; the work may go on."),

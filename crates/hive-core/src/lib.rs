@@ -12,6 +12,7 @@ pub mod autonomous_loop;
 pub mod containment;
 pub mod custom_agent;
 pub mod decision;
+pub mod disk_floor;
 pub mod file_ops;
 pub mod flow;
 pub mod hook_events;

@@ -68,7 +68,8 @@ Ledger: `.agents/work/orchestrator/` in the primary checkout (first entry of
 - Fill a slot only when an unblocked task remains, its files overlap no running task, the
   [07](../../directives/07-installed-usage-guard.md) check allows a new run, the run budget is left,
   and the repository drive has free space of at least 10% of its total size. If free space cannot
-  be measured, start nothing new and say why.
+  be measured, start nothing new and say why. `hive session slot claim` enforces both
+  (`hive.disk-floor`, `hive.disk-unmeasured`).
 - Reserve with `mkdir slots/slot-N`, then record the worktree in your manifest
   ([Git worktrees](../../directives/references/git-worktrees.md)), then launch. `task.md` state:
   `launching`, `running`, `pr-open`, `merging`, `cleanup`, or `uncertain` when unconfirmed. A
