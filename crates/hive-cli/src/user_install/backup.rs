@@ -409,32 +409,78 @@ fn backup_then_remove_inner(
     paths: &[PathBuf],
 ) -> Result<(Option<String>, Vec<String>), InstallError> {
     let mut copies = Vec::new();
+    let mut unread = Vec::new();
     for path in paths {
         registered_derived(path)?;
-        if let Some(bytes) = read_optional_regular(root, path, FILE_LIMIT)? {
+        if non_regular(root, path)? {
+            unread.push(path.clone());
+        } else if let Some(bytes) = read_optional_regular(root, path, FILE_LIMIT)? {
             copies.push((path.clone(), bytes, false));
         }
     }
-    if copies.is_empty() {
-        return Ok((None, Vec::new()));
-    }
-    let created_at = unix_seconds()?;
-    let (location, folder) = open_for_write(root)?;
-    let name = format!("{}-{operation}-{}", utc_date(created_at), nonce()?);
-    publish(
-        &folder,
-        Path::new(&name),
-        operation,
-        created_at,
-        copies.clone(),
-        Vec::new(),
-    )?;
+    let mut backup = None;
     let mut removed = Vec::new();
-    for (path, bytes, _) in &copies {
-        remove_exact(root, path, bytes)?;
+    if !copies.is_empty() {
+        let created_at = unix_seconds()?;
+        let (location, folder) = open_for_write(root)?;
+        let name = format!("{}-{operation}-{}", utc_date(created_at), nonce()?);
+        publish(
+            &folder,
+            Path::new(&name),
+            operation,
+            created_at,
+            copies.clone(),
+            Vec::new(),
+        )?;
+        for (path, bytes, _) in &copies {
+            remove_exact(root, path, bytes)?;
+            removed.push(portable(path));
+        }
+        backup = Some(portable(&location.entry(&name)));
+    }
+    for path in &unread {
+        set_aside_unread(root, path)?;
         removed.push(portable(path));
     }
-    Ok((Some(portable(&location.entry(&name))), removed))
+    Ok((backup, removed))
+}
+
+/// Whether a folder or link sits where a derived file belongs.
+fn non_regular(root: &Dir, relative: &Path) -> Result<bool, InstallError> {
+    let Some((parent, name)) = super::capability_parent(root, relative, false)? else {
+        return Ok(false);
+    };
+    match parent.symlink_metadata(&name) {
+        Ok(metadata) => Ok(metadata.file_type().is_symlink() || !metadata.is_file()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(io_internal("inspect", relative, error)),
+    }
+}
+
+/// Move a folder or link at a derived path to `.hive/quarantine/<date>/` without reading or
+/// following it, so the escape hatch still works on damaged state (upgrade contract U8).
+fn set_aside_unread(root: &Dir, relative: &Path) -> Result<(), InstallError> {
+    let Some((parent, name)) = super::capability_parent(root, relative, false)? else {
+        return Ok(());
+    };
+    let inner = relative.strip_prefix(".hive").unwrap_or(relative);
+    let mut target = Path::new(".hive/quarantine")
+        .join(utc_date(unix_seconds()?))
+        .join(inner);
+    let file_name = target
+        .file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+    target.set_file_name(format!("{file_name}.{}", nonce()?));
+    let (target_parent, target_name) =
+        super::capability_parent(root, &target, true)?.ok_or_else(|| {
+            InstallError::Conflict(format!(
+                "cannot open the quarantine folder for {}; it was preserved",
+                portable(relative)
+            ))
+        })?;
+    parent
+        .rename(&name, &target_parent, &target_name)
+        .map_err(|error| io_internal("set aside", relative, error))
 }
 
 /// Back up one derived file, move it to `.hive/quarantine/<date>/`, and report it. `None`

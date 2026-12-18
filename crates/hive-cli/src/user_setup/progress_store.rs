@@ -20,6 +20,7 @@ pub(super) use abandon::unconfirmed;
 pub(super) use questions::QuestionBinding;
 
 const LEGACY_PROGRESS: &str = ".hive/config/user-setup-progress.yml";
+const CLEAR_REASON: &str = "setup progress cleared";
 const USER_PROGRESS: &str = ".hive/config/setup-progress/user.yml";
 const QUESTION_REVISION: u32 = 1;
 
@@ -388,6 +389,15 @@ impl ProgressStore {
         if self.binding.scope == PreferenceScope::User {
             // Clear the fallback too, so a successful clear cannot resurrect old answers.
             paths.insert(0, PathBuf::from(LEGACY_PROGRESS));
+        }
+        // An interrupted write keeps the old bytes in its claim and write record; a later read
+        // would restore the cleared progress from them, so they are set aside too (U4, U8).
+        self.reset_interrupted_write(CLEAR_REASON)?;
+        for path in &paths {
+            let moved =
+                crate::user_install::quarantine_setup_write_claim(&self.root, path, CLEAR_REASON)
+                    .map_err(SetupError::Conflict)?;
+            self.remember_set_aside(moved);
         }
         crate::user_install::backup::backup_then_remove(&self.root, "setup-progress-clear", &paths)
             .map_err(SetupError::Conflict)
@@ -1468,7 +1478,6 @@ mod tests {
 
     // #407 결함 18 재현
     #[test]
-    #[ignore = "#407 defect 18 repro: --progress clear fails when a folder sits at the progress file path"]
     fn clear_works_when_a_folder_sits_where_the_progress_file_belongs() {
         let root = crate::test_tempdir();
         let store = ProgressStore::open(root.path(), None).unwrap();
@@ -1481,5 +1490,26 @@ mod tests {
             cleared.is_ok(),
             "clear failed on damaged state: {cleared:?}"
         );
+        assert!(!path.exists());
+        let quarantine = root.path().join(".hive/quarantine");
+        let moved: Vec<_> = walk(&quarantine)
+            .into_iter()
+            .filter(|file| file.ends_with("stray"))
+            .collect();
+        assert_eq!(moved.len(), 1, "the folder was not set aside: {moved:?}");
+        assert_eq!(fs::read(&moved[0]).unwrap(), b"x");
+    }
+
+    fn walk(folder: &Path) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                found.extend(walk(&path));
+            } else {
+                found.push(path);
+            }
+        }
+        found
     }
 }
