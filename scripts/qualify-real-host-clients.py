@@ -64,11 +64,12 @@ class Sanitizer:
         line = next((item.strip() for item in text.splitlines() if item.strip()), "")
         for spelling in self.spellings:
             line = line.replace(spelling, "<root>")
+        # Any other user folder, such as a Windows short name (C:\Users\RUNNER~1), a runner's
+        # temporary directory or another account, never reaches a receipt. This runs before the
+        # user-name replacement, which would otherwise leave `C:\Users\<user>~1` unmatched.
+        line = USER_FOLDER.sub("<home>", line)
         if self.user and len(self.user) > 2:
             line = re.sub(re.escape(self.user), "<user>", line, flags=re.IGNORECASE)
-        # Any other user folder, such as a Windows short name (C:\Users\RUNNER~1), a runner's
-        # temporary directory or another account, never reaches a receipt.
-        line = USER_FOLDER.sub("<home>", line)
         return line[:REASON_LIMIT]
 
 
