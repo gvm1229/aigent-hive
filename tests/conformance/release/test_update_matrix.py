@@ -36,6 +36,7 @@ replay = load("agent_replay")
 aggregate = load("aggregate")
 identity = load("identity")
 request = load("request")
+nightly_issue = load("nightly_issue")
 
 
 class VersionPlan(unittest.TestCase):
@@ -502,14 +503,14 @@ class Workflow(unittest.TestCase):
         inputs = trigger["workflow_dispatch"]["inputs"]
         self.assertEqual(inputs["scope"]["options"], list(matrix.SCOPES))
         self.assertEqual(sorted(inputs["registry"]["options"]), sorted(matrix.REGISTRIES))
-        self.assertEqual(set(workflow["jobs"]), {"plan", "candidate", "cell", "verdict"})
+        self.assertEqual(set(workflow["jobs"]), {"plan", "candidate", "cell", "verdict", "report"})
         cell = workflow["jobs"]["cell"]
         self.assertFalse(cell["strategy"]["fail-fast"])
         self.assertNotIn("continue-on-error", cell)
         run_step = next(s for s in cell["steps"] if s.get("name") == "Run every planned update path")
         self.assertIn("scripts/update-matrix/run_cell.py", run_step["run"])
         self.assertNotIn("${{", run_step["run"])
-        verdict = workflow["jobs"]["verdict"]["steps"][-1]["run"]
+        verdict = next(s for s in workflow["jobs"]["verdict"]["steps"] if s.get("id") == "judge")["run"]
         self.assertIn("scripts/update-matrix/aggregate.py", verdict)
         self.assertIn("--require-expected", verdict)
         self.assertIn("--release-tarball", verdict)
@@ -522,9 +523,34 @@ class Workflow(unittest.TestCase):
         text = (ROOT / ".github/workflows/update-matrix.yml").read_text(encoding="utf-8")
         self.assertNotRegex(text, r"\$\{\{[^}]*secrets\.")
         later = {name: job for name, job in workflow["jobs"].items() if name != "plan"}
+        self.assertNotIn("self-hosted", text)
         self.assertNotIn("inputs.", yaml.safe_dump(later))
         self.assertIn("--trigger", verdict)
         self.assertIn("--request-commit", verdict)
+
+    def test_nightly_schedule_skips_quietly_and_reports_failures(self):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/update-matrix.yml").read_text(encoding="utf-8"))
+        trigger = workflow.get("on") or workflow.get(True)
+        self.assertEqual(len(trigger["schedule"]), 1)
+        self.assertEqual(len(trigger["schedule"][0]["cron"].split()), 5)
+        jobs = workflow["jobs"]
+        self.assertEqual(jobs["plan"]["outputs"]["skip"], "${{ steps.request.outputs.skip }}")
+        for name in ("cell", "verdict"):
+            self.assertIn("needs.plan.outputs.skip != 'true'", jobs[name]["if"])
+        planning = next(s for s in jobs["plan"]["steps"] if s.get("id") == "plan")
+        self.assertEqual(planning["if"], "steps.request.outputs.skip != 'true'")
+        marker = next(s for s in jobs["verdict"]["steps"] if "update-matrix-nightly-" in str(s.get("with", {}).get("name")))
+        self.assertEqual(marker["with"]["name"], "update-matrix-nightly-${{ needs.plan.outputs.package_version }}")
+        self.assertIn("needs.plan.outputs.scope == 'nightly'", marker["if"])
+        self.assertTrue(marker["with"]["overwrite"])
+        self.assertEqual(request.marker_name("0.17.0-test.23"), "update-matrix-nightly-0.17.0-test.23")
+        report = jobs["report"]
+        self.assertIn("github.event_name == 'schedule'", report["if"])
+        self.assertIn("needs.plan.outputs.skip != 'true'", report["if"])
+        self.assertIn("scripts/update-matrix/nightly_issue.py", report["steps"][-1]["run"])
+        writers = [name for name, job in jobs.items() if (job.get("permissions") or {}).get("issues") == "write"]
+        self.assertEqual(writers, ["report"])
+        self.assertEqual(workflow["permissions"], {"contents": "read"})
 
     def test_cell_driver_refuses_to_run_outside_a_hosted_runner(self):
         result = subprocess.run([sys.executable, str(HERE / "run_cell.py"), "--scope", "pr", "--registry", "public-test",
@@ -589,6 +615,152 @@ class Request(unittest.TestCase):
                                            None, True, {"trigger": "push", "request_commit": "abc123"})
         self.assertFalse(passed)
         self.assertIn("시작: push, 요청 커밋 abc123", text)
+
+
+def required_identity() -> str:
+    spec = importlib.util.spec_from_file_location("branch_policy_identity", ROOT / "scripts/branch-policy.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.REQUIRED_IDENTITY
+
+
+IDENTITY = required_identity()
+
+
+class Fake:
+    """Stands in for subprocess.run and records each command."""
+
+    def __init__(self, *replies):
+        self.replies = list(replies)
+        self.calls = []
+
+    def __call__(self, command, **kwargs):
+        self.calls.append((command, kwargs.get("input")))
+        code, out = self.replies.pop(0) if self.replies else (0, "{}")
+        return subprocess.CompletedProcess(command, code, stdout=out, stderr="boom" if code else "")
+
+
+class Nightly(unittest.TestCase):
+    env = {"GITHUB_SHA": "abc123", "GITHUB_REPOSITORY": "owner/repo"}
+
+    def test_schedule_runs_the_nightly_tier_on_the_test_tag(self):
+        resolved = request.resolve("schedule", Path("unused"), self.env, lambda: TAG, lambda version, repo: None)
+        self.assertEqual((resolved["scope"], resolved["registry"], resolved["package_version"]), ("nightly", "public-test", TAG))
+        self.assertEqual((resolved["trigger"], resolved["skip"], resolved["product_version"]), ("schedule", "false", "0.17.0"))
+
+    def test_schedule_skips_a_judged_version_or_a_tag_that_is_not_a_numbered_test(self):
+        judged = request.resolve("schedule", Path("unused"), self.env, lambda: TAG, lambda version, repo: "4242")
+        self.assertEqual(judged["skip"], "true")
+        self.assertIn("run 4242", judged["skip_reason"])
+        for tag in ("0.17.0", "", "0.17.0-test.23\nextra=1"):
+            with self.subTest(tag=tag):
+                skipped = request.resolve("schedule", Path("unused"), self.env, lambda: tag, lambda version, repo: None)
+                self.assertEqual((skipped["skip"], skipped["scope"]), ("true", ""))
+                self.assertNotIn("\n", skipped["skip_reason"])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "request.json"
+            path.write_text(json.dumps({"scope": "pr", "package_version": TAG}), encoding="utf-8")
+            pushed = request.resolve("push", path, {"GITHUB_REF": "refs/heads/test/update-matrix-run/a"}, lambda: TAG)
+        self.assertEqual(pushed["skip"], "false")
+
+    def test_verified_run_reads_only_an_unexpired_marker_and_a_failed_lookup_runs(self):
+        name = request.marker_name(TAG)
+        listing = {"artifacts": [{"name": name + "x", "expired": False, "workflow_run": {"id": 1}},
+                                 {"name": name, "expired": True, "workflow_run": {"id": 2}},
+                                 {"name": name, "expired": False, "workflow_run": {"id": 3}}]}
+        fake = Fake((0, json.dumps(listing)))
+        self.assertEqual(request.verified_run(TAG, "owner/repo", fake), "3")
+        self.assertIn(f"name={name}", fake.calls[0][0])
+        self.assertIsNone(request.verified_run(TAG, "owner/repo", Fake((1, ""))))
+        self.assertIsNone(request.verified_run(TAG, "owner/repo", Fake((0, "not json"))))
+        self.assertIsNone(request.verified_run(TAG, "", Fake()))
+
+    def test_start_nightly_pushes_only_the_request_file_on_the_base(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            origin, work = Path(tmp) / "origin.git", Path(tmp) / "work"
+            run = lambda *args, cwd=work: subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+            subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+            subprocess.run(["git", "init", "-q", "-b", "develop", str(work)], check=True)
+            name, email = IDENTITY.rstrip(">").split(" <")
+            run("config", "user.name", name)
+            run("config", "user.email", email)
+            (work / "kept.txt").write_text("kept\n", encoding="utf-8")
+            run("add", "kept.txt")
+            run("commit", "-q", "-m", "base")
+            run("remote", "add", "origin", str(origin))
+            run("push", "-q", "origin", "develop")
+            before = run("status", "--porcelain")
+            old_root = request.ROOT
+            request.ROOT = work
+            try:
+                with self.assertRaises(request.RequestError):
+                    request.start_nightly("origin", "develop", False, lambda: "0.17.0")
+                branch = request.start_nightly("origin", "develop", False, lambda: TAG,
+                                               now=request.datetime(2026, 12, 18, 3, 4, 5))
+            finally:
+                request.ROOT = old_root
+            self.assertEqual(branch, f"test/update-matrix-run/nightly-{TAG}-20261218-030405")
+            pushed = run("rev-parse", branch, cwd=origin)
+            self.assertEqual(run("diff", "--name-only", f"{pushed}^", pushed, cwd=origin), ".github/update-matrix-request.json")
+            body = json.loads(run("show", f"{pushed}:.github/update-matrix-request.json", cwd=origin))
+            self.assertEqual(body, {"scope": "nightly", "package_version": TAG})
+            self.assertEqual(run("log", "-1", "--format=%an <%ae>", pushed, cwd=origin), IDENTITY)
+            self.assertEqual(run("status", "--porcelain"), before)
+            self.assertEqual(run("rev-parse", "HEAD"), run("rev-parse", "develop", cwd=origin))
+            with tempfile.TemporaryDirectory() as check:
+                (Path(check) / "request.json").write_bytes(run("show", f"{pushed}:.github/update-matrix-request.json", cwd=origin).encode() + b"\n")
+                resolved = request.resolve("push", Path(check) / "request.json",
+                                           {"GITHUB_REF": "refs/heads/" + branch, "GITHUB_SHA": pushed}, lambda: TAG)
+            self.assertEqual(resolved["scope"], "nightly")
+
+
+class NightlyIssue(unittest.TestCase):
+    record = {"passed": False, "package_version": TAG, "counts": {"fail": 1, "pass": 160},
+              "failures": ["- windows 0.11.0 `old-update`: fail — C:\\Users\\someone\\AppData\\hive.exe exit 1",
+                           "- linux 0.16.1 `rescue-npx`: fail — /home/someone/.hive/x token=ghp_" + "a" * 36 + " ```",
+                           *[f"- macos 0.13.1 `run-{n}`: fail — {'x' * 400}" for n in range(60)]]}
+
+    def test_body_hides_paths_and_secrets_and_is_bounded(self):
+        text = nightly_issue.body(self.record, "https://github.com/o/r/actions/runs/9", "9", "", "https://doc")
+        self.assertNotIn("someone", text)
+        self.assertNotIn("ghp_", text)
+        self.assertIn("<path>", text)
+        self.assertIn("<redacted>", text)
+        self.assertEqual(text.count("```"), 2)
+        self.assertIn("나머지 12줄", text)
+        self.assertTrue(all(len(line) <= nightly_issue.MAX_CHARS for line in text.splitlines()))
+        self.assertIn("gh run rerun 9 --failed", text)
+        self.assertIn("https://github.com/o/r/actions/runs/9", nightly_issue.sanitize("see https://github.com/o/r/actions/runs/9"))
+        self.assertEqual(nightly_issue.sanitize("~/.hive/migrations/0.17.0.done"), "~/.hive/migrations/0.17.0.done")
+        planless = nightly_issue.body(None, "u", "9", TAG, "d")
+        self.assertIn("계획 단계 실패", planless)
+        self.assertIn(TAG, planless)
+
+    def test_one_open_issue_is_updated_or_created(self):
+        open_issue = Fake((0, "{}"), (0, json.dumps([{"number": 7, "pull_request": {}}, {"number": 5}, {"number": 3}])),
+                          (0, "{}"), (0, "{}"))
+        self.assertEqual(nightly_issue.publish("o/r", "body", "url", open_issue), "updated #3")
+        self.assertEqual(open_issue.calls[2][0][2:5], ["repos/o/r/issues/3", "-X", "PATCH"])
+        self.assertEqual(json.loads(open_issue.calls[2][1]), {"body": "body"})
+        self.assertIn("url", json.loads(open_issue.calls[3][1])["body"])
+        none_open = Fake((22, ""), (0, "[]"), (0, json.dumps({"number": 11})))
+        self.assertEqual(nightly_issue.publish("o/r", "body", "url", none_open), "created #11")
+        self.assertEqual(json.loads(none_open.calls[2][1])["labels"], ["update-matrix"])
+        with self.assertRaises(SystemExit):
+            nightly_issue.publish("o/r", "body", "url", Fake((0, "{}"), (1, "")))
+
+    def test_failures_json_feeds_the_issue(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plan = root / "plan.json"
+            plan.write_text(json.dumps({"include": Verdict.planned}), encoding="utf-8")
+            (root / "receipts").mkdir()
+            out = root / "result.json"
+            code = aggregate.main(["--plan", str(plan), "--receipts", str(root / "receipts"), "--failures-json", str(out)])
+            record = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(code, 1)
+        self.assertFalse(record["passed"])
+        self.assertTrue(any("영수증 없음" in line for line in record["failures"]))
 
 
 if __name__ == "__main__":
