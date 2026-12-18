@@ -350,7 +350,6 @@ class SkippedHostRefreshConformance(Phase1CliTestCase):
     # #407 결함 9 재현: 등록 프로젝트 하나가 남아(`<version>.pending`, done 없음) 있고 더 오래된
     # 호스트 기록이 있으면 `first_run::migrate_before`가 `retry_pending_hosts`를 건너뛰어
     # 다시 쓸 수 있게 된 보류 호스트가 갱신되지 않는다.
-    @unittest.expectedFailure
     def test_407_defect_9_a_project_left_behind_does_not_block_the_skipped_host_refresh(self):
         self.prepare()
         without_host = {**self.with_host, "PATH": str(self.work_root / "no-commands")}
