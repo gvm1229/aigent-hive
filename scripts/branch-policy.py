@@ -72,8 +72,8 @@ AI_NAMES = re.compile(
 AI_EMAILS = re.compile(r"noreply@anthropic\.com|cursoragent@cursor\.com|\[bot\]@", re.IGNORECASE)
 AI_TRAILER = re.compile(r"^\s*(co-authored-by|signed-off-by)\s*:(.*)$", re.IGNORECASE | re.MULTILINE)
 SESSION_LINK = re.compile(
-    r"^\s*claude-session\s*:.*$|https://claude\.ai/code/session_\S*"
-    r"|https://chatgpt\.com/codex/tasks/\S*",
+    r"^\s*claude-session\s*:.*$|https://claude\.ai/code/session_\w\S*"
+    r"|https://chatgpt\.com/codex/tasks/\w\S*",
     re.IGNORECASE | re.MULTILINE,
 )
 # AI products whose authorship marker is prohibited, from any provider.
