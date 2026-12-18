@@ -209,6 +209,7 @@
         "advisor",
         "team-execution",
         "multi-goal",
+        "orchestrator",
         "custom-subagent-create",
         "athena",
         "artemis",

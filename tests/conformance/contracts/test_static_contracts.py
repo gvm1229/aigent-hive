@@ -40,7 +40,7 @@ CURRENT = {
     "knowledge-manage", "knowledge-capture", "prompt-refine", "research-best-practices",
     "knowledge-recall", "usage-guard", "ship", "amend-directive", "user-setup",
     "run", "project-transition", "product-update", "project-refresh", "advisor",
-    "team-execution", "multi-goal", "custom-subagent-create",
+    "team-execution", "multi-goal", "orchestrator", "custom-subagent-create",
 }
 
 

@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "host": "claude",
+  "explicit_action": null,
+  "explicit_skill": "orchestrator",
+  "plain_answer": false,
+  "simple_question": false,
+  "project_context_required": true,
+  "external_candidate": null,
+  "hive_candidate": null,
+  "active_hive_skills": [
+    {
+      "name": "orchestrator",
+      "source_type": "built-in",
+      "content_digest": "sha256:70462909f25e0fa63b6dff3cd64fdd19f5dc27519627ca0f4682b8532f0cff01",
+      "side_effect_class": "project-write",
+      "capabilities": ["filesystem-read", "filesystem-write", "run-state", "shell", "subagents"],
+      "consent_digest": null,
+      "consent": null
+    }
+  ],
+  "refine_mode": null,
+  "explicit_run_intent": true
+}

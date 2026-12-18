@@ -8,7 +8,7 @@
 ## 이름 원칙
 
 - Active Skill: 설치 제품의 단일 목록만 유지
-- Source 전용 Skill: 비출하 `update-summary|draft-devlog|autonomous-workflow|orchestrator` 4건. 경로: `.agents/skills/<name>/`; 제품 catalog·release bundle·consumer projection 제외. `autonomous-workflow`는 0.17.0부터 같은 본문의 제품 Skill도 존재(본문 동일 계약 시험)
+- Source 전용 Skill: 비출하 `update-summary|draft-devlog|autonomous-workflow|orchestrator` 4건. 경로: `.agents/skills/<name>/`; 제품 catalog·release bundle·consumer projection 제외. `autonomous-workflow`·`orchestrator`는 0.17.0부터 같은 본문의 제품 Skill도 존재(본문 동일 계약 시험)
 - 제품 이름: 사용자가 인식할 기능 중심
 - 모든 Hive Skill: 선택 언어·host와 무관하게 설명 첫머리에 `(정본 영문 ID)` 표기
 - 폐기 ID: scope가 지정된 one-to-one·merge·split 이관 입력으로만 허용
@@ -26,6 +26,7 @@
 | `autonomous-workflow` | 중간 질문 없이 끝까지 진행, 진짜 질문은 마지막에 한 번 | 자리를 비운 동안 작업 끝내기 |
 | `team-execution` | Mailbox·장벽·경로 lease·취소를 적용한 제한된 팀 조율 | 분리된 구현·검증 lane 실행 |
 | `multi-goal` | 집계 규칙·중첩 예산·종료 검증을 적용한 목표 graph 실행 | AND 기준을 가진 복수 목표 실행 |
+| `orchestrator` | 독립 작업을 작업자 세션에 나눠 주고 작업자 상한(기본 3) 안에서 자리를 채우며 PR 검토·병합. 자리 기록은 `hive session slot`, 모델은 `hive roster models` | 준비된 계획 항목 여러 개를 병렬로 처리 |
 | `custom-subagent-create` | Codex·Claude custom subagent profile 추천·동의·생성 | 구현·검증 역할의 제한된 profile 생성 |
 | `knowledge-manage` | 기존 Hive 지식의 검사·색인 재생성·명시 정리, 검토된 지식의 전역 공유, 컴퓨터 간 이전 | Wiki link 검사, 배포 규칙 전역 공유, 새 컴퓨터로 지식 이전 |
 | `knowledge-capture` | 대화 종료 전 나중 작업에 도움이 되는 사실·선호·방식의 안전한 기록, 사용자가 고른 저장소·폴더의 검토된 지식 추출 | PR 전 Clippy 실행 규칙 기록, 저장소 규칙·결정의 Wiki 반입 |

@@ -213,10 +213,23 @@ skills:
   - subagents
   consent_digest: null
 {% endif -%}
+{% if 'orchestrator' in selected_project_skills -%}
+- name: orchestrator
+  source_type: built-in
+  content_digest: sha256:70462909f25e0fa63b6dff3cd64fdd19f5dc27519627ca0f4682b8532f0cff01
+  side_effect_class: project-write
+  capabilities:
+  - filesystem-read
+  - filesystem-write
+  - run-state
+  - shell
+  - subagents
+  consent_digest: null
+{% endif -%}
 {% if 'poseidon' in selected_project_skills -%}
 - name: poseidon
   source_type: built-in
-  content_digest: sha256:9e1249aec07fd8ba65fc13c85e9a4aeff955e851be06ca5daf70a11cd492d840
+  content_digest: sha256:8c153e4abc2158c7eb9befb77b3ad4824eaf1857e9887c5f931db12b94e413f8
   side_effect_class: read-only
   capabilities:
   - filesystem-read
