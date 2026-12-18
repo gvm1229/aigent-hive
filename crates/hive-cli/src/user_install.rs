@@ -6793,29 +6793,21 @@ fn recover(
         &backup_relative.join("manifest.json"),
         TransactionRecord::BackupManifest,
     )?;
-    let backup_bytes = read_optional_regular(
-        &arguments.root_cap,
-        &backup_relative.join("manifest.json"),
-        MAX_USER_FILE_BYTES,
-    )?
-    .ok_or_else(|| InstallError::Verification("user backup manifest is missing".to_owned()))?;
-    let mut backup: UserBackupManifest = serde_json::from_slice(&backup_bytes)
-        .map_err(|_| InstallError::Verification("user backup manifest is malformed".to_owned()))?;
-    if !(1..=3).contains(&backup.schema_version)
-        || backup.host != arguments.host
-        || (backup.schema_version == 3) != backup.index_removal.is_some()
-    {
-        return Err(InstallError::Verification(
-            "user backup manifest binding is invalid".to_owned(),
-        ));
-    }
-    if let Some(journal) = journal.as_ref() {
-        if journal.plan_digest != backup.plan_digest {
-            return Err(InstallError::Verification(
-                "user transaction journal does not match its backup".to_owned(),
-            ));
+    let mut backup = match read_recovery_backup(arguments, &backup_relative, journal.as_ref()) {
+        Ok(backup) => backup,
+        // U6 (#407 defect 5): a journal whose backup record is missing or unusable can never be
+        // compensated, so keeping it would stop every later update of this host at the same
+        // place. It is set aside instead and the following update reconciles the host. While
+        // the host program is unavailable its state cannot even be inspected, so the
+        // transaction stays open with its host until then (OV170-085 B5).
+        Err(InstallError::Verification(reason)) if journal.is_some() => {
+            if runner.qualify(host_program(arguments.host)).is_err() {
+                return Err(InstallError::Verification(reason));
+            }
+            return archive_unrecoverable_journal(arguments, &journal_relative, &reason);
         }
-    }
+        Err(error) => return Err(error),
+    };
     validate_host_recovery_preconditions(arguments, &backup)?;
     let qualified = qualify_recovery_host(arguments, &backup, runner);
     if journal.is_none()
@@ -6900,6 +6892,68 @@ fn recover(
             arguments.host.as_str()
         )),
         data: Some(json!({"host": arguments.host.as_str()})),
+    })
+}
+
+fn read_recovery_backup(
+    arguments: &UserArguments,
+    backup_relative: &Path,
+    journal: Option<&UserTransactionJournal>,
+) -> Result<UserBackupManifest, InstallError> {
+    let backup_bytes = read_optional_regular(
+        &arguments.root_cap,
+        &backup_relative.join("manifest.json"),
+        MAX_USER_FILE_BYTES,
+    )?
+    .ok_or_else(|| InstallError::Verification("user backup manifest is missing".to_owned()))?;
+    let backup: UserBackupManifest = serde_json::from_slice(&backup_bytes)
+        .map_err(|_| InstallError::Verification("user backup manifest is malformed".to_owned()))?;
+    if !(1..=3).contains(&backup.schema_version)
+        || backup.host != arguments.host
+        || (backup.schema_version == 3) != backup.index_removal.is_some()
+    {
+        return Err(InstallError::Verification(
+            "user backup manifest binding is invalid".to_owned(),
+        ));
+    }
+    if journal.is_some_and(|journal| journal.plan_digest != backup.plan_digest) {
+        return Err(InstallError::Verification(
+            "user transaction journal does not match its backup".to_owned(),
+        ));
+    }
+    Ok(backup)
+}
+
+/// Back up the journal, move it to `.hive/quarantine/`, and report that this host's open
+/// transaction was closed without compensation; the next update recomputes the host state.
+fn archive_unrecoverable_journal(
+    arguments: &UserArguments,
+    journal_relative: &Path,
+    reason: &str,
+) -> Result<ActionResult, InstallError> {
+    let moved = backup::quarantine(&arguments.root_cap, journal_relative, "backup", reason)
+        .map_err(InstallError::Conflict)?
+        .ok_or_else(|| {
+            InstallError::Conflict("user transaction journal disappeared during recovery".into())
+        })?;
+    remove_owned_empty_dir(&arguments.root_cap, Path::new(".hive/install-transactions"))?;
+    let host = arguments.host.as_str();
+    Ok(ActionResult {
+        schema_version: 1,
+        action: "RecoverHiveUser",
+        status: "success",
+        exit_code: 0,
+        code: "hive.user-install-transaction-archived",
+        message: format!(
+            "the open {host} transaction could not be recovered ({reason}); its record was set \
+             aside and the next update reconciles {host}"
+        ),
+        changed_paths: vec![moved.path.clone(), moved.moved_to.clone()],
+        evidence: Vec::new(),
+        next_action: Some(format!(
+            "run hive install --scope user --host {host} --validate --output json"
+        )),
+        data: Some(json!({"host": host, "set_aside": moved})),
     })
 }
 
@@ -7742,11 +7796,7 @@ fn qualify_recovery_host(
     if backup.host_mutations.is_empty() && backup.pending_host_transition.is_none() {
         return Ok(None);
     }
-    let program = match arguments.host {
-        UserHost::Codex => "codex",
-        UserHost::Claude => "claude",
-        UserHost::Antigravity => "agy",
-    };
+    let program = host_program(arguments.host);
     let executable = runner.qualify(program).map_err(|error| {
         InstallError::Unsupported(format!(
             "cannot compensate {} host state because {program} is unavailable: {error}",
@@ -17382,7 +17432,6 @@ mod tests {
     /// reconciled from scratch. Today `recover()` fails ("user backup manifest is missing"),
     /// the journal stays, and every later update for this host stops at the same place.
     #[test]
-    #[ignore = "#407 defect 5 reproduction"]
     fn issue_407_defect_5_leftover_journal_without_backup_is_archived_and_reconciled() {
         let temporary = tempdir().expect("tempdir");
         let runner = StatefulHostRunner::new(temporary.path(), HostSabotage::None);
