@@ -25,6 +25,29 @@ Maintainer decision, 2026-12-17:
   paths for it, and raise no compatibility objection.
 - Test-channel installs are not owed migration.
 
+## Cloud first
+
+Owner of `gate/local-task` (maintainer, 2026-12-18). Reason: the maintainer's Windows PC is off
+most of the time to save electricity.
+
+- "Cloud" means Claude cloud sessions and GitHub Actions. Work that can run in either runs there,
+  never on the maintainer PC.
+- Every workflow, current and future, first splits its work into cloud tasks and local tasks.
+  Cloud tasks go first; local tasks wait until the PC is on.
+- A local task needs that specific PC: installing a test release on it, its real user settings
+  (`~/.claude`, `~/.codex`, `~/.gemini`, `~/.hive`), backups to its `F:` drive, real host app
+  sessions (Claude desktop, Codex, Antigravity), the Whale browser, or offline signing keys.
+- Each local task is one GitHub issue labelled `local-task` with exact steps, why it is local and
+  what it blocks. When the PC is on, the maintainer reviews the open issues and approves; then an
+  agent runs the approved tasks under the [05](../05-security-safety.md) backup rules. Never run a
+  local task without that approval. Hand the maintainer only steps an agent cannot run
+  ([Sessions](#sessions)).
+- A cloud scheduled coordinator may review and merge PRs into `develop` while the PC is off, each
+  after review and green CI on the exact head SHA. It runs only while development is in progress
+  and stops when no cloud-doable work remains. Reason: an idle schedule spends usage for nothing.
+  It never does the `main` merge, stable tags, stable releases, npm `latest` or the subscriber
+  notice; those keep needing the maintainer's explicit approval (`gate/release-approval`).
+
 ## Sessions
 
 The split into two session roles is permanent.
@@ -68,7 +91,8 @@ The split into two session roles is permanent.
 - Never hand the user a step you can run, such as git, install, hook or cleanup commands: run it
   yourself. Only a step needing the user's own login or 2FA, or a physical action or GUI you cannot
   drive, goes to the user. Ask an approval-gated step at once as a choice question, then run it;
-  never park it in a plan or notes. A step waiting only for a merge is your own follow-up after the
+  never park it in a plan or notes; a local task alone waits as its `local-task` issue
+  ([Cloud first](#cloud-first)). A step waiting only for a merge is your own follow-up after the
   merge. Reason: PR #363 ended with four git commands its worker could have run (maintainer,
   2026-12-18, OV170-203).
 

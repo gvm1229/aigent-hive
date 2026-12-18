@@ -533,3 +533,32 @@ fn nothing_notice_keeps_the_result_message_and_item_notices_do_not_repeat_it() {
         assert!(!text.contains("matches global Hive"), "{text}");
     }
 }
+
+/// OV170-188: `hive storage` shows each drive's free space against the 10% floor.
+#[test]
+fn storage_shows_free_space_and_the_disk_floor() {
+    let value = json!({"action":"ReportStorage","status":"success","exit_code":0,
+        "code":"hive.storage-reported","message":"[Hades] Hive storage measured without changes",
+        "data":{"total_bytes":0,"categories":[],"disk":{"floor_percent":10,"drives":[
+            {"path":"/home/u","available_bytes":5_u64 << 30,"total_bytes":100_u64 << 30,
+             "floor_bytes":10_u64 << 30,"free_percent":5,"meets_floor":false},
+            {"path":"/work","measured":false,"reason":"no drive"}]}}});
+    let english = render(&value, InterfaceLanguage::En, "storage");
+    assert!(
+        english.contains("Disk (/home/u): 5.0 GB free of 100.0 GB (5%), floor 10.0 GB (10%), below the floor, no new automatic work"),
+        "{english}"
+    );
+    assert!(
+        english.contains("Disk (/work): free space could not be measured"),
+        "{english}"
+    );
+    let korean = render(&value, InterfaceLanguage::Ko, "storage");
+    assert!(
+        korean.contains("디스크(/home/u): 여유 5.0 GB / 전체 100.0 GB (5%), 기준 10.0 GB(10%), 기준 미달, 새 자동 작업 중단"),
+        "{korean}"
+    );
+    assert!(
+        korean.contains("디스크(/work): 여유 공간을 측정하지 못해"),
+        "{korean}"
+    );
+}

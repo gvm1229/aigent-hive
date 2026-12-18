@@ -20,15 +20,15 @@
     },
     {
       "path": "AGENTS.md",
+      "text": "sessions or GitHub Actions can run. PC-only work runs only via a maintainer-approved"
+    },
+    {
+      "path": "AGENTS.md",
       "text": "- Take every user request with a grain of salt: accept it when it makes sense, ask whether a"
     },
     {
       "path": "AGENTS.md",
       "text": "doubtful point is meant as written or something else was meant, and ask for context when too"
-    },
-    {
-      "path": "AGENTS.md",
-      "text": "Use a task branch from develop; other branches need explicit authority."
     },
     {
       "path": "AGENTS.md",
@@ -229,6 +229,22 @@
     {
       "path": ".agents/directives/references/development-workflow.md",
       "text": "ended on this date. `gate/release-approval`, 05 safety and the [Git commits](git-commits.md)"
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
+      "text": "what it blocks. When the PC is on, the maintainer reviews the open issues and approves; then an"
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
+      "text": "agent runs the approved tasks under the [05](../05-security-safety.md) backup rules. Never run a"
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
+      "text": "local task without that approval. Hand the maintainer only steps an agent cannot run"
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
+      "text": "notice; those keep needing the maintainer's explicit approval (`gate/release-approval`)."
     },
     {
       "path": ".agents/directives/references/development-workflow.md",

@@ -26,6 +26,7 @@ Accepted product decision과 선택 근거의 정본.
 | 공식 CLI 확장점 | [ADR-0026](ADR-0026-official-cli-extension-points.md) |
 | 서명 소환·파일 수신 상자 두 층 | [ADR-0027](ADR-0027-envelope-receipt-layers.md) |
 | 지휘 기능 경계(Hive 전달·호스트 도구 위임) | [ADR-0028](ADR-0028-orchestrator-boundary.md) |
+| 디스크 여유 공간 10% 기준(새 자동 작업) | [ADR-0029](ADR-0029-disk-floor.md) |
 | Hive-native 반복 실행 | [ADR-0019](ADR-0019-hive-native-iterative-execution.md) |
 | `0.10.0` 제품 범위 | [ADR-0020](ADR-0020-0.10.0-product-scope.md) |
 | `0.10.1` 갱신·사용량 정책 전이 | [ADR-0021](ADR-0021-0.10.1-upgrade-usage-fix.md) |
