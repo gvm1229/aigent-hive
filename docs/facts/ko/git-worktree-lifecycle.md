@@ -9,7 +9,7 @@ summary: "관리자 세션의 필요한 임시 작업 폴더 생성 허용, 검�
 tags: [git, workflow, worktree]
 aliases: ["temporary clone cleanup", "worktree cleanup"]
 sources:
-  - "repo:.agents/directives/06-session-coordination.md#sha256:918273362ccba96e79016bdde60b55045580bc8c6ec8f4b206cfef961826183c"
+  - "repo:.agents/directives/06-session-coordination.md#sha256:2ca2d9f5bde33e1f54c4c8f0d4ac92aab86c7b4998a96eadef6357550172781f"
   - "repo:.agents/directives/references/git-worktrees.md#sha256:1ee88b01fbeecc575bceaba83fbd26c5a4d0f1efbc82fd2a6cffa79b663bdbe0"
   - "repo:crates/hive-cli/src/cleanup/worktrees.rs#sha256:ea1a75c8b72dffc109041f5cc604909baf394c7e346214045ed0aeccd8004473"
 links: [source-development]
