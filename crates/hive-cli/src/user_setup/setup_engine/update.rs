@@ -1923,7 +1923,6 @@ mod tests {
     // #407 결함 12 재현: `preserve_draft` hands the saved v1 bytes to the strict parser, so a
     // `skills.mode: all` setup without `usage_guard.stop_remaining_percent` (0.8.0) fails.
     #[test]
-    #[ignore = "#407 defect 12 reproduction"]
     fn issue_407_defect_12_preserve_draft_accepts_an_installed_v1_setup() {
         let root = tempfile::tempdir().unwrap();
         let bytes = b"schema_version: 1\ninterface_language: ko\nwiki:\n  language: ko\nprofile:\n  contexts: [non-developer]\npersona:\n  id: balanced\nselected_hosts: [codex]\nskills:\n  mode: all\nusage_guard:\n  enabled: false\n";
@@ -1934,8 +1933,16 @@ mod tests {
         std::fs::write(&path, bytes).unwrap();
         let (root, cap) =
             crate::user_install::open_canonical_user_root_for_setup(root.path()).unwrap();
-        let result = preserve_draft(&root, cap, bytes);
-        assert!(result.is_ok(), "{:?}", result.err());
+        // The setup itself must be accepted. This test has no host program, so host activation
+        // may still fail afterwards; that is not the refusal this test guards.
+        match preserve_draft(&root, cap, bytes) {
+            Ok(_) => {}
+            Err(SetupError::Input(message)) => panic!("the installed setup was refused: {message}"),
+            Err(other) => assert!(
+                other.message().contains("executable is unavailable"),
+                "{other:?}"
+            ),
+        }
     }
     // #407 결함 12 재현 끝
 }

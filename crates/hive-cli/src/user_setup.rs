@@ -1845,9 +1845,11 @@ fn execute_answers(
             "settings changed after the setup preview".to_owned(),
         ));
     }
-    let legacy_answers = existing.as_deref() == Some(answer_bytes)
-        && has_legacy_recommended_skill_selection(answer_bytes)?;
-    let config = if legacy_answers {
+    // Answers that are the installed setup itself bring nothing new: they are read the way an
+    // installed setup is, so an older valid setup (for example 0.8.0 `skills.mode: all` without
+    // `usage_guard.stop_remaining_percent`) is never refused for its own bytes (#407 defect 12).
+    let installed_answers = existing.as_deref() == Some(answer_bytes);
+    let config = if installed_answers {
         parse_and_validate_installed_config(answer_bytes)?
     } else {
         parse_and_validate_config(answer_bytes)?
