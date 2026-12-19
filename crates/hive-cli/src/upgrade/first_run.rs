@@ -310,11 +310,6 @@ fn migrate_before(arguments: &[String], kind: Kind) {
     }
 }
 
-/// Whether this product's first-run migration is complete for the command's user root.
-pub(crate) fn migration_done(arguments: &[String]) -> bool {
-    user_root(arguments).is_some_and(|root| marker(&root, "done").is_file())
-}
-
 fn read_marker(path: &Path) -> Option<serde_json::Value> {
     std::fs::read(path)
         .ok()
