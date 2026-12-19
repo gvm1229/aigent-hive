@@ -245,6 +245,21 @@ pub const STATE_REGISTRY: &[StateEntry] = &[
         "project setup answers",
     ),
     user(".hive/project.toml", Field, Keep, "project settings"),
+    // Rendered project outputs. Project upgrade replaces them only when their bytes match the
+    // authenticated base, so a user edit is kept; never set aside on their own (OV170-224).
+    user(
+        ".hive/.gitignore",
+        Unversioned,
+        Keep,
+        "project ignore rules",
+    ),
+    user(
+        ".hive/LICENSE-AIGENT-HIVE.txt",
+        Unversioned,
+        Keep,
+        "license notice",
+    ),
+    user(".hive/directives/", Unversioned, Keep, "project directives"),
     user(".hive/backups/", PerRecord, Keep, "backups"),
     // Update transaction backups (`txn-*`) are pruned by `hive update` after 7 days.
     user(

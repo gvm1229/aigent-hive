@@ -159,16 +159,6 @@ class StaticUpgradeContract(unittest.TestCase):
         self.assertEqual(missing, [])
 
 
-# Rendered project outputs that `hive setup` writes under the project `.hive/` but the state
-# registry does not classify yet (OV170-224 item 2b). Classifying them as derived would let Hive
-# quarantine a directive the user edited, so the choice is open. This list may only shrink.
-PROJECT_OUTPUTS_NOT_IN_REGISTRY = {
-    ".hive/.gitignore",
-    ".hive/LICENSE-AIGENT-HIVE.txt",
-    ".hive/directives/00-editing-discipline.md",
-}
-
-
 class WrittenStateIsRegistered(Phase1CliTestCase):
     """U4: every file a real install and setup writes under `.hive/` is in the state registry.
 
@@ -214,7 +204,7 @@ class WrittenStateIsRegistered(Phase1CliTestCase):
             return {path for path in written if not check.covered(path, entries)}
 
         self.assertEqual(unregistered(root), set())
-        self.assertLessEqual(unregistered(project), PROJECT_OUTPUTS_NOT_IN_REGISTRY)
+        self.assertEqual(unregistered(project), set())
 
 
 INSTALLER_FUNCTIONS = r"""
