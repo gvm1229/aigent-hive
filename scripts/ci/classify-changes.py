@@ -36,6 +36,10 @@ PLATFORM_TEST_MODULES = frozenset({
     "tests/conformance/contracts/test_setup.py",
     "tests/conformance/contracts/test_sync_upstream.py",
     "tests/conformance/contracts/test_setup_console_interrupt.py",
+    "tests/conformance/contracts/test_upgrade_contract.py",
+    "tests/conformance/contracts/test_static_contracts.py",
+    # Imported by test_upgrade_contract for its fake Codex host.
+    "tests/conformance/integration/test_real_old_install.py",
 })
 
 # Scripts that the Windows or macOS jobs run or import.
@@ -47,6 +51,13 @@ PLATFORM_SCRIPTS = frozenset({
     "scripts/test-artifacts.py",
     "scripts/test_artifacts.py",
     "scripts/test_artifacts_checks.py",
+    # Run by test_upgrade_contract in the Windows job (OV170-224 item 7).
+    "scripts/check-schema-corpus.py",
+    "scripts/check-state-registry.py",
+    "scripts/check-update-first.py",
+    "scripts/check-volatile-identity.py",
+    "scripts/update-matrix/stale_state.py",
+    "scripts/update-matrix/structure.py",
 })
 
 # Scripts that only Linux jobs, release workflows or local tools use.

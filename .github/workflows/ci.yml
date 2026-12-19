@@ -156,7 +156,7 @@ jobs:
   conformance-windows:
     # Windows writes CRLF text and resolves `python` differently, so the upgrade, sync and
     # setup validation conformance also runs here on every platform-relevant product PR
-    # (OV170-091).
+    # (OV170-091), with the upgrade contract (U1-U9) and static contracts (OV170-224 item 7).
     # The tests are split round-robin over two shards by scripts/ci/unittest-shard.py.
     name: Conformance (Windows · upgrade and sync · ${{ matrix.shard }}/${{ matrix.total }})
     needs: changes
@@ -203,6 +203,8 @@ jobs:
           tests.conformance.release.test_historical_project_bases
           tests.conformance.contracts.test_setup
           tests.conformance.contracts.test_sync_upstream
+          tests.conformance.contracts.test_upgrade_contract
+          tests.conformance.contracts.test_static_contracts
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:
