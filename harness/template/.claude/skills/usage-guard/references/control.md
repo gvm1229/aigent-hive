@@ -142,6 +142,9 @@ not a dispatch permit or policy change. A settings summary does not query a sens
   Change a configured project's `.hive/config/harness.toml` only through project threshold control,
   and ignored `.hive/runtime/usage-guard/` session bindings only for a configured Hive target.
 - Never edit those files directly or persist the raw session identifier.
+- Before reporting that a usage source or capability is missing, check host tools (deferred ones
+  too), CLI help, hook and status-line fields and official docs, and report the paths you checked.
+  For "nothing to measure" or "cannot measure" results, report the result's `basis` as given.
 - Never install a fallback hook, rewrite a prompt, activate another Skill, start a watcher, spawn a subagent, create an orchestration loop, continue a stopped task, or invoke OMX/OMC.
 - New v2 setups default all blocking and midway interruption off. Warnings default on and use
   already acquired observations only. Existing v1 behavior remains effective until consented
