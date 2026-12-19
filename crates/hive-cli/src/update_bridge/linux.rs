@@ -168,8 +168,11 @@ fn connect_hive(
                 )
                 && entry["binary_sha256"].as_str() == digest.strip_prefix("sha256:")
         });
+    // #407 defect 3: the parent is a Hive updater running `update`, but not one of the
+    // registered images (0.9.5-0.13.0, or 0.13.1 on another platform). That is an unproved
+    // Hive parent, which finishes the update itself (`self_finish`), never the hosts alone.
     if !known {
-        return Ok(None);
+        return Err("legacy Hive parent image is not registered".into());
     }
     let current = std::env::current_exe().map_err(|_| "current executable unavailable")?;
     if !super::same_installation_path(name, &arguments[0], &current)? {

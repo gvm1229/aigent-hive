@@ -41,6 +41,7 @@ modules = [
   "tests.conformance.contracts.test_qualify_local_hosts",
   "tests.conformance.contracts.test_acceptance_workflow_has_no_version_pins",
   "tests.conformance.contracts.test_legacy_bridge_transport",
+  "tests.conformance.contracts.test_legacy_bridge_posix",
   "tests.conformance.contracts.test_setup_connection_loss",
   "tests.conformance.contracts.test_setup_console_interrupt",
   "tests.conformance.contracts.test_setup_summary",

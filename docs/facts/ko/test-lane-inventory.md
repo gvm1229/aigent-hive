@@ -15,7 +15,7 @@ sources:
   - "repo:scripts/test_artifacts.py#sha256:07b6644f90e9133eb624eb7089a287bd2a1e41faffbb695105ee2c1cfcb857a7"
   - "repo:tests/conformance/contracts/test_run_role_contracts.py#sha256:76b3ca6dea80f0da390d90e4c0a3e26daac0f4026d1ba56409b6397b002e78cb"
   - "repo:tests/conformance/integration/test_connected_setup_lifecycle.py#sha256:8d12b9bdf2b19806fc6a492b87b89ac1ba956ca20c2fd1ec368752ae5600c823"
-  - "repo:tests/conformance/lanes.toml#sha256:0cfbeeb0ac158012ffb0f0aae486ef0da708ecf4cf43385a2236fc0d6947ba3c"
+  - "repo:tests/conformance/lanes.toml#sha256:0244c606611665738c473f992e9813173a8bb01e33c7c4c724c2b3526308afce"
 links: [release-verification, test-fault-isolation]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active
