@@ -28,15 +28,26 @@ pub(super) fn global_owner(executable: &Path, version: &PackageVersion) -> Optio
     Some(owner_on_path(&folders, version))
 }
 
+/// The owner of the `hive` the user actually runs: the first one on `PATH` outside the `npx`
+/// cache. A direct install shadowed behind an earlier npm launcher is not that program
+/// (#407 defect 13), so only the first match decides; without any match npm is the owner.
 fn owner_on_path(folders: &[PathBuf], version: &PackageVersion) -> InstallOwner {
-    let name = if cfg!(windows) { "hive.exe" } else { "hive" };
-    folders
+    let direct_name = if cfg!(windows) { "hive.exe" } else { "hive" };
+    // npm's global launchers: `hive.cmd` on Windows, a `hive` link elsewhere.
+    let names: &[&str] = if cfg!(windows) {
+        &["hive.exe", "hive.cmd"]
+    } else {
+        &["hive"]
+    };
+    let first = folders
         .iter()
         .filter(|folder| !in_npx_cache(folder))
-        .filter(|folder| folder.join(name).is_file())
-        .find_map(|folder| {
+        .find(|folder| names.iter().any(|name| folder.join(name).is_file()));
+    first
+        .and_then(|folder| {
             let prefix = folder.parent()?;
             (folder.file_name()? == "bin"
+                && folder.join(direct_name).is_file()
                 && prefix
                     .join("share/aigent-hive/install-receipt.json")
                     .is_file())
@@ -96,7 +107,6 @@ mod tests {
     /// behind it is not the program the user runs and must not be chosen as the rescue owner.
     #[cfg(unix)]
     #[test]
-    #[ignore = "#407 defect 13 repro: rescue picks a shadowed direct install over the earlier npm hive on PATH"]
     fn issue_407_defect_13_an_npm_launcher_earlier_on_path_wins_over_a_shadowed_direct_install() {
         let temporary = tempfile::tempdir().unwrap();
         // Global npm prefix: bin/hive is a symlink to the package launcher.
