@@ -9,10 +9,10 @@ summary: "28개 제품 Skill과 직접 이름 이관, 지식 스캔·이전 역�
 tags: [localization, migration, plugin, skill]
 aliases: ["Skill naming"]
 sources:
-  - "repo:crates/hive-projection/src/lib.rs#sha256:b2aa3634f1050fccecdaa282b38b6c921ca01bb47d6314a92332e144a0fb9256"
+  - "repo:crates/hive-projection/src/lib.rs#sha256:01edbc10276e1ed304ff367d9b4fc68131d8d3411e888e5d0d5424a0fc59def7"
   - "repo:docs/archive/plans/foundations/knowledge-skill-display-names-next-release.md#sha256:517f1f10a17537698d1e4e1a30b59bda9fd2488e3062576d01b4cf641dea0e76"
-  - "repo:docs/skills.md#sha256:a3c60a548840a17973d707073b5c34ccd07577393c4b861449bd154f7cb4bbfc"
-  - "repo:harness/skills/catalog.yml#sha256:a452fc4d90869260775c9797cf4e12da92821970014dac45054d5f946fa28c42"
+  - "repo:docs/skills.md#sha256:df8280e5c4332246448dffe69240b20184f25f7ecee38f8a77d712babb8cf765"
+  - "repo:harness/skills/catalog.yml#sha256:f20264317de598ca4f6dc257b2f1861390dbdec424a9b19060a96d3c57ed0831"
 links: [global-onboarding, skill-routing]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
 status: active
@@ -20,7 +20,7 @@ status: active
 
 # Skill identity
 
-Aigent Hive 제품 Skill 정본: 34개. 옛 ID의 직접 이관 별칭 유지.
+Aigent Hive 제품 Skill 정본: 35개. 옛 ID의 직접 이관 별칭 유지.
 `knowledge-capture`: 대화 기록과 새 지식 추출. `knowledge-manage`: 기존 지식 정비·공유·이전.
 `humanize-kor`: 보존 검사를 거치는 명시적 한국어 윤문.
 지식 Skill 표시 이름은 한국어 기능, 설명 첫머리는 정본 ID. 과거 배포 대장 바이트 보존.

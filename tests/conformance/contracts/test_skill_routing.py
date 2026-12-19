@@ -249,6 +249,26 @@ class Phase3RoutingContract(Phase1CliTestCase):
         self.assertIsNone(decision["selected_skill"])
         self.assertEqual(decision["load_skill_bodies"], [])
 
+    def test_explicit_overclock_request_routes_to_the_overclock_skill(self) -> None:
+        # OV170-197: "overclock 켜 줘" names the Skill, so its body loads.
+        process, result = self.invoke_route("explicit-overclock.json")
+        self.assertEqual(process.returncode, 0, process.stderr)
+        decision = self.decision(result)
+        self.assertEqual(decision["route"], "hive-skill")
+        self.assertEqual(decision["logical_action"], "RunWork")
+        self.assertEqual(decision["selected_skill"], "overclock")
+        self.assertEqual(decision["provided_by"], "hive")
+        self.assertEqual(decision["load_skill_bodies"], ["overclock"])
+
+    def test_urgent_work_never_routes_to_overclock(self) -> None:
+        # OV170-197: "빨리 끝내 줘" is urgency, not an overclock request, even with overclock installed.
+        process, result = self.invoke_route("urgent-work-not-overclock.json")
+        self.assertEqual(process.returncode, 0, process.stderr)
+        decision = self.decision(result)
+        self.assertEqual(decision["route"], "host-native")
+        self.assertNotEqual(decision["selected_skill"], "overclock")
+        self.assertNotIn("overclock", decision["load_skill_bodies"])
+
     def test_inactive_automatic_hive_candidate_is_blocked(self) -> None:
         process, result = self.invoke_route("inactive-hive-candidate.json")
         self.assertEqual(process.returncode, 3, process.stderr)

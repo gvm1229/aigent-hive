@@ -40,13 +40,13 @@ pub(crate) const USAGE: &str = include_str!("slot_help.snap");
 pub(crate) mod context;
 
 const LOCK_FILE: &str = ".slot-record.lock";
-const GENERATIONS: &str = "generations";
-const SLOTS: &str = "slots";
-const DONE: &str = "done";
+pub(super) const GENERATIONS: &str = "generations";
+pub(super) const SLOTS: &str = "slots";
+pub(super) const DONE: &str = "done";
 const OWNER_FILE: &str = "owner.json";
 const TASK_FILE: &str = "task.json";
 const INDEX_FILE: &str = "index.jsonl";
-const MAX_RECORD_BYTES: u64 = 16 * 1024;
+pub(super) const MAX_RECORD_BYTES: u64 = 16 * 1024;
 const MAX_INDEX_BYTES: u64 = 32 * 1024 * 1024;
 /// How long a command waits for another command holding the record lock.
 const LOCK_ATTEMPTS: u32 = 400;
@@ -130,7 +130,7 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
     ExitCode::from(result.exit_code)
 }
 
-fn now() -> u64 {
+pub(super) fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs())
@@ -425,13 +425,13 @@ fn branch_name(value: &str) -> Result<String, String> {
 // ---- Where the record lives ----
 
 /// The checkout that holds the shared record and, in a Git repository, its common Git folder.
-struct Checkout {
+pub(super) struct Checkout {
     /// The target folder as an absolute path.
-    target: PathBuf,
+    pub(super) target: PathBuf,
     /// The main checkout's copy of the target folder.
-    main: PathBuf,
+    pub(super) main: PathBuf,
     /// The repository's common Git folder; `None` outside Git.
-    git_common: Option<PathBuf>,
+    pub(super) git_common: Option<PathBuf>,
 }
 
 /// Lexically resolve `.` and `..` without touching the file system.
@@ -462,7 +462,7 @@ fn read_small(path: &Path) -> Result<String, String> {
 /// Find the main checkout: `git worktree list --porcelain`'s first entry, read from the Git
 /// files so no Git program runs. A linked worktree's `.git` file names its Git folder, whose
 /// `commondir` names the main `.git`.
-fn resolve_checkout(target: &Path) -> Result<Checkout, String> {
+pub(super) fn resolve_checkout(target: &Path) -> Result<Checkout, String> {
     let absolute = std::path::absolute(target)
         .map_err(|error| format!("cannot resolve the target folder: {error}"))?;
     let target = normalize(&absolute);
@@ -530,14 +530,14 @@ fn resolve_checkout(target: &Path) -> Result<Checkout, String> {
 }
 
 /// The worker limit in force (OV170-187): `None` is "no limit".
-struct WorkerLimit {
-    limit: Option<u8>,
+pub(super) struct WorkerLimit {
+    pub(super) limit: Option<u8>,
     /// `default` (nothing chosen), `user-setup` or `project` (the project lowered it).
-    source: &'static str,
+    pub(super) source: &'static str,
 }
 
 impl WorkerLimit {
-    fn json(&self) -> Value {
+    pub(super) fn json(&self) -> Value {
         json!({
             "setting": self.limit.map_or_else(|| json!("unlimited"), |limit| json!(limit)),
             "source": self.source,
@@ -551,7 +551,10 @@ const MAX_PROJECT_ANSWERS_BYTES: usize = 1024 * 1024;
 
 /// Read the worker limit: the user setup's answer under `user_root`, lowered by the project's
 /// setup answers. Without either answer it is 3, the limit before the setting existed.
-fn worker_limit(checkout: &Checkout, user_root: Option<&Path>) -> Result<WorkerLimit, String> {
+pub(super) fn worker_limit(
+    checkout: &Checkout,
+    user_root: Option<&Path>,
+) -> Result<WorkerLimit, String> {
     let user = match user_root.map(crate::user_install::open_user_root_for_setup) {
         Some(Ok(root)) => crate::user_setup::load_operational_config(&root)
             .map_err(|error| error.message().to_owned())?
@@ -605,7 +608,7 @@ fn worker_limit(checkout: &Checkout, user_root: Option<&Path>) -> Result<WorkerL
 
 impl Checkout {
     /// The writing slots under `limit`: the setting in a Git repository, one without Git.
-    fn capacity(&self, limit: &WorkerLimit) -> u8 {
+    pub(super) fn capacity(&self, limit: &WorkerLimit) -> u8 {
         writing_capacity(self.git_common.is_some(), limit.limit)
     }
 
@@ -635,7 +638,7 @@ impl Checkout {
 
 // ---- Record files ----
 
-fn open_record(checkout: &Checkout) -> Result<Dir, String> {
+pub(super) fn open_record(checkout: &Checkout) -> Result<Dir, String> {
     ensure_consumer_target(&checkout.main).map_err(|error| error.to_string())?;
     let root = Dir::open_ambient_dir(&checkout.main, ambient_authority())
         .map_err(|error| format!("cannot open the main checkout: {error}"))?;
@@ -655,7 +658,7 @@ fn open_record(checkout: &Checkout) -> Result<Dir, String> {
     open_or_create_directory(&runtime, "orchestrator")
 }
 
-fn lock(record: &Dir) -> Result<Lock<'_>, String> {
+pub(super) fn lock(record: &Dir) -> Result<Lock<'_>, String> {
     // Another command may hold the lock, be writing it or have just removed it; each of those
     // reads as an error for a moment, so every lock error is retried for a few seconds.
     let mut last = String::new();
@@ -671,7 +674,7 @@ fn lock(record: &Dir) -> Result<Lock<'_>, String> {
     Err(format!("the slot record stayed locked: {last}"))
 }
 
-fn read_bounded(dir: &Dir, name: &str, limit: u64) -> Result<Option<Vec<u8>>, String> {
+pub(super) fn read_bounded(dir: &Dir, name: &str, limit: u64) -> Result<Option<Vec<u8>>, String> {
     let mut options = OpenOptions::new();
     options.read(true).follow(FollowSymlinks::No);
     let file = match dir.open_with(name, &options) {
@@ -689,7 +692,7 @@ fn read_bounded(dir: &Dir, name: &str, limit: u64) -> Result<Option<Vec<u8>>, St
     Ok(Some(bytes))
 }
 
-fn read_json<T: DeserializeOwned>(dir: &Dir, name: &str) -> Result<Option<T>, String> {
+pub(super) fn read_json<T: DeserializeOwned>(dir: &Dir, name: &str) -> Result<Option<T>, String> {
     read_bounded(dir, name, MAX_RECORD_BYTES)?
         .map(|bytes| {
             serde_json::from_slice(&bytes)
@@ -698,14 +701,14 @@ fn read_json<T: DeserializeOwned>(dir: &Dir, name: &str) -> Result<Option<T>, St
         .transpose()
 }
 
-fn render<T: Serialize>(value: &T) -> Result<Vec<u8>, String> {
+pub(super) fn render<T: Serialize>(value: &T) -> Result<Vec<u8>, String> {
     let mut bytes = serde_json::to_vec_pretty(value)
         .map_err(|error| format!("cannot serialize slot record: {error}"))?;
     bytes.push(b'\n');
     Ok(bytes)
 }
 
-fn create_file(dir: &Dir, name: &str, bytes: &[u8]) -> Result<(), String> {
+pub(super) fn create_file(dir: &Dir, name: &str, bytes: &[u8]) -> Result<(), String> {
     let mut options = OpenOptions::new();
     options
         .write(true)
@@ -720,7 +723,7 @@ fn create_file(dir: &Dir, name: &str, bytes: &[u8]) -> Result<(), String> {
 }
 
 /// Write `name` whole: a new file beside it, then a rename over it.
-fn replace_json<T: Serialize>(dir: &Dir, name: &str, value: &T) -> Result<(), String> {
+pub(super) fn replace_json<T: Serialize>(dir: &Dir, name: &str, value: &T) -> Result<(), String> {
     let bytes = render(value)?;
     let staged = format!(".{name}.{}.tmp", std::process::id());
     let _ = dir.remove_file(&staged);
@@ -744,7 +747,7 @@ fn folder_age(dir: &Dir, name: &str, now: u64) -> u64 {
         .map_or(0, |modified| now.saturating_sub(modified.as_secs()))
 }
 
-fn names(dir: &Dir) -> Result<Vec<String>, String> {
+pub(super) fn names(dir: &Dir) -> Result<Vec<String>, String> {
     let mut names = Vec::new();
     for entry in dir
         .entries()
@@ -760,30 +763,32 @@ fn names(dir: &Dir) -> Result<Vec<String>, String> {
 }
 
 /// The record folders, opened once per command under the lock.
-struct Record<'a> {
-    checkout: &'a Checkout,
-    generations: Dir,
-    slots: Dir,
-    done: Dir,
+pub(super) struct Record<'a> {
+    pub(super) checkout: &'a Checkout,
+    /// The record folder itself, which also holds the overclock switch (OV170-197).
+    pub(super) root: &'a Dir,
+    pub(super) generations: Dir,
+    pub(super) slots: Dir,
+    pub(super) done: Dir,
     /// Per-session context records (OV170-180), when the folder exists. Display only.
     context: Option<Dir>,
-    now: u64,
+    pub(super) now: u64,
 }
 
 /// The current generation: the largest folder, with its owner when the record is complete.
-struct Current {
-    generation: u32,
-    owner: Option<OwnerRecord>,
+pub(super) struct Current {
+    pub(super) generation: u32,
+    pub(super) owner: Option<OwnerRecord>,
     unowned_age: u64,
 }
 
-struct SlotEntry {
+pub(super) struct SlotEntry {
     slot: u8,
     task: Result<Option<SlotTask>, String>,
     age: u64,
 }
 
-enum TaskRecord {
+pub(super) enum TaskRecord {
     Reserved(Box<SlotTask>),
     Done(Box<DoneRecord>),
     Trimmed(TrimmedRecord),
@@ -798,7 +803,7 @@ impl Record<'_> {
             .collect())
     }
 
-    fn current(&self) -> Result<Option<Current>, String> {
+    pub(super) fn current(&self) -> Result<Option<Current>, String> {
         let Some(generation) = self.generation_numbers()?.into_iter().max() else {
             return Ok(None);
         };
@@ -820,7 +825,7 @@ impl Record<'_> {
         }))
     }
 
-    fn slot_entries(&self) -> Result<Vec<SlotEntry>, String> {
+    pub(super) fn slot_entries(&self) -> Result<Vec<SlotEntry>, String> {
         let mut entries = Vec::new();
         for name in names(&self.slots)? {
             let Some(slot) = parse_slot_folder(&name) else {
@@ -880,7 +885,7 @@ impl Record<'_> {
             .collect()
     }
 
-    fn find_task(&self, task_id: &str) -> Result<TaskRecord, String> {
+    pub(super) fn find_task(&self, task_id: &str) -> Result<TaskRecord, String> {
         for entry in self.slot_entries()? {
             if let Ok(Some(task)) = entry.task {
                 if task.task_id == task_id {
@@ -1029,27 +1034,64 @@ const STOP_WORKER: &str =
 
 // ---- Commands ----
 
+impl<'a> Record<'a> {
+    /// The record folders under `root`, which the caller has locked.
+    pub(super) fn open(checkout: &'a Checkout, root: &'a Dir, now: u64) -> Result<Self, String> {
+        Ok(Record {
+            checkout,
+            root,
+            generations: open_or_create_directory(root, GENERATIONS)?,
+            slots: open_or_create_directory(root, SLOTS)?,
+            done: open_or_create_directory(root, DONE)?,
+            context: context::open_folder(root),
+            now,
+        })
+    }
+}
+
 fn execute(action: Action, arguments: &Arguments, now: u64) -> Result<SessionResult, String> {
     let checkout = resolve_checkout(&arguments.target)?;
     let root = open_record(&checkout)?;
     let _lock = lock(&root)?;
-    let record = Record {
-        checkout: &checkout,
-        generations: open_or_create_directory(&root, GENERATIONS)?,
-        slots: open_or_create_directory(&root, SLOTS)?,
-        done: open_or_create_directory(&root, DONE)?,
-        context: context::open_folder(&root),
-        now,
-    };
+    let record = Record::open(&checkout, &root, now)?;
+    let mut answer = act(&record, action, arguments)?;
+    super::overclock::after_slot_command(
+        &record,
+        action == Action::Status,
+        arguments.user_root.as_deref(),
+        command_generation(action, arguments),
+        &mut answer,
+    );
+    Ok(answer)
+}
+
+/// The generation a slot command acts for, which renews overclock's lease (OV170-197).
+fn command_generation(action: Action, arguments: &Arguments) -> Option<u32> {
     match action {
-        Action::Status => status(&record, arguments),
-        Action::Takeover => takeover(&record, arguments),
-        Action::Claim => claim(&record, arguments),
+        Action::Status | Action::Takeover => None,
+        Action::Claim | Action::Release if arguments.ticket.is_none() => arguments.generation,
+        _ => arguments
+            .ticket
+            .as_deref()
+            .and_then(Ticket::parse)
+            .map(|ticket| ticket.generation),
+    }
+}
+
+fn act(
+    record: &Record<'_>,
+    action: Action,
+    arguments: &Arguments,
+) -> Result<SessionResult, String> {
+    match action {
+        Action::Status => status(record, arguments),
+        Action::Takeover => takeover(record, arguments),
+        Action::Claim => claim(record, arguments),
         Action::ConfirmLaunch | Action::Verify | Action::Update => {
-            with_ticket(&record, action, arguments)
+            with_ticket(record, action, arguments)
         }
-        Action::Release if arguments.slot.is_some() => release_orphan(&record, arguments),
-        Action::Release => with_ticket(&record, action, arguments),
+        Action::Release if arguments.slot.is_some() => release_orphan(record, arguments),
+        Action::Release => with_ticket(record, action, arguments),
     }
 }
 
@@ -1428,19 +1470,53 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
     };
     // The setting is read under the record lock, so every claim uses the value saved now.
     let limit = worker_limit(record.checkout, arguments.user_root.as_deref())?;
-    let capacity = record.checkout.capacity(&limit);
+    let setting_capacity = record.checkout.capacity(&limit);
     let entries = record.slot_entries()?;
     let occupied = u8::try_from(entries.len()).unwrap_or(u8::MAX);
+    // OV170-197: the overclock switch is read again before every claim. A time limit, lease,
+    // generation or finished task that ended it is recorded now; the disk floor and the usage
+    // guard are judged by the automatic check below and end it there.
+    let evaluation = super::overclock::evaluate(record, &super::overclock::Checks::default())?;
+    let switch = evaluation.on;
+    let ended = evaluation.ended;
+    let with_end = |mut answer: SessionResult, ended: Option<&super::overclock::Ended>| {
+        if let Some(ended) = ended {
+            super::overclock::attach_end(&mut answer, ended, setting_capacity);
+        }
+        answer
+    };
+    let capacity = if switch.is_some() {
+        record.checkout.capacity(&WorkerLimit {
+            limit: None,
+            source: "overclock",
+        })
+    } else {
+        setting_capacity
+    };
     if occupied >= capacity {
-        return Ok(refused(
-            Action::Claim,
-            "hive.slot-full",
-            format!(
-                "{occupied} of {capacity} slots are held across every worktree of this repository"
+        return Ok(with_end(
+            refused(
+                Action::Claim,
+                "hive.slot-full",
+                format!(
+                    "{occupied} of {capacity} slots are held across every worktree of this repository"
+                ),
+                "start nothing; wait until a slot is released",
             ),
-            "start nothing; wait until a slot is released",
+            ended.as_ref(),
         ));
     }
+    // A refusal of the automatic check while overclock is on ends it (`disk-floor` or
+    // `usage-stop`) in the same lock.
+    let stop = |answer: SessionResult, code: &str, reason: &str| -> Result<SessionResult, String> {
+        Ok(match &switch {
+            Some((switch, _)) => {
+                let ended = super::overclock::end_for_refusal(record, switch, code, reason)?;
+                with_end(answer, Some(&ended))
+            }
+            None => with_end(answer, ended.as_ref()),
+        })
+    };
     let host = arguments.host.as_deref().unwrap_or_default();
     let session_id = arguments.session_id.as_deref().unwrap_or_default();
     let process_id = arguments.process_id.unwrap_or_default();
@@ -1465,45 +1541,62 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
     ) {
         Ok(authorization) => authorization,
         Err(error) => {
-            return Ok(match refusal_parts(&error) {
-                Some((code, reason)) => refused(
+            let (code, reason) = refusal_parts(&error)
+                .unwrap_or(("hive.slot-usage-check-failed", error.message().to_owned()));
+            return stop(
+                refused(
                     Action::Claim,
                     code,
-                    reason,
+                    reason.clone(),
                     "start nothing automatically; report the reason",
                 ),
-                None => refused(
-                    Action::Claim,
-                    "hive.slot-usage-check-failed",
-                    error.message().to_owned(),
-                    "start nothing automatically; report the reason",
-                ),
-            })
+                code,
+                &reason,
+            );
         }
     };
     let Some(permit) = authorization.permit.as_ref() else {
         let usage = &authorization.preflight.result;
-        return Ok(refused(
-            Action::Claim,
+        return stop(
+            refused(
+                Action::Claim,
+                usage.code,
+                usage.message.clone(),
+                "start nothing automatically; report the usage reason",
+            ),
             usage.code,
-            usage.message.clone(),
-            "start nothing automatically; report the usage reason",
-        ));
+            &usage.message,
+        );
     };
     // The slots usage protection allows now: the `auto` number, or the fixed 3 of `hard-cap`
     // and of every result without one (design "사용량 보호의 auto 방식", test 18). A larger
-    // setting or "no limit" never passes it (OV170-187).
-    let allowed = permit
-        .allowed_slots
-        .unwrap_or(hive_core::slot_ledger::DEFAULT_WRITING_SLOTS);
-    if occupied >= allowed {
-        return Ok(refused(
-            Action::Claim,
-            "hive.slot-usage-limit",
-            format!(
-                "usage protection allows {allowed} slots now and {occupied} are held; running workers keep their slots"
+    // setting or "no limit" never passes it (OV170-187). Overclock lifts these count limits
+    // and keeps only the measurement-trust limit (OV170-197).
+    let allowed = if switch.is_some() {
+        authorization.measurement_cap(arguments.user_root.as_deref())
+    } else {
+        Some(
+            permit
+                .allowed_slots
+                .unwrap_or(hive_core::slot_ledger::DEFAULT_WRITING_SLOTS),
+        )
+    };
+    if let Some(allowed) = allowed.filter(|allowed| occupied >= *allowed) {
+        let why = if switch.is_some() {
+            "overclock is on, and the usage measurement is trusted for"
+        } else {
+            "usage protection allows"
+        };
+        return Ok(with_end(
+            refused(
+                Action::Claim,
+                "hive.slot-usage-limit",
+                format!(
+                    "{why} {allowed} slots now and {occupied} are held; running workers keep their slots"
+                ),
+                "start nothing; wait until a slot is released or usage allows more",
             ),
-            "start nothing; wait until a slot is released or usage allows more",
+            ended.as_ref(),
         ));
     }
     let spent = authorization
@@ -1546,13 +1639,21 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         return Err(error);
     }
     let path = format!("{SLOT_LEDGER_DIRECTORY}/{SLOTS}/{folder}/{TASK_FILE}");
+    let mut changed = vec![path.clone()];
+    if let Some((switch, _)) = &switch {
+        changed.extend(super::overclock::note_peak(
+            record,
+            switch,
+            u32::from(occupied) + 1,
+        ));
+    }
     let mut answer = result(
         Action::Claim,
         "hive.slot-claimed",
         format!(
             "slot {slot} is reserved for task {task_id} in generation {generation}; give the worker its ticket"
         ),
-        vec![path.clone()],
+        changed,
         Some(
             "start the worker with the ticket in its brief, then run `hive session slot confirm-launch --ticket <ticket> --worker <id>`"
                 .to_owned(),
@@ -1576,7 +1677,7 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         locator: path,
         digest: sha256_digest(&render(&task)?),
     });
-    Ok(answer)
+    Ok(with_end(answer, ended.as_ref()))
 }
 
 /// Check a ticket against the current generation and its reservation; `Err` is the refusal.
@@ -1895,4 +1996,4 @@ fn release_orphan(record: &Record<'_>, arguments: &Arguments) -> Result<SessionR
 
 #[cfg(test)]
 #[path = "slot_tests.rs"]
-mod tests;
+pub(super) mod tests;

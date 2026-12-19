@@ -9,17 +9,18 @@ use std::sync::{Arc, Barrier};
 const HEALTHY: &[(&str, u32, f64, u64)] =
     &[("session", 300, 80.0, 60), ("weekly", 10_080, 80.0, 120)];
 /// The test clock starts at the real time, so folder ages read from the file system agree.
-static START: std::sync::LazyLock<u64> = std::sync::LazyLock::new(super::now);
+pub(in crate::session) static START: std::sync::LazyLock<u64> =
+    std::sync::LazyLock::new(super::now);
 const OTHER: &str = "other-orchestrator";
 
-struct Repo {
+pub(in crate::session) struct Repo {
     _root: tempfile::TempDir,
-    main: PathBuf,
-    worktree: PathBuf,
-    home: PathBuf,
+    pub(in crate::session) main: PathBuf,
+    pub(in crate::session) worktree: PathBuf,
+    pub(in crate::session) home: PathBuf,
 }
 
-fn hive_project(dir: &Path) {
+pub(in crate::session) fn hive_project(dir: &Path) {
     fs::create_dir_all(dir.join(".hive/config")).unwrap();
     fs::write(
         dir.join(".hive/config/harness.toml"),
@@ -30,7 +31,7 @@ fn hive_project(dir: &Path) {
 }
 
 /// A main checkout with a `.git` folder and one linked worktree, both Hive projects.
-fn repo() -> Repo {
+pub(in crate::session) fn repo() -> Repo {
     let root = tempfile::tempdir().unwrap();
     // macOS temporary folders sit under the `/var` link; project writes refuse a linked path.
     let base = hive_core::normalize_platform_root(root.path());
@@ -62,7 +63,7 @@ fn repo() -> Repo {
     }
 }
 
-fn run_at(action: &str, target: &Path, extra: &[&str], now: u64) -> Value {
+pub(in crate::session) fn run_at(action: &str, target: &Path, extra: &[&str], now: u64) -> Value {
     let action = parse_action(Some(action)).unwrap();
     let mut arguments = vec!["--target".to_owned(), target.to_str().unwrap().to_owned()];
     arguments.extend(extra.iter().map(|argument| (*argument).to_owned()));
@@ -70,12 +71,12 @@ fn run_at(action: &str, target: &Path, extra: &[&str], now: u64) -> Value {
     serde_json::to_value(execute(action, &parsed, now).unwrap()).unwrap()
 }
 
-fn pid() -> String {
+pub(in crate::session) fn pid() -> String {
     std::process::id().to_string()
 }
 
 impl Repo {
-    fn takeover(&self, session: &str, seen: u32, ended: bool) -> Value {
+    pub(in crate::session) fn takeover(&self, session: &str, seen: u32, ended: bool) -> Value {
         let pid = pid();
         let seen = seen.to_string();
         let mut extra = vec![
@@ -94,7 +95,13 @@ impl Repo {
         run_at("takeover", &self.main, &extra, *START)
     }
 
-    fn claim_from(&self, target: &Path, generation: u32, task: &str, more: &[&str]) -> Value {
+    pub(in crate::session) fn claim_from(
+        &self,
+        target: &Path,
+        generation: u32,
+        task: &str,
+        more: &[&str],
+    ) -> Value {
         let generation = generation.to_string();
         let home = self.home.to_str().unwrap().to_owned();
         let mut extra = vec![
@@ -115,21 +122,26 @@ impl Repo {
         run_at("claim", target, &extra, *START)
     }
 
-    fn claim(&self, generation: u32, task: &str) -> Value {
+    pub(in crate::session) fn claim(&self, generation: u32, task: &str) -> Value {
         self.claim_from(&self.main, generation, task, &[])
     }
 
-    fn with_ticket(&self, action: &str, ticket: &Value, more: &[&str]) -> Value {
+    pub(in crate::session) fn with_ticket(
+        &self,
+        action: &str,
+        ticket: &Value,
+        more: &[&str],
+    ) -> Value {
         let mut extra = vec!["--ticket", ticket.as_str().unwrap()];
         extra.extend_from_slice(more);
         run_at(action, &self.main, &extra, *START)
     }
 
-    fn record(&self) -> PathBuf {
+    pub(in crate::session) fn record(&self) -> PathBuf {
         self.main.join(SLOT_LEDGER_DIRECTORY)
     }
 
-    fn slot_count(&self) -> usize {
+    pub(in crate::session) fn slot_count(&self) -> usize {
         fs::read_dir(self.record().join(SLOTS)).map_or(0, Iterator::count)
     }
 
@@ -138,7 +150,7 @@ impl Repo {
     }
 }
 
-fn code(value: &Value) -> &str {
+pub(in crate::session) fn code(value: &Value) -> &str {
     value["code"].as_str().unwrap()
 }
 
@@ -322,7 +334,7 @@ fn slots_total_three_across_worktrees() {
 }
 
 /// Rewrite the fixture's user setup with another usage mode and an optional worker limit.
-fn user_setup(repo: &Repo, mode: &str, worker_limit: &str) {
+pub(in crate::session) fn user_setup(repo: &Repo, mode: &str, worker_limit: &str) {
     fs::write(
         repo.home.join(".hive/config/user-setup.yml"),
         format!("schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\nprofile:\n  id: web-developer\npersona:\n  id: balanced\nselected_hosts:\n  - claude\nskills:\n  mode: individual\n  selected:\n    - user-setup\n{worker_limit}usage_guard:\n  enabled: true\n  mode: {mode}\n  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n"),

@@ -14,11 +14,11 @@ sources:
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:7105037fe778192405a5476d87e26926bf0a4a4464640a42f862c43e5fb84dd6"
   - "repo:crates/hive-cli/src/user_install.rs#fn:render_user_guidance#sha256:871db8638a4b3851d9b779b8262ea89dc575c64fbc6fd49499f4eac254cd1b37"
   - "repo:crates/hive-cli/src/user_setup.rs#sha256:1a13606d1b0ab08479b762022c66a206a0e17d04a817f5b18b6801454e8e7b5e"
-  - "repo:crates/hive-render/src/lib.rs#sha256:1727eb16947f185eeecfe943f5aaa53382a6ef1d6ba200973880988f984d108f"
+  - "repo:crates/hive-render/src/lib.rs#sha256:b0c1706492e63498997679a36c4bc0ecb8025f2d45f6eae28dfa4e430181ec92"
   - "repo:harness/directives/00-project-harness.md#sha256:c459a59e956b03af64026d56534bbcddb1787b8c2e411eab9b3df5f67fe9e782"
   - "repo:harness/skills/usage-guard/references/control.md#sha256:b1bb4d37c15486f724a35fdb52bc25d64ebd8239202312a1963318ae380d4f00"
   - "repo:harness/template/AGENTS.md.jinja#sha256:fe7f06cc88b566a9ab1ef2919d8ca43830aa963a98208c084c56b5c12f26c864"
-  - "repo:tests/conformance/contracts/test_static_contracts.py#sha256:e3d603a15f432209384f5b8dd0704f876afb67593d641e01ad899fb663789d95"
+  - "repo:tests/conformance/contracts/test_static_contracts.py#sha256:ffe09df5505fb2d145fc435ed2905ec7ea7ffccdd245c6a78af8128e353bd468"
 links: [automated-user-handoff, source-development, steering-preservation]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
 status: active

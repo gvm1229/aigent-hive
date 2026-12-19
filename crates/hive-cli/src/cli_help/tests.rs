@@ -189,6 +189,8 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     (&["upgrade.rs", "upgrade"], &[], &[]),
     (&["run.rs", "run"], &["run"], &[]),
     (&["session.rs", "session"], &["session"], &[]),
+    // The overclock tests drive `hive session slot` commands too.
+    (&["overclock.rs", "overclock_tests.rs"], &["overclock", "session"], &[]),
     (&["storage.rs", "disk_space.rs"], &["storage", "prune"], &[]),
     // The automatic cleanup reads --target from whichever ordinary command runs.
     // Its lane worktree step passes these to git.

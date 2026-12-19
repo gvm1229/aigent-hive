@@ -17,12 +17,11 @@ cap and the single merge queue. An agent inside a `team-execution` or `multi-goa
 this Skill. Reason: those Skills own the lanes and their budget.
 
 This Skill is the default for a commanding session with two or more independent tasks, when host
-policy allows it and the host gives a way to launch workers. A worker session or a one-task request
-stays a single agent. With no launch tool, or when policy blocks it, work alone and say why; never
-use a hidden fallback. Reason: an unseen launch path skips usage and permission checks. Codex
-commands only when the host reports subagent support. Antigravity works alone and reports
-`terms-unverified` until its terms and features are checked. Reason: before that check the allowed
-scope is unknown.
+policy allows it and the host can launch workers. A worker session or a one-task request stays a
+single agent. With no launch tool, or when policy blocks it, work alone and say why; never use a
+hidden fallback. Reason: an unseen launch path skips usage and permission checks. Codex commands
+only when the host reports subagent support. Antigravity works alone and reports `terms-unverified`
+until its terms and features are checked. Reason: until then the allowed scope is unknown.
 
 ## 2. What you do yourself
 
@@ -34,14 +33,13 @@ yourself; a worker does. Reason: your context is shared by every slot.
 
 - Your session model is the user's choice. If it differs from role `orchestrator` in the model
   table, say so once and continue.
-- Per task pick role `worker` (or `advisor` for read-only review) and difficulty `standard`, `light`
-  or `trivial`. Run `hive roster models --host <host> --role <role> --difficulty <level> --target
+- Per task pick role `worker` (`advisor` for read-only review) and difficulty `standard`, `light` or
+  `trivial`. Run `hive roster models --host <host> --role <role> --difficulty <level> --target
   <project> --user-root <home> --output json` and pass its model and effort to the launch call.
-  Never write a model name in a brief; never pick a model missing from the answer or the host list.
-  Reason: names change outside releases. A refusal launches nothing for that role. No command or
-  no model parameter: inherit the session model only when `--session-model` passes, and report
-  "no model table". Workers use the host's own provider; another provider only through a bridge
-  the user declared and Hive checked.
+  Never write a model name in a brief or pick one absent from the answer or host list. Reason: names
+  change outside releases. A refusal launches nothing for that role. No command or model parameter:
+  inherit the session model only when `--session-model` passes and report "no model table". Workers
+  use the host's provider; another only through a bridge the user declared and Hive checked.
 
 ## 4. Brief
 
@@ -71,7 +69,9 @@ checkout's `.hive/runtime/orchestrator/`.
   shows it ended (`--previous-owner-ended`); on refusal work alone. A refused ticket or a newer
   generation means stop commanding at once.
 - Writing slots: the user's worker cap (default 3), lowered by the project and by the slots usage
-  protection allows now; `claim` enforces both. Read-only helpers: up to 2 more, not counted.
+  protection allows now; `claim` enforces both. Read-only helpers: up to 2 more, not counted. Never
+  run `hive overclock on`; only the overclock Skill does, at the user's explicit request. While it
+  is on, renew the lease as the overclock Skill says.
 - Fill a slot only when an unblocked task remains, it does not heavily rewrite the same core
   logic as a running task (other file overlap across worktrees is settled at merge), the run
   budget is left, and the drive keeps free space of at least 10% of its size. If free space or

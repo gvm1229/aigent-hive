@@ -423,6 +423,20 @@ pub const STATE_REGISTRY: &[StateEntry] = &[
         Keep,
         "shared slot record",
     ),
+    // Overclock (OV170-197): no file is "off", so a damaged switch starts empty and the worker
+    // limit is back. One history file per overclock, kept 90 days.
+    derived(
+        ".hive/runtime/orchestrator/overclock.json",
+        StartEmpty,
+        Keep,
+        "overclock switch",
+    ),
+    derived(
+        ".hive/runtime/orchestrator/overclock-history/",
+        StartEmpty,
+        RetainDays(90),
+        "overclock history",
+    ),
     derived(
         ".hive/runtime/update-journal.json",
         StartEmpty,
@@ -601,6 +615,13 @@ pub const CLEANUP_TARGETS: &[CleanupTarget] = &[
         "",
         RetainDays(7),
         "project upgrade backup",
+    ),
+    target(
+        Base::HiveRoot,
+        ".hive/runtime/orchestrator/overclock-history",
+        "",
+        RetainDays(90),
+        "overclock history",
     ),
     target(
         Base::HiveRoot,

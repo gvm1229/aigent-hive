@@ -27,6 +27,7 @@
 | `team-execution` | Mailbox·장벽·경로 lease·취소를 적용한 제한된 팀 조율 | 분리된 구현·검증 lane 실행 |
 | `multi-goal` | 집계 규칙·중첩 예산·종료 검증을 적용한 목표 graph 실행 | AND 기준을 가진 복수 목표 실행 |
 | `orchestrator` | 독립 작업을 작업자 세션에 나눠 주고 작업자 상한(기본 3) 안에서 자리를 채우며 PR 검토·병합. 자리 기록은 `hive session slot`, 모델은 `hive roster models` | 준비된 계획 항목 여러 개를 병렬로 처리 |
+| `overclock` | 사용자가 명시 요청할 때만 지휘 세션의 작업자 상한을 잠시 해제(`hive overclock`). 사용량 보호 멈춤·디스크 보호는 유지. [사용 안내](#overclock-잠깐-작업자-더-띄우기) | 급한 작업이 많을 때 overclock 명시 요청 |
 | `custom-subagent-create` | Codex·Claude custom subagent profile 추천·동의·생성 | 구현·검증 역할의 제한된 profile 생성 |
 | `knowledge-manage` | 기존 Hive 지식의 검사·색인 재생성·명시 정리, 검토된 지식의 전역 공유, 컴퓨터 간 이전 | Wiki link 검사, 배포 규칙 전역 공유, 새 컴퓨터로 지식 이전 |
 | `knowledge-capture` | 대화 종료 전 나중 작업에 도움이 되는 사실·선호·방식의 안전한 기록, 사용자가 고른 저장소·폴더의 검토된 지식 추출 | PR 전 Clippy 실행 규칙 기록, 저장소 규칙·결정의 Wiki 반입 |
@@ -54,6 +55,34 @@
 | `aphrodite` | 웹 화면을 디자인하고 디자인 Skill끼리 부딪히는 지시를 정리하며 원본에 맞춰 갱신 | 아프로디테 호출 |
 
 하위 기능 9개 입구: 정본 이름·별칭 명시 요청 전용, 일반 작업 문구는 기존 전문 Skill 소속. `harness/subfunctions.toml`에서 위 하위 기능 입구 행 생성, 기존 기능·승인 경계 유지. 소스 개발 브랜치의 추가 항목이며 공개 안정판의 설치 범위는 README 안내 기준. [기능 소속·역할 이전](architecture/subfunction-ownership.md) 참조.
+
+## overclock: 잠깐 작업자 더 띄우기
+
+평소 지휘 세션이 띄우는 작업자는 설정에서 고른 수(기본 3개)까지.
+급한 일이 많을 때 overclock을 켜면 이 숫자 제한이 잠시 해제.
+
+켜는 법: 에이전트에게 "overclock 켜 줘" 요청, 또는 직접 실행.
+
+    hive overclock on            # 4시간 동안
+    hive overclock on --for 8h   # 8시간 동안(최대 24시간)
+    hive overclock off           # 바로 끄기
+    hive overclock status        # 지금 상태
+
+조심할 점: 작업자가 많을수록 사용량과 디스크 공간이 빨리 감소.
+그래서 overclock은 아래 가운데 하나라도 먼저 오면 자동 종료.
+
+- 정한 시간이 지났을 때(기본 4시간)
+- 맡긴 일이 끝났을 때
+- 사용자가 껐을 때
+- 디스크 여유 공간이 전체의 10% 아래로 내려갔을 때
+- 사용량 보호가 멈추라고 했을 때
+- 지휘 세션이 30분 동안 "아직 일하는 중" 신호를 보내지 않았을 때
+- 다른 지휘 세션이 일을 넘겨받았을 때
+
+overclock이 켜져 있어도 사용량 보호의 "멈춤"과 디스크 보호는 그대로 적용. 풀리는 것은 작업자 수의 숫자 제한뿐.
+끝나도 이미 일하는 작업자는 계속 진행, 새 작업자만 다시 원래 수까지.
+켜고 끈 시각과 꺼진 이유의 기록 위치: `.hive/runtime/orchestrator/overclock-history/`.
+에이전트가 overclock을 켜는 경우는 사용자가 먼저 요청했을 때뿐.
 
 ## Source Skill 폐기 경로
 
