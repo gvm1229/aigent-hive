@@ -114,6 +114,7 @@ CLI 선택지 등록 시험은 파서 원본의 `"--…"` 문자열을 시험 �
 - lane은 checkout 안의 `target/debug/hive` 고정 경로 사용. 다른 `CARGO_TARGET_DIR` 사용 시 실행 파일 복사(심볼릭 링크 거부)
 - `cli_help.rs`에 등록한 모든 명령은 `harness/subfunctions.toml`에 담당 하위 기능 필요(`notice.rs` 시험). 바꾼 뒤 `scripts/generate-subfunctions.py`로 재생성
 - 시험이 인용하는 원본을 고치면 `docs/facts`의 `repo:<경로>#sha256:` 지문 갱신 필요
+- 큰 원본은 파일 전체 대신 인용 구획만 지문: `repo:<경로>#fn:<Rust 함수 이름>#sha256:` 또는 `repo:<경로>#heading:<Markdown 제목>#sha256:`. 구획 규칙은 `scripts/source_section.py` 머리말, Rust 쪽은 `crates/hive-wiki/src/source.rs`의 같은 규칙. 이름이 둘 이상이면 실패. 지문 다시 계산: `python3 scripts/repin-fact-sources.py [사실 페이지...]`(작업 트리 기준)
 - 클라우드 컨테이너의 contract lane은 Copier 부재·root 실행·Windows 전용 시험 때문에 변경과 무관한 실패 다수. 판단 전 develop 기준 결과와 비교
 - 클라우드 컨테이너에서 `usage_monitor::activation::runner::tests::activation_phase_recovery_preserves_one_registration_and_start`는 단독 실행에서도 20분 넘게 멈춤(2026-12-18). 전체 `cargo test -p hive-cli --bin hive`는 `-- --skip activation_phase_recovery`로 실행하고 이 시험은 CI 결과로 확인
 - `cargo test` 실행 중에는 `dev-check.py`·`check-markdown-links.py`가 시험이 만든 `crates/hive-cli/.tmp*` 임시 파일 때문에 실패. 시험이 끝난 뒤 실행

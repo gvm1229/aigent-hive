@@ -21,13 +21,12 @@ REQUIREMENTS = ROOT / "requirements-conformance.txt"
 TEST_LANES = ROOT / "scripts" / "test-lanes.py"
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from scripts.plan_state import repository_digest
+from scripts.source_section import PIN as FACT_SOURCE, SectionError, pin_digest
 from scripts.test_artifacts import ArtifactError, Run
 
 QUICK_BASE = "origin/develop"
 QUICK_OUTPUT_LINES = 60
 SKILL_LEDGER = "harness/template/.hive/config/active-skills.yml.jinja"
-FACT_SOURCE = re.compile(r"repo:([^#\s]+)#sha256:([0-9a-f]{64})")
 
 
 class DevCheckError(RuntimeError):
@@ -238,26 +237,31 @@ def check_skill_digests(*, root: Path = ROOT) -> list[str]:
 
 
 def check_fact_pins(*, root: Path = ROOT) -> list[str]:
-    """Compare docs/facts `repo:<path>#sha256:` source pins with committed HEAD blobs."""
+    """Compare docs/facts `repo:<path>[#<section>]#sha256:` source pins with committed HEAD blobs."""
     pages = [path for path in head_listing("docs/facts", root=root)
              if re.fullmatch(r"docs/facts/(?:en|ko)/[^/]+\.md", path)]
     texts = head_blobs(pages, root=root)
-    pins: list[tuple[str, str, str]] = []
+    pins: list[tuple[str, str, str | None, str]] = []
     for page in pages:
         text = (texts[page] or b"").decode("utf-8")
         if text.startswith("---\n") and "\n---\n" in text[4:]:
             frontmatter = text[4:].split("\n---\n", 1)[0]
-            pins.extend((page, match[1], match[2]) for match in FACT_SOURCE.finditer(frontmatter))
-    sources = head_blobs(sorted({path for _, path, _ in pins}), root=root)
+            pins.extend((page, match[1], match[2], match[3]) for match in FACT_SOURCE.finditer(frontmatter))
+    sources = head_blobs(sorted({path for _, path, _, _ in pins}), root=root)
     failures = []
-    for page, path, expected in pins:
+    for page, path, selector, expected in pins:
         payload = sources[path]
+        cited = f"{path}#{selector}" if selector else path
         if payload is None:
             failures.append(f"{page}: pinned source {path} is missing from HEAD")
-        elif repository_digest(payload, path) != expected:
-            failures.append(
-                f"{page}: stale pin for {path} (pinned {expected[:12]}, HEAD {repository_digest(payload, path)[:12]})"
-            )
+            continue
+        try:
+            actual = pin_digest(payload, path, selector)
+        except SectionError as error:
+            failures.append(f"{page}: {cited}: {error}")
+            continue
+        if actual != expected:
+            failures.append(f"{page}: stale pin for {cited} (pinned {expected[:12]}, HEAD {actual[:12]})")
     return failures
 
 

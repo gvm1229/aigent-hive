@@ -12,7 +12,7 @@
 - Primary fact 1개
 - 직접 필요한 context만 포함
 - Exact bilingual pair와 reciprocal counterpart
-- Current repository source locator·digest
+- Current repository source locator·digest. 큰 원본은 인용 구획(`#fn:<이름>`·`#heading:<제목>`) 지문
 - Reviewed Git revision
 - Related fact는 body 병합 대신 link
 - Raw transcript·tool output·runtime state 수집 금지

@@ -32,7 +32,7 @@ def frozen_source(repository: Path, target: Path) -> None:
         selected = {"hive-source.json", *facts}
         for name in facts:
             selected.update(match.decode("utf-8") for match in re.findall(
-                rb'^\s+- "repo:([^"#]+)#sha256:[0-9a-f]{64}"\s*$',
+                rb'^\s+- "repo:([^"#]+)(?:#(?:fn|heading):[^"#]+)?#sha256:[0-9a-f]{64}"\s*$',
                 archive.read(name), re.MULTILINE,
             ))
         for name in sorted(selected):

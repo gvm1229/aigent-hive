@@ -405,6 +405,52 @@ class QuickDigestChecksTest(unittest.TestCase):
         self.commit()
         self.assertTrue(all("missing from HEAD" in item for item in MODULE.check_fact_pins(root=self.root)))
 
+    def test_section_pins_ignore_unrelated_edits_and_catch_cited_ones(self) -> None:
+        """OV170-229: a `fn:` or `heading:` pin binds only the cited section of a large file."""
+        from scripts.source_section import section
+
+        rust = (b"fn other() {\n    1;\n}\n\npub(crate) fn cited(value: u8) -> u8 {\n"
+                b"    value\n}\n")
+        guide = b"# Guide\n\n## Cited\n\ntext\n\n```sh\n# Cited\n```\n\n### Detail\n\n## Next\n\nmore\n"
+        self.assertEqual(section(rust, "fn:cited"), b"pub(crate) fn cited(value: u8) -> u8 {\n    value\n}\n")
+        self.assertEqual(section(guide, "heading:Cited"),
+                         b"## Cited\n\ntext\n\n```sh\n# Cited\n```\n\n### Detail\n\n")
+        self.write("crates/x/src/lib.rs", rust)
+        self.write("docs/guide.md", guide)
+        pins = (f"repo:crates/x/src/lib.rs#fn:cited#sha256:{hashlib.sha256(section(rust, 'fn:cited')).hexdigest()}",
+                f"repo:docs/guide.md#heading:Cited#sha256:{hashlib.sha256(section(guide, 'heading:Cited')).hexdigest()}")
+        self.write("docs/facts/en/x.md", self.fact(*pins))
+        self.write("docs/facts/ko/x.md", self.fact(*pins))
+        self.commit()
+        self.assertEqual(MODULE.check_fact_pins(root=self.root), [])
+
+        self.write("crates/x/src/lib.rs", rust.replace(b"    1;", b"    2;"))
+        self.write("docs/guide.md", guide.replace(b"more", b"changed"))
+        self.commit()
+        self.assertEqual(MODULE.check_fact_pins(root=self.root), [], "unrelated sections changed")
+
+        self.write("crates/x/src/lib.rs", rust.replace(b"    value", b"    value + 1"))
+        self.write("docs/guide.md", guide.replace(b"text", b"edited"))
+        self.commit()
+        failures = MODULE.check_fact_pins(root=self.root)
+        self.assertEqual(len(failures), 4)
+        self.assertEqual(sum("stale pin for crates/x/src/lib.rs#fn:cited" in item for item in failures), 2)
+        self.assertEqual(sum("stale pin for docs/guide.md#heading:Cited" in item for item in failures), 2)
+
+        self.write("crates/x/src/lib.rs", rust + b"\nfn cited() {\n}\n")
+        self.commit()
+        self.assertTrue(any("matches 2 functions" in item for item in MODULE.check_fact_pins(root=self.root)))
+
+    def test_section_selectors_reject_unknown_forms(self) -> None:
+        from scripts.source_section import SectionError, section
+
+        for selector in ("line:3", "fn:", "fn:a-b", "heading: padded", "heading:"):
+            with self.subTest(selector=selector), self.assertRaises(SectionError):
+                section(b"fn a() {\n}\n# padded\n", selector)
+        with self.assertRaises(SectionError):
+            section(b"fn a() {\n", "fn:a")
+        self.assertEqual(section(b"    fn a() {}\nfn b() {\n}\n", "fn:a"), b"    fn a() {}\n")
+
 
 if __name__ == "__main__":
     unittest.main()
