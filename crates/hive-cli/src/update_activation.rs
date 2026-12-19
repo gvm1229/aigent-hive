@@ -397,11 +397,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     // left for the program that runs after the handoff. scripts/check-update-first.py keeps
     // this part of `run` on an allow-list.
     if arguments.handoff_executable.is_none() {
-        if let Some(result) =
-            resume_direct_replacement(&current_executable, &user_root, interactive)
-        {
-            return output::emit(json_output, result);
-        }
+        resume_direct_replacement(&current_executable);
     }
     // An interrupted setup is finished after the handoff: the newest program's update
     // completion (`__complete-user-update`) routes Applying or RecoverableFailure progress to
@@ -520,48 +516,24 @@ fn pre_handoff_notice(what: &str, detail: &str) {
     eprintln!("hive update: {what}; the update continues: {detail}");
 }
 
-/// Finish an earlier Windows direct replacement when it is complete. A replacement that is
-/// still pending (the retired image is locked) or a record that cannot be read never blocks
-/// the update (U1, OV170-085 B6): it is retried after this update.
-fn resume_direct_replacement(
-    executable: &Path,
-    user_root: &Path,
-    interactive: bool,
-) -> Option<crate::ActionResult> {
-    let view = match direct_replacement::finish(executable, None, false) {
-        Ok(Some(view)) => view,
-        Ok(None) => return None,
-        Err(error) => {
-            pre_handoff_notice(
-                "an earlier direct replacement could not be finished",
-                &error,
-            );
-            return None;
-        }
-    };
-    if view["state"] != "complete" {
-        pre_handoff_notice(
+/// Finish an earlier Windows direct replacement: remove the retired image and its record. A
+/// replacement that is still pending (the retired image is locked) or a record that cannot be
+/// read never blocks the update (U1, OV170-085 B6): it is retried after this update. Nothing
+/// else happens here (#407 defect 17): the approval gate and the registry check that follow
+/// still decide whether anything changes, and a finished replacement continues as an ordinary
+/// update (an unchanged program reconciles the user level there).
+fn resume_direct_replacement(executable: &Path) {
+    match direct_replacement::finish(executable, None, false) {
+        Ok(Some(view)) if view["state"] != "complete" => pre_handoff_notice(
             "an earlier direct replacement is still pending",
             view["state"].as_str().unwrap_or("pending"),
-        );
-        return None;
+        ),
+        Ok(_) => {}
+        Err(error) => pre_handoff_notice(
+            "an earlier direct replacement could not be finished",
+            &error,
+        ),
     }
-    let language = selected_language(user_root);
-    let core = output::CoreUpdate {
-        status: "verified",
-        from_version: view["from_version"].as_str().map(str::to_owned),
-        to_version: view["to_version"].as_str().map(str::to_owned),
-        requested_version: view["to_version"].as_str().map(str::to_owned),
-    };
-    let refresher = LiveProjectionRefresher::new(interactive);
-    let outcome = refresher
-        .complete(executable, user_root)
-        .map(|()| FlowOutcome::Reconciled);
-    let mut result = output::finished(outcome, refresher.report.borrow().as_ref(), language, &core);
-    output::cleanup(&mut result, language, view, None);
-    result.data.as_mut().expect("completion data")["recovered"] = serde_json::json!(true);
-    supply_resume(&mut result, user_root, &core);
-    Some(result)
 }
 
 /// U7 contract check for the handoff result table (OV170-103).
