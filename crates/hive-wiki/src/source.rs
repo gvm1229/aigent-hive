@@ -1046,6 +1046,11 @@ const CRLF_CHECKOUT_SUFFIXES: [&str; 3] = [".bat", ".cmd", ".ps1"];
 /// Matches `scripts/plan_state.py::repository_digest`: a file checked out with CRLF is hashed
 /// with CRLF read as LF (the stored Git blob content); every other file is hashed byte for byte.
 fn repository_digest(bytes: &[u8], relative: &Path) -> String {
+    sha256_digest(&checkout_bytes(bytes, relative))
+}
+
+/// The stored Git blob content of a checked-out file (see [`repository_digest`]).
+fn checkout_bytes<'a>(bytes: &'a [u8], relative: &Path) -> std::borrow::Cow<'a, [u8]> {
     let name = relative.to_string_lossy().to_ascii_lowercase();
     if CRLF_CHECKOUT_SUFFIXES
         .iter()
@@ -1059,13 +1064,170 @@ fn repository_digest(bytes: &[u8], relative: &Path) -> String {
             }
             normalized.push(byte);
         }
-        return sha256_digest(&normalized);
+        return std::borrow::Cow::Owned(normalized);
     }
-    sha256_digest(bytes)
+    std::borrow::Cow::Borrowed(bytes)
+}
+
+/// The part of a repository source a fact cites (OV170-229): the whole file, one rustfmt-formatted
+/// Rust function, or one Markdown heading section. Same rules as `scripts/source_section.py`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SourceSection<'a> {
+    Function(&'a str),
+    Heading(&'a str),
+}
+
+fn parse_source_section(selector: &str) -> Result<SourceSection<'_>, WikiError> {
+    let invalid = || {
+        WikiError::InvalidInput(format!(
+            "unknown source section {selector}; use fn:<name> or heading:<text>"
+        ))
+    };
+    if let Some(name) = selector.strip_prefix("fn:") {
+        let mut chars = name.chars();
+        let valid = chars
+            .next()
+            .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+            && chars.all(|next| next.is_ascii_alphanumeric() || next == '_');
+        return if valid {
+            Ok(SourceSection::Function(name))
+        } else {
+            Err(invalid())
+        };
+    }
+    if let Some(text) = selector.strip_prefix("heading:") {
+        let valid = !text.is_empty()
+            && !text.contains(['#', '"', '\n'])
+            && !text.starts_with(char::is_whitespace)
+            && !text.ends_with(char::is_whitespace);
+        return if valid {
+            Ok(SourceSection::Heading(text))
+        } else {
+            Err(invalid())
+        };
+    }
+    Err(invalid())
+}
+
+/// A line without its `\n` and trailing `\r`s.
+fn line_text(line: &[u8]) -> &[u8] {
+    let mut end = line.len();
+    if end > 0 && line[end - 1] == b'\n' {
+        end -= 1;
+    }
+    while end > 0 && line[end - 1] == b'\r' {
+        end -= 1;
+    }
+    &line[..end]
+}
+
+/// Indentation of a line that starts the Rust function `name`, if it does.
+fn function_start(line: &[u8], name: &str) -> Option<usize> {
+    let indent = line.iter().take_while(|byte| **byte == b' ').count();
+    let mut rest = &line[indent..];
+    if let Some(after) = rest.strip_prefix(b"pub") {
+        let after = match after.first() {
+            Some(b'(') => after
+                .iter()
+                .position(|byte| *byte == b')')
+                .map(|close| &after[close + 1..]),
+            _ => Some(after),
+        };
+        if let Some(after) = after.and_then(|after| after.strip_prefix(b" ")) {
+            rest = after;
+        }
+    }
+    for keyword in [&b"const "[..], b"async ", b"unsafe "] {
+        if let Some(after) = rest.strip_prefix(keyword) {
+            rest = after;
+        }
+    }
+    if let Some(after) = rest.strip_prefix(b"extern \"") {
+        if let Some(close) = after.iter().position(|byte| *byte == b'"') {
+            if let Some(after) = after[close + 1..].strip_prefix(b" ") {
+                rest = after;
+            }
+        }
+    }
+    let after = rest.strip_prefix(b"fn ")?.strip_prefix(name.as_bytes())?;
+    matches!(after.first(), Some(b'<' | b'(')).then_some(indent)
+}
+
+fn source_section(bytes: &[u8], section: SourceSection<'_>) -> Result<Vec<u8>, WikiError> {
+    let lines: Vec<&[u8]> = bytes.split_inclusive(|byte| *byte == b'\n').collect();
+    let (start, end) = match section {
+        SourceSection::Function(name) => {
+            let found: Vec<(usize, usize)> = lines
+                .iter()
+                .enumerate()
+                .filter_map(|(index, line)| {
+                    function_start(line, name).map(|indent| (index, indent))
+                })
+                .collect();
+            let [(index, indent)] = found[..] else {
+                return Err(WikiError::Verification(if found.is_empty() {
+                    format!("fn:{name} is not found")
+                } else {
+                    format!(
+                        "fn:{name} matches {} functions; cite a heading or the file",
+                        found.len()
+                    )
+                }));
+            };
+            if line_text(lines[index]).ends_with(b"}") {
+                (index, index)
+            } else {
+                let mut closing = vec![b' '; indent];
+                closing.push(b'}');
+                let end = (index + 1..lines.len())
+                    .find(|other| line_text(lines[*other]) == closing.as_slice())
+                    .ok_or_else(|| {
+                        WikiError::Verification(format!(
+                            "fn:{name} has no closing brace at its indentation"
+                        ))
+                    })?;
+                (index, end)
+            }
+        }
+        SourceSection::Heading(text) => {
+            let mut headings: Vec<(usize, usize, &[u8])> = Vec::new();
+            let mut fenced = false;
+            for (index, line) in lines.iter().enumerate() {
+                let content = line_text(line);
+                let trimmed = &content[content.iter().take_while(|byte| **byte == b' ').count()..];
+                if trimmed.starts_with(b"```") || trimmed.starts_with(b"~~~") {
+                    fenced = !fenced;
+                    continue;
+                }
+                let level = content.iter().take_while(|byte| **byte == b'#').count();
+                if !fenced && (1..=6).contains(&level) && content.get(level) == Some(&b' ') {
+                    headings.push((index, level, &content[level + 1..]));
+                }
+            }
+            let found: Vec<(usize, usize)> = headings
+                .iter()
+                .filter(|(_, _, title)| *title == text.as_bytes())
+                .map(|(index, level, _)| (*index, *level))
+                .collect();
+            let [(index, level)] = found[..] else {
+                return Err(WikiError::Verification(if found.is_empty() {
+                    format!("heading:{text} is not found")
+                } else {
+                    format!("heading:{text} matches {} headings", found.len())
+                }));
+            };
+            let end = headings
+                .iter()
+                .find(|(other, other_level, _)| *other > index && *other_level <= level)
+                .map_or(lines.len(), |(other, _, _)| *other);
+            (index, end.saturating_sub(1))
+        }
+    };
+    Ok(lines[start..=end].concat())
 }
 
 fn validate_source(root: &SourceRoot, locator: &str) -> Result<(), WikiError> {
-    let (relative, expected) = parse_source_locator(locator)?;
+    let (relative, section, expected) = parse_source_locator(locator)?;
     if is_secret_candidate_path(&relative) {
         return Err(WikiError::Verification(format!(
             "secret-candidate source path is forbidden: {}",
@@ -1074,7 +1236,13 @@ fn validate_source(root: &SourceRoot, locator: &str) -> Result<(), WikiError> {
     }
     let (parent, name) = capability_parent(&root.dir, &relative, false)?;
     let bytes = read_capability_file(&parent, &name, &relative.to_string_lossy())?;
-    let actual = repository_digest(&bytes, &relative);
+    let actual = match section {
+        None => repository_digest(&bytes, &relative),
+        Some(section) => sha256_digest(&source_section(
+            &checkout_bytes(&bytes, &relative),
+            section,
+        )?),
+    };
     if actual.strip_prefix("sha256:") != Some(expected) {
         return Err(WikiError::Verification(format!(
             "repository source digest mismatch for {}",
@@ -1084,7 +1252,10 @@ fn validate_source(root: &SourceRoot, locator: &str) -> Result<(), WikiError> {
     Ok(())
 }
 
-fn parse_source_locator(locator: &str) -> Result<(PathBuf, &str), WikiError> {
+/// `repo:<path>#sha256:<hex>` (the whole file) or `repo:<path>#<section>#sha256:<hex>`.
+fn parse_source_locator(
+    locator: &str,
+) -> Result<(PathBuf, Option<SourceSection<'_>>, &str), WikiError> {
     let Some(rest) = locator.strip_prefix("repo:") else {
         return Err(WikiError::InvalidInput(
             "source locator must start with repo:".to_owned(),
@@ -1094,6 +1265,10 @@ fn parse_source_locator(locator: &str) -> Result<(PathBuf, &str), WikiError> {
         return Err(WikiError::InvalidInput(
             "source locator must end with #sha256:<64 lowercase hex>".to_owned(),
         ));
+    };
+    let (path, section) = match path.split_once('#') {
+        Some((path, selector)) => (path, Some(parse_source_section(selector)?)),
+        None => (path, None),
     };
     if digest.len() != 64
         || !digest
@@ -1120,7 +1295,7 @@ fn parse_source_locator(locator: &str) -> Result<(PathBuf, &str), WikiError> {
             "source path must use canonical forward-slash form".to_owned(),
         ));
     }
-    Ok((relative, digest))
+    Ok((relative, section, digest))
 }
 
 fn validate_safe_relative(path: &Path) -> Result<(), WikiError> {
@@ -2278,6 +2453,88 @@ mod tests {
         for path in ["docs//source.md", "docs/./source.md", "docs/../source.md"] {
             assert!(parse_source_locator(&format!("repo:{path}#sha256:{digest}")).is_err());
         }
+    }
+
+    /// OV170-229: the same fixtures and bytes as `test_dev_check.py`'s section tests.
+    #[test]
+    fn section_pins_cut_the_cited_function_or_heading_like_the_python_check() {
+        let rust: &[u8] =
+            b"fn other() {\n    1;\n}\n\npub(crate) fn cited(value: u8) -> u8 {\n    value\n}\n";
+        let guide: &[u8] = b"# Guide\n\n## Cited\n\ntext\n\n```sh\n# Cited\n```\n\n### Detail\n\n## Next\n\nmore\n";
+        assert_eq!(
+            source_section(rust, SourceSection::Function("cited")).expect("fn"),
+            b"pub(crate) fn cited(value: u8) -> u8 {\n    value\n}\n"
+        );
+        assert_eq!(
+            source_section(guide, SourceSection::Heading("Cited")).expect("heading"),
+            b"## Cited\n\ntext\n\n```sh\n# Cited\n```\n\n### Detail\n\n"
+        );
+        assert_eq!(
+            source_section(
+                b"    fn a() {}\nfn b() {\n}\n",
+                SourceSection::Function("a")
+            )
+            .expect("one line"),
+            b"    fn a() {}\n"
+        );
+        let twice = [rust, b"\nfn cited() {\n}\n"].concat();
+        assert!(source_section(&twice, SourceSection::Function("cited")).is_err());
+        assert!(source_section(b"fn a() {\n", SourceSection::Function("a")).is_err());
+        assert!(source_section(guide, SourceSection::Heading("Missing")).is_err());
+        for selector in ["line:3", "fn:", "fn:a-b", "heading: padded", "heading:"] {
+            assert!(parse_source_section(selector).is_err(), "{selector}");
+        }
+        let locator = format!("repo:docs/source.md#heading:A b#sha256:{}", "0".repeat(64));
+        let (path, section, _) = parse_source_locator(&locator).expect("section locator");
+        assert_eq!(path, PathBuf::from("docs/source.md"));
+        assert_eq!(section, Some(SourceSection::Heading("A b")));
+    }
+
+    #[test]
+    fn a_section_pin_survives_unrelated_edits_and_fails_on_cited_ones() {
+        let temp = fixture();
+        let original_source = source_locator(temp.path());
+        write_pair(temp.path(), "architecture", &[]);
+        let source = temp.path().join("docs/source.md");
+        fs::write(
+            &source,
+            b"# Source\n\n## Cited\n\nkept\n\n## Other\n\nfree\n",
+        )
+        .expect("sectioned source");
+        let cited = b"## Cited\n\nkept\n\n";
+        let pin = format!(
+            "repo:docs/source.md#heading:Cited#sha256:{}",
+            sha256_digest(cited).trim_start_matches("sha256:")
+        );
+        for language in ["en", "ko"] {
+            let path = temp
+                .path()
+                .join(WIKI_ROOT)
+                .join(language)
+                .join("architecture.md");
+            let text = fs::read_to_string(&path).expect("read fact");
+            fs::write(&path, text.replace(&original_source, &pin)).expect("section citation");
+        }
+        rebuild_index(temp.path()).expect("rebuild source Wiki index");
+        assert_eq!(lint(temp.path()).expect("lint").issues.len(), 0);
+
+        fs::write(
+            &source,
+            b"# Source\n\n## Cited\n\nkept\n\n## Other\n\nchanged\n",
+        )
+        .expect("unrelated edit");
+        assert_eq!(lint(temp.path()).expect("lint").issues.len(), 0);
+
+        fs::write(
+            &source,
+            b"# Source\n\n## Cited\n\nedited\n\n## Other\n\nchanged\n",
+        )
+        .expect("cited edit");
+        assert!(lint(temp.path())
+            .expect("lint")
+            .issues
+            .iter()
+            .any(|issue| issue.code == "source-digest-mismatch"));
     }
 
     #[cfg(unix)]

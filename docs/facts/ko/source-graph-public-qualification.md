@@ -11,8 +11,8 @@ aliases: ["source graph 수용", "source 관계 자격 검증"]
 sources:
   - "repo:.github/workflows/release.yml#sha256:8930b0661f1011b56e930b48ae199a1e63f98b0592a14c2eafc1e17f49cbadac"
   - "repo:crates/hive-cli/src/knowledge.rs#sha256:da4b1cc567829c8f222e351c184aecc0ae8c7478b66fc3063c683aa989ecb304"
-  - "repo:crates/hive-wiki/src/source.rs#sha256:2f145123287ca3b82e025b9cfa2f95769aa64c49198bd9544e6047f6de491a36"
-  - "repo:scripts/qualify-source-graph.py#sha256:62e74cb2994404d7607f33a38da73b1973592609fc1b6af3686a7920c2086710"
+  - "repo:crates/hive-wiki/src/source.rs#sha256:d0403f7114746f48c10ad49dfef541ff9f753f3701eedae9c0be56ee8e5485ca"
+  - "repo:scripts/qualify-source-graph.py#sha256:2daaf0353865a009c188eb490d5d414b91f2276e4002ade3619e88ef4d99c391"
 links: [graphify-0-10-adoption, hybrid-vector-search-0-10]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active
