@@ -48,7 +48,7 @@ ALLOWED_CRATE_PATHS = {
 HELPERS = ("resume_direct_replacement", "selected_language", "pre_handoff_notice")
 # Helpers whose failure must never stop the update: they return no Result.
 NON_BLOCKING = {
-    "resume_direct_replacement": "Option<crate::ActionResult>",
+    "resume_direct_replacement": "()",
     "selected_language": "Language",
 }
 FORBIDDEN = (
@@ -119,7 +119,9 @@ def check(root: Path) -> list[str]:
         signature, body = function(text, helper)
         bodies[helper] = body
         expected = NON_BLOCKING.get(helper)
-        if expected and not re.search(r"->\s*" + re.escape(expected) + r"\s*$", signature.strip()):
+        returns = re.search(r"->\s*(.+?)\s*$", signature.strip())
+        actual = returns.group(1) if returns else "()"
+        if expected and actual != expected:
             problems.append(f"{helper} must return {expected} so a failure cannot stop the update")
     for name, body in bodies.items():
         for token in FORBIDDEN:

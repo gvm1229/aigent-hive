@@ -868,22 +868,12 @@ mod tests {
             .share_mode(1)
             .open(&backup)
             .unwrap();
-        assert!(crate::update_activation::resume_direct_replacement(
-            &executable,
-            user.path(),
-            false
-        )
-        .is_none());
+        crate::update_activation::resume_direct_replacement(&executable);
         assert!(temp.path().join(RECORD).exists());
         assert!(backup.exists());
         drop(holder);
         fs::write(temp.path().join(RECORD), b"{broken").unwrap();
-        assert!(crate::update_activation::resume_direct_replacement(
-            &executable,
-            user.path(),
-            false
-        )
-        .is_none());
+        crate::update_activation::resume_direct_replacement(&executable);
         // The unreadable record is set aside, not deleted.
         assert!(!temp.path().join(RECORD).exists());
         let retired = fs::read_dir(temp.path().join(RETIRED))
