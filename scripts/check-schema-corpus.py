@@ -6,6 +6,8 @@
 - `REQUIRED_SAMPLES` and `REQUIRED_HANDOFF_FORMS` only grow: removing a sample folder, a version
   or a form file fails even when the inventory is edited to match.
 - The handoff forms cover every public stable release before 0.17.0 exactly once.
+- Every versioned user-data entry of `STATE_REGISTRY` (schema `Field` or `PerRecord`) is the
+  `registry` path of exactly one kind or one `pending` item, and every such path is registered.
 
 The Rust test `upgrade::schema_corpus` reads every sample with the program's own readers, and
 `upgrade::handoff_forms` parses every form.
@@ -15,12 +17,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CORPUS = ROOT / "tests/fixtures/schema-corpus"
 FORMS = ROOT / "tests/fixtures/handoff-forms"
+REGISTRY = ROOT / "crates/hive-core/src/state_registry.rs"
+VERSIONED_USER_ENTRY = re.compile(r'\buser\(\s*"([^"]+)",\s*(?:Field|PerRecord)\s*,')
 
 # Append only. A new schema_version adds a pair; a pair is never removed (U3).
 REQUIRED_SAMPLES = {
@@ -60,6 +65,35 @@ PUBLIC_STABLE_BEFORE_0170 = [
 PROTOCOL_PARENTS = ["0.17.0"]
 
 
+def versioned_user_entries() -> list[str]:
+    """Paths of the `STATE_REGISTRY` user-data entries that declare a schema version."""
+    text = REGISTRY.read_text(encoding="utf-8")
+    start = text.index("pub const STATE_REGISTRY")
+    return VERSIONED_USER_ENTRY.findall(text[start:text.index("\n];", start)])
+
+
+def check_registry(inventory: dict) -> list[str]:
+    """Each versioned user-data entry is a kind or a pending item, once, and nothing stale."""
+    failures: list[str] = []
+    try:
+        registered = versioned_user_entries()
+    except (OSError, ValueError) as error:
+        return [f"state_registry.rs is unreadable: {error}"]
+    if not registered:
+        return ["no versioned user-data entry found in STATE_REGISTRY"]
+    claimed: list[str] = [kind["registry"] for kind in inventory.get("kinds", []) if kind.get("registry")]
+    claimed += [item.get("registry", "") for item in inventory.get("pending", [])]
+    for path in sorted({path for path in claimed if claimed.count(path) > 1}):
+        failures.append(f"{path}: listed more than once in inventory.json")
+    for path in registered:
+        if path not in claimed:
+            failures.append(f"{path}: versioned user data in STATE_REGISTRY needs a corpus kind or a pending item")
+    for path in claimed:
+        if path and path not in registered:
+            failures.append(f"{path}: not a versioned user-data entry of STATE_REGISTRY")
+    return failures
+
+
 def check() -> tuple[list[str], int]:
     failures: list[str] = []
     checked = 0
@@ -92,8 +126,9 @@ def check() -> tuple[list[str], int]:
         if pair not in listed:
             failures.append(f"{folder.relative_to(ROOT).as_posix()}: sample folder missing from inventory.json")
     for pending in inventory.get("pending", []):
-        if not pending.get("name") or not pending.get("reason"):
-            failures.append(f"pending kind needs a name and a reason: {pending}")
+        if not pending.get("registry") or not pending.get("reason"):
+            failures.append(f"pending item needs a registry path and a reason: {pending}")
+    failures.extend(check_registry(inventory))
 
     parents: list[str] = []
     present = {path.name for path in FORMS.glob("*.json")}

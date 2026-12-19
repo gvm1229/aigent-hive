@@ -71,10 +71,10 @@
     - 방법: 프로젝트의 저장된 답(읽을 수 없으면 폴더 이름으로 만든 최소 답)으로 버려도 되는 폴더에 새 구조를 만들고 합침. 옛 기준 장부와 바이트가 같은 파일(아무도 안 고친 Hive 파일)은 새 바이트, 그 밖의 기존 파일은 사용자 것으로 보고 바이트 유지, 새 구조에만 있는 파일은 추가
     - 강제: `test_upgrade_contract.py::test_090_project_reaches_the_current_structure`(v0.9.0 정식판 실행 파일로 만든 견본 `tests/fixtures/project-predecessors/0.9.0/`)
   - 0.17.0 뒤 깨지는 변경 금지: 모든 형식 변경은 새 고리와 견본으로만
-  - 사슬의 출발점: 0.17.0부터 모든 사용자 자료 파일에 `schema_version`과 현재 버전 견본 폴더. 레지스트리의 사용자 자료 항목에 `schema_version`이 없으면 `scripts/check-schema-corpus.py` 실패
+  - 사슬의 출발점: 0.17.0부터 모든 사용자 자료 파일에 `schema_version`과 현재 버전 견본 폴더. 레지스트리의 사용자 자료 항목에 형식 표시가 없으면 `scripts/check-state-registry.py` 실패. 형식 버전이 있는 사용자 자료 항목(`Field`·`PerRecord`)이 견본 종류에도, 견본 미작성 목록(`inventory.json`의 `pending`, 이유 필수)에도 없으면 `scripts/check-schema-corpus.py` 실패
   - 옛 프로그램이 더 새 파일을 읽을 수 있는 자리(넘김 전 갱신 경로, 오래 도는 예약 작업, 훅)는 알 수 없는 칸을 오류 대신 무시
 - 이유: 사슬이면 v1 → v9도 같은 코드로 가고, 견본이 있으면 고리마다 증명. 되돌린 사용자(새 → 옛 버전)도 파일 보존
-- 강제: `scripts/check-schema-corpus.py`(모든 `schema_version` 값마다 견본 폴더 존재, 이전 함수 목록에서 삭제된 고리 없음). Rust 시험 `upgrade::schema_corpus::every_old_user_data_sample_reads_in_this_hive`(모든 옛 견본을 이 판이 읽음). `vN → vN+1` 이전 결과 비교와 두 번 실행 멱등성은 아직 미검증(OV170-224)
+- 강제: `scripts/check-schema-corpus.py`(모든 `schema_version` 값마다 견본 폴더 존재, 이전 함수 목록에서 삭제된 고리 없음, 레지스트리의 형식 버전 사용자 자료마다 견본 종류나 견본 미작성 기록 하나). 적합성 시험 `test_upgrade_contract.py::test_schema_corpus_check_names_unlisted_registry_entries`. Rust 시험 `upgrade::schema_corpus::every_old_user_data_sample_reads_in_this_hive`(모든 옛 견본을 이 판이 읽음). `vN → vN+1` 이전 결과 비교와 두 번 실행 멱등성은 아직 미검증(OV170-224)
 
 ## U4 파생·임시 상태는 버려도 되는 것
 

@@ -804,6 +804,29 @@ class UpgradeContract(Phase1CliTestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(json.loads(result.stdout)["failures"], [])
 
+    def test_schema_corpus_check_names_unlisted_registry_entries(self) -> None:
+        """U3: versioned user data in the state registry is a sample kind or a pending item, once."""
+        spec = importlib.util.spec_from_file_location(
+            "check_schema_corpus", REPOSITORY_ROOT / "scripts/check-schema-corpus.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        inventory = json.loads((module.CORPUS / "inventory.json").read_text(encoding="utf-8"))
+        self.assertEqual(module.check_registry(inventory), [])
+        registered = module.versioned_user_entries()
+        self.assertIn(".hive/config/user-setup.yml", registered)
+        self.assertNotIn(".hive/knowledge/", registered)
+        dropped = inventory["pending"][0]["registry"]
+        inventory["pending"] = inventory["pending"][1:] + [
+            {"registry": ".hive/not-registered.json", "reason": "test"},
+            {"registry": ".hive/config/user-setup.yml", "reason": "test"},
+        ]
+        failures = module.check_registry(inventory)
+        self.assertEqual(sorted(failures), sorted([
+            ".hive/config/user-setup.yml: listed more than once in inventory.json",
+            f"{dropped}: versioned user data in STATE_REGISTRY needs a corpus kind or a pending item",
+            ".hive/not-registered.json: not a versioned user-data entry of STATE_REGISTRY",
+        ]))
+
 
 class ScopedRememberAfterUpdate(Phase1CliTestCase):
     """U2 (cross-project PR-B): after the update rewrites the Hive-managed guidance blocks, every
