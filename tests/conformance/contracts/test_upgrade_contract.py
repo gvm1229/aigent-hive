@@ -62,6 +62,26 @@ class StaticUpgradeContract(unittest.TestCase):
             names = {finding["name"] for finding in check.scan(Path(directory))}
         self.assertEqual(names, {"Record.ino", "Record.root_identity", "identity"})
 
+    def test_volatile_identity_check_follows_other_reads_and_serializers(self) -> None:
+        """OV170-224 item 5: Unix and Win32 identity reads, file times, `Sha256`, YAML and TOML."""
+        check = load_script("check-volatile-identity.py")
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "crates/sample/src/lib.rs"
+            source.parent.mkdir(parents=True)
+            source.write_text(
+                "fn unix_time(m: &M) -> Vec<u8> { Sha256::digest(m.mtime().to_le_bytes()).to_vec() }\n"
+                "fn created(m: &M) -> String { serde_yaml::to_string(&m.created()).unwrap() }\n"
+                "fn windows(h: H) -> String { let i = GetFileInformationByHandle(h); "
+                "toml::to_string(&i.nFileIndexLow).unwrap() }\n"
+                "fn volume(i: &I) -> Vec<u8> { let mut s = Sha256::new(); "
+                "s.update(i.dwVolumeSerialNumber.to_le_bytes()); s.finalize().to_vec() }\n"
+                "fn pretty(m: &M) -> String { serde_json::to_string_pretty(&m.accessed()).unwrap() }\n"
+                "fn same_run(a: &M, b: &M) -> bool { a.mtime() == b.mtime() }\n",
+                encoding="utf-8",
+            )
+            names = {finding["name"] for finding in check.scan(Path(directory))}
+        self.assertEqual(names, {"unix_time", "created", "windows", "volume", "pretty"})
+
     def test_state_registry_check_rejects_user_data_without_a_schema(self) -> None:
         check = load_script("check-state-registry.py")
         with tempfile.TemporaryDirectory() as directory:

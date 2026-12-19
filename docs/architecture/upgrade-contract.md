@@ -86,7 +86,7 @@
 
 - 규칙: 장치 번호·inode·파일 ID·볼륨 번호·마운트 경로·시간을 파일에 저장 금지. 같은 실행 안 바꿔치기 검사에만 사용. 정체가 필요하면 `~/.hive/identity`의 무작위 루트 ID
 - 이유: 운영체제 갱신·재부팅·복원으로 바뀜. macOS에서 진행 기록이 이 이유로 영구 차단
-- 강제: 정적 검사 `scripts/check-volatile-identity.py`(`dev()`·`ino()`·`file_index`·`volume_serial_number`·`modified()`·`ctime` 값이 `Serialize` 칸, `serde_json::to_vec`, `sha256_digest` 입력으로 흐르면 실패, 허용 목록은 위치와 이유 표)
+- 강제: 정적 검사 `scripts/check-volatile-identity.py`(`dev()`·`ino()`·`file_index`·`volume_serial_number`·`modified()`·`ctime`, Unix `mtime()`·`atime()`, `created()`·`accessed()`, Win32 `GetFileInformationByHandle`·`nFileIndexHigh`/`Low`·`dwVolumeSerialNumber` 값이 `Serialize` 칸이나 같은 함수 안의 `sha256_digest`·`Sha256::new`/`digest`·`serde_json`·`serde_yaml`·`toml` 쓰기로 흐르면 실패, 허용 목록은 위치와 이유 표). 함수 경계를 넘는 흐름(값을 넘겨받은 도우미가 저장하는 경우)은 미추적
 
 ## U6 호스트 연결은 매번 원하는 상태로 다시 맞춤
 
