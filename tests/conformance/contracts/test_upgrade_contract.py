@@ -159,6 +159,54 @@ class StaticUpgradeContract(unittest.TestCase):
         self.assertEqual(missing, [])
 
 
+class WrittenStateIsRegistered(Phase1CliTestCase):
+    """U4: every file a real install and setup writes under `.hive/` is in the state registry.
+
+    `StaticUpgradeContract.test_every_state_file_is_registered` checks path constants only; a
+    path built at run time escapes it. This runs the commands and walks what they wrote.
+    """
+
+    def test_files_written_by_install_and_setup_are_registered(self) -> None:
+        from tests.conformance.integration.test_real_old_install import (
+            USER_ANSWERS,
+            RealOldInstall,
+        )
+
+        check = load_script("check-state-registry.py")
+        entries = check.registry_entries(ROOT)
+        case = self.work_root / "written-state"
+        root, project = case / "home", case / "project"
+        root.mkdir(parents=True)
+        project.mkdir()
+        RealOldInstall.fake_codex(self, case / "fake-bin")
+        environment = {key: value for key, value in os.environ.items() if not key.startswith("HIVE_")}
+        environment.update({
+            "PATH": str(case / "fake-bin") + os.pathsep + environment.get("PATH", ""),
+            "HOME": str(root), "USERPROFILE": str(root), "CODEX_HOME": str(root / ".codex"),
+            "HIVE_TEST_USER_ROOT": str(root), "HIVE_TEST_HOST_STATE": str(case / "host.json"),
+        })
+        answers = case / "user-answers.yml"
+        answers.write_text(USER_ANSWERS, encoding="utf-8")
+        run = RealOldInstall.run_program
+        run(self, self.hive_binary, environment, "install", "--scope", "user", "--host", "codex",
+            "--user-root", str(root), "--apply", "--output", "json")
+        run(self, self.hive_binary, environment, "setup", "--scope", "user", "--answers", str(answers),
+            "--user-root", str(root), "--apply", "--output", "json")
+        run(self, self.hive_binary, environment, "setup", "--target", str(project), "--answers",
+            str(REPOSITORY_ROOT / "tests/fixtures/setup/answers-no-role-no-hook.yml"),
+            "--capabilities", str(REPOSITORY_ROOT / "tests/fixtures/setup/capabilities-codex-host-native.json"),
+            "--user-root", str(root), "--apply", "--output", "json")
+
+        def unregistered(base: Path) -> set[str]:
+            written = [path.relative_to(base).as_posix() for path in (base / ".hive").rglob("*")
+                       if path.is_file()]
+            self.assertTrue(written, base)
+            return {path for path in written if not check.covered(path, entries)}
+
+        self.assertEqual(unregistered(root), set())
+        self.assertEqual(unregistered(project), set())
+
+
 INSTALLER_FUNCTIONS = r"""
 $errors = $null
 $tokens = $null
