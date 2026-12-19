@@ -8,6 +8,7 @@ USAGE:
         [--previous-owner-ended] [--user-root <home>]
     hive session slot claim --target <dir> --host <host> --session-id <id>
         --process-id <pid> --generation <n> --task <id> [--retry]
+        [--size large|small] [--difficulty standard|light|trivial] [--hard]
         [--branch <name>] [--worktree <path>] [--model <id>]
         [--user-root <home>]
     hive session slot confirm-launch --target <dir> --ticket <ticket>
@@ -29,8 +30,11 @@ every worktree shares one copy: at most 3 writing workers per repository,
 or the user setup's worker_limit read from --user-root (a project's
 .hive/setup-answers.yml may lower it), 1 in a folder without Git. claim
 also stops at the slots usage protection allows now: the auto number, or
-3 otherwise, so "unlimited" reaches exactly that. The largest generation
-owns the record.
+3 otherwise, so "unlimited" reaches exactly that. Under auto it also
+refuses a task without --size small while only small tasks may start,
+defers a --hard task while tiers are lowered (an easy one gets the next
+lighter --difficulty), and gives a Claude model whose own limit is unknown
+at most 2 slots. The largest generation owns the record.
 takeover makes the next generation (--generation 0 when there is none);
 of two at the same time only one succeeds. Another live owner refuses it
 until --previous-owner-ended says the host session list shows it ended.
