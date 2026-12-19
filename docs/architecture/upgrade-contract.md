@@ -80,7 +80,7 @@
 
 - 규칙: 파생 상태는 만든 버전과 스키마를 기록. 현재와 다르거나, 읽을 수 없거나, 지문이 맞지 않으면 백업 뒤 격리하고 다시 생성. 막는 동작 금지
 - 이유: 다시 만들 수 있는 것을 지키려고 갱신을 멈추면 사용자는 아무것도 얻지 못함
-- 강제: 상태 레지스트리 `crates/hive-core/src/state_registry.rs`(모든 상태 경로를 사용자 자료/파생으로 등록)와 시험 `test_upgrade_contract.py::test_every_state_file_is_registered`(시험 중 생긴 미등록 `~/.hive/` 파일은 실패), `test_upgrade_contract.py::test_damaged_derived_state_is_quarantined`(레지스트리의 파생 항목마다 망가진 바이트를 심고 명령이 종료 0, 보고에 격리 위치). 설계 상세는 [OV170-088](../research/overhaul/OV170-088.md)
+- 강제: 상태 레지스트리 `crates/hive-core/src/state_registry.rs`(모든 상태 경로를 사용자 자료/파생으로 등록)와 시험 `test_upgrade_contract.py::test_every_state_file_is_registered`(코드의 경로 상수 전부의 등록 확인, 정적 검사)와 `test_files_written_by_install_and_setup_are_registered`(실제 설치·사용자 설정·프로젝트 설정 뒤 사용자 루트 `.hive/`의 미등록 파일은 실패. 프로젝트 `.hive/`의 렌더 산출물 3개는 분류 미정 목록, 목록 밖 미등록 파일은 실패), `test_upgrade_contract.py::test_damaged_derived_state_is_quarantined`(레지스트리의 파생 항목마다 망가진 바이트를 심고 명령이 종료 0, 보고에 격리 위치). 설계 상세는 [OV170-088](../research/overhaul/OV170-088.md)
 
 ## U5 휘발성 운영체제 값 영구 저장 금지
 
