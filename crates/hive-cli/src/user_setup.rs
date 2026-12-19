@@ -2230,6 +2230,9 @@ fn execute_answers(
             );
             mark_unverified_hosts(&mut result, &unverified_hosts);
             park_skipped_hosts(&arguments.user_root, &mut result, &skipped);
+            // #407 defect 16: the user level of this version is now set up, so a recorded
+            // unfinished update of this version (or an older one) is over.
+            crate::update_help::clear(&arguments.user_root);
             Ok(result)
         }
     }

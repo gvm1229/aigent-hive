@@ -11,7 +11,7 @@ aliases: ["Post-update projection refresh"]
 sources:
   - "repo:crates/hive-cli/src/update_activation.rs#sha256:7938a366ffcbef5ed875b2956427d7d92f1a8bcb94dfcabe1597427137405b56"
   - "repo:crates/hive-cli/src/user_install.rs#sha256:cf165846bbe893e27f05725c7cc5f69f61b7392494b4d8ff6ace845689563f72"
-  - "repo:crates/hive-cli/src/user_setup.rs#sha256:e32fee7663a1d32cffbfc1e7d7e8ab67570308e128f6d2aad633c7a9786cfdaf"
+  - "repo:crates/hive-cli/src/user_setup.rs#sha256:1a13606d1b0ab08479b762022c66a206a0e17d04a817f5b18b6801454e8e7b5e"
   - "repo:docs/research/usage-upgrade-0.13.1.md#sha256:34eef7d725766ab1de07923d443623df1dd10b4e681950db813488249db2ace4"
   - "repo:scripts/accept-public-hive.py#sha256:b951e079d0974d4bf2a80e37337f2acf95d03e2e42a4bc428dd9fbde89a538a3"
 links: [interactive-binary-update, multi-host-user-install, projection-upgrade-purge]

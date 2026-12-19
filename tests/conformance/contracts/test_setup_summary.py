@@ -183,6 +183,45 @@ class SetupSummaryConformance(Phase1CliTestCase):
         self.assertTrue((root / ".hive/install/codex.json").is_file())
         self.assertEqual(journal.read_bytes(), journal_bytes)
 
+    def test_a_completed_user_setup_clears_this_versions_unfinished_update_notice(self):
+        """#407 defect 16: `hive setup --scope user` that completes ends the unfinished-update notice."""
+        from tests.conformance.integration.test_project_lifecycle import ProjectLifecycleConformance
+        choices = json.loads((REPOSITORY_ROOT / "tests/fixtures/interactive-cli/model-fixed-choices.json").read_text(encoding="utf-8"))["user-quick"]
+        choices = {**choices, "selected_hosts": ["codex"]}
+        root = self.work_root / "unfinished-notice-user"
+        root.mkdir()
+        version = next(line.split('"')[1] for line in (REPOSITORY_ROOT / "Cargo.toml").read_text(encoding="utf-8").splitlines()
+                       if line.startswith("version = "))
+        marker = root / ".hive/install/update-unfinished.json"
+        marker.parent.mkdir(parents=True)
+        marker.write_text(json.dumps({"schema_version": 1, "target_version": version, "stage": "user-settings",
+            "code": "hive.update-input-pending", "status": "needs-input", "guidance": "resume"}), encoding="utf-8")
+        fake = ProjectLifecycleConformance()
+        fake.work_root = self.work_root
+        fake.fake_bin = self.work_root / "unfinished-notice-host"
+        fake.fake_bin.mkdir()
+        fake.host_log = self.work_root / "unfinished-notice-host.jsonl"
+        fake._write_fake_host("codex")
+        environment = {**os.environ, "PATH": str(fake.fake_bin),
+                       "HIVE_TEST_HOST_LOG": str(fake.host_log), "HIVE_TEST_USER_ROOT": str(root)}
+
+        def invoke(*flags):
+            process = subprocess.run([str(self.hive_binary), "setup", "--scope", "user", "--user-root", str(root),
+                *map(str, flags), "--output", "json"], input="", capture_output=True, text=True,
+                encoding="utf-8", timeout=45, env=environment)
+            self.assertEqual(process.returncode, 0, (process.stdout, process.stderr))
+            return json.loads(process.stdout)
+
+        document = invoke("--show", "--summary")["data"]["answer_patch_template"]
+        document["answers"] = choices
+        patch = self.work_root / "unfinished-notice-user.json"
+        patch.write_text(json.dumps(document), encoding="utf-8")
+        invoke("--answers", patch, "--input-channel", "agent", "--dry-run")
+        self.assertTrue(marker.is_file(), "a dry run keeps the notice")
+        result = invoke("--answers", patch, "--input-channel", "agent", "--apply", "--summary")
+        self.assertTrue(result["data"]["completion_verified"], result)
+        self.assertFalse(marker.exists(), "the completed setup must end the unfinished-update notice")
+
     def test_minimal_new_project_patch_applies_shared_defaults_without_invented_choices(self):
         config = self.setup_user_root / ".hive/config/user-setup.yml"
         global_settings = read_yaml(config)
