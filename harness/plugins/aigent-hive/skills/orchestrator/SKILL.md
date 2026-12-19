@@ -116,4 +116,6 @@ write only their own record files.
 
 No provider API calls or credentials. Another provider only through a declared, checked bridge.
 No Hive envelope, receipt or exactly-once claim. Approval-gated steps stay gated. Reason: this is
-delegation with host tools, not Hive-delivered orchestration.
+delegation with host tools, not Hive-delivered orchestration. Before reporting that a source or
+capability is missing, check host tools (deferred ones too), CLI help, hook and status-line fields
+and official docs, and report the paths you checked.

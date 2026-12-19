@@ -46,4 +46,7 @@ Enforce or control only the installed Hive usage policy and the current host ses
   subagent, create an orchestration loop, continue a stopped task, or invoke OMX/OMC.
 - A bare continuation or reset acknowledgement cannot clear an exhaustion halt. Paid credits never
   replace subscription quota. Never claim this guard prevents all credit consumption.
+- Before reporting that a usage source or capability is missing, check host tools (deferred ones
+  too), CLI help, hook and status-line fields and official docs, and report the paths you checked.
+  For "nothing to measure" or "cannot measure" results, report the result's `basis` as given.
 - Other rules: *Setup and manual inspection* and *Boundaries detail*.
