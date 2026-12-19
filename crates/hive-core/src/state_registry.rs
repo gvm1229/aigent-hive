@@ -184,6 +184,45 @@ pub const STATE_REGISTRY: &[StateEntry] = &[
         "Skill providers",
     ),
     user(".hive/config/harness.toml", Field, Keep, "project harness"),
+    // Project harness choices the project upgrade protects (`project_upgrade/protection.rs`)
+    // and the projected active Skill list: the user's or the project's own files (#407 defect 21).
+    user(
+        ".hive/config/role-seeds.yml",
+        Field,
+        Keep,
+        "project role seeds",
+    ),
+    user(
+        ".hive/config/knowledge-scope.yml",
+        Field,
+        Keep,
+        "project knowledge scope",
+    ),
+    user(
+        ".hive/config/approved-skills.yml",
+        Field,
+        Keep,
+        "approved Skills",
+    ),
+    user(
+        ".hive/config/approved-hooks.yml",
+        Field,
+        Keep,
+        "approved hooks",
+    ),
+    user(
+        ".hive/config/active-skills.yml",
+        Field,
+        Keep,
+        "project active Skills",
+    ),
+    // Knowledge graph files the user asked `hive knowledge` to export.
+    user(
+        ".hive/exports/knowledge-graph/",
+        PerRecord,
+        Keep,
+        "knowledge graph exports",
+    ),
     user(
         ".hive/config/capability-resolution.yml",
         Field,
@@ -243,6 +282,12 @@ pub const STATE_REGISTRY: &[StateEntry] = &[
         Field,
         Keep,
         "Claude status line record",
+    ),
+    user(
+        ".hive/state/antigravity-statusline.json",
+        Field,
+        Keep,
+        "Antigravity status line record",
     ),
     user(
         ".hive/state/knowledge-optimize/",
@@ -388,6 +433,13 @@ pub const STATE_REGISTRY: &[StateEntry] = &[
         "monitor stop record",
     ),
     derived(".hive/index/", Recompute, Keep, "knowledge index"),
+    // Control records of the vector index under `.hive/index/vector` (`hive-wiki` vector.rs).
+    derived(
+        ".hive/config/vector-state/",
+        Recompute,
+        Keep,
+        "vector index control",
+    ),
     // One card per catalog project. Hades removes the card of a project that left the catalog;
     // the catalog refresh drops it as well.
     derived(
@@ -866,7 +918,6 @@ mod tests {
     // #407 결함 21 재현: Antigravity 상태 줄 원장은 Claude 원장과 같은 사용자 데이터인데
     // `.hive/state/` 파생 접두사에 떨어지고, 제품이 쓰는 몇몇 `.hive/` 경로는 등록되지 않았다.
     #[test]
-    #[ignore = "#407 defect 21 repro: antigravity-statusline.json misclassified and .hive/ state paths unregistered"]
     fn issue_407_defect_21_every_written_state_path_is_registered_correctly() {
         let mut problems = Vec::new();
         if may_quarantine(".hive/state/antigravity-statusline.json") {
