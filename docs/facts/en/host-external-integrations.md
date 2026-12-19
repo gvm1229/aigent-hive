@@ -11,7 +11,7 @@ aliases: ["Host integration priority"]
 sources:
   - "repo:crates/hive-cli/src/discord.rs#sha256:c784e4717999c72615a7853a6af822e21d9980adb79d5d55762fc142ace9aa57"
   - "repo:crates/hive-cli/src/usage_control.rs#sha256:efa24abba3f30df618ca86b6ff88d30892868e8ca530b7bdc6210ea421d26ed9"
-  - "repo:crates/hive-cli/src/user_setup.rs#sha256:e32fee7663a1d32cffbfc1e7d7e8ab67570308e128f6d2aad633c7a9786cfdaf"
+  - "repo:crates/hive-cli/src/user_setup.rs#sha256:1a13606d1b0ab08479b762022c66a206a0e17d04a817f5b18b6801454e8e7b5e"
   - "repo:docs/archive/plans/foundations/v0.10.0-notion-candidate.md#sha256:f863a6c59dde7c117e9b4b294cb0974e051ffca5970d830cfa75e50d9799dc4f"
   - "repo:docs/archive/plans/releases/0.9.0/discord-onboarding-v09.md#sha256:91a27ed57ddd259ac0a3270ee9242243f0a567bdae3fc756b90f76303c01c037"
   - "repo:docs/decisions/ADR-0018-notion-wiki-backend.md#sha256:160bc8bc434f1547e1fb3dad23902b740304323c800b92ece62ccda10a61114e"
