@@ -9,7 +9,7 @@ summary: "The 0.9.5 direct update validates the mode-specific user-install actio
 tags: [installation, migration, projection, update]
 aliases: ["Post-update projection refresh"]
 sources:
-  - "repo:crates/hive-cli/src/update_activation.rs#sha256:dab4d97dcb4fb7ce3710db2b94e34a0f52ed0b47b56d64d108a38877ded09871"
+  - "repo:crates/hive-cli/src/update_activation.rs#sha256:7938a366ffcbef5ed875b2956427d7d92f1a8bcb94dfcabe1597427137405b56"
   - "repo:crates/hive-cli/src/user_install.rs#sha256:cf165846bbe893e27f05725c7cc5f69f61b7392494b4d8ff6ace845689563f72"
   - "repo:crates/hive-cli/src/user_setup.rs#sha256:1adad48c96ef486e14bd697ef12f85897568937d943d093c2b4d88ff7e56b99f"
   - "repo:docs/research/usage-upgrade-0.13.1.md#sha256:34eef7d725766ab1de07923d443623df1dd10b4e681950db813488249db2ace4"

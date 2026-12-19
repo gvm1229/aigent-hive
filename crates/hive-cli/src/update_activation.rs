@@ -872,22 +872,7 @@ fn update_flow_with_projection_channel(
     let installed_from = context.executable.canonicalize().ok();
     let installed_owner = rescue.as_ref().unwrap_or(&owner);
     installer.install(installed_owner, &target)?;
-    // #407 defect 13: the `npx` rescue checks and hands off to the global install it replaced,
-    // never to the cache program it runs from.
-    let program = match rescue.as_ref() {
-        Some(rescue_owner) => rescue::installed_program(rescue_owner).ok_or_else(|| {
-            format!(
-                "the {} install was updated from the npx cache, but its program was not found; open a new terminal and run `hive update`",
-                rescue_owner.label()
-            )
-        })?,
-        None => launcher::activated_program(
-            context.executable,
-            installed_from.as_deref(),
-            &owner,
-            false,
-        ),
-    };
+    let program = installed_program(context, installed_from.as_deref(), &owner, rescue.as_ref())?;
     let activated_owner = discover_owner(&program, target.product)?;
     if activated_owner.label() != installed_owner.label()
         || activated_owner.package_version() != &target
@@ -928,6 +913,30 @@ fn update_flow_with_projection_channel(
     let (language, hosts) = refresher.summary(context.language, &hosts);
     write_installed(output, language, &target, &hosts)?;
     Ok(FlowOutcome::Installed)
+}
+
+/// The program to check and hand off to after the install. The `npx` rescue uses the global
+/// install it replaced, never the cache program it runs from (#407 defect 13).
+fn installed_program(
+    context: &UpdateFlowContext<'_>,
+    installed_from: Option<&Path>,
+    owner: &InstallOwner,
+    rescue: Option<&InstallOwner>,
+) -> Result<PathBuf, String> {
+    match rescue {
+        Some(rescue_owner) => rescue::installed_program(rescue_owner).ok_or_else(|| {
+            format!(
+                "the {} install was updated from the npx cache, but its program was not found; open a new terminal and run `hive update`",
+                rescue_owner.label()
+            )
+        }),
+        None => Ok(launcher::activated_program(
+            context.executable,
+            installed_from,
+            owner,
+            false,
+        )),
+    }
 }
 
 /// OV170-103 A1: the newly installed program reads, repairs and refreshes the saved user state.
