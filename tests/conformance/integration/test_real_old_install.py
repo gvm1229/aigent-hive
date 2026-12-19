@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import os
 import platform
 import stat
@@ -98,17 +99,21 @@ try:
 except FileNotFoundError:
     state = {"marketplace": False, "plugin": False}
 user_root = Path(os.environ["HIVE_TEST_USER_ROOT"])
+marketplace = user_root / ".hive/marketplaces/codex"
 command = " ".join(arguments)
 if command.startswith("plugin marketplace add "):
     state["marketplace"] = True
 elif command == "plugin add aigent-hive@aigent-hive --json":
+    # Like Codex, keep the version the plugin had when it was added: a refresh that never
+    # re-adds the plugin keeps reporting the old version.
+    manifest = marketplace / "plugins/aigent-hive/.codex-plugin/plugin.json"
     state["plugin"] = True
+    state["version"] = json.loads(manifest.read_text(encoding="utf-8"))["version"]
 elif command == "plugin remove aigent-hive@aigent-hive --json":
     state["plugin"] = False
 elif command == "plugin marketplace remove aigent-hive --json":
     state["marketplace"] = False
 state_path.write_text(json.dumps(state), encoding="utf-8")
-marketplace = user_root / ".hive/marketplaces/codex"
 if command == "plugin marketplace list --json":
     entries = [{"name": "aigent-hive", "root": str(marketplace)}] if state["marketplace"] else []
     print(json.dumps({"marketplaces": entries}))
@@ -117,7 +122,7 @@ elif command == "plugin list --json":
     if state["plugin"]:
         installed.append({
             "pluginId": "aigent-hive@aigent-hive",
-            "version": os.environ["HIVE_TEST_PLUGIN_VERSION"],
+            "version": state["version"],
             "enabled": True,
             "source": {"path": str(marketplace / "plugins/aigent-hive")},
             "marketplaceSource": {"source": str(marketplace)},
@@ -208,7 +213,6 @@ class RealOldInstall(Phase1CliTestCase):
             "PATH": str(case / "fake-bin") + os.pathsep + environment.get("PATH", ""),
             "HOME": str(root), "USERPROFILE": str(root), "CODEX_HOME": str(root / ".codex"),
             "HIVE_TEST_USER_ROOT": str(root), "HIVE_TEST_HOST_STATE": str(case / "host.json"),
-            "HIVE_TEST_PLUGIN_VERSION": version,
         })
         answers = case / "user-answers.yml"
         answers.write_text(USER_ANSWERS, encoding="utf-8")
@@ -226,10 +230,13 @@ class RealOldInstall(Phase1CliTestCase):
         self.assertTrue((project / ".hive/config/project-base.json").is_file(), "old project structure")
         self.assertIn(str(project.name), (root / ".hive/config/projects.yml").read_text(encoding="utf-8"))
 
-        environment["HIVE_TEST_PLUGIN_VERSION"] = PRODUCT_VERSION
+        host_state = case / "host.json"
+        self.assertEqual(json.loads(host_state.read_text(encoding="utf-8"))["version"], version)
         completion = self.run_program(self.hive_binary, environment, "__complete-user-update",
                                       "--user-root", str(root), "--interaction", "non-interactive")
         self.assertIn(f"Hive {PRODUCT_VERSION} first-run migration: 1 project(s) moved", completion.stderr)
+        self.assertEqual(json.loads(host_state.read_text(encoding="utf-8"))["version"], PRODUCT_VERSION,
+                         "the update re-added the refreshed Codex plugin")
         self.run_program(self.hive_binary, environment, "migration", "guide", "--output", "json")
         markers = root / ".hive/migrations"
         self.assertTrue((markers / f"{PRODUCT_VERSION}.done").is_file(), completion.stderr)
