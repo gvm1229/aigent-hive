@@ -302,7 +302,10 @@ fn main() -> ExitCode {
         let code = user_setup::run_update_completion(&arguments[1..]);
         // OV170-089 U2: the handoff finished the user level; move the registered projects too.
         upgrade::first_run::after_command(&arguments, code == ExitCode::SUCCESS);
-        if code == ExitCode::SUCCESS && upgrade::first_run::migration_done(&arguments) {
+        // #407 defect 6: the old program image is released once the user level is done. A
+        // registered project that still waits for a merge or failed its conversion does not
+        // need the old image, and waiting for it made a 0.14.0-0.16.1 parent stop with exit 2.
+        if code == ExitCode::SUCCESS {
             defer_replacement_cleanup();
         }
         return code;
