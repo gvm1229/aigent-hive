@@ -5,7 +5,7 @@ mod automatic;
 pub(crate) use auto_mode::tests::{capture as write_test_capture, SESSION as TEST_SESSION};
 pub(crate) use automatic::{
     authorize_automatic_dispatch, automatic_check_host, refusal_parts, spend_hook_permit,
-    AutomaticAuthorization, AutomaticKind, AutomaticRequest,
+    usage_view, AutomaticAuthorization, AutomaticKind, AutomaticRequest, UsageView,
 };
 #[cfg(test)]
 pub(crate) use tests::installed_config as test_installed_config;

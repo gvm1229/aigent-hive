@@ -135,6 +135,13 @@ fn now() -> u64 {
         .map_or(0, |duration| duration.as_secs())
 }
 
+/// Overclock `--task` (OV170-197): `None` when no loop has this ID, `Some(true)` once it stopped.
+pub(crate) fn loop_finished(target: &Path, loop_id: &str) -> Option<bool> {
+    let target = PinnedTarget::open(target).ok()?;
+    let (_, run, _) = load(&target, loop_id).ok()?;
+    Some(!matches!(run.status, LoopStatus::Running))
+}
+
 /// Whether the first argument names an autonomous-loop subcommand.
 pub(crate) fn handles(arguments: &[String]) -> bool {
     matches!(

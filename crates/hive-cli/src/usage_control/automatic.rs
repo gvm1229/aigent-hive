@@ -325,6 +325,38 @@ pub(crate) fn authorize_automatic_dispatch(
     request: &AutomaticRequest<'_>,
     validate_observation: impl FnMut(&usage::NormalizedSnapshot) -> Result<(), AdapterError>,
 ) -> Result<AutomaticAuthorization, AdapterError> {
+    let judged = judge(request, validate_observation)?;
+    let permit = match judged.verdict {
+        Verdict::Blocked => None,
+        Verdict::Pass { exception } => Some(issue(request, &judged.preflight, exception)?),
+    };
+    Ok(AutomaticAuthorization {
+        preflight: judged.preflight,
+        permit,
+        owner: judged.owner,
+    })
+}
+
+enum Verdict {
+    /// The usage result blocks (`exit_code != 0`); no permit.
+    Blocked,
+    /// A permit may be issued; `exception` is the structural exception's cap and label.
+    Pass {
+        exception: Option<(u8, &'static str)>,
+    },
+}
+
+struct Judged {
+    preflight: DispatchPreflight,
+    owner: PermitOwner,
+    verdict: Verdict,
+}
+
+/// Every rule of [`authorize_automatic_dispatch`] without issuing a permit.
+fn judge(
+    request: &AutomaticRequest<'_>,
+    validate_observation: impl FnMut(&usage::NormalizedSnapshot) -> Result<(), AdapterError>,
+) -> Result<Judged, AdapterError> {
     check_task_id(request.task_id)?;
     disk_floor(request)?;
     let preflight = dispatch_preflight(
@@ -355,11 +387,12 @@ pub(crate) fn authorize_automatic_dispatch(
         exception::Gate::Usual
     };
     if let exception::Gate::Pass { max_slots, label } = structural {
-        let permit = issue(request, &preflight, Some((max_slots, label)))?;
-        return Ok(AutomaticAuthorization {
+        return Ok(Judged {
             preflight,
-            permit: Some(permit),
             owner,
+            verdict: Verdict::Pass {
+                exception: Some((max_slots, label)),
+            },
         });
     }
     // A missing, old or foreign relay may also have halted the session; name the relay rule.
@@ -372,10 +405,10 @@ pub(crate) fn authorize_automatic_dispatch(
         relay_refusal(request, preflight.observed())?;
     }
     if result.exit_code != 0 {
-        return Ok(AutomaticAuthorization {
+        return Ok(Judged {
             preflight,
-            permit: None,
             owner,
+            verdict: Verdict::Blocked,
         });
     }
     if !matches!(
@@ -396,12 +429,134 @@ pub(crate) fn authorize_automatic_dispatch(
     if let Some(reason) = auto_mode::automatic_refusal(result) {
         return Err(AdapterError::Safety(reason));
     }
-    let permit = issue(request, &preflight, None)?;
-    Ok(AutomaticAuthorization {
+    Ok(Judged {
         preflight,
-        permit: Some(permit),
         owner,
+        verdict: Verdict::Pass { exception: None },
     })
+}
+
+/// What the usage guard says for overclock (OV170-197): its stop, its slots and the
+/// measurement-trust limit that overclock keeps.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct UsageView {
+    /// `Some((code, reason))` when new automatic work must not start: the disk floor (its own
+    /// codes) or any usage refusal.
+    pub(crate) stop: Option<(String, String)>,
+    /// The `auto` state, such as `normal` or `small-only`; `None` outside `auto`.
+    pub(crate) state: Option<String>,
+    /// The slots usage protection allows without overclock.
+    pub(crate) slots: Option<u8>,
+    /// The measurement-trust limit: relayed values, unknown pace or the structural exception.
+    pub(crate) measurement_cap: Option<u8>,
+}
+
+/// Judge `request` without issuing or spending a permit.
+pub(crate) fn usage_view(request: &AutomaticRequest<'_>) -> UsageView {
+    match judge(request, |_| Ok(())) {
+        Err(error) => UsageView {
+            stop: Some(refusal_parts(&error).map_or_else(
+                || {
+                    (
+                        "hive.slot-usage-check-failed".to_owned(),
+                        error.message().to_owned(),
+                    )
+                },
+                |(code, reason)| (code.to_owned(), reason),
+            )),
+            ..UsageView::default()
+        },
+        Ok(judged) => {
+            let result = &judged.preflight.result;
+            let auto = result.data.as_ref().map(|data| &data["auto"]);
+            let state = auto
+                .and_then(|auto| auto["state"].as_str())
+                .map(str::to_owned);
+            match judged.verdict {
+                Verdict::Blocked => UsageView {
+                    stop: Some((result.code.to_owned(), result.message.clone())),
+                    state,
+                    ..UsageView::default()
+                },
+                Verdict::Pass { exception } => UsageView {
+                    stop: None,
+                    state,
+                    slots: Some(exception.map_or_else(
+                        || {
+                            auto.and_then(|auto| auto["allowed_slots"].as_u64())
+                                .and_then(|slots| u8::try_from(slots).ok())
+                                .unwrap_or(hive_core::slot_ledger::DEFAULT_WRITING_SLOTS)
+                        },
+                        |(slots, _)| slots,
+                    )),
+                    measurement_cap: measurement_cap(
+                        &judged.preflight,
+                        exception.map(|(slots, _)| slots),
+                        request.user_root,
+                    ),
+                },
+            }
+        }
+    }
+}
+
+impl AutomaticAuthorization {
+    /// The measurement-trust limit of this check, which overclock keeps (OV170-197).
+    pub(crate) fn measurement_cap(&self, user_root: Option<&Path>) -> Option<u8> {
+        let exception = self.permit.as_ref().and_then(|permit| {
+            (permit.usage_code == exception::STRUCTURAL_EXCEPTION)
+                .then_some(permit.allowed_slots)
+                .flatten()
+        });
+        measurement_cap(&self.preflight, exception, user_root)
+    }
+}
+
+/// Overclock keeps these limits (design "사용량 보호와의 관계"): the structural exception's
+/// cap, `relayed_max_slots` for a relayed measurement, and `unknown_pace_slots` when a limit's
+/// length is unknown. The smallest applies; `None` when none does.
+fn measurement_cap(
+    preflight: &DispatchPreflight,
+    exception: Option<u8>,
+    user_root: Option<&Path>,
+) -> Option<u8> {
+    let relayed = preflight.observed().is_some_and(|snapshot| {
+        snapshot.source_confidence == MeasurementTrust::AgentRelayed.as_str()
+    });
+    kept_cap(
+        exception,
+        relayed.then(|| relay::relayed_max_slots(user_root)),
+        preflight.result.data.as_ref().map(|data| &data["auto"]),
+    )
+}
+
+/// [`measurement_cap`] from its parts: `relayed_max_slots` only for a relayed measurement, and
+/// the `auto` bundle of the usage result.
+pub(super) fn kept_cap(
+    exception: Option<u8>,
+    relayed_max_slots: Option<u8>,
+    auto: Option<&Value>,
+) -> Option<u8> {
+    let mut caps = Vec::new();
+    caps.extend(exception);
+    caps.extend(relayed_max_slots.map(|slots| {
+        hive_core::usage_guard::relay::cap_slots(u8::MAX, MeasurementTrust::AgentRelayed, slots)
+    }));
+    if let Some(auto) = auto {
+        let unknown = auto["windows"].as_array().is_some_and(|windows| {
+            windows
+                .iter()
+                .any(|window| window["cadence"].as_str() == Some("unknown"))
+        });
+        if unknown {
+            caps.extend(
+                auto["effective"]["unknown_pace_slots"]
+                    .as_u64()
+                    .and_then(|slots| u8::try_from(slots).ok()),
+            );
+        }
+    }
+    caps.into_iter().min()
 }
 
 /// OV170-188: new automatic work needs 10% free space on the drives it writes to.

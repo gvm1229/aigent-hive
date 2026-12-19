@@ -26,6 +26,7 @@ pub mod mediation;
 pub mod model_table;
 pub mod native_workflow;
 pub mod orchestration;
+pub mod overclock;
 pub mod policy;
 pub mod preferences;
 pub mod project_profile;

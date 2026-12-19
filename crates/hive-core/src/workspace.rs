@@ -250,7 +250,8 @@ pub fn local_date_at(unix_seconds: u64, offset_minutes: i64) -> String {
 }
 
 /// Minutes east of UTC for the computer's current local time, if the system tells.
-fn local_offset_minutes() -> Option<i64> {
+#[must_use]
+pub fn local_offset_minutes() -> Option<i64> {
     let mut command = if cfg!(windows) {
         let mut command = std::process::Command::new("reg");
         command.args([

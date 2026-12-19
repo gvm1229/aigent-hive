@@ -698,12 +698,15 @@ fn compiled_cli_moves_old_settings_files_after_upgrading_older_projects() {
 fn compiled_cli_adds_the_orchestrator_skill_when_a_016_project_upgrades() {
     // OV170-158: the product orchestrator Skill reaches a project set up by the last stable
     // release, byte-identical to the shipped body, through the ordinary project upgrade.
+    // OV170-197: the overclock Skill rides along in the same suites.
     let temporary = secure_tempdir();
     let target = temporary.path().join("consumer");
     fs::create_dir_all(&target).expect("consumer directory");
     seed_historical_project(&target, "0.16.1");
     let skill = target.join(".agents/skills/orchestrator/SKILL.md");
+    let overclock = target.join(".agents/skills/overclock/SKILL.md");
     assert!(!skill.exists());
+    assert!(!overclock.exists());
     for mode in ["--apply", "--validate"] {
         require_success(
             &run_hive(&[
@@ -721,5 +724,9 @@ fn compiled_cli_adds_the_orchestrator_skill_when_a_016_project_upgrades() {
     assert_eq!(
         fs::read(&skill).expect("orchestrator Skill after upgrade"),
         fs::read(root().join("harness/skills/orchestrator/SKILL.md")).expect("shipped Skill")
+    );
+    assert_eq!(
+        fs::read(&overclock).expect("overclock Skill after upgrade"),
+        fs::read(root().join("harness/skills/overclock/SKILL.md")).expect("shipped Skill")
     );
 }

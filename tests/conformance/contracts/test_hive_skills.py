@@ -52,6 +52,7 @@ EXPECTED_SKILLS = frozenset(
         "advisor",
         "team-execution",
         "orchestrator",
+        "overclock",
     }
 )
 
@@ -282,6 +283,42 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
         for rule in ("hive session slot", "hive roster models", "terms-unverified", "No Hive envelope, receipt or exactly-once claim"):
             self.assertIn(rule, flat)
         self.assertLessEqual(len(source.splitlines()), 120)
+
+    def test_overclock_copies_match_and_only_an_explicit_request_turns_it_on(self) -> None:
+        """OV170-197 (OC-24): one overclock body in four places; agents never turn it on themselves."""
+        body = (SKILL_ROOT / "overclock" / "SKILL.md").read_bytes()
+        for destination in (PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+            self.assertEqual((destination / "overclock" / "SKILL.md").read_bytes(), body)
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT):
+            self.assertEqual(
+                {path.relative_to(root / "overclock").as_posix() for path in (root / "overclock").rglob("*") if path.is_file()},
+                {"SKILL.md", "agents/openai.yaml"},
+            )
+        self.assertEqual([path.name for path in (CLAUDE_TEMPLATE_ROOT / "overclock").iterdir()], ["SKILL.md"])
+        metadata = (SKILL_ROOT / "overclock" / "agents" / "openai.yaml").read_bytes()
+        self.assertIn(b"allow_implicit_invocation: false", metadata)
+        # Projects keep overclock explicit-only too (EXPLICIT_ONLY_SKILLS), so every copy matches.
+        for destination in (PLUGIN_ROOT, TEMPLATE_ROOT):
+            self.assertEqual((destination / "overclock" / "agents" / "openai.yaml").read_bytes(), metadata)
+        flat = " ".join(body.decode("utf-8").split())
+        for rule in (
+            "Use only when the user explicitly asks for overclock in the current message",
+            "never infer it from urgency, speed, or a large backlog",
+            "Never turn it on yourself, never renew an ended one",
+            "It never lifts the usage guard or the disk floor",
+            "Never retry with other options to get around a refusal",
+            "run `hive overclock renew` at least every 10 minutes",
+            "Antigravity does not start automatic workers yet",
+        ):
+            self.assertIn(rule, flat)
+        self.assertLessEqual(len(body.splitlines()), 40)
+        sentence = (
+            "Never run `hive overclock on`; only the overclock Skill does, at the user's explicit "
+            "request. While it is on, renew the lease as the overclock Skill says."
+        )
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+            orchestrator = " ".join((root / "orchestrator" / "SKILL.md").read_text(encoding="utf-8").split())
+            self.assertIn(sentence, orchestrator)
 
     def test_no_user_delegation_rule_reaches_every_guidance_surface(self) -> None:
         """OV170-203: steps the agent can run are never handed to the user (PR #363's four git commands)."""

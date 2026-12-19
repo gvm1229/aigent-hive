@@ -1,0 +1,6 @@
+interface:
+  display_name: "Overclock workers"
+  short_description: "(overclock) Temporarily lift the orchestrator worker limit when the user asks."
+  default_prompt: "Use $aigent-hive:overclock to turn overclock on, off, or show its status."
+policy:
+  allow_implicit_invocation: false
