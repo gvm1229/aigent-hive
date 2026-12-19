@@ -87,6 +87,78 @@ const USER_070_CLAUDE_MARKETPLACE_DIGEST: &str =
 /// template would then break update authentication for every one of these installations.
 const PUBLISHED_CLAUDE_MARKETPLACE_DIGESTS: &[(&str, &str)] = &[
     (
+        "0.9.0",
+        "sha256:53508be2f4767a9fa0a3a17b72ea6041b870fd2f38cb2b72d035740c694c2a41",
+    ),
+    (
+        "0.9.1",
+        "sha256:dd8f552872a487874f7a258dbc818e0309af38596203399be0786b7a0291293c",
+    ),
+    (
+        "0.9.2",
+        "sha256:9524bb252d7caeefee7baeddded17c6197adbdb4f616a867eb5f8b38c5b79e96",
+    ),
+    (
+        "0.9.3",
+        "sha256:4af00981ea7edb6fc66fc06e4406bd9690ff32fe25c435c421f673538cdb7b41",
+    ),
+    (
+        "0.9.4",
+        "sha256:5b7f51c086fc3d4d12a1d60a2395cced77ee0c0c62200e7815001b5c3fed8224",
+    ),
+    (
+        "0.9.5",
+        "sha256:1b7eb42b7aed13d65e8752127625d697357116056e9e4940e2f4e3fecb9b59b2",
+    ),
+    (
+        "0.10.0",
+        "sha256:9db3c537000259c821bcbf3956b3ae8d9fdc97694275b8f34ab98cec4d126253",
+    ),
+    (
+        "0.10.1",
+        "sha256:feaf85aa7c0ab7724a6b0f45d16315f93548438dc5d727e1773c723a8f90734b",
+    ),
+    (
+        "0.10.2",
+        "sha256:03b3362da9113f7ae5d870de6c20d69e4039e3acb5ef56ff0dbff41ca971eb1e",
+    ),
+    (
+        "0.10.3",
+        "sha256:ee609ca48cc13d612af67890ebbac7ac984d080e2bf8e5278e858e5ad7055956",
+    ),
+    (
+        "0.11.0",
+        "sha256:e9612681b9b93d3897c8941ddd40e0fbba9760abf749b39c200e9510a34f91b9",
+    ),
+    (
+        "0.11.1",
+        "sha256:9bfe6e3888bece43c291b075d0a6ca18ef0b6fa13846aaf6ba4fcdc763b8e650",
+    ),
+    (
+        "0.12.0",
+        "sha256:c6020657289dfa9d9258d13f632c3c7b591225cc209bcce542c210d782a4cf8e",
+    ),
+    (
+        "0.13.0",
+        "sha256:56dcd70995dcef4b44bbb01d2cd48d2c4f2a8cb3774d481ac90963dbab539d55",
+    ),
+    (
+        "0.13.1",
+        "sha256:0773c1e777ccfa14273ce93d4d4e80ed5a7b98557bb08c61f55f42c5e0abba6c",
+    ),
+    (
+        "0.14.0",
+        "sha256:2f5ae72deffdcb0e59e643a1b265f12c4fe19cbbbcc12413d0fd1982979015dc",
+    ),
+    (
+        "0.14.1",
+        "sha256:6e2065f220ec47514bc7bc7a12ce7f394a4d978c107f96a71e18053614c13f6f",
+    ),
+    (
+        "0.14.2",
+        "sha256:4f6ac07f12b77631c310d5af4b3ff8d43f3c1df6578b6f8465a4148814293918",
+    ),
+    (
         "0.15.0",
         "sha256:9d039c1a88f693436c143a31435619c12722812bbe4c1c8e8e789f434dbdccbf",
     ),
@@ -13361,7 +13433,6 @@ mod tests {
     // (각 릴리스의 CARGO_PKG_VERSION, 0.9.0만 owner "Aigent Hive maintainers")로 만든
     // Claude 기록이 릴리스 표 인증(historical_09x_user_inventory)을 통과해야 한다.
     #[test]
-    #[ignore = "#407 defect 19 repro: 0.9.0-0.14.2 Claude marketplace digests are missing from the release table"]
     fn issue_407_defect_19_real_09_to_014_claude_marketplace_authenticates_by_release_table() {
         let mut failures = Vec::new();
         for version in [
