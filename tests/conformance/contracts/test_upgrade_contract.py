@@ -325,10 +325,6 @@ class EscapeCommandTable(Phase1CliTestCase):
         self.assertEqual((self.setup_user_root / item["moved_to"]).read_bytes(), b"orphan claim")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 PRODUCT_VERSION = tomllib.loads(
     (REPOSITORY_ROOT / "Cargo.toml").read_text(encoding="utf-8")
 )["workspace"]["package"]["version"]
@@ -883,3 +879,7 @@ class ScopedRememberAfterUpdate(Phase1CliTestCase):
         stale.write_text(stale.read_text(encoding="utf-8").replace(
             "--scope <global|project|both> --user-statement", "--user-statement"), encoding="utf-8")
         self.assertTrue(any(".claude/CLAUDE.md" in found for found in structure.remember_scope_violations(user_root)))
+
+
+if __name__ == "__main__":
+    unittest.main()
