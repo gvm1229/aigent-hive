@@ -6,9 +6,12 @@ Before that point local state must never stop the update, because the program th
 repair the state is the one not yet downloaded. This check reads the part of
 `update_activation::run` before the first `update_flow_with_projection_channel(` call, the
 part of that flow before `installer.install(` (OV170-103 A1, without the "already current"
-branch that installs nothing), plus the local helpers they call, and fails when:
+branch that installs nothing), plus every function of `update_activation.rs` and its
+submodules that those parts reach through plain, `super::` or `<submodule>::` calls
+(OV170-224 item 5; method calls and other crates' functions are not followed), and fails when:
 
-1. it references a `crate::` path that the allow-list below does not name, or
+1. it, or a reached helper outside a non-blocking helper, references a `crate::` path that the
+   allow-list below does not name (the pre-install flow itself may reference none), or
 2. it or one of its helpers uses a state reader that validates (forbidden list), or
 3. a helper whose failure must not block returns a `Result` again, or
 4. the flow reads the saved user hosts or refreshes them before the install.
@@ -39,14 +42,22 @@ FLOW_FORBIDDEN = (
     "bootstrap_and_validate",
     "select_bootstrap_hosts",
 )
-FLOW_HELPERS = ("write_prompt", "projection_scope_message")
 
 ALLOWED_CRATE_PATHS = {
     "crate::user_install::resolve_user_root_path": "finds the user root folder; reads no state",
+    "crate::emit_action_result": "prints the result; reads no state",
+    "crate::human_output::guidance": "prints guidance lines; reads no state",
+    "crate::display_options::quiet": "reads the in-process quiet flag",
+    "crate::migration::pointer_sentence": "formats a sentence from a given value",
+    "crate::update_help::fallback": "a fixed help address",
+    "crate::update_help::help_url_here": "builds a help address from the code and platform",
+    "crate::update_help::trusted_help_url": "checks the shape of a help address",
 }
-# Local helpers called before the handoff, checked for forbidden readers.
+# Local helpers called before the handoff that must exist; every reached helper is checked.
 HELPERS = ("resume_direct_replacement", "selected_language", "pre_handoff_notice")
-# Helpers whose failure must never stop the update: they return no Result.
+# Helpers whose failure must never stop the update: they return no Result. Their own reads
+# (the direct replacement record, the saved interface language) cannot block, so the
+# `crate::` allow-list does not apply below them; the forbidden readers still do.
 NON_BLOCKING = {
     "resume_direct_replacement": "()",
     "selected_language": "Language",
@@ -87,6 +98,50 @@ def without_block(text: str, start: str) -> str:
     raise ValueError(f"{start} has no end")
 
 
+def module_functions(root: Path) -> dict[tuple[str | None, str], list[str]]:
+    """Bodies of the non-test functions in `update_activation.rs` (module None) and each of its
+    submodule files (module = file stem), keyed by (module, name)."""
+    found: dict[tuple[str | None, str], list[str]] = {}
+    folder = root / SOURCE.with_suffix("")
+    for path in [root / SOURCE, *sorted(folder.glob("*.rs"))]:
+        text = re.split(r"#\[cfg\(test\)\]\s*mod tests\s*\{", path.read_text(encoding="utf-8"))[0]
+        module = None if path == root / SOURCE else path.stem
+        for match in re.finditer(r"\bfn\s+([a-z_][a-z0-9_]*)\b", text):
+            try:
+                body = function(text[match.start():], match.group(1))[1]
+            except ValueError:
+                continue
+            found.setdefault((module, match.group(1)), []).append(body)
+    return found
+
+
+CALL = re.compile(r"(?<![.\w])(?:([a-z_][a-z0-9_]*)::)?([a-z_][a-z0-9_]*)\s*\(")
+
+
+def reached(functions: dict[tuple[str | None, str], list[str]], roots: list[str],
+            stop: set[str]) -> dict[tuple[str | None, str], list[str]]:
+    """Every local function the root bodies reach, not entering names in `stop`."""
+    submodules = {module for module, _ in functions if module}
+    seen: dict[tuple[str | None, str], list[str]] = {}
+    queue: list[tuple[str | None, str]] = [(None, body) for body in roots]
+    while queue:
+        here, body = queue.pop()
+        for prefix, name in CALL.findall(body):
+            if not prefix:
+                key = (here, name)
+            elif prefix == "super":
+                key = (None, name)
+            elif prefix in submodules:
+                key = (prefix, name)
+            else:
+                continue
+            if key not in functions or key in seen or key == (None, "run") or name in stop:
+                continue
+            seen[key] = functions[key]
+            queue.extend((key[0], found) for found in functions[key])
+    return seen
+
+
 def pre_install(text: str) -> tuple[str, list[str]]:
     _, flow = function(text, FLOW)
     if INSTALL not in flow:
@@ -113,8 +168,15 @@ def check(root: Path) -> list[str]:
         if re.search(r"\b" + token + r"\s*\(", flow):
             problems.append(f"{FLOW} calls {token} before the install")
     bodies[f"{FLOW} (before install)"] = flow
-    for helper in FLOW_HELPERS:
-        bodies[helper] = function(text, helper)[1]
+    functions = module_functions(root)
+    blocking = reached(functions, [region, flow], set(NON_BLOCKING))
+    for (module, name), found in sorted(blocking.items(), key=str):
+        for path in sorted({path for body in found for path in re.findall(r"crate::[A-Za-z0-9_:]+", body)}):
+            if path not in ALLOWED_CRATE_PATHS:
+                problems.append(f"{module or 'update_activation'}::{name}, reached before the handoff, "
+                                f"references {path}, which is not on the allow-list")
+    for (module, name), found in reached(functions, [region, flow], set()).items():
+        bodies[f"{module or 'update_activation'}::{name}"] = "\n".join(found)
     for helper in HELPERS:
         signature, body = function(text, helper)
         bodies[helper] = body

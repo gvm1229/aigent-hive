@@ -11,6 +11,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -133,6 +134,31 @@ class StaticUpgradeContract(unittest.TestCase):
             problems = check.check(Path(directory))
         self.assertTrue(any("authenticated_hosts" in problem for problem in problems), problems)
         self.assertEqual(check.check(ROOT), [])
+
+    def test_update_first_check_follows_helpers_into_submodules(self) -> None:
+        """OV170-224 item 5: a state read in a submodule helper reached before the handoff fails."""
+        check = load_script("check-update-first.py")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shutil.copytree(ROOT / check.SOURCE.with_suffix(""), root / check.SOURCE.with_suffix(""))
+            shutil.copy2(ROOT / check.SOURCE, root / check.SOURCE)
+            self.assertEqual(check.check(root), [])
+            output = root / check.SOURCE.with_suffix("") / "output.rs"
+            text = output.read_text(encoding="utf-8")
+            tampered = re.sub(r"(fn help\([^{]*\{)", r"\1\n    let _ = crate::project_registry::load();",
+                              text, count=1)
+            self.assertNotEqual(tampered, text)
+            output.write_text(tampered, encoding="utf-8")
+            replacement = root / check.SOURCE.with_suffix("") / "direct_replacement.rs"
+            text = replacement.read_text(encoding="utf-8")
+            tampered = re.sub(r"(fn load\([^{]*\{)", r"\1\n    let _ = ProgressStore::open();", text, count=1)
+            self.assertNotEqual(tampered, text)
+            replacement.write_text(tampered, encoding="utf-8")
+            problems = check.check(root)
+        self.assertTrue(any("output::help" in problem and "crate::project_registry::load" in problem
+                            for problem in problems), problems)
+        self.assertTrue(any("direct_replacement::load uses ProgressStore" in problem
+                            for problem in problems), problems)
 
     def test_every_hive_created_path_type_declares_a_cleanup_rule(self) -> None:
         check = load_script("check-state-registry.py")

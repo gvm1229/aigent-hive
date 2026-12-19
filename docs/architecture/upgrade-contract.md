@@ -21,7 +21,7 @@
 - 이유: 갱신 단계가 상태를 읽으면, 상태가 망가졌을 때 그 상태를 고칠 새 프로그램도 못 받는 막다른 길. 0.15.2 macOS 사용자 사례
 - 허용: 사용자 루트 위치 찾기, 네트워크·설치 주인 판단, 언어 같은 표시 선택(읽기 실패 시 기본값)
 - 설치 확인 화면도 저장 설정을 읽지 않음(OV170-103 A1). 실제 넘김에서는 설치 뒤에도 옛 프로그램이 저장 호스트 기록을 읽지 않고 새 프로그램의 `__complete-user-update`에 전부 맡김. 망가진 호스트 기록이 새 프로그램 설치를 막는 일 없음
-- 강제: 정적 검사 `scripts/check-update-first.py`. 넘김 전 함수(`update_activation::run`에서 넘김까지, 그리고 `update_flow_with_projection_channel`의 `installer.install` 앞부분)가 부를 수 있는 모듈 허용 목록을 두고, `user_setup`·`progress_store`·`user_install` 상태 읽기 함수가 호출 그래프에 나오면 실패. Rust 시험 `update_activation::tests::broken_saved_state_is_left_to_the_new_program`: 망가진 저장 상태는 넘김 뒤 새 프로그램 몫. Windows Rust 시험 `update_activation::direct_replacement::tests::update_continues_with_a_pending_direct_replacement_record`: 직접 설치 교체 기록이 남아 있고 옛 실행 파일이 아직 잠겨 있어도 갱신 계속, 정리는 나중 재시도. 정적 검사의 범위는 지정 함수 본문뿐(호출 그래프 미구성, OV170-224)
+- 강제: 정적 검사 `scripts/check-update-first.py`. 넘김 전 함수(`update_activation::run`에서 넘김까지, 그리고 `update_flow_with_projection_channel`의 `installer.install` 앞부분)가 부를 수 있는 모듈 허용 목록을 두고, `user_setup`·`progress_store`·`user_install` 상태 읽기 함수가 호출 그래프에 나오면 실패. Rust 시험 `update_activation::tests::broken_saved_state_is_left_to_the_new_program`: 망가진 저장 상태는 넘김 뒤 새 프로그램 몫. Windows Rust 시험 `update_activation::direct_replacement::tests::update_continues_with_a_pending_direct_replacement_record`: 직접 설치 교체 기록이 남아 있고 옛 실행 파일이 아직 잠겨 있어도 갱신 계속, 정리는 나중 재시도. 정적 검사는 그 두 구간에서 `update_activation.rs`와 하위 모듈의 함수로 이어지는 호출(일반·`super::`·`<하위 모듈>::`)을 끝까지 추적, 도달한 함수의 `crate::` 참조는 허용 목록(이유 포함)만 허용. 실패가 갱신을 막을 수 없는 도우미(`resume_direct_replacement`, `selected_language`) 아래는 금지 읽기만 검사. 메서드 호출과 다른 모듈 함수 안쪽은 미추적
 
 ## U2 기록 변환은 새 프로그램이 같은 실행 안에서 끝까지
 
