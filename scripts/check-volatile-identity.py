@@ -7,9 +7,12 @@ command (a same-run check against a swapped file), but must never store them or 
 into a stored fingerprint. Two checks run over crates/**/*.rs:
 
 1. A struct that derives `Serialize` may not have a field named like such a value.
-2. A function that reads such a value may not also call a fingerprint or serializer
-   (`sha256_digest`, `serde_json::to_vec`, `serde_json::to_string`) unless the allow-list below names the
-   function and says why the result is never stored.
+2. A function that reads such a value (also Unix `mtime()`/`atime()`, `created()`/`accessed()`,
+   Win32 `GetFileInformationByHandle` file index and volume serial) may not also call a
+   fingerprint or serializer (`sha256_digest`, `Sha256::new`/`digest`, `serde_json`,
+   `serde_yaml` and `toml` writers) unless the allow-list below names the function and says why
+   the result is never stored. The check stays inside one function body; a value passed to a
+   helper that stores it is not followed (OV170-224).
 
 The allow-list is the only exception path. Each entry states its location and reason.
 """
@@ -30,8 +33,14 @@ VOLATILE_FIELD = re.compile(
 )
 VOLATILE_READ = re.compile(
     r"(?:\.|::)(?:dev|ino)\s*\(|\bfile_index\s*\(|\bvolume_serial_number\s*\(|\.modified\s*\(\)|\bctime\b"
+    # Unix `MetadataExt` times, creation and access times, Win32 file and volume identity.
+    r"|\.(?:mtime|atime|st_mtime|st_ctime|st_atime|st_dev|st_ino)\s*\(|\.(?:created|accessed)\s*\(\)"
+    r"|\bGetFileInformationByHandle(?:Ex)?\b|\bnFileIndex(?:High|Low)\b|\bdwVolumeSerialNumber\b"
 )
-SINK = re.compile(r"\bsha256_digest\s*\(|serde_json::to_vec|serde_json::to_string")
+SINK = re.compile(
+    r"\bsha256_digest\s*\(|serde_json::to_(?:vec|string|writer)|serde_yaml::to_(?:string|writer)"
+    r"|\btoml::to_string|\bSha256::(?:new|digest)\b"
+)
 
 # (file, function or Struct.field): reason. Same-run comparisons need no entry because they
 # never reach a fingerprint or serializer. Each entry states why nothing is stored.
@@ -39,6 +48,12 @@ ALLOW = {
     ("crates/hive-cli/src/update_activation/direct_replacement.rs", "legacy_prefix_identity"):
         "read-only compatibility: recomputed inside one run to accept a record that a 0.16 or "
         "earlier installer wrote; the value is never written (OV170-088.md 8)",
+    ("crates/hive-wiki/src/vector.rs", "database_digest"):
+        "same-run check: the modified time before and after hashing only detects a database that "
+        "changed while it was read; the digest covers the file bytes alone",
+    ("crates/hive-wiki/src/vector.rs", "copy_database"):
+        "same-run check: device and inode of the staged and published handles prove one file; "
+        "the digest covers the copied bytes alone",
 }
 VOLATILE_TYPE = re.compile(r"^\(\s*u64\s*,\s*u64\s*\)$")
 
