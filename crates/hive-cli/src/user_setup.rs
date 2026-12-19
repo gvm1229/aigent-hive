@@ -2015,6 +2015,11 @@ fn execute_answers(
             let mut unverified_hosts = Vec::new();
             let mut apply_failed = false;
             let mut skipped = Vec::new();
+            let was_pending: Vec<SelectedHost> =
+                super::user_install::pending_host::pending(&arguments.user_root)
+                    .into_iter()
+                    .map(|(host, _)| host)
+                    .collect();
             for host in &config.selected_hosts {
                 // A host an earlier update skipped: put its set-aside Hive copy back first, so
                 // its ownership record matches again and this run refreshes it.
@@ -2111,9 +2116,25 @@ fn execute_answers(
                     },
                 }
             }
+            // #407 defect 15: a pending host whose set-aside copy was put back above but that
+            // still was not refreshed is parked again, so its older copy never stays live.
+            skipped = hosts_to_park(&skipped, &unverified_hosts, &was_pending);
             if apply_failed && unverified_hosts.len() == config.selected_hosts.len() {
                 // Nothing to isolate from: no selected host is usable, so the update did not
                 // complete. Every host is back where it was or keeps its own open transaction.
+                for host in &skipped {
+                    if let Some((_, reason)) =
+                        unverified_hosts.iter().find(|(known, _)| known == host)
+                    {
+                        let hint = retry_hint(&unverified_hosts, host.as_str());
+                        let _ = super::user_install::pending_host::park(
+                            &arguments.user_root,
+                            *host,
+                            reason,
+                            &hint,
+                        );
+                    }
+                }
                 let (host, reason) = &unverified_hosts[0];
                 return Err(SetupError::Verification(format!(
                     "no selected host could be updated; {} host activation failed after user setup validation: {reason}",
@@ -2212,6 +2233,22 @@ fn execute_answers(
             Ok(result)
         }
     }
+}
+
+/// The hosts to park after an update: the ones it skipped, plus every host that was already
+/// pending before it and is still unverified (its set-aside copy was put back for the refresh).
+fn hosts_to_park(
+    skipped: &[SelectedHost],
+    unverified: &[(SelectedHost, String)],
+    was_pending: &[SelectedHost],
+) -> Vec<SelectedHost> {
+    let mut hosts = skipped.to_vec();
+    for (host, _) in unverified {
+        if was_pending.contains(host) && !hosts.contains(host) {
+            hosts.push(*host);
+        }
+    }
+    hosts
 }
 
 /// Hosts this update skipped (no program, or the app held its own files open) keep an older
@@ -5512,6 +5549,29 @@ mod tests {
         assert!(!is_unresponsive_host_probe(
             "Antigravity plugin state probe returned duplicate aigent-hive entries"
         ));
+    }
+
+    #[test]
+    fn a_pending_host_left_unverified_is_parked_again() {
+        let unverified = vec![
+            (SelectedHost::Antigravity, "agy did not respond".to_owned()),
+            (SelectedHost::Codex, "codex failed".to_owned()),
+        ];
+        // Antigravity was pending before the update and stayed unverified: parked again.
+        // Codex was not pending: its failure is not turned into a pending refresh.
+        assert_eq!(
+            hosts_to_park(&[], &unverified, &[SelectedHost::Antigravity]),
+            [SelectedHost::Antigravity]
+        );
+        // A host the update itself skipped is kept once; a refreshed pending host is not parked.
+        assert_eq!(
+            hosts_to_park(
+                &[SelectedHost::Antigravity],
+                &unverified,
+                &[SelectedHost::Antigravity, SelectedHost::Claude]
+            ),
+            [SelectedHost::Antigravity]
+        );
     }
 
     #[test]
