@@ -1057,6 +1057,55 @@ mod tests {
         assert!(!user.join(location::DEFAULT_DIR).exists());
     }
 
+    /// Upgrade contract U4 (OV170-224 item 2c): every registered derived path, not only setup
+    /// progress, is backed up and set aside when damaged; user data is never set aside.
+    #[test]
+    fn every_registered_derived_path_is_set_aside_and_user_data_is_refused() {
+        use hive_core::state_registry::STATE_REGISTRY;
+
+        let (_temporary, user, root) = seeded();
+        let damaged: &[u8] = b"{{{ damaged";
+        for entry in STATE_REGISTRY {
+            // The quarantine folder is where set-aside files go; it is not set aside itself.
+            if entry.path == ".hive/quarantine/" {
+                continue;
+            }
+            let relative = if entry.path.ends_with('/') {
+                format!("{}damaged-record.json", entry.path)
+            } else {
+                entry.path.to_owned()
+            };
+            let class = hive_core::state_registry::classify(&relative).map(|found| found.class);
+            fs::create_dir_all(user.join(&relative).parent().unwrap()).unwrap();
+            fs::write(user.join(&relative), damaged).unwrap();
+            let result = quarantine(&root, Path::new(&relative), "document", "test");
+            if class == Some(StateClass::Derived) {
+                let moved = result
+                    .unwrap_or_else(|error| panic!("{relative}: {error}"))
+                    .unwrap_or_else(|| panic!("{relative}: nothing was set aside"));
+                assert_eq!(moved.path, relative);
+                assert!(!user.join(&relative).exists(), "{relative}");
+                assert_eq!(
+                    fs::read(user.join(&moved.moved_to)).unwrap(),
+                    damaged,
+                    "{relative}"
+                );
+                assert_eq!(
+                    fs::read(user.join(&moved.backup).join("files").join(&relative)).unwrap(),
+                    damaged,
+                    "{relative}"
+                );
+            } else {
+                assert!(result.is_err(), "{relative}: user data was set aside");
+                assert_eq!(
+                    fs::read(user.join(&relative)).unwrap(),
+                    damaged,
+                    "{relative}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn an_unusable_chosen_folder_stops_the_backup_before_any_change() {
         let (_temporary, user, root) = seeded();
