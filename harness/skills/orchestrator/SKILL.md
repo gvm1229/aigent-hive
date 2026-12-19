@@ -39,7 +39,7 @@ yourself; a worker does. Reason: your context is shared by every slot.
   <project> --user-root <home> --output json` and pass its model and effort to the launch call.
   Never write a model name in a brief; never pick a model missing from the answer or the host list.
   Reason: names change outside releases. A refusal launches nothing for that role. When `claim`
-  answers a lighter `difficulty`, ask again for that difficulty and record the new model with
+  answers a lighter `difficulty`, rerun `roster models` with it and record the new model with
   `update --model`. Reason: usage protection lowers the tier, only within `[model_policy]`.
   No command or no model parameter: inherit the session model only when `--session-model`
   passes, and report "no model table". Workers use the host's own provider; another provider only
