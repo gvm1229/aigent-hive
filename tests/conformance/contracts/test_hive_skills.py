@@ -161,6 +161,22 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
         ):
             self.assertIn(expected, text)
 
+    def test_skills_check_before_reporting_a_missing_source(self) -> None:
+        """OV170-183 (decision 36): orchestrator and usage-guard name the paths checked before a "missing"."""
+        orchestrator = " ".join((SKILL_ROOT / "orchestrator/SKILL.md").read_text(encoding="utf-8").split())
+        self.assertIn("Before calling a source or capability missing, check host tools (deferred too), "
+                      "CLI help, hook and status-line fields and docs; name them.", orchestrator)
+        control = " ".join((SKILL_ROOT / "usage-guard/references/control.md").read_text(encoding="utf-8").split())
+        boundaries = control.split("## Boundaries detail", 1)[1]
+        self.assertIn("Before reporting that a usage source or capability is missing, check host tools", boundaries)
+        self.assertIn("report the result's `basis` as given.", boundaries)
+        for root in (ROOT / "harness/plugins/aigent-hive/skills",
+                     ROOT / "harness/template/.claude/skills",
+                     ROOT / "harness/template/.agents/skills"):
+            for relative in ("orchestrator/SKILL.md", "usage-guard/references/control.md"):
+                self.assertEqual((root / relative).read_bytes(), (SKILL_ROOT / relative).read_bytes(),
+                                 f"{root}/{relative}")
+
     def test_usage_guard_core_stays_short_and_names_its_detail_sections(self) -> None:
         # OV160-008: whitespace word count of the whole SKILL.md, as `wc -w` measures it.
         core = (SKILL_ROOT / "usage-guard/SKILL.md").read_text(encoding="utf-8")
