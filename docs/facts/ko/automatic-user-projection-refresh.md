@@ -9,7 +9,7 @@ summary: "0.9.5 직접 설치 갱신의 mode별 사용자 설치 action 검증�
 tags: [installation, migration, projection, update]
 aliases: ["갱신 뒤 투영 refresh"]
 sources:
-  - "repo:crates/hive-cli/src/update_activation.rs#sha256:a282d6d1ce7bc6294a9057bc1ba9e29b8f6bd90223a744d77ab44b7a9c2fa056"
+  - "repo:crates/hive-cli/src/update_activation.rs#sha256:7938a366ffcbef5ed875b2956427d7d92f1a8bcb94dfcabe1597427137405b56"
   - "repo:crates/hive-cli/src/user_install.rs#sha256:cf165846bbe893e27f05725c7cc5f69f61b7392494b4d8ff6ace845689563f72"
   - "repo:crates/hive-cli/src/user_setup.rs#sha256:1adad48c96ef486e14bd697ef12f85897568937d943d093c2b4d88ff7e56b99f"
   - "repo:docs/research/usage-upgrade-0.13.1.md#sha256:34eef7d725766ab1de07923d443623df1dd10b4e681950db813488249db2ace4"

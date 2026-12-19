@@ -870,15 +870,13 @@ fn update_flow_with_projection_channel(
     // OV170-204: where the running program sat before the install. On Windows npm moves the
     // locked old program aside, so its own path can lead to the old package afterwards.
     let installed_from = context.executable.canonicalize().ok();
-    installer.install(rescue.as_ref().unwrap_or(&owner), &target)?;
-    let program = launcher::activated_program(
-        context.executable,
-        installed_from.as_deref(),
-        &owner,
-        rescue.is_some(),
-    );
+    let installed_owner = rescue.as_ref().unwrap_or(&owner);
+    installer.install(installed_owner, &target)?;
+    let program = installed_program(context, installed_from.as_deref(), &owner, rescue.as_ref())?;
     let activated_owner = discover_owner(&program, target.product)?;
-    if activated_owner.label() != owner.label() || activated_owner.package_version() != &target {
+    if activated_owner.label() != installed_owner.label()
+        || activated_owner.package_version() != &target
+    {
         return Err("the install owner did not activate the exact requested package".to_owned());
     }
     core_update.status = "verified";
@@ -915,6 +913,30 @@ fn update_flow_with_projection_channel(
     let (language, hosts) = refresher.summary(context.language, &hosts);
     write_installed(output, language, &target, &hosts)?;
     Ok(FlowOutcome::Installed)
+}
+
+/// The program to check and hand off to after the install. The `npx` rescue uses the global
+/// install it replaced, never the cache program it runs from (#407 defect 13).
+fn installed_program(
+    context: &UpdateFlowContext<'_>,
+    installed_from: Option<&Path>,
+    owner: &InstallOwner,
+    rescue: Option<&InstallOwner>,
+) -> Result<PathBuf, String> {
+    match rescue {
+        Some(rescue_owner) => rescue::installed_program(rescue_owner).ok_or_else(|| {
+            format!(
+                "the {} install was updated from the npx cache, but its program was not found; open a new terminal and run `hive update`",
+                rescue_owner.label()
+            )
+        }),
+        None => Ok(launcher::activated_program(
+            context.executable,
+            installed_from,
+            owner,
+            false,
+        )),
+    }
 }
 
 /// OV170-103 A1: the newly installed program reads, repairs and refreshes the saved user state.
@@ -2477,7 +2499,6 @@ unknown_future_field: 1
     /// program it is running, so an install that never touched the global program still
     /// reports `verified`.
     #[test]
-    #[ignore = "#407 defect 13 repro: npx rescue verifies the _npx cache instead of the global install"]
     fn issue_407_defect_13_npx_rescue_verifies_the_global_install_not_the_cache() {
         struct UntouchedGlobalInstaller(RefCell<Vec<&'static str>>);
         impl Installer for UntouchedGlobalInstaller {

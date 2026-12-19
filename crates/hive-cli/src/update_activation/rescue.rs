@@ -61,6 +61,45 @@ fn owner_on_path(folders: &[PathBuf], version: &PackageVersion) -> InstallOwner 
         })
 }
 
+/// The program the rescue owner serves after the install (#407 defect 13): the direct
+/// install's own `bin/hive`, or the native program the first global npm launcher on `PATH`
+/// starts. `None` when that program cannot be found, so the rescue is never verified against
+/// the `npx` cache it runs from.
+pub(super) fn installed_program(owner: &InstallOwner) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let folders: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    program_for(owner, &folders)
+}
+
+fn program_for(owner: &InstallOwner, folders: &[PathBuf]) -> Option<PathBuf> {
+    let native = if cfg!(windows) { "hive.exe" } else { "hive" };
+    match owner {
+        InstallOwner::Direct { prefix, .. } => {
+            let program = prefix.join("bin").join(native);
+            program.is_file().then_some(program)
+        }
+        InstallOwner::Npm { .. } => {
+            let launcher = if cfg!(windows) { "hive.cmd" } else { "hive" };
+            let folder = folders
+                .iter()
+                .filter(|folder| !in_npx_cache(folder))
+                .find(|folder| folder.join(launcher).is_file())?;
+            // Windows: `<prefix>\hive.cmd` next to `<prefix>\node_modules\aigent-hive`.
+            // Elsewhere: `<prefix>/bin/hive` links to `aigent-hive/bin/hive.cjs`.
+            let umbrella = if cfg!(windows) {
+                folder.join("node_modules").join("aigent-hive")
+            } else {
+                let target = folder.join(launcher).canonicalize().ok()?;
+                let umbrella = target.parent()?.parent()?.to_path_buf();
+                (umbrella.file_name()? == "aigent-hive").then_some(umbrella)?
+            };
+            let program =
+                super::launcher::umbrella_program(&umbrella, std::ffi::OsStr::new(native))?;
+            program.is_file().then_some(program)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -129,5 +168,48 @@ mod tests {
                 prefix.display()
             ),
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_rescue_program_is_the_global_install_not_the_cache() {
+        let temporary = tempfile::tempdir().unwrap();
+        let (scope, platform) = super::super::platform_package_name()
+            .unwrap()
+            .split_once('/')
+            .unwrap();
+        // Global npm prefix: bin/hive links to the umbrella launcher; the platform package is
+        // nested in the umbrella.
+        let prefix = temporary.path().join("npm-global");
+        let umbrella = prefix.join("lib/node_modules/aigent-hive");
+        std::fs::create_dir_all(umbrella.join("bin")).unwrap();
+        std::fs::write(umbrella.join("bin/hive.cjs"), b"#!/usr/bin/env node").unwrap();
+        let package = umbrella.join("node_modules").join(scope).join(platform);
+        std::fs::create_dir_all(package.join("bin")).unwrap();
+        std::fs::write(package.join("package.json"), b"{}").unwrap();
+        std::fs::write(package.join("bin/hive"), b"global hive").unwrap();
+        std::fs::create_dir_all(prefix.join("bin")).unwrap();
+        std::os::unix::fs::symlink(umbrella.join("bin/hive.cjs"), prefix.join("bin/hive")).unwrap();
+        let npx = temporary.path().join("_npx/abc/node_modules/.bin");
+        std::fs::create_dir_all(&npx).unwrap();
+        std::fs::write(npx.join("hive"), b"cache").unwrap();
+        let npm = InstallOwner::Npm {
+            package_version: version(),
+        };
+        let found = program_for(&npm, &[npx.clone(), prefix.join("bin")]).unwrap();
+        assert_eq!(
+            found.canonicalize().unwrap(),
+            package.join("bin/hive").canonicalize().unwrap()
+        );
+        // Only the cache on PATH: no global program, so nothing to verify against.
+        assert!(program_for(&npm, &[npx]).is_none());
+        let direct = temporary.path().join("direct");
+        std::fs::create_dir_all(direct.join("bin")).unwrap();
+        std::fs::write(direct.join("bin/hive"), b"direct").unwrap();
+        let owner = InstallOwner::Direct {
+            package_version: version(),
+            prefix: direct.clone(),
+        };
+        assert_eq!(program_for(&owner, &[]), Some(direct.join("bin/hive")));
     }
 }

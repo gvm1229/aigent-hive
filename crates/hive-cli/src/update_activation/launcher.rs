@@ -61,6 +61,12 @@ fn npm_launcher_target(installed_from: &Path) -> Option<PathBuf> {
         }
         _ => modules.join("aigent-hive"),
     };
+    umbrella_program(&umbrella, name)
+}
+
+/// The native program the npm launcher of the `aigent-hive` package at `umbrella` starts.
+pub(super) fn umbrella_program(umbrella: &Path, name: &OsStr) -> Option<PathBuf> {
+    let (scope, platform) = platform_package_name().ok()?.split_once('/')?;
     // Node resolves `<scope>/<platform>` from `aigent-hive/bin`: the umbrella's own
     // node_modules first, then the node_modules folder that holds the umbrella. Each part is
     // joined on its own so that a verbatim Windows path (`\\?\C:\…`) stays valid.
