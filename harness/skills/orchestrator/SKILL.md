@@ -38,10 +38,12 @@ yourself; a worker does. Reason: your context is shared by every slot.
   or `trivial`. Run `hive roster models --host <host> --role <role> --difficulty <level> --target
   <project> --user-root <home> --output json` and pass its model and effort to the launch call.
   Never write a model name in a brief; never pick a model missing from the answer or the host list.
-  Reason: names change outside releases. A refusal launches nothing for that role. No command or
-  no model parameter: inherit the session model only when `--session-model` passes, and report
-  "no model table". Workers use the host's own provider; another provider only through a bridge
-  the user declared and Hive checked.
+  Reason: names change outside releases. A refusal launches nothing for that role. When `claim`
+  answers a lighter `difficulty`, rerun `roster models` with it and record the new model with
+  `update --model`. Reason: usage protection lowers the tier, only within `[model_policy]`.
+  No command or no model parameter: inherit the session model only when `--session-model`
+  passes, and report "no model table". Workers use the host's own provider; another provider only
+  through a bridge the user declared and Hive checked.
 
 ## 4. Brief
 
@@ -76,11 +78,20 @@ checkout's `.hive/runtime/orchestrator/`.
   logic as a running task (other file overlap across worktrees is settled at merge), the run
   budget is left, and the drive keeps free space of at least 10% of its size. If free space or
   usage cannot be measured, start nothing new and say why; `claim` refuses both
-  (`hive.disk-floor`, `hive.disk-unmeasured`). In the Claude desktop app, relay a fresh
-  `get_usage` answer with `hive usage relay` right before each `claim`.
-- Launch: `claim --task <id>` returns a ticket; record the worktree in your session record; launch
-  with the ticket in the brief; then `confirm-launch`. Move the state with `update`: `running`,
-  `pr-open`, `merging`, `cleanup`, or `uncertain` when unconfirmed. A claimed slot stays held.
+  (`hive.disk-floor`, `hive.disk-unmeasured`). In the Claude desktop app, every claim is
+  `get_usage`, then `hive usage relay` with that answer, then `claim`. Reason: only a relay from
+  the last 120 seconds counts.
+- Launch: `claim --task <id> --size large|small --difficulty <level> --model <id>` returns a
+  ticket. Size comes from the brief's expected scope (files touched, check time); add `--hard` for
+  a task you judge hard or raised a tier after a quality failure. Record the worktree in your
+  session record; launch with the ticket in the brief; then `confirm-launch`. Move the state with
+  `update`: `running`, `pr-open`, `merging`, `cleanup`, or `uncertain` when unconfirmed. A claimed
+  slot stays held.
+- Usage `auto` decides through `claim`: `hive.slot-usage-limit` (fewer slots now; running workers
+  keep theirs), `hive.slot-task-too-large` (split into small tasks that merge alone, else defer),
+  `hive.slot-task-deferred` (hard task while tiers are lowered: defer, never run it lower),
+  `hive.slot-model-limit` (another tier's model, or wait). Report each refusal or lowered tier in
+  one line with its state, reason and next reset; never slow down silently.
 - Workers run `verify` with their ticket before their first edit and before opening the PR, and
   stop without edits when it fails.
 - Free a slot (`release`) after merge (or a checked result), archived worker session, removed
@@ -98,8 +109,8 @@ checkout's `.hive/runtime/orchestrator/`.
 ## 6. Retries and documents
 
 Depth 1. Environment failure (start failure, timeout, stop): one retry at the same tier. Quality
-failure (failed check, unmet criteria): one retry one tier up. At most 2 extra runs per task
-(`claim --retry`), then record it as blocked. The record keeps the counts.
+failure (failed check, unmet criteria): one retry one tier up, claimed with `--hard`. At most 2
+extra runs per task (`claim --retry`), then record it as blocked. The record keeps the counts.
 
 You decide when and what shared documents (plans, indexes, state pages, fact pairs) change; one
 documentation worker writes them in one slot, and its PR merges before the next one. Feature PRs
