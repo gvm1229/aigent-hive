@@ -331,10 +331,12 @@ fn connect_hive(
             return Err("unlinked legacy updater installation scope differs".into());
         }
         if !known_unlinked_image(old.pbi_pid)? {
-            return Ok(None);
+            return Err("legacy Hive parent image is not registered".into());
         }
     } else if !known_running_image(old.pbi_pid)? {
-        return Ok(None);
+        // #407 defect 3: an unregistered Hive updater image is an unproved Hive parent, which
+        // finishes the update itself (`self_finish`), never the hosts alone.
+        return Err("legacy Hive parent image is not registered".into());
     }
     if !super::same_installation_path(path, &argv[0], &current)? {
         return Err("legacy updater installation scope differs".into());
