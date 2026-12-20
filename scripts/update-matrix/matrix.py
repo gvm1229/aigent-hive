@@ -29,6 +29,10 @@ REGISTRIES = ("public-test", "verdaccio")
 RUNNERS = {"linux": "ubuntu-24.04", "windows": "windows-latest", "macos": "macos-15"}
 PATHS = ("old-update", "agent-replay", "rescue-npx", "npm-first-run")
 INSTALLS = ("npm", "direct")
+# Host axis (OV170-224). Antigravity is the host of every run; Codex and Claude run only the
+# representative cells below, so a full job grows by four runs instead of tripling.
+DEFAULT_HOST = "antigravity"
+HOSTS = (DEFAULT_HOST, "codex", "claude")
 CLEAN = "clean"
 STALE_STATES = (
     "tampered-progress",
@@ -40,12 +44,20 @@ STALE_STATES = (
     # OV170-099: a done marker over a development-build ledger left in the old structure.
     "dev-ledger-done",
 )
+# States the extra hosts run: a clean update and a missing host program. `host-lock` stays
+# Antigravity only: Hive detects a held plugin folder only for the Antigravity stage on Windows
+# (user_install/pending_host.rs `stage_locked`); Codex and Claude keep their own plugin copies.
+HOST_PROBE_STATES = (CLEAN, "host-removed")
+# States after which Hive must leave a pending host refresh record and a later command must
+# refresh the host once it is usable again (upgrade-contract U6, pending_host.rs).
+PENDING_STATES = ("host-lock", "host-removed")
 # Release-gate cells (maintainer decision 2026-12-15, OV170-089): four representative old stables
 # on every OS instead of all 25. 0.11.0 is a C parent the Windows bridge cannot prove (silent
 # self-finish), 0.13.1 is the proven C parent, 0.10.1 covers B and 0.16.1 covers D. Bundle A is
 # left to the rescue guidance. An explicit `--versions` list still runs any old stable.
 REPRESENTATIVES = ("0.10.1", "0.11.0", "0.13.1", "0.16.1")
-# The PR tier applies the stale-state set to the newest stable only (OV170-089 5.4).
+# The PR tier applies the stale-state set and the Codex/Claude cells to the newest stable only
+# (OV170-089 5.4).
 STALE_PROBE = "0.16.1"
 # Old updaters accept `--channel` and `--confirm` from 0.9.5 (checked in git tags).
 FIRST_CHANNEL_VERSION = (0, 9, 5)
@@ -158,10 +170,17 @@ class Run:
     path: str
     install: str
     state: str
+    host: str = DEFAULT_HOST
 
     @property
     def id(self) -> str:
-        return f"{self.path}.{self.install}.{self.state}"
+        base = f"{self.path}.{self.install}.{self.state}"
+        return base if self.host == DEFAULT_HOST else f"{base}.{self.host}"
+
+
+def host_runs(registry: str) -> list[Run]:
+    """Representative Codex and Claude cells: one install kind, the stale-state update path."""
+    return [Run(stale_path(registry), "npm", state, host) for host in HOSTS[1:] for state in HOST_PROBE_STATES]
 
 
 def full_runs(registry: str, version: str) -> list[Run]:
@@ -169,7 +188,8 @@ def full_runs(registry: str, version: str) -> list[Run]:
     runs = [Run(path, install, CLEAN) for path in paths for install in INSTALLS]
     runs.append(Run("npm-first-run", "npm", CLEAN))
     if bundle(version) != "T":
-        runs += [Run(stale_path(registry), "npm", state) for state in STALE_STATES]
+        runs += [Run(stale_path(registry), install, state) for install in INSTALLS for state in STALE_STATES]
+        runs += host_runs(registry)
     return runs
 
 
@@ -184,6 +204,7 @@ def runs_for(scope: str, os_name: str, version: str, registry: str) -> list[Run]
             runs.append(Run(primary_path(registry), "npm", CLEAN))
         if version == STALE_PROBE:
             runs += [Run(stale_path(registry), "npm", state) for state in STALE_STATES]
+            runs += host_runs(registry)
         return runs
     return full_runs(registry, version)
 
