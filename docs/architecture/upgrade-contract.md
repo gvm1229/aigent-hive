@@ -126,7 +126,7 @@
   - (다) 무작위로 섞은 옛 견본 묶음(서로 다른 버전의 파일이 한 사용자 루트에 섞인 경우) 이전
   - (라) U1·U3·U5 정적 검사
 - 이유: 버전 행렬은 버전이 늘수록 커지지만, 스키마와 넘김 형식은 거의 그대로
-- 강제: CI 작업 `upgrade-contract`(`.github/workflows/ci.yml`에 추가, PR마다 Linux·Windows·macOS). 0.17.0의 대표 칸 행렬(0.10.1·0.11.0·0.13.1·0.16.1 × 3 운영체제, 유지관리자 결정 2026-12-15) 결과로 견본 묶음이 실제 갱신과 같은 결과를 내는지 한 번 대조한 뒤에는 행렬을 출시 관문에서 뺌. 대조 범위는 대표 칸의 묶음 B·C·D이며 묶음 A와 대표 칸 밖 버전은 견본(가)·(나)로만 증명
+- 강제: `.github/workflows/ci.yml`이 `test_upgrade_contract`·`test_static_contracts`를 운영체제마다 실행. Linux는 `conformance` 작업, Windows는 `conformance-windows` 작업, macOS는 `platform-smoke` 작업의 macOS 칸(같은 작업에서 빌드한 `target/debug/hive` 재사용). Windows·macOS는 운영체제에 영향 있는 제품 변경일 때만(`platform: full`). 0.17.0의 대표 칸 행렬(0.10.1·0.11.0·0.13.1·0.16.1 × 3 운영체제, 유지관리자 결정 2026-12-15) 결과로 견본 묶음이 실제 갱신과 같은 결과를 내는지 한 번 대조한 뒤에는 행렬을 출시 관문에서 뺌. 대조 범위는 대표 칸의 묶음 B·C·D이며 묶음 A와 대표 칸 밖 버전은 견본(가)·(나)로만 증명
 
 ## 변경 규칙
 
