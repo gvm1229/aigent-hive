@@ -666,6 +666,17 @@ fn direct_replacement_required(
     let expected: SemVersion = env!("CARGO_PKG_VERSION")
         .parse()
         .map_err(|_| "invalid compiled version")?;
+    // #407 defect 13: an `npx` rescue replaces the global install, not the cache program it
+    // runs from, so the decision follows the rescue owner.
+    if rescue::in_npx_cache(executable) {
+        let target = target_package(&registry.fetch()?, channel)?;
+        let owner = rescue::global_owner(executable, &target);
+        return Ok(rescue_defers_loaded_image(
+            owner.as_ref(),
+            &target,
+            &expected,
+        ));
+    }
     let Ok(owner @ InstallOwner::Direct { .. }) = discover_owner(executable, expected) else {
         return Ok(false);
     };
@@ -673,6 +684,19 @@ fn direct_replacement_required(
     // Only an actual compatible replacement needs the installer's locked-image protocol.
     // The same cached metadata is used by the normal flow after this decision.
     Ok(target.product.major == expected.major && target > *owner.package_version())
+}
+
+/// The locked-image decision for an `npx` rescue (#407 defect 13). Only a direct install
+/// owner runs the Windows installer whose image another Hive process may hold; npm and an
+/// owner that could not be determined do not. The rescue always installs (the flow skips the
+/// "unchanged" check for it), so a compatible target is enough; another major is refused by
+/// the flow before any install.
+fn rescue_defers_loaded_image(
+    owner: Option<&InstallOwner>,
+    target: &PackageVersion,
+    expected: &SemVersion,
+) -> bool {
+    matches!(owner, Some(InstallOwner::Direct { .. })) && target.product.major == expected.major
 }
 
 pub(crate) fn wait_for_windows_direct_unlock(executable: &Path) -> Result<(), String> {
@@ -2541,6 +2565,50 @@ unknown_future_field: 1
             "the untouched global install must not be reported as verified: {outcome:?}, status {}",
             core.status
         );
+    }
+
+    // #407 결함 13 재현
+    /// The Windows locked-image decision of an `npx` rescue follows the rescue owner, not the
+    /// cache program it runs from: a direct install defers a locked image, npm and an owner
+    /// that could not be determined do not, and a program outside the cache keeps its own
+    /// decision.
+    #[test]
+    fn issue_407_defect_13_npx_rescue_defers_the_locked_image_by_the_rescue_owner() {
+        let expected: SemVersion = env!("CARGO_PKG_VERSION").parse().expect("product");
+        let target = parse_package_version(&stable_package()).expect("target");
+        let direct = InstallOwner::Direct {
+            package_version: target.clone(),
+            prefix: PathBuf::from("direct"),
+        };
+        let npm = InstallOwner::Npm {
+            package_version: target.clone(),
+        };
+        assert!(rescue_defers_loaded_image(
+            Some(&direct),
+            &target,
+            &expected
+        ));
+        assert!(!rescue_defers_loaded_image(Some(&npm), &target, &expected));
+        assert!(!rescue_defers_loaded_image(None, &target, &expected));
+        let other_major =
+            parse_package_version(&format!("{}.0.0", expected.major + 1)).expect("other major");
+        assert!(!rescue_defers_loaded_image(
+            Some(&direct),
+            &other_major,
+            &expected
+        ));
+        // Not a rescue: the running program's own install decides, as before. A program
+        // outside any supported layout is not a direct install.
+        let root = tempdir().expect("not a rescue");
+        let binary = root.path().join("hive");
+        fs::write(&binary, b"loose hive").expect("binary");
+        assert!(!rescue::in_npx_cache(&binary));
+        assert!(!direct_replacement_required(
+            &binary,
+            UpdateChannel::Stable,
+            &metadata(&stable_package())
+        )
+        .unwrap());
     }
 
     #[test]
