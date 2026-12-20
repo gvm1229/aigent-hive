@@ -21,7 +21,13 @@
   - `rescue-npx`: `npx -y aigent-hive@<태그> update`
   - `npm-first-run`: `npm install -g aigent-hive@<태그>` 뒤 아무 명령 하나(U2 첫 실행 이전)
 - 설계상 막히는 옛 갱신: 묶음 A 전부, 묶음 D의 진행 기록 변조 상태. 옛 갱신이 실패하면 사용자 파일이 그대로인지 확인한 뒤 같은 칸에서 구조 경로를 실행하고, 그 결과로 판정
-- 호스트: Antigravity 대역(`tests/fixtures/native-orchestration/agy-stub.py`). 실제 호스트 앱 없음
+- 호스트: 모든 실행의 기본은 Antigravity 대역(`tests/fixtures/native-orchestration/agy-stub.py`). 실제 호스트 앱 없음
+- 호스트 축(OV170-224): Codex·Claude 대역(`tests/fixtures/native-orchestration/plugin-host-stub.py`, 실행 파일 이름으로 호스트 구분)은 대표 칸만 실행
+  - 대표 칸 규칙: 호스트마다 npm 설치·낡은 상태 경로(`public-test`는 `old-update`, `verdaccio`는 `rescue-npx`)로 깨끗한 상태와 `host-removed` 두 칸. 전체 작업 하나에 4칸 추가(세 호스트 × 전체 칸이면 실행 수가 세 배)
+  - `host-lock`은 Antigravity만: Hive가 잠긴 플러그인 폴더를 알아보는 곳은 Windows의 Antigravity 단계 사본뿐(`pending_host.rs` `stage_locked`). Codex·Claude는 자기 사본을 따로 관리
+  - 실행 이름: Antigravity는 `<경로>.<설치>.<상태>` 그대로, 다른 호스트는 끝에 `.<호스트>`(예: `old-update.npm.host-removed.codex`)
+  - 대역 동작: 실제 Codex·Claude처럼 플러그인을 마지막으로 추가·설치·갱신할 때 읽은 판 번호를 계속 보고. 다시 추가하지 않은 갱신은 옛 판 번호 그대로라 실패
+  - 직전 번호 시험판 작업(묶음 T)은 깨끗한 경로만 실행하므로 호스트 축 없음
 
 ## 2. 낡은 상태 묶음
 
@@ -30,22 +36,28 @@
 | `tampered-progress` | 설정 진행 기록의 `binding.target_id` 변경(장치 번호·inode가 바뀐 경우와 같은 모양) | 0.14.0 미만(지문 칸 없음) |
 | `completed-progress` | 진행 기록을 `phase: complete`, 답 없음으로 둠(0.15.2 macOS 보고와 같은 모양) | `phase` 칸 없는 형식 |
 | `crash-leftovers` | 옛 버전의 사용자 설정 쓰기를 실행 시간의 20·50·80% 지점에서 강제 종료 | 세 번 모두 강제 종료 전 완료 |
-| `host-lock` | 호스트 플러그인 파일을 공유 없이 열어 둔 채 갱신 | Windows 밖(강제 잠금 없음) |
+| `host-lock` | 호스트 플러그인 파일을 공유 없이 열어 둔 채 갱신 | Windows 밖(강제 잠금 없음), Antigravity가 아닌 호스트 |
 | `crlf-checkout` | 프로젝트 글 파일 줄 끝을 CRLF로 | LF 글 파일 없음 |
-| `host-removed` | 호스트 대역 실행 파일 삭제 | 없음 |
+| `host-removed` | 그 실행의 호스트 대역 실행 파일 삭제(`agy`·`codex`·`claude`) | 없음 |
+
+- 낡은 상태 7종은 npm 설치와 직접 설치 양쪽에서 실행(OV170-224). Codex·Claude 칸은 위 1장 대표 칸 규칙
 
 - 진행 기록이 없으면 옛 버전 자신의 `hive setup --progress save`(0.11.0부터)로 먼저 만듦
 - 해당 없음: 정확한 이유와 함께 영수증에 기록, 판정에서 실패로 세지 않는 상태
 
 ## 3. 합격 기준(칸마다)
 
-- 갱신 경로 종료 0. `host-lock`·`host-removed`에서도 종료 0이 기준이고, 호스트 작동 확인만 뺌. 옛 구조 검사(Hive 호스트 플러그인 사본 포함)는 그대로 적용
+- 갱신 경로 종료 0. `host-lock`·`host-removed`에서도 종료 0이 기준이고, 옛 구조 검사(Hive 호스트 플러그인 사본 포함)는 그대로 적용
+- `host-lock`·`host-removed`의 보류와 복구 재실행([업그레이드 계약](upgrade-contract.md) U6, OV170-224)
+  - 갱신 직후, 다른 명령을 실행하기 전에 `~/.hive/install/pending-host-refresh.json`이 그 호스트를 적고 있어야 함
+  - 잠김은 갱신이 끝나면 풀고, 삭제한 호스트 대역은 다시 설치한 뒤 보통 명령 하나(`hive knowledge subjects list`, `test_update_interaction.py`와 같은 명령) 실행
+  - 그 뒤 보류 기록에서 그 호스트가 빠지고 아래 호스트 작동 확인을 통과해야 함. 실패 문구는 `after recovery:`로 시작
 - `crash-leftovers`에서 옛 갱신기가 자기 설정 중단 흔적을 보고 후보를 설치하기 전에 멈추면(두 번 시도 뒤에도 옛 프로그램 그대로) 설계상 막힘과 같게 다룸: 공개된 옛 코드는 고칠 수 없으므로 사용자 바이트 보존을 확인하고 구조 명령(`rescue-npx`)이 이 합격 기준 전체를 통과해야 함. 후보가 설치된 뒤의 실패는 그대로 실패(OV170-089)
 - 질문 0: 입력을 닫은 실행이라 질문은 곧 실패나 시간 초과. 미룬 질문 파일(`pending-questions.yml`) 존재는 기록만
 - 사용자 파일 바이트 보존: 사용자 루트의 일반 파일·지식 파일, 프로젝트의 일반 파일·역할 메모, 프로젝트 답 파일(`role-seeds.yml`·`knowledge-scope.yml`)의 내용이 `project.toml`에 그대로
 - 설치된 프로그램이 후보(`hive --version`에 `v<제품 버전>`, npm 설치는 전역 패키지 버전까지), 사용자 설정 표시 성공과 선택 값 유지
 - 설치된 바이트가 후보: 작업 시작 때 저장소에서 받은 후보 묶음의 sha512(`dist.integrity`)를 직접 검증해 기록. 실행마다 npm 숨은 잠금 파일(`.package-lock.json`)의 버전·integrity와 설치된 실행 파일 SHA-256을 후보와 대조
-- 호스트 작동: 대역에 Hive 플러그인과 `product-update` Skill, 플러그인 버전이 후보
+- 호스트 작동: 대역에 Hive 플러그인과 `product-update` Skill, 플러그인 버전이 후보. Codex·Claude는 대역에 Hive 마켓플레이스와 플러그인이 있고, 대역이 보고하는 플러그인 판이 후보이며, Hive 마켓플레이스 사본(`~/.hive/marketplaces/<호스트>/plugins/aigent-hive`)에 `product-update` Skill
 - 0.17.0 구조만: 사용자 루트에 `~/.hive/migrations/<제품 버전>.done`, 옛 진행 기록 위치 없음. 등록된 모든 프로젝트에 `.hive/project.toml`·`.hive/project.lock`이 있고 `project_store.rs` `STORED`의 옛 설정 파일 0
 
 ## 4. 저장소 방식 두 가지
@@ -63,15 +75,15 @@
 
 | 단계 | 작업·실행 수 | 예상 벽시계(추정) |
 | --- | --- | --- |
-| `pr` | Linux 4작업 11실행: 대표 4개(0.10.1·0.11.0·0.13.1·0.16.1) 깨끗한 상태 1회씩, 0.16.1 낡은 상태 7종 | 약 15분 |
-| `nightly` | 12작업 168실행: 대표 4개 × 세 운영체제 전체 | 약 60분(Windows 대표 작업 14실행 × 4분이 가장 김) |
-| `test-release` | `nightly` + 직전 시험판 세 운영체제 5실행씩, 15작업 183실행 | 약 60분 |
-| `stable-full` | 12작업 168실행: 대표 4개 × 세 운영체제 전체(정식판 관문) | 약 60분 |
+| `pr` | Linux 4작업 15실행: 대표 4개(0.10.1·0.11.0·0.13.1·0.16.1) 깨끗한 상태 1회씩, 0.16.1 낡은 상태 7종(npm)과 Codex·Claude 대표 4칸 | 약 20분 |
+| `nightly` | 12작업 300실행: 대표 4개 × 세 운영체제 전체 | 약 100분(Windows 대표 작업 25실행 × 4분이 가장 김) |
+| `test-release` | `nightly` + 직전 시험판 세 운영체제 5실행씩, 15작업 315실행 | 약 100분 |
+| `stable-full` | 12작업 300실행: 대표 4개 × 세 운영체제 전체(정식판 관문) | 약 100분 |
 
 - 대표 칸(유지관리자 결정 2026-12-15): 25개 × 세 운영체제 전체 대신 B 0.10.1, C 0.11.0(Windows가 증명 못 하는 부모, 조용한 자체 마무리)·0.13.1(증명되는 부모), D 0.16.1. 묶음 A와 대표 칸 밖 버전은 [OV170-103](../research/overhaul/OV170-103.md) 안내로 처리
 - `--versions` 목록을 주면 그 옛 정식판은 대표가 아니어도 어느 범위에서나 실행(문제 버전 재현용)
 
-- 전체 작업 하나: 깨끗한 상태 7실행(세 경로 × 설치 2 + 첫 실행 1) + 낡은 상태 6실행 = 13실행
+- 전체 작업 하나: 깨끗한 상태 7실행(세 경로 × 설치 2 + 첫 실행 1) + 낡은 상태 7종 × 설치 2 = 14실행 + Codex·Claude 대표 4실행 = 25실행
 - 1실행 추정: Linux 2분, macOS 3분, Windows 4분(OV170-089 5.3, 캐시 따뜻할 때)
 - 옛 버전 목록: 계획 작업이 `npm view aigent-hive versions --json`에서 0.17.0 미만 `X.Y.Z`만 선택. npm을 못 읽으면 [`stable-versions.json`](../../scripts/update-matrix/stable-versions.json). npm 목록에서 고정 목록의 버전이 빠지면 오류. 0.8.0은 Git 태그 없음(npm에만 있음)
 
@@ -151,7 +163,7 @@
 - 로컬 확인(Windows 11): Python 단위·계약 시험, 작업 파일 YAML 읽기, 계획 출력, 가짜 후보 묶음을 로컬 Verdaccio 6.11.4에 게시해 `latest`가 후보만 가리키는지 확인
 - 증명(GitHub Linux 실행기, push 실행): 다시 실행 영수증 수집, 묶음 대표 네 버전의 옛 갱신이 후보 바이트를 정확히 설치(B·C·D), 묶음 A 옛 갱신의 설계상 거부와 구조 경로 종료 0
 - 증명(세 운영체제, 밤 단계 수동 시작 실행 [50211982552](https://github.com/gvm1229/aigent-hive/actions/runs/50211982552), 후보 test.23): 대표 12작업 판정 통과, 밤 실행 표시 묶음 생성과 조회
-- 미증명: macOS·Windows 칸, 묶음 A 옛 갱신이 터미널에서 `latest`를 따라 내려받는 단계(10장), 0.17.0 변환 기능이 들어간 후보(test.15)의 칸 통과(GitHub 호스트 실행기 필요), macOS·Windows 실행기 동작, 각 옛 버전의 `--quick-answers` 형식 수용(0.13.1·0.16.1만 기존 공개 갱신 시험에서 확인), 1실행 시간
+- 미증명: Codex·Claude 칸, 직접 설치의 낡은 상태 칸, `host-lock`·`host-removed`의 보류·복구 확인(OV170-224, 계획 생성과 단위 시험까지만 확인), macOS·Windows 칸, 묶음 A 옛 갱신이 터미널에서 `latest`를 따라 내려받는 단계(10장), 0.17.0 변환 기능이 들어간 후보(test.15)의 칸 통과(GitHub 호스트 실행기 필요), macOS·Windows 실행기 동작, 각 옛 버전의 `--quick-answers` 형식 수용(0.13.1·0.16.1만 기존 공개 갱신 시험에서 확인), 1실행 시간
 
 ## 10. 정식판 게시 뒤 확인(묶음 A)
 

@@ -10,6 +10,8 @@ candidate registry, runs the update path, and checks the result:
 - no question: every command runs without a terminal and with closed input
 - user bytes and the user's own project answers unchanged
 - the installed program is the candidate and the host stand-in still holds the Hive plugin
+- a host the update could not refresh (locked or removed) is left pending, and the next ordinary
+  command refreshes it once the host is usable again (upgrade contract U6)
 - only the 0.17.0 structure remains in the user root and in every registered project
 
 Real public binaries run here, so execution is refused outside a GitHub-hosted runner.
@@ -44,9 +46,20 @@ import yaml  # noqa: E402
 ROOT = HERE.parents[1]
 PUBLIC = "https://registry.npmjs.org"
 PROJECT_ANSWERS = ROOT / "tests/fixtures/setup/answers-no-role-no-hook.yml"
-PROJECT_CAPABILITIES = ROOT / "tests/fixtures/setup/capabilities-antigravity-absent.json"
+PROJECT_CAPABILITIES = {
+    "antigravity": ROOT / "tests/fixtures/setup/capabilities-antigravity-absent.json",
+    "codex": ROOT / "tests/fixtures/setup/capabilities-codex-host-native.json",
+    "claude": ROOT / "tests/fixtures/setup/capabilities-claude-host-native.json",
+}
 HOST_STUB = ROOT / "tests/fixtures/native-orchestration/agy-stub.py"
-HOST_STATES = {"host-lock", "host-removed"}
+PLUGIN_HOST_STUB = ROOT / "tests/fixtures/native-orchestration/plugin-host-stub.py"
+# Host CLI program name per selected host.
+HOST_PROGRAMS = {"antigravity": "agy", "codex": "codex", "claude": "claude"}
+HOST_STATES = set(matrix.PENDING_STATES)
+PENDING_RECORD = ".hive/install/pending-host-refresh.json"
+# An ordinary command (first_run `Kind::Run`) refreshes a pending host once it is usable again;
+# the same command proves it in test_update_interaction.py.
+RECOVERY_COMMAND = ("knowledge", "subjects", "list")
 TAIL = 2000
 
 
@@ -62,9 +75,9 @@ class NotApplicable(Exception):
     pass
 
 
-def user_answers(version: str, *, update_check: bool = False) -> dict:
+def user_answers(version: str, *, update_check: bool = False, host: str = matrix.DEFAULT_HOST) -> dict:
     """Quick user answers the old version accepts. judge_invocation exists from 0.9.3."""
-    answers = {"schema_version": 1, "interface_language": "en", "selected_hosts": ["antigravity"],
+    answers = {"schema_version": 1, "interface_language": "en", "selected_hosts": [host],
                "wiki": {"enabled": True, "language": "en", "backend": "markdown"},
                "profile": {"contexts": ["non-developer"]}, "persona": {"id": "balanced"},
                "skills": {"mode": "all"}, "update_check": {"enabled": update_check},
@@ -124,15 +137,24 @@ class Cell:
         assert user.is_dir()
         return env
 
-    def install_host_stub(self, fake_bin: Path) -> None:
+    def install_host_stub(self, fake_bin: Path, host: str = matrix.DEFAULT_HOST) -> None:
+        """The Antigravity stand-in is always present, as before the host axis; a Codex or Claude
+        run adds only its own host, so the Antigravity cells see the same PATH as before."""
         fake_bin.mkdir(parents=True, exist_ok=True)
-        (fake_bin / "agy.py").write_text(HOST_STUB.read_text(encoding="utf-8"), encoding="utf-8")
-        if self.windows:
-            (fake_bin / "agy.cmd").write_text(f'@"{sys.executable}" "%~dp0agy.py" %*\r\n', encoding="utf-8")
-        else:
-            launcher = fake_bin / "agy"
-            launcher.write_text(f"#!{sys.executable}\n" + HOST_STUB.read_text(encoding="utf-8"), encoding="utf-8")
-            launcher.chmod(0o755)
+        stubs = {"agy": HOST_STUB}
+        if host != matrix.DEFAULT_HOST:
+            stubs[HOST_PROGRAMS[host]] = PLUGIN_HOST_STUB
+        for program, source in stubs.items():
+            text = source.read_text(encoding="utf-8")
+            # The plugin stand-in picks its host from the program name, so the .py keeps it.
+            (fake_bin / f"{program}.py").write_text(text, encoding="utf-8")
+            if self.windows:
+                (fake_bin / f"{program}.cmd").write_text(f'@"{sys.executable}" "%~dp0{program}.py" %*\r\n',
+                                                         encoding="utf-8")
+            else:
+                launcher = fake_bin / program
+                launcher.write_text(f"#!{sys.executable}\n" + text, encoding="utf-8")
+                launcher.chmod(0o755)
 
     # ---- process helpers ---------------------------------------------------------------
     def invoke(self, record, command, env, cwd, *, timeout=900, expected=None):
@@ -164,7 +186,7 @@ class Cell:
         env = self.environment(work)
         user, project, prefix = work / "home", work / "project", work / "npm-prefix"
         project.mkdir()
-        self.install_host_stub(work / "fake-bin")
+        self.install_host_stub(work / "fake-bin", run.host)
         native = None
         if run.install == "npm":
             self.npm(record, env, work, "install", "--global", "--prefix", prefix, f"aigent-hive@{version}",
@@ -198,24 +220,24 @@ class Cell:
         if not native.is_file():
             raise ArrangeFailed(f"old native binary missing at {native}")
         answers = work / "user-answers.json"
-        answers.write_text(json.dumps(user_answers(version)), encoding="utf-8")
+        answers.write_text(json.dumps(user_answers(version, host=run.host)), encoding="utf-8")
         started = time.monotonic()
         self.invoke(record, [*entry, "setup", "--scope", "user", "--user-root", user, "--quick-answers", answers,
                              "--apply", "--output", "json"], env, work, expected=(0,))
         setup_seconds = time.monotonic() - started
         project_answers = yaml.safe_load(PROJECT_ANSWERS.read_text(encoding="utf-8"))
-        project_answers["primary_host"] = "antigravity"
+        project_answers["primary_host"] = run.host
         project_file = work / "project-answers.yml"
         project_file.write_text(yaml.safe_dump(project_answers, sort_keys=False), encoding="utf-8")
         self.invoke(record, [*entry, "setup", "--target", project, "--answers", project_file,
-                             "--capabilities", PROJECT_CAPABILITIES, "--user-root", user, "--apply", "--output", "json"],
+                             "--capabilities", PROJECT_CAPABILITIES[run.host], "--user-root", user, "--apply", "--output", "json"],
                     env, work, expected=(0,))
         registered = {p.resolve() for p in structure.registered_projects(user)}
         if project.resolve() not in registered:
             raise ArrangeFailed("old version did not register the project in ~/.hive/config/projects.yml")
         record["old_version_text"] = self.invoke(record, [*entry, "--version"], env, work, expected=(0,))[1].strip()
         return {"env": env, "user": user, "project": project, "prefix": prefix, "entry": entry, "native": native,
-                "answers": answers, "setup_seconds": setup_seconds}
+                "answers": answers, "setup_seconds": setup_seconds, "host": run.host}
 
     def apply_state(self, state, ctx, work, record):
         user, project = ctx["user"], ctx["project"]
@@ -233,7 +255,8 @@ class Cell:
             toggled = work / "user-answers-toggled.json"
             interrupted = 0
             for index, delay in enumerate(stale_state.kill_delays(ctx["setup_seconds"])):
-                toggled.write_text(json.dumps(user_answers(self.args.version, update_check=index % 2 == 0)), encoding="utf-8")
+                toggled.write_text(json.dumps(user_answers(self.args.version, update_check=index % 2 == 0,
+                                                           host=ctx["host"])), encoding="utf-8")
                 process = subprocess.Popen([str(ctx["native"]), "setup", "--scope", "user", "--user-root", str(user),
                                             "--quick-answers", str(toggled), "--apply", "--output", "json"],
                                            env=ctx["env"], cwd=work, stdin=subprocess.DEVNULL,
@@ -248,6 +271,8 @@ class Cell:
         if state == "host-lock":
             if not self.windows:
                 return "mandatory file locks exist only on Windows"
+            if ctx["host"] != "antigravity":
+                return "Hive detects a held plugin folder only for the Antigravity stage"
             target = user / ".gemini/config/plugins/aigent-hive/skills/product-update/SKILL.md"
             if not target.is_file():
                 raise ArrangeFailed("host stand-in holds no Hive plugin file to lock")
@@ -256,7 +281,7 @@ class Cell:
         if state == "crlf-checkout":
             return stale_state.apply_crlf(project)
         if state == "host-removed":
-            return stale_state.apply_host_removed(work / "fake-bin")
+            return stale_state.apply_host_removed(work / "fake-bin", HOST_PROGRAMS[ctx["host"]])
         if state == "dev-ledger-done":
             return stale_state.apply_dev_ledger_done(user, project, self.args.product_version)
         raise ValueError(state)
@@ -396,6 +421,8 @@ class Cell:
     def check(self, run, ctx, work, record, env, code):
         problems = record["violations"]
         product = self.args.product_version
+        # Read before any command runs: an ordinary command would already retry the host.
+        pending_after_update = structure.pending_refresh_hosts(ctx["user"])
         if code != 0:
             problems.append(f"update path exit code {code}, expected 0")
         if run.install == "npm":
@@ -445,18 +472,38 @@ class Cell:
         if show_code != 0 or stored is None:
             problems.append("user settings cannot be shown after the update")
         else:
-            expected = user_answers(self.args.version)
+            expected = user_answers(self.args.version, host=run.host)
             keys = ["interface_language", "selected_hosts", "wiki", "profile", "persona", "skills"]
             if run.state != "crash-leftovers":
                 keys.append("update_check")
             problems += [f"user setting changed: {key}" for key in keys if stored.get(key) != expected[key]]
         if run.state not in HOST_STATES:
-            problems += self.host_problems(work, ctx["user"], product)
+            problems += self.host_problems(work, ctx["user"], product, run.host)
+        else:
+            problems += self.recovery_problems(run, ctx, work, record, env, entry, pending_after_update)
         for scope, found in structure.violations(ctx["user"], product, self.args.version).items():
             problems += [f"{'user root' if scope == 'user-root' else 'project ' + Path(scope).name}: {f}" for f in found]
         record["pending_questions_deferred"] = (ctx["user"] / ".hive/config/pending-questions.yml").is_file()
 
-    def host_problems(self, work, user, product):
+    def recovery_problems(self, run, ctx, work, record, env, entry, pending_after_update):
+        """A locked or removed host is left pending, then refreshed by the next ordinary command
+        once the lock is gone (`act` already closed it) or the host program is back (U6)."""
+        host, product = run.host, self.args.product_version
+        record["pending_after_update"] = sorted(pending_after_update)
+        if host not in pending_after_update:
+            return [f"no pending host refresh record for {host} after the update ({PENDING_RECORD})"]
+        if run.state == "host-removed":
+            self.install_host_stub(work / "fake-bin", host)
+        self.invoke(record, [*entry, *RECOVERY_COMMAND, "--user-root", ctx["user"], "--output", "json"], env, work)
+        still = structure.pending_refresh_hosts(ctx["user"])
+        record["pending_after_recovery"] = sorted(still)
+        problems = [f"pending host refresh for {host} remains after the host is usable again"] if host in still else []
+        problems += [f"after recovery: {problem}" for problem in self.host_problems(work, ctx["user"], product, host)]
+        return problems
+
+    def host_problems(self, work, user, product, host=matrix.DEFAULT_HOST):
+        if host != matrix.DEFAULT_HOST:
+            return self.plugin_host_problems(work, user, product, host)
         problems = []
         state_file = work / "host.jsonl.antigravity.state"
         state = json.loads(state_file.read_text(encoding="utf-8")) if state_file.is_file() else {}
@@ -470,6 +517,21 @@ class Cell:
                 version = json.loads(manifest.read_text(encoding="utf-8")).get("version")
                 if version is not None and version != product:
                     problems.append(f"host plugin {manifest.relative_to(stage).as_posix()} is {version}, expected {product}")
+        return problems
+
+    def plugin_host_problems(self, work, user, product, host):
+        """Codex or Claude stand-in: the plugin is added from Hive's marketplace copy, reports the
+        candidate version, and that copy carries the product-update Skill."""
+        state_file = work / f"host.jsonl.{host}.state"
+        state = json.loads(state_file.read_text(encoding="utf-8")) if state_file.is_file() else {}
+        if not state.get("marketplace") or not state.get("plugin"):
+            return [f"{host} stand-in has no Hive marketplace and plugin after the update"]
+        problems = []
+        copy = user / ".hive/marketplaces" / host / "plugins/aigent-hive"
+        if not (copy / "skills/product-update/SKILL.md").is_file():
+            problems.append(f"{host} plugin copy lacks the product-update Skill")
+        if state.get("version") != product:
+            problems.append(f"{host} plugin reports {state.get('version')}, expected {product}")
         return problems
 
     # ---- one run -----------------------------------------------------------------------

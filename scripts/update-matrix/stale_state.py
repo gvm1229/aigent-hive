@@ -156,8 +156,9 @@ def apply_dev_ledger_done(user_root: Path, project: Path, product_version: str) 
     return None
 
 
-def apply_host_removed(fake_bin: Path) -> str | None:
-    removed = [p for p in fake_bin.iterdir() if p.name.split(".")[0] == "agy"]
+def apply_host_removed(fake_bin: Path, program: str = "agy") -> str | None:
+    """Delete the launchers of one host stand-in (`agy`, `codex` or `claude`)."""
+    removed = [p for p in fake_bin.iterdir() if p.name.split(".")[0] == program]
     for path in removed:
         path.unlink()
     return None if removed else "host stand-in was not installed"
