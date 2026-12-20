@@ -9,7 +9,7 @@ summary: "Codex 플러그인 제공과 사용자·프로젝트 갱신의 인증 
 tags: [codex, skill, update]
 aliases: ["스킬 중복", "자동 정리"]
 sources:
-  - "repo:crates/hive-render/src/skill_delivery.rs#sha256:0d364cfdf2ea681e7a00e3edcfb5c64eef28ad48dffa4fbb48ea3ceb454deea8"
+  - "repo:crates/hive-render/src/skill_delivery.rs#sha256:dc79d880c601cd573d2a443b37b53b2894b64d6df1d6d1863b00a8b2ad6c69b7"
   - "repo:docs/decisions/ADR-0024-codex-skill-delivery.md#sha256:670cfb990aa37bdc659afe890f601b5740954a7c69fb16d4223cb8e541279097"
   - "repo:docs/research/wproject-custom-ship-0.11.1.md#sha256:bfc275b9392b1ba2fcac66b3217f40a77a9d2fff264bf67ba3d172ad2da23004"
   - "repo:tests/results/legacy/7d159c3524fa28e6fde6.md#sha256:6d07e8da05964857e1e492e6ea596cdc6567947c998ddc39dbcd0bd60ede8bab"
