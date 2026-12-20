@@ -870,9 +870,18 @@ fn controller(root: &PinnedTarget) -> Result<Value, AdapterError> {
         let _ = write(root, STARTUP, &report);
         // Never end silently: the scheduled task does not restart a monitor that exited
         // with an error, so say so on Discord before the process ends (#484, OV170-230).
-        notify_monitor_down(root, alert::MonitorDown::Exited, failure.message());
+        if exit_is_reportable(failure) {
+            notify_monitor_down(root, alert::MonitorDown::Exited, failure.message());
+        }
     }
     result
+}
+
+/// Whether a controller that ended with `failure` leaves the PC without a monitor. A
+/// `Conflict` means another holder has `controller.lock`: a running monitor, or a setup or
+/// update transition that rebinds and restarts it. Saying "monitor down" then would be false.
+fn exit_is_reportable(failure: &AdapterError) -> bool {
+    !matches!(failure, AdapterError::Conflict(_))
 }
 
 /// Startup checks run right after logon, when PowerShell can take far longer than usual.
@@ -1709,6 +1718,21 @@ mod tests {
         // No state at all (never ran): reported without a since time.
         let never = monitor_down_line(task, None, None, at, false).unwrap();
         assert!(!never.contains(" since "), "{never}");
+    }
+
+    /// A second start that finds `controller.lock` held (a running monitor, or a setup or
+    /// update transition) is not reported as a stopped monitor; a real failure is.
+    #[test]
+    fn a_held_controller_lock_is_not_reported_as_a_stopped_monitor() {
+        assert!(!exit_is_reportable(&AdapterError::Conflict(
+            "monitor operation already running".into()
+        )));
+        assert!(exit_is_reportable(&error(
+            "Windows monitor adapter timed out during inspect"
+        )));
+        assert!(exit_is_reportable(&error(
+            "monitor executable or configuration changed"
+        )));
     }
 
     #[test]
