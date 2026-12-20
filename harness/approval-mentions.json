@@ -556,7 +556,7 @@
     },
     {
       "path": "harness/skills/orchestrator/SKILL.md",
-      "text": "use a hidden fallback. Reason: an unseen launch path skips usage and permission checks. Codex"
+      "text": "never use a hidden fallback. Reason: an unseen launch path skips usage and permission checks. Codex"
     },
     {
       "path": "harness/skills/orchestrator/SKILL.md",
@@ -568,11 +568,11 @@
     },
     {
       "path": "harness/skills/orchestrator/SKILL.md",
-      "text": "- `autonomous-workflow`: workers put deferred questions in their one report; you ask them all once"
+      "text": "- `autonomous-workflow`: deferred questions go in each worker's report; ask them once at the end."
     },
     {
       "path": "harness/skills/orchestrator/SKILL.md",
-      "text": "No Hive envelope, receipt or exactly-once claim. Approval-gated steps stay gated. Reason: this is"
+      "text": "Approval-gated steps stay gated. Reason: this is delegation with host tools, not Hive-delivered"
     },
     {
       "path": "harness/skills/poseidon/SKILL.md",
