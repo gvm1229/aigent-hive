@@ -605,6 +605,17 @@ questions:
     minimum: 17
     maximum: 20
     when: [{"key":"/usage_guard/discord/enabled","equals":true},{"key":"/usage_guard/discord/layout","equals":"split"}]
+  - id: discord-channel-orchestrator
+    revision: 1
+    scope: "user"
+    section: "notifications"
+    key: "/usage_guard/discord/category_channels/orchestrator"
+    input: "text"
+    prompt: {"ko":"작업자 자리 현황판을 받을 Discord 채널 ID를 입력해 주세요.","en":"Enter the ID of the Discord channel for the worker slot dashboard."}
+    help: {"ko":"orchestrator가 작업자 자리 3개의 상태를 메시지 1개로 계속 고쳐 보여 주는 현황판과, 상태가 나빠질 때의 알림이 이 채널로 옴. 값을 두지 않으면 기본 채널로 감. 같은 봇이 보냄.","en":"The dashboard where the orchestrator keeps one message updated with its three worker slots, and the notices sent when things get worse, go here. Leave it unset to use the default channel. The same bot posts them."}
+    minimum: 17
+    maximum: 20
+    when: [{"key":"/usage_guard/discord/enabled","equals":true},{"key":"/usage_guard/discord/layout","equals":"split"}]
   - id: discord-decision-user
     revision: 1
     scope: "user"
@@ -638,6 +649,17 @@ questions:
     default: 1800
     minimum: 60
     maximum: 86400
+    when: [{"key":"/usage_guard/discord/enabled","equals":true}]
+  - id: discord-dashboard
+    revision: 1
+    scope: "user"
+    section: "notifications"
+    key: "/usage_guard/discord/dashboard"
+    input: "choice"
+    prompt: {"ko":"작업자 자리 현황판을 Discord에 띄울까요?","en":"Show the worker slot dashboard in Discord?"}
+    help: {"ko":"orchestrator가 작업자를 나눠 쓸 때 자리 3개의 상태를 메시지 1개로 계속 고쳐 보여 줌. 새 알림은 상태가 나빠질 때만 옴. 고친 뒤 다음 수정까지 최소 60초(설정 `dashboard_min_interval_seconds`로 10–3600초 조정).","en":"While the orchestrator runs workers, one message keeps showing its three slots. A new notice comes only when things get worse. Edits are at least 60 seconds apart (set `dashboard_min_interval_seconds` to 10–3600 seconds)."}
+    options: [{"value":"off","label":{"ko":"끄기(권장)","en":"Off (recommended)"}},{"value":"on","label":{"ko":"켜기","en":"On"}}]
+    default: "off"
     when: [{"key":"/usage_guard/discord/enabled","equals":true}]
   - id: discord-privacy
     revision: 1

@@ -512,6 +512,10 @@
                 "mediation": {
                   "type": "string",
                   "pattern": "^[0-9]{17,20}$"
+                },
+                "orchestrator": {
+                  "type": "string",
+                  "pattern": "^[0-9]{17,20}$"
                 }
               }
             },
@@ -568,6 +572,18 @@
               "type": "integer",
               "minimum": 60,
               "maximum": 86400
+            },
+            "dashboard": {
+              "type": "string",
+              "enum": [
+                "on",
+                "off"
+              ]
+            },
+            "dashboard_min_interval_seconds": {
+              "type": "integer",
+              "minimum": 10,
+              "maximum": 3600
             }
           },
           "allOf": [
@@ -616,6 +632,20 @@
                     "not": {
                       "required": [
                         "decision_wait_seconds"
+                      ]
+                    }
+                  },
+                  {
+                    "not": {
+                      "required": [
+                        "dashboard"
+                      ]
+                    }
+                  },
+                  {
+                    "not": {
+                      "required": [
+                        "dashboard_min_interval_seconds"
                       ]
                     }
                   }
@@ -954,6 +984,10 @@
                 "mediation": {
                   "type": "string",
                   "pattern": "^[0-9]{17,20}$"
+                },
+                "orchestrator": {
+                  "type": "string",
+                  "pattern": "^[0-9]{17,20}$"
                 }
               }
             },
@@ -1010,6 +1044,18 @@
               "type": "integer",
               "minimum": 60,
               "maximum": 86400
+            },
+            "dashboard": {
+              "type": "string",
+              "enum": [
+                "on",
+                "off"
+              ]
+            },
+            "dashboard_min_interval_seconds": {
+              "type": "integer",
+              "minimum": 10,
+              "maximum": 3600
             }
           },
           "allOf": [
@@ -1058,6 +1104,20 @@
                     "not": {
                       "required": [
                         "decision_wait_seconds"
+                      ]
+                    }
+                  },
+                  {
+                    "not": {
+                      "required": [
+                        "dashboard"
+                      ]
+                    }
+                  },
+                  {
+                    "not": {
+                      "required": [
+                        "dashboard_min_interval_seconds"
                       ]
                     }
                   }

@@ -339,6 +339,22 @@ pub(crate) struct DiscordGuardPreferences {
     /// means 30 minutes. A loop's own shorter `timeout_seconds` still applies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) decision_wait_seconds: Option<u64>,
+    /// The orchestrator slot dashboard switch (OV170-169). Absent means `off`: the dashboard is
+    /// sent only when the user chooses it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) dashboard: Option<DiscordDashboardSwitch>,
+    /// The shortest time between two dashboard edits, in seconds (10 to 3600). Absent means 60.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) dashboard_min_interval_seconds: Option<u64>,
+}
+
+/// `discord.dashboard`: whether the orchestrator keeps one Discord dashboard message.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum DiscordDashboardSwitch {
+    On,
+    #[default]
+    Off,
 }
 
 impl DiscordGuardPreferences {
@@ -364,6 +380,8 @@ impl Default for DiscordGuardPreferences {
             allowed_user_ids: Vec::new(),
             no_reply_mode: None,
             decision_wait_seconds: None,
+            dashboard: None,
+            dashboard_min_interval_seconds: None,
         }
     }
 }
@@ -392,14 +410,17 @@ pub(crate) enum DiscordCategory {
     Decision,
     /// `hive msg` team mediation notices.
     Mediation,
+    /// The orchestrator's slot dashboard and its worsening notices (OV170-169).
+    Orchestrator,
 }
 
 impl DiscordCategory {
-    pub(crate) const ALL: [Self; 4] = [
+    pub(crate) const ALL: [Self; 5] = [
         Self::UsageGuard,
         Self::Loop,
         Self::Decision,
         Self::Mediation,
+        Self::Orchestrator,
     ];
 
     pub(crate) const fn as_str(self) -> &'static str {
@@ -408,6 +429,7 @@ impl DiscordCategory {
             Self::Loop => "loop",
             Self::Decision => "decision",
             Self::Mediation => "mediation",
+            Self::Orchestrator => "orchestrator",
         }
     }
 
@@ -428,6 +450,8 @@ impl DiscordCategory {
             (Self::Decision, false) => "decision questions answered by reaction",
             (Self::Mediation, true) => "팀 중재 알림",
             (Self::Mediation, false) => "mediation notices",
+            (Self::Orchestrator, true) => "작업자 자리 현황판",
+            (Self::Orchestrator, false) => "worker slot dashboard",
         }
     }
 }
@@ -2765,7 +2789,34 @@ fn validate_discord_channels(config: &UserSetupConfig) -> Result<(), SetupError>
         ));
     }
     validate_discord_allowed_users(discord)?;
-    validate_discord_no_reply(discord)
+    validate_discord_no_reply(discord)?;
+    validate_discord_dashboard(discord)
+}
+
+/// The shortest and longest allowed `dashboard_min_interval_seconds` (OV170-169).
+pub(crate) const DASHBOARD_INTERVAL_RANGE: std::ops::RangeInclusive<u64> = 10..=3600;
+
+/// The saved slot dashboard switch and edit interval (OV170-169): only while Discord is on, and
+/// the interval from 10 seconds to one hour.
+fn validate_discord_dashboard(discord: &DiscordGuardPreferences) -> Result<(), SetupError> {
+    if !discord.enabled
+        && (discord.dashboard.is_some() || discord.dashboard_min_interval_seconds.is_some())
+    {
+        return Err(SetupError::Input(
+            "Discord dashboard and dashboard_min_interval_seconds must be absent while Discord notification is disabled".to_owned(),
+        ));
+    }
+    if discord
+        .dashboard_min_interval_seconds
+        .is_some_and(|seconds| !DASHBOARD_INTERVAL_RANGE.contains(&seconds))
+    {
+        return Err(SetupError::Input(format!(
+            "Discord dashboard_min_interval_seconds must be {} to {}",
+            DASHBOARD_INTERVAL_RANGE.start(),
+            DASHBOARD_INTERVAL_RANGE.end()
+        )));
+    }
+    Ok(())
 }
 
 /// The saved no-reply mode and waiting time (OV170-075): only while Discord is on, and the

@@ -10,6 +10,7 @@
 
 pub(crate) mod bot;
 pub(crate) mod channels;
+pub(crate) mod dashboard;
 pub(crate) mod register;
 
 use super::{emit_action_result, ActionResult};
@@ -31,7 +32,7 @@ Inspect the host-owned Discord inbound continuation boundary.
 
 USAGE:
     hive discord inbound --host codex|claude|antigravity [--output json]
-    hive discord test --category usage-guard|loop|decision|mediation [--user-root <dir>] [--language en|ko] [--fields <field,...>] [--output json]
+    hive discord test --category usage-guard|loop|decision|mediation|orchestrator [--user-root <dir>] [--language en|ko] [--fields <field,...>] [--output json]
     hive discord test --channel-id <CHANNEL_ID> [--language en|ko] [--fields <field,...>] [--output json]
     hive discord bot-check [--output json]
     hive discord register [--channel-id <CHANNEL_ID>] [--timeout <seconds>] [--user-root <dir>] [--language en|ko] [--output json]
@@ -527,7 +528,7 @@ struct TestArguments {
     fields: Vec<String>,
 }
 
-const TEST_USAGE: &str = "Discord test requires --category usage-guard|loop|decision|mediation [--user-root <dir>] or --channel-id <CHANNEL_ID>, then [--language en|ko] [--fields <field,...>] [--output json]";
+const TEST_USAGE: &str = "Discord test requires --category usage-guard|loop|decision|mediation|orchestrator [--user-root <dir>] or --channel-id <CHANNEL_ID>, then [--language en|ko] [--fields <field,...>] [--output json]";
 
 /// Turn `--category <key>` into that category's saved channel ID (its own, else the default).
 /// No saved ID refuses the test before any network call and names the setup command.

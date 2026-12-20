@@ -437,6 +437,14 @@ pub const STATE_REGISTRY: &[StateEntry] = &[
         RetainDays(90),
         "overclock history",
     ),
+    // Discord slot dashboard (OV170-169): the message ID, owning generation, edit sequence and
+    // last state. Display only; a damaged file starts empty and the next edit posts a new message.
+    derived(
+        ".hive/runtime/orchestrator/discord-dashboard.json",
+        StartEmpty,
+        Keep,
+        "Discord slot dashboard",
+    ),
     derived(
         ".hive/runtime/update-journal.json",
         StartEmpty,

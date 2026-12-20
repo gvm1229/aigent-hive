@@ -40,6 +40,9 @@ pub(crate) const USAGE: &str = include_str!("slot_help.snap");
 #[path = "slot_context.rs"]
 pub(crate) mod context;
 
+#[path = "slot_dashboard.rs"]
+mod dashboard;
+
 const LOCK_FILE: &str = ".slot-record.lock";
 pub(super) const GENERATIONS: &str = "generations";
 pub(super) const SLOTS: &str = "slots";
@@ -793,6 +796,8 @@ pub(super) struct Record<'a> {
     /// Per-session context records (OV170-180), when the folder exists. Display only.
     context: Option<Dir>,
     pub(super) now: u64,
+    /// The `auto` reading a claim's usage check made, for the Discord dashboard (OV170-169).
+    auto: std::cell::RefCell<Option<crate::discord::dashboard::AutoSnapshot>>,
 }
 
 /// The current generation: the largest folder, with its owner when the record is complete.
@@ -1065,6 +1070,7 @@ impl<'a> Record<'a> {
             done: open_or_create_directory(root, DONE)?,
             context: context::open_folder(root),
             now,
+            auto: std::cell::RefCell::new(None),
         })
     }
 }
@@ -1082,6 +1088,7 @@ fn execute(action: Action, arguments: &Arguments, now: u64) -> Result<SessionRes
         command_generation(action, arguments),
         &mut answer,
     );
+    dashboard::after_slot_command(&record, action, arguments, &mut answer);
     Ok(answer)
 }
 
@@ -1565,6 +1572,9 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         Err(error) => {
             let (code, reason) = refusal_parts(&error)
                 .unwrap_or(("hive.slot-usage-check-failed", error.message().to_owned()));
+            record
+                .auto
+                .replace(Some(dashboard::auto_snapshot(None, code)));
             return stop(
                 refused(
                     Action::Claim,
@@ -1579,6 +1589,10 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
     };
     let Some(permit) = authorization.permit.as_ref() else {
         let usage = &authorization.preflight.result;
+        record.auto.replace(Some(dashboard::auto_snapshot(
+            usage.data.as_ref().map(|data| &data["auto"]),
+            usage.code,
+        )));
         return stop(
             refused(
                 Action::Claim,
@@ -1612,6 +1626,12 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         .map(|data| &data["auto"])
         .filter(|bundle| bundle["state"].is_string());
     let report = bundle.map(auto_report);
+    if let Some(bundle) = bundle {
+        record.auto.replace(Some(dashboard::auto_snapshot(
+            Some(bundle),
+            "hive.usage-allowed",
+        )));
+    }
     let with_report = |message: String| match &report {
         Some(report) => format!("{message}. {report}"),
         None => message,

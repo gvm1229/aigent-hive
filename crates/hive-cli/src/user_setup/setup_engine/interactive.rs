@@ -2220,7 +2220,7 @@ mod tests {
         progress.setup_mode = Some("custom".into());
         progress.selected_section = Some("notifications".into());
         let mut terminal = Terminal {
-            reader: Cursor::new(b"no\nyes\n1\n123456789012345678\n\n\n\n\n2\n1,5\n"),
+            reader: Cursor::new(b"no\nyes\n1\n123456789012345678\n\n\n\n\n\n2\n1,5\n"),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -2357,7 +2357,7 @@ mod tests {
         // fields.
         let (screen, answers) = decision_user(
             FAKE_BOT,
-            b"no\nyes\n1\n123456789012345678\n\n1\n\n\n1\n1\n",
+            b"no\nyes\n1\n123456789012345678\n\n1\n\n\n\n1\n1\n",
             InterfaceLanguage::Ko,
         );
         assert_eq!(
@@ -2393,7 +2393,7 @@ mod tests {
         // the choices, "Enter minutes" again, a bad value, 90 minutes; privacy, fields.
         let (screen, answers) = decision_user(
             super::super::discord_decision_user::NO_TOKEN,
-            b"no\nyes\n1\n123456789012345678\n\n\n2\n<\n3\n5\n<\n5\n0\n90\n1\n1\n",
+            b"no\nyes\n1\n123456789012345678\n\n\n2\n<\n3\n5\n<\n5\n0\n90\n\n1\n1\n",
             InterfaceLanguage::Ko,
         );
         let discord = &answers["usage_guard"]["discord"];
@@ -2463,7 +2463,7 @@ mod tests {
         // privacy and fields.
         let (screen, answers) = decision_user(
             super::super::discord_decision_user::NO_TOKEN,
-            b"no\nyes\n1\n123456789012345678\n\n<\n\n1\nabc\n111111111111111111, 222222222222222222\n\n\n1\n1\n",
+            b"no\nyes\n1\n123456789012345678\n\n<\n\n1\nabc\n111111111111111111, 222222222222222222\n\n\n\n1\n1\n",
             InterfaceLanguage::En,
         );
         assert_eq!(
@@ -2491,7 +2491,7 @@ mod tests {
         // Skipping saves nothing and still counts as answered.
         let (_, skipped) = decision_user(
             super::super::discord_decision_user::NO_TOKEN,
-            b"no\nyes\n1\n123456789012345678\n\n2\n\n\n1\n1\n",
+            b"no\nyes\n1\n123456789012345678\n\n2\n\n\n\n1\n1\n",
             InterfaceLanguage::En,
         );
         assert!(skipped["usage_guard"]["discord"]
@@ -2624,7 +2624,7 @@ mod tests {
             &mut progress,
             root.path(),
             five_channels,
-            "no\nyes\n1\n1\n\n\n\n\n1\n1\n",
+            "no\nyes\n1\n1\n\n\n\n\n\n1\n1\n",
         );
         save_transcript("single", &screen);
         assert!(screen.contains("1. #sessions (Home)"), "{screen}");
@@ -2652,7 +2652,7 @@ mod tests {
             &mut progress,
             root.path(),
             five_channels,
-            "no\nyes\n2\n1\n3\n\n\n\n\n\n\n\n1\n1\n",
+            "no\nyes\n2\n1\n3\n\n\n\n\n\n\n\n\n\n1\n1\n",
         );
         save_transcript("split-maintainer", &screen);
         assert!(
@@ -2704,7 +2704,7 @@ mod tests {
                     "400000000000000004",
                     "500000000000000005",
                 ],
-                "mediation notices → #mediation\n    1. Yes",
+                "mediation notices → #mediation\n  everything else → #sessions\n    1. Yes",
             ),
             (
                 "split-2-1-1",
@@ -2726,7 +2726,7 @@ mod tests {
                 &mut progress,
                 root.path(),
                 five_channels,
-                &format!("no\nyes\n2\n1\n{picks}\n\n\n\n1\n1\n"),
+                &format!("no\nyes\n2\n1\n{picks}\n\n\n\n\n\n1\n1\n"),
             );
             save_transcript(name, &screen);
             assert!(screen.contains(summary), "{screen}");
@@ -2752,7 +2752,7 @@ mod tests {
             &mut progress,
             root.path(),
             unreachable_discord,
-            "no\nyes\n2\n100000000000000001\n2\n200000000000000002\n\n\n\n\n\n\n\n1\n1\n",
+            "no\nyes\n2\n100000000000000001\n2\n200000000000000002\n\n\n\n\n\n\n\n\n\n1\n1\n",
         );
         save_transcript("fallback", &screen);
         assert_eq!(
@@ -2789,7 +2789,7 @@ mod tests {
             &mut progress,
             root.path(),
             five_channels,
-            "no\nyes\n2\n1\n3\n\n\n\n2\n1\n\n\n\n\n\n1\n1\n",
+            "no\nyes\n2\n1\n3\n\n\n\n\n2\n1\n\n\n\n\n\n\n1\n1\n",
         );
         save_transcript("summary-back", &screen);
         assert_eq!(
@@ -2831,7 +2831,7 @@ mod tests {
             &mut progress,
             root.path(),
             five_channels,
-            "no\nyes\n1\n2\n<\n1\n\n\n\n\n1\n1\n",
+            "no\nyes\n1\n2\n<\n1\n\n\n\n\n\n1\n1\n",
         );
         save_transcript("back-default", &screen);
         assert_eq!(
@@ -2861,7 +2861,7 @@ mod tests {
             &mut progress,
             root.path(),
             five_channels,
-            "no\nyes\n2\n1\n<\n<\n1\n\n\n<\n2\n2\n\n3\n\n\n\n\n\n\n\n1\n1\n",
+            "no\nyes\n2\n1\n<\n<\n1\n\n\n<\n2\n2\n\n3\n\n\n\n\n\n\n\n\n\n1\n1\n",
         );
         save_transcript("back-layout", &screen);
         assert_eq!(
@@ -2897,7 +2897,7 @@ mod tests {
             &mut progress,
             root.path(),
             five_channels,
-            "no\nyes\n1\n6\n<\n1\n\n\n\n\n1\n1\n",
+            "no\nyes\n1\n6\n<\n1\n\n\n\n\n\n1\n1\n",
         );
         assert_eq!(
             screen
@@ -2952,7 +2952,7 @@ mod tests {
         options.discord_channels = five_channels;
         // On resume only unanswered questions are asked; `<` still reaches the one before.
         let mut terminal = Terminal {
-            reader: Cursor::new(b"no\n<\nyes\nyes\n1\n1\n\n\n\n\n1\n1\n".to_vec()),
+            reader: Cursor::new(b"no\n<\nyes\nyes\n1\n1\n\n\n\n\n\n1\n1\n".to_vec()),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
