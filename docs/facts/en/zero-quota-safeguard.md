@@ -9,13 +9,18 @@ summary: "Legacy exhaustion protection is preserved by migration; new 0.14.0 v2 
 tags: [exhaustion, session, usage, v0-12-0]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/usage_control.rs#sha256:146f876a0e728b733d19fc913243b6c9315060fa1b168bf05e1c7d6b8efaf30d"
+  - "repo:crates/hive-cli/src/usage_control.rs#fn:control_session#sha256:d0dfa7afd90b9cd4dbc87bd0c429d21cad12fbf0c6b228b8a1f61dc63a63ad53"
+  - "repo:crates/hive-cli/src/usage_control.rs#fn:effective_zero_quota_enabled#sha256:da8f2c23948e9575327b7acc705f1fa8c16d712a49f17f937693603c0c228ac8"
+  - "repo:crates/hive-cli/src/usage_control.rs#fn:enforce_captured_inner#sha256:cce314e9541dfd55d28016f19054cb8fe0b32ae376eeda57de940d7501c79968"
+  - "repo:crates/hive-cli/src/usage_control.rs#fn:evaluate_host_decision#sha256:feb1a58dd0580ce33c1dbf8c01e93a2e738ea2c7febc1c4989790a5a602e1984"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:7105037fe778192405a5476d87e26926bf0a4a4464640a42f862c43e5fb84dd6"
   - "repo:crates/hive-core/src/preferences.rs#sha256:19c1b433e0f823668550e5b6c9488b6721053c81d79b1bf1a422d53a818d362c"
-  - "repo:crates/hive-core/src/usage_guard.rs#sha256:334745ac6892e257184c47a4892fd389ab81477805136ce1f0e6d174c50de5ff"
+  - "repo:crates/hive-core/src/usage_guard.rs#fn:evaluate_all_windows#sha256:d34db66d5e5e9c93493a998f921eb37d75058277fc065d68b3de2cf52b4bd652"
+  - "repo:crates/hive-core/src/usage_guard.rs#fn:evaluate_zero_quota#sha256:a2887daf36e5d6364397ae14853ce3028e0eaf8e8fc8490397ffa533b26a5416"
+  - "repo:crates/hive-core/src/usage_guard.rs#fn:validate_snapshot#sha256:8aa41dc320939f19cfb74491cb323ba1de9803bf790cad2972ef68052631d397"
   - "repo:docs/archive/facts/usage-guard-before-0.13.2.md#sha256:2932a83938b49c193b67e38ba1400c25d3890070dba480674284dc9e2dee07fa"
   - "repo:docs/archive/plans/usage-defaults-0.14.0.md#sha256:3f64e2281b9184166dc381fb32fd27322bbcfc2dfa6aa093fb070a25a9cbc8dd"
-  - "repo:docs/guides/installed-usage-guard.md#sha256:c2cc5771f4db622050af3201e0d0741ae777ec79b907bf3e5566050f29aa93a9"
+  - "repo:docs/guides/installed-usage-guard.md#sha256:7becd1d629d8142f34ce0472a42b25a3f2386e4116c3b91610fc2b609b5ee4fa"
   - "repo:docs/research/usage-compatibility-0.13.2.md#sha256:c1a0af5322029735ffdd296e80f561ece89e43e938b94977201be71e29f9cb8b"
   - "repo:harness/skills/usage-guard/references/control.md#sha256:b1bb4d37c15486f724a35fdb52bc25d64ebd8239202312a1963318ae380d4f00"
   - "repo:tests/results/public-zero-0.12.0-test.2.json#sha256:f64d29840b056f157c60f0a5f6556c2e5b62990beb8c9c6bfb3285b4aafd7354"

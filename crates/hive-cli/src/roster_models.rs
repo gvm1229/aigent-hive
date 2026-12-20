@@ -204,7 +204,7 @@ pub(crate) fn execute(
             session_model,
         };
         match select::select(table, &roster, request) {
-            Ok(answer) => answers.push(answer),
+            Ok(answer) => answers.push(with_model_family(host, &answer)),
             Err(refusal) => refusals.push(json!({
                 "role": role,
                 "difficulty": difficulty,
@@ -224,6 +224,21 @@ pub(crate) fn execute(
         "notices": notices,
     });
     Ok((value, code))
+}
+
+/// An answer with its `model_family`: the key that links it to a per-model limit in the usage
+/// guard's `auto.model_windows` (OV170-168). Absent when no model is named.
+fn with_model_family(host: &str, answer: &select::Answer) -> Value {
+    let mut value = serde_json::to_value(answer).unwrap_or(Value::Null);
+    let model = if answer.model.value.is_empty() {
+        &answer.spawn_id
+    } else {
+        &answer.model.value
+    };
+    if let Some(family) = hive_core::usage_guard::auto::model_family(host, model) {
+        value["model_family"] = json!(family);
+    }
+    value
 }
 
 /// Refresh when due, then load the verified cache. Failures are recorded, not raised.

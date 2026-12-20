@@ -633,6 +633,7 @@ fn normalize(
         windows,
         recovery,
         model_windows,
+        model_windows_read: true,
     })
 }
 

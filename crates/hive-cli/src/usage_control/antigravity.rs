@@ -488,6 +488,7 @@ fn snapshot(
         windows,
         recovery: None,
         model_windows: Vec::new(),
+        model_windows_read: false,
     })
 }
 

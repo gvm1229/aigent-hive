@@ -755,9 +755,176 @@ pub fn evaluate_auto(
     })
 }
 
+/// One per-model limit's pace, as the tier choice and slot reservation read it (OV170-168).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ModelPace {
+    /// More left than this pace uses up before the reset: no cap of its own.
+    Spare,
+    /// Use matches time: no cap of its own.
+    OnPace,
+    /// This pace runs out before the reset: work that needs the model is deferred or moved to
+    /// the next allowed tier.
+    Tight,
+    /// The limit cannot be read or judged: never plenty; the model holds at most
+    /// `unknown_pace_slots` slots.
+    Unknown,
+}
+
+impl ModelPace {
+    /// Stable wire name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Spare => "spare",
+            Self::OnPace => "on-pace",
+            Self::Tight => "tight",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// The pace of one model's own limit from its windows. Any tight or used-up window makes it
+/// tight; otherwise any window that cannot be judged (no windows, unknown length, a value out of
+/// range or a passed reset) makes it unknown; otherwise the slower of on-pace and spare.
+#[must_use]
+pub fn model_pace(windows: &[AutoWindow], now: u64, settings: &AutoSettings) -> ModelPace {
+    if windows.is_empty() {
+        return ModelPace::Unknown;
+    }
+    let margin = settings.pace_margin.basis_points();
+    let mut unknown = false;
+    let mut on_pace = false;
+    for window in windows {
+        if !window.remaining_percent.is_finite()
+            || !(0.0..=100.0).contains(&window.remaining_percent)
+            || window.resets_at_unix_seconds <= now
+        {
+            unknown = true;
+            continue;
+        }
+        if window.remaining_percent <= 0.0 {
+            return ModelPace::Tight;
+        }
+        let (Cadence::Short | Cadence::Long, Some(minutes)) =
+            (cadence(window.window_minutes), window.window_minutes)
+        else {
+            unknown = true;
+            continue;
+        };
+        let left = left_basis_points(window.remaining_percent);
+        let time_left = time_left_basis_points(window.resets_at_unix_seconds, now, minutes);
+        match pace(left, time_left, margin) {
+            Pace::Tight => return ModelPace::Tight,
+            Pace::OnPace => on_pace = true,
+            Pace::Spare | Pace::UnknownCadence => {}
+        }
+    }
+    if unknown {
+        ModelPace::Unknown
+    } else if on_pace {
+        ModelPace::OnPace
+    } else {
+        ModelPace::Spare
+    }
+}
+
+/// The model family that links a `hive roster models` answer, a slot's model and a per-model
+/// limit (OV170-168). Claude names a family by its first word: `claude-opus-5-5`, `opus[1m]`
+/// and the desktop label `Weekly · Opus` all give `opus`. Codex limits name the exact model
+/// slug, so a Codex family is the lowercased model itself. `None` when nothing is left.
+#[must_use]
+pub fn model_family(host: &str, model: &str) -> Option<String> {
+    let lower = model.trim().to_ascii_lowercase();
+    let family = if host == "claude" {
+        let rest = lower.strip_prefix("claude-").unwrap_or(&lower);
+        rest.chars()
+            .take_while(char::is_ascii_lowercase)
+            .collect::<String>()
+    } else {
+        lower
+    };
+    (!family.is_empty()).then_some(family)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn model_window(remaining: f64, minutes: Option<u32>, resets_in: u64) -> AutoWindow {
+        AutoWindow {
+            name: "weekly".to_owned(),
+            quota_pool: None,
+            window_minutes: minutes,
+            remaining_percent: remaining,
+            resets_at_unix_seconds: 1_000_000 + resets_in,
+        }
+    }
+
+    /// OV170-168 (design tests 24a, 25): a per-model limit's pace.
+    #[test]
+    fn model_pace_reads_tight_spare_on_pace_and_unknown() {
+        let now = 1_000_000;
+        let settings = DEFAULT_AUTO_SETTINGS;
+        let day = 86_400;
+        let pace = |windows: &[AutoWindow]| model_pace(windows, now, &settings);
+        // A day of seven left: time_left about 0.14.
+        assert_eq!(
+            pace(&[model_window(83.0, Some(10_080), day)]),
+            ModelPace::Spare
+        );
+        assert_eq!(
+            pace(&[model_window(14.0, Some(10_080), day)]),
+            ModelPace::OnPace
+        );
+        assert_eq!(
+            pace(&[model_window(3.0, Some(10_080), day)]),
+            ModelPace::Tight
+        );
+        assert_eq!(pace(&[model_window(0.0, None, day)]), ModelPace::Tight);
+        assert_eq!(pace(&[]), ModelPace::Unknown);
+        assert_eq!(pace(&[model_window(90.0, None, day)]), ModelPace::Unknown);
+        assert_eq!(
+            pace(&[model_window(90.0, Some(10_080), 0)]),
+            ModelPace::Unknown
+        );
+        // Tight wins over unknown; unknown wins over plenty.
+        assert_eq!(
+            pace(&[
+                model_window(90.0, None, day),
+                model_window(3.0, Some(10_080), day)
+            ]),
+            ModelPace::Tight
+        );
+        assert_eq!(
+            pace(&[
+                model_window(90.0, Some(10_080), day),
+                model_window(90.0, None, day)
+            ]),
+            ModelPace::Unknown
+        );
+        assert_eq!(ModelPace::OnPace.as_str(), "on-pace");
+    }
+
+    /// OV170-168: roster answers, slot models and per-model limits share one family.
+    #[test]
+    fn model_family_links_ids_aliases_and_limit_labels() {
+        for name in ["claude-opus-5-5", "opus", "opus[1m]", "Opus", " OPUS 5 "] {
+            assert_eq!(
+                model_family("claude", name).as_deref(),
+                Some("opus"),
+                "{name}"
+            );
+        }
+        assert_eq!(model_family("claude", "Fable").as_deref(), Some("fable"));
+        assert_eq!(model_family("claude", "claude-"), None);
+        assert_eq!(model_family("claude", ""), None);
+        assert_eq!(
+            model_family("codex", "GPT-5.3-Codex-Spark").as_deref(),
+            Some("gpt-5.3-codex-spark")
+        );
+        assert_eq!(model_family("codex", "  "), None);
+    }
 
     const NOW: u64 = 1_000_000;
 

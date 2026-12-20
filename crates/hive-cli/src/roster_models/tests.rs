@@ -242,3 +242,20 @@ fn help_snapshot_fits_eighty_columns_and_names_every_option() {
         assert!(USAGE.contains(option), "{option}");
     }
 }
+
+/// OV170-168: each answer names the model family that links it to a per-model limit in the
+/// usage guard's `auto.model_windows`, the same family the slot reservation reads.
+#[test]
+fn answers_name_the_model_family_of_their_per_model_limit() {
+    let (_home, args) = dirs("");
+    let (value, _) = execute(&args, None, &Fake::serving_fixture(), NOW).unwrap();
+    for answer in value["answers"].as_array().unwrap() {
+        let model = answer["model"]["value"].as_str().unwrap();
+        assert_eq!(
+            answer["model_family"].as_str(),
+            hive_core::usage_guard::auto::model_family("claude", model).as_deref(),
+            "{answer}"
+        );
+        assert!(answer["model_family"].is_string(), "{answer}");
+    }
+}

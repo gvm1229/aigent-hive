@@ -12,6 +12,12 @@ use crate::sha256_digest;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod usage_wait;
+pub use usage_wait::{
+    binding_floor, floor_hits, resume_needed_percent, strictest_floor, AutoGate, BindingFloor,
+    FloorKind, LoopFloor, PauseReason,
+};
+
 /// Current autonomous-loop document schema version.
 pub const LOOP_SCHEMA_VERSION: u32 = 1;
 /// Largest number of iterations one loop may run.
@@ -545,6 +551,12 @@ pub enum StopReason {
     TimeBudget,
     /// The host's remaining usage reached the floor.
     UsageFloor { remaining_percent: u8 },
+    /// `auto` answered `wait-reset` at an iteration start: the 5-hour limit is low and resets
+    /// soon, so the loop waits for that reset (OV170-167).
+    AutoWaitReset {
+        window: String,
+        until_unix_seconds: u64,
+    },
     /// The total score did not rise for the plateau count.
     Plateau,
     /// The same failing checks repeated the limit.
@@ -645,10 +657,14 @@ const fn is_zero(value: &u64) -> bool {
     *value == 0
 }
 
-/// A usage-floor stop that may resume after the blocked limits reset (OV170-008).
-#[derive(Debug, Clone, Deserialize, Eq, PartialEq, Serialize)]
+/// A usage stop that may resume after the blocked limits reset: a floor (OV170-008) or an
+/// `auto` reset wait (OV170-167).
+#[derive(Debug, Clone, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct UsagePause {
+    /// Absent in records written before 0.17.0, which mean `usage-floor`.
+    #[serde(default, skip_serializing_if = "PauseReason::is_usage_floor")]
+    pub reason: PauseReason,
     pub paused_at: u64,
     /// Latest reset time among the limits at or under the floor, when the monitor knew it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -657,6 +673,28 @@ pub struct UsagePause {
     /// before the pause resumes; [`UNMEASURED_HOST`] marks a host-reported floor with no host.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocked_hosts: Vec<String>,
+    /// Floors in force when the loop paused; empty in older records, which used the loop
+    /// budget's floor only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub floors: Vec<LoopFloor>,
+    /// The strictest floor met, for a `usage-floor` pause.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binding_floor: Option<BindingFloor>,
+    /// The short limit an `auto-wait-reset` pause waits for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<String>,
+}
+
+impl UsagePause {
+    /// The floors to check on resume; an older record falls back to the loop budget's floor.
+    #[must_use]
+    pub fn floors_or_budget(&self, input: &LoopInput) -> Vec<LoopFloor> {
+        if self.floors.is_empty() {
+            vec![LoopFloor::loop_budget(input.budget.usage_floor_percent)]
+        } else {
+            self.floors.clone()
+        }
+    }
 }
 
 /// Blocked host name for a floor the host reported without naming itself. Hive has no reading
@@ -676,7 +714,8 @@ pub struct UsageReading {
     pub recovery_signal: Option<crate::usage_guard::RecoverySignal>,
 }
 
-/// Margin above the floor every limit needs before a usage-floor pause resumes.
+/// Margin above the floor every limit needs before a usage-floor pause resumes, capped at 100
+/// by [`resume_needed_percent`].
 pub const USAGE_RESUME_MARGIN: f64 = 5.0;
 
 /// Whether a usage-floor pause may resume now (OV170-008).
@@ -691,7 +730,8 @@ pub enum UsageResume {
         #[serde(skip_serializing_if = "Option::is_none")]
         resume_not_before: Option<u64>,
     },
-    /// Every fresh limit, the weekly one included, is above the floor plus the margin.
+    /// Every fresh limit, the weekly one included, is at or above min(floor + 5, 100); for a
+    /// reset wait, the waited limit's reset is confirmed and `auto` allows work again.
     Ready,
     /// The pause never resumes automatically (deadline passed).
     Never { reason: String },
@@ -700,10 +740,15 @@ pub enum UsageResume {
 /// Hosts with a limit at or under `floor`, sorted and unique.
 #[must_use]
 pub fn usage_blocked_hosts(readings: &[UsageReading], floor: u8) -> Vec<String> {
-    readings
-        .iter()
-        .filter(|reading| reading.remaining_percent <= f64::from(floor))
-        .map(|reading| reading.host.clone())
+    usage_blocked_hosts_by(readings, &[LoopFloor::loop_budget(floor)])
+}
+
+/// Hosts with a limit at or under its strictest floor, sorted and unique.
+#[must_use]
+pub fn usage_blocked_hosts_by(readings: &[UsageReading], floors: &[LoopFloor]) -> Vec<String> {
+    floor_hits(readings, floors)
+        .into_iter()
+        .map(|(reading, _)| reading.host.clone())
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect()
@@ -713,16 +758,23 @@ pub fn usage_blocked_hosts(readings: &[UsageReading], floor: u8) -> Vec<String> 
 /// those limits has no reported reset time (OV170-177): no target is invented for it.
 #[must_use]
 pub fn usage_resume_not_before(readings: &[UsageReading], floor: u8) -> Option<u64> {
-    readings
-        .iter()
-        .filter(|reading| reading.remaining_percent <= f64::from(floor))
-        .map(|reading| reading.resets_at)
+    usage_resume_not_before_by(readings, &[LoopFloor::loop_budget(floor)])
+}
+
+/// [`usage_resume_not_before`] over each limit's strictest floor.
+#[must_use]
+pub fn usage_resume_not_before_by(readings: &[UsageReading], floors: &[LoopFloor]) -> Option<u64> {
+    floor_hits(readings, floors)
+        .into_iter()
+        .map(|(reading, _)| reading.resets_at)
         .collect::<Option<Vec<_>>>()?
         .into_iter()
         .max()
 }
 
-/// Decide whether a usage-floor pause resumes. `readings` are fresh monitor readings.
+/// Decide whether a usage pause resumes. `readings` are fresh monitor readings. A reset wait
+/// (`auto-wait-reset`) needs the `auto` answer too, so it never resumes here; see
+/// [`usage_resume_with`].
 #[must_use]
 pub fn usage_resume(
     run: &LoopRun,
@@ -730,15 +782,27 @@ pub fn usage_resume(
     readings: &[UsageReading],
     now: u64,
 ) -> UsageResume {
+    usage_resume_with(run, input, readings, &AutoGate::NotEvaluated, now)
+}
+
+/// Decide whether a usage pause resumes, with the fresh `auto` answer for a reset wait.
+#[must_use]
+#[allow(clippy::too_many_lines)]
+pub fn usage_resume_with(
+    run: &LoopRun,
+    input: &LoopInput,
+    readings: &[UsageReading],
+    gate: &AutoGate,
+    now: u64,
+) -> UsageResume {
     let Some(pause) = &run.usage_pause else {
         return UsageResume::NotPaused;
     };
-    if !matches!(
-        run.status,
-        LoopStatus::Stopped(StopReason::UsageFloor { .. })
-    ) {
-        return UsageResume::NotPaused;
-    }
+    let reset_wait = match &run.status {
+        LoopStatus::Stopped(StopReason::UsageFloor { .. }) => false,
+        LoopStatus::Stopped(StopReason::AutoWaitReset { .. }) => true,
+        _ => return UsageResume::NotPaused,
+    };
     if input
         .budget
         .deadline_unix_seconds
@@ -751,7 +815,12 @@ pub fn usage_resume(
     if let Some(target) = pause.resume_not_before {
         if now < target {
             return UsageResume::Waiting {
-                reason: "the blocked usage limits have not reset yet".into(),
+                reason: if reset_wait {
+                    "the 5-hour limit has not reached its reset time yet"
+                } else {
+                    "the blocked usage limits have not reset yet"
+                }
+                .into(),
                 resume_not_before: Some(target),
             };
         }
@@ -777,16 +846,41 @@ pub fn usage_resume(
     if fresh.is_empty() {
         return waiting("no usage reading measured after the reset yet");
     }
-    for host in &pause.blocked_hosts {
-        if !fresh
-            .iter()
-            .any(|reading| &reading.host == host && reading.window == "weekly")
-        {
-            return waiting("a blocked host has no weekly reading after the reset");
+    if reset_wait {
+        // OV170-167: the reset must show in a fresh reading of the waited limit. The official
+        // recovery signal decides first; otherwise a new reset time after the target proves a
+        // new window. A wrong reset time is reported, never assumed away.
+        let window = pause.window.as_deref().unwrap_or("session");
+        for host in &pause.blocked_hosts {
+            let Some(reading) = fresh
+                .iter()
+                .find(|reading| &reading.host == host && reading.window == window)
+            else {
+                return waiting("the waited 5-hour limit has no reading after its reset time");
+            };
+            let confirmed = match reading.recovery_signal {
+                Some(crate::usage_guard::RecoverySignal::Allowed) => true,
+                Some(_) => false,
+                None => reading.resets_at.is_some_and(|at| at > after),
+            };
+            if !confirmed {
+                return waiting(
+                    "a reading after the reset time does not confirm the reset; the reported reset time may have been wrong",
+                );
+            }
         }
-    }
-    if !fresh.iter().any(|reading| reading.window == "weekly") {
-        return waiting("the weekly limit has no reading after the reset");
+    } else {
+        for host in &pause.blocked_hosts {
+            if !fresh
+                .iter()
+                .any(|reading| &reading.host == host && reading.window == "weekly")
+            {
+                return waiting("a blocked host has no weekly reading after the reset");
+            }
+        }
+        if !fresh.iter().any(|reading| reading.window == "weekly") {
+            return waiting("the weekly limit has no reading after the reset");
+        }
     }
     // OV170-170: where the provider sends an official recovery signal, it decides recovery
     // first. A percentage above the floor does not resume a limit the provider still blocks
@@ -803,12 +897,25 @@ pub fn usage_resume(
     {
         return waiting("the provider's recovery signal is unknown");
     }
-    let needed = f64::from(input.budget.usage_floor_percent) + USAGE_RESUME_MARGIN;
-    if fresh
-        .iter()
-        .any(|reading| reading.remaining_percent <= needed)
-    {
-        return waiting("a usage limit is not above the floor plus 5 yet");
+    let floors = pause.floors_or_budget(input);
+    let fresh_owned: Vec<UsageReading> = fresh.iter().map(|reading| (*reading).clone()).collect();
+    if reset_wait {
+        // A reset wait did not stop at a floor, so a limit only has to be above its floor.
+        if !floor_hits(&fresh_owned, &floors).is_empty() {
+            return waiting("a usage limit is at or under a loop floor");
+        }
+        return match gate {
+            AutoGate::Clear => UsageResume::Ready,
+            AutoGate::NotEvaluated => waiting("the auto state was not checked after the reset"),
+            AutoGate::Unknown(reason) | AutoGate::Holding(reason) => waiting(reason),
+        };
+    }
+    // OV170-167: needed = min(floor + 5, 100), compared "at or above".
+    if fresh_owned.iter().any(|reading| {
+        strictest_floor(&floors, &reading.window)
+            .is_some_and(|floor| reading.remaining_percent < resume_needed_percent(floor.percent))
+    }) {
+        return waiting("a usage limit is below its floor plus 5 (at most 100) yet");
     }
     UsageResume::Ready
 }
@@ -1245,6 +1352,24 @@ impl LoopRun {
         remaining_percent: Option<u8>,
         irreversible_next: Option<&str>,
     ) -> Result<Option<StopReason>, String> {
+        self.judge_with_floor(input, now, remaining_percent, irreversible_next, None)
+    }
+
+    /// [`Self::judge`] with a floor other than the loop budget's already met (OV170-167):
+    /// `other_floor` is that floor and the remaining percent of the limit it met. The pause
+    /// names the strictest floor met.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error unless the current iteration has been critiqued.
+    pub fn judge_with_floor(
+        &mut self,
+        input: &LoopInput,
+        now: u64,
+        remaining_percent: Option<u8>,
+        irreversible_next: Option<&str>,
+        other_floor: Option<(LoopFloor, u8)>,
+    ) -> Result<Option<StopReason>, String> {
         let total = {
             let current = self.current()?;
             if current.phase != Phase::Critiqued {
@@ -1256,14 +1381,27 @@ impl LoopRun {
             current.total = Some(total);
             current.phase = Phase::Judged;
         }
-        let reason = stop_condition(self, input, now, remaining_percent, irreversible_next);
+        let reason = stop_condition_with(
+            self,
+            input,
+            now,
+            remaining_percent,
+            irreversible_next,
+            other_floor,
+        );
         if let Some(reason) = &reason {
             self.status = LoopStatus::Stopped(reason.clone());
             if matches!(reason, StopReason::UsageFloor { .. }) {
+                let budget = input.budget.usage_floor_percent;
+                let mut met = Vec::new();
+                if remaining_percent.is_some_and(|remaining| remaining <= budget) {
+                    met.push(LoopFloor::loop_budget(budget));
+                }
+                met.extend(other_floor.map(|(floor, _)| floor));
                 self.usage_pause = Some(UsagePause {
                     paused_at: now,
-                    resume_not_before: None,
-                    blocked_hosts: Vec::new(),
+                    binding_floor: binding_floor(&met),
+                    ..UsagePause::default()
                 });
             }
         }
@@ -1279,6 +1417,20 @@ pub fn stop_condition(
     now: u64,
     remaining_percent: Option<u8>,
     irreversible_next: Option<&str>,
+) -> Option<StopReason> {
+    stop_condition_with(run, input, now, remaining_percent, irreversible_next, None)
+}
+
+/// [`stop_condition`] with another floor already met (weekly floor or project threshold,
+/// OV170-167); it stops the loop like the loop budget's floor.
+#[must_use]
+pub fn stop_condition_with(
+    run: &LoopRun,
+    input: &LoopInput,
+    now: u64,
+    remaining_percent: Option<u8>,
+    irreversible_next: Option<&str>,
+    other_floor: Option<(LoopFloor, u8)>,
 ) -> Option<StopReason> {
     let judged: Vec<&Iteration> = run
         .iterations
@@ -1307,6 +1459,11 @@ pub fn stop_condition(
                 remaining_percent: remaining,
             });
         }
+    }
+    if let Some((_, remaining)) = other_floor {
+        return Some(StopReason::UsageFloor {
+            remaining_percent: remaining,
+        });
     }
     if run.worked_seconds(now) >= budget.max_wall_seconds {
         return Some(StopReason::TimeBudget);
@@ -1549,7 +1706,22 @@ impl LoopRun {
         readings: &[UsageReading],
         now: u64,
     ) -> Result<(), String> {
-        match usage_resume(self, input, readings, now) {
+        self.resume_after_usage_reset_with(input, readings, &AutoGate::NotEvaluated, now)
+    }
+
+    /// [`Self::resume_after_usage_reset`] with the fresh `auto` answer a reset wait needs.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reason when the pause is not ready.
+    pub fn resume_after_usage_reset_with(
+        &mut self,
+        input: &LoopInput,
+        readings: &[UsageReading],
+        gate: &AutoGate,
+        now: u64,
+    ) -> Result<(), String> {
+        match usage_resume_with(self, input, readings, gate, now) {
             UsageResume::Ready => {}
             UsageResume::NotPaused => {
                 return Err("only a loop paused at the usage floor resumes this way".into())
@@ -1566,6 +1738,73 @@ impl LoopRun {
         self.status = LoopStatus::Running;
         Ok(())
     }
+
+    /// Pause at an iteration start because `auto` answered `wait-reset` (OV170-167). The loop
+    /// waits for `window` of `host` to reset at `until`, then [`usage_resume_with`] decides.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the loop does not wait, unchanged: it is not running, an iteration is still
+    /// in flight (decide after it ends), the reset time has passed, or the deadline comes first.
+    pub fn pause_for_reset(
+        &mut self,
+        input: &LoopInput,
+        reset: ResetWait<'_>,
+        now: u64,
+    ) -> Result<(), String> {
+        if input.digest()? != self.input_digest {
+            return Err("loop input changed after start".into());
+        }
+        if !matches!(self.status, LoopStatus::Running) {
+            return Err("only a running loop waits for a reset".into());
+        }
+        if self
+            .iterations
+            .last()
+            .is_some_and(|iteration| !matches!(iteration.phase, Phase::Judged | Phase::Incomplete))
+        {
+            return Err("an iteration is still running; decide after it ends".into());
+        }
+        if reset.until <= now {
+            return Err("the reset time has already passed".into());
+        }
+        if input
+            .budget
+            .deadline_unix_seconds
+            .is_some_and(|deadline| deadline <= reset.until)
+        {
+            return Err(
+                "the loop's deadline comes before the reset, so the loop does not wait".into(),
+            );
+        }
+        self.status = LoopStatus::Stopped(StopReason::AutoWaitReset {
+            window: reset.window.to_owned(),
+            until_unix_seconds: reset.until,
+        });
+        self.usage_pause = Some(UsagePause {
+            reason: PauseReason::AutoWaitReset,
+            paused_at: now,
+            resume_not_before: Some(reset.until),
+            blocked_hosts: vec![reset.host.to_owned()],
+            floors: reset.floors,
+            binding_floor: None,
+            window: Some(reset.window.to_owned()),
+        });
+        Ok(())
+    }
+}
+
+/// What a reset wait waits for (OV170-167).
+#[derive(Debug, Clone)]
+pub struct ResetWait<'a> {
+    /// The host whose short limit is low.
+    pub host: &'a str,
+    /// The short limit (`session`).
+    pub window: &'a str,
+    /// Its reset time.
+    pub until: u64,
+    /// The loop's floors, checked again on resume.
+    pub floors: Vec<LoopFloor>,
 }
 
 /// What a restarted host may do with one interrupted loop.
@@ -1870,6 +2109,9 @@ fn critique_and_mode_lines(run: &LoopRun, korean: bool) -> Vec<String> {
 
 #[cfg(test)]
 mod critic_parallel_tests;
+#[cfg(test)]
+#[path = "autonomous_loop/usage_wait_tests.rs"]
+mod usage_wait_tests;
 
 #[cfg(test)]
 mod terms_tests {
@@ -2539,9 +2781,10 @@ mod tests {
             usage_resume(&run, &input, &blocked, 1_100),
             UsageResume::Waiting { .. }
         ));
-        // The floor plus 5 is not enough; the weekly limit must be read too.
+        // Below the floor plus 5 is not enough (OV170-167: "at or above" floor + 5); the weekly
+        // limit must be read too.
         let thin = [
-            reading("session", 20.0, 1_050, 2_000),
+            reading("session", 19.9, 1_050, 2_000),
             reading("weekly", 40.0, 1_050, 9_000),
         ];
         assert!(matches!(

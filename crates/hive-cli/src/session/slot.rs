@@ -1778,9 +1778,12 @@ fn auto_report(bundle: &Value) -> String {
     )
 }
 
-/// Per-model limits in `auto` (design "소비자: orchestrator", test 65). A Claude model whose own
-/// limit this session cannot read holds at most `unknown_pace_slots` slots; a model whose limit
-/// is tight starts nothing. Other hosts report no per-model limit, so nothing is capped there.
+/// Per-model limits in `auto` (design "소비자: orchestrator", tests 24, 24a, 25 and 65). The
+/// slot's model is linked to its own limit by model family, the same family `hive roster
+/// models` reports. A tight limit starts nothing for that model; an unknown one (unreadable, or
+/// a Claude session that cannot read per-model limits at all) holds at most
+/// `unknown_pace_slots` slots; spare or on-pace, or a model without a limit of its own where
+/// the limits were read, adds no cap. Hosts without per-model limits are never capped here.
 fn model_limit(
     arguments: &Arguments,
     bundle: Option<&Value>,
@@ -1789,18 +1792,26 @@ fn model_limit(
 ) -> Option<SessionResult> {
     let bundle = bundle?;
     let model = arguments.model.as_deref()?;
-    if arguments.host.as_deref() != Some("claude") {
+    let host = arguments.host.as_deref()?;
+    if !matches!(host, "claude" | "codex") {
         return None;
     }
-    let lower = model.to_ascii_lowercase();
-    let pace = bundle["model_windows"].as_array().and_then(|windows| {
-        windows.iter().find_map(|window| {
-            let family = window["family"].as_str()?.to_ascii_lowercase();
-            (!family.is_empty() && lower.contains(&family)).then(|| window["pace"].as_str())?
-        })
+    let family = hive_core::usage_guard::auto::model_family(host, model);
+    let windows = bundle["model_windows"].as_array();
+    let own = windows.and_then(|windows| {
+        windows
+            .iter()
+            .find(|window| family.is_some() && window["family"].as_str() == family.as_deref())
     });
+    let readable = bundle["model_windows_readable"].as_bool().unwrap_or(false);
+    let pace = match own {
+        Some(window) => window["pace"].as_str(),
+        // Codex readings that carry no per-model map leave the account limit to answer.
+        None if readable || host != "claude" => Some("none"),
+        None => None,
+    };
     match pace {
-        Some("spare" | "on-pace") => None,
+        Some("spare" | "on-pace" | "none") => None,
         Some("tight") => Some(refused(
             Action::Claim,
             "hive.slot-model-limit",
@@ -1817,7 +1828,11 @@ fn model_limit(
             let held = entries
                 .iter()
                 .filter(|entry| {
-                    matches!(&entry.task, Ok(Some(task)) if task.model.as_deref() == Some(model))
+                    matches!(&entry.task, Ok(Some(task)) if task.model.as_deref().is_some_and(|held| {
+                        held == model
+                            || (family.is_some()
+                                && hive_core::usage_guard::auto::model_family(host, held) == family)
+                    }))
                 })
                 .count();
             (held >= cap).then(|| {
@@ -1825,7 +1840,7 @@ fn model_limit(
                     Action::Claim,
                     "hive.slot-model-limit",
                     with_report(format!(
-                        "the own limit of model {model} cannot be read here (unknown), so it holds at most {cap} slots and {held} are held"
+                        "the own limit of model {model} is unknown here (not measured), so it holds at most {cap} slots and {held} are held"
                     )),
                     "claim the task for another tier's model, or wait until a slot of this model is released",
                 )

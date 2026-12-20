@@ -1308,8 +1308,9 @@ fn eighteen_hard_cap_applies_no_auto_size_tier_or_model_limit() {
     assert_eq!(code(&fourth), "hive.slot-full", "{fourth}");
 }
 
-/// Test 65: a Claude model whose own limit cannot be read holds at most 2 of the 3 slots; the
-/// third goes to another tier's model.
+/// Tests 24 and 65: in the terminal (status line only) no Claude model's own limit can be read,
+/// so a model family holds at most 2 of the 3 slots, whatever alias names it; the third goes to
+/// another tier's model.
 #[test]
 fn sixty_five_a_model_with_an_unknown_own_limit_holds_two_slots() {
     let repo = repo();
@@ -1317,19 +1318,66 @@ fn sixty_five_a_model_with_an_unknown_own_limit_holds_two_slots() {
     let model = |task: &str, model: &str| {
         repo.claim_from(&repo.main, 1, task, &["--size", "large", "--model", model])
     };
-    for task in ["m-1", "m-2"] {
-        let claimed = model(task, "claude-model-a");
+    for (task, name) in [("m-1", "claude-opus-5-5"), ("m-2", "opus")] {
+        let claimed = model(task, name);
         assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
     }
-    let third = model("m-3", "claude-model-a");
+    let third = model("m-3", "claude-opus-5-5");
     assert_eq!(code(&third), "hive.slot-model-limit", "{third}");
     assert!(
         third["message"].as_str().unwrap().contains("unknown"),
         "{third}"
     );
     assert_eq!(repo.slot_count(), 2);
-    let other = model("m-3", "claude-model-b");
+    let other = model("m-3", "claude-sonnet-5-5");
     assert_eq!(code(&other), "hive.slot-claimed", "{other}");
+}
+
+/// Relay a plentiful desktop answer whose `Weekly · Fable` limit is `fable_used` percent used,
+/// with no local measurement, and return the claim answers for Fable and for Opus.
+fn claim_with_fable_limit(fable_used: u8) -> (Value, Value) {
+    let repo = repo();
+    repo.takeover(TEST_SESSION, 0, false);
+    forget_local_measurement(&repo);
+    let relayed = crate::usage_control::relay_model_answer_for_test(
+        &repo.main,
+        &repo.home,
+        TEST_SESSION,
+        (10, 10, fable_used),
+        super::now(),
+    );
+    assert_eq!(relayed.exit_code, 0, "{}", relayed.message);
+    let claim = |task: &str, model: &str| {
+        repo.claim_from(&repo.main, 1, task, &["--size", "large", "--model", model])
+    };
+    (
+        claim("f-1", "claude-fable-5-2"),
+        claim("o-1", "claude-opus-5-5"),
+    )
+}
+
+/// Test 24a: where per-model limits are read (the desktop relay's `Weekly · <model>`), their
+/// pace decides. A spare Fable limit adds no cap, and Opus, which has no limit of its own in
+/// that answer, is not held to the unknown cap.
+#[test]
+fn twenty_four_a_a_read_spare_model_limit_adds_no_cap() {
+    let (fable, opus) = claim_with_fable_limit(17);
+    assert_eq!(code(&fable), "hive.slot-claimed", "{fable}");
+    assert_eq!(code(&opus), "hive.slot-claimed", "{opus}");
+}
+
+/// Tests 24a and 25: a tight `Weekly · Fable` limit defers work that needs Fable and says to
+/// take the next allowed tier, with the one-line report; another tier's model still starts.
+#[test]
+fn twenty_five_a_tight_model_limit_defers_that_model_only() {
+    // 97% used with about a day of the week left runs out before the reset.
+    let (fable, opus) = claim_with_fable_limit(97);
+    assert_eq!(code(&fable), "hive.slot-model-limit", "{fable}");
+    let message = fable["message"].as_str().unwrap();
+    assert!(message.contains("tight"), "{fable}");
+    assert!(message.contains("usage auto state"), "{fable}");
+    assert!(fable.to_string().contains("next allowed tier"), "{fable}");
+    assert_eq!(code(&opus), "hive.slot-claimed", "{opus}");
 }
 
 /// Test 70: a session whose only measurement is a plentiful relay claims 2 slots and the third

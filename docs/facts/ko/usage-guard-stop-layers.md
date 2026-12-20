@@ -9,8 +9,13 @@ summary: "0.13.2 소스의 통신 호환 검사·현재 Windows의 초기화와 
 tags: [guard, history, usage]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/usage_monitor.rs#sha256:714519b3f182dfcbc01bde1a567b6ff79c5833153886ab41a93929dd1af5cc97"
-  - "repo:crates/hive-cli/src/usage_monitor/state.rs#sha256:c79fd1735fa5b9bdc2b7e08e00a02b2f4e10ffae153b9573eac964747c3cfabb"
+  - "repo:crates/hive-cli/src/usage_monitor.rs#fn:controller_loop#sha256:1de5c8d03e02b4c7d1e8cd3682d17f3b9b2510345945005d4715616726877f70"
+  - "repo:crates/hive-cli/src/usage_monitor.rs#fn:dispatch_halt#sha256:dabdf531bf0a6f6737342f141268a2f09f5be78b352604540cbc2f788c7c30a6"
+  - "repo:crates/hive-cli/src/usage_monitor.rs#fn:monitor_status#sha256:5223ebe318ad905df6b41db3a50de3d8f362c4c7d3522a8e52fbf1a5c20bc837"
+  - "repo:crates/hive-cli/src/usage_monitor.rs#fn:record_control#sha256:a4f68172c8470839b14123a9251c65f355a24050903872d2634d704a28c564e9"
+  - "repo:crates/hive-cli/src/usage_monitor/state.rs#fn:halt#sha256:60babd367e12722c91f2907e0fbf3ab5e196cc18e510eecdf232de55529557c2"
+  - "repo:crates/hive-cli/src/usage_monitor/state.rs#fn:observe_confirmed#sha256:1b9b7db89892eb76132dbe870678e9d1cb9abba4e0cfc665dbb6d7e53788e136"
+  - "repo:crates/hive-cli/src/usage_monitor/state.rs#fn:record_session_stop#sha256:152762f4ad35ee1cb602d3f68fc7a5ee39d784839010d8e85949e3ee16616edb"
   - "repo:crates/hive-cli/src/usage_monitor/threshold.rs#sha256:d05c881b16ebda4e05d6748019f788c02f4edaa9747de28aeabb91787dc50ec8"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:7105037fe778192405a5476d87e26926bf0a4a4464640a42f862c43e5fb84dd6"
   - "repo:docs/archive/facts/usage-guard-before-0.13.2.md#sha256:2932a83938b49c193b67e38ba1400c25d3890070dba480674284dc9e2dee07fa"

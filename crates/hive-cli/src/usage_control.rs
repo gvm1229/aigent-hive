@@ -3,12 +3,13 @@ mod auto_mode;
 mod automatic;
 #[cfg(test)]
 pub(crate) use auto_mode::tests::{capture as write_test_capture, SESSION as TEST_SESSION};
+pub(crate) use auto_mode::{wait_reset_guidance, LoopUsagePolicy, ModeView};
 pub(crate) use automatic::{
     authorize_automatic_dispatch, automatic_check_host, refusal_parts, spend_hook_permit,
     usage_view, AutomaticAuthorization, AutomaticKind, AutomaticRequest, UsageView,
 };
 #[cfg(test)]
-pub(crate) use relay::relay_answer_for_test;
+pub(crate) use relay::{relay_answer_for_test, relay_model_answer_for_test};
 #[cfg(test)]
 pub(crate) use tests::installed_config as test_installed_config;
 mod capture_failure;
@@ -3044,6 +3045,7 @@ fn read_claude_capture_snapshot(
         windows,
         recovery: None,
         model_windows: Vec::new(),
+        model_windows_read: false,
     })
 }
 
@@ -3646,6 +3648,36 @@ pub(crate) fn read_installed_config(
             AdapterError::Safety("installed .hive/config/harness.toml is required".to_owned())
         })?;
     parse_installed_config(bytes)
+}
+
+/// The policy an autonomous loop applies for `host` (OV170-167); `None` when the folder has no
+/// usage policy or the user switched the check off.
+pub(crate) fn loop_usage_policy(
+    target: &PinnedTarget,
+    user_root: Option<&Path>,
+    host: &str,
+) -> Result<Option<LoopUsagePolicy>, AdapterError> {
+    let config = read_effective_config(target, user_root, Some(host))?;
+    if !config.target_class.is_configured()
+        || config.preflight_disabled()
+        || config.enforcement_disabled()
+    {
+        return Ok(None);
+    }
+    let view = config.mode_view.clone();
+    let hard_cap_project = (!view.is_auto())
+        .then(|| {
+            config.project_threshold.filter(|project| {
+                config
+                    .global_threshold
+                    .is_some_and(|global| *project > global)
+            })
+        })
+        .flatten();
+    Ok(Some(LoopUsagePolicy {
+        auto: view.is_auto().then_some(view),
+        hard_cap_project,
+    }))
 }
 
 /// Resolve one policy for a configured Hive project or the Hive source workspace. Other folders
@@ -7560,6 +7592,7 @@ mod tool_guard_capture_tests {
             windows: vec![window.clone()],
             recovery: None,
             model_windows: Vec::new(),
+            model_windows_read: false,
         };
         let mut data = serde_json::Map::new();
         super::insert_model_windows(&mut data, None);

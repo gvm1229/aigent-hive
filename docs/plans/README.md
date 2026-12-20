@@ -10,6 +10,7 @@
 | 완료·대체 기록 | [`../archive/README.md`](../archive/README.md) | 아니요 |
 | 외부 참고 | [`references.md`](references.md) | 아니요 |
 | CI 기반 작업(0.17.0 기준 밖) | [`ci-fast-prepush-check.md`](ci-fast-prepush-check.md) | 아니요 |
+| 단위 시험 호스트 격리(0.17.0 기준 밖) | [`unit-test-host-isolation.md`](unit-test-host-isolation.md) | 아니요 |
 
 기본 확인 순서: `PLAN.md` → `../state/CURRENT.md` → 현재 작업의 active fragment.
 

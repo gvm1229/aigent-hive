@@ -411,7 +411,17 @@ impl CommandRunner for SystemCommandRunner {
     }
 }
 
+/// Host programs that in-process unit tests never look up on `PATH`: every test sees the same
+/// "no host installed" machine, whatever this computer has installed, and never touches a real
+/// host's state. Tests that need one pass an explicit fixture path instead.
+#[cfg(test)]
+const UNIT_TEST_ISOLATED_PROGRAMS: [&str; 3] = ["codex", "claude", "agy"];
+
 fn qualify_program(program: &str) -> Result<QualifiedExecutable, SensorError> {
+    #[cfg(test)]
+    if UNIT_TEST_ISOLATED_PROGRAMS.contains(&program) {
+        return Err(SensorError::Unavailable);
+    }
     let path = Path::new(program);
     let resolved = if path.components().count() > 1 {
         resolve_executable(path)
@@ -607,6 +617,11 @@ pub(crate) struct NormalizedSnapshot {
     /// only: they never enter `windows`, the guard decision or the evidence digest.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) model_windows: Vec<ModelWindow>,
+    /// Whether this reading could report per-model limits at all (OV170-168): a Codex reply or
+    /// a desktop relay can, the terminal status line cannot. Without it every model's own
+    /// limit is unknown; with it a model without its own limit has none.
+    #[serde(skip)]
+    pub(crate) model_windows_read: bool,
 }
 
 /// One per-model limit (Codex `rateLimitsByLimitId` bucket other than `codex`, OV170-178).
@@ -1469,6 +1484,7 @@ fn normalize_output_for_account(
         windows,
         recovery: None,
         model_windows: Vec::new(),
+        model_windows_read: false,
     })
 }
 
@@ -1864,6 +1880,31 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn unit_tests_never_find_an_installed_host_program() {
+        let runner = super::SystemCommandRunner;
+        for program in ["codex", "claude", "agy"] {
+            assert!(
+                matches!(runner.qualify(program), Err(SensorError::Unavailable)),
+                "{program} must stay unavailable in unit tests"
+            );
+        }
+        // An explicit fixture path is still resolved, even when it is named like a host.
+        let root = tempfile::tempdir().expect("fixture folder");
+        let fixture = root
+            .path()
+            .join(if cfg!(windows) { "codex.exe" } else { "codex" });
+        fs::write(&fixture, b"fixture").expect("fixture program");
+        make_executable(&fixture);
+        let qualified = runner
+            .qualify(fixture.to_str().expect("fixture path should be UTF-8"))
+            .expect("explicit fixture path");
+        assert_eq!(
+            fs::canonicalize(&qualified.path).expect("qualified path"),
+            fs::canonicalize(&fixture).expect("fixture path")
+        );
+    }
+
     fn success(stdout: impl Into<Vec<u8>>) -> CommandOutput {
         CommandOutput {
             stderr: Vec::new(),
@@ -1892,6 +1933,7 @@ mod tests {
             }],
             recovery: None,
             model_windows: Vec::new(),
+            model_windows_read: false,
         }
     }
 
