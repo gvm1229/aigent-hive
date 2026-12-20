@@ -11,16 +11,20 @@ mod decision;
 mod decision_tests;
 #[cfg(test)]
 mod parallel_tests;
+#[cfg(test)]
+mod usage_wait_tests;
 
 use crate::run::{parse_options, read_explicit_file, required, FileSnapshot, PinnedTarget};
 use hive_core::autonomous_loop::{
-    cancel_proof, morning_report, recover, usage_blocked_hosts, usage_resume,
-    usage_resume_not_before, DecisionPoint, LoopBudget, LoopEvent, LoopGoal, LoopInput, LoopMode,
-    LoopRun, LoopStatus, ReceiptKey, Scorecard, StopReason, UsagePause, UsageReading, UsageResume,
+    cancel_proof, floor_hits, morning_report, recover, usage_blocked_hosts_by,
+    usage_resume_not_before_by, usage_resume_with, AutoGate, DecisionPoint, FloorKind, LoopBudget,
+    LoopEvent, LoopFloor, LoopGoal, LoopInput, LoopMode, LoopRun, LoopStatus, PauseReason,
+    ReceiptKey, ResetWait, Scorecard, StopReason, UsagePause, UsageReading, UsageResume,
     CANCEL_RECEIPT, LOOP_SCHEMA_VERSION, WORKER_RECEIPT,
 };
 use hive_core::roster::Roster;
 use hive_core::sha256_digest;
+use hive_core::usage_guard::auto::{AutoDecision, AutoState, AutoWindow, FloorSource};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -35,6 +39,9 @@ const RECEIPT_LEASE_SECONDS: u64 = 15 * 60;
 const MAX_RECEIPT_FILES: usize = 256;
 /// A usage measurement older than this is not used for the floor.
 const USAGE_FRESH_SECONDS: u64 = 15 * 60;
+/// An `auto` answer for automatic work rests only on a reading this fresh (the short
+/// pre-check age), never on the 15-minute one (design "감지기").
+const AUTO_FRESH_SECONDS: u64 = 120;
 
 pub(crate) const USAGE: &str = "\
 Autonomous loop records: work runs until it is done, not only at night. Hive prepares
@@ -104,12 +111,25 @@ A provider with autonomous_loop = \"deny\" in roster.toml [providers.<name>] get
 work.
 
 Usage-floor pause: a loop stopped at the usage floor resumes only after the blocked limits
-reset. status shows usage_resume: the target time is the latest reset among the limits at
-or under the floor; after it, every fresh reading must be above the floor plus 5 and the
-weekly limit must be read. Readings come only from Hive's usage monitor (Aither). resume
-without --decision resumes a ready pause and sends one Discord loop notice. A loop a person
-stopped, one that met a budget or stop condition, and one past budget.deadline_unix_seconds
-never resume. Paused time does not count toward max_wall_seconds.
+reset. Three floors apply and the strictest one wins: the loop budget's usage_floor_percent
+(every limit), the auto weekly floor (long limits) and a project threshold (in auto it
+raises the weekly floor; in hard-cap it raises the stop threshold on every limit). The
+pause names the floor it met (usage_pause.binding_floor). status shows usage_resume: the
+target time is the latest reset among the limits at or under their floor; after it, every
+fresh reading must be at or above min(floor + 5, 100) and the weekly limit must be read.
+Readings come only from Hive's usage monitor (Aither). resume without --decision resumes a
+ready pause and sends one Discord loop notice. A loop a person stopped, one that met a
+budget or stop condition, and one past budget.deadline_unix_seconds never resume. Paused
+time does not count toward max_wall_seconds.
+
+Reset wait (auto mode): when a continued event finds auto answering wait-reset, no
+iteration starts and the loop pauses with usage_pause.reason auto-wait-reset until the
+5-hour limit's reset time. It resumes only when that time has passed, a fresh reading
+confirms the reset (the official recovery signal first, otherwise a new reset time) and auto
+no longer answers wait-reset or a block; otherwise status reports why, a wrong reset time
+included. The loop does not wait when its deadline comes first (the continuation is refused
+and nothing changes). Waiting makes no model call: keep the official /loop or scheduled task
+waking, or resume by hand.
 ";
 
 #[derive(Deserialize)]
@@ -383,7 +403,7 @@ fn guidance(run: &LoopRun, roster: &Roster) -> Value {
         "codex": if codex { "A host-owned handler runs `codex exec` with the plan envelope and records the receipt with `hive loop record`." } else { "Codex is denied autonomous-loop work by roster.toml; no envelope is prepared for it." },
         "autonomous_loop": {"claude": if claude { "allow" } else { "deny" }, "codex": if codex { "allow" } else { "deny" }},
         "usage_resume": {
-            "claude": "After a usage-floor pause, keep the official /loop or scheduled task waking; when status shows usage_resume.state = ready, run `hive loop resume --loop <id> --target .` and continue.",
+            "claude": "After a usage-floor or auto-wait-reset pause, keep the official /loop or scheduled task waking; when status shows usage_resume.state = ready, run `hive loop resume --loop <id> --target .` and continue.",
             "codex": "Codex CLI has no verified built-in schedule, so Hive only notifies: usage recovered, resume manually.",
         },
         "schedule_limits": {
@@ -522,7 +542,8 @@ fn status(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, Stri
             "budget":{"elapsed_seconds":elapsed,"max_wall_seconds":input.budget.max_wall_seconds,
                 "exceeded":exceeded},
             "decisions":decision::records(target, &run, &input),
-            "usage_resume":usage_resume(&run, &input, &usage_readings(options), now),
+            "usage_resume":usage_resume_view(target, options, &run, &input, now),
+            "usage_floors":status_floors(target, options, &run, &input),
             "continuation":guidance(&run, &roster),"report":report}}),
     )
 }
@@ -538,39 +559,9 @@ fn record(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, Stri
     let stopped = if raw.get("event").and_then(Value::as_str) == Some("judge") {
         let judge: JudgeEvent =
             serde_json::from_value(raw).map_err(|error| format!("invalid judge event: {error}"))?;
-        // OV170-042: the floor uses Hive's own measurement too; the lower value wins, and a
-        // report without a value still meets the floor.
-        let measured = measured_remaining(options);
-        remaining = match (judge.remaining_percent, measured) {
-            (Some(reported), Some(measured)) => Some(reported.min(measured)),
-            (reported, measured) => reported.or(measured),
-        };
-        usage = json!({"reported": judge.remaining_percent, "measured": measured,
-            "used": remaining});
-        let stopped = run.judge(&input, now(), remaining, judge.irreversible_next.as_deref())?;
-        if matches!(stopped, Some(StopReason::UsageFloor { .. })) {
-            let floor = input.budget.usage_floor_percent;
-            let readings = usage_readings(options);
-            let mut blocked = usage_blocked_hosts(&readings, floor);
-            // The host's own report set the floor. When Hive's readings do not show that limit
-            // at the floor, they cannot tell when it resets, so only a person resumes the loop
-            // (OV170-111 review): a healthy reading of another limit is not a reset.
-            if judge.remaining_percent.is_some_and(|reported| {
-                reported <= floor && measured.is_none_or(|measured| reported < measured)
-            }) {
-                let unseen = judge
-                    .host
-                    .as_ref()
-                    .is_none_or(|host| !blocked.contains(host));
-                if unseen {
-                    blocked.push(hive_core::autonomous_loop::UNMEASURED_HOST.to_owned());
-                }
-            }
-            if let Some(pause) = run.usage_pause.as_mut() {
-                pause.resume_not_before = usage_resume_not_before(&readings, floor);
-                pause.blocked_hosts = blocked;
-            }
-        }
+        let (stopped, used, view) = judge_event(target, options, &input, &mut run, &judge)?;
+        remaining = used;
+        usage = view;
         stopped
     } else {
         let mut event: LoopEvent =
@@ -607,6 +598,20 @@ fn record(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, Stri
         if let LoopEvent::Continued { now: reported, .. } = &mut event {
             *reported = now();
         }
+        // OV170-167: each iteration start reads the `auto` state; `wait-reset` pauses the loop
+        // until the 5-hour limit resets instead of starting the iteration.
+        if let LoopEvent::Continued { worker, .. } = &event {
+            if let Some(answer) = reset_wait(
+                target,
+                options,
+                &input,
+                &mut run,
+                &snapshot,
+                worker.as_str(),
+            )? {
+                return Ok(answer);
+            }
+        }
         run.apply(&input, &event)?;
         None
     };
@@ -632,6 +637,71 @@ fn record(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, Stri
         "code":"hive.loop-recorded","message":"event recorded",
         "data":{"loop":run,"stopped":stopped,"usage":usage,"discord":discord,"report":report}}),
     )
+}
+
+/// Judge the current iteration: the host's report, Hive's own measurement and the loop's three
+/// floors (OV170-042, OV170-111, OV170-167). Returns the stop, the remaining percent used and
+/// the usage view.
+fn judge_event(
+    target: &PinnedTarget,
+    options: &[(&str, &str)],
+    input: &LoopInput,
+    run: &mut LoopRun,
+    judge: &JudgeEvent,
+) -> Result<(Option<StopReason>, Option<u8>, Value), String> {
+    // OV170-042: the floor uses Hive's own measurement too; the lower value wins, and a
+    // report without a value still meets the floor.
+    let measured = measured_remaining(options);
+    let remaining = match (judge.remaining_percent, measured) {
+        (Some(reported), Some(measured)) => Some(reported.min(measured)),
+        (reported, measured) => reported.or(measured),
+    };
+    // OV170-167: the loop budget's floor, the auto weekly floor and a project threshold;
+    // the strictest one applies to each limit of the reporting host.
+    let host = judge.host.clone().or_else(|| {
+        run.iterations
+            .last()
+            .map(|iteration| iteration.worker.as_str().to_owned())
+    });
+    let policy = host
+        .as_deref()
+        .and_then(|host| usage_policy(target, options, host).ok().flatten());
+    let floors = loop_floors(input, policy.as_ref());
+    let readings = usage_readings(options);
+    let other_floor = other_floor_hit(&readings, &floors, host.as_deref());
+    let usage = json!({"reported": judge.remaining_percent, "measured": measured,
+        "used": remaining, "floors": floors});
+    let stopped = run.judge_with_floor(
+        input,
+        now(),
+        remaining,
+        judge.irreversible_next.as_deref(),
+        other_floor,
+    )?;
+    if matches!(stopped, Some(StopReason::UsageFloor { .. })) {
+        let floor = input.budget.usage_floor_percent;
+        let mut blocked = usage_blocked_hosts_by(&readings, &floors);
+        // The host's own report set the floor. When Hive's readings do not show that limit
+        // at the floor, they cannot tell when it resets, so only a person resumes the loop
+        // (OV170-111 review): a healthy reading of another limit is not a reset.
+        if judge.remaining_percent.is_some_and(|reported| {
+            reported <= floor && measured.is_none_or(|measured| reported < measured)
+        }) {
+            let unseen = judge
+                .host
+                .as_ref()
+                .is_none_or(|host| !blocked.contains(host));
+            if unseen {
+                blocked.push(hive_core::autonomous_loop::UNMEASURED_HOST.to_owned());
+            }
+        }
+        if let Some(pause) = run.usage_pause.as_mut() {
+            pause.resume_not_before = usage_resume_not_before_by(&readings, &floors);
+            pause.blocked_hosts = blocked;
+            pause.floors = floors;
+        }
+    }
+    Ok((stopped, remaining, usage))
 }
 
 fn stop(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, String> {
@@ -695,7 +765,8 @@ fn usage_reset_resume(target: &PinnedTarget, options: &[(&str, &str)]) -> Result
     let (input, mut run, snapshot) = load(target, loop_id)?;
     let readings = usage_readings(options);
     let now = now();
-    let view = usage_resume(&run, &input, &readings, now);
+    let gate = resume_gate(target, options, &run, &readings, now);
+    let view = usage_resume_with(&run, &input, &readings, &gate, now);
     if !matches!(view, UsageResume::Ready) {
         return Ok(
             json!({"schema_version":1,"action":"AutonomousLoop","status":"blocked","exit_code":3,
@@ -704,7 +775,7 @@ fn usage_reset_resume(target: &PinnedTarget, options: &[(&str, &str)]) -> Result
             "data":{"loop":run,"usage_resume":view,"launched_processes":0}}),
         );
     }
-    run.resume_after_usage_reset(&input, &readings, now)?;
+    run.resume_after_usage_reset_with(&input, &readings, &gate, now)?;
     write(
         target,
         &loop_path(loop_id, "run.json"),
@@ -750,11 +821,24 @@ fn pause_notice_text(loop_id: &str, pause: &UsagePause, korean: bool) -> String 
         .blocked_hosts
         .iter()
         .any(|host| host == hive_core::autonomous_loop::UNMEASURED_HOST);
-    let mut lines = vec![if korean {
-        format!("⏸️ **자율 루프 `{loop_id}` 일시 정지: 남은 사용량이 설정한 하한에 닿음**")
-    } else {
-        format!("⏸️ **Autonomous loop `{loop_id}` paused: remaining usage reached the floor**")
+    let reset_wait = pause.reason == PauseReason::AutoWaitReset;
+    let mut lines = vec![match (reset_wait, korean) {
+        (true, true) => format!(
+            "⏸️ **자율 루프 `{loop_id}` 대기: 5시간 한도가 부족해 초기화 뒤 이어감**"
+        ),
+        (true, false) => format!(
+            "⏸️ **Autonomous loop `{loop_id}` waiting: the 5-hour limit is low, so it continues after the reset**"
+        ),
+        (false, true) => {
+            format!("⏸️ **자율 루프 `{loop_id}` 일시 정지: 남은 사용량이 설정한 하한에 닿음**")
+        }
+        (false, false) => format!(
+            "⏸️ **Autonomous loop `{loop_id}` paused: remaining usage reached the floor**"
+        ),
     }];
+    if let Some(floor) = pause.binding_floor {
+        lines.push(floor_label(floor.kind, floor.percent, korean));
+    }
     if let Some(at) = pause.resume_not_before {
         lines.push(if korean {
             "사용량 초기화 예정 시각".to_owned()
@@ -810,6 +894,299 @@ fn send_notice(
     } else {
         crate::discord::NotificationOutcome::Disabled
     }
+}
+
+/// The floor's name in the reader's language (design "한도 길이와 세 가지 하한").
+fn floor_label(kind: FloorKind, percent: u8, korean: bool) -> String {
+    match (kind, korean) {
+        (FloorKind::LoopBudget, true) => format!("걸린 하한: 루프 예산 하한 {percent}%"),
+        (FloorKind::LoopBudget, false) => format!("Floor met: the loop budget's {percent}% floor"),
+        (FloorKind::WeeklyFloor, true) => format!("걸린 하한: 자동 조절 주간 하한 {percent}%"),
+        (FloorKind::WeeklyFloor, false) => {
+            format!("Floor met: the auto weekly floor of {percent}%")
+        }
+        (FloorKind::ProjectThreshold, true) => format!("걸린 하한: 프로젝트 기준 {percent}%"),
+        (FloorKind::ProjectThreshold, false) => {
+            format!("Floor met: the project threshold of {percent}%")
+        }
+    }
+}
+
+fn user_root_of(options: &[(&str, &str)]) -> Option<PathBuf> {
+    option(options, "--user-root")
+        .map(PathBuf::from)
+        .or_else(|| crate::user_install::resolve_user_root_path().ok())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests set the loop's usage policy directly instead of writing a user setup.
+    static TEST_POLICY: std::cell::RefCell<Option<Result<Option<crate::usage_control::LoopUsagePolicy>, String>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The usage policy the loop applies for `host` (OV170-167). `None`: no usage policy here.
+fn usage_policy(
+    target: &PinnedTarget,
+    options: &[(&str, &str)],
+    host: &str,
+) -> Result<Option<crate::usage_control::LoopUsagePolicy>, String> {
+    #[cfg(test)]
+    if let Some(policy) = TEST_POLICY.with(|policy| policy.borrow().clone()) {
+        return policy;
+    }
+    crate::usage_control::loop_usage_policy(target, user_root_of(options).as_deref(), host)
+        .map_err(|error| error.message().to_owned())
+}
+
+/// The floors a loop applies, the loop budget's first (design "한도 길이와 세 가지 하한").
+fn loop_floors(
+    input: &LoopInput,
+    policy: Option<&crate::usage_control::LoopUsagePolicy>,
+) -> Vec<LoopFloor> {
+    let mut floors = vec![LoopFloor::loop_budget(input.budget.usage_floor_percent)];
+    let Some(policy) = policy else {
+        return floors;
+    };
+    if let Some(view) = &policy.auto {
+        floors.push(LoopFloor {
+            kind: FloorKind::WeeklyFloor,
+            percent: view.settings.weekly_floor_percent,
+            long_only: true,
+        });
+        if view.floor.source == FloorSource::Project {
+            floors.push(LoopFloor {
+                kind: FloorKind::ProjectThreshold,
+                percent: view.floor.percent,
+                long_only: true,
+            });
+        }
+    }
+    if let Some(percent) = policy.hard_cap_project {
+        floors.push(LoopFloor {
+            kind: FloorKind::ProjectThreshold,
+            percent,
+            long_only: false,
+        });
+    }
+    floors
+}
+
+/// A weekly-floor or project-threshold hit on the reporting host's readings, with the
+/// remaining percent (rounded down). The loop budget's floor is judged by the existing path.
+fn other_floor_hit(
+    readings: &[UsageReading],
+    floors: &[LoopFloor],
+    host: Option<&str>,
+) -> Option<(LoopFloor, u8)> {
+    let host = host?;
+    let own: Vec<UsageReading> = readings
+        .iter()
+        .filter(|reading| reading.host == host)
+        .cloned()
+        .collect();
+    floor_hits(&own, floors)
+        .into_iter()
+        .filter(|(_, floor)| floor.kind != FloorKind::LoopBudget)
+        .max_by_key(|(_, floor)| floor.percent)
+        .map(|(reading, floor)| {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let remaining = reading.remaining_percent.floor().clamp(0.0, 100.0) as u8;
+            (floor, remaining)
+        })
+}
+
+/// The `auto` answer for `host` from the usage monitor's fresh readings. The monitor keeps the
+/// window name, so `session` counts as 5 hours and `weekly` as one week.
+fn auto_decision(
+    view: &crate::usage_control::ModeView,
+    host: &str,
+    readings: &[UsageReading],
+    now: u64,
+) -> Result<AutoDecision, String> {
+    let windows = readings
+        .iter()
+        .filter(|reading| {
+            reading.host == host && now.saturating_sub(reading.measured_at) <= AUTO_FRESH_SECONDS
+        })
+        .map(|reading| {
+            Ok(AutoWindow {
+                name: reading.window.clone(),
+                quota_pool: None,
+                window_minutes: match reading.window.as_str() {
+                    "session" => Some(300),
+                    "weekly" => Some(10_080),
+                    _ => None,
+                },
+                remaining_percent: reading.remaining_percent,
+                resets_at_unix_seconds: reading
+                    .resets_at
+                    .ok_or_else(|| format!("the {} limit has no reset time", reading.window))?,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    hive_core::usage_guard::auto::evaluate_auto(&windows, &[], now, &view.settings, view.floor)
+        .map_err(|unknown| format!("the auto state cannot be computed ({})", unknown.cause()))
+}
+
+/// The fresh `auto` answer a reset-wait resume needs (design: the new state must not be
+/// `wait-reset` or a block).
+fn auto_gate(
+    policy: Result<Option<crate::usage_control::LoopUsagePolicy>, String>,
+    host: &str,
+    readings: &[UsageReading],
+    now: u64,
+) -> AutoGate {
+    let view = match policy {
+        Err(reason) => return AutoGate::Unknown(reason),
+        // `hard-cap` (or the guard switched off) has no reset wait to keep.
+        Ok(None | Some(crate::usage_control::LoopUsagePolicy { auto: None, .. })) => {
+            return AutoGate::Clear
+        }
+        Ok(Some(crate::usage_control::LoopUsagePolicy {
+            auto: Some(view), ..
+        })) => view,
+    };
+    match auto_decision(&view, host, readings, now) {
+        Err(reason) => AutoGate::Unknown(reason),
+        Ok(decision) if decision.state == AutoState::WaitReset => {
+            AutoGate::Holding("auto still answers wait-reset".into())
+        }
+        Ok(decision) if decision.block.is_some() || decision.allowed_slots == 0 => {
+            AutoGate::Holding(format!(
+                "auto allows no automatic work ({})",
+                decision.reason_code
+            ))
+        }
+        Ok(_) => AutoGate::Clear,
+    }
+}
+
+/// The gate for this loop's pause; a floor pause needs none.
+fn resume_gate(
+    target: &PinnedTarget,
+    options: &[(&str, &str)],
+    run: &LoopRun,
+    readings: &[UsageReading],
+    now: u64,
+) -> AutoGate {
+    match &run.usage_pause {
+        Some(pause) if pause.reason == PauseReason::AutoWaitReset => {
+            let host = pause.blocked_hosts.first().map_or("claude", String::as_str);
+            auto_gate(usage_policy(target, options, host), host, readings, now)
+        }
+        _ => AutoGate::NotEvaluated,
+    }
+}
+
+fn usage_resume_view(
+    target: &PinnedTarget,
+    options: &[(&str, &str)],
+    run: &LoopRun,
+    input: &LoopInput,
+    now: u64,
+) -> UsageResume {
+    let readings = usage_readings(options);
+    let gate = resume_gate(target, options, run, &readings, now);
+    usage_resume_with(run, input, &readings, &gate, now)
+}
+
+/// The floors in force, by name: the paused ones, else those of the last worker's host.
+fn status_floors(
+    target: &PinnedTarget,
+    options: &[(&str, &str)],
+    run: &LoopRun,
+    input: &LoopInput,
+) -> Value {
+    let floors = run.usage_pause.as_ref().map_or_else(
+        || {
+            let policy = run.iterations.last().and_then(|iteration| {
+                usage_policy(target, options, iteration.worker.as_str())
+                    .ok()
+                    .flatten()
+            });
+            loop_floors(input, policy.as_ref())
+        },
+        |pause| pause.floors_or_budget(input),
+    );
+    json!({
+        "floors": floors,
+        "binding": run.usage_pause.as_ref().and_then(|pause| pause.binding_floor),
+    })
+}
+
+/// OV170-167: at an iteration start, `auto` answering `wait-reset` pauses the loop until the
+/// 5-hour limit resets. `None` lets the continuation proceed. Never starts a host or worker.
+fn reset_wait(
+    target: &PinnedTarget,
+    options: &[(&str, &str)],
+    input: &LoopInput,
+    run: &mut LoopRun,
+    snapshot: &FileSnapshot,
+    host: &str,
+) -> Result<Option<Value>, String> {
+    // A stopped loop refuses the continuation itself.
+    if !matches!(run.status, LoopStatus::Running) {
+        return Ok(None);
+    }
+    let Ok(Some(policy)) = usage_policy(target, options, host) else {
+        return Ok(None);
+    };
+    let Some(view) = &policy.auto else {
+        return Ok(None);
+    };
+    let now = now();
+    let readings = usage_readings(options);
+    let Ok(decision) = auto_decision(view, host, &readings, now) else {
+        return Ok(None);
+    };
+    let (AutoState::WaitReset, Some(wait)) = (decision.state, decision.wait.as_ref()) else {
+        return Ok(None);
+    };
+    let reset = ResetWait {
+        host,
+        window: &wait.window,
+        until: wait.until_unix_seconds,
+        floors: loop_floors(input, Some(&policy)),
+    };
+    if let Err(reason) = run.pause_for_reset(input, reset, now) {
+        // The deadline comes first (or the loop cannot wait): nothing changes and no iteration
+        // starts, since `wait-reset` allows no automatic slot.
+        return Ok(Some(
+            json!({"schema_version":1,"action":"AutonomousLoop","status":"blocked",
+            "exit_code":3,"code":"hive.usage-auto-wait-reset",
+            "message":format!("auto answered wait-reset, but {reason}; no iteration starts and the loop is unchanged"),
+            "data":{"loop":run,"wait":wait,"waiting":false,"launched_processes":0}}),
+        ));
+    }
+    write(
+        target,
+        &loop_path(&run.loop_id, "run.json"),
+        &json_bytes(run)?,
+        snapshot,
+    )?;
+    let pause = run.usage_pause.clone().unwrap_or_default();
+    let loop_id = run.loop_id.clone();
+    let discord = loop_notice(target, options, |korean| {
+        pause_notice_text(&loop_id, &pause, korean)
+    });
+    let report = report(target, run, input, None)?;
+    Ok(Some(
+        json!({"schema_version":1,"action":"AutonomousLoop","status":"blocked",
+        "exit_code":3,"code":"hive.loop-auto-wait-reset",
+        "message":"the 5-hour limit is low and resets soon; the loop waits for the reset with no model call and started no iteration",
+        "data":{"loop":run,"wait":wait,"waiting":true,
+            "resume":wait_guidance(host, wait.until_unix_seconds),
+            "discord":discord,"launched_processes":0,"report":report}}),
+    ))
+}
+
+/// The official resume paths for a reset wait, in both languages (plan test 22).
+fn wait_guidance(host: &str, until: u64) -> Value {
+    json!({
+        "en": crate::usage_control::wait_reset_guidance(host, until, false),
+        "ko": crate::usage_control::wait_reset_guidance(host, until, true),
+    })
 }
 
 /// Fresh readings the usage monitor (Aither) recorded; never a provider API.
@@ -1291,6 +1668,7 @@ mod review_fix_tests {
             paused_at: 10,
             resume_not_before: Some(1_765_000_000),
             blocked_hosts: vec!["codex".into()],
+            ..UsagePause::default()
         };
         for korean in [true, false] {
             let text = pause_notice_text("site", &timed, korean);
@@ -1309,6 +1687,7 @@ mod review_fix_tests {
             paused_at: 10,
             resume_not_before: None,
             blocked_hosts: vec![UNMEASURED_HOST.into()],
+            ..UsagePause::default()
         };
         let text = pause_notice_text("site", &untimed, true);
         assert!(!text.lines().any(|line| line.starts_with('#')), "{text}");
@@ -1320,6 +1699,7 @@ mod review_fix_tests {
             paused_at: 10,
             resume_not_before: None,
             blocked_hosts: vec!["codex".into()],
+            ..UsagePause::default()
         };
         let text = pause_notice_text("site", &unknown_reset, true);
         assert!(
