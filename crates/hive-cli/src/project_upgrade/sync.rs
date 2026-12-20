@@ -377,6 +377,25 @@ pub(crate) fn file_states(
         .collect()
 }
 
+/// U3 corpus: what [`recorded_overrides`] reads from the ledger, with its `schema_version`.
+#[cfg(test)]
+pub(super) fn override_ledger(
+    dir: &Dir,
+) -> Result<(std::collections::BTreeMap<String, String>, u32), UpdateError> {
+    let recorded = recorded_overrides(dir)?;
+    let bytes = read_bounded_optional(dir, Path::new(OVERRIDES_PATH), MAX_LEDGER_BYTES)?
+        .ok_or_else(|| UpdateError::Verification(format!("{OVERRIDES_PATH} is missing")))?;
+    let value: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| UpdateError::Verification(format!("{OVERRIDES_PATH} is invalid")))?;
+    let version = value["schema_version"]
+        .as_u64()
+        .and_then(|version| u32::try_from(version).ok())
+        .ok_or_else(|| {
+            UpdateError::Verification(format!("{OVERRIDES_PATH} has no schema_version"))
+        })?;
+    Ok((recorded, version))
+}
+
 /// U3 corpus: the `schema_version` of a `project.lock` this Hive reads.
 #[cfg(test)]
 pub(super) fn lock_schema_version(text: &str) -> Result<u32, String> {

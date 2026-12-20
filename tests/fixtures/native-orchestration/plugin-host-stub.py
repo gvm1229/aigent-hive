@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Stateful Codex and Claude CLI fixture for the update matrix (OV170-224).
+
+The program name picks the host (`codex`, `claude`, or `codex.py`/`claude.py` behind a Windows
+`.cmd` launcher). Like the real CLIs, each keeps the plugin version it read from Hive's
+marketplace copy when the plugin was last added, installed or updated; a refresh that never
+re-adds the plugin keeps reporting the older version. The state sits next to
+`HIVE_TEST_HOST_LOG` as `<log>.<host>.state`, the same place as the Antigravity stand-in.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+MANIFEST = {"codex": ".codex-plugin/plugin.json", "claude": ".claude-plugin/plugin.json"}
+VERSION = {"codex": "codex-cli 0.145.0", "claude": "2.1.0 (Claude Code)"}
+
+
+def read_state(path: Path) -> dict:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"marketplace": False, "plugin": False}
+
+
+def plugin_version(state: dict, host: str) -> str | None:
+    root = state.get("marketplace_root")
+    if not root:
+        return None
+    manifest = Path(root) / "plugins/aigent-hive" / MANIFEST[host]
+    try:
+        return json.loads(manifest.read_text(encoding="utf-8")).get("version")
+    except (OSError, ValueError):
+        return None
+
+
+def main() -> int:
+    host = Path(sys.argv[0]).stem
+    if host not in MANIFEST:
+        print(f"unknown host stand-in name: {host}", file=sys.stderr)
+        return 2
+    arguments = sys.argv[1:]
+    if arguments == ["--version"]:
+        print(VERSION[host])
+        return 0
+    state_path = Path(f"{os.environ['HIVE_TEST_HOST_LOG']}.{host}.state")
+    state = read_state(state_path)
+    command = " ".join(arguments)
+
+    if command.startswith("plugin marketplace add "):
+        state["marketplace"] = True
+        state["marketplace_root"] = str(Path(arguments[3]).resolve())
+    elif command.startswith("plugin marketplace remove"):
+        state["marketplace"] = False
+    elif command in {"plugin add aigent-hive@aigent-hive --json",
+                     "plugin install aigent-hive@aigent-hive --scope user",
+                     "plugin update aigent-hive@aigent-hive --scope user"}:
+        state["plugin"] = True
+        state["version"] = plugin_version(state, host)
+    elif command.startswith(("plugin remove ", "plugin uninstall ")):
+        state["plugin"] = False
+    state_path.write_text(json.dumps(state, sort_keys=True), encoding="utf-8")
+
+    marketplace = state.get("marketplace_root", "")
+    if command == "plugin marketplace list --json":
+        if host == "codex":
+            entries = [{"name": "aigent-hive", "root": marketplace}] if state["marketplace"] else []
+            print(json.dumps({"marketplaces": entries}))
+        else:
+            entries = ([{"name": "aigent-hive", "source": "directory", "path": marketplace}]
+                       if state["marketplace"] else [])
+            print(json.dumps(entries))
+    elif command == "plugin list --json":
+        if host == "codex":
+            installed = [{
+                "pluginId": "aigent-hive@aigent-hive",
+                "version": state.get("version"),
+                "enabled": True,
+                "source": {"path": str(Path(marketplace) / "plugins/aigent-hive")},
+                "marketplaceSource": {"source": marketplace},
+            }] if state["plugin"] else []
+            print(json.dumps({"installed": installed, "available": []}))
+        else:
+            entries = ([{"id": "aigent-hive@aigent-hive", "version": state.get("version"), "enabled": True,
+                         "scope": "user"}] if state["plugin"] else [])
+            print(json.dumps(entries))
+    else:
+        print("{}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

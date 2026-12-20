@@ -948,6 +948,23 @@ pub(super) fn apply(arguments: &[String]) -> Result<KnowledgeResult, WikiError> 
     ))
 }
 
+/// U3 corpus test entry: reads one pending draft the way `recheck` and `adopt` do (path from
+/// its id, bounded read, id and `schema_version` check); returns its `schema_version`.
+#[cfg(test)]
+pub(super) fn reads_draft(user_root: &Path, draft_id: &str) -> Result<u32, WikiError> {
+    checked_id(draft_id, "--draft")?;
+    let path = user_root
+        .join(DRAFT_RELATIVE)
+        .join(format!("{draft_id}.json"));
+    let draft = read_json_bounded::<Draft>(&path, "optimize draft")?;
+    if draft.schema_version != 1 || draft.id != draft_id {
+        return Err(WikiError::InvalidInput(
+            "optimize draft is malformed".to_owned(),
+        ));
+    }
+    Ok(draft.schema_version)
+}
+
 fn checked_id(value: &str, name: &str) -> Result<(), WikiError> {
     if value.len() == 24 && value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         Ok(())

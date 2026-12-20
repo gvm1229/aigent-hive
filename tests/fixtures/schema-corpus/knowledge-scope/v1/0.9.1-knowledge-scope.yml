@@ -1,0 +1,11 @@
+schema_version: 1
+include:
+  []
+exclude:
+  []
+root_promotion_categories:
+  []
+confidential_categories:
+  []
+project_identity: "phase1-parity"
+user_store_binding: ""

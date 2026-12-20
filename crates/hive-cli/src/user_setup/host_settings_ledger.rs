@@ -153,6 +153,43 @@ const OWNERS: [(&str, &str); 4] = [
     ),
 ];
 
+/// U3 corpus test entry: the `schema_version` of `owner`'s record under `user_root` (from the
+/// ledger or the owner's earlier file), read by the owner's own record reader.
+#[cfg(test)]
+pub(crate) fn reads_owner_record(user_root: &Path, owner: &str) -> Result<u32, String> {
+    let root = crate::user_install::open_user_root_for_setup(user_root)?;
+    let found = match owner {
+        "claude-browser-deny" => super::claude_browser_deny::reads_record(&root),
+        "claude-memory-off" => super::claude_memory::reads_record(&root),
+        "antigravity-statusline" => super::antigravity_statusline::reads_record(&root),
+        "claude-statusline" => super::claude_statusline::reads_record(&root),
+        other => return Err(format!("unknown host-settings owner {other}")),
+    }?;
+    found.ok_or_else(|| format!("no {owner} record"))
+}
+
+/// U3 corpus test entry: reads the ledger under `user_root` and every owner record in it with
+/// that owner's reader. Returns the ledger's `schema_version`.
+#[cfg(test)]
+pub(crate) fn reads_ledger(user_root: &Path) -> Result<u32, String> {
+    let root = crate::user_install::open_user_root_for_setup(user_root)?;
+    let (_, ledger) = read_json(&root, LEDGER_PATH)?.ok_or("the ledger is missing")?;
+    let entries = owners(Some(&ledger));
+    if entries.is_empty() {
+        return Err("the ledger has no owner records".to_owned());
+    }
+    for owner in entries.keys() {
+        if !OWNERS.iter().any(|(name, _)| name == owner) {
+            return Err(format!("unknown host-settings owner {owner}"));
+        }
+        reads_owner_record(user_root, owner)?;
+    }
+    ledger["schema_version"]
+        .as_u64()
+        .and_then(|version| u32::try_from(version).ok())
+        .ok_or_else(|| "the ledger has no schema_version".to_owned())
+}
+
 /// What `hive uninstall` reverts: each owner that still has a record, with the record's
 /// digest, so the confirmed inventory binds the exact records it will undo.
 pub(crate) fn uninstall_preview(root: &Dir) -> Result<Value, String> {

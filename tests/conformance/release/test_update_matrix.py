@@ -6,12 +6,14 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import subprocess
 import sys
 import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 import yaml
 
@@ -37,6 +39,7 @@ aggregate = load("aggregate")
 identity = load("identity")
 request = load("request")
 nightly_issue = load("nightly_issue")
+run_cell = load("run_cell")
 
 
 class VersionPlan(unittest.TestCase):
@@ -118,11 +121,13 @@ class VersionPlan(unittest.TestCase):
             jobs = matrix.jobs(scope, "public-test", versions, previous)
             return len(jobs), sum(job["runs"] for job in jobs), {job["os"] for job in jobs}
 
-        self.assertEqual(plan("pr"), (4, 11, {"linux"}))
-        self.assertEqual(plan("nightly"), (12, 12 * 14, {"linux", "windows", "macos"}))
+        # A full job: 7 clean runs, 7 stale states for each install kind, 4 Codex/Claude cells.
+        full = 7 + 2 * 7 + 4
+        self.assertEqual(plan("pr"), (4, 4 + 7 + 4, {"linux"}))
+        self.assertEqual(plan("nightly"), (12, 12 * full, {"linux", "windows", "macos"}))
         jobs, runs, _ = plan("test-release", "0.17.0-test.13")
-        self.assertEqual((jobs, runs), (15, 12 * 14 + 3 * 5))
-        self.assertEqual(plan("stable-full"), (12, 12 * 14, {"linux", "windows", "macos"}))
+        self.assertEqual((jobs, runs), (15, 12 * full + 3 * 5))
+        self.assertEqual(plan("stable-full"), (12, 12 * full, {"linux", "windows", "macos"}))
         with self.assertRaises(SystemExit):
             matrix.jobs("test-release", "public-test", versions)
 
@@ -141,8 +146,150 @@ class VersionPlan(unittest.TestCase):
         self.assertEqual(clean, {(p, i) for p in ("old-update", "agent-replay", "rescue-npx") for i in matrix.INSTALLS}
                          | {("npm-first-run", "npm")})
         self.assertEqual({r.state for r in runs if r.state != "clean"}, set(matrix.STALE_STATES))
-        self.assertTrue(all(r.path == "old-update" and r.install == "npm" for r in runs if r.state != "clean"))
+        stale_runs = [r for r in runs if r.state != "clean" and r.host == matrix.DEFAULT_HOST]
+        # OV170-224: every stale state runs for the direct install as well as for npm.
+        self.assertEqual({(r.install, r.state) for r in stale_runs},
+                         {(i, state) for i in matrix.INSTALLS for state in matrix.STALE_STATES})
+        self.assertEqual(len(stale_runs), len(matrix.INSTALLS) * len(matrix.STALE_STATES))
+        self.assertTrue(all(r.path == "old-update" for r in stale_runs))
         self.assertTrue(all(r.path == "rescue-npx" for r in matrix.full_runs("verdaccio", "0.15.2") if r.state != "clean"))
+        self.assertEqual(len({r.id for r in runs}), len(runs))
+
+    def test_codex_and_claude_run_the_representative_host_cells(self):
+        self.assertEqual(matrix.HOSTS, ("antigravity", "codex", "claude"))
+        self.assertEqual(set(matrix.PENDING_STATES), {"host-lock", "host-removed"})
+        for registry, path in (("public-test", "old-update"), ("verdaccio", "rescue-npx")):
+            extra = [r for r in matrix.full_runs(registry, "0.13.1") if r.host != matrix.DEFAULT_HOST]
+            self.assertEqual({(r.host, r.state) for r in extra},
+                             {(h, s) for h in ("codex", "claude") for s in ("clean", "host-removed")})
+            self.assertTrue(all(r.path == path and r.install == "npm" for r in extra))
+        # host-lock stays Antigravity only: Hive detects a held folder only for its stage.
+        self.assertNotIn("host-lock", matrix.HOST_PROBE_STATES)
+        source = (ROOT / "crates/hive-cli/src/user_install/pending_host.rs").read_text(encoding="utf-8")
+        self.assertIn("host != SelectedHost::Antigravity", source)
+        # Run ids stay unchanged for Antigravity and name the other host.
+        self.assertEqual(matrix.Run("old-update", "npm", "clean").id, "old-update.npm.clean")
+        self.assertEqual(matrix.Run("old-update", "npm", "host-removed", "codex").id, "old-update.npm.host-removed.codex")
+        pr = matrix.runs_for("pr", "linux", matrix.STALE_PROBE, "public-test")
+        self.assertEqual({r.id for r in pr if r.host != matrix.DEFAULT_HOST},
+                         {f"old-update.npm.{s}.{h}" for h in ("codex", "claude") for s in ("clean", "host-removed")})
+        self.assertEqual([r for r in matrix.runs_for("pr", "linux", "0.13.1", "public-test")
+                          if r.host != matrix.DEFAULT_HOST], [])
+        # A previous numbered test runs only its clean paths.
+        self.assertTrue(all(r.host == matrix.DEFAULT_HOST for r in matrix.full_runs("public-test", "0.17.0-test.13")))
+        printed = subprocess.run([sys.executable, str(HERE / "matrix.py"), "runs", "--scope", "nightly", "--registry",
+                                  "public-test", "--os", "windows", "--version", "0.16.1"],
+                                 capture_output=True, text=True, check=True)
+        listed = json.loads(printed.stdout)
+        self.assertEqual(len(listed), 25)
+        self.assertIn({"path": "old-update", "install": "npm", "state": "host-removed", "host": "claude",
+                       "id": "old-update.npm.host-removed.claude"}, listed)
+
+
+class HostAxisCell(unittest.TestCase):
+    """OV170-224: Codex/Claude stand-ins and the pending-refresh recovery check of one cell."""
+
+    def cell(self):
+        cell = object.__new__(run_cell.Cell)
+        cell.windows = os.name == "nt"
+        cell.args = SimpleNamespace(product_version="0.17.0", version="0.16.1")
+        return cell
+
+    def stand_in(self, fake: Path, host: str, log: Path, *arguments: str) -> str:
+        program = fake / (f"{host}.cmd" if os.name == "nt" else host)
+        result = subprocess.run([str(program), *arguments], capture_output=True, text=True, check=True,
+                                env={**os.environ, "HIVE_TEST_HOST_LOG": str(log)})
+        return result.stdout
+
+    def marketplace(self, user: Path, host: str, version: str) -> Path:
+        root = user / ".hive/marketplaces" / host
+        manifest = root / "plugins/aigent-hive" / {"codex": ".codex-plugin", "claude": ".claude-plugin"}[host] / "plugin.json"
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        manifest.write_text(json.dumps({"name": "aigent-hive", "version": version}), encoding="utf-8")
+        skill = root / "plugins/aigent-hive/skills/product-update/SKILL.md"
+        skill.parent.mkdir(parents=True, exist_ok=True)
+        skill.write_text("# product-update\n", encoding="utf-8")
+        return root
+
+    def test_plugin_stand_in_keeps_the_version_it_last_added(self):
+        cell = self.cell()
+        for host, add, listing in (("codex", ["plugin", "add", "aigent-hive@aigent-hive", "--json"],
+                                    lambda out: json.loads(out)["installed"][0]["version"]),
+                                   ("claude", ["plugin", "update", "aigent-hive@aigent-hive", "--scope", "user"],
+                                    lambda out: json.loads(out)[0]["version"])):
+            with self.subTest(host=host), tempfile.TemporaryDirectory() as directory:
+                work = Path(directory)
+                fake, user, log = work / "fake-bin", work / "home", work / "host.jsonl"
+                cell.install_host_stub(fake, host)
+                self.assertTrue((fake / "agy.py").is_file(), "the Antigravity stand-in stays")
+                self.assertFalse((fake / f"{'claude' if host == 'codex' else 'codex'}.py").exists())
+                root = self.marketplace(user, host, "0.16.1")
+                self.assertEqual(self.stand_in(fake, host, log, "plugin", "marketplace", "list", "--json").strip(),
+                                 '{"marketplaces": []}' if host == "codex" else "[]")
+                self.stand_in(fake, host, log, "plugin", "marketplace", "add", str(root), "--json")
+                self.stand_in(fake, host, log, *add)
+                self.assertEqual(listing(self.stand_in(fake, host, log, "plugin", "list", "--json")), "0.16.1")
+                self.marketplace(user, host, "0.17.0")
+                self.assertEqual(listing(self.stand_in(fake, host, log, "plugin", "list", "--json")), "0.16.1")
+                self.assertEqual(cell.plugin_host_problems(work, user, "0.17.0", host),
+                                 [f"{host} plugin reports 0.16.1, expected 0.17.0"])
+                self.stand_in(fake, host, log, *add)
+                self.assertEqual(cell.host_problems(work, user, "0.17.0", host), [])
+                self.assertIsNone(stale.apply_host_removed(fake, host))
+                self.assertTrue((fake / "agy.py").is_file())
+
+    def recovery(self, *, marked: bool, recovers: bool, state: str = "host-removed"):
+        cell = self.cell()
+        calls, reinstalled = [], []
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            user = work / "home"
+            self.marketplace(user, "codex", "0.17.0")
+            pending = {"schema_version": 1, "hosts": {"codex": {"reason": "executable is unavailable"}}}
+            if marked:
+                (user / ".hive/install").mkdir(parents=True)
+                (user / run_cell.PENDING_RECORD).write_text(json.dumps(pending), encoding="utf-8")
+
+            def invoke(record, command, env, cwd, **_):
+                calls.append([str(part) for part in command])
+                if recovers:
+                    (user / run_cell.PENDING_RECORD).unlink()
+                    (work / "host.jsonl.codex.state").write_text(json.dumps(
+                        {"marketplace": True, "plugin": True, "version": "0.17.0"}), encoding="utf-8")
+                return 0, "", ""
+
+            cell.invoke = invoke
+            cell.install_host_stub = lambda fake, host: reinstalled.append(host)
+            run = matrix.Run("old-update", "npm", state, "codex")
+            record = {"events": []}
+            problems = cell.recovery_problems(run, {"user": user, "host": "codex"}, work, record, {}, ["hive"],
+                                              structure.pending_refresh_hosts(user))
+        return problems, calls, reinstalled, record
+
+    def test_a_removed_host_is_pending_then_refreshed_by_the_next_command(self):
+        problems, calls, reinstalled, record = self.recovery(marked=True, recovers=True)
+        self.assertEqual(problems, [])
+        self.assertEqual(reinstalled, ["codex"])
+        self.assertEqual(calls[0][:4], ["hive", "knowledge", "subjects", "list"])
+        self.assertEqual((record["pending_after_update"], record["pending_after_recovery"]), (["codex"], []))
+        first_run = (ROOT / "crates/hive-cli/src/upgrade/first_run.rs").read_text(encoding="utf-8")
+        self.assertIn('classify(&args("knowledge retrieve --query x")), Kind::Run', first_run)
+        self.assertIn("retry_pending_hosts(&root)", first_run)
+        interaction = (ROOT / "tests/conformance/contracts/test_update_interaction.py").read_text(encoding="utf-8")
+        self.assertIn('self.hive("knowledge", "subjects", "list"', interaction)
+
+    def test_a_locked_host_is_retried_without_reinstalling(self):
+        problems, _, reinstalled, _ = self.recovery(marked=True, recovers=True, state="host-lock")
+        self.assertEqual((problems, reinstalled), ([], []))
+
+    def test_missing_record_or_failed_retry_fails_the_cell(self):
+        problems, calls, _, _ = self.recovery(marked=False, recovers=False)
+        self.assertEqual(calls, [])
+        self.assertEqual(problems, [("no pending host refresh record for codex after the update "
+                                     "(.hive/install/pending-host-refresh.json)")])
+        problems, _, _, _ = self.recovery(marked=True, recovers=False)
+        self.assertEqual(problems, ["pending host refresh for codex remains after the host is usable again",
+                                    "after recovery: codex stand-in has no Hive marketplace and plugin after the update"])
 
 
 class StaleStateHelpers(unittest.TestCase):
@@ -199,6 +346,10 @@ class StaleStateHelpers(unittest.TestCase):
             self.assertIsNone(stale.apply_host_removed(fake))
             self.assertEqual(sorted(p.name for p in fake.iterdir()), ["other"])
             self.assertEqual(stale.apply_host_removed(fake), "host stand-in was not installed")
+            for name in ("agy", "codex", "codex.cmd", "codex.py", "claude"):
+                (fake / name).write_text("", encoding="utf-8")
+            self.assertIsNone(stale.apply_host_removed(fake, "codex"))
+            self.assertEqual(sorted(p.name for p in fake.iterdir()), ["agy", "claude", "other"])
 
     def test_dev_ledger_done_seeds_the_real_pc_state(self):
         """OV170-099: development-build ledger (no package), no project.toml/lock, done marker."""

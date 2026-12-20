@@ -1,0 +1,67 @@
+schema_version = 1
+harness_version = "0.16.1"
+source_release_version = "0.16.1"
+project_name = "phase1-parity"
+project_kind = "general"
+primary_host = "codex"
+external_capability_detection = "available"
+resolved_owner = "host-native"
+resolution_evidence_digest = "sha256:0218bcf5a147a6cbfe3f5fb2fd5bea3053db5f99c37abcaf833a27543546a4e2"
+usage_stop_remaining_percent = 20
+elevated_judge_quorum = "2/3"
+critical_judge_quorum = "3/3+human"
+
+# Optional Skills are inert until each entry is explicitly approved.
+approved_optional_skills_file = ".hive/config/approved-skills.yml"
+capability_resolution_file = ".hive/config/capability-resolution.yml"
+project_skill_policy_version = 1
+setup_mode = "expedited"
+preference_provenance = "global-inherited"
+interface_language = "en"
+wiki_enabled = true
+wiki_backend = "markdown"
+wiki_language = "both"
+persona_id = "balanced"
+usage_guard_enabled = true
+codexbar_fallback_enabled = false
+discord_guard_enabled = false
+discord_message_fields = ["remaining-usage", "project", "request", "progress", "host", "resume"]
+selected_project_skills = ["aither", "amend-directive", "apollon", "artemis", "athena", "code-polish", "demeter", "eileithyia", "hades", "hephaistos", "humanize-kor", "judge", "knowledge-capture", "knowledge-manage", "knowledge-recall", "multi-goal", "poseidon", "product-update", "project-refresh", "prompt-refine", "quick-answer", "research-best-practices", "run", "ship", "team-execution", "usage-guard", "verified-workflow"]
+role_seed_file = ".hive/config/role-seeds.yml"
+knowledge_scope_file = ".hive/config/knowledge-scope.yml"
+
+[skill_providers]
+schema_version = 1
+product_version = "0.16.1"
+provider = "aigent-hive:codex"
+
+[skill_providers.skills]
+aither = "sha256:370bb7ecbcf32680ad529c467c79238262858256d308d33d82acf012b2709e9d"
+amend-directive = "sha256:5234e475abf23dc0df74bcf1d16e6d1e2a9a2750a5563898564ea8ccde676cb2"
+apollon = "sha256:5a4a8c06e3c1cc6d9f20df842fa747b7f74209916ccece7ba1b16297dffe0616"
+artemis = "sha256:779ba6994d63cbaaf314019dd3d5651956bf9c9c2380d167a7f18b1535e038a3"
+athena = "sha256:01fc7603b3e0ef8fe95aa765c8818a864cb07cbc0ab5dbbb9b0b03f8fbcfa99c"
+code-polish = "sha256:c88fa7905607e754ca767e49a42aaf22140082063c55a9c0fb91c1547ba3d714"
+demeter = "sha256:ebb75b998dfcb380bdfdb8c16fe0c37ff7cbfdbb2a2ced7cd1c72b18c629ba1c"
+eileithyia = "sha256:5f2795e6271324f1ccb697a94102097f23f97753c6059332bbfb9728efd45b93"
+hades = "sha256:9d18246a1631a746f802a8dce3ffaab1d26bab0823e1a1f7e9616a8435068450"
+hephaistos = "sha256:4c3229326f14295500f8f7731a9416114ce8193af5c6215657b91e971fef1f50"
+humanize-kor = "sha256:387a079ab3fdade3372b33755198cad596a3b8517354984ae82220f737b48601"
+judge = "sha256:29415c5ffe95da519166a6d3a967b5f5e007cdb6ab72ca0670b95e2931576a78"
+knowledge-capture = "sha256:b07b9dcc342827df86a2c81dc65829793f3725ec97ad4e1fbede5657b353db05"
+knowledge-manage = "sha256:5f0314a3d2d3f5dbed0d114f1dff7757b8847cba50e224bdf335f84a21ed1239"
+knowledge-recall = "sha256:6431a405649fbe7df1a3320d11b38ceb7fc632a11becb871a2eacd8fe916eccf"
+multi-goal = "sha256:265417be8c5975656471b30a7a325dcff200af4ee2b7c105ba3656c3a79a09eb"
+poseidon = "sha256:c0d926144ba6a67df34ca032f1031b3818d57912a8853c886a5e520b27abaa75"
+product-update = "sha256:5ee417eccd5bdd6da1ee270a896edc6c85ecd70acad44dd63aadff76b544c94f"
+project-refresh = "sha256:30b71fec940ebb67673f96fdd5824b934123ee652a6905aad8f11f703eb8913d"
+prompt-refine = "sha256:554054a78954380e2d30f61f98674c5ba021a1a429fbe5f6518cf6960b990af0"
+quick-answer = "sha256:a33df58297585afc47a58017e71aed4482f883071519fe8a53c00a1749c6a979"
+research-best-practices = "sha256:c24b9ec9d24f6b19e334f25e0f2683e3b11ae9c68b624697df0aa10fcd9b3c55"
+run = "sha256:34b928ee4c939539381daa34dba6126371aa3a6e7bca6f586adae9e80e15dd45"
+ship = "sha256:501fce7086d3d72155ca78d416f805c22a9b619c8e88cd855138153030787734"
+team-execution = "sha256:2511b754ca367542a19a4b93063821100ef7e084b7609652b096a0180afaabd7"
+usage-guard = "sha256:31e9dd2526d4680cccf4791af9620766ea2e50a6e5e98ecb68f31f362e2b0851"
+verified-workflow = "sha256:b8e025069ab2a57f2713f38b688c3d304cbf12e2aa7ba24608b929ec931f8617"
+
+[skill_providers.local_skills]

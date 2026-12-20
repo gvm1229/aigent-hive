@@ -1,0 +1,1040 @@
+{
+  "schema_version": 2,
+  "host": "codex",
+  "plan_digest": "sha256:a60e5c50380b5c8ba0e20090c82cdcd7abcd845461b294d6af4433959ca2d8e8",
+  "host_mutations": [
+    "codex-plugin-refreshed"
+  ],
+  "index_existed": false,
+  "codex_state_before": {
+    "marketplace": {
+      "root": "{root}/.hive/marketplaces/codex"
+    },
+    "plugin": {
+      "version": "0.16.1",
+      "enabled": true,
+      "source_path": "{root}/.hive/marketplaces/codex/plugins/aigent-hive",
+      "marketplace_source": "{root}/.hive/marketplaces/codex"
+    }
+  },
+  "claude_state_before": null,
+  "antigravity_state_before": null,
+  "host_owned_state": {
+    "host": "codex",
+    "state": {
+      "marketplace": {
+        "root": "{root}/.hive/marketplaces/codex"
+      },
+      "plugin": {
+        "version": "0.16.1",
+        "enabled": true,
+        "source_path": "{root}/.hive/marketplaces/codex/plugins/aigent-hive",
+        "marketplace_source": "{root}/.hive/marketplaces/codex"
+      }
+    }
+  },
+  "pending_host_transition": null,
+  "codex_plugin_was_latent_before_marketplace_add": false,
+  "entries": [
+    {
+      "path": ".codex/AGENTS.md",
+      "existed": true,
+      "digest": "sha256:9db8c6c061f92d2b4ad46bec5453284f079db17cd2cc569b2b7ed4d88e9df51d",
+      "installed_digest": "sha256:9aa1871ffcea959b7dff56c6c94c41a9a1cf7aac982c225fa27a635476b933d1",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": 420
+    },
+    {
+      "path": ".hive/guides/discord-usage-notifications.html",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:31084e4708f5e6fd47f9148ce0333fd137b1b66a37bfaa665996b4a8f84b51e5",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/install/codex.json",
+      "existed": true,
+      "digest": "sha256:c1c35cc7aeab619031fbb2a1b7368a059d04b6f2567911bfb5aed22084b46811",
+      "installed_digest": "sha256:0f9f4c9a3aef30d477786ef40abf2063ca72b415c37125a3e65cee2086276ac5",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": 420
+    },
+    {
+      "path": ".hive/knowledge/Raw/README.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:eb57ad2af4196916dd0bb9e899723fe822b618b08e920f74b8f3f1110cd2eb82",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/knowledge/Schema/schema.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:411b45789a64cef406b4fe0de87e85f8fb03649bcce62a0f647774c3ffebf396",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/knowledge/Wiki/index.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:4982a7080053b989bf26ef87076c818b89c7b9b65591ae30af1e51296b9489b6",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/knowledge/Wiki/log.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:73f63a7979e80ef74aa5181f214e22ca173b56300b1b5af5b2cd2eb716a27031",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/knowledge/suppression.yml",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:4511250f4407bf8e3d4c66deaea468602e8faf5734b4f9b5a57d93bf54ab68cc",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/.agents/plugins/marketplace.json",
+      "existed": true,
+      "digest": "sha256:5fc994474640b82960f5c015c6fdcb50a01df010441b065c991a114e96f84620",
+      "installed_digest": "sha256:5fc994474640b82960f5c015c6fdcb50a01df010441b065c991a114e96f84620",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": 420
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/.claude-plugin/plugin.json",
+      "existed": true,
+      "digest": "sha256:d1d8efbc59d727a61b81bbff3899a89aa73c843c86e1eb83800bdef172d99131",
+      "installed_digest": "sha256:d1d8efbc59d727a61b81bbff3899a89aa73c843c86e1eb83800bdef172d99131",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": 420
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/.codex-plugin/plugin.json",
+      "existed": true,
+      "digest": "sha256:d0752364d32f8f454b4e08db793165b39db1f2e82dc3a50785a6afa2791c914e",
+      "installed_digest": "sha256:d0752364d32f8f454b4e08db793165b39db1f2e82dc3a50785a6afa2791c914e",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": 420
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/assets/hive-logo-plugin.png",
+      "existed": true,
+      "digest": "sha256:d132e2c654cf3eb5077a57ea178f1714666ce240820b102308929dac1f5d3c93",
+      "installed_digest": "sha256:d132e2c654cf3eb5077a57ea178f1714666ce240820b102308929dac1f5d3c93",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": 420
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/bin/hive-claude-usage-capture",
+      "existed": true,
+      "digest": "sha256:d347a2eff52a7908b16d048e50f69abc0696699ad7b02b0d4a1bedb425a5c93b",
+      "installed_digest": "sha256:d347a2eff52a7908b16d048e50f69abc0696699ad7b02b0d4a1bedb425a5c93b",
+      "installed_executable": true,
+      "installed_unix_mode": 493,
+      "executable": true,
+      "unix_mode": 493
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/aither/SKILL.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:9d3ab36dfb86853cb3589a8591bcfdc393ed2eb29a179e0f386a2309f0b86e87",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/aither/agents/openai.yaml",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:c81510f698a263c101afcab08fe0f4e66ec607d6bc81918612b7bfc275ea2adc",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/amend-directive/SKILL.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:8e9ad50eb58c10d535c7773e58d95a40b07e84da47a223fbd9655e15969ac15c",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/amend-directive/agents/openai.yaml",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:701cd39d732e3989ceb82cb39737f0ce947441737e9eb32de5e569a6e1f25a01",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/amend-directive/references/transplant.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:ccf62ac92693760e2b7267679880edb41c55439fb7668dac36db470cfccf3b12",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/apollon/SKILL.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:9c3834217cb2a0a13e86a8342de08045aa59ceeedc6ec4eaf44b88dc38b7d859",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/apollon/agents/openai.yaml",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:6811b94e2f373dc1b7111c630cf20509372cffe5f59dfb8ef4da4a51f189497e",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/artemis/SKILL.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:61fe63605839f01b33df24ee565192929b4b2315819ff5fa4ad5d0d403e62beb",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/artemis/agents/openai.yaml",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:2ee0f3f00b04293a243f1a649a8a2c2011335a92287c88abb5a8ecb3eadd5f4e",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/athena/SKILL.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:736754bdf14368b61f01c74e3f3bd3bd9d285416e22d2ac843f07ecb316a34a0",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/athena/agents/openai.yaml",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:035776d88c7074e1bdfe4fe87a69d68e519fd60be22f6cc0b7501114c67512f1",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/code-polish/SKILL.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:834fe741e1125b76f457ba3b421e73567b3bdcee475ddaa1b16997677bea5f43",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/code-polish/agents/openai.yaml",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:78e30b1d2502d720e24ac335646cf7bb940a8785de55fef7699371d24b98f951",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/custom-subagent-create/SKILL.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:d879e384a9869eaa2873bf00ff4f53c5b4995976b38f850df6fb9a777b31e754",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/custom-subagent-create/agents/openai.yaml",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:4791b50fd5a985aa5d49fee457d40e319353b2ecad3700a46ed2833771e25682",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/demeter/SKILL.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:69db6ec2c15836bdba3d930584077f8250e96939d846de1be841d45eca17cabe",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/demeter/agents/openai.yaml",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:363b899a5bcc651585e67a276d56e167f843a230ac1ff88e3db260dd7f6484d7",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/eileithyia/SKILL.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:3a612ba82af99404402e500f2826ce6ceafa2cbd064f0464e4b657b1781384c7",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/eileithyia/agents/openai.yaml",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:36ce6a0b0ba9eecc1978ba80331c65aabc941a9bc046701f840cead4ff28ae98",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/hades/SKILL.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:8e592bd1e3899d32353cb4ec93b00bad5e3cdd096ec685bcbd7110aa7c299a19",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/hades/agents/openai.yaml",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:9beec682720e3411939d5ff4d7e653cf4303583b78d43868f9679962129383cc",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/hephaistos/SKILL.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:cf6ae542648adb151468eb877fa0d7ff8f5455d5cb972b111955a11cbd5e817d",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/hephaistos/agents/openai.yaml",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:1803a98e236eb49e0a4d0d06482677bdf00af519bd0950d8bb1d1f5ef98a2e3d",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/humanize-kor/SKILL.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:b356691df025bb30def279528450be5c5c9085adf11457efcda87834ef452f67",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/humanize-kor/agents/openai.yaml",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:bfe5828dc3419e1aa0400b480642f6c2c4abf678cc6cd92c551faabd43421f46",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/judge/SKILL.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:eff261723439586f4b8e0b5b78b6976c33f56a6bfb38f13439e56fe140ca13e9",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/judge/agents/openai.yaml",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:1084ad4ba04a69f634461107cc50c61a00fadac59e5cdfee506bf2983dad0cfc",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/judge/references/adversarial.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:6af795defaff7ef3e3f15c2589da80be64f2aaf91726b80be2a94559728b6fe6",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/judge/references/evidence.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:93f840d6983383fa9b7a3ae9cdc721c1e123c5fc66297e4068618b5fbbdb459c",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/knowledge-capture/SKILL.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:3ddc5bf3e58c774266ce2bb11654fa54c80e0a09c519347b9de54d61eedaaa11",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/knowledge-capture/agents/openai.yaml",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:62bb05cd76b87c8f5ac70d178e851d4181a998268f4a82915464bf12998856e5",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/knowledge-capture/references/ingest.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:d16785f7a7ff8aa952c854f3baf6f694fc81aa660e912d13aec1cbb04fbc62fd",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/knowledge-capture/references/scan.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:83063c0c0a97e81bd71170c1325df6a118d21e0659a806eecd6723912c1b26f0",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/knowledge-manage/SKILL.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:b1b7ad59c87dd00925c9f48b523d56fe5123a2e4ed2d4a051b7a832beeed33ef",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/knowledge-manage/agents/openai.yaml",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:45cbaef88493b86079df46925301847857148252293aa9065b92d58bc18967cc",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/knowledge-manage/references/maintenance.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:e9685d6c8e19a71f73f38936e03997db28f5c45d6ab341459efa0132b12b05e6",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/knowledge-manage/references/promote.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:5063de5b6b042a49209acbac4fda2b59adf41ab1024d93991aa9c5bf8e101390",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/knowledge-manage/references/transfer.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:67ae49affca4cbd70567fc92eb0f06f105be2ad1d728b1bfad5c783dfc82835f",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/knowledge-recall/SKILL.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:d80f5871428941be1d05b12d488857f40bb894752c0c4354cee12f15a46578f6",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/knowledge-recall/agents/openai.yaml",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:caef6444b4512161cb8d652331d1ccf4713f632a4027a5887ff0cc8d14a22f6a",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/knowledge-recall/references/confidential.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:ef351a602524a302905536f11c6af91c3d9e25ab3f260ec93f1c49b39c697d63",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/multi-goal/SKILL.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:78519d508ec6b8836c67e2e608c07398aa093bbd70fe0bf5ed69e77f824c7f94",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/multi-goal/agents/openai.yaml",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:1bdceca7235d9559b59e51ba61d89c564ce63465ad79f5f6c6fd45cec4e9a16b",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/poseidon/SKILL.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:d68986cffd108857365eae115bba9ef4ddfd2d42f93e7c9195f4290fbd4b5266",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/poseidon/agents/openai.yaml",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:db91457faf41d30b3d9ce7542cddbfb57c22449a51d7b34890765f8e4eb1be83",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/product-update/SKILL.md",
+      "existed": true,
+      "digest": "sha256:4f701367ef653b5119ae2927d20e35986c498df23aee84d0e6f5adb5b8ee97b6",
+      "installed_digest": "sha256:4f701367ef653b5119ae2927d20e35986c498df23aee84d0e6f5adb5b8ee97b6",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": 420
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/product-update/agents/openai.yaml",
+      "existed": true,
+      "digest": "sha256:1839a90e8897ef5d3f692c8cd6de6202fdcc611626e65496c4fa01b50e9515cd",
+      "installed_digest": "sha256:1839a90e8897ef5d3f692c8cd6de6202fdcc611626e65496c4fa01b50e9515cd",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": 420
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/project-refresh/SKILL.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:8c252fa5ef5c4c40647cc11127a404f0bac7c096648e8b3ca9f8af9655203067",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/project-refresh/agents/openai.yaml",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:b2563a605a8a14b629efb04dc36c7f4b4e4c556f91b5ea9c6cdb454bc92fccf8",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/project-setup/SKILL.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:01cf16fb17646efbb3fa714d6f851dcb6b19b22914547f5316136fafb145611a",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/project-setup/agents/openai.yaml",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:f1fc0206d6fd8bf7875ba3cd7d9c906f5e9167fba2983e67cc86f54ba61dfa7b",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/project-setup/references/advanced-setup.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:99cef3eec53ee514bc9fa9e5d337b7e61535653fbf8ca0f9d198afa83d5079cf",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/project-setup/references/directive-recovery.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:277f5058f42db48dc0a789fe55bb445938d071535ba620f596e5705168febe76",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/project-setup/references/structured-choices.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:057b038e8a94d06cdd62c809068235f6e11215f0d1a044f7596d6ef6cf002b8d",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/project-transition/SKILL.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:61f42b55c441f9683d1f1023d2586b3143849aa35bfe42977c76ba0d55ee167a",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/project-transition/agents/openai.yaml",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:fb87449534f5443f27fdff10c5f0ea9c517b912055596b587f174d5dcb124789",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/prompt-refine/SKILL.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:bbd9a76fed57e1276aa94266709d79f656eafebc98e58723c5f8286b979399ed",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/prompt-refine/agents/openai.yaml",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:6334c43ca29315b9ec3f67cc44816caebe544ca54c85db05ea2c84be958d8158",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/quick-answer/SKILL.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:c0c9e6a8f23861e8c316c9e38091430fda5125ea0d371ed57b14f9f1631ac1a1",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/quick-answer/agents/openai.yaml",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:a769797a382d46ed1f25c2970dd6b99b7c24ec597a700e1272f46270d6e504f9",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/research-best-practices/SKILL.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:f413df87cfea8b938414550a9045463bda277780f9200ed45eda1d2b4f0822e6",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/research-best-practices/agents/openai.yaml",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:7034f0a7b8501f3804341b023c6bceadc3195a646a9d225a89cac0b6ac238ea4",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/run/SKILL.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:b0163dc5734d08fd4e999d3e214cb9c8a846c8ce1dd6fa4c794ba9e0945366e0",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/run/agents/openai.yaml",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:02d469c83c0534c2c48b4eb06691bc8c84e5a6e38e53a8220e6fd6bf79a313ba",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/run/references/checkpoint.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:c00afa764336c4f9669eb96cf806ed6a7c2744859bcb2b724e07da7013ff2520",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/run/references/handoff.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:19b6cb9a4b09fded37f79b6a0733bf6b835a0881cd84d4e7b9d2471fc94addf2",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/run/references/policy-review.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:b3b5477d6f5c6c0bd7c9fb8fbff6343e51079699a1c0ba95c5f1738b3161f886",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/run/references/resume.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:ebbb6dd48c1c45dc759ac0407cce5e33cb2f3fd93c2a2aff40cc8abbe1983e07",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/ship/SKILL.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:4b37fb1da9359f17bdc4a066c0fdf0c03494067c01567f8eacf9a7ce0f6ece47",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/ship/agents/openai.yaml",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:9022fbc4f20e8c71277d8f981a5a11a757fa9193dfe20fbf611570265b7f456f",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/team-execution/SKILL.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:64be6b47a882ec8aa43b3bcc5357923a65f98edf7dcc58cf2ed68c6babcc776e",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/team-execution/agents/openai.yaml",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:875e8699cb1a4c54eeb3680a833c23db070babc83f4fc103cef798a2f279201e",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/team-execution/references/mediation.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:33d17aef7a262599ddb7dc0c88c10028dff3449b33b35a71acc461918047bb71",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/usage-guard/SKILL.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:26852e1a4681177d0451f22085229d54a1df872b29fa53376b35bc564a07800d",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/usage-guard/agents/openai.yaml",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:02bc45a8c4b76b46d5895a54f7a983cf28edc1912838e8210fd2d59f185d1729",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/usage-guard/references/control.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:41d5e94d3a19590d65d4bd66cda74777509aa70a5debc128923f3806c7867edc",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/usage-guard/references/sensors.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:3dea9ec758313c7a05104b435b8be7566fb18b0bb1c2352c91afb82ef57700b4",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/user-setup/SKILL.md",
+      "existed": true,
+      "digest": "sha256:005f05fa4631834f57fd4e8524e51a839d030e88ad1cf193c831a176fce03848",
+      "installed_digest": "sha256:005f05fa4631834f57fd4e8524e51a839d030e88ad1cf193c831a176fce03848",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": 420
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/user-setup/agents/openai.yaml",
+      "existed": true,
+      "digest": "sha256:0337b83eb2823cc27dd9b7dcc69c1504ef75b495d81e37f6cd708f37f302e924",
+      "installed_digest": "sha256:0337b83eb2823cc27dd9b7dcc69c1504ef75b495d81e37f6cd708f37f302e924",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": 420
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/user-setup/references/language.md",
+      "existed": true,
+      "digest": "sha256:f5dece675305dd35399d4ee2ca644ba58bba415e6c2b024de76cd785179cf4d6",
+      "installed_digest": "sha256:f5dece675305dd35399d4ee2ca644ba58bba415e6c2b024de76cd785179cf4d6",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": 420
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/user-setup/references/questions.md",
+      "existed": true,
+      "digest": "sha256:09104cd7a318ba20034589cc37d3199d7cc1c3655e5c40b0bce06ca35dc583f1",
+      "installed_digest": "sha256:09104cd7a318ba20034589cc37d3199d7cc1c3655e5c40b0bce06ca35dc583f1",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": 420
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/user-setup/references/reconfiguration.md",
+      "existed": true,
+      "digest": "sha256:288c77ad30e0463f2b7a1080c26fd1a39e3d0a9dddf68c836a1f0fbc6fa1a99a",
+      "installed_digest": "sha256:288c77ad30e0463f2b7a1080c26fd1a39e3d0a9dddf68c836a1f0fbc6fa1a99a",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": 420
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/user-setup/references/recovery.md",
+      "existed": true,
+      "digest": "sha256:9461982fb37ae7c4fe220487e410a8cb4c3b25ba85d9ba3d351b307af234f180",
+      "installed_digest": "sha256:9461982fb37ae7c4fe220487e410a8cb4c3b25ba85d9ba3d351b307af234f180",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": 420
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/user-setup/references/workflow.md",
+      "existed": true,
+      "digest": "sha256:5629bd7f90f2d4dd5896fc7ff9aa8243fec88a6bdfc54f09c15630c0f1a4b74b",
+      "installed_digest": "sha256:5629bd7f90f2d4dd5896fc7ff9aa8243fec88a6bdfc54f09c15630c0f1a4b74b",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": 420
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/user-setup/scripts/resolve-hive.ps1",
+      "existed": true,
+      "digest": "sha256:145b36e12fb3bf9fee674ecd146960415553b9f35fc0e0a84037bf26b87efb71",
+      "installed_digest": "sha256:145b36e12fb3bf9fee674ecd146960415553b9f35fc0e0a84037bf26b87efb71",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": 420
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/verified-workflow/SKILL.md",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:f06e29b9f7738d4ef33c16bd45fea4844e9408b87ee287c611d152d2f6c76cf6",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    },
+    {
+      "path": ".hive/marketplaces/codex/plugins/aigent-hive/skills/verified-workflow/agents/openai.yaml",
+      "existed": false,
+      "digest": null,
+      "installed_digest": "sha256:17ddf13aa01468b7582d528e2ebfbec239fcd80945b515c044baed674bfa0a12",
+      "installed_executable": false,
+      "installed_unix_mode": 420,
+      "executable": false,
+      "unix_mode": null
+    }
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "owners": {
+    "antigravity-statusline": {
+      "applied_digest": "sha256:88530ad51003228e01af0dd7c62d66f6e3aa4bcf12651efaaa834524d78acbfa",
+      "connected_status_line": {
+        "command": "hive usage statusline --host antigravity",
+        "stack_with_default": true,
+        "type": "command"
+      },
+      "original_digest": "sha256:27dafb2742d0da69a49cc8d206fc9cc429feff09cc3738addcf590d9c4358f97",
+      "previous_status_line": null,
+      "schema_version": 2,
+      "splice": {
+        "prefix": 19,
+        "removed": "",
+        "suffix": 3
+      }
+    },
+    "claude-browser-deny": {
+      "added": [
+        "mcp__Claude_Browser__*",
+        "mcp__claude-in-chrome__tabs_create_mcp"
+      ],
+      "applied_digest": "sha256:b61b03efde5496e97ef07ff40b8b3f66178bc50dc14bbe7ffe7978d15cfd9a04",
+      "original_digest": "sha256:199055c28d328b9bd815d9f8857cad49a689ecc6b0e356cd13727d23b64bb2b1",
+      "schema_version": 2,
+      "splice": {
+        "prefix": 148,
+        "removed": "",
+        "suffix": 3
+      }
+    },
+    "claude-memory-off": {
+      "applied_digest": "sha256:199055c28d328b9bd815d9f8857cad49a689ecc6b0e356cd13727d23b64bb2b1",
+      "original_digest": "sha256:095394df549f68127c2eac7615a5f169761d4369c1a4c2ab364d4f717a9d0379",
+      "previous_value": null,
+      "schema_version": 1,
+      "splice": {
+        "prefix": 118,
+        "removed": "",
+        "suffix": 3
+      }
+    },
+    "claude-statusline": {
+      "applied_digest": "sha256:095394df549f68127c2eac7615a5f169761d4369c1a4c2ab364d4f717a9d0379",
+      "connected_status_line": {
+        "command": "hive usage statusline --host claude",
+        "type": "command"
+      },
+      "original_digest": "sha256:b6184add26fd1910773744743c0da7ef7bab87f6a68b45a8854d26a58aff2069",
+      "previous_status_line": null,
+      "schema_version": 2,
+      "splice": {
+        "prefix": 19,
+        "removed": "",
+        "suffix": 3
+      }
+    }
+  },
+  "schema_version": 1
+}

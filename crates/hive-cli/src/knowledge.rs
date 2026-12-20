@@ -1189,12 +1189,17 @@ fn validate_graphify_receipt(
 }
 
 fn graphify_dependency_lock_digest() -> Result<String, WikiError> {
-    if GRAPHIFY_DEPENDENCY_LOCK.is_empty() {
+    graphify_lock_digest(GRAPHIFY_DEPENDENCY_LOCK)
+}
+
+/// Digest of one platform's Graphify dependency lock; empty means an unsupported platform.
+fn graphify_lock_digest(lock: &[u8]) -> Result<String, WikiError> {
+    if lock.is_empty() {
         return Err(WikiError::InvalidInput(
             "Graphify code sidecar is unsupported on this platform".to_owned(),
         ));
     }
-    let value: Value = serde_json::from_slice(GRAPHIFY_DEPENDENCY_LOCK)
+    let value: Value = serde_json::from_slice(lock)
         .map_err(|error| WikiError::Verification(format!("invalid Graphify lock: {error}")))?;
     if value["schema_version"] != 1
         || value["package"] != "graphifyy==0.9.47"
@@ -1211,7 +1216,14 @@ fn graphify_dependency_lock_digest() -> Result<String, WikiError> {
 }
 
 fn graphify_consent(scope: &str) -> Result<GraphifyConsent, WikiError> {
-    let dependency_lock_digest = graphify_dependency_lock_digest()?;
+    graphify_consent_bound(scope, graphify_dependency_lock_digest()?)
+}
+
+/// The consent for `scope` bound to one platform's dependency lock digest.
+fn graphify_consent_bound(
+    scope: &str,
+    dependency_lock_digest: String,
+) -> Result<GraphifyConsent, WikiError> {
     let command = vec![
         "extract".to_owned(),
         "--force".to_owned(),
@@ -1302,9 +1314,16 @@ fn load_graphify_consent(target: &Path, scope: &str) -> Result<GraphifyConsent, 
         "Graphify consent",
         64 * 1024,
     )?;
-    let consent: GraphifyConsent = serde_json::from_slice(&bytes)
+    verify_graphify_consent(&bytes, &graphify_consent(scope)?)
+}
+
+/// Parse stored consent bytes and require the exact binding of `expected`.
+fn verify_graphify_consent(
+    bytes: &[u8],
+    expected: &GraphifyConsent,
+) -> Result<GraphifyConsent, WikiError> {
+    let consent: GraphifyConsent = serde_json::from_slice(bytes)
         .map_err(|error| WikiError::Verification(format!("invalid Graphify consent: {error}")))?;
-    let expected = graphify_consent(scope)?;
     if consent.schema_version != 1
         || consent.scope != expected.scope
         || consent.package_version != expected.package_version
@@ -1318,6 +1337,70 @@ fn load_graphify_consent(target: &Path, scope: &str) -> Result<GraphifyConsent, 
         ));
     }
     Ok(consent)
+}
+
+/// U3 corpus test entries (`upgrade::schema_corpus`): each writes one sample where Hive keeps it
+/// under `root` and reads it with the reader Hive uses; returns its `schema_version`.
+#[cfg(test)]
+fn write_corpus_sample(root: &Path, relative: &str, text: &str) -> Result<(), String> {
+    let path = root.join(relative);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    fs::write(path, text).map_err(|error| error.to_string())
+}
+
+/// U3 corpus test entry: a project's Graphify consent, read by [`load_graphify_consent`]. The
+/// consent binds the dependency lock of the platform that wrote it, so a sample from another
+/// platform is checked against that platform's bundled lock.
+#[cfg(test)]
+pub(crate) fn reads_graphify_consent(target: &Path, text: &str) -> Result<u32, String> {
+    write_corpus_sample(target, PROJECT_GRAPHIFY_CONSENT_RELATIVE, text)?;
+    if let Ok(consent) = load_graphify_consent(target, "project") {
+        return Ok(consent.schema_version);
+    }
+    let mut last = "no bundled Graphify dependency lock".to_owned();
+    for lock in [
+        &include_bytes!("../../../harness/dependencies/graphify/0.9.47/windows-x64.json")[..],
+        &include_bytes!("../../../harness/dependencies/graphify/0.9.47/linux-musl-x64.json")[..],
+        &include_bytes!("../../../harness/dependencies/graphify/0.9.47/macos-arm64.json")[..],
+    ] {
+        match graphify_lock_digest(lock)
+            .and_then(|digest| graphify_consent_bound("project", digest))
+            .and_then(|expected| verify_graphify_consent(text.as_bytes(), &expected))
+        {
+            Ok(consent) => return Ok(consent.schema_version),
+            Err(error) => last = error.to_string(),
+        }
+    }
+    Err(last)
+}
+
+/// U3 corpus test entry: a pending optimize draft, read as `recheck` and `adopt` read it.
+#[cfg(test)]
+pub(crate) fn reads_optimize_draft(user_root: &Path, text: &str) -> Result<u32, String> {
+    let value: Value = serde_json::from_str(text).map_err(|error| error.to_string())?;
+    let draft_id = value["draft_id"].as_str().ok_or("draft without draft_id")?;
+    write_corpus_sample(
+        user_root,
+        &format!(".hive/state/knowledge-optimize/drafts/{draft_id}.json"),
+        text,
+    )?;
+    optimize_apply::reads_draft(user_root, draft_id).map_err(|error| error.to_string())
+}
+
+/// U3 corpus test entry: the optimization schedule, read as session start reads it.
+#[cfg(test)]
+pub(crate) fn reads_optimize_schedule(user_root: &Path, text: &str) -> Result<u32, String> {
+    write_corpus_sample(user_root, schedule::SCHEDULE_RELATIVE, text)?;
+    schedule::reads_schedule(user_root)
+}
+
+/// U3 corpus test entry: the derived deprecated-claim list, read as retrieval reads it.
+#[cfg(test)]
+pub(crate) fn reads_deprecated_list(user_root: &Path, text: &str) -> Result<u32, String> {
+    write_corpus_sample(user_root, retired::LIST_RELATIVE, text)?;
+    retired::reads_list(user_root)
 }
 
 fn remove_graphify_consent(target: &Path, scope: &str) -> Result<bool, WikiError> {

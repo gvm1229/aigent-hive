@@ -1330,6 +1330,27 @@ fn read_ledger(root: &Path) -> Result<OwnershipLedger, AgentCliError> {
     }
 }
 
+/// U3 corpus test entry: one stored custom agent profile, read as [`read_profiles`] reads each
+/// file ([`parse_profile_bytes`]); returns its `schema_version`.
+#[cfg(test)]
+pub(crate) fn reads_custom_agent_profile(bytes: &[u8]) -> Result<u32, String> {
+    parse_profile_bytes(bytes)
+        .map(|profile| profile.schema_version)
+        .map_err(|error| error.message().to_owned())
+}
+
+/// U3 corpus test entry: the ownership ledger under `root`, read by [`read_ledger`]; returns its
+/// `schema_version`.
+#[cfg(test)]
+pub(crate) fn reads_custom_agent_ledger(root: &Path) -> Result<u32, String> {
+    if !root.join(LEDGER_PATH).is_file() {
+        return Err(format!("{LEDGER_PATH} is missing"));
+    }
+    read_ledger(root)
+        .map(|ledger| ledger.schema_version)
+        .map_err(|error| error.message().to_owned())
+}
+
 fn read_profiles(
     root: &Path,
     expected_scope: AgentScope,

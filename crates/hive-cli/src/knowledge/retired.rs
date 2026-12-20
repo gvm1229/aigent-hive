@@ -106,6 +106,21 @@ fn read_list(user_root: &Path) -> Vec<Entry> {
         .map_or_else(Vec::new, |list| list.entries)
 }
 
+/// U3 corpus test entry: reads an existing list with [`read_list`], which drops a list it
+/// cannot read; returns 1 (the only `schema_version` it keeps) when the entries survive.
+#[cfg(test)]
+pub(super) fn reads_list(user_root: &Path) -> Result<u32, String> {
+    if !user_root.join(LIST_RELATIVE).is_file() {
+        return Err(format!("{LIST_RELATIVE} is missing"));
+    }
+    if read_list(user_root).is_empty() {
+        return Err(format!(
+            "{LIST_RELATIVE} was dropped as unreadable or empty"
+        ));
+    }
+    Ok(1)
+}
+
 fn read_claim(user_root: &Path, locator: &str) -> Option<CanonicalClaim> {
     let file = locator.split('#').next()?;
     if !file.starts_with(".hive/knowledge/Claims/") || file.contains("..") {

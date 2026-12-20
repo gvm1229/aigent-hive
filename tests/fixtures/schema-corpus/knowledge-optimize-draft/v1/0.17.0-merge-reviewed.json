@@ -1,0 +1,87 @@
+{
+  "schema_version": 1,
+  "draft_id": "b20567702fb1388eb1d70b8a",
+  "plan_digest": "sha256:13a9acae321e70c801bfd9836f365f0fa3f8ce667ea625151ead4a6855d5bb70",
+  "decisions": [
+    {
+      "action": "merge",
+      "claim_id": "claim-4233863d771e923657defedb0d5efc9aed442699de8db2d623ed356f6a1a19c7",
+      "claim_key": "font-a",
+      "keep": "claim-7fd1d179e97b121cb018109979acd48b3aeba1d6a9c64d5aa15b45949f2153c6",
+      "reason": "same font rule"
+    }
+  ],
+  "originals": [
+    {
+      "claim_id": "claim-4233863d771e923657defedb0d5efc9aed442699de8db2d623ed356f6a1a19c7",
+      "claim_key": "font-a",
+      "collection_id": "user-root",
+      "locator": ".hive/knowledge/Claims/user-root/claim-4233863d771e923657defedb0d5efc9aed442699de8db2d623ed356f6a1a19c7.md",
+      "kind": "preference",
+      "status": "user-stated",
+      "visibility": "shared",
+      "normalized_fact": "Use Pretendard for Korean text.",
+      "subject": "design/font",
+      "provenance": {
+        "source_kind": "user-statement",
+        "summary": "Bounded automatic user-statement capture",
+        "locator": "request:font-a",
+        "digest": "sha256:60655bae0c7cf48fa74f9a6c47d9b2ac420d40ebed212c0f2615ade0ff2c16a9"
+      },
+      "revision": 2,
+      "sources": [
+        "request:font-a"
+      ],
+      "supersedes": [],
+      "digest": "sha256:d93c05134ee8a5061b72f3068267ae139b9bdc645d103d2d9161521634dc179c"
+    }
+  ],
+  "proposed": [
+    {
+      "claim_id": "claim-4233863d771e923657defedb0d5efc9aed442699de8db2d623ed356f6a1a19c7",
+      "claim_key": "font-a",
+      "collection_id": "user-root",
+      "locator": ".hive/knowledge/Claims/user-root/claim-4233863d771e923657defedb0d5efc9aed442699de8db2d623ed356f6a1a19c7.md",
+      "kind": "preference",
+      "status": "user-stated",
+      "visibility": "shared",
+      "normalized_fact": "Use Pretendard for Korean text.",
+      "subject": "design/font",
+      "provenance": {
+        "source_kind": "user-statement",
+        "summary": "Bounded automatic user-statement capture",
+        "locator": "request:font-a",
+        "digest": "sha256:60655bae0c7cf48fa74f9a6c47d9b2ac420d40ebed212c0f2615ade0ff2c16a9"
+      },
+      "revision": 2,
+      "sources": [
+        "request:font-a"
+      ],
+      "supersedes": [],
+      "digest": "sha256:d93c05134ee8a5061b72f3068267ae139b9bdc645d103d2d9161521634dc179c",
+      "lifetime": {
+        "deprecated": {
+          "at": "2026-12-20T16:32:38Z",
+          "reason": "same font rule",
+          "replaced_by": "claim-7fd1d179e97b121cb018109979acd48b3aeba1d6a9c64d5aa15b45949f2153c6"
+        }
+      }
+    }
+  ],
+  "reviewed_by": "claude",
+  "findings": [
+    {
+      "kind": "exact-duplicate",
+      "grade": "review",
+      "claim_ids": [
+        "claim-7fd1d179e97b121cb018109979acd48b3aeba1d6a9c64d5aa15b45949f2153c6",
+        "claim-4233863d771e923657defedb0d5efc9aed442699de8db2d623ed356f6a1a19c7"
+      ],
+      "claim_keys": [
+        "font-b",
+        "font-a"
+      ],
+      "detail": "same text, but kind, subject or lifetime differ"
+    }
+  ]
+}

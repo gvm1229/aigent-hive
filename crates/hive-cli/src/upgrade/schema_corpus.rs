@@ -105,7 +105,197 @@ fn read(kind: &str, version: u64, text: &str, scratch: &Path) -> Result<(), Stri
             }
             versioned(found)
         }
-        other => Err(format!("no reader for {other}")),
+        other => versioned(read_later_kind(other, &text, scratch)?),
+    }
+}
+
+/// The kinds added after the first corpus, by group.
+fn read_later_kind(kind: &str, text: &str, scratch: &Path) -> Result<u64, String> {
+    if let Some(found) = read_project_config(kind, text, scratch)? {
+        return Ok(found);
+    }
+    if let Some(found) = read_user_config(kind, text, scratch)? {
+        return Ok(found);
+    }
+    read_state_record(kind, text, scratch)?.ok_or_else(|| format!("no reader for {kind}"))
+}
+
+/// Project settings files, read as the project upgrade reads them.
+fn read_project_config(kind: &str, text: &str, scratch: &Path) -> Result<Option<u64>, String> {
+    let versioned = |found: u64| Ok::<_, String>(Some(found));
+    match kind {
+        "project-harness"
+        | "project-setup-answers"
+        | "capability-resolution"
+        | "project-active-skills"
+        | "approved-skills"
+        | "approved-hooks"
+        | "skill-providers"
+        | "project-overrides" => {
+            let relative = match kind {
+                "project-harness" => ".hive/config/harness.toml",
+                "project-setup-answers" => ".hive/setup-answers.yml",
+                "capability-resolution" => ".hive/config/capability-resolution.yml",
+                "project-active-skills" => ".hive/config/active-skills.yml",
+                "approved-skills" => ".hive/config/approved-skills.yml",
+                "approved-hooks" => ".hive/config/approved-hooks.yml",
+                "skill-providers" => ".hive/config/skill-providers.json",
+                _ => ".hive/config/project-overrides.json",
+            };
+            std::fs::create_dir_all(scratch.join(".hive/config")).map_err(|e| e.to_string())?;
+            std::fs::write(scratch.join(relative), text).map_err(|e| e.to_string())?;
+            let found = match kind {
+                "project-harness" => hive_render::corpus::reads_harness(scratch),
+                "project-setup-answers" => hive_render::corpus::reads_setup_answers(scratch),
+                "capability-resolution" => {
+                    hive_render::corpus::reads_capability_resolution(scratch)
+                }
+                "project-active-skills" => hive_render::corpus::reads_active_skills(scratch),
+                "approved-skills" => hive_render::corpus::reads_approved_skills(scratch),
+                "approved-hooks" => hive_render::corpus::reads_approved_hooks(scratch),
+                "skill-providers" => hive_render::corpus::reads_skill_providers(scratch),
+                _ => crate::project_upgrade::reads_project_overrides(scratch),
+            }?;
+            versioned(u64::from(found))
+        }
+        // 0.17.0 never parses these: the project upgrade moves their bytes into project.toml.
+        "role-seeds" => versioned(u64::from(crate::project_upgrade::reads_moved_setting(
+            ".hive/config/role-seeds.yml",
+            text,
+        )?)),
+        "knowledge-scope" => versioned(u64::from(crate::project_upgrade::reads_moved_setting(
+            ".hive/config/knowledge-scope.yml",
+            text,
+        )?)),
+        _ => Ok(None),
+    }
+}
+
+/// User-root settings and knowledge files.
+fn read_user_config(kind: &str, text: &str, scratch: &Path) -> Result<Option<u64>, String> {
+    let versioned = |found: u64| Ok::<_, String>(Some(found));
+    match kind {
+        "rag-trust" => {
+            let config = scratch.join(".hive/config");
+            std::fs::create_dir_all(&config).map_err(|error| error.to_string())?;
+            std::fs::write(config.join("rag-trust.json"), text).map_err(|e| e.to_string())?;
+            let found = hive_wiki::store::RagStore::open(scratch)
+                .and_then(|store| store.reads_rag_trust())
+                .map_err(|error| error.to_string())?;
+            versioned(u64::from(found))
+        }
+        "custom-subagent-profile" => versioned(u64::from(
+            crate::custom_agent_cli::reads_custom_agent_profile(text.as_bytes())?,
+        )),
+        "custom-subagent-ownership" => {
+            let config = scratch.join(".hive/config/custom-subagents");
+            std::fs::create_dir_all(&config).map_err(|error| error.to_string())?;
+            std::fs::write(config.join("OWNERSHIP.json"), text).map_err(|e| e.to_string())?;
+            versioned(u64::from(
+                crate::custom_agent_cli::reads_custom_agent_ledger(scratch)?,
+            ))
+        }
+        "graphify-code-consent" => versioned(u64::from(crate::knowledge::reads_graphify_consent(
+            scratch, text,
+        )?)),
+        "rule-coexistence" => {
+            let config = scratch.join(".hive/config");
+            std::fs::create_dir_all(&config).map_err(|error| error.to_string())?;
+            std::fs::write(config.join("rule-coexistence.json"), text)
+                .map_err(|e| e.to_string())?;
+            hive_wiki::rule_gate::load_coexistence(scratch).map_err(|e| e.to_string())?;
+            let found: Value = serde_json::from_str(text).map_err(|error| error.to_string())?;
+            versioned(found["schema_version"].as_u64().unwrap_or(0))
+        }
+        "knowledge-graph-export" => versioned(u64::from(hive_wiki::graph::reads_graph_export(
+            scratch,
+            text.as_bytes(),
+        )?)),
+        "knowledge-optimize-draft" => versioned(u64::from(crate::knowledge::reads_optimize_draft(
+            scratch, text,
+        )?)),
+        "knowledge-optimize-schedule" => versioned(u64::from(
+            crate::knowledge::reads_optimize_schedule(scratch, text)?,
+        )),
+        "knowledge-optimize-deprecated" => versioned(u64::from(
+            crate::knowledge::reads_deprecated_list(scratch, text)?,
+        )),
+        "hades-registry" => {
+            let state = scratch.join(".hive/state");
+            std::fs::create_dir_all(&state).map_err(|error| error.to_string())?;
+            std::fs::write(state.join("hades-registry.json"), text).map_err(|e| e.to_string())?;
+            let registry = crate::cleanup::registry::load(scratch)?;
+            versioned(u64::from(registry.schema_version))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// State records, role and run documents and backup manifests.
+fn read_state_record(kind: &str, text: &str, scratch: &Path) -> Result<Option<u64>, String> {
+    let versioned = |found: u64| Ok::<_, String>(Some(found));
+    match kind {
+        "host-settings" => {
+            let state = scratch.join(".hive/state");
+            std::fs::create_dir_all(&state).map_err(|e| e.to_string())?;
+            std::fs::write(state.join("host-settings.json"), text).map_err(|e| e.to_string())?;
+            versioned(u64::from(
+                crate::user_setup::host_settings_ledger::reads_ledger(scratch)?,
+            ))
+        }
+        "host-memory" => {
+            let state = scratch.join(".hive/state");
+            std::fs::create_dir_all(&state).map_err(|e| e.to_string())?;
+            std::fs::write(state.join("host-memory.json"), text).map_err(|e| e.to_string())?;
+            versioned(u64::from(crate::user_setup::claude_memory::reads_decision(
+                scratch,
+            )?))
+        }
+        "claude-statusline-record" | "claude-browser-deny-record" => {
+            let owner = kind.trim_end_matches("-record");
+            let state = scratch.join(".hive/state");
+            std::fs::create_dir_all(&state).map_err(|e| e.to_string())?;
+            std::fs::write(state.join(format!("{owner}.json")), text).map_err(|e| e.to_string())?;
+            versioned(u64::from(
+                crate::user_setup::host_settings_ledger::reads_owner_record(scratch, owner)?,
+            ))
+        }
+        "team-role" => {
+            let frontmatter: Value =
+                serde_json::from_str(text.lines().nth(1).ok_or("role without frontmatter")?)
+                    .map_err(|e| e.to_string())?;
+            let role_id = frontmatter["role_id"]
+                .as_str()
+                .ok_or("role without role_id")?;
+            let document = hive_core::role::RoleDocument::parse(text.as_bytes(), role_id)
+                .map_err(|e| e.to_string())?;
+            document.validate_runtime().map_err(|e| e.to_string())?;
+            versioned(u64::from(document.profile().schema_version))
+        }
+        "run-handoff" => {
+            let frontmatter: Value =
+                serde_json::from_str(text.lines().nth(1).ok_or("handoff without frontmatter")?)
+                    .map_err(|e| e.to_string())?;
+            let run_id = frontmatter["run_id"]
+                .as_str()
+                .ok_or("handoff without run_id")?;
+            let roles = frontmatter["handoffs"]
+                .as_object()
+                .ok_or("handoff without entries")?;
+            for role_id in roles.keys() {
+                crate::role::handoff_entry(text.as_bytes(), role_id, run_id)
+                    .map_err(|e| e.message().to_owned())?;
+            }
+            versioned(
+                frontmatter["schema_version"]
+                    .as_u64()
+                    .ok_or("no schema_version")?,
+            )
+        }
+        "user-install-backup" => versioned(u64::from(
+            crate::user_install::reads_user_backup_manifest(text.as_bytes())?,
+        )),
+        _ => Ok(None),
     }
 }
 
@@ -134,5 +324,5 @@ fn every_old_user_data_sample_reads_in_this_hive() {
             }
         }
     }
-    assert!(read_count >= 20, "{read_count}");
+    assert!(read_count >= 60, "{read_count}");
 }
