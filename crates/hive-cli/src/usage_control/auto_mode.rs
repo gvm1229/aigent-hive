@@ -275,6 +275,38 @@ pub(crate) fn notice(decision: &AutoDecision, now: u64, korean: bool) -> Option<
     }
 }
 
+/// How a session outside an autonomous loop resumes after `wait-reset` (OV170-167, plan
+/// test 22). Only the official paths: Claude continues at the next wake-up of an open `/loop`
+/// or scheduled task, else reports the reset time and ends its turn; Codex and other hosts are
+/// only told. Never a polling wake-up, a non-interactive Claude call or screen control.
+pub(crate) fn wait_reset_guidance(host: &str, until: u64, korean: bool) -> String {
+    let at = crate::discord::utc_time(until);
+    match (host, korean) {
+        ("claude", true) => format!(
+            "5시간 한도 초기화 예정: {at}. 열린 `/loop`·예약 작업이 있으면 다음 깨어남에 이어가고, 없으면 이 시각과 \"직접 재개 필요\"를 알리고 이번 차례를 마침"
+        ),
+        ("claude", false) => format!(
+            "The 5-hour limit resets at {at}. If an official `/loop` or scheduled task is open, continue at its next wake-up; otherwise report this time and that a manual resume is needed, then end this turn"
+        ),
+        (_, true) => format!(
+            "5시간 한도 초기화 예정: {at}. 이 도구에는 확인된 예약 기능이 없어 Hive는 알리기만 함. 초기화 뒤 직접 재개"
+        ),
+        (_, false) => format!(
+            "The 5-hour limit resets at {at}. This tool has no verified schedule, so Hive only notifies; resume by hand after the reset"
+        ),
+    }
+}
+
+/// What a loop needs from the policy for one host (OV170-167).
+#[derive(Clone, Debug)]
+pub(crate) struct LoopUsagePolicy {
+    /// The `auto` view; `None` in `hard-cap` or while the mode question is pending.
+    pub(crate) auto: Option<ModeView>,
+    /// A project threshold above the global one, which raises the `hard-cap` stop threshold
+    /// on every limit.
+    pub(crate) hard_cap_project: Option<u8>,
+}
+
 /// What [`attach`] needs from the policy that produced a result.
 #[derive(Clone, Debug)]
 pub(crate) struct AutoContext {
@@ -353,6 +385,13 @@ pub(super) fn attach(
         snapshot,
     );
     if let Ok(decision) = &decision {
+        if let Some(wait) = &decision.wait {
+            data["auto_resume"] = json!(wait_reset_guidance(
+                &context.host,
+                wait.until_unix_seconds,
+                korean
+            ));
+        }
         if let Some(line) = notice(decision, now, korean) {
             data["auto_notice"] = json!(line);
             if code == "hive.usage-allowed" {
@@ -397,8 +436,11 @@ pub(crate) fn automatic_refusal(result: &ActionResult) -> Option<String> {
         .unwrap_or("hive.usage-unknown-automatic");
     Some(match code {
         "hive.usage-auto-wait-reset" => format!(
-            "{code}: the 5-hour limit is low and resets at unix {}; automatic work waits for the reset",
+            "{code}: the 5-hour limit is low and resets at {}; automatic work waits for the reset. {}",
             auto["wait"]["until_unix_seconds"]
+                .as_u64()
+                .map_or_else(|| "an unknown time".to_owned(), crate::discord::utc_time),
+            data["auto_resume"].as_str().unwrap_or("Resume after the reset")
         ),
         "hive.usage-auto-weekly-floor" => format!(
             "{code}: {} has {}% left, at or below the {}% floor; automatic work starts nothing",

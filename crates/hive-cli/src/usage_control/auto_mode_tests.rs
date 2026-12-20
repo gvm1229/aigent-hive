@@ -207,9 +207,18 @@ fn low_short_limit_near_reset_waits_for_the_reset() {
     let data = result.data.unwrap();
     assert_eq!(data["auto"]["state"], "wait-reset");
     assert_eq!(data["auto"]["allowed_slots"], 0);
+    // Plan test 22 (OV170-167): outside a loop the session is told the reset time and the
+    // official resume path, never a polling or non-interactive path.
+    let resume = data["auto_resume"].as_str().unwrap();
+    assert!(resume.contains(" UTC"), "{resume}");
+    assert!(!resume.contains("claude -p"), "{resume}");
     let refusal = automatic(&fixture).unwrap_err();
     assert!(
         refusal.starts_with("hive.usage-auto-wait-reset"),
+        "{refusal}"
+    );
+    assert!(
+        refusal.contains(" UTC") && refusal.contains(resume),
         "{refusal}"
     );
 }
