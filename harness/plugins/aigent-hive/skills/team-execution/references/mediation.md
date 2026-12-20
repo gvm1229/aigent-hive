@@ -80,7 +80,8 @@ The policy file names the message and, under `policy`, binds the role, provider,
 
 - `hive msg flow start --builder <r> --reviewer <r> [--advisor <r>] --task <id> --file <brief>`
   queues the builder step; each later step is queued only after `msg ack` records the previous
-  receipt. The reviewer uses another provider unless `--allow-same-provider` is given.
+  receipt. A reviewer on the builder's provider runs in a fresh context; another provider the
+  user selected is preferred when the reviewer resolves there. No flow stops for lack of one.
 - `hive msg flow status|advance --flow <id>` reads or moves a flow from Hive records only.
 - Creating a step is automatic work: in a Hive project with usage protection, `flow start`,
   `flow advance`, `flow requeue` and `msg ack` need `--session-id <id> --process-id <pid>` of the

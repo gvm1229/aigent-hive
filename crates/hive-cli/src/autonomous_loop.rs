@@ -9,13 +9,15 @@
 mod decision;
 #[cfg(test)]
 mod decision_tests;
+#[cfg(test)]
+mod parallel_tests;
 
 use crate::run::{parse_options, read_explicit_file, required, FileSnapshot, PinnedTarget};
 use hive_core::autonomous_loop::{
     cancel_proof, morning_report, recover, usage_blocked_hosts, usage_resume,
-    usage_resume_not_before, DecisionPoint, LoopBudget, LoopEvent, LoopGoal, LoopInput, LoopRun,
-    LoopStatus, Scorecard, StopReason, UsagePause, UsageReading, UsageResume, CANCEL_RECEIPT,
-    LOOP_SCHEMA_VERSION, WORKER_RECEIPT,
+    usage_resume_not_before, DecisionPoint, LoopBudget, LoopEvent, LoopGoal, LoopInput, LoopMode,
+    LoopRun, LoopStatus, ReceiptKey, Scorecard, StopReason, UsagePause, UsageReading, UsageResume,
+    CANCEL_RECEIPT, LOOP_SCHEMA_VERSION, WORKER_RECEIPT,
 };
 use hive_core::roster::Roster;
 use hive_core::sha256_digest;
@@ -39,10 +41,10 @@ Autonomous loop records: work runs until it is done, not only at night. Hive pre
 envelopes and guidance only; the host runs every model.
 
 USAGE:
-    hive loop start --goal <goal.md> --scorecard <scorecard.json> [--loop <id>] --target <dir> [--output json]
+    hive loop start --goal <goal.md> --scorecard <scorecard.json> [--loop <id>] [--mode single|parallel] --target <dir> [--output json]
     hive loop status --loop <id> [--receipts <dir>] --target <dir> [--output json]
     hive loop record --loop <id> --event <event.json> [--user-root <dir>] --target <dir> [--output json]
-    hive loop stop --loop <id> [--cancel-receipt <host-receipt.json>] --target <dir> [--output json]
+    hive loop stop --loop <id> [--cancel-receipt <host-receipt.json|dir>] --target <dir> [--output json]
     hive loop ask --loop <id> --decision <id> --target <dir> [--output json]
     hive loop answer --loop <id> --decision <id> --target <dir> [--output json]
     hive loop wait --loop <id> --decision <id> [--interval <seconds>] --target <dir> [--output json]
@@ -55,6 +57,21 @@ or {\"event\":\"judge\",\"remaining_percent\":N,\"host\":\"claude\",\"irreversib
 Hive reads its own clock and the measured usage (Aither) itself; a host receipt must carry the
 fingerprint that status shows for the iteration in flight.
 The loop commits only to loop/<id>; push, merge and release need a person.
+
+Critique: another provider is preferred when it is usable; otherwise a fresh same-provider
+critic (a separate session or subagent, the advisor role model, given only the results and
+check outputs) critiques. No loop stops because no other provider is available. continued
+takes \"conductor_id\", receipt and task-receipt take \"worker_id\", critiqued takes
+\"critic_id\". A critic whose id equals a worker or the conductor is refused (self-review),
+and a same-provider critique without those ids is refused as uncertain. The report shows
+cross-provider or same-provider-fresh-context per iteration.
+
+--mode parallel (default single): each iteration is one slot batch of up to 3 tasks on the
+host provider. planned-tasks names the task ids, each task returns one task-receipt (or
+task-closed with cancelled, blocked or uncertain), and a receipt carries its \"task_id\". A
+second receipt for the same (iteration, task) pair is refused. One uncertain task closes the
+iteration as incomplete, outside progress; nothing reruns automatically. stop with a folder of
+cancel receipts marks those tasks cancelled and the other running tasks uncertain.
 
 Decision requests (needs \"decision_channel\" in scorecard.json): ask posts one Discord
 message per decision with one reaction per option; answer polls only that message. Only a
@@ -185,6 +202,7 @@ fn execute(arguments: &[String]) -> Result<Value, String> {
             "--decision",
             "--interval",
             "--choice",
+            "--mode",
         ],
     )
     .map_err(|error| error.message().to_owned())?;
@@ -218,6 +236,22 @@ fn option<'a>(options: &[(&'a str, &'a str)], name: &str) -> Option<&'a str> {
         .iter()
         .find(|(key, _)| *key == name)
         .map(|(_, value)| *value)
+}
+
+/// Receipt files of one folder, sorted and bounded.
+fn receipt_files(directory: &str) -> Result<Vec<PathBuf>, String> {
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(directory)
+        .map_err(|error| error.to_string())?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "json")
+        })
+        .collect();
+    entries.sort();
+    entries.truncate(MAX_RECEIPT_FILES);
+    Ok(entries)
 }
 
 fn read_file(path: &str) -> Result<Vec<u8>, String> {
@@ -295,8 +329,32 @@ fn report(
     Ok(text)
 }
 
-/// The receipt a host returns for the iteration in flight, with the fingerprint to copy.
+/// The receipt a host returns for the iteration in flight, with the fingerprint to copy. A
+/// parallel iteration lists one receipt per running task (OV170-159).
 fn receipt_template(run: &LoopRun, kind: &str) -> Value {
+    let tasks = run.task_receipt_fingerprints(kind);
+    if !tasks.is_empty() {
+        let key = run
+            .iterations
+            .last()
+            .map_or("", |last| last.dedupe_key.as_str());
+        let host = run
+            .iterations
+            .last()
+            .map_or("", |last| last.worker.as_str());
+        return Value::Array(
+            tasks
+                .into_iter()
+                .map(|(task_id, fingerprint)| {
+                    json!({
+                        "schema_version": hive_core::host_receipt::HOST_RECEIPT_SCHEMA_VERSION,
+                        "kind": kind, "scope_id": run.loop_id, "dedupe_key": key, "host": host,
+                        "task_id": task_id, "fingerprint": fingerprint,
+                    })
+                })
+                .collect(),
+        );
+    }
     match (run.open_receipt(), run.receipt_fingerprint(kind)) {
         (Some((key, host)), Some(fingerprint)) => json!({
             "schema_version": hive_core::host_receipt::HOST_RECEIPT_SCHEMA_VERSION,
@@ -332,6 +390,9 @@ fn guidance(run: &LoopRun, roster: &Roster) -> Value {
             "claude": "Claude's /loop and session scheduled tasks run only while the interactive Claude session stays open; idle rules and expiry follow the installed Claude Code version's documentation. Hive never extends, recreates or restarts an expired or closed schedule.",
             "codex": "Codex CLI has no verified built-in schedule; Hive claims no schedule support for it. Only a host-owned handler starts a Codex worker.",
         },
+        "critique": "Prefer another provider when it is usable; otherwise use a fresh same-provider critic: a separate session or subagent that is neither a worker nor the conductor, on the advisor role model, given only the results and check outputs. Record critic_id, worker_id and conductor_id. No loop stops because no other provider is available.",
+        "mode": run.mode.as_str(),
+        "parallel": (run.mode == LoopMode::Parallel).then_some("Each iteration is one slot batch of up to 3 tasks on the host provider. Record planned-tasks, then one task-receipt or task-closed per task. When a scheduled wake-up continues this loop, read the slot records and continue from them; you do not need to call the Skill again. Reconcile uncertain tasks before the next iteration; nothing reruns automatically."),
         "next_dedupe_key": run.next_dedupe_key(),
         "branch": run.branch,
         "launched_processes": 0,
@@ -374,6 +435,10 @@ fn start(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, Strin
         || format!("loop-{}", &digest["sha256:".len().."sha256:".len() + 12]),
         str::to_owned,
     );
+    let mode = option(options, "--mode")
+        .map(LoopMode::parse)
+        .transpose()?
+        .unwrap_or_default();
     let input = LoopInput {
         schema_version: LOOP_SCHEMA_VERSION,
         goal: LoopGoal {
@@ -386,6 +451,7 @@ fn start(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, Strin
         budget: file.budget,
         decision_points: file.decision_points,
         decision_channel: file.decision_channel,
+        mode,
     };
     let run = LoopRun::start(&loop_id, &input, now())?;
     let input_path = loop_path(&loop_id, "input.json");
@@ -424,20 +490,10 @@ fn status(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, Stri
     let roster = roster(target, options)?;
     // OV170-042: a receipt counts only when its content matches the run record; a file name
     // or a file's mere presence proves nothing.
-    let mut receipts = BTreeSet::new();
+    let mut receipts: BTreeSet<ReceiptKey> = BTreeSet::new();
     let mut rejected = Vec::new();
     if let Some(directory) = option(options, "--receipts") {
-        let mut entries: Vec<PathBuf> = std::fs::read_dir(directory)
-            .map_err(|error| error.to_string())?
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .filter(|path| {
-                path.extension()
-                    .is_some_and(|extension| extension == "json")
-            })
-            .collect();
-        entries.sort();
-        for path in entries.into_iter().take(MAX_RECEIPT_FILES) {
+        for path in receipt_files(directory)? {
             let name = path
                 .file_name()
                 .map_or_default(|name| name.to_string_lossy().into_owned());
@@ -447,7 +503,7 @@ fn status(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, Stri
                     .and_then(|bytes| run.validate_receipt(WORKER_RECEIPT, &bytes));
             match checked {
                 Ok(receipt) => {
-                    receipts.insert(receipt.dedupe_key);
+                    receipts.insert((receipt.dedupe_key, receipt.task_id));
                 }
                 Err(reason) => rejected.push(json!({"file": name, "reason": reason})),
             }
@@ -523,7 +579,10 @@ fn record(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, Stri
         // checks for work already in flight, the judge and a cancel still record.
         if matches!(
             event,
-            LoopEvent::Continued { .. } | LoopEvent::Planned { .. } | LoopEvent::Critiqued { .. }
+            LoopEvent::Continued { .. }
+                | LoopEvent::Planned { .. }
+                | LoopEvent::PlannedTasks { .. }
+                | LoopEvent::Critiqued { .. }
         ) {
             if let Some(holding) = decision::holding(target, &run, &input) {
                 return Ok(decision::holding_refusal(&holding));
@@ -579,16 +638,33 @@ fn stop(target: &PinnedTarget, options: &[(&str, &str)]) -> Result<Value, String
     let loop_id = option(options, "--loop").ok_or("--loop is required")?;
     let (input, mut run, snapshot) = load(target, loop_id)?;
     // OV170-042: a cancel receipt must match the iteration in flight; any other file is refused.
+    // OV170-159: a parallel iteration takes a folder of task cancel receipts.
+    let mut cancelled_tasks = BTreeSet::new();
     let receipt = match option(options, "--cancel-receipt") {
         Some(path) => {
-            let bytes = read_file(path)?;
-            run.validate_receipt(CANCEL_RECEIPT, &bytes)
-                .map_err(|reason| format!("cancel receipt refused: {reason}"))?;
+            let files = if Path::new(path).is_dir() {
+                receipt_files(path)?
+            } else {
+                vec![PathBuf::from(path)]
+            };
+            for file in files {
+                let bytes = read_explicit_file(&file, MAX_FILE_BYTES)
+                    .map_err(|error| error.message().to_owned())?;
+                let checked = run
+                    .validate_receipt(CANCEL_RECEIPT, &bytes)
+                    .map_err(|reason| format!("cancel receipt refused: {reason}"))?;
+                cancelled_tasks.extend(checked.task_id);
+            }
             true
         }
         None => false,
     };
-    let proof = cancel_proof(&run, receipt);
+    let proof = if matches!(run.status, LoopStatus::Running) {
+        run.cancel_running_tasks(&cancelled_tasks)
+    } else {
+        None
+    }
+    .unwrap_or_else(|| cancel_proof(&run, receipt));
     if matches!(run.status, LoopStatus::Running) || run.usage_pause.is_some() {
         // A stop during a usage-floor pause keeps the paused time out of the worked time.
         if let Some(pause) = &run.usage_pause {
@@ -1091,6 +1167,7 @@ mod review_fix_tests {
             status["data"]["loop"]["input_digest"].as_str().unwrap(),
             &key,
             "codex",
+            None,
         ));
         let cancel = project.file("cancel-ok.json", &cancel);
         let stopped = project

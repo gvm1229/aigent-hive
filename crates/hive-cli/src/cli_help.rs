@@ -362,7 +362,6 @@ const ORCHESTRATION_OPTIONS: &[&str] = &[
 ];
 const MSG_OPTIONS: &[&str] = &[
     "--advisor",
-    "--allow-same-provider",
     "--archive",
     "--binding",
     "--builder",
@@ -596,7 +595,7 @@ pub(crate) const COMMANDS: &[Command] = &[
         &["hive run closure --target . --run <run-id>"]),
     command("loop", Group::Advanced, "자율 루프와 작업 그래프 관리", "Run autonomous loops and manage loop graphs",
         &["start", "status", "record", "stop", "ask", "answer", "wait", "resume", "initialize", "validate", "checkpoint", "steer", "prepare", "recover"],
-        &["--cancel-receipt", "--choice", "--decision", "--event", "--goal", "--graph", "--interval", "--loop", "--receipts", "--request", "--run", "--scorecard", "--target", "--user-root"],
+        &["--cancel-receipt", "--choice", "--decision", "--event", "--goal", "--graph", "--interval", "--loop", "--mode", "--receipts", "--request", "--run", "--scorecard", "--target", "--user-root"],
         &["hive loop start --goal goal.md --scorecard scorecard.json --target .", "hive loop status --loop <id> --target .", "hive loop answer --loop <id> --decision <id> --target ."]),
     command("orchestration", Group::Advanced, "여러 작업 배정·조율", "Assign and coordinate work",
         &["status", "plan", "dispatch", "receipt", "cancel", "recover", "authority", "migrate"],

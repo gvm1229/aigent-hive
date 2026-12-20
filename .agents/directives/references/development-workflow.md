@@ -69,8 +69,18 @@ The split into two session roles is permanent.
 - One issue per task (maintainer, 2026-12-18): every piece of work is one GitHub issue handled by
   one separate worker session, which the maintainer can see, answer and run in parallel in the
   Claude app. Reason: the maintainer follows and answers each task in its own session.
-  - Cloud work: an issue labelled `cloud-worker`, set when the issue is created. Each such issue
-    starts one cloud worker session automatically.
+  - Cloud work: an issue labelled `cloud-worker`, set when the issue is created. Three worker
+    routines (A, B and C) wake every hour at :15, :35 and :55 Seoul time; each claims the oldest
+    `cloud-worker` issue with no `claimed` label and works it in one session, or ends at once when
+    none is waiting. A new issue therefore waits up to about 20 minutes (maintainer, 2026-12-19).
+    Reason: an issue the cloud coordinator opens through the Claude GitHub App never starts the
+    `issues.opened` routine; only issues opened from the maintainer's PC did. An issue opened from
+    the PC still starts a worker at once.
+  - The cloud coordinator never does a `cloud-worker` issue's work itself and never closes and
+    reopens an issue to restart it. An issue still without `claimed` two hours after it opened is
+    listed as "unclaimed worker issues" in the coordinator's RUN END comment on the coordinator
+    log, and the local coordinator fixes the routines. When the cloud coordinator stops for good,
+    the routines to turn off are the coordinator and worker routines A, B and C.
   - PC work: an issue labelled `local-task`. When the PC is on, the local coordinator starts one
     local worker session per issue, at medium effort in its own worktree. An issue that needs only
     the maintainer's own action, such as moving a signing key to USB, starts no session.

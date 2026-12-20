@@ -866,9 +866,211 @@ fn controller(root: &PinnedTarget) -> Result<Value, AdapterError> {
     let result = controller_scoped(root, None);
     if let Err(failure) = &result {
         report["error"] = json!(failure.message());
+        report["exited_at"] = json!(now());
         let _ = write(root, STARTUP, &report);
+        // Never end silently: the scheduled task does not restart a monitor that exited
+        // with an error, so say so on Discord before the process ends (#484, OV170-230).
+        notify_monitor_down(root, alert::MonitorDown::Exited, failure.message());
     }
     result
+}
+
+/// Startup checks run right after logon, when PowerShell can take far longer than usual.
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(20);
+/// Pause before each retry of a failed startup check, in seconds; the last one repeats.
+const STARTUP_RETRY_PAUSES: [u64; 5] = [2, 5, 15, 30, 60];
+/// Failed startup attempts before one Discord notice says the monitor is not measuring yet.
+const STARTUP_ALERT_AFTER: u32 = 4;
+/// Longest wait for a monitor-down Discord delivery before the process goes on.
+const DOWN_NOTICE_WAIT: Duration = Duration::from_secs(15);
+
+fn startup_pause(failures: u32) -> Duration {
+    let index = usize::try_from(failures.saturating_sub(1))
+        .unwrap_or(usize::MAX)
+        .min(STARTUP_RETRY_PAUSES.len() - 1);
+    Duration::from_secs(STARTUP_RETRY_PAUSES[index])
+}
+
+/// Run one startup check until it succeeds. A failed Windows adapter call (a `Safety` error,
+/// such as "Windows monitor adapter timed out during inspect") is retried after a growing
+/// pause instead of ending the monitor: before #484 one slow check right after logon left the
+/// PC without a monitor until the next logon. `failed` sees each failure with its count and
+/// returns false to stop retrying (for example when the monitor was disabled meanwhile).
+/// Returns the value and the number of failures before it, or `None` when told to stop.
+fn retry_startup(
+    mut attempt: impl FnMut() -> Result<Value, AdapterError>,
+    mut failed: impl FnMut(u32, &AdapterError) -> Result<bool, AdapterError>,
+    mut pause: impl FnMut(Duration),
+) -> Result<Option<(Value, u32)>, AdapterError> {
+    let mut failures = 0_u32;
+    loop {
+        match attempt() {
+            Ok(value) => return Ok(Some((value, failures))),
+            Err(failure @ AdapterError::Safety(_)) => {
+                failures = failures.saturating_add(1);
+                if !failed(failures, &failure)? {
+                    return Ok(None);
+                }
+                pause(startup_pause(failures));
+            }
+            Err(failure) => return Err(failure),
+        }
+    }
+}
+
+/// Send one monitor-down Discord notice and wait a bounded time for it (never a window).
+fn notify_monitor_down(root: &PinnedTarget, down: alert::MonitorDown, failure: &str) {
+    let Ok(selected) = preferences::load(root) else {
+        return;
+    };
+    if !selected.notify() {
+        return;
+    }
+    let task = load::<Configuration>(root, CONFIG)
+        .ok()
+        .flatten()
+        .map_or_else(String::new, |config| config.task_name);
+    let receiver = alert::send_monitor_down(selected.alert, down, failure, now(), &task);
+    let _ = receiver.recv_timeout(DOWN_NOTICE_WAIT);
+}
+
+/// The startup check callback for the real monitor: keep the last error visible in
+/// `startup.json`, stop when the monitor was disabled, and send one Discord notice once
+/// the checks have failed for a while.
+fn startup_failure(
+    root: &PinnedTarget,
+    qualification: bool,
+    failures: u32,
+    failure: &AdapterError,
+) -> Result<bool, AdapterError> {
+    if usage_policy_disabled(root)?
+        || !load::<Configuration>(root, CONFIG)?.is_some_and(|config| config.enabled)
+    {
+        return Ok(false);
+    }
+    if qualification {
+        return Ok(true);
+    }
+    if let Some(mut report) = load::<Value>(root, STARTUP)? {
+        report["error"] = json!(failure.message());
+        report["startup_failures"] = json!(failures);
+        let _ = write(root, STARTUP, &report);
+    }
+    if failures == STARTUP_ALERT_AFTER {
+        notify_monitor_down(root, alert::MonitorDown::Retrying, failure.message());
+    }
+    Ok(true)
+}
+
+/// Clear the startup error once the checks pass, keeping how many failures came first.
+fn startup_recovered(root: &PinnedTarget, failures: u32) {
+    if failures == 0 {
+        return;
+    }
+    if let Ok(Some(mut report)) = load::<Value>(root, STARTUP) {
+        report["error"] = Value::Null;
+        report["startup_failures"] = json!(failures);
+        let _ = write(root, STARTUP, &report);
+    }
+}
+
+/// One session-start line when the monitor is enabled but not running (#484, OV170-230).
+///
+/// Read-only and fast: no PowerShell call. The heartbeat is written every second while the
+/// controller loop runs, so a heartbeat older than two minutes means no monitor is measuring.
+/// A monitor started in the last two minutes without an error is still starting and is not
+/// reported.
+pub(crate) fn stopped_monitor_line(user_root: &Path, korean: bool) -> Option<String> {
+    let root = PinnedTarget::open_usage(user_root).ok()?;
+    let config = load::<Configuration>(&root, CONFIG).ok().flatten()?;
+    if !config.enabled || usage_policy_disabled(&root).unwrap_or(true) {
+        return None;
+    }
+    let state = load::<MonitorState>(&root, STATE).ok().flatten();
+    let startup = load::<Value>(&root, STARTUP).ok().flatten();
+    monitor_down_line(
+        &config.task_name,
+        state.as_ref(),
+        startup.as_ref(),
+        now(),
+        korean,
+    )
+}
+
+const DOWN_AFTER_SECONDS: u64 = 120;
+
+fn monitor_down_line(
+    task: &str,
+    state: Option<&MonitorState>,
+    startup: Option<&Value>,
+    at: u64,
+    korean: bool,
+) -> Option<String> {
+    let heartbeat = state.map_or(0, |state| state.heartbeat);
+    if heartbeat > 0 && at.saturating_sub(heartbeat) < DOWN_AFTER_SECONDS {
+        return None;
+    }
+    let error = startup.and_then(|startup| startup["error"].as_str());
+    let started = startup.and_then(|startup| startup["started_at"].as_u64());
+    if error.is_none()
+        && started.is_some_and(|started| {
+            started > heartbeat && at.saturating_sub(started) < DOWN_AFTER_SECONDS
+        })
+    {
+        return None;
+    }
+    let since = (heartbeat > 0).then_some(heartbeat);
+    Some(alert::monitor_down_session_line(since, error, task, korean))
+}
+
+/// The two startup checks (desktop inspection, then this process's identity), each retried
+/// by `retry_startup`. `None` when the monitor was disabled while they were retried.
+fn startup_checks(
+    root: &PinnedTarget,
+    config: &Configuration,
+    qualifying: bool,
+) -> Result<Option<(Value, Value)>, AdapterError> {
+    let Some((initial, inspect_failures)) = retry_startup(
+        || {
+            let inspection = platform::call(
+                &json!({"operation":"inspect","caller_pid":std::process::id()}),
+                STARTUP_TIMEOUT,
+            )?;
+            require_desktop_inspection(&inspection)?;
+            Ok(inspection)
+        },
+        |failures, failure| startup_failure(root, qualifying, failures, failure),
+        thread::sleep,
+    )?
+    else {
+        return Ok(None);
+    };
+    if let Some(tick) = initial["uptime_ms"].as_u64() {
+        sensor::seed_uptime(tick);
+    }
+    if initial["caller_within_app"] == true {
+        return Err(error(
+            "monitor must run independently through its scheduled task",
+        ));
+    }
+    let pid = std::process::id();
+    let Some((identity, identity_failures)) = retry_startup(
+        || {
+            platform::call(
+                &json!({"operation":"session-identity","pid":pid,"executable":config.executable}),
+                STARTUP_TIMEOUT,
+            )
+        },
+        |failures, failure| startup_failure(root, qualifying, failures, failure),
+        thread::sleep,
+    )?
+    else {
+        return Ok(None);
+    };
+    if !qualifying {
+        startup_recovered(root, inspect_failures.saturating_add(identity_failures));
+    }
+    Ok(Some((initial, identity)))
 }
 
 fn controller_scoped(
@@ -889,24 +1091,10 @@ fn controller_scoped(
     {
         return Err(error("monitor executable or configuration changed"));
     }
-    let initial = platform::call(
-        &json!({"operation":"inspect","caller_pid":std::process::id()}),
-        Duration::from_secs(5),
-    )?;
-    require_desktop_inspection(&initial)?;
-    if let Some(tick) = initial["uptime_ms"].as_u64() {
-        sensor::seed_uptime(tick);
-    }
-    if initial["caller_within_app"] == true {
-        return Err(error(
-            "monitor must run independently through its scheduled task",
-        ));
-    }
+    let Some((initial, identity)) = startup_checks(root, &config, qualification.is_some())? else {
+        return Ok(json!({"stopped":true,"reason":"disabled-during-startup"}));
+    };
     let pid = std::process::id();
-    let identity = platform::call(
-        &json!({"operation":"session-identity","pid":pid,"executable":config.executable}),
-        Duration::from_secs(5),
-    )?;
     with_state(root, |state| {
         state.controller_pid = Some(pid);
         state.controller_identity = identity["digest"].as_str().map(str::to_owned);
@@ -1435,6 +1623,114 @@ fn controller_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #484: a slow first check right after logon is retried with growing pauses instead of
+    /// ending the monitor; the number of failures before success is reported.
+    #[test]
+    fn startup_check_timeout_is_retried_instead_of_ending_the_monitor() {
+        let mut calls = 0;
+        let mut seen = Vec::new();
+        let mut pauses = Vec::new();
+        let result = retry_startup(
+            || {
+                calls += 1;
+                if calls <= 6 {
+                    Err(error("Windows monitor adapter timed out during inspect"))
+                } else {
+                    Ok(json!({"available":true}))
+                }
+            },
+            |failures, failure| {
+                seen.push((failures, failure.message().to_owned()));
+                Ok(true)
+            },
+            |pause| pauses.push(pause.as_secs()),
+        )
+        .unwrap();
+        assert_eq!(result, Some((json!({"available":true}), 6)));
+        assert_eq!(pauses, [2, 5, 15, 30, 60, 60]);
+        assert_eq!(seen.len(), 6);
+        assert!(seen
+            .iter()
+            .all(|(_, message)| message.contains("timed out during inspect")));
+    }
+
+    #[test]
+    fn startup_retry_stops_when_disabled_and_never_retries_unsupported_platforms() {
+        let stopped = retry_startup(
+            || Err(error("Windows monitor adapter failed during inspect")),
+            |failures, _| Ok(failures < 3),
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(stopped, None);
+        let mut calls = 0;
+        let unsupported = retry_startup(
+            || {
+                calls += 1;
+                Err(AdapterError::Unsupported("not Windows".into()))
+            },
+            |_, _| Ok(true),
+            |_| {},
+        );
+        assert!(matches!(unsupported, Err(AdapterError::Unsupported(_))));
+        assert_eq!(calls, 1);
+    }
+
+    /// #484: a stopped monitor is named at session start; a running or just-started one is not.
+    #[test]
+    fn session_start_names_a_monitor_that_is_not_running() {
+        let task = "AigentHive-UsageMonitor-463f6decec1ce880";
+        let at = 1_797_761_000;
+        let mut state = MonitorState::new();
+        state.heartbeat = at - 5;
+        assert_eq!(monitor_down_line(task, Some(&state), None, at, true), None);
+        // The 2026-12-19 case: the last heartbeat is a day old and startup failed.
+        state.heartbeat = at - 99_710;
+        let startup = json!({"started_at":at - 3_600,"error":"Windows monitor adapter timed out during inspect"});
+        let korean = monitor_down_line(task, Some(&state), Some(&startup), at, true).unwrap();
+        assert!(korean.contains("실행 중이 아니라"), "{korean}");
+        assert!(korean.contains("timed out during inspect"), "{korean}");
+        assert!(
+            korean.contains(&format!("schtasks /Run /TN \"{task}\"")),
+            "{korean}"
+        );
+        let english = monitor_down_line(task, Some(&state), Some(&startup), at, false).unwrap();
+        assert!(english.contains("is not running since"), "{english}");
+        // Started a minute ago without an error: still starting, not reported.
+        let starting = json!({"started_at":at - 60,"error":null});
+        assert_eq!(
+            monitor_down_line(task, Some(&state), Some(&starting), at, true),
+            None
+        );
+        // Still retrying its startup checks: reported with the last error.
+        let retrying = json!({"started_at":at - 60,"error":"Windows monitor adapter timed out during inspect","startup_failures":3});
+        assert!(monitor_down_line(task, Some(&state), Some(&retrying), at, true).is_some());
+        // No state at all (never ran): reported without a since time.
+        let never = monitor_down_line(task, None, None, at, false).unwrap();
+        assert!(!never.contains(" since "), "{never}");
+    }
+
+    #[test]
+    fn monitor_down_discord_notice_names_cause_and_restart_without_a_window() {
+        for down in [alert::MonitorDown::Retrying, alert::MonitorDown::Exited] {
+            for korean in [true, false] {
+                let text = alert::monitor_down_content(
+                    down,
+                    "Windows monitor adapter timed out during inspect",
+                    1_797_761_000,
+                    "AigentHive-UsageMonitor-463f6decec1ce880",
+                    korean,
+                );
+                assert!(text.contains("timed out during inspect"), "{text}");
+                assert!(
+                    text.contains("schtasks /Run /TN \"AigentHive-UsageMonitor-463f6decec1ce880\""),
+                    "{text}"
+                );
+                assert!(text.contains("hive usage monitor status"), "{text}");
+            }
+        }
+    }
 
     /// Upgrade contract U3: a monitor started by this version ignores fields that a newer
     /// Hive writes, instead of failing before it can be re-bound.
