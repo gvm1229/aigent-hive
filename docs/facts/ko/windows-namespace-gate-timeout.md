@@ -9,7 +9,7 @@ summary: "부하가 있는 Windows CI setup에 최대 30초를 허용하는 fore
 tags: [ci, test, windows]
 aliases: ["Windows setup timeout"]
 sources:
-  - "repo:tests/conformance/contracts/test_setup_ownership_gates.py#sha256:16c355567e7b71568fee362ee9d8554185fc72a0bd3dd17e41dbfe7ba891a29c"
+  - "repo:tests/conformance/contracts/test_setup_ownership_gates.py#sha256:d1ef2036bd7fcd12c00577cc8a85cf0765802ad9c427e04a61229b25b68dce0e"
 links: [test-fault-isolation]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active
