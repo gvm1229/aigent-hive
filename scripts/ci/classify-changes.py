@@ -51,7 +51,7 @@ PLATFORM_SCRIPTS = frozenset({
     "scripts/test-artifacts.py",
     "scripts/test_artifacts.py",
     "scripts/test_artifacts_checks.py",
-    # Run by test_upgrade_contract in the Windows job (OV170-224 item 7).
+    # Run by test_upgrade_contract in the Windows and macOS jobs (OV170-224 item 7).
     "scripts/check-schema-corpus.py",
     "scripts/check-state-registry.py",
     "scripts/check-update-first.py",

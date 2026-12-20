@@ -309,6 +309,18 @@ jobs:
       # final unit test step, so that step reuses this build.
       - run: python scripts/test-artifacts.py run --purpose '플랫폼 폴더 판별·작업 폴더 단위 시험' --path target/debug --command cargo test -p hive-core -p hive-render -p hive-update -p hive-cli --locked workspace
       - run: python scripts/test-artifacts.py run --purpose '격리 OS 실제 명령 시험용 CLI 빌드' --path target/debug --command cargo build -p hive-cli --locked
+      # The upgrade contract (U1-U9) and static contracts also run on macOS (OV170-224 item 7).
+      # They reuse the CLI built above instead of a separate macOS job, which would wait for
+      # another runner and build again.
+      - if: runner.os == 'macOS'
+        name: Run upgrade and static contract conformance
+        env:
+          HIVE_BIN: ${{ github.workspace }}/target/debug/hive
+        run: >-
+          python scripts/test-artifacts.py run --purpose 'macOS 갱신 계약·정적 계약 적합성'
+          --path target/debug --command python -m unittest -v
+          tests.conformance.contracts.test_upgrade_contract
+          tests.conformance.contracts.test_static_contracts
       - name: Qualify actual setup terminals and noninteractive entrypoints
         shell: python
         run: |

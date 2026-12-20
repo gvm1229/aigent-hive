@@ -222,6 +222,27 @@ class WorkflowShape(unittest.TestCase):
         self.assertFalse(job["strategy"]["fail-fast"])
         self.assertIn("--shard ${{ matrix.shard }}/${{ matrix.total }}", str(job["steps"]))
 
+    def test_upgrade_contract_conformance_runs_on_windows_and_macos(self) -> None:
+        modules = ("tests.conformance.contracts.test_upgrade_contract",
+                   "tests.conformance.contracts.test_static_contracts")
+        windows = str(self.workflow["jobs"]["conformance-windows"]["steps"])
+        smoke = self.workflow["jobs"]["platform-smoke"]
+        self.assertIn("macos-latest", smoke["strategy"]["matrix"]["os"])
+        steps = smoke["steps"]
+        build = next(index for index, step in enumerate(steps)
+                     if "cargo build -p hive-cli" in str(step.get("run", "")))
+        macos = [(index, step) for index, step in enumerate(steps)
+                 if all(module in str(step.get("run", "")) for module in modules)]
+        self.assertEqual(len(macos), 1)
+        index, step = macos[0]
+        self.assertGreater(index, build)
+        self.assertEqual(step["if"], "runner.os == 'macOS'")
+        self.assertEqual(step["env"]["HIVE_BIN"], "${{ github.workspace }}/target/debug/hive")
+        for module in modules:
+            with self.subTest(module=module):
+                self.assertIn(module, windows)
+                self.assertIn(module.replace(".", "/") + ".py", CLASSIFY.PLATFORM_TEST_MODULES)
+
     def test_rust_caches_are_saved_only_by_branch_pushes(self) -> None:
         caches = [step for job in self.workflow["jobs"].values() for step in job.get("steps", [])
                   if str(step.get("uses", "")).startswith("Swatinem/rust-cache@")]
