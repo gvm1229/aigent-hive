@@ -498,6 +498,87 @@ pub(super) fn claim_result(state: &mut MonitorState) -> Option<Notice> {
     Some(Notice::from_incident(incident, Stage::Result, app_alive))
 }
 
+/// Whether the monitor gave up or is still retrying its startup checks (#484, OV170-230).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum MonitorDown {
+    /// Startup checks keep failing; the monitor retries and has not measured yet.
+    Retrying,
+    /// The monitor process ended with an error; nothing measures until it starts again.
+    Exited,
+}
+
+/// The Discord text for a monitor that is not measuring. `error` is Hive's own step label,
+/// never native error text.
+pub(super) fn monitor_down_content(
+    down: MonitorDown,
+    error: &str,
+    at: u64,
+    task: &str,
+    korean: bool,
+) -> String {
+    let when = crate::discord::utc_time(at);
+    let headline = match (down, korean) {
+        (MonitorDown::Retrying, true) => "사용량 감시기가 시작 검사를 계속 통과하지 못해 아직 사용량을 측정하지 못하고 있습니다. 감시기는 계속 다시 시도합니다.",
+        (MonitorDown::Retrying, false) => "The usage monitor keeps failing its startup checks and is not measuring usage yet. It keeps retrying.",
+        (MonitorDown::Exited, true) => "사용량 감시기가 오류로 멈췄습니다. 다시 시작할 때까지 사용량 하한·초기화 보호가 동작하지 않습니다.",
+        (MonitorDown::Exited, false) => "The usage monitor stopped with an error. Usage-floor and reset protection do not work until it starts again.",
+    };
+    if korean {
+        format!(
+            "⚠️ **Aigent Hive 사용량 감시기**\n{headline}\n\n📊 **원인**\n{error}\n시각: {when}\n\n🔧 **해결 방법**\n다시 시작: `schtasks /Run /TN \"{task}\"`\n상태 확인: `hive usage monitor status`"
+        )
+    } else {
+        format!(
+            "⚠️ **Aigent Hive usage monitor**\n{headline}\n\n📊 **Cause**\n{error}\nTime: {when}\n\n🔧 **Fix**\nRestart: `schtasks /Run /TN \"{task}\"`\nCheck: `hive usage monitor status`"
+        )
+    }
+}
+
+/// Deliver a monitor-down notice on a background thread (bounded transport).
+pub(super) fn send_monitor_down(
+    settings: Settings,
+    down: MonitorDown,
+    error: &str,
+    at: u64,
+    task: &str,
+) -> Receiver<NotificationOutcome> {
+    let text = monitor_down_content(down, error, at, task, settings.korean);
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let outcome = deliver(
+            &settings,
+            &text,
+            |name| std::env::var(name).ok(),
+            crate::discord::https_transport,
+        );
+        let _ = tx.send(outcome);
+    });
+    rx
+}
+
+/// One session-start line for a monitor that is enabled but not running (#484, OV170-230).
+pub(super) fn monitor_down_session_line(
+    since: Option<u64>,
+    error: Option<&str>,
+    task: &str,
+    korean: bool,
+) -> String {
+    let since = since.map(crate::discord::utc_time);
+    if korean {
+        format!(
+            "Aigent Hive 사용량 보호 · 사용량 감시기가 {}실행 중이 아니라 사용량 하한·초기화 보호가 동작하지 않음{}. 다시 시작: `schtasks /Run /TN \"{task}\"`, 상태: `hive usage monitor status`",
+            since.map_or_else(String::new, |at| format!("{at}부터 ")),
+            error.map_or_else(String::new, |error| format!("(마지막 오류: {error})")),
+        )
+    } else {
+        format!(
+            "Aigent Hive usage guard · the usage monitor is not running{}, so usage-floor and reset protection do not work{}. Restart: `schtasks /Run /TN \"{task}\"`; status: `hive usage monitor status`",
+            since.map_or_else(String::new, |at| format!(" since {at}")),
+            error.map_or_else(String::new, |error| format!(" (last error: {error})")),
+        )
+    }
+}
+
 /// The status view of the notice channel.
 pub(super) fn status(state: &MonitorState) -> serde_json::Value {
     serde_json::json!({
