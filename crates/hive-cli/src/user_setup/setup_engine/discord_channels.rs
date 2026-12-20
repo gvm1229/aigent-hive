@@ -43,6 +43,8 @@ const ENTER_ID: &str = "enter-id";
 const CONFIRM: &str = "confirm";
 /// The "When nobody answers" question (OV170-075).
 const NO_REPLY: &str = "discord-no-reply";
+/// The slot dashboard switch (OV170-169).
+const DASHBOARD: &str = "discord-dashboard";
 
 /// The category a per-category channel question routes.
 pub(super) fn category(id: &str) -> Option<DiscordCategory> {
@@ -108,6 +110,7 @@ pub(super) fn settle(
                 "decision_wait_seconds",
                 super::discord_decision_wait::ID,
             );
+            drop_answer(answers, answered, "dashboard", DASHBOARD);
         }
         LAYOUT if value == &json!("single") => {}
         _ => return,

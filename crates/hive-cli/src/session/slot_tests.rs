@@ -1427,3 +1427,70 @@ fn seventy_a_relayed_session_claims_two_slots_and_a_local_one_three() {
         ]
     );
 }
+
+/// Turn the Discord slot dashboard on in the test user's setup (OV170-169).
+fn dashboard_on(repo: &Repo) {
+    let path = repo.home.join(".hive/config/user-setup.yml");
+    let mut text = fs::read_to_string(&path).unwrap();
+    text.push_str("  discord:\n    enabled: true\n    layout: single\n    default_channel_id: \"200000000000000009\"\n    category_channels: {}\n    dashboard: \"on\"\n");
+    fs::write(path, text).unwrap();
+}
+
+#[test]
+fn thirty_one_a_failed_dashboard_edit_is_a_warning_and_the_claim_still_succeeds() {
+    if std::env::var(crate::discord::BOT_TOKEN_ENV).is_ok() {
+        return; // A real token is never used by tests.
+    }
+    let repo = repo();
+    repo.takeover(TEST_SESSION, 0, false);
+    let quiet = small(&repo, "T-quiet", &[]);
+    assert_eq!(quiet["code"], "hive.slot-claimed");
+    assert!(quiet["data"].get("discord_dashboard").is_none());
+    assert!(!repo.record().join(dashboard::STATE_FILE_NAME).exists());
+
+    dashboard_on(&repo);
+    let claimed = small(&repo, "T-dash", &[]);
+    assert_eq!(claimed["code"], "hive.slot-claimed", "{claimed}");
+    assert_eq!(claimed["data"]["discord_dashboard"]["outcome"], "failed");
+    assert!(claimed["data"]["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|warning| warning.as_str().unwrap().contains("missing-bot-token")));
+    let saved: Value =
+        serde_json::from_slice(&fs::read(repo.record().join(dashboard::STATE_FILE_NAME)).unwrap())
+            .unwrap();
+    assert_eq!(saved["consecutive_failures"], 1);
+    assert_eq!(saved["last_error"], "missing-bot-token");
+    assert_eq!(saved["generation"], 1);
+    assert!(saved["auto"]["state"].is_string(), "{saved}");
+}
+
+#[test]
+fn the_dashboard_settings_are_validated_with_the_discord_switch() {
+    let repo = repo();
+    dashboard_on(&repo);
+    let path = repo.home.join(".hive/config/user-setup.yml");
+    let text = fs::read_to_string(&path).unwrap();
+    let parsed = crate::user_setup::parse_and_validate_installed_config(text.as_bytes()).unwrap();
+    let discord = parsed.usage_guard.discord;
+    assert_eq!(
+        discord.dashboard,
+        Some(crate::user_setup::DiscordDashboardSwitch::On)
+    );
+    assert_eq!(
+        discord.channel_for(crate::discord::DiscordCategory::Orchestrator),
+        Some("200000000000000009")
+    );
+    let too_fast = format!("{text}    dashboard_min_interval_seconds: 5\n");
+    assert!(crate::user_setup::parse_and_validate_installed_config(too_fast.as_bytes()).is_err());
+    let fine = format!("{text}    dashboard_min_interval_seconds: 120\n");
+    assert!(crate::user_setup::parse_and_validate_installed_config(fine.as_bytes()).is_ok());
+    let off = text
+        .replace(
+            "    enabled: true\n    layout",
+            "    enabled: false\n    layout",
+        )
+        .replace("    default_channel_id: \"200000000000000009\"\n", "");
+    assert!(crate::user_setup::parse_and_validate_installed_config(off.as_bytes()).is_err());
+}

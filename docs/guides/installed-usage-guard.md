@@ -453,6 +453,13 @@ Codex 답의 `rateLimitsByLimitId`는 한도를 묶음별로 나눠 보내는 �
   - 독립 작업: 모든 질문에 `independent-work`
   - 시간: 점수표의 `timeout_seconds`가 있으면 그 값, 없으면 저장 값, 둘 다 없으면 30분. 저장 값이 상한이라 더 긴 점수표 값은 저장 값으로 줄임
   - 시간 초과로 멈춘 루프: 이후 Discord 반응 무시. AI 에이전트 세션에서 받은 답을 `hive loop resume --choice <선택지>`로 기록하고 재개
+- 작업자 자리 현황판([OV170-169](../plans/active/0.17.0-usage-auto.md)): orchestrator가 작업자를 나눠 쓸 때 자리 상태를 메시지 1개로 보여 줌
+  - 켜기: 설정의 "자리 현황판" 단계에서 켜기(`usage_guard.discord.dashboard: on`, 기본은 끄기). 채널은 `orchestrator` 종류 채널, 없으면 기본 채널. 둘 다 없으면 한 번만 알리고 현황판 없이 계속
+  - 내용: 저장소 이름과 지휘 세대, `auto` 상태 한 줄, 한도별 남은 양 막대와 초기화 시각, 자리마다 작업 ID·상태·모델·크기·경과 시간, 작업자 세션의 문맥 사용량(출처 표시), 하위 에이전트는 "측정 없음". 파일 내용·절대 경로·계정 이름·지시서 본문 제외
+  - 수정: 자리 명령(`claim`·`update`·`release`·`takeover`) 때만 같은 메시지를 고침. 감시 프로그램 없음. 두 수정 사이 최소 60초(`dashboard_min_interval_seconds`, 10–3600초). 간격 때문에 건너뛴 수정은 다음 자리 명령에서 보내고, 마지막 자리 반환·넘겨받기·정지는 바로 보냄. 메시지를 지우면 다음 수정 때 새로 1개 만듦
+  - 새 알림: `auto` 상태가 나빠질 때만 1개(`small-only` < `defer-large` < `wait-reset` < 측정 불명). 좋아지면 수정만. 주간 하한·소진 정지는 기존 사용량 보호 알림 1건만 보내고 현황판은 수정만
+  - 실패: 수정이 실패해도 자리 명령은 성공. 실패는 결과의 `data.warnings`와 `.hive/runtime/orchestrator/discord-dashboard.json`에 남고, 3번 연속 실패하면 orchestrator가 사용자에게 한 번 알림
+  - 언급 막기: 모든 전송과 수정에서 언급 허용 목록이 비어 있고, 작업 ID의 `@`·백틱·링크 문법은 글자 그대로 보임
 - 실제 PC 확인 절차: [OV170-053 PC 확인](../research/overhaul/OV170-053-local.md)
 
 ## 개발0.13.1 보정

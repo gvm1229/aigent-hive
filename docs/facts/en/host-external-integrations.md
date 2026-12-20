@@ -9,20 +9,20 @@ summary: "Discord notifications remain supported; the Notion canonical backend p
 tags: [discord, integration, notion]
 aliases: ["Host integration priority"]
 sources:
-  - "repo:crates/hive-cli/src/discord.rs#sha256:c784e4717999c72615a7853a6af822e21d9980adb79d5d55762fc142ace9aa57"
+  - "repo:crates/hive-cli/src/discord.rs#sha256:f9be4969693e4c7cde7bf1511f6e47696d38bba647a2ce209030a0e50bf4e342"
   - "repo:crates/hive-cli/src/usage_control.rs#fn:halt_notification#sha256:91ff55b9223b6aa88ed66cf817878c5f75c8ae3e333f86bea5f7a919f2f16180"
   - "repo:crates/hive-cli/src/usage_control.rs#fn:parse_installed_config#sha256:417b8d4fa767dd75a196a3105be3183d284ecd633203ad8292aa7d4e10dafb89"
   - "repo:crates/hive-cli/src/usage_control.rs#fn:read_run_notification_context#sha256:b248a79f6a2c57d9a38d66cef2b0a313845e4b8d4412cbf9105a8f49f1f35df8"
   - "repo:crates/hive-cli/src/usage_control.rs#fn:record_discord_notification#sha256:8b308ef210b3196abb10b63ab2f35ec5bd3727bd48a77348aa49a6cdebca416c"
   - "repo:crates/hive-cli/src/user_setup.rs#fn:migrate_legacy_discord_webhook#sha256:ecc348916704baed6792cc77303728be9e8e54d2a515c3a9a2b5f7350d3b142e"
   - "repo:crates/hive-cli/src/user_setup.rs#fn:progress_contains_secret#sha256:74e0e5610ac1bfdd2b4d3c89951cb19424fcda0bc04df5861d96d00ede386a66"
-  - "repo:crates/hive-cli/src/user_setup.rs#fn:validate_discord_channels#sha256:217798101c9f3e981faaf6e0256211c27e9a557fa966645b543375b2ff4c7349"
+  - "repo:crates/hive-cli/src/user_setup.rs#fn:validate_discord_channels#sha256:1852b18df199aba3c4085928a838b9b7b7409dcb41bef4e8abbc1f6b83880733"
   - "repo:docs/archive/plans/foundations/v0.10.0-notion-candidate.md#sha256:f863a6c59dde7c117e9b4b294cb0974e051ffca5970d830cfa75e50d9799dc4f"
   - "repo:docs/archive/plans/releases/0.9.0/discord-onboarding-v09.md#sha256:91a27ed57ddd259ac0a3270ee9242243f0a567bdae3fc756b90f76303c01c037"
   - "repo:docs/decisions/ADR-0018-notion-wiki-backend.md#sha256:160bc8bc434f1547e1fb3dad23902b740304323c800b92ece62ccda10a61114e"
   - "repo:docs/research/discord-notion-host-integrations.md#sha256:5b26108090c75343964f5452c3b7fd20a1df6300feda8561847bad6feb1748b9"
   - "repo:harness/skills/user-setup/SKILL.md#sha256:c5b5782ffcb87d70ff7440cf66807307340743ec210432e708a95d3cd74a8af6"
-  - "repo:schemas/user-setup.schema.json#sha256:80d703510f4aff17bc8121f68ad10b9109b11519458603abf2af95dfc9398138"
+  - "repo:schemas/user-setup.schema.json#sha256:cc6aec68ae079e3e73822bc55d5da334d6581a915fe6b63b765981392f5b4584"
 links: [knowledge-storage, orchestration-ownership]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active
