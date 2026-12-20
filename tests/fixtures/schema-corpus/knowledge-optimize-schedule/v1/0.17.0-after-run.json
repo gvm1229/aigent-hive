@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "period": "weekly",
+  "chosen": false,
+  "since": "2026-12-20",
+  "last_run": "2026-12-20",
+  "last_claims": 5,
+  "last_plan_digest": "sha256:13a9acae321e70c801bfd9836f365f0fa3f8ce667ea625151ead4a6855d5bb70"
+}

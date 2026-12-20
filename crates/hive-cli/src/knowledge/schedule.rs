@@ -91,6 +91,16 @@ fn load(user_root: &Path) -> Result<Option<Schedule>, ()> {
         .ok_or(())
 }
 
+/// U3 corpus test entry: reads the schedule with [`load`]; returns its `schema_version`.
+#[cfg(test)]
+pub(super) fn reads_schedule(user_root: &Path) -> Result<u32, String> {
+    match load(user_root) {
+        Ok(Some(schedule)) => Ok(schedule.schema_version),
+        Ok(None) => Err(format!("{SCHEDULE_RELATIVE} is missing")),
+        Err(()) => Err(format!("{SCHEDULE_RELATIVE} is broken")),
+    }
+}
+
 fn save(user_root: &Path, schedule: &Schedule) -> Result<(), WikiError> {
     super::optimize_apply::write_json(
         &user_root.join(SCHEDULE_RELATIVE),

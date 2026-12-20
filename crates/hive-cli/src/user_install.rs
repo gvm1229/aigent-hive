@@ -6990,10 +6990,18 @@ fn read_recovery_backup(
         MAX_USER_FILE_BYTES,
     )?
     .ok_or_else(|| InstallError::Verification("user backup manifest is missing".to_owned()))?;
-    let backup: UserBackupManifest = serde_json::from_slice(&backup_bytes)
+    parse_recovery_backup(&backup_bytes, arguments.host, journal)
+}
+
+fn parse_recovery_backup(
+    backup_bytes: &[u8],
+    host: UserHost,
+    journal: Option<&UserTransactionJournal>,
+) -> Result<UserBackupManifest, InstallError> {
+    let backup: UserBackupManifest = serde_json::from_slice(backup_bytes)
         .map_err(|_| InstallError::Verification("user backup manifest is malformed".to_owned()))?;
     if !(1..=3).contains(&backup.schema_version)
-        || backup.host != arguments.host
+        || backup.host != host
         || (backup.schema_version == 3) != backup.index_removal.is_some()
     {
         return Err(InstallError::Verification(
@@ -7006,6 +7014,19 @@ fn read_recovery_backup(
         ));
     }
     Ok(backup)
+}
+
+/// U3 corpus test entry: reads a user-install backup manifest as recovery does, bound to the
+/// host it names. Returns its `schema_version`.
+#[cfg(test)]
+pub(crate) fn reads_user_backup_manifest(bytes: &[u8]) -> Result<u32, String> {
+    let value: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+    let host: UserHost =
+        serde_json::from_value(value["host"].clone()).map_err(|error| error.to_string())?;
+    parse_recovery_backup(bytes, host, None)
+        .map(|backup| backup.schema_version)
+        .map_err(|error| error.message().to_owned())
 }
 
 /// Back up the journal, move it to `.hive/quarantine/`, and report that this host's open

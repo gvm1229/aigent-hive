@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "entries": [
+    {
+      "claim_id": "claim-4233863d771e923657defedb0d5efc9aed442699de8db2d623ed356f6a1a19c7",
+      "collection_id": "user-root",
+      "locator": ".hive/knowledge/Claims/user-root/claim-4233863d771e923657defedb0d5efc9aed442699de8db2d623ed356f6a1a19c7.md",
+      "subject": "design/font",
+      "replaced_by": "claim-7fd1d179e97b121cb018109979acd48b3aeba1d6a9c64d5aa15b45949f2153c6",
+      "at": "2026-12-20T16:32:38Z"
+    },
+    {
+      "claim_id": "claim-8c83ef511b4cff917455625b1535f3ddd8114fbfbb8c3a75709d55e63529cbdc",
+      "collection_id": "user-root",
+      "locator": ".hive/knowledge/Claims/user-root/claim-8c83ef511b4cff917455625b1535f3ddd8114fbfbb8c3a75709d55e63529cbdc.md",
+      "subject": "tools/format",
+      "replaced_by": "claim-892097976bb46b8dc6e437ddac6cb5fdfacb20fed187a2a2b5aad90ad39230e1",
+      "at": "2026-12-20T16:32:38Z"
+    }
+  ]
+}

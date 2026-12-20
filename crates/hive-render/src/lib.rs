@@ -14,6 +14,8 @@ pub use setup_preparation::{
     prepare_setup, setup_recovery_change_is_owned, setup_role_update_is_preserving, PreparedSetup,
     PreparedSetupChange,
 };
+#[doc(hidden)]
+pub mod corpus;
 pub mod skill_delivery;
 use activation::{
     activate_staged, open_target_capability, read_capability_optional, stage_and_validate,
@@ -6461,6 +6463,18 @@ fn validate_full_historical_projection_ownership<T: TargetRead + ?Sized>(
     Ok(ValidatedProjectionOwnership { files })
 }
 
+fn parse_active_skills(active_bytes: &[u8]) -> Result<ActiveSkills, RenderError> {
+    let active: ActiveSkills = serde_yaml::from_slice(active_bytes).map_err(|error| {
+        RenderError::Verification(format!("invalid active Skill projection ledger: {error}"))
+    })?;
+    if active.schema_version != 1 {
+        return Err(RenderError::Verification(
+            "active Skill projection ledger schema_version must be 1".to_owned(),
+        ));
+    }
+    Ok(active)
+}
+
 #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 fn reproduce_projection_ownership<T: TargetRead + ?Sized>(
     target: Option<&T>,
@@ -6472,14 +6486,7 @@ fn reproduce_projection_ownership<T: TargetRead + ?Sized>(
     providers: Option<&[u8]>,
     mut read_projected: impl FnMut(&Path, &str) -> Result<Vec<u8>, RenderError>,
 ) -> Result<ValidatedProjectionOwnership, RenderError> {
-    let active: ActiveSkills = serde_yaml::from_slice(active_bytes).map_err(|error| {
-        RenderError::Verification(format!("invalid active Skill projection ledger: {error}"))
-    })?;
-    if active.schema_version != 1 {
-        return Err(RenderError::Verification(
-            "active Skill projection ledger schema_version must be 1".to_owned(),
-        ));
-    }
+    let active = parse_active_skills(active_bytes)?;
 
     let host = projection_host(&answers.primary_host).map_err(as_verification)?;
     let mut optional_sources = Vec::new();
@@ -6934,6 +6941,22 @@ fn optional_source_from_approval(
     })
 }
 
+/// The hook ledger a setup or upgrade is about to replace, checked against its JSON Schema.
+fn parse_existing_hook_ledger(bytes: &[u8]) -> Result<HookLedger, RenderError> {
+    let value: JsonValue = serde_yaml::from_slice(bytes).map_err(|error| {
+        RenderError::Conflict(format!(
+            "existing fallback hook ledger is malformed and cannot be safely replaced: {error}"
+        ))
+    })?;
+    validate_schema_instance(HOOK_SCHEMA, &value, "existing fallback hook ledger")
+        .map_err(|error| RenderError::Conflict(error.to_string()))?;
+    serde_json::from_value(value).map_err(|error| {
+        RenderError::Conflict(format!(
+            "existing fallback hook ledger is malformed and cannot be safely replaced: {error}"
+        ))
+    })
+}
+
 fn stale_hook_deletions<T: TargetRead + ?Sized>(
     target: &T,
     desired: &[HookApproval],
@@ -6943,18 +6966,7 @@ fn stale_hook_deletions<T: TargetRead + ?Sized>(
     let Some(bytes) = read_target_optional(target, &ledger_path)? else {
         return Ok(BTreeSet::new());
     };
-    let value: JsonValue = serde_yaml::from_slice(&bytes).map_err(|error| {
-        RenderError::Conflict(format!(
-            "existing fallback hook ledger is malformed and cannot be safely replaced: {error}"
-        ))
-    })?;
-    validate_schema_instance(HOOK_SCHEMA, &value, "existing fallback hook ledger")
-        .map_err(|error| RenderError::Conflict(error.to_string()))?;
-    let ledger: HookLedger = serde_json::from_value(value).map_err(|error| {
-        RenderError::Conflict(format!(
-            "existing fallback hook ledger is malformed and cannot be safely replaced: {error}"
-        ))
-    })?;
+    let ledger = parse_existing_hook_ledger(&bytes)?;
     let desired_paths: BTreeSet<_> = desired
         .iter()
         .map(|hook| PathBuf::from(&hook.path))
@@ -7133,16 +7145,21 @@ fn validate_installed_skill_approvals(
             ))
         }
     };
-    let ledger: SkillLedger = serde_yaml::from_slice(&bytes).map_err(|error| {
-        RenderError::Verification(format!("invalid installed Skill ledger: {error}"))
-    })?;
-    validate_skill_approvals(&ledger.skills).map_err(as_verification)?;
+    let ledger = parse_installed_skill_ledger(&bytes)?;
     if ledger.skills != answers.approved_optional_skills {
         return Err(RenderError::Verification(
             "installed Skill ledger does not match setup approvals".to_owned(),
         ));
     }
     Ok(())
+}
+
+fn parse_installed_skill_ledger(bytes: &[u8]) -> Result<SkillLedger, RenderError> {
+    let ledger: SkillLedger = serde_yaml::from_slice(bytes).map_err(|error| {
+        RenderError::Verification(format!("invalid installed Skill ledger: {error}"))
+    })?;
+    validate_skill_approvals(&ledger.skills).map_err(as_verification)?;
+    Ok(ledger)
 }
 
 fn read_installed_harness<T: TargetRead + ?Sized>(

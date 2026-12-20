@@ -1,0 +1,30 @@
+schema_version = 1
+harness_version = "0.9.1"
+source_release_version = "0.9.1"
+project_name = "phase1-parity"
+project_kind = "general"
+primary_host = "codex"
+external_capability_detection = "available"
+resolved_owner = "host-native"
+resolution_evidence_digest = "sha256:0218bcf5a147a6cbfe3f5fb2fd5bea3053db5f99c37abcaf833a27543546a4e2"
+usage_stop_remaining_percent = 20
+elevated_judge_quorum = "2/3"
+critical_judge_quorum = "3/3+human"
+
+# Optional Skills are inert until each entry is explicitly approved.
+approved_optional_skills_file = ".hive/config/approved-skills.yml"
+capability_resolution_file = ".hive/config/capability-resolution.yml"
+setup_mode = "expedited"
+preference_provenance = "global-inherited"
+interface_language = "en"
+wiki_enabled = true
+wiki_backend = "markdown"
+wiki_language = "both"
+persona_id = "balanced"
+usage_guard_enabled = true
+codexbar_fallback_enabled = false
+discord_guard_enabled = false
+discord_message_fields = ["remaining-usage", "project", "request", "progress", "host", "resume"]
+selected_project_skills = ["amend-directive", "code-polish", "knowledge-capture", "knowledge-import", "knowledge-maintain", "knowledge-promote", "knowledge-recall", "package-review", "product-update", "project-refresh", "project-setup", "project-transition", "prompt-refine", "quick-answer", "ralph-loop", "research-best-practices", "run-checkpoint", "run-handoff", "run-resume", "ship", "usage-guard"]
+role_seed_file = ".hive/config/role-seeds.yml"
+knowledge_scope_file = ".hive/config/knowledge-scope.yml"

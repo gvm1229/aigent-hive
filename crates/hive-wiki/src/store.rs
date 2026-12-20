@@ -3759,6 +3759,21 @@ impl RagStore {
         }
     }
 
+    /// U3 corpus test entry: reads `.hive/config/rag-trust.json` under this root with the reader
+    /// that rebuild and repair use, and returns its `schema_version`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a verification error when the trust binding is missing or this Hive rejects it.
+    #[doc(hidden)]
+    pub fn reads_rag_trust(&self) -> Result<u32, WikiError> {
+        self.load_manifest_repairable()?
+            .map(|_| RAG_TRUST_SCHEMA_VERSION)
+            .ok_or_else(|| {
+                WikiError::Verification("RAG canonical trust binding is not readable".to_owned())
+            })
+    }
+
     fn load_manifest_repairable(&self) -> Result<Option<GenerationManifest>, WikiError> {
         let Some(bytes) = read_bounded_optional(
             &self.root,
