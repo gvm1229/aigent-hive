@@ -136,7 +136,7 @@ pub const STATE_REGISTRY: &[StateEntry] = &[
     ),
     user(
         ".hive/config/user-preferences.json",
-        Field,
+        Unversioned,
         Keep,
         "user preferences",
     ),
@@ -264,7 +264,7 @@ pub const STATE_REGISTRY: &[StateEntry] = &[
     // Update transaction backups (`txn-*`) are pruned by `hive update` after 7 days.
     user(
         ".hive/backups/project-upgrade/",
-        PerRecord,
+        Unversioned,
         RetainDays(7),
         "project upgrade backups",
     ),
@@ -867,6 +867,16 @@ mod tests {
                     assert_eq!(entry.schema, Schema::NotTracked, "{}", entry.path);
                 }
             }
+        }
+        // Opaque bytes with no format of their own: no schema sample is owed for them.
+        for (path, cleanup) in [
+            (".hive/config/user-preferences.json", Cleanup::Keep),
+            (".hive/backups/project-upgrade/", Cleanup::RetainDays(7)),
+        ] {
+            let entry = classify(path).expect(path);
+            assert_eq!(entry.path, path);
+            assert_eq!(entry.schema, Schema::Unversioned, "{path}");
+            assert_eq!(entry.cleanup, cleanup, "{path}");
         }
     }
 
