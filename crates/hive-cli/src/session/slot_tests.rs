@@ -1076,3 +1076,294 @@ fn context_readings_never_create_a_hive_project() {
     assert_eq!(answer["reason"], "no-slot-record", "{answer}");
     assert!(!plain.join(".hive").exists());
 }
+
+// OV170-166: what `auto` makes of a claim (design "소비자: orchestrator", tests 13–18, 65, 70).
+
+/// The short limit is low and resets in two hours at a matching pace: `small-only`, 2 slots.
+const SMALL_ONLY_TWO: &[(&str, u32, f64, u64)] =
+    &[("session", 300, 35.0, 120), ("weekly", 10_080, 80.0, 120)];
+/// The short limit runs out before its reset: `small-only`, 1 slot. 20% left is also the
+/// `hard-cap` stop point, which `auto` never applies.
+const SMALL_ONLY_ONE: &[(&str, u32, f64, u64)] =
+    &[("session", 300, 20.0, 200), ("weekly", 10_080, 80.0, 120)];
+
+fn small(repo: &Repo, task: &str, more: &[&str]) -> Value {
+    let mut extra = vec!["--size", "small"];
+    extra.extend_from_slice(more);
+    repo.claim_from(&repo.main, 1, task, &extra)
+}
+
+fn task_record(repo: &Repo, slot: &Value) -> Value {
+    let path = repo
+        .record()
+        .join(SLOTS)
+        .join(format!("slot-{}", slot.as_u64().unwrap()))
+        .join(TASK_FILE);
+    serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+}
+
+/// Remove every usage reading of the main checkout, keeping the slot record.
+fn forget_local_measurement(repo: &Repo) {
+    for entry in fs::read_dir(repo.main.join(".hive/runtime")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.file_name().unwrap() != "orchestrator" {
+            if path.is_dir() {
+                fs::remove_dir_all(&path).unwrap();
+            } else {
+                fs::remove_file(&path).unwrap();
+            }
+        }
+    }
+}
+
+/// Test 13 and 17: with 2 slots allowed the third claim is refused with its reason code, starts
+/// no worker, and the refusal names the `auto` state, its reason and the next reset in one line.
+#[test]
+fn thirteen_a_third_claim_is_refused_when_two_slots_are_allowed() {
+    let repo = repo();
+    write_test_capture(&repo.main, SMALL_ONLY_TWO);
+    repo.takeover(TEST_SESSION, 0, false);
+    for task in ["s-1", "s-2"] {
+        let claimed = small(&repo, task, &[]);
+        assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+        assert_eq!(claimed["data"]["allowed_slots"], 2);
+    }
+    let third = small(&repo, "s-3", &[]);
+    assert_eq!(code(&third), "hive.slot-usage-limit", "{third}");
+    assert_eq!(third["exit_code"], 3);
+    assert_eq!(repo.slot_count(), 2, "no worker starts");
+    let message = third["message"].as_str().unwrap();
+    assert!(
+        message.contains("allows 2 slots now and 2 are held"),
+        "{message}"
+    );
+    assert!(
+        message.contains("usage auto state small-only (hive.usage-auto-small-only); next reset 2"),
+        "{message}"
+    );
+    assert!(message.ends_with(" UTC"), "{message}");
+    assert_eq!(message.lines().count(), 1, "{message}");
+}
+
+/// Test 14: three workers running when the allowed slots drop to 1 keep running; new claims are
+/// refused until fewer than 1 slot is held.
+#[test]
+fn fourteen_running_workers_keep_their_slots_when_the_allowed_number_drops() {
+    let repo = repo();
+    // A worker limit above 3, so only usage protection holds the claims back.
+    user_setup(&repo, "auto", "worker_limit:\n  mode: custom\n  count: 5\n");
+    repo.takeover(TEST_SESSION, 0, false);
+    let mut tickets = Vec::new();
+    for task in ["r-1", "r-2", "r-3"] {
+        let claimed = small(&repo, task, &[]);
+        assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+        let ticket = claimed["data"]["ticket"].clone();
+        let launched = repo.with_ticket("confirm-launch", &ticket, &["--worker", task]);
+        assert_eq!(code(&launched), "hive.slot-launch-confirmed", "{launched}");
+        tickets.push(ticket);
+    }
+    write_test_capture(&repo.main, SMALL_ONLY_ONE);
+    for (index, ticket) in tickets.iter().enumerate() {
+        let refused = small(&repo, &format!("n-{index}"), &[]);
+        assert_eq!(code(&refused), "hive.slot-usage-limit", "{refused}");
+        assert_eq!(
+            repo.slot_count(),
+            3 - index,
+            "running workers are never stopped"
+        );
+        let verified = repo.with_ticket("verify", ticket, &[]);
+        assert_eq!(
+            verified["exit_code"], 0,
+            "a running worker stays valid: {verified}"
+        );
+        let released = repo.with_ticket("release", ticket, &["--outcome", "done"]);
+        assert_eq!(code(&released), "hive.slot-released", "{released}");
+    }
+    let claimed = small(&repo, "n-last", &[]);
+    assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+    assert_eq!(claimed["data"]["allowed_slots"], 1);
+}
+
+/// Test 15: under `task_size: small` a large task, or one claimed without a size, is never
+/// started as it is; the small pieces it is split into start and record their size.
+#[test]
+fn fifteen_a_large_task_under_small_only_is_split_or_deferred() {
+    let repo = repo();
+    write_test_capture(&repo.main, SMALL_ONLY_TWO);
+    repo.takeover(TEST_SESSION, 0, false);
+    for more in [&[][..], &["--size", "large"][..]] {
+        let refused = repo.claim_from(&repo.main, 1, "big", more);
+        assert_eq!(code(&refused), "hive.slot-task-too-large", "{refused}");
+        assert!(
+            refused["next_action"].as_str().unwrap().contains("split"),
+            "{refused}"
+        );
+    }
+    assert_eq!(repo.slot_count(), 0);
+    let piece = small(&repo, "big-part-1", &[]);
+    assert_eq!(code(&piece), "hive.slot-claimed", "{piece}");
+    assert_eq!(piece["data"]["size"], "small");
+    assert_eq!(task_record(&repo, &piece["data"]["slot"])["size"], "small");
+    // A plentiful short limit starts the large task as it is.
+    let repo = self::repo();
+    repo.takeover(TEST_SESSION, 0, false);
+    let large = repo.claim_from(&repo.main, 1, "big", &["--size", "large"]);
+    assert_eq!(code(&large), "hive.slot-claimed", "{large}");
+    assert_eq!(task_record(&repo, &large["data"]["slot"])["size"], "large");
+}
+
+/// Test 16: under `tier_bias: lower` an easy task gets the next lighter difficulty key and a
+/// hard one is deferred, never lowered; the difficulty is always one of the roster's keys.
+#[test]
+fn sixteen_tier_bias_lowers_easy_tasks_and_defers_hard_ones() {
+    let repo = repo();
+    write_test_capture(&repo.main, SMALL_ONLY_TWO);
+    repo.takeover(TEST_SESSION, 0, false);
+    let hard = small(&repo, "hard", &["--difficulty", "standard", "--hard"]);
+    assert_eq!(code(&hard), "hive.slot-task-deferred", "{hard}");
+    assert_eq!(repo.slot_count(), 0);
+    let easy = small(&repo, "easy", &["--difficulty", "standard"]);
+    assert_eq!(code(&easy), "hive.slot-claimed", "{easy}");
+    assert_eq!(easy["data"]["difficulty"], "light");
+    assert_eq!(easy["data"]["difficulty_lowered"], true);
+    // Test 17: a lowered tier is reported in one line with state, reason and next reset.
+    let report = easy["data"]["report"].as_str().unwrap();
+    assert!(
+        report.starts_with("usage auto state small-only (hive.usage-auto-small-only); next reset "),
+        "{report}"
+    );
+    assert_eq!(
+        task_record(&repo, &easy["data"]["slot"])["difficulty"],
+        "light"
+    );
+    let lightest = small(&repo, "tiny", &["--difficulty", "trivial"]);
+    assert_eq!(lightest["data"]["difficulty"], "trivial");
+    assert_eq!(lightest["data"]["difficulty_lowered"], false);
+    for claimed in [&easy, &lightest] {
+        let difficulty = claimed["data"]["difficulty"].as_str().unwrap();
+        assert!(TASK_DIFFICULTIES.contains(&difficulty), "{difficulty}");
+    }
+    // At the table's tier nothing is lowered, a hard task starts, and nothing is reported.
+    let repo = self::repo();
+    repo.takeover(TEST_SESSION, 0, false);
+    let table = small(&repo, "hard", &["--difficulty", "standard", "--hard"]);
+    assert_eq!(code(&table), "hive.slot-claimed", "{table}");
+    assert_eq!(table["data"]["difficulty"], "standard");
+    assert_eq!(table["data"]["report"], Value::Null);
+    let parse_error = parse(
+        Action::Claim,
+        &[
+            "--target".to_owned(),
+            ".".to_owned(),
+            "--difficulty".to_owned(),
+            "hard".to_owned(),
+        ],
+    )
+    .unwrap_err();
+    assert!(
+        parse_error.contains("standard, light or trivial"),
+        "{parse_error}"
+    );
+}
+
+/// Test 18: `hard-cap` gives no `auto` bundle, so size, tier and per-model limits are not
+/// applied and the fixed 3 holds (the slot count itself is in
+/// `hard_cap_keeps_its_fixed_three_under_any_setting`).
+#[test]
+fn eighteen_hard_cap_applies_no_auto_size_tier_or_model_limit() {
+    let repo = repo();
+    user_setup(&repo, "hard-cap", "");
+    write_test_capture(&repo.main, SMALL_ONLY_TWO);
+    repo.takeover(TEST_SESSION, 0, false);
+    for task in ["h-1", "h-2", "h-3"] {
+        let claimed = repo.claim_from(
+            &repo.main,
+            1,
+            task,
+            &[
+                "--hard",
+                "--difficulty",
+                "standard",
+                "--model",
+                "claude-model-a",
+            ],
+        );
+        assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+        assert_eq!(claimed["data"]["difficulty"], "standard");
+        assert_eq!(claimed["data"]["report"], Value::Null);
+    }
+    let fourth = repo.claim(1, "h-4");
+    assert_eq!(code(&fourth), "hive.slot-full", "{fourth}");
+}
+
+/// Test 65: a Claude model whose own limit cannot be read holds at most 2 of the 3 slots; the
+/// third goes to another tier's model.
+#[test]
+fn sixty_five_a_model_with_an_unknown_own_limit_holds_two_slots() {
+    let repo = repo();
+    repo.takeover(TEST_SESSION, 0, false);
+    let model = |task: &str, model: &str| {
+        repo.claim_from(&repo.main, 1, task, &["--size", "large", "--model", model])
+    };
+    for task in ["m-1", "m-2"] {
+        let claimed = model(task, "claude-model-a");
+        assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+    }
+    let third = model("m-3", "claude-model-a");
+    assert_eq!(code(&third), "hive.slot-model-limit", "{third}");
+    assert!(
+        third["message"].as_str().unwrap().contains("unknown"),
+        "{third}"
+    );
+    assert_eq!(repo.slot_count(), 2);
+    let other = model("m-3", "claude-model-b");
+    assert_eq!(code(&other), "hive.slot-claimed", "{other}");
+}
+
+/// Test 70: a session whose only measurement is a plentiful relay claims 2 slots and the third
+/// is refused; the same values measured locally claim 3.
+#[test]
+fn seventy_a_relayed_session_claims_two_slots_and_a_local_one_three() {
+    let repo = repo();
+    repo.takeover(TEST_SESSION, 0, false);
+    forget_local_measurement(&repo);
+    let relayed = crate::usage_control::relay_answer_for_test(
+        &repo.main,
+        &repo.home,
+        TEST_SESSION,
+        1,
+        (10, 10),
+        super::now(),
+    );
+    assert_eq!(relayed.exit_code, 0, "{}", relayed.message);
+    let codes = claim_until_refused(&repo, 4);
+    assert_eq!(
+        codes,
+        [
+            "hive.slot-claimed",
+            "hive.slot-claimed",
+            "hive.slot-usage-limit"
+        ]
+    );
+    let repo = self::repo();
+    user_setup(&repo, "auto", "worker_limit:\n  mode: custom\n  count: 5\n");
+    repo.takeover(TEST_SESSION, 0, false);
+    // Ninety percent left on both limits, as the relay said, measured by the status line.
+    write_test_capture(
+        &repo.main,
+        &[
+            ("session", 300, 90.0, 60),
+            ("weekly", 10_080, 90.0, 60 * 25),
+        ],
+    );
+    let codes = claim_until_refused(&repo, 4);
+    assert_eq!(
+        codes,
+        [
+            "hive.slot-claimed",
+            "hive.slot-claimed",
+            "hive.slot-claimed",
+            "hive.slot-usage-limit"
+        ]
+    );
+}

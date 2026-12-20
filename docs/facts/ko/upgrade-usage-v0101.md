@@ -10,7 +10,7 @@ tags: [migration, project-upgrade, usage, v0-10-1]
 aliases: ["0.10.1 upgrade repair"]
 sources:
   - "repo:crates/hive-cli/src/project_upgrade.rs#sha256:d67ed7c4c07f4df88208089a0d2bc39637afab812f055819d8749822edf37751"
-  - "repo:crates/hive-cli/src/usage_control.rs#sha256:ad8122356cfb7b5f9194765f93b10d283a48b10c8ab04067ae857bd4fbd8bbc4"
+  - "repo:crates/hive-cli/src/usage_control.rs#sha256:3ab92c1fa916f7212de8d3a3542a82a46b7db8a6616bfbc0290a4805c1e5fdad"
   - "repo:crates/hive-cli/src/user_install.rs#fn:historical_user_files#sha256:6086af0fb3452c80a040592acf64be9f555ba5293d411f49ef2f8bf42d1bdbbc"
   - "repo:crates/hive-projection/src/lib.rs#sha256:b2aa3634f1050fccecdaa282b38b6c921ca01bb47d6314a92332e144a0fb9256"
   - "repo:crates/hive-render/src/lib.rs#sha256:1727eb16947f185eeecfe943f5aaa53382a6ef1d6ba200973880988f984d108f"
