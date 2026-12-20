@@ -10,7 +10,7 @@ tags: [sensor, usage]
 aliases: ["Native-first usage"]
 sources:
   - "repo:crates/hive-cli/src/main.rs#sha256:51a40afe8a24f55df19a63a64c8e71521ae639cfeea0ac5df42dc1558187510e"
-  - "repo:crates/hive-cli/src/usage.rs#sha256:2786b39e858b9f8fb7d5b18506098a2cbdc7c92bbf07d57546029cd66e97b876"
+  - "repo:crates/hive-cli/src/usage.rs#sha256:15056f0602115540d679f0e482a781a899aaa680a4b6b7d403d4ca20a66c592d"
   - "repo:crates/hive-cli/src/usage_control.rs#sha256:3ab92c1fa916f7212de8d3a3542a82a46b7db8a6616bfbc0290a4805c1e5fdad"
   - "repo:crates/hive-cli/src/usage_control/manual.rs#sha256:624f4d5e927e4ed2c3943d867b5b400addab2916c4406722c28b01ef955952ff"
   - "repo:crates/hive-cli/src/usage_monitor/sensor.rs#sha256:16030efe5ef70df9040e251fb46f05cd204e7819c42c692721cb5a5782f4cdeb"
