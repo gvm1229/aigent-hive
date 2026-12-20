@@ -11,7 +11,10 @@ aliases: ["human-readable CLI"]
 sources:
   - "repo:.agents/directives/02-architecture.md#sha256:49d16104e49c986213d835110e4271b59e08741c3ed818c51df2999cbff80c40"
   - "repo:crates/hive-cli/src/human_output.rs#sha256:f6775fbb91ba82b1cff1719cd776abe6fbf1e2d61875fef058581d458b25b84c"
-  - "repo:crates/hive-cli/src/main.rs#sha256:51a40afe8a24f55df19a63a64c8e71521ae639cfeea0ac5df42dc1558187510e"
+  - "repo:crates/hive-cli/src/main.rs#fn:check_target#sha256:de56a9256f885875ca5e72faa3b23e7e086edcf5328d14d3db3945d8d96ad304"
+  - "repo:crates/hive-cli/src/main.rs#fn:dispatch#sha256:ee795e76e057c65bb74cdacc97dc19515f0be4a8ad7e99e768bf0c2237cfdb72"
+  - "repo:crates/hive-cli/src/main.rs#fn:doctor#sha256:17110a5edc0ab10539f5ddfd6c16a4aeca5b883d39eafb05edec80e90f73d3f1"
+  - "repo:crates/hive-cli/src/main.rs#fn:run_human#sha256:bddcb2bdb5bf00bc133ef136a76fe955969ddbbc8ec60e696a3e00b5f13ddda6"
   - "repo:crates/hive-cli/tests/human_output.rs#sha256:bcfc4e23cf06ddd82244201adffbbd13a04764886d08a88ed1863ab39b5c6474"
 links: [inert-summon-contract, usage-threshold-provenance]
 reviewed_revision: "git:43dad991f214a9afdc50524cf2b7f32c22ae46a1"
