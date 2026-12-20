@@ -170,9 +170,6 @@ class Phase1ForeignNamespaceReadWriteGate(Phase1CliTestCase):
 
         try:
             try:
-                # A blocked FIFO open never returns, so any finite limit detects it. 10 seconds
-                # was too short for a full `setup --apply` on a loaded CI runner: the gate timed
-                # out on unrelated PRs (#470, #486) and passed on rerun or locally in seconds.
                 process, result = self.invoke_setup(
                     target,
                     timeout=30.0,
