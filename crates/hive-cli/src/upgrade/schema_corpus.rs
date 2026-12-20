@@ -6,11 +6,11 @@
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-fn corpus() -> PathBuf {
+pub(super) fn corpus() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/schema-corpus")
 }
 
-fn read(kind: &str, version: u64, text: &str, scratch: &Path) -> Result<(), String> {
+pub(super) fn read(kind: &str, version: u64, text: &str, scratch: &Path) -> Result<(), String> {
     let root = scratch.to_string_lossy().replace('\\', "/");
     let text = text.replace("{root}", &root);
     let versioned = |found: u64| {
