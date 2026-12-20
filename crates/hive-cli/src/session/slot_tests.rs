@@ -1442,7 +1442,7 @@ fn thirty_one_a_failed_dashboard_edit_is_a_warning_and_the_claim_still_succeeds(
         return; // A real token is never used by tests.
     }
     let repo = repo();
-    repo.takeover("orchestrator", 0, false);
+    repo.takeover(TEST_SESSION, 0, false);
     let quiet = small(&repo, "T-quiet", &[]);
     assert_eq!(quiet["code"], "hive.slot-claimed");
     assert!(quiet["data"].get("discord_dashboard").is_none());
