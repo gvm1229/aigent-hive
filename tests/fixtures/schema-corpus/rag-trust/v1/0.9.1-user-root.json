@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "generation": 2,
+  "logical_digest": "sha256:060ee005cedbd89a385a9d0939821e4c70661cda2b500c70f9990fa4cc3b194b",
+  "entry_count": 0,
+  "sqlite_digest": "sha256:ad27af7871c2c5e8dcbd5dd0a3e10aa8d759ee41b5c52bddb039be5dcdeb6c12",
+  "manifest_digest": "sha256:53e567ed5b3975b8adb5eaab5fd4ff9c34278612e6ec3ee7b86878b87e988cfd"
+}

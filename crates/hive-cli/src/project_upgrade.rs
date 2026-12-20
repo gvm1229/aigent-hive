@@ -63,6 +63,47 @@ pub(crate) fn reads_project_settings(text: &str) -> Result<(), String> {
 pub(crate) fn reads_project_lock(text: &str) -> Result<u32, String> {
     sync::lock_schema_version(text)
 }
+
+/// U3 corpus test entry: an old `.hive/config/` settings file the 0.17.0 project upgrade moves
+/// into `project.toml` (role seeds, knowledge scope, approvals). It is written into the
+/// `[sections]` region exactly as `store::record` writes it and read back through
+/// `project_store::read_stored`, the path every reader takes; the bytes must survive unchanged.
+/// Returns its top-level `schema_version`, or 0 when the format has none.
+#[cfg(test)]
+pub(crate) fn reads_moved_setting(path: &str, text: &str) -> Result<u32, String> {
+    let entry = hive_core::project_store::stored(Path::new(path))
+        .filter(|entry| entry.home == hive_core::project_store::Home::Settings)
+        .ok_or_else(|| format!("{path} does not move into project.toml"))?;
+    let contents = BTreeMap::from([(entry.path, text.to_owned())]);
+    let settings = store::render_region(&contents);
+    let read = hive_core::project_store::read_stored(
+        Path::new(path),
+        |_| Ok::<_, String>(Some(settings.clone().into_bytes())),
+        |error| error,
+    )?;
+    if read.as_deref() != Some(text.as_bytes()) {
+        return Err(format!("{path} did not move exactly"));
+    }
+    let value: serde_yaml::Value = serde_yaml::from_str(text).map_err(|e| e.to_string())?;
+    value
+        .get("schema_version")
+        .and_then(serde_yaml::Value::as_u64)
+        .map_or(Ok(0), |found| {
+            u32::try_from(found).map_err(|e| e.to_string())
+        })
+}
+
+/// U3 corpus test entry: the override ledger as `project sync` reads it before comparing files
+/// (`sync::recorded_overrides`). That reader keys on `files` only; returns `schema_version`.
+#[cfg(test)]
+pub(crate) fn reads_project_overrides(root: &Path) -> Result<u32, String> {
+    let dir = Dir::open_ambient_dir(root, ambient_authority()).map_err(|e| e.to_string())?;
+    let (recorded, schema_version) = sync::override_ledger(&dir).map_err(|e| e.to_string())?;
+    if recorded.is_empty() {
+        return Err("override ledger records no file".to_owned());
+    }
+    Ok(schema_version)
+}
 use skill_merge::SkillMergeRequest;
 const CLAIMED_JOURNAL_LOCATOR_MARKER: &str = "; claimed journal retained at ";
 

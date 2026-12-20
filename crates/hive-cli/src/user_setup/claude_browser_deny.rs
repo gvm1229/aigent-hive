@@ -276,6 +276,14 @@ fn read_record(root: &cap_std::fs::Dir) -> Result<Option<DenyRecord>, Failure> {
         .transpose()
 }
 
+/// U3 corpus test entry: the `schema_version` of this owner's record, read as setup reads it.
+#[cfg(test)]
+pub(super) fn reads_record(root: &cap_std::fs::Dir) -> Result<Option<u32>, String> {
+    read_record(root)
+        .map(|record| record.map(|record| record.schema_version))
+        .map_err(|(_, message)| message)
+}
+
 fn write_record(root: &cap_std::fs::Dir, record: Option<&DenyRecord>) -> Result<(), Failure> {
     let value = record
         .map(serde_json::to_value)

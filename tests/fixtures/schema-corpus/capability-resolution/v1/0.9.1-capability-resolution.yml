@@ -1,0 +1,23 @@
+# Generated from a read-only active-host capability probe.
+# evidence_digest binds this normalized object except the evidence_digest field itself.
+schema_version: 1
+host: "codex"
+host_version: "fixture"
+surface: "cli"
+detection: "available"
+external_runtime: "omx"
+resolved_owner: "host-native"
+capabilities:
+  continuous-loop: supported
+  independent-judge: supported
+  instructions: supported
+  persistent-role-binding: supported
+  simple-question-isolation: supported
+  subagents: supported
+  usage-sensor: unverified
+evidence_digest: "sha256:0218bcf5a147a6cbfe3f5fb2fd5bea3053db5f99c37abcaf833a27543546a4e2"
+evidence:
+  -   digest: sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+      locator: fixture:codex-catalog
+      outcome: compatible
+      source: host-catalog

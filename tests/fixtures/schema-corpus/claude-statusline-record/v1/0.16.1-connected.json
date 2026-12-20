@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "original": "{\n  \"model\": \"opus\"\n}\n",
+  "applied_digest": "sha256:095394df549f68127c2eac7615a5f169761d4369c1a4c2ab364d4f717a9d0379",
+  "previous_status_line": null,
+  "connected_status_line": {
+    "command": "hive usage statusline --host claude",
+    "type": "command"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "pairs": [
+    [
+      "convention/commit-language#sha256:a0ef46e6833a02d011562783da94cf5afcb72f450ffd23577e92d01bbb565fef",
+      "convention/korean-docs#sha256:780d4a9df8969c57c89ce17b7373d5363beb3dbdbffaced6bb6a1a9637a83705"
+    ],
+    [
+      "workflow/quick-fix#sha256:cf20f147b514688b94c561f4e56d8ea602ceb65a6c2d843c5cb1c7a6cb58f424",
+      "workflow/tests#sha256:4fdd967d092c172bb64b86cea29a3d6d231e977817c010e881ba8a72665114a0"
+    ]
+  ]
+}

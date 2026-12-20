@@ -256,6 +256,14 @@ fn read_record(root: &cap_std::fs::Dir) -> Result<Option<MemoryRecord>, Failure>
         .transpose()
 }
 
+/// U3 corpus test entry: the `schema_version` of this owner's record, read as setup reads it.
+#[cfg(test)]
+pub(super) fn reads_record(root: &cap_std::fs::Dir) -> Result<Option<u32>, String> {
+    read_record(root)
+        .map(|record| record.map(|record| record.schema_version))
+        .map_err(|(_, message)| message)
+}
+
 fn write_record(root: &cap_std::fs::Dir, record: Option<&MemoryRecord>) -> Result<(), Failure> {
     let value = record
         .map(serde_json::to_value)
@@ -274,6 +282,17 @@ fn read_decision(root: &cap_std::fs::Dir) -> Result<(Option<Vec<u8>>, Decision),
         None => Decision::default(),
     };
     Ok((bytes, decision))
+}
+
+/// U3 corpus test entry: the `schema_version` of the host-memory answer file under
+/// `user_root`, read as setup reads it.
+#[cfg(test)]
+pub(crate) fn reads_decision(user_root: &Path) -> Result<u32, String> {
+    let root = crate::user_install::open_user_root_for_setup(user_root)?;
+    match read_decision(&root).map_err(|(_, message)| message)? {
+        (Some(_), decision) => Ok(decision.schema_version),
+        (None, _) => Err(format!("{DECISION_PATH} is missing")),
+    }
 }
 
 fn write_decision(root: &cap_std::fs::Dir, answer: &str) -> Result<(), Failure> {

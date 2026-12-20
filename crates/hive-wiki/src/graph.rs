@@ -586,6 +586,27 @@ pub fn export_generation(
     Ok(relative)
 }
 
+/// U3 corpus test entry: an existing JSON graph export. Hive never parses an export again; its
+/// only contact with one is [`export_generation`], which refuses to replace an export of the same
+/// generation that holds different bytes. This rebuilds the export of the generation the sample
+/// holds under `target` and requires the same bytes; returns its `schema_version`.
+///
+/// # Errors
+///
+/// Returns an error when the sample is not a graph generation or a new export would differ.
+#[doc(hidden)]
+pub fn reads_graph_export(target: &Path, bytes: &[u8]) -> Result<u32, String> {
+    let generation: GraphGeneration = serde_json::from_slice(bytes)
+        .map_err(|error| format!("knowledge graph export is malformed: {error}"))?;
+    let relative = export_generation(target, &generation, "json")?;
+    let written = std::fs::read(target.join(relative))
+        .map_err(|error| format!("read knowledge graph export: {error}"))?;
+    if written != bytes {
+        return Err("this Hive exports the same generation with different bytes".to_owned());
+    }
+    Ok(generation.schema_version)
+}
+
 /// Extract direct links, source links, tags, and contradiction references in stable order.
 #[must_use]
 pub fn extract_markdown_edges(pages: &[WikiPage]) -> Vec<GraphEdge> {
