@@ -9,8 +9,11 @@ summary: "candidate·apply 공통 credential 검증과 사람용 review ID 오�
 tags: [knowledge, scan, source, v0-9-4, validation]
 aliases: ["검토 source 가져오기", "스캔 검증 정합성"]
 sources:
-  - "repo:crates/hive-cli/src/knowledge.rs#sha256:da4b1cc567829c8f222e351c184aecc0ae8c7478b66fc3063c683aa989ecb304"
-  - "repo:crates/hive-wiki/src/store.rs#sha256:fc43e1bf4d35b7eb1533e1a01c3ba541f5f33d6d996fb70cb9cea7f21b853ac5"
+  - "repo:crates/hive-cli/src/knowledge.rs#fn:run_scan#sha256:11d8600e34dff80fc8e5f95e9c42f96dced081c4f0d7298d50e05c196aa369a3"
+  - "repo:crates/hive-wiki/src/store.rs#fn:reviewed_claim_provenance_summary#sha256:3b0a4c33c5f94fdb72868819afde62721867a5ada74d930c8d8dc9d5d66d3a06"
+  - "repo:crates/hive-wiki/src/store.rs#fn:reviewed_to_claim#sha256:ce168039158f271cf16df0a618ffcc9f59fb8fd1e3692eb8558c2031e4b4daa6"
+  - "repo:crates/hive-wiki/src/store.rs#fn:validate_reviewed_claim_basics#sha256:4f7cdaa44221270fb29e4add1d0ea0363c8ee4fb863fc99036ee174fc4e954c4"
+  - "repo:crates/hive-wiki/src/store.rs#fn:validate_reviewed_claims_for_apply#sha256:cc69130b4649cc9429122599f7105b6835b3898671f4320fff3fb64fa2220b2a"
 links: [knowledge-cross-project-access, knowledge-portability-scan, source-development]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active

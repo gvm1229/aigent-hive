@@ -9,10 +9,18 @@ summary: "0.13.1 reset comparison excludes expired observations and prior-proces
 tags: [reset, session, usage]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/usage_control.rs#sha256:6c05e322c1409b66c8a4c6b73fd2bc8acdf3270bd6b3aec72ddaa16975bcb0dc"
-  - "repo:crates/hive-cli/src/usage_monitor.rs#sha256:714519b3f182dfcbc01bde1a567b6ff79c5833153886ab41a93929dd1af5cc97"
-  - "repo:crates/hive-cli/src/usage_monitor/state.rs#sha256:c79fd1735fa5b9bdc2b7e08e00a02b2f4e10ffae153b9573eac964747c3cfabb"
-  - "repo:crates/hive-core/src/usage_guard.rs#sha256:334745ac6892e257184c47a4892fd389ab81477805136ce1f0e6d174c50de5ff"
+  - "repo:crates/hive-cli/src/usage_control.rs#fn:enforce_captured_inner#sha256:cce314e9541dfd55d28016f19054cb8fe0b32ae376eeda57de940d7501c79968"
+  - "repo:crates/hive-cli/src/usage_control.rs#fn:observe_usage#sha256:ca14a23d51763fbb645c295f4edcb0511baf5f375b2bfdbe9a5deb8ac019861d"
+  - "repo:crates/hive-cli/src/usage_monitor.rs#fn:claim_halt#sha256:3d1fd8bdc7c0be2319c654f84a8165d524859a1a70b13446d962903d3f0e748d"
+  - "repo:crates/hive-cli/src/usage_monitor.rs#fn:controller_loop#sha256:1de5c8d03e02b4c7d1e8cd3682d17f3b9b2510345945005d4715616726877f70"
+  - "repo:crates/hive-cli/src/usage_monitor.rs#fn:dispatch_halt#sha256:dabdf531bf0a6f6737342f141268a2f09f5be78b352604540cbc2f788c7c30a6"
+  - "repo:crates/hive-cli/src/usage_monitor.rs#fn:reset_already_dispatched#sha256:d298f3030f336694511b69b407cff6a8e85e17cde7c0c123ee6e55366f4bc16b"
+  - "repo:crates/hive-cli/src/usage_monitor/state.rs#fn:observation_gap_monotonic#sha256:9c654546e8092c568a6d3c5029a7eb53edac2e9425f516963fb4ecdd3b762531"
+  - "repo:crates/hive-cli/src/usage_monitor/state.rs#fn:observe_confirmed#sha256:1b9b7db89892eb76132dbe870678e9d1cb9abba4e0cfc665dbb6d7e53788e136"
+  - "repo:crates/hive-cli/src/usage_monitor/state.rs#fn:record_query_after_start#sha256:565d6457a66bdd21eb6718113aef117711928616b7348b0de63804cec6bf0fb8"
+  - "repo:crates/hive-cli/src/usage_monitor/state.rs#fn:reset_already_dispatched#sha256:ff6de177c17f7b7868daede3f517735fb8ad8631dd54a1dd56eedc893fc481b0"
+  - "repo:crates/hive-core/src/usage_guard.rs#fn:detect_usage_reset#sha256:8a0c5ee9bfbcda062387b8880dfb7aaf5495db6084ed4ab96e766d863c0d27f5"
+  - "repo:crates/hive-core/src/usage_guard.rs#fn:official_recovery_signal#sha256:9be3db1cbda479edb89c17cbafb26b2b0d92c2e8a046fe3ff478ec05516b7364"
   - "repo:docs/decisions/reset-stop-boundary.md#sha256:f8b3f933a7275d5375d60aa08b30e1434e2a9c5037125708d5627269b78b210a"
   - "repo:docs/guides/installed-usage-guard.md#sha256:c2cc5771f4db622050af3201e0d0741ae777ec79b907bf3e5566050f29aa93a9"
   - "repo:docs/research/public-test-0.13.0.md#sha256:c831b239c282a19ee42a0cbf9779484f044bd973425d61f319e9c9947de7a2f9"

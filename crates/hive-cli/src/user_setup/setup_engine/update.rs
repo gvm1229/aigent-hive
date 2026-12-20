@@ -1933,20 +1933,16 @@ mod tests {
         std::fs::write(&path, bytes).unwrap();
         let (root, cap) =
             crate::user_install::open_canonical_user_root_for_setup(root.path()).unwrap();
-        // The setup itself must be accepted. Host activation runs afterwards against whatever
-        // Codex this machine has (none, or a real one bound to another root), so it may still
-        // fail; that is not the refusal this test guards. Only `SetupError::Input` is a refusal.
+        // The setup itself must be accepted. Unit tests never find an installed host program
+        // (`usage::qualify_program`), so host activation then fails with the missing Codex;
+        // that is not the refusal this test guards. Only `SetupError::Input` is a refusal.
         match preserve_draft(&root, cap, bytes) {
             Ok(_) => {}
             Err(SetupError::Input(message)) => panic!("the installed setup was refused: {message}"),
-            Err(other) => {
-                let message = other.message();
-                assert!(
-                    message.contains("executable is unavailable")
-                        || message.contains("host activation failed after user setup validation"),
-                    "expected only a host activation failure after validation: {other:?}"
-                );
-            }
+            Err(other) => assert!(
+                other.message().contains("executable is unavailable"),
+                "{other:?}"
+            ),
         }
     }
     // #407 결함 12 재현 끝
