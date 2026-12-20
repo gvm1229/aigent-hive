@@ -8,6 +8,8 @@ pub(crate) use automatic::{
     usage_view, AutomaticAuthorization, AutomaticKind, AutomaticRequest, UsageView,
 };
 #[cfg(test)]
+pub(crate) use relay::relay_answer_for_test;
+#[cfg(test)]
 pub(crate) use tests::installed_config as test_installed_config;
 mod capture_failure;
 mod disabled;
@@ -548,14 +550,17 @@ fn verify_dispatch_preflight(preflight: &DispatchPreflight) -> Result<(), Adapte
         )
         .with_stop_remaining_percent(config.threshold)
         .map_err(|_| AdapterError::Safety("dispatch usage policy is invalid".to_owned()))?;
+        // `auto` has no stop point and no 0% stop of its own; enforcement skipped both, so the
+        // recheck does too. Its floor and used-up limits already gave the permit 0 slots.
+        let auto = config.mode_view.is_auto();
         if !matches!(
             evaluate_host_decision(
                 &policy,
                 config.guarded_windows.as_deref(),
                 &snapshot.core_snapshots(),
                 now,
-                effective_enabled(&control, config.guard_enabled),
-                config.preflight_zero_enabled(&control)
+                effective_enabled(&control, config.guard_enabled) && !auto,
+                config.preflight_zero_enabled(&control) && !auto
             ),
             UsageDecision::Allow(_)
         ) {

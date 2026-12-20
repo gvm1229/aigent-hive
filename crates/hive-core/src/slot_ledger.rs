@@ -193,6 +193,95 @@ pub struct SlotTask {
     pub pull_request: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transferred_from_generation: Option<u32>,
+    /// The orchestrator's size estimate (OV170-166); a claim without one counts as large.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<TaskSize>,
+    /// The worker difficulty the model is chosen for: `standard`, `light` or `trivial`, after
+    /// `auto` lowered it one step (OV170-166).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub difficulty: Option<String>,
+}
+
+/// A task's size as the orchestrator records it from the brief's expected scope (files touched,
+/// check time). Design "소비자: orchestrator".
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TaskSize {
+    Large,
+    Small,
+}
+
+impl TaskSize {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Large => "large",
+            Self::Small => "small",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        [Self::Large, Self::Small]
+            .into_iter()
+            .find(|size| size.as_str() == value)
+    }
+}
+
+/// Worker difficulties, heaviest first; the same keys as `hive roster models --difficulty`.
+pub const TASK_DIFFICULTIES: [&str; 3] = ["standard", "light", "trivial"];
+
+/// What `auto`'s task size and tier bias make of one claim (design "소비자: orchestrator",
+/// tests 15 and 16).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AutoAdmission {
+    /// Start it at `difficulty`; `lowered` when `auto` moved it one step lighter.
+    Admit {
+        difficulty: Option<String>,
+        lowered: bool,
+    },
+    /// `auto` allows small tasks only: split it into small tasks that merge on their own, or
+    /// defer it.
+    TooLarge,
+    /// `auto` lowers tiers and the task is hard (marked by the orchestrator or raised after a
+    /// quality failure): it is deferred, never run a tier lower. Reason: a lower tier failing
+    /// and retrying uses more than waiting.
+    Deferred,
+}
+
+/// Decide one claim from the `auto` bundle's `task_size` and `tier_bias`. A claim without a
+/// size counts as large; a lowered claim without a difficulty starts from `standard`. Reviewers
+/// hold no slot, so only workers are lowered.
+#[must_use]
+pub fn auto_admission(
+    task_size: &str,
+    tier_bias: &str,
+    size: Option<TaskSize>,
+    difficulty: Option<&str>,
+    hard: bool,
+) -> AutoAdmission {
+    if task_size == "small" && size != Some(TaskSize::Small) {
+        return AutoAdmission::TooLarge;
+    }
+    if tier_bias != "lower" {
+        return AutoAdmission::Admit {
+            difficulty: difficulty.map(str::to_owned),
+            lowered: false,
+        };
+    }
+    if hard {
+        return AutoAdmission::Deferred;
+    }
+    let from = difficulty.unwrap_or(TASK_DIFFICULTIES[0]);
+    let index = TASK_DIFFICULTIES
+        .iter()
+        .position(|known| *known == from)
+        .unwrap_or(0);
+    let to = TASK_DIFFICULTIES[(index + 1).min(TASK_DIFFICULTIES.len() - 1)];
+    AutoAdmission::Admit {
+        difficulty: Some(to.to_owned()),
+        lowered: to != from,
+    }
 }
 
 /// `done/<digest>.json`: a finished task, kept without a time limit.
@@ -445,6 +534,53 @@ pub fn records_to_trim(records: &[DoneRecord]) -> Vec<usize> {
 mod tests {
     use super::*;
 
+    /// Design tests 15 and 16: a large task under `small` is never started as it is; under
+    /// `lower` an easy task moves one step lighter and a hard one is deferred.
+    #[test]
+    fn auto_admission_follows_task_size_and_tier_bias() {
+        use AutoAdmission::{Admit, Deferred, TooLarge};
+        let small = Some(TaskSize::Small);
+        let large = Some(TaskSize::Large);
+        assert_eq!(
+            auto_admission("small", "lower", large, None, false),
+            TooLarge
+        );
+        assert_eq!(
+            auto_admission("small", "lower", None, None, false),
+            TooLarge
+        );
+        for (from, to, lowered) in [
+            (None, "light", true),
+            (Some("standard"), "light", true),
+            (Some("light"), "trivial", true),
+            (Some("trivial"), "trivial", false),
+        ] {
+            assert_eq!(
+                auto_admission("small", "lower", small, from, false),
+                Admit {
+                    difficulty: Some(to.to_owned()),
+                    lowered
+                },
+                "{from:?}"
+            );
+        }
+        assert_eq!(
+            auto_admission("small", "lower", small, None, true),
+            Deferred
+        );
+        for task_size in ["large", "normal"] {
+            assert_eq!(
+                auto_admission(task_size, "as-table", large, Some("standard"), true),
+                Admit {
+                    difficulty: Some("standard".to_owned()),
+                    lowered: false
+                }
+            );
+        }
+        assert_eq!(TaskSize::parse("small"), small);
+        assert_eq!(TaskSize::parse("medium"), None);
+    }
+
     #[test]
     fn tickets_round_trip_and_reject_other_shapes() {
         let ticket = Ticket {
@@ -534,6 +670,8 @@ mod tests {
             model: None,
             pull_request: None,
             transferred_from_generation: None,
+            size: None,
+            difficulty: None,
         };
         assert_eq!(classify_slot(Some(&task), 0, 2, 1_100), SlotRecovery::None);
         assert_eq!(

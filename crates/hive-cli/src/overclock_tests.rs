@@ -67,6 +67,27 @@ fn claim_at(repo: &Repo, generation: u32, task: &str, now: u64) -> Value {
     )
 }
 
+/// Claim one task at the start time with extra `claim` options (`--size`, `--difficulty`, …).
+fn claim_with(repo: &Repo, task: &str, more: &[&str]) -> Value {
+    let home = repo.home.to_str().unwrap().to_owned();
+    let mut words = vec![
+        "--host",
+        "claude",
+        "--session-id",
+        TEST_SESSION,
+        "--process-id",
+        "1",
+        "--user-root",
+        &home,
+        "--generation",
+        "1",
+        "--task",
+        task,
+    ];
+    words.extend_from_slice(more);
+    run_at("claim", &repo.main, &words, *START)
+}
+
 /// Claim `first..=last` at the start time and return the codes.
 fn claims(repo: &Repo, first: usize, last: usize) -> Vec<String> {
     (first..=last)
@@ -134,11 +155,13 @@ fn oc_2a_the_pacing_slot_count_is_lifted() {
         &repo.main,
         &[("session", 300, 80.0, 60), ("weekly", 10_080, 30.0, 6_000)],
     );
-    assert_eq!(code(&repo.claim(1, "w-1")), "hive.slot-claimed");
-    assert_eq!(code(&repo.claim(1, "w-2")), "hive.slot-usage-limit");
+    // `defer-large` starts small tasks only (OV170-166), so every claim here is small.
+    let small = |task: &str| claim_with(&repo, task, &["--size", "small"]);
+    assert_eq!(code(&small("w-1")), "hive.slot-claimed");
+    assert_eq!(code(&small("w-2")), "hive.slot-usage-limit");
     let on = turn_on(&repo, &[]);
     assert_eq!(on["data"]["workers"]["usage_guard_state"], "defer-large");
-    assert_eq!(code(&repo.claim(1, "w-2")), "hive.slot-claimed");
+    assert_eq!(code(&small("w-2")), "hive.slot-claimed");
 }
 
 /// OC-2b: the kept limit itself is `usage_control::automatic::kept_cap` (relayed, unknown
@@ -154,6 +177,38 @@ fn oc_2b_a_measurement_trust_refusal_leaves_overclock_on() {
         status["data"]["workers"]["measurement_cap"].is_null(),
         "{status}"
     );
+}
+
+/// Design "유지": overclock lifts only the count limits. While it is on, `auto` still refuses a
+/// large task under `small-only` and defers a hard task while tiers are lowered, and neither
+/// refusal ends overclock.
+#[test]
+fn oc_2e_auto_task_size_and_tier_refusals_stay_while_overclock_is_on() {
+    let repo = ready();
+    // The short limit runs out before its reset: `small-only` with lowered tiers.
+    write_test_capture(
+        &repo.main,
+        &[("session", 300, 35.0, 120), ("weekly", 10_080, 80.0, 120)],
+    );
+    turn_on(&repo, &[]);
+    for more in [&[][..], &["--size", "large"][..]] {
+        let refused = claim_with(&repo, "big", more);
+        assert_eq!(code(&refused), "hive.slot-task-too-large", "{refused}");
+    }
+    let hard = claim_with(
+        &repo,
+        "hard",
+        &["--size", "small", "--difficulty", "standard", "--hard"],
+    );
+    assert_eq!(code(&hard), "hive.slot-task-deferred", "{hard}");
+    assert_eq!(repo.slot_count(), 0);
+    let status = overclock(&repo, &["status"], *START);
+    assert_eq!(status["data"]["overclock"]["state"], "on", "{status}");
+    // The count limit itself is still lifted: more small tasks than `small-only` allows start.
+    for task in ["s-1", "s-2", "s-3"] {
+        let claimed = claim_with(&repo, task, &["--size", "small"]);
+        assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+    }
 }
 
 #[test]

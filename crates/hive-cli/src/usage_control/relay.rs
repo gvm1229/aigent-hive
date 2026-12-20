@@ -984,7 +984,7 @@ fn not_configured(action: &'static str) -> ActionResult {
 /// Record a desktop answer for `session` at `now`, as `hive usage relay` would (test helper
 /// for the automatic check, OV170-172). `used` is the 5-hour and weekly used percent.
 #[cfg(test)]
-pub(super) fn relay_answer_for_test(
+pub(crate) fn relay_answer_for_test(
     target: &Path,
     user_root: &Path,
     session: &str,

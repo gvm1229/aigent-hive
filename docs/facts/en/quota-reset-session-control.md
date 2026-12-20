@@ -9,8 +9,8 @@ summary: "0.13.1 reset comparison excludes expired observations and prior-proces
 tags: [reset, session, usage]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/usage_control.rs#sha256:87815478035228d136d536407d9f0a618eed508fa3571a5446b16c1b8864d264"
-  - "repo:crates/hive-cli/src/usage_monitor.rs#sha256:f580f86c2dc04e95ee5be214cbe7311bdff1031d7360188dabdfb39655c25aea"
+  - "repo:crates/hive-cli/src/usage_control.rs#sha256:146f876a0e728b733d19fc913243b6c9315060fa1b168bf05e1c7d6b8efaf30d"
+  - "repo:crates/hive-cli/src/usage_monitor.rs#sha256:714519b3f182dfcbc01bde1a567b6ff79c5833153886ab41a93929dd1af5cc97"
   - "repo:crates/hive-cli/src/usage_monitor/state.rs#sha256:c79fd1735fa5b9bdc2b7e08e00a02b2f4e10ffae153b9573eac964747c3cfabb"
   - "repo:crates/hive-core/src/usage_guard.rs#sha256:334745ac6892e257184c47a4892fd389ab81477805136ce1f0e6d174c50de5ff"
   - "repo:docs/decisions/reset-stop-boundary.md#sha256:f8b3f933a7275d5375d60aa08b30e1434e2a9c5037125708d5627269b78b210a"

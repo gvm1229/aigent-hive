@@ -20,10 +20,11 @@ use cap_primitives::fs::FollowSymlinks;
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions};
 use hive_core::slot_ledger::{
-    check_field, classify_slot, classify_unowned, done_file_name, generation_folder,
-    parse_generation_folder, parse_slot_folder, records_to_trim, slot_folder, ticket_digest,
-    writing_capacity, DoneRecord, Outcome, OwnerRecord, SlotRecovery, SlotState, SlotTask, Ticket,
-    TrimmedRecord, UnownedGeneration, SLOT_LEDGER_DIRECTORY,
+    auto_admission, check_field, classify_slot, classify_unowned, done_file_name,
+    generation_folder, parse_generation_folder, parse_slot_folder, records_to_trim, slot_folder,
+    ticket_digest, writing_capacity, AutoAdmission, DoneRecord, Outcome, OwnerRecord, SlotRecovery,
+    SlotState, SlotTask, TaskSize, Ticket, TrimmedRecord, UnownedGeneration, SLOT_LEDGER_DIRECTORY,
+    TASK_DIFFICULTIES,
 };
 use hive_core::{ensure_consumer_target, sha256_digest};
 use serde::de::DeserializeOwned;
@@ -97,7 +98,10 @@ struct Arguments {
     state: Option<SlotState>,
     outcome: Option<Outcome>,
     slot: Option<u8>,
+    size: Option<TaskSize>,
+    difficulty: Option<String>,
     retry: bool,
+    hard: bool,
     previous_owner_ended: bool,
 }
 
@@ -179,6 +183,9 @@ fn allowed(action: Action) -> &'static [&'static str] {
             "--branch",
             "--worktree",
             "--model",
+            "--size",
+            "--difficulty",
+            "--hard",
             "--output",
         ],
         Action::ConfirmLaunch => &["--target", "--ticket", "--worker", "--output"],
@@ -247,11 +254,11 @@ fn parse(action: Action, arguments: &[String]) -> Result<Arguments, String> {
                 "unknown session slot {option} option for this action"
             ));
         }
-        if matches!(option, "--retry" | "--previous-owner-ended") {
-            let flag = if option == "--retry" {
-                &mut parsed.retry
-            } else {
-                &mut parsed.previous_owner_ended
+        if matches!(option, "--retry" | "--hard" | "--previous-owner-ended") {
+            let flag = match option {
+                "--retry" => &mut parsed.retry,
+                "--hard" => &mut parsed.hard,
+                _ => &mut parsed.previous_owner_ended,
             };
             if *flag {
                 return Err(format!("duplicate session slot option: {option}"));
@@ -290,6 +297,19 @@ fn parse(action: Action, arguments: &[String]) -> Result<Arguments, String> {
             "--branch" => set(&mut parsed.branch, option, branch_name(value)?)?,
             "--worktree" => set(&mut parsed.worktree, option, field("--worktree", value)?)?,
             "--model" => set(&mut parsed.model, option, field("--model", value)?)?,
+            "--size" => set(
+                &mut parsed.size,
+                option,
+                TaskSize::parse(value).ok_or_else(|| "--size must be large or small".to_owned())?,
+            )?,
+            "--difficulty" => set(
+                &mut parsed.difficulty,
+                option,
+                TASK_DIFFICULTIES
+                    .contains(&value.as_str())
+                    .then(|| value.clone())
+                    .ok_or_else(|| "--difficulty must be standard, light or trivial".to_owned())?,
+            )?,
             "--pull-request" => set(
                 &mut parsed.pull_request,
                 option,
@@ -1120,6 +1140,8 @@ fn slot_json(entry: &SlotEntry, current: u32, now: u64, contexts: Option<&Dir>) 
                         "branch": task.branch,
                         "worktree": task.worktree,
                         "model": task.model,
+                        "size": task.size.map(TaskSize::as_str),
+                        "difficulty": task.difficulty,
                         "pull_request": task.pull_request,
                         "context": context::slot_context(contexts, task.worker.as_deref()),
                     })
@@ -1571,17 +1593,30 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
     // The slots usage protection allows now: the `auto` number, or the fixed 3 of `hard-cap`
     // and of every result without one (design "사용량 보호의 auto 방식", test 18). A larger
     // setting or "no limit" never passes it (OV170-187). Overclock lifts these count limits
-    // and keeps only the measurement-trust limit (OV170-197).
-    let allowed = if switch.is_some() {
+    // and keeps only the measurement-trust limit (OV170-197); the `auto` size, tier and model
+    // checks below still apply while it is on (design "상한 계산", "유지").
+    let allowed = permit
+        .allowed_slots
+        .unwrap_or(hive_core::slot_ledger::DEFAULT_WRITING_SLOTS);
+    let limit_now = if switch.is_some() {
         authorization.measurement_cap(arguments.user_root.as_deref())
     } else {
-        Some(
-            permit
-                .allowed_slots
-                .unwrap_or(hive_core::slot_ledger::DEFAULT_WRITING_SLOTS),
-        )
+        Some(allowed)
     };
-    if let Some(allowed) = allowed.filter(|allowed| occupied >= *allowed) {
+    // The `auto` bundle; `hard-cap` and the pending mode question have none (test 18).
+    let bundle = authorization
+        .preflight
+        .result
+        .data
+        .as_ref()
+        .map(|data| &data["auto"])
+        .filter(|bundle| bundle["state"].is_string());
+    let report = bundle.map(auto_report);
+    let with_report = |message: String| match &report {
+        Some(report) => format!("{message}. {report}"),
+        None => message,
+    };
+    if let Some(limit_now) = limit_now.filter(|limit_now| occupied >= *limit_now) {
         let why = if switch.is_some() {
             "overclock is on, and the usage measurement is trusted for"
         } else {
@@ -1591,13 +1626,51 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
             refused(
                 Action::Claim,
                 "hive.slot-usage-limit",
-                format!(
-                    "{why} {allowed} slots now and {occupied} are held; running workers keep their slots"
-                ),
+                with_report(format!(
+                    "{why} {limit_now} slots now and {occupied} are held; running workers keep their slots"
+                )),
                 "start nothing; wait until a slot is released or usage allows more",
             ),
             ended.as_ref(),
         ));
+    }
+    let (difficulty, lowered) = match bundle.map(|bundle| {
+        auto_admission(
+            bundle["task_size"].as_str().unwrap_or_default(),
+            bundle["tier_bias"].as_str().unwrap_or_default(),
+            arguments.size,
+            arguments.difficulty.as_deref(),
+            arguments.hard,
+        )
+    }) {
+        None => (arguments.difficulty.clone(), false),
+        Some(AutoAdmission::Admit {
+            difficulty,
+            lowered,
+        }) => (difficulty, lowered),
+        Some(AutoAdmission::TooLarge) => {
+            return Ok(with_end(refused(
+                Action::Claim,
+                "hive.slot-task-too-large",
+                with_report(format!(
+                    "usage protection allows small tasks only now and task {task_id} is not claimed with --size small"
+                )),
+                "split it into small tasks that merge on their own and claim those with --size small, or defer it and report the reason",
+            ), ended.as_ref()))
+        }
+        Some(AutoAdmission::Deferred) => {
+            return Ok(with_end(refused(
+                Action::Claim,
+                "hive.slot-task-deferred",
+                with_report(format!(
+                    "usage protection lowers worker tiers now and task {task_id} is hard, so it is deferred instead of run a tier lower"
+                )),
+                "defer it until usage allows the table's tier and report the reason",
+            ), ended.as_ref()))
+        }
+    };
+    if let Some(refusal) = model_limit(arguments, bundle, &entries, &with_report) {
+        return Ok(with_end(refusal, ended.as_ref()));
     }
     let spent = authorization
         .spend()
@@ -1629,6 +1702,8 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         model: arguments.model.clone(),
         pull_request: None,
         transferred_from_generation: None,
+        size: arguments.size,
+        difficulty: difficulty.clone(),
     };
     let dir = record
         .slots
@@ -1670,6 +1745,11 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
             "permit_id": spent.permit_id,
             "usage_code": spent.usage_code,
             "allowed_slots": spent.allowed_slots,
+            "size": arguments.size.map(TaskSize::as_str),
+            "difficulty": difficulty,
+            "difficulty_lowered": lowered,
+            // Reported when `auto` reduced the slots or lowered the tier (design test 17).
+            "report": report.filter(|_| lowered || allowed < hive_core::slot_ledger::DEFAULT_WRITING_SLOTS),
         }),
     );
     answer.evidence.push(Evidence {
@@ -1678,6 +1758,80 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         digest: sha256_digest(&render(&task)?),
     });
     Ok(with_end(answer, ended.as_ref()))
+}
+
+/// The one line `auto` adds when it holds work back (design test 17): its state, reason code and
+/// next reset.
+fn auto_report(bundle: &Value) -> String {
+    let reset = bundle["wait"]["until_unix_seconds"].as_u64().or_else(|| {
+        bundle["windows"]
+            .as_array()?
+            .iter()
+            .filter_map(|window| window["resets_at_unix_seconds"].as_u64())
+            .min()
+    });
+    format!(
+        "usage auto state {} ({}); next reset {}",
+        bundle["state"].as_str().unwrap_or("unknown"),
+        bundle["reason_code"].as_str().unwrap_or("unknown"),
+        reset.map_or_else(|| "unknown".to_owned(), crate::discord::utc_time)
+    )
+}
+
+/// Per-model limits in `auto` (design "소비자: orchestrator", test 65). A Claude model whose own
+/// limit this session cannot read holds at most `unknown_pace_slots` slots; a model whose limit
+/// is tight starts nothing. Other hosts report no per-model limit, so nothing is capped there.
+fn model_limit(
+    arguments: &Arguments,
+    bundle: Option<&Value>,
+    entries: &[SlotEntry],
+    with_report: &dyn Fn(String) -> String,
+) -> Option<SessionResult> {
+    let bundle = bundle?;
+    let model = arguments.model.as_deref()?;
+    if arguments.host.as_deref() != Some("claude") {
+        return None;
+    }
+    let lower = model.to_ascii_lowercase();
+    let pace = bundle["model_windows"].as_array().and_then(|windows| {
+        windows.iter().find_map(|window| {
+            let family = window["family"].as_str()?.to_ascii_lowercase();
+            (!family.is_empty() && lower.contains(&family)).then(|| window["pace"].as_str())?
+        })
+    });
+    match pace {
+        Some("spare" | "on-pace") => None,
+        Some("tight") => Some(refused(
+            Action::Claim,
+            "hive.slot-model-limit",
+            with_report(format!("the own limit of model {model} is tight now")),
+            "defer the task or claim it for the next allowed tier's model",
+        )),
+        _ => {
+            let cap = bundle["effective"]["unknown_pace_slots"]
+                .as_u64()
+                .and_then(|cap| usize::try_from(cap).ok())
+                .unwrap_or(usize::from(
+                    hive_core::usage_guard::auto::DEFAULT_AUTO_SETTINGS.unknown_pace_slots,
+                ));
+            let held = entries
+                .iter()
+                .filter(|entry| {
+                    matches!(&entry.task, Ok(Some(task)) if task.model.as_deref() == Some(model))
+                })
+                .count();
+            (held >= cap).then(|| {
+                refused(
+                    Action::Claim,
+                    "hive.slot-model-limit",
+                    with_report(format!(
+                        "the own limit of model {model} cannot be read here (unknown), so it holds at most {cap} slots and {held} are held"
+                    )),
+                    "claim the task for another tier's model, or wait until a slot of this model is released",
+                )
+            })
+        }
+    }
 }
 
 /// Check a ticket against the current generation and its reservation; `Err` is the refusal.
@@ -1738,6 +1892,8 @@ fn task_json(task: &SlotTask) -> Value {
         "worker": task.worker,
         "branch": task.branch,
         "worktree": task.worktree,
+        "size": task.size.map(TaskSize::as_str),
+        "difficulty": task.difficulty,
         "pull_request": task.pull_request,
     })
 }
