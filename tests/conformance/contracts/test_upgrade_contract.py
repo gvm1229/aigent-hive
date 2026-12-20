@@ -279,7 +279,9 @@ class InstallerPendingReplacement(unittest.TestCase):
         installer = (ROOT / "scripts/install.ps1").read_text(encoding="utf-8")
         self.assertNotIn("finish the previous replacement with hive update first", installer)
         with tempfile.TemporaryDirectory() as directory:
-            share = Path(directory) / "share/aigent-hive"
+            # The installer refuses linked folders in the install path, and the macOS temporary
+            # folder sits under the /var link, so hand it the real path (/private/var).
+            share = Path(directory).resolve() / "share/aigent-hive"
             share.mkdir(parents=True)
             record = b'{"schema_version":1,"backup_name":".hive-replace-backup-locked"}'
             (share / "replacement-pending.json").write_bytes(record)
