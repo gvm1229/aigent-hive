@@ -617,6 +617,11 @@ pub(crate) struct NormalizedSnapshot {
     /// only: they never enter `windows`, the guard decision or the evidence digest.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) model_windows: Vec<ModelWindow>,
+    /// Whether this reading could report per-model limits at all (OV170-168): a Codex reply or
+    /// a desktop relay can, the terminal status line cannot. Without it every model's own
+    /// limit is unknown; with it a model without its own limit has none.
+    #[serde(skip)]
+    pub(crate) model_windows_read: bool,
 }
 
 /// One per-model limit (Codex `rateLimitsByLimitId` bucket other than `codex`, OV170-178).
@@ -1479,6 +1484,7 @@ fn normalize_output_for_account(
         windows,
         recovery: None,
         model_windows: Vec::new(),
+        model_windows_read: false,
     })
 }
 
@@ -1927,6 +1933,7 @@ mod tests {
             }],
             recovery: None,
             model_windows: Vec::new(),
+            model_windows_read: false,
         }
     }
 

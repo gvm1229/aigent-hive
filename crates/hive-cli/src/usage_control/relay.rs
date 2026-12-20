@@ -694,12 +694,17 @@ pub(super) fn read_snapshot(
         _ => return Err(usage::SensorError::Unavailable),
     }
     let mut windows = Vec::new();
+    let mut model_windows = Vec::new();
     for window in &record.windows {
         let name = match (window.name.as_str(), window.window_minutes) {
             ("session", 300) => "session",
             ("weekly", 10_080) => "weekly",
-            // Per-model weekly limits feed OV170-168; the guard does not read them yet.
-            ("model-weekly", 10_080) => continue,
+            // Per-model weekly limits feed the tier choice (OV170-168), never the account
+            // decision.
+            ("model-weekly", 10_080) => {
+                model_windows.push(model_window(window, now));
+                continue;
+            }
             _ => return Err(usage::SensorError::WrongWindows),
         };
         if !(0.0..=100.0).contains(&window.remaining_percent) {
@@ -733,8 +738,45 @@ pub(super) fn read_snapshot(
         source_confidence: MeasurementTrust::AgentRelayed.as_str().to_owned(),
         windows,
         recovery: None,
-        model_windows: Vec::new(),
+        model_windows,
+        // The desktop reply lists every per-model limit the plan has, so a model it does not
+        // list has no limit of its own.
+        model_windows_read: true,
     }))
+}
+
+/// One relayed `Weekly · <model>` limit as a per-model limit. A value Hive cannot use keeps
+/// the limit with its reason and no windows, so it reads as unknown, never plenty.
+fn model_window(window: &RelayedWindow, now: u64) -> usage::ModelWindow {
+    let model = window.model.clone().unwrap_or_default();
+    let mut result = usage::ModelWindow {
+        limit_id: window.key(),
+        limit_name: Some(format!("{WEEKLY_MODEL_PREFIX}{model}")),
+        model: Some(model),
+        windows: Vec::new(),
+        rate_limit_reached_type: None,
+        spend_control_reached: false,
+        unreadable: None,
+    };
+    let resets_at = match window.resets_at_unix_seconds {
+        _ if !(0.0..=100.0).contains(&window.remaining_percent) => Err("malformed"),
+        Some(resets_at) if resets_at <= now => Err("stale"),
+        Some(resets_at) => Ok(resets_at),
+        // An unused limit has not started: full until a full window from now.
+        None => Ok(now.saturating_add(u64::from(window.window_minutes) * 60)),
+    };
+    match resets_at {
+        Ok(resets_at) => result.windows.push(usage::NormalizedWindow {
+            name: "weekly",
+            quota_pool: None,
+            window_minutes: Some(window.window_minutes),
+            remaining_percent: window.remaining_percent,
+            resets_at,
+            recovery_signal: None,
+        }),
+        Err(reason) => result.unreadable = Some(reason),
+    }
+    result
 }
 
 /// Combine the local status-line reading with the session's relay. The local reading leads;
@@ -745,6 +787,9 @@ pub(super) fn combine(
 ) -> Result<usage::NormalizedSnapshot, usage::SensorError> {
     match (local, relayed) {
         (Ok(mut local), Ok(Some(relayed))) => {
+            // The status line has no per-model limits; the relay's stand (OV170-168).
+            local.model_windows = relayed.model_windows;
+            local.model_windows_read = relayed.model_windows_read;
             for window in &mut local.windows {
                 if let Some(other) = relayed
                     .windows
@@ -1007,6 +1052,25 @@ pub(crate) fn relay_answer_for_test(
         u128::from(now) * 1000,
     )
     .expect("relay result")
+}
+
+/// [`relay_answer_for_test`] with a chosen used percent of the `Weekly · Fable` limit.
+#[cfg(test)]
+pub(crate) fn relay_model_answer_for_test(
+    target: &Path,
+    user_root: &Path,
+    session: &str,
+    used: (u8, u8, u8),
+    now: u64,
+) -> ActionResult {
+    relay_raw_for_test(
+        target,
+        user_root,
+        session,
+        1,
+        &tests::answer_with_model(used.0, used.1, used.2, now + 3_600),
+        now,
+    )
 }
 
 /// Record a raw desktop answer for `session` at `now` (test helper for the structural

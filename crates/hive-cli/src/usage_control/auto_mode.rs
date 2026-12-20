@@ -10,8 +10,8 @@ use super::{ActionResult, InstalledUsageConfig};
 use crate::usage;
 use crate::user_setup::ModeSource;
 use hive_core::usage_guard::auto::{
-    evaluate_auto, AutoBlock, AutoDecision, AutoSettings, AutoState, AutoUnknown, AutoWindow,
-    GuardMode, WeeklyFloor, DEFAULT_AUTO_SETTINGS,
+    evaluate_auto, model_family, model_pace, AutoBlock, AutoDecision, AutoSettings, AutoState,
+    AutoUnknown, AutoWindow, GuardMode, ModelPace, WeeklyFloor, DEFAULT_AUTO_SETTINGS,
 };
 use hive_core::usage_guard::relay::{cap_slots, MeasurementTrust, DEFAULT_RELAYED_MAX_SLOTS};
 use serde_json::{json, Value};
@@ -154,11 +154,88 @@ fn effective_json(view: &ModeView) -> Value {
     })
 }
 
+/// Hosts whose plans can have per-model limits. Elsewhere no model has a limit of its own.
+const MODEL_LIMIT_HOSTS: [&str; 2] = ["claude", "codex"];
+
+/// What `unreadable` says when this environment cannot read per-model limits at all.
+pub(crate) const MODEL_LIMITS_NOT_READABLE: &str = "not-readable-here";
+
+/// Per-model limits for the tier choice (OV170-168, design tests 24, 24a and 25). Each read
+/// limit gets its model family (the link to `hive roster models`) and its pace. Where Claude
+/// cannot read them (the terminal status line), one `unknown` entry covers every model, so no
+/// model reads as plenty there. The second value says whether this reading could report them.
+fn model_windows(
+    view: &ModeView,
+    host: &str,
+    snapshot: Option<&usage::NormalizedSnapshot>,
+    now: u64,
+) -> (Vec<Value>, bool) {
+    if !MODEL_LIMIT_HOSTS.contains(&host) {
+        return (Vec::new(), true);
+    }
+    let Some(snapshot) = snapshot.filter(|snapshot| snapshot.model_windows_read) else {
+        if host != "claude" {
+            return (Vec::new(), false);
+        }
+        return (
+            vec![json!({
+                "family": Value::Null,
+                "model": Value::Null,
+                "scope": "all-models",
+                "pace": ModelPace::Unknown.as_str(),
+                "unreadable": MODEL_LIMITS_NOT_READABLE,
+                "slot_cap": view.settings.unknown_pace_slots,
+            })],
+            false,
+        );
+    };
+    let entries = snapshot
+        .model_windows
+        .iter()
+        .map(|limit| {
+            let named = limit.model.as_deref().unwrap_or(&limit.limit_id);
+            let windows = limit
+                .windows
+                .iter()
+                .map(|window| AutoWindow {
+                    name: window.name.to_owned(),
+                    quota_pool: None,
+                    window_minutes: window.window_minutes,
+                    remaining_percent: window.remaining_percent,
+                    resets_at_unix_seconds: window.resets_at,
+                })
+                .collect::<Vec<_>>();
+            let pace = model_pace(&windows, now, &view.settings);
+            let mut entry = json!({
+                "family": model_family(host, named),
+                "model": limit.model,
+                "limit_id": limit.limit_id,
+                "pace": pace.as_str(),
+                "windows": limit.windows.iter().map(|window| json!({
+                    "window_minutes": window.window_minutes,
+                    "remaining_percent": window.remaining_percent,
+                    "resets_at_unix_seconds": window.resets_at,
+                })).collect::<Vec<_>>(),
+            });
+            if let Some(reason) = limit.unreadable {
+                entry["unreadable"] = json!(reason);
+            }
+            if pace == ModelPace::Unknown {
+                entry["slot_cap"] = json!(view.settings.unknown_pace_slots);
+            }
+            entry
+        })
+        .collect();
+    (entries, true)
+}
+
 /// The `auto` bundle of a result. `unknown` carries the cause and the missing windows.
 pub(crate) fn bundle(
     view: &ModeView,
+    host: &str,
     decision: Result<&AutoDecision, (&str, Vec<String>)>,
     snapshot: Option<&usage::NormalizedSnapshot>,
+    now: u64,
 ) -> Value {
     let measurement = snapshot.map(|snapshot| {
         json!({
@@ -166,6 +243,7 @@ pub(crate) fn bundle(
             "measured_at": snapshot.measured_at,
         })
     });
+    let (models, models_readable) = model_windows(view, host, snapshot, now);
     match decision {
         Ok(decision) => json!({
             "state": decision.state.as_str(),
@@ -176,8 +254,8 @@ pub(crate) fn bundle(
             "block": decision.block,
             "applies_to": "automatic",
             "windows": decision.windows,
-            // Per-model limits feed the tier choice in OV170-168; none are judged here.
-            "model_windows": [],
+            "model_windows": models,
+            "model_windows_readable": models_readable,
             "effective": effective_json(view),
             "measurement": measurement,
             "reason_code": decision.reason_code,
@@ -192,6 +270,7 @@ pub(crate) fn bundle(
             "applies_to": "automatic",
             "windows": [],
             "model_windows": [],
+            "model_windows_readable": models_readable,
             "effective": effective_json(view),
             "measurement": measurement,
             "unknown": {"cause": cause, "missing_windows": missing},
@@ -379,10 +458,12 @@ pub(super) fn attach(
     };
     data["auto"] = bundle(
         view,
+        &context.host,
         decision
             .as_ref()
             .map_err(|(cause, missing)| (cause.as_str(), missing.clone())),
         snapshot,
+        now,
     );
     if let Ok(decision) = &decision {
         if let Some(wait) = &decision.wait {

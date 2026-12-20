@@ -92,6 +92,16 @@ fn iso(unix: u64) -> String {
 
 /// A desktop answer shaped like the fixture, with chosen used percents and reset time.
 pub(super) fn answer(five_hour_used: u8, weekly_used: u8, reset: u64) -> Vec<u8> {
+    answer_with_model(five_hour_used, weekly_used, 17, reset)
+}
+
+/// [`answer`] with a chosen used percent of the `Weekly · Fable` limit (OV170-168).
+pub(super) fn answer_with_model(
+    five_hour_used: u8,
+    weekly_used: u8,
+    model_used: u8,
+    reset: u64,
+) -> Vec<u8> {
     serde_json::to_vec(&json!({
         "plan": {
             "status": "ok",
@@ -99,7 +109,7 @@ pub(super) fn answer(five_hour_used: u8, weekly_used: u8, reset: u64) -> Vec<u8>
             "windows": [
                 {"label": "5-hour limit", "percentUsed": five_hour_used, "resetsAt": iso(reset), "resetsIn": "1h"},
                 {"label": "Weekly \u{b7} all models", "percentUsed": weekly_used, "resetsAt": iso(reset + 86_400), "resetsIn": "1d 1h"},
-                {"label": "Weekly \u{b7} Fable", "percentUsed": 17, "resetsAt": iso(reset + 86_400), "resetsIn": "1d 1h"}
+                {"label": "Weekly \u{b7} Fable", "percentUsed": model_used, "resetsAt": iso(reset + 86_400), "resetsIn": "1d 1h"}
             ],
             "extraUsage": {"enabled": false, "currency": "USD"}
         }
@@ -435,6 +445,7 @@ fn seventy_a_relay_admits_two_slots_and_a_local_measurement_three() {
         windows: Vec::new(),
         recovery: None,
         model_windows: Vec::new(),
+        model_windows_read: false,
     };
     assert_eq!(
         slot_admission(true, &Ok(Some(local)), 2),
@@ -511,6 +522,7 @@ fn seventy_two_local_measurement_leads_and_the_more_cautious_value_applies() {
         windows: vec![window(remaining)],
         recovery: None,
         model_windows: Vec::new(),
+        model_windows_read: false,
     };
     let lowered = combine(
         Ok(snapshot("claude-statusline", "local", 60.0)),

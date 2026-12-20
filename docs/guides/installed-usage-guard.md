@@ -230,7 +230,10 @@ hive usage monitor disable --user-root <user-root>
       {"name": "session", "window_minutes": 300, "length": "5-hour", "cadence": "short", "left": 0.3, "time_left": 0.2, "pace": "spare", "resets_at_unix_seconds": 1765003600},
       {"name": "weekly", "window_minutes": 10080, "length": "weekly", "cadence": "long", "left": 0.8, "time_left": 0.6, "pace": "spare", "resets_at_unix_seconds": 1765362880, "floor": 0.05}
     ],
-    "model_windows": [],
+    "model_windows": [
+      {"family": null, "model": null, "scope": "all-models", "pace": "unknown", "unreadable": "not-readable-here", "slot_cap": 2}
+    ],
+    "model_windows_readable": false,
     "effective": {"pace_margin": 0.1, "large_task_floor": 0.4, "reset_soon_minutes": 30, "weekly_floor_percent": 5, "weekly_floor_source": "default", "unknown_pace_slots": 2, "max_slots": 3},
     "measurement": {"trust": "local", "measured_at": 1765000000},
     "reason_code": "hive.usage-auto-small-only"
@@ -245,6 +248,27 @@ hive usage monitor disable --user-root <user-root>
 - 되돌리기: 0.17.0 전 판으로 내리기 전에 `usage_guard`의 `mode`·`auto`·`mode_question_pending`(도구별 `mode`·`auto` 포함) 키 삭제. 옛 판은 모르는 키가 있는 설정 거부
 - 측정 분류 근거: 측정이 없을 때 `status`·경고 결과에 `measurement_class`(`no-measurement-target`·`invalid`·`temporary-failure`)와 근거 문장 `basis`. Codex API 키·Bedrock·GCP 계정과 Claude의 `not_applicable` 전달은 `no-measurement-target`
 - 미확인: 실제 PC의 다섯 상태 관측(이 PC는 측정 없음 상태만 관측, 나머지는 고정 자료 시험으로 증명, [OV170-165 기록](../research/overhaul/OV170-165.md))
+
+### 모델별 한도의 판정(OV170-168)
+
+일부 요금제는 계정 전체 한도 말고 특정 모델만의 한도도 둠. `auto`는 그 한도를 모델 계열마다 판정해 자동 작업의 단계(모델) 선택과 자리 예약에 씀. 직접 시킨 일에는 적용 없음.
+
+- 읽는 곳: 데스크톱 앱의 전달 값(`hive usage relay`)에 든 `Weekly · <모델>` 한도, Codex 답의 한도별 묶음(아래 "Codex 모델별 한도"). 터미널 Claude(상태 줄만 있음)는 읽기 불가
+- 결과 위치: `data.auto.model_windows`(항목마다 `family`·`model`·`limit_id`·`pace`·`windows`), 읽을 수 있는 환경인지는 `data.auto.model_windows_readable`
+- 모델 계열(`family`): Claude는 모델 이름의 첫 단어(`claude-opus-5-5`·`opus`·`Weekly · Opus` 모두 `opus`), Codex는 모델 이름 전체(소문자). `hive roster models` 답의 `model_family`와 같은 값이라 둘을 이어 읽으면 됨
+- 속도 판정(`pace`): 계정 한도와 같은 계산(`pace_margin`). 판정에 따른 자리 예약(`hive session slot claim --model`) 동작:
+
+| `pace` | 뜻 | 자리 예약 |
+| --- | --- | --- |
+| `spare`·`on-pace` | 여유·적정 | 모델별 상한 없음 |
+| `tight` | 이 속도면 초기화 전에 바닥(남은 0% 포함) | 그 모델의 새 예약 거부(`hive.slot-model-limit`). 작업을 미루거나 허용된 다음 단계의 모델로 예약 |
+| `unknown` | 읽지 못함(터미널 Claude, 읽지 못한 묶음, 길이 미상, 지난 초기화 시각) | 그 모델 계열의 자리 `unknown_pace_slots`(기본 2)개까지 |
+
+- 터미널 Claude: `model_windows`에 모든 모델을 덮는 `unknown` 항목 하나(`scope: all-models`, `unreadable: not-readable-here`). "넉넉"으로 보는 경로 없음
+- 읽을 수 있는 환경에서 자기 한도가 없는 모델: 모델별 상한 없음(계정 한도의 판정만 적용). Codex 답에 한도별 묶음이 없을 때도 동일
+- 거부 문장 끝에 `auto` 상태·이유·다음 초기화 시각 한 줄. 보호할 모델을 사용자가 고르는 선택지는 0.17.0에 없음
+- `hard-cap`과 방식 선택 대기: `auto` 묶음이 없어 모델별 판정 미적용(고정 3자리)
+- 미확인: 실제 계정의 Codex 한도별 묶음 모양(OV170-185), 데스크톱 전달 값의 판정은 고정 자료 시험으로만 증명
 
 ## 0.17.0 자동 실행 허가 검사(OV170-172)
 
@@ -356,7 +380,7 @@ Codex 답의 `rateLimitsByLimitId`는 한도를 묶음별로 나눠 보내는 �
 - 정지 신호가 온 묶음: 그 묶음의 창만 남은 0%로 기록. 계정 한도에는 영향 없음
 - 읽지 못한 묶음: 버리지 않고 이유(`unreadable`)와 함께 빈 창으로 기록. 이유 값: `malformed`(형식 오류), `limit-id-mismatch`(묶음 이름과 `limitId`가 다름), `plan-mismatch`(요금제가 계정과 다름), `stale`(지난 초기화 시각), `wrong-windows`(창 모양 오류), `no-windows`(창 없음). 읽지 못한 한도는 "넉넉"이 아니라 "알 수 없음"([설계 결정 26](../plans/orchestrator-skill-design.md)). 계정 한도 읽기는 그대로 성공
 - 답 전체를 거부하는 경우: 묶음 이름이 비었거나 128자를 넘거나 줄바꿈 같은 제어 문자를 담으면 형식 오류, 묶음이 32개를 넘으면 답이 너무 큰 것으로 처리. 이유: 안전하게 보여 줄 수 없는 답
-- 판정 미사용: 모델별 한도는 기록만. 사용량 확인의 허용·차단, 증거 요약값(`evidence_digest`), 감시기는 계정 한도만 사용. 모델을 고를 때 이 기록을 쓰는 일은 OV170-168
+- 계정 판정에는 미사용: 사용량 확인의 허용·차단, 증거 요약값(`evidence_digest`), 감시기는 계정 한도만 사용. 모델별 판정은 위 "모델별 한도의 판정(OV170-168)"
 - 근거 원문: 이 PC의 codex-cli 0.178.0에서 `codex app-server generate-json-schema --out <폴더>` 실행(2026-12-17)으로 만든 `v2/GetAccountRateLimitsResponse.json`의 `rateLimitsByLimitId`("`limit_id`별 묶음 보기")와 `RateLimitSnapshot.limitName`·`normalModelSlug`. 모델 제공자 API 호출 0건
 - 실제 계정 확인(2026-12-17, 이 PC의 Plus 계정, `account/rateLimits/read` 1회, 읽기 전용): `rateLimitsByLimitId`에 `codex` 묶음만 옴(`limitName`·`normalModelSlug`는 null). 그 답은 고정 자료 `crates/hive-cli/src/usage/testdata/codex-0.178.0-plus-rate-limits.json`(계정 ID 제거, OV170-177과 공용)으로 시험. `codex` 외 묶음의 실제 모양은 미확인, 스키마 기반 고정 자료 시험만으로 출하([OV170-178 기록](../research/overhaul/OV170-178.md))
 
@@ -366,7 +390,7 @@ Codex 답의 `rateLimitsByLimitId`는 한도를 묶음별로 나눠 보내는 �
 
 - 전달: `get_usage` 답 JSON 원문을 표준 입력으로 `hive usage relay --host claude --source ccd.get_usage --session-id <id> --process-id <pid> --stdin-json [--target <폴더>]`. 요약하거나 고친 값은 거부
 - 형식 검사: 아는 형식 판(`ccd.get_usage/2026-12-16`, 실제 답 고정 자료 `tests/fixtures/usage-control/ccd-get-usage-max-2026-12-16.json`)만 수용. 모르는 필드, 0–100 밖 비율, 지난 초기화 시각, 모르는 한도 이름, 숫자만 든 요약은 `hive.usage-relay-schema-unknown`으로 거부하고 기록 0건. 이때는 `hive update --check`로 Hive 갱신 확인, 그동안 자동 작업은 측정 없음으로 처리
-- 한도 이름: `5-hour limit` → 5시간(300분), `Weekly · all models` → 주간(10,080분), `Weekly · <모델>` → 모델별 주간(기록만, 판정 사용은 OV170-168). 5시간 한도가 시작 전(`percentUsed` 0, 초기화 시각 없음)이면 남은 100%로 기록
+- 한도 이름: `5-hour limit` → 5시간(300분), `Weekly · all models` → 주간(10,080분), `Weekly · <모델>` → 모델별 주간(계정 판정에는 미사용, 모델별 판정은 OV170-168). 5시간 한도가 시작 전(`percentUsed` 0, 초기화 시각 없음)이면 남은 100%로 기록
 - 상태: `ok`만 측정. `not_applicable`은 "측정 대상 없음", `unavailable`은 일시적 실패로 기록하고 앱의 설명 문구 보존
 - 시각과 묶음: 받은 순간 Hive 시계로 기록, 120초 동안 유효. 세션 ID와 프로세스 번호에 묶임. 같은 세션의 다른 프로세스나 다른 세션·하위 에이전트의 값은 거부(`hive.usage-relay-session-mismatch`)
 - 저장: 한도 이름·비율·초기화 시각·상태만. 요금제 이름·추가 사용량·문맥 창은 검사 대상일 뿐 저장 제외. 저장 위치는 상태 줄 기록 옆 `relayed/` 폴더
@@ -384,13 +408,13 @@ Codex 답의 `rateLimitsByLimitId`는 한도를 묶음별로 나눠 보내는 �
 | 경우 | 분류 | 근거 |
 | --- | --- | --- |
 | Claude 데스크톱 앱 Code 탭(Pro·Max·Ultra) | 측정 가능(에이전트 전달, 지역 측정보다 낮은 신뢰) | 앱이 에이전트에게 주는 도구 `get_usage`가 5시간·주간·모델별 주간 한도를 줌. 에이전트가 답 원문을 `hive usage relay`로 전달(아래 "데스크톱 앱의 에이전트 전달 측정") |
-| Claude 터미널의 모델별 주간 한도 | 측정 불가 | 상태 줄 입력에 `five_hour`·`seven_day`·`spend_limit`만 있음. `claude --help`에 사용량 명령 없음 |
+| Claude 터미널의 모델별 주간 한도 | 측정 불가(`auto`는 `unknown` 표시와 그 모델 자리 2개 상한) | 상태 줄 입력에 `five_hour`·`seven_day`·`spend_limit`만 있음. `claude --help`에 사용량 명령 없음 |
 | Claude API 키·Bedrock·Vertex | 측정 대상 없음 | 구독 한도가 없는 계정. `get_usage`도 `not_applicable` |
 | Claude gateway | 터미널은 지출 한도만 측정 가능(OV170-179), 데스크톱은 측정 불가 | 상태 줄 `rate_limits.spend_limit`(2.1.251 이상, 100 초과는 소진). 실제 계정 입력은 미확인. 데스크톱 `get_usage`는 gateway에서 `not_applicable` |
 | Claude Team·Enterprise | 미확인 | 도움말 문서상 Team과 좌석제 Enterprise는 5시간·주간 한도가 있고, 사용량 과금 Enterprise는 좌석별 한도가 없음. 상태 줄 문서의 `rate_limits` 대상은 Pro·Max·Ultra뿐. 계정이 없어 실제 답은 미확인([OV170-171 기록](../research/overhaul/OV170-171.md)) |
 | Codex API 키 로그인 | 측정 대상 없음 | 구독 한도가 없는 계정(`WrongProvider`) |
 | Codex 길이 미상 한도(길이·초기화 시각 null, 새 길이) | 측정 가능(OV170-177). 속도 계산만 불가 | 남은 비율·하한·공식 회복 신호 사용. 실제 계정 응답은 미확인(OV170-185) |
-| Codex 모델별 한도(`rateLimitsByLimitId`의 `codex` 외 묶음) | 측정 가능(OV170-178, 기록만). 판정 사용은 OV170-168 | 묶음마다 `limitName`·`normalModelSlug`와 창. 이 PC의 Plus 계정에는 `codex` 묶음만 와서 실제 모양은 미확인(OV170-185) |
+| Codex 모델별 한도(`rateLimitsByLimitId`의 `codex` 외 묶음) | 측정 가능(OV170-178). 모델별 판정에 사용(OV170-168) | 묶음마다 `limitName`·`normalModelSlug`와 창. 이 PC의 Plus 계정에는 `codex` 묶음만 와서 실제 모양은 미확인(OV170-185) |
 | Codex gateway 계정(`individualLimit`) | 측정 가능(OV170-176). 상한이 `unlimited`이고 다른 창이 없으면 측정 대상 없음 | `individualLimit`의 남은 비율·초기화 시각, 정지 신호 `spendControlReached`. 실제 계정 응답은 미확인(OV170-185) |
 | Antigravity `agy usage --json` | 0.17.0 미사용 | 1.5.32에서 1회 실측(2026-12-17): 대화 없이 4개 묶음의 남은 비율·초기화 시각을 줌. 출력에 계정·대화 값이 없어 측정 원천으로 넣지 않음([OV170-181](../research/overhaul/OV170-181.md)) |
 | Antigravity IDE | 미확인 | 사람이 여는 IDE 대화에서 확인 예정(OV170-186) |

@@ -143,6 +143,7 @@ fn read_stored_antigravity(
         windows,
         recovery: None,
         model_windows: Vec::new(),
+        model_windows_read: false,
     })
 }
 
@@ -354,6 +355,7 @@ mod tests {
             }],
             recovery: None,
             model_windows: Vec::new(),
+            model_windows_read: false,
         }
     }
     #[test]

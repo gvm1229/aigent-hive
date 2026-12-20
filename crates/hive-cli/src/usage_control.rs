@@ -9,7 +9,7 @@ pub(crate) use automatic::{
     AutomaticAuthorization, AutomaticKind, AutomaticRequest,
 };
 #[cfg(test)]
-pub(crate) use relay::relay_answer_for_test;
+pub(crate) use relay::{relay_answer_for_test, relay_model_answer_for_test};
 #[cfg(test)]
 pub(crate) use tests::installed_config as test_installed_config;
 mod capture_failure;
@@ -3045,6 +3045,7 @@ fn read_claude_capture_snapshot(
         windows,
         recovery: None,
         model_windows: Vec::new(),
+        model_windows_read: false,
     })
 }
 
@@ -7591,6 +7592,7 @@ mod tool_guard_capture_tests {
             windows: vec![window.clone()],
             recovery: None,
             model_windows: Vec::new(),
+            model_windows_read: false,
         };
         let mut data = serde_json::Map::new();
         super::insert_model_windows(&mut data, None);

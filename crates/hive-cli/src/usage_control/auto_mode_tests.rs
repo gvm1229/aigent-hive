@@ -451,3 +451,98 @@ fn status_reports_the_auto_answer_and_the_measurement_basis() {
     assert_eq!(measured["auto"]["state"], "large-now");
     assert_eq!(measured["auto"]["allowed_slots"], 3);
 }
+
+/// Design test 24: the terminal status line cannot read per-model limits, so `auto` shows one
+/// `unknown` entry with the `unknown_pace_slots` cap for every Claude model and never calls
+/// that limit plentiful.
+#[test]
+fn twenty_four_terminal_claude_shows_per_model_limits_as_unknown() {
+    let fixture = fixture(Some("auto"), None);
+    capture(
+        fixture.project.path(),
+        &[("session", 300, 80.0, 60), ("weekly", 10_080, 80.0, 120)],
+    );
+    let result = enforce(&arguments(&fixture)).unwrap();
+    assert_eq!(result.code, "hive.usage-allowed");
+    let data = result.data.clone().unwrap();
+    let auto = &data["auto"];
+    assert_eq!(auto["model_windows_readable"], false);
+    let models = auto["model_windows"].as_array().unwrap();
+    assert_eq!(models.len(), 1, "{auto}");
+    assert_eq!(models[0]["pace"], "unknown");
+    assert_eq!(models[0]["scope"], "all-models");
+    assert_eq!(models[0]["unreadable"], "not-readable-here");
+    assert_eq!(models[0]["slot_cap"], 2);
+    let shown = format!(
+        "{} {}",
+        result.message,
+        serde_json::to_string(&data).unwrap()
+    );
+    for plenty in ["넉넉", "plenty", "spare"] {
+        assert!(
+            !models[0].to_string().contains(plenty),
+            "{plenty} in {}",
+            models[0]
+        );
+        assert!(!result.message.contains(plenty), "{plenty} in {shown}");
+    }
+    let status = status_data(&fixture);
+    assert_eq!(status["auto"]["model_windows"][0]["pace"], "unknown");
+}
+
+/// Design test 24a for Codex: each per-limit bucket gets its model family and pace; a bucket
+/// Hive cannot read is unknown with the slot cap, never plenty.
+#[test]
+fn twenty_four_a_codex_buckets_are_judged_per_model() {
+    use crate::usage::{ModelWindow, NormalizedSnapshot, NormalizedWindow};
+    let now = now();
+    let weekly = |remaining: f64, days_left: u64| NormalizedWindow {
+        name: "weekly",
+        quota_pool: None,
+        window_minutes: Some(10_080),
+        remaining_percent: remaining,
+        resets_at: now + days_left * 86_400,
+        recovery_signal: None,
+    };
+    let bucket = |id: &str, model: &str, windows: Vec<NormalizedWindow>| ModelWindow {
+        limit_id: id.to_owned(),
+        limit_name: None,
+        model: Some(model.to_owned()),
+        windows,
+        rate_limit_reached_type: None,
+        spend_control_reached: false,
+        unreadable: None,
+    };
+    let mut unreadable = bucket("codex_other", "gpt-x-mini", Vec::new());
+    unreadable.unreadable = Some("malformed");
+    let snapshot = NormalizedSnapshot {
+        sensor_id: "codex-app-server".to_owned(),
+        sensor_version: "test".to_owned(),
+        provider: "codex".to_owned(),
+        account_digest: "digest".to_owned(),
+        measured_at: now,
+        expires_at: now + 60,
+        source_confidence: "local".to_owned(),
+        windows: vec![weekly(80.0, 3)],
+        recovery: None,
+        model_windows: vec![
+            bucket("codex_spark", "GPT-X-Codex-Spark", vec![weekly(5.0, 6)]),
+            bucket("codex_plus", "gpt-x-plus", vec![weekly(90.0, 3)]),
+            unreadable,
+        ],
+        model_windows_read: true,
+    };
+    let view = super::ModeView::legacy();
+    let (models, readable) = super::model_windows(&view, "codex", Some(&snapshot), now);
+    assert!(readable);
+    let pace = |index: usize| models[index]["pace"].as_str().unwrap().to_owned();
+    assert_eq!(models[0]["family"], "gpt-x-codex-spark");
+    assert_eq!(pace(0), "tight");
+    assert_eq!(pace(1), "spare");
+    assert_eq!(pace(2), "unknown");
+    assert_eq!(models[2]["slot_cap"], 2);
+    assert_eq!(models[2]["unreadable"], "malformed");
+    // A host without per-model limits reports none and caps nothing.
+    let (none, readable) = super::model_windows(&view, "antigravity", Some(&snapshot), now);
+    assert!(none.is_empty() && readable);
+}
