@@ -4,7 +4,7 @@
 - 날짜: 2026-12-18
 - 범위: 0.17.0 OV170-188. 이후 모든 버전의 영구 규칙
 - 근거: 유지관리자 결정(2026-12-16), [0.17.0 orchestrator 계획](../plans/active/0.17.0-orchestrator-skill.md)의 OV170-188
-- 관련: [ADR-0028](ADR-0028-orchestrator-boundary.md), [overclock 방식 설계](../plans/overclock-mode-design.md)의 `disk-floor`
+- 관련: [ADR-0028](ADR-0028-orchestrator-boundary.md), [ADR-0030](ADR-0030-overclock-mode.md)과 [overclock 방식 설계](../plans/overclock-mode-design.md)의 `disk-floor`
 
 ## 배경
 
