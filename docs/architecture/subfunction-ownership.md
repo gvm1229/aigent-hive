@@ -13,7 +13,7 @@
 | hephaistos | 구현 | `role`, `agent`, `run`, `loop` | `hephaistos`, `ai-slop-cleaner`, `custom-subagent-create`, `ship` |
 | apollon | 지식 | `knowledge`, `source-wiki`, `index` | `apollon`, `knowledge-capture`, `knowledge-recall`, `knowledge-manage` |
 | eileithyia | 설정·갱신 | `setup`, `install`, `update`, `project`, `workspace`, `migration` | `eileithyia`, `user-setup`, `project-setup`, `product-update`, `project-refresh`, `project-transition`, `amend-directive` |
-| poseidon | 조율 | `orchestration`, `session`, `hook`, `policy`, `summon`, `msg`, `stop` | `poseidon`, `team-execution`, `orchestrator` |
+| poseidon | 조율 | `orchestration`, `session`, `overclock`, `hook`, `policy`, `summon`, `msg`, `stop` | `poseidon`, `team-execution`, `orchestrator`, `overclock` |
 | demeter | 글쓰기 | `prompt`, `korean` | `demeter`, `humanize-kor`, `prompt-refine` |
 | aither | 사용량 관리 | `usage`, `usage-guard` | `aither`, `usage-guard` |
 | hades | 정리 | `storage`, `prune`, `uninstall` | `hades` |

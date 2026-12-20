@@ -575,16 +575,28 @@
       "text": "Approval-gated steps stay gated. Reason: this is delegation with host tools, not Hive-delivered"
     },
     {
+      "path": "harness/skills/overclock/SKILL.md",
+      "text": "description: (overclock) Temporarily lift the orchestrator worker limit with `hive overclock`. Use only when the user explicitly asks for overclock in the current message; never infer it from urgency, speed, or a large backlog."
+    },
+    {
+      "path": "harness/skills/overclock/SKILL.md",
+      "text": "1. Start only when the user explicitly asked for overclock in the current message. Never turn it on yourself, never renew an ended one, and never treat \"hurry\" or \"keep going\" as a request."
+    },
+    {
       "path": "harness/skills/poseidon/SKILL.md",
       "text": "1. Read the project's AGENTS.md and preserve its scope, authority and usage boundaries."
     },
     {
       "path": "harness/skills/poseidon/SKILL.md",
-      "text": "2. Open only the relevant owned Skill: [team-execution](../team-execution/SKILL.md), [orchestrator](../orchestrator/SKILL.md). Follow its procedure; this entry grants no additional authority."
+      "text": "2. Open only the relevant owned Skill: [team-execution](../team-execution/SKILL.md), [orchestrator](../orchestrator/SKILL.md), [overclock](../overclock/SKILL.md). Follow its procedure; this entry grants no additional authority."
     },
     {
       "path": "harness/skills/poseidon/SKILL.md",
-      "text": "4. Use team-execution for bounded team coordination; record a role handoff only through the handoff mode of the run Skill. Preserve exact run, authority, receipt and cancellation bindings."
+      "text": "4. Use overclock only when the user explicitly asks for it in the current message; it lifts the worker count limits for a limited time and never the usage guard stop or the disk floor."
+    },
+    {
+      "path": "harness/skills/poseidon/SKILL.md",
+      "text": "5. Use team-execution for bounded team coordination; record a role handoff only through the handoff mode of the run Skill. Preserve exact run, authority, receipt and cancellation bindings."
     },
     {
       "path": "harness/skills/product-update/SKILL.md",

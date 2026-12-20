@@ -416,6 +416,7 @@ fn dispatch(arguments: Vec<String>) -> ExitCode {
         Some("report") => report::run(&arguments[1..]),
         Some("project") => project_upgrade::run(&arguments[1..]),
         Some("session") => session::run(&arguments[1..]),
+        Some("overclock") => session::run_overclock(&arguments[1..]),
         Some("index") => knowledge::run_index(&arguments[1..]),
         Some("advanced") => run_advanced(&arguments[1..]),
         Some("hook") => run_hook(&arguments[1..]),

@@ -51,13 +51,13 @@ General
   Remaining-quota threshold : 20
 
 Features
-  Feature bundle    : Individual, 30
+  Feature bundle    : Individual, 31
                       advisor, ai-slop-cleaner, aither, amend-directive,
                       aphrodite, apollon, artemis, athena, autonomous-workflow,
                       demeter, design-curate, eileithyia, hades, hephaistos,
                       humanize-kor, knowledge-capture, knowledge-manage,
-                      knowledge-recall, multi-goal, orchestrator, poseidon,
-                      product-update, project-refresh, prompt-refine,
+                      knowledge-recall, multi-goal, orchestrator, overclock,
+                      poseidon, product-update, project-refresh, prompt-refine,
                       quick-answer, research-best-practices, run, ship,
                       team-execution, usage-guard
   Roles             : None
@@ -75,7 +75,7 @@ Knowledge paths
   Confidential kinds      : None
 
 Change size
-  Changed file count : 129
+  Changed file count : 131
 
 ------------------------------------------------------------------------
 Apply these changes? [yes/no, default: no]

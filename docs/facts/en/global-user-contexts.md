@@ -14,8 +14,8 @@ sources:
   - "repo:crates/hive-cli/src/user_setup.rs#fn:render_user_directive#sha256:b1c69e91b68142cfd4a63ef09cbcb6b6b101da7683a0da5c3b64e650bb8ea975"
   - "repo:crates/hive-cli/src/user_setup.rs#fn:validate_user_profile#sha256:039e372b93170975ee6b9b1afc640597a9d0be341f385c9217d48be80fe576b9"
   - "repo:harness/skills/user-setup/SKILL.md#sha256:c5b5782ffcb87d70ff7440cf66807307340743ec210432e708a95d3cd74a8af6"
-  - "repo:harness/user-setup/catalog.yml#sha256:61e300608291fd715b8769bb4f99b43019cf413e58e15c33692cbb254e032803"
-  - "repo:schemas/user-setup.schema.json#sha256:3cd645b4a657451a171321c5f3c3eb98c52faa15be210da722806dabb0e0b57c"
+  - "repo:harness/user-setup/catalog.yml#sha256:7cc38fbd3fad8965f63426636a12daafa37b4a3229f023fb4633a6e48a13dbdc"
+  - "repo:schemas/user-setup.schema.json#sha256:80d703510f4aff17bc8121f68ad10b9109b11519458603abf2af95dfc9398138"
 links: [global-onboarding, language-consistency]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active

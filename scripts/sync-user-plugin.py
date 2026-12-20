@@ -41,6 +41,8 @@ ACTIVE_SKILLS_LEDGER = ROOT / "harness" / "template" / ".hive" / "config" / "act
 UPSTREAM = ROOT / "harness" / "upstream"
 MAX_PROJECTED_BYTES = 1024 * 1024
 UPSTREAM_RESOURCES_RS = ROOT / "crates" / "hive-projection" / "src" / "upstream_resources.rs"
+# Same list as hive_projection::EXPLICIT_ONLY_SKILLS: projects keep these explicit-only.
+EXPLICIT_ONLY_SKILLS = frozenset({"overclock"})
 
 
 def sync_directories(
@@ -90,7 +92,7 @@ def sync_directories(
                     f"missing Codex invocation policy: {source_metadata}"
                 )
             destination_metadata.write_text(
-                metadata.replace(policy_false, policy_true),
+                metadata if name in EXPLICIT_ONLY_SKILLS else metadata.replace(policy_false, policy_true),
                 encoding="utf-8",
                 newline="\n",
             )

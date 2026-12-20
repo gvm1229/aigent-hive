@@ -67,7 +67,9 @@ checkout's `.hive/runtime/orchestrator/`.
   (`--previous-owner-ended`); on refusal work alone. A refused ticket or newer generation: stop
   commanding at once.
 - Writing slots: the user's worker cap (default 3), lowered by the project and by usage protection
-  now; `claim` enforces both. Read-only helpers: up to 2 more, uncounted.
+  now; `claim` enforces both. Read-only helpers: up to 2 more, uncounted. Never run `hive overclock
+  on`; only the overclock Skill does, at the user's explicit request. While it is on, renew the
+  lease as the overclock Skill says.
 - Fill a slot only when an unblocked task remains, it does not heavily rewrite the same core logic
   as a running task (other overlap is settled at merge), the run budget is left, and the drive keeps
   at least 10% of its size free. If free space or usage cannot be measured, start nothing new and

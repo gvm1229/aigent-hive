@@ -590,6 +590,10 @@ pub(crate) const COMMANDS: &[Command] = &[
           "--retry", "--session-id", "--size", "--slot", "--state", "--target", "--task", "--ticket",
           "--user-root", "--worker", "--worktree"],
         &["hive session recover --target .", "hive session slot status --target ."]),
+    command("overclock", Group::Advanced, "작업자 수 제한을 잠시 풀기", "Lift the worker limit for a while",
+        &["on", "off", "status", "renew"],
+        &["--for", "--output", "--target", "--task", "--user-root"],
+        &["hive overclock status", "hive overclock on --for 4h", "hive overclock off"]),
     command("run", Group::Advanced, "작업 체크포인트·재개·종료 확인", "Checkpoint, resume or close work",
         &["checkpoint", "resume", "closure", "continuation", "policy-review"], RUN_OPTIONS,
         &["hive run closure --target . --run <run-id>"]),
@@ -1431,6 +1435,8 @@ pub(crate) fn help_request(arguments: &[String], language: InterfaceLanguage) ->
             }
             _ => None,
         },
+        // Overclock (OV170-197) has its own help, checked as a snapshot.
+        "overclock" if asks_help(rest) => Some(crate::session::OVERCLOCK_USAGE.to_owned()),
         "project" if asks_help(rest) => Some(detailed_text(
             &PROJECT_HELP,
             &syntax_lines(crate::USAGE, "hive project"),

@@ -863,7 +863,7 @@ pub(crate) fn slot_admission(
     }
 }
 
-fn relayed_max_slots(user_root: Option<&Path>) -> u8 {
+pub(super) fn relayed_max_slots(user_root: Option<&Path>) -> u8 {
     user_root
         .and_then(crate::usage_guard_tools::load_config)
         .and_then(|config| config.usage_guard.relayed_max_slots)

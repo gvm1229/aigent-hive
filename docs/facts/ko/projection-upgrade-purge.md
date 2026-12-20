@@ -19,7 +19,7 @@ sources:
   - "repo:crates/hive-update/src/merge.rs#sha256:f9c983dc6fb71aa50994332395faaa55058d8e95add818221bed9c8073510558"
   - "repo:harness/skills/project-refresh/SKILL.md#sha256:e0ba936b3097f564589fdc0b8d587ee83dbbca831115d94d2676dcb0037788a1"
   - "repo:harness/skills/user-setup/SKILL.md#sha256:c5b5782ffcb87d70ff7440cf66807307340743ec210432e708a95d3cd74a8af6"
-  - "repo:tests/conformance/contracts/test_static_contracts.py#sha256:e3d603a15f432209384f5b8dd0704f876afb67593d641e01ad899fb663789d95"
+  - "repo:tests/conformance/contracts/test_static_contracts.py#sha256:ffe09df5505fb2d145fc435ed2905ec7ea7ffccdd245c6a78af8128e353bd468"
 links: [consumer-session-coordination, hive-preserving-uninstall]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
 status: active

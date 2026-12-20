@@ -6,9 +6,9 @@
       "sha256": "59ced32a777492992e4b490fdd97849b3c137c88c59d7cd21ae5a1897c91866b"
     },
     {
-      "length": 8595,
+      "length": 8653,
       "path": "targets/release-surface-inventory.json",
-      "sha256": "a155d3ce2501742c243403ada29f2d7ee9f2bad2ea8126ae4f0d5a64dbfa1c84"
+      "sha256": "ca333c1619cc045bdfc7ec0ba1dc2680c4822e5471870b266ca32bb1339259b2"
     }
   ],
   "classification": "feature",
@@ -25,5 +25,5 @@
     "repository": "https://github.com/gvm1229/aigent-hive",
     "tag": "v0.17.0"
   },
-  "surface_inventory_digest": "sha256:a155d3ce2501742c243403ada29f2d7ee9f2bad2ea8126ae4f0d5a64dbfa1c84"
+  "surface_inventory_digest": "sha256:ca333c1619cc045bdfc7ec0ba1dc2680c4822e5471870b266ca32bb1339259b2"
 }

@@ -6,7 +6,7 @@ pub(crate) use auto_mode::tests::{capture as write_test_capture, SESSION as TEST
 pub(crate) use auto_mode::{wait_reset_guidance, LoopUsagePolicy, ModeView};
 pub(crate) use automatic::{
     authorize_automatic_dispatch, automatic_check_host, refusal_parts, spend_hook_permit,
-    AutomaticAuthorization, AutomaticKind, AutomaticRequest,
+    usage_view, AutomaticAuthorization, AutomaticKind, AutomaticRequest, UsageView,
 };
 #[cfg(test)]
 pub(crate) use relay::{relay_answer_for_test, relay_model_answer_for_test};

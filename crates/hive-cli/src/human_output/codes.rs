@@ -170,6 +170,14 @@ pub(super) const CODES: &[(&str, &str, &str)] = &[
     ("hive.session-host-owned-namespace", "앱이 관리하는 폴더라 예약할 수 없습니다.", ""),
     ("hive.session-recovered-stale-state", "끝난 세션의 남은 파일 예약을 정리했습니다.", "Leftover reservations from ended sessions were cleared."),
     ("hive.session-no-recoverable-stale-state", "정리할 남은 파일 예약이 없습니다.", "There were no leftover reservations to clear."),
+    // Overclock (OV170-197).
+    ("hive.overclock-already-on", "overclock이 이미 켜져 있어 아무것도 바꾸지 않았습니다. 바꾸려면 끈 뒤 다시 켜세요.", "Overclock is already on, so nothing changed. Turn it off, then on again to change it."),
+    ("hive.overclock-no-orchestrator", "지휘 세션이 없어 풀 작업자 제한이 없습니다. 먼저 지휘를 시작하세요.", "No orchestrator holds the slot record, so there is no worker limit to lift. Start orchestrating first."),
+    ("hive.overclock-blocked-disk", "디스크 여유 공간이 전체의 10%보다 적거나 측정되지 않아 overclock을 켜지 않았습니다.", "Free disk space is below 10% of the drive or unmeasured, so overclock stays off."),
+    ("hive.overclock-blocked-usage", "사용량 보호가 정지 판정이라 overclock을 켜지 않았습니다.", "The usage guard says stop, so overclock stays off."),
+    ("hive.overclock-not-available", "Git 저장소가 아니라 작업자가 1개뿐이므로 overclock을 쓸 수 없습니다.", "This folder is not a Git repository and has one worker, so overclock is not available."),
+    ("hive.overclock-task-unknown", "자리 기록이나 자율 루프에 없는 작업이거나 이미 끝난 작업이라 overclock을 켜지 않았습니다.", "The task is unknown to the slot record and the loops, or already finished, so overclock stays off."),
+    ("hive.overclock-duration-invalid", "기간은 10m부터 24h까지만 받습니다. 아무것도 바꾸지 않았습니다.", "The duration must be from 10m to 24h. Nothing changed."),
     // Shared slot record (OV170-157).
     ("hive.slot-generation-taken", "이 세션이 작업자 자리 기록의 새 지휘 세대를 맡았습니다.", "This session now owns a new generation of the slot record."),
     ("hive.slot-generation-owned", "다른 세션이 지휘 중이라 넘겨받지 않았습니다. 작업자 없이 혼자 진행하세요.", "Another session is orchestrating, so nothing was taken over. Work alone without workers."),

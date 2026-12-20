@@ -127,8 +127,19 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage, family: &str) -
     if data["declined"] == true && matches!(action, "SetupHarness" | "SetupHiveUser") {
         return declined(value, language);
     }
+    let korean = language == InterfaceLanguage::Ko;
+    if action.starts_with("Overclock") {
+        if let Some(text) = crate::session::overclock_human(value, korean) {
+            return text;
+        }
+    }
     if failed {
         let failure = failure(value, language, &ko, family);
+        // A claim refused right after overclock ended names the limit it returned to (OV170-197).
+        let failure = match crate::session::overclock_slot_notice(value, korean) {
+            Some(line) => format!("{failure}\n{line}"),
+            None => failure,
+        };
         // A blocked remember that still lists its facts (no project store) keeps its notice,
         // as the JSON output does; other failures carry no `items` and render no notice.
         let failure = match crate::notice::render(value, language) {
