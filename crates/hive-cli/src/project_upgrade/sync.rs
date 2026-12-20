@@ -2100,12 +2100,20 @@ pub(super) fn session_line(target: &Path, result: &ProjectResult) -> Option<Stri
 fn usage_guard_line(target: &Path) -> Option<String> {
     let user_root = crate::user_install::resolve_user_root_path().ok()?;
     let ko = crate::human_output::language() == crate::user_setup::InterfaceLanguage::Ko;
-    let (key, line) = crate::usage_monitor::undelivered_notice_line(&user_root, ko)?;
-    if shown_notices(target).contains(&key) {
-        return None;
+    // A stopped monitor is named at every session start until it runs again (#484, OV170-230).
+    let stopped = crate::usage_monitor::stopped_monitor_line(&user_root, ko);
+    let undelivered =
+        crate::usage_monitor::undelivered_notice_line(&user_root, ko).and_then(|(key, line)| {
+            if shown_notices(target).contains(&key) {
+                return None;
+            }
+            remember_notice(target, &key);
+            Some(line)
+        });
+    match (stopped, undelivered) {
+        (Some(stopped), Some(undelivered)) => Some(format!("{stopped}\n{undelivered}")),
+        (stopped, undelivered) => stopped.or(undelivered),
     }
-    remember_notice(target, &key);
-    Some(line)
 }
 
 fn hook_line(target: &Path, result: &ProjectResult) -> Option<String> {
