@@ -24,6 +24,10 @@ pub const MIN_WALL_SECONDS: u64 = 60;
 pub const MAX_SCORE_ITEMS: usize = 32;
 /// Largest decision-point list.
 pub const MAX_DECISION_POINTS: usize = 32;
+/// Most tasks one parallel iteration runs at once (one slot batch, OV170-159).
+pub const MAX_PARALLEL_TASKS: usize = 3;
+/// Longest worker, conductor or critic identifier Hive records.
+const MAX_IDENTITY_BYTES: usize = 200;
 /// Weight tolerance when checking that scorecard weights sum to one.
 const WEIGHT_TOLERANCE: f64 = 1e-6;
 
@@ -51,7 +55,8 @@ pub enum ScoreKind {
 }
 
 impl ScoreKind {
-    /// Deterministic checks run the same way every time; critique comes from another provider.
+    /// Deterministic checks run the same way every time; critique comes from an independent
+    /// critic: another provider when usable, otherwise a fresh same-provider context.
     #[must_use]
     pub const fn deterministic(self) -> bool {
         !matches!(self, Self::Critique)
@@ -117,6 +122,117 @@ pub struct LoopInput {
     /// Where decision requests go (OV170-005). Absent means no Discord decision requests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision_channel: Option<crate::loop_decision::DecisionChannel>,
+    /// How iterations run (OV170-159). `single` is omitted, so older inputs keep their digest.
+    #[serde(default, skip_serializing_if = "LoopMode::is_single")]
+    pub mode: LoopMode,
+}
+
+/// How one loop runs its iterations, chosen when the loop starts (OV170-159).
+#[derive(Debug, Clone, Copy, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LoopMode {
+    /// One worker per iteration (the behavior before 0.17.0).
+    #[default]
+    Single,
+    /// One slot batch per iteration: up to [`MAX_PARALLEL_TASKS`] tasks on the host provider.
+    Parallel,
+}
+
+impl LoopMode {
+    /// Parse the `hive loop start --mode` value.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for any other value.
+    pub fn parse(value: &str) -> Result<Self, String> {
+        match value {
+            "single" => Ok(Self::Single),
+            "parallel" => Ok(Self::Parallel),
+            _ => Err("--mode must be single or parallel".into()),
+        }
+    }
+
+    /// Mode name as written in records and guidance.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Single => "single",
+            Self::Parallel => "parallel",
+        }
+    }
+
+    #[allow(clippy::trivially_copy_pass_by_ref)]
+    const fn is_single(&self) -> bool {
+        matches!(self, Self::Single)
+    }
+}
+
+/// How independent one critique was (decision 16, OV170-159).
+#[derive(Debug, Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Independence {
+    /// Another provider critiqued the result.
+    CrossProvider,
+    /// The worker's provider critiqued in a fresh session or subagent that is neither a worker
+    /// nor the conductor of the iteration.
+    SameProviderFreshContext,
+}
+
+impl Independence {
+    /// Label as written in records and the loop report.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::CrossProvider => "cross-provider",
+            Self::SameProviderFreshContext => "same-provider-fresh-context",
+        }
+    }
+}
+
+/// State of one task inside a parallel iteration (OV170-159).
+#[derive(Debug, Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TaskState {
+    Running,
+    Done,
+    Cancelled,
+    Blocked,
+    /// The receipt is missing or the outcome cannot be confirmed; never rerun automatically.
+    Uncertain,
+}
+
+impl TaskState {
+    /// Whether the task no longer runs.
+    #[must_use]
+    pub const fn terminal(self) -> bool {
+        !matches!(self, Self::Running)
+    }
+
+    /// State name as written in records.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Done => "done",
+            Self::Cancelled => "cancelled",
+            Self::Blocked => "blocked",
+            Self::Uncertain => "uncertain",
+        }
+    }
+}
+
+/// One task of a parallel iteration, identified by `(iteration dedupe key, task id)`.
+#[derive(Debug, Clone, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoopTask {
+    pub task_id: String,
+    pub state: TaskState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes_digest: Option<String>,
 }
 
 fn valid_slug(value: &str) -> bool {
@@ -149,6 +265,101 @@ pub fn valid_score(value: f64) -> bool {
 
 fn text(value: &str, limit: usize) -> bool {
     !value.trim().is_empty() && value.len() <= limit && !value.chars().any(char::is_control)
+}
+
+fn check_identity(value: Option<&str>, name: &str) -> Result<(), String> {
+    match value {
+        Some(value) if !text(value, MAX_IDENTITY_BYTES) => Err(format!(
+            "{name} must be 1 to {MAX_IDENTITY_BYTES} bytes of printable text"
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// Decide how independent a critique is (decision 16, OV170-159). Another provider is
+/// cross-provider. The worker's own provider is allowed in a fresh context. A critic whose id
+/// equals a worker or the conductor of the iteration is refused (self-review is not an
+/// independent review). A same-provider critique whose ids cannot be compared is uncertain and
+/// refused until the host reports them.
+fn critique_independence(
+    iteration: &Iteration,
+    critic: Provider,
+    critic_id: Option<&str>,
+) -> Result<Independence, String> {
+    if let Some(id) = critic_id {
+        if iteration.worker_ids.iter().any(|worker| worker == id)
+            || iteration.conductor_id.as_deref() == Some(id)
+        {
+            return Err(
+                "self-review is not an independent critique: the critic is a worker or the conductor of this iteration"
+                    .into(),
+            );
+        }
+    }
+    if critic != iteration.worker {
+        return Ok(Independence::CrossProvider);
+    }
+    let unknown_worker = iteration.worker_ids.is_empty()
+        || iteration
+            .tasks
+            .iter()
+            .any(|task| task.state == TaskState::Done && task.worker_id.is_none());
+    if critic_id.is_none() || unknown_worker || iteration.conductor_id.is_none() {
+        return Err(
+            "a same-provider critique needs critic_id, the worker ids and the conductor_id; without them its independence is uncertain"
+                .into(),
+        );
+    }
+    Ok(Independence::SameProviderFreshContext)
+}
+
+/// Close the work step of a parallel iteration once every task ended. An uncertain task closes
+/// the iteration as incomplete; otherwise the bundle digests bind every task's outcome.
+fn settle_tasks(iteration: &mut Iteration) {
+    if !iteration.tasks.iter().all(|task| task.state.terminal()) {
+        return;
+    }
+    if iteration
+        .tasks
+        .iter()
+        .any(|task| task.state == TaskState::Uncertain)
+    {
+        iteration.phase = Phase::Incomplete;
+        return;
+    }
+    let outcome = |task: &LoopTask, digest: Option<&String>| {
+        digest.map_or_else(|| task.state.as_str().to_owned(), Clone::clone)
+    };
+    let receipts: Vec<(String, String)> = iteration
+        .tasks
+        .iter()
+        .map(|task| {
+            (
+                task.task_id.clone(),
+                outcome(task, task.receipt_digest.as_ref()),
+            )
+        })
+        .collect();
+    let changes: Vec<(String, String)> = iteration
+        .tasks
+        .iter()
+        .map(|task| {
+            (
+                task.task_id.clone(),
+                outcome(task, task.changes_digest.as_ref()),
+            )
+        })
+        .collect();
+    let bundle = |pairs: &[(String, String)]| {
+        let borrowed: Vec<(&str, &str)> = pairs
+            .iter()
+            .map(|(task, digest)| (task.as_str(), digest.as_str()))
+            .collect();
+        crate::host_receipt::bundle_fingerprint(&borrowed)
+    };
+    iteration.receipt_digest = Some(bundle(&receipts));
+    iteration.changes_digest = Some(bundle(&changes));
+    iteration.phase = Phase::Worked;
 }
 
 impl LoopInput {
@@ -310,12 +521,16 @@ pub enum Phase {
     Worked,
     /// Deterministic checks were scored.
     Checked,
-    /// Another provider's critique was recorded.
+    /// An independent critique was recorded (another provider, or a fresh same-provider
+    /// context; decision 16).
     Critiqued,
     /// Hive judged the iteration.
     Judged,
     /// The worker receipt is missing after its lease; never re-dispatched automatically.
     DispatchUncertain,
+    /// A parallel iteration ended with an uncertain task: closed without a verdict, left out of
+    /// progress, and the task is reconciled in the next iteration (OV170-159).
+    Incomplete,
 }
 
 /// Why a loop stopped.
@@ -368,6 +583,31 @@ pub struct Iteration {
     #[serde(default)]
     pub severe_critiques: u32,
     pub started_at: u64,
+    /// Session id of the conductor that started the iteration, when the host reported it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conductor_id: Option<String>,
+    /// Session or subagent ids of the iteration's workers, when the host reported them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worker_ids: Vec<String>,
+    /// Tasks of a parallel iteration; empty in single mode.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tasks: Vec<LoopTask>,
+    /// Session or subagent id of the critic, when the host reported it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub critic_id: Option<String>,
+    /// Recorded only for a same-provider critique; absent means cross-provider, the meaning of
+    /// every record written before 0.17.0 (OV170-159).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub independence: Option<Independence>,
+}
+
+impl Iteration {
+    /// How independent the recorded critique was; `None` before a critique.
+    #[must_use]
+    pub fn critique_independence(&self) -> Option<Independence> {
+        self.critic
+            .map(|_| self.independence.unwrap_or(Independence::CrossProvider))
+    }
 }
 
 /// Loop lifecycle.
@@ -395,6 +635,9 @@ pub struct LoopRun {
     /// When the loop stopped at the usage floor, while that pause lasts (OV170-008).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage_pause: Option<UsagePause>,
+    /// Copy of the input's mode (OV170-159); `single` is omitted so older records keep bytes.
+    #[serde(default, skip_serializing_if = "LoopMode::is_single")]
+    pub mode: LoopMode,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -579,24 +822,55 @@ pub enum LoopEvent {
         dedupe_key: String,
         worker: Provider,
         now: u64,
+        /// Session id of the conductor, used to refuse self-review (OV170-159).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        conductor_id: Option<String>,
     },
     /// Hive prepared the plan envelope for the current iteration.
     Planned { plan_digest: String },
+    /// A parallel iteration's plan: its envelope and the tasks it runs (OV170-159).
+    PlannedTasks {
+        plan_digest: String,
+        tasks: Vec<String>,
+    },
     /// The worker's host returned a receipt for exactly this iteration.
     Receipt {
         dedupe_key: String,
         receipt_digest: String,
         changes_digest: String,
+        /// Session or subagent id of the worker, used to refuse self-review (OV170-159).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        worker_id: Option<String>,
+    },
+    /// One task of a parallel iteration returned its receipt (OV170-159).
+    TaskReceipt {
+        dedupe_key: String,
+        task_id: String,
+        receipt_digest: String,
+        changes_digest: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        worker_id: Option<String>,
+    },
+    /// One task of a parallel iteration ended without a receipt: cancelled, blocked or
+    /// uncertain (OV170-159).
+    TaskClosed {
+        dedupe_key: String,
+        task_id: String,
+        state: TaskState,
     },
     /// The receipt did not arrive within its lease.
     ReceiptMissing { dedupe_key: String },
     /// Deterministic checks produced scores.
     Checked { scores: BTreeMap<String, f64> },
-    /// Another provider critiqued the result.
+    /// An independent critic scored the result (decision 16): another provider when usable,
+    /// otherwise a fresh same-provider context that is neither a worker nor the conductor.
     Critiqued {
         critic: Provider,
         score: f64,
         severe: u32,
+        /// Session or subagent id of the critic. Required for a same-provider critique.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        critic_id: Option<String>,
     },
     /// A person stopped the loop.
     Cancel,
@@ -641,6 +915,7 @@ impl LoopRun {
             iterations: Vec::new(),
             paused_seconds: 0,
             usage_pause: None,
+            mode: input.mode,
         })
     }
 
@@ -660,6 +935,25 @@ impl LoopRun {
         self.iterations
             .last_mut()
             .ok_or_else(|| "no iteration has started".to_owned())
+    }
+
+    /// The in-flight parallel iteration that may still receive a receipt or close for
+    /// `(dedupe_key, task_id)`; a second receipt for the same pair is refused.
+    fn open_task(&mut self, dedupe_key: &str, task_id: &str) -> Result<&mut Iteration, String> {
+        let current = self.current()?;
+        if current.dedupe_key != dedupe_key {
+            return Err("receipt belongs to another iteration".into());
+        }
+        if current.phase != Phase::Planned || current.tasks.is_empty() {
+            return Err("duplicate or out-of-order task receipt".into());
+        }
+        match current.tasks.iter().find(|task| task.task_id == task_id) {
+            None => Err("task is not part of this iteration".into()),
+            Some(task) if task.state.terminal() => {
+                Err("duplicate receipt for a task that already ended".into())
+            }
+            Some(_) => Ok(current),
+        }
     }
 
     /// Apply one event. Out-of-order, duplicate and foreign events are refused unchanged.
@@ -691,7 +985,9 @@ impl LoopRun {
                 dedupe_key,
                 worker,
                 now,
+                conductor_id,
             } => {
+                check_identity(conductor_id.as_deref(), "conductor_id")?;
                 if next
                     .iterations
                     .iter()
@@ -702,7 +998,7 @@ impl LoopRun {
                 if next
                     .iterations
                     .last()
-                    .is_some_and(|last| last.phase != Phase::Judged)
+                    .is_some_and(|last| !matches!(last.phase, Phase::Judged | Phase::Incomplete))
                 {
                     return Err("the previous iteration has not been judged".into());
                 }
@@ -732,9 +1028,17 @@ impl LoopRun {
                     critic: None,
                     severe_critiques: 0,
                     started_at: *now,
+                    conductor_id: conductor_id.clone(),
+                    worker_ids: Vec::new(),
+                    tasks: Vec::new(),
+                    critic_id: None,
+                    independence: None,
                 });
             }
             LoopEvent::Planned { plan_digest } => {
+                if input.mode == LoopMode::Parallel {
+                    return Err("a parallel loop plans its tasks with planned-tasks".into());
+                }
                 let current = next.current()?;
                 if current.phase != Phase::Continued || !valid_digest(plan_digest) {
                     return Err("a plan envelope follows a continuation and needs a digest".into());
@@ -742,11 +1046,98 @@ impl LoopRun {
                 current.plan_digest = Some(plan_digest.clone());
                 current.phase = Phase::Planned;
             }
+            LoopEvent::PlannedTasks { plan_digest, tasks } => {
+                if input.mode != LoopMode::Parallel {
+                    return Err(
+                        "planned-tasks belongs to a loop started with --mode parallel".into(),
+                    );
+                }
+                let mut unique = BTreeSet::new();
+                if tasks.is_empty()
+                    || tasks.len() > MAX_PARALLEL_TASKS
+                    || !tasks
+                        .iter()
+                        .all(|task| valid_slug(task) && unique.insert(task.as_str()))
+                {
+                    return Err(format!(
+                        "a parallel iteration runs 1 to {MAX_PARALLEL_TASKS} distinct task ids (lowercase slugs)"
+                    ));
+                }
+                let current = next.current()?;
+                if current.phase != Phase::Continued || !valid_digest(plan_digest) {
+                    return Err("a plan envelope follows a continuation and needs a digest".into());
+                }
+                current.plan_digest = Some(plan_digest.clone());
+                current.tasks = tasks
+                    .iter()
+                    .map(|task_id| LoopTask {
+                        task_id: task_id.clone(),
+                        state: TaskState::Running,
+                        worker_id: None,
+                        receipt_digest: None,
+                        changes_digest: None,
+                    })
+                    .collect();
+                current.phase = Phase::Planned;
+            }
+            LoopEvent::TaskReceipt {
+                dedupe_key,
+                task_id,
+                receipt_digest,
+                changes_digest,
+                worker_id,
+            } => {
+                check_identity(worker_id.as_deref(), "worker_id")?;
+                if !valid_digest(receipt_digest) || !valid_digest(changes_digest) {
+                    return Err("receipt needs receipt and changes digests".into());
+                }
+                let current = next.open_task(dedupe_key, task_id)?;
+                let task = current
+                    .tasks
+                    .iter_mut()
+                    .find(|task| &task.task_id == task_id)
+                    .ok_or("task is not part of this iteration")?;
+                task.state = TaskState::Done;
+                task.worker_id.clone_from(worker_id);
+                task.receipt_digest = Some(receipt_digest.clone());
+                task.changes_digest = Some(changes_digest.clone());
+                if let Some(worker_id) = worker_id {
+                    if !current.worker_ids.contains(worker_id) {
+                        current.worker_ids.push(worker_id.clone());
+                    }
+                }
+                settle_tasks(current);
+            }
+            LoopEvent::TaskClosed {
+                dedupe_key,
+                task_id,
+                state,
+            } => {
+                if matches!(state, TaskState::Running | TaskState::Done) {
+                    return Err(
+                        "task-closed reports cancelled, blocked or uncertain; a done task sends its receipt".into(),
+                    );
+                }
+                let current = next.open_task(dedupe_key, task_id)?;
+                if let Some(task) = current
+                    .tasks
+                    .iter_mut()
+                    .find(|task| &task.task_id == task_id)
+                {
+                    task.state = *state;
+                }
+                settle_tasks(current);
+            }
             LoopEvent::Receipt {
                 dedupe_key,
                 receipt_digest,
                 changes_digest,
+                worker_id,
             } => {
+                if input.mode == LoopMode::Parallel {
+                    return Err("a parallel iteration takes one task-receipt per task".into());
+                }
+                check_identity(worker_id.as_deref(), "worker_id")?;
                 let current = next.current()?;
                 if &current.dedupe_key != dedupe_key {
                     return Err("receipt belongs to another iteration".into());
@@ -759,9 +1150,16 @@ impl LoopRun {
                 }
                 current.receipt_digest = Some(receipt_digest.clone());
                 current.changes_digest = Some(changes_digest.clone());
+                current.worker_ids.extend(worker_id.clone());
                 current.phase = Phase::Worked;
             }
             LoopEvent::ReceiptMissing { dedupe_key } => {
+                if input.mode == LoopMode::Parallel {
+                    return Err(
+                        "a parallel task without its receipt is closed with task-closed uncertain"
+                            .into(),
+                    );
+                }
                 let current = next.current()?;
                 if &current.dedupe_key != dedupe_key || current.phase != Phase::Planned {
                     return Err("only a planned iteration can lose its receipt".into());
@@ -795,7 +1193,9 @@ impl LoopRun {
                 critic,
                 score,
                 severe,
+                critic_id,
             } => {
+                check_identity(critic_id.as_deref(), "critic_id")?;
                 let critique_ids: Vec<&str> = input
                     .scorecard
                     .items
@@ -807,9 +1207,10 @@ impl LoopRun {
                 if current.phase != Phase::Checked {
                     return Err("critique follows the checks".into());
                 }
-                if *critic == current.worker {
-                    return Err("critique must come from another provider than the worker".into());
-                }
+                // Decision 16 (OV170-159): another provider is preferred when usable, and a
+                // same-provider critic in a fresh context is allowed. No critique is refused
+                // because no other provider is available; only self-review is refused.
+                let independence = critique_independence(current, *critic, critic_id.as_deref())?;
                 if !valid_score(*score) {
                     return Err("critique score must be 0.00–1.00".into());
                 }
@@ -817,6 +1218,9 @@ impl LoopRun {
                     current.scores.insert(id.to_owned(), *score);
                 }
                 current.critic = Some(*critic);
+                current.critic_id.clone_from(critic_id);
+                current.independence = (independence == Independence::SameProviderFreshContext)
+                    .then_some(independence);
                 current.severe_critiques = *severe;
                 current.phase = Phase::Critiqued;
             }
@@ -952,21 +1356,84 @@ impl Provider {
 }
 
 impl LoopRun {
-    /// The in-flight iteration's key and worker host, which alone may receive a receipt.
+    /// The in-flight single-mode iteration's key and worker host, which alone may receive a
+    /// receipt. A parallel iteration uses [`Self::open_receipts`].
     #[must_use]
     pub fn open_receipt(&self) -> Option<(&str, &'static str)> {
+        if self.mode == LoopMode::Parallel {
+            return None;
+        }
         self.iterations
             .last()
             .filter(|iteration| matches!(iteration.phase, Phase::Continued | Phase::Planned))
             .map(|iteration| (iteration.dedupe_key.as_str(), iteration.worker.as_str()))
     }
 
+    /// Every receipt Hive still waits for: the single-mode iteration, or each running task of a
+    /// parallel iteration as `(dedupe key, task id)` (OV170-159).
+    #[must_use]
+    pub fn open_receipts(&self) -> Vec<crate::host_receipt::OpenReceipt<'_>> {
+        if let Some((dedupe_key, host)) = self.open_receipt() {
+            return vec![crate::host_receipt::OpenReceipt {
+                dedupe_key,
+                task_id: None,
+                host,
+            }];
+        }
+        self.iterations
+            .last()
+            .filter(|iteration| iteration.phase == Phase::Planned)
+            .map_or_default(|iteration| {
+                iteration
+                    .tasks
+                    .iter()
+                    .filter(|task| task.state == TaskState::Running)
+                    .map(|task| crate::host_receipt::OpenReceipt {
+                        dedupe_key: iteration.dedupe_key.as_str(),
+                        task_id: Some(task.task_id.as_str()),
+                        host: iteration.worker.as_str(),
+                    })
+                    .collect()
+            })
+    }
+
     /// The fingerprint a host writes into a receipt of `kind` for the in-flight iteration.
     #[must_use]
     pub fn receipt_fingerprint(&self, kind: &str) -> Option<String> {
         self.open_receipt().map(|(key, host)| {
-            crate::host_receipt::fingerprint(kind, &self.loop_id, &self.input_digest, key, host)
+            crate::host_receipt::fingerprint(
+                kind,
+                &self.loop_id,
+                &self.input_digest,
+                key,
+                host,
+                None,
+            )
         })
+    }
+
+    /// Fingerprint per running task of the in-flight parallel iteration, as
+    /// `(task id, fingerprint)` (OV170-159).
+    #[must_use]
+    pub fn task_receipt_fingerprints(&self, kind: &str) -> Vec<(String, String)> {
+        self.open_receipts()
+            .into_iter()
+            .filter_map(|open| {
+                open.task_id.map(|task_id| {
+                    (
+                        task_id.to_owned(),
+                        crate::host_receipt::fingerprint(
+                            kind,
+                            &self.loop_id,
+                            &self.input_digest,
+                            open.dedupe_key,
+                            open.host,
+                            Some(task_id),
+                        ),
+                    )
+                })
+            })
+            .collect()
     }
 
     /// Check a host receipt of `kind` against this run's records (OV170-042).
@@ -979,7 +1446,7 @@ impl LoopRun {
         kind: &str,
         bytes: &[u8],
     ) -> Result<crate::host_receipt::HostReceipt, String> {
-        let open: Vec<(&str, &str)> = self.open_receipt().into_iter().collect();
+        let open = self.open_receipts();
         crate::host_receipt::validate(
             bytes,
             &crate::host_receipt::Expected {
@@ -989,6 +1456,39 @@ impl LoopRun {
                 open: &open,
             },
         )
+    }
+
+    /// Stop a parallel iteration's running tasks before a cancel (OV170-159): a task with a
+    /// validated cancel receipt becomes `cancelled`, every other running task `uncertain`.
+    /// Returns the honest proof label, or `None` when no parallel task was running.
+    pub fn cancel_running_tasks(&mut self, cancelled: &BTreeSet<String>) -> Option<CancelProof> {
+        let iteration = self
+            .iterations
+            .last_mut()
+            .filter(|iteration| iteration.phase == Phase::Planned)?;
+        let mut proven = true;
+        let mut any = false;
+        for task in &mut iteration.tasks {
+            if task.state != TaskState::Running {
+                continue;
+            }
+            any = true;
+            if cancelled.contains(&task.task_id) {
+                task.state = TaskState::Cancelled;
+            } else {
+                task.state = TaskState::Uncertain;
+                proven = false;
+            }
+        }
+        if !any {
+            return None;
+        }
+        settle_tasks(iteration);
+        Some(if proven {
+            CancelProof::Receipt
+        } else {
+            CancelProof::Unproven
+        })
     }
 
     /// Pause a running loop because a decision request got no answer in time (OV170-005).
@@ -1082,14 +1582,30 @@ pub enum RecoveryAction {
     NeedsReclaimConfirmation { iteration: u32 },
     /// The loop already stopped; only the loop report remains.
     Stopped,
+    /// A parallel iteration has uncertain tasks (OV170-159): nothing reruns automatically.
+    /// Reconcile only the uncertain tasks; adopt the receipts found for the others. After an
+    /// incomplete iteration the next continuation may start with `next_dedupe_key`.
+    ReconcileTasks {
+        iteration: u32,
+        uncertain: Vec<String>,
+        adopt: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        next_dedupe_key: Option<String>,
+    },
+    /// Receipts found on disk complete these parallel tasks; apply them, do not rerun.
+    AdoptTaskReceipts { iteration: u32, tasks: Vec<String> },
 }
+
+/// One receipt identity on disk: the iteration dedupe key and, in a parallel iteration, the
+/// task id (OV170-159).
+pub type ReceiptKey = (String, Option<String>);
 
 /// Reconcile a loop after an interruption with the receipts present on disk. Finished
 /// iterations are never rerun, and nothing reruns automatically without a reclaim proof.
 #[must_use]
 pub fn recover(
     run: &LoopRun,
-    receipts_on_disk: &BTreeSet<String>,
+    receipts_on_disk: &BTreeSet<ReceiptKey>,
     now: u64,
     lease_seconds: u64,
 ) -> RecoveryAction {
@@ -1101,11 +1617,16 @@ pub fn recover(
             dedupe_key: run.next_dedupe_key(),
         };
     };
+    if !last.tasks.is_empty() && matches!(last.phase, Phase::Planned | Phase::Incomplete) {
+        return recover_tasks(run, last, receipts_on_disk, now, lease_seconds);
+    }
     match last.phase {
-        Phase::Judged => RecoveryAction::ContinueWith {
+        Phase::Judged | Phase::Incomplete => RecoveryAction::ContinueWith {
             dedupe_key: run.next_dedupe_key(),
         },
-        Phase::Continued | Phase::Planned if receipts_on_disk.contains(&last.dedupe_key) => {
+        Phase::Continued | Phase::Planned
+            if receipts_on_disk.contains(&(last.dedupe_key.clone(), None)) =>
+        {
             RecoveryAction::AdoptReceipt {
                 iteration: last.number,
             }
@@ -1129,6 +1650,50 @@ pub fn recover(
     }
 }
 
+/// Reconcile a parallel iteration pair by pair: each task is finished, missing or uncertain.
+/// One uncertain task means no automatic rerun for any of them (OV170-159).
+fn recover_tasks(
+    run: &LoopRun,
+    last: &Iteration,
+    receipts_on_disk: &BTreeSet<ReceiptKey>,
+    now: u64,
+    lease_seconds: u64,
+) -> RecoveryAction {
+    let lease_over = now.saturating_sub(last.started_at) >= lease_seconds;
+    let mut uncertain = Vec::new();
+    let mut adopt = Vec::new();
+    for task in &last.tasks {
+        match task.state {
+            TaskState::Running
+                if receipts_on_disk
+                    .contains(&(last.dedupe_key.clone(), Some(task.task_id.clone()))) =>
+            {
+                adopt.push(task.task_id.clone());
+            }
+            TaskState::Running if lease_over => uncertain.push(task.task_id.clone()),
+            TaskState::Uncertain => uncertain.push(task.task_id.clone()),
+            _ => {}
+        }
+    }
+    if !uncertain.is_empty() {
+        return RecoveryAction::ReconcileTasks {
+            iteration: last.number,
+            uncertain,
+            adopt,
+            next_dedupe_key: (last.phase == Phase::Incomplete).then(|| run.next_dedupe_key()),
+        };
+    }
+    if !adopt.is_empty() {
+        return RecoveryAction::AdoptTaskReceipts {
+            iteration: last.number,
+            tasks: adopt,
+        };
+    }
+    RecoveryAction::WaitForReceipt {
+        iteration: last.number,
+    }
+}
+
 /// How the host cancelled in-flight work after a stop.
 #[derive(Debug, Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -1144,10 +1709,14 @@ pub enum CancelProof {
 /// Cancellation outcome for a stopped loop: no new envelope, and an honest proof label.
 #[must_use]
 pub fn cancel_proof(run: &LoopRun, host_cancel_receipt: bool) -> CancelProof {
-    let in_flight = run
-        .iterations
-        .last()
-        .is_some_and(|iteration| matches!(iteration.phase, Phase::Continued | Phase::Planned));
+    let in_flight = run.iterations.last().is_some_and(|iteration| {
+        matches!(iteration.phase, Phase::Continued | Phase::Planned)
+            && (iteration.tasks.is_empty()
+                || iteration
+                    .tasks
+                    .iter()
+                    .any(|task| task.state == TaskState::Running))
+    });
     match (in_flight, host_cancel_receipt) {
         (false, _) => CancelProof::NothingInFlight,
         (true, true) => CancelProof::Receipt,
@@ -1255,8 +1824,52 @@ pub fn morning_report(
         labels[5],
         remaining_percent.map_or_else(|| "-".to_owned(), |value| format!("{value}%"))
     ));
+    lines.extend(critique_and_mode_lines(run, korean));
     lines.join("\n") + "\n"
 }
+
+/// Report lines added by OV170-159: which kind of critic judged each iteration, and the parallel
+/// mode. Shown only when present, so earlier single-mode reports keep their lines.
+fn critique_and_mode_lines(run: &LoopRun, korean: bool) -> Vec<String> {
+    let mut lines = Vec::new();
+    let independence: Vec<&str> = run
+        .iterations
+        .iter()
+        .filter_map(Iteration::critique_independence)
+        .map(Independence::as_str)
+        .collect();
+    if !independence.is_empty() {
+        lines.push(format!(
+            "- {}: {}",
+            if korean {
+                "비평 독립성"
+            } else {
+                "Critique independence"
+            },
+            independence.join(" → ")
+        ));
+    }
+    if run.mode == LoopMode::Parallel {
+        let incomplete = run
+            .iterations
+            .iter()
+            .filter(|iteration| iteration.phase == Phase::Incomplete)
+            .count();
+        lines.push(format!(
+            "- {}: parallel ({} {incomplete})",
+            if korean { "방식" } else { "Mode" },
+            if korean {
+                "불완전 반복"
+            } else {
+                "incomplete iterations"
+            }
+        ));
+    }
+    lines
+}
+
+#[cfg(test)]
+mod critic_parallel_tests;
 
 #[cfg(test)]
 mod terms_tests {
@@ -1328,6 +1941,7 @@ mod tests {
                 options: Vec::new(),
             }],
             decision_channel: None,
+            mode: LoopMode::Single,
         }
     }
 
@@ -1356,6 +1970,7 @@ mod tests {
                 dedupe_key: key.clone(),
                 worker: Provider::Codex,
                 now,
+                conductor_id: None,
             },
         )
         .unwrap();
@@ -1372,6 +1987,7 @@ mod tests {
                 dedupe_key: key,
                 receipt_digest: digest(&format!("r{now}")),
                 changes_digest: digest(&format!("c{now}")),
+                worker_id: None,
             },
         )
         .unwrap();
@@ -1387,6 +2003,7 @@ mod tests {
                 critic: Provider::Claude,
                 score: scores.2,
                 severe,
+                critic_id: None,
             },
         )
         .unwrap();
@@ -1432,6 +2049,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn three_iterations_advance_and_duplicates_are_refused() {
         let input = input();
         let mut run = LoopRun::start("site-1", &input, 1000).unwrap();
@@ -1446,18 +2064,21 @@ mod tests {
                 dedupe_key: first_key.clone(),
                 worker: Provider::Codex,
                 now: 1150,
+                conductor_id: None,
             },
         );
         assert!(duplicate.unwrap_err().contains("duplicate continuation"));
         assert_eq!(iterate(&mut run, &input, 1200, (1.0, 0.7, 0.6), 0), None);
         // A restart after judged iterations continues with a new key; finished ones never rerun.
-        let finished: BTreeSet<String> = run
+        let finished: BTreeSet<ReceiptKey> = run
             .iterations
             .iter()
-            .map(|iteration| iteration.dedupe_key.clone())
+            .map(|iteration| (iteration.dedupe_key.clone(), None))
             .collect();
         match recover(&run, &finished, 99_999, 900) {
-            RecoveryAction::ContinueWith { dedupe_key } => assert!(!finished.contains(&dedupe_key)),
+            RecoveryAction::ContinueWith { dedupe_key } => {
+                assert!(!finished.contains(&(dedupe_key, None)));
+            }
             other => panic!("unexpected recovery {other:?}"),
         }
         let key = run.next_dedupe_key();
@@ -1467,6 +2088,7 @@ mod tests {
                 dedupe_key: key.clone(),
                 worker: Provider::Codex,
                 now: 1300,
+                conductor_id: None,
             },
         )
         .unwrap();
@@ -1481,6 +2103,7 @@ mod tests {
             dedupe_key: key.clone(),
             receipt_digest: digest("r3"),
             changes_digest: digest("c3"),
+            worker_id: None,
         };
         run.apply(&input, &receipt).unwrap();
         assert!(run
@@ -1491,6 +2114,7 @@ mod tests {
             dedupe_key: first_key,
             receipt_digest: digest("x"),
             changes_digest: digest("y"),
+            worker_id: None,
         };
         assert!(run.apply(&input, &foreign).is_err());
         run.apply(
@@ -1506,17 +2130,19 @@ mod tests {
                 &LoopEvent::Critiqued {
                     critic: Provider::Codex,
                     score: 0.9,
-                    severe: 0
+                    severe: 0,
+                    critic_id: None,
                 }
             )
             .unwrap_err()
-            .contains("another provider"));
+            .contains("independence is uncertain"));
         run.apply(
             &input,
             &LoopEvent::Critiqued {
                 critic: Provider::Claude,
                 score: 0.9,
                 severe: 0,
+                critic_id: None,
             },
         )
         .unwrap();
@@ -1546,6 +2172,7 @@ mod tests {
                 dedupe_key: key.clone(),
                 worker: Provider::Codex,
                 now: 1000,
+                conductor_id: None,
             },
         )
         .unwrap();
@@ -1565,7 +2192,7 @@ mod tests {
             RecoveryAction::NeedsReclaimConfirmation { iteration: 1 }
         );
         assert_eq!(
-            recover(&run, &BTreeSet::from([key.clone()]), 3000, 900),
+            recover(&run, &BTreeSet::from([(key.clone(), None)]), 3000, 900),
             RecoveryAction::AdoptReceipt { iteration: 1 }
         );
         run.apply(
@@ -1585,7 +2212,8 @@ mod tests {
                 &LoopEvent::Continued {
                     dedupe_key: run.next_dedupe_key(),
                     worker: Provider::Codex,
-                    now: 3100
+                    now: 3100,
+                    conductor_id: None,
                 }
             )
             .is_err());
@@ -1633,6 +2261,7 @@ mod tests {
                     dedupe_key: key,
                     worker: Provider::Codex,
                     now: 9 * 60 * 60,
+                    conductor_id: None,
                 },
             )
             .unwrap_err();
@@ -1648,6 +2277,7 @@ mod tests {
                 dedupe_key: key.clone(),
                 worker: Provider::Claude,
                 now: 1,
+                conductor_id: None,
             },
         )
         .unwrap();
@@ -1664,6 +2294,7 @@ mod tests {
                 dedupe_key: key,
                 receipt_digest: digest("r"),
                 changes_digest: digest("c"),
+                worker_id: None,
             },
         )
         .unwrap();
@@ -1680,6 +2311,7 @@ mod tests {
                 critic: Provider::Codex,
                 score: 0.1,
                 severe: 2,
+                critic_id: None,
             },
         )
         .unwrap();
@@ -1718,6 +2350,7 @@ mod tests {
                 dedupe_key: key.clone(),
                 worker: Provider::Codex,
                 now: 1,
+                conductor_id: None,
             },
         )
         .unwrap();
@@ -1734,6 +2367,7 @@ mod tests {
                 dedupe_key: key,
                 receipt_digest: digest("r"),
                 changes_digest: digest("c"),
+                worker_id: None,
             },
         )
         .unwrap();
@@ -1750,6 +2384,7 @@ mod tests {
                 critic: Provider::Claude,
                 score: 0.5,
                 severe: 0,
+                critic_id: None,
             },
         )
         .unwrap();
@@ -1772,6 +2407,7 @@ mod tests {
                 dedupe_key: key,
                 worker: Provider::Codex,
                 now: 1,
+                conductor_id: None,
             },
         )
         .unwrap();
@@ -1845,6 +2481,7 @@ mod tests {
                 dedupe_key: key.clone(),
                 worker: Provider::Claude,
                 now: 1,
+                conductor_id: None,
             },
             LoopEvent::Planned {
                 plan_digest: digest("p"),
@@ -1853,6 +2490,7 @@ mod tests {
                 dedupe_key: key,
                 receipt_digest: digest("r"),
                 changes_digest: digest("c"),
+                worker_id: None,
             },
             LoopEvent::Checked {
                 scores: BTreeMap::from([("build".into(), 0.0)]),
@@ -1861,6 +2499,7 @@ mod tests {
                 critic: Provider::Codex,
                 score: 0.1,
                 severe: 0,
+                critic_id: None,
             },
         ] {
             run.apply(input, &event).unwrap();
@@ -1956,6 +2595,7 @@ mod tests {
                 dedupe_key: key,
                 worker: Provider::Codex,
                 now: 5_050,
+                conductor_id: None,
             },
         )
         .unwrap();

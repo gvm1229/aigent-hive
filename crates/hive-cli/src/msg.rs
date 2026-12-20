@@ -52,7 +52,7 @@ USAGE:
     hive msg claim --id <message-id> --role <role|sub-function> [--lease <seconds>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
     hive msg ack --id <message-id> --claim <claim-token|claim-digest> --result <file> [--worker codex:<session-id>|claude:<agent-id>] [--session-id <id> --process-id <pid>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
     hive msg status --id <message-id|summon:<run>:<action>> [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
-    hive msg flow start --builder <role|sub-function> --reviewer <role|sub-function> [--reviewer-provider codex|claude] [--advisor <role|sub-function>] --task <id> --file <brief> [--kind review] [--from <role|sub-function>] [--key <flow-key>] [--allow-same-provider] [--ttl <seconds>] [--session-id <id> --process-id <pid>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
+    hive msg flow start --builder <role|sub-function> --reviewer <role|sub-function> [--reviewer-provider codex|claude] [--advisor <role|sub-function>] --task <id> --file <brief> [--kind review] [--from <role|sub-function>] [--key <flow-key>] [--ttl <seconds>] [--session-id <id> --process-id <pid>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
     hive msg flow advance|status --flow <flow-id> [--session-id <id> --process-id <pid>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
     hive msg flow requeue --flow <flow-id> --confirm <blocked-envelope-digest> [--session-id <id> --process-id <pid>] [--now <unix-seconds>] --target <dir> --user-root <home> [--output json]
     hive msg hooks preview|apply|remove --host claude|codex --role <role|sub-function> [--task <id>] [--return context|block] [--confirm <approval-digest>] --target <dir> --user-root <home> [--output json]
@@ -74,8 +74,9 @@ hooks run: it records the event, prints one host-native JSON document, always ex
 an acknowledged result back once. It never waits, claims, dispatches or launches a worker.
 
 A flow sends builder, reviewer and advisor step messages in order: the next step is queued only
-after `msg ack` records the previous receipt. The reviewer must use another provider than the
-builder unless --allow-same-provider is given. A dispatch-uncertain or expired step blocks the
+after `msg ack` records the previous receipt. The reviewer may use the builder's provider in a
+fresh context; another provider the user selected is preferred when the reviewer resolves
+there, and no flow stops because none is available. A dispatch-uncertain or expired step blocks the
 flow until `msg flow requeue --confirm <digest>`; a quarantined step stops it. Flow status reads
 only Hive records and never launches or watches a worker.
 Decisions are answered by a person with `msg decide answer` only; nothing waits for the answer.

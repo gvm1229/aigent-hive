@@ -16,9 +16,9 @@ use super::{
 use crate::run::{parse_options, read_explicit_file, required};
 use crate::ActionResult;
 use hive_core::flow::{
-    self, check_cross_provider, derive_flow, status_line, FlowKind, FlowMessageLink, FlowRecord,
-    FlowState, FlowStep, HostMode, PreviousResult, ReplacedMessage, StepDisplay, StepKind,
-    StepLink, StepProfile, FLOWS_ROOT, FLOW_SCHEMA_VERSION, MAX_ATTEMPTS,
+    self, derive_flow, status_line, FlowKind, FlowMessageLink, FlowRecord, FlowState, FlowStep,
+    HostMode, PreviousResult, ReplacedMessage, StepDisplay, StepKind, StepLink, StepProfile,
+    FLOWS_ROOT, FLOW_SCHEMA_VERSION, MAX_ATTEMPTS,
 };
 use hive_core::mediation::{
     self, MessageReceipt, MessageState, MAX_BODY_BYTES, MAX_RESULT_BYTES, UNTRUSTED_DATA,
@@ -28,7 +28,6 @@ use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-const ALLOW_SAME_PROVIDER: &str = "--allow-same-provider";
 const MAX_INPUT_BYTES: usize = 1024 * 1024;
 
 pub(super) fn run(arguments: &[String]) -> Result<ActionResult, MsgError> {
@@ -276,29 +275,6 @@ fn selected_provider_names(user_root: &str, except: &str) -> Result<Vec<String>,
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect())
-}
-
-fn provider_command(options: &[(&str, &str)], providers: &[String]) -> String {
-    let mut base = String::from("hive msg flow start");
-    for (option, value) in options {
-        if *option != "--reviewer-provider" {
-            base.push(' ');
-            base.push_str(option);
-            base.push_str(" \"");
-            base.push_str(&value.replace('"', "\\\""));
-            base.push('"');
-        }
-    }
-    let commands = if providers.is_empty() {
-        format!("{base} --allow-same-provider")
-    } else {
-        providers
-            .iter()
-            .map(|provider| format!("{base} --reviewer-provider {provider}"))
-            .collect::<Vec<_>>()
-            .join(" OR ")
-    };
-    format!("Choose a reviewer provider and run: {commands}")
 }
 
 type StepInput = (String, Option<String>, Vec<u8>, Option<PreviousResult>);
@@ -658,7 +634,11 @@ fn flow_view(
         "state": state.as_str(),
         "state_label": {"ko": flow_state_label(state, true), "en": flow_state_label(state, false)},
         "current_step": current,
-        "allow_same_provider": record.allow_same_provider,
+        "reviewer_independence": if record.steps[0].profile.provider == record.steps[1].profile.provider {
+            "same-provider-fresh-context"
+        } else {
+            "cross-provider"
+        },
         "brief": {"path": record.brief_file, "digest": record.brief_digest, "bytes": record.brief_bytes},
         "steps": steps,
         "checks": checks,
@@ -720,14 +700,8 @@ fn status_result(
 /// purpose, like `msg send`.
 #[allow(clippy::too_many_lines)]
 fn start(arguments: &[String]) -> Result<ActionResult, MsgError> {
-    let allow_same_provider = arguments.iter().any(|a| a == ALLOW_SAME_PROVIDER);
-    let arguments: Vec<String> = arguments
-        .iter()
-        .filter(|a| *a != ALLOW_SAME_PROVIDER)
-        .cloned()
-        .collect();
     let options = parse_options(
-        &arguments,
+        arguments,
         &[
             "--kind",
             "--builder",
@@ -761,51 +735,35 @@ fn start(arguments: &[String]) -> Result<ActionResult, MsgError> {
         None,
     )?;
     let reviewer_name = required(&options, "--reviewer")?;
-    let reviewer_provider =
-        if let Some(provider) = option(&options, "--reviewer-provider") {
-            if hive_core::automation_terms::is_terms_restricted(provider) {
-                return Err(MsgError::input(
-                    hive_core::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL,
-                ));
-            }
-            if !matches!(provider, "codex" | "claude") {
-                return Err(MsgError::input(
-                    "--reviewer-provider must be codex or claude",
-                ));
-            }
-            Some(provider.to_owned())
-        } else if allow_same_provider {
-            None
+    let reviewer_provider = if let Some(provider) = option(&options, "--reviewer-provider") {
+        if hive_core::automation_terms::is_terms_restricted(provider) {
+            return Err(MsgError::input(
+                hive_core::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL,
+            ));
+        }
+        if !matches!(provider, "codex" | "claude") {
+            return Err(MsgError::input(
+                "--reviewer-provider must be codex or claude",
+            ));
+        }
+        Some(provider.to_owned())
+    } else {
+        // Decision 20 (OV170-159): a same-provider reviewer is allowed. Another provider is
+        // preferred only when the user selected it and the reviewer resolves there; nothing
+        // is refused because no other provider is available.
+        let roster_reviewer = resolve_profile(&context, reviewer_name, "--reviewer", None)?;
+        if roster_reviewer.provider == builder.provider {
+            let others = option(&options, "--user-root")
+                .map(|root| selected_provider_names(root, &builder.provider))
+                .transpose()?
+                .unwrap_or_default();
+            others.into_iter().find(|provider| {
+                resolve_profile(&context, reviewer_name, "--reviewer", Some(provider)).is_ok()
+            })
         } else {
-            let others =
-                selected_provider_names(required(&options, "--user-root")?, &builder.provider)?;
-            let roster_reviewer = resolve_profile(&context, reviewer_name, "--reviewer", None)?;
-            let same_provider = check_cross_provider(&builder, &roster_reviewer, false).err();
-            if same_provider.is_none() {
-                // The roster already puts the reviewer on another provider: keep test.3 behavior.
-                None
-            } else if others.len() == 1
-                && resolve_profile(&context, reviewer_name, "--reviewer", Some(&others[0])).is_ok()
-            {
-                Some(others[0].clone())
-            } else {
-                let reason = same_provider.unwrap_or_default();
-                return Err(MsgError::blocked("hive.msg-flow-same-provider", reason)
-                    .with_next_action(provider_command(
-                        &options,
-                        &context
-                            .roster
-                            .providers
-                            .keys()
-                            .filter(|provider| {
-                                !hive_core::automation_terms::is_terms_restricted(provider)
-                                    && *provider != &builder.provider
-                            })
-                            .cloned()
-                            .collect::<Vec<_>>(),
-                    )));
-            }
-        };
+            None
+        }
+    };
     let reviewer = resolve_profile(
         &context,
         reviewer_name,
@@ -815,8 +773,6 @@ fn start(arguments: &[String]) -> Result<ActionResult, MsgError> {
     let advisor = option(&options, "--advisor")
         .map(|name| resolve_profile(&context, name, "--advisor", None))
         .transpose()?;
-    check_cross_provider(&builder, &reviewer, allow_same_provider)
-        .map_err(|reason| MsgError::blocked("hive.msg-flow-same-provider", reason))?;
     let task = checked_id(required(&options, "--task")?, "--task")?;
     let initiator = match option(&options, "--from") {
         Some(name) => {
@@ -888,7 +844,7 @@ fn start(arguments: &[String]) -> Result<ActionResult, MsgError> {
                 profile,
             })
             .collect(),
-        allow_same_provider,
+        allow_same_provider: None,
         brief_digest,
         brief_bytes: brief.len() as u64,
         message_ttl_seconds: duration(&options, "--ttl", mediation::DEFAULT_MESSAGE_TTL_SECONDS)?,
