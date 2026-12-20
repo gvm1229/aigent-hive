@@ -608,7 +608,7 @@
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",
-      "text": "use a hidden fallback. Reason: an unseen launch path skips usage and permission checks. Codex"
+      "text": "hidden fallback. Reason: an unseen launch path skips usage and permission checks. Codex commands"
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",
