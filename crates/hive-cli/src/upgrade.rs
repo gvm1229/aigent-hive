@@ -7,4 +7,6 @@ pub(crate) const RESCUE_COMMAND: &str = "npx -y aigent-hive@latest update --conf
 #[cfg(test)]
 mod handoff_forms;
 #[cfg(test)]
+mod migration_chain;
+#[cfg(test)]
 mod schema_corpus;

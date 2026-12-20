@@ -56,6 +56,12 @@ pub(crate) fn reads_feature_answers(bytes: &[u8]) -> Result<u32, String> {
         .map_err(|error| error.to_string())
 }
 
+/// U3: saved project answers after the v1 -> v2 conversion that project setup applies to them.
+#[cfg(test)]
+pub(crate) fn migrated_saved_answers(bytes: &[u8]) -> Result<serde_json::Value, String> {
+    setup_engine::migrated_saved_answers(bytes).map_err(|error| error.message().to_owned())
+}
+
 /// U7: whether a historical `__complete-user-update` handoff still parses.
 #[cfg(test)]
 pub(crate) fn accepts_completion_handoff(arguments: &[String]) -> Result<(), String> {

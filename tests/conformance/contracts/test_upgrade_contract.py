@@ -877,6 +877,55 @@ class UpgradeContract(Phase1CliTestCase):
         self.assertEqual(snapshot_tree(root), before_root)
         self.assertEqual(snapshot_tree(project), before)
 
+    def test_mixed_version_root_converts_once_and_keeps_newer_files(self) -> None:
+        """U3/U9 (다): one user root holds user data of different versions, older and newer than
+        this Hive. One command converts every project, keeps every user value and leaves a file
+        of a newer version byte for byte; a second run changes nothing."""
+        corpus = REPOSITORY_ROOT / "tests/fixtures/schema-corpus"
+        projects = [self.predecessor("0.16.1", "mixed-0161"), self.predecessor("0.9.1", "mixed-091")]
+        root = self.user_root(*projects)
+        config = root / ".hive/config"
+        # Older user data: user setup v1 and a v0 user roster with the old [gods] table.
+        shutil.copyfile(corpus / "user-setup/v1/0.13-operational.yml", config / "user-setup.yml")
+        shutil.copyfile(corpus / "roster/v0/0.16-gods-table.toml", root / ".hive/roster.toml")
+        # The 0.16.1 project roster is v0 too, the 0.9.1 project answers are v1.
+        shutil.copyfile(corpus / "roster/v0/0.16-gods-table.toml", projects[0] / ".hive/roster.toml")
+        # Newer than this Hive: written by a later version, read only.
+        newer = {config / "folder-workspaces.toml": b"schema_version = 99\nfuture_choice = 'kept'\n",
+                 projects[1] / ".hive/roster.toml": b"schema_version = 99\n[future]\nkept = true\n"}
+        for path, content in newer.items():
+            path.write_bytes(content)
+        kept = {path: path.read_bytes() for path in (
+            config / "user-setup.yml", root / ".hive/roster.toml",
+            projects[0] / ".hive/setup-answers.yml", projects[1] / ".hive/setup-answers.yml")}
+        self.start_pending(root)
+
+        first = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        json.loads(first.stdout)
+        self.assertTrue(self.marker(root, "done").is_file(), first.stderr)
+        for project in projects:
+            self.assert_current_structure(project)
+        # The project upgrade renames the old table exactly as the Rust migration link does
+        # (`upgrade::migration_chain`, expected file of the same sample).
+        self.assertEqual((projects[0] / ".hive/roster.toml").read_bytes(),
+                         (corpus / "roster/expected/v0/0.16-gods-table.toml").read_bytes())
+        for path, content in newer.items():
+            self.assertEqual(path.read_bytes(), content, f"{path.name}: a newer file stays byte for byte")
+        # Files no rewrite joins to the next version keep their bytes and every user value
+        # (`KEPT_AS_WRITTEN` in `upgrade::migration_chain`). The user roster is renamed by the
+        # user-level `hive update`, which this root without an installed host does not run.
+        for path, content in kept.items():
+            self.assertEqual(path.read_bytes(), content, f"{path}: user data keeps its bytes")
+
+        before_root, before = snapshot_tree(root), {project: snapshot_tree(project) for project in projects}
+        second = self.run_hive(root, "migration", "guide", "--output", "json")
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertNotIn(f"Hive {PRODUCT_VERSION}", second.stderr)
+        self.assertEqual(snapshot_tree(root), before_root, "a second run changes nothing in the user root")
+        for project in projects:
+            self.assertEqual(snapshot_tree(project), before[project], f"{project.name}: a second run changes nothing")
+
     def test_every_historical_handoff_form_is_listed(self) -> None:
         """U7: one form file per parent group, covering every public stable before 0.17.0."""
         folder = REPOSITORY_ROOT / "tests/fixtures/handoff-forms"
@@ -922,6 +971,121 @@ class UpgradeContract(Phase1CliTestCase):
             f"{dropped}: versioned user data in STATE_REGISTRY needs a corpus kind or a pending item",
             ".hive/not-registered.json: not a versioned user-data entry of STATE_REGISTRY",
         ]))
+
+
+class HistoricalHandoffRuns(Phase1CliTestCase):
+    """U7/U9 (나): every historical handoff form runs, not only parses, and gives the action,
+    status and exit number its form file expects. Each form runs on its own disposable user
+    root after an install and a user setup, with fake Codex and Claude hosts and no network."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        from tests.conformance.integration import test_project_lifecycle as lifecycle
+
+        self.lifecycle = lifecycle.ProjectLifecycleConformance
+        self.fake_bin = self.work_root / "fake-bin"
+        self.fake_bin.mkdir()
+        self.host_log = self.work_root / "host-commands.jsonl"
+        for host in ("codex", "claude"):
+            self.lifecycle._write_fake_host(self, host)
+
+    def environment(self, user_root: Path) -> dict[str, str]:
+        environment = {key: value for key, value in os.environ.items() if not key.startswith("HIVE_")}
+        environment.update({
+            "PATH": str(self.fake_bin) + os.pathsep + environment.get("PATH", ""),
+            "HIVE_TEST_HOST_LOG": str(self.host_log), "HIVE_TEST_USER_ROOT": str(user_root),
+            "USERPROFILE" if os.name == "nt" else "HOME": str(user_root),
+        })
+        return environment
+
+    def installed_root(self, name: str) -> Path:
+        """A user root after `install` for both hosts and a user setup, as a parent leaves it."""
+        root = self.work_root / name
+        root.mkdir()
+        environment = self.environment(root)
+        for host in ("codex", "claude"):
+            installed = subprocess.run(
+                [str(self.hive_binary), "install", "--scope", "user", "--host", host, "--user-root",
+                 str(root), "--apply", "--output", "json"],
+                check=False, text=True, encoding="utf-8", capture_output=True, env=environment)
+            self.assertEqual(installed.returncode, 0, installed.stdout + installed.stderr)
+        answers = self.lifecycle.write_user_setup_answers(self, f"answers-{name}", hosts=["codex", "claude"])
+        applied = subprocess.run(
+            [str(self.hive_binary), "setup", "--scope", "user", "--answers", str(answers), "--user-root",
+             str(root), "--apply", "--output", "json"],
+            check=False, text=True, encoding="utf-8", capture_output=True, env=environment)
+        self.assertEqual(applied.returncode, 0, applied.stdout + applied.stderr)
+        return root
+
+    def run_form(self, arguments: list[str], root: Path, *, terminal: bool) -> tuple[int, dict]:
+        command = [str(self.hive_binary), *[argument.replace("{user_root}", str(root)) for argument in arguments]]
+        if not terminal:
+            process = subprocess.run(command, check=False, text=True, encoding="utf-8", capture_output=True,
+                                     stdin=subprocess.DEVNULL, env=self.environment(root), timeout=300)
+            return process.returncode, json.loads(process.stdout)
+        return self.run_in_terminal(command, root)
+
+    def run_in_terminal(self, command: list[str], root: Path) -> tuple[int, dict]:
+        """Standard input and error on a pseudo-terminal, as a person's terminal; every question
+        is answered with Enter (its default). Standard output stays the JSON result."""
+        import pty
+        import threading
+
+        primary, secondary = pty.openpty()
+        process = subprocess.Popen(command, stdin=secondary, stderr=secondary, stdout=subprocess.PIPE,
+                                   text=True, encoding="utf-8", env=self.environment(root))
+        os.close(secondary)
+        screen = bytearray()
+
+        def answer() -> None:
+            try:
+                while chunk := os.read(primary, 65536):
+                    screen.extend(chunk)
+                    if screen.rstrip(b" ").endswith(b">"):
+                        os.write(primary, b"\r")
+                        screen.extend(b"\n")
+            except OSError:
+                pass
+
+        reader = threading.Thread(target=answer, daemon=True)
+        reader.start()
+        try:
+            stdout, _ = process.communicate(timeout=300)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.communicate()
+            os.close(primary)
+        self.assertTrue(stdout.strip(), screen.decode("utf-8", "replace")[-2000:])
+        return process.returncode, json.loads(stdout)
+
+    def test_every_historical_handoff_form_runs_to_its_expected_result(self) -> None:
+        ran = 0
+        for path in sorted((REPOSITORY_ROOT / "tests/fixtures/handoff-forms").glob("*.json")):
+            for index, form in enumerate(json.loads(path.read_text(encoding="utf-8"))["forms"]):
+                arguments = form["arguments"]
+                terminal = arguments[arguments.index("--interaction") + 1] == "terminal" \
+                    if "--interaction" in arguments else False
+                expected = form["expected"]
+                with self.subTest(form=f"{path.stem}[{index}]"):
+                    if terminal:
+                        # Without a terminal the same form gives the contracted unfinished row.
+                        code, result = self.run_form(arguments, self.installed_root(f"{path.stem}-{index}-no-tty"),
+                                                     terminal=False)
+                        self.assertEqual((code, result["action"], result["status"], result["code"]),
+                                         (2, expected["action"], "needs-input", "hive.update-input-pending"))
+                        if os.name == "nt":
+                            # No pseudo-terminal on Windows: the terminal row runs on Linux and macOS.
+                            ran += 1
+                            continue
+                    code, result = self.run_form(arguments, self.installed_root(f"{path.stem}-{index}"),
+                                                 terminal=terminal)
+                    self.assertEqual(code, result["exit_code"], result)
+                    self.assertEqual(
+                        {"action": result["action"], "status": result["status"], "exit_code": code},
+                        expected, result.get("message"))
+                    ran += 1
+        self.assertEqual(ran, 10)
 
 
 class ScopedRememberAfterUpdate(Phase1CliTestCase):

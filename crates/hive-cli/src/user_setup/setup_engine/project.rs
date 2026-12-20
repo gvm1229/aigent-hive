@@ -24,6 +24,11 @@ mod input;
 mod preferences;
 mod questions;
 pub(in crate::user_setup) use file_input::execute as execute_file;
+/// U3: saved v1 project answers after the conversion to schema 2 (`upgrade::migration_chain`).
+#[cfg(test)]
+pub(in crate::user_setup) fn migrated_saved_answers(bytes: &[u8]) -> Result<Value, SetupError> {
+    existing::answers(bytes)
+}
 #[cfg(test)]
 mod tests;
 

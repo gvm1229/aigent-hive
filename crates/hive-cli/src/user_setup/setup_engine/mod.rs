@@ -43,6 +43,8 @@ mod worker;
 pub(super) use interactive::update_with_terminal;
 pub(super) use interactive::{handles, run};
 #[cfg(test)]
+pub(in crate::user_setup) use project::migrated_saved_answers;
+#[cfg(test)]
 pub(in crate::user_setup) use update::accepts_handoff as accepts_completion_handoff;
 pub(in crate::user_setup) use update::first_run as first_run_update;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
