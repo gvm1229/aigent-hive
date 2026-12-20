@@ -8,8 +8,9 @@
 //! (`dispatch-uncertain`) or that expired unclaimed blocks the flow; only an explicit requeue
 //! with the blocked envelope digest creates a new attempt. A quarantined step stops the flow.
 //!
-//! This module owns pure data only: records, paths, the state derivation, the cross-provider
-//! rule and the status line text. It never performs I/O, launches a host or worker, or calls a
+//! This module owns pure data only: records, paths, the state derivation and the status line
+//! text. A reviewer on the builder's own provider is allowed (decision 20, OV170-159); the CLI
+//! prefers another provider only when that provider is usable. It never performs I/O, launches a host or worker, or calls a
 //! model provider. Status lines are built only from Hive records (the profile resolved when the
 //! flow started and the message state derived from claim and receipt files), never from a CLI
 //! screen.
@@ -30,7 +31,7 @@ pub const MAX_ATTEMPTS: u32 = 99;
 #[derive(Debug, Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum FlowKind {
-    /// Builder, then a cross-provider reviewer, then an optional advisor.
+    /// Builder, then a reviewer (another provider when usable), then an optional advisor.
     Review,
 }
 
@@ -241,7 +242,10 @@ pub struct FlowRecord {
     /// Roster role that sends the first step message.
     pub initiator_role: String,
     pub steps: Vec<FlowStep>,
-    pub allow_same_provider: bool,
+    /// Retired opt-in (OV170-159). Records written before 0.17.0 keep their stored value so
+    /// their digest still matches; new records omit it. It no longer changes any rule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_same_provider: Option<bool>,
     pub brief_file: String,
     pub brief_digest: String,
     pub brief_bytes: u64,
@@ -274,8 +278,8 @@ impl FlowRecord {
     }
 
     /// # Errors
-    /// Rejects unsafe ids, a wrong step order, a same-provider review without opt-in, a wrong
-    /// brief path, a wrong trust label or a digest mismatch.
+    /// Rejects unsafe ids, a wrong step order, a wrong brief path, a wrong trust label or a
+    /// digest mismatch. A same-provider reviewer is valid (decision 20).
     pub fn validate(&self) -> Result<(), String> {
         if self.schema_version != FLOW_SCHEMA_VERSION
             || self.trust != UNTRUSTED_DATA
@@ -306,11 +310,6 @@ impl FlowRecord {
             }
             step.profile.validate_stored()?;
         }
-        check_cross_provider(
-            &self.steps[0].profile,
-            &self.steps[1].profile,
-            self.allow_same_provider,
-        )?;
         if self.brief_file != brief_path(&self.flow_id) {
             return Err("flow brief path is outside its flow folder".into());
         }
@@ -331,23 +330,6 @@ impl FlowRecord {
         right.flow_digest.clear();
         left == right
     }
-}
-
-/// Reviewer must run on another provider than the builder unless explicitly allowed.
-/// # Errors
-/// Returns the refusal sentence.
-pub fn check_cross_provider(
-    builder: &StepProfile,
-    reviewer: &StepProfile,
-    allow_same_provider: bool,
-) -> Result<(), String> {
-    if !allow_same_provider && builder.provider == reviewer.provider {
-        return Err(format!(
-            "reviewer {} resolves to the builder's provider {}; cross review needs another provider (or --allow-same-provider)",
-            reviewer.role, builder.provider
-        ));
-    }
-    Ok(())
 }
 
 /// Result of the previous step carried into the next step as data.
@@ -760,7 +742,7 @@ mod tests {
 
     #[test]
     fn flow_record_with_the_old_god_key_reads_and_keeps_its_digest() {
-        let current = record(claude(), codex(), false).unwrap();
+        let current = record(claude(), codex(), None).unwrap();
         let text = serde_json::to_string(&current).unwrap();
         assert!(text.contains("\"sub_function\":\"hephaistos\"") && !text.contains("\"god\""));
         let mut legacy = current.clone();
@@ -783,7 +765,7 @@ mod tests {
     fn record(
         builder: StepProfile,
         reviewer: StepProfile,
-        allow: bool,
+        allow: Option<bool>,
     ) -> Result<FlowRecord, String> {
         let flow_id = flow_id_for(&crate::sha256_digest(b"flow-key"));
         FlowRecord {
@@ -942,12 +924,28 @@ mod tests {
     }
 
     #[test]
-    fn flow_record_requires_cross_provider_review_and_binds_fields() {
-        let sealed = record(claude(), codex(), false).unwrap();
+    fn flow_record_allows_same_provider_review_and_binds_fields() {
+        let sealed = record(claude(), codex(), None).unwrap();
         sealed.validate().unwrap();
-        let same = record(claude(), claude(), false).unwrap_err();
-        assert!(same.contains("cross review"), "{same}");
-        record(claude(), claude(), true).unwrap();
+        // Decision 20 (OV170-159): a same-provider reviewer is valid without any opt-in.
+        record(claude(), claude(), None)
+            .unwrap()
+            .validate()
+            .unwrap();
+        let stored = serde_json::to_value(&sealed).unwrap();
+        assert!(stored.get("allow_same_provider").is_none(), "{stored}");
+        // Records stored before 0.17.0 keep the retired field and still validate.
+        for old in [false, true] {
+            let legacy = record(claude(), claude(), Some(old)).unwrap();
+            let bytes = serde_json::to_string(&legacy).unwrap();
+            assert!(
+                bytes.contains(&format!("\"allow_same_provider\":{old}")),
+                "{bytes}"
+            );
+            let read: FlowRecord = serde_json::from_str(&bytes).unwrap();
+            read.validate().unwrap();
+            assert_eq!(serde_json::to_string(&read).unwrap(), bytes);
+        }
         let mut forged = sealed.clone();
         forged.steps[1].profile.model = "other".into();
         assert!(forged.validate().unwrap_err().contains("digest"));
@@ -966,7 +964,7 @@ mod tests {
 
     #[test]
     fn flow_step_links_are_deterministic_and_bounded() {
-        let sealed = record(claude(), codex(), false).unwrap();
+        let sealed = record(claude(), codex(), None).unwrap();
         let id = step_message_id(&sealed.flow_id, 1, 2);
         assert_eq!(id, step_message_id(&sealed.flow_id, 1, 2));
         assert_ne!(id, step_message_id(&sealed.flow_id, 1, 1));
