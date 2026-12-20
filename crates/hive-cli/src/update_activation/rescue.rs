@@ -170,6 +170,43 @@ mod tests {
         }
     }
 
+    // #407 결함 13 재현
+    /// Windows: an `npx` rescue whose first `hive` on `PATH` is a direct install defers the
+    /// locked `hive.exe` of that install; with the npm `hive.cmd` first it does not.
+    #[cfg(windows)]
+    #[test]
+    fn issue_407_defect_13_windows_rescue_defers_only_for_a_direct_owner() {
+        let temporary = tempfile::tempdir().unwrap();
+        let expected: hive_update::SemVersion = env!("CARGO_PKG_VERSION").parse().unwrap();
+        let target = super::super::parse_package_version(env!("CARGO_PKG_VERSION")).unwrap();
+        let npx = temporary.path().join("_npx/abc/node_modules/.bin");
+        std::fs::create_dir_all(&npx).unwrap();
+        std::fs::write(npx.join("hive.cmd"), b"cache").unwrap();
+        let direct = temporary.path().join("direct");
+        std::fs::create_dir_all(direct.join("bin")).unwrap();
+        std::fs::create_dir_all(direct.join("share/aigent-hive")).unwrap();
+        std::fs::write(direct.join("bin/hive.exe"), b"direct").unwrap();
+        std::fs::write(direct.join("share/aigent-hive/install-receipt.json"), b"{}").unwrap();
+        let npm_prefix = temporary.path().join("npm-global");
+        std::fs::create_dir_all(&npm_prefix).unwrap();
+        std::fs::write(npm_prefix.join("hive.cmd"), b"@echo off").unwrap();
+        let owner = owner_on_path(
+            &[npx.clone(), direct.join("bin"), npm_prefix.clone()],
+            &target,
+        );
+        assert!(super::super::rescue_defers_loaded_image(
+            Some(&owner),
+            &target,
+            &expected
+        ));
+        let owner = owner_on_path(&[npx, npm_prefix, direct.join("bin")], &target);
+        assert!(!super::super::rescue_defers_loaded_image(
+            Some(&owner),
+            &target,
+            &expected
+        ));
+    }
+
     #[cfg(unix)]
     #[test]
     fn the_rescue_program_is_the_global_install_not_the_cache() {
