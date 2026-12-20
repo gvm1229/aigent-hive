@@ -87,9 +87,6 @@ checkout's `.hive/runtime/orchestrator/`.
   `hive.slot-task-deferred` (hard task while tiers are lowered: defer, never run it lower),
   `hive.slot-model-limit` (another tier's model, or wait). Report each refusal or lowered tier in
   one line with its state, reason and next reset; never slow down silently.
-- Discord dashboard: when the user turned it on, `claim`, `update`, `release` and `takeover` keep
-  it themselves; start no watcher for it. Tell the user `data.discord_dashboard.report_to_user`
-  once when present; `data.warnings` never changes a slot command's outcome.
 - Free a slot (`release`) after merge (or a checked result), archived worker session, removed
   worktree and deleted branch. Read the worker's latest report first: a failed, skipped or
   unverified item keeps it unarchived until it passes or an open issue or PR tracks it. Never
