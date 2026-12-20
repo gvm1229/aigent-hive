@@ -87,7 +87,6 @@ pub(super) const CODES: &[(&str, &str, &str)] = &[
     ("hive.msg-flow-requeued", "확인 불가 단계에 새 메시지 하나를 넣었습니다. 이전 메시지는 근거로 남깁니다.", "One new message is queued for the blocked step. The earlier message stays as evidence."),
     ("hive.msg-flow-requeue-duplicate", "이 메시지는 이미 다시 요청했습니다. 새로 만든 것은 없습니다.", "This blocked message was already requeued. Nothing new was created."),
     ("hive.msg-flow-requeue-refused", "확인 불가 상태가 아니거나 확인 지문이 현재 막힌 메시지와 달라 다시 요청하지 않았습니다.", "The step is not blocked or the confirm digest does not match the blocked message, so nothing was requeued."),
-    ("hive.msg-flow-same-provider", "검토자가 작성자와 같은 제공자라 거부했습니다. 교차 검토에는 다른 제공자가 필요합니다.", "The reviewer uses the builder's provider, so it was refused. Cross review needs another provider."),
     ("hive.msg-flow-profile-changed", "역할 설정이 흐름 시작 때와 달라져 다음 단계를 만들지 않았습니다. 새 흐름을 시작하세요.", "The roster changed since the flow started, so no next step was created. Start a new flow."),
     ("hive.msg-flow-not-found", "해당 흐름을 찾지 못했습니다.", "No flow with that id was found."),
     ("hive.msg-flow-not-ready", "앞 단계 확인증이 아직 없어 다음 단계를 만들지 않았습니다.", "The previous step has no receipt yet, so no next step was created."),

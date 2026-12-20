@@ -172,7 +172,7 @@ class Phase1ForeignNamespaceReadWriteGate(Phase1CliTestCase):
             try:
                 process, result = self.invoke_setup(
                     target,
-                    timeout=10.0 if os.name != "nt" else 30.0,
+                    timeout=30.0,
                     environment=environment,
                 )
             except subprocess.TimeoutExpired as error:

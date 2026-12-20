@@ -297,7 +297,9 @@ fn reviewer_provider_uses_the_single_other_selected_host_and_keeps_it_for_later_
 }
 
 #[test]
-fn missing_reviewer_provider_returns_explicit_next_action_without_antigravity() {
+fn missing_other_provider_keeps_a_same_provider_reviewer_without_refusal() {
+    // Decision 20 (OV170-159): no other usable provider means a same-provider reviewer in a
+    // fresh context, never a stop. Antigravity is selected but is never a reviewer candidate.
     let f = fixture();
     let path = f.home.join(".hive/config/user-setup.yml");
     let config = std::fs::read_to_string(&path)
@@ -309,13 +311,19 @@ fn missing_reviewer_provider_returns_explicit_next_action_without_antigravity() 
         roster_without_reviewer_provider(),
     )
     .unwrap();
-    let result = f.start(&[]);
-    assert_eq!(result["code"], "hive.msg-flow-same-provider");
-    assert_eq!(result["exit_code"], 3);
-    let next = result["next_action"].as_str().unwrap();
-    assert!(next.contains("--reviewer-provider claude"));
-    assert!(!next.contains("gemini"), "{next}");
-    assert!(!next.contains("antigravity"), "{next}");
+    let started = f.start(&[]);
+    assert_eq!(started["code"], "hive.msg-flow-started", "{started}");
+    assert_eq!(started["exit_code"], 0);
+    assert_eq!(step(&started, 0)["provider"], "codex");
+    assert_eq!(step(&started, 1)["provider"], "codex");
+    assert_eq!(
+        started["data"]["flow"]["reviewer_independence"],
+        "same-provider-fresh-context"
+    );
+    assert!(started["data"]["flow"].get("allow_same_provider").is_none());
+    let text = started.to_string();
+    assert!(!text.contains("msg-flow-same-provider"), "{text}");
+    assert!(!text.contains("antigravity"), "{text}");
 }
 
 #[test]
@@ -498,7 +506,7 @@ fn msg_flow_quarantined_step_stops_the_flow() {
 }
 
 #[test]
-fn msg_flow_uses_the_single_other_selected_provider_or_allows_same_provider_explicitly() {
+fn msg_flow_prefers_the_other_selected_provider_for_the_reviewer() {
     let f = fixture();
     let brief = f.target.parent().unwrap().join("brief.md");
     let arguments = [
@@ -516,13 +524,10 @@ fn msg_flow_uses_the_single_other_selected_provider_or_allows_same_provider_expl
     let automatic = f.run(&arguments);
     assert_eq!(automatic["code"], "hive.msg-flow-started", "{automatic}");
     assert_eq!(step(&automatic, 1)["provider"], "claude");
-    std::fs::remove_dir_all(f.target.join(".hive/mediation")).unwrap();
-    let mut allowed = arguments.to_vec();
-    allowed.push("--allow-same-provider");
-    let started = f.run(&allowed);
-    assert_eq!(started["code"], "hive.msg-flow-started", "{started}");
-    assert_eq!(started["data"]["flow"]["allow_same_provider"], true);
-    assert_eq!(step(&started, 1)["provider"], "codex");
+    assert_eq!(
+        automatic["data"]["flow"]["reviewer_independence"],
+        "cross-provider"
+    );
     let escape = f.run(&["flow", "status", "--flow", "../x"]);
     assert_eq!(escape["code"], "hive.msg-path-refused", "{escape}");
 }

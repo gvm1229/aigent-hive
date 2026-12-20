@@ -234,8 +234,28 @@ fn session_start_text(input: &Value, user_root: &Path, today: &str) -> Option<St
 
 /// Session start: rule 1 context, rule 2 question or reminder, and the folder listing.
 pub(crate) fn session_start(input: &Value, user_root: &Path, today: &str) -> Option<Value> {
-    let text = session_start_text(input, user_root, today)?;
+    let text = with_monitor_line(
+        session_start_text(input, user_root, today),
+        input,
+        user_root,
+    )?;
     Some(hook_context("SessionStart", &text))
+}
+
+/// Add the stopped-usage-monitor line (#484, OV170-230). Inside a `.hive/` project the
+/// project-sync hook names it, so this hook stays quiet there to avoid saying it twice.
+fn with_monitor_line(text: Option<String>, input: &Value, user_root: &Path) -> Option<String> {
+    let line = cwd(input)
+        .filter(|cwd| crate::project_upgrade::project_root(cwd).is_none())
+        .and_then(|_| {
+            let korean =
+                crate::human_output::language() == crate::user_setup::InterfaceLanguage::Ko;
+            crate::usage_monitor::stopped_monitor_line(user_root, korean)
+        });
+    match (text, line) {
+        (Some(text), Some(line)) => Some(format!("{text}\n{line}")),
+        (text, line) => text.or(line),
+    }
 }
 
 pub(crate) fn antigravity_session_start(
@@ -243,7 +263,11 @@ pub(crate) fn antigravity_session_start(
     user_root: &Path,
     today: &str,
 ) -> Option<Value> {
-    let text = session_start_text(input, user_root, today)?;
+    let text = with_monitor_line(
+        session_start_text(input, user_root, today),
+        input,
+        user_root,
+    )?;
     Some(json!({"injectSteps": [{"systemMessage": {"systemMessage": text}}]}))
 }
 

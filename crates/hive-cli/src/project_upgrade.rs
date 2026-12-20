@@ -49,7 +49,7 @@ mod sync;
 pub(crate) use reconfiguration::prepare as prepare_reconfiguration;
 pub(crate) use registry::registration as project_registration;
 pub(crate) use sync::{
-    first_run as first_run_project, needs_first_run, FirstRun as FirstRunProject,
+    first_run as first_run_project, needs_first_run, project_root, FirstRun as FirstRunProject,
 };
 
 /// U3: whether a `project.toml` sample reads in this Hive (its `[hive] range`).

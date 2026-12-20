@@ -27,6 +27,10 @@ pub struct HostReceipt {
     pub dedupe_key: String,
     /// `claude` or `codex`; Antigravity and Gemini never produce receipts.
     pub host: String,
+    /// Task of a parallel loop iteration (OV170-159). Absent for single-mode receipts, whose
+    /// bytes and fingerprint stay exactly as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
     /// [`fingerprint`] over the fields above and Hive's own record digest.
     pub fingerprint: String,
 }
@@ -38,11 +42,22 @@ pub struct Expected<'a> {
     pub scope_id: &'a str,
     /// Digest of the Hive record the receipt binds to, such as the loop input digest.
     pub record_digest: &'a str,
-    /// Duplicate-call keys that may still receive this receipt, each with its host.
-    pub open: &'a [(&'a str, &'a str)],
+    /// Duplicate-call keys (and parallel task ids) that may still receive this receipt.
+    pub open: &'a [OpenReceipt<'a>],
 }
 
-/// The fingerprint a host copies from Hive's guidance into its receipt.
+/// One receipt Hive is still waiting for: an iteration key, its task in a parallel iteration,
+/// and the host that runs it.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub struct OpenReceipt<'a> {
+    pub dedupe_key: &'a str,
+    pub task_id: Option<&'a str>,
+    pub host: &'a str,
+}
+
+/// The fingerprint a host copies from Hive's guidance into its receipt. `task_id` is appended
+/// last and only when present, so a single-mode receipt computes the same bytes as before
+/// (OV170-159).
 #[must_use]
 pub fn fingerprint(
     kind: &str,
@@ -50,11 +65,31 @@ pub fn fingerprint(
     record_digest: &str,
     dedupe_key: &str,
     host: &str,
+    task_id: Option<&str>,
 ) -> String {
-    sha256_digest(
-        format!("hive-host-receipt-v1\0{kind}\0{scope_id}\0{record_digest}\0{dedupe_key}\0{host}")
-            .as_bytes(),
-    )
+    let mut input =
+        format!("hive-host-receipt-v1\0{kind}\0{scope_id}\0{record_digest}\0{dedupe_key}\0{host}");
+    if let Some(task_id) = task_id {
+        input.push('\0');
+        input.push_str(task_id);
+    }
+    sha256_digest(input.as_bytes())
+}
+
+/// Fingerprint of a bundle receipt: the digest of the per-task fingerprint list, sorted by task
+/// id, so one iteration-level receipt binds every task receipt it summarizes (OV170-159).
+#[must_use]
+pub fn bundle_fingerprint(tasks: &[(&str, &str)]) -> String {
+    let mut sorted = tasks.to_vec();
+    sorted.sort_unstable();
+    let mut input = String::from("hive-host-receipt-bundle-v1");
+    for (task_id, fingerprint) in sorted {
+        input.push('\0');
+        input.push_str(task_id);
+        input.push('\0');
+        input.push_str(fingerprint);
+    }
+    sha256_digest(input.as_bytes())
 }
 
 /// Parse and check one receipt against Hive's records.
@@ -82,17 +117,28 @@ pub fn validate(bytes: &[u8], expected: &Expected<'_>) -> Result<HostReceipt, St
         return Err("receipt belongs to another record".into());
     }
     crate::automation_terms::refuse_automated(&receipt.host)?;
-    let Some((_, host)) = expected
+    let for_key: Vec<&OpenReceipt<'_>> = expected
         .open
         .iter()
-        .find(|(key, _)| *key == receipt.dedupe_key)
-    else {
+        .filter(|open| open.dedupe_key == receipt.dedupe_key)
+        .collect();
+    if for_key.is_empty() {
         return Err("receipt key does not match an iteration waiting for it".into());
+    }
+    let Some(open) = for_key
+        .iter()
+        .find(|open| open.task_id == receipt.task_id.as_deref())
+    else {
+        return Err(if receipt.task_id.is_none() {
+            "receipt needs the task id of a parallel task waiting for it".into()
+        } else {
+            "receipt task does not match a task waiting for it".into()
+        });
     };
-    if receipt.host != *host {
+    if receipt.host != open.host {
         return Err(format!(
-            "receipt came from {}, but the iteration ran on {host}",
-            receipt.host
+            "receipt came from {}, but the iteration ran on {}",
+            receipt.host, open.host
         ));
     }
     let expected_fingerprint = fingerprint(
@@ -101,6 +147,7 @@ pub fn validate(bytes: &[u8], expected: &Expected<'_>) -> Result<HostReceipt, St
         expected.record_digest,
         &receipt.dedupe_key,
         &receipt.host,
+        receipt.task_id.as_deref(),
     );
     if receipt.fingerprint != expected_fingerprint {
         return Err("receipt fingerprint does not match Hive's record".into());
@@ -122,7 +169,11 @@ mod tests {
 
     #[test]
     fn only_receipts_matching_hive_records_pass() {
-        let open = [("sha256:key", "codex")];
+        let open = [OpenReceipt {
+            dedupe_key: "sha256:key",
+            task_id: None,
+            host: "codex",
+        }];
         let expected = Expected {
             kind: "autonomous-loop-worker",
             scope_id: "site",
@@ -135,6 +186,14 @@ mod tests {
             "sha256:input",
             "sha256:key",
             "codex",
+            None,
+        );
+        // Single-mode bytes are unchanged by the optional task id (OV170-159).
+        assert_eq!(
+            good,
+            sha256_digest(
+                b"hive-host-receipt-v1\0autonomous-loop-worker\0site\0sha256:input\0sha256:key\0codex"
+            )
         );
         validate(&receipt("sha256:key", "codex", &good), &expected).unwrap();
         for (bytes, reason) in [
@@ -151,5 +210,68 @@ mod tests {
             let error = validate(&bytes, &expected).unwrap_err();
             assert!(error.contains(reason), "{reason}: {error}");
         }
+    }
+
+    #[test]
+    fn parallel_receipts_need_their_task_id() {
+        let open = [
+            OpenReceipt {
+                dedupe_key: "sha256:key",
+                task_id: Some("task-a"),
+                host: "claude",
+            },
+            OpenReceipt {
+                dedupe_key: "sha256:key",
+                task_id: Some("task-b"),
+                host: "claude",
+            },
+        ];
+        let expected = Expected {
+            kind: "autonomous-loop-worker",
+            scope_id: "site",
+            record_digest: "sha256:input",
+            open: &open,
+        };
+        let print = |task: Option<&str>| {
+            fingerprint(
+                "autonomous-loop-worker",
+                "site",
+                "sha256:input",
+                "sha256:key",
+                "claude",
+                task,
+            )
+        };
+        let with_task = |task: &str, print: &str| {
+            serde_json::to_vec(&serde_json::json!({
+                "schema_version": 1, "kind": "autonomous-loop-worker", "scope_id": "site",
+                "dedupe_key": "sha256:key", "host": "claude", "task_id": task,
+                "fingerprint": print,
+            }))
+            .unwrap()
+        };
+        let checked = validate(&with_task("task-a", &print(Some("task-a"))), &expected).unwrap();
+        assert_eq!(checked.task_id.as_deref(), Some("task-a"));
+        assert_ne!(print(Some("task-a")), print(None));
+        for (bytes, reason) in [
+            (
+                receipt("sha256:key", "claude", &print(None)),
+                "needs the task id",
+            ),
+            (
+                with_task("task-c", &print(Some("task-c"))),
+                "does not match a task",
+            ),
+            (with_task("task-b", &print(Some("task-a"))), "fingerprint"),
+        ] {
+            let error = validate(&bytes, &expected).unwrap_err();
+            assert!(error.contains(reason), "{reason}: {error}");
+        }
+        let bundle = bundle_fingerprint(&[("task-b", "sha256:b"), ("task-a", "sha256:a")]);
+        assert_eq!(
+            bundle,
+            bundle_fingerprint(&[("task-a", "sha256:a"), ("task-b", "sha256:b")])
+        );
+        assert_ne!(bundle, bundle_fingerprint(&[("task-a", "sha256:a")]));
     }
 }
