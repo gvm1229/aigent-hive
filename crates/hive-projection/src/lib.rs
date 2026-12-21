@@ -39,6 +39,8 @@ const AUTONOMOUS_WORKFLOW: &[u8] =
 const TEAM_EXECUTION: &[u8] = include_bytes!("../../../harness/skills/team-execution/SKILL.md");
 const MULTI_GOAL: &[u8] = include_bytes!("../../../harness/skills/multi-goal/SKILL.md");
 const ORCHESTRATOR: &[u8] = include_bytes!("../../../harness/skills/orchestrator/SKILL.md");
+const ORCHESTRATOR_CLOUD: &[u8] =
+    include_bytes!("../../../harness/skills/orchestrator-cloud/SKILL.md");
 const OVERCLOCK: &[u8] = include_bytes!("../../../harness/skills/overclock/SKILL.md");
 const CUSTOM_SUBAGENT_CREATE: &[u8] =
     include_bytes!("../../../harness/skills/custom-subagent-create/SKILL.md");
@@ -1222,7 +1224,8 @@ fn skill_metadata_path(host: Host, name: &str) -> String {
 
 /// Skills a project keeps explicit-only. Overclock turns on a risky mode, so only the user's
 /// explicit request may start it (OV170-197); the project copy keeps the user plugin's policy.
-pub const EXPLICIT_ONLY_SKILLS: &[&str] = &["overclock"];
+/// Orchestrator-cloud starts cloud workers, which only the user's call allows (OV170-236).
+pub const EXPLICIT_ONLY_SKILLS: &[&str] = &["orchestrator-cloud", "overclock"];
 
 fn project_invocation_metadata(name: &str, metadata: &[u8]) -> Result<Vec<u8>, ProjectionError> {
     const IMPLICIT: &str = "  allow_implicit_invocation: true";
@@ -1631,6 +1634,12 @@ fn localized_skill_text(
             "작업자 지휘",
             "독립 작업을 작업자 세션에 나눠 주고 자리를 채우며 PR을 검토·병합합니다.",
         ),
+        "orchestrator-cloud" => (
+            "Orchestrate cloud workers",
+            "Give independent tasks to cloud worker sessions when the user asks, under the orchestrator rules.",
+            "클라우드 작업자 지휘",
+            "사용자가 부를 때만 독립 작업을 클라우드 작업자 세션에 나눠 주고 PR을 검토·병합합니다.",
+        ),
         "overclock" => (
             "Overclock workers",
             "Temporarily lift the orchestrator worker limit when the user asks.",
@@ -1899,6 +1908,9 @@ fn embedded_skill_metadata(name: &str) -> Option<&'static [u8]> {
         "orchestrator" => Some(include_bytes!(
             "../../../harness/skills/orchestrator/agents/openai.yaml"
         )),
+        "orchestrator-cloud" => Some(include_bytes!(
+            "../../../harness/skills/orchestrator-cloud/agents/openai.yaml"
+        )),
         "overclock" => Some(include_bytes!(
             "../../../harness/skills/overclock/agents/openai.yaml"
         )),
@@ -1957,7 +1969,7 @@ fn embedded_skill_metadata(name: &str) -> Option<&'static [u8]> {
     }
 }
 
-fn embedded_skill_sources() -> [(&'static str, &'static [u8]); 35] {
+fn embedded_skill_sources() -> [(&'static str, &'static [u8]); 36] {
     [
         ("user-setup", SETUP_HIVE),
         ("project-setup", SETUP_HARNESS),
@@ -1976,6 +1988,7 @@ fn embedded_skill_sources() -> [(&'static str, &'static [u8]); 35] {
         ("team-execution", TEAM_EXECUTION),
         ("multi-goal", MULTI_GOAL),
         ("orchestrator", ORCHESTRATOR),
+        ("orchestrator-cloud", ORCHESTRATOR_CLOUD),
         ("overclock", OVERCLOCK),
         ("custom-subagent-create", CUSTOM_SUBAGENT_CREATE),
         ("ai-slop-cleaner", AI_SLOP_CLEANER),
@@ -2665,6 +2678,7 @@ fn action_for_skill(skill: &str) -> Option<LogicalAction> {
         | "research-best-practices"
         | "autonomous-workflow"
         | "orchestrator"
+        | "orchestrator-cloud"
         | "overclock"
         | "usage-guard"
         | "ship"
@@ -3466,13 +3480,13 @@ description: Inspect one local file without changing it.
             let first = compile_projection(host, &[]).expect("projection");
             let second = compile_projection(host, &[]).expect("projection");
             assert_eq!(first, second);
-            assert_eq!(first.active_skills.skills.len(), 31);
+            assert_eq!(first.active_skills.skills.len(), 32);
             // Vendored upstream files ride along with the Skills that use them.
             let upstream = upstream_resources::UPSTREAM_RESOURCES
                 .iter()
                 .filter(|(skill, _, _)| first.active_skills.skills.iter().any(|s| s.name == *skill))
                 .count();
-            let expected_file_count = upstream + if host == Host::Claude { 54 } else { 85 };
+            let expected_file_count = upstream + if host == Host::Claude { 55 } else { 87 };
             assert_eq!(first.files.len(), expected_file_count);
             for skill in [
                 "ai-slop-cleaner",
@@ -4038,22 +4052,27 @@ description: Inspect one local file without changing it.
     fn overclock_stays_explicit_only_in_project_and_user_projections() {
         // OV170-197: overclock must never start from context, and the project copy must match the
         // user plugin so plugin delivery still covers every default Skill.
-        let selected = vec!["overclock".to_owned()];
-        let path = skill_metadata_path(Host::Codex, "overclock");
-        let project = compile_project_projection(Host::Codex, &selected, &[]).unwrap();
-        let user = compile_user_projection(Host::Codex, &selected, &[]).unwrap();
-        let metadata: serde_yaml::Value = serde_yaml::from_slice(&project.files[&path]).unwrap();
-        assert_eq!(
-            metadata["policy"]["allow_implicit_invocation"].as_bool(),
-            Some(false)
-        );
-        assert_eq!(project.files[&path], user.files[&path]);
+        // OV170-236: orchestrator-cloud starts cloud workers, so it follows the same rule.
+        for name in ["overclock", "orchestrator-cloud"] {
+            let selected = vec![name.to_owned()];
+            let path = skill_metadata_path(Host::Codex, name);
+            let project = compile_project_projection(Host::Codex, &selected, &[]).unwrap();
+            let user = compile_user_projection(Host::Codex, &selected, &[]).unwrap();
+            let metadata: serde_yaml::Value =
+                serde_yaml::from_slice(&project.files[&path]).unwrap();
+            assert_eq!(
+                metadata["policy"]["allow_implicit_invocation"].as_bool(),
+                Some(false),
+                "{name}"
+            );
+            assert_eq!(project.files[&path], user.files[&path], "{name}");
+        }
     }
 
     #[test]
     fn daily_work_excludes_setup_and_specialized_skills_but_allows_explicit_selection() {
         let default = super::project_default_skills().unwrap();
-        assert_eq!(default.len(), 31);
+        assert_eq!(default.len(), 32);
         let excluded = [
             "user-setup",
             "project-setup",

@@ -552,7 +552,7 @@
     },
     {
       "path": "harness/skills/orchestrator/SKILL.md",
-      "text": "description: \"(orchestrator) Turn this session into the one commanding session of the repository: split the plan into independent tasks, give each to a worker session with its own worktree, keep the writing workers within the worker cap (3 by default), refill a slot when its task ends, and review and merge their PRs. Use when the user asks to orchestrate, to run work in parallel, or when two or more independent tasks are ready.\""
+      "text": "description: \"(orchestrator) Turn this session into the one commanding session of the repository: split the plan into independent tasks, give each to a worker session with its own worktree, keep the writing workers within the worker cap (3 by default), refill a slot when its task ends, and review and merge their PRs. Use when the user asks to orchestrate, to run work in parallel, or when two or more independent tasks are ready. Workers run as local sessions on this computer; cloud workers belong to orchestrator-cloud.\""
     },
     {
       "path": "harness/skills/orchestrator/SKILL.md",
@@ -575,6 +575,26 @@
       "text": "Approval-gated steps stay gated. Reason: this is delegation with host tools, not Hive-delivered"
     },
     {
+      "path": "harness/skills/orchestrator-cloud/SKILL.md",
+      "text": "description: \"(orchestrator-cloud) Command worker sessions that run in the cloud: give each independent task to a cloud session or a task issue a cloud agent picks up, under the same worker cap, slot record, model table, usage protection and merge review as orchestrator. Use only when the user explicitly calls orchestrator-cloud or asks for cloud workers in the current message; never infer it from parallel work, speed, or a large backlog.\""
+    },
+    {
+      "path": "harness/skills/orchestrator-cloud/SKILL.md",
+      "text": "1. Start only when the user explicitly called `orchestrator-cloud` or asked for cloud workers in the"
+    },
+    {
+      "path": "harness/skills/orchestrator-cloud/SKILL.md",
+      "text": "- A cloud scheduled task only when the user asked for a scheduled run; the brief names its schedule"
+    },
+    {
+      "path": "harness/skills/orchestrator-cloud/SKILL.md",
+      "text": "and ask whether to run the same tasks locally with `orchestrator`. Never fall back silently."
+    },
+    {
+      "path": "harness/skills/orchestrator-cloud/SKILL.md",
+      "text": "- No provider API calls or credentials. Approval-gated steps stay gated."
+    },
+    {
       "path": "harness/skills/overclock/SKILL.md",
       "text": "description: (overclock) Temporarily lift the orchestrator worker limit with `hive overclock`. Use only when the user explicitly asks for overclock in the current message; never infer it from urgency, speed, or a large backlog."
     },
@@ -588,15 +608,19 @@
     },
     {
       "path": "harness/skills/poseidon/SKILL.md",
-      "text": "2. Open only the relevant owned Skill: [team-execution](../team-execution/SKILL.md), [orchestrator](../orchestrator/SKILL.md), [overclock](../overclock/SKILL.md). Follow its procedure; this entry grants no additional authority."
+      "text": "2. Open only the relevant owned Skill: [team-execution](../team-execution/SKILL.md), [orchestrator](../orchestrator/SKILL.md), [orchestrator-cloud](../orchestrator-cloud/SKILL.md), [overclock](../overclock/SKILL.md). Follow its procedure; this entry grants no additional authority."
     },
     {
       "path": "harness/skills/poseidon/SKILL.md",
-      "text": "4. Use overclock only when the user explicitly asks for it in the current message; it lifts the worker count limits for a limited time and never the usage guard stop or the disk floor."
+      "text": "4. Use orchestrator-cloud only when the user explicitly calls it or asks for cloud workers; it gives tasks to cloud sessions or task issues under the same slot, usage and merge rules."
     },
     {
       "path": "harness/skills/poseidon/SKILL.md",
-      "text": "5. Use team-execution for bounded team coordination; record a role handoff only through the handoff mode of the run Skill. Preserve exact run, authority, receipt and cancellation bindings."
+      "text": "5. Use overclock only when the user explicitly asks for it in the current message; it lifts the worker count limits for a limited time and never the usage guard stop or the disk floor."
+    },
+    {
+      "path": "harness/skills/poseidon/SKILL.md",
+      "text": "6. Use team-execution for bounded team coordination; record a role handoff only through the handoff mode of the run Skill. Preserve exact run, authority, receipt and cancellation bindings."
     },
     {
       "path": "harness/skills/product-update/SKILL.md",
