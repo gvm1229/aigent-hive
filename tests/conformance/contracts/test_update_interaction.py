@@ -159,7 +159,9 @@ if sys.argv[1:]==['plugin','uninstall','aigent-hive'] and state.exists():
         self.assertEqual(steps, {"settings":"verified","harness":"verified","monitor":"inspected"})
         self.assertFalse(result["data"]["effective_usage_policy"]["preflight"]["zero_quota_enabled"])
         self.assertEqual(result["data"]["monitor_state"]["controller_state"],"not-configured")
-        self.assertLessEqual(len(resumed.stdout.encode("utf-8")),8192)
+        # changed_paths lists every installed Skill file, so the bound grows with the catalog
+        # (OV170-236 added orchestrator-cloud and crossed 8 KiB).
+        self.assertLessEqual(len(resumed.stdout.encode("utf-8")),12288)
         completed = read_yaml(progress_path)
         self.assertEqual(completed["phase"], "complete")
         self.assertEqual(completed["operation_id"], progress["operation_id"])

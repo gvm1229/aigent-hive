@@ -40,8 +40,8 @@
     "mandatory_skills": { "const": ["user-setup"] },
     "skill_dependencies": {
       "type": "array",
-      "minItems": 35,
-      "maxItems": 35,
+      "minItems": 36,
+      "maxItems": 36,
       "uniqueItems": true,
       "items": { "$ref": "#/$defs/skill_dependency" }
     },
@@ -136,6 +136,7 @@
         "team-execution",
         "multi-goal",
         "orchestrator",
+        "orchestrator-cloud",
         "overclock",
         "custom-subagent-create",
         "athena",
