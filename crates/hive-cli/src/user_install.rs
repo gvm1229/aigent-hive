@@ -1,4 +1,3 @@
-mod agent_prompt;
 pub(crate) mod backup;
 pub(crate) mod deactivation;
 mod host_state;
@@ -7176,9 +7175,9 @@ fn archive_conflicted_transaction_inner(
         "Hive could not {change} because {host} changed after it ({reason}). Hive kept the \
          backup and changed nothing else."
     );
-    let prompt = agent_prompt::render(
-        &agent_prompt::root_label(&arguments.user_root),
-        &agent_prompt::RestorePrompt {
+    let prompt = crate::agent_prompt::restore(
+        &crate::agent_prompt::root_label(&arguments.user_root),
+        &crate::agent_prompt::RestorePrompt {
             situation: &situation,
             backup: &archived_text,
             current_copy: None,

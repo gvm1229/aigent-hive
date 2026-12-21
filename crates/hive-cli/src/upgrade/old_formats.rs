@@ -132,11 +132,13 @@ pub(crate) fn agent_prompt(files: &[OldFormat]) -> String {
         .collect();
     AgentPrompt {
         task: "Help me move these Aigent Hive files from an older format to the current one. Hive reads them as they are, so this is optional; it only makes them match the current format.",
+        context: Vec::new(),
         items,
         rules: vec![
             "`~` is my Hive user root (normally my home folder). A path that starts with a project folder name is in that registered project; find its root in `~/.hive/config/projects.yml`.",
             "Change only the files listed above, and in each only what the current format needs.",
         ],
+        backup: None,
         check: "run `hive migration old-formats` and confirm the files you changed are no longer listed, then run `hive doctor` and report what changed.",
     }
     .render()
