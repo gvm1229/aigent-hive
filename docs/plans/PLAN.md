@@ -24,7 +24,7 @@
 - [전역 지식 오염 방지·고정 규칙 전달](active/0.17.0-rule-scope.md): 프로젝트 이름이 든 전역 사실 기록 차단·lint 경고, 고정 규칙을 요청마다 전역·현재 프로젝트 함께 전달, 사용자 지식 자료 정리
 - [백업 폴더 위치 지정](active/0.17.0-backup-location.md): 백업 폴더를 `~/hive-backups` 대신 사용자가 고른 위치(다른 드라이브 포함)로 지정, 사용자 설정에서 질문
 - [자율 루프 자동 재개와 이름 변경](active/0.17.0-loop-resume-rename.md): 사용량 하한 정지 뒤 초기화되면 공식 경로로 자동 재개·Discord 알림, 옛 루프 이름을 자율 루프로 바꾸고 옛 이름 호환(OV170-161에서 호환 제거)
-- [orchestrator](active/0.17.0-orchestrator-skill.md): 지휘 세션이 최대 3자리의 작업자를 나눠 맡기는 Skill과 자율 루프 연동, [소스 Skill과 지침](active/0.17.0-orchestrator-source.md), [서명된 모델 표](active/0.17.0-model-table.md), [사용량 보호 auto 방식](active/0.17.0-usage-auto.md). 설계 근거: [orchestrator Skill 설계](orchestrator-skill-design.md)
+- [orchestrator](active/0.17.0-orchestrator-skill.md): 지휘 세션이 작업자를 나눠 맡기는 Skill과 자율 루프 연동, [소스 Skill과 지침](active/0.17.0-orchestrator-source.md), [서명된 모델 표](active/0.17.0-model-table.md), [사용량 보호 auto 방식](active/0.17.0-usage-auto.md). 설계 근거: [orchestrator Skill 설계](orchestrator-skill-design.md)
 - 시작 승인: 유지관리자 2026-11-28 "yes, I approve of the version 0.17.0". 행동 기준은 `autonomous-workflow`. 정식·main 통합·게시·PC 설치는 0.17.0에 대한 별도 명시 승인 필요
 - [실행 장소 규칙](overhaul/venue.md): 실제 호스트·PC 설치·자격 증명 단계는 local
 
@@ -50,8 +50,8 @@
 | orchestrator 소스 Skill과 지침 | 5 | 1 | 83.3% |
 | orchestrator 제품 Skill·자율 루프·출시 자격 | 17 | 3 | 85.0% |
 | 서명된 모델 표 | 3 | 1 | 75.0% |
-| 사용량 보호 auto 방식 | 13 | 5 | 72.2% |
-| **현재 범위 합계** | **170** | **36** | **82.5%** |
+| 사용량 보호 auto 방식 | 13 | 6 | 68.4% |
+| **현재 범위 합계** | **170** | **37** | **82.1%** |
 <!-- HIVE:PLAN-STATE:END -->
 
 ## Active fragments
@@ -75,7 +75,7 @@
 | [0.17.0-orchestrator-source.md](active/0.17.0-orchestrator-source.md) | `OV170-150–152`, `OV170-182`, `OV170-233`, `OV170-237` | orchestrator 소스 Skill과 지침 |
 | [0.17.0-orchestrator-skill.md](active/0.17.0-orchestrator-skill.md) | `OV170-153`, `OV170-157–164`, `OV170-174`, `OV170-183–184`, `OV170-187–188`, `OV170-191–194`, `OV170-197` | orchestrator 제품 Skill·자율 루프·출시 자격 |
 | [0.17.0-model-table.md](active/0.17.0-model-table.md) | `OV170-154–156` | 서명된 모델 표 |
-| [0.17.0-usage-auto.md](active/0.17.0-usage-auto.md) | `OV170-165–173`, `OV170-175–181`, `OV170-185–186` | 사용량 보호 auto 방식 |
+| [0.17.0-usage-auto.md](active/0.17.0-usage-auto.md) | `OV170-165–173`, `OV170-175–181`, `OV170-185–186`, `OV170-240` | 사용량 보호 auto 방식 |
 
 ## 이전 근거
 
