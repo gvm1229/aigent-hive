@@ -92,7 +92,15 @@
 
 - 규칙: 갱신마다 호스트 연결(플러그인·Skill·지침 블록)의 원하는 상태를 처음부터 계산해 맞춤(멱등). 거래 기록은 한 실행 안의 충돌 안전용. 다음 실행이 남은 기록을 만나면 보관 뒤 버리고 다시 맞춤. 호스트 하나의 실패는 그 호스트만 보고
 - 이유: 남은 기록의 "전/후"를 맞추려는 복구는 조건을 영원히 못 맞추는 막다른 길을 만듦(OV170-085)
-- 강제: Rust `user_install::tests::issue_407_defect_5_leftover_journal_without_backup_is_archived_and_reconciled`(백업 기록이 없는 남은 거래 기록을 격리하고 다음 갱신 통과), `test_setup_summary.py::test_a_host_whose_recovery_fails_stays_open_while_the_other_host_completes`(한 호스트 실패를 그 호스트에 한정). 백업은 있으나 엄격한 보상이 실패하는 경우는 유지관리자 결정 대기(OV170-209)
+- 강제: Rust `user_install::tests::issue_407_defect_5_leftover_journal_without_backup_is_archived_and_reconciled`(백업 기록이 없는 남은 거래 기록을 격리하고 다음 갱신 통과), `test_setup_summary.py::test_a_host_whose_recovery_fails_stays_open_while_the_other_host_completes`(한 호스트 실패를 그 호스트에 한정)
+- 백업은 있으나 호스트가 그 뒤 바뀌어 엄격한 보상이 실패하는 경우(ADR-0031, OV170-209)
+  - 중단된 갱신의 거래 기록: 백업 폴더를 지우지 않고 `~/.hive/backups/user-install/<호스트>/archived/`로 옮기고 거래 기록은 `~/.hive/quarantine/`로 격리. 백업 내용 자동 재적용 없음
+  - 그 백업 폴더에 AI 에이전트 프롬프트 `AGENT-PROMPT.txt`. 그 호스트 결과에 프롬프트·백업 위치 표시, 실패 보고는 그 호스트만
+  - 다음 갱신은 평소처럼 Hive 소유 항목을 다시 맞춤(그 전에 자체 백업)
+  - 끝난 설치의 명시적 복구(`--recover`) 중 충돌: 백업은 제자리 유지와 프롬프트 추가, 이번 시도의 거래 기록 제거
+  - 백업과 지금 상태의 합치기는 CLI가 하지 않고 AI 에이전트 몫
+  - 강제: `issue_407_defect_5_compensation_conflict_with_backup_is_archived_with_agent_prompt`, `issue_407_defect_5_unresolved_pending_host_transition_is_no_dead_end`
+- CLI 복원 `hive storage backup restore`: 미리 보기·실행 결과에 덮어쓰기로 나중 변경이 사라질 수 있다는 경고와 AI 에이전트 프롬프트(`data.agent_prompt`). "되돌릴 수 없음"류 문구 금지, 덮어쓰기 전 지금 파일 백업 필수. 강제: `backup::tests::issue_407_defect_5_restore_warns_of_overwrites_and_offers_the_agent_prompt`
 
 ## U7 갱신 입구 계약 동결
 
