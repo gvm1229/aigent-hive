@@ -51,7 +51,9 @@
 - 위 규칙을 시험으로 고정: 모름이면 통과, 선 안쪽이면 통과, 선을 넘었고 초기화 전이며 자동 작업일 때만 멈춤, 세션 끄기의 실제 적용
 - 결함마다 먼저 빨갛게 되는 시험을 만들고 고침
 
-0.17.0에서 하지 않는 것: Claude 사용량을 구독 사용량 주소에서 직접 읽는 측정기(C1), relay·authorize 경로 제거, 지침의 제공자 API 문장 고치기. 모두 0.17.0 뒤([사용량 계획](../plans/active/usage-measurement-and-variability-audit.md) 3.4의 "그다음").
+금지(2026-12-21 유지관리자 결정 D4): Claude 구독 로그인 토큰을 Anthropic 앱 밖에서 쓰는 모든 것. 사용량 주소 읽기(C1)도 포함. Anthropic 규칙이 바뀌기 전까지 유지. C1 없이 쓸 대안과 0.17.0 추천 범위는 [사용량 계획](../plans/active/usage-measurement-and-variability-audit.md) 4.3. relay는 축소해 남김(2026-12-22 결정 D5, 4.3의 A4): 저장 위치를 훅이 읽는 곳으로 합치고, Hive 자동 반복의 반복 시작 때만 에이전트가 한 번 옮김. 옮기지 않아도 통과.
+
+0.17.0에서 하지 않는 것: 지침의 제공자 API 문장 고치기, `StopFailure` 기록(A3), Anthropic 기능 요청. 모두 0.17.0 뒤.
 
 이 PC의 임시 상태: 2026-12-21에 Claude 사용량 보호 방식을 `auto`에서 `hard-cap`으로 바꿔 막힘을 피해 둠(모든 Claude 세션에 적용). 바꾸기 전 설정 백업은 `F:\hive-backups\2026-12-21-usage-guard-mode\user-setup.yml`. 위 수정이 든 시험판이 이 PC에 설치되고 하위 에이전트 시작이 되는 것을 확인한 뒤 되돌림:
 
