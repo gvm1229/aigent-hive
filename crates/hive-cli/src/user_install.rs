@@ -3860,7 +3860,10 @@ fn build_desired_user_files(
             files.insert(
                 plugin_relative.join(".codex-plugin/plugin.json"),
                 PlannedFile {
-                    bytes: CODEX_PLUGIN_MANIFEST.to_vec(),
+                    bytes: label_plugin_manifest_descriptions(
+                        CODEX_PLUGIN_MANIFEST,
+                        env!("HIVE_PACKAGE_VERSION"),
+                    ),
                     executable: false,
                     ownership: "immutable-plugin-package",
                 },
@@ -4997,8 +5000,43 @@ fn stamp_plugin_manifest_version(manifest: &[u8], package_version: &str) -> Vec<
         1,
         "shipped plugin manifest names the product version exactly once"
     );
-    text.replacen(&product, &format!("\"version\": \"{package_version}\""), 1)
-        .into_bytes()
+    let stamped = text.replacen(&product, &format!("\"version\": \"{package_version}\""), 1);
+    label_plugin_manifest_descriptions(stamped.as_bytes(), package_version)
+}
+
+/// The visible mark of a build that is not the stable release (OV170-239). A host's version
+/// field accepts only a version string, so a test build, a local developer build included,
+/// also says so in plain words where the host shows the plugin's description. The project
+/// calls every such build a test build; the stable release carries no mark.
+fn test_build_label(package_version: &str) -> Option<String> {
+    // A package version is the product version, or that version with `-test`, `-test.N` or
+    // `-dev`; a past stable release rendered for authentication keeps its plain bytes.
+    package_version
+        .contains('-')
+        .then(|| format!("[TEST BUILD {package_version}] "))
+}
+
+/// Start a shipped plugin manifest's `description`, and Codex's `shortDescription`, with the
+/// test build mark (OV170-239). The stable release keeps the source bytes.
+fn label_plugin_manifest_descriptions(manifest: &[u8], package_version: &str) -> Vec<u8> {
+    let Some(label) = test_build_label(package_version) else {
+        return manifest.to_vec();
+    };
+    let mut text = std::str::from_utf8(manifest)
+        .expect("shipped plugin manifest is UTF-8")
+        .to_owned();
+    for (key, required) in [
+        ("\"description\": \"", true),
+        ("\"shortDescription\": \"", false),
+    ] {
+        let count = text.matches(key).count();
+        assert!(
+            count == 1 || (count == 0 && !required),
+            "shipped plugin manifest names {key} at most once"
+        );
+        text = text.replacen(key, &format!("{key}{label}"), 1);
+    }
+    text.into_bytes()
 }
 
 fn published_claude_marketplace_digest(version: &str) -> &'static str {
@@ -5009,8 +5047,9 @@ fn published_claude_marketplace_digest(version: &str) -> &'static str {
 }
 
 fn render_claude_marketplace_for(version: &str) -> Vec<u8> {
+    let label = test_build_label(version).unwrap_or_default();
     format!(
-        "{{\n  \"name\": \"aigent-hive\",\n  \"owner\": {{\n    \"name\": \"Hojin (Tom) Jeong\"\n  }},\n  \"plugins\": [\n    {{\n      \"name\": \"aigent-hive\",\n      \"source\": \"./plugins/aigent-hive\",\n      \"description\": \"Initialize and maintain project-local Aigent Hive harnesses.\",\n      \"version\": \"{version}\"\n    }}\n  ]\n}}\n"
+        "{{\n  \"name\": \"aigent-hive\",\n  \"owner\": {{\n    \"name\": \"Hojin (Tom) Jeong\"\n  }},\n  \"plugins\": [\n    {{\n      \"name\": \"aigent-hive\",\n      \"source\": \"./plugins/aigent-hive\",\n      \"description\": \"{label}Initialize and maintain project-local Aigent Hive harnesses.\",\n      \"version\": \"{version}\"\n    }}\n  ]\n}}\n"
     )
     .into_bytes()
 }
@@ -17180,18 +17219,68 @@ mod tests {
         let stable = env!("CARGO_PKG_VERSION");
         let test = format!("{stable}-test.25");
         let dev = format!("{stable}-dev");
+        // A build that is not the stable release also says so in plain words where hosts show
+        // the description, since the version field takes only a version string.
+        let labelled = |source: &serde_json::Value, key: &str, version: &str| {
+            let plain = source[key].as_str().expect("source description");
+            if version == stable {
+                json!(plain)
+            } else {
+                json!(format!("[TEST BUILD {version}] {plain}"))
+            }
+        };
         for manifest in [CLAUDE_PLUGIN_MANIFEST, ANTIGRAVITY_PLUGIN_MANIFEST] {
-            let mut source: serde_json::Value =
+            let source: serde_json::Value =
                 serde_json::from_slice(manifest).expect("source manifest JSON");
             assert_eq!(source["version"], stable);
             for version in [test.as_str(), stable, dev.as_str()] {
                 let stamped: serde_json::Value =
                     serde_json::from_slice(&stamp_plugin_manifest_version(manifest, version))
                         .expect("stamped manifest JSON");
-                source["version"] = json!(version);
-                assert_eq!(stamped, source, "only the version changes");
+                let mut expected = source.clone();
+                expected["version"] = json!(version);
+                expected["description"] = labelled(&source, "description", version);
+                assert_eq!(
+                    stamped, expected,
+                    "only the version and the test mark change"
+                );
             }
         }
+        let codex: serde_json::Value =
+            serde_json::from_slice(CODEX_PLUGIN_MANIFEST).expect("Codex manifest JSON");
+        for version in [test.as_str(), stable, dev.as_str()] {
+            let written: serde_json::Value = serde_json::from_slice(
+                &label_plugin_manifest_descriptions(CODEX_PLUGIN_MANIFEST, version),
+            )
+            .expect("labelled Codex manifest JSON");
+            let mut expected = codex.clone();
+            expected["description"] = labelled(&codex, "description", version);
+            expected["interface"]["shortDescription"] =
+                labelled(&codex["interface"], "shortDescription", version);
+            assert_eq!(
+                written, expected,
+                "Codex keeps its version; only the test mark changes"
+            );
+        }
+        assert_eq!(
+            label_plugin_manifest_descriptions(CODEX_PLUGIN_MANIFEST, stable),
+            CODEX_PLUGIN_MANIFEST,
+            "the stable release keeps the source bytes"
+        );
+        let marketplace = |version: &str| -> serde_json::Value {
+            serde_json::from_slice(&render_claude_marketplace_for(version))
+                .expect("marketplace JSON")
+        };
+        assert_eq!(
+            marketplace(&test)["plugins"][0]["description"],
+            json!(format!(
+                "[TEST BUILD {test}] Initialize and maintain project-local Aigent Hive harnesses."
+            ))
+        );
+        assert_eq!(
+            marketplace(stable)["plugins"][0]["description"],
+            json!("Initialize and maintain project-local Aigent Hive harnesses.")
+        );
         assert_ne!(
             render_claude_marketplace_for(&test),
             render_claude_marketplace_for(stable)
