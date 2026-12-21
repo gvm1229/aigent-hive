@@ -74,7 +74,7 @@ fn executable(
     Ok(executable)
 }
 
-/// The Claude plugin names the package version that installed it (OV170-238): the product
+/// The Claude plugin names the package version that installed it (OV170-239): the product
 /// version itself, or that product's `-test.N` or `-dev` package.
 fn same_product_package(version: &str, product: &str) -> bool {
     version

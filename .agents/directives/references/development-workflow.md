@@ -53,6 +53,12 @@ most of the time to save electricity.
   text. The PR-body check (`branch-policy.py text --pr-body`) therefore exempts exactly one
   trailing host footer block and nothing else (maintainer, 2026-12-18). The watermark rule
   itself: [Git commits](git-commits.md).
+- An OS-specific test runs now only when it can be automated without a real machine of that OS
+  (mocked platform behavior, or a CI runner of that OS). Otherwise add it to
+  [deferred OS checks](../../../docs/plans/backlog/deferred-os-checks.md) with its item ID, and
+  run that OS's whole list at once when a machine with it is available; meanwhile finish
+  everything the current machine can do (maintainer, 2026-12-21). Reason: one batch per machine
+  wastes no PC time and no check gets lost.
 
 ## Sessions
 
