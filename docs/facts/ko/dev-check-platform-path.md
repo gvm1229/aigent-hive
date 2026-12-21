@@ -9,7 +9,7 @@ summary: "호스트 전용 pathlib 클래스 생성 없는 사전 푸시 도구 
 tags: [development, portability, verification]
 aliases: ["dev-check PATH 이식성"]
 sources:
-  - "repo:scripts/dev-check.py#sha256:7c539f40ad3b2720fbd18cdb247ee374155d51284af4bf65cc6df100456d0441"
+  - "repo:scripts/dev-check.py#sha256:e0e8a6a288e3e3dee61b59a736f8ebd4ccb7da5939804664a5a64bafcfdb3fe9"
 links: [release-verification]
 reviewed_revision: "git:c06e1d0e8077c4fb0a20bb209c2580570454f354"
 status: active
