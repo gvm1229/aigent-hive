@@ -70,14 +70,26 @@ python scripts/branch-policy.py create refactor/example
 python scripts/branch-policy.py rename refactor/example refactor/new-name
 python scripts/branch-policy.py install-hooks
 python scripts/branch-policy.py install-hooks --apply
+python scripts/branch-policy.py install-hooks --apply --set-identity
+python scripts/branch-policy.py hooks-status
 ```
 
 - `check`: 접두사와 Git 문법 검사. `create`: 명시 승인된 작업의 새 브랜치 생성
-- `install-hooks`: 미리 보기, `--apply`: 현재 저장소의 참조 변경·게시 전 훅 설치
+- `install-hooks`: 미리 보기(설치할 훅 `paths`, 바꿀 설정 `config`, `--set-identity`가 필요한 이름·주소 `needs_set_identity`),
+  `--apply`: 훅 4개(`reference-transaction`·`pre-push`·`pre-commit`·`commit-msg`) 설치와 저장소 설정 `user.useConfigOnly=true`
+- `--set-identity`: 요청할 때만 저장소 설정 `user.name`·`user.email`에 유지관리자 신원 기록
+- 훅 검사 범위:
+  - `pre-commit`: 브랜치 이름(분리된 HEAD면 생략), `git var`의 작성자·커밋한 사람 신원. 커밋 객체 생성 전 거부, 신원이 없으면 고치는 명령 안내
+  - `commit-msg`: `#` 주석 줄을 뺀 메시지의 AI 작성 표시·AI 공동 작성자 줄·세션 링크
+  - `reference-transaction`: 이름 확인 뒤 브랜치가 새로 가리킬 커밋 중 브랜치·태그·원격 추적 참조에 없는 커밋 검사.
+    `cherry-pick`·`rebase`·`merge`·`commit --amend`·`--no-verify`도 브랜치 이동 전 거부
+  - `pre-push`: 내보낼 범위(`<local> --not --remotes`, 원격 값이 로컬에 있으면 그 값도 제외)의 커밋 검사
+- `hooks-status`·`dev-check.py quick` 첫 단계: 훅 사본·훅 4개·`user.useConfigOnly` 확인. 환경 변수 `CI`가 있으면 생략
 - 기존 훅·사용자 `core.hooksPath` 발견 시 보존과 수동 통합 안내, 덮어쓰기 제외
 - 검사기는 Git 내부 훅 디렉터리에 사본 설치, 작업 브랜치 전환으로 원본이 사라져도 검사 유지
-- 다른 내용의 설치 사본은 자동 덮어쓰기 거부, 검토 후 갱신. 예전 Hive 경로 연결은 정확한 바이트가 일치할 때만 이관
-- 사본 갱신: `git diff --no-index .git/hooks/hive-branch-policy.py scripts/branch-policy.py`로 차이 검토,
+- 설치 사본이 이 검사기의 예전 판이고 기존 훅이 모두 이 검사기가 만든 연결 파일 그대로면 자동 갱신.
+  그 밖의 다른 내용 사본은 자동 덮어쓰기 거부, 검토 후 갱신. 예전 Hive 경로 연결과 `current`를 실행하던 예전 `pre-commit`은 이관
+- 사본 수동 갱신: `git diff --no-index .git/hooks/hive-branch-policy.py scripts/branch-policy.py`로 차이 검토,
   원본을 그 경로에 복사, `install-hooks` 미리 보기의 빈 `paths`로 일치 확인
 - 값이 그대로인 참조 재기록(`git pack-refs`, 자동 `git gc`)은 규칙 밖 기존 이름도 통과. 새로 만들기·옮기기는 거부
 - 로컬 참조 검사: 변경 확정 전 거부, 게시 검사: 로컬 이름과 다른 원격 목적지도 검사
