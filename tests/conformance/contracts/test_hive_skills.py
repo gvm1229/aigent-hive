@@ -52,6 +52,7 @@ EXPECTED_SKILLS = frozenset(
         "advisor",
         "team-execution",
         "orchestrator",
+        "orchestrator-cloud",
         "overclock",
     }
 )
@@ -283,6 +284,43 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
         for rule in ("hive session slot", "hive roster models", "terms-unverified", "No Hive envelope, receipt or exactly-once claim"):
             self.assertIn(rule, flat)
         self.assertLessEqual(len(source.splitlines()), 120)
+
+    def test_orchestrator_keeps_workers_local_and_cloud_work_needs_orchestrator_cloud(self) -> None:
+        """OV170-236: orchestrator never starts cloud sessions; orchestrator-cloud is explicit-only."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
+            orchestrator = " ".join((root / "orchestrator" / "SKILL.md").read_text(encoding="utf-8").split())
+            for rule in (
+                "as local sessions on this computer",
+                "`start_session` with a local target",
+                "never a cloud session, cloud scheduled task or cloud-agent issue",
+                "the user calls `orchestrator-cloud` for those",
+            ):
+                self.assertIn(rule, orchestrator)
+        body = (SKILL_ROOT / "orchestrator-cloud" / "SKILL.md").read_bytes()
+        for destination in (PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+            self.assertEqual((destination / "orchestrator-cloud" / "SKILL.md").read_bytes(), body)
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT):
+            self.assertEqual(
+                {path.relative_to(root / "orchestrator-cloud").as_posix() for path in (root / "orchestrator-cloud").rglob("*") if path.is_file()},
+                {"SKILL.md", "agents/openai.yaml"},
+            )
+        self.assertEqual([path.name for path in (CLAUDE_TEMPLATE_ROOT / "orchestrator-cloud").iterdir()], ["SKILL.md"])
+        metadata = (SKILL_ROOT / "orchestrator-cloud" / "agents" / "openai.yaml").read_bytes()
+        self.assertIn(b"allow_implicit_invocation: false", metadata)
+        for destination in (PLUGIN_ROOT, TEMPLATE_ROOT):
+            self.assertEqual((destination / "orchestrator-cloud" / "agents" / "openai.yaml").read_bytes(), metadata)
+        flat = " ".join(body.decode("utf-8").split())
+        for rule in (
+            "Use only when the user explicitly calls orchestrator-cloud or asks for cloud workers in the current message",
+            "never infer it from parallel work, speed, or a large backlog",
+            "follow every section there",
+            "`start_session` with `target: \"cloud\"`",
+            "Cloud and local workers share one slot record and one cap",
+            "Never fall back silently",
+            "Never run `hive overclock on`",
+        ):
+            self.assertIn(rule, flat)
+        self.assertLessEqual(len(body.splitlines()), 60)
 
     def test_overclock_copies_match_and_only_an_explicit_request_turns_it_on(self) -> None:
         """OV170-197 (OC-24): one overclock body in four places; agents never turn it on themselves."""
