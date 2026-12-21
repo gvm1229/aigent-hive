@@ -28,13 +28,16 @@
 | 작성 2 | OV170-231 가져오기 수명 갱신 | `crates/hive-wiki/src/bundle_store.rs`, 새 `bundle_lifetime_merge.rs`, 전송 안내 | cloud | 중형 |
 | 작성 3 | OV170-088 → 089 → 090·103 갱신 경로(순서대로, 한 자리) | `crates/hive-cli/src/update*`, `project_upgrade/` | cloud + CI | 대형 |
 | 작성 4(overclock일 때만) | 2.1의 (가) 소스 작업공간 자리 기록 허용 | 자리 기록·overclock 진입 검사 | cloud | 소형 |
+| 작성 0(먼저) | OV170-233 커밋 작성자를 커밋 전에 강제(훅·`user.useConfigOnly`) | `scripts/branch-policy.py`, `scripts/dev-check.py` | 이 Mac + CI | 소형 |
+| 작성 5 | OV170-232 사용량 감시기 macOS·Linux 지원(launchd·systemd 자동 시작, 프로세스 신원, 데스크톱 통로 확인) | 새 `crates/hive-cli/src/usage_monitor/os/` | cloud + macOS·Linux CI, 이 Mac 실제 확인 | 대형 |
 | 읽기 1 | #532 검토(구조 변경 금지 위반 여부, 프롬프트 바이트 보존) | 읽기만 | 지휘 세션 | 소형 |
 | 읽기 2 | 병합 끝난 옛 브랜치 목록 작성(삭제는 승인 뒤) | 읽기만 | 지휘 세션 | 소형 |
 
-overclock이 실제로 늘려 주는 것은 작성 4번째 자리 하나. 지금 바로 독립으로 돌릴 수 있는 코드 작업은 3개뿐이라 기본 상한 3으로도 거의 같은 속도. overclock은 작성 4를 함께 돌리거나 작성 1을 둘로 나눌 때만 이득.
+OV170-232 추가로 독립 작성 작업이 4개 이상. overclock이면 작성 1·2·3·5를 동시에, 기본 상한 3이면 작성 5를 작성 2 뒤로. 작성 4(소스 작업공간 자리 기록 허용)는 overclock 켜기의 전제
 
 ## 4. 순서
 
+0. 지휘 세션: OV170-233을 먼저 끝내 이 Mac의 잘못된 작성자 커밋 재발 차단
 1. 지휘 세션: #530 초안 해제·병합 → #535 생성 구획 다시 만들어 병합 → 사용량 보호 급한 수정 항목 등록
 2. 작성 1·2·3(overclock이면 4까지) 동시 시작. 병합은 한 줄로, 먼저 끝난 순서
 3. 작성 1 병합 뒤 번호 시험판 `0.17.0-test.25` 공개(OV170-230 수정 포함 확인)
