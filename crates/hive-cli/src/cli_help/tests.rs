@@ -184,7 +184,7 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     (&["role.rs"], &["role"], &[]),
     (&["roster.rs", "roster_models.rs", "roster_models"], &["roster"], &["--unknown"]),
     (&["design.rs"], &["design"], &[]),
-    (&["migration.rs"], &["migration"], &["--to"]),
+    (&["migration.rs", "agent_prompt.rs"], &["migration"], &["--to"]),
     // First-run migration reads commands, never parses options of its own (OV170-089).
     (&["upgrade.rs", "upgrade"], &[], &[]),
     (&["run.rs", "run"], &["run"], &[]),
