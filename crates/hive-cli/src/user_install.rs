@@ -4980,7 +4980,7 @@ fn render_codex_marketplace() -> Vec<u8> {
     .to_vec()
 }
 
-/// The Claude marketplace entry names the package version (OV170-239): a numbered public test
+/// The Claude marketplace entry names the package version (OV170-241): a numbered public test
 /// says `0.17.0-test.N`, the stable release `0.17.0`. Claude Code copies a plugin into a folder
 /// named after this version and skips `plugin update` when it is unchanged, so every 0.17.0
 /// test shared one stale copy while the version said only `0.17.0`.
@@ -4989,7 +4989,7 @@ fn render_claude_marketplace() -> Vec<u8> {
 }
 
 /// Put the package version into a shipped plugin manifest whose source names the product
-/// version (OV170-239), so a host tells a numbered test, the stable release and a local
+/// version (OV170-241), so a host tells a numbered test, the stable release and a local
 /// developer build apart, as npm does with `0.17.0-test.N` and `0.17.0`. The source files keep
 /// the product version for the release checks; only the `"version"` field changes.
 fn stamp_plugin_manifest_version(manifest: &[u8], package_version: &str) -> Vec<u8> {
@@ -5004,7 +5004,7 @@ fn stamp_plugin_manifest_version(manifest: &[u8], package_version: &str) -> Vec<
     label_plugin_manifest_descriptions(stamped.as_bytes(), package_version)
 }
 
-/// The visible mark of a build that is not the stable release (OV170-239). A host's version
+/// The visible mark of a build that is not the stable release (OV170-241). A host's version
 /// field accepts only a version string, so a test build, a local developer build included,
 /// also says so in plain words where the host shows the plugin's description. The project
 /// calls every such build a test build; the stable release carries no mark.
@@ -5017,7 +5017,7 @@ fn test_build_label(package_version: &str) -> Option<String> {
 }
 
 /// Start a shipped plugin manifest's `description`, and Codex's `shortDescription`, with the
-/// test build mark (OV170-239). The stable release keeps the source bytes.
+/// test build mark (OV170-241). The stable release keeps the source bytes.
 fn label_plugin_manifest_descriptions(manifest: &[u8], package_version: &str) -> Vec<u8> {
     let Some(label) = test_build_label(package_version) else {
         return manifest.to_vec();
@@ -8622,7 +8622,7 @@ fn expected_host_state_after(
             });
             Ok(HostStateSnapshot::Claude(state))
         }
-        // OV170-239: a refresh first removes the registered plugin; the `install` that follows
+        // OV170-241: a refresh first removes the registered plugin; the `install` that follows
         // copies the current package afresh (see `activation_commands`).
         (HostMutation::ClaudePluginRefreshed, HostStateSnapshot::Claude(state)) => {
             let mut state = state.clone();
@@ -8702,7 +8702,7 @@ fn activation_commands<'a>(
                     Some(HostMutation::ClaudeMarketplaceAdded),
                 ));
             }
-            // OV170-239: never `plugin update`. Claude Code skips it when the version string is
+            // OV170-241: never `plugin update`. Claude Code skips it when the version string is
             // unchanged, and it reuses any cache folder already named after the new version, so
             // a copy left by an earlier test (all named `0.17.0`) stayed stale even into the
             // stable `0.17.0`. `install` on a registered plugin does nothing; `uninstall` then
@@ -17214,7 +17214,7 @@ mod tests {
 
     #[test]
     fn plugin_manifests_carry_the_package_version_so_hosts_tell_channels_apart() {
-        // OV170-239: a numbered test, the stable release and a developer build each name
+        // OV170-241: a numbered test, the stable release and a developer build each name
         // their own version, as npm keeps `0.17.0-test.N` apart from `0.17.0`.
         let stable = env!("CARGO_PKG_VERSION");
         let test = format!("{stable}-test.25");
@@ -17293,7 +17293,7 @@ mod tests {
 
     #[test]
     fn claude_refresh_reinstalls_the_plugin_so_a_stale_copy_is_replaced() {
-        // OV170-239: Claude Code skips `plugin update` for an unchanged version and reuses a
+        // OV170-241: Claude Code skips `plugin update` for an unchanged version and reuses a
         // cache folder already named after the new one. A refresh therefore removes and
         // installs the plugin, never `plugin update`.
         let temporary = tempdir().expect("tempdir");
@@ -17333,7 +17333,7 @@ mod tests {
         );
     }
 
-    /// Claude Code 2.1.352 as observed for OV170-239: `plugin update` registers the version the
+    /// Claude Code 2.1.352 as observed for OV170-241: `plugin update` registers the version the
     /// Hive marketplace file names, and `plugin list --json` reports it.
     struct ClaudeVersionRunner {
         root: PathBuf,
@@ -17396,7 +17396,7 @@ mod tests {
 
     #[test]
     fn claude_rollback_realigns_the_plugin_to_the_restored_version() {
-        // OV170-239: compensation reinstalls from the newer files before they are restored, so
+        // OV170-241: compensation reinstalls from the newer files before they are restored, so
         // after the restore Hive registers the earlier version again.
         let temporary = tempdir().expect("tempdir");
         let marketplace = temporary

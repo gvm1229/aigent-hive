@@ -1464,7 +1464,7 @@ pub(super) fn reconcile_claude_state(
             let mut after = current.clone();
             // Compensation runs before the file restore, so `install` registers the version
             // the Hive marketplace on disk names now; `realign_claude_plugin_version` returns
-            // to the prior version after the restore (OV170-239).
+            // to the prior version after the restore (OV170-241).
             after.plugin = Some(ClaudePluginState {
                 version: claude_marketplace_file_version(arguments)?
                     .unwrap_or_else(|| plugin.version.clone()),
@@ -1518,7 +1518,7 @@ pub(super) fn reconcile_claude_state(
     }
 }
 
-/// The same Claude registration apart from its version (OV170-239). The version follows the
+/// The same Claude registration apart from its version (OV170-241). The version follows the
 /// Hive marketplace files, which the rollback restores only after host compensation.
 fn same_claude_registration(
     current: Option<&ClaudePluginState>,
@@ -1566,7 +1566,7 @@ pub(super) fn claude_marketplace_file_version(
 }
 
 /// After the rollback restored the Hive marketplace files, register the Claude plugin version
-/// the transaction started from again (OV170-239). Compensation reinstalled from the newer
+/// the transaction started from again (OV170-241). Compensation reinstalled from the newer
 /// files, and Claude Code reuses the cache folder still named after the earlier version, so
 /// `plugin update` brings back the exact earlier copy. Only Hive's own registration with the
 /// earlier enabled state and scope is touched; anything else stays as the user left it.

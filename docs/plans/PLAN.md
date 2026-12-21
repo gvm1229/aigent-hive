@@ -24,7 +24,7 @@
 - [전역 지식 오염 방지·고정 규칙 전달](active/0.17.0-rule-scope.md): 프로젝트 이름이 든 전역 사실 기록 차단·lint 경고, 고정 규칙을 요청마다 전역·현재 프로젝트 함께 전달, 사용자 지식 자료 정리
 - [백업 폴더 위치 지정](active/0.17.0-backup-location.md): 백업 폴더를 `~/hive-backups` 대신 사용자가 고른 위치(다른 드라이브 포함)로 지정, 사용자 설정에서 질문
 - [자율 루프 자동 재개와 이름 변경](active/0.17.0-loop-resume-rename.md): 사용량 하한 정지 뒤 초기화되면 공식 경로로 자동 재개·Discord 알림, 옛 루프 이름을 자율 루프로 바꾸고 옛 이름 호환(OV170-161에서 호환 제거)
-- [orchestrator](active/0.17.0-orchestrator-skill.md): 지휘 세션이 최대 3자리의 작업자를 나눠 맡기는 Skill과 자율 루프 연동, [소스 Skill과 지침](active/0.17.0-orchestrator-source.md), [서명된 모델 표](active/0.17.0-model-table.md), [사용량 보호 auto 방식](active/0.17.0-usage-auto.md). 설계 근거: [orchestrator Skill 설계](orchestrator-skill-design.md)
+- [orchestrator](active/0.17.0-orchestrator-skill.md): 지휘 세션이 작업자를 나눠 맡기는 Skill과 자율 루프 연동, [소스 Skill과 지침](active/0.17.0-orchestrator-source.md), [서명된 모델 표](active/0.17.0-model-table.md), [사용량 보호 auto 방식](active/0.17.0-usage-auto.md). 설계 근거: [orchestrator Skill 설계](orchestrator-skill-design.md)
 - 시작 승인: 유지관리자 2026-11-28 "yes, I approve of the version 0.17.0". 행동 기준은 `autonomous-workflow`. 정식·main 통합·게시·PC 설치는 0.17.0에 대한 별도 명시 승인 필요
 - [실행 장소 규칙](overhaul/venue.md): 실제 호스트·PC 설치·자격 증명 단계는 local
 
@@ -41,17 +41,17 @@
 | 단계 7 검토 수정 | 9 | 0 | 100.0% |
 | 세션 작업 폴더 | 5 | 1 | 83.3% |
 | 정식판 전 수정 | 23 | 3 | 88.5% |
-| 정식판 전 수정 2 | 2 | 9 | 18.2% |
+| 정식판 전 수정 2 | 2 | 10 | 16.7% |
 | 업데이트 경로 감사 결함 | 21 | 4 | 84.0% |
 | 갱신 실패 안내·계획 밖 작업 등록 | 11 | 1 | 91.7% |
 | 전역 지식 오염 방지·고정 규칙 전달 | 3 | 0 | 100.0% |
 | 백업 폴더 위치 지정 | 2 | 0 | 100.0% |
 | 자율 루프 자동 재개와 이름 변경 | 2 | 0 | 100.0% |
-| orchestrator 소스 Skill과 지침 | 4 | 2 | 66.7% |
+| orchestrator 소스 Skill과 지침 | 5 | 1 | 83.3% |
 | orchestrator 제품 Skill·자율 루프·출시 자격 | 17 | 3 | 85.0% |
 | 서명된 모델 표 | 3 | 1 | 75.0% |
-| 사용량 보호 auto 방식 | 13 | 5 | 72.2% |
-| **현재 범위 합계** | **168** | **38** | **81.6%** |
+| 사용량 보호 auto 방식 | 13 | 6 | 68.4% |
+| **현재 범위 합계** | **169** | **39** | **81.2%** |
 <!-- HIVE:PLAN-STATE:END -->
 
 ## Active fragments
@@ -66,8 +66,8 @@
 | [0.17.0-review-fixes.md](active/0.17.0-review-fixes.md) | `OV170-037–045` | 단계 7 검토 수정 |
 | [0.17.0-home-workspace.md](active/0.17.0-home-workspace.md) | `OV170-046–051` | 세션 작업 폴더 |
 | [0.17.0-prerelease-fixes.md](active/0.17.0-prerelease-fixes.md) | `OV170-078–102`, `OV170-195` | 정식판 전 수정 |
-| [0.17.0-prerelease-fixes-2.md](active/0.17.0-prerelease-fixes-2.md) | `OV170-202–204`, `OV170-229–236`, `OV170-238` | 정식판 전 수정 2 |
-| [0.17.0-update-path-audit.md](active/0.17.0-update-path-audit.md) | `OV170-205–228`, `OV170-239` | 업데이트 경로 감사 결함 |
+| [0.17.0-prerelease-fixes-2.md](active/0.17.0-prerelease-fixes-2.md) | `OV170-202–204`, `OV170-229–236`, `OV170-238–239` | 정식판 전 수정 2 |
+| [0.17.0-update-path-audit.md](active/0.17.0-update-path-audit.md) | `OV170-205–228`, `OV170-241` | 업데이트 경로 감사 결함 |
 | [0.17.0-update-help.md](active/0.17.0-update-help.md) | `OV170-103–105`, `OV170-110`, `OV170-113–117` | 갱신 실패 안내·계획 밖 작업 등록 |
 | [0.17.0-rule-scope.md](active/0.17.0-rule-scope.md) | `OV170-106–108` | 전역 지식 오염 방지·고정 규칙 전달 |
 | [0.17.0-backup-location.md](active/0.17.0-backup-location.md) | `OV170-109` | 백업 폴더 위치 지정 |
@@ -75,7 +75,7 @@
 | [0.17.0-orchestrator-source.md](active/0.17.0-orchestrator-source.md) | `OV170-150–152`, `OV170-182`, `OV170-233`, `OV170-237` | orchestrator 소스 Skill과 지침 |
 | [0.17.0-orchestrator-skill.md](active/0.17.0-orchestrator-skill.md) | `OV170-153`, `OV170-157–164`, `OV170-174`, `OV170-183–184`, `OV170-187–188`, `OV170-191–194`, `OV170-197` | orchestrator 제품 Skill·자율 루프·출시 자격 |
 | [0.17.0-model-table.md](active/0.17.0-model-table.md) | `OV170-154–156` | 서명된 모델 표 |
-| [0.17.0-usage-auto.md](active/0.17.0-usage-auto.md) | `OV170-165–173`, `OV170-175–181`, `OV170-185–186` | 사용량 보호 auto 방식 |
+| [0.17.0-usage-auto.md](active/0.17.0-usage-auto.md) | `OV170-165–173`, `OV170-175–181`, `OV170-185–186`, `OV170-240` | 사용량 보호 auto 방식 |
 
 ## 이전 근거
 
