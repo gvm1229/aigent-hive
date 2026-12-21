@@ -28,8 +28,6 @@ Claude marketplace registration rejects Windows verbatim paths even when validat
 
 Safe diagnostics retain bounded stderr, exit status, fixed classification and output sizes/digests without raw output. Ambiguous recovery preserves external state and its journal.
 
-A refresh runs `plugin uninstall` then `plugin install`, never `plugin update`: Claude Code skips an update whose version string is unchanged and reuses a cache folder already named after the new version. The plugin version is the build's package version (`0.17.0-test.N` for a numbered test, `0.17.0` for stable). A failed update's rollback registers the earlier version again after the file restore.
-
 The isolated native CLI test covers ordinary, space-containing and Korean paths, install, validation, reinstall, update and foreign data preservation. It does not prove interactive Skill discovery or model-driven questions.
 
 Public `0.11.1-test.6` passed Windows Claude `2.1.163` CLI qualification.
