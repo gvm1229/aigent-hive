@@ -714,3 +714,58 @@ fn a_refused_claim_after_the_end_names_the_limit_in_both_languages() {
         "{english}"
     );
 }
+
+/// OV170-235: overclock works in the Hive source repository and creates no `.hive/` folder.
+#[test]
+fn overclock_turns_on_and_off_in_the_hive_source_repository() {
+    disk(500);
+    let source = crate::session::slot::source_tests::source_repo();
+    let taken = source.takeover();
+    assert_eq!(code(&taken), "hive.slot-generation-taken", "{taken}");
+    let run = |words: &[&str], now: u64| -> Value {
+        let mut arguments: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
+        arguments.extend([
+            "--target".to_owned(),
+            source.main.to_str().unwrap().to_owned(),
+            "--user-root".to_owned(),
+            source.home.to_str().unwrap().to_owned(),
+        ]);
+        let (action, parsed) = parse(&arguments).unwrap();
+        serde_json::to_value(execute(action, &parsed, now).unwrap()).unwrap()
+    };
+    let on = run(&["on"], *START);
+    assert_eq!(code(&on), "hive.overclock-on", "{on}");
+    assert!(source.record().join(SWITCH_NAME).is_file(), "{on}");
+    let status = run(&["status"], *START + MINUTE);
+    assert_eq!(code(&status), "hive.overclock-on", "{status}");
+    let claimed = source.claim(&source.worktree, "s-1");
+    assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+    let off = run(&["off"], *START + 2 * MINUTE);
+    assert_eq!(code(&off), "hive.overclock-off", "{off}");
+    source.assert_no_consumer_folder();
+}
+
+/// OV170-235: a folder without `.hive/` names the reason and the next step, in both languages.
+#[test]
+fn overclock_names_why_a_folder_without_hive_has_no_record() {
+    disk(500);
+    let root = tempfile::tempdir().unwrap();
+    let base = hive_core::normalize_platform_root(root.path());
+    fs::create_dir_all(base.join(".git/refs/heads")).unwrap();
+    let arguments = vec![
+        "status".to_owned(),
+        "--target".to_owned(),
+        base.to_str().unwrap().to_owned(),
+    ];
+    let (action, parsed) = parse(&arguments).unwrap();
+    let answer = serde_json::to_value(execute(action, &parsed, *START).unwrap()).unwrap();
+    assert_eq!(code(&answer), "hive.overclock-record-unavailable", "{answer}");
+    assert!(answer["next_action"]
+        .as_str()
+        .unwrap()
+        .contains("hive setup --scope project"));
+    let korean = crate::human_output::render(&answer, InterfaceLanguage::Ko, "overclock");
+    assert!(korean.contains("자리 기록"), "{korean}");
+    assert!(korean.contains("다음 단계"), "{korean}");
+    assert!(!base.join(".hive").exists());
+}

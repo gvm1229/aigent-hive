@@ -43,6 +43,10 @@ pub(crate) mod context;
 #[path = "slot_dashboard.rs"]
 mod dashboard;
 
+/// OV170-235: the record's folder in the Hive source repository, which never gets `.hive/`.
+/// Git ignores `.agents/work/`; the `record` folder keeps the record apart from any notes an
+/// orchestrator kept by hand in `.agents/work/orchestrator/`.
+pub(super) const SOURCE_LEDGER_DIRECTORY: &str = ".agents/work/orchestrator/record";
 const LOCK_FILE: &str = ".slot-record.lock";
 pub(super) const GENERATIONS: &str = "generations";
 pub(super) const SLOTS: &str = "slots";
@@ -2188,3 +2192,7 @@ fn release_orphan(record: &Record<'_>, arguments: &Arguments) -> Result<SessionR
 #[cfg(test)]
 #[path = "slot_tests.rs"]
 pub(super) mod tests;
+
+#[cfg(test)]
+#[path = "slot_source_tests.rs"]
+pub(super) mod source_tests;
