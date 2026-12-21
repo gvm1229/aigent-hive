@@ -74,6 +74,14 @@ fn executable(
     Ok(executable)
 }
 
+/// The Claude plugin names the package version that installed it (OV170-238): the product
+/// version itself, or that product's `-test.N` or `-dev` package.
+fn same_product_package(version: &str, product: &str) -> bool {
+    version
+        .strip_prefix(product)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+}
+
 fn verify_native_owner(
     arguments: &UserArguments,
     manifest: &UserOwnershipManifest,
@@ -103,7 +111,7 @@ fn verify_native_owner(
                 && state.plugin.as_ref().is_none_or(|value| {
                     state.marketplace.is_some()
                         && value.scope == "user"
-                        && value.version == manifest.product_version
+                        && same_product_package(&value.version, &manifest.product_version)
                 })
         }
         HostStateSnapshot::Antigravity(state) => state
@@ -370,4 +378,19 @@ pub(super) fn apply_using(
         }
     }
     Ok(changed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_product_package;
+
+    #[test]
+    fn claude_owner_accepts_the_packages_of_the_installed_product_only() {
+        for version in ["0.17.0", "0.17.0-test.25", "0.17.0-dev"] {
+            assert!(same_product_package(version, "0.17.0"), "{version}");
+        }
+        for version in ["0.17.1", "0.17.01", "0.17.0.1", "0.16.0-test.25", ""] {
+            assert!(!same_product_package(version, "0.17.0"), "{version}");
+        }
+    }
 }
