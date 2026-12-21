@@ -244,3 +244,23 @@ fn hive_advanced_runs_the_moved_commands_and_lists_them() {
     assert_eq!(code, Some(2));
     assert_eq!(value["code"], "hive.invalid-input");
 }
+
+/// OV170-234 defect 2: `hive usage authorize` and `hive usage exception` reach their own
+/// commands instead of "usage requires the check or probe-native action".
+#[test]
+fn usage_authorize_and_exception_reach_their_commands() {
+    for (action, name) in [
+        ("authorize", "AuthorizeAutomaticWork"),
+        ("exception", "ShowUsageException"),
+    ] {
+        let (_, value) = json(&["usage", action, "--kind", "subagent"]);
+        assert_eq!(value["action"], name, "{action}: {value}");
+        assert!(
+            !value["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("check or probe-native"),
+            "{action}: {value}"
+        );
+    }
+}

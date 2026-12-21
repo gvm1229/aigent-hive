@@ -756,3 +756,24 @@ fn a_relay_admits_a_slot_in_the_hive_source_repository() {
         .join(".hive/runtime/usage-permits")
         .is_dir());
 }
+
+/// OV170-234 defect 1: the host hook reads only the user root's per-tool reading, so a relay
+/// must also land there; otherwise the desktop app is always "unknown" to the hook. Only the
+/// 5-hour and all-models weekly limits are kept, in remaining percent.
+#[test]
+fn ov170_234_a_relay_also_updates_the_reading_the_host_hook_reads() {
+    use crate::usage_guard_tools::reading::{self, Limit};
+    let workspace = workspace();
+    let arguments = arguments(&workspace, "desktop-hook", 4242);
+    let result = relay_at(&arguments, FIXTURE, FIXTURE_NOW);
+    assert_eq!(result.code, RECORDED, "{}", result.message);
+    let stored = reading::read(workspace.user.path(), "claude").expect("hook reading");
+    assert_eq!(stored.source, "agent-relayed:ccd.get_usage");
+    assert_eq!(stored.observed_at_unix_seconds, FIXTURE_NOW);
+    assert_eq!(
+        stored.limit(Limit::FiveHour).unwrap().remaining_percent,
+        70.0
+    );
+    assert_eq!(stored.limit(Limit::Weekly).unwrap().remaining_percent, 63.0);
+    assert!(stored.limit(Limit::Weekly).unwrap().resets_at_unix_seconds > FIXTURE_NOW);
+}

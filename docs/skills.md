@@ -26,7 +26,8 @@
 | `autonomous-workflow` | 중간 질문 없이 끝까지 진행, 진짜 질문은 마지막에 한 번 | 자리를 비운 동안 작업 끝내기 |
 | `team-execution` | Mailbox·장벽·경로 lease·취소를 적용한 제한된 팀 조율 | 분리된 구현·검증 lane 실행 |
 | `multi-goal` | 집계 규칙·중첩 예산·종료 검증을 적용한 목표 graph 실행 | AND 기준을 가진 복수 목표 실행 |
-| `orchestrator` | 독립 작업을 작업자 세션에 나눠 주고 작업자 상한(기본 3) 안에서 자리를 채우며 PR 검토·병합. 자리 기록은 `hive session slot`, 모델은 `hive roster models` | 준비된 계획 항목 여러 개를 병렬로 처리 |
+| `orchestrator` | 독립 작업을 이 컴퓨터의 로컬 작업자 세션에 나눠 주고 작업자 상한(기본 3) 안에서 자리를 채우며 PR 검토·병합. 클라우드 세션 시작 없음. 자리 기록은 `hive session slot`, 모델은 `hive roster models` | 준비된 계획 항목 여러 개를 병렬로 처리 |
+| `orchestrator-cloud` | 사용자가 부를 때만 독립 작업을 클라우드 세션·작업 이슈로 넘김. 자리 상한·사용량 보호·모델 표·병합 검토 규칙은 `orchestrator`와 동일 | "orchestrator-cloud로 클라우드에서 돌려 줘" 명시 요청 |
 | `overclock` | 사용자가 명시 요청할 때만 지휘 세션의 작업자 상한을 잠시 해제(`hive overclock`). 사용량 보호 멈춤·디스크 보호는 유지. [사용 안내](#overclock-잠깐-작업자-더-띄우기) | 급한 작업이 많을 때 overclock 명시 요청 |
 | `custom-subagent-create` | Codex·Claude custom subagent profile 추천·동의·생성 | 구현·검증 역할의 제한된 profile 생성 |
 | `knowledge-manage` | 기존 Hive 지식의 검사·색인 재생성·명시 정리, 검토된 지식의 전역 공유, 컴퓨터 간 이전 | Wiki link 검사, 배포 규칙 전역 공유, 새 컴퓨터로 지식 이전 |

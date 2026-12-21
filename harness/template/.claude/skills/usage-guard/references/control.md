@@ -90,9 +90,11 @@ hive usage authorize consume --permit <data.permit.permit_id> --kind <same> --ta
 another session, process, kind or work ID, a second start, or a changed policy. A typed
 request's `enforce` pass never covers work it hands on (`delegation`). A run woken by a schedule
 checks `scheduled` before it continues. `hive run resume` and `hive msg flow` run this check
-themselves (`msg` needs `--session-id` and `--process-id`). In `auto` the Claude hook stops only
-tool calls that start a subagent unless a `subagent` permit of the session or a reading under 120
-seconds allows it; hosts without that hook rely on this check alone.
+themselves (`msg` needs `--session-id` and `--process-id`). In `auto` the Claude hook judges only
+tool calls that start a subagent or session: it stops one only when a measured value is past the
+user's line before that limit resets; usage unknown lets it start with a one-line notice, and a
+session turned off with `hive usage session --action disable` always passes. Hosts without that
+hook rely on this check alone.
 `hive.usage-structurally-unavailable`: read *Structural exception*.
 
 ## Structural exception

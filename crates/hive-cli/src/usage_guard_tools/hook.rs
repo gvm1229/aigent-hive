@@ -8,27 +8,25 @@
 //!
 //! `auto` mode after the mode is chosen (OV170-172, decision 31): a direct tool call or prompt
 //! is never stopped by a floor; it passes with a notice. Only a tool call that starts a
-//! subagent or a new session (automatic work) is judged, with the automatic rules: a permit
-//! from `hive usage authorize --kind subagent` for this session, or a reading at most 120
-//! seconds old whose `auto` answer allows a slot. Anything else stops that call. Spending a
-//! permit is the one write the hook makes. `hard-cap` and a setup still waiting for the mode
-//! question keep the behavior above.
+//! subagent or a new session (automatic work) is judged (OV170-234, decision D2): a permit from
+//! `hive usage authorize --kind subagent` for this session lets it start, and otherwise it
+//! stops only when a measured value is past the user's line before that limit resets. Usage
+//! unknown lets it start with a one-line notice. Spending a permit is the one write the hook
+//! makes. `hard-cap` and a setup still waiting for the mode question keep the behavior above.
+//! A session whose guard `hive usage session --action disable` turned off always passes.
 use super::reading::{self, Limit, ToolReading};
 use super::{
     effective_limits, evaluate, floor_stop_enabled, korean, load_config, stop_enabled, tool_name,
     Verdict,
 };
 use crate::user_setup::{ModeSource, SelectedHost, UserSetupConfig};
-use hive_core::usage_guard::auto::{evaluate_auto, AutoWindow, GuardMode};
+use hive_core::usage_guard::auto::{evaluate_auto, AutoBlock, AutoWindow, GuardMode};
 use serde_json::{json, Value};
 use std::io::Read;
 use std::path::Path;
 use std::process::ExitCode;
 
 const MAX_INPUT_BYTES: u64 = 1024 * 1024;
-/// Automatic work reads a measurement at most this old, like the dispatch check (design
-/// "측정 나이"); the 15-minute reading age is for stopping direct work only.
-const AUTOMATIC_FRESH_SECONDS: u64 = 120;
 
 /// Claude Code tools that start a subagent or another session: automatic work (design
 /// "자동 실행 허가 검사", row "호스트가 만드는 하위 에이전트"). Antigravity names no such tool
@@ -202,19 +200,44 @@ fn auto_notice(tool: SelectedHost, crossings: &[super::Crossing], korean: bool) 
     }
 }
 
-fn subagent_stop(event: Event, cause: &str, korean: bool) -> Value {
-    event.stop(&if korean {
-        format!(
-            "Hive 사용량 보호가 하위 에이전트 시작을 멈춤({cause}). 하위 에이전트는 자동 작업이라 최근 120초 안의 측정이 필요함. 데스크톱 앱이면 get_usage 도구 답을 `hive usage relay`로 넘기고 `hive usage authorize --kind subagent`를 실행한 뒤 다시 시도. 직접 시킨 작업은 그대로 할 수 있음"
-        )
+/// The one-line notice when a subagent or session start passes without a usable measurement
+/// (OV170-234, decision D2: unknown never stops work).
+fn unknown_notice(event: Event, korean: bool) -> Value {
+    event.notice(if korean {
+        "Hive 사용량 보호: 사용량을 아직 재지 못해 하위 에이전트·세션 시작을 그대로 진행함(멈춤은 실제로 잰 값이 선을 넘었을 때만)"
     } else {
-        format!(
-            "Hive usage guard stopped a subagent start ({cause}). A subagent is automatic work and needs a measurement from the last 120 seconds. In the desktop app pass the get_usage answer to `hive usage relay`, run `hive usage authorize --kind subagent`, then retry. Work you asked for can continue directly"
-        )
+        "Hive usage guard: usage is not measured yet, so the subagent or session start goes ahead (it stops only on a measured value past your line)"
     })
 }
 
-/// The automatic judgment for a subagent start in `auto`.
+/// The stop answer for a measured value past the user's line before its reset: the number,
+/// the reset time and one command to go on.
+fn subagent_stop(event: Event, tool: SelectedHost, block: &AutoBlock, korean: bool) -> Value {
+    let name = tool_name(tool);
+    let tool = tool.as_str();
+    event.stop(&match (block, korean) {
+        (AutoBlock::WeeklyFloor { remaining_percent, floor_percent, .. }, true) => format!(
+            "Hive 사용량 보호가 하위 에이전트·세션 시작을 멈춤(hive.usage-auto-weekly-floor): {name} 주간 한도 남은 {remaining_percent:.0}%로 정한 선 {floor_percent}% 이하. 직접 시킨 작업은 그대로 할 수 있음. 선 변경: hive usage-guard set --tool {tool} --limit weekly --threshold <0..99>"
+        ),
+        (AutoBlock::WeeklyFloor { remaining_percent, floor_percent, .. }, false) => format!(
+            "Hive usage guard stopped a subagent or session start (hive.usage-auto-weekly-floor): {name} weekly limit has {remaining_percent:.0}% left, at or below your {floor_percent}% line. Work you ask for directly continues. Change the line: hive usage-guard set --tool {tool} --limit weekly --threshold <0..99>"
+        ),
+        (AutoBlock::Exhausted { window, resets_at_unix_seconds }, true) => format!(
+            "Hive 사용량 보호가 하위 에이전트·세션 시작을 멈춤(hive.usage-auto-exhausted): {name} {window} 한도 0% 남음, 초기화 {}. 직접 시킨 작업은 그대로 할 수 있음. 초기화 뒤 다시 시도",
+            crate::discord::utc_time(*resets_at_unix_seconds)
+        ),
+        (AutoBlock::Exhausted { window, resets_at_unix_seconds }, false) => format!(
+            "Hive usage guard stopped a subagent or session start (hive.usage-auto-exhausted): {name} {window} limit has 0% left and resets at {}. Work you ask for directly continues. Retry after the reset",
+            crate::discord::utc_time(*resets_at_unix_seconds)
+        ),
+    })
+}
+
+/// The automatic judgment for a subagent or session start in `auto` (OV170-234, decision D2).
+/// It stops only when a measured value is past the user's line and that limit has not reset
+/// yet; the reading's age does not matter, because use inside one window only grows. No
+/// reading, no limit with a future reset, or a value that cannot be judged passes with a
+/// one-line notice. Pacing alone (a low 5-hour limit that resets soon) never stops it.
 fn subagent(
     event: Event,
     config: &UserSetupConfig,
@@ -236,48 +259,50 @@ fn subagent(
             return event.pass();
         }
     }
-    let Some(stored) = stored.filter(|stored| stored.age(now) <= AUTOMATIC_FRESH_SECONDS) else {
-        return subagent_stop(event, "hive.usage-unknown-automatic", korean);
-    };
-    let windows = Limit::ALL
-        .into_iter()
-        .filter_map(|limit| {
-            stored.limit(limit).map(|value| AutoWindow {
-                name: match limit {
-                    Limit::FiveHour => "session",
-                    Limit::Weekly => "weekly",
-                }
-                .to_owned(),
-                quota_pool: None,
-                window_minutes: Some(match limit {
-                    Limit::FiveHour => 300,
-                    Limit::Weekly => 10_080,
-                }),
-                remaining_percent: value.remaining_percent,
-                resets_at_unix_seconds: value.resets_at_unix_seconds,
-            })
-        })
-        .collect::<Vec<_>>();
     let guard = &config.usage_guard;
-    let five_hour_limit = guard
+    let five_hour_guarded = guard
         .host_windows
         .iter()
-        .find_map(|(selected, windows)| (*selected == tool).then_some(windows.five_hour_limit));
-    let required: &[&str] = if five_hour_limit == Some(false) {
-        &["weekly"]
-    } else {
-        &["session", "weekly"]
-    };
+        .find_map(|(selected, windows)| (*selected == tool).then_some(windows.five_hour_limit))
+        != Some(false);
+    let windows = stored.map_or_else(Vec::new, |stored| {
+        Limit::ALL
+            .into_iter()
+            .filter(|limit| *limit != Limit::FiveHour || five_hour_guarded)
+            .filter_map(|limit| {
+                let value = stored.limit(limit)?;
+                (value.resets_at_unix_seconds > now).then(|| AutoWindow {
+                    name: match limit {
+                        Limit::FiveHour => "session",
+                        Limit::Weekly => "weekly",
+                    }
+                    .to_owned(),
+                    quota_pool: None,
+                    window_minutes: Some(match limit {
+                        Limit::FiveHour => 300,
+                        Limit::Weekly => 10_080,
+                    }),
+                    remaining_percent: value.remaining_percent,
+                    resets_at_unix_seconds: value.resets_at_unix_seconds,
+                })
+            })
+            .collect::<Vec<_>>()
+    });
+    if windows.is_empty() {
+        return unknown_notice(event, korean);
+    }
     match evaluate_auto(
         &windows,
-        required,
+        &[],
         now,
         &guard.auto_settings(tool.as_str()),
         guard.weekly_floor(tool.as_str(), None),
     ) {
-        Ok(decision) if decision.allowed_slots > 0 => event.pass(),
-        Ok(decision) => subagent_stop(event, decision.reason_code, korean),
-        Err(_) => subagent_stop(event, "hive.usage-unknown-automatic", korean),
+        Ok(decision) => match decision.block {
+            Some(block) => subagent_stop(event, tool, &block, korean),
+            None => event.pass(),
+        },
+        Err(_) => unknown_notice(event, korean),
     }
 }
 
@@ -289,6 +314,17 @@ pub(super) fn decide(event: Event, input: &Value, user_root: &Path, now: u64) ->
     let tool = event.tool();
     if !config.selected_hosts.contains(&tool) || !stop_enabled(&config.usage_guard) {
         return event.pass();
+    }
+    // `hive usage session --action disable` turns the guard off for that session (OV170-234).
+    if let (Some(session), Some(cwd)) = (input["session_id"].as_str(), input["cwd"].as_str()) {
+        if crate::usage_control::hook_session_disabled(
+            Path::new(cwd),
+            user_root,
+            tool.as_str(),
+            session,
+        ) {
+            return event.pass();
+        }
     }
     let limits = effective_limits(&config.usage_guard, tool);
     let stored = reading::read(user_root, tool.as_str());
