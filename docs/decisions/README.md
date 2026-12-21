@@ -28,6 +28,7 @@ Accepted product decision과 선택 근거의 정본.
 | 지휘 기능 경계(Hive 전달·호스트 도구 위임) | [ADR-0028](ADR-0028-orchestrator-boundary.md) |
 | 디스크 여유 공간 10% 기준(새 자동 작업) | [ADR-0029](ADR-0029-disk-floor.md) |
 | overclock 방식(숫자 상한만 잠시 해제) | [ADR-0030](ADR-0030-overclock-mode.md) |
+| 백업 복원·읽을 수 있는 옛 자료 이전은 AI 에이전트에 맡김 | [ADR-0031](ADR-0031-agent-led-restore-and-migration.md) |
 | Hive-native 반복 실행 | [ADR-0019](ADR-0019-hive-native-iterative-execution.md) |
 | `0.10.0` 제품 범위 | [ADR-0020](ADR-0020-0.10.0-product-scope.md) |
 | `0.10.1` 갱신·사용량 정책 전이 | [ADR-0021](ADR-0021-0.10.1-upgrade-usage-fix.md) |
