@@ -768,6 +768,8 @@ fn label(key: &str, language: InterfaceLanguage) -> Option<String> {
         ),
         "used_percent" => ("사용한 양(%)", "Used (%)"),
         "backup" | "recovery_backup" | "preinstall_backup" => ("백업 위치", "Backup location"),
+        "restore_warning" => ("주의", "Caution"),
+        "agent_prompt" => ("AI 에이전트 프롬프트", "AI agent prompt"),
         "current_version" => ("현재 버전", "Current version"),
         "latest_version" => ("최신 버전", "Latest version"),
         "update_available" => ("업데이트 가능", "Update available"),
@@ -935,6 +937,7 @@ fn field_value(key: &str, value: &Value, language: InterfaceLanguage) -> String 
             | "locator"
             | "description"
             | "prompt"
+            | "agent_prompt"
             | "label"
     ) {
         if let Some(text) = value.as_str() {

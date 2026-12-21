@@ -663,16 +663,53 @@ struct Change {
     current: Option<Vec<u8>>,
 }
 
-/// The verified files of one backup that differ from what is on disk now.
-fn planned_changes(root: &Dir, id: &str, only: Option<&str>) -> Result<Vec<Change>, InstallError> {
+/// ADR-0031: a CLI restore overwrites files, so later changes in them can be lost. It is never
+/// called irreversible: the files it replaces are always backed up first.
+const RESTORE_WARNING_EN: &str = "Restoring overwrites the listed files, so changes made after \
+     the backup may be lost. Hive backs up the current files first. To keep your later changes, \
+     give an AI agent the prompt shown with this result instead.";
+const RESTORE_WARNING_KO: &str = "복원하면 목록의 파일을 덮어써 백업 뒤에 바꾼 내용이 사라질 수 \
+     있습니다. 덮어쓰기 전에 지금 파일을 먼저 백업합니다. 나중에 바꾼 내용을 지키려면 이 결과의 AI \
+     에이전트 프롬프트를 AI 에이전트에 넣어 합치세요.";
+
+/// The overwrite warning and the AI agent prompt every restore result carries (ADR-0031).
+fn restore_guidance(
+    user_root: &Path,
+    backup: &str,
+    current_copy: Option<&str>,
+    items: &[String],
+) -> serde_json::Value {
+    let prompt = super::agent_prompt::render(
+        &super::agent_prompt::root_label(user_root),
+        &super::agent_prompt::RestorePrompt {
+            situation: "I want files back from a Hive backup without losing the changes I made \
+                        after it.",
+            backup,
+            current_copy,
+            items,
+        },
+    );
+    json!({
+        "restore_warning": {"ko": RESTORE_WARNING_KO, "en": RESTORE_WARNING_EN},
+        "agent_prompt": prompt,
+    })
+}
+
+/// The verified files of one backup that differ from what is on disk now, and where the
+/// backup is.
+fn planned_changes(
+    root: &Dir,
+    id: &str,
+    only: Option<&str>,
+) -> Result<(String, Vec<Change>), InstallError> {
     let mut found = None;
-    for (_, folder) in readable_folders(root)? {
+    for (location, folder) in readable_folders(root)? {
         if let Some(manifest) = read_manifest(&folder, id)? {
-            found = Some((folder, manifest));
+            found = Some((location.entry_text(id), folder, manifest));
             break;
         }
     }
-    let (folder, manifest) = found.ok_or_else(|| {
+    let (backup, folder, manifest) = found.ok_or_else(|| {
         InstallError::Input(format!("no complete recovery backup has this id: {id}"))
     })?;
     if let Some(only) = only {
@@ -712,7 +749,7 @@ fn planned_changes(root: &Dir, id: &str, only: Option<&str>) -> Result<Vec<Chang
             });
         }
     }
-    Ok(changes)
+    Ok((backup, changes))
 }
 
 fn restore(
@@ -728,7 +765,11 @@ fn restore(
     let _lease = confirm
         .map(|_| lock_user_setup(&root).map_err(InstallError::Conflict))
         .transpose()?;
-    let changes = planned_changes(&root, id, only)?;
+    let (backup, changes) = planned_changes(&root, id, only)?;
+    let items: Vec<String> = changes
+        .iter()
+        .map(|change| portable(&change.path))
+        .collect();
     let preview: Vec<_> = changes
         .iter()
         .map(|change| {
@@ -745,7 +786,7 @@ fn restore(
         let mut result = success(
             "RestoreHiveBackup",
             "hive.backup-restore-previewed",
-            "restore preview only; nothing was changed",
+            &format!("restore preview only; nothing was changed. {RESTORE_WARNING_EN}"),
         );
         if !changes.is_empty() {
             let selection = only.map_or_else(String::new, |only| format!(" --path \"{only}\""));
@@ -754,7 +795,10 @@ fn restore(
                 user_root.display()
             ));
         }
-        result.data = Some(json!({"items": preview, "approval_digest": approval}));
+        let mut data = restore_guidance(user_root, &backup, None, &items);
+        data["items"] = json!(preview);
+        data["approval_digest"] = json!(approval);
+        result.data = Some(data);
         return Ok(result);
     };
     if confirm != approval {
@@ -772,7 +816,7 @@ fn restore(
     let mut result = success(
         "RestoreHiveBackup",
         "hive.backup-restored",
-        "selected backup files were restored; no file was deleted",
+        &format!("selected backup files were restored; no file was deleted. {RESTORE_WARNING_EN}"),
     );
     for change in changes {
         let existing = change
@@ -805,7 +849,10 @@ fn restore(
         })?;
         result.changed_paths.push(portable(&change.path));
     }
-    result.data = Some(json!({"backup": saved.as_deref().map(portable)}));
+    let saved_text = saved.as_deref().map(portable);
+    let mut data = restore_guidance(user_root, &backup, saved_text.as_deref(), &items);
+    data["backup"] = json!(saved_text);
+    result.data = Some(data);
     Ok(result)
 }
 
@@ -936,6 +983,47 @@ mod tests {
             fs::read(user.join(replaced).join("files").join(PROJECTS)).unwrap(),
             b"projects: []\n"
         );
+    }
+
+    /// ADR-0031: a CLI restore warns that overwriting can lose later changes, points to the AI
+    /// agent prompt, never calls itself irreversible, and still saves what it replaces first.
+    #[test]
+    fn issue_407_defect_5_restore_warns_of_overwrites_and_offers_the_agent_prompt() {
+        let (_temporary, user, root) = seeded();
+        let id = id_of(&create(&root, "install", Vec::new()).unwrap().unwrap());
+        fs::write(user.join(PROJECTS), b"a later edit\n").unwrap();
+        let preview = restore(&user, &id, None, None).unwrap();
+        let approval = preview.data.as_ref().unwrap()["approval_digest"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let restored = restore(&user, &id, None, Some(&approval)).unwrap();
+        for result in [&preview, &restored] {
+            let data = result.data.as_ref().unwrap();
+            let prompt = data["agent_prompt"].as_str().unwrap();
+            assert!(prompt.contains(&format!("hive-backups/{id}")), "{prompt}");
+            assert!(prompt.contains(PROJECTS), "{prompt}");
+            assert!(result.message.contains("may be lost"), "{}", result.message);
+            assert!(result.message.contains("AI agent"), "{}", result.message);
+            assert!(data["restore_warning"]["ko"]
+                .as_str()
+                .unwrap()
+                .contains("사라질 수"));
+            let text = serde_json::to_string(result).unwrap().to_lowercase();
+            for forbidden in ["irreversible", "cannot be undone", "되돌릴 수 없"] {
+                assert!(!text.contains(forbidden), "{forbidden}: {text}");
+            }
+        }
+        let saved = restored.data.as_ref().unwrap()["backup"].as_str().unwrap();
+        assert_eq!(
+            fs::read(user.join(saved).join("files").join(PROJECTS)).unwrap(),
+            b"a later edit\n",
+            "the overwritten file was saved before the restore"
+        );
+        assert!(restored.data.as_ref().unwrap()["agent_prompt"]
+            .as_str()
+            .unwrap()
+            .contains(saved));
     }
 
     #[test]

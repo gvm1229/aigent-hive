@@ -43,6 +43,8 @@ hive project list [--output json]
 - 폴더를 추가로 기록한 등록부(`extra_locators`)는 이전 0.17 시험판이 읽지 않고 명확한 오류로 거부. 조용한 손실 없음
 - 새 폴더를 기록하기 전마다 등록부를 `~/hive-backups/<날짜>-catalog-move-…`에 자동 백업
 - 이전 시험판으로 되돌릴 때: `hive storage backup list`로 그 백업 확인 뒤 `hive storage backup restore --id <백업>`으로 등록부 복원. 복원하지 않으면 이전 시험판의 지식 명령이 등록부 오류로 멈춤
+- 권장 복원 경로: 복원 미리 보기 결과의 AI 에이전트 프롬프트(`data.agent_prompt`)로 AI 에이전트가 백업과 지금 등록부를 비교해 필요한 변경만 반영
+- CLI 복원은 덮어쓰기라 백업 뒤 바꾼 내용의 손실 가능성. 복원 전 지금 파일 자동 백업
 
 ## 자리 옮기기(rehome)
 

@@ -1,3 +1,4 @@
+mod agent_prompt;
 pub(crate) mod backup;
 pub(crate) mod deactivation;
 mod host_state;
@@ -6925,27 +6926,45 @@ fn recover(
         Err(error) => return Err(error),
     };
     restore_missing_codex_marketplace_manifest(arguments, &backup)?;
-    if backup.pending_host_transition.is_some() {
-        let executable = executable.as_ref().ok_or_else(|| {
-            InstallError::Internal("qualified recovery host executable is missing".to_owned())
-        })?;
-        resolve_pending_host_transition(
+    let compensated = (|| {
+        if backup.pending_host_transition.is_some() {
+            let executable = executable.as_ref().ok_or_else(|| {
+                InstallError::Internal("qualified recovery host executable is missing".to_owned())
+            })?;
+            resolve_pending_host_transition(
+                arguments,
+                &backup_relative,
+                &mut backup,
+                executable,
+                runner,
+                true,
+            )?;
+        }
+        compensate_host_mutations(
             arguments,
             &backup_relative,
             &mut backup,
-            executable,
+            executable.as_ref(),
             runner,
             true,
-        )?;
+        )
+    })();
+    match compensated {
+        Ok(()) => {}
+        // U6 (#407 defect 5, ADR-0031): the host changed after this transaction, so the strict
+        // compensation cannot run and keeping the record would stop every later update here.
+        Err(InstallError::Conflict(reason)) => {
+            return Err(archive_conflicted_transaction(
+                arguments,
+                &journal_relative,
+                &backup_relative,
+                &backup,
+                journal.is_some(),
+                &reason,
+            ));
+        }
+        Err(error) => return Err(error),
     }
-    compensate_host_mutations(
-        arguments,
-        &backup_relative,
-        &mut backup,
-        executable.as_ref(),
-        runner,
-        true,
-    )?;
     let changed = restore_backup_files(arguments, &backup_relative, &backup)?;
     restore_root_index_after_rollback(arguments, &backup_relative, &backup)?;
     let recovered_backup_bytes = read_optional_regular(
@@ -7060,6 +7079,135 @@ fn archive_unrecoverable_journal(
         )),
         data: Some(json!({"host": host, "set_aside": moved})),
     })
+}
+
+/// The file next to an archived transaction backup that holds the AI agent prompt.
+const AGENT_PROMPT_FILE: &str = "AGENT-PROMPT.txt";
+
+/// U6 (#407 defect 5, ADR-0031): the host state changed after the transaction, so its strict
+/// compensation failed. Hive never merges the backup with what changed since: the backup
+/// folder moves, unchanged, to `archived/` beside the other backups of this host (backups are
+/// kept, never pruned), gets the AI agent prompt for that merge, and the journal is set aside
+/// in `.hive/quarantine/`. Nothing of the backup is applied again. Only this host fails, and
+/// the next update reconciles it as usual, taking its own backup first.
+///
+/// An explicit recovery of a finished install (`interrupted` false) only wrote its own journal
+/// a moment ago: that journal is removed again and the backup, still the install's last one,
+/// stays where it is with the prompt beside it.
+fn archive_conflicted_transaction(
+    arguments: &UserArguments,
+    journal_relative: &Path,
+    backup_relative: &Path,
+    backup: &UserBackupManifest,
+    interrupted: bool,
+    reason: &str,
+) -> InstallError {
+    match archive_conflicted_transaction_inner(
+        arguments,
+        journal_relative,
+        backup_relative,
+        backup,
+        interrupted,
+        reason,
+    ) {
+        Ok(message) => InstallError::Conflict(message),
+        Err(error) => InstallError::Conflict(format!(
+            "{reason}; setting the transaction record aside also failed: {}",
+            error.message()
+        )),
+    }
+}
+
+fn archive_conflicted_transaction_inner(
+    arguments: &UserArguments,
+    journal_relative: &Path,
+    backup_relative: &Path,
+    backup: &UserBackupManifest,
+    interrupted: bool,
+    reason: &str,
+) -> Result<String, InstallError> {
+    let host = arguments.host.as_str();
+    let host_backups = Path::new(".hive/backups/user-install").join(host);
+    let name = backup_relative
+        .strip_prefix(&host_backups)
+        .ok()
+        .filter(|name| name.components().count() == 1)
+        .ok_or_else(|| {
+            InstallError::Conflict("transaction backup is outside this host's backups".into())
+        })?;
+    let archived = if interrupted {
+        let archived = host_backups.join("archived").join(name);
+        let (source_parent, source_name) =
+            capability_parent(&arguments.root_cap, backup_relative, false)?
+                .ok_or_else(|| InstallError::Conflict("transaction backup disappeared".into()))?;
+        let (target_parent, target_name) = capability_parent(&arguments.root_cap, &archived, true)?
+            .ok_or_else(|| InstallError::Internal("archive folder parent is missing".into()))?;
+        source_parent
+            .rename(&source_name, &target_parent, &target_name)
+            .map_err(|error| io_internal("archive transaction backup", backup_relative, error))?;
+        archived
+    } else {
+        backup_relative.to_path_buf()
+    };
+    let mut items: Vec<String> = backup
+        .entries
+        .iter()
+        .map(|entry| entry.path.clone())
+        .collect();
+    items.extend(
+        backup
+            .host_mutations
+            .iter()
+            .map(|mutation| format!("{host} setting changed by Hive: {mutation:?}")),
+    );
+    if let Some(pending) = &backup.pending_host_transition {
+        items.push(format!(
+            "{host} setting whose change was not confirmed: {:?}",
+            pending.mutation
+        ));
+    }
+    let archived_text = portable(&archived);
+    let change = if interrupted {
+        format!("undo an unfinished {host} update")
+    } else {
+        format!("return {host} to this backup")
+    };
+    let situation = format!(
+        "Hive could not {change} because {host} changed after it ({reason}). Hive kept the \
+         backup and changed nothing else."
+    );
+    let prompt = agent_prompt::render(
+        &agent_prompt::root_label(&arguments.user_root),
+        &agent_prompt::RestorePrompt {
+            situation: &situation,
+            backup: &archived_text,
+            current_copy: None,
+            items: &items,
+        },
+    );
+    let prompt_relative = archived.join(AGENT_PROMPT_FILE);
+    write_atomic(
+        &arguments.root_cap,
+        &prompt_relative,
+        prompt.as_bytes(),
+        false,
+        None,
+        None,
+    )?;
+    if !interrupted {
+        remove_transaction_journal(arguments, journal_relative)?;
+    } else if backup::quarantine(&arguments.root_cap, journal_relative, "backup", reason)
+        .map_err(InstallError::Conflict)?
+        .is_some()
+    {
+        remove_owned_empty_dir(&arguments.root_cap, Path::new(".hive/install-transactions"))?;
+    }
+    Ok(format!(
+        "{host} changed after Hive's backup, so Hive did not undo it; give an AI \
+         agent the prompt in {} to merge the kept backup with the current files. The backup was \
+         kept in {archived_text} and the next update continues ({reason})",
+        portable(&prompt_relative)
+    ))
 }
 
 /// OV170-085 B5: the host program is gone or outside the supported version range, so its
@@ -16634,7 +16782,8 @@ mod tests {
                     || call.starts_with("plugin remove ")
                     || call.starts_with("plugin uninstall ")
             }));
-            assert!(journal.is_file());
+            // ADR-0031: the record is set aside instead of blocking later updates.
+            assert!(!journal.exists());
         }
     }
 
@@ -16668,9 +16817,15 @@ mod tests {
             assert!(!calls[before_recovery..]
                 .iter()
                 .any(|call| call.contains("marketplace remove")));
+            // ADR-0031: an explicit recovery of a finished install keeps the backup in place.
             let backup: UserBackupManifest = serde_json::from_slice(
-                &fs::read(temporary.path().join(backup_relative).join("manifest.json"))
-                    .expect("backup manifest"),
+                &fs::read(
+                    temporary
+                        .path()
+                        .join(&backup_relative)
+                        .join("manifest.json"),
+                )
+                .expect("backup manifest"),
             )
             .expect("backup JSON");
             assert!(backup.pending_host_transition.is_none());
@@ -16918,6 +17073,7 @@ mod tests {
                 .expect("command crash");
             assert!(matches!(error, InstallError::Internal(_)));
             runner.seed_marketplace_only();
+            let (archived, _) = archived_transaction(temporary.path(), host);
             let before_recovery = runner.calls.lock().expect("calls").len();
             let recovery = recover(&arguments, &runner)
                 .err()
@@ -16928,11 +17084,9 @@ mod tests {
             assert!(!calls[before_recovery..]
                 .iter()
                 .any(|call| call.contains("marketplace remove")));
-            assert!(temporary
-                .path()
-                .join(format!(".hive/install-transactions/{}.json", host.as_str()))
-                .is_file());
-            let backup = transaction_backup(temporary.path(), host);
+            // ADR-0031: the unresolved record is set aside with its evidence, not kept open.
+            assert_archived_with_prompt(temporary.path(), host, &archived, recovery.message());
+            let backup = archived_backup(temporary.path(), &archived);
             assert!(backup.host_owned_state.is_none());
             assert!(backup.pending_host_transition.is_some());
         }
@@ -16953,6 +17107,7 @@ mod tests {
                 .expect("ambiguous inverse");
             assert!(matches!(error, InstallError::Internal(_)));
             assert_eq!(runner.external_state(), (true, false));
+            let (archived, _) = archived_transaction(temporary.path(), host);
             let before_retry = runner.calls.lock().expect("calls").len();
             let retry = recover(&arguments, &runner)
                 .err()
@@ -16962,11 +17117,9 @@ mod tests {
             assert!(!calls[before_retry..]
                 .iter()
                 .any(|call| call.contains("marketplace remove")));
-            assert!(temporary
-                .path()
-                .join(format!(".hive/install-transactions/{}.json", host.as_str()))
-                .is_file());
-            let backup = transaction_backup(temporary.path(), host);
+            // ADR-0031: the manual case is handed to an AI agent; the record is set aside.
+            assert_archived_with_prompt(temporary.path(), host, &archived, retry.message());
+            let backup = archived_backup(temporary.path(), &archived);
             assert!(backup.pending_host_transition.is_some());
             match backup
                 .host_owned_state
@@ -17021,9 +17174,15 @@ mod tests {
         assert_eq!(runner.external_state(), (false, false));
         assert!(temporary
             .path()
-            .join(backup)
+            .join(&backup)
             .join("manifest.json")
             .is_file());
+        // ADR-0031: the backup stays the install's last one, with the agent prompt beside it,
+        // and the recovery journal written for this attempt does not stay open.
+        let prompt = Path::new(&backup).join(AGENT_PROMPT_FILE);
+        assert!(temporary.path().join(&prompt).is_file());
+        assert!(error.message().contains(&portable(&prompt)));
+        assert!(!has_open_transaction(&arguments).expect("transaction state"));
     }
 
     #[test]
@@ -17571,6 +17730,124 @@ mod tests {
             updated.err().map(|error| error.message().to_owned())
         );
         assert!(!journal.exists(), "leftover journal must be archived");
+    }
+
+    /// The archived copy of the open transaction's backup, its prompt file, and the journal.
+    fn archived_transaction(root: &Path, host: UserHost) -> (PathBuf, String) {
+        let journal: UserTransactionJournal = serde_json::from_slice(
+            &fs::read(root.join(transaction_journal_relative(host))).expect("transaction journal"),
+        )
+        .expect("journal JSON");
+        let name = Path::new(&journal.backup)
+            .file_name()
+            .expect("backup name")
+            .to_owned();
+        let archived = Path::new(".hive/backups/user-install")
+            .join(host.as_str())
+            .join("archived")
+            .join(name);
+        (archived, journal.backup)
+    }
+
+    fn archived_backup(root: &Path, archived: &Path) -> UserBackupManifest {
+        serde_json::from_slice(
+            &fs::read(root.join(archived).join("manifest.json")).expect("archived manifest"),
+        )
+        .expect("archived backup JSON")
+    }
+
+    fn assert_archived_with_prompt(root: &Path, host: UserHost, archived: &Path, message: &str) {
+        assert!(
+            !root.join(transaction_journal_relative(host)).exists(),
+            "the journal must not stay open: {message}"
+        );
+        assert!(root.join(archived).join("manifest.json").is_file());
+        let prompt = fs::read_to_string(root.join(archived).join(AGENT_PROMPT_FILE))
+            .expect("agent prompt file");
+        assert!(prompt.contains(&portable(archived)), "{prompt}");
+        assert!(prompt.contains("interface_language"), "{prompt}");
+        assert!(prompt.contains("keep every change I made"), "{prompt}");
+        assert!(
+            message.contains(&portable(&archived.join(AGENT_PROMPT_FILE))),
+            "{message}"
+        );
+        assert!(message.starts_with(host.as_str()), "{message}");
+        let quarantine = root.join(".hive/quarantine");
+        let mut found = false;
+        for date in fs::read_dir(&quarantine).expect("quarantine folder") {
+            let journal = date
+                .expect("quarantine entry")
+                .path()
+                .join(format!("install-transactions/{}.json", host.as_str()));
+            found |= journal.is_file();
+        }
+        assert!(found, "the journal is set aside, not deleted");
+    }
+
+    /// U6 (ADR-0031): the transaction has a usable backup, but the host changed after it, so
+    /// strict compensation fails. The journal and backup are set aside, nothing is applied
+    /// again, only this host fails with the AI agent prompt, and the next update runs.
+    #[test]
+    fn issue_407_defect_5_compensation_conflict_with_backup_is_archived_with_agent_prompt() {
+        for host in [UserHost::Codex, UserHost::Claude] {
+            let temporary = tempdir().expect("tempdir");
+            let runner =
+                StatefulHostRunner::new(temporary.path(), HostSabotage::DriftBeforeSecondMutation);
+            let arguments = args(temporary.path(), host, UserMode::Apply);
+            assert!(execute(UserOperation::Install, &arguments, &runner).is_err());
+            let (archived, original) = archived_transaction(temporary.path(), host);
+            let before_recovery = runner.calls.lock().expect("calls").len();
+            let recovery = args(temporary.path(), host, UserMode::Recover);
+            let error = execute(UserOperation::Install, &recovery, &runner)
+                .err()
+                .expect("this host reports the conflict");
+            assert!(matches!(error, InstallError::Conflict(_)));
+            assert_archived_with_prompt(temporary.path(), host, &archived, error.message());
+            assert!(!temporary.path().join(original).exists());
+            assert_eq!(runner.external_state(), (true, true));
+            let calls = runner.calls.lock().expect("calls");
+            assert!(!calls[before_recovery..].iter().any(|call| {
+                call.contains(" remove ")
+                    || call.starts_with("plugin remove ")
+                    || call.starts_with("plugin uninstall ")
+            }));
+            drop(calls);
+            assert!(
+                !has_open_transaction(&arguments).expect("transaction state"),
+                "the next update is not stopped by the old record"
+            );
+            let next = execute(UserOperation::Update, &arguments, &runner);
+            assert!(
+                next.is_ok(),
+                "the next update runs: {:?}",
+                next.err().map(|error| error.message().to_owned())
+            );
+        }
+    }
+
+    /// U6 (ADR-0031): an unresolved `pending_host_transition` cannot be attributed, so it is
+    /// set aside the same way instead of stopping every later update of the host.
+    #[test]
+    fn issue_407_defect_5_unresolved_pending_host_transition_is_no_dead_end() {
+        for host in [UserHost::Codex, UserHost::Claude] {
+            let temporary = tempdir().expect("tempdir");
+            let runner =
+                StatefulHostRunner::new(temporary.path(), HostSabotage::ForeignAfterFailedForward);
+            let arguments = args(temporary.path(), host, UserMode::Apply);
+            assert!(execute(UserOperation::Install, &arguments, &runner).is_err());
+            assert!(transaction_backup(temporary.path(), host)
+                .pending_host_transition
+                .is_some());
+            let (archived, _) = archived_transaction(temporary.path(), host);
+            let recovery = args(temporary.path(), host, UserMode::Recover);
+            let error = execute(UserOperation::Install, &recovery, &runner)
+                .err()
+                .expect("this host reports the unattributed transition");
+            assert!(matches!(error, InstallError::Conflict(_)));
+            assert_archived_with_prompt(temporary.path(), host, &archived, error.message());
+            assert_eq!(runner.external_state(), (true, false));
+            assert!(!has_open_transaction(&arguments).expect("transaction state"));
+        }
     }
     // #407 결함 5 재현 끝
     // #407 결함 1 재현 시작
