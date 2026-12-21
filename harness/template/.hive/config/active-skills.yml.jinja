@@ -216,7 +216,20 @@ skills:
 {% if 'orchestrator' in selected_project_skills -%}
 - name: orchestrator
   source_type: built-in
-  content_digest: sha256:3f2ac5a4b2a6e7f006142ca82294e409d2afa2189af23a531ccae77b73c753ef
+  content_digest: sha256:54d030f28f4dc0fd538d3069cad72a51d21cfcd180053ae2c8d4fb7ef6a4ba09
+  side_effect_class: project-write
+  capabilities:
+  - filesystem-read
+  - filesystem-write
+  - run-state
+  - shell
+  - subagents
+  consent_digest: null
+{% endif -%}
+{% if 'orchestrator-cloud' in selected_project_skills -%}
+- name: orchestrator-cloud
+  source_type: built-in
+  content_digest: sha256:785a15e1d830c35eea3baeb94262a229694a92c4977ad8ee22f0c8913ce202fb
   side_effect_class: project-write
   capabilities:
   - filesystem-read
@@ -241,7 +254,7 @@ skills:
 {% if 'poseidon' in selected_project_skills -%}
 - name: poseidon
   source_type: built-in
-  content_digest: sha256:f186daa77e359e64b364de5ab97b915d838d1121701f361c14847efbbcbe3bd1
+  content_digest: sha256:5cefe0765333d14002e0e655456f185a7a85d56177b19edae0c8f0fa27728cd3
   side_effect_class: read-only
   capabilities:
   - filesystem-read

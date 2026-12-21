@@ -5075,7 +5075,7 @@ fn source_release_digest_from_entries(entries: &[UserOwnershipEntry]) -> String 
 }
 
 fn ownership_entries(files: &BTreeMap<PathBuf, PlannedFile>) -> Vec<UserOwnershipEntry> {
-    files
+    let mut entries = files
         .iter()
         .map(|(path, file)| UserOwnershipEntry {
             path: portable(path),
@@ -5084,7 +5084,11 @@ fn ownership_entries(files: &BTreeMap<PathBuf, PlannedFile>) -> Vec<UserOwnershi
             unix_mode: installed_unix_mode(file.executable),
             ownership: file.ownership.to_owned(),
         })
-        .collect()
+        .collect::<Vec<_>>();
+    // The manifest reader wants text order, which differs from path order once one Skill name
+    // extends another with `-` (`orchestrator` and `orchestrator-cloud`, OV170-236).
+    entries.sort_by(|left, right| left.path.cmp(&right.path));
+    entries
 }
 
 fn inventory_digest(

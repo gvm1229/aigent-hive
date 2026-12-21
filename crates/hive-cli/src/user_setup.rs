@@ -4004,14 +4004,17 @@ fn render_projection_manifest(
     setup_bytes: &[u8],
     files: &BTreeMap<PathBuf, Vec<u8>>,
 ) -> Result<Vec<u8>, SetupError> {
-    let entries = files
+    let mut entries = files
         .iter()
         .map(|(path, bytes)| UserProjectionEntry {
             path: portable(path),
             digest: sha256_digest(bytes),
         })
         .collect::<Vec<_>>();
-    let base_entries = files
+    // The manifest reader wants text order, which differs from path order once one Skill name
+    // extends another with `-` (`orchestrator` and `orchestrator-cloud`, OV170-236).
+    entries.sort_by(|left, right| left.path.cmp(&right.path));
+    let mut base_entries = files
         .iter()
         .map(|(path, bytes)| {
             let content = String::from_utf8(bytes.clone()).map_err(|_| {
@@ -4024,6 +4027,7 @@ fn render_projection_manifest(
             })
         })
         .collect::<Result<Vec<_>, SetupError>>()?;
+    base_entries.sort_by(|left, right| left.path.cmp(&right.path));
     let manifest = UserProjectionManifest {
         schema_version: 2,
         product_version: env!("CARGO_PKG_VERSION").to_owned(),

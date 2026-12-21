@@ -100,7 +100,7 @@ def qualify(hive: Path, work: Path, target_version: str, failure_tests: bool) ->
                         expected = [name for name in expected if name not in {
                             "knowledge-capture", "knowledge-recall", "knowledge-manage",
                         }]
-                    assert len(expected) == (31 if preferences["wiki_enabled"] else 28)
+                    assert len(expected) == (32 if preferences["wiki_enabled"] else 29)
                 else:
                     ledger = yaml.safe_load((ROOT / "harness/skills/retired-names.yml").read_text(encoding="utf-8"))
                     expected = list({ledger["retired_names"].get(name, name) for name in value})
