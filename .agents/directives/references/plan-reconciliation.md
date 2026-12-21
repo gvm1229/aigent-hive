@@ -1,14 +1,14 @@
 # Plan Reconciliation
 
-## Reconciliation
+Before starting or resuming planned work:
 
-Before starting or resuming a plan-backed goal:
+1. Read `PLAN.md`, `CURRENT.md` and every item of the owning fragment.
+2. Compare source, tests, artifacts, outside evidence and protected boundaries.
+3. Mark proven work done; leave indirect, stale or contradictory evidence open.
+4. Queue work only from the reconciled fragment.
 
-1. Read `PLAN.md`, `CURRENT.md`, and the owning active fragment.
-2. Inspect every item in that fragment, including checked items.
-3. Compare current source, tests, rendered artifacts, external evidence, and protected boundaries.
-4. Mark already-proven work complete and leave indirect, stale, or contradictory evidence open.
-5. Derive the execution queue only from the reconciled fragment.
+Load all active fragments only for a release audit. Archive, backlog, goal text, chat and scratch
+never override the active plan.
 
-Load every active fragment only for a complete-release audit. Archive, backlog, native goal text,
-chat history, and runtime scratch never override the active plan set.
+After each release (tests too), move each fully complete fragment no open item needs to
+`docs/archive/plans/`, indexed, so `PLAN.md` stays under 8 KiB; later test intents omit its IDs.
