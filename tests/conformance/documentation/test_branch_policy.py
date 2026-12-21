@@ -3,6 +3,7 @@
 import contextlib
 import importlib.util
 import io
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -26,8 +27,8 @@ class BranchPolicyTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.repo = Path(self.temp.name)
         self.git("init", "--template=", "-b", "main")
-        self.git("config", "user.name", "Hojin Jeong")
-        self.git("config", "user.email", "hojini1229@gmail.com")
+        self.git("config", "user.name", POLICY.REQUIRED_IDENTITY.partition(" <")[0])
+        self.git("config", "user.email", POLICY.REQUIRED_EMAIL)
         self.git("commit", "--allow-empty", "-m", "fixture")
 
     def git(self, *args, success=True):
@@ -35,7 +36,7 @@ class BranchPolicyTest(unittest.TestCase):
                                 capture_output=True, text=True, timeout=30)
         if success:
             self.assertEqual(result.returncode, 0, result.stderr)
-        else:
+        elif success is False:
             self.assertNotEqual(result.returncode, 0, result.stdout)
         return result
 
@@ -321,7 +322,10 @@ class BranchPolicyTest(unittest.TestCase):
     def test_installer_preview_idempotence_and_foreign_hook_preservation(self):
         hooks = self.repo / ".git/hooks"
         hooks.mkdir(exist_ok=True)
-        self.assertEqual(len(POLICY.install_hooks(self.repo, False)), 4)
+        preview = POLICY.install_hooks(self.repo, False)
+        self.assertEqual(len(preview["paths"]), 5)
+        self.assertEqual(preview["config"], ["user.useConfigOnly=true"])
+        self.assertFalse((hooks / "pre-commit").exists())
         self.assertFalse((hooks / "reference-transaction").exists())
         (hooks / "pre-push").write_text("foreign hook\n")
         with self.assertRaises(POLICY.PolicyError):
@@ -330,7 +334,9 @@ class BranchPolicyTest(unittest.TestCase):
         self.assertEqual((hooks / "pre-push").read_text(), "foreign hook\n")
         (hooks / "pre-push").unlink()
         self.install()
-        self.assertEqual(POLICY.install_hooks(self.repo, True), [])
+        self.assertEqual(POLICY.install_hooks(self.repo, True),
+                         {"paths": [], "config": [], "needs_set_identity": []})
+        self.assertEqual(POLICY.hooks_status(self.repo), [])
 
     def test_installer_refuses_custom_hook_configuration(self):
         self.git("config", "core.hooksPath", "owned-by-user")
@@ -380,6 +386,147 @@ class BranchPolicyTest(unittest.TestCase):
             if expected:
                 self.assertIn("malformed reference-transaction input", stderr.getvalue())
         POLICY.validate_push("(delete) " + "0" * 40 + " refs/heads/codex/old " + "a" * 40, self.repo)
+
+    WRONG = ("-c", "user.name=Branch policy fixture", "-c", "user.email=fixture@example.invalid")
+
+    def commit_objects(self):
+        # git writes the index's tree objects before it runs pre-commit; no commit object may appear.
+        names = ("".join(path.relative_to(self.repo / ".git/objects").parts)
+                 for path in (self.repo / ".git/objects").glob("??/*"))
+        return sorted(name for name in names
+                      if self.git("cat-file", "-t", name).stdout.strip() == "commit")
+
+    def test_wrong_author_commit_fails_before_a_commit_object_is_created(self):
+        self.install()
+        (self.repo / "file.txt").write_text("content\n")
+        self.git("add", "file.txt")
+        head, commits = self.git("rev-parse", "HEAD").stdout, self.commit_objects()
+        for extra in ((), ("--author", "Branch policy fixture <fixture@example.invalid>")):
+            with self.subTest(extra=extra):
+                result = self.git(*self.WRONG, "commit", *extra, "-m", "fix: wrong", success=False)
+                self.assertIn("must be", result.stderr)
+                self.assertEqual(commits, self.commit_objects())
+                self.assertEqual(head, self.git("rev-parse", "HEAD").stdout)
+        # --no-verify skips pre-commit; the reference hook still refuses to move the branch.
+        self.git(*self.WRONG, "commit", "--no-verify", "-m", "fix: wrong", success=False)
+        self.assertEqual(head, self.git("rev-parse", "HEAD").stdout)
+        self.git("commit", "-m", "fix: right")
+        self.assertNotEqual(head, self.git("rev-parse", "HEAD").stdout)
+
+    def test_missing_identity_names_the_fix(self):
+        self.install()
+        self.git("config", "--unset", "user.name")
+        self.git("config", "--unset", "user.email")
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+               "EMAIL": "", "GIT_AUTHOR_EMAIL": "", "GIT_COMMITTER_EMAIL": ""}
+        for key in ("GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME", "EMAIL", "GIT_AUTHOR_EMAIL",
+                    "GIT_COMMITTER_EMAIL"):
+            env.pop(key, None)
+        result = subprocess.run(["git", "-C", str(self.repo), "commit", "--allow-empty", "-m", "x"],
+                                capture_output=True, text=True, env=env, timeout=30)
+        self.assertNotEqual(result.returncode, 0)
+        with mock.patch.dict(os.environ, env, clear=True), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(POLICY.main(["--repo", str(self.repo), "pre-commit"]), 1)
+        self.assertIn("install-hooks --apply --set-identity", err.getvalue())
+
+    def test_cherry_pick_rebase_and_amend_of_wrong_author_fail_before_branch_moves(self):
+        self.git("switch", "-c", "fix/side")
+        self.git(*self.WRONG, "commit", "--allow-empty", "-m", "fix: other author")
+        self.git("switch", "main")
+        self.install()
+        self.git("commit", "--allow-empty", "-m", "fix: advance main")
+        before = self.refs()
+        self.git("cherry-pick", "fix/side", success=False)
+        self.git("cherry-pick", "--abort", success=None)
+        self.assertEqual(before, self.refs())
+        self.git("switch", "fix/side")
+        self.git("rebase", "main", success=False)
+        self.git("rebase", "--abort", success=None)
+        self.assertEqual(before, self.refs())
+        self.git("switch", "main")
+        self.git(*self.WRONG, "commit", "--amend", "--no-verify", "--reset-author",
+                 "-m", "fix: amended", success=False)
+        self.assertEqual(before, self.refs())
+        self.git("commit", "--amend", "--allow-empty", "--no-verify", "-m",
+                 "fix: amended by maintainer")
+        self.assertNotEqual(before, self.refs())
+
+    def test_commit_message_with_ai_coauthor_is_refused(self):
+        self.install()
+        head = self.git("rev-parse", "HEAD").stdout
+        message = "fix: x\n\nCo-authored-by: Cursor Agent <cursoragent@cursor.com>\n"
+        result = self.git("commit", "--allow-empty", "-m", message, success=False)
+        self.assertIn("AI trailer", result.stderr)
+        self.git("commit", "--allow-empty", "--no-verify", "-m", message, success=False)
+        self.assertEqual(head, self.git("rev-parse", "HEAD").stdout)
+        note = self.repo / "message.txt"
+        note.write_text("fix: x\n\n# Co-authored-by: Cursor Agent <cursoragent@cursor.com>\n")
+        POLICY.commit_message(note)
+        self.git("commit", "--allow-empty", "--cleanup=strip", "-F", str(note))
+
+    def test_push_rejects_wrong_author_commit_in_range(self):
+        self.git("switch", "-c", "fix/old")
+        self.git(*self.WRONG, "commit", "--allow-empty", "-m", "fix: other author")
+        self.git("switch", "main")
+        self.install()
+        remote = self.repo / "remote.git"
+        self.git("init", "--template=", "--bare", str(remote))
+        result = self.git("push", str(remote), "fix/old:refs/heads/fix/old", success=False)
+        self.assertIn("author must be", result.stderr)
+        self.git("push", str(remote), "main:refs/heads/main")
+
+    def test_set_identity_and_use_config_only(self):
+        self.git("config", "--unset", "user.name")
+        self.git("config", "--unset", "user.email")
+        with mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}):
+            preview = POLICY.install_hooks(self.repo, False)
+            self.assertEqual(preview["config"], ["user.useConfigOnly=true"])
+            self.assertEqual(len(preview["needs_set_identity"]), 2)
+            self.assertEqual(len(POLICY.install_hooks(self.repo, False, True)["config"]), 3)
+            self.assertEqual(self.git("config", "--get", "user.email", success=None).stdout, "")
+            POLICY.install_hooks(self.repo, True, True)
+        self.assertEqual(self.git("config", "--local", "user.useConfigOnly").stdout.strip(), "true")
+        self.assertEqual(self.git("config", "--local", "user.email").stdout.strip(), POLICY.REQUIRED_EMAIL)
+        self.git("commit", "--allow-empty", "-m", "fix: identity from repository config")
+
+    def test_upgrade_from_older_snapshot_and_legacy_pre_commit(self):
+        hooks = self.repo / ".git/hooks"
+        hooks.mkdir(exist_ok=True)
+        snapshot = hooks / "hive-branch-policy.py"
+        snapshot.write_bytes(POLICY.SCRIPT_HEADER + b"# older release\n")
+        for event, command in (("reference-transaction", "reference-transaction"),
+                               ("pre-push", "pre-push"), ("pre-commit", "current")):
+            (hooks / event).write_bytes(POLICY.hook_bytes(command, snapshot))
+            (hooks / event).chmod(0o755)
+        problems = POLICY.hooks_status(self.repo)
+        self.assertTrue(any("snapshot" in problem for problem in problems), problems)
+        self.assertEqual(len(POLICY.install_hooks(self.repo, False)["paths"]), 3)
+        self.install()
+        self.assertEqual(snapshot.read_bytes(), SCRIPT.read_bytes())
+        self.assertEqual(POLICY.hooks_status(self.repo), [])
+        # An older snapshot beside a foreign hook is still refused, and nothing changes.
+        snapshot.write_bytes(POLICY.SCRIPT_HEADER + b"# older release\n")
+        (hooks / "commit-msg").write_text("#!/bin/sh\nforeign\n")
+        with self.assertRaisesRegex(POLICY.PolicyError, "existing hook preserved"):
+            self.install()
+        self.assertEqual(snapshot.read_bytes(), POLICY.SCRIPT_HEADER + b"# older release\n")
+
+    def test_dev_check_quick_fails_without_hooks(self):
+        spec = importlib.util.spec_from_file_location("dev_check_for_policy", ROOT / "scripts/dev-check.py")
+        dev_check = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(dev_check)
+        env = {key: value for key, value in os.environ.items() if key != "CI"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            failures = dev_check.check_commit_hooks(root=self.repo)
+            self.assertTrue(failures)
+            self.assertIn("install-hooks --apply --set-identity", "\n".join(failures))
+            self.install()
+            self.assertEqual(dev_check.check_commit_hooks(root=self.repo), [])
+        (self.repo / ".git/hooks/commit-msg").unlink()
+        with mock.patch.dict(os.environ, {**env, "CI": "true"}, clear=True), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(dev_check.check_commit_hooks(root=self.repo), [])
 
     def test_main_pr_requires_same_repository_develop(self):
         POLICY.validate_pr("develop", "main", "a/b", "a/b", self.repo)
