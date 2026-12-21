@@ -150,12 +150,7 @@ def ai_identity(identity: str) -> bool:
 
 def commit_violations(author: str, committer: str, message: str) -> list[str]:
     """Return identity, AI authorship marker, AI co-author and session-link findings for one commit."""
-    found = required_identity_violations(author, committer)
-    for role, identity in (("author", author), ("committer", committer)):
-        if ai_identity(identity):
-            found.append(f"AI {role}: {identity}")
-    found.extend(text_violations(message))
-    return found
+    return identity_findings(author, committer) + text_violations(message)
 
 
 def check_commits(revisions: list[str], repo: Path) -> int:
@@ -174,6 +169,57 @@ def check_commits(revisions: list[str], repo: Path) -> int:
             "commit identity, AI authorship marker, AI co-author or session link is prohibited:\n" + "\n".join(offenders)
         )
     return len(listed)
+
+
+IDENTITY_FIX = (
+    "set the maintainer identity for this repository: python3 scripts/branch-policy.py "
+    "install-hooks --apply --set-identity"
+)
+
+
+def git_ident(repo: Path, variable: str) -> str:
+    """Return the identity Git would record, without its timestamp and timezone."""
+    result = git(repo, "var", variable, check=False)
+    if result.returncode:
+        detail = result.stderr.strip().splitlines()
+        raise PolicyError(
+            f"no commit identity ({variable}): {detail[-1] if detail else 'git var failed'}; "
+            + IDENTITY_FIX
+        )
+    value = result.stdout.strip()
+    stamped = re.fullmatch(r"(.*) -?\d+ [+-]\d{4}", value)
+    return stamped.group(1) if stamped else value
+
+
+def identity_findings(author: str, committer: str) -> list[str]:
+    found = required_identity_violations(author, committer)
+    for role, identity in (("author", author), ("committer", committer)):
+        if ai_identity(identity):
+            found.append(f"AI {role}: {identity}")
+    return found
+
+
+def pre_commit(repo: Path) -> None:
+    """Reject a commit before Git creates any object: branch name, author and committer."""
+    head = git(repo, "symbolic-ref", "--quiet", "--short", "HEAD", check=False)
+    if head.returncode == 0:
+        # Detached HEAD (rebase, cherry-pick sequences) has no branch name to check.
+        validate(head.stdout.strip(), repo)
+    found = identity_findings(git_ident(repo, "GIT_AUTHOR_IDENT"),
+                              git_ident(repo, "GIT_COMMITTER_IDENT"))
+    if found:
+        raise PolicyError("commit identity is prohibited:\n" + "\n".join(found) + "\n" + IDENTITY_FIX)
+
+
+def commit_message(path: Path) -> None:
+    """Reject AI authorship markers, AI co-author trailers and session links in a message file."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    kept = "\n".join(line for line in text.splitlines() if not line.startswith("#"))
+    found = text_violations(kept)
+    if found:
+        raise PolicyError(
+            "AI authorship marker, AI co-author or session link is prohibited:\n" + "\n".join(found)
+        )
 
 
 def zero_oid(value: str) -> bool:
@@ -195,6 +241,10 @@ def validate_transaction(lines: str, state: str, repo: Path) -> None:
         except PolicyError:
             if not already_points(ref, new, repo):
                 raise
+        # Commits that no branch, tag or remote-tracking ref holds yet. HEAD is left out on
+        # purpose: a rebase or cherry-pick on a detached HEAD has already moved it to the new
+        # commits, and they must still be checked when the branch takes them.
+        check_commits([new, "--not", "--branches", "--tags", "--remotes"], repo)
 
 
 def already_points(ref: str, new: str, repo: Path) -> bool:
@@ -213,11 +263,18 @@ def validate_push(lines: str, repo: Path) -> None:
         parts = line.split()
         if len(parts) != 4:
             raise PolicyError("malformed pre-push input")
-        local, local_oid, remote, _remote_oid = parts
+        local, local_oid, remote, remote_oid = parts
         if local.startswith("refs/heads/") and not zero_oid(local_oid):
             validate(local[len("refs/heads/"):], repo)
         if remote.startswith("refs/heads/") and not zero_oid(local_oid):
             validate(remote[len("refs/heads/"):], repo)
+        if zero_oid(local_oid):
+            continue
+        revisions = [local_oid, "--not", "--remotes"]
+        if not zero_oid(remote_oid) and git(
+                repo, "cat-file", "-e", f"{remote_oid}^{{commit}}", check=False).returncode == 0:
+            revisions.append(remote_oid)
+        check_commits(revisions, repo)
 
 
 def ruleset() -> dict:
@@ -237,16 +294,54 @@ def ruleset_text() -> str:
     return json.dumps(ruleset(), indent=2) + "\n"
 
 
+HOOK_HEADER = "#!/bin/sh\n# Hive source branch policy v1\n"
+# Hook event -> branch-policy command. pre-commit ran "current" before identity checks existed.
+HOOK_COMMANDS = {
+    "reference-transaction": "reference-transaction",
+    "pre-push": "pre-push",
+    "pre-commit": "pre-commit",
+    "commit-msg": "commit-msg",
+}
+LEGACY_COMMANDS = {"pre-commit": ("current",)}
+# The first bytes of every copy of this script: an installed snapshot that starts with them is an
+# older version of this same script, which install-hooks may upgrade.
+SCRIPT_HEADER = (
+    b'#!/usr/bin/env python3\n'
+    b'"""Source-only branch policy, Git hooks, and generated GitHub rule definition."""\n'
+)
+
+
 def hook_bytes(event: str, installed_script: Path | None = None) -> bytes:
     python = shlex.quote(Path(sys.executable).resolve().as_posix())
     script = shlex.quote((installed_script or Path(__file__)).resolve().as_posix())
-    return (
-        "#!/bin/sh\n# Hive source branch policy v1\n"
-        f'exec {python} {script} {event} "$@"\n'
-    ).encode("utf-8")
+    return (HOOK_HEADER + f'exec {python} {script} {event} "$@"\n').encode("utf-8")
 
 
-def install_hooks(repo: Path, apply: bool) -> list[str]:
+def wrapper_parts(data: bytes) -> tuple[str, str] | None:
+    """Return (script, command) when data is exactly a wrapper hook_bytes emits, any interpreter."""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    if not text.startswith(HOOK_HEADER) or not text.endswith('"$@"\n'):
+        return None
+    line = text[len(HOOK_HEADER):-1]
+    if "\n" in line:
+        return None
+    try:
+        words = shlex.split(line)
+    except ValueError:
+        return None
+    if len(words) != 5 or words[0] != "exec" or words[4] != "$@":
+        return None
+    _, python, script, command, _ = words
+    if (not Path(python).is_absolute()
+            or line != f'exec {shlex.quote(python)} {shlex.quote(script)} {command} "$@"'):
+        return None
+    return script, command
+
+
+def hooks_directory(repo: Path) -> Path:
     configured = git(repo, "config", "--get", "core.hooksPath", check=False)
     if configured.returncode == 0:
         raise PolicyError("core.hooksPath already configured; preserve it and integrate manually")
@@ -256,31 +351,63 @@ def install_hooks(repo: Path, apply: bool) -> list[str]:
     for ancestor in (directory, *directory.parents):
         if ancestor.is_symlink():
             raise PolicyError("refusing a symlink in the hooks directory path")
+    return directory
+
+
+def local_config(repo: Path, key: str) -> str | None:
+    result = git(repo, "config", "--local", "--get", key, check=False)
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def config_plan(repo: Path, set_identity: bool) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """Return (config to write, identity config that needs --set-identity)."""
+    name, _, email = REQUIRED_IDENTITY.partition(" <")
+    wanted = [("user.useConfigOnly", "true")]
+    identity = [("user.name", name), ("user.email", email.removesuffix(">"))]
+    if set_identity:
+        wanted += identity
+        suggested = []
+    else:
+        effective = [git(repo, "config", "--get", key, check=False).stdout.strip() for key, _ in identity]
+        suggested = [pair for pair, value in zip(identity, effective) if value != pair[1]]
+    return [(key, value) for key, value in wanted if local_config(repo, key) != value], suggested
+
+
+def install_hooks(repo: Path, apply: bool, set_identity: bool = False) -> dict:
+    directory = hooks_directory(repo)
     snapshot = directory / "hive-branch-policy.py"
     snapshot_bytes = Path(__file__).read_bytes()
     if snapshot.is_symlink() or (snapshot.exists() and not snapshot.is_file()):
         raise PolicyError("unsafe installed policy snapshot")
-    if snapshot.exists() and snapshot.read_bytes() != snapshot_bytes:
+    previous_snapshot = snapshot.read_bytes() if snapshot.exists() else None
+    upgrade = previous_snapshot is not None and previous_snapshot != snapshot_bytes
+    if upgrade and not previous_snapshot.startswith(SCRIPT_HEADER):
         raise PolicyError("installed policy differs; review its exact bytes before upgrading")
-    planned = [] if snapshot.exists() else [(snapshot, snapshot_bytes, None)]
-    for event in ("reference-transaction", "pre-push", "pre-commit"):
+    planned = [] if previous_snapshot == snapshot_bytes else [(snapshot, snapshot_bytes, previous_snapshot)]
+    snapshot_script = snapshot.resolve().as_posix()
+    source_script = Path(__file__).resolve().as_posix()
+    for event, command in HOOK_COMMANDS.items():
         path = directory / event
-        command = "current" if event == "pre-commit" else event
         expected = hook_bytes(command, snapshot)
         if path.is_symlink() or (path.exists() and not path.is_file()):
             raise PolicyError(f"unsafe existing hook: {path}")
         if path.exists():
             previous = path.read_bytes()
-            # Migrate only the exact source-path wrappers emitted by v1, never
-            # merely a file containing our marker. Keep foreign edits untouched.
-            if previous != expected and (snapshot.exists() or previous != hook_bytes(command)):
-                raise PolicyError(f"existing hook preserved: {path}")
             if previous != expected:
+                # Replace only exact wrappers this script emits (any interpreter): ones that run
+                # the installed snapshot, or, before any snapshot exists, the v1 source path.
+                # Never a file that merely contains our marker; foreign edits stay untouched.
+                parts = wrapper_parts(previous)
+                scripts = (snapshot_script,) if previous_snapshot is not None else (snapshot_script, source_script)
+                commands = (command, *LEGACY_COMMANDS.get(event, ()))
+                if parts is None or parts[0] not in scripts or parts[1] not in commands:
+                    raise PolicyError(f"existing hook preserved: {path}")
                 planned.append((path, expected, previous))
             if os.name != "nt" and not path.stat().st_mode & 0o111:
                 raise PolicyError(f"existing hook is not executable: {path}")
         else:
             planned.append((path, expected, None))
+    config, suggested = config_plan(repo, set_identity)
     if apply:
         directory.mkdir(parents=True, exist_ok=True)
         written = []
@@ -295,7 +422,8 @@ def install_hooks(repo: Path, apply: bool) -> list[str]:
                         raise PolicyError(f"hook changed during install: {path}")
                     path.write_bytes(expected)
                     written.append((path, expected, previous))
-                path.chmod(0o755)
+                if path != snapshot:
+                    path.chmod(0o755)
         except (OSError, PolicyError):
             # Only remove the exact hook bytes created by this invocation.
             for path, expected, previous in reversed(written):
@@ -305,7 +433,37 @@ def install_hooks(repo: Path, apply: bool) -> list[str]:
                     else:
                         path.write_bytes(previous)
             raise
-    return [str(path) for path, _, _ in planned]
+        for key, value in config:
+            git(repo, "config", "--local", key, value)
+    return {
+        "paths": [str(path) for path, _, _ in planned],
+        "config": [f"{key}={value}" for key, value in config],
+        "needs_set_identity": [f"{key}={value}" for key, value in suggested],
+    }
+
+
+def hooks_status(repo: Path) -> list[str]:
+    """Return problems that make local commits skip the policy: missing or stale hooks, config."""
+    try:
+        directory = hooks_directory(repo)
+    except PolicyError as error:
+        return [str(error)]
+    problems = []
+    snapshot = directory / "hive-branch-policy.py"
+    if snapshot.is_symlink() or not snapshot.is_file():
+        problems.append(f"policy snapshot missing: {snapshot}")
+    elif snapshot.read_bytes() != Path(__file__).read_bytes():
+        problems.append(f"policy snapshot is not this script: {snapshot}")
+    for event, command in HOOK_COMMANDS.items():
+        path = directory / event
+        parts = None if path.is_symlink() or not path.is_file() else wrapper_parts(path.read_bytes())
+        if parts != (snapshot.resolve().as_posix(), command):
+            problems.append(f"hook missing or not current: {path}")
+        elif os.name != "nt" and not path.stat().st_mode & 0o111:
+            problems.append(f"hook is not executable: {path}")
+    if git(repo, "config", "--get", "--type=bool", "user.useConfigOnly", check=False).stdout.strip() != "true":
+        problems.append("user.useConfigOnly is not true")
+    return problems
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -330,6 +488,12 @@ def main(argv: list[str] | None = None) -> int:
         pr.add_argument("--" + field, required=True)
     install = commands.add_parser("install-hooks")
     install.add_argument("--apply", action="store_true")
+    install.add_argument("--set-identity", action="store_true",
+                         help="also write the required maintainer name and address to repository config")
+    commands.add_parser("pre-commit", help="hook: branch name, author and committer")
+    message = commands.add_parser("commit-msg", help="hook: AI markers in the message file")
+    message.add_argument("path", type=Path)
+    commands.add_parser("hooks-status", help="report missing or stale hooks and config")
     commits = commands.add_parser("commits")
     commits.add_argument("revisions", nargs="+")
     text = commands.add_parser("text", help="check free text such as a PR body")
@@ -374,7 +538,20 @@ def main(argv: list[str] | None = None) -> int:
                     + "\n".join(found)
                 )
         elif args.command == "install-hooks":
-            print(json.dumps({"apply": args.apply, "paths": install_hooks(args.repo, args.apply)}))
+            result = install_hooks(args.repo, args.apply, args.set_identity)
+            print(json.dumps({"apply": args.apply, **result}))
+        elif args.command == "pre-commit":
+            pre_commit(args.repo)
+        elif args.command == "commit-msg":
+            commit_message(args.path)
+        elif args.command == "hooks-status":
+            problems = hooks_status(args.repo)
+            if problems:
+                raise PolicyError(
+                    "commit policy hooks are not active:\n" + "\n".join(problems)
+                    + "\ninstall them: python3 scripts/branch-policy.py install-hooks --apply --set-identity"
+                )
+            print("branch-policy: hooks installed and current, user.useConfigOnly=true")
         elif args.command == "ruleset":
             expected = ruleset_text()
             if args.check:
