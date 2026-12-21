@@ -10,7 +10,7 @@ tags: [development, installation, version]
 aliases: ["Dev install", "Local developer build"]
 sources:
   - "repo:crates/hive-cli/build.rs#sha256:82cec2b8550d0190d5265a8982228dcba8984e97effd18d09ce533b553932cd8"
-  - "repo:crates/hive-cli/src/main.rs#sha256:14fe10961235f3bf1180b8f8c253ce3cf7293c80b266bc08c8678aa13e1d88e5"
+  - "repo:crates/hive-cli/src/main.rs#sha256:47330035260cf54e1e14cb6c3c286abddf33fc53a702a67e233ef867ab30666f"
   - "repo:crates/hive-cli/src/user_install.rs#fn:developer_authenticated_user_inventory#sha256:a90861a65f61d9a9aaacc04bc92f1d9dcc961f51a4f632b35acb022519b031ae"
   - "repo:docs/research/developer-install-recovery.md#sha256:552390190deb914cf2dfd84106461b994b7ee3587a5ce954102cfa62f74d9925"
   - "repo:scripts/dev-install.sh#sha256:49d7e923900b37bf30b8678e150bfb7f21ad4427876da5031b46aac04df8560e"

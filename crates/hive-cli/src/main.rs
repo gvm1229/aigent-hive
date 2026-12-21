@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod agent_prompt;
 mod autonomous_loop;
 mod browser;
 mod cleanup;

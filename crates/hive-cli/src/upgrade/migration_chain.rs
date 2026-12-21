@@ -50,7 +50,7 @@ const KEPT_AS_WRITTEN: [(&str, u64, &str); 5] = [
     (
         "user-setup",
         1,
-        "no command rewrites a v1 file by itself (first run: test_mixed_version_root_converts_once_and_keeps_newer_files); the next hive setup --scope user apply writes v2 from the answers it reads",
+        "no command rewrites a v1 file by itself (ADR-0031: the first run lists it with an AI agent prompt, hive migration old-formats; test_mixed_version_root_converts_once_and_keeps_newer_files); the next hive setup --scope user apply writes v2 from the answers it reads",
     ),
     (
         "roster",

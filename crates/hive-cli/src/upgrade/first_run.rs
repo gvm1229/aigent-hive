@@ -444,7 +444,7 @@ fn write_marker(root: &Path, suffix: &str, value: &serde_json::Value) -> std::io
 }
 
 /// Every registered project root, read leniently so an older registry shape still lists them.
-fn registered_projects(root: &Path) -> Vec<PathBuf> {
+pub(crate) fn registered_projects(root: &Path) -> Vec<PathBuf> {
     let path = root.join(REGISTRY);
     let Ok(meta) = std::fs::symlink_metadata(&path) else {
         return Vec::new();
@@ -491,6 +491,9 @@ struct Outcome {
     /// Per converted project: each individually chosen Skill the rename table moved or dropped.
     skill_changes: Vec<(PathBuf, Vec<String>)>,
     backup: Option<PathBuf>,
+    /// ADR-0031 (Q5): readable old-format files left as written, listed once when the run
+    /// that writes the done marker finishes (not again by a later self-healing run).
+    old_formats: Vec<super::old_formats::OldFormat>,
 }
 
 impl Outcome {
@@ -554,18 +557,28 @@ fn run(root: &Path, user_level: bool, report_always: bool, only: Option<&[PathBu
     let Some(_lock) = lock(root) else {
         return;
     };
+    let finished_before = marker(root, "done").exists();
     let mut outcome = migrate(root, user_level, only);
     if let Some(subset) = only {
         carry_left_projects(root, subset, user_level, &mut outcome);
     }
     let projects = converted_projects(root, &outcome, outcome.complete());
     if outcome.complete() {
+        // Listed once: a later run over a finished root keeps the earlier record, silently.
+        let old_formats = if finished_before {
+            read_marker(&marker(root, "done"))
+                .map_or(serde_json::Value::Null, |done| done["old_formats"].clone())
+        } else {
+            outcome.old_formats = super::old_formats::scan(root, &registered_projects(root));
+            super::old_formats::report_value(&outcome.old_formats)
+        };
         let written = write_marker(
             root,
             "done",
             &json!({"schema_version": 1, "version": product(),
                 "projects_migrated": projects.len(), "projects": projects,
-                "skill_changes": skill_change_record(&outcome)}),
+                "skill_changes": skill_change_record(&outcome),
+                "old_formats": old_formats}),
         );
         if written.is_ok() {
             let _ = std::fs::remove_file(marker(root, "pending"));
@@ -802,8 +815,29 @@ fn skill_change_parts(outcome: &Outcome, ko: bool) -> Vec<String> {
     parts
 }
 
+/// ADR-0031 (Q5): the readable old-format files left as written and the command that prints
+/// the AI agent prompt for moving them to the current format.
+fn old_format_part(files: &[super::old_formats::OldFormat], ko: bool) -> Option<String> {
+    if files.is_empty() {
+        return None;
+    }
+    let count = files.len();
+    let labels = files
+        .iter()
+        .map(|file| file.label.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let command = super::old_formats::COMMAND;
+    Some(if ko {
+        format!("읽을 수 있는 옛 형식 파일 {count}개는 그대로 둠({labels}), 현재 형식으로 바꾸려면 `{command}`가 보여 주는 프롬프트를 AI 에이전트에 입력")
+    } else {
+        format!("{count} readable old-format file(s) kept as written ({labels}); to move them to the current format, give an AI agent the prompt `{command}` prints")
+    })
+}
+
 /// One short line, or nothing when an update finished with nothing more to move. No line asks
-/// the user to do anything except the rescue command when the user level itself failed.
+/// the user to do anything except the rescue command when the user level itself failed; the
+/// old-format part only names an optional prompt (ADR-0031).
 #[allow(clippy::too_many_lines)]
 fn report(outcome: &Outcome, language: InterfaceLanguage, always: bool) -> Option<String> {
     let ko = language == InterfaceLanguage::Ko;
@@ -903,6 +937,9 @@ fn report(outcome: &Outcome, language: InterfaceLanguage, always: bool) -> Optio
     {
         return None;
     }
+    // Only beside a report of real work: a rerun over lost markers that converts nothing stays
+    // silent, and the done marker keeps the list either way.
+    parts.extend(old_format_part(&outcome.old_formats, ko));
     Some(if ko {
         format!("Hive {version} 첫 실행 이전: {}{backup}", parts.join(", "))
     } else {
@@ -1321,5 +1358,64 @@ mod tests {
             line.ends_with("Next: npx -y aigent-hive@latest update --confirm"),
             "{line}"
         );
+    }
+
+    #[test]
+    fn readable_old_formats_are_listed_once_with_the_prompt_command_and_kept_as_written() {
+        let root = tempfile::tempdir().unwrap();
+        let setup = root.path().join(".hive/config/user-setup.yml");
+        std::fs::create_dir_all(setup.parent().unwrap()).unwrap();
+        let old = std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/fixtures/schema-corpus/user-setup/v1/0.13-operational.yml"),
+        )
+        .unwrap();
+        std::fs::write(&setup, &old).unwrap();
+        write_marker(
+            root.path(),
+            "pending",
+            &json!({"schema_version": 1, "status": "started"}),
+        )
+        .unwrap();
+        run(root.path(), false, true, None);
+        assert_eq!(std::fs::read(&setup).unwrap(), old, "kept as written");
+        let done = read_marker(&marker(root.path(), "done")).unwrap();
+        let listed = &done["old_formats"];
+        assert_eq!(listed["files"][0]["path"], "~/.hive/config/user-setup.yml");
+        assert_eq!(listed["files"][0]["schema_version"], 1);
+        assert_eq!(listed["command"], super::super::old_formats::COMMAND);
+        assert!(listed["agent_prompt"]
+            .as_str()
+            .unwrap()
+            .contains("schemas/user-setup.schema.json"));
+
+        // The report line names the files and the command in both languages, on one line.
+        let mut outcome = Outcome {
+            old_formats: super::super::old_formats::scan(root.path(), &[]),
+            ..Outcome::default()
+        };
+        assert_eq!(
+            report(&outcome, InterfaceLanguage::En, true),
+            None,
+            "never a line of its own"
+        );
+        outcome.migrated.push(PathBuf::from("/work/p"));
+        for language in [InterfaceLanguage::Ko, InterfaceLanguage::En] {
+            let line = report(&outcome, language, false).unwrap();
+            assert!(line.contains("~/.hive/config/user-setup.yml"), "{line}");
+            assert!(line.contains("`hive migration old-formats`"), "{line}");
+            assert!(!line.contains('\n'));
+        }
+        // A later run over a finished root (self-healing) keeps the record and lists nothing
+        // again: the old file is still there, yet only the first finishing run scans.
+        run(root.path(), false, true, None);
+        let again = read_marker(&marker(root.path(), "done")).unwrap();
+        assert_eq!(&again["old_formats"], listed);
+        // Without old formats the done marker carries none.
+        let clean = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(clean.path().join(".hive/config")).unwrap();
+        run(clean.path(), false, true, None);
+        let done = read_marker(&marker(clean.path(), "done")).unwrap();
+        assert_eq!(done["old_formats"], serde_json::Value::Null);
     }
 }

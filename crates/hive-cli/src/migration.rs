@@ -28,10 +28,13 @@ const HOSTS: [&str; 3] = ["codex", "claude", "antigravity"];
 const USAGE: &str = "\
 Usage:
   hive migration guide [--from <version>] [--user-root <path>] [--output json]
+  hive migration old-formats [--user-root <path>] [--output json]
 
 guide prints the AI agent migration guide for this Hive release. Text output is the Markdown
 itself; JSON output returns it in data.guide with its version, digest and installed copies.
 --from names the Hive version you updated from and reports whether a route exists.
+old-formats lists the user data files Hive still reads in an older format and kept as
+written, with a prompt to give an AI agent that moves them to the current format.
 ";
 
 type Version = (u64, u64, u64);
@@ -105,22 +108,29 @@ pub(crate) fn pointer_sentence(pointer: &Value) -> String {
 struct Arguments {
     from: Option<String>,
     user_root: Option<PathBuf>,
+    old_formats: bool,
 }
 
 fn parse(arguments: &[String]) -> Result<Arguments, String> {
     let mut rest = arguments.iter().map(String::as_str);
-    match rest.next() {
-        Some("guide") => {}
-        Some(other) => return Err(format!("unknown migration action: {other}; use guide")),
-        None => return Err("migration requires the guide action".to_owned()),
-    }
+    let old_formats = match rest.next() {
+        Some("guide") => false,
+        Some("old-formats") => true,
+        Some(other) => {
+            return Err(format!(
+                "unknown migration action: {other}; use guide or old-formats"
+            ))
+        }
+        None => return Err("migration requires the guide or old-formats action".to_owned()),
+    };
     let mut parsed = Arguments {
         from: None,
         user_root: None,
+        old_formats,
     };
     while let Some(argument) = rest.next() {
         match argument {
-            "--from" => {
+            "--from" if !old_formats => {
                 let value = rest.next().ok_or("--from requires a version")?;
                 if version(value).is_none() {
                     return Err(format!(
@@ -137,7 +147,7 @@ fn parse(arguments: &[String]) -> Result<Arguments, String> {
             "--output" => {
                 rest.next();
             }
-            other => return Err(format!("unknown migration guide option: {other}")),
+            other => return Err(format!("unknown migration option: {other}")),
         }
     }
     Ok(parsed)
@@ -193,11 +203,48 @@ fn result(code: &'static str, exit_code: u8, message: String, data: Option<Value
     }
 }
 
+/// ADR-0031 (Q5): the readable old-format files kept as written and the AI agent prompt.
+fn old_formats(user_root: Option<&Path>) -> ActionResult {
+    let files = user_root.map_or_else(Vec::new, |root| {
+        crate::upgrade::old_formats::scan(
+            root,
+            &crate::upgrade::first_run::registered_projects(root),
+        )
+    });
+    let mut shown = ActionResult {
+        action: "ShowOldFormats",
+        ..result(
+            "hive.migration-old-formats-shown",
+            0,
+            if files.is_empty() {
+                "No user data file is left in an older format".to_owned()
+            } else {
+                format!(
+                    "{} user data file(s) are kept in an older format; Hive reads them as they are. To move them to the current format, give the prompt to an AI agent",
+                    files.len()
+                )
+            },
+            Some(json!({
+                "files": files.iter().map(crate::upgrade::old_formats::OldFormat::json).collect::<Vec<_>>(),
+                "agent_prompt": (!files.is_empty())
+                    .then(|| crate::upgrade::old_formats::agent_prompt(&files)),
+            })),
+        )
+    };
+    if !files.is_empty() {
+        shown.next_action = Some("optional: give data.agent_prompt to an AI agent".to_owned());
+    }
+    shown
+}
+
 fn execute(arguments: &Arguments) -> ActionResult {
     let user_root = arguments
         .user_root
         .clone()
         .or_else(|| crate::user_install::resolve_user_root_path().ok());
+    if arguments.old_formats {
+        return old_formats(user_root.as_deref());
+    }
     let copies = installed_copies(user_root.as_deref());
     let guide = json!({
         "version": GUIDE_VERSION,
@@ -263,6 +310,10 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     if crate::human_output::machine() {
         return crate::emit_action_result(&shown);
     }
+    if shown.action == "ShowOldFormats" {
+        print_old_formats(&shown);
+        return ExitCode::SUCCESS;
+    }
     // Text output is the guide itself, so an agent can read it without a JSON parser.
     if shown.code == "hive.migration-guide-not-needed" {
         println!("{}.", shown.message);
@@ -277,6 +328,56 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     }
     print!("{GUIDE}");
     ExitCode::SUCCESS
+}
+
+/// Text output: one line per file, then the prompt as plain text an agent can be given as is.
+fn print_old_formats(shown: &ActionResult) {
+    let ko = crate::human_output::language() == crate::user_setup::InterfaceLanguage::Ko;
+    let data = shown.data.as_ref();
+    let files = data
+        .and_then(|data| data["files"].as_array())
+        .cloned()
+        .unwrap_or_default();
+    if files.is_empty() {
+        println!(
+            "{}",
+            if ko {
+                "옛 형식으로 남은 사용자 자료 파일 없음"
+            } else {
+                "No user data file is left in an older format."
+            }
+        );
+        return;
+    }
+    println!(
+        "{}",
+        if ko {
+            "옛 형식으로 남은 사용자 자료 파일(Hive는 그대로 읽음, 바꾸기는 선택):"
+        } else {
+            "User data files kept in an older format (Hive reads them as they are; moving them is optional):"
+        }
+    );
+    for file in &files {
+        println!(
+            "- {} (schema_version {} -> {})",
+            file["path"].as_str().unwrap_or_default(),
+            file["schema_version"],
+            file["current_schema_version"]
+        );
+    }
+    println!(
+        "\n{}\n",
+        if ko {
+            "현재 형식으로 바꾸려면 아래 프롬프트를 AI 에이전트에 입력:"
+        } else {
+            "To move them to the current format, give this prompt to an AI agent:"
+        }
+    );
+    print!(
+        "{}",
+        data.and_then(|data| data["agent_prompt"].as_str())
+            .unwrap_or_default()
+    );
 }
 
 #[cfg(test)]
@@ -329,6 +430,7 @@ mod tests {
         let shown = execute(&Arguments {
             from: None,
             user_root: Some(root.path().to_path_buf()),
+            old_formats: false,
         });
         let data = shown.data.expect("data");
         let expected = portable(&copy);
@@ -343,6 +445,7 @@ mod tests {
             execute(&Arguments {
                 from: Some(from.to_owned()),
                 user_root: Some(root.path().to_path_buf()),
+                old_formats: false,
             })
         };
         let shown = run("0.16.1");
@@ -370,6 +473,8 @@ mod tests {
         assert!(parse(&strings(&["guide", "--output", "json"])).is_ok());
         assert!(parse(&[]).is_err());
         assert!(parse(&strings(&["show"])).is_err());
+        assert!(parse(&strings(&["old-formats", "--output", "json"])).is_ok_and(|p| p.old_formats));
+        assert!(parse(&strings(&["old-formats", "--from", "0.16.1"])).is_err());
         assert!(parse(&strings(&["guide", "--to", "0.17.0"])).is_err());
         assert!(parse(&strings(&["guide", "--from"])).is_err());
         for bad in ["0.16", "latest", "0.16.x", "1.2.3.4", "v0.16.1"] {
@@ -392,5 +497,37 @@ mod tests {
         }
         assert!(super::pointer(None, None).is_none());
         assert!(super::pointer(Some("unknown"), None).is_none());
+    }
+
+    #[test]
+    fn old_formats_lists_kept_files_with_the_agent_prompt_or_says_none_is_left() {
+        let root = crate::test_tempdir();
+        let run = || {
+            execute(&Arguments {
+                from: None,
+                user_root: Some(root.path().to_path_buf()),
+                old_formats: true,
+            })
+        };
+        let none = run();
+        assert_eq!(none.code, "hive.migration-old-formats-shown");
+        assert_eq!(none.action, "ShowOldFormats");
+        let data = none.data.unwrap();
+        assert_eq!(data["files"], json!([]));
+        assert_eq!(data["agent_prompt"], Value::Null);
+        assert!(none.next_action.is_none());
+
+        let roster = root.path().join(".hive/roster.toml");
+        std::fs::create_dir_all(roster.parent().unwrap()).unwrap();
+        std::fs::write(&roster, "[gods]\nathena = \"hive-independent-judge\"\n").unwrap();
+        let shown = run();
+        let data = shown.data.unwrap();
+        assert_eq!(data["files"][0]["path"], "~/.hive/roster.toml");
+        assert_eq!(data["files"][0]["schema_version"], 0);
+        assert_eq!(data["files"][0]["current_schema_version"], 1);
+        let prompt = data["agent_prompt"].as_str().unwrap();
+        assert!(prompt.contains("`~/.hive/roster.toml`"));
+        assert!(!prompt.contains(&root.path().display().to_string()));
+        assert!(shown.next_action.is_some());
     }
 }

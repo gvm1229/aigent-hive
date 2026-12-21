@@ -66,7 +66,9 @@
   - 사용자 자료 파일마다 `schema_version`
   - 이전은 vN → vN+1 순수 함수 사슬. 한 번 만든 고리는 삭제 금지
   - 고리마다 실제 옛 버전이 만든 고정 견본 파일(`tests/fixtures/state-corpus/<자료 이름>/v<N>/`)
-  - 현재보다 새 버전 파일은 건드리지 않고 읽기 전용(알 수 없는 칸 보존). 옛 버전 파일은 `~/hive-backups/`에 백업 뒤 이전
+  - 현재보다 새 버전 파일은 건드리지 않고 읽기 전용(알 수 없는 칸 보존). 읽을 수 없는 옛 형식만 `~/hive-backups/`에 백업 뒤 이전
+  - 읽을 수 있는 옛 버전 파일(사용자 설정·프로젝트 답 v1, `schema_version` 없는 roster)은 첫 실행에서 다시 쓰지 않고 그대로 둠([ADR-0031](../decisions/ADR-0031-agent-led-restore-and-migration.md)). 남아 있으면 이전을 끝내는 첫 실행의 보고 한 줄(변환·갱신한 것이 있을 때)에 파일 목록과 `hive migration old-formats` 1회 표시, 완료 표시(`~/.hive/migrations/<version>.done`)의 `old_formats`에 목록과 프롬프트. `hive migration old-formats`가 같은 목록과 현재 형식으로 바꿀 때 AI 에이전트에 넣을 프롬프트를 다시 보여 줌. `hive setup` 재실행 때의 v1 → v2 변환은 유지
+    - 강제: Rust `upgrade::old_formats::readable_old_files_are_listed_and_current_newer_or_broken_ones_are_not`(목록·프롬프트, 옛 형식 없으면 없음, 절대 경로·계정 이름 미노출), `upgrade::first_run::tests::readable_old_formats_are_listed_once_with_the_prompt_command_and_kept_as_written`(바이트 그대로, 한 번만 표시), `migration::tests::old_formats_lists_kept_files_with_the_agent_prompt_or_says_none_is_left`, 적합성 시험 `test_upgrade_contract.py::test_mixed_version_root_converts_once_and_keeps_newer_files`(첫 실행 보고의 목록·명령과 옛 파일 바이트 유지)
   - 자동 변환 고리가 없는 옛 형식(예: 0.8.0·0.9.0 프로젝트): 옛 구조 남기기 금지. 백업 뒤 사용자 자료(지식·설정 답·사용자 수정)를 보존해 현재 구조로 새로 만듦
     - 방법: 프로젝트의 저장된 답(읽을 수 없으면 폴더 이름으로 만든 최소 답)으로 버려도 되는 폴더에 새 구조를 만들고 합침. 옛 기준 장부와 바이트가 같은 파일(아무도 안 고친 Hive 파일)은 새 바이트, 그 밖의 기존 파일은 사용자 것으로 보고 바이트 유지, 새 구조에만 있는 파일은 추가
     - 강제: `test_upgrade_contract.py::test_090_project_reaches_the_current_structure`(v0.9.0 정식판 실행 파일로 만든 견본 `tests/fixtures/project-predecessors/0.9.0/`)

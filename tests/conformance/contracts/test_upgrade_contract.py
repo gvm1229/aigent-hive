@@ -917,6 +917,17 @@ class UpgradeContract(Phase1CliTestCase):
         # user-level `hive update`, which this root without an installed host does not run.
         for path, content in kept.items():
             self.assertEqual(path.read_bytes(), content, f"{path}: user data keeps its bytes")
+        # ADR-0031 (Q5): the first-run report lists the readable old-format files once with the
+        # command that prints the AI agent prompt; the done marker keeps the list and the prompt.
+        listed = ["~/.hive/config/user-setup.yml", "~/.hive/roster.toml",
+                  "mixed-0161/.hive/roster.toml", "mixed-091/.hive/setup-answers.yml"]
+        self.assertIn("hive migration old-formats", first.stderr)
+        for label in listed:
+            self.assertIn(label, first.stderr)
+        old_formats = json.loads(self.marker(root, "done").read_text(encoding="utf-8"))["old_formats"]
+        self.assertEqual(sorted(entry["path"] for entry in old_formats["files"]), sorted(listed))
+        self.assertNotIn(str(root), old_formats["agent_prompt"])
+        self.assertNotIn("mixed-091/.hive/roster.toml", first.stderr, "a newer roster is not old")
 
         before_root, before = snapshot_tree(root), {project: snapshot_tree(project) for project in projects}
         second = self.run_hive(root, "migration", "guide", "--output", "json")
