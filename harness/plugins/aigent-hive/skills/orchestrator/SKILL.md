@@ -1,13 +1,13 @@
 ---
 name: orchestrator
-description: "(orchestrator) Turn this session into the one commanding session of the repository: split the plan into independent tasks, give each to a worker session with its own worktree, keep the writing workers within the worker cap (3 by default), refill a slot when its task ends, and review and merge their PRs. Use when the user asks to orchestrate, to run work in parallel, or when two or more independent tasks are ready."
+description: "(orchestrator) Turn this session into the one commanding session of the repository: split the plan into independent tasks, give each to a worker session with its own worktree, keep the writing workers within the worker cap (3 by default), refill a slot when its task ends, and review and merge their PRs. Use when the user asks to orchestrate, to run work in parallel, or when two or more independent tasks are ready. Workers run as local sessions on this computer; cloud workers belong to orchestrator-cloud."
 ---
 
 # Orchestrator
 
 You command; workers write. Workers start only through tools the host already gives (a new-session
-or subagent tool). Hive keeps the slot record, the model table and the usage decision; it delivers
-no run and claims no receipt or exactly-once launch.
+or subagent tool), as local sessions on this computer. Hive keeps the slot record, the model table
+and the usage decision; it delivers no run and claims no receipt or exactly-once launch.
 
 ## 1. Role check and when this applies
 
@@ -18,7 +18,9 @@ independent tasks, when host policy allows it and the host gives a way to launch
 request stays one agent. With no launch tool, or when policy blocks it, work alone and say why;
 never use a hidden fallback. Reason: an unseen launch path skips usage and permission checks. Codex
 commands only when the host reports subagent support. Antigravity works alone and reports
-`terms-unverified` until its terms and features are checked.
+`terms-unverified` until its terms and features are checked. Workers are local only (Claude Code
+desktop `start_session` with a local target, Codex subagents): never a cloud session, cloud
+scheduled task or cloud-agent issue; the user calls `orchestrator-cloud` for those.
 
 ## 2. What you do yourself
 
@@ -102,11 +104,9 @@ checkout's `.hive/runtime/orchestrator/`.
 
 Depth 1. Environment failure (start failure, timeout, stop): one retry at the same tier. Quality
 failure (failed check, unmet criteria): one retry one tier up, claimed with `--hard`. At most 2
-extra runs per task (`claim --retry`), then record it as blocked.
-
-You decide when and what shared documents (plans, indexes, state pages, fact pairs) change; one
-documentation worker writes them, its PR merging before the next. Feature PRs write only their own
-record files.
+extra runs per task (`claim --retry`), then record it as blocked. You decide when and what shared
+documents (plans, indexes, state pages, fact pairs) change; one documentation worker writes them,
+its PR merging before the next. Feature PRs write only their own record files.
 
 ## 7. Other Skills, loops and boundaries
 

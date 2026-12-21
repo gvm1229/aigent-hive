@@ -269,6 +269,25 @@ class Phase3RoutingContract(Phase1CliTestCase):
         self.assertNotEqual(decision["selected_skill"], "overclock")
         self.assertNotIn("overclock", decision["load_skill_bodies"])
 
+    def test_explicit_orchestrator_cloud_request_routes_to_its_skill(self) -> None:
+        # OV170-236: only a request naming orchestrator-cloud loads its body.
+        process, result = self.invoke_route("explicit-orchestrator-cloud.json")
+        self.assertEqual(process.returncode, 0, process.stderr)
+        decision = self.decision(result)
+        self.assertEqual(decision["route"], "hive-skill")
+        self.assertEqual(decision["logical_action"], "RunWork")
+        self.assertEqual(decision["selected_skill"], "orchestrator-cloud")
+        self.assertEqual(decision["load_skill_bodies"], ["orchestrator-cloud"])
+
+    def test_parallel_work_never_routes_to_orchestrator_cloud(self) -> None:
+        # OV170-236: plain run-work is not a cloud request, even with orchestrator-cloud installed.
+        process, result = self.invoke_route("parallel-work-not-orchestrator-cloud.json")
+        self.assertEqual(process.returncode, 0, process.stderr)
+        decision = self.decision(result)
+        self.assertEqual(decision["route"], "host-native")
+        self.assertNotEqual(decision["selected_skill"], "orchestrator-cloud")
+        self.assertNotIn("orchestrator-cloud", decision["load_skill_bodies"])
+
     def test_inactive_automatic_hive_candidate_is_blocked(self) -> None:
         process, result = self.invoke_route("inactive-hive-candidate.json")
         self.assertEqual(process.returncode, 3, process.stderr)

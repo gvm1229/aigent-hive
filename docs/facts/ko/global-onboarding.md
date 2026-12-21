@@ -22,8 +22,8 @@ sources:
   - "repo:docs/decisions/ADR-0012-global-onboarding-shared-index.md#sha256:dea6123b7b193eb760a37b198566f9318d868fd7035491ac10756de0d4315530"
   - "repo:docs/decisions/product-release-decisions.md#sha256:3620f38dc575abdd65508175d3a33b7e998b957d70b05c8c807337eafa5a0321"
   - "repo:harness/skills/user-setup/SKILL.md#sha256:c5b5782ffcb87d70ff7440cf66807307340743ec210432e708a95d3cd74a8af6"
-  - "repo:harness/user-setup/catalog.yml#sha256:7cc38fbd3fad8965f63426636a12daafa37b4a3229f023fb4633a6e48a13dbdc"
-  - "repo:schemas/user-setup.schema.json#sha256:cc6aec68ae079e3e73822bc55d5da334d6581a915fe6b63b765981392f5b4584"
+  - "repo:harness/user-setup/catalog.yml#sha256:9610fc0676075b73e4eb933108d588e9bb8388524d8cd954d70d23106ee80d8b"
+  - "repo:schemas/user-setup.schema.json#sha256:27d92aa73937a82c31e2d9b453c5d27fd453a7d9143f5bf96b265bcc18ec5897"
 links: [project-onboarding, test-distribution, usage-guard-thresholds]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active
