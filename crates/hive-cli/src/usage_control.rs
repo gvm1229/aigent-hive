@@ -4321,6 +4321,95 @@ fn control_path(binding: &SessionBinding) -> PathBuf {
     base.join("sessions").join(digest).join("control.json")
 }
 
+/// Whether `hive usage session --action disable` turned the guard off for this host session in
+/// the Hive project or source workspace that holds `cwd` (OV170-234). The host hook knows the
+/// session and its folder, not the process, so a control of this session from any process
+/// counts. Any error reads as "not disabled".
+pub(crate) fn hook_session_disabled(
+    cwd: &Path,
+    user_root: &Path,
+    host: &str,
+    session_id: &str,
+) -> bool {
+    let Some(project) = cwd
+        .ancestors()
+        .take(64)
+        .find(|path| path.join(CONFIG_PATH).is_file() || path.join("hive-source.json").is_file())
+    else {
+        return false;
+    };
+    let Ok(target) = PinnedTarget::open_usage(project) else {
+        return false;
+    };
+    let Ok(config) = read_effective_config(&target, Some(user_root), Some(host)) else {
+        return false;
+    };
+    if !config.target_class.is_configured() {
+        return false;
+    }
+    let Ok(global_runtime) = open_global_runtime(&config, Some(user_root)) else {
+        return false;
+    };
+    let runtime = global_runtime.as_ref().unwrap_or(&target);
+    let parsed = ParsedBinding {
+        session_id: session_id.to_owned(),
+        process_id: 0,
+    };
+    let Ok(binding) = bind_runtime_session(
+        &parsed,
+        &config.primary_host,
+        &target,
+        global_runtime.is_some(),
+        Some(runtime),
+    ) else {
+        return false;
+    };
+    runtime
+        .read_optional(&control_path(&binding), MAX_CONTROL_BYTES)
+        .ok()
+        .flatten()
+        .and_then(|bytes| serde_json::from_slice::<SessionControl>(&bytes).ok())
+        .is_some_and(|control| {
+            control.schema_version == 1
+                && control.revision > 0
+                && control.host_scope == binding.host_scope
+                && control.session_id_digest == binding.session_digest
+                && !control.guard_enabled
+        })
+}
+
+/// Turn the guard off for `session` in a new Hive project at `project` (test helper for the
+/// hook, OV170-234).
+#[cfg(test)]
+pub(crate) fn disable_session_for_test(
+    project: &Path,
+    user_root: &Path,
+    host: &str,
+    session: &str,
+) {
+    let config_dir = project.join(".hive/config");
+    std::fs::create_dir_all(&config_dir).expect("project config directory");
+    std::fs::write(
+        config_dir.join("harness.toml"),
+        tests::installed_config(host, true, false),
+    )
+    .expect("project config");
+    control_session(&SessionArguments {
+        target: project.to_owned(),
+        binding: ParsedBinding {
+            session_id: session.to_owned(),
+            process_id: 4242,
+        },
+        user_root: Some(user_root.to_owned()),
+        host: Some(host.to_owned()),
+        action: SessionAction::Disable,
+        confirm_disable: true,
+        confirm_reset_guard_disable: false,
+        confirm_zero_quota_guard_disable: false,
+    })
+    .expect("disable the session guard");
+}
+
 fn halt_path(binding: &SessionBinding) -> PathBuf {
     control_path(binding).with_file_name("halt.json")
 }
