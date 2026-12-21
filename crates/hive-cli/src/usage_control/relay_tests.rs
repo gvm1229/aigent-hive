@@ -718,3 +718,41 @@ fn a_context_is_kept_for_the_session_it_names() {
         "shape-unknown"
     );
 }
+
+/// OV170-235: in the Hive source repository a relayed reading admits a worker slot, and the
+/// relay and the permit stay in the user root, so the source gets no `.hive` folder.
+#[test]
+fn a_relay_admits_a_slot_in_the_hive_source_repository() {
+    let now = now_unix();
+    let workspace = workspace();
+    let arguments = arguments(&workspace, "source-slot", 23);
+    assert_eq!(
+        relay_at(&arguments, &answer(10, 10, now + 3_600), now).code,
+        RECORDED
+    );
+    let request = crate::usage_control::AutomaticRequest {
+        target: workspace.source.path(),
+        host: "claude",
+        session_id: "source-slot",
+        process_id: 23,
+        user_root: Some(workspace.user.path()),
+        kind: crate::usage_control::AutomaticKind::Slot,
+        task_id: "s-1",
+        run_id: None,
+        account: None,
+    };
+    let authorization =
+        crate::usage_control::authorize_automatic_dispatch(&request, |_| Ok(())).expect("judged");
+    assert!(
+        authorization.permit.is_some(),
+        "{}",
+        authorization.preflight.result.message
+    );
+    authorization.spend().expect("spent");
+    assert!(!workspace.source.path().join(".hive").exists());
+    assert!(workspace
+        .user
+        .path()
+        .join(".hive/runtime/usage-permits")
+        .is_dir());
+}

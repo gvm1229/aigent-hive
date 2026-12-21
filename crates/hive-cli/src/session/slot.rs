@@ -1,6 +1,7 @@
 //! `hive session slot`: the shared slot record (OV170-157).
 //!
-//! The record lives in the main checkout's `.hive/runtime/orchestrator/`, so every worktree of
+//! The record lives in the main checkout's `.hive/runtime/orchestrator/` (in the Hive source
+//! repository, which never gets `.hive/`, `.agents/work/orchestrator/record/`; OV170-235), so every worktree of
 //! one repository reads and writes the same copy, one command at a time under the record's
 //! lock. Generations, reservations and finished tasks are read and written inside that lock.
 //! The record shapes and the pure decisions live in [`hive_core::slot_ledger`].
@@ -665,27 +666,116 @@ impl Checkout {
 
 // ---- Record files ----
 
-pub(super) fn open_record(checkout: &Checkout) -> Result<Dir, String> {
-    ensure_consumer_target(&checkout.main).map_err(|error| error.to_string())?;
-    let root = Dir::open_ambient_dir(&checkout.main, ambient_authority())
-        .map_err(|error| format!("cannot open the main checkout: {error}"))?;
+/// Why the slot record cannot be used, in plain words with the next step (OV170-235).
+#[derive(Debug)]
+pub(super) struct RecordProblem {
+    pub(super) kind: RecordProblemKind,
+    pub(super) reason: String,
+    pub(super) next: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RecordProblemKind {
+    /// There is no place for the record, or it cannot be opened.
+    Unavailable,
+    /// Another command held the record lock the whole time.
+    Locked,
+}
+
+impl RecordProblem {
+    fn unavailable(reason: String, next: String) -> Self {
+        Self {
+            kind: RecordProblemKind::Unavailable,
+            reason,
+            next,
+        }
+    }
+}
+
+impl Checkout {
+    /// Whether the main checkout is the Hive source repository (`hive-source.json`).
+    pub(super) fn is_source(&self) -> bool {
+        std::fs::symlink_metadata(hive_core::source_marker_path(&self.main))
+            .is_ok_and(|metadata| metadata.is_file())
+    }
+
+    /// The record folder relative to the main checkout, as results name it.
+    pub(super) fn ledger(&self) -> &'static str {
+        if self.is_source() {
+            SOURCE_LEDGER_DIRECTORY
+        } else {
+            SLOT_LEDGER_DIRECTORY
+        }
+    }
+}
+
+/// Open the record folder in the main checkout: `.hive/runtime/orchestrator/` in a Hive
+/// project, `.agents/work/orchestrator/record/` in the Hive source repository, which never
+/// gets a `.hive` folder (OV170-235).
+pub(super) fn open_record(checkout: &Checkout) -> Result<Dir, RecordProblem> {
+    if checkout.is_source() {
+        return open_source_record(checkout);
+    }
+    let main = checkout.main.display();
+    ensure_consumer_target(&checkout.main).map_err(|error| {
+        RecordProblem::unavailable(
+            format!("the slot record's folder could not be checked safely: {error}"),
+            "run the command again on the repository's real folder path, with no linked folder in it".to_owned(),
+        )
+    })?;
+    let root = Dir::open_ambient_dir(&checkout.main, ambient_authority()).map_err(|error| {
+        RecordProblem::unavailable(
+            format!("the main checkout {main} could not be opened: {error}"),
+            "check that the main checkout folder exists and can be read, then run the command again".to_owned(),
+        )
+    })?;
     match root.symlink_metadata(".hive") {
         Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
         _ => {
-            return Err(
-                "the main checkout is not a Hive project (no .hive folder); the shared slot record lives there"
-                    .to_owned(),
-            )
+            return Err(RecordProblem::unavailable(
+                format!(
+                    "{main} is not a Hive project: the shared slot record lives in its .hive folder, and it has none"
+                ),
+                format!(
+                    "set the repository up as a Hive project with `hive setup --scope project --target {main}`, or work as a single agent without workers"
+                ),
+            ))
         }
     }
+    let unusable = |error: String| {
+        RecordProblem::unavailable(
+            format!("the slot record folder {SLOT_LEDGER_DIRECTORY} could not be opened: {error}"),
+            format!("make sure {SLOT_LEDGER_DIRECTORY} in {main} is an ordinary folder you can write to, then run the command again"),
+        )
+    };
     let hive = root
         .open_dir(".hive")
-        .map_err(|error| format!("cannot open .hive: {error}"))?;
-    let runtime = open_or_create_directory(&hive, "runtime")?;
-    open_or_create_directory(&runtime, "orchestrator")
+        .map_err(|error| unusable(error.to_string()))?;
+    let runtime = open_or_create_directory(&hive, "runtime").map_err(unusable)?;
+    open_or_create_directory(&runtime, "orchestrator").map_err(unusable)
 }
 
-pub(super) fn lock(record: &Dir) -> Result<Lock<'_>, String> {
+fn open_source_record(checkout: &Checkout) -> Result<Dir, RecordProblem> {
+    let main = checkout.main.display();
+    let unusable = |error: String| {
+        RecordProblem::unavailable(
+            format!(
+                "the Hive source repository keeps the slot record in {SOURCE_LEDGER_DIRECTORY}, which could not be opened: {error}"
+            ),
+            format!(
+                "make sure .agents/work in {main} is an ordinary folder you can write to (not a link or a file), then run the command again"
+            ),
+        )
+    };
+    let mut dir = Dir::open_ambient_dir(&checkout.main, ambient_authority())
+        .map_err(|error| unusable(error.to_string()))?;
+    for name in SOURCE_LEDGER_DIRECTORY.split('/') {
+        dir = open_or_create_directory(&dir, name).map_err(unusable)?;
+    }
+    Ok(dir)
+}
+
+pub(super) fn lock(record: &Dir) -> Result<Lock<'_>, RecordProblem> {
     // Another command may hold the lock, be writing it or have just removed it; each of those
     // reads as an error for a moment, so every lock error is retried for a few seconds.
     let mut last = String::new();
@@ -698,7 +788,13 @@ pub(super) fn lock(record: &Dir) -> Result<Lock<'_>, String> {
             }
         }
     }
-    Err(format!("the slot record stayed locked: {last}"))
+    Err(RecordProblem {
+        kind: RecordProblemKind::Locked,
+        reason: format!(
+            "another Hive command kept the slot record locked for 10 seconds, so nothing changed: {last}"
+        ),
+        next: "wait a moment and run the command again; if it keeps happening, look for a stuck `hive session slot` or `hive overclock` command and end it".to_owned(),
+    })
 }
 
 pub(super) fn read_bounded(dir: &Dir, name: &str, limit: u64) -> Result<Option<Vec<u8>>, String> {
@@ -940,7 +1036,7 @@ impl Record<'_> {
     fn finish(&self, record: &DoneRecord) -> Result<Vec<String>, String> {
         let name = done_file_name(&record.task_id);
         replace_json(&self.done, &name, record)?;
-        let mut changed = vec![format!("{SLOT_LEDGER_DIRECTORY}/{DONE}/{name}")];
+        let mut changed = vec![format!("{}/{DONE}/{name}", self.checkout.ledger())];
         let records = self.done_records()?;
         let trim = records_to_trim(
             &records
@@ -969,7 +1065,7 @@ impl Record<'_> {
             .write_all(lines.as_bytes())
             .and_then(|()| index.sync_all())
             .map_err(|error| format!("cannot write {DONE}/{INDEX_FILE}: {error}"))?;
-        changed.push(format!("{SLOT_LEDGER_DIRECTORY}/{DONE}/{INDEX_FILE}"));
+        changed.push(format!("{}/{DONE}/{INDEX_FILE}", self.checkout.ledger()));
         for index in trim {
             self.done
                 .remove_file(&records[index].0)
@@ -989,7 +1085,7 @@ impl Record<'_> {
         self.slots
             .remove_dir(&folder)
             .map_err(|error| format!("cannot release {folder}: {error}"))?;
-        Ok(format!("{SLOT_LEDGER_DIRECTORY}/{SLOTS}/{folder}"))
+        Ok(format!("{}/{SLOTS}/{folder}", self.checkout.ledger()))
     }
 }
 
@@ -1032,6 +1128,15 @@ fn refused(action: Action, code: &'static str, message: String, next: &str) -> S
     }
 }
 
+/// A record that cannot be used: its own code, the reason and the next step (OV170-235).
+fn record_refusal(action: Action, problem: RecordProblem) -> SessionResult {
+    let code = match problem.kind {
+        RecordProblemKind::Unavailable => "hive.slot-record-unavailable",
+        RecordProblemKind::Locked => "hive.slot-record-locked",
+    };
+    refused(action, code, problem.reason, &problem.next)
+}
+
 fn failure(
     action: Action,
     code: &'static str,
@@ -1049,7 +1154,7 @@ fn failure(
         changed_paths: Vec::new(),
         evidence: Vec::new(),
         next_action: Some(
-            "start no worker; fix the named problem and check `hive session slot status`"
+            "start no worker; nothing changed. Fix the problem the message names (a damaged record file, a missing folder or a wrong option), then check `hive session slot status`"
                 .to_owned(),
         ),
         data: None,
@@ -1081,8 +1186,14 @@ impl<'a> Record<'a> {
 
 fn execute(action: Action, arguments: &Arguments, now: u64) -> Result<SessionResult, String> {
     let checkout = resolve_checkout(&arguments.target)?;
-    let root = open_record(&checkout)?;
-    let _lock = lock(&root)?;
+    let root = match open_record(&checkout) {
+        Ok(root) => root,
+        Err(problem) => return Ok(record_refusal(action, problem)),
+    };
+    let _lock = match lock(&root) {
+        Ok(lock) => lock,
+        Err(problem) => return Ok(record_refusal(action, problem)),
+    };
     let record = Record::open(&checkout, &root, now)?;
     let mut answer = act(&record, action, arguments)?;
     super::overclock::after_slot_command(
@@ -1196,7 +1307,7 @@ fn status(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, S
     let limit = worker_limit(record.checkout, arguments.user_root.as_deref())?;
     let capacity = record.checkout.capacity(&limit);
     let mut data = json!({
-        "ledger": SLOT_LEDGER_DIRECTORY,
+        "ledger": record.checkout.ledger(),
         "shared_from_main_checkout": record.checkout.main != record.checkout.target,
         "git": record.checkout.git_common.is_some(),
         "capacity": capacity,
@@ -1320,7 +1431,10 @@ fn takeover(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult,
         }
         Err(error) => return Err(format!("cannot create generation {folder}: {error}")),
     }
-    let mut changed = vec![format!("{SLOT_LEDGER_DIRECTORY}/{GENERATIONS}/{folder}")];
+    let mut changed = vec![format!(
+        "{}/{GENERATIONS}/{folder}",
+        record.checkout.ledger()
+    )];
     // Carry every reservation over with a new ticket, so the old tickets change nothing.
     let mut tickets = Vec::new();
     let mut transferred = Vec::new();
@@ -1340,7 +1454,8 @@ fn takeover(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult,
             .map_err(|error| format!("cannot open {folder}: {error}"))?;
         replace_json(&dir, TASK_FILE, &task)?;
         changed.push(format!(
-            "{SLOT_LEDGER_DIRECTORY}/{SLOTS}/{folder}/{TASK_FILE}"
+            "{}/{SLOTS}/{folder}/{TASK_FILE}",
+            record.checkout.ledger()
         ));
         transferred.push(entry.slot);
         tickets.push(json!({
@@ -1370,7 +1485,8 @@ fn takeover(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult,
         .map_err(|error| format!("cannot open generation {folder}: {error}"))?;
     create_file(&dir, OWNER_FILE, &render(&owner)?)?;
     changed.push(format!(
-        "{SLOT_LEDGER_DIRECTORY}/{GENERATIONS}/{folder}/{OWNER_FILE}"
+        "{}/{GENERATIONS}/{folder}/{OWNER_FILE}",
+        record.checkout.ledger()
     ));
     let next_action = (!tickets.is_empty()).then(|| {
         "record the carried-over worktrees as \"transferred from <session> gen N\" in your session record before removing any, then reconcile each slot with host sessions, `git worktree list`, branches and pull requests".to_owned()
@@ -1737,7 +1853,7 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         let _ = record.slots.remove_dir(&folder);
         return Err(error);
     }
-    let path = format!("{SLOT_LEDGER_DIRECTORY}/{SLOTS}/{folder}/{TASK_FILE}");
+    let path = format!("{}/{SLOTS}/{folder}/{TASK_FILE}", record.checkout.ledger());
     let mut changed = vec![path.clone()];
     if let Some((switch, _)) = &switch {
         changed.extend(super::overclock::note_peak(
@@ -1954,7 +2070,8 @@ fn with_ticket(
         return release(record, &task, arguments);
     }
     let path = format!(
-        "{SLOT_LEDGER_DIRECTORY}/{SLOTS}/{}/{TASK_FILE}",
+        "{}/{SLOTS}/{}/{TASK_FILE}",
+        record.checkout.ledger(),
         slot_folder(task.slot)
     );
     match action {

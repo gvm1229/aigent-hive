@@ -273,14 +273,31 @@ fn relay_refusal(
     {
         return Ok(());
     }
-    let target = PinnedTarget::open(request.target)?;
-    let binding = bind_session(
-        &ParsedBinding {
-            session_id: request.session_id.to_owned(),
-            process_id: request.process_id,
-        },
-        "claude",
-    );
+    let parsed = ParsedBinding {
+        session_id: request.session_id.to_owned(),
+        process_id: request.process_id,
+    };
+    // The Hive source repository keeps its relay in the user root, keyed by the folder, where
+    // `hive usage relay` writes it (OV170-235).
+    let source = PinnedTarget::open_usage(request.target)?
+        .read_optional(Path::new("hive-source.json"), 4096)?
+        .is_some();
+    let (target, binding) = if source {
+        let mut scope = None;
+        let Some((inspected, runtime, global)) =
+            super::claude_runtime(request.target, request.user_root, &mut scope)?
+        else {
+            return Ok(());
+        };
+        let binding =
+            super::bind_runtime_session(&parsed, "claude", &inspected, global, Some(&runtime))?;
+        (runtime, binding)
+    } else {
+        (
+            PinnedTarget::open(request.target)?,
+            bind_session(&parsed, "claude"),
+        )
+    };
     let relayed = relay::read_snapshot(&target, &binding, SystemTime::now());
     match relay::slot_admission(false, &relayed, u8::MAX) {
         Ok(_) => Ok(()),
@@ -573,6 +590,32 @@ fn disk_floor(request: &AutomaticRequest<'_>) -> Result<(), AdapterError> {
 
 static PERMIT_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
+/// The folder whose `.hive/runtime/` keeps the permits of automatic work started for `target`:
+/// the project itself, or the user root for the Hive source repository (`hive-source.json`),
+/// which never gets a `.hive` folder (OV170-235). The owner check names the target, so permits
+/// of several targets in one user root never mix.
+pub(super) fn permit_runtime(
+    target: &Path,
+    user_root: Option<&Path>,
+) -> Result<PinnedTarget, AdapterError> {
+    let inspected = PinnedTarget::open_usage(target)?;
+    if inspected
+        .read_optional(Path::new("hive-source.json"), 4096)?
+        .is_none()
+    {
+        return PinnedTarget::open(target);
+    }
+    let user_root = match user_root {
+        Some(user_root) => user_root.to_path_buf(),
+        None => crate::user_install::resolve_user_root_path().map_err(|reason| {
+            AdapterError::Input(format!(
+                "the Hive source repository keeps usage permits in the user root, which could not be found: {reason}; pass --user-root"
+            ))
+        })?,
+    };
+    PinnedTarget::open(&user_root)
+}
+
 fn permit_path(permit_id: &str) -> Result<PathBuf, AdapterError> {
     let hex = permit_id
         .strip_prefix("sha256:")
@@ -651,7 +694,7 @@ fn issue(
         consumed_at_unix_seconds: None,
         report_label: exception.map(|(_, label)| label.to_owned()),
     };
-    let target = PinnedTarget::open(request.target)?;
+    let target = permit_runtime(request.target, request.user_root)?;
     prune(&target, issued / 1000);
     let path = permit_path(&record.permit_id)?;
     let bytes =
@@ -703,7 +746,7 @@ pub(super) fn consume_at(
     now_millis: u64,
 ) -> Result<PermitRecord, AdapterError> {
     check_task_id(owner.task_id)?;
-    let target = PinnedTarget::open(owner.target)?;
+    let target = permit_runtime(owner.target, owner.user_root)?;
     let path = permit_path(permit_id)?;
     let bytes = target
         .read_optional(&path, MAX_PERMIT_BYTES)?
@@ -738,7 +781,12 @@ pub(super) fn consume_at(
             format!("the permit expired {PERMIT_SECONDS} seconds after it was issued; check again"),
         ));
     }
-    let config = read_effective_config(&target, owner.user_root, Some(owner.host))?;
+    // The policy is the target's own, wherever its permits are kept (OV170-235).
+    let config = read_effective_config(
+        &PinnedTarget::open_usage(owner.target)?,
+        owner.user_root,
+        Some(owner.host),
+    )?;
     if effective_policy_digest(&config)? != record.policy_digest {
         return Err(AdapterError::Conflict(format!(
             "{PERMIT_POLICY_CHANGED}: the usage policy changed after the permit was issued; check again"

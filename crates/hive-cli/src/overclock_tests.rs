@@ -6,6 +6,7 @@ use crate::session::slot::tests::{code, hive_project, repo, run_at, user_setup, 
 use crate::usage_control::{write_test_capture, TEST_SESSION};
 use crate::user_setup::InterfaceLanguage;
 use hive_core::disk_floor::DiskSpace;
+use hive_core::overclock::OVERCLOCK_HISTORY_DIRECTORY;
 use std::fs;
 
 const HOUR: u64 = 3_600;
@@ -759,7 +760,11 @@ fn overclock_names_why_a_folder_without_hive_has_no_record() {
     ];
     let (action, parsed) = parse(&arguments).unwrap();
     let answer = serde_json::to_value(execute(action, &parsed, *START).unwrap()).unwrap();
-    assert_eq!(code(&answer), "hive.overclock-record-unavailable", "{answer}");
+    assert_eq!(
+        code(&answer),
+        "hive.overclock-record-unavailable",
+        "{answer}"
+    );
     assert!(answer["next_action"]
         .as_str()
         .unwrap()

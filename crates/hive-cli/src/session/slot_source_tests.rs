@@ -5,7 +5,7 @@
 
 use super::tests::{code, pid, run_at, START};
 use super::*;
-use crate::usage_control::{write_test_capture, TEST_SESSION};
+use crate::usage_control::{write_test_source_capture, TEST_SESSION};
 use std::fs;
 
 const HEALTHY: &[(&str, u32, f64, u64)] =
@@ -44,7 +44,9 @@ pub(in crate::session) fn source_repo() -> Source {
         "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\nprofile:\n  id: web-developer\npersona:\n  id: balanced\nselected_hosts:\n  - claude\nskills:\n  mode: individual\n  selected:\n    - user-setup\nusage_guard:\n  enabled: true\n  mode: auto\n  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n",
     )
     .unwrap();
-    write_test_capture(&home, HEALTHY);
+    for checkout in [&main, &worktree] {
+        write_test_source_capture(checkout, &home, HEALTHY);
+    }
     Source {
         _root: root,
         main,
@@ -116,7 +118,10 @@ fn the_source_repository_keeps_its_slot_record_under_agents_work() {
     // A linked worktree shares the main checkout's record.
     let second = source.claim(&source.worktree, "s-2");
     assert_eq!(code(&second), "hive.slot-claimed", "{second}");
-    assert!(source.record().join("generations/gen-0001/owner.json").is_file());
+    assert!(source
+        .record()
+        .join("generations/gen-0001/owner.json")
+        .is_file());
     assert!(source.record().join("slots/slot-1/task.json").is_file());
     assert!(source.record().join("slots/slot-2/task.json").is_file());
     // Every changed path names where the file really is.
@@ -188,18 +193,12 @@ fn a_normal_folder_without_hive_is_refused_with_its_own_reason() {
     let next = answer["next_action"].as_str().unwrap();
     assert!(next.contains("hive setup"), "{answer}");
     assert!(!base.join(".hive").exists());
-    let korean = crate::human_output::render(
-        &answer,
-        crate::user_setup::InterfaceLanguage::Ko,
-        "session",
-    );
+    let korean =
+        crate::human_output::render(&answer, crate::user_setup::InterfaceLanguage::Ko, "session");
     assert!(korean.contains("자리 기록"), "{korean}");
     assert!(korean.contains("다음 단계"), "{korean}");
-    let english = crate::human_output::render(
-        &answer,
-        crate::user_setup::InterfaceLanguage::En,
-        "session",
-    );
+    let english =
+        crate::human_output::render(&answer, crate::user_setup::InterfaceLanguage::En, "session");
     assert!(english.contains("slot record"), "{english}");
     assert!(english.contains("Next"), "{english}");
 }

@@ -93,10 +93,6 @@ checkout's `.hive/runtime/orchestrator/`.
   relaunch a finished task; its late notices get no tool calls. Refill a freed slot at once, the
   documentation worker first after a merge. At start and each loop pass, compare `status` with host
   sessions, `git worktree list` and PRs.
-- Where project rules forbid `.hive/` (the Hive source repository), keep the same ledger as folders
-  in the primary checkout's `.agents/work/orchestrator/`: `mkdir gen-NNNN` (`owner.md`), `mkdir
-  slots/slot-N` (`task.md`), `done/<task-id>.md`, `budget.md`; run the project's usage check before
-  each launch. Workers check newest generation = theirs as `verify` would; no lock closes the gap.
 
 ## 6. Retries and documents
 

@@ -2,7 +2,10 @@ mod antigravity;
 mod auto_mode;
 mod automatic;
 #[cfg(test)]
-pub(crate) use auto_mode::tests::{capture as write_test_capture, SESSION as TEST_SESSION};
+pub(crate) use auto_mode::tests::{
+    capture as write_test_capture, source_capture as write_test_source_capture,
+    SESSION as TEST_SESSION,
+};
 pub(crate) use auto_mode::{wait_reset_guidance, LoopUsagePolicy, ModeView};
 pub(crate) use automatic::{
     authorize_automatic_dispatch, automatic_check_host, refusal_parts, spend_hook_permit,
@@ -431,7 +434,9 @@ fn dispatch_preflight(
     account: Option<&str>,
     mut validate_observation: impl FnMut(&usage::NormalizedSnapshot) -> Result<(), AdapterError>,
 ) -> Result<DispatchPreflight, AdapterError> {
-    let _consumer = PinnedTarget::open(target)?;
+    // A Hive project, or the Hive source repository whose permits live in the user root
+    // (OV170-235); any other folder is refused here.
+    let _consumer = automatic::permit_runtime(target, user_root)?;
     if process == 0
         || session.is_empty()
         || session.len() > 256
@@ -471,7 +476,10 @@ fn verify_dispatch_preflight(preflight: &DispatchPreflight) -> Result<(), Adapte
         ));
     }
     let args = &preflight.arguments;
-    let target = PinnedTarget::open(&args.target)?;
+    // The same target rule as the preflight: a Hive project, or the Hive source repository read
+    // the way enforcement read it (OV170-235).
+    automatic::permit_runtime(&args.target, args.user_root.as_deref())?;
+    let target = PinnedTarget::open_usage(&args.target)?;
     let config = read_effective_config(&target, args.user_root.as_deref(), args.host.as_deref())?;
     if effective_policy_digest(&config)? != preflight.trace.policy_digest {
         return Err(AdapterError::Conflict(
