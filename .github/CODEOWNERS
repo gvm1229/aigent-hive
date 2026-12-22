@@ -7,6 +7,7 @@
 /.github/workflows/model-table-renew.yml @gvm1229
 /scripts/model_table_publish.py @gvm1229
 /scripts/model_table_ed25519.py @gvm1229
+/scripts/model_table_new_keys.py @gvm1229
 /scripts/sync-role-models.py @gvm1229
 /harness/roles/model-tiers.toml @gvm1229
 /harness/model-table/ @gvm1229
