@@ -1051,8 +1051,10 @@ mod tests {
     /// shows as a raw id.
     #[test]
     fn every_claude_table_model_has_a_display_name() {
-        let table: toml::Value =
-            toml::from_str(include_str!("../../../harness/roles/model-tiers.toml")).unwrap();
+        // Read at test time: the table is data and is never embedded in a build.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../harness/roles/model-tiers.toml");
+        let table: toml::Value = toml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         for entry in table["hosts"]["claude"]["models"].as_array().unwrap() {
             let name = entry["name"].as_str().unwrap();
             let model = entry["model"].as_str().unwrap();
