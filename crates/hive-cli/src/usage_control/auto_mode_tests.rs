@@ -84,6 +84,46 @@ pub(crate) fn capture_aged(root: &Path, windows: &[(&str, u32, f64, u64)], age: 
     capture_windows(root, &windows, received);
 }
 
+/// The same capture for the Hive source repository `source`: it lives in the user root's
+/// runtime, keyed by the source folder (OV170-235).
+pub(crate) fn source_capture(source: &Path, user_root: &Path, windows: &[(&str, u32, f64, u64)]) {
+    let received = now();
+    let windows = windows
+        .iter()
+        .map(|(name, minutes, remaining, reset)| {
+            json!({"name": name, "window_minutes": minutes, "remaining_percent": remaining,
+                "resets_at_unix_seconds": received + reset * 60})
+        })
+        .collect::<Vec<_>>();
+    let inspected = crate::run::PinnedTarget::open_usage(source).unwrap();
+    let runtime = crate::run::PinnedTarget::open(user_root).unwrap();
+    let bound = super::super::bind_runtime_session(
+        &ParsedBinding {
+            session_id: SESSION.into(),
+            process_id: 1,
+        },
+        "claude",
+        &inspected,
+        true,
+        Some(&runtime),
+    )
+    .unwrap();
+    let capture = json!({
+        "schema_version": 1,
+        "sensor_id": "claude-statusline",
+        "sensor_version": "2.1.0",
+        "host_scope": "claude",
+        "session_id_digest": bound.session_digest,
+        "received_at_unix_seconds": received,
+        "received_at_unix_millis": received * 1000,
+        "expires_at_unix_seconds": received + 120,
+        "windows": windows,
+    });
+    let path = user_root.join(super::super::claude_capture_path_for(&bound).unwrap());
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, serde_json::to_vec(&capture).unwrap()).unwrap();
+}
+
 /// Write a capture with raw window objects, received at `now`.
 fn capture_windows(root: &Path, windows: &[Value], now: u64) {
     let bound = bind_session(

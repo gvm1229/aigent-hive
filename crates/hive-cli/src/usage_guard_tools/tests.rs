@@ -805,24 +805,43 @@ fn fifty_two_auto_hook_notices_direct_calls_and_stops_subagent_starts() {
     );
 }
 
-/// Plan test 49, row "호스트가 만드는 하위 에이전트": a subagent start needs a measurement from
-/// the last 120 seconds; a missing or older reading stops it and a direct call still passes.
+/// OV170-234 (maintainer decision D2): usage unknown never stops automatic work. No reading,
+/// an old reading or a reading whose reset has passed lets a subagent or session start, with a
+/// one-line notice; a direct call stays silent.
 #[test]
-fn forty_nine_auto_hook_stops_subagent_starts_without_a_fresh_measurement() {
+fn ov170_234_unknown_usage_lets_subagent_and_session_starts_pass_with_a_notice() {
     let root = root_with(&["claude"], "  mode: auto\n");
-    let agent = tool_call("Agent");
-    let stopped = decide(Event::ClaudePreToolUse, &agent, root.path(), NOW);
-    assert_eq!(stopped["continue"], false);
-    assert!(stopped["stopReason"]
-        .as_str()
-        .unwrap()
-        .contains("hive.usage-unknown-automatic"));
-    // 121 seconds old: too old for automatic work, fine for the 15-minute direct check.
-    store(root.path(), &claude_reading(121, 80.0, 80.0));
-    assert_eq!(
-        decide(Event::ClaudePreToolUse, &agent, root.path(), NOW)["continue"],
-        false
+    for tool in super::hook::CLAUDE_SUBAGENT_TOOLS {
+        let answer = decide(Event::ClaudePreToolUse, &tool_call(tool), root.path(), NOW);
+        assert!(answer.get("continue").is_none(), "{tool}: {answer}");
+        assert!(
+            answer.get("hookSpecificOutput").is_none(),
+            "{tool}: {answer}"
+        );
+        let line = answer["systemMessage"].as_str().expect("one-line notice");
+        assert!(!line.contains('\n'), "{line}");
+    }
+    // A reading past the line whose reset time has passed is unknown again: it passes.
+    let reset_passed = ToolReading::new("claude", "claude-statusline", NOW - 7_200)
+        .with_limit(Limit::FiveHour, 0.0, NOW - 60)
+        .with_limit(Limit::Weekly, 2.0, NOW - 60);
+    store(root.path(), &reset_passed);
+    let start = decide(
+        Event::ClaudePreToolUse,
+        &tool_call("mcp__ccd_session__start_session"),
+        root.path(),
+        NOW,
     );
+    assert!(start.get("continue").is_none(), "{start}");
+    // A healthy reading older than 120 seconds no longer stops anything.
+    store(root.path(), &claude_reading(3_000, 80.0, 80.0));
+    let agent = decide(
+        Event::ClaudePreToolUse,
+        &tool_call("Agent"),
+        root.path(),
+        NOW,
+    );
+    assert!(agent.get("continue").is_none(), "{agent}");
     assert_eq!(
         decide(
             Event::ClaudePreToolUse,
@@ -832,12 +851,82 @@ fn forty_nine_auto_hook_stops_subagent_starts_without_a_fresh_measurement() {
         ),
         json!({})
     );
-    // A healthy reading from the last 120 seconds lets the subagent start.
-    store(root.path(), &claude_reading(120, 80.0, 80.0));
+}
+
+/// OV170-234 (D2): a measured reading inside the line lets automatic work start, also while
+/// the 5-hour pace is tight; only a measured value past the line before its reset stops it,
+/// however old the reading is, and the stop names the number and the reset.
+#[test]
+fn ov170_234_only_a_measured_value_past_the_line_before_reset_stops_automatic_work() {
+    let root = root_with(&["claude"], "  mode: auto\n");
+    let agent = tool_call("Agent");
+    // Past the weekly line, measured an hour ago, reset still ahead: stop.
+    store(root.path(), &claude_reading(3_600, 80.0, 3.0));
+    let stopped = decide(Event::ClaudePreToolUse, &agent, root.path(), NOW);
+    assert_eq!(stopped["continue"], false, "{stopped}");
+    let reason = stopped["stopReason"].as_str().unwrap();
+    assert!(reason.contains("hive.usage-auto-weekly-floor"), "{reason}");
+    assert!(reason.contains("3%"), "{reason}");
+    // A used-up 5-hour limit before its reset also stops.
+    store(root.path(), &claude_reading(40, 0.0, 80.0));
+    assert_eq!(
+        decide(Event::ClaudePreToolUse, &agent, root.path(), NOW)["continue"],
+        false
+    );
+    // Inside the line, including a nearly used 5-hour limit that resets soon.
+    store(root.path(), &claude_reading(31, 5.0, 80.0));
+    assert!(decide(Event::ClaudePreToolUse, &agent, root.path(), NOW)
+        .get("continue")
+        .is_none());
+    store(root.path(), &claude_reading(30, 80.0, 80.0));
     assert_eq!(
         decide(Event::ClaudePreToolUse, &agent, root.path(), NOW),
         json!({})
     );
+    // Direct work always passes.
+    assert!(decide(
+        Event::ClaudePreToolUse,
+        &tool_call("Bash"),
+        root.path(),
+        NOW
+    )
+    .get("continue")
+    .is_none());
+}
+
+/// OV170-234 defect 3: `hive usage session --action disable` really turns the hook off for
+/// that session, in `auto` and in `hard-cap`; other sessions keep the guard.
+#[test]
+fn ov170_234_session_disable_really_turns_the_hook_off_for_that_session() {
+    for extra in ["  mode: auto\n", "  mode: hard-cap\n"] {
+        let root = root_with(&["claude"], extra);
+        let project = tempfile::tempdir().unwrap();
+        crate::usage_control::disable_session_for_test(
+            project.path(),
+            root.path(),
+            "claude",
+            "off-session",
+        );
+        store(root.path(), &claude_reading(30, 0.0, 0.0));
+        let nested = project.path().join("src");
+        fs::create_dir_all(&nested).unwrap();
+        for tool in ["Agent", "Bash"] {
+            let off = json!({"tool_name": tool, "session_id": "off-session",
+                "cwd": nested.to_string_lossy()});
+            assert_eq!(
+                decide(Event::ClaudePreToolUse, &off, root.path(), NOW),
+                json!({}),
+                "{extra} {tool}"
+            );
+        }
+        let other = json!({"tool_name": "Agent", "session_id": "other-session",
+            "cwd": project.path().to_string_lossy()});
+        assert_eq!(
+            decide(Event::ClaudePreToolUse, &other, root.path(), NOW)["continue"],
+            false,
+            "{extra}"
+        );
+    }
 }
 
 /// `hard-cap` and a setup still waiting for the mode question keep the old hook: a direct call

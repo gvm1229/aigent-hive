@@ -569,11 +569,39 @@ fn relay_bytes(
         now_millis,
         |old| old.received_at_unix_millis,
     )?;
+    if record.plan_status == "ok" {
+        if let Some(user_root) = arguments.user_root.as_deref() {
+            // OV170-234: the host hook reads only the per-tool reading of the user root. A
+            // failed write leaves the hook at "unknown", which never stops work.
+            let _ = crate::usage_guard_tools::reading::write(user_root, &hook_reading(&record));
+        }
+    }
     let mut result = recorded_result(&record, &located.relative, changed, &desired);
     if let (Some(context), Some(data)) = (validated.context, result.data.as_mut()) {
         data["session_context"] = record_context(arguments, context, now);
     }
     Ok(result)
+}
+
+/// The host hook's reading of a relay: the 5-hour and all-models weekly limits in remaining
+/// percent. A 5-hour limit before its start is full with no reset; per-model limits stay out.
+fn hook_reading(record: &RelayRecord) -> crate::usage_guard_tools::reading::ToolReading {
+    use crate::usage_guard_tools::reading::{Limit, ToolReading};
+    record.windows.iter().fold(
+        ToolReading::new("claude", SOURCE, record.received_at_unix_seconds),
+        |reading, window| {
+            let limit = match (window.name.as_str(), &window.model) {
+                ("session", None) => Limit::FiveHour,
+                ("weekly", None) => Limit::Weekly,
+                _ => return reading,
+            };
+            reading.with_limit(
+                limit,
+                window.remaining_percent,
+                window.resets_at_unix_seconds.unwrap_or(0),
+            )
+        },
+    )
 }
 
 /// OV170-180: keep the answer's `context` for its session beside the slot record. Display only;
