@@ -11,7 +11,7 @@
 //! fresh start it also shows the due knowledge-optimization line (S12), which records the day it
 //! was shown in the schedule state; `HIVE_RULE_REMINDER=off` does not turn that line off.
 //! `HIVE_RULE_REMINDER=off` turns the rule reminders off, including the saved response-language
-//! line (OV170-241) that opens the compaction reminder and every `prompt-context` answer.
+//! line (OV170-242) that opens the compaction reminder and every `prompt-context` answer.
 
 use std::io::Read;
 use std::path::Path;
@@ -35,7 +35,7 @@ const QUESTION_EN: &str = "Hive rule reminder before this question: offer select
 const QUESTION_KO: &str = "Hive 규칙 상기(질문 직전): 선택지를 주는 질문(고정 규칙). 승인은 지침에 승인 필요로 적힌 행동만 묻고, 그런 행동(예: 정식판 출시)은 반드시 질문. 그 밖에는 묻지 않고 진행한 뒤 보고. 질문은 그 자체로 이해되게: 무엇을 정하는지·왜 중요한지·선택지마다 무엇을 하는지 적고, 사용자가 찾아봐야 하는 번호·파일·이전 메시지만 가리키기 금지.";
 const COMPACT_EN: &str = " This session was compacted; reread the always-on rules before deciding, and when the current unit of work is done, suggest starting a new session.";
 const COMPACT_KO: &str = " 이 세션은 압축을 거침: 결정 전에 항상 지킬 규칙을 다시 확인하고, 지금 단락의 일이 끝나면 새 세션 시작을 권장.";
-/// The saved response language (OV170-241); shown first so a shortened context keeps it.
+/// The saved response language (OV170-242); shown first so a shortened context keeps it.
 const LANGUAGE_EN: &str =
     "Response language: English (saved setting). A message in another language does not change it.";
 const LANGUAGE_KO: &str = "응답 언어: 한국어(저장된 설정). 다른 언어 메시지로 바뀌지 않음.";

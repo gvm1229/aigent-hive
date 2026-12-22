@@ -3,7 +3,7 @@
 //!
 //! The hook reads the host-owned JSON on stdin, runs one bounded retrieval with the prompt as
 //! the query, and prints the hits as `hookSpecificOutput.additionalContext`. The first line
-//! restates the saved response language (OV170-241), even when a failure, a disabled Wiki, an
+//! restates the saved response language (OV170-242), even when a failure, a disabled Wiki, an
 //! empty prompt, or zero hits leaves nothing else to add; without a readable setup the hook
 //! prints nothing. It never blocks the prompt and always exits 0. The only write is the
 //! retrieval count and day of each injected claim (OV170-076 S11, decision 9), plus, only with `HIVE_PROMPT_CONTEXT_DEBUG=1`, one line about the session

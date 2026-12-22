@@ -1,4 +1,4 @@
-//! The saved response language is restated on every prompt and after compaction (OV170-241).
+//! The saved response language is restated on every prompt and after compaction (OV170-242).
 
 use super::*;
 use prompt_context::PromptContextHost;

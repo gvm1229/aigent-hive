@@ -6303,7 +6303,7 @@ mod tests {
                 "{input}"
             );
         }
-        // Only the saved response language is left to say (OV170-241).
+        // Only the saved response language is left to say (OV170-242).
         let language_only = |input: &str| {
             let output = prompt_context::prompt_context(input, user.path()).expect("hook output");
             assert_eq!(beyond_language_line(&output), None, "{input}");
@@ -10162,7 +10162,7 @@ mod tests {
     /// Pinned rules reach every prompt with the session project's pins (OV170-107).
     mod pinned_delivery_tests;
 
-    /// The saved response language reaches every prompt and survives compaction (OV170-241).
+    /// The saved response language reaches every prompt and survives compaction (OV170-242).
     mod response_language_tests;
 
     /// Memory written by released binaries moves without loss (OV170-077 PR 7).

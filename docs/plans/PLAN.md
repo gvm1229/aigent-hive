@@ -69,7 +69,7 @@
 | [0.17.0-prerelease-fixes-2.md](active/0.17.0-prerelease-fixes-2.md) | `OV170-202–204`, `OV170-229–236`, `OV170-238–239` | 정식판 전 수정 2 |
 | [0.17.0-update-path-audit.md](active/0.17.0-update-path-audit.md) | `OV170-205–228` | 업데이트 경로 감사 결함 |
 | [0.17.0-update-help.md](active/0.17.0-update-help.md) | `OV170-103–105`, `OV170-110`, `OV170-113–117` | 갱신 실패 안내·계획 밖 작업 등록 |
-| [0.17.0-rule-scope.md](active/0.17.0-rule-scope.md) | `OV170-106–108`, `OV170-241` | 전역 지식 오염 방지·고정 규칙 전달 |
+| [0.17.0-rule-scope.md](active/0.17.0-rule-scope.md) | `OV170-106–108`, `OV170-242` | 전역 지식 오염 방지·고정 규칙 전달 |
 | [0.17.0-backup-location.md](active/0.17.0-backup-location.md) | `OV170-109` | 백업 폴더 위치 지정 |
 | [0.17.0-loop-resume-rename.md](active/0.17.0-loop-resume-rename.md) | `OV170-111–112` | 자율 루프 자동 재개와 이름 변경 |
 | [0.17.0-orchestrator-source.md](active/0.17.0-orchestrator-source.md) | `OV170-150–152`, `OV170-182`, `OV170-233`, `OV170-237` | orchestrator 소스 Skill과 지침 |
