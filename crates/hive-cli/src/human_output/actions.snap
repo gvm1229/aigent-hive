@@ -390,6 +390,18 @@ RegisterDiscordUser
 ko: 결정 질문 답변자 등록 완료.
 en: Success. Decision answerer registered.
 
+AutoHandoff
+ko: 자동 인계 요청 처리 완료.
+en: Success. Automatic handoff processed.
+
+SaveAutoHandoff
+ko: 인계 기록 저장 확인 완료.
+en: Success. Handoff record checked.
+
+ShowAutoHandoff
+ko: 저장된 인계 기록 확인 완료.
+en: Success. Saved handoff read.
+
 DeveloperReport
 ko: 문제 보고 자료 처리 완료.
 en: Success. Problem report processed.

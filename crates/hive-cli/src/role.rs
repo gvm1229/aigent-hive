@@ -581,6 +581,58 @@ pub(crate) fn handoff_entry(
     serde_json::to_value(entry).map_err(|error| AdapterError::Internal(error.to_string()))
 }
 
+/// Whether every named role's entry holds `mark` (OV170-239).
+pub(crate) fn entries_contain(
+    bytes: &[u8],
+    role_ids: &[String],
+    mark: &str,
+) -> Result<bool, AdapterError> {
+    let document = HandoffDocument::parse(bytes)?;
+    Ok(role_ids.iter().all(|role_id| {
+        document
+            .envelope
+            .handoffs
+            .get(role_id)
+            .is_some_and(|entry| entry.markdown.contains(mark))
+    }))
+}
+
+/// The rest of the first line that starts with `prefix` in the named roles' entries.
+pub(crate) fn first_entry_line(
+    bytes: &[u8],
+    role_ids: &[String],
+    prefix: &str,
+) -> Result<Option<String>, AdapterError> {
+    let document = HandoffDocument::parse(bytes)?;
+    Ok(role_ids
+        .iter()
+        .filter_map(|role_id| document.envelope.handoffs.get(role_id))
+        .flat_map(|entry| entry.markdown.lines())
+        .find_map(|line| line.strip_prefix(prefix))
+        .map(str::to_owned))
+}
+
+/// The same handoff with each named role's entry text changed by `edit`.
+pub(crate) fn with_automatic_block(
+    bytes: &[u8],
+    role_ids: &[String],
+    updated_at: &str,
+    edit: impl Fn(&str) -> String,
+) -> Result<Vec<u8>, AdapterError> {
+    let mut document = HandoffDocument::parse(bytes)?;
+    for role_id in role_ids {
+        let entry = document.envelope.handoffs.get_mut(role_id).ok_or_else(|| {
+            AdapterError::Conflict(format!(
+                "shared handoff has no entry for active role {role_id}"
+            ))
+        })?;
+        entry.markdown = edit(&entry.markdown);
+        updated_at.clone_into(&mut entry.updated_at);
+    }
+    updated_at.clone_into(&mut document.envelope.updated_at);
+    document.encode()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{

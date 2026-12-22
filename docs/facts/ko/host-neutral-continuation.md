@@ -9,8 +9,8 @@ summary: "Host 소유 Goal·task의 전체 차단 전 모든 미통과 criterion
 tags: [hooks, orchestration, v0-10]
 aliases: ["Continuation closure gate"]
 sources:
-  - "repo:crates/hive-cli/src/run.rs#sha256:c552a93b225e09f75d7aaa1841745aed5182374bb95a0a24bd62a2092979ae8e"
-  - "repo:crates/hive-core/src/run.rs#sha256:61eadfbbb9f6fa834f9c3579d51b78e39688c5c93c6e503aa4aca47d2cd68050"
+  - "repo:crates/hive-cli/src/run.rs#sha256:1812d9c46dea6e791338de200384bf9895a7677db3b342cbcbe1ade83e44963d"
+  - "repo:crates/hive-core/src/run.rs#sha256:4e05150d763308cee74f08b96d03502c9a8daf589f7ea4b3bd5d8ec79bf9f133"
   - "repo:harness/project-bases/0.16.1/skills/verified-workflow/SKILL.md#sha256:f06e29b9f7738d4ef33c16bd45fea4844e9408b87ee287c611d152d2f6c76cf6"
   - "repo:tests/conformance/contracts/test_run_role_contracts.py#sha256:b1dac32046530e7fe5729105bcb446b098928c05378a29f83295d2483d12193f"
 links: [agent-autonomous-continuation, consumer-session-coordination, v0-10-product-scope]
@@ -26,4 +26,4 @@ status: active
 - `blocked|usage-limited`: 모든 미통과 criterion의 `blocked_criteria` 범위 일치 필수, partial 범위 거부·write `0건`
 - continuation checkpoint: session digest·최대 3회 retry·used attempt·cancel 상태
 - Stop adapter: 새 run revision에서 Agent 소유 작업이 남은 경우 1회 nudge
-- Hook mutation: Host Goal·task·canonical run state 변경 `0건`
+- Hook mutation: Host Goal·task·run 상태·통과 기준 변경 `0건`. 기록 전용 예외: 자동 인계 `Stop` 훅의 `HANDOFF.md` 표시 구간 교체와 `STATUS.md` 순번·시각 증가

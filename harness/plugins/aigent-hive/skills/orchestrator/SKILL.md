@@ -52,7 +52,8 @@ Every brief also carries the wake rule: never end a turn while CI or another lon
 unless a background command that blocks until the job ends is armed, so its end wakes the worker. On
 wake the worker fixes failures in a new commit, reruns jobs cancelled for lack of capacity, arms a
 new watch, and when done reports once by ending its turn. Reason: a worker ending its turn on
-"waiting" is never woken; its slot stalls.
+"waiting" is never woken; its slot stalls. Before reporting it runs `hive run auto-handoff save
+--target <worktree> --task <id> --pull-request <number> --next <step>`.
 
 Every brief also carries the no-delegation rule: the worker runs every step it can itself and its
 report lists no commands for the user. Only steps needing the user's own login or 2FA, or a physical
@@ -91,11 +92,12 @@ checkout's `.hive/runtime/orchestrator/`.
   `hive.slot-model-limit` (another tier's model, or wait). Report each refusal or lowered tier in
   one line with its state, reason and next reset; never slow down silently.
 - Free a slot (`release`) after merge (or a checked result), archived worker session, removed
-  worktree and deleted branch. Read the worker's latest report first: a failed, skipped or
-  unverified item keeps it unarchived until it passes or an open issue or PR tracks it. Never
-  relaunch a finished task; its late notices get no tool calls. Refill a freed slot at once, the
-  documentation worker first after a merge. At start and each loop pass, compare `status` with host
-  sessions, `git worktree list` and PRs.
+  worktree and deleted branch. Read the worker's latest report and saved handoff first (`hive run
+  auto-handoff show --target <checkout> --all`), and pass what matters to the next slot's brief: a
+  failed, skipped or unverified item keeps it unarchived until it passes or an open issue or PR
+  tracks it. Never relaunch a finished task; its late notices get no tool calls. Refill a freed slot
+  at once, the documentation worker first after a merge. At start and each loop pass, compare
+  `status` with host sessions, `git worktree list` and PRs.
 
 ## 6. Retries and documents
 
