@@ -2,10 +2,10 @@
 
 Before starting or resuming planned work:
 
-1. Read `PLAN.md`, `CURRENT.md` and every item of the owning fragment.
-2. Compare source, tests, artifacts, outside evidence and protected boundaries.
+1. Read `PLAN.md`, `CURRENT.md` and every owning-fragment item.
+2. Check source, tests, artifacts, outside evidence and protected boundaries.
 3. Mark proven work done; leave indirect, stale or contradictory evidence open.
-4. Queue work only from the reconciled fragment.
+4. Queue work only from that fragment.
 
 Load all active fragments only for a release audit. Archive, backlog, goal text, chat and scratch
 never override the active plan.
