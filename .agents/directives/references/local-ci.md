@@ -7,3 +7,6 @@
   to `develop`. First post a PR comment with the job, SHA, OS, commands, result and limits.
   Never use it for a job that ran and failed, for code from outside contributors, for `main`, or
   for release, candidate or stable evidence; those need green GitHub CI.
+- Documentation-only PR (maintainer, 2026-12-23): merge to `develop` as soon as the task is complete;
+  do not wait for CI. First pass `dev-check.py quick` and the documentation tests locally. It must
+  change only documents; product, Skill, script, test or workflow changes still wait for CI.
