@@ -13,7 +13,13 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    let root = tempfile::tempdir_in(fs::canonicalize(std::env::temp_dir()).unwrap()).unwrap();
+    let temporary = std::env::temp_dir();
+    let temporary = if cfg!(windows) {
+        temporary
+    } else {
+        fs::canonicalize(temporary).unwrap()
+    };
+    let root = tempfile::tempdir_in(temporary).unwrap();
     let home = root.path().join("home");
     let work = root.path().join("work");
     fs::create_dir_all(home.join(".hive/config")).unwrap();

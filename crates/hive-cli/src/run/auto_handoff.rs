@@ -325,8 +325,8 @@ fn stop(arguments: &HookArguments, folder: &Path, session: &str) -> Result<(), S
 
 fn command_place(options: &[(&str, &str)]) -> Result<(PathBuf, Place), AdapterError> {
     let target = PathBuf::from(required(options, "--target")?);
-    let target = target
-        .canonicalize()
+    // Not canonicalized: Git for Windows does not take the `\\?\` form as a folder.
+    let target = std::path::absolute(target)
         .map_err(|error| AdapterError::Input(format!("cannot open --target: {error}")))?;
     let user_root = super::optional(options, "--user-root").map(PathBuf::from);
     let place = Place::find(&target, user_root.as_deref())
