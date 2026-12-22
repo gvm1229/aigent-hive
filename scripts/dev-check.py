@@ -336,6 +336,7 @@ def quick_steps(base: str) -> list[tuple[str, Callable[[], None]]]:
         ("commit policy hooks", in_process(check_commit_hooks)),
         ("cargo fmt --all --check", cargo_fmt),
         ("plan state", command(str(ROOT / "scripts/check-plan-state.py"))),
+        ("Agent directives", command(str(ROOT / "scripts/check-agent-directives.py"), "--output", "json")),
         ("Markdown links", command(str(ROOT / "scripts/check-markdown-links.py"), "--output", "json")),
         ("state registry", command(str(ROOT / "scripts/check-state-registry.py"))),
         ("built-in Skill digests", in_process(check_skill_digests)),

@@ -1,92 +1,100 @@
 # 인계: 0.17.0 마무리
 
-> 작성: 2026-12-21, 계획 세션(유지관리자와 함께)
+> 작성: 2026-12-23, 지휘 세션(이 Mac)
 > 대상: 이 파일만 받고 시작하는 새 세션
-> 기준: `develop` `ad02edb52` 이후, PC 설치판 `0.17.0-test.24`
+> 기준: `develop` `c27446f81` 이후. 이 Mac 설치판 `0.17.0-test.26`, 공개 안정판 `0.16.1`
 
-이 파일을 받은 세션의 작업 순서: 아래 순서 그대로. 이 파일과 저장소 지침(`AGENTS.md`, `.agents/directives/`)이 어긋나면 지침 우선, 어긋난 점은 유지관리자에게 보고.
+이 파일과 저장소 지침(`AGENTS.md`, `.agents/directives/`)이 어긋나면 지침 우선, 어긋난 점은 유지관리자에게 보고. 진행률은 [CURRENT](CURRENT.md)의 `HIVE:PLAN-STATE`, 항목별 내용은 [활성 계획](../plans/PLAN.md)이 정본.
 
-## 1. 목표와 경계
+## 1. 목표와 유지관리자 결정
 
-**목표:** 0.17.0의 정식판 출시 준비 완료. 정식판 출시 자체는 유지관리자 승인 필요라서 준비까지만.
+**목표:** 0.17.0 정식판 출시 준비 완료. 정식판 tag·`main` 병합·정식판 게시는 유지관리자의 명시 승인 필요.
 
-**구조 변경 금지 규칙 폐기(유지관리자 결정 2026-12-21).** 처음 이 파일에 적은 "0.17.0에서는 큰 구조 변경·새 기능 금지" 규칙은 무효. 이유: 0.17.0에 이미 큰 변경 다수. 큰 변경이 필요하면 이번 버전에 함께 실어 사용자가 바뀐 모습을 한 번만 겪게 하는 것이 목적(다음 버전으로 미루면 두 번). 적용 범위:
+| 결정 | 내용 |
+| --- | --- |
+| 작업 방식 | 지휘 세션이 로컬 작업자 세션에 나눠 맡김. 클라우드 세션 시작 금지(`orchestrator-cloud`를 유지관리자가 부를 때만). 질문 없이 진행하고 진짜 질문은 끝에 한 번 |
+| 보고 | 병합을 확인할 때마다 진행률(%) 보고. 모든 답은 한국어, 쉬운 말 |
+| 작업자 수 | 평소 3명. overclock은 유지관리자가 새로 요청할 때만 켬(지금 꺼짐). 작업자 모델 `claude-opus-5-6`, 노력 `medium` |
+| 구조 변경 | 0.17.0에 큰 변경 허용(2026-12-21). 사용자가 바뀐 모습을 한 번만 겪게 하려는 목적 |
+| 로컬 CI | GitHub 실행기를 못 받아 취소된 작업만, 운영체제가 맞는 컴퓨터에서 대신 실행([규칙](../../.agents/directives/references/local-ci.md)) |
+| 사용량 D4 | Claude 구독 로그인 토큰을 Anthropic 앱 밖에서 쓰는 모든 것 금지 |
+| 사용량 D6(2026-12-23) | 사용량을 잴 수 없는 환경에서도 자동 작업자 시작 통과, 한 번 알림. 구현 전(OV170-246) |
+| 사용량 D7(2026-12-23) | `hard-cap`에서 선을 넘으면 초기화까지 직접 시킨 일도 정지, 새 측정값이 선 안쪽이면 해제. 구현됨(#556) |
 
-- 파일 나누기·모듈 이동·이름 바꾸기 같은 구조 변경도 0.17.0 범위 안
-- 예: PR #532(AI 에이전트 프롬프트 생성기를 한 곳으로 합침)는 0.17.0에 포함
-- 새 기능도 계획에 등록하면 0.17.0 범위 안(예: OV170-232 macOS·Linux 사용량 감시기)
-- [재작성 계획](../plans/active/solid-rewrite.md) 전체를 0.17.0 정식판 앞으로 옮길지는 따로 결정. 결정 전까지 그 계획의 0단계(`CONSTRAINTS.md`, CI 톱니)는 시작 보류
+## 2. 지난 세션에서 끝난 것
 
-새 코드는 거대 파일(예: `crates/hive-cli/src/user_install.rs` 17,736줄)을 더 키우지 않도록, 가능하면 작은 새 모듈에 둠.
+- 병합: #552(작업 종료 때 자동 인계, OV170-239), #553(겹치는 Skill 폐기, OV170-238), #554·#555(사용량 자동 측정과 결함 수정, OV170-245), #556(사용량 원천 정비, OV170-240), #557(로컬 CI 규칙)
+- 시험판 26번 설치와 사용량 자동 측정 확인(이 Mac의 데스크톱 앱). 26번에는 #552·#553·#555·#556이 **없음**
+- 모델 표: 새 서명 키, 첫 게시 `2.0.3`, GitHub Environment 지문 갱신
 
-**지침 준수는 평소 그대로.** 이 세션에 "관례·지침 무시" 허용은 없음. 그 허용은 유지관리자가 재작성 단계에서 직접 부여. 이 파일의 허용 부여도 없음.
+## 3. 시작 순서
 
-## 2. 할 일(순서대로)
+1. 최신 `develop`을 받고 CI 확인. 확인된 상태: `6fa9be870`(#555까지) 전체 통과. `11c1bc262`(#556)는 GitHub 검사 취소, 이 Mac에서 관련 시험만 통과. `c27446f81`(#557)은 실패: 지침 크기 검사(이 인계와 같은 PR에서 수정)와 macOS 실행기 부족 취소. 새 `develop` 실행의 Windows·Linux 결과 확인 필수
+2. 지휘권 넘겨받기: 원래 저장소 폴더에서 `hive session slot status`로 세대 번호를 본 뒤 `takeover`. 이전 지휘 세션이 끝난 것을 세션 목록에서 확인했을 때만 `--previous-owner-ended`
+3. 작업자 자리 비우기: 3자리 모두 점유(OV170-240·238·239). PR은 모두 병합됐고 작업 폴더 4개(OV170-237 포함)에 커밋 안 된 파일 없음. 세션 보고를 읽고, 폴더의 Git 제외 파일을 살펴본 뒤 세션 보관 → 작업 폴더 삭제 → 브랜치 삭제 → `release`. 실제 앱 확인(4.2)은 새 세션으로도 가능
+4. 다음 작업자 시작. 원격 조종(Remote Control) 중에는 유지관리자 메시지로 시작한 차례에서만 새 세션 시작 가능
 
-### 2.1 최우선: 사용량 감시기 멈춤 수정 확인(OV170-230, 기한 2026-12-27 15:00 KST)
+## 4. 할 일(순서대로)
 
-- 이슈 [#484](https://github.com/gvm1229/aigent-hive/issues/484)(열림), 수정 PR #486은 병합 완료
-- 완료 기준([CURRENT](CURRENT.md)): 수정이 든 번호 시험판 공개, 유지관리자 PC 설치(백업 먼저), 새 판으로 24시간 끊김 없는 측정 확인
-- 먼저 #484 댓글과 [CURRENT](CURRENT.md)로 어디까지 됐는지 확인. `0.17.0-test.24`에 수정이 들었는지, 24시간 확인이 시작됐는지 보고 남은 단계만 진행
+### 4.1 작업자에게 나눌 구현
 
-### 2.2 새로 발견: 사용량 보호 급한 수정(0.17.0 범위)
+서로 다른 부분이라 동시에 진행 가능. 범위와 완료 기준은 각 계획 항목.
 
-자세한 근거: [사용량 계획](../plans/active/usage-measurement-and-variability-audit.md) 2.3, 3.4, 4.1.
+| 항목 | 일 | 계획 |
+| --- | --- | --- |
+| OV170-246 | 잴 수 없는 환경의 자동 작업자 통과(D6) | [사용량 auto](../plans/active/0.17.0-usage-auto.md) |
+| OV170-232 | macOS·Linux 사용량 감시기. 구현 가능, 완료 표시는 OV170-230 뒤 | [시험판 수정 2](../plans/active/0.17.0-prerelease-fixes-2.md) |
+| OV170-231 | 다른 컴퓨터에서 폐기한 지식의 가져오기 충돌 | [시험판 수정 2](../plans/active/0.17.0-prerelease-fixes-2.md) |
 
-증상: Claude 데스크톱 앱에서는 사용량이 넉넉해도 하위 에이전트·새 세션 시작이 늘 막힘(`hive.usage-unknown-automatic`). 2026-12-21 이 PC(Windows 11, `0.17.0-test.24`)에서 재현 확인.
+### 4.2 시험판 27번과 실제 확인
 
-원인(끊긴 선 3개):
+위 구현 뒤 시험판 27번 공개 → 백업 → 이 Mac 설치. 순서와 명령은 [출시 자격](../../.agents/directives/references/release-qualification.md). npm에 새 꾸러미가 늦게 보이면 `test` 꼬리표를 확인한 뒤 `recover_published_packages=true`로 다시 실행하고, 게시가 끝날 때까지 `develop` 병합 보류.
 
-1. 훅은 `~/.hive/runtime/usage-guard/tools/claude.json`만 읽음(`crates/hive-cli/src/usage_guard_tools/reading.rs`, `hook.rs`의 `decide`). `hive usage relay`는 프로젝트의 `.hive/runtime/usage-guard/targets/.../relayed/`에 씀. 데스크톱 앱에는 상태 줄이 없어서 훅이 읽는 파일이 아예 없음
-2. `crates/hive-cli/src/main.rs`의 `usage` 연결 목록에 `authorize`·`exception`이 빠져 있어 "usage requires the check or probe-native action"으로 실패
-3. `hive usage session --action disable`이 성공이라 답하지만, 훅의 `decide()`는 세션 설정(`control.json`)을 읽지 않는 상태
+설치 뒤 확인:
 
-0.17.0에서 고칠 범위(이것만):
+- Claude·Codex에서 작업 종료 때 자동 인계와 새 세션의 이어받기(OV170-239)
+- 터미널과 데스크톱 앱의 사용량 동작, `disableAllHooks` 환경(OV170-240·246)
+- overclock 중 네 번째 작업자(유지관리자가 overclock을 요청한 때만)
+- 같은 지식 묶음을 다시 가져올 때 충돌 0개(OV170-231), 감시기 켜기·자동 시작·끄기(OV170-232)
 
-- 위 3개 수정
-- 규칙 변경(유지관리자 결정 D2, "사용량 보호는 돕는 기능이며 일을 막으면 안 됨"):
-  - 측정 실패(모름)에도 자동 작업 **통과**. 한 줄 알림만
-  - 멈추는 조건은 하나뿐: 실제로 잰 값이 사용자가 정한 선을 넘었고, 그 창이 아직 초기화 전이며, 그 일이 자동 작업일 때
-  - 직접 시킨 일은 늘 통과
-- 위 규칙을 시험으로 고정: 모름이면 통과, 선 안쪽이면 통과, 선을 넘었고 초기화 전이며 자동 작업일 때만 멈춤, 세션 끄기의 실제 적용
-- 결함마다 먼저 빨갛게 되는 시험을 만들고 고침
+### 4.3 기한 있는 일: Windows PC(OV170-230, 2026-12-27 15:00 KST)
 
-금지(2026-12-21 유지관리자 결정 D4): Claude 구독 로그인 토큰을 Anthropic 앱 밖에서 쓰는 모든 것. 사용량 주소 읽기(C1)도 포함. Anthropic 규칙이 바뀌기 전까지 유지. C1 없이 쓸 대안과 0.17.0 추천 범위는 [사용량 계획](../plans/active/usage-measurement-and-variability-audit.md) 4.3. relay는 축소해 남김(2026-12-22 결정 D5, 4.3의 A4): 저장 위치를 훅이 읽는 곳으로 합치고, Hive 자동 반복의 반복 시작 때만 에이전트가 한 번 옮김. 옮기지 않아도 통과.
+- [#484](https://github.com/gvm1229/aigent-hive/issues/484). 기록은 시험판 24번 설치까지. 24시간 끊김 없는 측정의 결과 기록 없음 → Windows PC에서 확인
+- 같은 PC의 임시 설정 되돌리기: Claude 사용량 보호를 `hard-cap`으로 바꿔 둔 상태. OV170-234 수정이 든 판(25번 이상)을 설치하고 하위 에이전트 시작을 확인한 뒤 아래 실행
 
-0.17.0에서 하지 않는 것: 지침의 제공자 API 문장 고치기, `StopFailure` 기록(A3), Anthropic 기능 요청. 모두 0.17.0 뒤.
-
-이 PC의 임시 상태: 2026-12-21에 Claude 사용량 보호 방식을 `auto`에서 `hard-cap`으로 바꿔 막힘을 피해 둠(모든 Claude 세션에 적용). 바꾸기 전 설정 백업은 `F:\hive-backups\2026-12-21-usage-guard-mode\user-setup.yml`. 위 수정이 든 시험판이 이 PC에 설치되고 하위 에이전트 시작이 되는 것을 확인한 뒤 되돌림:
-
-```
+```bash
 hive usage-guard set --mode auto --tool claude
 ```
 
-### 2.3 0.17.0 남은 항목
+### 4.4 다른 세션이 연 PR
 
-[CURRENT](CURRENT.md)의 `HIVE:PLAN-STATE`(2026-12-21: 168/197 완료)와 [활성 계획](../plans/PLAN.md)을 기준으로 진행.
+셋 모두 `develop`과 충돌 상태. 내용을 확인하고 충돌을 푼 뒤 병합 또는 닫기.
 
-- `agent-owned`: `OV170-008`, `OV170-009`, `OV170-010`, `OV170-088`, `OV170-089`, `OV170-090`, `OV170-230`, `OV170-209`, `OV170-224`, `OV170-103`, `OV170-174`, `OV170-162`, `OV170-185`, `OV170-186`
-- `awaiting-user-authority`: `OV170-011`, `OV170-201`
-- `awaiting-external-evidence`: `OV170-014`, `OV170-053`, `OV170-022`, `OV170-031`, `OV170-032`, `OV170-051`, `OV170-203`, `OV170-204`, `OV170-217`, `OV170-160`, `OV170-167`, `OV170-180`, `OV170-169`
-- Q4·Q5 결정([ADR-0031](../decisions/ADR-0031-agent-led-restore-and-migration.md)): OV170-209·OV170-224 구현. PR #528(OV170-209)·#529(옛 형식 자료 AI 에이전트 프롬프트)가 2026-12-21에 병합 완료. 남은 부분만 확인 후 진행
-- 업데이트 경로 감사의 정식판 전 필수 결함: [감사 계획](../plans/active/0.17.0-update-path-audit.md)
+- [#539](https://github.com/gvm1229/aigent-hive/pull/539): 시험판마다 Claude 플러그인을 새로 복사(OV170-241). 새 시험판의 플러그인 변경이 Claude에 닿는지와 직결되므로 시험판 27번 전에 처리. CI의 `Transfer producer (macos-latest)`와 병합 관문도 실패 표시
+- [#545](https://github.com/gvm1229/aigent-hive/pull/545): 끝난 계획 조각 보관. `PLAN.md`가 8,192바이트 한도에 거의 닿아 새 항목 등록에 필요
+- [#530](https://github.com/gvm1229/aigent-hive/pull/530)(초안): OV170-209·224 완료 기록
 
-### 2.4 정식판 준비
+### 4.5 나머지와 정식판 준비
 
-- 위가 끝나면 번호 시험판 공개 → 이 PC 설치(백업 먼저) → 확인
-- 정식판 tag·`main` 통합·정식판 게시는 유지관리자 승인 필요. 준비 상태와 남은 확인을 정리해 질문
+- OV170-201: 새 신뢰 파일 3개가 `develop`에 있음. 계획의 확인 단계를 실행해 완료 처리
+- 남은 `agent-owned`·`awaiting-external-evidence` 항목은 [CURRENT](CURRENT.md) 목록대로. Windows PC 확인은 `local-task` 이슈에 정리
+- [업데이트 경로 감사](../plans/active/0.17.0-update-path-audit.md)의 정식판 전 필수 결함
+- `release-publish.yml`의 npm 대기 6분이 짧았던 문제
+- `main` 병합 뒤: 모델 표 동기화 workflow 1회 실행과 `hive roster models --refresh` 확인(OV170-243), 실행기 부족 자동 재시도(`ci-runner-retry.yml`) 작동 확인
 
-## 3. 0.17.0 뒤로 미룬 것(손대지 말 것)
+## 5. 유지관리자에게 할 질문(답을 기다리지 않고 진행)
 
-| 일 | 문서 |
-| --- | --- |
-| 코드베이스 재작성(SOLID·깊은 모듈), `CONSTRAINTS.md`·`docs/dont-do.md`·`GLOSSARY.md`, CI 톱니, 지침 내용 고치기 | [재작성 계획](../plans/active/solid-rewrite.md) |
-| Claude 사용량 직접 측정(C1, CodexBar 방식, 결정 D3), relay·authorize 폐기, 주소 변경 대비 | [사용량 계획](../plans/active/usage-measurement-and-variability-audit.md) |
-| "변수 많은 기능" 점검(무른 근거·코드에 박은 판단·끊긴 선 찾기) | [사용량 계획](../plans/active/usage-measurement-and-variability-audit.md) 5절 |
+1. Windows PC 감시기의 완료 기준에 Codex 데스크톱 작업을 실제로 멈추는 연결(`--desktop-stop on`)을 넣을지, 알림만으로 충분한지(#484)
+2. overclock을 켤지. 이전 추천은 시험판 27번 설치 뒤
+3. Codex에도 요청마다 응답 언어를 알리는 훅을 넣을지
+4. [재작성 계획](../plans/active/solid-rewrite.md) 전체를 0.17.0 정식판 앞으로 옮길지. 결정 전 시작 금지
 
-## 4. 일하는 방식
+## 6. 알아둘 함정
 
-- 작업마다 `develop`에서 작업 브랜치, PR로 병합([개발 작업 방식](../../.agents/directives/references/development-workflow.md))
-- 사용자 PC 자료를 지우거나 덮어쓸 수 있는 단계 전에는 `F:\hive-backups\<날짜>-<이름>\`에 백업하고 확인
-- 커밋 메시지·PR 본문에 AI 작성 표시 금지
-- 끝나면 [CURRENT](CURRENT.md)를 갱신하고, 다음 세션을 위해 이 파일을 새 상태로 고침
+- 지침 파일을 고치면 `python3 scripts/check-agent-directives.py` 필수. 문서만 바꾼 PR의 CI는 이 검사를 건너뛰어 병합 뒤 `develop`에서야 실패(#557에서 발생). 이제 `dev-check.py quick`에 포함
+- 지침의 사실 문서 지문은 `python3 scripts/repin-fact-sources.py`, 계획 상태는 `python3 scripts/check-plan-state.py --write`로 갱신
+- `hive-cli`는 실행 파일 전용이라 시험은 `cargo test -p hive-cli --bins`. 이 Mac에서는 Claude Code 샌드박스 밖에서 실행
+- 이 Mac에만 있는 시험 문제: `test_static_contracts`는 PIL 필요, `test_korean_language_core`는 `HIVE_BIN` 필요, `test_agents_symlink_is_rejected_before_external_fifo_read`는 컴퓨터가 바쁘면 시간 초과, `test_comparison_argument_contract_keeps_readonly_help_and_exact_user_scope`는 macOS에서 실패
+- 시험판 26번에서는 이 결함으로 전달한 사용량이 무시될 가능성: 오래된 직접 측정값이 있는 세션. 수정은 #555
+- `~/.agents/skills/`에 남은 `team-execution`·`multi-goal` 사본은 0.17.0 시험판이 쓴 것으로, 갱신해도 자동 정리되지 않음(#553의 알려진 한계)
+- 커밋 메시지·PR 본문에 AI 작성 표시 금지. 사용자 자료를 바꾸기 전 백업(이 Mac `~/hive-backups/`, Windows PC `F:\hive-backups\`)
