@@ -82,8 +82,7 @@ Consumer guidance에는 project/profile, primary host, resolved owner와 resolut
 
 ## 계획 제시
 
-- 여러 세션에 걸치거나 사용자가 검토할 계획: 현재 요청의 명시적 제외 요청이 없으면 적절한 project Markdown 파일에 선행 기록
-- 그보다 짧은 작업: 대화의 할 일 목록으로 충분
+- 여러 세션에 걸치거나 사용자가 검토할 계획: 현재 요청의 명시적 제외 요청이 없으면 적절한 project Markdown 파일에 선행 기록. 그보다 짧은 작업은 대화의 할 일 목록으로 충분
 - 다른 contract의 canonical 계획 기록 의무: 사용자 제외 요청으로 해제 불가
 - Session의 persisted 계획 전문 일대일 복제 금지
 - 일반 참조: 간결한 요약과 파일 경로

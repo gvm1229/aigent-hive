@@ -11,7 +11,7 @@ aliases: ["건너뜀 보고", "검증 한정 조건"]
 sources:
   - "repo:.agents/directives/01-behavior.md#sha256:f0e3e1b8bfdb01097a5ce9d3bb3dd0be7289ab97847e3c7883e758b11183fcd0"
   - "repo:crates/hive-cli/src/user_install.rs#fn:render_user_guidance#sha256:a748e1321ffacf28ec32e3152e98806b8b60a8e57b51f7ae9b0d0d93e905e01e"
-  - "repo:docs/guidance-schema.md#sha256:54524541b87d5df23b19fa48eec6e65d24729059674bcef7d7e61fc26b413af4"
+  - "repo:docs/guidance-schema.md#sha256:64697678879a32d2803d11f5a3f85213edc79fbd8c07863803abcc660e484721"
   - "repo:harness/template/AGENTS.md.jinja#sha256:fe7f06cc88b566a9ab1ef2919d8ca43830aa963a98208c084c56b5c12f26c864"
 links: [language-consistency, release-verification]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
