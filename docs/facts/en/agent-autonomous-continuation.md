@@ -10,15 +10,15 @@ tags: [agent, completion, regression]
 aliases: ["No premature closure"]
 sources:
   - "repo:.agents/directives/01-behavior.md#sha256:6c21a24e2876efcb2f27bda85d0d4d314f51d172caf1a3ebd3788d2433714f46"
-  - "repo:AGENTS.md#sha256:0c905da6f999559917e559f2808a1d094328debc3b35b24aaead02f08aacb464"
+  - "repo:AGENTS.md#sha256:2539717fc24467e32ff0337c0fd59924a623d10b095462da5dd83895ba311b9b"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:7105037fe778192405a5476d87e26926bf0a4a4464640a42f862c43e5fb84dd6"
   - "repo:crates/hive-cli/src/user_install.rs#fn:render_user_guidance#sha256:871db8638a4b3851d9b779b8262ea89dc575c64fbc6fd49499f4eac254cd1b37"
   - "repo:crates/hive-cli/src/user_setup.rs#fn:render_user_directive#sha256:b1c69e91b68142cfd4a63ef09cbcb6b6b101da7683a0da5c3b64e650bb8ea975"
   - "repo:crates/hive-render/src/lib.rs#fn:render_agents_marker#sha256:3672c1d1765215c5f9caf0064565a74aa9c199a71ef8b42f1e5fd79b05880875"
   - "repo:harness/directives/00-project-harness.md#sha256:c459a59e956b03af64026d56534bbcddb1787b8c2e411eab9b3df5f67fe9e782"
-  - "repo:harness/skills/usage-guard/references/control.md#sha256:0ff5713ec8e0e0f5cae446addb3e6fdb42c52842c45f0024fda47d8072939cc6"
+  - "repo:harness/skills/usage-guard/references/control.md#sha256:d8762f1d4ea96d7ee0e71eb9eb6922d37d7f28e474f32d8f9a44524966a2a0b1"
   - "repo:harness/template/AGENTS.md.jinja#sha256:fe7f06cc88b566a9ab1ef2919d8ca43830aa963a98208c084c56b5c12f26c864"
-  - "repo:tests/conformance/contracts/test_static_contracts.py#sha256:d211ff192c28890550264bd92a0cb6ff762810a7583903d192caca2e67a1b9e1"
+  - "repo:tests/conformance/contracts/test_static_contracts.py#sha256:f61e2346153593f4a98cf79e29dea3f7061490c535624a7a53a648c236434d20"
 links: [automated-user-handoff, source-development, steering-preservation]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
 status: active

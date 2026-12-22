@@ -352,6 +352,10 @@ fn compiled_cli_migrates_the_complete_095_project_selection_before_rendering() {
             result["data"]["skill_merges"],
             json!([
                 {
+                    "sources": ["run-checkpoint", "run-handoff", "run-resume"],
+                    "target": "athena"
+                },
+                {
                     "sources": ["iterative-execution", "ralph-loop"],
                     "target": "autonomous-workflow"
                 },
@@ -364,8 +368,8 @@ fn compiled_cli_migrates_the_complete_095_project_selection_before_rendering() {
                     "target": "knowledge-manage"
                 },
                 {
-                    "sources": ["run-checkpoint", "run-handoff", "run-resume"],
-                    "target": "run"
+                    "sources": ["multi-goal", "team-execution"],
+                    "target": "orchestrator"
                 }
             ])
         );
@@ -393,9 +397,11 @@ fn compiled_cli_migrates_the_complete_095_project_selection_before_rendering() {
     for (retired, current_name) in [
         ("knowledge-maintain", "knowledge-manage"),
         ("knowledge-promote", "knowledge-manage"),
-        ("run-checkpoint", "run"),
-        ("run-handoff", "run"),
-        ("run-resume", "run"),
+        ("multi-goal", "orchestrator"),
+        ("run-checkpoint", "athena"),
+        ("run-handoff", "athena"),
+        ("run-resume", "athena"),
+        ("team-execution", "orchestrator"),
     ] {
         assert!(!current.contains(&format!("\"{retired}\"")));
         assert!(current.contains(&format!("\"{current_name}\"")));
@@ -736,4 +742,113 @@ fn compiled_cli_adds_the_orchestrator_skill_when_a_016_project_upgrades() {
         fs::read(&cloud).expect("orchestrator-cloud Skill after upgrade"),
         fs::read(root().join("harness/skills/orchestrator-cloud/SKILL.md")).expect("shipped Skill")
     );
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn compiled_cli_retires_team_execution_multi_goal_and_run_when_a_016_project_upgrades() {
+    // OV170-238: parallel work moved to `orchestrator`, and `run` is no longer a Skill. Upgrading
+    // a 0.16.1 project deletes only the retired copies that still match the authenticated base
+    // and keeps a locally edited one. The selection merges into the current owners.
+    let temporary = secure_tempdir();
+    let target = temporary.path().join("consumer");
+    fs::create_dir_all(&target).expect("consumer directory");
+    seed_historical_project(&target, "0.16.1");
+
+    let harness_path = target.join(".hive/config/harness.toml");
+    let harness = fs::read_to_string(&harness_path).expect("historical harness");
+    let replacement = "selected_project_skills = [\"athena\", \"multi-goal\", \"poseidon\", \"run\", \"team-execution\"]";
+    let rewritten = harness
+        .lines()
+        .map(|line| {
+            if line.starts_with("selected_project_skills = ") {
+                replacement
+            } else {
+                line
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    fs::write(&harness_path, rewritten).expect("historical selection");
+    write_historical_project_base(&target, "0.16.1");
+
+    let retired_unmodified = [
+        ".agents/skills/multi-goal/SKILL.md",
+        ".agents/skills/multi-goal/agents/openai.yaml",
+        ".agents/skills/run/SKILL.md",
+        ".agents/skills/run/references/checkpoint.md",
+        ".agents/skills/run/references/handoff.md",
+        ".agents/skills/run/references/policy-review.md",
+        ".agents/skills/run/references/resume.md",
+        ".agents/skills/team-execution/references/mediation.md",
+    ];
+    for path in retired_unmodified {
+        assert!(target.join(path).is_file(), "seeded {path}");
+    }
+    let edited = target.join(".agents/skills/team-execution/SKILL.md");
+    let mut edited_bytes = fs::read(&edited).expect("historical team-execution Skill");
+    edited_bytes.extend_from_slice(b"\n# my local note\n");
+    fs::write(&edited, &edited_bytes).expect("edit team-execution Skill");
+
+    for mode in ["--apply", "--validate"] {
+        require_success(
+            &run_hive(&[
+                "project",
+                "upgrade",
+                "--target",
+                target.to_str().expect("target UTF-8"),
+                mode,
+                "--output",
+                "json",
+            ]),
+            mode,
+        );
+    }
+
+    for path in retired_unmodified {
+        assert!(!target.join(path).exists(), "retired copy {path} remains");
+    }
+    assert!(!target.join(".agents/skills/multi-goal").exists());
+    assert!(!target.join(".agents/skills/run").exists());
+    assert_eq!(
+        fs::read(&edited).expect("edited Skill kept"),
+        edited_bytes,
+        "a locally edited retired Skill is user data"
+    );
+    let current = fs::read_to_string(&harness_path).expect("current harness");
+    for retired in ["multi-goal", "run", "team-execution"] {
+        assert!(!current.contains(&format!("\"{retired}\"")), "{retired}");
+    }
+    for owner in ["athena", "orchestrator", "poseidon"] {
+        assert!(current.contains(&format!("\"{owner}\"")), "{owner}");
+    }
+    for (path, shipped) in [
+        (
+            ".agents/skills/poseidon/references/mediation.md",
+            "harness/skills/poseidon/references/mediation.md",
+        ),
+        (
+            ".agents/skills/athena/references/checkpoint.md",
+            "harness/skills/athena/references/checkpoint.md",
+        ),
+        (
+            ".agents/skills/athena/references/handoff.md",
+            "harness/skills/athena/references/handoff.md",
+        ),
+        (
+            ".agents/skills/athena/references/policy-review.md",
+            "harness/skills/athena/references/policy-review.md",
+        ),
+        (
+            ".agents/skills/athena/references/resume.md",
+            "harness/skills/athena/references/resume.md",
+        ),
+    ] {
+        assert_eq!(
+            fs::read(target.join(path)).expect("moved reference after upgrade"),
+            fs::read(root().join(shipped)).expect("shipped reference"),
+            "{path}"
+        );
+    }
 }

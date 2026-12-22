@@ -73,6 +73,20 @@
 
 ### 3.1 키 생성(오프라인 PC)
 
+쓸 수 있는 키가 하나도 없을 때(분실 포함)는 아래 명령 하나로 3.1과 3.2를 함께 처리. 인터넷이 필요
+없으므로 네트워크를 끊고 실행 가능. 키 이름은 전에 쓰지 않은 것으로 지정.
+
+```bash
+python3 scripts/model_table_new_keys.py --out-dir <저장소 밖 폴더> --recovery-id mt-recovery-2026-2 --active-id mt-2026-c --standby-id mt-2026-d
+```
+
+- 비밀 키 파일 3개를 지정한 폴더에, 서명까지 끝난 공개 파일 3개를 `harness/model-table/`에 생성. 화면에는 공개 값만 표시
+- 신뢰 세대 + 1, 옛 발행 키는 폐기 목록에 추가. 저장소 안 폴더, 이미 있는 키 파일, 쓴 적 있는 키 이름은 거부
+- 복구 권한 키가 바뀌므로 새 표를 받으려면 새 Hive 설치 필요
+- 이어서 같은 PR에서 표의 `key_id`를 새 사용 중 키로, `serial` + 1과 두 날짜도 갱신
+
+한 단계씩 만드는 방법:
+
 네트워크를 끊은 PC에서 저장소 사본의 도구로 세 키를 만듦. 도구는 표준 Python만 사용.
 
 ```bash
@@ -106,8 +120,8 @@ python scripts/model_table_publish.py keygen --key-id mt-2026-b --out /media/off
 
 - `Deployment branches and tags`: `Selected branches and tags` → `develop` 하나만
 - `Required reviewers`: 유지관리자 계정. 실행마다 승인 대기 후 진행
-- Secret `MODEL_TABLE_SIGNING_KEY`: `mt-2026-a.key` 파일의 한 줄 그대로. 등록 뒤 PC의 사용 중 키 파일 삭제
-- Variable `MODEL_TABLE_KEY_ID`: `mt-2026-a`(표의 `key_id`와 같아야 함)
+- Secret `MODEL_TABLE_SIGNING_KEY`: 사용 중 키 파일의 한 줄 그대로. 등록 뒤 PC의 사용 중 키 파일 삭제
+- Variable `MODEL_TABLE_KEY_ID`: 사용 중 키의 이름(표의 `key_id`와 같아야 함)
 - Variable `MODEL_TABLE_WORKFLOW_SHA256`, `MODEL_TABLE_SIGNER_SHA256`: 3.4절의 값
 
 ### 3.4 workflow 지문 변수
@@ -140,12 +154,18 @@ python scripts/model_table_publish.py fingerprint
 
 1. 꾸러미 이름 확정. 현재 값은 설계의 가칭 `aigent-hive-model-table`(`model-table-publish.yml`의
    `PACKAGE_NAME`과 `scripts/model_table_publish.py`의 `PACKAGE_NAME`). 바꾸면 두 곳을 함께 바꾸고 3.4절 다시 실행
-2. npm 계정에서 그 꾸러미의 `Settings` → `Trusted Publisher` → `GitHub Actions`:
-   - GitHub owner `gvm1229`, Repository `aigent-hive`
-   - Workflow filename `model-table-publish.yml`, Environment `model-table-signing`
-3. 아직 없는 꾸러미 이름에 신뢰 게시를 먼저 설정할 수 있는지는 확인하지 못함. 설정 화면이 꾸러미를
-   요구하면 npm 공식 문서([trusted publishers](https://docs.npmjs.com/trusted-publishers/))의 현재 안내 준수.
-   장기 npm 토큰을 workflow에 넣기 금지
+2. 꾸러미를 먼저 만듦. 신뢰 게시는 npm에 이미 있는 꾸러미에만 설정 가능
+   ([npm trust](https://docs.npmjs.com/cli/v11/commands/npm-trust), 2026-12-22 확인). `npm login` 뒤 빈 자리용
+   버전 `0.0.0`을 한 번 직접 게시. Hive는 서명 없는 버전을 거부하므로 설치본에는 영향 없음
+3. 신뢰 게시 설정. 계정의 2단계 인증과 npm 11.15.0 이상 필요
+
+   ```bash
+   npm trust github aigent-hive-model-table --file model-table-publish.yml --repo gvm1229/aigent-hive --env model-table-signing --allow-publish
+   ```
+
+4. 3번은 첫 게시 직전에 실행. 설정한 뒤 2일 안에 첫 게시가 성공하지 않으면 설정이 만료되어 다시 만들어야 함
+   ([trusted publishers](https://docs.npmjs.com/trusted-publishers), 2026-12-22 확인)
+5. 장기 npm 토큰을 workflow에 넣기 금지
 
 ## 4. 평소 흐름
 
@@ -154,7 +174,7 @@ python scripts/model_table_publish.py fingerprint
 | 표 변경 | 주간 `role-models-sync.yml`이 표를 고치면 `serial` + 1, `published` = 오늘, `expires` = 오늘 + 120일을 함께 바꾼 PR 생성 |
 | 만료 방지 | 주간 `model-table-renew.yml`이 만료 30일 안이면 세 줄만 바꾼 PR을 `build/model-table-renew`로 생성 |
 | 필수 검사 | `model-table-check.yml`: 표가 바뀌면 `serial` = 기준 + 1, `published` 후퇴 금지, `expires` = `published` + 120일. 갱신 branch는 세 줄 밖 변경 0줄 |
-| 승인 | 검토 승인 뒤 병합. 처음 보는 모델 계열이 든 PR은 유지관리자가 직접 병합 |
+| 승인 | 허용 계정이 병합하고, 서명 직전 Environment에서 유지관리자가 승인. 처음 보는 모델 계열이 든 PR은 유지관리자가 직접 병합 |
 | 검증 job | 비밀 값 없이 표, `defaults.toml` 일치, 신뢰 문서 서명, 허용 목록 확인 |
 | 서명 job | 아래 확인을 모두 통과해야 서명. 하나라도 다르면 서명 0건과 실패 |
 | 게시 | GitHub Release `model-table-<버전>`에 파일 5개, 이어서 npm 게시. 각각 내려받은 바이트를 다시 검증 |
@@ -163,7 +183,7 @@ python scripts/model_table_publish.py fingerprint
 
 - 계기가 `develop` push이고 workflow 경로가 `.github/workflows/model-table-publish.yml@refs/heads/develop`
 - 대상 커밋이 `develop`에 포함되고, 그 커밋을 병합 커밋으로 가진 PR이 정확히 1개, 병합 완료
-- 병합 계정이 `publishers`에 포함, 작성자가 아닌 허용 계정의 승인 검토 존재
+- 병합 계정이 `publishers`에 포함. `require_approval`이 켜져 있으면 작성자가 아닌 허용 계정의 승인 검토도 필요(현재 값: 끔)
 - 새 모델 계열이면 병합 계정이 `maintainers`에 포함
 - 표 지문 = 병합 커밋의 표 지문 = 검증 job이 넘긴 지문
 - workflow 지문과 서명 코드 지문 = Environment 변수
@@ -204,6 +224,7 @@ python scripts/model_table_publish.py fingerprint
 - unpkg 가용성: 공식 문서상 보장 없음. 받는 쪽은 npm 등록소 `latest`와 unpkg 정확한 버전 주소를 쓰기로
   결정(OV170-156, [모델 표 받기](model-table-receiving.md) 4절). GitHub Release 내려받기 주소는 다른 호스트로
   넘기므로 받는 쪽에서 쓰지 않지만, 같은 바이트의 게시는 확인용으로 유지
-- 혼자 유지관리하는 저장소에서 `require_approval`: GitHub은 PR 작성자의 자기 승인 불허.
-  주간 PR을 유지관리자 계정의 토큰으로 만들면 승인할 다른 허용 계정이 없어 서명 거부.
-  다른 계정(GitHub App 등)으로 PR을 만들지, `require_approval`을 끌지는 유지관리자 결정
+
+결정: `require_approval`은 끔(유지관리자 2026-12-22). 허용 계정이 하나뿐이고 GitHub이 자기 PR 승인을 막아
+켜 두면 서명을 항상 거부하기 때문. 대신 병합 계정 확인과 Environment의 실행별 승인을 유지. 같은 이유로 3.5절의
+`develop` 승인 1명 규칙도 유지관리자가 둘 이상일 때만 추가. 허용 계정이 늘면 다시 켤 것

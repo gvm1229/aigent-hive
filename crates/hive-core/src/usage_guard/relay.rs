@@ -3,8 +3,8 @@
 //! Hive cannot read some host usage values itself; an agent calls the host tool and passes the
 //! raw answer on. Hive cannot prove that value genuine, so a relayed measurement may only make
 //! decisions more cautious: it never outranks a local measurement, it cannot hide a sharp
-//! increase in remaining quota before a reset, and it caps automatic slots lower than a local
-//! measurement does.
+//! increase in remaining quota before a reset, and `relayed_max_slots` may cap its automatic slots
+//! lower than a local measurement does.
 
 use serde::{Deserialize, Serialize};
 use std::ops::RangeInclusive;
@@ -16,9 +16,9 @@ pub const RELAY_MAX_FUTURE_SKEW_SECONDS: u64 = 5;
 /// A relay whose used percent falls by more than this before the window resets is rejected.
 pub const RELAY_MAX_DROP_PERCENT_POINTS: f64 = 2.0;
 /// Default ceiling of automatic slots when the only measurement is relayed.
-pub const DEFAULT_RELAYED_MAX_SLOTS: u8 = 2;
+pub const DEFAULT_RELAYED_MAX_SLOTS: u8 = 3;
 /// Allowed values of the `relayed_max_slots` setting.
-pub const RELAYED_MAX_SLOTS_RANGE: RangeInclusive<u8> = 1..=2;
+pub const RELAYED_MAX_SLOTS_RANGE: RangeInclusive<u8> = 1..=3;
 /// Ceiling of automatic slots when a local measurement is present.
 pub const LOCAL_MAX_SLOTS: u8 = 3;
 
@@ -119,7 +119,7 @@ pub fn validate_relayed_max_slots(value: u8) -> Result<u8, u8> {
 }
 
 /// Automatic slots one decision may grant for a measurement of `trust`.
-/// A relayed measurement never grants more than `relayed_max_slots` (clamped to 1–2).
+/// A relayed measurement never grants more than `relayed_max_slots` (clamped to 1–3).
 #[must_use]
 pub fn cap_slots(allowed: u8, trust: MeasurementTrust, relayed_max_slots: u8) -> u8 {
     let ceiling = match trust {
@@ -213,12 +213,14 @@ mod tests {
     fn seventy_relayed_measurements_cap_slots_and_local_does_not() {
         assert_eq!(cap_slots(3, MeasurementTrust::AgentRelayed, 2), 2);
         assert_eq!(cap_slots(3, MeasurementTrust::AgentRelayed, 1), 1);
-        assert_eq!(cap_slots(3, MeasurementTrust::AgentRelayed, 9), 2);
+        assert_eq!(cap_slots(3, MeasurementTrust::AgentRelayed, 3), 3);
+        assert_eq!(cap_slots(5, MeasurementTrust::AgentRelayed, 9), 3);
         assert_eq!(cap_slots(3, MeasurementTrust::AgentRelayed, 0), 1);
         assert_eq!(cap_slots(3, MeasurementTrust::Local, 2), 3);
         assert_eq!(cap_slots(1, MeasurementTrust::AgentRelayed, 2), 1);
         assert_eq!(validate_relayed_max_slots(2), Ok(2));
-        assert_eq!(validate_relayed_max_slots(3), Err(3));
+        assert_eq!(validate_relayed_max_slots(3), Ok(3));
+        assert_eq!(validate_relayed_max_slots(4), Err(4));
         assert_eq!(validate_relayed_max_slots(0), Err(0));
     }
 

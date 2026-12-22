@@ -9,10 +9,10 @@ summary: "Aigent Hive has 28 product Skills, direct rename aliases, and separate
 tags: [localization, migration, plugin, skill]
 aliases: ["Skill naming"]
 sources:
-  - "repo:crates/hive-projection/src/lib.rs#sha256:2f7dd2dce2577a867ee53ba8bc6cecbe0789af84c532bfe5e8b60666bd2fd421"
+  - "repo:crates/hive-projection/src/lib.rs#sha256:bd2038d983cbef43f0646f3b56fe3a69805ae18bc48a29a4bc8489c3a9df55d4"
   - "repo:docs/archive/plans/foundations/knowledge-skill-display-names-next-release.md#sha256:517f1f10a17537698d1e4e1a30b59bda9fd2488e3062576d01b4cf641dea0e76"
-  - "repo:docs/skills.md#sha256:aee1fb38470702aa6a9e7dd6713ac8ab02bc21f86752e4fa269329b312c3b9fd"
-  - "repo:harness/skills/catalog.yml#sha256:f4bf1c335070e8976a010498e87999571ddc7fda59738a8220ef6a3f7b65b559"
+  - "repo:docs/skills.md#sha256:c9cc747b6d2f39b4808986872fbeb54f240765b9f24a337a836a3c115e304332"
+  - "repo:harness/skills/catalog.yml#sha256:b2cb4c05b66f2370ca61d60d753e41bc8ba643c0b18be9b458c31f6cbdc451d2"
 links: [global-onboarding, skill-routing]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
 status: active
@@ -20,7 +20,7 @@ status: active
 
 # Skill Identity
 
-Aigent Hive has one product-only catalog of 36 Skills. Renamed IDs retain direct migration aliases;
+Aigent Hive has one product-only catalog of 33 Skills. Renamed IDs retain direct migration aliases;
 `knowledge-capture` records and extracts new knowledge and `knowledge-manage` maintains, shares and moves it.
 `humanize-kor` adds explicit Korean rewriting with deterministic
 preservation gates. Korean knowledge display names show only the human function, while every

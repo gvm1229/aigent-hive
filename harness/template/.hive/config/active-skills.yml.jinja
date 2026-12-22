@@ -75,10 +75,12 @@ skills:
 {% if 'athena' in selected_project_skills -%}
 - name: athena
   source_type: built-in
-  content_digest: sha256:52af05d69af1ee3718ebd7d237132f435e1a1891b88791e61f10482feeaf7e4d
-  side_effect_class: read-only
+  content_digest: sha256:2d9101e9348903d846128480970aaef854d1d0eddfadb3d858bf9f649f3d9f9e
+  side_effect_class: project-write
   capabilities:
   - filesystem-read
+  - filesystem-write
+  - run-state
   consent_digest: null
 {% endif -%}
 {% if 'autonomous-workflow' in selected_project_skills -%}
@@ -200,23 +202,10 @@ skills:
   - shell
   consent_digest: null
 {% endif -%}
-{% if 'multi-goal' in selected_project_skills -%}
-- name: multi-goal
-  source_type: built-in
-  content_digest: sha256:e697a54995522f0cabe5c2bb904003c70f90f9a87181590391ff65efe38905cb
-  side_effect_class: project-write
-  capabilities:
-  - filesystem-read
-  - filesystem-write
-  - run-state
-  - shell
-  - subagents
-  consent_digest: null
-{% endif -%}
 {% if 'orchestrator' in selected_project_skills -%}
 - name: orchestrator
   source_type: built-in
-  content_digest: sha256:91aee423ad46644af8383ca73b349c7b66b67a6042efc418fdd6f454f8bc8b49
+  content_digest: sha256:3322c850d0137040c919561e5d84f371a4219738fa8c5c1e3c3d912ab8d21bff
   side_effect_class: project-write
   capabilities:
   - filesystem-read
@@ -229,7 +218,7 @@ skills:
 {% if 'orchestrator-cloud' in selected_project_skills -%}
 - name: orchestrator-cloud
   source_type: built-in
-  content_digest: sha256:785a15e1d830c35eea3baeb94262a229694a92c4977ad8ee22f0c8913ce202fb
+  content_digest: sha256:c9f90e5fb655047696d0788f1ceb1db323e7e6bfb7b82552db3482ce9c06bddb
   side_effect_class: project-write
   capabilities:
   - filesystem-read
@@ -242,7 +231,7 @@ skills:
 {% if 'overclock' in selected_project_skills -%}
 - name: overclock
   source_type: built-in
-  content_digest: sha256:437f4fc5e9ec924e5537a8d321dcc377761320d8bfb763a459385caa1125bfc0
+  content_digest: sha256:c57bea0b9cd68c31cda3262c7dabdbbd0d0a5af02db65dc696c3a7d8a89295a5
   side_effect_class: project-write
   capabilities:
   - filesystem-read
@@ -254,10 +243,14 @@ skills:
 {% if 'poseidon' in selected_project_skills -%}
 - name: poseidon
   source_type: built-in
-  content_digest: sha256:5cefe0765333d14002e0e655456f185a7a85d56177b19edae0c8f0fa27728cd3
-  side_effect_class: read-only
+  content_digest: sha256:4ed64ba650f92f94e02852509d3f6bf02445789fb0db60d41a6f7bf7e329f34c
+  side_effect_class: project-write
   capabilities:
   - filesystem-read
+  - filesystem-write
+  - run-state
+  - shell
+  - subagents
   consent_digest: null
 {% endif -%}
 {% if 'product-update' in selected_project_skills -%}
@@ -331,17 +324,6 @@ skills:
   - shell
   consent_digest: null
 {% endif -%}
-{% if 'run' in selected_project_skills -%}
-- name: run
-  source_type: built-in
-  content_digest: sha256:b0163dc5734d08fd4e999d3e214cb9c8a846c8ce1dd6fa4c794ba9e0945366e0
-  side_effect_class: project-write
-  capabilities:
-  - filesystem-read
-  - filesystem-write
-  - run-state
-  consent_digest: null
-{% endif -%}
 {% if 'ship' in selected_project_skills -%}
 - name: ship
   source_type: built-in
@@ -351,19 +333,6 @@ skills:
   - filesystem-read
   - filesystem-write
   - shell
-  consent_digest: null
-{% endif -%}
-{% if 'team-execution' in selected_project_skills -%}
-- name: team-execution
-  source_type: built-in
-  content_digest: sha256:de41eb9f68a29506377a33685ce1887e52d9799ecf5ad5372c8068d964288798
-  side_effect_class: project-write
-  capabilities:
-  - filesystem-read
-  - filesystem-write
-  - run-state
-  - shell
-  - subagents
   consent_digest: null
 {% endif -%}
 {% if 'usage-guard' in selected_project_skills -%}

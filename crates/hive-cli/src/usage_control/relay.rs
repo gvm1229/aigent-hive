@@ -30,7 +30,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// The relayed answer has a shape this Hive does not know; nothing is recorded.
 pub(super) const SCHEMA_UNKNOWN: &str = "hive.usage-relay-schema-unknown";
 /// The session's only measurement is relayed and no relay arrived in the last 120 seconds.
-pub(super) const RELAY_REQUIRED: &str = "hive.usage-relay-required";
+pub(crate) const RELAY_REQUIRED: &str = "hive.usage-relay-required";
 pub(super) const SESSION_MISMATCH: &str = "hive.usage-relay-session-mismatch";
 const REGRESSION: &str = "hive.usage-relay-regression";
 const RECORDED: &str = "hive.usage-relay-recorded";
@@ -694,6 +694,17 @@ pub(super) fn read_snapshot(
     binding: &SessionBinding,
     sampled_at: SystemTime,
 ) -> Result<Option<usage::NormalizedSnapshot>, usage::SensorError> {
+    read_recorded(runtime, binding, sampled_at, false)
+}
+
+/// [`read_snapshot`]; `held` ignores the record's age and leaves out windows that have reset or
+/// not started (OV170-240).
+pub(super) fn read_recorded(
+    runtime: &PinnedTarget,
+    binding: &SessionBinding,
+    sampled_at: SystemTime,
+    held: bool,
+) -> Result<Option<usage::NormalizedSnapshot>, usage::SensorError> {
     let relative = relay_path_for(binding).map_err(|_| usage::SensorError::FilesystemSafety)?;
     let Some(record) =
         load_record(runtime, &relative).map_err(|_| usage::SensorError::Malformed)?
@@ -713,7 +724,7 @@ pub(super) fn read_snapshot(
     {
         return Err(usage::SensorError::UnsupportedVersion);
     }
-    if !relay_is_fresh(record.received_at_unix_seconds, now) {
+    if !held && !relay_is_fresh(record.received_at_unix_seconds, now) {
         return Err(usage::SensorError::RelayRequired);
     }
     match record.plan_status.as_str() {
@@ -739,10 +750,11 @@ pub(super) fn read_snapshot(
             return Err(usage::SensorError::Malformed);
         }
         let resets_at = match window.resets_at_unix_seconds {
-            Some(resets_at) if resets_at <= now => return Err(usage::SensorError::Stale),
-            Some(resets_at) => resets_at,
+            Some(resets_at) if resets_at <= now && !held => return Err(usage::SensorError::Stale),
+            Some(resets_at) if resets_at > now => resets_at,
+            _ if held => continue,
             // A 5-hour window that has not started is full until a full window from now.
-            None => now.saturating_add(u64::from(window.window_minutes) * 60),
+            _ => now.saturating_add(u64::from(window.window_minutes) * 60),
         };
         windows.push(usage::NormalizedWindow {
             name,
@@ -835,11 +847,15 @@ pub(super) fn combine(
             Ok(local)
         }
         (Ok(local), _) => Ok(local),
-        (Err(usage::SensorError::Unavailable), relayed) => match relayed {
-            Ok(Some(relayed)) => Ok(relayed),
-            Ok(None) => Err(usage::SensorError::Unavailable),
-            Err(error) => Err(error),
-        },
+        // An old local reading no longer counts, so a relay stands in as if there were none
+        // (OV170-245).
+        (Err(local @ (usage::SensorError::Unavailable | usage::SensorError::Stale)), relayed) => {
+            match relayed {
+                Ok(Some(relayed)) => Ok(relayed),
+                Ok(None) => Err(local),
+                Err(error) => Err(error),
+            }
+        }
         (Err(error), _) => Err(error),
     }
 }
@@ -945,7 +961,9 @@ fn status(arguments: &RelayArguments, now: u64) -> Result<ActionResult, AdapterE
 
 // ---- Results ----
 
-pub(super) const RELAY_STEPS: &str = "call the get_usage tool, pass its raw JSON to `hive usage relay --host claude --source ccd.get_usage --session-id <id> --process-id <pid> --stdin-json`, then retry";
+/// How an agent relays a measurement. Only a refused slot reservation (`hive session slot
+/// claim`) tells an agent to do this (OV170-240); every other result just reports.
+pub(crate) const RELAY_STEPS: &str = "call the get_usage tool, pass its raw JSON to `hive usage relay --host claude --source ccd.get_usage --session-id <id> --process-id <pid> --stdin-json`, then retry";
 
 fn schema_unknown(reason: &str) -> ActionResult {
     ActionResult {
@@ -1030,7 +1048,10 @@ fn relay_required(binding: &SessionBinding) -> ActionResult {
         message: "this session has no local usage measurement and no relay from the last 120 seconds; automatic work cannot reserve a slot".to_owned(),
         changed_paths: Vec::new(),
         evidence: Vec::new(),
-        next_action: Some(RELAY_STEPS.to_owned()),
+        next_action: Some(
+            "nothing to do now; a slot reservation that needs a measurement says how to get one"
+                .to_owned(),
+        ),
         data: Some(json!({
             "session_id_digest": binding.session_digest,
             "process_id": binding.process_id,

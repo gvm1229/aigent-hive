@@ -11,7 +11,7 @@ aliases: ["temporary clone cleanup", "worktree cleanup"]
 sources:
   - "repo:.agents/directives/06-session-coordination.md#sha256:b733d2a1e4eae76ec6b43c40491b70c95832355defba7bb7c03dfc06525bc0ff"
   - "repo:.agents/directives/references/git-worktrees.md#sha256:1ee88b01fbeecc575bceaba83fbd26c5a4d0f1efbc82fd2a6cffa79b663bdbe0"
-  - "repo:crates/hive-cli/src/cleanup/worktrees.rs#sha256:ea1a75c8b72dffc109041f5cc604909baf394c7e346214045ed0aeccd8004473"
+  - "repo:crates/hive-cli/src/cleanup/worktrees.rs#sha256:58b21fa3ed7c56c418febf410ec0758d7abbb92a197661b213303edf920cfd46"
 links: [source-development]
 reviewed_revision: "git:e032bd9f8a1e404cf473dfd78982c9f7780abb13"
 status: active

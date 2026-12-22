@@ -139,7 +139,7 @@ impl<'de> Deserialize<'de> for UsageGuardPreferences {
         };
         if let Some(slots) = wire.relayed_max_slots {
             hive_core::usage_guard::relay::validate_relayed_max_slots(slots).map_err(|_| {
-                serde::de::Error::custom("usage_guard.relayed_max_slots must be 1 or 2")
+                serde::de::Error::custom("usage_guard.relayed_max_slots must be 1, 2 or 3")
             })?;
         }
         if wire

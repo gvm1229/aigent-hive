@@ -10,9 +10,11 @@ USAGE:
 Every form accepts --output json. --target defaults to the current folder.
 
 Overclock lifts only count limits: the worker_limit setting, the usage
-guard's pacing slot count, max_slots and the fixed 3. Usage guard stops,
-measurement-trust limits (relayed_max_slots, unknown_pace_slots), the
-disk floor and model limits still apply. Start it only when the user asks.
+guard's pacing slot count, relayed_max_slots, max_slots and the fixed 3.
+Each claim still needs a usage reading that is fresh. Usage guard stops,
+measurement-trust limits (unknown_pace_slots, the structural exception),
+the disk floor and model limits still apply. Start it only when the user
+asks.
 --for takes <number>m or <number>h, from 10m to 24h (default 4h); other
 values are refused, never shortened. --task names a slot record task or
 an autonomous loop that is still running.

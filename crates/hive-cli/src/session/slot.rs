@@ -557,6 +557,12 @@ pub(super) fn resolve_checkout(target: &Path) -> Result<Checkout, String> {
     })
 }
 
+/// The main checkout's copy of `target` when `target` is in a linked worktree.
+pub(crate) fn main_checkout(target: &Path) -> Option<PathBuf> {
+    let checkout = resolve_checkout(target).ok()?;
+    (checkout.main != checkout.target).then_some(checkout.main)
+}
+
 /// The worker limit in force (OV170-187): `None` is "no limit".
 pub(super) struct WorkerLimit {
     pub(super) limit: Option<u8>,
@@ -1337,7 +1343,11 @@ fn status(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, S
             "outcome": outcome,
             "late_notice": if late { "ignore" } else { "check" },
         });
-        if late {
+        if outcome == Some(Outcome::NeverStarted.as_str()) {
+            message = format!(
+                "task {task_id} was returned without running; it can be claimed again without --retry"
+            );
+        } else if late {
             message = format!(
                 "task {task_id} already finished; ignore any late notice for it without another tool call"
             );
@@ -1599,6 +1609,10 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
             }
             done.attempt + 1
         }
+        // A reservation returned as `never-started` ran nothing, so it uses up no run.
+        TaskRecord::Done(done) if done.outcome == Outcome::NeverStarted => done.attempt,
+        // The short index line keeps no run count, so this one starts from the first run.
+        TaskRecord::Trimmed(line) if line.outcome == Outcome::NeverStarted => 1,
         TaskRecord::Done(_) | TaskRecord::Trimmed(_) => {
             return Ok(refused(
                 Action::Claim,
@@ -1695,13 +1709,14 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
             record
                 .auto
                 .replace(Some(dashboard::auto_snapshot(None, code)));
+            // The one place that asks an agent to relay usage (OV170-240).
+            let next = if code == crate::usage_control::RELAY_REQUIRED {
+                crate::usage_control::RELAY_STEPS
+            } else {
+                "start nothing automatically; report the reason"
+            };
             return stop(
-                refused(
-                    Action::Claim,
-                    code,
-                    reason.clone(),
-                    "start nothing automatically; report the reason",
-                ),
+                refused(Action::Claim, code, reason.clone(), next),
                 code,
                 &reason,
             );
@@ -1733,7 +1748,7 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         .allowed_slots
         .unwrap_or(hive_core::slot_ledger::DEFAULT_WRITING_SLOTS);
     let limit_now = if switch.is_some() {
-        authorization.measurement_cap(arguments.user_root.as_deref())
+        authorization.measurement_cap()
     } else {
         Some(allowed)
     };

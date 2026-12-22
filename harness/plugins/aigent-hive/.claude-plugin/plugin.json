@@ -39,6 +39,15 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "hive run auto-handoff hook --host claude --event SessionStart --stdin-json 2>/dev/null || true",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [
@@ -99,6 +108,15 @@
           {
             "type": "command",
             "command": "hive workspace hook stop --stdin-json 2>/dev/null || true",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "hive run auto-handoff hook --host claude --event Stop --stdin-json 2>/dev/null || true",
             "timeout": 10
           }
         ]

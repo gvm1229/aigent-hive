@@ -160,6 +160,13 @@ pub(in crate::user_setup) fn run(arguments: &[String], summary: bool) -> ExitCod
                 crate::user_setup::claude_statusline::offer(&options.root, &mut result);
                 crate::user_setup::antigravity_statusline::offer(&options.root, &mut result);
             }
+            // OV170-240: where Claude usage cannot be measured at all, setup says so once.
+            if matches!(options.section.as_deref(), None | Some("usage"))
+                && !options.dry_run
+                && !options.show
+            {
+                crate::usage_control::unmeasured_after_setup(&options.root, &mut result);
+            }
             // OV170-022: the tools section offers the consented Claude browser enforcement.
             if options.section.as_deref() == Some("tools") && result.exit_code == 0 {
                 crate::user_setup::browser_report::report(&options.root, &mut result);

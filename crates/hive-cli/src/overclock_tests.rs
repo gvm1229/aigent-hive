@@ -2,7 +2,9 @@
 //! checked by the Python contract tests.
 
 use super::*;
-use crate::session::slot::tests::{code, hive_project, repo, run_at, user_setup, Repo, START};
+use crate::session::slot::tests::{
+    code, forget_local_measurement, hive_project, repo, run_at, user_setup, Repo, START,
+};
 use crate::usage_control::{write_test_capture, TEST_SESSION};
 use crate::user_setup::InterfaceLanguage;
 use hive_core::disk_floor::DiskSpace;
@@ -165,8 +167,8 @@ fn oc_2a_the_pacing_slot_count_is_lifted() {
     assert_eq!(code(&small("w-2")), "hive.slot-claimed");
 }
 
-/// OC-2b: the kept limit itself is `usage_control::automatic::kept_cap` (relayed, unknown
-/// pace, structural exception); here a measurement-trust refusal leaves overclock on.
+/// OC-2b: the kept limit itself is `usage_control::automatic::kept_cap` (unknown pace,
+/// structural exception); here a measurement-trust refusal leaves overclock on.
 #[test]
 fn oc_2b_a_measurement_trust_refusal_leaves_overclock_on() {
     let repo = ready();
@@ -178,6 +180,75 @@ fn oc_2b_a_measurement_trust_refusal_leaves_overclock_on() {
         status["data"]["workers"]["measurement_cap"].is_null(),
         "{status}"
     );
+}
+
+/// Relay a plentiful Claude desktop answer received at `now` by the owner's own process.
+fn relay(repo: &Repo, now: u64) {
+    let relayed = crate::usage_control::relay_answer_for_test(
+        &repo.main,
+        &repo.home,
+        TEST_SESSION,
+        std::process::id(),
+        (10, 10),
+        now,
+    );
+    assert_eq!(relayed.exit_code, 0, "{}", relayed.message);
+}
+
+/// Claim as the owner's own process, the one its relay is bound to.
+fn owner_claim(repo: &Repo, task: &str) -> Value {
+    let home = repo.home.to_str().unwrap().to_owned();
+    let process = std::process::id().to_string();
+    let words = [
+        "--host",
+        "claude",
+        "--session-id",
+        TEST_SESSION,
+        "--process-id",
+        &process,
+        "--user-root",
+        &home,
+        "--generation",
+        "1",
+        "--task",
+        task,
+    ];
+    run_at("claim", &repo.main, &words, *START)
+}
+
+/// OC-2f (OV170-244): a Claude desktop session has only relayed usage. Overclock lifts its
+/// three-slot limit, and the limit is back once overclock is off.
+#[test]
+fn oc_2f_overclock_lifts_the_three_slots_of_a_fresh_relay() {
+    let repo = ready();
+    forget_local_measurement(&repo);
+    relay(&repo, *START);
+    let on = turn_on(&repo, &[]);
+    assert_eq!(on["data"]["workers"]["usage_guard_slots"], 3, "{on}");
+    assert!(on["data"]["workers"]["measurement_cap"].is_null(), "{on}");
+    assert!(on["data"]["workers"]["effective_cap"].is_null(), "{on}");
+    for task in ["w-1", "w-2", "w-3", "w-4", "w-5"] {
+        let claimed = owner_claim(&repo, task);
+        assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
+    }
+    overclock(&repo, &["off"], *START);
+    let refused = owner_claim(&repo, "w-6");
+    assert_ne!(code(&refused), "hive.slot-claimed", "{refused}");
+    assert_eq!(repo.slot_count(), 5);
+}
+
+/// OC-2g (OV170-244): the lifted limit still rests on a fresh reading. A relay older than 120
+/// seconds starts nothing, even while overclock is on.
+#[test]
+fn oc_2g_a_stale_relay_starts_nothing_under_overclock() {
+    let repo = ready();
+    forget_local_measurement(&repo);
+    relay(&repo, *START - 10 * MINUTE);
+    let refused = overclock(&repo, &["on"], *START);
+    assert_eq!(code(&refused), "hive.overclock-blocked-usage", "{refused}");
+    let refused = owner_claim(&repo, "w-1");
+    assert_eq!(code(&refused), "hive.usage-relay-required", "{refused}");
+    assert_eq!(repo.slot_count(), 0);
 }
 
 /// Design "유지": overclock lifts only the count limits. While it is on, `auto` still refuses a

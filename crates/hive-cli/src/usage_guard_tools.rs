@@ -184,6 +184,10 @@ pub(crate) enum Verdict {
 }
 
 /// Compare a reading with the floors. A limit whose reset time has passed has no current value.
+///
+/// Use inside one Claude limit window only grows, so a stale Claude value at or below its floor
+/// still counts until the reset the reading names (OV170-240). A stale value above its floor
+/// counts for nothing. Other tools keep the age rule: a Codex limit can refill early.
 pub(crate) fn evaluate(
     limits: &EffectiveLimits,
     reading: Option<&ToolReading>,
@@ -192,7 +196,8 @@ pub(crate) fn evaluate(
     let Some(reading) = reading else {
         return Verdict::Unknown("no-reading");
     };
-    if reading.stale(now) {
+    let stale = reading.stale(now);
+    if stale && reading.tool != SelectedHost::Claude.as_str() {
         return Verdict::Unknown("reading-stale");
     }
     let mut known = false;
@@ -201,7 +206,7 @@ pub(crate) fn evaluate(
         let (Some(floor), Some(value)) = (limits.floor(limit), reading.limit(limit)) else {
             continue;
         };
-        if value.resets_at_unix_seconds != 0 && value.resets_at_unix_seconds <= now {
+        if value.resets_at_unix_seconds <= now && (stale || value.resets_at_unix_seconds != 0) {
             continue;
         }
         known = true;
@@ -215,6 +220,8 @@ pub(crate) fn evaluate(
     }
     if !crossings.is_empty() {
         Verdict::Below(crossings)
+    } else if stale {
+        Verdict::Unknown("reading-stale")
     } else if known {
         Verdict::Above
     } else {
@@ -737,6 +744,7 @@ fn run_set(arguments: &[String]) -> ActionResult {
 }
 
 /// `hive usage-guard set --mode` and `--auto` (OV170-165).
+#[allow(clippy::too_many_lines)]
 fn run_set_mode(options: &Options) -> ActionResult {
     if options.limit.is_some() || options.threshold.is_some() || options.desktop_stop.is_some() {
         return invalid(
@@ -808,7 +816,7 @@ fn run_set_mode(options: &Options) -> ActionResult {
                     format!("{scope} auto pacing setting {key} = {value}")
                 }
             };
-            result(
+            let mut answer = result(
                 if update.changed_paths.is_empty() {
                     "hive.usage-guard-unchanged"
                 } else {
@@ -823,7 +831,14 @@ fn run_set_mode(options: &Options) -> ActionResult {
                 }),
                 update.changed_paths,
                 None,
-            )
+            );
+            // Choosing the mode is a setup step too (OV170-240).
+            if matches!(change, crate::user_setup::UsageModeChange::Mode(_))
+                && tool.is_none_or(|tool| tool == SelectedHost::Claude)
+            {
+                crate::usage_control::unmeasured_after_setup(&root, &mut answer);
+            }
+            answer
         }
         Err(message) => result(
             "hive.usage-guard-set-failed",

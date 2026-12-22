@@ -30,13 +30,7 @@ fn project(user: &Path, parent: &Path, name: &str, fact: &str) -> PathBuf {
 
 fn hook(user: &Path, prompt: &str, cwd: &Path) -> Option<String> {
     let event = json!({"prompt": prompt, "cwd": cwd.to_string_lossy()}).to_string();
-    prompt_context::prompt_context(&event, user).map(|output| {
-        serde_json::from_str::<Value>(&output).expect("hook JSON")["hookSpecificOutput"]
-            ["additionalContext"]
-            .as_str()
-            .expect("context")
-            .to_owned()
-    })
+    prompt_context::prompt_context(&event, user).and_then(|output| beyond_language_line(&output))
 }
 
 fn pointer(context: Option<&str>) -> Option<String> {
