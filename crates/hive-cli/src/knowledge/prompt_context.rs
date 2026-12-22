@@ -2,12 +2,14 @@
 //! `UserPromptSubmit` hook.
 //!
 //! The hook reads the host-owned JSON on stdin, runs one bounded retrieval with the prompt as
-//! the query, and prints the hits as `hookSpecificOutput.additionalContext`. It never blocks the
-//! prompt: every failure, a disabled Wiki, an empty prompt, or zero hits prints nothing and
-//! exits 0. The only write is the retrieval count and day of each injected claim (OV170-076
-//! S11, decision 9), plus, only with `HIVE_PROMPT_CONTEXT_DEBUG=1`, one line about the session
+//! the query, and prints the hits as `hookSpecificOutput.additionalContext`. The first line
+//! restates the saved response language (OV170-241), even when a failure, a disabled Wiki, an
+//! empty prompt, or zero hits leaves nothing else to add; without a readable setup the hook
+//! prints nothing. It never blocks the prompt and always exits 0. The only write is the
+//! retrieval count and day of each injected claim (OV170-076 S11, decision 9), plus, only with `HIVE_PROMPT_CONTEXT_DEBUG=1`, one line about the session
 //! folder in the system temp folder; the prompt itself is never persisted. It never classifies or
-//! rewrites the prompt and never activates a Skill. `HIVE_KNOWLEDGE_PROMPT_CONTEXT=off` turns it off.
+//! rewrites the prompt and never activates a Skill. `HIVE_KNOWLEDGE_PROMPT_CONTEXT=off` turns it off;
+//! `HIVE_RULE_REMINDER=off` leaves out only the language line.
 
 use super::{
     derive_optional_current_collection_authority, require_shared_wiki_enabled, Path, RagStore,
@@ -151,9 +153,6 @@ fn extract_prompt_query(
     trace: &mut PromptContextTrace,
     host: PromptContextHost,
 ) -> Option<String> {
-    if host == PromptContextHost::Antigravity && event["invocationNum"].as_u64() != Some(0) {
-        return None;
-    }
     trace.raw_cwd = event["cwd"]
         .as_str()
         .or_else(|| {
@@ -162,13 +161,22 @@ fn extract_prompt_query(
                 .flatten()
         })
         .map(str::to_owned);
-    let raw_prompt = match host {
+    bounded_query(raw_prompt(event, host)?)
+}
+
+/// The prompt this event carries, or `None` when it is not a new user prompt.
+fn raw_prompt(event: &serde_json::Value, host: PromptContextHost) -> Option<&str> {
+    match host {
         PromptContextHost::Claude => event["prompt"].as_str(),
-        PromptContextHost::Antigravity => event["lastUserInput"]
-            .as_str()
-            .or_else(|| event["prompt"].as_str()),
-    }?;
-    bounded_query(raw_prompt)
+        // Antigravity calls the hook before every model step; only the first is a prompt.
+        PromptContextHost::Antigravity => (event["invocationNum"].as_u64() == Some(0))
+            .then(|| {
+                event["lastUserInput"]
+                    .as_str()
+                    .or_else(|| event["prompt"].as_str())
+            })
+            .flatten(),
+    }
 }
 
 pub(super) fn prompt_context_traced_for_host(
@@ -178,7 +186,25 @@ pub(super) fn prompt_context_traced_for_host(
     host: PromptContextHost,
 ) -> Option<String> {
     let event: serde_json::Value = serde_json::from_str(input).ok()?;
-    let query = extract_prompt_query(&event, trace, host)?;
+    raw_prompt(&event, host)?;
+    let language = super::rule_reminder::saved_language_line(user_root);
+    let knowledge = knowledge_text(&event, user_root, trace, host);
+    let text = match (language, knowledge) {
+        (Some(line), Some(knowledge)) => format!("{line}\n{knowledge}"),
+        (Some(line), None) => line.to_owned(),
+        (None, knowledge) => knowledge?,
+    };
+    Some(hook_output(host, &text))
+}
+
+/// Pinned rules, search hits and the project pointer for this prompt, or `None` without any.
+fn knowledge_text(
+    event: &serde_json::Value,
+    user_root: &Path,
+    trace: &mut PromptContextTrace,
+    host: PromptContextHost,
+) -> Option<String> {
+    let query = extract_prompt_query(event, trace, host)?;
     require_shared_wiki_enabled(user_root).ok()?;
     let store = RagStore::open(user_root).ok()?;
     let registry = store.load_registry().ok()?;
@@ -263,7 +289,7 @@ pub(super) fn prompt_context_traced_for_host(
         result["hits"].as_array()?,
         pointer,
     );
-    (!text.is_empty()).then(|| hook_output(host, &text))
+    (!text.is_empty()).then_some(text)
 }
 
 /// The hook text: the pinned block, then the search hits under their header, then the pointer.

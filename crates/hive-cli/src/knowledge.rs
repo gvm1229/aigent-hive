@@ -6248,6 +6248,17 @@ mod tests {
         );
     }
 
+    /// The Claude hook context after its response-language line, or `None` without any.
+    fn beyond_language_line(output: &str) -> Option<String> {
+        let output: serde_json::Value = serde_json::from_str(output).expect("hook JSON");
+        let context = output["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .expect("context");
+        let (line, rest) = context.split_once('\n').unwrap_or((context, ""));
+        assert!(line.starts_with("Response language: English"), "{context}");
+        (!rest.is_empty()).then(|| rest.to_owned())
+    }
+
     #[test]
     fn prompt_context_injects_matching_knowledge_and_fails_open() {
         let user = temp_root();
@@ -6285,20 +6296,22 @@ mod tests {
         assert!(context.contains(".hive/knowledge/Claims/user-root/"));
         assert_eq!(fs::read(&index_path).expect("index"), before_index);
 
-        for input in [
-            "not json",
-            r#"{"cwd":"."}"#,
-            r#"{"prompt":"   "}"#,
-            r#"{"prompt":"zzqx unmatched vocabulary"}"#,
-        ] {
+        for input in ["not json", r#"{"cwd":"."}"#] {
             assert_eq!(
                 prompt_context::prompt_context(input, user.path()),
                 None,
                 "{input}"
             );
         }
+        // Only the saved response language is left to say (OV170-241).
+        let language_only = |input: &str| {
+            let output = prompt_context::prompt_context(input, user.path()).expect("hook output");
+            assert_eq!(beyond_language_line(&output), None, "{input}");
+        };
+        language_only(r#"{"prompt":"   "}"#);
+        language_only(r#"{"prompt":"zzqx unmatched vocabulary"}"#);
         write_user_setup(user.path(), false);
-        assert_eq!(prompt_context::prompt_context(&event, user.path()), None);
+        language_only(&event);
     }
 
     #[test]
@@ -6331,13 +6344,8 @@ mod tests {
         run_remember(&batch_arguments(user.path(), &batch)).expect("second batch");
         let context = |prompt: &str| {
             let event = json!({"prompt": prompt, "cwd": user.path().to_string_lossy()}).to_string();
-            prompt_context::prompt_context(&event, user.path()).map(|output| {
-                serde_json::from_str::<serde_json::Value>(&output).expect("hook JSON")
-                    ["hookSpecificOutput"]["additionalContext"]
-                    .as_str()
-                    .expect("context")
-                    .to_owned()
-            })
+            prompt_context::prompt_context(&event, user.path())
+                .and_then(|output| beyond_language_line(&output))
         };
         // A short question with one meaningful word needs only that word.
         let short = context("Which font is that?").expect("short question");
@@ -10153,6 +10161,9 @@ mod tests {
 
     /// Pinned rules reach every prompt with the session project's pins (OV170-107).
     mod pinned_delivery_tests;
+
+    /// The saved response language reaches every prompt and survives compaction (OV170-241).
+    mod response_language_tests;
 
     /// Memory written by released binaries moves without loss (OV170-077 PR 7).
     mod migration_tests;
