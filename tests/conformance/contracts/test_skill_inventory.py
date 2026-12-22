@@ -710,6 +710,8 @@ class V09RuntimeBoundaryContract(unittest.TestCase):
                 "hive workspace hook session-start --stdin-json 2>/dev/null || true",
                 # Documented exception (OV170-076 S16): rule reminder after compaction only.
                 "hive knowledge rule-reminder --stdin-json 2>/dev/null || true",
+                # Documented exception (OV170-239): the last saved handoff, as data.
+                "hive run auto-handoff hook --host claude --event SessionStart --stdin-json 2>/dev/null || true",
             ],
         )
         sync = REPOSITORY_ROOT / "crates/hive-cli/src/project_upgrade/sync.rs"
@@ -735,10 +737,15 @@ class V09RuntimeBoundaryContract(unittest.TestCase):
         reminder = "hive knowledge rule-reminder --stdin-json 2>/dev/null || true"
         # Documented exception (OV170-053 fix 3): the usage-guard stop hook on every tool.
         usage = "hive usage-guard hook --host claude --event PreToolUse --stdin-json 2>/dev/null || true"
+        handoff = "hive run auto-handoff hook --host claude --event Stop --stdin-json 2>/dev/null || true"
         for event, command in expected.items():
             with self.subTest(event=event):
                 commands = [hook["command"] for entry in hooks[event] for hook in entry["hooks"]]
-                wanted = [command, reminder, usage] if event == "PreToolUse" else [command]
+                # Documented exception (OV170-239): the automatic handoff at the end of a turn.
+                wanted = {
+                    "PreToolUse": [command, reminder, usage],
+                    "Stop": [command, handoff],
+                }.get(event, [command])
                 self.assertEqual(commands, wanted)
         self.assertEqual(
             hooks["PreToolUse"][0]["matcher"], "Write|Edit|NotebookEdit|Bash|PowerShell"
@@ -752,6 +759,26 @@ class V09RuntimeBoundaryContract(unittest.TestCase):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, text)
         self.assertEqual(text.count("fs::remove_file("), 1)
+
+    def test_automatic_handoff_hooks_record_only_and_never_continue_a_turn(self) -> None:
+        # Documented exception (docs/architecture/hook-consent.md, OV170-239).
+        plugin = REPOSITORY_ROOT / "harness/plugins/aigent-hive"
+        events = json.loads((plugin / "hooks.json").read_text(encoding="utf-8"))["aigent-hive"]
+        self.assertEqual(
+            [hook["command"] for hook in events["Stop"]],
+            ["hive run auto-handoff hook --host antigravity --event Stop --stdin-json"],
+        )
+        self.assertEqual(
+            events["SessionStart"][-1]["command"],
+            "hive run auto-handoff hook --host antigravity --event SessionStart --stdin-json",
+        )
+        text = (REPOSITORY_ROOT / "crates/hive-cli/src/run/auto_handoff.rs").read_text(encoding="utf-8")
+        self.assertIn("HIVE_AUTO_HANDOFF", text)
+        for forbidden in (
+            '"decision"', '"continue"', "last_assistant_message", "transcript_path", "Command::new(",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, text)
 
     def test_scanner_detects_executable_and_activation_dependencies(self) -> None:
         hostile = "\n".join(

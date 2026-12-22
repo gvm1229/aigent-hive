@@ -22,6 +22,26 @@
               "timeout": 60
             }
           ]
+        },
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "hive run auto-handoff hook --host codex --event SessionStart --stdin-json",
+              "timeout": 10
+            }
+          ]
+        }
+      ],
+      "Stop": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "hive run auto-handoff hook --host codex --event Stop --stdin-json",
+              "timeout": 10
+            }
+          ]
         }
       ]
     }

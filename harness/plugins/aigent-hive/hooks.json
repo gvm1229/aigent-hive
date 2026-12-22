@@ -15,6 +15,11 @@
         "type": "command",
         "command": "hive knowledge rule-reminder --host antigravity --stdin-json",
         "timeout": 10
+      },
+      {
+        "type": "command",
+        "command": "hive run auto-handoff hook --host antigravity --event SessionStart --stdin-json",
+        "timeout": 10
       }
     ],
     "PreInvocation": [
@@ -59,6 +64,13 @@
             "timeout": 10
           }
         ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "hive run auto-handoff hook --host antigravity --event Stop --stdin-json",
+        "timeout": 10
       }
     ]
   }
