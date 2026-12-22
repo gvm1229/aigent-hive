@@ -15,6 +15,7 @@
 | 작업 방식 | 지휘 세션이 로컬 작업자 세션에 나눠 맡김. 클라우드 세션 시작 금지(`orchestrator-cloud`를 유지관리자가 부를 때만). 질문 없이 진행하고 진짜 질문은 끝에 한 번 |
 | 보고 | 병합을 확인할 때마다 진행률(%) 보고. 모든 답은 한국어, 쉬운 말 |
 | 작업자 수 | 평소 3명. overclock은 유지관리자가 새로 요청할 때만 켬(지금 꺼짐). 작업자 모델 `claude-opus-5-6`, 노력 `medium` |
+| 문서 PR | 문서만 바꾸는 PR은 로컬 검사 통과 뒤 CI를 기다리지 않고 바로 병합(2026-12-23) |
 | 구조 변경 | 0.17.0에 큰 변경 허용(2026-12-21). 사용자가 바뀐 모습을 한 번만 겪게 하려는 목적 |
 | 로컬 CI | GitHub 실행기를 못 받아 취소된 작업만, 운영체제가 맞는 컴퓨터에서 대신 실행([규칙](../../.agents/directives/references/local-ci.md)) |
 | 사용량 D4 | Claude 구독 로그인 토큰을 Anthropic 앱 밖에서 쓰는 모든 것 금지 |
@@ -65,6 +66,8 @@
 ```bash
 hive usage-guard set --mode auto --tool claude
 ```
+
+- overclock의 macOS·Windows 차이: [조사 의뢰](../research/overhaul/OV170-244-windows-comparison.md)를 유지관리자가 Windows 세션에 전달. 기한 없음, macOS 세션의 재조사 불필요
 
 ### 4.4 다른 세션이 연 PR
 
