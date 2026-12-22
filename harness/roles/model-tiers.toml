@@ -4,10 +4,10 @@
 # Not embedded in the hive executable and not projected into any Skill folder; signing and
 # publishing are separate (OV170-155). `harness/roles/defaults.toml` must match `[roles]`.
 schema_version = 1
-serial = 3
+serial = 4
 published = "2026-12-22"
 expires = "2027-04-21"
-key_id = "mt-2026-a"
+key_id = "mt-2026-c"
 
 # Tier and effort per role, without model names.
 [roles]
