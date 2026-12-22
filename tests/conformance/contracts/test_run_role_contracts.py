@@ -54,7 +54,7 @@ OWNER_KEYS = (
     "subagent_support",
 )
 DATA_SKILLS = {
-    "run",
+    "athena",
 }
 RAW_USAGE_ACCOUNT = "usage-guard@example.invalid"
 USAGE_ACCOUNT_DIGEST = (

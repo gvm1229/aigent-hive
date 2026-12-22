@@ -17,7 +17,10 @@ const STATE_PATH: &str = ".hive/state/claude-statusline.json";
 const MAX_SETTINGS_BYTES: u64 = 1024 * 1024;
 const CAPTURE_COMMAND: &str = "hive usage statusline --host claude";
 const PREVIEW_COMMAND: &str = "hive setup --scope user --section usage --claude-statusline preview";
-const DESKTOP_LIMIT: &str = "Claude desktop app Code tab: status-line execution is not yet verified; if no measurement arrives there, use Claude Code in a terminal or keep the missing-measurement warning";
+const DESKTOP_LIMIT: &str = "Claude desktop app Code tab: the app did not run the status line when checked (macOS, 2.1.354, 2026-12-22); the Hive Claude plugin measures usage there by itself";
+
+/// When the status line is still worth connecting (OV170-245).
+const WHEN_NEEDED: &str = "the Hive Claude plugin measures usage by itself from Claude Code 2.1.287 (desktop app 2.1.286); connect the status line only for an older Claude Code or where plugin code is blocked";
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -474,7 +477,8 @@ fn execute(arguments: &Arguments) -> Result<ActionResult, Failure> {
     })
 }
 
-/// Add the connection offer to a completed usage-section result when Claude is not connected.
+/// Add the status-line state to a completed usage-section result. It asks nothing of the user:
+/// the plugin measures without a connection (OV170-245).
 pub(crate) fn offer(root: &Path, result: &mut ActionResult) {
     let Ok(dir) = crate::user_install::open_user_root_for_setup(root) else {
         return;
@@ -492,15 +496,10 @@ pub(crate) fn offer(root: &Path, result: &mut ActionResult) {
             json!({
                 "connected": connected,
                 "preview_command": PREVIEW_COMMAND,
-                "reason": "Claude usage is measurable only from the status-line input",
+                "reason": WHEN_NEEDED,
                 "desktop_app_limit": DESKTOP_LIMIT,
             }),
         );
-    }
-    if !connected && result.next_action.is_none() {
-        result.next_action = Some(format!(
-            "to measure Claude usage, review the status-line connection: {PREVIEW_COMMAND}"
-        ));
     }
 }
 

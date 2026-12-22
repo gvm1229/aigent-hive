@@ -44,13 +44,10 @@ EXPECTED_SKILLS = frozenset(
         "ship",
         "amend-directive",
         "user-setup",
-        "run",
         "project-transition",
-        "multi-goal",
         "product-update",
         "project-refresh",
         "advisor",
-        "team-execution",
         "orchestrator",
         "orchestrator-cloud",
         "overclock",
@@ -528,9 +525,6 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             "knowledge-promote": "knowledge-manage",
             "knowledge-transfer": "knowledge-manage",
             "knowledge-scan": "knowledge-capture",
-            "run-checkpoint": "run",
-            "run-handoff": "run",
-            "run-resume": "run",
             "adversarial-judge": "advisor",
             "judge-evidence": "advisor",
         }
@@ -558,10 +552,41 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                 )
         for current_name in set(merged.values()):
             self.assertNotIn(current_name, retired)
+        # OV170-238: Skills the user never calls were retired into the Skill that owns the work.
+        for old_name, owner in {
+            "team-execution": "orchestrator", "multi-goal": "orchestrator", "run": "athena",
+        }.items():
+            self.assertEqual(retired[old_name], owner)
+            self.assertEqual(events[old_name]["removed_in"], "0.17.0")
+            self.assertEqual(events[old_name]["replacement"], owner)
+            for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+                self.assertFalse((root / old_name).exists())
+        for old_name in ("run-checkpoint", "run-handoff", "run-resume"):
+            self.assertEqual(retired[old_name], "athena")
         self.assertEqual(
             hashlib.sha256((SKILL_ROOT / "retired-names.yml").read_bytes()).hexdigest(),
             hashlib.sha256((SKILL_ROOT / "retired-names.yml").read_bytes()).hexdigest(),
         )
+
+    def test_retired_skill_procedures_moved_to_athena_and_poseidon(self) -> None:
+        """OV170-238: `hive run`, `hive role handoff`, `hive msg` and `hive stop` keep a procedure."""
+        moved = {
+            "athena": {"checkpoint.md": "hive run checkpoint", "handoff.md": "hive role handoff",
+                       "resume.md": "hive run resume", "policy-review.md": "hive run policy-review"},
+            "poseidon": {"mediation.md": "hive msg claim"},
+        }
+        for skill, references in moved.items():
+            for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+                body = (root / skill / "SKILL.md").read_text(encoding="utf-8")
+                folder = root / skill / "references"
+                self.assertEqual({path.name for path in folder.iterdir()}, set(references))
+                for name, command in references.items():
+                    self.assertIn(f"(references/{name})", body)
+                    self.assertIn(command, (folder / name).read_text(encoding="utf-8"))
+                    self.assertEqual((folder / name).read_bytes(),
+                                     (SKILL_ROOT / skill / "references" / name).read_bytes())
+        poseidon = (SKILL_ROOT / "poseidon/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("hive usage authorize --kind lane|retry|advisor", poseidon)
 
 
 if __name__ == "__main__":

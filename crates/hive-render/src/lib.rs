@@ -4251,19 +4251,41 @@ fn normalize_project_skill_policy(
     normalized_fields: &mut Vec<String>,
 ) -> Result<Vec<SkillSelectionMerge>, RenderError> {
     let mut skill_merges = Vec::new();
-    if harness.harness_version != env!("CARGO_PKG_VERSION") {
-        if let Some(preferences) = effective_preferences.as_mut() {
-            let migration = migrate_historical_project_skill_selection(
-                &harness.harness_version,
-                &preferences.selected_project_skills,
-            )
-            .map_err(|error| RenderError::Verification(error.to_string()))?;
-            if migration.selected != preferences.selected_project_skills {
-                normalized_fields.push("selected_project_skills".to_owned());
-            }
-            preferences.selected_project_skills = migration.selected;
-            skill_merges = migration.merges;
+    if harness.harness_version == env!("CARGO_PKG_VERSION") {
+        // Numbered test builds share one product version, so a Skill retired between two of
+        // them reaches this build without a version step.
+        let carry = |selected: &mut Vec<String>| -> Result<bool, RenderError> {
+            let carried = hive_projection::carry_retired_skill_names(selected)
+                .map_err(|error| RenderError::Internal(error.to_string()))?;
+            let changed = carried != *selected;
+            *selected = carried;
+            Ok(changed)
+        };
+        let mut changed = false;
+        if let Some(selected) = answers
+            .skills
+            .as_mut()
+            .and_then(|skills| skills.selected.as_mut())
+        {
+            changed |= carry(selected)?;
         }
+        if let Some(preferences) = effective_preferences.as_mut() {
+            changed |= carry(&mut preferences.selected_project_skills)?;
+        }
+        if changed {
+            normalized_fields.push("selected_project_skills".to_owned());
+        }
+    } else if let Some(preferences) = effective_preferences.as_mut() {
+        let migration = migrate_historical_project_skill_selection(
+            &harness.harness_version,
+            &preferences.selected_project_skills,
+        )
+        .map_err(|error| RenderError::Verification(error.to_string()))?;
+        if migration.selected != preferences.selected_project_skills {
+            normalized_fields.push("selected_project_skills".to_owned());
+        }
+        preferences.selected_project_skills = migration.selected;
+        skill_merges = migration.merges;
     }
     if harness.project_skill_policy_version > 1 {
         return Err(RenderError::Verification(
@@ -9138,12 +9160,9 @@ mod tests {
             "usage-guard",
             "ship",
             "amend-directive",
-            "run",
             "product-update",
             "project-refresh",
             "advisor",
-            "team-execution",
-            "multi-goal",
             "orchestrator",
             "orchestrator-cloud",
             "overclock",
@@ -9164,15 +9183,15 @@ mod tests {
             "knowledge-manage/references/maintenance.md",
             "knowledge-manage/references/promote.md",
             "knowledge-manage/references/transfer.md",
-            "run/references/checkpoint.md",
-            "run/references/handoff.md",
-            "run/references/resume.md",
-            "run/references/policy-review.md",
+            "athena/references/checkpoint.md",
+            "athena/references/handoff.md",
+            "athena/references/resume.md",
+            "athena/references/policy-review.md",
             "advisor/references/adversarial.md",
             "advisor/references/evidence.md",
             "amend-directive/references/rule-writing.md",
             "amend-directive/references/transplant.md",
-            "team-execution/references/mediation.md",
+            "poseidon/references/mediation.md",
             "ai-slop-cleaner/references/code.md",
             "ai-slop-cleaner/references/design.md",
             "ai-slop-cleaner/references/hive-overrides.md",
@@ -11305,11 +11324,11 @@ mod tests {
         let deletions = &transition.deletions;
 
         // Vendored upstream files and ai-slop-cleaner references belong to the Claude projection.
-        // 53 includes amend-directive's rule-writing.md reference (OV170-077 S14), the
-        // orchestrator Skill (OV170-158), the overclock Skill (OV170-197) and the
-        // orchestrator-cloud Skill (OV170-236).
+        // The count includes amend-directive's rule-writing.md reference (OV170-077 S14), the
+        // orchestrator (OV170-158), overclock (OV170-197) and orchestrator-cloud (OV170-236)
+        // Skills, without the three Skills OV170-238 retired.
         let upstream = hive_projection::upstream_resources::UPSTREAM_RESOURCES.len();
-        assert_eq!(deletions.len(), 54 + upstream);
+        assert_eq!(deletions.len(), 51 + upstream);
         assert!(deletions
             .iter()
             .all(|path| path.starts_with(".claude/skills")));
@@ -12266,7 +12285,7 @@ mod tests {
                 std::str::from_utf8(&migrated.support_files[".hive/config/harness.toml"]).unwrap(),
             )
             .unwrap();
-            let expected = ["prompt-refine", "autonomous-workflow", "run", "advisor"];
+            let expected = ["prompt-refine", "autonomous-workflow", "athena", "advisor"];
             let mut sorted = expected.to_vec();
             sorted.sort_unstable();
             assert_eq!(

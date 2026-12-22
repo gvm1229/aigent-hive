@@ -1,4 +1,4 @@
-//! Hades lane worktree step: team-execution lanes run in Git worktrees at
+//! Hades lane worktree step: mediation (`hive msg`) lanes run in Git worktrees at
 //! `<repo>/.hive-lanes/<lane>` on branches named `hive/lane-<lane>`. Git, not Hive, owns those
 //! worktrees, so this step asks Git to remove them, and only when nothing can be lost: the
 //! worktree has no changes (untracked files count as changes) and its branch is merged into the

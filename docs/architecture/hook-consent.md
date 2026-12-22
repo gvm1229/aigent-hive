@@ -162,6 +162,7 @@ Hook 금지 기능:
 명시 예외(0.16.0, OV160-027): Claude 플러그인 선언의 `UserPromptSubmit` 지식 조회 훅 1개.
 
 - 동작: 요청 글로 Hive 지식을 읽기 전용 조회(상위 5개, 4KiB), `additionalContext`로만 전달
+- 응답 언어 줄(0.17.0, OV170-242): 저장된 응답 언어와 "다른 언어 메시지로 바뀌지 않음"을 맨 앞 한 줄로 추가. 조회 결과가 없거나 Wiki가 꺼져도 출력, 사용자 설정이 없으면 출력 없음. `HIVE_RULE_REMINDER=off`로 이 줄만 끄기
 - 금지 유지: 요청 분류·문장 변경·차단·Skill 실행·기억 저장·요청 글 보관
 - 동의: 기본 활성. 갱신 안내에 고지, `HIVE_KNOWLEDGE_PROMPT_CONTEXT=off` 또는 플러그인 비활성화로 끄기
 - 근거: 지침만으로는 Agent의 작업 전 조회 누락을 막지 못한 실제 사례([OV160-027](../research/overhaul/OV160-027.md))
@@ -189,7 +190,7 @@ Hook 금지 기능:
 
 명시 예외(0.17.0, OV170-076 S16): Claude 플러그인 선언의 규칙 상기 훅 2개(`PreToolUse` 대상 `AskUserQuestion`, `SessionStart` 대상 `startup|compact`).
 
-- 동작: `hive knowledge rule-reminder`. 질문 도구 호출 때와 압축 뒤 세션 시작 때 승인 경계·자기완결 질문 한 줄과 고정 규칙을 `additionalContext`로 추가.
+- 동작: `hive knowledge rule-reminder`. 질문 도구 호출 때와 압축 뒤 세션 시작 때 승인 경계·자기완결 질문 한 줄과 고정 규칙을 `additionalContext`로 추가. 압축 뒤에는 저장된 응답 언어 줄이 맨 앞(OV170-242)
 - 새 세션 시작(`startup`)에는 호스트 메모리 질문이 남아 있을 때만 한 번 안내(OV170-076 S19)
 - 쓰기: 호스트 메모리 안내를 보였다는 표시 1건(`.hive/state/host-memory.json`). 고정 규칙이 질문과 낱말 2개 이상 겹칠 때 하루 단위 횟수(`.hive/state/rule-reminder-counts.json`, S7). 질문 내용·대화 기록 미저장
 - 금지 유지: 차단·거부(`permissionDecision`)·입력 변경, 요청 분류, Skill 실행, 다른 에이전트 CLI 호출

@@ -89,6 +89,7 @@ def recovery() -> tuple[str, bytes]:
 def table_text(serial: int, published: str = "2026-12-20", expires: str = "2027-04-19") -> str:
     text = (ROOT / "harness" / "roles" / "model-tiers.toml").read_text(encoding="utf-8")
     text = re.sub(r"(?m)^serial = \d+", f"serial = {serial}", text, count=1)
+    text = re.sub(r'(?m)^key_id = "[^"]*"', f'key_id = "{SIGNING_KEY_ID}"', text, count=1)
     text = re.sub(r'(?m)^published = "[^"]*"', f'published = "{published}"', text, count=1)
     return re.sub(r'(?m)^expires = "[^"]*"', f'expires = "{expires}"', text, count=1)
 
@@ -329,7 +330,7 @@ class SignGateTests(unittest.TestCase):
         trust = trust_doc()
         (trust_dir / "trust.json").write_bytes(trust)
         (trust_dir / "trust.json.sig").write_bytes(sig(RECOVERY_SEED, trust))
-        (trust_dir / "publishers.json").write_bytes((ROOT / PUB.TRUST_DIR_REPO_PATH / "publishers.json").read_bytes())
+        self.set_require_approval(True)
         self.commit("base")
         bumped = PUB.SYNC.bump_release_fields((self.root / PUB.TABLE_REPO_PATH).read_text(encoding="utf-8"), TODAY)
         self.write(PUB.TABLE_REPO_PATH, bumped)
@@ -339,6 +340,11 @@ class SignGateTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
+
+    def set_require_approval(self, value: bool) -> None:
+        publishers = json.loads((ROOT / PUB.TRUST_DIR_REPO_PATH / "publishers.json").read_text(encoding="utf-8"))
+        publishers["require_approval"] = value
+        (self.root / PUB.TRUST_DIR_REPO_PATH / "publishers.json").write_text(json.dumps(publishers), encoding="utf-8")
 
     def git(self, *args: str) -> str:
         return subprocess.run(["git", "-C", str(self.root), *args], capture_output=True, text=True, check=True).stdout.strip()
@@ -434,6 +440,16 @@ class SignGateTests(unittest.TestCase):
         self.assert_refused("approving review", reviews=[])
         self.assert_refused("approving review", reviews=self.reviews(state="CHANGES_REQUESTED"))
         self.assert_refused("approving review", pull=self.pull(user={"login": "gvm1229"}))
+
+    def test_without_required_approval_only_an_allowlisted_merger_signs(self) -> None:
+        # The repository setting (maintainer, 2026-12-22): one maintainer, so no second approver.
+        self.set_require_approval(False)
+        self.git("reset", "-q", "--soft", "HEAD~1")
+        self.source = self.commit("table change without required approval")
+        self.git("update-ref", "refs/remotes/origin/develop", self.source)
+        own = {"merge_commit_sha": self.source, "user": {"login": "gvm1229"}}
+        self.assert_refused("allowlist", pull=self.pull(**own, merged_by={"login": "someone-else"}), reviews=[])
+        self.assertEqual("1.0.2", self.sign(pull=self.pull(**own), reviews=[])["version"])
 
     def test_new_family_needs_maintainer_merger(self) -> None:
         publishers = json.loads((self.root / PUB.TRUST_DIR_REPO_PATH / "publishers.json").read_text(encoding="utf-8"))
@@ -572,6 +588,9 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("--provenance", self.text)
         self.assertIn("gh release create", self.text)
         self.assertEqual(self.text.count("verify-package"), 4)
+        # The registry can take minutes to show a new version, so the check waits up to ten minutes.
+        self.assertIn("for attempt in $(seq 1 30)", self.text)
+        self.assertIn('npm pack "$PACKAGE_NAME@$VERSION" --prefer-online', self.text)
         self.assertNotIn("NPM_TOKEN", self.text)
         self.assertNotIn("NODE_AUTH_TOKEN", self.text)
 

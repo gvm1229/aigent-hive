@@ -119,10 +119,9 @@ class V09HostNativeContractTests(unittest.TestCase):
 
     def test_run_data_skills_preserve_pinned_owner(self) -> None:
         for relative in (
-            "harness/skills/run/SKILL.md",
-            "harness/skills/run/references/checkpoint.md",
-            "harness/skills/run/references/resume.md",
-            "harness/skills/run/references/handoff.md",
+            "harness/skills/athena/references/checkpoint.md",
+            "harness/skills/athena/references/resume.md",
+            "harness/skills/athena/references/handoff.md",
             "harness/skills/project-refresh/SKILL.md",
         ):
             text = (REPOSITORY_ROOT / relative).read_text(encoding="utf-8")

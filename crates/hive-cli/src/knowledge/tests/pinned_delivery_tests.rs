@@ -19,13 +19,8 @@ fn context(user: &Path, prompt: &str, cwd: &Path) -> Option<String> {
         "hook_event_name": "UserPromptSubmit",
         "cwd": cwd.to_string_lossy(),
     });
-    prompt_context::prompt_context(&event.to_string(), user).map(|output| {
-        serde_json::from_str::<Value>(&output).expect("hook JSON")["hookSpecificOutput"]
-            ["additionalContext"]
-            .as_str()
-            .expect("context")
-            .to_owned()
-    })
+    prompt_context::prompt_context(&event.to_string(), user)
+        .and_then(|output| beyond_language_line(&output))
 }
 
 const GLOBAL_RULE: &str =
@@ -115,7 +110,7 @@ fn a_pinned_rule_found_by_the_search_is_shown_once() {
 }
 
 #[test]
-fn without_pins_a_prompt_that_matches_nothing_adds_nothing() {
+fn without_pins_a_prompt_that_matches_nothing_adds_no_knowledge() {
     let user = user_with_wiki();
     let elsewhere = temp_root();
     let stored = raw_remember(&statement(

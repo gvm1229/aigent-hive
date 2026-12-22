@@ -1310,8 +1310,8 @@ mod tests {
         assert_eq!(
             changes,
             [
-                "run-checkpoint -> run",
-                "run-resume -> run",
+                "run-checkpoint -> athena",
+                "run-resume -> athena",
                 "judge-evidence -> advisor",
                 "gone-skill (dropped: removed, with no replacement in the rename table)",
             ]
@@ -1323,7 +1323,7 @@ mod tests {
         };
         let line = report(&outcome, InterfaceLanguage::En, false).unwrap();
         assert!(
-            line.contains("run-checkpoint -> run; run-resume -> run"),
+            line.contains("run-checkpoint -> athena; run-resume -> athena"),
             "{line}"
         );
         assert!(!line.contains('\n'));
