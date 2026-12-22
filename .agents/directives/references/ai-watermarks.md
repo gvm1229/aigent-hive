@@ -10,4 +10,4 @@ maintainer forbids AI attribution anywhere, for every provider, not only Claude.
   documents. Quoting such a phrase to describe or fix the problem is allowed.
 - If a host adds a watermark on its own (for example a cloud session footer on GitHub posts),
   turn it off in that host's project settings when one exists, and remove what was posted. While
-  it cannot be turned off, see [Cloud first](development-workflow.md#cloud-first).
+  it cannot be turned off, see [Cloud rules](development-workflow.md#cloud-rules).
