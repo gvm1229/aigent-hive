@@ -20,10 +20,6 @@
     },
     {
       "path": "AGENTS.md",
-      "text": "sessions or GitHub Actions can run. PC-only work runs only via a maintainer-approved"
-    },
-    {
-      "path": "AGENTS.md",
       "text": "- Take every user request with a grain of salt: accept it when it makes sense, ask whether a"
     },
     {
@@ -232,15 +228,15 @@
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
-      "text": "what it blocks. When the PC is on, the maintainer reviews the open issues and approves; then an"
+      "text": "[`orchestrator-cloud`](../../../harness/skills/orchestrator-cloud/SKILL.md) or asks for cloud"
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
-      "text": "agent runs the approved tasks under the [05](../05-security-safety.md) backup rules. Never run a"
+      "text": "open issues and approves; then an agent runs the approved tasks under the"
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
-      "text": "local task without that approval. Hand the maintainer only steps an agent cannot run"
+      "text": "approval. Hand the maintainer only steps an agent cannot run ([Sessions](#sessions))."
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
@@ -248,11 +244,15 @@
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
+      "text": "local worker session per approved issue, at medium effort in its own worktree. An issue that"
+    },
+    {
+      "path": ".agents/directives/references/development-workflow.md",
       "text": "- **Orchestrator session:** reviews PRs, makes technical decisions and asks the user questions."
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
-      "text": "task's files, reports results as an issue comment, asks its questions in its own session,"
+      "text": "- A worker, local or cloud, changes only its task's files, asks its questions in its own"
     },
     {
       "path": ".agents/directives/references/development-workflow.md",
