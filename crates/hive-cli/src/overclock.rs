@@ -10,7 +10,8 @@
 
 use super::slot::{
     create_file, lock, names, now, open_record, read_bounded, render, replace_json,
-    resolve_checkout, worker_limit, Checkout, Record, TaskRecord, WorkerLimit, MAX_RECORD_BYTES,
+    resolve_checkout, worker_limit, Checkout, Record, RecordProblem, RecordProblemKind, TaskRecord,
+    WorkerLimit, MAX_RECORD_BYTES,
 };
 use super::{emit, open_or_create_directory, SessionResult};
 use crate::usage_control::{usage_view, AutomaticKind, AutomaticRequest, UsageView};
@@ -18,9 +19,9 @@ use cap_std::fs::Dir;
 use hive_core::overclock::{
     end_condition, format_utc, history_file_name, new_id, parse_duration, EndReason, History,
     Surroundings, Switch, SwitchTimes, DEFAULT_LIMIT_SECONDS, HISTORY_NAME, LEASE_SECONDS,
-    OVERCLOCK_FILE, OVERCLOCK_HISTORY_DIRECTORY, RENEW_EVERY_SECONDS, SWITCH_NAME,
+    OVERCLOCK_FILE, RENEW_EVERY_SECONDS, SWITCH_NAME,
 };
-use hive_core::slot_ledger::{Outcome, SLOT_LEDGER_DIRECTORY};
+use hive_core::slot_ledger::Outcome;
 use serde_json::{json, Value};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -164,8 +165,15 @@ fn read_switch(root: &Dir) -> Read {
     }
 }
 
-fn history_path(id: &str) -> String {
-    format!("{OVERCLOCK_HISTORY_DIRECTORY}/{}", history_file_name(id))
+/// The history file, relative to the main checkout (OV170-235: the source repository keeps
+/// the record in `.agents/work/orchestrator/record/`).
+fn history_path(ledger: &str, id: &str) -> String {
+    format!("{ledger}/{HISTORY_NAME}/{}", history_file_name(id))
+}
+
+/// The switch, relative to the main checkout.
+fn switch_path(record: &Record<'_>) -> String {
+    format!("{}/{SWITCH_NAME}", record.checkout.ledger())
 }
 
 fn read_history(root: &Dir, id: &str) -> Option<History> {
@@ -174,10 +182,10 @@ fn read_history(root: &Dir, id: &str) -> Option<History> {
     serde_json::from_slice(&bytes).ok()
 }
 
-fn write_history(root: &Dir, history: &History) -> Result<String, String> {
-    let folder = open_or_create_directory(root, HISTORY_NAME)?;
+fn write_history(record: &Record<'_>, history: &History) -> Result<String, String> {
+    let folder = open_or_create_directory(record.root, HISTORY_NAME)?;
     replace_json(&folder, &history_file_name(&history.id), history)?;
-    Ok(history_path(&history.id))
+    Ok(history_path(record.checkout.ledger(), &history.id))
 }
 
 /// An overclock this command ended.
@@ -187,6 +195,7 @@ pub(super) struct Ended {
     detail: String,
     history: Option<History>,
     changed: Vec<String>,
+    ledger: &'static str,
 }
 
 impl Ended {
@@ -195,7 +204,7 @@ impl Ended {
             "state": "off",
             "ended_reason": self.reason.as_str(),
             "end_detail": self.detail,
-            "history_path": self.history.as_ref().map(|history| history_path(&history.id)),
+            "history_path": self.history.as_ref().map(|history| history_path(self.ledger, &history.id)),
         })
     }
 }
@@ -218,21 +227,22 @@ fn end(
             history.end_reason = Some(reason);
             history.end_detail = Some(detail.clone());
             history.peak_workers = history.peak_workers.max(running);
-            changed.push(write_history(record.root, &history)?);
+            changed.push(write_history(record, &history)?);
             Some(history)
         }
         None => None,
     };
     match record.root.remove_file(SWITCH_NAME) {
-        Ok(()) => changed.push(OVERCLOCK_FILE.to_owned()),
+        Ok(()) => changed.push(switch_path(record)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(format!("cannot remove {OVERCLOCK_FILE}: {error}")),
+        Err(error) => return Err(format!("cannot remove {}: {error}", switch_path(record))),
     }
     Ok(Ended {
         reason,
         detail,
         history,
         changed,
+        ledger: record.checkout.ledger(),
     })
 }
 
@@ -246,23 +256,29 @@ fn end_damaged(record: &Record<'_>, problem: &str, running: u32) -> Result<Ended
         .and_then(|value| value["id"].as_str().map(str::to_owned));
     let main = Dir::open_ambient_dir(&record.checkout.main, cap_std::ambient_authority())
         .map_err(|error| format!("cannot open the main checkout: {error}"))?;
-    let quarantined = crate::user_install::backup::quarantine(
-        &main,
-        Path::new(OVERCLOCK_FILE),
-        "document",
-        problem,
-    );
+    // The source repository has no project quarantine (it never gets `.hive/`), so its damaged
+    // switch is removed, as when the quarantine cannot copy it (OV170-235).
+    let quarantined = if record.checkout.is_source() {
+        Err(String::new())
+    } else {
+        crate::user_install::backup::quarantine(
+            &main,
+            Path::new(OVERCLOCK_FILE),
+            "document",
+            problem,
+        )
+    };
     let mut changed = Vec::new();
     match quarantined {
         Ok(Some(moved)) => {
-            changed.push(OVERCLOCK_FILE.to_owned());
+            changed.push(switch_path(record));
             changed.push(moved.moved_to);
         }
         Ok(None) => {}
         // A file the quarantine cannot copy is still removed: off is the safe answer.
         Err(_) => {
             let _ = record.root.remove_file(SWITCH_NAME);
-            changed.push(OVERCLOCK_FILE.to_owned());
+            changed.push(switch_path(record));
         }
     }
     let mut history = id.and_then(|id| read_history(record.root, &id));
@@ -271,13 +287,14 @@ fn end_damaged(record: &Record<'_>, problem: &str, running: u32) -> Result<Ended
         history.end_reason = Some(EndReason::StateDamaged);
         history.end_detail = Some(problem.to_owned());
         history.peak_workers = history.peak_workers.max(running);
-        changed.push(write_history(record.root, history)?);
+        changed.push(write_history(record, history)?);
     }
     Ok(Ended {
         reason: EndReason::StateDamaged,
         detail: problem.to_owned(),
         history,
         changed,
+        ledger: record.checkout.ledger(),
     })
 }
 
@@ -304,11 +321,13 @@ pub(super) struct Checks<'a> {
 fn task_done(record: &Record<'_>, task_id: &str) -> Result<Option<String>, String> {
     Ok(match record.find_task(task_id)? {
         TaskRecord::Done(done) if done.outcome == Outcome::Done => Some(format!(
-            "{SLOT_LEDGER_DIRECTORY}/done/{} recorded",
+            "{}/done/{} recorded",
+            record.checkout.ledger(),
             hive_core::slot_ledger::done_file_name(task_id)
         )),
         TaskRecord::Trimmed(trimmed) if trimmed.outcome == Outcome::Done => Some(format!(
-            "{SLOT_LEDGER_DIRECTORY}/done/index.jsonl records {task_id}"
+            "{}/done/index.jsonl records {task_id}",
+            record.checkout.ledger()
         )),
         TaskRecord::Reserved(_) | TaskRecord::Done(_) | TaskRecord::Trimmed(_) => None,
         TaskRecord::Unknown => {
@@ -381,12 +400,12 @@ pub(super) fn evaluate(record: &Record<'_>, checks: &Checks<'_>) -> Result<Evalu
         switch.renew(record.now, times.expires_at);
         times = switch.times()?;
         replace_json(record.root, SWITCH_NAME, &*switch)?;
-        changed.push(OVERCLOCK_FILE.to_owned());
+        changed.push(switch_path(record));
     }
     if let Some(mut history) = read_history(record.root, &switch.id) {
         if workers > history.peak_workers {
             history.peak_workers = workers;
-            changed.push(write_history(record.root, &history)?);
+            changed.push(write_history(record, &history)?);
         }
     }
     Ok(Evaluation {
@@ -487,7 +506,7 @@ pub(super) fn note_peak(record: &Record<'_>, switch: &Switch, workers: u32) -> V
     match read_history(record.root, &switch.id) {
         Some(mut history) if workers > history.peak_workers => {
             history.peak_workers = workers;
-            write_history(record.root, &history).into_iter().collect()
+            write_history(record, &history).into_iter().collect()
         }
         _ => Vec::new(),
     }
@@ -537,7 +556,7 @@ fn failure(
         changed_paths: Vec::new(),
         evidence: Vec::new(),
         next_action: Some(
-            "leave overclock off; fix the named problem and check `hive overclock status`"
+            "leave overclock as it is; nothing changed. Fix the problem the message names (a damaged record file, a missing folder or a wrong option), then check `hive overclock status`"
                 .to_owned(),
         ),
         data: None,
@@ -569,6 +588,8 @@ fn disk_percent(checkout: &Checkout) -> Option<u64> {
 }
 
 struct View<'a> {
+    /// The record folder relative to the main checkout.
+    ledger: &'static str,
     on: Option<&'a (Box<Switch>, SwitchTimes)>,
     ended: Option<&'a Ended>,
     last: Option<History>,
@@ -594,7 +615,7 @@ fn data(view: &View<'_>) -> Value {
             "end_conditions": EndReason::CONDITIONS.map(EndReason::as_str),
             "ended_at": Value::Null,
             "end_reason": Value::Null,
-            "history_path": history_path(&switch.id),
+            "history_path": history_path(view.ledger, &switch.id),
         }),
         (None, ended, last) => {
             let history = ended
@@ -615,7 +636,7 @@ fn data(view: &View<'_>) -> Value {
                     history.as_ref().and_then(|history| history.end_detail.clone())
                 }),
                 "peak_workers": history.as_ref().map(|history| history.peak_workers),
-                "history_path": history.as_ref().map(|history| history_path(&history.id)),
+                "history_path": history.as_ref().map(|history| history_path(view.ledger, &history.id)),
             })
         }
     };
@@ -666,8 +687,14 @@ fn execute(action: Action, arguments: &Arguments, now: u64) -> Result<SessionRes
             "work with the one worker; overclock needs a Git repository",
         ));
     }
-    let root = open_record(&checkout)?;
-    let _lock = lock(&root)?;
+    let root = match open_record(&checkout) {
+        Ok(root) => root,
+        Err(problem) => return Ok(record_refusal(action, &problem)),
+    };
+    let _lock = match lock(&root) {
+        Ok(lock) => lock,
+        Err(problem) => return Ok(record_refusal(action, &problem)),
+    };
     let record = Record::open(&checkout, &root, now)?;
     match action {
         Action::Off => off(&record, arguments),
@@ -675,6 +702,21 @@ fn execute(action: Action, arguments: &Arguments, now: u64) -> Result<SessionRes
         Action::Renew => renew(&record, arguments),
         Action::On => on(&record, arguments),
     }
+}
+
+/// The slot record overclock lives in cannot be used: its own code, the reason and the next
+/// step (OV170-235).
+fn record_refusal(action: Action, problem: &RecordProblem) -> SessionResult {
+    let code = match problem.kind {
+        RecordProblemKind::Unavailable => "hive.overclock-record-unavailable",
+        RecordProblemKind::Locked => "hive.overclock-record-locked",
+    };
+    refused(
+        action,
+        code,
+        format!("{}; overclock changed nothing", problem.reason),
+        &problem.next,
+    )
 }
 
 fn refused(action: Action, code: &'static str, message: String, next: &str) -> SessionResult {
@@ -712,6 +754,7 @@ fn off(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, Stri
         )?),
     };
     let view = View {
+        ledger: record.checkout.ledger(),
         on: None,
         ended: ended.as_ref(),
         last: None,
@@ -755,6 +798,7 @@ fn status(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, S
     let limit = worker_limit(record.checkout, arguments.user_root.as_deref())?;
     let usage = usage_of(record, arguments)?;
     let view = View {
+        ledger: record.checkout.ledger(),
         on: evaluation.on.as_ref(),
         ended: evaluation.ended.as_ref(),
         last: last_history(record.root),
@@ -797,6 +841,7 @@ fn renew(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
     )?;
     let limit = worker_limit(record.checkout, arguments.user_root.as_deref())?;
     let view = View {
+        ledger: record.checkout.ledger(),
         on: evaluation.on.as_ref(),
         ended: evaluation.ended.as_ref(),
         last: last_history(record.root),
@@ -937,7 +982,7 @@ fn on(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, Strin
     );
     let workers = running(record)?;
     let history = History::of(&switch, workers);
-    let mut changed = vec![write_history(record.root, &history)?];
+    let mut changed = vec![write_history(record, &history)?];
     if let Err(error) = create_file(record.root, SWITCH_NAME, &render(&switch)?) {
         let _ = open_or_create_directory(record.root, HISTORY_NAME).and_then(|folder| {
             folder
@@ -946,10 +991,11 @@ fn on(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, Strin
         });
         return Err(error);
     }
-    changed.push(OVERCLOCK_FILE.to_owned());
+    changed.push(switch_path(record));
     let times = switch.times()?;
     let on = (Box::new(switch), times);
     let view = View {
+        ledger: record.checkout.ledger(),
         on: Some(&on),
         ended: None,
         last: None,
