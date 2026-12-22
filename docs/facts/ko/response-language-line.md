@@ -7,7 +7,7 @@ counterpart: ../en/response-language-line.md
 title: "저장된 응답 언어 매 요청 상기"
 summary: "요청마다와 압축 뒤에 저장된 응답 언어를 맨 앞 한 줄로 상기."
 tags: [hooks, policy]
-aliases: ["응답 언어", "interface_language"]
+aliases: ["interface_language", "응답 언어"]
 sources:
   - "repo:crates/hive-cli/src/knowledge/prompt_context.rs#fn:prompt_context_traced_for_host#sha256:3f72e52fca18f97cc5c95a99c56110949e63db49532377d4d85667cf09e43753"
   - "repo:crates/hive-cli/src/knowledge/rule_reminder.rs#fn:response_language_line#sha256:9cee59d451731840d8afc3ce9af2ddee9acbe283d0aa3ef216a7f5d76723e32c"

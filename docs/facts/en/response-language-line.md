@@ -7,7 +7,7 @@ counterpart: ../ko/response-language-line.md
 title: "The saved response language is restated on every prompt"
 summary: "The prompt hook and the compaction reminder open with one line naming the saved response language."
 tags: [hooks, policy]
-aliases: ["response language", "interface_language"]
+aliases: ["interface_language", "response language"]
 sources:
   - "repo:crates/hive-cli/src/knowledge/prompt_context.rs#fn:prompt_context_traced_for_host#sha256:3f72e52fca18f97cc5c95a99c56110949e63db49532377d4d85667cf09e43753"
   - "repo:crates/hive-cli/src/knowledge/rule_reminder.rs#fn:response_language_line#sha256:9cee59d451731840d8afc3ce9af2ddee9acbe283d0aa3ef216a7f5d76723e32c"
