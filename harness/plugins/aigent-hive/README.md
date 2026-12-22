@@ -31,8 +31,11 @@ line; `hive usage status` and the enforce warning show its reason.
 The Claude Code manifest registers one `UserPromptSubmit` hook:
 `hive knowledge prompt-context --stdin-json`. For each prompt it runs one local lookup
 (top 5, 4 KiB) with the prompt text and the session folder, and adds the matches as
-context. It writes nothing, never stores the prompt, and never blocks the prompt: a
-disabled Global Wiki, a missing `hive` command, an error, or no match adds nothing.
+context. The first line always restates the response language saved in user setup, and that a
+message in another language does not change it. It writes nothing, never stores the prompt, and
+never blocks the prompt: a disabled Global Wiki, an error, or no match adds only that line, and
+a missing `hive` command or user setup adds nothing. The same line opens the reminder after a
+context compaction. `HIVE_RULE_REMINDER=off` removes the line.
 The hook comes with the plugin; it does not change `~/.claude/settings.json`. It is on
 by default. To stop it, set `HIVE_KNOWLEDGE_PROMPT_CONTEXT=off` or disable the plugin.
 It runs next to other plugins' hooks; Hive does not ask you to remove other harnesses.
