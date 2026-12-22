@@ -1,4 +1,4 @@
-# Handoff mode (formerly `run-handoff`)
+# Handoff (formerly the `run` Skill's handoff mode, `run-handoff`)
 
 Read only for an explicitly requested persistent-role assignment and role-specific shared handoff entry for one existing run. Do not use for implicit orchestration, ordinary status updates, automatic delegation, or direct role-file editing.
 

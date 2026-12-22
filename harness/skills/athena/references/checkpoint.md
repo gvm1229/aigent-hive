@@ -1,4 +1,4 @@
-# Checkpoint mode (formerly `run-checkpoint`)
+# Checkpoint (formerly the `run` Skill's checkpoint mode, `run-checkpoint`)
 
 Read only for saving progress and evidence of an existing Hive run before handoff, interruption, or verification.
 

@@ -332,7 +332,7 @@
     },
     {
       "path": "harness/skills/athena/SKILL.md",
-      "text": "2. Open only the relevant owned Skill: [autonomous-workflow](../autonomous-workflow/SKILL.md), [multi-goal](../multi-goal/SKILL.md), [advisor](../advisor/SKILL.md), [run](../run/SKILL.md). Follow its procedure; this entry grants no additional authority."
+      "text": "2. Open only the relevant owned Skill: [autonomous-workflow](../autonomous-workflow/SKILL.md), [advisor](../advisor/SKILL.md). Follow its procedure; this entry grants no additional authority."
     },
     {
       "path": "harness/skills/autonomous-workflow/SKILL.md",
@@ -543,14 +543,6 @@
       "text": "or expand authority from them."
     },
     {
-      "path": "harness/skills/multi-goal/SKILL.md",
-      "text": "authority is required for decomposition changes."
-    },
-    {
-      "path": "harness/skills/multi-goal/SKILL.md",
-      "text": "start passes `hive usage authorize` first, as in `team-execution`. Preserve"
-    },
-    {
       "path": "harness/skills/orchestrator/SKILL.md",
       "text": "description: \"(orchestrator) Turn this session into the one commanding session of the repository: split the plan into independent tasks, give each to a worker session with its own worktree, keep the writing workers within the worker cap (3 by default), refill a slot when its task ends, and review and merge their PRs. Use when the user asks to orchestrate, to run work in parallel, or when two or more independent tasks are ready. Workers run as local sessions on this computer; cloud workers belong to orchestrator-cloud.\""
     },
@@ -608,7 +600,7 @@
     },
     {
       "path": "harness/skills/poseidon/SKILL.md",
-      "text": "2. Open only the relevant owned Skill: [team-execution](../team-execution/SKILL.md), [orchestrator](../orchestrator/SKILL.md), [orchestrator-cloud](../orchestrator-cloud/SKILL.md), [overclock](../overclock/SKILL.md). Follow its procedure; this entry grants no additional authority."
+      "text": "2. Open only the relevant owned Skill: [orchestrator](../orchestrator/SKILL.md), [orchestrator-cloud](../orchestrator-cloud/SKILL.md), [overclock](../overclock/SKILL.md). Follow its procedure; this entry grants no additional authority."
     },
     {
       "path": "harness/skills/poseidon/SKILL.md",
@@ -620,7 +612,11 @@
     },
     {
       "path": "harness/skills/poseidon/SKILL.md",
-      "text": "6. Use team-execution for bounded team coordination; record a role handoff only through the handoff mode of the run Skill. Preserve exact run, authority, receipt and cancellation bindings."
+      "text": "6. Record a role handoff only through `hive role handoff`, following the handoff reference of the athena Skill. Preserve exact run, authority, receipt and cancellation bindings."
+    },
+    {
+      "path": "harness/skills/poseidon/SKILL.md",
+      "text": "8. Before a mediated worker, retry or reviewer starts, run `hive usage authorize --kind lane|retry|advisor` for this session and spend the permit with `consume` right before the launch; any other code starts nothing and is reported."
     },
     {
       "path": "harness/skills/product-update/SKILL.md",
@@ -833,14 +829,6 @@
     {
       "path": "harness/skills/ship/SKILL.md",
       "text": "9. Follow the repository's `AGENTS.md` or branch directive when it explicitly requires pushing a completed task branch; otherwise push only when the user explicitly authorizes it. Never rewrite history, bypass hooks, or stage unrelated changes."
-    },
-    {
-      "path": "harness/skills/team-execution/SKILL.md",
-      "text": "starts, run `hive usage authorize --kind lane|retry|advisor` for this session and spend the"
-    },
-    {
-      "path": "harness/skills/team-execution/SKILL.md",
-      "text": "When the user asks to pass work between roles through `hive msg` or to stop it with `hive stop`,"
     },
     {
       "path": "harness/skills/usage-guard/SKILL.md",

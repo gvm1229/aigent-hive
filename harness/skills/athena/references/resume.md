@@ -1,11 +1,11 @@
-# Resume mode (formerly `run-resume`)
+# Resume (formerly the `run` Skill's resume mode, `run-resume`)
 
 Read only for loading and validating an existing Hive run when resuming after interruption, handoff, or a new session.
 
 
 Recover provider-neutral state only. The host owns execution after recovery. When the user has
 already requested continuation, return validated recovery data to that authorized workflow in
-the same task; finishing this Skill is not permission to end the user's unfinished task.
+the same task; finishing this procedure is not permission to end the user's unfinished task.
 Preserve existing owner pins, including legacy 0.8.x external owners, without migration.
 
 ## Workflow
@@ -64,7 +64,7 @@ Preserve existing owner pins, including legacy 0.8.x external owners, without mi
 
 ## Boundaries
 
-- Keep the simple-question path isolated; do not load this Skill or mode for self-contained quick-answers.
+- Keep the simple-question path isolated; do not read this reference for self-contained quick-answers.
 - Never write STATUS.md, PLAN.md, role files, handoffs, evidence, configuration, or foreign
   runtime bytes. Automatic mode may atomically write only bounded, sanitized
   `.hive/runtime/usage-guard/` halt state, `.hive/runtime/usage-history/*.json`, and

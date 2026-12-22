@@ -1,4 +1,4 @@
-//! Deterministic team and multi-goal state shared by Hive-native Skills.
+//! Deterministic team and goal-graph state shared by Hive-native workflows.
 
 use crate::sha256_digest;
 use serde::{Deserialize, Serialize};
