@@ -89,6 +89,7 @@ def recovery() -> tuple[str, bytes]:
 def table_text(serial: int, published: str = "2026-12-20", expires: str = "2027-04-19") -> str:
     text = (ROOT / "harness" / "roles" / "model-tiers.toml").read_text(encoding="utf-8")
     text = re.sub(r"(?m)^serial = \d+", f"serial = {serial}", text, count=1)
+    text = re.sub(r'(?m)^key_id = "[^"]*"', f'key_id = "{SIGNING_KEY_ID}"', text, count=1)
     text = re.sub(r'(?m)^published = "[^"]*"', f'published = "{published}"', text, count=1)
     return re.sub(r'(?m)^expires = "[^"]*"', f'expires = "{expires}"', text, count=1)
 
