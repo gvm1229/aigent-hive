@@ -1003,10 +1003,27 @@ fn capture_claude_bytes(
             .ok_or_else(|| AdapterError::Input("capture target is missing".to_owned()))?
     };
     let outcome = capture_claude_folder(&parsed, &target_path, user_root, scope);
-    // OV170-245: worker slots are claimed for the main checkout, while a desktop session usually
-    // runs in a linked worktree. The same reading serves both; the session's own folder answers.
-    if let Some(main) = crate::session::slot_main_checkout(&target_path) {
-        let _ = capture_claude_folder(&parsed, &main, user_root, &mut None);
+    // OV170-245: a session may start in the main checkout and work in a linked worktree, or the
+    // reverse, while worker slots are claimed for the main checkout. The same reading serves
+    // each of these folders; the project folder answers.
+    let working = parsed
+        .workspace
+        .as_ref()
+        .filter(|_| arguments.target_from_stdin)
+        .and_then(|workspace| workspace.current_dir.as_deref())
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute());
+    let mut recorded = vec![target_path.clone()];
+    for folder in std::iter::once(target_path).chain(working) {
+        for also in crate::session::slot_main_checkout(&folder)
+            .into_iter()
+            .chain([folder])
+        {
+            if !recorded.contains(&also) {
+                let _ = capture_claude_folder(&parsed, &also, user_root, &mut None);
+                recorded.push(also);
+            }
+        }
     }
     outcome
 }
@@ -7060,6 +7077,19 @@ usage_guard:
             let allowed =
                 enforce(&source_enforce(folder, user.path(), "worktree-session")).unwrap();
             assert_eq!(allowed.code, "hive.usage-allowed", "{:?}", allowed.data);
+            assert_eq!(allowed.data.as_ref().unwrap()["selected_window"], "session");
+        }
+        // The desktop app names the main checkout as the project and the worktree as the folder.
+        let mut input: Value = serde_json::from_slice(&status_line_input(
+            "desktop-session",
+            &main,
+            Some((10.0, 30.0)),
+        ))
+        .unwrap();
+        input["workspace"]["current_dir"] = json!(worktree.to_str().unwrap());
+        capture_from(user.path(), &serde_json::to_vec(&input).unwrap()).unwrap();
+        for folder in [&worktree, &main] {
+            let allowed = enforce(&source_enforce(folder, user.path(), "desktop-session")).unwrap();
             assert_eq!(allowed.data.as_ref().unwrap()["selected_window"], "session");
         }
         let other = enforce(&source_enforce(&main, user.path(), "other-session")).unwrap();

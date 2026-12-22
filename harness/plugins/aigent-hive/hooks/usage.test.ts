@@ -14,6 +14,7 @@ function session(on: On, limits: unknown[], refuse: (argv: readonly string[]) =>
   const runs: Run[] = []
   on('session.id', () => ({ value: 'session-1' }))
   on('session.root', () => ({ value: '/work/project' }))
+  on('session.cwd', () => ({ value: '/work/worktree' }))
   on('session.version', () => ({ value: { version: '2.1.354' } }))
   on('session.usage', () => ({ value: { context: { window: 200000 }, rateLimits: limits } }) as never)
   on('session.measure', (_, e) => ({ changed: [...e.changed] }))
@@ -42,7 +43,7 @@ test('a measurement goes to the local hive command with the session and its fold
   expect(runs).toEqual([
     {
       argv: ['hive', 'usage', 'statusline', '--host', 'claude'],
-      stdin: { session_id: 'session-1', version: '2.1.354', workspace: { project_dir: '/work/project', current_dir: '/work/project' }, rate_limits: MEASURED },
+      stdin: { session_id: 'session-1', version: '2.1.354', workspace: { project_dir: '/work/project', current_dir: '/work/worktree' }, rate_limits: MEASURED },
     },
   ])
 })

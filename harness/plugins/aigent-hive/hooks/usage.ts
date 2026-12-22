@@ -33,11 +33,11 @@ export function rateLimits(limits: readonly SessionRateLimit[]): Record<string, 
 async function deliver($: EngineInterface, limits: readonly SessionRateLimit[]): Promise<boolean> {
   const measured = rateLimits(limits)
   if (!measured) return false
-  const root = await $.session.root()
   const stdin = JSON.stringify({
     session_id: await $.session.id(),
     version: (await $.session.version()).version,
-    workspace: { project_dir: root, current_dir: root },
+    // The desktop app may start a session in the main checkout and run it in a worktree.
+    workspace: { project_dir: await $.session.root(), current_dir: await $.session.cwd() },
     rate_limits: measured,
   })
   try {
