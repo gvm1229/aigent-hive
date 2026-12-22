@@ -784,7 +784,7 @@
     },
     {
       "path": "harness/skills/prompt-refine/SKILL.md",
-      "text": "4. `Approval state`: `awaiting-approval` with the exact refined-prompt digest, or `authorized` only for explicit same-request `--run`"
+      "text": "4. `Approval state`: `awaiting-approval` with the exact refined-prompt digest, or `authorized` only when the same request explicitly asked for `refine-and-run`"
     },
     {
       "path": "harness/skills/quick-answer/SKILL.md",
