@@ -39,7 +39,7 @@ run and claims no receipt or exactly-once launch.
 - Slots: `hive session slot claim` before every launch and `confirm-launch` after it, under the
   same worker cap. Cloud and local workers share one slot record and one cap.
 - Usage protection: the same `claim` decisions, refusals and lowered tiers; cloud sessions spend the
-  same plan. On `hive.usage-relay-required`, `get_usage` and `hive usage relay` come before the next `claim`.
+  same plan. On `hive.usage-relay-required`, do what `next_action` says, then `claim` again.
 - Models: `hive roster models` per task; pass its model and effort where the cloud tool takes one,
   and say so when it does not.
 - Brief: the orchestrator brief with its wake and no-delegation rules. Each worker pushes its branch

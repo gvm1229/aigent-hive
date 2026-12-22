@@ -946,7 +946,13 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     }
     let result = setup_engine::file_options(arguments)
         .and_then(|(arguments, options)| {
-            parse(&arguments).and_then(|arguments| setup_engine::execute_file(&arguments, &options))
+            parse(&arguments).and_then(|arguments| {
+                let mut result = setup_engine::execute_file(&arguments, &options)?;
+                if arguments.mode == SetupMode::Apply {
+                    crate::usage_control::unmeasured_after_setup(&arguments.user_root, &mut result);
+                }
+                Ok(result)
+            })
         })
         .unwrap_or_else(|error| {
             setup_engine::messages::failure(&error, setup_engine::messages::language(arguments))
@@ -954,6 +960,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     emit_action_result(&setup_engine::compact_result(result, summary))
 }
 
+pub(crate) use claude_statusline::measurement_settings as claude_measurement_settings;
 pub(crate) use setup_engine::{
     compact_result as setup_summary, summary_arguments as setup_output_arguments,
 };

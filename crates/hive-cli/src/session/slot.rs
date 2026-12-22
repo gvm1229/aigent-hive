@@ -1709,13 +1709,14 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
             record
                 .auto
                 .replace(Some(dashboard::auto_snapshot(None, code)));
+            // The one place that asks an agent to relay usage (OV170-240).
+            let next = if code == crate::usage_control::RELAY_REQUIRED {
+                crate::usage_control::RELAY_STEPS
+            } else {
+                "start nothing automatically; report the reason"
+            };
             return stop(
-                refused(
-                    Action::Claim,
-                    code,
-                    reason.clone(),
-                    "start nothing automatically; report the reason",
-                ),
+                refused(Action::Claim, code, reason.clone(), next),
                 code,
                 &reason,
             );

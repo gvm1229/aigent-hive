@@ -261,16 +261,13 @@ fn refusal(code: &str, reason: impl std::fmt::Display) -> AdapterError {
     AdapterError::Safety(format!("{code}: {reason}"))
 }
 
-/// The relay rule for a Claude session without a fresh local measurement (decision 35).
+/// The relay rule for a Claude session without a usable measurement (decision 35). A snapshot
+/// the policy accepted answers by itself, also one held past its age (OV170-240).
 fn relay_refusal(
     request: &AutomaticRequest<'_>,
     snapshot: Option<&usage::NormalizedSnapshot>,
 ) -> Result<(), AdapterError> {
-    if request.host != "claude"
-        || snapshot.is_some_and(|snapshot| {
-            snapshot.source_confidence != MeasurementTrust::AgentRelayed.as_str()
-        })
-    {
+    if request.host != "claude" || snapshot.is_some() {
         return Ok(());
     }
     let parsed = ParsedBinding {
@@ -307,10 +304,7 @@ fn relay_refusal(
         )),
         Err(relay::SlotRefusal::RelayRequired) => Err(refusal(
             relay::RELAY_REQUIRED,
-            format!(
-                "this session has no local usage measurement and no relay from the last 120 seconds, so automatic work starts nothing. Fix: in the terminal let the status line record a reading; in the desktop app {}",
-                relay::RELAY_STEPS
-            ),
+            "this session has no usage measurement of its own yet, so automatic work starts nothing. The Hive plugin records one after a Claude response",
         )),
     }
 }
@@ -1006,9 +1000,7 @@ fn refused(action: &'static str, error: &AdapterError) -> Option<ActionResult> {
         changed_paths: Vec::new(),
         evidence: Vec::new(),
         next_action: Some(
-            if code == relay::RELAY_REQUIRED {
-                relay::RELAY_STEPS
-            } else if code == exception::STRUCTURALLY_UNAVAILABLE {
+            if code == exception::STRUCTURALLY_UNAVAILABLE {
                 exception::GRANT_STEPS
             } else {
                 "start nothing automatically; report the reason, and check again with `hive usage authorize` when it changes"

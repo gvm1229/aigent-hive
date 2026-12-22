@@ -657,6 +657,21 @@ fn row_three_recovery_follows_the_table() {
     assert_eq!(repo.slot_count(), 1);
 }
 
+/// OV170-240 A4: a refused reservation is the one place that tells an agent to relay usage.
+#[test]
+fn an_unmeasured_claim_says_how_to_relay_usage() {
+    let repo = repo();
+    repo.takeover(TEST_SESSION, 0, false);
+    fs::remove_dir_all(repo.main.join(".hive/runtime/usage-guard")).unwrap();
+    let refused = repo.claim(1, "t-1");
+    assert_eq!(code(&refused), "hive.usage-relay-required", "{refused}");
+    let next = refused["next_action"].as_str().unwrap();
+    assert!(
+        next.contains("get_usage") && next.contains("hive usage relay"),
+        "{next}"
+    );
+}
+
 /// OV170-240: a reservation returned as `never-started` ran nothing, so the task is claimed again
 /// without `--retry` and uses up no run. `done` and `cancelled` tasks still never run again.
 #[test]

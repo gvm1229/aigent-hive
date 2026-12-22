@@ -484,7 +484,7 @@ fn seventy_one_old_missing_or_foreign_relays_are_refused() {
     assert!(missing
         .next_action
         .as_deref()
-        .is_some_and(|action| action.contains("get_usage")));
+        .is_some_and(|action| !action.contains("get_usage")));
     // 121 seconds after the relay.
     relay_at(&own, &answer(10, 10, now + 3_600), now);
     assert_eq!(status_at(&own, now + 120).code, CURRENT);
@@ -596,7 +596,7 @@ fn enforce_reads_a_fresh_relay_and_names_an_old_one() {
     assert!(warned
         .next_action
         .as_deref()
-        .is_some_and(|action| action.contains("hive usage relay")));
+        .is_some_and(|action| !action.contains("hive usage relay")));
 }
 
 /// OV170-171: the decision never depends on the plan name. A Team or seat-based Enterprise
