@@ -132,7 +132,7 @@
     },
     {
       "path": ".agents/directives/03-workflow.md",
-      "text": "--force-with-lease, never plain --force, when authorized. Do not rewrite old commits just to apply"
+      "text": "--force-with-lease, never plain --force, when authorized. Do not rewrite old commits for"
     },
     {
       "path": ".agents/directives/03-workflow.md",
@@ -140,7 +140,7 @@
     },
     {
       "path": ".agents/directives/03-workflow.md",
-      "text": "deletion need no approval once the branch's task is complete (no WIP) and CI passes; `main` merge and stable publication require explicit approval"
+      "text": "deletion need no approval once the branch's task is complete (no WIP) and CI passes (or [local CI](references/local-ci.md)); `main` merge and stable publication require explicit approval"
     },
     {
       "path": ".agents/directives/03-workflow.md",

@@ -287,6 +287,7 @@ class QuickModeTest(unittest.TestCase):
             "commit policy hooks",
             "cargo fmt --all --check",
             "plan state",
+            "Agent directives",
             "Markdown links",
             "state registry",
             "built-in Skill digests",

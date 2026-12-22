@@ -155,6 +155,8 @@ C1의 사실(공개 자료 기준, 공식 문서 없음):
 
 - **D4. C1 금지: 결정됨(2026-12-21, D3를 뒤집음).** 위험이 있으면 Anthropic 규칙이 바뀌기 전까지 금지. 근거와 대안은 4.3. 전역 Hive 지식 `usage-guard-never-hinders`에 합쳐 기록, `provider-api-paid-credits-only`는 "돈이 안 들어도 약관 위험이 있으면 별도로 금지"로 고침. 3.1의 C1 행, 3.2·3.2.1의 C1 대책, 3.4의 2번, 4.1의 측정 원천 행, 4.2의 C1 근거는 이 결정으로 무효
 - **D5. relay: 결정됨(2026-12-22), 축소해 남김.** 데스크톱 앱에서 토큰 없이 쓸 수 있는 원천이 relay뿐이라서. Agent SDK 사용량 신호도 검토했으나 거절: 배포 제품에서 구독 로그인 사용은 약관상 금지 쪽, 한 번 잴 때마다 모델 호출로 구독 사용량 소모, 지침 `02-architecture.md`(모델 프로세스 실행 금지)·`05-security-safety.md`(모델 제공자 SDK 금지)와 충돌. 범위는 4.3의 A4
+- **D6. 잴 수 없는 환경의 자동 작업자: 결정됨(2026-12-23), 통과.** 플러그인 모드도 상태 줄도 값을 주지 못하는 Claude 환경(예: 오래된 Claude Code, `disableAllHooks`)에서 작업자 자리 예약과 `hive usage authorize`를 한 번 알린 뒤 통과. 작업자 수 상한은 그대로. 이유: 그 환경에는 숫자를 전달할 도구가 없어 풀 방법이 없음(D2). 구현: OV170-246
+- **D7. `hard-cap`의 정지 기간: 결정됨(2026-12-23), 초기화까지.** 선을 넘은 값은 그 한도의 초기화 시각까지 유효하며 직접 시킨 일도 멈춤. 선 안쪽의 새 측정값이 들어오면 바로 해제. 이유: 사용자가 직접 고른 "모두 멈춤"의 보존. `auto`에서는 직접 시킨 일 통과 유지. 구현: #556
 - **D3(무효, D4로 대체). C1 사용: 결정됨(2026-12-21), 기본으로 사용.** 유지관리자 판단: 같은 방식을 쓰는 CodexBar(steipete)가 매일 널리 쓰이고 지금까지 Anthropic의 제재가 알려진 바 없음. Hive는 claude.ai 토큰을 가로채지 않음(사용자 PC의 Claude Code가 이미 가진 토큰을 그 PC 안에서 읽기만 함). 그래서 CodexBar와 같은 방식으로 감
   - CodexBar 방식([docs/claude.md](https://github.com/steipete/CodexBar/blob/main/docs/claude.md)): `GET https://api.anthropic.com/api/oauth/usage`, 머리글 `Authorization: Bearer`·`anthropic-beta: oauth-2025-04-20`, 토큰 찾는 순서 `~/.claude/.credentials.json` → macOS 키체인 `Claude Code-credentials`, 키체인 허락 창은 기본 "사용자가 직접 할 때만"
   - Hive는 CodexBar보다 좁게: 토큰 갱신 안 함(CodexBar는 갱신함), 토큰 저장·복사 안 함, `claude-cli` 흉내 User-Agent 안 씀, claude.ai 쿠키·웹 주소 안 씀, `claude` CLI를 몰래 실행 안 함
