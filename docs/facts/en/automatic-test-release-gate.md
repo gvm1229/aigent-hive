@@ -9,7 +9,7 @@ summary: "A completed authorized product milestone publishes and accepts one num
 tags: [automation, product, release]
 aliases: ["numbered public test gate"]
 sources:
-  - "repo:.agents/directives/references/ci-and-candidates.md#sha256:a8e8a2df0e0f7122d8afb8bf850f650202e5529e73e1c4e7e3d7b46431f3af6c"
+  - "repo:.agents/directives/references/ci-and-candidates.md#sha256:92d7bcb7c62d0e86e4903e48196fe7d0af5a9e1ecb602621193b6a7255b93c2c"
   - "repo:.github/workflows/release.yml#sha256:8930b0661f1011b56e930b48ae199a1e63f98b0592a14c2eafc1e17f49cbadac"
   - "repo:docs/public-test-product.json#sha256:5b06c1f6a99ee71b9cd6eda8c04cdfa90ab91b9b222645b2d2305d905b8fe017"
   - "repo:scripts/check-test-release-gate.py#sha256:e731d6d5596df4e18adcade302d11ec2a0735205b25a1689e8461d6ceedb5ae7"
