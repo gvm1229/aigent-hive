@@ -757,6 +757,73 @@ fn a_relay_admits_a_slot_in_the_hive_source_repository() {
         .is_dir());
 }
 
+/// OV170-245: a session that once had a local reading and then lost it (the mod is off, or the
+/// status line stopped) falls back to a fresh relay instead of staying "stale" for good.
+#[test]
+fn a_fresh_relay_stands_in_for_an_old_local_reading() {
+    let now = now_unix();
+    let workspace = workspace();
+    let arguments = arguments(&workspace, "source-stale", 29);
+    assert_eq!(
+        relay_at(&arguments, &answer(10, 10, now + 3_600), now).code,
+        RECORDED
+    );
+    let relayed = record_path(&workspace, &arguments);
+    let local = relayed
+        .parent()
+        .and_then(std::path::Path::parent)
+        .unwrap()
+        .join(relayed.file_name().unwrap());
+    let digest: Value = serde_json::from_slice(&fs::read(&relayed).unwrap()).unwrap();
+    let received = now - 600;
+    let window = |name: &str, minutes: u64| json!({"name": name, "window_minutes": minutes, "remaining_percent": 80.0, "resets_at_unix_seconds": now + 3_600});
+    let capture = json!({
+        "schema_version": 1,
+        "sensor_id": "claude-statusline",
+        "sensor_version": "2.1.354",
+        "host_scope": "claude",
+        "session_id_digest": digest["session_id_digest"],
+        "received_at_unix_seconds": received,
+        "received_at_unix_millis": received * 1_000,
+        "expires_at_unix_seconds": received + 120,
+        "windows": [window("session", 300), window("weekly", 10_080)],
+    });
+    fs::write(&local, serde_json::to_vec(&capture).unwrap()).unwrap();
+    let request = |session: &'static str| crate::usage_control::AutomaticRequest {
+        target: workspace.source.path(),
+        host: "claude",
+        session_id: session,
+        process_id: 29,
+        user_root: Some(workspace.user.path()),
+        kind: crate::usage_control::AutomaticKind::Slot,
+        task_id: "s-1",
+        run_id: None,
+        account: None,
+    };
+    let authorization =
+        crate::usage_control::authorize_automatic_dispatch(&request("source-stale"), |_| Ok(()))
+            .expect("judged");
+    assert!(
+        authorization.permit.is_some(),
+        "{}",
+        authorization.preflight.result.message
+    );
+    authorization.spend().expect("spent");
+
+    // Without a fresh relay the old local reading stays old, and other local faults still lead.
+    assert_eq!(
+        combine(Err(usage::SensorError::Stale), Ok(None)),
+        Err(usage::SensorError::Stale)
+    );
+    assert_eq!(
+        combine(
+            Err(usage::SensorError::Stale),
+            Err(usage::SensorError::RelayRequired)
+        ),
+        Err(usage::SensorError::RelayRequired)
+    );
+}
+
 /// OV170-234 defect 1: the host hook reads only the user root's per-tool reading, so a relay
 /// must also land there; otherwise the desktop app is always "unknown" to the hook. Only the
 /// 5-hour and all-models weekly limits are kept, in remaining percent.
