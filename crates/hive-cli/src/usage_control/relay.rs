@@ -835,11 +835,15 @@ pub(super) fn combine(
             Ok(local)
         }
         (Ok(local), _) => Ok(local),
-        (Err(usage::SensorError::Unavailable), relayed) => match relayed {
-            Ok(Some(relayed)) => Ok(relayed),
-            Ok(None) => Err(usage::SensorError::Unavailable),
-            Err(error) => Err(error),
-        },
+        // An old local reading no longer counts, so a relay stands in as if there were none
+        // (OV170-245).
+        (Err(local @ (usage::SensorError::Unavailable | usage::SensorError::Stale)), relayed) => {
+            match relayed {
+                Ok(Some(relayed)) => Ok(relayed),
+                Ok(None) => Err(local),
+                Err(error) => Err(error),
+            }
+        }
         (Err(error), _) => Err(error),
     }
 }
