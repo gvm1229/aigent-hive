@@ -538,13 +538,13 @@ pub enum Base {
     InstallPrefix,
     /// The system temporary folder.
     TempDir,
-    /// A Hive root that is a Git repository. Its items are team-execution lane worktrees, which
+    /// A Hive root that is a Git repository. Its items are mediation lane worktrees, which
     /// Git owns: they are removed with `git worktree remove` by the lane worktree step, never by
     /// folder age alone.
     GitRepository,
 }
 
-/// Folder, relative to a Git repository root, that holds team-execution lane worktrees
+/// Folder, relative to a Git repository root, that holds mediation lane worktrees
 /// (`<repo>/.hive-lanes/<lane>`); kept out of Git through `.git/info/exclude`.
 pub const LANE_WORKTREES: &str = ".hive-lanes";
 /// Every lane worktree's branch starts with this (`hive/lane-<lane>`).

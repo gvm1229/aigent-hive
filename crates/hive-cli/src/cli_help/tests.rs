@@ -187,7 +187,10 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     (&["migration.rs", "agent_prompt.rs"], &["migration"], &["--to"]),
     // First-run migration reads commands, never parses options of its own (OV170-089).
     (&["upgrade.rs", "upgrade"], &[], &[]),
-    (&["run.rs", "run"], &["run"], &[]),
+    // auto_handoff.rs passes these to git.
+    (&["run.rs", "run"], &["run"], &["--branch", "--format=%h %s", "--git-common-dir", "--no-merges",
+       "--no-optional-locks", "--path-format=absolute", "--porcelain=v2", "--show-toplevel",
+       "--untracked-files=normal"]),
     (&["session.rs", "session"], &["session"], &[]),
     // The overclock tests drive `hive session slot` commands too.
     (&["overclock.rs", "overclock_tests.rs"], &["overclock", "session"], &[]),

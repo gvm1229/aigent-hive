@@ -73,6 +73,10 @@ fn read_only(arguments: &[String]) -> bool {
     matches!(first, Some("doctor" | "check-target"))
         || (first == Some("knowledge") && second == Some("prompt-context"))
         || (first == Some("usage-guard") && second == Some("hook"))
+        // The end-of-turn save writes its own handoff record only (OV170-239).
+        || (first == Some("run")
+            && second == Some("auto-handoff")
+            && arguments.get(2).map(String::as_str) == Some("hook"))
 }
 
 /// Ordinary commands: not help, version, internal workers, uninstall, update, setup, install or
@@ -1306,8 +1310,8 @@ mod tests {
         assert_eq!(
             changes,
             [
-                "run-checkpoint -> run",
-                "run-resume -> run",
+                "run-checkpoint -> athena",
+                "run-resume -> athena",
                 "judge-evidence -> advisor",
                 "gone-skill (dropped: removed, with no replacement in the rename table)",
             ]
@@ -1319,7 +1323,7 @@ mod tests {
         };
         let line = report(&outcome, InterfaceLanguage::En, false).unwrap();
         assert!(
-            line.contains("run-checkpoint -> run; run-resume -> run"),
+            line.contains("run-checkpoint -> athena; run-resume -> athena"),
             "{line}"
         );
         assert!(!line.contains('\n'));

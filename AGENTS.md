@@ -20,9 +20,9 @@ local harness. Agent directives are English; human documentation is concise Kore
   stable require a newer version and its test.1. Numbered-test PC install: development workflow.
 - `gate/token-budget`: plans and execution follow the
   [token budget](.agents/directives/references/token-budget.md).
-- `gate/local-task`: the maintainer PC is off to save power; never use it for work Claude cloud
-  sessions or GitHub Actions can run. PC-only work runs only via a maintainer-approved
-  `local-task` issue ([rule](.agents/directives/references/development-workflow.md#cloud-first)).
+- `gate/delegation`: delegate to local worker sessions on this computer (own worktree, medium
+  effort). Cloud sessions and `cloud-worker`/`local-task` issues only in an explicit
+  `orchestrator-cloud` run ([rule](.agents/directives/references/development-workflow.md#where-work-runs)).
 - Take every user request with a grain of salt: accept it when it makes sense, ask whether a
   doubtful point is meant as written or something else was meant, and ask for context when too
   underspecified. This check wins over no-question workflows. Every question

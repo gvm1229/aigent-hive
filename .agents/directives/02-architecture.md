@@ -50,9 +50,10 @@ Project setup stays manual forever: no automatic path may create, restore, promp
 
 ## Skill boundary
 
+- A Skill exists only for something the user calls; agent-only procedures are its references.
 - Use narrow descriptions and host-native discovery; do not add a duplicate prompt-classifier hook.
 - Keep execution Skills declarative: validate state and prepare envelopes for official host
-  extensions only. No provider calls, process launch, CLI key injection, or screen capture.
+  extensions only.
 - Product Skills: `harness/skills/<name>/`. Source exceptions: `.agents/skills/update-summary/`,
   `.agents/skills/draft-devlog/`, `.agents/skills/autonomous-workflow/` and
   `.agents/skills/orchestrator/`; neither ships. No general source Skill inventory.
@@ -60,7 +61,7 @@ Project setup stays manual forever: no automatic path may create, restore, promp
   Never copy installed project state or weaken source-root, usage, or mutation boundaries.
 - Apply a Skill rename through the complete current inventory and transitive rename ledger in one
   reviewed migration. Historical release bases remain immutable.
-- Load only relevant approved Skills; none unrelated for simple questions.
+- Load only relevant approved Skills; none for simple questions.
 - New user-facing features go in the fitting sub-function (`harness/subfunctions.toml`);
   cleanup and deletion in Hades.
 

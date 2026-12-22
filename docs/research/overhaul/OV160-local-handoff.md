@@ -94,7 +94,7 @@ hive msg hooks apply --host codex --role hephaistos --confirm <approval_digest> 
 ```
 
 - 기대: `.claude/settings.local.json`·`.codex/hooks.json`만 바뀜, 전역 설정 바이트 동일
-- Claude Code 대화형 세션에서 `hive msg send --to hephaistos --from athena --file task.md --target . --user-root $HOME` 실행 요청 → 같은 세션이 [중재 안내](../../../harness/skills/team-execution/references/mediation.md)에 따라 `msg claim`, 정책 파일 확인, `codex exec --sandbox <정책> -o result.txt`, `msg ack --id <id> --claim <token> --result result.txt`
+- Claude Code 대화형 세션에서 `hive msg send --to hephaistos --from athena --file task.md --target . --user-root $HOME` 실행 요청 → 같은 세션이 [중재 안내](../../../harness/skills/poseidon/references/mediation.md)에 따라 `msg claim`, 정책 파일 확인, `codex exec --sandbox <정책> -o result.txt`, `msg ack --id <id> --claim <token> --result result.txt`
 - 기대: 다음 Stop에서 결과가 `additionalContext`로 1회 전달, "Stop hook error" 표시 없음. 전달할 결과가 없는 Stop은 대화 계속 없음(추가 모델 호출 0회). 같은 질문의 계속 Stop은 재전달 없음
 - 5초 측정: `.hive/mediation/events/` 기록의 `received_at_ms`와 호스트 훅 시작 시각 차이 5초 이하 3회
 - Claude가 `additionalContext` 반환을 받지 못하는 버전이면 `--return block`으로 다시 적용 후 같은 확인, 결과 기록

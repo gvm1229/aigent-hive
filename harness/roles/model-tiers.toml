@@ -4,10 +4,10 @@
 # Not embedded in the hive executable and not projected into any Skill folder; signing and
 # publishing are separate (OV170-155). `harness/roles/defaults.toml` must match `[roles]`.
 schema_version = 1
-serial = 2
-published = "2026-12-17"
-expires = "2027-04-16"
-key_id = "mt-2026-a"
+serial = 3
+published = "2026-12-22"
+expires = "2027-04-21"
+key_id = "mt-2026-c"
 
 # Tier and effort per role, without model names.
 [roles]
@@ -26,7 +26,7 @@ trivial = { tier_shift = 2, effort = "low" }
 [hosts.claude]
 provider = "anthropic"
 sources = ["https://platform.claude.com/docs/en/about-claude/models/overview"]
-verified = "2026-12-16"
+verified = "2026-12-22"
 spawn_id = "alias"
 # The models page gives only a default effort per model, not the supported list.
 efforts_verified = false
@@ -41,16 +41,16 @@ price_usd_per_mtok = [8, 40]
 
 [[hosts.claude.models]]
 tier = 2
-name = "Claude Opus 5.5"
-model = "claude-opus-5-5"
+name = "Claude Opus 5.6"
+model = "claude-opus-5-6"
 alias = "opus"
 efforts = ["low", "medium", "high", "xhigh", "max"]
 price_usd_per_mtok = [4, 20]
 
 [[hosts.claude.models]]
 tier = 3
-name = "Claude Sonnet 5.5"
-model = "claude-sonnet-5-5"
+name = "Claude Sonnet 5.6"
+model = "claude-sonnet-5-6"
 alias = "sonnet"
 efforts = ["low", "medium", "high", "xhigh", "max"]
 price_usd_per_mtok = [2, 10]

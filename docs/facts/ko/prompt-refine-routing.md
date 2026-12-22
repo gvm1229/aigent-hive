@@ -10,7 +10,7 @@ tags: [prompt, routing, skill]
 aliases: ["Prompt approval gate"]
 sources:
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:7105037fe778192405a5476d87e26926bf0a4a4464640a42f862c43e5fb84dd6"
-  - "repo:crates/hive-projection/src/lib.rs#sha256:2f7dd2dce2577a867ee53ba8bc6cecbe0789af84c532bfe5e8b60666bd2fd421"
+  - "repo:crates/hive-projection/src/lib.rs#sha256:bd2038d983cbef43f0646f3b56fe3a69805ae18bc48a29a4bc8489c3a9df55d4"
   - "repo:harness/skills/prompt-refine/SKILL.md#sha256:bbd9a76fed57e1276aa94266709d79f656eafebc98e58723c5f8286b979399ed"
 links: [orchestration-ownership, skill-routing]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"

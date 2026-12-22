@@ -294,6 +294,19 @@ fn spec3_claude_stale_or_missing_reading_is_usage_unknown_and_never_blocks() {
             &Value::Null,
             root.path(),
             NOW + 1
+        )["continue"],
+        false,
+        "a measured value past the floor holds until its reset (OV170-240)"
+    );
+    // An old value above the floor counts for nothing.
+    fs::remove_dir_all(root.path().join(".hive/runtime")).unwrap();
+    store(root.path(), &claude_reading(15 * 60, 50.0, 50.0));
+    assert_eq!(
+        decide(
+            Event::ClaudeUserPromptSubmit,
+            &Value::Null,
+            root.path(),
+            NOW + 1
         ),
         json!({})
     );
@@ -927,6 +940,100 @@ fn ov170_234_session_disable_really_turns_the_hook_off_for_that_session() {
             "{extra}"
         );
     }
+}
+
+/// OV170-240 A1: use inside one Claude limit window only grows, so a value past the floor counts
+/// until that window's reset, however old it is. An old value above the floor, a passed or
+/// unknown reset, and other tools' old values stay unknown.
+#[test]
+fn a_crossing_counts_until_its_reset_and_an_old_healthy_value_never_does() {
+    let limits = effective_limits(&guard_of(all_hosts().path()), SelectedHost::Claude);
+    let reading = |tool: &str, five_hour: f64, weekly: f64, weekly_reset: u64| {
+        ToolReading::new(tool, "test", NOW)
+            .with_limit(Limit::FiveHour, five_hour, NOW + 3_600)
+            .with_limit(Limit::Weekly, weekly, weekly_reset)
+    };
+    let reset = NOW + 86_400;
+    let crossed = reading("claude", 50.0, 12.0, reset);
+    match evaluate(&limits, Some(&crossed), reset - 1) {
+        Verdict::Below(crossings) => {
+            assert_eq!(crossings.len(), 1);
+            assert_eq!(crossings[0].limit, Limit::Weekly);
+        }
+        other => panic!("the crossing holds until its reset: {other:?}"),
+    }
+    let later = NOW + 3_000;
+    for (stale, at) in [
+        (crossed, reset),
+        (reading("claude", 50.0, 50.0, reset), later),
+        (reading("claude", 50.0, 12.0, 0), later),
+        (reading("codex", 50.0, 12.0, reset), later),
+        (reading("antigravity", 50.0, 12.0, reset), later),
+    ] {
+        assert_eq!(
+            evaluate(&limits, Some(&stale), at),
+            Verdict::Unknown("reading-stale"),
+            "{stale:?} at {at}"
+        );
+    }
+}
+
+/// OV170-240 A2: `rate_limits` in the hook input is read as it is. Without it, or with a shape
+/// Hive does not know, the hook answers from the stored reading as before.
+#[test]
+fn rate_limits_in_the_hook_input_are_used_and_their_absence_is_ignored() {
+    let window = |used: f64, reset: u64| json!({"used_percentage": used, "resets_at": reset});
+    let with = |limits: Value| {
+        let mut input = tool_call("Bash");
+        input["rate_limits"] = limits;
+        input
+    };
+    let root = root_with(&["claude"], "  mode: hard-cap\n");
+    let answer = |input: &Value| decide(Event::ClaudePreToolUse, input, root.path(), NOW);
+    let crossing = with(json!({"seven_day": window(88.0, NOW + 86_400)}));
+    // No stored reading: the input alone decides, and nothing is written.
+    let stopped = answer(&crossing);
+    assert_eq!(stopped["continue"], false, "{stopped}");
+    assert!(stopped["stopReason"]
+        .as_str()
+        .unwrap()
+        .contains("claude-hook-input"));
+    assert!(reading::read(root.path(), "claude").is_none());
+    let ignored = [
+        tool_call("Bash"),
+        with(Value::Null),
+        with(json!("unknown shape")),
+        with(json!({"seven_day": {"used_percentage": "88", "resets_at": NOW + 60}})),
+        with(json!({"seven_day": {"used_percentage": -1.0, "resets_at": NOW + 60}})),
+        with(json!({"seven_day": window(88.0, NOW)})),
+        with(json!({"seven_day": {"used_percentage": 88.0}})),
+    ];
+    for input in &ignored {
+        assert_eq!(answer(input), json!({}), "{input}");
+    }
+    // With a stored crossing the same inputs change nothing, and a newer healthy value wins.
+    store(root.path(), &claude_reading(60, 50.0, 12.0));
+    for input in &ignored {
+        let stopped = answer(input);
+        assert_eq!(stopped["continue"], false, "{input}");
+        assert!(stopped["stopReason"]
+            .as_str()
+            .unwrap()
+            .contains("claude-statusline"));
+    }
+    let healthy = with(json!({"seven_day": window(10.0, NOW + 86_400)}));
+    assert_eq!(answer(&healthy), json!({}));
+    // A limit the input leaves out keeps its stored value.
+    let other = with(json!({"five_hour": window(10.0, NOW + 3_600)}));
+    assert_eq!(answer(&other)["continue"], false);
+    // Used past 100 percent is an empty limit; `auto` stops only the subagent start.
+    let auto = root_with(&["claude"], "  mode: auto\n");
+    let mut agent = tool_call("Agent");
+    agent["rate_limits"] = json!({"five_hour": window(104.0, NOW + 3_600)});
+    let stopped = decide(Event::ClaudePreToolUse, &agent, auto.path(), NOW);
+    assert!(stopped["stopReason"]
+        .as_str()
+        .is_some_and(|reason| reason.contains("hive.usage-auto-exhausted")));
 }
 
 /// `hard-cap` and a setup still waiting for the mode question keep the old hook: a direct call

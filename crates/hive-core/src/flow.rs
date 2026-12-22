@@ -523,18 +523,10 @@ pub fn provider_display_name(provider: &str) -> String {
     }
 }
 
-/// Short model display names for the exact ids the roster uses. Unknown ids stay raw, so the
-/// screen never invents a name.
+/// Short model display names for the exact ids the roster uses. Claude ids need no entry here:
+/// [`claude_display_name`] reads them, so a synced model table never leaves a name behind.
+/// Other unknown ids stay raw, so the screen never invents a name.
 const MODEL_DISPLAY_NAMES: &[(&str, &str)] = &[
-    ("claude-fable-5-2", "Fable 5.2"),
-    ("claude-fable-5-1", "Fable 5.1"),
-    ("claude-fable-5", "Fable 5"),
-    ("claude-opus-5-5", "Opus 5.5"),
-    ("claude-opus-5", "Opus 5"),
-    ("claude-opus-4-8", "Opus 4.8"),
-    ("claude-sonnet-5-5", "Sonnet 5.5"),
-    ("claude-sonnet-5", "Sonnet 5"),
-    ("claude-haiku-5-5", "Haiku 5.5"),
     ("gpt-6.1-sol", "GPT-6.1 Sol"),
     ("gpt-6-sol", "GPT-6 Sol"),
     ("gpt-6.1-terra", "GPT-6.1 Terra"),
@@ -551,7 +543,27 @@ pub fn model_display_name(model: &str) -> String {
     MODEL_DISPLAY_NAMES
         .iter()
         .find_map(|(id, name)| (*id == model).then(|| (*name).to_owned()))
+        .or_else(|| claude_display_name(model))
         .unwrap_or_else(|| model.to_owned())
+}
+
+/// `claude-opus-5-6` → `Opus 5.6`. Only the exact `claude-<family>-<major>[-<minor>]` form of a
+/// known family with one- or two-digit versions; a dated snapshot or any other id gives `None`.
+fn claude_display_name(model: &str) -> Option<String> {
+    let mut parts = model.strip_prefix("claude-")?.split('-');
+    let family = match parts.next()? {
+        "fable" => "Fable",
+        "opus" => "Opus",
+        "sonnet" => "Sonnet",
+        "haiku" => "Haiku",
+        _ => return None,
+    };
+    let version: Vec<&str> = parts.collect();
+    let valid = (1..=2).contains(&version.len())
+        && version
+            .iter()
+            .all(|part| (1..=2).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit()));
+    valid.then(|| format!("{family} {}", version.join(".")))
 }
 
 /// `Athena (Claude Fable 5.2 · high) ▸ 검토 중`, with ` [미검증]` / ` [unverified]` for an
@@ -1033,5 +1045,40 @@ mod tests {
         assert!(String::from_utf8(escape)
             .unwrap()
             .contains("| ok\u{fffd}[2J"));
+    }
+
+    /// Every Claude model of the table has the table's screen name, so a synced version never
+    /// shows as a raw id.
+    #[test]
+    fn every_claude_table_model_has_a_display_name() {
+        // Read at test time: the table is data and is never embedded in a build.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../harness/roles/model-tiers.toml");
+        let table: toml::Value = toml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        for entry in table["hosts"]["claude"]["models"].as_array().unwrap() {
+            let name = entry["name"].as_str().unwrap();
+            let model = entry["model"].as_str().unwrap();
+            assert_eq!(format!("Claude {}", model_display_name(model)), name);
+        }
+    }
+
+    #[test]
+    fn claude_names_come_from_the_id_and_other_ids_stay_raw() {
+        assert_eq!(model_display_name("claude-opus-5"), "Opus 5");
+        assert_eq!(model_display_name("claude-opus-4-8"), "Opus 4.8");
+        assert_eq!(model_display_name("claude-sonnet-6-10"), "Sonnet 6.10");
+        for raw in [
+            "claude-opus",
+            "claude-opus-",
+            "claude-opus-5-",
+            "claude-opus-5-6-1",
+            "claude-opus-4-5-20251101",
+            "claude-opus-5-20251101",
+            "claude-opus-5-x",
+            "claude-nova-5",
+            "opus",
+        ] {
+            assert_eq!(model_display_name(raw), raw);
+        }
     }
 }

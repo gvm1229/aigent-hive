@@ -946,7 +946,13 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     }
     let result = setup_engine::file_options(arguments)
         .and_then(|(arguments, options)| {
-            parse(&arguments).and_then(|arguments| setup_engine::execute_file(&arguments, &options))
+            parse(&arguments).and_then(|arguments| {
+                let mut result = setup_engine::execute_file(&arguments, &options)?;
+                if arguments.mode == SetupMode::Apply {
+                    crate::usage_control::unmeasured_after_setup(&arguments.user_root, &mut result);
+                }
+                Ok(result)
+            })
         })
         .unwrap_or_else(|error| {
             setup_engine::messages::failure(&error, setup_engine::messages::language(arguments))
@@ -954,6 +960,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     emit_action_result(&setup_engine::compact_result(result, summary))
 }
 
+pub(crate) use claude_statusline::measurement_settings as claude_measurement_settings;
 pub(crate) use setup_engine::{
     compact_result as setup_summary, summary_arguments as setup_output_arguments,
 };
@@ -6774,6 +6781,63 @@ usage_guard:
             .path()
             .join(".agents/skills/hive-knowledge-capture")
             .exists());
+    }
+
+    #[test]
+    fn user_projection_retires_only_authentic_team_goal_and_run_copies() {
+        // OV170-238: a copy from before the ownership record goes only when its bytes are a
+        // published release, and the 0.16.1 record authenticates every file it lists.
+        let temporary = tempfile::tempdir().expect("temporary user root");
+        let config = valid_config();
+        let catalog = parse_and_validate_catalog().expect("catalog");
+        let skills = resolve_skills(&config, &catalog).expect("skill closure");
+        let answers = canonical_config(&config).expect("answers");
+        let write = |name: &str, bytes: &[u8]| {
+            let path = temporary
+                .path()
+                .join(".agents/skills")
+                .join(name)
+                .join("SKILL.md");
+            fs::create_dir_all(path.parent().expect("parent")).expect("parent");
+            fs::write(&path, bytes).expect("Skill");
+            path
+        };
+        let goal = write(
+            "multi-goal",
+            include_bytes!("../../../harness/project-bases/0.9.5/skills/multi-goal/SKILL.md"),
+        );
+        let mut edited =
+            include_bytes!("../../../harness/project-bases/0.9.5/skills/team-execution/SKILL.md")
+                .to_vec();
+        edited.extend_from_slice(b"\n# my note\n");
+        let team = write("team-execution", &edited);
+        let root =
+            super::super::user_install::open_user_root_for_setup(temporary.path()).expect("root");
+        apply_user_projection(&root, &config, &skills, &answers).expect("retired cleanup");
+        assert!(!goal.exists());
+        assert_eq!(fs::read(team).expect("edited copy kept"), edited);
+
+        let published = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../harness/user-bases/0.16.1/plugins/aigent-hive/skills");
+        for relative in [
+            "multi-goal/SKILL.md",
+            "run/SKILL.md",
+            "run/references/checkpoint.md",
+            "run/references/handoff.md",
+            "run/references/policy-review.md",
+            "run/references/resume.md",
+            "team-execution/SKILL.md",
+            "team-execution/references/mediation.md",
+        ] {
+            let path = Path::new(".agents/skills").join(relative);
+            let mut bytes = fs::read(published.join(relative)).expect("published 0.16.1 file");
+            let authentic = |bytes: &[u8]| {
+                super::super::user_install::authentic_historical_user_skill("0.16.1", &path, bytes)
+            };
+            assert!(authentic(&bytes), "{relative}");
+            bytes.extend_from_slice(b"\n# my note\n");
+            assert!(!authentic(&bytes), "edited {relative}");
+        }
     }
 
     #[test]

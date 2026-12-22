@@ -9,7 +9,7 @@ summary: "The pre-push runner composes tool PATH entries without instantiating h
 tags: [development, portability, verification]
 aliases: ["dev-check PATH portability"]
 sources:
-  - "repo:scripts/dev-check.py#sha256:e0e8a6a288e3e3dee61b59a736f8ebd4ccb7da5939804664a5a64bafcfdb3fe9"
+  - "repo:scripts/dev-check.py#sha256:955cf1422b6d1cfc231ebdc8dd6e35f0807ea79c49b635b4b8b2bb4e4dc41361"
 links: [release-verification]
 reviewed_revision: "git:c06e1d0e8077c4fb0a20bb209c2580570454f354"
 status: active

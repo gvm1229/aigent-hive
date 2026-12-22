@@ -86,7 +86,7 @@ hive usage authorize consume --permit <data.permit.permit_id> --kind <same> --ta
 
 `hive.usage-automatic-authorized` gives a one-use permit valid 60 seconds; spend it with
 `consume` right before the start. Any other code starts nothing: report it
-(`hive.usage-relay-required`: call `get_usage`, relay, check again). A permit never covers
+(`hive.usage-relay-required`: this session has no measurement yet). A permit never covers
 another session, process, kind or work ID, a second start, or a changed policy. A typed
 request's `enforce` pass never covers work it hands on (`delegation`). A run woken by a schedule
 checks `scheduled` before it continues. `hive run resume` and `hive msg flow` run this check
