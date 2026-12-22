@@ -276,7 +276,7 @@ hive usage monitor disable --user-root <user-root>
 
 - 쉬운 설명: 놀이기구 표와 비슷. 표(허가)는 한 사람(세션·프로세스), 한 놀이기구(작업 종류·작업 ID)에 한 번만 쓸 수 있고 60초가 지나거나 규칙(정책)이 바뀌면 못 씀. 직접 시킨 일의 통과와 그 일에서 넘겨주는 다음 일(위임)의 표는 별개
 - 명령: `hive usage authorize --kind <종류> --task-id <ID> --target <폴더> --session-id <ID> --process-id <PID>`가 표를 주고(`hive.usage-automatic-authorized`, `data.permit`), 시작 직전에 `hive usage authorize consume --permit <ID> ...`가 표를 씀(`hive.usage-permit-consumed`). 표는 `.hive/runtime/usage-permits/`에 저장, 쓴 표·만료 뒤 12시간 지난 표는 새 표를 줄 때 정리
-- 작업 종류: `slot`(작업자 자리), `retry`(재시도), `advisor`(검토자·읽기 전용 에이전트), `loop-iteration`(루프 시작·반복·재개), `run-resume`(`hive run resume`), `lane`(`team-execution`·`multi-goal`의 실행 단계, `hive msg flow`의 단계), `scheduled`(예약으로 깨어난 실행), `subagent`(호스트가 띄우는 하위 에이전트·새 세션), `delegation`(직접 요청 뒤의 위임)
+- 작업 종류: `slot`(작업자 자리), `retry`(재시도), `advisor`(검토자·읽기 전용 에이전트), `loop-iteration`(루프 시작·반복·재개), `run-resume`(`hive run resume`), `lane`(`hive msg` 중개 작업자, `hive msg flow`의 단계), `scheduled`(예약으로 깨어난 실행), `subagent`(호스트가 띄우는 하위 에이전트·새 세션), `delegation`(직접 요청 뒤의 위임)
 - 거부 코드: 측정 없음 `hive.usage-unknown-automatic`, Claude 세션에 지역 측정과 120초 안의 전달 값이 모두 없음 `hive.usage-relay-required`, 다른 프로세스의 전달 값 `hive.usage-relay-session-mismatch`, `auto`의 0자리(`hive.usage-auto-wait-reset`·`hive.usage-auto-weekly-floor`·`hive.usage-auto-exhausted`), 표 문제 `hive.usage-permit-unknown`·`-used`·`-expired`·`-mismatch`·`-policy-changed`. 하한 정지·이전 정지 기록은 `enforce`의 원래 코드 그대로
 - 관찰 경고: 방식을 고른 뒤에는 `hive.usage-observation-warning`이 자동 작업의 통과가 아님. 방식 선택 대기 중에는 0.17.0 전부터 있던 경로(`run-resume`·`loop-iteration`·`lane`)만 옛 동작(경고 뒤 계속), 새 경로는 거부
 - 통과로 남는 것: 사용자가 고른 세션 해제(`hive.usage-session-bypassed`)와 보호 끔(`hive.usage-disabled`·`hive.usage-preflight-disabled`). 표의 `usage_code`에 기록

@@ -116,7 +116,7 @@
     },
     {
       "path": ".agents/directives/02-architecture.md",
-      "text": "- Load only relevant approved Skills; none unrelated for simple questions."
+      "text": "- Load only relevant approved Skills; none for simple questions."
     },
     {
       "path": ".agents/directives/02-architecture.md",

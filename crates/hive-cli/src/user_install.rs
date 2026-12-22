@@ -13867,6 +13867,83 @@ mod tests {
     }
 
     #[test]
+    fn a_0_16_1_user_install_loses_only_its_own_retired_team_goal_and_run_skills() {
+        // OV170-238: the authenticated 0.16.1 record names every file it owns, references
+        // included. Only those go; a third-party Skill beside the plugin stays.
+        for host in [UserHost::Codex, UserHost::Claude, UserHost::Antigravity] {
+            let temporary = tempdir().expect("tempdir");
+            seed_historical_09x_user_install(temporary.path(), "0.16.1", host);
+            let prefix = format!(
+                ".hive/marketplaces/{}/plugins/aigent-hive/skills",
+                host.as_str()
+            );
+            let seeded = [
+                "multi-goal/SKILL.md",
+                "run/SKILL.md",
+                "run/references/checkpoint.md",
+                "run/references/handoff.md",
+                "run/references/policy-review.md",
+                "run/references/resume.md",
+                "team-execution/SKILL.md",
+                "team-execution/references/mediation.md",
+            ];
+            let foreign = temporary
+                .path()
+                .join(".claude/skills/team-execution/SKILL.md");
+            fs::create_dir_all(foreign.parent().expect("foreign parent")).expect("foreign parent");
+            fs::write(&foreign, b"third-party team Skill\n").expect("foreign Skill");
+            let mut arguments = args(temporary.path(), host, UserMode::Apply);
+            let mut config = operational_config(crate::user_setup::InterfaceLanguage::En);
+            config.selected_hosts = vec![match host {
+                UserHost::Codex => crate::user_setup::SelectedHost::Codex,
+                UserHost::Claude => crate::user_setup::SelectedHost::Claude,
+                UserHost::Antigravity => crate::user_setup::SelectedHost::Antigravity,
+            }];
+            arguments.setup_override = Some((
+                config,
+                ["athena", "poseidon", "product-update", "user-setup"]
+                    .map(str::to_owned)
+                    .to_vec(),
+            ));
+            let plan = build_plan(&arguments).expect("0.16.1 update plan");
+            for relative in seeded {
+                let path = format!("{prefix}/{relative}");
+                assert!(temporary.path().join(&path).is_file(), "seeded {path}");
+                assert!(plan.retired_files.contains_key(Path::new(&path)), "{path}");
+            }
+            if host == UserHost::Antigravity {
+                let runner = AntigravityRunner::new(temporary.path());
+                execute(UserOperation::Update, &arguments, &runner).expect("0.16.1 update");
+            } else {
+                let runner = StatefulHostRunner::new(temporary.path(), HostSabotage::None);
+                execute(UserOperation::Update, &arguments, &runner).expect("0.16.1 update");
+            }
+            for name in ["multi-goal", "run", "team-execution"] {
+                assert!(
+                    !temporary.path().join(&prefix).join(name).exists(),
+                    "{host:?} keeps retired {name}"
+                );
+            }
+            for moved in [
+                "athena/references/checkpoint.md",
+                "athena/references/handoff.md",
+                "athena/references/policy-review.md",
+                "athena/references/resume.md",
+                "poseidon/references/mediation.md",
+            ] {
+                assert!(
+                    temporary.path().join(&prefix).join(moved).is_file(),
+                    "{host:?} lacks {moved}"
+                );
+            }
+            assert_eq!(
+                fs::read(&foreign).expect("third-party Skill"),
+                b"third-party team Skill\n"
+            );
+        }
+    }
+
+    #[test]
     fn v0_10_1_user_install_applies_and_validates_for_every_host() {
         for host in [UserHost::Codex, UserHost::Claude, UserHost::Antigravity] {
             let temporary = tempdir().expect("tempdir");

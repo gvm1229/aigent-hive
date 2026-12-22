@@ -6295,6 +6295,78 @@ mod tests {
         assert_eq!(snapshot(&root), before);
     }
 
+    /// OV170-238: numbered tests share the product version, so a project made by an earlier
+    /// 0.17.0 test build still selects and records the retired Skills without a version step.
+    #[test]
+    fn earlier_test_package_projects_drop_the_retired_skills_and_keep_foreign_ones() {
+        let temporary = tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        project_fixture_with_skills(&root, vec!["athena".to_owned(), "orchestrator".to_owned()]);
+        let cap = target_dir(&root);
+        let empty = hive_render::skill_delivery::VerifiedPlugins::default();
+        apply(&cap, &prepare_with_plugin(&cap, &empty).unwrap()).unwrap();
+        mark_base_from_package(&root, &format!("{}-test.1", env!("CARGO_PKG_VERSION")));
+
+        let base = root.join(BASE_PATH);
+        let mut ledger: Value = serde_json::from_slice(&fs::read(&base).unwrap()).unwrap();
+        for name in ["multi-goal", "run", "team-execution"] {
+            let path = format!(".agents/skills/{name}/SKILL.md");
+            let content = format!("---\nname: {name}\ndescription: former\n---\n");
+            fs::create_dir_all(root.join(&path).parent().unwrap()).unwrap();
+            fs::write(root.join(&path), &content).unwrap();
+            ledger["files"].as_array_mut().unwrap().push(json!({
+                "path": path,
+                "kind": "skill",
+                "content_digest": sha256_digest(content.as_bytes()),
+                "content": content,
+            }));
+        }
+        let providers = root.join(hive_render::skill_delivery::PROVIDERS_PATH);
+        let mut record: hive_render::skill_delivery::SkillProviders =
+            serde_json::from_slice(&fs::read(&providers).unwrap()).unwrap();
+        let reason = record.local_skills["athena"].clone();
+        for name in ["multi-goal", "run", "team-execution"] {
+            record.local_skills.insert(name.to_owned(), reason.clone());
+        }
+        let mut bytes = serde_json::to_vec(&record).unwrap();
+        bytes.push(b'\n');
+        fs::write(&providers, bytes).unwrap();
+        ledger["files"]
+            .as_array_mut()
+            .unwrap()
+            .sort_by(|left, right| left["path"].as_str().cmp(&right["path"].as_str()));
+        fs::write(&base, serde_json::to_vec(&ledger).unwrap()).unwrap();
+        mark_base_from_package(&root, &format!("{}-test.1", env!("CARGO_PKG_VERSION")));
+        let foreign = root.join(".agents/skills/team-notes/SKILL.md");
+        fs::create_dir_all(foreign.parent().unwrap()).unwrap();
+        fs::write(&foreign, "---\nname: team-notes\ndescription: ours\n---\n").unwrap();
+
+        let harness = root.join(".hive/config/harness.toml");
+        let settings = fs::read_to_string(&harness).unwrap();
+        let line = settings
+            .lines()
+            .find(|line| line.starts_with("selected_project_skills = "))
+            .unwrap()
+            .to_owned();
+        let old = "selected_project_skills = [\"athena\", \"multi-goal\", \"orchestrator\", \"run\", \"team-execution\"]";
+        fs::write(&harness, settings.replace(&line, old)).unwrap();
+        commit_all(&root);
+
+        let synced = sync::sync(&root).unwrap();
+        assert_eq!(synced.code, "hive.project-synced", "{:?}", synced.message);
+        for name in ["multi-goal", "run", "team-execution"] {
+            assert!(
+                !root
+                    .join(format!(".agents/skills/{name}/SKILL.md"))
+                    .exists(),
+                "{name}"
+            );
+        }
+        assert!(foreign.is_file());
+        unfold_project_settings(&root).unwrap();
+        assert!(fs::read_to_string(&harness).unwrap().contains(&line));
+    }
+
     /// OV170-072: sync renames the project roster's old `[gods]` table inside the range only,
     /// keeps every other byte, reports it in `data.renamed_settings`, and an older package never
     /// touches it.
