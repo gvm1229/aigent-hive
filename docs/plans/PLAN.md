@@ -21,7 +21,7 @@
 - [정식판 전 수정 2](active/0.17.0-prerelease-fixes-2.md): 시험판 설치 뒤 반복되는 지식 조회 실패, 사용자에게 넘기기 과잉 금지, npm 갱신 직후 활성 확인 실패
 - [업데이트 경로 감사 결함](active/0.17.0-update-path-audit.md): 0.8.0–0.16.1 → 0.17.0 정적 감사(#407)에서 검증된 결함 24건, 결함 1–9는 정식판 전 필수
 - [갱신 실패 안내](active/0.17.0-update-help.md): 옛 버전 갱신 실패 때 CLI 도움 페이지 링크·Discord 공지, 갱신 행렬 대표 칸, 계획 밖 PR #262 유지·Antigravity 2.0 호환 포함 등록
-- [전역 지식 오염 방지·고정 규칙 전달](active/0.17.0-rule-scope.md): 프로젝트 이름이 든 전역 사실 기록 차단·lint 경고, 고정 규칙을 요청마다 전역·현재 프로젝트 함께 전달, 사용자 지식 자료 정리
+- [전역 지식 오염 방지·고정 규칙 전달](active/0.17.0-rule-scope.md): 프로젝트 이름이 든 전역 사실 기록 차단·lint 경고, 전역·현재 프로젝트 고정 규칙을 요청마다 전달, 사용자 지식 정리
 - [백업 폴더 위치 지정](active/0.17.0-backup-location.md): 백업 폴더를 `~/hive-backups` 대신 사용자가 고른 위치(다른 드라이브 포함)로 지정, 사용자 설정에서 질문
 - [자율 루프 자동 재개와 이름 변경](active/0.17.0-loop-resume-rename.md): 사용량 하한 정지 뒤 초기화되면 공식 경로로 자동 재개·Discord 알림, 옛 루프 이름을 자율 루프로 바꾸고 옛 이름 호환(OV170-161에서 호환 제거)
 - [orchestrator](active/0.17.0-orchestrator-skill.md): 지휘 세션이 작업자를 나눠 맡기는 Skill과 자율 루프 연동, [소스 Skill과 지침](active/0.17.0-orchestrator-source.md), [서명된 모델 표](active/0.17.0-model-table.md), [사용량 보호 auto 방식](active/0.17.0-usage-auto.md). 설계 근거: [orchestrator Skill 설계](orchestrator-skill-design.md)
@@ -49,9 +49,9 @@
 | 자율 루프 자동 재개와 이름 변경 | 2 | 0 | 100.0% |
 | orchestrator 소스 Skill과 지침 | 6 | 0 | 100.0% |
 | orchestrator 제품 Skill·자율 루프·출시 자격 | 17 | 3 | 85.0% |
-| 서명된 모델 표 | 3 | 1 | 75.0% |
+| 서명된 모델 표 | 3 | 2 | 60.0% |
 | 사용량 보호 auto 방식 | 13 | 6 | 68.4% |
-| **현재 범위 합계** | **174** | **34** | **83.7%** |
+| **현재 범위 합계** | **174** | **35** | **83.3%** |
 <!-- HIVE:PLAN-STATE:END -->
 
 ## Active fragments
@@ -74,7 +74,7 @@
 | [0.17.0-loop-resume-rename.md](active/0.17.0-loop-resume-rename.md) | `OV170-111–112` | 자율 루프 자동 재개와 이름 변경 |
 | [0.17.0-orchestrator-source.md](active/0.17.0-orchestrator-source.md) | `OV170-150–152`, `OV170-182`, `OV170-233`, `OV170-237` | orchestrator 소스 Skill과 지침 |
 | [0.17.0-orchestrator-skill.md](active/0.17.0-orchestrator-skill.md) | `OV170-153`, `OV170-157–164`, `OV170-174`, `OV170-183–184`, `OV170-187–188`, `OV170-191–194`, `OV170-197` | orchestrator 제품 Skill·자율 루프·출시 자격 |
-| [0.17.0-model-table.md](active/0.17.0-model-table.md) | `OV170-154–156` | 서명된 모델 표 |
+| [0.17.0-model-table.md](active/0.17.0-model-table.md) | `OV170-154–156`, `OV170-243` | 서명된 모델 표 |
 | [0.17.0-usage-auto.md](active/0.17.0-usage-auto.md) | `OV170-165–173`, `OV170-175–181`, `OV170-185–186`, `OV170-240` | 사용량 보호 auto 방식 |
 
 ## 이전 근거
