@@ -291,8 +291,9 @@ const ANTIGRAVITY_USAGE_CAPTURE: &[u8] =
     include_bytes!("../../../harness/plugins/aigent-hive/bin/hive-antigravity-usage-capture");
 const CLAUDE_USAGE_CAPTURE: &[u8] =
     include_bytes!("../../../harness/plugins/aigent-hive/bin/hive-claude-usage-capture");
-/// Claude mod that draws sub-function notices as a themed box in the desktop app (OV170-069).
-const CLAUDE_NOTICE_MOD: [(&str, &[u8]); 2] = [
+/// Claude mod: draws sub-function notices as a themed box in the desktop app (OV170-069) and hands
+/// the plan usage Claude Code measures to the local `hive` command (OV170-245).
+const CLAUDE_MOD: [(&str, &[u8]); 4] = [
     (
         "hooks/hooks.json",
         include_bytes!("../../../harness/plugins/aigent-hive/hooks/hooks.json"),
@@ -300,6 +301,14 @@ const CLAUDE_NOTICE_MOD: [(&str, &[u8]); 2] = [
     (
         "hooks/notices.tsx",
         include_bytes!("../../../harness/plugins/aigent-hive/hooks/notices.tsx"),
+    ),
+    (
+        "hooks/register.ts",
+        include_bytes!("../../../harness/plugins/aigent-hive/hooks/register.ts"),
+    ),
+    (
+        "hooks/usage.ts",
+        include_bytes!("../../../harness/plugins/aigent-hive/hooks/usage.ts"),
     ),
 ];
 const USER_080_CODEX_PLUGIN_MANIFEST: &[u8] = include_bytes!(
@@ -3891,7 +3900,7 @@ fn build_desired_user_files(
                 },
             );
             if arguments.host == UserHost::Claude {
-                for (relative_path, bytes) in CLAUDE_NOTICE_MOD {
+                for (relative_path, bytes) in CLAUDE_MOD {
                     files.insert(
                         plugin_relative.join(relative_path),
                         PlannedFile {
@@ -14231,7 +14240,7 @@ mod tests {
         )
         .expect("claude desired files");
         let plugin = Path::new(".hive/marketplaces/claude/plugins/aigent-hive");
-        for (relative, bytes) in CLAUDE_NOTICE_MOD {
+        for (relative, bytes) in CLAUDE_MOD {
             let planned = &claude.files[&plugin.join(relative)];
             assert_eq!(planned.bytes, bytes);
             assert_eq!(planned.ownership, "immutable-plugin-package");

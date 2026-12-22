@@ -1002,8 +1002,40 @@ fn capture_claude_bytes(
             .clone()
             .ok_or_else(|| AdapterError::Input("capture target is missing".to_owned()))?
     };
-    let Some((inspected, runtime, global_runtime)) =
-        claude_runtime(&target_path, user_root, scope)?
+    let outcome = capture_claude_folder(&parsed, &target_path, user_root, scope);
+    // OV170-245: a session may start in the main checkout and work in a linked worktree, or the
+    // reverse, while worker slots are claimed for the main checkout. The same reading serves
+    // each of these folders; the project folder answers.
+    let working = parsed
+        .workspace
+        .as_ref()
+        .filter(|_| arguments.target_from_stdin)
+        .and_then(|workspace| workspace.current_dir.as_deref())
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute());
+    let mut recorded = vec![target_path.clone()];
+    for folder in std::iter::once(target_path).chain(working) {
+        for also in crate::session::slot_main_checkout(&folder)
+            .into_iter()
+            .chain([folder])
+        {
+            if !recorded.contains(&also) {
+                let _ = capture_claude_folder(&parsed, &also, user_root, &mut None);
+                recorded.push(also);
+            }
+        }
+    }
+    outcome
+}
+
+/// Record one parsed status-line payload for one folder.
+fn capture_claude_folder(
+    parsed: &ClaudeStatusInput,
+    target_path: &Path,
+    user_root: Option<&Path>,
+    scope: &mut Option<String>,
+) -> Result<ActionResult, AdapterError> {
+    let Some((inspected, runtime, global_runtime)) = claude_runtime(target_path, user_root, scope)?
     else {
         return Ok(ActionResult {
             schema_version: 1,
@@ -1024,8 +1056,8 @@ fn capture_claude_bytes(
         .map_err(|_| AdapterError::Internal("system clock is before Unix epoch".to_owned()))?;
     // OV170-180: the context reading is recorded before the usage windows are checked, because
     // a session without plan limits still has a context window. It never changes the capture.
-    let session_context = statusline_context(&target_path, &parsed, now.as_secs());
-    let capture = normalize_claude_capture(&parsed, now.as_secs(), now.as_millis())?;
+    let session_context = statusline_context(target_path, parsed, now.as_secs());
+    let capture = normalize_claude_capture(parsed, now.as_secs(), now.as_millis())?;
     let binding = bind_runtime_session(
         &ParsedBinding {
             session_id: parsed.session_id.clone(),
@@ -7014,6 +7046,54 @@ usage_guard:
         let record: SessionContextRecord =
             serde_json::from_slice(&fs::read(&stored).unwrap()).unwrap();
         assert_eq!(record.reading.used_percent, None);
+    }
+
+    /// OV170-245: a session in a linked worktree also measures for the main checkout, where
+    /// worker slots are claimed; another session's reading still does not count there.
+    #[test]
+    fn a_worktree_session_reading_also_serves_the_main_checkout() {
+        let user = claude_user_root();
+        let root = temporary_target();
+        let main = root.path().join("main");
+        let worktree = root.path().join("wt-1");
+        fs::create_dir_all(main.join(".git/worktrees/wt-1")).unwrap();
+        fs::create_dir_all(&worktree).unwrap();
+        fs::write(main.join(".git/worktrees/wt-1/commondir"), "../..\n").unwrap();
+        fs::write(
+            worktree.join(".git"),
+            format!("gitdir: {}\n", main.join(".git/worktrees/wt-1").display()),
+        )
+        .unwrap();
+        for folder in [&main, &worktree] {
+            fs::write(folder.join("hive-source.json"), b"{}\n").unwrap();
+        }
+        let recorded = capture_from(
+            user.path(),
+            &status_line_input("worktree-session", &worktree, Some((10.0, 30.0))),
+        )
+        .expect("worktree capture");
+        assert_eq!(recorded.code, "hive.usage-capture-recorded");
+        for folder in [&worktree, &main] {
+            let allowed =
+                enforce(&source_enforce(folder, user.path(), "worktree-session")).unwrap();
+            assert_eq!(allowed.code, "hive.usage-allowed", "{:?}", allowed.data);
+            assert_eq!(allowed.data.as_ref().unwrap()["selected_window"], "session");
+        }
+        // The desktop app names the main checkout as the project and the worktree as the folder.
+        let mut input: Value = serde_json::from_slice(&status_line_input(
+            "desktop-session",
+            &main,
+            Some((10.0, 30.0)),
+        ))
+        .unwrap();
+        input["workspace"]["current_dir"] = json!(worktree.to_str().unwrap());
+        capture_from(user.path(), &serde_json::to_vec(&input).unwrap()).unwrap();
+        for folder in [&worktree, &main] {
+            let allowed = enforce(&source_enforce(folder, user.path(), "desktop-session")).unwrap();
+            assert_eq!(allowed.data.as_ref().unwrap()["selected_window"], "session");
+        }
+        let other = enforce(&source_enforce(&main, user.path(), "other-session")).unwrap();
+        assert_ne!(other.data.as_ref().unwrap()["selected_window"], "session");
     }
 
     #[test]
