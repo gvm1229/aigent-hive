@@ -101,7 +101,8 @@ GitHub 저장소 설정(Settings → Secrets and variables → Actions)에만 �
 | --- | --- |
 | `HIVE_DISCORD_BOT_TOKEN` | Hive Discord 봇 토큰(유일한 비밀, 고정 이름) |
 | `HIVE_PROJECT_SYNC=off` | 프로젝트 자동 맞추기 끄기 |
-| `HIVE_KNOWLEDGE_PROMPT_CONTEXT=off` | 요청마다 붙는 지식 자동 조회 끄기 |
+| `HIVE_KNOWLEDGE_PROMPT_CONTEXT=off` | 요청마다 붙는 지식 자동 조회와 응답 언어 줄 끄기 |
+| `HIVE_RULE_REMINDER=off` | 질문 직전·압축 뒤 규칙 상기와 응답 언어 줄 끄기 |
 | `HIVE_WORKSPACE_GUARD=off` | 세션 작업 폴더 훅 끄기 |
 | `AIGENT_HIVE_PREFIX`, `AIGENT_HIVE_VERSION` | 직접 설치 스크립트의 설치 위치와 버전 |
 
