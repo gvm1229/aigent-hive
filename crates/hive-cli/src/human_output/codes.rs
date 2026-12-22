@@ -177,6 +177,8 @@ pub(super) const CODES: &[(&str, &str, &str)] = &[
     ("hive.overclock-blocked-usage", "사용량 보호가 정지 판정이라 overclock을 켜지 않았습니다.", "The usage guard says stop, so overclock stays off."),
     ("hive.overclock-not-available", "Git 저장소가 아니라 작업자가 1개뿐이므로 overclock을 쓸 수 없습니다.", "This folder is not a Git repository and has one worker, so overclock is not available."),
     ("hive.overclock-task-unknown", "자리 기록이나 자율 루프에 없는 작업이거나 이미 끝난 작업이라 overclock을 켜지 않았습니다.", "The task is unknown to the slot record and the loops, or already finished, so overclock stays off."),
+    ("hive.overclock-record-unavailable", "작업자 자리 기록을 둘 폴더가 없거나 열리지 않아 overclock을 바꾸지 않았습니다. 일반 프로젝트는 .hive 폴더에, Hive 소스 저장소는 .agents/work/orchestrator/record에 기록합니다.", "There is no folder for the slot record, or it cannot be opened, so overclock changed nothing. A Hive project keeps it in its .hive folder; the Hive source repository keeps it in .agents/work/orchestrator/record."),
+    ("hive.overclock-record-locked", "다른 Hive 명령이 작업자 자리 기록을 오래 잠가 두어 overclock을 바꾸지 않았습니다. 잠시 뒤 다시 실행하세요.", "Another Hive command kept the slot record locked, so overclock changed nothing. Run it again in a moment."),
     ("hive.overclock-duration-invalid", "기간은 10m부터 24h까지만 받습니다. 아무것도 바꾸지 않았습니다.", "The duration must be from 10m to 24h. Nothing changed."),
     // Shared slot record (OV170-157).
     ("hive.slot-generation-taken", "이 세션이 작업자 자리 기록의 새 지휘 세대를 맡았습니다.", "This session now owns a new generation of the slot record."),
@@ -189,6 +191,8 @@ pub(super) const CODES: &[(&str, &str, &str)] = &[
     ("hive.slot-ticket-stale", "예약표가 지난 세대의 것이거나 반환된 자리의 것이라 아무것도 바꾸지 않았습니다. 수정하지 말고 보고하세요.", "The ticket is from an older generation or a released slot, so nothing changed. Stop without editing and report."),
     ("hive.slot-ticket-current", "예약이 유효합니다. 작업을 이어가도 됩니다.", "The reservation is current; the work may go on."),
     ("hive.slot-released", "작업자 자리를 반환하고 끝난 작업으로 기록했습니다.", "The worker slot is free and the task is recorded as finished."),
+    ("hive.slot-record-unavailable", "작업자 자리 기록을 둘 폴더가 없거나 열리지 않아 아무것도 바꾸지 않았습니다. 일반 프로젝트는 .hive 폴더에, Hive 소스 저장소는 .agents/work/orchestrator/record에 기록합니다.", "There is no folder for the slot record, or it cannot be opened, so nothing changed. A Hive project keeps it in its .hive folder; the Hive source repository keeps it in .agents/work/orchestrator/record."),
+    ("hive.slot-record-locked", "다른 Hive 명령이 작업자 자리 기록을 오래 잠가 두어 아무것도 바꾸지 않았습니다. 잠시 뒤 다시 실행하세요.", "Another Hive command kept the slot record locked, so nothing changed. Run it again in a moment."),
     ("hive.slot-task-done", "이미 끝난 작업이라 다시 실행하지 않습니다. 늦게 온 알림은 무시하세요.", "This task already finished and never runs again. Ignore any late notice for it."),
     // Problem reports.
     ("hive.report-preview", "문제 보고 자료를 미리 보았습니다. 대화 원문·비밀 정보·업로드는 포함하지 않습니다.", "Problem report previewed. It contains no conversation text, secrets or upload."),

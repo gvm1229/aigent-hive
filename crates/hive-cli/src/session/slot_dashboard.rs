@@ -14,7 +14,7 @@ use crate::discord::dashboard::{
 };
 use crate::discord::{DiscordCategory, BOT_TOKEN_ENV};
 use crate::user_setup::{DiscordDashboardSwitch, InterfaceLanguage};
-use hive_core::slot_ledger::{TaskSize, SLOT_LEDGER_DIRECTORY};
+use hive_core::slot_ledger::TaskSize;
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -230,9 +230,11 @@ pub(super) fn after_slot_command_with<B, M>(
     let report = dashboard::update(&mut state, &settings, &trigger, &view, record.now, bot);
     if report.changed {
         match replace_json(record.root, dashboard::STATE_FILE, &state) {
-            Ok(()) => answer
-                .changed_paths
-                .push(format!("{SLOT_LEDGER_DIRECTORY}/{}", dashboard::STATE_FILE)),
+            Ok(()) => answer.changed_paths.push(format!(
+                "{}/{}",
+                record.checkout.ledger(),
+                dashboard::STATE_FILE
+            )),
             Err(error) => push_warning(answer, format!("dashboard state not saved: {error}")),
         }
     }
