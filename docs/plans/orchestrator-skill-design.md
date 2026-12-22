@@ -344,6 +344,8 @@ orchestrator/
 
 제품(OV170-157): `.hive/runtime/`은 checkout마다 따로라 그대로는 공유 불가. 주 checkout의 `.hive/runtime/orchestrator/`를 정본으로 정하고 `hive session slot status|takeover|claim|confirm-launch|verify|update|release`가 기존 세션 조정 잠금 파일 방식으로 한 번에 하나씩 처리. 세대 번호·완료 ID·횟수를 같은 잠금 안에서 읽고 씀. Git 저장소가 아닌 프로젝트는 worktree가 없어 쓰는 작업자 1개 + 읽기 전용 병렬만.
 
+Hive 소스 저장소(OV170-235): `hive-source.json`이 있는 저장소는 `.hive/`를 만들지 않으므로 같은 CLI 기록을 주 checkout의 `.agents/work/orchestrator/record/`(Git 무시 대상)에 보관. 사용량 허가증과 전달 측정은 사용자 루트에 보관. 위의 손으로 만드는 폴더 장부는 폐기
+
 작업자 상한 설정(OV170-187):
 
 - 저장 위치: 사용자 설정 `worker_limit`(`mode`: `default`·`custom`·`unlimited`, `custom`일 때만 `count` 1–99). 값이 없으면 3
