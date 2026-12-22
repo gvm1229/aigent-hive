@@ -73,6 +73,10 @@ fn read_only(arguments: &[String]) -> bool {
     matches!(first, Some("doctor" | "check-target"))
         || (first == Some("knowledge") && second == Some("prompt-context"))
         || (first == Some("usage-guard") && second == Some("hook"))
+        // The end-of-turn save writes its own handoff record only (OV170-239).
+        || (first == Some("run")
+            && second == Some("auto-handoff")
+            && arguments.get(2).map(String::as_str) == Some("hook"))
 }
 
 /// Ordinary commands: not help, version, internal workers, uninstall, update, setup, install or
