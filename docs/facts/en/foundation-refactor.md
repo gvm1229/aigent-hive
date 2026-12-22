@@ -9,7 +9,7 @@ summary: "The 0.11.0 refactor inherits unreleased 0.10.4 changes, preserves exis
 tags: [architecture, refactor, version]
 aliases: []
 sources:
-  - "repo:docs/architecture/policy-rule-inventory.md#sha256:d9ff36d1f482dbbf205118a90e85e2e413de185ff4799d93be3d96e132d0ebd5"
+  - "repo:docs/architecture/policy-rule-inventory.md#sha256:2fcad8b9e250d376c4b9d650b6e436cc25d666e0bd7e95db2a59205510401b30"
   - "repo:docs/decisions/ADR-0023-foundation-refactor.md#sha256:e609abd004c690bcdce2822313645ba7dd733fa9114e778c6305314c4ada0813"
 links: [artifact-boundaries, knowledge-source-freshness, orchestration-ownership]
 reviewed_revision: "git:dd4e2773e98d7acb13fa0dc77ad11167faaf23fb"
