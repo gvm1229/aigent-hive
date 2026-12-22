@@ -11,7 +11,7 @@ Overclock lifts the orchestrator's worker limit for a limited time. It never lif
 
 1. Start only when the user explicitly asked for overclock in the current message. Never turn it on yourself, never renew an ended one, and never treat "hurry" or "keep going" as a request.
 2. Run `hive overclock --help`. If unavailable, report the release unsupported; never edit the state file.
-3. On: `hive overclock on --output json`, adding `--for <duration>` only when the user gave one (default 4h, max 24h) and `--task <id>` when the user named the task or goal. Do not raise the duration on your own.
+3. On: in a Claude desktop session, first call `get_usage` and pass its answer to `hive usage relay`. Then run `hive overclock on --user-root <home> --output json`, adding `--for <duration>` only when the user gave one (default 4h, max 24h) and `--task <id>` when the user named the task or goal. Do not raise the duration on your own.
 4. After `on`, tell the user every entry of `data.overclock.end_conditions` in plain words, the time limit, the current usage-guard state, any `data.workers.measurement_cap` that still limits workers, and that running workers keep going when it ends.
 5. If `on` is refused, report the exact code and `next_action`. Never retry with other options to get around a refusal.
 6. Off: `hive overclock off`. Status: `hive overclock status`. Report the end reason when it has ended.
@@ -19,6 +19,6 @@ Overclock lifts the orchestrator's worker limit for a limited time. It never lif
 
 ## Boundaries
 
-- Overclock lifts only count limits: the setting limit and the usage guard's pacing slot count. Usage guard stops, measurement-trust limits, the disk floor, model limits, and the one-orchestrator rule still apply.
+- Overclock lifts only count limits: the setting limit, the usage guard's pacing slot count, and the two-slot limit of usage relayed in a desktop session. Each claim still needs a relay from the last 120 seconds. Usage guard stops, the limits for a window of unknown length or no measurement, the disk floor, model limits, and the one-orchestrator rule still apply.
 - Antigravity does not start automatic workers yet, so overclock has no effect there.
 - Discord and reports carry only the state, times, counts, and end reason.

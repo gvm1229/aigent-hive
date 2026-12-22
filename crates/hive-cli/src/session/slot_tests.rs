@@ -1115,7 +1115,7 @@ fn task_record(repo: &Repo, slot: &Value) -> Value {
 }
 
 /// Remove every usage reading of the main checkout, keeping the slot record.
-fn forget_local_measurement(repo: &Repo) {
+pub(crate) fn forget_local_measurement(repo: &Repo) {
     for entry in fs::read_dir(repo.main.join(".hive/runtime")).unwrap() {
         let path = entry.unwrap().path();
         if path.file_name().unwrap() != "orchestrator" {

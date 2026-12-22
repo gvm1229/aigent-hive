@@ -1733,7 +1733,7 @@ fn claim(record: &Record<'_>, arguments: &Arguments) -> Result<SessionResult, St
         .allowed_slots
         .unwrap_or(hive_core::slot_ledger::DEFAULT_WRITING_SLOTS);
     let limit_now = if switch.is_some() {
-        authorization.measurement_cap(arguments.user_root.as_deref())
+        authorization.measurement_cap()
     } else {
         Some(allowed)
     };

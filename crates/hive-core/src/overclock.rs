@@ -6,8 +6,8 @@
 //! fills its end fields when it ends. This module holds the record shapes and the pure
 //! decisions; the CLI reads and writes them under the slot record's lock.
 //!
-//! Overclock lifts only count limits (the setting limit, `auto`'s pacing slot count, `max_slots`
-//! and the constant 3). Usage-guard stops, measurement-trust limits, the disk floor and model
+//! Overclock lifts only count limits (the setting limit, `auto`'s pacing slot count, the
+//! `relayed_max_slots` of relayed usage, `max_slots` and the constant 3). Usage-guard stops, measurement-trust limits, the disk floor and model
 //! limits stay. Nothing watches the switch: every command that reads it checks the end
 //! conditions first and records the end it finds.
 

@@ -395,7 +395,7 @@ Codex 답의 `rateLimitsByLimitId`는 한도를 묶음별로 나눠 보내는 �
 - 시각과 묶음: 받은 순간 Hive 시계로 기록, 120초 동안 유효. 세션 ID와 프로세스 번호에 묶임. 같은 세션의 다른 프로세스나 다른 세션·하위 에이전트의 값은 거부(`hive.usage-relay-session-mismatch`)
 - 저장: 한도 이름·비율·초기화 시각·상태만. 요금제 이름·추가 사용량·문맥 창은 검사 대상일 뿐 저장 제외. 저장 위치는 상태 줄 기록 옆 `relayed/` 폴더
 - 더 조심하는 쪽으로만: 초기화 전인데 사용률이 직전 전달보다 2점 넘게 줄면 거부(`hive.usage-relay-regression`)하고 직전 값 유지. 소진(100%)은 즉시 반영. 상태 줄 측정이 함께 있으면 상태 줄 우선, 전달 값이 더 낮으면 그 값 적용
-- 자동 작업의 자리: 전달 값만 있는 세션은 자리 최대 `relayed_max_slots`(설정 `usage_guard.relayed_max_slots`, 1 또는 2, 기본 2). 자리 3개는 지역 측정에서만. 자리 예약 직전 `hive usage relay status --session-id <id> --process-id <pid>`가 120초 안의 전달이 없으면 `hive.usage-relay-required`로 거부. 순서는 예약마다 `get_usage` → `relay` → 예약
+- 자동 작업의 자리: 전달 값만 있는 세션은 자리 최대 `relayed_max_slots`(설정 `usage_guard.relayed_max_slots`, 1 또는 2, 기본 2). 자리 3개는 지역 측정에서만. 사용자가 켠 overclock 중에는 이 상한 해제(120초 안의 전달 값은 그대로 필수). 자리 예약 직전 `hive usage relay status --session-id <id> --process-id <pid>`가 120초 안의 전달이 없으면 `hive.usage-relay-required`로 거부. 순서는 예약마다 `get_usage` → `relay` → 예약
 - 사용량 확인(`hive usage enforce`): 상태 줄 기록이 없으면 그 세션의 새 전달 값으로 판정. 전달이 120초보다 오래되면 원인 `relay-required`와 전달 순서 안내
 - 직접 요청: 전달 없이도 진행(기존 경고 뒤 계속)
 - 하지 않는 일: 앱의 비공개 주소·쿠키·인증 파일 읽기, 에이전트가 요약한 숫자 받기

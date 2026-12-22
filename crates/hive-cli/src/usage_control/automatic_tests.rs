@@ -475,25 +475,18 @@ fn the_disk_floor_refuses_every_automatic_kind() {
     assert!(passed.unwrap().permit.is_some());
 }
 
-/// OV170-197 OC-2b: overclock keeps the measurement-trust limits. A relayed measurement keeps
-/// `relayed_max_slots` (1 or 2), an unknown limit length keeps `unknown_pace_slots`, the
-/// structural exception keeps its cap; the smallest applies, and a local measurement of known
-/// lengths keeps none, whatever `auto`'s own count says.
+/// OV170-197 and OV170-244: overclock keeps two measurement-trust limits. An unknown limit
+/// length keeps `unknown_pace_slots` and the structural exception keeps its cap; the smallest
+/// applies, and a measurement of known lengths keeps none, whatever `auto`'s own count says.
 #[test]
 fn overclock_keeps_only_the_measurement_trust_limits() {
     let known = json!({"allowed_slots": 1, "effective": {"unknown_pace_slots": 2},
         "windows": [{"cadence": "short"}, {"cadence": "long"}]});
     let unknown = json!({"allowed_slots": 3, "effective": {"unknown_pace_slots": 2},
         "windows": [{"cadence": "unknown"}, {"cadence": "long"}]});
-    assert_eq!(kept_cap(None, None, Some(&known)), None);
-    assert_eq!(kept_cap(None, None, None), None);
-    assert_eq!(kept_cap(None, Some(2), Some(&known)), Some(2));
-    assert_eq!(
-        kept_cap(None, Some(9), Some(&known)),
-        Some(2),
-        "clamped to 1–2"
-    );
-    assert_eq!(kept_cap(None, Some(1), Some(&unknown)), Some(1));
-    assert_eq!(kept_cap(None, None, Some(&unknown)), Some(2));
-    assert_eq!(kept_cap(Some(1), None, Some(&known)), Some(1));
+    assert_eq!(kept_cap(None, Some(&known)), None);
+    assert_eq!(kept_cap(None, None), None);
+    assert_eq!(kept_cap(None, Some(&unknown)), Some(2));
+    assert_eq!(kept_cap(Some(1), Some(&known)), Some(1));
+    assert_eq!(kept_cap(Some(1), Some(&unknown)), Some(1));
 }
