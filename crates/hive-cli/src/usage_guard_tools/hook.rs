@@ -307,8 +307,8 @@ fn subagent(
     }
 }
 
-/// The stored reading with the `rate_limits` of the hook input on top (OV170-240). Claude Code
-/// does not document that field for hooks, so an absent, unknown or already reset value is
+/// The stored reading with the `rate_limits` of the hook input on top (OV170-240). Hive
+/// found no official description of that field for hooks, so an absent, unknown or already reset value is
 /// ignored. The hook only uses it for this answer; it stores nothing.
 fn with_hook_limits(
     event: Event,

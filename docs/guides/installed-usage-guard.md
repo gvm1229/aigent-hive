@@ -310,7 +310,7 @@ hive usage monitor disable --user-root <user-root>
 - 설정: `hive setup --scope user --section usage`가 고른 도구마다 두 하한을 질문(Codex는 Codex Desktop 중단 질문 추가). 명령은 `hive usage-guard set --tool <claude|codex|antigravity> --limit <five-hour|weekly> --threshold <n>`. 결과에 도구·한도별 바꾸기 전→뒤 표시
 - 옛 설정 이관(손실 없음): `tools` 항목이 없는 도구는 옛 `host_windows` 값(고르지 않은 한도는 계속 보호 안 함, Antigravity는 하나뿐인 기준을 두 한도에), 그것도 없으면 단일 기준 `stop_remaining_percent`를 두 한도에 적용. 옛 키는 그대로 저장·읽기. 한 도구를 바꾸면 그 도구 항목만 새로 씀
 - 기록: 도구마다 사용량 기록 하나(`.hive/runtime/usage-guard/tools/<도구>.json`, 출처·관측 시각·한도별 잔여량). 15분 초과·기록 없음은 "사용량 모름"이며 차단 없음. 예외: Claude에서 선을 넘은 값은 그 한도의 초기화 시각 전까지 유효(아래 "선을 넘은 값의 유효 기간")
-- Claude Code: Hive 플러그인의 모드(Claude Code가 직접 실행하는 확장 코드)가 터미널과 데스크톱 Code 탭에서 5시간·주간 사용률을 자동 기록(OV170-245, 사용자 설정 불필요). 터미널 2.1.287·데스크톱 2.1.286 이전 버전은 상태 줄 입력으로 기록. 훅 입력에 `rate_limits`가 있으면 그 값을 먼저 사용, 없으면 무시(OV170-240, 현재 공식 훅 문서에는 없는 필드). Hive 플러그인 훅이 하한 이하에서 도구 실행 거부(`PreToolUse` deny)·요청 차단(`UserPromptSubmit` block)·`continue:false`. 끄기 `HIVE_USAGE_GUARD_HOOK=off`([훅 동의 예외](../architecture/hook-consent.md))
+- Claude Code: Hive 플러그인의 모드(Claude Code가 직접 실행하는 확장 코드)가 터미널과 데스크톱 Code 탭에서 5시간·주간 사용률을 자동 기록(OV170-245, 사용자 설정 불필요). 터미널 2.1.287·데스크톱 2.1.286 이전 버전은 상태 줄 입력으로 기록. 훅 입력에 `rate_limits`가 있으면 그 값을 먼저 사용, 없으면 무시(OV170-240, 공식 훅 문서에서 미발견, 문서 일부만 확인). Hive 플러그인 훅이 하한 이하에서 도구 실행 거부(`PreToolUse` deny)·요청 차단(`UserPromptSubmit` block)·`continue:false`. 끄기 `HIVE_USAGE_GUARD_HOOK=off`([훅 동의 예외](../architecture/hook-consent.md))
 - Antigravity CLI: 상태 줄 사용량 묶음(`-5h`는 5시간, `-weekly`는 주간)으로 기록. `~/.gemini/config/hooks.json`에 `hive usage-guard hook --host antigravity --event PreInvocation|PreToolUse --stdin-json`이 등록되어 있을 때만 자동 중단(`terminationBehavior: terminate`, PreToolUse `deny`). 이 파일의 Hive 변경 없음. IDE·App은 실제 PC에서 훅이 확인될 때까지 알림만
 - Codex: 공식 app-server `account/rateLimits/read`로 기록(`hive usage-guard status --refresh`, 실행 중 감시기). 자동 중단은 Hive가 시작한 턴의 `turn/interrupt`만. 0.17.0의 Hive는 app-server 턴을 시작하지 않으므로 지금 Codex는 알림만
 - Codex Desktop 중단(비공식): 기본 비활성(기존 설치 포함). 켜기 `hive usage-guard set --tool codex --desktop-stop on` 또는 설정 질문. 켜는 곳마다 두 언어의 비공식 경고(Codex Desktop의 비공개 로컬 통신 방식 사용, 앱 갱신마다 고장 가능) 표시. 꺼져 있으면 감시기가 `codex-ipc`에 연결하지 않고 Codex Desktop은 알림만. 갱신 보고에 한 번 한 줄로 안내. 켜도 서명된 상대 확인(실패 시 연결 거부) 유지
@@ -397,7 +397,7 @@ Hive의 Claude 플러그인에 든 모드가 Claude Code에서 사용률과 초�
 
 ### 선을 넘은 값의 유효 기간(OV170-240)
 
-- 규칙: Claude에서 사용자가 정한 선을 넘은 측정값은 그 한도의 초기화 시각 전까지 유효. 이유: 한 창 안에서 사용량은 줄지 않음
+- 규칙: Claude에서 사용자가 정한 선을 넘은 측정값은 그 한도의 초기화 시각 전까지 유효. 이유: 한 창 안의 사용량은 증가만 가능
 - 선: `auto`는 주간 하한과 0% 소진, `hard-cap`은 보호하는 한도의 기준과 0% 소진
 - 제외: 선 위의 오래된 값(지금도 넉넉하다는 근거 없음), 초기화가 지난 값, Codex·Antigravity
 - 새 측정값이 있으면 언제나 새 값 우선. 예: 제공자가 한도를 일찍 풀어 준 뒤의 다음 측정
@@ -405,11 +405,11 @@ Hive의 Claude 플러그인에 든 모드가 Claude Code에서 사용률과 초�
 
 ### 사용량을 잴 수 없는 환경의 한 번 알림(OV170-240)
 
-`auto` 방식인데 플러그인도 상태 줄도 값을 주지 못하면 "이 화면에서는 사용량을 잴 수 없어 자동 작업을 멈추지 않음"을 설정 때 한 번, 첫 사용 때 한 번 표시(결과의 `data.unmeasured_notice`).
+`auto` 방식인데 플러그인도 상태 줄도 값을 주지 못하면 "이 화면에서는 사용량을 잴 수 없어 자동 작업을 멈추지 않음"을 설정 때 한 번, 첫 사용 때 한 번 표시. 위치는 결과의 `data.unmeasured_notice`
 
 - 설정 때: `disableAllHooks`가 켜졌거나, 상태 줄 연결 없이 터미널 Claude Code가 2.1.287보다 오래된 경우
 - 첫 사용 때: Claude 세션의 셸에서 그 세션의 `hive usage enforce`를 실행했는데 측정값이 없는 경우. 플러그인은 셸 명령 직전에 값을 보내므로, 그때 값이 없으면 잴 수 없는 환경
-- 표시 안 함: 최근 24시간 안에 다른 화면(예: 데스크톱 앱)이 잰 기록이 있음, Claude Code 버전을 모름, `hard-cap`, 방식 선택 대기 중
+- 표시 제외: 최근 24시간 안에 다른 화면(예: 데스크톱 앱)이 잰 기록, 확인되지 않은 Claude Code 버전, `hard-cap`, 방식 선택 대기 중
 - 작업자 자리 예약은 별개: 측정값이 없으면 `hive.usage-relay-required`로 거부. 터미널에는 전달할 도구가 없으므로 측정이 될 때까지 예약 불가
 
 ### 데스크톱 앱의 에이전트 전달 측정(OV170-175)
