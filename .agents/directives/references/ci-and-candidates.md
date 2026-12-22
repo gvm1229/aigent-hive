@@ -26,3 +26,10 @@
 - Require green CI for the exact candidate SHA. Check all failed jobs and OS-gated forms.
   Record changed retry inputs; investigate the family after its second failure.
   Diagnose 15-minute stalls; no unchanged retry.
+- Local CI (maintainer, 2026-12-22): when GitHub cancels a job because no hosted runner was
+  available, and the current computer has that job's OS and architecture, run that job's `ci.yml`
+  steps locally instead of waiting. Use a clean worktree at the exact PR head SHA, the CI run's own
+  artifacts as input, and an isolated build folder. A pass counts as that job's success for a merge
+  to `develop`. First post a PR comment with the job, SHA, OS, commands, result and limits.
+  Never use it for a job that ran and failed, for code from outside contributors, for `main`, or
+  for release, candidate or stable evidence; those need green GitHub CI.

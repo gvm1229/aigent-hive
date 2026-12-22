@@ -26,5 +26,5 @@ today's splitting policy. Never delete main, develop or active release/staging; 
 runtime/cache/SQLite, release output or session manifests. Staging or local-only commits are not
 completion: for any completed task branch, always push to `origin` and open a PR targeting
 `develop` without asking (unless explicitly forbidden); merge to `develop` and merged-branch
-deletion need no approval once the branch's task is complete (no WIP) and CI passes; `main` merge and stable publication require explicit approval
+deletion need no approval once the branch's task is complete (no WIP) and CI passes (or its [local CI](references/ci-and-candidates.md) substitute); `main` merge and stable publication require explicit approval
 (`gate/release-approval`). Report failures with completed steps.
