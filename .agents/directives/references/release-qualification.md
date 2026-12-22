@@ -31,7 +31,7 @@
   bound to run, commit and artifact digests. Older runs: committed
   `docs/releases/local-client/<package-version>.json`. A host may end `unverified` only with a
   reason the release notes repeat; fake-host CI never replaces this receipt. Maintainer-PC-only
-  work is a `local-task` GitHub issue, never a pre-publication wait (2026-12-18).
+  work runs after publication, never as a pre-publication wait (2026-12-18).
 - Install the exact public test artifact on every required acceptance host and run the active
   plan's clean-install, upgrade, rollback, recovery, fresh-session, data-preservation, and
   performance checks. Bind the evidence to the test version, source commit, artifact digest,
