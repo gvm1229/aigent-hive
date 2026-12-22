@@ -126,7 +126,16 @@ pub(crate) fn decide(
         })
         .collect::<Vec<_>>();
     let required = required_windows(host, view.five_hour_limit, snapshot);
-    let mut decision = evaluate_auto(&windows, &required, now, &view.settings, view.floor)?;
+    let judge =
+        |required: &[&str]| evaluate_auto(&windows, required, now, &view.settings, view.floor);
+    let mut decision = match judge(&required) {
+        // A missing window cannot hide a measured one past the line (OV170-240).
+        Err(AutoUnknown::MissingWindow(name)) => judge(&[])
+            .ok()
+            .filter(|decision| decision.block.is_some())
+            .ok_or(AutoUnknown::MissingWindow(name))?,
+        answer => answer?,
+    };
     if relayed(snapshot) {
         // A relayed value cannot be verified, so it never opens as many slots (OV170-175).
         decision.allowed_slots = cap_slots(

@@ -174,10 +174,10 @@ pub(crate) fn observation_cause_display(
 ) -> String {
     match (cause, korean) {
         ("no-measurement", true) if host == "claude" => {
-            "상태 표시줄 기록 없음(상태 표시줄 연결 없음 또는 첫 응답 전)".to_owned()
+            "이 세션의 사용량 기록 없음(첫 응답 전이거나 플러그인이 자동으로 재지 못하는 환경)".to_owned()
         }
         ("no-measurement", false) if host == "claude" => {
-            "no status-line capture (status line not connected, or before the first response)"
+            "no usage record for this session (before the first response, or the plugin cannot measure here)"
                 .to_owned()
         }
         ("no-measurement", true) if host == "antigravity" => {
@@ -193,19 +193,19 @@ pub(crate) fn observation_cause_display(
         ("measurement-stale", true) => "마지막 측정이 오래됨".to_owned(),
         ("measurement-stale", false) => "the last measurement is too old".to_owned(),
         ("relay-required", true) => {
-            "데스크톱 앱 사용량 전달이 120초보다 오래됨(get_usage 다시 전달 필요)".to_owned()
+            "에이전트가 전달한 사용량이 120초보다 오래됨".to_owned()
         }
         ("relay-required", false) => {
-            "the desktop usage relay is older than 120 seconds (relay get_usage again)".to_owned()
+            "the usage an agent relayed is older than 120 seconds".to_owned()
         }
         ("window-missing", true) => "호스트가 이 한도를 보고하지 않음".to_owned(),
         ("window-missing", false) => "the host did not report this window".to_owned(),
         ("capture-failed", true) => format!(
-            "상태 표시줄 기록 거부({})",
+            "사용량 기록 거부({})",
             capture_reason.unwrap_or("capture-failed")
         ),
         ("capture-failed", false) => format!(
-            "status-line capture rejected ({})",
+            "usage record rejected ({})",
             capture_reason.unwrap_or("capture-failed")
         ),
         ("fallback-required", true) => "대체 측정 동의 필요".to_owned(),
@@ -223,10 +223,11 @@ pub(crate) fn observation_cause_display(
     }
 }
 
-/// The one command that makes the host's usage measurable.
+/// The one command that makes the host's usage measurable. The Hive plugin measures Claude by
+/// itself, so an old Claude Code is what an ordinary user can fix (OV170-240).
 pub(crate) fn observation_fix_command(host: &str) -> &'static str {
     match host {
-        "claude" => "hive setup --scope user --section usage --claude-statusline preview",
+        "claude" => "claude update",
         "codex" => "hive usage probe-native --host codex",
         "antigravity" => "hive setup --scope user --section usage --antigravity-statusline preview",
         _ => "hive setup --scope user --section usage",
@@ -1579,7 +1580,7 @@ mod tests {
         let unknown = payload_for(&notification, false).content;
         assert!(unknown.contains("사용한 양: 알 수 없음"), "{unknown}");
         assert!(unknown.contains("한도 초과가 아니라"), "{unknown}");
-        assert!(unknown.contains("--claude-statusline preview"), "{unknown}");
+        assert!(unknown.contains("claude update"), "{unknown}");
         assert!(!unknown.contains("회복된 뒤"), "{unknown}");
 
         notification.decision = "usage-reset";
@@ -1602,7 +1603,7 @@ mod tests {
         });
         assert_eq!(
             korean,
-            "⚠️ **Aigent Hive 사용량 확인 경고**\n사용량을 측정하지 못해 경고 후 작업을 계속합니다.\n\n📊 **빠진 측정**\n한도: 세션(5시간), 주간\n원인: 상태 표시줄 기록 없음(상태 표시줄 연결 없음 또는 첫 응답 전)\n\n📋 **작업 정보**\n프로젝트: aigent-hive\n호스트: Claude Code\n\n🔧 **해결 방법**\n`hive setup --scope user --section usage --claude-statusline preview`"
+            "⚠️ **Aigent Hive 사용량 확인 경고**\n사용량을 측정하지 못해 경고 후 작업을 계속합니다.\n\n📊 **빠진 측정**\n한도: 세션(5시간), 주간\n원인: 이 세션의 사용량 기록 없음(첫 응답 전이거나 플러그인이 자동으로 재지 못하는 환경)\n\n📋 **작업 정보**\n프로젝트: aigent-hive\n호스트: Claude Code\n\n🔧 **해결 방법**\n`claude update`"
         );
         assert!(!korean.contains("중단"));
         let english = super::observation_warning_content(&super::UsageObservationWarning {
@@ -1614,8 +1615,9 @@ mod tests {
             interface_language: "en",
         });
         assert!(english.starts_with("⚠️ **Aigent Hive usage check warning**\nUsage could not be measured. Work continues with this warning."));
-        assert!(english
-            .contains("windows: weekly\ncause: status-line capture rejected (user-setup-missing)"));
+        assert!(
+            english.contains("windows: weekly\ncause: usage record rejected (user-setup-missing)")
+        );
         assert!(!english.contains("stopped"));
     }
 

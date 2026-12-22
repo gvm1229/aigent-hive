@@ -636,7 +636,7 @@ fn not_eligible(
         "blocked",
         NOT_ELIGIBLE,
         reason,
-        Some("fix the measurement instead: in the terminal let the status line record a reading, in the desktop app relay get_usage, or check `hive usage status`".to_owned()),
+        Some("use the measurement instead: the Hive plugin records one after a Claude response; check it with `hive usage status`".to_owned()),
         data,
     )
 }

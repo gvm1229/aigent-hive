@@ -10,7 +10,9 @@ Release-generated package for Codex, Claude Code, and Antigravity.
 - Claude status-line capture: opt-in `bin/hive-claude-usage-capture`
 - Antigravity status-line capture: `bin/hive-antigravity-usage-capture` (`hive usage capture --host antigravity --stdin-json`)
 
-Recommended Claude status-line connection (consented, reversible):
+The plugin's mod (`hooks/usage.ts`) measures Claude usage by itself from Claude Code 2.1.287
+(desktop app 2.1.286). Connect the status line only for an older Claude Code or where plugin
+code is blocked (consented, reversible):
 
 ```sh
 hive setup --scope user --section usage --claude-statusline preview
@@ -66,10 +68,12 @@ plugin. Read a record with `hive run auto-handoff show --target <project> [--all
 
 The Claude Code manifest also registers `hive usage-guard hook --host claude` for
 `UserPromptSubmit` and for every tool (`PreToolUse`). It reads one stored usage reading
-that the status line wrote. When the reading is at most 15 minutes old and a guarded
-limit is at or below its floor, the hook denies the tool, blocks the prompt and ends the
-turn, naming the tool, the limit, the reading's age and its source. A missing or stale
-reading means "usage unknown" and never blocks. It stores no prompt or tool input and
+that the plugin's mod or the status line wrote, and `rate_limits` in the hook input when
+Claude Code sends it. With the hard cap, when a guarded limit is at or below its floor, the
+hook denies the tool, blocks the prompt and ends the turn, naming the tool, the limit, the
+reading's age and its source. Such a value counts until that limit resets, because use inside
+one window only grows. A missing reading, or one above the floor and older than 15 minutes,
+means "usage unknown" and never blocks. It stores no prompt or tool input and
 reads no credential. To stop it, set `HIVE_USAGE_GUARD_HOOK=off` or disable the plugin.
 
 ## Message hook setup

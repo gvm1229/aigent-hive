@@ -46,5 +46,6 @@ verify before its first edit and before opening its pull request, and
 stops without edits when it fails. release keeps the slot while the
 recorded worktree or branch remains. Finished tasks stay recorded without
 a time limit, so a late notice for one is ignored and the task never
-runs again; --retry starts a failed task once more, up to 3 runs.
+runs again; --retry starts a failed task once more, up to 3 runs. A task
+released as never-started ran nothing, so claim takes it again as it is.
 Exit codes: 0 done, 2 usage error, 3 refused (nothing changed).

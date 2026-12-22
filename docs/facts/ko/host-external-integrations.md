@@ -9,7 +9,7 @@ summary: "Discord 알림 유지, Notion 정본 후보 폐기와 과거 설계의
 tags: [discord, integration, notion]
 aliases: ["Host integration priority"]
 sources:
-  - "repo:crates/hive-cli/src/discord.rs#sha256:f9be4969693e4c7cde7bf1511f6e47696d38bba647a2ce209030a0e50bf4e342"
+  - "repo:crates/hive-cli/src/discord.rs#sha256:4a0346b026833e7036bba557719f8a1fd796756e96994b6dbaad812e519b4f6b"
   - "repo:crates/hive-cli/src/usage_control.rs#fn:halt_notification#sha256:91ff55b9223b6aa88ed66cf817878c5f75c8ae3e333f86bea5f7a919f2f16180"
   - "repo:crates/hive-cli/src/usage_control.rs#fn:parse_installed_config#sha256:417b8d4fa767dd75a196a3105be3183d284ecd633203ad8292aa7d4e10dafb89"
   - "repo:crates/hive-cli/src/usage_control.rs#fn:read_run_notification_context#sha256:b248a79f6a2c57d9a38d66cef2b0a313845e4b8d4412cbf9105a8f49f1f35df8"

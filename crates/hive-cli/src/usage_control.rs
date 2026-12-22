@@ -13,11 +13,13 @@ pub(crate) use automatic::{
 };
 #[cfg(test)]
 pub(crate) use relay::{relay_answer_for_test, relay_model_answer_for_test};
+pub(crate) use relay::{RELAY_REQUIRED, RELAY_STEPS};
 #[cfg(test)]
 pub(crate) use tests::installed_config as test_installed_config;
 mod capture_failure;
 mod disabled;
 mod exception;
+mod held;
 mod manual;
 mod monitor;
 mod notices;
@@ -25,7 +27,9 @@ mod observation_warning;
 mod relay;
 pub(crate) use manual::command as manual_usage_command;
 mod token_accounting;
+mod unmeasured;
 pub(crate) use monitor::{evaluate_monitor_policy, monitor_policy, MonitorPolicy};
+pub(crate) use unmeasured::after_setup as unmeasured_after_setup;
 
 use super::{emit_action_result, ActionResult, Evidence};
 use crate::run::{portable_relative_path, AdapterError, FileSnapshot, PinnedTarget};
@@ -2050,6 +2054,12 @@ fn enforce(arguments: &EnforceArguments) -> Result<ActionResult, AdapterError> {
     if let Ok(Some(path)) = monitor::register_for_arguments(arguments) {
         result.changed_paths.push(path);
     }
+    unmeasured::first_use(
+        arguments.user_root.as_deref(),
+        &arguments.binding.session_id,
+        unmeasured::calling_session().as_deref(),
+        &mut result,
+    );
     Ok(result)
 }
 
@@ -2692,6 +2702,21 @@ fn observe_usage(
         .ok()
         .and_then(|duration| i64::try_from(duration.as_secs()).ok());
     let snapshot = read_usage_snapshot(target, config, binding, account_digest, sampled_at);
+    // A measured value past the user's line stays valid until its reset (OV170-240).
+    let (snapshot, held) = match snapshot {
+        Ok(snapshot) => (Ok(snapshot), false),
+        Err(error) => match held::crossing(
+            target,
+            config,
+            binding,
+            &error,
+            (threshold_enabled, zero_enabled),
+            sampled_at,
+        ) {
+            Some(snapshot) => (Ok(snapshot), true),
+            None => (Err(error), false),
+        },
+    };
     let Ok(snapshot) = snapshot else {
         let error = snapshot.expect_err("the failed sensor result was matched");
         let missing_windows = missing_window_labels(config, None);
@@ -2699,7 +2724,6 @@ fn observe_usage(
             usage::SensorError::FallbackRequired(host) => {
                 Some(usage::fallback_install_next_action(host))
             }
-            usage::SensorError::RelayRequired => Some(relay::RELAY_STEPS.to_owned()),
             _ => Some(missing_measurement_next_action(config, &missing_windows)),
         };
         let cause = sensor_cause(&error);
@@ -2740,7 +2764,8 @@ fn observe_usage(
                 threshold_enabled,
                 zero_enabled,
             );
-            // A missing window cannot hide a measured window at or below its floor.
+            // A missing window cannot hide a measured window at or below its floor. A held
+            // reading has only such windows; in `auto` it answers without blocking the request.
             if let UsageDecision::Unknown(UsageUnknownReason::MissingWindow { .. }) = &decision {
                 let present = config
                     .guarded_windows
@@ -2756,16 +2781,17 @@ fn observe_usage(
                             })
                             .collect::<Vec<_>>()
                     });
-                if !present.is_empty() {
-                    if let block @ UsageDecision::Block(_) = evaluate_host_decision(
+                if held || !present.is_empty() {
+                    let answer = evaluate_host_decision(
                         &policy,
-                        Some(&present),
+                        (!present.is_empty()).then_some(present.as_slice()),
                         &core_snapshots,
                         now,
                         threshold_enabled,
                         zero_enabled,
-                    ) {
-                        return block;
+                    );
+                    if held || matches!(answer, UsageDecision::Block(_)) {
+                        return answer;
                     }
                 }
             }
@@ -2793,6 +2819,7 @@ fn observe_usage(
         |guarded| select_guarded_snapshots(guarded, &core_snapshots).unwrap_or_default(),
     );
     if reset_enabled
+        && !held
         && decision.is_none()
         && detect_usage_reset(&reset_snapshots, previous_snapshots).is_some()
         && !crate::usage_monitor::reset_already_dispatched(
@@ -2840,7 +2867,12 @@ fn observe_usage(
         missing_windows,
         cause,
         missing_measurement: cause == "window-missing",
-        snapshots: core_snapshots,
+        // A held reading is no fresh baseline: a later healthy value is not a "usage reset".
+        snapshots: if held {
+            held::as_expired(core_snapshots)
+        } else {
+            core_snapshots
+        },
         normalized: Some(snapshot),
     }
 }
@@ -2881,7 +2913,7 @@ fn missing_window_labels(
 fn missing_measurement_next_action(config: &InstalledUsageConfig, windows: &[&str]) -> String {
     let host = config.primary_host.as_str();
     let capture = match host {
-        "claude" => "connect the Claude Code status line with `hive setup --scope user --section usage --claude-statusline preview`, then apply it with the shown approval digest; the first measurement arrives after the next Claude response",
+        "claude" => "the Hive plugin records usage by itself in the terminal (Claude Code 2.1.287 or later) and the desktop app (2.1.286 or later); update an older terminal with `claude update` (the desktop app updates itself). The first measurement arrives after the next Claude response. Only for an older version, or where plugin code is blocked, connect the status line instead: `hive setup --scope user --section usage --claude-statusline preview`",
         "codex" => "make the Codex native usage reading available (`hive usage probe-native --host codex`)",
         "antigravity" => "connect the Antigravity CLI status line with `hive setup --scope user --section usage --antigravity-statusline preview`, then apply it with the shown approval digest; the first measurement arrives after the next Antigravity CLI response (Antigravity IDE desktop sessions do not run CLI statusLine callbacks)",
         _ => "enable the host usage capture for this session",
@@ -2998,6 +3030,16 @@ fn read_claude_capture_snapshot(
     binding: &SessionBinding,
     sampled_at: SystemTime,
 ) -> Result<usage::NormalizedSnapshot, usage::SensorError> {
+    read_claude_capture(target, binding, sampled_at, false)
+}
+
+/// The session's own capture. `held` ignores its age and leaves out windows that have reset.
+fn read_claude_capture(
+    target: &PinnedTarget,
+    binding: &SessionBinding,
+    sampled_at: SystemTime,
+    held: bool,
+) -> Result<usage::NormalizedSnapshot, usage::SensorError> {
     let relative =
         claude_capture_path_for(binding).map_err(|_| usage::SensorError::FilesystemSafety)?;
     let bytes = target
@@ -3030,7 +3072,7 @@ fn read_claude_capture_snapshot(
             != capture
                 .received_at_unix_seconds
                 .saturating_add(CLAUDE_CAPTURE_MAX_AGE_SECONDS)
-        || now > capture.expires_at_unix_seconds
+        || (!held && now > capture.expires_at_unix_seconds)
     {
         return Err(usage::SensorError::Stale);
     }
@@ -3044,6 +3086,9 @@ fn read_claude_capture_snapshot(
             return Err(usage::SensorError::Malformed);
         }
         if window.resets_at_unix_seconds <= now {
+            if held {
+                continue;
+            }
             return Err(usage::SensorError::Stale);
         }
         let normalized = usage::NormalizedWindow {
@@ -7230,10 +7275,7 @@ usage_guard:
         assert_eq!(data["policy_evaluated"], true);
         assert_eq!(data["missing_windows"], json!(["session", "weekly"]));
         assert_eq!(data["observation_cause"], "no-measurement");
-        assert!(data["fix_command"]
-            .as_str()
-            .unwrap()
-            .contains("--claude-statusline preview"));
+        assert_eq!(data["fix_command"], "claude update");
         assert!(
             result.message.contains("session (5-hour), weekly"),
             "{}",

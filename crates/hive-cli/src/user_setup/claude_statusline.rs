@@ -1,6 +1,7 @@
 //! Consented Claude Code status-line connection for usage measurement (OV160-013 U4).
 //!
-//! Claude subscription usage is readable only from the status-line command input. This module
+//! The Hive plugin measures by itself (OV170-245); this connection serves an older Claude Code or
+//! a place where plugin code is blocked. This module
 //! changes only the `statusLine` member of `<home>/.claude/settings.json`, and only after
 //! the user approves the exact digest that a preview showed. An existing status-line command
 //! keeps running: Hive passes the same input through to it. Other settings bytes stay unchanged,
@@ -197,6 +198,27 @@ fn connected_value(previous: Option<&Value>) -> Result<Value, Failure> {
 struct Settings {
     bytes: Option<Vec<u8>>,
     status_line: Option<Value>,
+    hooks_disabled: bool,
+}
+
+/// What the user's Claude settings say about usage measurement (OV170-240).
+pub(crate) struct MeasurementSettings {
+    pub(crate) status_line_connected: bool,
+    /// `disableAllHooks` stops plugin code and custom status lines together.
+    pub(crate) hooks_disabled: bool,
+}
+
+/// `None` without a Claude folder or with settings Hive cannot read.
+pub(crate) fn measurement_settings(root: &Path) -> Option<MeasurementSettings> {
+    let dir = crate::user_install::open_user_root_for_setup(root).ok()?;
+    if !dir.is_dir(".claude") {
+        return None;
+    }
+    let settings = read_settings(&dir).ok()?;
+    Some(MeasurementSettings {
+        status_line_connected: is_connected(settings.status_line.as_ref()),
+        hooks_disabled: settings.hooks_disabled,
+    })
 }
 
 fn read_settings(root: &cap_std::fs::Dir) -> Result<Settings, Failure> {
@@ -206,18 +228,25 @@ fn read_settings(root: &cap_std::fs::Dir) -> Result<Settings, Failure> {
         MAX_SETTINGS_BYTES,
     )
     .map_err(|error| conflict(&error))?;
-    let status_line = match &bytes {
+    let (status_line, hooks_disabled) = match &bytes {
         Some(bytes) => {
             let value = serde_json::from_slice::<Value>(bytes)
                 .map_err(|_| conflict("Claude settings.json is not valid JSON; nothing changed"))?;
             let object = value
                 .as_object()
                 .ok_or_else(|| conflict("Claude settings.json is not a JSON object"))?;
-            object.get("statusLine").cloned()
+            (
+                object.get("statusLine").cloned(),
+                object.get("disableAllHooks") == Some(&Value::Bool(true)),
+            )
         }
-        None => None,
+        None => (None, false),
     };
-    Ok(Settings { bytes, status_line })
+    Ok(Settings {
+        bytes,
+        status_line,
+        hooks_disabled,
+    })
 }
 
 const OWNER: &str = "claude-statusline";

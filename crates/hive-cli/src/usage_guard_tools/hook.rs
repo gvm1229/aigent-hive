@@ -4,7 +4,8 @@
 //! also return `continue: false` so the turn ends. Antigravity CLI: `PreInvocation` terminates
 //! before the model call and `PreToolUse` denies the tool call. A missing or stale reading, a
 //! guard that is off, a tool in `auto` mode, or any error returns the host's "no decision" answer: usage unknown never
-//! blocks. The hook only reads; it never writes, senses or sends anything.
+//! blocks. The hook only reads; it never writes, senses or sends anything. A Claude hook input that carries
+//! `rate_limits` is read as it is; without the field the stored reading answers (OV170-240).
 //!
 //! `auto` mode after the mode is chosen (OV170-172, decision 31): a direct tool call or prompt
 //! is never stopped by a floor; it passes with a notice. Only a tool call that starts a
@@ -306,6 +307,44 @@ fn subagent(
     }
 }
 
+/// The stored reading with the `rate_limits` of the hook input on top (OV170-240). Hive
+/// found no official description of that field for hooks, so an absent, unknown or already reset value is
+/// ignored. The hook only uses it for this answer; it stores nothing.
+fn with_hook_limits(
+    event: Event,
+    input: &Value,
+    stored: Option<ToolReading>,
+    now: u64,
+) -> Option<ToolReading> {
+    if event.tool() != SelectedHost::Claude {
+        return stored;
+    }
+    let mut given = ToolReading::new(event.tool().as_str(), "claude-hook-input", now);
+    for (limit, name) in [(Limit::FiveHour, "five_hour"), (Limit::Weekly, "seven_day")] {
+        let window = &input["rate_limits"][name];
+        let (Some(used), Some(resets_at)) = (
+            window["used_percentage"].as_f64(),
+            window["resets_at"].as_u64().filter(|reset| *reset > now),
+        ) else {
+            continue;
+        };
+        given = given.with_limit(limit, (100.0 - used).max(0.0), resets_at);
+    }
+    if given.limits.is_empty() {
+        return stored;
+    }
+    // A limit the input leaves out keeps its stored value while that value can still count.
+    if let Some(stored) = stored {
+        let fresh = !stored.stale(now);
+        for (name, value) in stored.limits {
+            if fresh || value.resets_at_unix_seconds > now {
+                given.limits.entry(name).or_insert(value);
+            }
+        }
+    }
+    Some(given)
+}
+
 /// Decide one hook answer from the saved setup, the hook input and the stored reading.
 pub(super) fn decide(event: Event, input: &Value, user_root: &Path, now: u64) -> Value {
     let Some(config) = load_config(user_root) else {
@@ -327,7 +366,7 @@ pub(super) fn decide(event: Event, input: &Value, user_root: &Path, now: u64) ->
         }
     }
     let limits = effective_limits(&config.usage_guard, tool);
-    let stored = reading::read(user_root, tool.as_str());
+    let stored = with_hook_limits(event, input, reading::read(user_root, tool.as_str()), now);
     let (mode, source) = config.usage_guard.effective_mode(tool.as_str());
     // `auto` with a chosen mode judges subagent starts here (OV170-172); every other `auto`
     // stays quiet because `floor_stop_enabled` keeps typed requests from floor stops (OV170-165).
@@ -376,8 +415,8 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
         }
         _ => (None, None),
     };
-    // Drain stdin so the host never blocks on a full pipe. Only the tool name, session ID and
-    // folder are read from it, to tell a subagent start from a direct call.
+    // Drain stdin so the host never blocks on a full pipe. Only the tool name, session ID,
+    // folder and `rate_limits` are read from it.
     let mut sink = Vec::new();
     let _ = std::io::stdin()
         .take(MAX_INPUT_BYTES)

@@ -10,7 +10,7 @@ tags: [reset, session, usage]
 aliases: []
 sources:
   - "repo:crates/hive-cli/src/usage_control.rs#fn:enforce_captured_inner#sha256:cce314e9541dfd55d28016f19054cb8fe0b32ae376eeda57de940d7501c79968"
-  - "repo:crates/hive-cli/src/usage_control.rs#fn:observe_usage#sha256:ca14a23d51763fbb645c295f4edcb0511baf5f375b2bfdbe9a5deb8ac019861d"
+  - "repo:crates/hive-cli/src/usage_control.rs#fn:observe_usage#sha256:10abe8f9c35258fc7f40e2408f8f85d0a67dec3ab051d42e980cdec518397de2"
   - "repo:crates/hive-cli/src/usage_monitor.rs#fn:claim_halt#sha256:3d1fd8bdc7c0be2319c654f84a8165d524859a1a70b13446d962903d3f0e748d"
   - "repo:crates/hive-cli/src/usage_monitor.rs#fn:controller_loop#sha256:1de5c8d03e02b4c7d1e8cd3682d17f3b9b2510345945005d4715616726877f70"
   - "repo:crates/hive-cli/src/usage_monitor.rs#fn:dispatch_halt#sha256:dabdf531bf0a6f6737342f141268a2f09f5be78b352604540cbc2f788c7c30a6"
@@ -22,7 +22,7 @@ sources:
   - "repo:crates/hive-core/src/usage_guard.rs#fn:detect_usage_reset#sha256:8a0c5ee9bfbcda062387b8880dfb7aaf5495db6084ed4ab96e766d863c0d27f5"
   - "repo:crates/hive-core/src/usage_guard.rs#fn:official_recovery_signal#sha256:9be3db1cbda479edb89c17cbafb26b2b0d92c2e8a046fe3ff478ec05516b7364"
   - "repo:docs/decisions/reset-stop-boundary.md#sha256:f8b3f933a7275d5375d60aa08b30e1434e2a9c5037125708d5627269b78b210a"
-  - "repo:docs/guides/installed-usage-guard.md#sha256:1aaaec2d72e53b7daccba23240ff42968e62415f6e73214cefbd67872c3155a0"
+  - "repo:docs/guides/installed-usage-guard.md#sha256:5db4a9dec6972398b8cf218565429528ccce5ca244bbd0c9dc1b6759425ec95d"
   - "repo:docs/research/public-test-0.13.0.md#sha256:c831b239c282a19ee42a0cbf9779484f044bd973425d61f319e9c9947de7a2f9"
   - "repo:docs/research/release-0.13.0.md#sha256:6b143f2aa5a5a0f4f6a484412470eef818af07151a983edfab5c3988e5cf7840"
   - "repo:docs/research/session-stop-0.12.1.md#sha256:a83c10e682047b37e2bf81c9eaa5a333f152fea87033b865ffb5a3cfd834ad31"
