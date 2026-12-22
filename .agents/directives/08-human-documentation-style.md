@@ -26,7 +26,7 @@ path, line, reason and exact-digest exception. Surrounding prose still follows t
 
 ## Reader-first explanation
 
-Apply [the explanation policy](01-behavior.md#explanation-policy). Prefer current truth over
+Write for the actual readers; define terms they may not know. Prefer current truth over
 chronology; teaching/handoffs favor clarity over extreme brevity. Preserve commands, identifiers,
 versions, digests, ownership, security invariants and literal bytes when rewriting. Review the full
 prose span; a remaining unapproved ending or stale exception is incomplete work.
