@@ -230,7 +230,7 @@ fn seventy_one_relay_age_absence_and_other_sessions_are_refused() {
     let answer = authorize(&fixture, AutomaticKind::Slot, "slot-1").unwrap();
     let permit = answer.permit.unwrap();
     assert_eq!(permit.measurement_trust.as_deref(), Some("agent-relayed"));
-    assert!(permit.allowed_slots.is_some_and(|slots| slots <= 2));
+    assert!(permit.allowed_slots.is_some_and(|slots| slots <= 3));
     // The same session from another process never reads this relay.
     assert_eq!(
         refusal_code(authorize_automatic_dispatch(

@@ -1380,11 +1380,12 @@ fn twenty_five_a_tight_model_limit_defers_that_model_only() {
     assert_eq!(code(&opus), "hive.slot-claimed", "{opus}");
 }
 
-/// Test 70: a session whose only measurement is a plentiful relay claims 2 slots and the third
-/// is refused; the same values measured locally claim 3.
+/// Test 70 (changed by OV170-244): a session whose only measurement is a plentiful relay claims
+/// 3 slots, as the same values measured locally do, and the fourth is refused.
 #[test]
-fn seventy_a_relayed_session_claims_two_slots_and_a_local_one_three() {
+fn seventy_a_relayed_session_claims_three_slots_like_a_local_one() {
     let repo = repo();
+    user_setup(&repo, "auto", "worker_limit:\n  mode: custom\n  count: 5\n");
     repo.takeover(TEST_SESSION, 0, false);
     forget_local_measurement(&repo);
     let relayed = crate::usage_control::relay_answer_for_test(
@@ -1400,6 +1401,7 @@ fn seventy_a_relayed_session_claims_two_slots_and_a_local_one_three() {
     assert_eq!(
         codes,
         [
+            "hive.slot-claimed",
             "hive.slot-claimed",
             "hive.slot-claimed",
             "hive.slot-usage-limit"

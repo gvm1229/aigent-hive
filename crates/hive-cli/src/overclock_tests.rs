@@ -217,14 +217,14 @@ fn owner_claim(repo: &Repo, task: &str) -> Value {
 }
 
 /// OC-2f (OV170-244): a Claude desktop session has only relayed usage. Overclock lifts its
-/// two-slot limit, and the limit is back once overclock is off.
+/// three-slot limit, and the limit is back once overclock is off.
 #[test]
-fn oc_2f_overclock_lifts_the_two_slots_of_a_fresh_relay() {
+fn oc_2f_overclock_lifts_the_three_slots_of_a_fresh_relay() {
     let repo = ready();
     forget_local_measurement(&repo);
     relay(&repo, *START);
     let on = turn_on(&repo, &[]);
-    assert_eq!(on["data"]["workers"]["usage_guard_slots"], 2, "{on}");
+    assert_eq!(on["data"]["workers"]["usage_guard_slots"], 3, "{on}");
     assert!(on["data"]["workers"]["measurement_cap"].is_null(), "{on}");
     assert!(on["data"]["workers"]["effective_cap"].is_null(), "{on}");
     for task in ["w-1", "w-2", "w-3", "w-4", "w-5"] {

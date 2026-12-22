@@ -19,6 +19,6 @@ Overclock lifts the orchestrator's worker limit for a limited time. It never lif
 
 ## Boundaries
 
-- Overclock lifts only count limits: the setting limit, the usage guard's pacing slot count, and the two-slot limit of usage relayed in a desktop session. Each claim still needs a relay from the last 120 seconds. Usage guard stops, the limits for a window of unknown length or no measurement, the disk floor, model limits, and the one-orchestrator rule still apply.
+- Overclock lifts only count limits: the setting limit, the usage guard's pacing slot count, and the limit (3 by default) of usage relayed in a desktop session. Each claim still needs a relay from the last 120 seconds. Usage guard stops, the limits for a window of unknown length or no measurement, the disk floor, model limits, and the one-orchestrator rule still apply.
 - Antigravity does not start automatic workers yet, so overclock has no effect there.
 - Discord and reports carry only the state, times, counts, and end reason.

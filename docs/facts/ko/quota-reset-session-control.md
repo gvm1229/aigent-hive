@@ -22,7 +22,7 @@ sources:
   - "repo:crates/hive-core/src/usage_guard.rs#fn:detect_usage_reset#sha256:8a0c5ee9bfbcda062387b8880dfb7aaf5495db6084ed4ab96e766d863c0d27f5"
   - "repo:crates/hive-core/src/usage_guard.rs#fn:official_recovery_signal#sha256:9be3db1cbda479edb89c17cbafb26b2b0d92c2e8a046fe3ff478ec05516b7364"
   - "repo:docs/decisions/reset-stop-boundary.md#sha256:f8b3f933a7275d5375d60aa08b30e1434e2a9c5037125708d5627269b78b210a"
-  - "repo:docs/guides/installed-usage-guard.md#sha256:40e9b30a95934cab8eded4dbaa2470df937a0e077e1c0bbec2152813ca8efb91"
+  - "repo:docs/guides/installed-usage-guard.md#sha256:1daf63fb2d93a5f08f11e86df60e5598e5dd8608f780fdc5f8bb1c78a46dd0ea"
   - "repo:docs/research/public-test-0.13.0.md#sha256:c831b239c282a19ee42a0cbf9779484f044bd973425d61f319e9c9947de7a2f9"
   - "repo:docs/research/release-0.13.0.md#sha256:6b143f2aa5a5a0f4f6a484412470eef818af07151a983edfab5c3988e5cf7840"
   - "repo:docs/research/session-stop-0.12.1.md#sha256:a83c10e682047b37e2bf81c9eaa5a333f152fea87033b865ffb5a3cfd834ad31"

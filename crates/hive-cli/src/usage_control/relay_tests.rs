@@ -421,7 +421,7 @@ fn status_at(arguments: &RelayArguments, now: u64) -> ActionResult {
 }
 
 #[test]
-fn seventy_a_relay_admits_two_slots_and_a_local_measurement_three() {
+fn seventy_a_relay_admits_up_to_its_setting_and_a_local_measurement_three() {
     let now = now_unix();
     let workspace = workspace();
     let arguments = arguments(&workspace, "slots", 21);
@@ -430,7 +430,7 @@ fn seventy_a_relay_admits_two_slots_and_a_local_measurement_three() {
     assert_eq!(admitted.code, CURRENT, "{}", admitted.message);
     let data = admitted.data.as_ref().unwrap();
     assert_eq!(data["trust"], "agent-relayed");
-    assert_eq!(data["max_slots"], 2);
+    assert_eq!(data["max_slots"], 3);
     set_relayed_max_slots(&workspace, 1);
     assert_eq!(status_at(&arguments, now + 1).data.unwrap()["max_slots"], 1);
     // The same value from a local measurement admits three.
@@ -457,17 +457,17 @@ fn seventy_a_relay_admits_two_slots_and_a_local_measurement_three() {
 }
 
 #[test]
-fn seventy_relayed_max_slots_setting_accepts_one_or_two_only() {
+fn seventy_relayed_max_slots_setting_accepts_one_to_three_only() {
     let workspace = workspace();
-    set_relayed_max_slots(&workspace, 3);
+    set_relayed_max_slots(&workspace, 4);
     assert!(crate::usage_guard_tools::load_config(workspace.user.path()).is_none());
-    set_relayed_max_slots(&workspace, 2);
+    set_relayed_max_slots(&workspace, 3);
     assert_eq!(
         crate::usage_guard_tools::load_config(workspace.user.path())
             .unwrap()
             .usage_guard
             .relayed_max_slots,
-        Some(2)
+        Some(3)
     );
 }
 

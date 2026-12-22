@@ -310,7 +310,7 @@ hive usage monitor disable --user-root <user-root>
 - 설정: `hive setup --scope user --section usage`가 고른 도구마다 두 하한을 질문(Codex는 Codex Desktop 중단 질문 추가). 명령은 `hive usage-guard set --tool <claude|codex|antigravity> --limit <five-hour|weekly> --threshold <n>`. 결과에 도구·한도별 바꾸기 전→뒤 표시
 - 옛 설정 이관(손실 없음): `tools` 항목이 없는 도구는 옛 `host_windows` 값(고르지 않은 한도는 계속 보호 안 함, Antigravity는 하나뿐인 기준을 두 한도에), 그것도 없으면 단일 기준 `stop_remaining_percent`를 두 한도에 적용. 옛 키는 그대로 저장·읽기. 한 도구를 바꾸면 그 도구 항목만 새로 씀
 - 기록: 도구마다 사용량 기록 하나(`.hive/runtime/usage-guard/tools/<도구>.json`, 출처·관측 시각·한도별 잔여량). 15분 초과·기록 없음은 "사용량 모름"이며 차단 없음
-- Claude Code(CLI·데스크톱 Code 탭): 상태 줄 입력의 `rate_limits`로 기록(계정 단위, 여러 화면 공통). Hive 플러그인 훅이 하한 이하에서 도구 실행 거부(`PreToolUse` deny)·요청 차단(`UserPromptSubmit` block)·`continue:false`. 끄기 `HIVE_USAGE_GUARD_HOOK=off`([훅 동의 예외](../architecture/hook-consent.md))
+- Claude Code: 터미널은 상태 줄 입력의 `rate_limits`로 기록(계정 단위). 데스크톱 Code 탭은 상태 줄을 실행하지 않아(2026-12-22 Mac 확인, 2.1.354) `get_usage` 전달 값으로 기록. Hive 플러그인 훅이 하한 이하에서 도구 실행 거부(`PreToolUse` deny)·요청 차단(`UserPromptSubmit` block)·`continue:false`. 끄기 `HIVE_USAGE_GUARD_HOOK=off`([훅 동의 예외](../architecture/hook-consent.md))
 - Antigravity CLI: 상태 줄 사용량 묶음(`-5h`는 5시간, `-weekly`는 주간)으로 기록. `~/.gemini/config/hooks.json`에 `hive usage-guard hook --host antigravity --event PreInvocation|PreToolUse --stdin-json`이 등록되어 있을 때만 자동 중단(`terminationBehavior: terminate`, PreToolUse `deny`). 이 파일의 Hive 변경 없음. IDE·App은 실제 PC에서 훅이 확인될 때까지 알림만
 - Codex: 공식 app-server `account/rateLimits/read`로 기록(`hive usage-guard status --refresh`, 실행 중 감시기). 자동 중단은 Hive가 시작한 턴의 `turn/interrupt`만. 0.17.0의 Hive는 app-server 턴을 시작하지 않으므로 지금 Codex는 알림만
 - Codex Desktop 중단(비공식): 기본 비활성(기존 설치 포함). 켜기 `hive usage-guard set --tool codex --desktop-stop on` 또는 설정 질문. 켜는 곳마다 두 언어의 비공식 경고(Codex Desktop의 비공개 로컬 통신 방식 사용, 앱 갱신마다 고장 가능) 표시. 꺼져 있으면 감시기가 `codex-ipc`에 연결하지 않고 Codex Desktop은 알림만. 갱신 보고에 한 번 한 줄로 안내. 켜도 서명된 상대 확인(실패 시 연결 거부) 유지
@@ -395,7 +395,7 @@ Codex 답의 `rateLimitsByLimitId`는 한도를 묶음별로 나눠 보내는 �
 - 시각과 묶음: 받은 순간 Hive 시계로 기록, 120초 동안 유효. 세션 ID와 프로세스 번호에 묶임. 같은 세션의 다른 프로세스나 다른 세션·하위 에이전트의 값은 거부(`hive.usage-relay-session-mismatch`)
 - 저장: 한도 이름·비율·초기화 시각·상태만. 요금제 이름·추가 사용량·문맥 창은 검사 대상일 뿐 저장 제외. 저장 위치는 상태 줄 기록 옆 `relayed/` 폴더
 - 더 조심하는 쪽으로만: 초기화 전인데 사용률이 직전 전달보다 2점 넘게 줄면 거부(`hive.usage-relay-regression`)하고 직전 값 유지. 소진(100%)은 즉시 반영. 상태 줄 측정이 함께 있으면 상태 줄 우선, 전달 값이 더 낮으면 그 값 적용
-- 자동 작업의 자리: 전달 값만 있는 세션은 자리 최대 `relayed_max_slots`(설정 `usage_guard.relayed_max_slots`, 1 또는 2, 기본 2). 자리 3개는 지역 측정에서만. 사용자가 켠 overclock 중에는 이 상한 해제(120초 안의 전달 값은 그대로 필수). 자리 예약 직전 `hive usage relay status --session-id <id> --process-id <pid>`가 120초 안의 전달이 없으면 `hive.usage-relay-required`로 거부. 순서는 예약마다 `get_usage` → `relay` → 예약
+- 자동 작업의 자리: 전달 값만 있는 세션은 자리 최대 `relayed_max_slots`(설정 `usage_guard.relayed_max_slots`, 1–3, 기본 3, OV170-244 이전 기본 2). 사용자가 켠 overclock 중에는 이 상한 해제(120초 안의 전달 값은 그대로 필수). 자리 예약 직전 `hive usage relay status --session-id <id> --process-id <pid>`가 120초 안의 전달이 없으면 `hive.usage-relay-required`로 거부. 순서는 예약마다 `get_usage` → `relay` → 예약
 - 사용량 확인(`hive usage enforce`): 상태 줄 기록이 없으면 그 세션의 새 전달 값으로 판정. 전달이 120초보다 오래되면 원인 `relay-required`와 전달 순서 안내
 - 직접 요청: 전달 없이도 진행(기존 경고 뒤 계속)
 - 하지 않는 일: 앱의 비공개 주소·쿠키·인증 파일 읽기, 에이전트가 요약한 숫자 받기

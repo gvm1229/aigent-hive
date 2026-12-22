@@ -17,7 +17,7 @@ const STATE_PATH: &str = ".hive/state/claude-statusline.json";
 const MAX_SETTINGS_BYTES: u64 = 1024 * 1024;
 const CAPTURE_COMMAND: &str = "hive usage statusline --host claude";
 const PREVIEW_COMMAND: &str = "hive setup --scope user --section usage --claude-statusline preview";
-const DESKTOP_LIMIT: &str = "Claude desktop app Code tab: status-line execution is not yet verified; if no measurement arrives there, use Claude Code in a terminal or keep the missing-measurement warning";
+const DESKTOP_LIMIT: &str = "Claude desktop app Code tab: the app did not run the status line when checked (macOS, 2.1.354, 2026-12-22), so it records usage only for Claude Code in a terminal; a desktop session relays the app's get_usage answer instead";
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

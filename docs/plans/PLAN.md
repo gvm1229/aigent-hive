@@ -6,7 +6,7 @@
 > 공개 Stable: `0.16.1`(2026-11-26 출시)
 > 현재 단계: 0.17.0 구현과 번호 시험판
 > 공개 시험: `0.17.0-test.25`
-> 작업 브랜치: 작업마다 `develop`에서 만든 작업 브랜치(2026-12-11, [개발 작업 방식](../../.agents/directives/references/development-workflow.md))
+> 작업 브랜치: 작업마다 `develop`에서 생성(2026-12-11, [개발 작업 방식](../../.agents/directives/references/development-workflow.md))
 
 ## 목표와 결정
 
@@ -50,8 +50,8 @@
 | orchestrator 소스 Skill과 지침 | 6 | 0 | 100.0% |
 | orchestrator 제품 Skill·자율 루프·출시 자격 | 18 | 3 | 85.7% |
 | 서명된 모델 표 | 3 | 2 | 60.0% |
-| 사용량 보호 auto 방식 | 13 | 6 | 68.4% |
-| **현재 범위 합계** | **174** | **35** | **83.3%** |
+| 사용량 보호 auto 방식 | 13 | 7 | 65.0% |
+| **현재 범위 합계** | **174** | **36** | **82.9%** |
 <!-- HIVE:PLAN-STATE:END -->
 
 ## Active fragments
@@ -75,7 +75,7 @@
 | [0.17.0-orchestrator-source.md](active/0.17.0-orchestrator-source.md) | `OV170-150–152`, `OV170-182`, `OV170-233`, `OV170-237` | orchestrator 소스 Skill과 지침 |
 | [0.17.0-orchestrator-skill.md](active/0.17.0-orchestrator-skill.md) | `OV170-153`, `OV170-157–164`, `OV170-174`, `OV170-183–184`, `OV170-187–188`, `OV170-191–194`, `OV170-197`, `OV170-244` | orchestrator 제품 Skill·자율 루프·출시 자격 |
 | [0.17.0-model-table.md](active/0.17.0-model-table.md) | `OV170-154–156`, `OV170-243` | 서명된 모델 표 |
-| [0.17.0-usage-auto.md](active/0.17.0-usage-auto.md) | `OV170-165–173`, `OV170-175–181`, `OV170-185–186`, `OV170-240` | 사용량 보호 auto 방식 |
+| [0.17.0-usage-auto.md](active/0.17.0-usage-auto.md) | `OV170-165–173`, `OV170-175–181`, `OV170-185–186`, `OV170-240,245` | 사용량 보호 auto 방식 |
 
 ## 이전 근거
 
