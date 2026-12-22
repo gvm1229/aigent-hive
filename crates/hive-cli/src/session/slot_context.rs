@@ -67,7 +67,7 @@ fn write(
     if !checkout.main.join(".hive").is_dir() {
         return Ok(None);
     }
-    let orchestrator = open_record(&checkout)?;
+    let orchestrator = open_record(&checkout).map_err(|problem| problem.reason)?;
     let folder = open_or_create_directory(&orchestrator, CONTEXT_FOLDER)?;
     let name = context_file_name(session_id);
     let record = SessionContextRecord::new(source, session_id, now, reading);

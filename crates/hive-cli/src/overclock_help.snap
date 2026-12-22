@@ -22,7 +22,8 @@ drive, a usage guard stop, the time limit, no lease renewal for 30
 minutes, or another orchestrator taking over. Running workers are never
 stopped; new workers wait until fewer than the limit run.
 The switch is the main checkout's .hive/runtime/orchestrator/overclock.json
-and each overclock leaves one record in overclock-history/ (kept 90 days).
+(in the Hive source repository, .agents/work/orchestrator/record/) and
+each overclock leaves one record in overclock-history/ (kept 90 days).
 Every hive session slot command except status renews the lease of its
 own generation; run renew at least every 10 minutes while waiting.
 renew exits 3 with hive.overclock-off once overclock has ended. off works

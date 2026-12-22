@@ -718,3 +718,62 @@ fn a_context_is_kept_for_the_session_it_names() {
         "shape-unknown"
     );
 }
+
+/// OV170-235: in the Hive source repository a relayed reading admits a worker slot, and the
+/// relay and the permit stay in the user root, so the source gets no `.hive` folder.
+#[test]
+fn a_relay_admits_a_slot_in_the_hive_source_repository() {
+    let now = now_unix();
+    let workspace = workspace();
+    let arguments = arguments(&workspace, "source-slot", 23);
+    assert_eq!(
+        relay_at(&arguments, &answer(10, 10, now + 3_600), now).code,
+        RECORDED
+    );
+    let request = crate::usage_control::AutomaticRequest {
+        target: workspace.source.path(),
+        host: "claude",
+        session_id: "source-slot",
+        process_id: 23,
+        user_root: Some(workspace.user.path()),
+        kind: crate::usage_control::AutomaticKind::Slot,
+        task_id: "s-1",
+        run_id: None,
+        account: None,
+    };
+    let authorization =
+        crate::usage_control::authorize_automatic_dispatch(&request, |_| Ok(())).expect("judged");
+    assert!(
+        authorization.permit.is_some(),
+        "{}",
+        authorization.preflight.result.message
+    );
+    authorization.spend().expect("spent");
+    assert!(!workspace.source.path().join(".hive").exists());
+    assert!(workspace
+        .user
+        .path()
+        .join(".hive/runtime/usage-permits")
+        .is_dir());
+}
+
+/// OV170-234 defect 1: the host hook reads only the user root's per-tool reading, so a relay
+/// must also land there; otherwise the desktop app is always "unknown" to the hook. Only the
+/// 5-hour and all-models weekly limits are kept, in remaining percent.
+#[test]
+fn ov170_234_a_relay_also_updates_the_reading_the_host_hook_reads() {
+    use crate::usage_guard_tools::reading::{self, Limit};
+    let workspace = workspace();
+    let arguments = arguments(&workspace, "desktop-hook", 4242);
+    let result = relay_at(&arguments, FIXTURE, FIXTURE_NOW);
+    assert_eq!(result.code, RECORDED, "{}", result.message);
+    let stored = reading::read(workspace.user.path(), "claude").expect("hook reading");
+    assert_eq!(stored.source, "agent-relayed:ccd.get_usage");
+    assert_eq!(stored.observed_at_unix_seconds, FIXTURE_NOW);
+    assert_eq!(
+        stored.limit(Limit::FiveHour).unwrap().remaining_percent,
+        70.0
+    );
+    assert_eq!(stored.limit(Limit::Weekly).unwrap().remaining_percent, 63.0);
+    assert!(stored.limit(Limit::Weekly).unwrap().resets_at_unix_seconds > FIXTURE_NOW);
+}
