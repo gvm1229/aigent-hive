@@ -464,7 +464,7 @@ pub(crate) struct UsageView {
     pub(crate) state: Option<String>,
     /// The slots usage protection allows without overclock.
     pub(crate) slots: Option<u8>,
-    /// The measurement-trust limit: relayed values, unknown pace or the structural exception.
+    /// The measurement-trust limit: unknown pace or the structural exception.
     pub(crate) measurement_cap: Option<u8>,
 }
 
@@ -509,7 +509,6 @@ pub(crate) fn usage_view(request: &AutomaticRequest<'_>) -> UsageView {
                     measurement_cap: measurement_cap(
                         &judged.preflight,
                         exception.map(|(slots, _)| slots),
-                        request.user_root,
                     ),
                 },
             }
@@ -519,46 +518,32 @@ pub(crate) fn usage_view(request: &AutomaticRequest<'_>) -> UsageView {
 
 impl AutomaticAuthorization {
     /// The measurement-trust limit of this check, which overclock keeps (OV170-197).
-    pub(crate) fn measurement_cap(&self, user_root: Option<&Path>) -> Option<u8> {
+    pub(crate) fn measurement_cap(&self) -> Option<u8> {
         let exception = self.permit.as_ref().and_then(|permit| {
             (permit.usage_code == exception::STRUCTURAL_EXCEPTION)
                 .then_some(permit.allowed_slots)
                 .flatten()
         });
-        measurement_cap(&self.preflight, exception, user_root)
+        measurement_cap(&self.preflight, exception)
     }
 }
 
 /// Overclock keeps these limits (design "사용량 보호와의 관계"): the structural exception's
-/// cap, `relayed_max_slots` for a relayed measurement, and `unknown_pace_slots` when a limit's
-/// length is unknown. The smallest applies; `None` when none does.
-fn measurement_cap(
-    preflight: &DispatchPreflight,
-    exception: Option<u8>,
-    user_root: Option<&Path>,
-) -> Option<u8> {
-    let relayed = preflight.observed().is_some_and(|snapshot| {
-        snapshot.source_confidence == MeasurementTrust::AgentRelayed.as_str()
-    });
+/// cap, and `unknown_pace_slots` when a limit's length is unknown. The smallest applies; `None`
+/// when none does. A relayed measurement adds none (OV170-244): the automatic check already
+/// refuses a relay older than 120 seconds, so every claim still rests on a fresh reading.
+fn measurement_cap(preflight: &DispatchPreflight, exception: Option<u8>) -> Option<u8> {
     kept_cap(
         exception,
-        relayed.then(|| relay::relayed_max_slots(user_root)),
         preflight.result.data.as_ref().map(|data| &data["auto"]),
     )
 }
 
-/// [`measurement_cap`] from its parts: `relayed_max_slots` only for a relayed measurement, and
-/// the `auto` bundle of the usage result.
-pub(super) fn kept_cap(
-    exception: Option<u8>,
-    relayed_max_slots: Option<u8>,
-    auto: Option<&Value>,
-) -> Option<u8> {
+/// [`measurement_cap`] from its parts: the structural exception and the `auto` bundle of the
+/// usage result.
+pub(super) fn kept_cap(exception: Option<u8>, auto: Option<&Value>) -> Option<u8> {
     let mut caps = Vec::new();
     caps.extend(exception);
-    caps.extend(relayed_max_slots.map(|slots| {
-        hive_core::usage_guard::relay::cap_slots(u8::MAX, MeasurementTrust::AgentRelayed, slots)
-    }));
     if let Some(auto) = auto {
         let unknown = auto["windows"].as_array().is_some_and(|windows| {
             windows

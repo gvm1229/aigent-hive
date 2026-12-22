@@ -588,6 +588,9 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("--provenance", self.text)
         self.assertIn("gh release create", self.text)
         self.assertEqual(self.text.count("verify-package"), 4)
+        # The registry can take minutes to show a new version, so the check waits up to ten minutes.
+        self.assertIn("for attempt in $(seq 1 30)", self.text)
+        self.assertIn('npm pack "$PACKAGE_NAME@$VERSION" --prefer-online', self.text)
         self.assertNotIn("NPM_TOKEN", self.text)
         self.assertNotIn("NODE_AUTH_TOKEN", self.text)
 

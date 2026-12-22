@@ -229,11 +229,12 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/registry"
           cd "$RUNNER_TEMP/registry"
-          for attempt in 1 2 3 4 5 6; do
-            if npm pack "$PACKAGE_NAME@$VERSION" --json > pack.json; then
+          # A new version can take minutes to become readable; 2.0.3 needed over 100 seconds.
+          for attempt in $(seq 1 30); do
+            if npm pack "$PACKAGE_NAME@$VERSION" --prefer-online --json > pack.json; then
               break
             fi
-            [ "$attempt" -lt 6 ] || { echo "::error::$PACKAGE_NAME@$VERSION not readable from the registry"; exit 1; }
+            [ "$attempt" -lt 30 ] || { echo "::error::$PACKAGE_NAME@$VERSION not readable from the registry"; exit 1; }
             sleep 20
           done
           tar -xzf "$(jq -er '.[0].filename' pack.json)"
