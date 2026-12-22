@@ -22,7 +22,7 @@
 | 항목 | 현재 근거와 판정 | 적용 방향 |
 | --- | --- | --- |
 | 1. 낮은 추론 강도부터 시작 | [모델·강도 매핑](../../crates/hive-core/src/custom_agent.rs)에 명시 설정과 지원 검증 존재. 작업 난도별 자동 변경의 검증 근거 없음 | 모든 작업의 Low 강제 제외. 사용자가 선택한 설정과 호스트 권한 보존, 작은 작업의 절차부터 축소 |
-| 2. 판단과 반복 작업의 분담 | [계획 인계 계약](../../.agents/directives/references/planning-contract.md)에 설계 결정·파일·검증 기준, [팀 실행](../../harness/skills/team-execution/SKILL.md)에 역할·경로·검증 분리 존재 | 독립 작업과 명확한 인계가 있을 때만 분담. 팀 구성·문맥 전달·독립 검증 비용까지 비교 |
+| 2. 판단과 반복 작업의 분담 | [계획 인계 계약](../../.agents/directives/references/planning-contract.md)에 설계 결정·파일·검증 기준, [팀 실행](../../harness/project-bases/0.16.1/skills/team-execution/SKILL.md)에 역할·경로·검증 분리 존재 | 독립 작업과 명확한 인계가 있을 때만 분담. 팀 구성·문맥 전달·독립 검증 비용까지 비교 |
 | 3. 지침 과적 방지 | [소스 읽기 예산](../../.agents/directives/read-budgets.json), [설치용 조건별 경로](../../harness/template/AGENTS.md.jinja) 구현 | 이미 상당 부분 반영. 설치용 전체 읽기 경로와 전역 지침을 포함한 추가 측정 |
 | 4. 멈춘 정확한 규칙 확인 | [지침 구절](../../crates/hive-cli/src/policy/directive_context.rs)에 파일·행·내용 지문, [차단 응답](../../crates/hive-cli/src/policy/native.rs)에 이유 존재. 보호 경로 거부 문구는 일반 설명 | 지침·프로그램 정책·호스트 승인·사용량 제한을 구분한 안내. 문서 원인이 아닌 오류에 문서 출처 생성 금지 |
 | 5. 숫자로 변경 제한 | [편집 지침](../../harness/template/.hive/directives/00-editing-discipline.md)에 일회성 추상화·불필요한 변경 금지 | 작은 수정에 파일·의존성·검사 범위를 계획에서 명시. 모든 작업의 파일 4개 상한 강제 제외 |

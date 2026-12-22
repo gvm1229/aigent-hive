@@ -109,8 +109,8 @@ its PR merging before the next. Feature PRs write only their own record files.
 
 - `autonomous-workflow`: deferred questions go in each worker's report; ask them once at the end.
 - `hive loop`: one loop pass is one slot batch; the smaller budget wins.
-- `team-execution` or `multi-goal`: they own lanes and budget; their lane agents never use this
-  Skill, and you open no slots while they run.
+- `hive msg flow` (`poseidon` mediation): a flow owns its own workers; they never use this Skill,
+  and you open no slot for a step a flow owns.
 - No provider API calls or credentials. No Hive envelope, receipt or exactly-once claim.
   Approval-gated steps stay gated. Reason: this is delegation with host tools, not Hive-delivered
   orchestration. Before calling a source or capability missing, check host tools (deferred too), CLI

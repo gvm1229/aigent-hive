@@ -24,8 +24,6 @@
 | `design-curate` | 동봉 디자인 원본으로 웹 디자인 방향·시안·점검, 원본끼리 부딪히는 지시 정리 | 새 화면 방향 정하기 |
 | `humanize-kor` | 의미·수치·인용·링크를 보존하는 기존 한국어 text 윤문 | 번역투가 있는 한국어 문서의 보수적 윤문 |
 | `autonomous-workflow` | 중간 질문 없이 끝까지 진행, 진짜 질문은 마지막에 한 번 | 자리를 비운 동안 작업 끝내기 |
-| `team-execution` | Mailbox·장벽·경로 lease·취소를 적용한 제한된 팀 조율 | 분리된 구현·검증 lane 실행 |
-| `multi-goal` | 집계 규칙·중첩 예산·종료 검증을 적용한 목표 graph 실행 | AND 기준을 가진 복수 목표 실행 |
 | `orchestrator` | 독립 작업을 이 컴퓨터의 로컬 작업자 세션에 나눠 주고 작업자 상한(기본 3) 안에서 자리를 채우며 PR 검토·병합. 클라우드 세션 시작 없음. 자리 기록은 `hive session slot`, 모델은 `hive roster models` | 준비된 계획 항목 여러 개를 병렬로 처리 |
 | `orchestrator-cloud` | 사용자가 부를 때만 독립 작업을 클라우드 세션·작업 이슈로 넘김. 자리 상한·사용량 보호·모델 표·병합 검토 규칙은 `orchestrator`와 동일 | "orchestrator-cloud로 클라우드에서 돌려 줘" 명시 요청 |
 | `overclock` | 사용자가 명시 요청할 때만 지휘 세션의 작업자 상한을 잠시 해제(`hive overclock`). 사용량 보호 멈춤·디스크 보호는 유지. [사용 안내](#overclock-잠깐-작업자-더-띄우기) | 급한 작업이 많을 때 overclock 명시 요청 |
@@ -39,7 +37,6 @@
 | `ship` | 저장소 규칙을 읽고 변경을 독립 관심사별로 검증·commit·선택적 push | 큰 변경을 기능·문서·release commit으로 분리 |
 | `amend-directive` | 전역·project·Hive source의 사용자 수정 가능 agent behavior 변경 | Setup의 사소한 승인 질문 금지 |
 | `user-setup` | 언어·Wiki·host·Skill·사용량 보호 전역 설정 | 전역 Aigent Hive 설정 변경 |
-| `run` | 실행 상태 저장, 역할 인계 기록, 저장된 실행의 새 session 재개 | Context 정리 전 진행 상태 저장, `RUN-42` 재개 |
 | `project-transition` | 구조·major version이 다른 프로젝트 이관 | Project의 다음 major 형식 이관 |
 | `product-update` | 설치된 Aigent Hive 자체 갱신 | Aigent Hive 최신 stable update |
 | `project-refresh` | 사용자 수정을 보존하는 project Hive 파일 갱신 | Project의 current Hive format refresh |
@@ -153,9 +150,9 @@ Claude 데스크톱 앱에서 AI가 옮겨 적은 사용량에 걸리는 제한(
 | `knowledge-maintain` | `knowledge-manage` | 정비 `references/maintenance.md` |
 | `knowledge-promote` | `knowledge-manage` | 공유 `references/promote.md` |
 | `knowledge-transfer` | `knowledge-manage` | 이전 `references/transfer.md` |
-| `run-checkpoint` | `run` | 저장 `references/checkpoint.md` |
-| `run-handoff` | `run` | 인계 `references/handoff.md` |
-| `run-resume` | `run` | 재개 `references/resume.md` |
+| `run-checkpoint` | `run`(0.17.0부터 `athena`) | 저장 `references/checkpoint.md` |
+| `run-handoff` | `run`(0.17.0부터 `athena`) | 인계 `references/handoff.md` |
+| `run-resume` | `run`(0.17.0부터 `athena`) | 재개 `references/resume.md` |
 | `judge` | `advisor` | 기본 조언 `SKILL.md` / 반대 검토 `references/adversarial.md` |
 | `adversarial-judge` | `advisor` | 반대 검토 `references/adversarial.md` |
 | `judge-evidence` | `advisor` | 증거 검증 `references/evidence.md` |
@@ -169,3 +166,15 @@ Claude 데스크톱 앱에서 AI가 옮겨 적은 사용량에 걸리는 제한(
 
 - `verified-workflow` → `autonomous-workflow`(이름 변경, 유지관리자 2026-11-28 결정: 두 달간 사용 기록 없음)
 - `code-polish` → `ai-slop-cleaner`(이름 복원과 대상 확대: 코드·문서·디자인, 유지관리자 2026-11-28 결정). `clean-ai-slop`도 새 이름으로
+
+### 폐기한 Skill 3개
+
+기준(유지관리자 2026-12-21 결정): 사용자가 직접 부르는 기능만 Skill로 유지. AI 에이전트만 쓰는 절차는 그 일을 맡은 Skill의 참조 파일.
+
+| 폐기한 Skill | 이어받은 Skill | 달라진 점 |
+| --- | --- | --- |
+| `team-execution` | `orchestrator` | 병렬 작업은 `orchestrator` 하나로. `hive msg`·`hive stop` 중개 절차는 `poseidon`의 `references/mediation.md` |
+| `multi-goal` | `orchestrator` | 여러 목표는 `orchestrator`·`athena`·`autonomous-workflow` 조합 |
+| `run` | `athena` | 저장·인계·재개·정책 검토 절차는 `athena`의 `references/`. `hive run`·`hive role handoff` 명령은 그대로 |
+
+- 갱신: Hive가 만든 그대로인 옛 사본만 삭제. 사용자가 고친 사본과 다른 곳에서 온 같은 이름의 Skill은 보존

@@ -69,7 +69,7 @@ pub(crate) enum AutomaticKind {
     LoopIteration,
     /// `hive run resume`.
     RunResume,
-    /// A `team-execution` or `multi-goal` lane, or the next step of a `hive msg flow`.
+    /// A worker of the `hive msg` mediation, including the next step of a `hive msg flow`.
     Lane,
     /// A run woken by a schedule.
     Scheduled,
