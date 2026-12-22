@@ -11,9 +11,9 @@ Overclock lifts the orchestrator's worker limit for a limited time. It never lif
 
 1. Start only when the user explicitly asked for overclock in the current message. Never turn it on yourself, never renew an ended one, and never treat "hurry" or "keep going" as a request.
 2. Run `hive overclock --help`. If unavailable, report the release unsupported; never edit the state file.
-3. On: in a Claude desktop session, first call `get_usage` and pass its answer to `hive usage relay`. Then run `hive overclock on --user-root <home> --output json`, adding `--for <duration>` only when the user gave one (default 4h, max 24h) and `--task <id>` when the user named the task or goal. Do not raise the duration on your own.
+3. On: run `hive overclock on --user-root <home> --output json`, adding `--for <duration>` only when the user gave one (default 4h, max 24h) and `--task <id>` when the user named the task or goal. Do not raise the duration on your own.
 4. After `on`, tell the user every entry of `data.overclock.end_conditions` in plain words, the time limit, the current usage-guard state, any `data.workers.measurement_cap` that still limits workers, and that running workers keep going when it ends.
-5. If `on` is refused, report the exact code and `next_action`. Never retry with other options to get around a refusal.
+5. On `hive.usage-relay-required`, call `get_usage`, pass its answer to `hive usage relay` and run the command once more. If `on` is refused otherwise, report the exact code and `next_action`. Never retry with other options to get around a refusal.
 6. Off: `hive overclock off`. Status: `hive overclock status`. Report the end reason when it has ended.
 7. While orchestrating with overclock on, run `hive overclock renew` at least every 10 minutes, including each wake-up while waiting for CI. If it returns `hive.overclock-off`, go back to the setting limit and tell the user why it ended.
 

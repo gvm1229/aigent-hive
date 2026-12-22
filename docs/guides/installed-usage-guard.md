@@ -310,7 +310,7 @@ hive usage monitor disable --user-root <user-root>
 - 설정: `hive setup --scope user --section usage`가 고른 도구마다 두 하한을 질문(Codex는 Codex Desktop 중단 질문 추가). 명령은 `hive usage-guard set --tool <claude|codex|antigravity> --limit <five-hour|weekly> --threshold <n>`. 결과에 도구·한도별 바꾸기 전→뒤 표시
 - 옛 설정 이관(손실 없음): `tools` 항목이 없는 도구는 옛 `host_windows` 값(고르지 않은 한도는 계속 보호 안 함, Antigravity는 하나뿐인 기준을 두 한도에), 그것도 없으면 단일 기준 `stop_remaining_percent`를 두 한도에 적용. 옛 키는 그대로 저장·읽기. 한 도구를 바꾸면 그 도구 항목만 새로 씀
 - 기록: 도구마다 사용량 기록 하나(`.hive/runtime/usage-guard/tools/<도구>.json`, 출처·관측 시각·한도별 잔여량). 15분 초과·기록 없음은 "사용량 모름"이며 차단 없음
-- Claude Code: 터미널은 상태 줄 입력의 `rate_limits`로 기록(계정 단위). 데스크톱 Code 탭은 상태 줄을 실행하지 않아(2026-12-22 Mac 확인, 2.1.354) `get_usage` 전달 값으로 기록. Hive 플러그인 훅이 하한 이하에서 도구 실행 거부(`PreToolUse` deny)·요청 차단(`UserPromptSubmit` block)·`continue:false`. 끄기 `HIVE_USAGE_GUARD_HOOK=off`([훅 동의 예외](../architecture/hook-consent.md))
+- Claude Code: Hive 플러그인의 모드(Claude Code가 직접 실행하는 확장 코드)가 터미널과 데스크톱 Code 탭에서 5시간·주간 사용률을 자동 기록(OV170-245, 사용자 설정 불필요). 터미널 2.1.287·데스크톱 2.1.286 이전 버전은 상태 줄 입력이나 `get_usage` 전달 값으로 기록. Hive 플러그인 훅이 하한 이하에서 도구 실행 거부(`PreToolUse` deny)·요청 차단(`UserPromptSubmit` block)·`continue:false`. 끄기 `HIVE_USAGE_GUARD_HOOK=off`([훅 동의 예외](../architecture/hook-consent.md))
 - Antigravity CLI: 상태 줄 사용량 묶음(`-5h`는 5시간, `-weekly`는 주간)으로 기록. `~/.gemini/config/hooks.json`에 `hive usage-guard hook --host antigravity --event PreInvocation|PreToolUse --stdin-json`이 등록되어 있을 때만 자동 중단(`terminationBehavior: terminate`, PreToolUse `deny`). 이 파일의 Hive 변경 없음. IDE·App은 실제 PC에서 훅이 확인될 때까지 알림만
 - Codex: 공식 app-server `account/rateLimits/read`로 기록(`hive usage-guard status --refresh`, 실행 중 감시기). 자동 중단은 Hive가 시작한 턴의 `turn/interrupt`만. 0.17.0의 Hive는 app-server 턴을 시작하지 않으므로 지금 Codex는 알림만
 - Codex Desktop 중단(비공식): 기본 비활성(기존 설치 포함). 켜기 `hive usage-guard set --tool codex --desktop-stop on` 또는 설정 질문. 켜는 곳마다 두 언어의 비공식 경고(Codex Desktop의 비공개 로컬 통신 방식 사용, 앱 갱신마다 고장 가능) 표시. 꺼져 있으면 감시기가 `codex-ipc`에 연결하지 않고 Codex Desktop은 알림만. 갱신 보고에 한 번 한 줄로 안내. 켜도 서명된 상대 확인(실패 시 연결 거부) 유지
@@ -384,9 +384,20 @@ Codex 답의 `rateLimitsByLimitId`는 한도를 묶음별로 나눠 보내는 �
 - 근거 원문: 이 PC의 codex-cli 0.178.0에서 `codex app-server generate-json-schema --out <폴더>` 실행(2026-12-17)으로 만든 `v2/GetAccountRateLimitsResponse.json`의 `rateLimitsByLimitId`("`limit_id`별 묶음 보기")와 `RateLimitSnapshot.limitName`·`normalModelSlug`. 모델 제공자 API 호출 0건
 - 실제 계정 확인(2026-12-17, 이 PC의 Plus 계정, `account/rateLimits/read` 1회, 읽기 전용): `rateLimitsByLimitId`에 `codex` 묶음만 옴(`limitName`·`normalModelSlug`는 null). 그 답은 고정 자료 `crates/hive-cli/src/usage/testdata/codex-0.178.0-plus-rate-limits.json`(계정 ID 제거, OV170-177과 공용)으로 시험. `codex` 외 묶음의 실제 모양은 미확인, 스키마 기반 고정 자료 시험만으로 출하([OV170-178 기록](../research/overhaul/OV170-178.md))
 
+### Claude 플러그인의 자동 측정(OV170-245)
+
+Hive의 Claude 플러그인에 든 모드가 Claude Code에서 사용률과 초기화 시각을 직접 받아 이 컴퓨터의 `hive` 명령에 전달. 에이전트의 숫자 옮겨 적기가 없어 지역 측정으로 취급.
+
+- 시점: Claude의 차례가 끝날 때, 한도 값이 1%포인트 움직일 때, 셸 도구 호출 직전(30초에 한 번까지)
+- 넘기는 값: 세션 ID, Claude Code 버전, 프로젝트 폴더, 5시간·주간·지출 한도의 사용률과 초기화 시각. 대화 내용·로그인 토큰 미사용, 네트워크 요청 없음
+- 값이 없으면 미전달(첫 응답 전, 구독이 아닌 계정). 없는 한도의 0% 추정 금지
+- 작업 폴더(worktree) 세션의 값은 원래 저장소에도 기록(이유: 작업자 자리의 기준은 원래 저장소)
+- 제외: 모델별 주간 한도(모드의 미제공 값), 데스크톱의 WSL 세션, 모드를 막은 환경(`disableAllHooks`, 관리자 정책, 신뢰하지 않은 폴더)
+- 확인 범위: macOS 데스크톱 앱 2.1.354에서 값 수신 확인(2026-12-22). Windows·Linux 데스크톱은 공식 문서 근거만 있고 실측 없음
+
 ### 데스크톱 앱의 에이전트 전달 측정(OV170-175)
 
-데스크톱 앱 Code 탭은 상태 줄을 돌리지 않아 Hive가 사용량을 직접 읽지 못함. 대신 앱이 에이전트에게 주는 도구 `get_usage`의 답을 에이전트가 그대로 Hive에 넘김. Hive는 그 값이 진짜인지 증명하지 못하므로 "더 조심하는 쪽으로만" 사용([설계 결정 35](../plans/orchestrator-skill-design.md#에이전트-전달-측정8차-ov170-175-결정-35)).
+플러그인 모드가 막혔거나 아직 첫 응답이 없는 데스크톱 세션의 예비 방법(OV170-245 이전의 유일한 방법). 앱이 에이전트에게 주는 도구 `get_usage`의 답을 에이전트가 그대로 Hive에 넘김. Hive는 그 값이 진짜인지 증명하지 못하므로 "더 조심하는 쪽으로만" 사용([설계 결정 35](../plans/orchestrator-skill-design.md#에이전트-전달-측정8차-ov170-175-결정-35)).
 
 - 전달: `get_usage` 답 JSON 원문을 표준 입력으로 `hive usage relay --host claude --source ccd.get_usage --session-id <id> --process-id <pid> --stdin-json [--target <폴더>]`. 요약하거나 고친 값은 거부
 - 형식 검사: 아는 형식 판(`ccd.get_usage/2026-12-16`, 실제 답 고정 자료 `tests/fixtures/usage-control/ccd-get-usage-max-2026-12-16.json`)만 수용. 모르는 필드, 0–100 밖 비율, 지난 초기화 시각, 모르는 한도 이름, 숫자만 든 요약은 `hive.usage-relay-schema-unknown`으로 거부하고 기록 0건. 이때는 `hive update --check`로 Hive 갱신 확인, 그동안 자동 작업은 측정 없음으로 처리
@@ -407,7 +418,7 @@ Codex 답의 `rateLimitsByLimitId`는 한도를 묶음별로 나눠 보내는 �
 
 | 경우 | 분류 | 근거 |
 | --- | --- | --- |
-| Claude 데스크톱 앱 Code 탭(Pro·Max·Ultra) | 측정 가능(에이전트 전달, 지역 측정보다 낮은 신뢰) | 앱이 에이전트에게 주는 도구 `get_usage`가 5시간·주간·모델별 주간 한도를 줌. 에이전트가 답 원문을 `hive usage relay`로 전달(아래 "데스크톱 앱의 에이전트 전달 측정") |
+| Claude 데스크톱 앱 Code 탭(Pro·Max·Ultra) | 측정 가능(플러그인 자동 측정, 예비로 에이전트 전달) | 플러그인 모드가 5시간·주간 한도를 기록(위 "Claude 플러그인의 자동 측정"). 예비 방법은 앱이 에이전트에게 주는 도구 `get_usage`가 5시간·주간·모델별 주간 한도를 줌. 에이전트가 답 원문을 `hive usage relay`로 전달(아래 "데스크톱 앱의 에이전트 전달 측정") |
 | Claude 터미널의 모델별 주간 한도 | 측정 불가(`auto`는 `unknown` 표시와 그 모델 자리 2개 상한) | 상태 줄 입력에 `five_hour`·`seven_day`·`spend_limit`만 있음. `claude --help`에 사용량 명령 없음 |
 | Claude API 키·Bedrock·Vertex | 측정 대상 없음 | 구독 한도가 없는 계정. `get_usage`도 `not_applicable` |
 | Claude gateway | 터미널은 지출 한도만 측정 가능(OV170-179), 데스크톱은 측정 불가 | 상태 줄 `rate_limits.spend_limit`(2.1.251 이상, 100 초과는 소진). 실제 계정 입력은 미확인. 데스크톱 `get_usage`는 gateway에서 `not_applicable` |

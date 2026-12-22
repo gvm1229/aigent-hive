@@ -75,9 +75,10 @@ checkout's `.hive/runtime/orchestrator/`.
 - Fill a slot only when an unblocked task remains, it does not heavily rewrite the same core logic
   as a running task (other overlap is settled at merge), the run budget is left, and the drive keeps
   at least 10% of its size free. If free space or usage cannot be measured, start nothing new and
-  say why; `claim` refuses both (`hive.disk-floor`, `hive.disk-unmeasured`). In the Claude desktop
-  app, every claim is `get_usage`, then `hive usage relay` with that answer, then `claim`. Reason:
-  only a relay from the last 120 seconds counts.
+  say why; `claim` refuses both (`hive.disk-floor`, `hive.disk-unmeasured`). The Hive Claude
+  plugin measures usage by itself, in the desktop app too: just `claim`. Only on
+  `hive.usage-relay-required`, call `get_usage`, pass it to `hive usage relay` and claim again within
+  120 seconds.
 - Launch: `claim --task <id> --size large|small --difficulty <level> --model <id>` returns a ticket;
   size is the brief's scope, and `--hard` marks a task you judge hard or raised a tier. Record the
   worktree in your session record; launch with the ticket in the brief; then `confirm-launch`. Move

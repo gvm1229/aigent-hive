@@ -557,6 +557,12 @@ pub(super) fn resolve_checkout(target: &Path) -> Result<Checkout, String> {
     })
 }
 
+/// The main checkout's copy of `target` when `target` is in a linked worktree.
+pub(crate) fn main_checkout(target: &Path) -> Option<PathBuf> {
+    let checkout = resolve_checkout(target).ok()?;
+    (checkout.main != checkout.target).then_some(checkout.main)
+}
+
 /// The worker limit in force (OV170-187): `None` is "no limit".
 pub(super) struct WorkerLimit {
     pub(super) limit: Option<u8>,
