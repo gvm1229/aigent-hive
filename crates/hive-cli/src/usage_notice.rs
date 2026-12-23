@@ -76,8 +76,15 @@ pub(crate) fn reset_title(host: &str, windows: &[&str], korean: bool) -> String 
     }
 }
 
-/// A floor was reached. `measured_at` is given only when the value is not from just now.
-pub(crate) fn floor(host: &str, limits: &[Low], measured_at: Option<u64>, korean: bool) -> String {
+/// A floor was reached. `measured_at` is given only when the value is not from just now. The
+/// last line is `advice` on what to do now, or only that work was not stopped.
+pub(crate) fn floor(
+    host: &str,
+    limits: &[Low],
+    measured_at: Option<u64>,
+    korean: bool,
+    advice: Option<&str>,
+) -> String {
     let Some(first) = limits.first() else {
         return String::new();
     };
@@ -131,12 +138,13 @@ pub(crate) fn floor(host: &str, limits: &[Low], measured_at: Option<u64>, korean
         });
     }
     lines.push(
-        if korean {
-            "알림만 보냈습니다. 하던 작업은 멈추지 않았습니다."
-        } else {
-            "Notice only. Running work was not stopped."
-        }
-        .to_owned(),
+        advice
+            .unwrap_or(if korean {
+                "알림만 보냈습니다. 하던 작업은 멈추지 않았습니다."
+            } else {
+                "Notice only. Running work was not stopped."
+            })
+            .to_owned(),
     );
     lines.join("\n")
 }
@@ -246,13 +254,13 @@ mod tests {
                 };
                 let head_ko = format!("⚠️ **{name} {ko} 사용량이 18% 남았습니다**\n설정한 기준 20%보다 적습니다.{pool_ko}\n초기화: <t:{AT}:F> (<t:{AT}:R>)\n");
                 let head_en = format!("⚠️ **{name} {en} usage: 18% left**\nThat is below the 20% floor you set.{pool_en}\nResets: <t:{AT}:F> (<t:{AT}:R>)\n");
-                let korean = floor(host, &[low(window)], None, true);
+                let korean = floor(host, &[low(window)], None, true, None);
                 assert_eq!(
                     korean,
                     format!("{head_ko}알림만 보냈습니다. 하던 작업은 멈추지 않았습니다.")
                 );
                 plain(&korean);
-                let english = floor(host, &[low(window)], None, false);
+                let english = floor(host, &[low(window)], None, false, None);
                 assert_eq!(
                     english,
                     format!("{head_en}Notice only. Running work was not stopped.")
@@ -312,15 +320,21 @@ mod tests {
         let mut limit = low("weekly");
         limit.resets_at = None;
         assert_eq!(
-            floor("claude", &[limit], None, true),
+            floor("claude", &[limit], None, true, None),
             "⚠️ **Claude 주간 사용량이 18% 남았습니다**\n설정한 기준 20%보다 적습니다.\n알림만 보냈습니다. 하던 작업은 멈추지 않았습니다."
         );
         limit.remaining_percent = 20.0;
         assert_eq!(
-            floor("claude", &[limit], Some(AT), true),
+            floor("claude", &[limit], Some(AT), true, None),
             format!("⚠️ **Claude 주간 사용량이 20% 남았습니다**\n설정한 기준 20%에 닿았습니다. (측정: <t:{AT}:R>)\n알림만 보냈습니다. 하던 작업은 멈추지 않았습니다.")
         );
-        let both = floor("claude", &[low("five-hour"), low("weekly")], Some(AT), true);
+        let both = floor(
+            "claude",
+            &[low("five-hour"), low("weekly")],
+            Some(AT),
+            true,
+            None,
+        );
         assert!(
             both.contains("주간 사용량도 18% 남았습니다(기준 20%)."),
             "{both}"
