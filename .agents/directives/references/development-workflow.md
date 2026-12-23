@@ -165,8 +165,10 @@ The split into two session roles is permanent.
   drive, goes to the user. Ask an approval-gated step at once as a choice question, then run it;
   never park it in a plan or notes; under `orchestrator-cloud` a PC-only task alone waits as its
   local issue ([Cloud rules](#cloud-rules)). A step waiting only for a merge is your own follow-up after the
-  merge. Reason: PR #363 ended with four git commands its worker could have run (maintainer,
-  2026-12-18, OV170-203).
+  merge. A step a safety check refused is no exception: never bypass the check; name the cause and
+  ask once how to fix it for good. If permissions or the command changed since, try again before
+  calling it blocked. Reason: a session handed over the same check three times, the last one after
+  it had stopped being refused (maintainer, 2026-12-18 and 2026-12-23, OV170-203).
 
 ## Progress report after each task
 
