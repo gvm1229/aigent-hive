@@ -9,9 +9,9 @@ summary: "여러 세션에 걸치거나 사용자가 검토할 계획은 canonic
 tags: [documentation, plan, state]
 aliases: ["Markdown plan authority"]
 sources:
-  - "repo:.agents/directives/04-documentation-state.md#sha256:be105e66c67e0e8c3c0af651e9161bbf587b7fbc58f4834a4cd81f328c24b280"
+  - "repo:.agents/directives/04-documentation-state.md#sha256:fb3b0ebec11f41f70ced3fa21235a4a53062cf4e2ff33e4e6cf8ae1816a6299d"
   - "repo:.agents/directives/references/planning-contract.md#sha256:2feef974c98619edade9f42d3700155479dfee8838dd6a76242726165c69ec58"
-  - "repo:docs/plans/README.md#sha256:4d6a34ea33a17f974eb53bc8c86c83087c770af5ebb0e4576dc87eb973f6abdf"
+  - "repo:docs/plans/README.md#sha256:92ade385fccf02a8a30cc13030131f65488bc06b1d503195f9c1cf4559817faf"
   - "repo:harness/template/AGENTS.md.jinja#sha256:fe7f06cc88b566a9ab1ef2919d8ca43830aa963a98208c084c56b5c12f26c864"
 links: [automated-user-handoff, source-development]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"

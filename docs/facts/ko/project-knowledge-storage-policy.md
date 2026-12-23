@@ -11,7 +11,7 @@ aliases: []
 sources:
   - "repo:crates/hive-cli/src/knowledge/remember.rs#sha256:a8d4bb1a186d5a5b3ffb8438143f91111967d2ca8dcacb2bf7091e35047068a1"
   - "repo:crates/hive-wiki/src/shared.rs#sha256:143d13fc0aee9a97622bc62b24063c7070964d00aeca8369656b94fb9c1d6c12"
-  - "repo:docs/plans/details/project-local-global-readonly/design.md#sha256:18defa9a2f898ab073eebdf6345a2e64a449619879f2b4f46af074708b335a12"
+  - "repo:docs/plans/details/project-local-global-readonly/design.md#sha256:36ac8d8614740b3b0c45b4b2cd0b81d6daffdac00f5533abad8e1970869b863f"
 links: [knowledge-cross-project-access, project-scoped-remember, shared-index]
 reviewed_revision: "git:dd581c30013516a6649e74e3c0d80bf7d46cb278"
 status: active
