@@ -90,12 +90,12 @@ mod tests {
         claim
     }
 
-    fn deprecated(at: &str, reason: &str) -> Option<ClaimDeprecation> {
-        Some(ClaimDeprecation {
+    fn deprecated(at: &str, reason: &str) -> ClaimDeprecation {
+        ClaimDeprecation {
             at: at.to_owned(),
             reason: reason.to_owned(),
             replaced_by: None,
-        })
+        }
     }
 
     fn merged(
@@ -127,7 +127,7 @@ mod tests {
     #[test]
     fn a_missing_lifetime_takes_the_other_side() {
         let lifetime = Some(ClaimLifetime {
-            deprecated: deprecated("2026-12-20T00:00:00Z", "moved"),
+            deprecated: Some(deprecated("2026-12-20T00:00:00Z", "moved")),
             ..ClaimLifetime::default()
         });
         assert_eq!(merged(None, lifetime.clone()), lifetime);
@@ -144,7 +144,7 @@ mod tests {
             pinned: true,
             aliases: vec!["here".to_owned()],
             reconfirmed_at: Some("2026-12-10T00:00:00Z".to_owned()),
-            deprecated: deprecated("2026-12-11T00:00:00Z", "here"),
+            deprecated: Some(deprecated("2026-12-11T00:00:00Z", "here")),
         };
         let incoming = ClaimLifetime {
             recorded_at: Some("2026-11-01T00:00:00Z".to_owned()),
@@ -153,7 +153,7 @@ mod tests {
             pinned: false,
             aliases: vec!["there".to_owned()],
             reconfirmed_at: Some("2026-12-12T00:00:00Z".to_owned()),
-            deprecated: deprecated("2026-12-13T00:00:00Z", "there"),
+            deprecated: Some(deprecated("2026-12-13T00:00:00Z", "there")),
         };
         let expected = ClaimLifetime {
             review_after: incoming.review_after.clone(),

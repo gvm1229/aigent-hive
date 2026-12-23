@@ -297,15 +297,15 @@ mod lifetime_import {
         claim
     }
 
-    fn deprecated(at: &str, reason: &str) -> Option<ClaimLifetime> {
-        Some(ClaimLifetime {
+    fn deprecated(at: &str, reason: &str) -> ClaimLifetime {
+        ClaimLifetime {
             deprecated: Some(ClaimDeprecation {
                 at: at.to_owned(),
                 reason: reason.to_owned(),
                 replaced_by: None,
             }),
             ..ClaimLifetime::default()
-        })
+        }
     }
 
     fn claim_path(root: &Path) -> PathBuf {
@@ -401,7 +401,7 @@ mod lifetime_import {
             assert_eq!(preview.disposition, BundleImportDisposition::Noop);
             assert_eq!(preview.unchanged_count, preview.entry_count);
             assert_eq!(preview.lifetime_updated_count, 0);
-            assert!(preview.conflict_paths.is_empty());
+            assert_eq!(preview.conflict_paths, Vec::<String>::new());
             let applied = self.apply(&preview);
             assert!(!applied.canonical_mutation);
             assert_eq!(
@@ -415,17 +415,20 @@ mod lifetime_import {
     fn a_deprecation_from_the_other_computer_is_a_reviewed_lifetime_update() {
         let there = claim(
             FACT,
-            deprecated("2026-12-20T00:00:00Z", "moved to a project"),
+            Some(deprecated("2026-12-20T00:00:00Z", "moved to a project")),
         );
         let transfer = Transfer::new(&claim(FACT, None), &there);
         assert_eq!(transfer.hits(), 1);
 
         let preview = transfer.preview();
         assert_eq!(preview.disposition, BundleImportDisposition::Planned);
-        assert!(preview.conflict_paths.is_empty());
+        assert_eq!(preview.conflict_paths, Vec::<String>::new());
         assert_eq!(preview.added_count, 0);
         assert_eq!(preview.lifetime_updated_count, 1);
-        assert_eq!(preview.lifetime_updated_paths, [there.locator.clone()]);
+        assert_eq!(
+            preview.lifetime_updated_paths,
+            std::slice::from_ref(&there.locator)
+        );
 
         let applied = transfer.apply(&preview);
         assert_eq!(applied.disposition, BundleImportDisposition::Applied);
@@ -444,7 +447,7 @@ mod lifetime_import {
     fn a_lifetime_preview_no_longer_applies_after_the_destination_changed() {
         let there = claim(
             FACT,
-            deprecated("2026-12-20T00:00:00Z", "moved to a project"),
+            Some(deprecated("2026-12-20T00:00:00Z", "moved to a project")),
         );
         let transfer = Transfer::new(&claim(FACT, None), &there);
         let preview = transfer.preview();
@@ -477,8 +480,14 @@ mod lifetime_import {
     #[test]
     fn claims_deprecated_on_both_computers_count_as_unchanged() {
         Transfer::new(
-            &claim(FACT, deprecated("2026-12-21T09:00:00Z", "retired here")),
-            &claim(FACT, deprecated("2026-12-20T00:00:00Z", "retired there")),
+            &claim(
+                FACT,
+                Some(deprecated("2026-12-21T09:00:00Z", "retired here")),
+            ),
+            &claim(
+                FACT,
+                Some(deprecated("2026-12-20T00:00:00Z", "retired there")),
+            ),
         )
         .assert_nothing_to_import();
     }
@@ -486,7 +495,10 @@ mod lifetime_import {
     #[test]
     fn a_claim_deprecated_only_here_is_not_brought_back() {
         let transfer = Transfer::new(
-            &claim(FACT, deprecated("2026-12-21T09:00:00Z", "retired here")),
+            &claim(
+                FACT,
+                Some(deprecated("2026-12-21T09:00:00Z", "retired here")),
+            ),
             &claim(FACT, None),
         );
         transfer.assert_nothing_to_import();
@@ -498,11 +510,11 @@ mod lifetime_import {
         let here = claim(FACT, None);
         let there = claim(
             "Quokka releases ship on Fridays.",
-            deprecated("2026-12-20T00:00:00Z", "moved to a project"),
+            Some(deprecated("2026-12-20T00:00:00Z", "moved to a project")),
         );
         let transfer = Transfer::new(&here, &there);
         let preview = transfer.preview();
-        assert_eq!(preview.conflict_paths, [here.locator.clone()]);
+        assert_eq!(preview.conflict_paths, std::slice::from_ref(&here.locator));
         assert_eq!(preview.lifetime_updated_count, 0);
         assert!(import_bundle(
             transfer.here.path(),
