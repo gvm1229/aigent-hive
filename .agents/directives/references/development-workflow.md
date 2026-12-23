@@ -156,7 +156,7 @@ The split into two session roles is permanent.
 - Never poll CI. A worker or loop never ends a turn while CI or another long job still runs
   unless a wake-up is armed: one background command that blocks until the job ends, such as
   `gh pr checks <PR> --watch --interval 60; gh pr checks <PR>`, so its end wakes the session. On
-  wake it fixes failures in a new commit, reruns jobs cancelled with "job was not acquired
+  wake it fixes failures in a new commit, reruns macOS jobs cancelled with "job was not acquired
   by Runner", arms a new watch, and when done reports by ending its turn. Reason: a turn that ends
   with only "waiting" is never woken (maintainer, 2026-12-17).
 - Report to the user only at milestones, such as a merged task, a published test or a blocker.
