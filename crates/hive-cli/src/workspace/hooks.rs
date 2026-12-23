@@ -249,15 +249,21 @@ pub(crate) fn session_start(input: &Value, user_root: &Path, today: &str) -> Opt
     Some(output)
 }
 
-/// Add the stopped-usage-monitor line (#484, OV170-230). Inside a `.hive/` project the
-/// project-sync hook names it, so this hook stays quiet there to avoid saying it twice.
+/// Add the stopped-usage-monitor line (#484, OV170-230) and the hosts the last update skipped
+/// (OV170-260). Inside a `.hive/` project the project-sync hook names them, so this hook stays
+/// quiet there to avoid saying it twice.
 fn with_monitor_line(text: Option<String>, input: &Value, user_root: &Path) -> Option<String> {
     let line = cwd(input)
         .filter(|cwd| crate::project_upgrade::project_root(cwd).is_none())
         .and_then(|_| {
             let korean =
                 crate::human_output::language() == crate::user_setup::InterfaceLanguage::Ko;
-            crate::usage_monitor::stopped_monitor_line(user_root, korean)
+            let lines = [
+                crate::usage_monitor::stopped_monitor_line(user_root, korean),
+                crate::user_install::pending_host::notice(user_root, korean),
+            ];
+            let lines = lines.into_iter().flatten().collect::<Vec<_>>();
+            (!lines.is_empty()).then(|| lines.join("\n"))
         });
     joined(text, line)
 }
