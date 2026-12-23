@@ -258,6 +258,17 @@ pub(crate) fn inspect_saved_choice(user_root: &Path) -> Result<SavedMonitorChoic
     })
 }
 
+/// The choice a setup or update must keep. A monitor that an earlier setup turned off and could
+/// not bring back is still one the user has on (OV170-249), so the next update starts it again.
+pub(crate) fn inspect_setup_choice(user_root: &Path) -> Result<SavedMonitorChoice, AdapterError> {
+    let mut choice = inspect_saved_choice(user_root)?;
+    if choice.configured && !choice.enabled {
+        choice.enabled =
+            transition::left_off_by_failed_setup(&PinnedTarget::open_usage(user_root)?)?;
+    }
+    Ok(choice)
+}
+
 /// Upgrade contract U4 for the routes that write setup progress: damaged derived monitor
 /// records never block them. A choice that cannot be read is read again under the monitor
 /// control lock (a live writer keeps the original error). If it is still unreadable, the
@@ -272,7 +283,7 @@ pub(crate) fn inspect_saved_choice_or_reset(
     ),
     AdapterError,
 > {
-    let failure = match inspect_saved_choice(user_root) {
+    let failure = match inspect_setup_choice(user_root) {
         Ok(choice) => return Ok((choice, Vec::new())),
         Err(failure) => failure,
     };
@@ -280,7 +291,7 @@ pub(crate) fn inspect_saved_choice_or_reset(
     let Ok(_control) = lock(&root, "control.lock") else {
         return Err(failure);
     };
-    if let Ok(choice) = inspect_saved_choice(user_root) {
+    if let Ok(choice) = inspect_setup_choice(user_root) {
         return Ok((choice, Vec::new()));
     }
     let Ok(dir) = crate::user_install::open_user_root_for_setup(user_root) else {
@@ -318,7 +329,11 @@ pub(crate) fn setup_stop_recorded(
     Ok(journal.is_some_and(|journal| {
         journal["operation_id"] == operation_id
             && journal["before_digest"] == expected_digest
-            && journal["after_digest"] == current.as_str()
+            && (journal["after_digest"] == current.as_str()
+                || matches!(
+                    transition::setup_pause(&root),
+                    Ok(Some(transition::Pause::Moved))
+                ))
     }))
 }
 

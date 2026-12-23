@@ -34,8 +34,19 @@ fn upgrade_existing_with(
         Some(config) if config.enabled => app_safe()?,
         Some(_) => {}
     }
-    upgrade_with(root, call, ready).map(Some)
+    // OV170-249: an unfinished setup stopped this monitor and brings it back itself. Changing the
+    // stopped copy here made that setup refuse its own monitor and left it off.
+    if super::transition::paused_by_setup(root)? {
+        return Ok(None);
+    }
+    match upgrade_with(root, call, ready) {
+        Err(AdapterError::Safety(reason)) if reason == PAUSED_BY_SETUP => Ok(None),
+        outcome => outcome.map(Some),
+    }
 }
+
+/// The setup stopped the monitor between the first check and the control lock; nothing written.
+const PAUSED_BY_SETUP: &str = "another setup operation paused this monitor";
 
 /// A failed automatic replacement is not retried by ordinary commands for this long.
 const REFRESH_RETRY_SECONDS: u64 = 600;
@@ -368,7 +379,9 @@ where
         require_app_safe_control()?;
         return upgrade_with_choice(root, call, ready, None);
     }
-    if stopped["after_digest"] != digest {
+    if stopped["after_digest"] != digest
+        && super::transition::setup_pause(root)? != Some(super::transition::Pause::Moved)
+    {
         let prior: Value =
             load(root, JOURNAL)?.ok_or_else(|| error("monitor changed after setup"))?;
         let current: Configuration =
@@ -778,10 +791,12 @@ fn verify_upgrade_inputs(
             .ok_or_else(|| error("setup stop record missing"))?;
         if stopped["operation_id"] != id
             || stopped["phase"] != "complete"
-            || stopped["after_digest"] != sha256_digest(&super::serialize(old)?)
+            || super::transition::setup_pause(root)?.is_none()
         {
             return Err(error("monitor choice changed before setup resume"));
         }
+    } else if super::transition::paused_by_setup(root)? {
+        return Err(error(PAUSED_BY_SETUP));
     }
     Ok(())
 }
@@ -2190,4 +2205,214 @@ mod tests {
         );
     }
     // #407 결함 4 재현 끝
+
+    #[allow(clippy::unnecessary_wraps)] // The scheduler call signature.
+    fn native_ok(_: &Value, _: Duration) -> Result<Value, AdapterError> {
+        Ok(json!({"available":true,"app_count":1,"removed":true,"registered":true}))
+    }
+
+    /// The damage an earlier test release left: a refresh without an operation moved the
+    /// stopped copy to its own version while the setup still had to restart it.
+    fn move_stopped_copy(root: &PinnedTarget) {
+        let from: Configuration = load(root, CONFIG).unwrap().unwrap();
+        assert!(!from.enabled);
+        let mut to = configuration(root.requested_path()).unwrap();
+        to.enabled = false;
+        stage(root, &to).unwrap();
+        write(
+            root,
+            JOURNAL,
+            &json!({"schema_version":1,"from":from,"to":to,"setup_operation":null,
+                "phase":"complete","started_at":1,"completed_at":2,"error":null}),
+        )
+        .unwrap();
+        write(root, CONFIG, &to).unwrap();
+    }
+
+    fn enabled(root: &PinnedTarget) -> bool {
+        load::<Configuration>(root, CONFIG)
+            .unwrap()
+            .unwrap()
+            .enabled
+    }
+
+    /// OV170-249 MR-1: another command between the stop and the restart changes nothing.
+    #[test]
+    fn a_refresh_between_the_setup_stop_and_restart_leaves_the_stopped_copy_alone() {
+        let (_directory, root, _old) = paused_by_setup("setup-r1");
+        let config = root.read_required(Path::new(CONFIG), 65536).unwrap();
+        assert!(upgrade_existing_with(
+            &root,
+            |_, _| panic!("a paused monitor needs no scheduler"),
+            |_, _| panic!("a paused monitor needs no health check"),
+            || Ok(()),
+        )
+        .unwrap()
+        .is_none());
+        assert_eq!(
+            root.read_required(Path::new(CONFIG), 65536).unwrap(),
+            config
+        );
+        assert!(load::<Value>(&root, JOURNAL).unwrap().is_none());
+        // The check repeats under the control lock for a stop that lands after the first one.
+        let failure = upgrade_with(
+            &root,
+            |_, _| panic!("no scheduler"),
+            |_, _| panic!("no health check"),
+        )
+        .unwrap_err();
+        assert_eq!(failure.message(), PAUSED_BY_SETUP);
+        assert!(load::<Value>(&root, JOURNAL).unwrap().is_none());
+        if require_app_safe_control().is_err() {
+            return; // The new monitor needs the Windows desktop control.
+        }
+        resume_with(&root, "setup-r1", &native_ok, &|_, _| Ok(json!({}))).unwrap();
+        assert!(enabled(&root));
+    }
+
+    /// OV170-249 MR-2: the next update starts a monitor that is already out of step, whether it
+    /// resumes the same setup or begins a new one.
+    #[test]
+    fn the_next_update_starts_a_monitor_an_earlier_refresh_moved() {
+        if require_app_safe_control().is_err() {
+            return; // The new monitor needs the Windows desktop control.
+        }
+        let (directory, root, old) = paused_by_setup("setup-r2");
+        let before = sha256_digest(&super::super::serialize(&old).unwrap());
+        move_stopped_copy(&root);
+        assert!(super::super::setup_stop_recorded(directory.path(), "setup-r2", &before).unwrap());
+        // The same setup may stop again first; it recognizes its own moved copy.
+        drop(
+            super::super::transition::quiesce_operation(
+                &root,
+                native_ok,
+                Duration::ZERO,
+                Some(&before),
+                Some("setup-r2"),
+            )
+            .unwrap(),
+        );
+        resume_with(&root, "setup-r2", &native_ok, &|_, _| Ok(json!({}))).unwrap();
+        assert!(enabled(&root));
+
+        // As this happened on a real PC: the setup failed to bring the moved copy back.
+        let (directory, root, _old) = paused_by_setup("setup-r3");
+        move_stopped_copy(&root);
+        let outcome = restore_with(
+            &root,
+            "setup-r3",
+            true,
+            false,
+            &|_: &Value, _: Duration| -> Result<Value, AdapterError> { panic!("prior differs") },
+            &|_: &PinnedTarget, _: &Configuration| -> Result<Value, AdapterError> {
+                panic!("no readiness check")
+            },
+        )
+        .unwrap();
+        assert_eq!(outcome["restored"], false);
+        assert!(upgrade_existing_with(
+            &root,
+            |_, _| panic!("evidence stays for the update"),
+            |_, _| panic!("evidence stays for the update"),
+            || Ok(()),
+        )
+        .unwrap()
+        .is_none());
+        // Without the setup's own operation, a new update still reads the monitor as wanted.
+        assert!(
+            !super::super::inspect_saved_choice(directory.path())
+                .unwrap()
+                .enabled
+        );
+        let choice = super::super::inspect_setup_choice(directory.path()).unwrap();
+        assert!(choice.enabled);
+        drop(
+            super::super::transition::quiesce_operation(
+                &root,
+                native_ok,
+                Duration::ZERO,
+                Some(&choice.config_digest),
+                Some("setup-r4"),
+            )
+            .unwrap(),
+        );
+        resume_with(&root, "setup-r4", &native_ok, &|_, _| Ok(json!({}))).unwrap();
+        assert!(enabled(&root));
+        assert!(!super::super::transition::left_off_by_failed_setup(&root).unwrap());
+    }
+
+    /// OV170-249 MR-3: a monitor the user turned off stays off, before or after the damage.
+    #[test]
+    fn a_monitor_the_user_turned_off_stays_off_through_the_next_update() {
+        for moved in [false, true] {
+            let (directory, root, _old) = paused_by_setup("setup-r5");
+            if moved {
+                move_stopped_copy(&root);
+            }
+            super::super::transition::disable(&root, native_ok, Duration::ZERO).unwrap();
+            assert!(resume_with(
+                &root,
+                "setup-r5",
+                &|_: &Value, _: Duration| -> Result<Value, AdapterError> { panic!("user off") },
+                &|_: &PinnedTarget, _: &Configuration| -> Result<Value, AdapterError> {
+                    panic!("user off")
+                },
+            )
+            .is_err());
+            assert!(
+                !super::super::inspect_setup_choice(directory.path())
+                    .unwrap()
+                    .enabled
+            );
+            // The ordinary refresh still follows the program version, and keeps it off.
+            upgrade_existing_with(&root, native_ok, |_, _| panic!("stays off"), || Ok(()))
+                .unwrap()
+                .unwrap();
+            assert!(!enabled(&root));
+        }
+    }
+
+    /// OV170-249 MR-4: commands that refresh while the setup stops and restarts the monitor.
+    #[test]
+    fn concurrent_refreshes_never_leave_the_monitor_off() {
+        if require_app_safe_control().is_err() {
+            return; // The new monitor needs the Windows desktop control.
+        }
+        let (directory, root, _old) = paused_by_setup("setup-r6");
+        let path = directory.path().to_owned();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let workers: Vec<_> = (0..3)
+            .map(|_| {
+                let (path, stop) = (path.clone(), stop.clone());
+                thread::spawn(move || {
+                    let root = PinnedTarget::open_usage(&path).unwrap();
+                    while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        // A lock conflict or a torn read is an ordinary refused refresh.
+                        let _ = refresh_stale_with(
+                            &root,
+                            native_ok,
+                            |_, _| Ok(json!({})),
+                            || Ok(()),
+                            (1_000, "99.0.0"),
+                        );
+                    }
+                })
+            })
+            .collect();
+        thread::sleep(Duration::from_millis(200));
+        let mut outcome = Err(error("not started"));
+        for _ in 0..200 {
+            outcome = resume_with(&root, "setup-r6", &native_ok, &|_, _| Ok(json!({})));
+            if !matches!(outcome, Err(AdapterError::Conflict(_))) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        for worker in workers {
+            worker.join().unwrap();
+        }
+        outcome.unwrap();
+        assert!(enabled(&root));
+    }
 }

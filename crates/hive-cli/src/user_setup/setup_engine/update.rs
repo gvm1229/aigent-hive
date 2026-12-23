@@ -687,7 +687,7 @@ fn retire_stale_monitor_preview(
         |error: crate::run::AdapterError| SetupError::Conflict(error.message().into());
     if crate::usage_monitor::setup_stop_recorded(root, &progress.operation_id, &saved.config_digest)
         .map_err(monitor_error)?
-        || crate::usage_monitor::inspect_saved_choice(root).map_err(monitor_error)? == *saved
+        || crate::usage_monitor::inspect_setup_choice(root).map_err(monitor_error)? == *saved
     {
         return Ok(false);
     }
