@@ -13,7 +13,7 @@ sources:
   - "repo:crates/hive-cli/src/usage_control.rs#fn:inactive_target_result#sha256:d662c10fc2e4d492842086de63609bd7c2da5b3cbabae6b1e86d2c0b5ef3600a"
   - "repo:crates/hive-cli/src/usage_control.rs#fn:open_global_runtime#sha256:375b01e1c5b4dbc24e19d935a4a79679418e0dccdd276a55565fa49080b7c975"
   - "repo:crates/hive-cli/src/usage_control.rs#fn:read_effective_config#sha256:b3d935726500dc27f8d44ba25316eb7c9f13849a0f31ca4e69dafd81951fd920"
-  - "repo:docs/guides/installed-usage-guard.md#sha256:60cbc417679d6cdc4a943e4800ecd28b78b3c9818ce6eefb169daa3da15e0207"
+  - "repo:docs/guides/installed-usage-guard.md#sha256:fe4f469374b7cdc0285a28680044177ee5c2c617d78e3cd28893017f16ba3487"
 links: [automatic-dispatch-guard, source-development, usage-guard-thresholds]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active
