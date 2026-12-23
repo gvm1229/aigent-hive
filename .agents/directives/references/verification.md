@@ -8,6 +8,17 @@
 4. Release: clean-clone CI, all supported OS/architectures, hostile/security tests, install/update
    recovery, signing, provenance and publication qualification.
 
+## Conclusions
+
+- Before reporting a capability as impossible, unknown or unsupported, check host tools (deferred
+  ones via ToolSearch), CLI `--help`, hook and status-line fields and official docs. Record each
+  avenue (place, method, date, result); without the list the conclusion is invalid, and an
+  unchecked avenue makes it "unverified".
+- A failed step (lookup, check, script, workflow) ends as a failure, never as success: `pipefail`
+  for pipes, nonzero exit in scripts, "failed" in reports.
+- Every test and check prints `PASS` or `FAIL` and what it checked (Python: `-v`); fix a silent, faulty
+  or blocked one first, never bypass it.
+
 ## Test Artifact Lifecycle
 
 - For local/CI tests producing `tests/work/` or `target/`, use

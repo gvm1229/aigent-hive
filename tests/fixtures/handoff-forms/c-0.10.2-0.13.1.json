@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "group": "C",
+  "parents": ["0.10.2", "0.10.3", "0.11.0", "0.11.1", "0.12.0", "0.13.0", "0.13.1"],
+  "source": "git show v0.13.1:crates/hive-cli/src/update_activation.rs (refresh_user_projection, projection_refresh_action)",
+  "windows_parent": "0.13.1 is the only registered image; every other parent finishes without a console",
+  "forms": [
+    {
+      "entry": "user-install",
+      "arguments": ["install", "--scope", "user", "--hosts", "codex,claude", "--apply", "--user-root", "{user_root}", "--output", "json"],
+      "expected": {"action": "InstallHiveUser", "status": "success", "exit_code": 0}
+    },
+    {
+      "entry": "user-install",
+      "arguments": ["update", "--scope", "user", "--hosts", "codex,claude", "--apply", "--user-root", "{user_root}", "--output", "json"],
+      "expected": {"action": "UpdateHiveUser", "status": "success", "exit_code": 0}
+    },
+    {
+      "entry": "user-install",
+      "arguments": ["install", "--scope", "user", "--hosts", "codex,claude", "--validate", "--user-root", "{user_root}", "--output", "json"],
+      "expected": {"action": "ValidateHiveUser", "status": "success", "exit_code": 0}
+    },
+    {
+      "entry": "user-install",
+      "arguments": ["update", "--scope", "user", "--hosts", "codex,claude", "--validate", "--user-root", "{user_root}", "--output", "json"],
+      "expected": {"action": "ValidateHiveUser", "status": "success", "exit_code": 0}
+    }
+  ]
+}

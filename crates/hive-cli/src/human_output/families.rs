@@ -75,7 +75,38 @@ fn storage_details(data: &Value, ko: bool, out: &mut String) -> Option<()> {
             write!(out, "\n- {name}: {bytes} ({files} {noun})")
         };
     }
+    disk_details(&data["disk"], ko, out);
     Some(())
+}
+
+/// OV170-188: each drive's free space against the 10% floor for new automatic work.
+fn disk_details(disk: &Value, ko: bool, out: &mut String) {
+    for drive in disk["drives"].as_array().into_iter().flatten() {
+        let path = drive["path"].as_str().unwrap_or("?");
+        if drive["measured"] == false {
+            let _ = if ko {
+                write!(out, "\n디스크({path}): 여유 공간을 측정하지 못해 새 자동 작업을 보류합니다")
+            } else {
+                write!(out, "\nDisk ({path}): free space could not be measured, so new automatic work waits")
+            };
+            continue;
+        }
+        let free = size(drive["available_bytes"].as_u64().unwrap_or(0));
+        let all = size(drive["total_bytes"].as_u64().unwrap_or(0));
+        let floor = size(drive["floor_bytes"].as_u64().unwrap_or(0));
+        let percent = drive["free_percent"].as_u64().unwrap_or(0);
+        let state = match (drive["meets_floor"] == true, ko) {
+            (true, true) => "기준 이상",
+            (false, true) => "기준 미달, 새 자동 작업 중단",
+            (true, false) => "above the floor",
+            (false, false) => "below the floor, no new automatic work",
+        };
+        let _ = if ko {
+            write!(out, "\n디스크({path}): 여유 {free} / 전체 {all} ({percent}%), 기준 {floor}(10%), {state}")
+        } else {
+            write!(out, "\nDisk ({path}): {free} free of {all} ({percent}%), floor {floor} (10%), {state}")
+        };
+    }
 }
 
 fn monitor_details(data: &Value, language: InterfaceLanguage, out: &mut String) {
@@ -226,9 +257,9 @@ fn stop_details(data: &Value, ko: bool, out: &mut String) {
         for entry in stop["in_progress"].as_array().into_iter().flatten() {
             let support = entry["host_cancel"].as_str().unwrap_or("-");
             let support_text = match (support, ko) {
-                ("unsupported", true) => "공식 취소 미지원",
+                ("unsupported", true) => "Hive 취소 경로 없음",
                 ("unverified", true) => "공식 취소 미검증, 호스트 확인증 필요",
-                ("unsupported", false) => "official cancel unsupported",
+                ("unsupported", false) => "no Hive cancel path",
                 ("unverified", false) => "official cancel unverified; host receipt needed",
                 _ => support,
             };
@@ -304,7 +335,7 @@ fn message_line(message: &Value, ko: bool, out: &mut String) {
         message["id"].as_str().unwrap_or("-"),
         message["sequence"].as_u64().unwrap_or(0),
         if ko { state_ko } else { state },
-        sender["god"].as_str().or(sender["role"].as_str()).unwrap_or("-"),
+        sender["sub_function"].as_str().or(sender["role"].as_str()).unwrap_or("-"),
         message["recipient_role"].as_str().unwrap_or("-"),
     );
     if let (Some(provider), Some(model)) = (sender["provider"].as_str(), sender["model"].as_str()) {
@@ -336,9 +367,9 @@ fn message_line(message: &Value, ko: bool, out: &mut String) {
 fn roster_details(data: &Value, language: InterfaceLanguage, out: &mut String) {
     let ko = language == InterfaceLanguage::Ko;
     let roster = &data["roster"];
-    out.push_str(&choose(language, "\n신별 맡은 역할:", "\nRole for each god:"));
-    for (god, role) in roster["gods"].as_object().into_iter().flatten() {
-        let _ = write!(out, "\n- {god}: {}", role_name(role.as_str().unwrap_or(""), ko));
+    out.push_str(&choose(language, "\n하위 기능별 맡은 역할:", "\nRole for each sub-function:"));
+    for (sub_function, role) in roster["sub_functions"].as_object().into_iter().flatten() {
+        let _ = write!(out, "\n- {sub_function}: {}", role_name(role.as_str().unwrap_or(""), ko));
     }
     out.push_str(&choose(language, "\n앱별 기본 모델:", "\nDefault model per app:"));
     let effort_word = label_for(ko, "작업 수준", "effort");
@@ -432,6 +463,12 @@ fn storage_name(category: &str, ko: bool) -> &'static str {
 
 fn role_name(role: &str, ko: bool) -> String {
     let plain = match (role, ko) {
+        ("orchestrator", true) => "오케스트레이터",
+        ("orchestrator", false) => "orchestrator",
+        ("worker", true) => "워커",
+        ("worker", false) => "worker",
+        ("advisor", true) => "조언자",
+        ("advisor", false) => "advisor",
         ("hive-article-writer", true) => "글쓰기",
         ("hive-article-writer", false) => "writing",
         ("hive-complex-implementer", true) => "복잡한 구현",

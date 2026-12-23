@@ -16,7 +16,14 @@ from pathlib import Path
 
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker
-from tests.conformance.support.harness import write_operational_user_setup, assert_initial_file_provenance
+from tests.conformance.support.harness import (
+    assert_initial_file_provenance,
+    isolate_user_folder,
+    read_project_setting,
+    read_project_yaml,
+    write_operational_user_setup,
+    write_project_yaml,
+)
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
@@ -90,6 +97,7 @@ class Phase1SetupConformance(unittest.TestCase):
         self.work_root = Path(self.temporary_directory.name).resolve()
         self.setup_user_root = self.work_root / "user-root"
         write_operational_user_setup(self.setup_user_root)
+        self.isolated_home = isolate_user_folder(self, self.work_root)
 
     def tearDown(self) -> None:
         self.temporary_directory.cleanup()
@@ -371,7 +379,7 @@ class Phase1SetupConformance(unittest.TestCase):
         )
 
         self.assertEqual(process.returncode, 0)
-        approvals = read_yaml(target / ".hive/config/approved-hooks.yml")
+        approvals = read_project_yaml(target, ".hive/config/approved-hooks.yml")
         hooks = approvals["hooks"]
         self.assertEqual(
             {hook["capability"] for hook in hooks},
@@ -744,13 +752,14 @@ class Phase1SetupConformance(unittest.TestCase):
             answers=FIXTURE_ROOT / "answers-approved-skill.yml",
         )
         self.assertEqual(first_process.returncode, 0)
-        ledger_path = target / ".hive/config/approved-skills.yml"
-        ledger = read_yaml(ledger_path)
+        ledger_path = ".hive/config/approved-skills.yml"
+        ledger = read_project_yaml(target, ledger_path)
         skills = ledger["skills"]
         self.assertIsInstance(skills, list)
         skills[0]["source"] = "https://example.invalid/tampered"
-        write_answers(ledger_path, ledger)
-        tampered = ledger_path.read_bytes()
+        write_project_yaml(target, ledger_path, ledger)
+        tampered = read_project_setting(target, ledger_path)
+        settings_bytes = (target / ".hive/project.toml").read_bytes()
 
         process, result = self.invoke_setup(
             target,
@@ -760,7 +769,9 @@ class Phase1SetupConformance(unittest.TestCase):
 
         self.assertEqual(process.returncode, 5)
         self.assertEqual(result["status"], "verification-failed")
-        self.assertEqual(ledger_path.read_bytes(), tampered)
+        self.assertEqual(read_project_setting(target, ledger_path), tampered)
+        self.assertEqual((target / ".hive/project.toml").read_bytes(), settings_bytes)
+        self.assertFalse((target / ledger_path).exists())
 
     def test_conflicting_modes_return_schema_valid_input_error(self) -> None:
         target = self.work_root / "consumer"

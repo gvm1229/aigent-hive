@@ -29,6 +29,11 @@
 | `intent-routing` | 전체, Skill 계약 | 명시적 요청·기존 Skill 경로·사용자 검토 | `test_skill_routing.py`·질문 분리 시험 | 판단·고정 사례 부분 |
 | `cancel-resume` | 소비자, 실행 계약 | `orchestration`의 세대·중복·늦은 결과 검사, 호스트 확인 | 실행 상태·영수증 회귀 | Hive 상태 강제·실제 호스트 별도 |
 
+## 규칙 검사기의 읽는 범위
+
+- 기본: 프로젝트 규칙 파일과 Hive 지식
+- 호스트 자체 기억: 명시 옵션이 있을 때만 읽기 전용으로 확인, 기억 원문 인용 금지
+
 ## 결과와 권한
 
 - `hive policy evaluate`: 작업 ID·정책 지문·대상 지문에 결합한 규칙 결과 합산, 읽기 전용
@@ -64,13 +69,13 @@
 - 저장 범위: 등록된 규칙·정책 지문·실패 분류·근거 지문·검토 상태·실행 범위 지문. 대화·도구 출력·기밀 원문·임의 메모 저장 제외
 - `accepted`는 검토 판단이며 실제 적용 상태와 구분. 모든 결과의 `authorizes_mutation=false`, 원인 확정 없음. 지침·정책·지식 변경은 별도 승인 작업 필요
 - 근거 등록·지문 일치는 검사 결과의 내용이 사실이라는 보증과 구분. 호스트의 사람 검토와 실제 실행 증거 필요
-- Windows Codex에서 CLI 회귀 [6개 통과](../../tests/results/runs/20260919T060650-331c65f5dbc9.md), 공개 명령·스키마 [6개 통과](../../tests/results/runs/20260919T052144-7300e8843dfb.md). 실제 앱의 종료 알림·다른 운영체제는 미실행
+- Windows Codex에서 CLI 회귀 6개 통과(`20260919T060650-331c65f5dbc9`, Git 이력), 공개 명령·스키마 6개 통과(`20260919T052144-7300e8843dfb`, Git 이력). 실제 앱의 종료 알림·다른 운영체제는 미실행
 
 선택형 종료 안내: Codex·Claude의 `policy hooks preview|apply`에 `--review-run <id>` 추가.
 기존 실행의 호스트와 `STATUS.md` 세션 지문이 이벤트에 맞을 때만 `systemMessage` 반환.
 다른 세션·취소 상태·이미 검토된 후보는 알림 제외, 기록 변경·작업 재개 없음.
 Antigravity의 비재개 종료 안내는 미지원으로 거부하며 명시적 `policy-review list` 유지.
-출하 절차는 [run 참조](../../harness/skills/run/references/policy-review.md).
+출하 절차는 [`athena` 참조](../../harness/skills/athena/references/policy-review.md).
 
 관련 근거: [전체 적용 분석](../research/project-policy-enforcement-2026-09-18.md),
 [호스트 훅 계획](../archive/plans/host-policy-hooks-0.11.0.md),

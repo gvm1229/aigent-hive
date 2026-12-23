@@ -48,6 +48,9 @@
         ]
       }
     },
+    "available_providers": {
+      "$ref": "#/$defs/available_providers"
+    },
     "skills": {
       "$ref": "#/$defs/skill_selection"
     },
@@ -59,6 +62,18 @@
     },
     "ai_coauthor": {
       "$ref": "#/$defs/ai_coauthor"
+    },
+    "browser": {
+      "$ref": "#/$defs/browser"
+    },
+    "design": {
+      "$ref": "#/$defs/design"
+    },
+    "backup": {
+      "$ref": "#/$defs/backup"
+    },
+    "worker_limit": {
+      "$ref": "#/$defs/worker_limit"
     },
     "usage_guard": {
       "type": "object"
@@ -175,8 +190,8 @@
       "enum": [
         "quick-answer",
         "project-setup",
-        "code-polish",
-        "verified-workflow",
+        "ai-slop-cleaner",
+        "autonomous-workflow",
         "knowledge-capture",
         "knowledge-manage",
         "prompt-refine",
@@ -187,13 +202,14 @@
         "amend-directive",
         "humanize-kor",
         "user-setup",
-        "run",
         "project-transition",
         "product-update",
         "project-refresh",
-        "judge",
-        "team-execution",
-        "multi-goal",
+        "advisor",
+        "orchestrator",
+        "orchestrator-cloud",
+        "overclock",
+        "wrap-up",
         "custom-subagent-create",
         "athena",
         "artemis",
@@ -203,7 +219,9 @@
         "poseidon",
         "demeter",
         "aither",
-        "hades"
+        "hades",
+        "aphrodite",
+        "design-curate"
       ]
     },
     "skill_selection": {
@@ -260,6 +278,73 @@
       ],
       "default": "explicit"
     },
+    "browser": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "target": { "enum": ["default-browser", "in-app"], "default": "default-browser" },
+        "reuse_active_tab": { "type": "boolean", "default": true },
+        "detected_default": { "type": "string", "minLength": 1, "maxLength": 200 }
+      }
+    },
+    "available_providers": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 2,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "claude",
+          "codex",
+          "none"
+        ]
+      }
+    },
+    "backup": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "enum": [
+            "default",
+            "custom"
+          ],
+          "default": "default"
+        },
+        "location": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 1000
+        }
+      }
+    },
+    "worker_limit": {
+      "description": "Writing workers an orchestrator runs at once (OV170-187). Absent means 3; usage protection's allowed slots still apply.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "enum": [
+            "default",
+            "custom",
+            "unlimited"
+          ],
+          "default": "default"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 99
+        }
+      }
+    },
+    "design": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bundle": { "enum": ["recommended", "blank"], "default": "recommended" }
+      }
+    },
     "ai_coauthor": {
       "enum": [
         "forbid",
@@ -283,6 +368,21 @@
         "codexbar_fallback_enabled": {
           "type": "boolean",
           "default": false
+        },
+        "relayed_max_slots": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3,
+          "default": 3
+        },
+        "structural_exception_hours": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 24,
+          "default": 12
+        },
+        "auto": {
+          "$ref": "#/$defs/usage_guard_auto"
         },
         "quota_reset_guard_enabled": {
           "type": "boolean",
@@ -344,6 +444,27 @@
           },
           "default": {}
         },
+        "tools": {
+          "type": "object",
+          "propertyNames": {
+            "enum": [
+              "codex",
+              "claude",
+              "antigravity"
+            ]
+          },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["five_hour_remaining_percent", "weekly_remaining_percent"],
+            "properties": {
+              "five_hour_remaining_percent": { "type": "integer", "minimum": 0, "maximum": 99 },
+              "weekly_remaining_percent": { "type": "integer", "minimum": 0, "maximum": 99 },
+              "auto": { "$ref": "#/$defs/usage_guard_auto" }
+            }
+          },
+          "default": {}
+        },
         "discord": {
           "type": "object",
           "additionalProperties": false,
@@ -352,9 +473,42 @@
               "type": "boolean",
               "default": false
             },
-            "webhook_url_env": {
+            "layout": {
+              "enum": [
+                "single",
+                "split"
+              ],
+              "default": "single"
+            },
+            "default_channel_id": {
               "type": "string",
-              "pattern": "^[A-Z_][A-Z0-9_]{0,127}$"
+              "pattern": "^[0-9]{17,20}$"
+            },
+            "category_channels": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "usage-guard": {
+                  "type": "string",
+                  "pattern": "^[0-9]{17,20}$"
+                },
+                "loop": {
+                  "type": "string",
+                  "pattern": "^[0-9]{17,20}$"
+                },
+                "decision": {
+                  "type": "string",
+                  "pattern": "^[0-9]{17,20}$"
+                },
+                "mediation": {
+                  "type": "string",
+                  "pattern": "^[0-9]{17,20}$"
+                },
+                "orchestrator": {
+                  "type": "string",
+                  "pattern": "^[0-9]{17,20}$"
+                }
+              }
             },
             "request_privacy": {
               "enum": [
@@ -387,26 +541,43 @@
                 "host",
                 "resume"
               ]
+            },
+            "allowed_user_ids": {
+              "type": "array",
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[0-9]{17,20}$"
+              }
+            },
+            "no_reply_mode": {
+              "type": "string",
+              "enum": [
+                "auto",
+                "manual",
+                "independent"
+              ]
+            },
+            "decision_wait_seconds": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 86400
+            },
+            "dashboard": {
+              "type": "string",
+              "enum": [
+                "on",
+                "off"
+              ]
+            },
+            "dashboard_min_interval_seconds": {
+              "type": "integer",
+              "minimum": 10,
+              "maximum": 3600
             }
           },
           "allOf": [
-            {
-              "if": {
-                "properties": {
-                  "enabled": {
-                    "const": true
-                  }
-                },
-                "required": [
-                  "enabled"
-                ]
-              },
-              "then": {
-                "required": [
-                  "webhook_url_env"
-                ]
-              }
-            },
             {
               "if": {
                 "properties": {
@@ -419,11 +590,57 @@
                 ]
               },
               "then": {
-                "not": {
-                  "required": [
-                    "webhook_url_env"
-                  ]
-                }
+                "allOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "default_channel_id"
+                      ]
+                    }
+                  },
+                  {
+                    "properties": {
+                      "category_channels": {
+                        "maxProperties": 0
+                      }
+                    }
+                  },
+                  {
+                    "not": {
+                      "required": [
+                        "allowed_user_ids"
+                      ]
+                    }
+                  },
+                  {
+                    "not": {
+                      "required": [
+                        "no_reply_mode"
+                      ]
+                    }
+                  },
+                  {
+                    "not": {
+                      "required": [
+                        "decision_wait_seconds"
+                      ]
+                    }
+                  },
+                  {
+                    "not": {
+                      "required": [
+                        "dashboard"
+                      ]
+                    }
+                  },
+                  {
+                    "not": {
+                      "required": [
+                        "dashboard_min_interval_seconds"
+                      ]
+                    }
+                  }
+                ]
               }
             }
           ]
@@ -453,6 +670,18 @@
       "required": [
         "stop_remaining_percent"
       ]
+    },
+    "usage_guard_auto": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pace_margin": { "type": "number", "minimum": 0, "maximum": 0.5 },
+        "large_task_floor": { "type": "number", "minimum": 0.05, "maximum": 0.95 },
+        "reset_soon_minutes": { "type": "integer", "minimum": 1, "maximum": 120 },
+        "weekly_floor_percent": { "type": "integer", "minimum": 0, "maximum": 99 },
+        "unknown_pace_slots": { "type": "integer", "minimum": 0, "maximum": 3 },
+        "max_slots": { "type": "integer", "minimum": 1, "maximum": 3 }
+      }
     },
     "preference_decision": {
       "type": "object",
@@ -601,6 +830,21 @@
           "type": "boolean",
           "default": false
         },
+        "relayed_max_slots": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3,
+          "default": 3
+        },
+        "structural_exception_hours": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 24,
+          "default": 12
+        },
+        "auto": {
+          "$ref": "#/$defs/usage_guard_auto"
+        },
         "project_overrides": {
           "type": "object",
           "propertyNames": {
@@ -657,6 +901,27 @@
           },
           "default": {}
         },
+        "tools": {
+          "type": "object",
+          "propertyNames": {
+            "enum": [
+              "codex",
+              "claude",
+              "antigravity"
+            ]
+          },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["five_hour_remaining_percent", "weekly_remaining_percent"],
+            "properties": {
+              "five_hour_remaining_percent": { "type": "integer", "minimum": 0, "maximum": 99 },
+              "weekly_remaining_percent": { "type": "integer", "minimum": 0, "maximum": 99 },
+              "auto": { "$ref": "#/$defs/usage_guard_auto" }
+            }
+          },
+          "default": {}
+        },
         "discord": {
           "type": "object",
           "additionalProperties": false,
@@ -665,9 +930,42 @@
               "type": "boolean",
               "default": false
             },
-            "webhook_url_env": {
+            "layout": {
+              "enum": [
+                "single",
+                "split"
+              ],
+              "default": "single"
+            },
+            "default_channel_id": {
               "type": "string",
-              "pattern": "^[A-Z_][A-Z0-9_]{0,127}$"
+              "pattern": "^[0-9]{17,20}$"
+            },
+            "category_channels": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "usage-guard": {
+                  "type": "string",
+                  "pattern": "^[0-9]{17,20}$"
+                },
+                "loop": {
+                  "type": "string",
+                  "pattern": "^[0-9]{17,20}$"
+                },
+                "decision": {
+                  "type": "string",
+                  "pattern": "^[0-9]{17,20}$"
+                },
+                "mediation": {
+                  "type": "string",
+                  "pattern": "^[0-9]{17,20}$"
+                },
+                "orchestrator": {
+                  "type": "string",
+                  "pattern": "^[0-9]{17,20}$"
+                }
+              }
             },
             "request_privacy": {
               "enum": [
@@ -700,26 +998,43 @@
                 "host",
                 "resume"
               ]
+            },
+            "allowed_user_ids": {
+              "type": "array",
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[0-9]{17,20}$"
+              }
+            },
+            "no_reply_mode": {
+              "type": "string",
+              "enum": [
+                "auto",
+                "manual",
+                "independent"
+              ]
+            },
+            "decision_wait_seconds": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 86400
+            },
+            "dashboard": {
+              "type": "string",
+              "enum": [
+                "on",
+                "off"
+              ]
+            },
+            "dashboard_min_interval_seconds": {
+              "type": "integer",
+              "minimum": 10,
+              "maximum": 3600
             }
           },
           "allOf": [
-            {
-              "if": {
-                "properties": {
-                  "enabled": {
-                    "const": true
-                  }
-                },
-                "required": [
-                  "enabled"
-                ]
-              },
-              "then": {
-                "required": [
-                  "webhook_url_env"
-                ]
-              }
-            },
             {
               "if": {
                 "properties": {
@@ -732,11 +1047,57 @@
                 ]
               },
               "then": {
-                "not": {
-                  "required": [
-                    "webhook_url_env"
-                  ]
-                }
+                "allOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "default_channel_id"
+                      ]
+                    }
+                  },
+                  {
+                    "properties": {
+                      "category_channels": {
+                        "maxProperties": 0
+                      }
+                    }
+                  },
+                  {
+                    "not": {
+                      "required": [
+                        "allowed_user_ids"
+                      ]
+                    }
+                  },
+                  {
+                    "not": {
+                      "required": [
+                        "no_reply_mode"
+                      ]
+                    }
+                  },
+                  {
+                    "not": {
+                      "required": [
+                        "decision_wait_seconds"
+                      ]
+                    }
+                  },
+                  {
+                    "not": {
+                      "required": [
+                        "dashboard"
+                      ]
+                    }
+                  },
+                  {
+                    "not": {
+                      "required": [
+                        "dashboard_min_interval_seconds"
+                      ]
+                    }
+                  }
+                ]
               }
             }
           ]
@@ -755,12 +1116,15 @@
               "type": "boolean"
             },
             "reset_enabled": {
+              "description": "An older choice: read and kept, without effect.",
               "type": "boolean"
             },
             "zero_quota_enabled": {
+              "description": "An older choice: read and kept, without effect.",
               "type": "boolean"
             },
             "observation_failure": {
+              "description": "An older choice: read and kept, without effect.",
               "enum": [
                 "warn",
                 "block"
@@ -782,15 +1146,19 @@
               "type": "boolean"
             },
             "threshold_enabled": {
+              "description": "An older choice: read and kept, without effect.",
               "type": "boolean"
             },
             "reset_enabled": {
+              "description": "An older choice: read and kept, without effect.",
               "type": "boolean"
             },
             "zero_quota_enabled": {
+              "description": "An older choice: read and kept, without effect.",
               "type": "boolean"
             },
             "observation_failure": {
+              "description": "An older choice: read and kept, without effect.",
               "enum": [
                 "warn",
                 "stop"
@@ -806,6 +1174,7 @@
           ]
         },
         "popup_enabled": {
+          "description": "An older choice: read and kept, without effect.",
           "type": "boolean",
           "default": false
         }

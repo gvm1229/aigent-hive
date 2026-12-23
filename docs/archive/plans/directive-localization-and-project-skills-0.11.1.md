@@ -13,7 +13,7 @@
 ## 수용 기준
 
 - [x] [DPS-001] 독립 지침 이식 절차와 Orireki 프런트엔드 사례 정리
-  - state: complete; evidence: repo:docs/research/directive-localization-and-project-skills-0.11.1.md#sha256:b605675e8999351d419a26920701fe89e3148886f0329d726d6b7e31a07956ad
+  - state: complete; evidence: repo:docs/research/directive-localization-and-project-skills-0.11.1.md#sha256:6e283d528efa7a705f41b3ee3c51baa5687145f7b103e1f27d0cbeb81aa71fdb
 - [x] [DPS-002] 기본 23개·빈 선택·의존성·Wiki 조건의 일관된 선택
   - state: complete; evidence: repo:tests/results/runs/20261002T021301-49cf6fa9b6ae.md#sha256:00849e999d35dc801b9c61d042a26928bd69baff613967eb62d7c4118c23b8a8
 - [x] [DPS-003] 선택 스킬의 자연어 활용과 제공 위치별 정책 일치

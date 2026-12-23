@@ -34,7 +34,7 @@ Preserve the user's meaning while producing a concise, copy-ready prompt.
 2. Extract the primary goal, intended audience or agent, required inputs, scope, constraints, prohibited actions, acceptance criteria, output shape, and stop conditions.
 3. Identify only ambiguities that would materially change the result.
 4. Ask at most one required ambiguity question at a time.
-5. Leave unquick-answered nonessential details as explicit assumptions or placeholders. Do not invent facts.
+5. Leave unanswered nonessential details as explicit assumptions or placeholders. Do not invent facts.
 6. Produce a provider-neutral prompt unless the user explicitly names a target host.
 7. If a target host is explicit, add only the minimal host-specific syntax needed for that target.
 8. Compare the refined prompt with the original before returning it. Preserve every must, must-not, scope boundary, target output, named tool or provider choice, and user authority boundary.
@@ -50,7 +50,7 @@ Return these sections:
 1. `Intent summary`
 2. `Assumptions and unresolved items`
 3. `Refined prompt`
-4. `Approval state`: `awaiting-approval` with the exact refined-prompt digest, or `authorized` only for explicit same-request `--run`
+4. `Approval state`: `awaiting-approval` with the exact refined-prompt digest, or `authorized` only when the same request explicitly asked for `refine-and-run`
 
 Structure the refined prompt only as far as useful:
 

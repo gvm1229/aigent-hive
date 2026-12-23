@@ -16,6 +16,10 @@ do not leave a copied-from preface or depend on the original project for normal 
 3. Change the canonical directive source and its generated Hive projection together when the repository defines both.
 4. Verify the resulting directive is readable and that no foreign bytes were replaced.
 
+Before writing or changing a rule, follow [rule writing](references/rule-writing.md): a
+loosening exception stays in the rule's own item, one owner file per rule, and the
+precedence line decides which rule wins.
+
 ## Immutable boundaries
 
 Never change compiled path ownership, signature verification, credential handling, provider API prohibition, or foreign-byte preservation through a directive amendment. Never edit a signed release cache directly. Ask before an optional third-party Skill or external integration is activated.

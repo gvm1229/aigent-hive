@@ -19,21 +19,30 @@ non-installation. Source-workspace and already activated user-level contracts re
    acknowledgement, an exact context-free command, or a turn that already completed retrieval.
 2. If the target contains `hive-source.json`, use `hive source-wiki` for the explicit
    source lookup; never use consumer knowledge paths in the source workspace.
-3. Otherwise resolve the bound `<user-root>`, keep the exact verified
+3. Otherwise resolve the bound `<home>`, keep the exact verified
    `<current-project-root>`, and run one automatic lookup. Add `--expansions` with up to eight
    comma-separated Korean, English and inflected forms of the query's key words, quoted as one
    argument, for example `"디자인,design,styles"` for a short Korean query:
 
    ```text
-   hive knowledge retrieve --user-root <user-root> --target <current-project-root> --scope auto --query <query> --expansions "<term,term>" --top-k 5 --byte-budget 16384 --output json
+   hive knowledge retrieve --user-root <home> --target <current-project-root> --scope auto --query <query> --expansions "<term,term>" --top-k 5 --byte-budget 16384 --output json
    ```
 
    A claim hit with a `subject` arrives with up to 16 more facts of that subject, newest
    first; `top-k` counts these subject groups. `subject_truncated=true` on the group's first
    hit means more facts exist: run one follow-up with the subject's words when they matter.
+   A hit may carry a `deprecated_note` (`previously (now wrong): ...` or `deprecated: ...`):
+   that is a retired, wrong record kept only so you recognize it. Never follow it; use the
+   current facts of the subject. `--include-deprecated yes` lists every retired record.
    If the hits do not cover what the task needs, run at most two follow-up lookups with
    different key words or expansions, never the same query again. Stop when hits repeat or a
    lookup returns nothing new.
+   When the user asks about another project by name ("the shop project's design"), add
+   `--project <name>` (repeatable, at most five) to search that catalog project's knowledge
+   too, its project-only facts included because the user named it. `hive project list` shows
+   the names. An unknown or ambiguous name, or a user root without the project catalog (the
+   Markdown global Wiki off, or the Notion backend), returns `blocked` with the reason, never
+   an empty answer: ask which listed project is meant, or follow the result's next action.
 
    Hive derives current-project authority from the verified target-to-registry mapping. Never
    supply or accept a caller-asserted current collection identifier. Use `project:<id>` or
@@ -60,7 +69,7 @@ non-installation. Source-workspace and already activated user-level contracts re
    `next_action`. Only `verified-current` confirms source bytes at this read. Separate fact
    from inference. No hits: continue the ordinary route without inventing memory.
 7. If current external evidence is required or freshness is insufficient, finish retrieval and
-   hand off sequentially to `$aigent-hive:research-best-practices` or the active host's read-only research
+   hand off sequentially to the `research-best-practices` Skill or the active host's read-only research
    surface. Keep at most one Skill body active at a time.
 
 ## Safety

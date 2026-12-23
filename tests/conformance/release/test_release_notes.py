@@ -58,13 +58,15 @@ class ReleaseNoteContract(unittest.TestCase):
     def test_version_validator_rejects_each_stale_host_and_provider_before_packaging(self) -> None:
         script = (ROOT / "scripts/check-release-version.sh").read_text(encoding="utf-8")
         program = script.split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
-        for stale in ("codex", "claude", "Copier"):
+        for stale in ("codex", "claude", "antigravity", "Copier"):
             with self.subTest(stale=stale), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 for host in ("codex", "claude"):
                     path = root / f"harness/plugins/aigent-hive/.{host}-plugin/plugin.json"
                     path.parent.mkdir(parents=True)
                     path.write_text(json.dumps({"version": "0.1.0" if host == stale else "0.1.1"}), encoding="utf-8")
+                antigravity = root / "harness/plugins/aigent-hive/plugin.json"
+                antigravity.write_text(json.dumps({"version": "0.1.0" if stale == "antigravity" else "0.1.1"}), encoding="utf-8")
                 provider = root / "harness/template/.hive/config/skill-providers.json.jinja"
                 provider.parent.mkdir(parents=True)
                 provider.write_text(json.dumps({"product_version": "0.1.0" if stale == "Copier" else "0.1.1"}), encoding="utf-8")

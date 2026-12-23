@@ -26,6 +26,26 @@ ScanProjectUpgrade
 ko: 프로젝트 갱신 대상 확인 완료.
 en: Success. Project update targets inspected.
 
+SyncProjectHarness
+ko: 프로젝트 Hive 맞춤 확인 완료.
+en: Success. Project Hive alignment checked.
+
+RebuildProjectRegistry
+ko: 프로젝트 등록 목록 재구성 처리 완료.
+en: Success. Project registry rebuild processed.
+
+RegisterProject
+ko: 프로젝트 목록 등록 처리 완료.
+en: Success. Project catalog registration processed.
+
+ListProjects
+ko: 프로젝트 목록 확인 완료.
+en: Success. Project catalog listed.
+
+ShowMigrationGuide
+ko: 이전 안내 표시 완료.
+en: Success. Migration guide shown.
+
 ValidateProjectUpgrade
 ko: 프로젝트 갱신 확인 완료.
 en: Success. Project update checked.
@@ -358,9 +378,29 @@ InspectDiscordInbound
 ko: Discord 요청 수신 설정 확인 완료.
 en: Success. Discord inbound settings inspected.
 
-TestDiscordWebhook
+TestDiscordNotification
 ko: Discord 알림 시험 처리 완료.
 en: Success. Discord notification test processed.
+
+CheckDiscordBot
+ko: Discord 봇 토큰 형식 확인 완료.
+en: Success. Discord bot token format checked.
+
+RegisterDiscordUser
+ko: 결정 질문 답변자 등록 완료.
+en: Success. Decision answerer registered.
+
+AutoHandoff
+ko: 자동 인계 요청 처리 완료.
+en: Success. Automatic handoff processed.
+
+SaveAutoHandoff
+ko: 인계 기록 저장 확인 완료.
+en: Success. Handoff record checked.
+
+ShowAutoHandoff
+ko: 저장된 인계 기록 확인 완료.
+en: Success. Saved handoff read.
 
 DeveloperReport
 ko: 문제 보고 자료 처리 완료.

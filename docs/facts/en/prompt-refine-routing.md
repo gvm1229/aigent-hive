@@ -9,8 +9,9 @@ summary: "Explicit prompt authoring requires execution approval; ambiguous work 
 tags: [prompt, routing, skill]
 aliases: ["Prompt approval gate"]
 sources:
-  - "repo:crates/hive-projection/src/lib.rs#sha256:b8167cf34fc47fdba704bc6b56a237ccb3a92161a3111b5690a2036826b93b9c"
-  - "repo:harness/skills/prompt-refine/SKILL.md#sha256:bbd9a76fed57e1276aa94266709d79f656eafebc98e58723c5f8286b979399ed"
+  - "repo:crates/hive-cli/src/user_directives.rs#sha256:f6c718e119b5589f14bf469db0d6ece92e0a58aa6a3395f2659ecff7ff9f0b7d"
+  - "repo:crates/hive-projection/src/lib.rs#sha256:eaed2b8cf3035bcd229e5c69fee2bd64bdc421be1133a209c341200a3f47e513"
+  - "repo:harness/skills/prompt-refine/SKILL.md#sha256:afadf3bbd2f51b79e49ac028fc0d72c88ee9187df31c263ffec120bdc6f5d475"
 links: [orchestration-ownership, skill-routing]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
 status: active
@@ -23,7 +24,7 @@ Explicit prompt authoring uses `refine-only`. Delivering the prompt completes th
 but project inspection, writes, memory capture, and task execution remain outside refinement.
 Explicit same-request run intent or later exact approval authorizes execution.
 
-Ambiguous ordinary work keeps `RunWork` and the host-native route with an optional refinement
-suggestion, not automatic Skill activation. Continue authorized investigation and ask only for
-material user choices or new authority. The 0.10.2 instruction review replaces the earlier
-automatic ambiguity-to-refinement policy; no prompt-classifier hook is introduced.
+Ambiguous ordinary work keeps `RunWork` and the host-native route, not automatic Skill
+activation. The user guidance intake check (OV170-076 S20) asks only about a doubtful or
+unclear meaning and replaces the earlier optional refinement suggestion; once the meaning is
+clear, only actions marked as needing approval are asked. No prompt-classifier hook is introduced.

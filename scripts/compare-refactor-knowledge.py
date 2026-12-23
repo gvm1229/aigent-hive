@@ -24,6 +24,14 @@ def snapshot(root):
             for p in sorted(root.rglob("*")) if p.is_file()}
 
 
+def scope_arguments(binary):
+    """`--scope global` for a binary that requires a scope on every remember (cross-project PR-B);
+    the older binary under comparison gets none, since it does not know the option."""
+    help_text = subprocess.run([str(binary), "knowledge", "--help"], capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", check=False)
+    return ["--scope", "global"] if "--scope global|project|both" in help_text.stdout + help_text.stderr else []
+
+
 def invoke(binary, arguments, expected=0):
     started = time.perf_counter()
     result = subprocess.run([str(binary), *map(str, arguments), "--output", "json"],
@@ -79,7 +87,7 @@ def run(binary, work, gold):
         }
         path = work / f"{key}.json"
         path.write_text(json.dumps(request, ensure_ascii=False), encoding="utf-8")
-        args = ["knowledge", "remember", "--user-root", user, "--request", path]
+        args = ["knowledge", "remember", "--user-root", user, *scope_arguments(binary), "--request", path]
         inserted, _ = invoke(binary, args)
         ids[key] = inserted["data"]["plan"]["new_claim"]["claim_id"]
         before = snapshot(user)
@@ -110,7 +118,7 @@ def run(binary, work, gold):
                          "variance_ms2": statistics.pvariance(samples), "samples_ms": samples})
     if snapshot(user) != before_queries or list(target.iterdir()):
         raise ValueError("read-only retrieval changed the user or unregistered target")
-    denied, _ = invoke(binary, ["knowledge", "remember", "--user-root", user,
+    denied, _ = invoke(binary, ["knowledge", "remember", "--user-root", user, *scope_arguments(binary),
         "--user-statement", "token sk-abcdefghijklmnopqrstuvwxyz0123456789",
         "--claim-key", "fixture.secret", "--kind", "preference"], expected=2)
     if snapshot(user) != before_queries:

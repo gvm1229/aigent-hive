@@ -46,7 +46,7 @@ pub(crate) fn machine_protocol(arguments: &[String]) -> bool {
     matches!(
         (first, second),
         (Some("hook"), _)
-            | (Some("policy"), Some("hook"))
+            | (Some("policy" | "workspace"), Some("hook"))
             | (Some("usage"), Some("capture" | "statusline"))
             | (Some("discord"), Some("inbound"))
     )
@@ -76,7 +76,15 @@ pub(crate) fn emit_if_human(result: &impl Serialize) -> bool {
                 "Could not display the result. Run the command with --output json to inspect the cause."));
             return true;
         };
+        let mut value = value;
+        crate::notice::decorate(&mut value, &options.family);
         println!("{}", render(&value, options.language, &options.family));
+        // What Hades removed on its own before this command (self-cleanup).
+        if let Some(text) = crate::cleanup::take_automatic().and_then(|outcome| {
+            crate::cleanup::notice_text(&outcome, options.language == InterfaceLanguage::Ko)
+        }) {
+            println!("\n{text}");
+        }
         true
     })
 }
@@ -95,6 +103,7 @@ include!("human_output/actions.rs");
 include!("human_output/codes.rs");
 include!("human_output/families.rs");
 
+#[allow(clippy::too_many_lines)]
 pub(crate) fn render(value: &Value, language: InterfaceLanguage, family: &str) -> String {
     let action = value["action"].as_str().unwrap_or(family);
     let (ko, en) = topic(action, family);
@@ -118,8 +127,26 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage, family: &str) -
     if data["declined"] == true && matches!(action, "SetupHarness" | "SetupHiveUser") {
         return declined(value, language);
     }
+    let korean = language == InterfaceLanguage::Ko;
+    if action.starts_with("Overclock") {
+        if let Some(text) = crate::session::overclock_human(value, korean) {
+            return text;
+        }
+    }
     if failed {
-        return failure(value, language, &ko, family);
+        let failure = failure(value, language, &ko, family);
+        // A claim refused right after overclock ended names the limit it returned to (OV170-197).
+        let failure = match crate::session::overclock_slot_notice(value, korean) {
+            Some(line) => format!("{failure}\n{line}"),
+            None => failure,
+        };
+        // A blocked remember that still lists its facts (no project store) keeps its notice,
+        // as the JSON output does; other failures carry no `items` and render no notice.
+        let failure = match crate::notice::render(value, language) {
+            Some(notice) => format!("{notice}\n\n{failure}"),
+            None => failure,
+        };
+        return with_roster_notices(failure, value, language, family);
     }
     if action == "SetUsageThreshold" {
         if let Some(text) = threshold_message(data, language) {
@@ -128,7 +155,10 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage, family: &str) -
     }
     let coded = code_sentence(value["code"].as_str().unwrap_or(""));
     let message = readable(message);
-    let mut output = if language == InterfaceLanguage::Ko {
+    let notice = crate::notice::render(value, language);
+    let mut output = if let Some(notice) = &notice {
+        notice.clone()
+    } else if language == InterfaceLanguage::Ko {
         if let Some((ko, _)) = coded {
             ko.to_owned()
         } else if has_hangul(&message) {
@@ -148,7 +178,30 @@ pub(crate) fn render(value: &Value, language: InterfaceLanguage, family: &str) -
     } else {
         format!("Success. {}", sentence(&message))
     };
-    if !value["changed_paths"].as_array().is_none_or(Vec::is_empty) {
+    // A notice that reports nothing names no cause: keep the result's own sentence (why nothing
+    // changed, what to do, guide pointers) unless the notice already says it.
+    if notice
+        .as_ref()
+        .is_some_and(|notice| !message.is_empty() && !notice.contains(message.as_str()))
+        && crate::notice::reports_nothing(value)
+    {
+        let line = match (language, coded) {
+            (InterfaceLanguage::Ko, Some((ko, _))) => ko.to_owned(),
+            (InterfaceLanguage::Ko, None) if has_hangul(&message) => message.clone(),
+            (InterfaceLanguage::Ko, None) => format!("안내(영문 원문): {}", sentence(&message)),
+            (_, Some((_, en))) if !en.is_empty() => en.to_owned(),
+            _ => sentence(&message),
+        };
+        write!(output, "\n{line}").expect("formatting a String");
+    }
+    // What to do now with the usage that is left (OV170-257).
+    if let Some(advice) = data["auto_notice"].as_str().filter(|_| family == "usage") {
+        if !output.contains(advice) {
+            write!(output, "\n{advice}").expect("formatting a String");
+        }
+    }
+    output = with_roster_notices(output, value, language, family);
+    if notice.is_none() && !value["changed_paths"].as_array().is_none_or(Vec::is_empty) {
         output.push_str(&if planned_only(value, data) {
             choose(language, "\n변경 예정 파일:", "\nPlanned file changes:")
         } else {
@@ -220,14 +273,18 @@ fn threshold_message(data: &Value, language: InterfaceLanguage) -> Option<String
         return Some(choose(
             language,
             &if direction == "used" {
-                format!("{host}: {unit}이 {value}% 이상이면 작업을 중단하도록 설정했습니다.")
+                format!(
+                    "{host}: {unit}이 {value}% 이상이면 알리고 자동 작업을 새로 시작하지 않습니다."
+                )
             } else {
-                format!("{host}: {unit}이 {value}% 이하이면 작업을 중단하도록 설정했습니다.")
+                format!(
+                    "{host}: {unit}이 {value}% 이하이면 알리고 자동 작업을 새로 시작하지 않습니다."
+                )
             },
             &if direction == "used" {
-                format!("Set {host} to stop work at {value}% {english_unit} or more.")
+                format!("Set the {host} threshold to {value}% {english_unit} or more.")
             } else {
-                format!("Set {host} to stop work at {value}% {english_unit} or less.")
+                format!("Set the {host} threshold to {value}% {english_unit} or less.")
             },
         ));
     }
@@ -251,10 +308,8 @@ fn threshold_message(data: &Value, language: InterfaceLanguage) -> Option<String
     let claude_stop = 100_u64.saturating_sub(after);
     text.push_str(&choose(
         language,
-        &format!("\nClaude 화면 기준: {claude_stop}% 사용에서 작업 중단"),
-        &format!(
-            "\nThat is {after}% remaining; on Claude's screen, work stops at {claude_stop}% used."
-        ),
+        &format!("\nClaude 화면 기준: {claude_stop}% 사용"),
+        &format!("\nThat is {after}% remaining; on Claude's screen, that is {claude_stop}% used."),
     ));
     if let Some(scope) = data["scope"]
         .as_str()
@@ -301,7 +356,7 @@ mod usage_direction_tests {
         .unwrap();
         assert_eq!(
             message,
-            "claude: 사용한 양이 96% 이상이면 작업을 중단하도록 설정했습니다."
+            "claude: 사용한 양이 96% 이상이면 알리고 자동 작업을 새로 시작하지 않습니다."
         );
         let codex = threshold_message(
             &json!({"host":"codex","native_direction":"remaining","native_threshold":4,
@@ -309,16 +364,13 @@ mod usage_direction_tests {
             InterfaceLanguage::En,
         )
         .unwrap();
-        assert_eq!(codex, "Set codex to stop work at 4% remaining or less.");
+        assert_eq!(codex, "Set the codex threshold to 4% remaining or less.");
     }
 
     #[test]
-    fn usage_stops_never_advise_fixing_the_input() {
+    fn held_back_work_never_advises_fixing_the_input() {
         for code in [
             "hive.usage-limited",
-            "hive.usage-quota-exhausted",
-            "hive.usage-reset",
-            "hive.usage-session-halted",
             "hive.usage-unknown",
             "hive.usage-observation-unavailable",
         ] {
@@ -343,7 +395,7 @@ mod usage_direction_tests {
             message.contains("남은 사용량 기준을 10%에서 4%"),
             "{message}"
         );
-        assert!(message.contains("96% 사용에서 작업 중단"), "{message}");
+        assert!(message.contains("Claude 화면 기준: 96% 사용"), "{message}");
     }
 }
 
@@ -364,24 +416,16 @@ fn sentence(message: &str) -> String {
     text
 }
 
-/// A usage stop is not an input error, so it never advises fixing the input (OV160-024).
+/// Held-back automatic work is not an input error, so it never advises fixing the input (OV160-024).
 fn usage_next_step(code: &str, language: InterfaceLanguage) -> Option<String> {
     let (ko, en) = match code {
-        "hive.usage-limited" | "hive.usage-quota-exhausted" => (
-            "사용량이 초기화되거나 기준 안으로 돌아온 뒤 새 요청을 보내세요.",
-            "Send a new request after usage resets or returns within the threshold.",
-        ),
-        "hive.usage-reset" => (
-            "사용량 초기화를 감지해 멈췄습니다. 계속하려면 새 요청을 보내세요.",
-            "Work stopped after a detected usage reset. Send a new request to continue.",
-        ),
-        "hive.usage-session-halted" => (
-            "새 요청에서 사용량 사전 확인을 다시 실행하세요. 같은 조회를 반복해도 중단은 풀리지 않습니다.",
-            "Run the usage preflight again in a new request. Repeating this check does not clear the stop.",
+        "hive.usage-limited" => (
+            "사용량이 초기화되거나 기준 안으로 돌아온 뒤 자동 작업을 다시 시작하세요.",
+            "Start automatic work again after usage resets or returns within the threshold.",
         ),
         "hive.usage-unknown" | "hive.usage-observation-unavailable" => (
-            "사용량 측정을 먼저 복구하세요. 측정 없이 같은 요청을 반복하면 다시 멈춥니다.",
-            "Restore the usage measurement first. Repeating the request without one stops again.",
+            "자동 작업을 시작하려면 사용량 측정을 먼저 복구하세요.",
+            "Restore the usage measurement first to start automatic work.",
         ),
         _ => return None,
     };
@@ -481,6 +525,85 @@ fn failure(value: &Value, language: InterfaceLanguage, ko: &str, family: &str) -
     ));
     output.push_str(&terminal_resume(value, language));
     output
+}
+
+/// Show roster load notices (OV170-038) right after the first line, success or failure.
+///
+/// Dispatch results carry them as `data.roster_notices`; `hive roster` keeps its `notices`.
+fn with_roster_notices(
+    output: String,
+    value: &Value,
+    language: InterfaceLanguage,
+    family: &str,
+) -> String {
+    let key = if family == "roster" {
+        "notices"
+    } else {
+        "roster_notices"
+    };
+    let data = if value.get("action").is_some() {
+        &value["data"]
+    } else {
+        value
+    };
+    let notices: Vec<&str> = data[key]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if notices.is_empty() {
+        return output;
+    }
+    let mut block = choose(language, "\n역할 설정 안내:", "\nRoster notices:");
+    for notice in notices {
+        let text = if language == InterfaceLanguage::Ko {
+            roster_notice_ko(notice)
+        } else {
+            notice.to_owned()
+        };
+        write!(block, "\n- {text}").expect("formatting a String");
+    }
+    match output.split_once('\n') {
+        Some((first, rest)) => format!("{first}{block}\n{rest}"),
+        None => format!("{output}{block}"),
+    }
+}
+
+/// Korean wording for the fixed notice forms of `hive_core::roster`; unknown ones stay English.
+fn roster_notice_ko(notice: &str) -> String {
+    use hive_core::automation_terms::{
+        ANTIGRAVITY_AUTOMATION_REFUSAL, ANTIGRAVITY_AUTOMATION_REFUSAL_KO,
+    };
+    if let Some(name) = notice.strip_prefix("ignored [providers.").and_then(|rest| {
+        rest.strip_suffix(&format!(
+            "] in roster.toml: {ANTIGRAVITY_AUTOMATION_REFUSAL}"
+        ))
+    }) {
+        return format!("roster.toml의 [providers.{name}] 설정은 무시했습니다. {ANTIGRAVITY_AUTOMATION_REFUSAL_KO}");
+    }
+    if let Some((provider, fallback)) = notice
+        .strip_prefix("roster.toml workspace provider ")
+        .and_then(|rest| rest.strip_suffix(" instead"))
+        .and_then(|rest| rest.split_once(" is not used for automated work; using "))
+    {
+        return format!("roster.toml의 기본 제공자 {provider}는 자동 작업에 쓰지 않으므로 {fallback}(으)로 대신 실행합니다.");
+    }
+    if let Some((role, provider)) = notice
+        .strip_prefix("roster.toml role ")
+        .and_then(|rest| {
+            rest.strip_suffix(
+                ", which is not used for automated work; its provider, model and effort there are ignored",
+            )
+        })
+        .and_then(|rest| rest.split_once(" selects "))
+    {
+        return format!("roster.toml의 {role} 역할이 지정한 {provider}는 자동 작업에 쓰지 않으므로 그 층의 제공자·모델·노력 수준 설정을 무시합니다.");
+    }
+    if notice == hive_core::roster::LEGACY_TABLE_NOTICE {
+        return "roster.toml이 옛 [gods] 표를 씁니다. [sub_functions]로 읽습니다. 사용자 roster는 `hive update`, 프로젝트 roster는 `hive project sync`가 이름을 바꿉니다.".to_owned();
+    }
+    format!("안내(영문 원문): {}", sentence(notice))
 }
 
 /// A person said no at the final confirmation: not a failure, and the agent path is not theirs.
@@ -623,8 +746,6 @@ fn label(key: &str, language: InterfaceLanguage) -> Option<String> {
         "guard_enabled" => ("일반 사용량 보호", "General usage protection"),
         // Distinct from the saved switch: whether protection is actually being applied now.
         "enforcement_enabled" => ("사용량 보호 적용 중", "Usage protection applied now"),
-        "quota_reset_guard_enabled" => ("사용량 초기화 보호", "Usage reset protection"),
-        "zero_quota_guard_enabled" => ("사용량 소진 보호", "Zero-quota protection"),
         "mode" => ("동작", "Mode"),
         "candidates" => ("대상 후보", "Candidates"),
         "removed" => ("제거한 항목", "Removed items"),
@@ -637,17 +758,20 @@ fn label(key: &str, language: InterfaceLanguage) -> Option<String> {
         "remaining_percent" => ("남은 사용량(%)", "Remaining usage (%)"),
         "threshold_remaining_percent" => ("남은 사용량 기준(%)", "Remaining usage threshold (%)"),
         "threshold_used_percent" => (
-            "작업을 멈추는 사용한 양(%)",
-            "Used percentage that stops work (%)",
+            "기준이 되는 사용한 양(%)",
+            "Used percentage at the threshold (%)",
         ),
         "used_percent" => ("사용한 양(%)", "Used (%)"),
         "backup" | "recovery_backup" | "preinstall_backup" => ("백업 위치", "Backup location"),
+        "restore_warning" => ("주의", "Caution"),
+        "agent_prompt" => ("AI 에이전트 프롬프트", "AI agent prompt"),
         "current_version" => ("현재 버전", "Current version"),
         "latest_version" => ("최신 버전", "Latest version"),
         "update_available" => ("업데이트 가능", "Update available"),
         "host" | "provider" => ("사용하는 앱", "Host"),
         "role" => ("역할", "Role"),
         "model" => ("모델", "Model"),
+        "model_windows" => ("모델별 한도", "Per-model limits"),
         "name" | "title" => ("이름", "Name"),
         "text" | "content" | "body" | "excerpt" | "snippet" => ("내용", "Content"),
         "path" | "relative_path" | "locator" => ("위치", "Location"),
@@ -740,7 +864,7 @@ fn details(value: &Value, language: InterfaceLanguage, output: &mut String, dept
                 return;
             }
             for (key, value) in fields {
-                if matches!(key.as_str(), "roles" | "providers" | "gods") {
+                if matches!(key.as_str(), "roles" | "providers" | "sub_functions") {
                     if let Some(entries) = value.as_object() {
                         for (name, entry) in entries {
                             write!(output, "\n- {name}:").expect("formatting a String");
@@ -808,6 +932,7 @@ fn field_value(key: &str, value: &Value, language: InterfaceLanguage) -> String 
             | "locator"
             | "description"
             | "prompt"
+            | "agent_prompt"
             | "label"
     ) {
         if let Some(text) = value.as_str() {
@@ -833,6 +958,18 @@ fn scalar(value: &Value, language: InterfaceLanguage) -> String {
             "dry-run" => choose(language, "미리보기, 실제 적용 없음", "preview, not applied"),
             "confirm" => choose(language, "확인 후 적용", "confirmed application"),
             "prepared" => choose(language, "준비됨, 실행하지 않음", "prepared, not executed"),
+            // Why a project sync waits (`hive.project-sync-skipped`).
+            "uncommitted-hive-changes" => choose(
+                language,
+                "커밋하지 않은 Hive 파일 수정이 있음",
+                "uncommitted changes to Hive files",
+            ),
+            "rebase-or-merge" => choose(
+                language,
+                "Git 리베이스나 병합이 진행 중",
+                "a Git rebase or merge is in progress",
+            ),
+            "git-unavailable" => choose(language, "Git을 쓸 수 없음", "Git is not available"),
             _ => text.clone(),
         },
         Value::Bool(true) => choose(language, "예", "yes"),
@@ -873,6 +1010,10 @@ pub(crate) fn guidance(lines: &[String]) {
             }
         }
     });
+}
+
+pub(crate) fn family() -> String {
+    OPTIONS.with(|options| options.borrow().family.clone())
 }
 
 pub(crate) fn machine() -> bool {

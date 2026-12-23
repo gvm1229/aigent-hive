@@ -4,6 +4,8 @@
 
 ## 장소
 
+- 2026-12-23 유지관리자: `local`은 반드시 `local-windows`나 `local-mac`으로 구분. 아래의 `local`은 별도 표시가 없으면 `local-windows`. `local-task` 꼬리표는 두 꼬리표로 대체. 맥 작업은 유지관리자가 직접 연 맥 세션에서만 실행([규칙](../../../.agents/directives/references/local-ci.md))
+
 - `cloud`: 코드·문서·계획 작성, 가짜 실행기 시험, Rust·Python 적합성 시험, CI, PR, develop 병합
 - `local`: 이 Windows PC 전용. 실제 로그인 호스트의 설치·갱신·플러그인·Skill 표시, 구독 모델 왕복, Codex 위임, 데스크톱 앱, 실제 `~/.hive`, npm·Discord 자격 증명
 - `split`: cloud 부분 뒤 local 부분. local 부분은 괄호로 표기
@@ -17,6 +19,9 @@
 
 - 2026-11-16 유지관리자: cloud 세션은 다음 정식 버전에 남은 cloud 작업을 local 작업만 남을 때까지 계속. 중간 보고 대기·확인 요청 없이 진행, local 단계에 닿으면 아래 넘기기로 종료. 목적은 cloud 세션 관리 없이 local 세션으로 바로 넘기기
 - 2026-11-17 유지관리자: local 실행을 명시하지 않은 작업은 cloud 세션이 기본. 원문 "unless explicitly requested to run on the local machine, it is to be automatically assumed that I want things to run on the cloud session". 기다렸다가 local 세션에 넘기는 방식 유지
+- 2026-12-18 유지관리자: cloud 세션이나 GitHub Actions에서 돌 수 있는 일은 반드시 거기서 실행. 유지관리자 PC는 대부분 꺼져 있음. PC에서만 되는 일은 GitHub 이슈(`local-task` 꼬리표)로 추적, 그 이슈를 기다리느라 cloud 작업을 멈추는 일 금지
+  - 번호 시험판의 Windows 후보 확인(격리 사용자 폴더 설치·실제 호스트 CLI 확인)은 이 결정으로 `Release candidate`의 `windows-candidate-check` 작업으로 옮김([계획](../details/windows-candidate-check-0.17.0.md)). 게시는 그 작업의 영수증을 확인하므로 PC 영수증 PR과 후보 재빌드가 없음
+  - `local-task`로 남는 것: 공개된 시험판을 실제 PC에 설치·확인, 로그인된 실제 호스트 앱의 새 세션 확인(Claude `/skills`·`/hooks`, Codex·Antigravity 앱), 실행기에서 설치되지 않은 Antigravity의 실제 확인, 실제 사용량 감시기 상태. 정식판 전 "유지관리자 PC에 최신 시험판" 규칙은 그대로
 - 2026-11-17 유지관리자: 세션 장기화 금지. 단계 완료·버전 출시·넘기기 문서 작성 같은 이정표에서 세션 종료, 새 세션이 저장소의 넘기기 문서로 이어 받기. 원문 "If a milestone is reached, then a new session is to be spawned. To lessen the token usage due to context overload."
 
 ## 넘기기
@@ -29,5 +34,5 @@
 
 ## 결정과 미결
 
-- Gemini CLI는 이 계정에서 Google 지원 종료. Gemini 실제 수용 항목(OV160-003·004, OV170-008)은 Antigravity CLI·IDE로 대체 확인, 원래 Gemini 수용은 미검증 표시
+- Gemini CLI는 이 계정에서 Google 지원 종료. Gemini 실제 수용 항목(OV160-003·004)은 미검증 유지. Antigravity를 작업자로 대체 확인하는 방식은 약관 위험으로 폐기([OV170-028](../../research/overhaul/OV170-028.md))
 - 제안(미결정): 단계마다 공개 시험과 정식 사이에 local 실제 호스트 확인 항목 1개(0.15.2 OV152-007 형식). 실제 호스트 CLI 출력 기록을 가짜 실행기가 재생하는 고정물. 읽기 전용 `scripts/qualify-local-hosts.py`. 이전 정식→새 버전 갱신의 CI 시험

@@ -65,6 +65,39 @@
     "skills": {
       "$ref": "#/$defs/skill_selection"
     },
+    "available_providers": {
+      "description": "Narrows the user setup's available_providers for this project; never widens it.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 2,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "claude",
+          "codex",
+          "none"
+        ]
+      }
+    },
+    "worker_limit": {
+      "description": "Lowers the user setup's worker_limit for this repository; never raises it.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "enum": [
+            "default",
+            "custom",
+            "unlimited"
+          ]
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 99
+        }
+      }
+    },
     "primary_host": {
       "enum": [
         "codex",
@@ -731,7 +764,10 @@
     "skill_name": {
       "enum": [
         "adversarial-judge",
+        "advisor",
+        "ai-slop-cleaner",
         "amend-directive",
+        "autonomous-workflow",
         "code-polish",
         "custom-subagent-create",
         "humanize-kor",
@@ -746,6 +782,10 @@
         "knowledge-scan",
         "knowledge-transfer",
         "multi-goal",
+        "orchestrator",
+        "orchestrator-cloud",
+        "overclock",
+        "wrap-up",
         "product-update",
         "project-refresh",
         "project-setup",
@@ -769,11 +809,45 @@
         "poseidon",
         "demeter",
         "aither",
-        "hades"
+        "hades",
+        "aphrodite",
+        "design-curate"
       ]
     },
     "skill_selection": {
       "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "mode"
+          ],
+          "properties": {
+            "mode": {
+              "const": "all"
+            },
+            "excluded": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/skill_name"
+              }
+            },
+            "excluded_groups": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "development",
+                  "writing-design",
+                  "knowledge",
+                  "coordination",
+                  "management"
+                ]
+              }
+            }
+          }
+        },
         {
           "type": "object",
           "additionalProperties": false,

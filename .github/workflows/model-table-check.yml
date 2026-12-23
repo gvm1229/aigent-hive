@@ -1,0 +1,45 @@
+name: Model table check
+
+# Required PR check for harness/roles/model-tiers.toml (OV170-155). Runs on every PR into develop
+# so a required status never waits on a skipped run. A changed table must move serial + 1,
+# published and expires (published + 120 days); a renewal PR (build/model-table-renew) may change
+# only those three lines. No secret and no write permission. The sign job repeats this rule.
+on:
+  pull_request:
+    branches:
+      - develop
+
+permissions:
+  contents: read
+
+concurrency:
+  group: model-table-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Model table update rule
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+      - name: Compare the table with the base branch
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          base="$RUNNER_TEMP/base-model-tiers.toml"
+          if git cat-file -e "$BASE_SHA:harness/roles/model-tiers.toml" 2>/dev/null; then
+            git show "$BASE_SHA:harness/roles/model-tiers.toml" > "$base"
+          fi
+          python scripts/model_table_publish.py check-update --base "$base" --head harness/roles/model-tiers.toml --head-ref "$HEAD_REF" | tee "$RUNNER_TEMP/check.json"
+          families=$(jq -r '.new_families | join(", ")' "$RUNNER_TEMP/check.json")
+          if [ -n "$families" ]; then
+            echo "::warning::new model families ($families): a maintainer must merge this PR, or signing refuses it"
+          fi

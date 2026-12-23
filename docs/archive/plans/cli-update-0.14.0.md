@@ -6,11 +6,11 @@
 ## 항목
 
 - [x] [U140-001] 공개0.13.1에서 시작한 첫 대화형 갱신 연결
-  - state: complete; depends: S140-001; evidence: repo:docs/research/cli-update-validation-0.14.0.md#sha256:29a9080197bd9e69f709c9febf380ef108c2483e1ef604edf60d29c229da3933
+  - state: complete; depends: S140-001; evidence: repo:docs/research/cli-update-validation-0.14.0.md#sha256:b83c458e5def6e9cb086d8b645dc19d3917d40492f56be713b7ffa4d232f3b90
 - [x] [U140-002] 새 갱신 조정기·질문·보존·복구 통합
-  - state: complete; depends: U140-001,P140-002,G140-002; evidence: repo:docs/research/cli-update-validation-0.14.0.md#sha256:29a9080197bd9e69f709c9febf380ef108c2483e1ef604edf60d29c229da3933
+  - state: complete; depends: U140-001,P140-002,G140-002; evidence: repo:docs/research/cli-update-validation-0.14.0.md#sha256:b83c458e5def6e9cb086d8b645dc19d3917d40492f56be713b7ffa4d232f3b90
 - [x] [U140-003] 상세 결과·설정 안내·호환 출력
-  - state: complete; depends: U140-002; evidence: repo:docs/research/cli-update-validation-0.14.0.md#sha256:29a9080197bd9e69f709c9febf380ef108c2483e1ef604edf60d29c229da3933
+  - state: complete; depends: U140-002; evidence: repo:docs/research/cli-update-validation-0.14.0.md#sha256:b83c458e5def6e9cb086d8b645dc19d3917d40492f56be713b7ffa4d232f3b90
 
 ## 현재 확인 사실과 선택
 

@@ -109,4 +109,4 @@ flowchart TD
 문맥 상태는 기존 실행 기록·영수증과 결합한 최소 메타데이터로 유지. 원문은 기존 Markdown에 두고 두 번째 지식 DB 생성 제외.
 지침 선택 캐시만 재사용하며 실제 쓰기 권한은 매 변경 직전 확인. 설치·활성화의 기존 사용자 승인 경계 유지.
 
-연결: [활성 계획](PLAN.md), [정책 검사 목록](../architecture/policy-rule-inventory.md), [이전 문구 작업](../research/patch-note-audience.md).
+연결: [활성 계획](../state/PLAN.md), [정책 검사 목록](../architecture/policy-rule-inventory.md), [이전 문구 작업](../research/patch-note-audience.md).

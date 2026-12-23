@@ -40,6 +40,32 @@ def module(name: str, filename: str):
 RUNTIME = module("hive_vector_runtime", "vector_runtime.py")
 WORKER = module("hive_vector_worker", "vector_helper.py")
 
+# The worker's `offline_environment()` blocks Python sockets and sets offline variables for the
+# whole process it runs in. Calling it in this test process must not leak into later test
+# modules (tests.conformance.integration.test_real_old_install downloads real old releases).
+_NETWORK = {}
+
+
+def setUpModule() -> None:
+    import socket
+    _NETWORK.update(create_connection=socket.create_connection, connect=socket.socket.connect,
+                    connect_ex=socket.socket.connect_ex, dont_write_bytecode=sys.dont_write_bytecode,
+                    environment={key: os.environ.get(key) for key in
+                                 ("HF_HUB_OFFLINE", "HF_HUB_DISABLE_TELEMETRY", "TOKENIZERS_PARALLELISM")})
+
+
+def tearDownModule() -> None:
+    import socket
+    socket.create_connection = _NETWORK["create_connection"]
+    socket.socket.connect = _NETWORK["connect"]
+    socket.socket.connect_ex = _NETWORK["connect_ex"]
+    sys.dont_write_bytecode = _NETWORK["dont_write_bytecode"]
+    for key, value in _NETWORK["environment"].items():
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
+
 
 class InlinePool:
     def __init__(self, **_kwargs):

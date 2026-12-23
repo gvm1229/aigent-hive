@@ -40,12 +40,18 @@ fn compiled_historical_tables_match_every_registered_plugin_byte() {
     }
     for (version, files) in embedded::HISTORICAL_USER_SKILL_CONTENTS {
         for (relative, bytes) in *files {
-            assert_eq!(
-                *bytes,
-                std::fs::read(root.join(format!(
-                    "harness/user-bases/{version}/plugins/aigent-hive/{relative}"
-                )))
-                .unwrap()
+            let plugin = std::fs::read(root.join(format!(
+                "harness/user-bases/{version}/plugins/aigent-hive/{relative}"
+            )))
+            .unwrap();
+            // OV170-114: a release's extra table holds the Codex metadata its project base
+            // archived where it differs from the plugin base.
+            let project =
+                std::fs::read(root.join(format!("harness/project-bases/{version}/{relative}")))
+                    .ok();
+            assert!(
+                *bytes == plugin.as_slice() || project.as_deref() == Some(*bytes),
+                "{version} {relative}"
             );
         }
     }

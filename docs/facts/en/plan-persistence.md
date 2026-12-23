@@ -5,13 +5,13 @@ topic_slug: plan-persistence
 language: en
 counterpart: ../ko/plan-persistence.md
 title: "Plan Persistence"
-summary: "Plans default to canonical Markdown and session references stay concise."
+summary: "Plans that span sessions or need user review go to canonical Markdown; session references stay concise."
 tags: [documentation, plan, state]
 aliases: ["Markdown plan authority"]
 sources:
-  - "repo:.agents/directives/04-documentation-state.md#sha256:468031856977484a5c5c39e1af40f4efbe7c953ded7bfc6fa7e4bdabcbc00d82"
-  - "repo:.agents/directives/references/planning-contract.md#sha256:4136a403ed93af42bed844f30e7ed48309ab9ed535c3deb91b1d264dab2fda33"
-  - "repo:docs/plans/README.md#sha256:c546623067ecf99a30b8e7aedd1b421487e7bd321f71b41f8ad3b4ef7b2e8851"
+  - "repo:.agents/directives/04-documentation-state.md#sha256:715c005a7e7a7efe022f5215ba8c8d33b6066bbc2193bdb18ec8a0bb32b98851"
+  - "repo:.agents/directives/references/planning-contract.md#sha256:2feef974c98619edade9f42d3700155479dfee8838dd6a76242726165c69ec58"
+  - "repo:docs/plans/README.md#sha256:92ade385fccf02a8a30cc13030131f65488bc06b1d503195f9c1cf4559817faf"
   - "repo:harness/template/AGENTS.md.jinja#sha256:fe7f06cc88b566a9ab1ef2919d8ca43830aa963a98208c084c56b5c12f26c864"
 links: [automated-user-handoff, source-development]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
@@ -20,11 +20,13 @@ status: active
 
 # Plan Persistence
 
-Every plan defaults to an appropriate canonical Markdown file unless the current
-request explicitly opts out and no other durability rule applies. Session output
+A plan that spans sessions or that the user will review goes to an appropriate canonical
+Markdown file unless the current request explicitly opts out and no other durability rule
+applies. Shorter work needs only a conversation task list (maintainer, 2026-12-23). This
+source repository keeps directive `04`. Session output
 must not mirror the saved plan verbatim; it provides a concise summary and path,
 or only the path for extensive review. Acceptance requires matching source and
-consumer guidance plus projection tests. Origin: the maintainer requested durable
-plans without duplicating long plan text in the session. `PLAN.md` revision is a
+consumer guidance plus projection tests. Origin: durable plans
+without long plan text in the session. `PLAN.md` revision is a
 monotonic integer change counter: historical `1.99` followed by `2.00` means 99 then
 100, not a new plan generation.

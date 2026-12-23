@@ -1,9 +1,12 @@
 //! Recover metadata CAS without mistaking a live writer for an abandoned claim.
 //! This journal binds file bytes; it never authorizes setup execution.
-use super::{history, valid_hash, ProgressStore, SetupError, SetupProgress, TargetBinding};
+use super::{
+    abandon, history, valid_hash, ProgressStore, SetupError, SetupProgress, TargetBinding,
+};
 use crate::user_install::{
-    host_policy_mode, inspect_setup_write_claim, lock_setup_state, read_user_setup_file,
-    recover_user_setup_file, replace_user_setup_file, SetupWriteClaim,
+    backup, host_policy_mode, inspect_setup_write_claim, lock_setup_state,
+    quarantine_setup_write_claim, read_user_setup_file, recover_user_setup_file,
+    replace_user_setup_file, SetupWriteClaim,
 };
 use hive_core::sha256_digest;
 use serde::{Deserialize, Serialize};
@@ -24,6 +27,16 @@ struct Intent {
 
 fn digest(bytes: Option<&[u8]>) -> String {
     bytes.map_or_else(|| "absent".into(), sha256_digest)
+}
+
+/// The state path a write record names, read leniently so a damaged record can still be
+/// set aside together with its claim.
+fn recorded_path(bytes: &[u8]) -> Option<PathBuf> {
+    serde_json::from_slice::<serde_json::Value>(bytes)
+        .ok()?
+        .get("path")?
+        .as_str()
+        .map(PathBuf::from)
 }
 
 impl ProgressStore {
@@ -55,6 +68,7 @@ impl ProgressStore {
             || (self.binding.scope == hive_core::preferences::PreferenceScope::User
                 && relative == Path::new(super::monitor_review::PATH))
             || history::is_record_path(relative)
+            || abandon::is_record_path(relative)
             || (self.binding.scope == hive_core::preferences::PreferenceScope::User
                 && relative == Path::new(super::LEGACY_PROGRESS))
     }
@@ -70,6 +84,8 @@ impl ProgressStore {
             super::parse_progress_file(bytes).map(|_| ())
         } else if relative == Path::new(super::monitor_review::PATH) {
             super::monitor_review::validate_scope(self, bytes).map(|_| ())
+        } else if abandon::is_record_path(relative) {
+            abandon::validate_scope(self, relative, bytes)
         } else {
             history::validate_scope(self, relative, bytes)
         }
@@ -99,6 +115,18 @@ impl ProgressStore {
         else {
             return Ok(current);
         };
+        match self.read_claimed(relative, current, &claim) {
+            Ok(bytes) => Ok(bytes),
+            Err(error) => self.reset_after_read(relative, limit, error),
+        }
+    }
+
+    fn read_claimed(
+        &self,
+        relative: &Path,
+        current: Option<Vec<u8>>,
+        claim: &SetupWriteClaim,
+    ) -> Result<Option<Vec<u8>>, SetupError> {
         let bytes = self.read_intent()?.ok_or_else(|| {
             SetupError::Conflict("setup state claim has no recovery record".into())
         })?;
@@ -108,17 +136,84 @@ impl ProgressStore {
                 "setup state claim differs from its recovery record".into(),
             ));
         }
-        self.validate_claim(&intent, &claim)?;
+        self.validate_claim(&intent, claim)?;
         let current_digest = digest(current.as_deref());
         if current_digest == intent.after || current_digest == intent.before {
             return Ok(current);
         }
         if current.is_none() && claim.before.is_some() {
-            return Ok(claim.before);
+            return Ok(claim.before.clone());
         }
         Err(SetupError::Conflict(
             "setup state changed during an interrupted write".into(),
         ))
+    }
+
+    /// A read found a claim it cannot trust. Without a live writer (the lease is free), the
+    /// write is recovered or set aside (U4) and the published file is read again. A live
+    /// writer keeps the original error.
+    fn reset_after_read(
+        &self,
+        relative: &Path,
+        limit: u64,
+        error: SetupError,
+    ) -> Result<Option<Vec<u8>>, SetupError> {
+        let Ok(_lease) = lock_setup_state(&self.root, &self.binding.target_id[7..]) else {
+            return Err(error);
+        };
+        self.recover_or_reset(Some(relative))?;
+        read_user_setup_file(&self.root, relative, limit).map_err(SetupError::Conflict)
+    }
+
+    /// Under the caller's lease: finish an interrupted write, or set it aside when it cannot
+    /// be finished. A claim left on `extra` without a write record is set aside too.
+    fn recover_or_reset(&self, extra: Option<&Path>) -> Result<(), SetupError> {
+        if let Err(error) = self.recover_state_write() {
+            self.reset_interrupted_write(error.message())?;
+        }
+        if let Some(path) = extra {
+            let moved =
+                quarantine_setup_write_claim(&self.root, path, "claim without write record")
+                    .map_err(SetupError::Conflict)?;
+            self.remember_set_aside(moved);
+        }
+        Ok(())
+    }
+
+    /// Under the caller's lease: set aside a write that cannot be finished (upgrade contract
+    /// U4). Its claim objects and the write record get a verified backup and move to
+    /// `.hive/quarantine/`. The published file stays; `load()` checks it like any progress.
+    pub(super) fn reset_interrupted_write(&self, reason: &str) -> Result<(), SetupError> {
+        let journal = self.intent_path();
+        let record = read_user_setup_file(&self.root, &journal, LIMIT)
+            .ok()
+            .flatten()
+            .or_else(|| {
+                inspect_setup_write_claim(&self.root, &journal, LIMIT)
+                    .ok()
+                    .flatten()
+                    .and_then(|claim| claim.before.or(claim.staged))
+            });
+        let mut paths: Vec<PathBuf> = record
+            .as_deref()
+            .and_then(recorded_path)
+            .filter(|path| self.state_path(path))
+            .into_iter()
+            .collect();
+        paths.push(journal.clone());
+        let mut moved = Vec::new();
+        for path in &paths {
+            moved.extend(
+                quarantine_setup_write_claim(&self.root, path, reason)
+                    .map_err(SetupError::Conflict)?,
+            );
+        }
+        moved.extend(
+            backup::quarantine(&self.root, &journal, "write_record", reason)
+                .map_err(SetupError::Conflict)?,
+        );
+        self.remember_set_aside(moved);
+        Ok(())
     }
 
     fn validate_claim(&self, intent: &Intent, claim: &SetupWriteClaim) -> Result<(), SetupError> {
@@ -253,7 +348,7 @@ impl ProgressStore {
         }
         let _lease = lock_setup_state(&self.root, &self.binding.target_id[7..])
             .map_err(SetupError::Conflict)?;
-        self.recover_state_write()
+        self.recover_or_reset(None)
     }
 
     pub(super) fn write_state(
@@ -271,7 +366,7 @@ impl ProgressStore {
         }
         let _lease = lock_setup_state(&self.root, &self.binding.target_id[7..])
             .map_err(SetupError::Conflict)?;
-        self.recover_state_write()?;
+        self.recover_or_reset(Some(relative))?;
         let current = read_user_setup_file(&self.root, relative, super::MAX_USER_SETUP_BYTES)
             .map_err(SetupError::Conflict)?;
         if current.as_deref() != expected
@@ -458,7 +553,7 @@ mod tests {
     }
 
     #[test]
-    fn a_live_writer_and_changed_retained_bytes_block_recovery_without_overwrite() {
+    fn a_live_writer_blocks_recovery_and_changed_retained_bytes_are_set_aside() {
         let root = crate::test_tempdir();
         let store = ProgressStore::open(root.path(), None).unwrap();
         sample(&store);
@@ -476,17 +571,37 @@ mod tests {
         arm(&store, &store.relative, &before, &before);
         interrupt_setup_replace(&store.root, &store.relative, &before, &before, true);
         fs::write(root.path().join(&store.relative), b"changed externally").unwrap();
-        assert!(store.load().is_err());
-        assert!(store.recover_pending_state().is_err());
+        // No live writer: the write and the changed file are set aside, never overwritten.
+        let snapshot = store.load().unwrap();
+        assert!(snapshot.progress.is_none());
+        let fields: Vec<&str> = snapshot
+            .quarantined
+            .iter()
+            .map(|item| item.field.as_str())
+            .collect();
+        assert!(fields.contains(&"write_record"), "{fields:?}");
+        assert!(fields.contains(&"interrupted_write"), "{fields:?}");
+        assert!(fields.contains(&"document"), "{fields:?}");
+        let kept = snapshot
+            .quarantined
+            .iter()
+            .find(|item| item.field == "document")
+            .unwrap();
         assert_eq!(
-            fs::read(root.path().join(&store.relative)).unwrap(),
+            fs::read(root.path().join(&kept.moved_to)).unwrap(),
             b"changed externally"
         );
-        assert!(root.path().join(store.intent_path()).exists());
+        assert!(!root.path().join(store.intent_path()).exists());
+        assert!(
+            inspect_setup_write_claim(&store.root, &store.relative, 1_048_576)
+                .unwrap()
+                .is_none()
+        );
+        store.recover_pending_state().unwrap();
     }
 
     #[test]
-    fn invalid_write_scope_cannot_select_other_settings_or_discard_the_record() {
+    fn invalid_write_scope_cannot_select_other_settings_and_the_record_is_set_aside() {
         let root = crate::test_tempdir();
         let store = ProgressStore::open(root.path(), None).unwrap();
         sample(&store);
@@ -496,15 +611,19 @@ mod tests {
         value["path"] = json!(".codex/config.toml");
         let bytes = serde_json::to_vec(&value).unwrap();
         replace_user_setup_file(&store.root, &store.intent_path(), None, Some(&bytes)).unwrap();
-        assert!(store.recover_pending_state().is_err());
-        assert_eq!(
-            fs::read(root.path().join(store.intent_path())).unwrap(),
-            bytes
-        );
+        store.recover_pending_state().unwrap();
+        assert!(!root.path().join(store.intent_path()).exists());
+        assert!(!root.path().join(".codex").exists());
         assert_eq!(
             fs::read(root.path().join(&store.relative)).unwrap(),
             original
         );
+        let snapshot = store.load().unwrap();
+        assert!(snapshot.progress.is_some());
+        let record = &snapshot.quarantined[0];
+        assert_eq!(record.field, "write_record");
+        assert_eq!(fs::read(root.path().join(&record.moved_to)).unwrap(), bytes);
+        assert!(root.path().join(&record.backup).is_dir());
     }
 
     #[test]
@@ -538,7 +657,7 @@ mod tests {
     }
 
     #[test]
-    fn changed_original_fingerprint_and_copied_scope_records_are_preserved_and_rejected() {
+    fn changed_original_fingerprint_and_copied_scope_records_are_set_aside_with_evidence() {
         let root = crate::test_tempdir();
         let store = ProgressStore::open(root.path(), None).unwrap();
         sample(&store);
@@ -554,15 +673,19 @@ mod tests {
         let bytes = serde_json::to_vec(&journal).unwrap();
         replace_user_setup_file(&store.root, &store.intent_path(), None, Some(&bytes)).unwrap();
         interrupt_setup_replace(&store.root, &store.relative, &before, &before, false);
-        assert!(store.load().is_err());
-        assert!(store.recover_pending_state().is_err());
-        assert_eq!(
+        let snapshot = store.load().unwrap();
+        assert!(
             inspect_setup_write_claim(&store.root, &store.relative, 1_048_576)
                 .unwrap()
-                .unwrap()
-                .before,
-            Some(before)
+                .is_none()
         );
+        // The retained original is kept as quarantined evidence with a verified backup.
+        assert!(snapshot
+            .quarantined
+            .iter()
+            .any(|item| item.field == "interrupted_write"
+                && fs::read(root.path().join(&item.moved_to)).unwrap() == before));
+        store.recover_pending_state().unwrap();
 
         let other = crate::test_tempdir();
         let other_store = ProgressStore::open(other.path(), None).unwrap();
@@ -574,12 +697,11 @@ mod tests {
             Some(&bytes),
         )
         .unwrap();
-        assert!(other_store.recover_pending_state().is_err());
-        assert_eq!(other_store.load().unwrap().progress, Some(other_progress));
-        assert_eq!(
-            fs::read(other.path().join(other_store.intent_path())).unwrap(),
-            bytes
-        );
+        other_store.recover_pending_state().unwrap();
+        let snapshot = other_store.load().unwrap();
+        assert_eq!(snapshot.progress, Some(other_progress));
+        assert_eq!(snapshot.quarantined[0].field, "write_record");
+        assert!(!other.path().join(other_store.intent_path()).exists());
     }
 
     #[test]
@@ -621,5 +743,78 @@ mod tests {
             .unwrap()
             .is_some());
         project.recover_pending_state().unwrap();
+    }
+
+    #[test]
+    fn a_claim_without_its_write_record_is_set_aside_on_read() {
+        let root = crate::test_tempdir();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let progress = sample(&store);
+        let before = fs::read(root.path().join(&store.relative)).unwrap();
+        arm(&store, &store.relative, &before, &before);
+        interrupt_setup_replace(&store.root, &store.relative, &before, &before, true);
+        fs::remove_file(root.path().join(store.intent_path())).unwrap();
+        let snapshot = store.load().unwrap();
+        assert_eq!(snapshot.progress, Some(progress));
+        assert!(snapshot
+            .quarantined
+            .iter()
+            .all(|item| item.field == "interrupted_write"));
+        assert!(!snapshot.quarantined.is_empty());
+        assert!(
+            inspect_setup_write_claim(&store.root, &store.relative, 1_048_576)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_damaged_lifecycle_record_retires_its_operation_with_evidence() {
+        let root = crate::test_tempdir();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = sample(&store);
+        progress.phase = super::super::ProgressPhase::Applying;
+        store.save(&store.load().unwrap(), &progress).unwrap();
+        store.record_applying(&progress).unwrap();
+        let path = root.path().join(format!(
+            ".hive/history/lifecycle/{}.json",
+            progress.operation_id
+        ));
+        assert!(!store.lifecycle_damaged(&progress));
+        fs::write(&path, b"{damaged").unwrap();
+        assert!(store.lifecycle_damaged(&progress));
+        assert!(store.record_failure(&progress).is_err());
+        store.record_retired_failure(&progress).unwrap();
+        assert!(!path.exists());
+        let report = store.load().unwrap();
+        let item = &report.quarantined[0];
+        assert_eq!(item.field, "document");
+        assert_eq!(
+            fs::read(root.path().join(&item.moved_to)).unwrap(),
+            b"{damaged"
+        );
+    }
+
+    // #407 결함 18 재현
+    #[test]
+    fn clear_after_an_interrupted_write_leaves_no_progress_to_resurrect() {
+        let root = crate::test_tempdir();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let before_progress = sample(&store);
+        let before = fs::read(root.path().join(&store.relative)).unwrap();
+        let mut after_progress = before_progress.clone();
+        after_progress.answers["interface_language"] = json!("en");
+        let after = serde_yaml::to_string(&after_progress).unwrap().into_bytes();
+        arm(&store, &store.relative, &before, &after);
+        // Interrupted before publication: the published file is moved into the claim.
+        interrupt_setup_replace(&store.root, &store.relative, &before, &after, false);
+        assert!(!root.path().join(&store.relative).exists());
+        // `hive setup --progress clear` (U8) must leave nothing to read back.
+        store.clear_unchecked().unwrap();
+        assert!(
+            store.load().unwrap().progress.is_none(),
+            "cleared progress came back from the interrupted write claim"
+        );
+        assert!(!root.path().join(store.intent_path()).exists());
     }
 }

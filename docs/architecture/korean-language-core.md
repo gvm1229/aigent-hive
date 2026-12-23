@@ -15,6 +15,14 @@ host draft
 Hive: model 호출·재작성 주체 아님. 활성 host: 초안과 필요한 국소 재작성 소유. Rust core:
 빈도·리듬·보호 span·change rate·touch rate·서법 보존 판정 소유.
 
+## 자연스러운 한국어의 바탕
+
+- 원본: [`im-not-ai`](https://github.com/epoko77-ai/im-not-ai)의 `skills/humanize-korean`. 고정 commit은 `harness/upstream/UPSTREAM.lock`, 매주 새 원본을 브랜치와 이슈로 알림
+- `humanize-kor`: 원본 규칙집 `quick-rules.md`를 바이트 그대로 동봉. 사용자가 고른 글의 윤문과 긴 한국어 초안 작성에 공통 사용
+- 모든 한국어 응답: 전역 사용자 지침(사용 언어 `ko`)의 핵심 규칙 한 줄, Hive 프로젝트의 `04-korean-language.md`
+- 우선순위: 사실·서법 보존과 Hive 변경 한도, 프로젝트 문체, 원본 규칙집 순
+- 아래 언어 팩과의 차이: 언어 팩은 프로그램이 세는 규칙 9개. 2.3.2 기준 수동 변환이며 주간 갱신 대상 아님
+
 ## Profile
 
 | Profile | 대상 | 핵심 경계 |
@@ -51,7 +59,7 @@ host가 주체·주장·수치·출처를 원문과 비교. 불확실한 경우 
 
 - Codex: 공통 directive와 final self-review
 - Claude: fresh `Stop` capability·exact consent 기반 `validate-korean-output`, 최대 retry 1회
-- Antigravity: fresh `AfterAgent` capability·exact consent 기반 같은 adapter
+- Antigravity: `OV170-028` 약관 보호에 따라 자동 재시도·`AfterAgent` 계속 훅 미사용(지침 기반 최종 자체 검토만 적용)
 - 미지원·미검증 event: instruction-only, hook 활성화 없음
 
 Hook: 최종 응답 직접 교체 주장 없음. 첫 실패 때 국소 재작성 요청, 두 번째 실패 때 정확한 draft

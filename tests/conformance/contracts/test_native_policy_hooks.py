@@ -82,6 +82,13 @@ class NativePolicyProtocolTests(Phase1CliTestCase):
                         self.assertNotIn("permissionOverrides", normal)
                     else:
                         self.assertEqual(normal, {})
+        for protected in (".hive/config/harness.toml", ".hive/directives/00-editing-discipline.md"):
+            cli_payload = {"workspacePaths": [str(self.target)], "toolCall": {
+                "name": "write_file", "args": {"Path": protected, "CodeContent": "PRIVATE-SENTINEL"}}}
+            self.assert_denied("antigravity", self.invoke_native("antigravity", cli_payload))
+        normal_cli = {"workspacePaths": [str(self.target)], "toolCall": {
+            "name": "edit_file", "args": {"Path": "src/application.rs"}}}
+        self.assertEqual(self.invoke_native("antigravity", normal_cli)["decision"], "ask")
         self.assertEqual(snapshot_tree(self.target), before)
 
     def test_malformed_and_oversized_input_cannot_be_reported_as_allow(self):

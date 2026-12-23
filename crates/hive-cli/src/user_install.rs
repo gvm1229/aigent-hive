@@ -1,8 +1,10 @@
 pub(crate) mod backup;
 pub(crate) mod deactivation;
 mod host_state;
+pub(crate) use host_state::file_locked_or_busy;
 mod index_removal;
 mod monitor_claim_retirement;
+pub(crate) mod pending_host;
 mod uninstall;
 use super::{emit_action_result, ActionResult, Evidence};
 use crate::usage::{CommandOutput, CommandRunner, QualifiedExecutable, SystemCommandRunner};
@@ -21,9 +23,10 @@ use host_state::{
     codex_compensation_command, compensate_host_mutations, dangling_claude_marketplace_path,
     expected_antigravity_plugin_state, expected_claude_marketplace_path,
     expected_codex_marketplace_root, expected_codex_plugin_source_path,
-    is_recoverable_dangling_codex_marketplace, normalize_host_path, probe_antigravity_state,
-    probe_antigravity_state_if_required, probe_claude_state, probe_claude_state_if_required,
-    probe_codex_state, probe_codex_state_if_required, remove_dangling_claude_marketplace,
+    is_recoverable_dangling_codex_marketplace, known_antigravity_plugin_state, normalize_host_path,
+    probe_antigravity_state, probe_antigravity_state_if_required, probe_claude_state,
+    probe_claude_state_if_required, probe_codex_state, probe_codex_state_if_required,
+    realign_claude_plugin_version, remove_dangling_claude_marketplace,
     resolve_pending_host_transition, restore_missing_codex_marketplace_manifest,
     sanitized_command_diagnostic, validate_antigravity_activation, validate_antigravity_prestate,
     validate_claude_activation, validate_claude_prestate, validate_codex_activation,
@@ -84,6 +87,78 @@ const USER_070_CLAUDE_MARKETPLACE_DIGEST: &str =
 /// template would then break update authentication for every one of these installations.
 const PUBLISHED_CLAUDE_MARKETPLACE_DIGESTS: &[(&str, &str)] = &[
     (
+        "0.9.0",
+        "sha256:53508be2f4767a9fa0a3a17b72ea6041b870fd2f38cb2b72d035740c694c2a41",
+    ),
+    (
+        "0.9.1",
+        "sha256:dd8f552872a487874f7a258dbc818e0309af38596203399be0786b7a0291293c",
+    ),
+    (
+        "0.9.2",
+        "sha256:9524bb252d7caeefee7baeddded17c6197adbdb4f616a867eb5f8b38c5b79e96",
+    ),
+    (
+        "0.9.3",
+        "sha256:4af00981ea7edb6fc66fc06e4406bd9690ff32fe25c435c421f673538cdb7b41",
+    ),
+    (
+        "0.9.4",
+        "sha256:5b7f51c086fc3d4d12a1d60a2395cced77ee0c0c62200e7815001b5c3fed8224",
+    ),
+    (
+        "0.9.5",
+        "sha256:1b7eb42b7aed13d65e8752127625d697357116056e9e4940e2f4e3fecb9b59b2",
+    ),
+    (
+        "0.10.0",
+        "sha256:9db3c537000259c821bcbf3956b3ae8d9fdc97694275b8f34ab98cec4d126253",
+    ),
+    (
+        "0.10.1",
+        "sha256:feaf85aa7c0ab7724a6b0f45d16315f93548438dc5d727e1773c723a8f90734b",
+    ),
+    (
+        "0.10.2",
+        "sha256:03b3362da9113f7ae5d870de6c20d69e4039e3acb5ef56ff0dbff41ca971eb1e",
+    ),
+    (
+        "0.10.3",
+        "sha256:ee609ca48cc13d612af67890ebbac7ac984d080e2bf8e5278e858e5ad7055956",
+    ),
+    (
+        "0.11.0",
+        "sha256:e9612681b9b93d3897c8941ddd40e0fbba9760abf749b39c200e9510a34f91b9",
+    ),
+    (
+        "0.11.1",
+        "sha256:9bfe6e3888bece43c291b075d0a6ca18ef0b6fa13846aaf6ba4fcdc763b8e650",
+    ),
+    (
+        "0.12.0",
+        "sha256:c6020657289dfa9d9258d13f632c3c7b591225cc209bcce542c210d782a4cf8e",
+    ),
+    (
+        "0.13.0",
+        "sha256:56dcd70995dcef4b44bbb01d2cd48d2c4f2a8cb3774d481ac90963dbab539d55",
+    ),
+    (
+        "0.13.1",
+        "sha256:0773c1e777ccfa14273ce93d4d4e80ed5a7b98557bb08c61f55f42c5e0abba6c",
+    ),
+    (
+        "0.14.0",
+        "sha256:2f5ae72deffdcb0e59e643a1b265f12c4fe19cbbbcc12413d0fd1982979015dc",
+    ),
+    (
+        "0.14.1",
+        "sha256:6e2065f220ec47514bc7bc7a12ce7f394a4d978c107f96a71e18053614c13f6f",
+    ),
+    (
+        "0.14.2",
+        "sha256:4f6ac07f12b77631c310d5af4b3ff8d43f3c1df6578b6f8465a4148814293918",
+    ),
+    (
         "0.15.0",
         "sha256:9d039c1a88f693436c143a31435619c12722812bbe4c1c8e8e789f434dbdccbf",
     ),
@@ -102,6 +177,10 @@ const PUBLISHED_CLAUDE_MARKETPLACE_DIGESTS: &[(&str, &str)] = &[
     (
         "0.16.0",
         "sha256:75e98af52458a52eb2868ad1e2cdc9cde4663ae3f2613e466e13c2a50976b82c",
+    ),
+    (
+        "0.16.1",
+        "sha256:2f88cd23c11992e668767fcf48a18ffddb457e69e8d33cfeffc8d1e5d91f7427",
     ),
 ];
 const PRE_SCOPE_ROUTING_SETUP_HIVE_DIGEST: &str =
@@ -206,8 +285,32 @@ const CLAUDE_PLUGIN_MANIFEST: &[u8] =
     include_bytes!("../../../harness/plugins/aigent-hive/.claude-plugin/plugin.json");
 const ANTIGRAVITY_PLUGIN_MANIFEST: &[u8] =
     include_bytes!("../../../harness/plugins/aigent-hive/plugin.json");
+const ANTIGRAVITY_PLUGIN_HOOKS: &[u8] =
+    include_bytes!("../../../harness/plugins/aigent-hive/hooks.json");
+const ANTIGRAVITY_USAGE_CAPTURE: &[u8] =
+    include_bytes!("../../../harness/plugins/aigent-hive/bin/hive-antigravity-usage-capture");
 const CLAUDE_USAGE_CAPTURE: &[u8] =
     include_bytes!("../../../harness/plugins/aigent-hive/bin/hive-claude-usage-capture");
+/// Claude mod: draws sub-function notices as a themed box in the desktop app (OV170-069) and hands
+/// the plan usage Claude Code measures to the local `hive` command (OV170-245).
+const CLAUDE_MOD: [(&str, &[u8]); 4] = [
+    (
+        "hooks/hooks.json",
+        include_bytes!("../../../harness/plugins/aigent-hive/hooks/hooks.json"),
+    ),
+    (
+        "hooks/notices.tsx",
+        include_bytes!("../../../harness/plugins/aigent-hive/hooks/notices.tsx"),
+    ),
+    (
+        "hooks/register.ts",
+        include_bytes!("../../../harness/plugins/aigent-hive/hooks/register.ts"),
+    ),
+    (
+        "hooks/usage.ts",
+        include_bytes!("../../../harness/plugins/aigent-hive/hooks/usage.ts"),
+    ),
+];
 const USER_080_CODEX_PLUGIN_MANIFEST: &[u8] = include_bytes!(
     "../../../harness/user-bases/0.8.0/plugins/aigent-hive/.codex-plugin/plugin.json"
 );
@@ -306,9 +409,8 @@ impl UserHost {
         match self {
             Self::Codex => ">=0.145.0 <1.0.0",
             Self::Claude => ">=2.1.0 <3.0.0",
-            // agy 1.2.x keeps the `plugin` subcommands and `plugin list` JSON schema
-            // that Hive drives, so the whole 1.x line is supported.
-            Self::Antigravity => ">=1.1.7 <2.0.0",
+            // agy 1.x and 2.x keep the `plugin` subcommands and `plugin list` JSON schema.
+            Self::Antigravity => ">=1.1.7 <3.0.0",
         }
     }
 
@@ -427,7 +529,23 @@ struct UserPlan {
     qualified_host_version: Option<String>,
     prior_antigravity_activation_source: bool,
     expected_antigravity_stage: Option<RegularTree>,
+    /// Set when this plan adopts an earlier record that no release table authenticates.
+    adoption: Option<AdoptionSummary>,
+    /// Product version of the install record this plan replaces, if any (OV170-052).
+    prior_product_version: Option<String>,
 }
+
+/// What an adoption took over from an earlier install record (OV170-026).
+#[derive(Clone, Debug)]
+struct AdoptionSummary {
+    prior_version: String,
+    adopted: usize,
+    left_in_place: Vec<String>,
+}
+
+/// Prefix of every refusal of the adoption check; the caller then keeps the earlier
+/// preserving reinstall path.
+const NOT_ADOPTABLE: &str = "earlier Hive installation cannot be adopted";
 
 #[derive(Clone)]
 struct RetiredFile {
@@ -613,12 +731,48 @@ struct AntigravityHostState {
     plugin: Option<AntigravityPluginState>,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct AntigravityPluginState {
     source: String,
     components: Vec<String>,
+    /// Antigravity 1.5 lets the user turn a plugin off; an update keeps that choice.
+    /// Older manifests and the 2.0 `imports` list carry no flag and mean enabled.
+    #[serde(
+        default = "antigravity_plugin_enabled_default",
+        skip_serializing_if = "is_true"
+    )]
+    enabled: bool,
 }
+
+fn antigravity_plugin_enabled_default() -> bool {
+    true
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
+impl AntigravityPluginState {
+    /// Components as a set: Antigravity does not promise an order.
+    fn component_set(&self) -> std::collections::BTreeSet<&str> {
+        self.components.iter().map(String::as_str).collect()
+    }
+
+    /// Same source and components, whatever the enabled flag.
+    fn same_shape(&self, other: &Self) -> bool {
+        self.source == other.source && self.component_set() == other.component_set()
+    }
+}
+
+impl PartialEq for AntigravityPluginState {
+    fn eq(&self, other: &Self) -> bool {
+        self.same_shape(other) && self.enabled == other.enabled
+    }
+}
+
+impl Eq for AntigravityPluginState {}
 
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -667,6 +821,14 @@ pub(crate) fn run_install(arguments: &[String]) -> ExitCode {
 
 pub(crate) fn run_update(arguments: &[String]) -> ExitCode {
     run(UserOperation::Update, arguments)
+}
+
+/// U7: whether a historical handoff's `install|update --scope user ...` arguments still parse.
+#[cfg(test)]
+pub(crate) fn accepts_handoff(arguments: &[String]) -> Result<(), String> {
+    parse(arguments)
+        .map(|_| ())
+        .map_err(|error| error.message().to_owned())
 }
 
 const USER_UNINSTALL_USAGE: &str = "\
@@ -827,6 +989,8 @@ fn execute_uninstall_after_checks(
             removed_hosts.push(host.as_str());
         }
     }
+    // Host settings Hive added (OV170-043) stay: this path serves the preserving reinstall,
+    // and the real `hive uninstall` reverts them in its own resumable phase.
     for (_, manifest_relative, manifest, _) in installed {
         if let Some(manifest) = manifest {
             for entry in manifest.entries {
@@ -1215,6 +1379,48 @@ pub(crate) fn validate_configured_host(
     )
 }
 
+/// True when a host CLI never answered one of Hive's read-only probes.
+///
+/// The caller must also confirm with [`configured_host_has_open_transaction`]
+/// that no host transaction remains, so skipping the host leaves it unchanged.
+/// A selected host whose program is gone (the user removed the host app): nothing of the
+/// user installation was changed, and the update finishes without that host.
+pub(crate) fn is_missing_host_executable(message: &str) -> bool {
+    message.contains(" executable is unavailable; user installation was not changed")
+}
+
+pub(crate) fn is_unresponsive_host_probe(message: &str) -> bool {
+    let timed_out = message.ends_with(": usage sensor timed out")
+        && (message.contains(" structured state probe `")
+            || message.contains(" fixed-argv version probe failed"));
+    // A host CLI whose read-only state listing changed shape (Antigravity 1.5 `plugin list`)
+    // is unreadable rather than drifted: skip it like a silent host (OV170-067).
+    let unreadable = message.contains(" plugin state probe returned malformed ")
+        || message.contains(" plugin state probe returned non-UTF-8 output");
+    timed_out || unreadable
+}
+
+pub(crate) fn configured_host_has_open_transaction(
+    user_root: &Path,
+    selected_host: crate::user_setup::SelectedHost,
+) -> Result<bool, String> {
+    let host = match selected_host {
+        crate::user_setup::SelectedHost::Codex => UserHost::Codex,
+        crate::user_setup::SelectedHost::Claude => UserHost::Claude,
+        crate::user_setup::SelectedHost::Antigravity => UserHost::Antigravity,
+    };
+    let (user_root, root_cap) =
+        open_canonical_user_root(user_root).map_err(|error| error.message().to_owned())?;
+    has_open_transaction(&UserArguments {
+        host,
+        mode: UserMode::Validate,
+        user_root,
+        root_cap,
+        setup_override: None,
+    })
+    .map_err(|error| error.message().to_owned())
+}
+
 /// Read no host cache or configuration. Native structured registration and the
 /// authenticated installed source inventory must both verify before delivery.
 pub(crate) fn validated_codex_plugin_files(
@@ -1231,6 +1437,7 @@ pub(crate) fn validated_project_plugin_files(
     for (host, selected) in [
         ("codex", crate::user_setup::SelectedHost::Codex),
         ("claude", crate::user_setup::SelectedHost::Claude),
+        ("antigravity", crate::user_setup::SelectedHost::Antigravity),
     ] {
         if let Ok(projection) = validated_plugin_files_for_host(user_root, selected) {
             files.hosts.insert(host.to_owned());
@@ -1426,10 +1633,7 @@ pub(crate) fn recover_configured_host(
 }
 
 fn run(operation: UserOperation, arguments: &[String]) -> ExitCode {
-    let action = match operation {
-        UserOperation::Install => "InstallHiveUser",
-        UserOperation::Update => "UpdateHiveUser",
-    };
+    let action = action_name(operation, UserMode::Apply);
     let result = match parse(arguments) {
         Ok(arguments) => execute_command(operation, &arguments, &SystemCommandRunner),
         Err(error) => failure(action, &error),
@@ -1448,34 +1652,165 @@ fn execute_command(
             .iter()
             .map(|host| host.as_str().to_owned())
             .collect();
-        match crate::update_bridge::maybe_setup(&command.user_root, &hosts) {
-            Ok(Some(mut result)) => {
+        let bridge = crate::update_bridge::maybe_setup(&command.user_root, &hosts);
+        let mut result = match bridge.result {
+            Some(mut result) => {
                 result.action = action_name(operation, command.mode);
-                return result;
+                result
             }
-            Ok(None) => {}
-            Err(message) => {
-                return ActionResult {
-                    schema_version: 1,
-                    action: action_name(operation, command.mode),
-                    status: "needs-input",
-                    exit_code: 2,
-                    code: "hive.update-input-pending",
-                    message,
-                    changed_paths: Vec::new(),
-                    evidence: Vec::new(),
-                    next_action: Some(crate::update_bridge::resume_command(&command.user_root)),
-                    data: Some(json!({"settings_preserved":true,"legacy_interaction":"pending"})),
-                }
-            }
+            None => finish_command(operation, command, runner),
+        };
+        report_parent_check(&mut result, bridge.parent_check);
+        if operation == UserOperation::Update || bridge.parent_check.is_some() {
+            settle_handoff(&command.user_root, &mut result, bridge.parent_check);
+        }
+        return result;
+    }
+    if command.mode == UserMode::Validate {
+        if let Some(result) = validate_around_pending_hosts(operation, command, runner) {
+            return result;
         }
     }
-    let mut result = execute_hosts(operation, command, runner);
+    finish_command(operation, command, runner)
+}
+
+/// OV170-117: a host an update skipped (its program missing, or it held its own files open) has
+/// its refresh pending, and for Antigravity its older Hive copy is set aside until the host is
+/// usable again. Checking that host would name the set-aside files as missing. Like
+/// `hive setup --validate`, report it pending and unverified and check the other hosts: an older
+/// updater accepts the update only when this check succeeds.
+fn validate_around_pending_hosts(
+    operation: UserOperation,
+    command: &UserCommandArguments,
+    runner: &impl CommandRunner,
+) -> Option<ActionResult> {
+    let skipped = pending_host::pending(&command.user_root)
+        .into_iter()
+        .filter(|(pending, _)| {
+            command
+                .hosts
+                .iter()
+                .any(|host| host.as_str() == pending.as_str())
+        })
+        .collect::<Vec<_>>();
+    if skipped.is_empty() {
+        return None;
+    }
+    let rest = command
+        .hosts
+        .iter()
+        .copied()
+        .filter(|host| {
+            !skipped
+                .iter()
+                .any(|(pending, _)| pending.as_str() == host.as_str())
+        })
+        .collect::<Vec<_>>();
+    let mut result = if rest.is_empty() {
+        ActionResult {
+            schema_version: 1,
+            action: action_name(operation, command.mode),
+            status: "success",
+            exit_code: 0,
+            code: multi_host_success_code(operation, command.mode),
+            message: "user installation checked".to_owned(),
+            changed_paths: Vec::new(),
+            evidence: Vec::new(),
+            next_action: None,
+            data: Some(json!({
+                "hosts": command.hosts.iter().map(|host| host.as_str()).collect::<Vec<_>>(),
+                "scope": "user",
+                "results": []
+            })),
+        }
+    } else {
+        finish_command(
+            operation,
+            &UserCommandArguments {
+                hosts: rest,
+                mode: command.mode,
+                user_root: command.user_root.clone(),
+            },
+            runner,
+        )
+    };
+    if result.exit_code == 0 {
+        crate::user_setup::mark_unverified_hosts(&mut result, &skipped);
+        if let Some(data) = result.data.as_mut() {
+            data["hosts"] = json!(command
+                .hosts
+                .iter()
+                .map(|host| host.as_str())
+                .collect::<Vec<_>>());
+        }
+    }
+    Some(result)
+}
+
+/// OV170-103: an older Hive updater (a proven or an unproved Hive parent) shows little or none
+/// of this result, so its failure carries the help link in the message and is recorded for the
+/// next run. Any other caller gets the link without a record.
+fn settle_handoff(user_root: &Path, result: &mut ActionResult, parent_check: Option<&'static str>) {
+    let delivery = if matches!(parent_check, Some("proven" | "hive-parent-unproved")) {
+        crate::update_help::Delivery::Unshown
+    } else {
+        crate::update_help::Delivery::Message
+    };
+    crate::update_help::settle(user_root, result, None, delivery);
+}
+
+/// Names how the older-updater parent check ended; no field when no check ran.
+fn report_parent_check(result: &mut ActionResult, parent_check: Option<&'static str>) {
+    let Some(parent_check) = parent_check else {
+        return;
+    };
+    let data = result.data.get_or_insert_with(|| json!({}));
+    if let Some(data) = data.as_object_mut() {
+        data.insert("parent_check".into(), json!(parent_check));
+    }
+}
+
+fn finish_command(
+    operation: UserOperation,
+    command: &UserCommandArguments,
+    runner: &impl CommandRunner,
+) -> ActionResult {
+    let removed = removed_hosts(command, runner);
+    let mut result = if removed.is_empty() {
+        execute_hosts(operation, command, runner)
+    } else {
+        let rest = UserCommandArguments {
+            hosts: command
+                .hosts
+                .iter()
+                .copied()
+                .filter(|host| !removed.iter().any(|(gone, _)| gone == host))
+                .collect(),
+            mode: command.mode,
+            user_root: command.user_root.clone(),
+        };
+        if rest.hosts.is_empty() {
+            ActionResult {
+                schema_version: 1,
+                action: action_name(operation, command.mode),
+                status: "success",
+                exit_code: 0,
+                code: multi_host_success_code(operation, command.mode),
+                message: "user installation updated; no selected host program was found".to_owned(),
+                changed_paths: Vec::new(),
+                evidence: Vec::new(),
+                next_action: None,
+                data: Some(json!({"hosts": [], "scope": "user", "results": []})),
+            }
+        } else {
+            execute_hosts(operation, &rest, runner)
+        }
+    };
     if result.exit_code == 0
         && operation == UserOperation::Update
         && command.mode == UserMode::Apply
-        && command.hosts.contains(&UserHost::Codex)
     {
+        // Any selected host: an installed monitor copy follows the program (OV170-053).
         match crate::usage_monitor::upgrade_existing(&command.user_root) {
             Ok(Some(upgrade)) => {
                 if let Some(paths) = upgrade["changed_paths"].as_array() {
@@ -1502,7 +1837,111 @@ fn execute_command(
             }
         }
     }
+    if result.exit_code == 0 && !removed.is_empty() {
+        park_removed_hosts(operation, command, &mut result, &removed);
+    }
     result
+}
+
+/// OV170-089: selected hosts whose program is gone although Hive installed for them before.
+///
+/// An older updater on Linux and macOS, whose parent image the update bridge does not prove,
+/// refreshes the user projection itself after its binary update: 0.11.0 and later run
+/// `update --scope user --hosts ... --apply`, and 0.10.1 runs `install --scope user --hosts
+/// ... --apply` (the test.22 matrix still failed there). Like the setup path
+/// (`is_missing_host_executable`), either command finishes without such a host: nothing of it
+/// changes here, and `park_removed_hosts` records its refresh as pending. A host Hive never
+/// installed and without a program is not removed and still fails.
+fn removed_hosts(
+    command: &UserCommandArguments,
+    runner: &impl CommandRunner,
+) -> Vec<(UserHost, crate::user_setup::SelectedHost)> {
+    if command.mode != UserMode::Apply {
+        return Vec::new();
+    }
+    command
+        .hosts
+        .iter()
+        .copied()
+        .filter(|host| runner.qualify(host_program(*host)).is_err())
+        .map(|host| (host, selected_host(host)))
+        .filter(|(_, selected)| pending_host::was_installed(&command.user_root, *selected))
+        .collect()
+}
+
+const fn host_program(host: UserHost) -> &'static str {
+    match host {
+        UserHost::Codex => "codex",
+        UserHost::Claude => "claude",
+        UserHost::Antigravity => "agy",
+    }
+}
+
+const fn selected_host(host: UserHost) -> crate::user_setup::SelectedHost {
+    match host {
+        UserHost::Codex => crate::user_setup::SelectedHost::Codex,
+        UserHost::Claude => crate::user_setup::SelectedHost::Claude,
+        UserHost::Antigravity => crate::user_setup::SelectedHost::Antigravity,
+    }
+}
+
+/// Record each removed host as pending with its reason and next step, set Antigravity's older
+/// Hive copy aside (`pending_host::park`), and report the host unverified. A marker that cannot
+/// be written fails the update: Hive never leaves an older copy stale without saying so.
+fn park_removed_hosts(
+    operation: UserOperation,
+    command: &UserCommandArguments,
+    result: &mut ActionResult,
+    removed: &[(UserHost, crate::user_setup::SelectedHost)],
+) {
+    let unverified = removed
+        .iter()
+        .map(|(host, selected)| {
+            (
+                *selected,
+                format!(
+                    "{} executable is unavailable; user installation was not changed",
+                    host_program(*host)
+                ),
+            )
+        })
+        .collect::<Vec<_>>();
+    let names = removed
+        .iter()
+        .map(|(host, _)| host.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let hint = crate::user_setup::retry_hint(&unverified, &names);
+    let mut pending = serde_json::Map::new();
+    for (selected, reason) in &unverified {
+        match pending_host::park(&command.user_root, *selected, reason, &hint) {
+            Ok(set_aside) => {
+                pending.insert(
+                    selected.as_str().to_owned(),
+                    json!({"reason":reason,"next":hint,"older_hive_copy_set_aside":set_aside,
+                    "marker":".hive/install/pending-host-refresh.json"}),
+                );
+            }
+            Err(error) => {
+                *result = failure(
+                    action_name(operation, command.mode),
+                    &InstallError::Verification(format!(
+                        "{} refresh could not be recorded as pending: {error}",
+                        selected.as_str()
+                    )),
+                );
+                return;
+            }
+        }
+    }
+    crate::user_setup::mark_unverified_hosts(result, &unverified);
+    let data = result.data.get_or_insert_with(|| json!({}));
+    data["hosts"] = json!(command
+        .hosts
+        .iter()
+        .map(|host| host.as_str())
+        .collect::<Vec<_>>());
+    data["pending_host_refresh"] = serde_json::Value::Object(pending);
 }
 
 fn execute_hosts(
@@ -1575,7 +2014,11 @@ fn execute_hosts(
     }
     changed_paths.sort();
     changed_paths.dedup();
-    ActionResult {
+    // One pointer for the whole run: every host shares the same guide (OV170-052).
+    let migration_guide = host_results
+        .iter()
+        .find_map(|result| result["data"].get("migration_guide").cloned());
+    let mut result = ActionResult {
         schema_version: 1,
         action: action_name(operation, command.mode),
         status: "success",
@@ -1596,7 +2039,16 @@ fn execute_hosts(
             "results": host_results,
             "preflight_completed": command.mode == UserMode::Apply
         })),
+    };
+    if let Some(pointer) = migration_guide {
+        if command.mode == UserMode::Apply {
+            result.next_action = Some(crate::migration::pointer_sentence(&pointer));
+        }
+        if let Some(data) = result.data.as_mut() {
+            data["migration_guide"] = pointer;
+        }
     }
+    result
 }
 
 fn host_arguments(
@@ -1614,8 +2066,13 @@ fn host_arguments(
     })
 }
 
-fn action_name(operation: UserOperation, mode: UserMode) -> &'static str {
-    if mode == UserMode::Validate {
+/// The action every update handoff reports (OV170-103 3.1 item 3): `install`/`update --apply`
+/// from an older updater, `__complete-user-update` and the first run. Older updaters accept a
+/// result only with this name, so it is spelled in this one place.
+pub(crate) const HANDOFF_ACTION: &str = action_name(UserOperation::Update, UserMode::Apply);
+
+const fn action_name(operation: UserOperation, mode: UserMode) -> &'static str {
+    if matches!(mode, UserMode::Validate) {
         "ValidateHiveUser"
     } else {
         match operation {
@@ -1824,6 +2281,9 @@ fn push_user_host(
     Ok(())
 }
 
+/// The user folder Hive uses when no `--user-root` is given: `USERPROFILE` on Windows and
+/// `HOME` elsewhere. Black-box tests point that one variable at a disposable folder.
+#[cfg(not(test))]
 fn resolve_user_root() -> Result<PathBuf, InstallError> {
     let value = if cfg!(windows) {
         env::var_os("USERPROFILE")
@@ -1834,37 +2294,119 @@ fn resolve_user_root() -> Result<PathBuf, InstallError> {
     Ok(PathBuf::from(value))
 }
 
+/// In-process unit tests never resolve the real user folder: every test without its own
+/// `--user-root` gets a disposable folder for its test thread (OV170-091).
+#[cfg(test)]
+#[allow(clippy::unnecessary_wraps)] // same signature as the real lookup
+fn resolve_user_root() -> Result<PathBuf, InstallError> {
+    Ok(unit_test_user_root())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The test harness runs each test on its own thread, so this guard is dropped, and the
+    /// folder deleted, when that test ends. A folder is made only when a test asks for it.
+    static UNIT_TEST_USER_ROOT: tempfile::TempDir = tempfile::Builder::new()
+        .prefix("hive-unit-test-home-")
+        .tempdir()
+        .expect("disposable unit-test user root");
+}
+
+#[cfg(test)]
+pub(crate) fn unit_test_user_root() -> PathBuf {
+    UNIT_TEST_USER_ROOT.with(|root| root.path().to_path_buf())
+}
+
+/// A `git` command. Under unit tests it never reads this machine's Git settings: an empty
+/// global file inside the test's disposable user root, no system file, and a fixed author
+/// and committer (OV170-091).
+pub(crate) fn git_command() -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut command = std::process::Command::new("git");
+    #[cfg(test)]
+    {
+        let global = unit_test_user_root().join(".gitconfig");
+        if !global.exists() {
+            fs::write(&global, b"").expect("empty unit-test Git settings");
+        }
+        command
+            .env("GIT_CONFIG_GLOBAL", global)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env_remove("GIT_CONFIG_COUNT")
+            .env_remove("GIT_CONFIG_PARAMETERS")
+            .env("GIT_AUTHOR_NAME", "Hive Fixture")
+            .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
+            .env("GIT_COMMITTER_NAME", "Hive Fixture")
+            .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid");
+    }
+    command
+}
+
 pub(crate) fn resolve_user_root_path() -> Result<PathBuf, String> {
     resolve_user_root().map_err(|error| error.message().to_owned())
 }
 
 /// Return the configured hosts whose installed user projections are provably owned by the
 /// currently running Hive product. This deliberately has no default-host behavior: a missing
-/// host manifest produces no refresh scope, while a malformed, forged, or drifted manifest is a
-/// hard error before an updater can mutate anything.
+/// host manifest produces no refresh scope. A malformed, forged, or drifted manifest leaves that
+/// host out of the scope (OV170-085 B7: one broken host record must not stop the others); when
+/// no host authenticates and at least one was rejected, the rejection is a hard error before an
+/// updater can mutate anything.
 pub(crate) fn authenticated_saved_projection_hosts(
     user_root: &Path,
 ) -> Result<Vec<String>, String> {
+    let (hosts, rejected) = saved_projection_scope(user_root)?;
+    if hosts.is_empty() && !rejected.is_empty() {
+        return Err(rejected.join("; "));
+    }
+    for reason in &rejected {
+        eprintln!(
+            "warning: this host's saved Hive record failed its check and is left out of the update; the rest continue: {reason}"
+        );
+    }
+    Ok(hosts)
+}
+
+/// The authenticated hosts and, per rejected host, `"<host>: <reason>"`.
+pub(crate) fn saved_projection_scope(
+    user_root: &Path,
+) -> Result<(Vec<String>, Vec<String>), String> {
     let (canonical_root, root_cap) =
         open_canonical_user_root(user_root).map_err(|error| error.message().to_owned())?;
     let Some(operational) = crate::user_setup::resolved_operational_skills(&root_cap)
         .map_err(|error| error.message().to_owned())?
     else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     };
 
     let mut hosts = Vec::new();
+    let mut rejected = Vec::new();
+    let pending = pending_host::pending(user_root);
     for selected in &operational.0.selected_hosts {
         let host = match selected {
             crate::user_setup::SelectedHost::Codex => UserHost::Codex,
             crate::user_setup::SelectedHost::Claude => UserHost::Claude,
             crate::user_setup::SelectedHost::Antigravity => UserHost::Antigravity,
         };
-        let manifest_relative = PathBuf::from(format!(".hive/install/{}.json", host.as_str()));
-        let Some(manifest) = read_installed_manifest(&root_cap, &manifest_relative, host)
-            .map_err(|error| error.message().to_owned())?
-        else {
+        if pending
+            .iter()
+            .any(|(parked, _)| parked.as_str() == host.as_str())
+        {
+            // U1/U2 (#407 defect 1): an earlier update parked this host and may have set its
+            // older Hive copy aside, so its saved bytes cannot be checked here. It stays in
+            // scope as a waiting host, like `validate_around_pending_hosts`; the completion
+            // after the handoff restores or refreshes it with the install path's own checks.
+            hosts.push(host.as_str().to_owned());
             continue;
+        }
+        let manifest_relative = PathBuf::from(format!(".hive/install/{}.json", host.as_str()));
+        let manifest = match read_installed_manifest(&root_cap, &manifest_relative, host) {
+            Ok(Some(manifest)) => manifest,
+            Ok(None) => continue,
+            Err(error) => {
+                rejected.push(format!("{}: {}", host.as_str(), error.message()));
+                continue;
+            }
         };
         let (_, host_root_cap) = open_canonical_user_root(&canonical_root)
             .map_err(|error| error.message().to_owned())?;
@@ -1875,11 +2417,12 @@ pub(crate) fn authenticated_saved_projection_hosts(
             root_cap: host_root_cap,
             setup_override: Some(operational.clone()),
         };
-        authenticate_saved_projection_host(&arguments, &manifest)
-            .map_err(|error| error.message().to_owned())?;
-        hosts.push(host.as_str().to_owned());
+        match authenticate_saved_projection_host(&arguments, &manifest) {
+            Ok(()) => hosts.push(host.as_str().to_owned()),
+            Err(error) => rejected.push(format!("{}: {}", host.as_str(), error.message())),
+        }
     }
-    Ok(hosts)
+    Ok((hosts, rejected))
 }
 
 /// Authenticate a projection written by an earlier Hive release with the same release inventory
@@ -2031,6 +2574,34 @@ fn authenticate_current_projection_host(
     Ok(())
 }
 
+pub(crate) fn reject_dot_hive_user_root(root: &Path) -> Result<(), String> {
+    let absolute = if root.is_absolute() {
+        root.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|error| format!("cannot resolve current directory: {error}"))?
+            .join(root)
+    };
+    let normalized = hive_core::normalize_platform_root(&absolute);
+    if normalized.file_name() == Some(std::ffi::OsStr::new(".hive"))
+        && !normalized
+            .join(".hive")
+            .join("config")
+            .join("user-setup.yml")
+            .is_file()
+        && normalized.join("config").join("user-setup.yml").is_file()
+    {
+        if let Some(parent) = normalized.parent() {
+            return Err(format!(
+                "--user-root must be the user's home directory (for example, {}), not the .hive directory itself ({})",
+                parent.display(),
+                normalized.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn open_user_root(root: &Path) -> Result<Dir, InstallError> {
     let absolute = if root.is_absolute() {
         root.to_path_buf()
@@ -2042,6 +2613,7 @@ fn open_user_root(root: &Path) -> Result<Dir, InstallError> {
             .join(root)
     };
     let root = hive_core::normalize_platform_root(&absolute);
+    reject_dot_hive_user_root(&root).map_err(InstallError::Input)?;
     let parent = root
         .parent()
         .ok_or_else(|| InstallError::Input("user root has no parent directory".to_owned()))?;
@@ -2164,6 +2736,45 @@ pub(crate) fn lock_setup_state(root: &Dir, scope: &str) -> Result<std::fs::File,
     file.try_lock()
         .map_err(|_| "another setup state write is running".to_owned())?;
     Ok(file)
+}
+
+/// Set aside an interrupted write's claim objects (OV170-088, upgrade contract U4).
+/// Each retained object is backed up and moved to `.hive/quarantine/`; the empty claim
+/// folder is then removed. Callers must hold their scope lock. Only registered derived
+/// paths are accepted, so user data is never moved.
+pub(crate) fn quarantine_setup_write_claim(
+    root: &Dir,
+    relative: &Path,
+    reason: &str,
+) -> Result<Vec<backup::Quarantined>, String> {
+    let Some((parent, _)) =
+        capability_parent(root, relative, false).map_err(|error| error.message().to_owned())?
+    else {
+        return Ok(Vec::new());
+    };
+    let name = claim_name(relative);
+    match parent.open_dir_nofollow(&name) {
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.to_string()),
+    }
+    let folder = relative
+        .parent()
+        .unwrap_or_else(|| Path::new(""))
+        .join(&name);
+    let mut moved = Vec::new();
+    for object in ["claimed.bin", "replacement.bin"] {
+        moved.extend(backup::quarantine(
+            root,
+            &folder.join(object),
+            "interrupted_write",
+            reason,
+        )?);
+    }
+    parent
+        .remove_dir(&name)
+        .map_err(|error| format!("cannot remove the emptied setup state claim: {error}"))?;
+    Ok(moved)
 }
 
 /// Read retained objects only; callers must hold their scope lock before recovery.
@@ -2653,36 +3264,94 @@ fn execute(
         Err(error)
             if operation == UserOperation::Install && requires_preserving_reinstall(&error) =>
         {
-            match arguments.mode {
-                UserMode::DryRun => return Ok(preserving_reinstall_dry_run(operation, arguments)),
-                UserMode::Apply => {
+            // OV170-026: adopt the earlier install in place when its Hive-only files still hold
+            // their recorded bytes; otherwise keep the backed-up preserving reinstall.
+            let adopted = match arguments.mode {
+                UserMode::DryRun | UserMode::Apply => build_plan_with(arguments, true).ok(),
+                UserMode::Validate | UserMode::Recover => None,
+            };
+            match (adopted, arguments.mode) {
+                (Some(plan), _) => plan,
+                (None, UserMode::DryRun) => {
+                    return Ok(preserving_reinstall_dry_run(operation, arguments))
+                }
+                (None, UserMode::Apply) => {
                     return execute_preserving_reinstall(operation, arguments, runner);
                 }
-                UserMode::Validate => return Err(error),
-                UserMode::Recover => unreachable!("recovery returns before plan construction"),
+                (None, UserMode::Validate) => return Err(error),
+                (None, UserMode::Recover) => {
+                    unreachable!("recovery returns before plan construction")
+                }
             }
         }
         Err(error) => return Err(error),
     };
+    let adoption = plan.adoption.clone();
+    let result = execute_planned(operation, arguments, runner, &mut plan)?;
+    Ok(match adoption {
+        Some(summary) => adoption_result(result, &summary, arguments.mode),
+        None => result,
+    })
+}
+
+/// Mark a dry run or apply that adopted an earlier install instead of reinstalling.
+fn adoption_result(
+    mut result: ActionResult,
+    summary: &AdoptionSummary,
+    mode: UserMode,
+) -> ActionResult {
+    result.code = if mode == UserMode::DryRun {
+        "hive.user-install-dry-run-adoption-planned"
+    } else {
+        "hive.user-install-complete-after-adoption"
+    };
+    result.message = format!(
+        "{}; adopted {} Hive-only files of the earlier {} install without reinstalling, {} other recorded paths left in place",
+        result.message,
+        summary.adopted,
+        summary.prior_version,
+        summary.left_in_place.len()
+    );
+    let adoption = json!({
+        "prior_version": summary.prior_version,
+        "adopted_entries": summary.adopted,
+        "left_in_place": summary.left_in_place,
+        "reinstalled": false,
+    });
+    match result.data.as_mut() {
+        Some(serde_json::Value::Object(map)) => {
+            map.insert("adoption".to_owned(), adoption);
+        }
+        _ => result.data = Some(json!({ "adoption": adoption })),
+    }
+    result
+}
+
+fn execute_planned(
+    operation: UserOperation,
+    arguments: &UserArguments,
+    runner: &impl CommandRunner,
+    plan: &mut UserPlan,
+) -> Result<ActionResult, InstallError> {
     match arguments.mode {
         UserMode::DryRun => {
-            let executable = qualify_host(arguments, &plan, runner)?;
+            let executable = qualify_host(arguments, plan, runner)?;
             let executable = executable.as_ref().ok_or_else(|| {
                 InstallError::Internal("qualified host executable is missing".to_owned())
             })?;
             let host_version = probe_supported_host_version(arguments.host, executable, runner)?;
-            bind_host_version(&mut plan, &host_version);
+            bind_host_version(plan, &host_version);
             let codex = probe_codex_state_if_required(arguments, Some(executable), runner)?;
             let claude = probe_claude_state_if_required(arguments, Some(executable), runner)?;
             let antigravity =
                 probe_antigravity_state_if_required(arguments, Some(executable), runner)?;
             validate_codex_prestate(arguments, codex.as_ref())?;
             validate_claude_prestate(arguments, claude.as_ref())?;
-            validate_antigravity_prestate(arguments, &plan, antigravity.as_ref())?;
+            validate_antigravity_prestate(arguments, plan, antigravity.as_ref())?;
             let mut result = success_result(
                 operation,
                 arguments,
-                &plan,
+                plan,
                 "hive.user-install-dry-run-complete",
                 "user installation dry run completed",
                 None,
@@ -2705,23 +3374,23 @@ fn execute(
                     plan.changed_paths.len()
                 )));
             }
-            let executable = qualify_host(arguments, &plan, runner)?;
+            let executable = qualify_host(arguments, plan, runner)?;
             let executable = executable.as_ref().ok_or_else(|| {
                 InstallError::Internal("qualified host executable is missing".to_owned())
             })?;
             let host_version = probe_supported_host_version(arguments.host, executable, runner)?;
-            bind_host_version(&mut plan, &host_version);
-            validate_installed_host(arguments, &plan, executable, runner)?;
+            bind_host_version(plan, &host_version);
+            validate_installed_host(arguments, plan, executable, runner)?;
             Ok(success_result(
                 operation,
                 arguments,
-                &plan,
+                plan,
                 "hive.user-install-valid",
                 "user installation is valid",
                 None,
             ))
         }
-        UserMode::Apply => execute_apply(operation, arguments, runner, &mut plan),
+        UserMode::Apply => execute_apply(operation, arguments, runner, plan),
         UserMode::Recover => unreachable!("recovery returns before plan construction"),
     }
 }
@@ -2740,10 +3409,7 @@ fn preserving_reinstall_dry_run(
 ) -> ActionResult {
     ActionResult {
         schema_version: 1,
-        action: match operation {
-            UserOperation::Install => "InstallHiveUser",
-            UserOperation::Update => "UpdateHiveUser",
-        },
+        action: action_name(operation, arguments.mode),
         status: "success",
         exit_code: 0,
         code: "hive.user-install-dry-run-preserving-reinstall-planned",
@@ -2772,7 +3438,7 @@ fn preserving_reinstall_dry_run(
                 ".hive/history"
             ],
             "backup_transaction_planned": true,
-            "backup_location": "hive-backups",
+            "backup_location": backup::location::label(&arguments.root_cap),
         })),
     }
 }
@@ -2789,9 +3455,13 @@ fn execute_preserving_reinstall(
         .iter()
         .map(PathBuf::from)
         .collect();
+    let mut prior_product_version = None;
     for host in [UserHost::Codex, UserHost::Claude, UserHost::Antigravity] {
         let relative = PathBuf::from(format!(".hive/install/{}.json", host.as_str()));
         if let Some(manifest) = read_installed_manifest(&arguments.root_cap, &relative, host)? {
+            if host == arguments.host {
+                prior_product_version = Some(manifest.product_version.clone());
+            }
             affected.extend(
                 manifest
                     .entries
@@ -2843,6 +3513,12 @@ fn execute_preserving_reinstall(
         }
         _ => reinstalled.data = Some(json!({ "preinstall_backup": backup_value })),
     }
+    attach_migration_guide(
+        &mut reinstalled,
+        prior_product_version.as_deref(),
+        arguments.host,
+        true,
+    );
     Ok(reinstalled)
 }
 
@@ -2853,6 +3529,7 @@ fn execute_apply(
     runner: &impl CommandRunner,
     plan: &mut UserPlan,
 ) -> Result<ActionResult, InstallError> {
+    let prior_product_version = plan.prior_product_version.clone();
     let host_executable = qualify_host(arguments, plan, runner)?;
     let host_version = host_executable
         .as_ref()
@@ -3027,7 +3704,21 @@ fn execute_apply(
     if let Some(data) = result.data.as_mut() {
         data["user_projection"] = json!({"paths": projection.reports});
         data["recovery_backup"] = json!(recovery_backup.as_deref().map(portable));
+        if operation == UserOperation::Update {
+            // OV170-044: an update also tells how to stop the automatic project sync.
+            data["project_sync"] = json!({
+                "automatic": true,
+                "applies_to": "projects that already have .hive/, at the next session start",
+                "turn_off": "set the environment variable HIVE_PROJECT_SYNC=off"
+            });
+        }
     }
+    attach_migration_guide(
+        &mut result,
+        prior_product_version.as_deref(),
+        arguments.host,
+        true,
+    );
     if index_rebuild_deferred {
         let path = arguments.user_root.to_string_lossy();
         let quoted = if cfg!(windows) {
@@ -3178,7 +3869,10 @@ fn build_desired_user_files(
             files.insert(
                 plugin_relative.join(".codex-plugin/plugin.json"),
                 PlannedFile {
-                    bytes: CODEX_PLUGIN_MANIFEST.to_vec(),
+                    bytes: label_plugin_manifest_descriptions(
+                        CODEX_PLUGIN_MANIFEST,
+                        env!("HIVE_PACKAGE_VERSION"),
+                    ),
                     executable: false,
                     ownership: "immutable-plugin-package",
                 },
@@ -3186,7 +3880,10 @@ fn build_desired_user_files(
             files.insert(
                 plugin_relative.join(".claude-plugin/plugin.json"),
                 PlannedFile {
-                    bytes: CLAUDE_PLUGIN_MANIFEST.to_vec(),
+                    bytes: stamp_plugin_manifest_version(
+                        CLAUDE_PLUGIN_MANIFEST,
+                        env!("HIVE_PACKAGE_VERSION"),
+                    ),
                     executable: false,
                     ownership: "immutable-plugin-package",
                 },
@@ -3199,6 +3896,7 @@ fn build_desired_user_files(
                     ownership: "immutable-plugin-package",
                 },
             );
+            insert_migration_guide(&mut files, &plugin_relative);
             files.insert(
                 plugin_relative.join("bin/hive-claude-usage-capture"),
                 PlannedFile {
@@ -3207,6 +3905,18 @@ fn build_desired_user_files(
                     ownership: "immutable-plugin-package",
                 },
             );
+            if arguments.host == UserHost::Claude {
+                for (relative_path, bytes) in CLAUDE_MOD {
+                    files.insert(
+                        plugin_relative.join(relative_path),
+                        PlannedFile {
+                            bytes: bytes.to_vec(),
+                            executable: false,
+                            ownership: "immutable-plugin-package",
+                        },
+                    );
+                }
+            }
             let marketplace = match arguments.host {
                 UserHost::Codex => render_codex_marketplace(),
                 UserHost::Claude => render_claude_marketplace(),
@@ -3233,28 +3943,51 @@ fn build_desired_user_files(
                 let Some(skill_path) = strip_project_skill_prefix(&path) else {
                     continue;
                 };
+                // Antigravity loads Skills from the registered plugin only. A second copy in
+                // `.gemini/config/skills/` listed every Skill twice (OV170-083); an update
+                // retires the copies earlier releases wrote there.
                 files.insert(
                     plugin_relative.join(&skill_path),
                     PlannedFile {
-                        bytes: bytes.clone(),
+                        bytes,
                         executable: false,
                         ownership: "immutable-plugin-package",
                     },
                 );
-                files.insert(
-                    Path::new(".gemini/config").join(skill_path),
-                    PlannedFile {
-                        bytes,
-                        executable: false,
-                        ownership: "host-skill-projection",
-                    },
-                );
             }
+            insert_migration_guide(&mut files, &plugin_relative);
             files.insert(
                 plugin_relative.join("plugin.json"),
                 PlannedFile {
-                    bytes: ANTIGRAVITY_PLUGIN_MANIFEST.to_vec(),
+                    bytes: stamp_plugin_manifest_version(
+                        ANTIGRAVITY_PLUGIN_MANIFEST,
+                        env!("HIVE_PACKAGE_VERSION"),
+                    ),
                     executable: false,
+                    ownership: "immutable-plugin-package",
+                },
+            );
+            files.insert(
+                plugin_relative.join("hooks.json"),
+                PlannedFile {
+                    bytes: ANTIGRAVITY_PLUGIN_HOOKS.to_vec(),
+                    executable: false,
+                    ownership: "immutable-plugin-package",
+                },
+            );
+            files.insert(
+                plugin_relative.join("assets/hive-logo-plugin.png"),
+                PlannedFile {
+                    bytes: CODEX_PLUGIN_LOGO.to_vec(),
+                    executable: false,
+                    ownership: "immutable-plugin-package",
+                },
+            );
+            files.insert(
+                plugin_relative.join("bin/hive-antigravity-usage-capture"),
+                PlannedFile {
+                    bytes: ANTIGRAVITY_USAGE_CAPTURE.to_vec(),
+                    executable: true,
                     ownership: "immutable-plugin-package",
                 },
             );
@@ -3266,6 +3999,19 @@ fn build_desired_user_files(
         guidance_relative,
         marketplace_root,
     })
+}
+
+/// The agent migration guide ships inside each host's plugin package (OV170-052), so it is a
+/// Hive-only file that uninstall removes and later releases authenticate by location.
+fn insert_migration_guide(files: &mut BTreeMap<PathBuf, PlannedFile>, plugin_relative: &Path) {
+    files.insert(
+        plugin_relative.join(crate::migration::PLUGIN_GUIDE_RELATIVE),
+        PlannedFile {
+            bytes: crate::migration::GUIDE.as_bytes().to_vec(),
+            executable: false,
+            ownership: "immutable-plugin-package",
+        },
+    );
 }
 
 fn authenticated_current_inventory(
@@ -3285,6 +4031,13 @@ fn authenticated_current_inventory(
 
 #[allow(clippy::too_many_lines)]
 fn build_plan(arguments: &UserArguments) -> Result<UserPlan, InstallError> {
+    build_plan_with(arguments, false)
+}
+
+/// `adopt`: when no release identity authenticates the installed record, take over its
+/// entries in Hive-only locations instead of failing (OV170-026).
+#[allow(clippy::too_many_lines)]
+fn build_plan_with(arguments: &UserArguments, adopt: bool) -> Result<UserPlan, InstallError> {
     let installed_operational = crate::user_setup::resolved_operational_skills(&arguments.root_cap)
         .map_err(|error| InstallError::Conflict(error.message().to_owned()))?;
     let operational = arguments
@@ -3351,7 +4104,7 @@ fn build_plan(arguments: &UserArguments) -> Result<UserPlan, InstallError> {
         &source_release_digest,
         &entries,
     );
-    let retired_files = validate_prior_ownership(
+    let (retired_files, adoption) = validate_prior_ownership(
         &arguments.root_cap,
         &files,
         &guidance_relative,
@@ -3359,6 +4112,7 @@ fn build_plan(arguments: &UserArguments) -> Result<UserPlan, InstallError> {
         &entries,
         prior_manifest.as_ref(),
         authenticated_prior.as_ref(),
+        adopt,
     )?;
     let prior_antigravity_activation_source = arguments.host == UserHost::Antigravity
         && prior_manifest.as_ref().is_some_and(|manifest| {
@@ -3435,6 +4189,8 @@ fn build_plan(arguments: &UserArguments) -> Result<UserPlan, InstallError> {
         qualified_host_version: None,
         prior_antigravity_activation_source,
         expected_antigravity_stage,
+        adoption,
+        prior_product_version: prior_manifest.map(|manifest| manifest.product_version),
     })
 }
 
@@ -3465,6 +4221,7 @@ fn guidance_path(host: UserHost, root: &Dir) -> Result<PathBuf, InstallError> {
     }
 }
 
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn validate_prior_ownership(
     root: &Dir,
     files: &BTreeMap<PathBuf, PlannedFile>,
@@ -3473,7 +4230,9 @@ fn validate_prior_ownership(
     expected_entries: &[UserOwnershipEntry],
     prior: Option<&UserOwnershipManifest>,
     authenticated_prior: Option<&AuthenticatedUserInventory>,
-) -> Result<BTreeMap<PathBuf, RetiredFile>, InstallError> {
+    adopt: bool,
+) -> Result<(BTreeMap<PathBuf, RetiredFile>, Option<AdoptionSummary>), InstallError> {
+    let mut adoption = None;
     let authenticated = if let Some(manifest) = prior {
         let recomputed = inventory_digest(
             manifest.host,
@@ -3501,16 +4260,26 @@ fn validate_prior_ownership(
                 current_entries: expected_entries,
                 authenticated_prior,
             },
-        )
-        .ok_or_else(|| {
-            InstallError::Conflict(
-                "installed ownership manifest does not match an authenticated Hive release"
-                    .to_owned(),
-            )
-        })?;
-        validate_manifest_against_authenticated_inventory(manifest, &authenticated)?;
-        validate_authenticated_installed_bytes(root, &authenticated)?;
-        Some(authenticated)
+        );
+        match authenticated {
+            Some(authenticated) => {
+                validate_manifest_against_authenticated_inventory(manifest, &authenticated)?;
+                validate_authenticated_installed_bytes(root, &authenticated)?;
+                Some(authenticated)
+            }
+            None if adopt => {
+                let (adopted, summary) =
+                    adoptable_user_inventory(root, manifest, expected_entries)?;
+                adoption = Some(summary);
+                Some(adopted)
+            }
+            None => {
+                return Err(InstallError::Conflict(
+                    "installed ownership manifest does not match an authenticated Hive release"
+                        .to_owned(),
+                ))
+            }
+        }
     } else {
         None
     };
@@ -3535,8 +4304,13 @@ fn validate_prior_ownership(
             continue;
         }
         let Some(entry) = authenticated_entries.get(path.as_str()) else {
+            let prefix = if adoption.is_some() {
+                format!("{NOT_ADOPTABLE}: ")
+            } else {
+                String::new()
+            };
             return Err(InstallError::Conflict(format!(
-                "occupied user installation path lacks exact prior Hive ownership: {path}"
+                "{prefix}occupied user installation path lacks exact prior Hive ownership: {path}"
             )));
         };
         if entry.ownership != planned.ownership {
@@ -3572,7 +4346,63 @@ fn validate_prior_ownership(
             );
         }
     }
-    Ok(retired)
+    Ok((retired, adoption))
+}
+
+/// Adoption of an earlier install record that no release identity authenticates (OV160-016
+/// change 1, OV170-026). The record must be internally reproducible (checked by the caller),
+/// name a release from 0.9.0 up to the running version, and list sorted unique paths. Only its
+/// entries in Hive-only locations (`hive_exclusive_entry`, retirement by
+/// `retirable_hive_tree_entry`) are taken over, and every adopted managed file must still hold
+/// its recorded bytes: one changed file refuses the whole adoption. Every other entry is left
+/// in place, never replaced or retired.
+fn adoptable_user_inventory(
+    root: &Dir,
+    manifest: &UserOwnershipManifest,
+    current_entries: &[UserOwnershipEntry],
+) -> Result<(AuthenticatedUserInventory, AdoptionSummary), InstallError> {
+    let refuse = |reason: &str| InstallError::Conflict(format!("{NOT_ADOPTABLE}: {reason}"));
+    let recorded = parse_three_part_version(&manifest.product_version)
+        .map_err(|_| refuse("the record does not name a release version"))?;
+    let running = parse_three_part_version(env!("CARGO_PKG_VERSION"))?;
+    if recorded < (0, 9, 0) || recorded > running {
+        return Err(refuse(
+            "the record names a release outside 0.9.0 to the running version",
+        ));
+    }
+    if !manifest
+        .entries
+        .windows(2)
+        .all(|pair| pair[0].path < pair[1].path)
+    {
+        return Err(refuse("the record lists unsorted or duplicate paths"));
+    }
+    let current = current_entries
+        .iter()
+        .map(|entry| entry.path.as_str())
+        .collect::<BTreeSet<_>>();
+    let (adopted, left): (Vec<_>, Vec<_>) = manifest.entries.iter().cloned().partition(|entry| {
+        hive_exclusive_entry(manifest.host, entry)
+            && (!is_managed_ownership(&entry.ownership)
+                || current.contains(entry.path.as_str())
+                || retirable_hive_tree_entry(entry))
+    });
+    let inventory = AuthenticatedUserInventory {
+        product_version: manifest.product_version.clone(),
+        host: manifest.host,
+        host_version_range: manifest.host_version_range.clone(),
+        source_release_digest: manifest.source_release_digest.clone(),
+        guidance_path: manifest.guidance_path.clone(),
+        entries: adopted,
+    };
+    validate_authenticated_installed_bytes(root, &inventory)
+        .map_err(|error| refuse(error.message()))?;
+    let summary = AdoptionSummary {
+        prior_version: manifest.product_version.clone(),
+        adopted: inventory.entries.len(),
+        left_in_place: left.into_iter().map(|entry| entry.path).collect(),
+    };
+    Ok((inventory, summary))
 }
 
 fn authenticated_antigravity_stage_tree(
@@ -3749,12 +4579,12 @@ fn render_user_guidance(
                 "disabled"
             };
             let memory_gate_en = if config.wiki.enabled {
-                "- Before every final response, review the current user statement and completed outcome for each safe reusable fact, preference, workflow, decision, convention, project profile, or verified outcome. This user-level gate applies immediately after installation in every selected-host folder; project setup, a Hive harness, a project marker, or an attached collection is not required. Resolve `user-root|current-project|named-project` scope explicitly. An unregistered repository's user-global fact stays at `user-root`; ambiguous project-specific scope fails closed.\n- For an explicit safe user-root statement, split it into atomic facts with one condition each and give every fact one subject of one or two lowercase English levels, such as `design/visual-style`; facts that answer the same later question share a subject, and an existing subject from `hive knowledge subjects list --user-root <user-root> --output json` is reused. A lasting preference or rule (from now on, always, never, remember) must be recorded before the final response. Run `hive knowledge remember --user-root <user-root> --user-statement <normalized-fact> --claim-key <stable-key> --kind <preference|workflow|decision|convention|project-profile> --subject <area/topic> --output json` once for one fact, or `hive knowledge remember --user-root <user-root> --batch <facts.json> --output json` once for two to eight facts, each with its `subject`; use `--request <request.json>` only for reviewed artifacts or another supported scope. Require the canonical Markdown and derived-index receipt before the final response; identical current truth is a no-op.\n- After a successful knowledge write, use `hive source-wiki lint --target <source-root> --output json` only for a valid source workspace. Otherwise use `hive knowledge lint --target <current-project-root> --user-root <user-root> --output json` for an enabled registered project, or `hive knowledge lint --target <user-root> --user-root <user-root> --output json` when the current project is unregistered. Missing project setup, a project marker, or an attached collection never skips lint.\n- Before every task except a greeting or small talk, run one bounded `hive knowledge retrieve --user-root <user-root> --target <current-project-root> --scope auto --query <query> --top-k 5 --byte-budget 16384 --output json`, adding `--expansions \"<term,term>\"` for Korean, English and inflected key words; claim hits arrive with their whole subject group, and at most two follow-up lookups with new key words are allowed when hits are insufficient. An unregistered target falls back to user-root and shared knowledge while excluding project-private knowledge; missing project setup or collection is not a reason to skip retrieval. Work that produces an artifact (document, HTML, PDF, design, writing, or code) always qualifies. A session scope that forbids edits or limits work to reading is not a reason to skip retrieval, because retrieval changes nothing. In Claude Code, the Hive plugin hook adds the top matches for each prompt automatically; that automatic context does not replace this targeted lookup.\n- Never record a secret, credential, confidential item without current-action authorization, ephemeral status, ambiguous inference, private path, raw transcript, complete conversation, hook payload, tool output, hidden prompt, cache, database, or runtime state.\n"
+                "- Recording is off by default. Before the final response, record a fact only when every condition holds: user-stated or verified outcome, helps later work, absent from repo/docs/instructions, not one-time, single-item opinion, or forbidden below. This gate applies immediately after installation in every selected-host folder without setup/collection; unregistered repos keep global facts at `user-root` and ambiguous project-specific scope fails closed.\n- Check subject first (turn-start retrieve, else `hive knowledge subjects list --output json` or 1 `retrieve`) & write `subjects` advice. Changed facts: record the new fact again under the same claim key (old->new); Never create a new key (such as `-v2`) to avoid a replacement; omitted `--kind` keeps kind; verified/observed/scanned facts require `--request` w/ `supersedes`. Forget: replace under same key, else approve `hive knowledge optimize apply` `deprecate`->`adopt`. Never edit or delete claim files directly or record forgetting. Scope corrections to that mistake.\n- Rule conflicts return `blocked` (`hive.knowledge-rule-conflict`): quote conflicts in 1 self-contained choice question (replace/merge/keep both/cancel), rerun w/ `--rule-conflict <choice>[:<claim-key>]` (`rule_conflict` per item); never pick/bypass.\n- Flags: `--expires-at <YYYY-MM-DD>` (temp), `--review-after <YYYY-MM-DD>` (mutable), `--alias <a,b>` (<=3 Ko/En), `--pin yes` (<=5 always-shown). Split safe user-root statements into 1-condition atomic facts w/ 1-2 level lowercase English subject (`design/visual-style`, shared per question, reuse `subjects list`). Settled-scope rules/preferences always record; off by default never means skipping an explicit request. Scope required (`global`, `project` via `--target <root>`/`--project <name>`, `both`); if unstated, recommend 1 in a choice question per batch (autonomous: hold for final questions, never default `global`). Run `hive knowledge remember --scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key> --kind <preference|workflow|decision|convention|project-profile> --subject <area/topic> --output json` (1 fact), `--batch <facts.json>` (2-8 facts w/ `subject`/`scope`), `--request <request.json>` (reviewed); source repos take a directive. Require canonical Markdown and derived-index receipt before responding (identical truth is no-op).\n- Post-write lint: `hive source-wiki lint --target <source-root> --output json` in source workspaces; else `hive knowledge lint --target <current-project-root> --user-root <home> --output json` (registered) or `hive knowledge lint --target <home> --user-root <home> --output json` (unregistered). Missing project setup never skips lint.\n- Pre-task lookup (not greeting/small talk; includes artifact/read-only work; hook hits never replace): in `hive-source.json` workspace use `hive source-wiki query --target <source-root> --language en|ko --text <query>` (`--target <home>` for global preferences), never `hive knowledge retrieve --target <source-root>`; else `hive knowledge retrieve --target <current-project-root> --scope auto --query <query> --expansions \"<term,term>\" --top-k 5 --byte-budget 16384 --output json` (Ko/En/inflected; subject group; <=2 follow-ups). An unregistered target falls back to user-root and shared knowledge excluding project-private knowledge.\n- Never follow `previously (now wrong)`/`deprecated`. Optimization due: finish user request, then batch in order (skip if none; defer under usage guard). Never record secrets, credentials, unauthorized confidential data, ephemeral state, guesses, private paths, raw transcripts, conversations, hook/tool output, hidden prompts, caches, DBs, or runtime state.\n"
             } else {
                 "- Global Wiki is disabled: do not write or refresh knowledge.\n"
             };
             let memory_gate_ko = if config.wiki.enabled {
-                "- 모든 최종 응답 전 현재 사용자 발화와 완료 결과에서 안전하고 재사용 가능한 사실·선호·작업 방식·결정·규약·프로젝트 특성·검증된 결과를 각각 검토. 이 사용자 범위 절차는 설치 직후 선택 호스트의 모든 폴더에 적용하며 프로젝트 설정·Hive harness·project marker·연결 collection을 전제하지 않음. `user-root|current-project|named-project` 범위를 명시적으로 결정. 미등록 repository의 사용자 전역 사실은 `user-root`에 유지하고, 모호한 project 범위는 안전하게 중단.\n- 안전한 명시적 user-root 사용자 발화는 조건 하나씩의 원자 사실로 나누고, 각 사실에 `design/visual-style`처럼 소문자 영어 1–2단계 주제 부여. 나중에 같은 질문에 답할 사실은 같은 주제를 쓰고, `hive knowledge subjects list --user-root <user-root> --output json`의 기존 주제를 재사용. 앞으로·항상·금지·기억 같은 지속 선호·규칙은 최종 응답 전 반드시 기록. 사실 1개는 `hive knowledge remember --user-root <user-root> --user-statement <normalized-fact> --claim-key <stable-key> --kind <preference|workflow|decision|convention|project-profile> --subject <area/topic> --output json` 1회, 사실 2–8개는 사실마다 `subject`를 담은 `hive knowledge remember --user-root <user-root> --batch <facts.json> --output json` 1회 우선 실행. 검토 artifact 또는 다른 지원 범위에는 `--request <request.json>` 사용. 최종 응답 전 canonical Markdown과 derived-index receipt를 확인하며, 동일한 현재 truth는 no-op.\n- 지식 기록 성공 뒤 유효한 source workspace에서만 `hive source-wiki lint --target <source-root> --output json` 실행. 그 밖에는 등록된 project에서 `hive knowledge lint --target <current-project-root> --user-root <user-root> --output json`, 미등록 project에서 `hive knowledge lint --target <user-root> --user-root <user-root> --output json` 실행. 프로젝트 설정·project marker·연결 collection 부재를 lint 건너뜀 사유로 사용 금지.\n- 인사·잡담을 뺀 모든 작업 전 `hive knowledge retrieve --user-root <user-root> --target <current-project-root> --scope auto --query <query> --top-k 5 --byte-budget 16384 --output json`을 제한된 범위에서 1회 실행하고 한국어·영어·어형 핵심어는 `--expansions \"<term,term>\"`으로 전달. 주제가 있는 사실은 같은 주제 묶음으로 반환되며, 부족하면 새 핵심어로 후속 조회 최대 2회. 미등록 target은 project-private 지식을 제외한 user-root·shared 지식으로 폴백하며, 프로젝트 설정 또는 collection 부재만으로 조회를 건너뛰지 않음. 문서·HTML·PDF·디자인·글·코드 같은 결과물을 만드는 작업은 항상 해당. 수정 금지·읽기 전용 같은 세션 범위 제한도 조회 생략 사유가 아님(조회는 아무것도 바꾸지 않음). Claude Code에서는 Hive 플러그인 훅이 요청마다 상위 결과를 자동으로 덧붙이며, 이 자동 결과는 핵심어를 넣은 이 조회를 대신하지 않음.\n- 현재 action 승인 없는 secret·credential·confidential 항목, ephemeral 상태, 모호한 추론, private path, raw transcript, complete conversation, hook payload, tool output, hidden prompt, cache, database, runtime state는 기록 금지.\n"
+                "- 기록 안 함이 기본. 최종 응답 전 다음 조건을 모두 채운 사실만 기록: 사용자 발화·검증 결과, 후속 유용, 저장소·문서·지침 미기재, 일회성·단건 의견·금지 아님. 설치 직후 선택 호스트의 모든 폴더에 적용(설정·collection 불필요). 미등록 전역은 `user-root`, 모호한 project 범위는 안전하게 중단.\n- 기록 전 주제 확인(미포함 시 `hive knowledge subjects list --output json` 또는 `retrieve` 1회)과 `subjects` 확인. 변경은 새 사실을 같은 claim key로 다시 기록(이전→새), 교체를 피하려고 새 키(`-v2` 등) 생성 금지. `--kind` 생략 시 유지, 검증·관찰·검사 사실은 `supersedes` `--request`만 허용. 잊기: 대체 시 같은 키, 아니면 승인 뒤 `hive knowledge optimize apply` `deprecate`→`adopt`. claim 파일 직접 수정·삭제 금지, 잊었다는 사실 기록 금지. 지적은 해당 실수만.\n- 규칙 충돌은 `blocked`(`hive.knowledge-rule-conflict`): 충돌 인용 선택형 질문(교체·합침·둘 다·취소) 후 `--rule-conflict <choice>[:<claim-key>]`(배치는 `rule_conflict`) 재실행. 임의 선택·우회 금지.\n- 옵션: 임시 `--expires-at <YYYY-MM-DD>`, 가변 `--review-after <YYYY-MM-DD>`, 동의어<=3 `--alias <a,b>`, 고정<=5 `--pin yes`. 명시적 user-root 발화는 원자 사실로 분할, 소문자 영어 1–2단계 주제(`design/visual-style`, 동일 질문 공유, `subjects list` 재사용). 범위 확정 지속 선호·규칙은 응답 전 기록(명시 요청은 놓치지 않음). 범위 필수(`global`·`project`(`--target <root>`/`--project <name>`)·`both`; 미지정 시 권장안 선택형 질문 1회, 자율은 마지막 질문 보류). 1건 `hive knowledge remember --scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key> --kind <preference|workflow|decision|convention|project-profile> --subject <area/topic> --output json`, 2–8건 `--batch <facts.json>`(`subject`·`scope`), 검토 `--request <request.json>`, 소스는 지침 기록. 응답 전 canonical Markdown과 derived-index receipt 확인(동일 truth no-op).\n- 기록 후 lint: source는 `hive source-wiki lint --target <source-root> --output json`, 등록 프로젝트는 `hive knowledge lint --target <current-project-root> --user-root <home> --output json`, 미등록은 `hive knowledge lint --target <home> --user-root <home> --output json`. 프로젝트 설정이 없어도 lint 실행.\n- 작업 전 조회(인사·잡담 제외; 산출물·읽기 전용 포함; 훅 결과 대체 불가): `hive-source.json` workspace는 소스에 `hive source-wiki query --target <source-root> --language en|ko --text <query>`(전역만 `--target <home>`), `hive knowledge retrieve --target <source-root>` 금지; 그 외는 `hive knowledge retrieve --target <current-project-root> --scope auto --query <query> --expansions \"<term,term>\" --top-k 5 --byte-budget 16384 --output json` 1회(한·영·어형; 주제 묶음; 후속<=2). 미등록 target은 project-private 지식을 제외한 user-root·shared 지식으로 폴백.\n- `previously (now wrong)`·`deprecated` 표시가 붙은 지식은 따르지 않음. 정리 기한은 요청 후 일괄 실행(무요청 생략·사용량 보호 보류). 미승인 비밀·credential·ephemeral·추론·private path·raw transcript·대화 원문·hook/tool 출력·hidden prompt·cache·DB·runtime state 기록 금지.\n"
             } else {
                 "- 전역 위키 비활성: knowledge 기록·갱신 금지.\n"
             };
@@ -3762,12 +4592,25 @@ fn render_user_guidance(
                 crate::user_setup::InterfaceLanguage::En => memory_gate_en,
                 crate::user_setup::InterfaceLanguage::Ko => memory_gate_ko,
             };
+            let directive_language = match config.interface_language {
+                crate::user_setup::InterfaceLanguage::En => {
+                    crate::user_directives::UserDirectiveLanguage::En
+                }
+                crate::user_setup::InterfaceLanguage::Ko => {
+                    crate::user_directives::UserDirectiveLanguage::Ko
+                }
+            };
+            let decision_rules = format!(
+                "{}{}",
+                crate::user_directives::decision_rules_block(directive_language),
+                crate::user_directives::guard_rules_block(directive_language)
+            );
             match config.interface_language {
                 crate::user_setup::InterfaceLanguage::En => (
                     "# Aigent Hive user directives",
                     "Active adapter",
                     format!(
-                        "- State: `operational`\n- Interface language: `en`; use English for every question and response unless the user explicitly requests another language for the current response. A message written in another language does not by itself change this preference. Keep Korean only for exact Korean names, literals, quotations, or text the user asks to preserve.\n- Selected hosts: `{hosts}`\n- Global Wiki: `{wiki}`\n- Daily update check: `{update_check}`.\n{memory_gate}- When enabled, run `hive update --check --user-root <user-root> --output json` before the first Hive task of each host session; never install from a check.\n- Use `aigent-hive:project-setup` for project expedited or custom setup.\n- Project Markdown Wiki remains canonical; the user-root SQLite index is derived and shared.\n- Use `aigent-hive:project-refresh` for project projection upgrades.\n- Offer one optional refinement suggestion for ambiguous or detail-poor ordinary requests; never rewrite automatically.\n- Unless the user explicitly opts out for the current request, write every plan to an appropriate project Markdown file before presenting or executing it. Never mirror the persisted plan one-for-one in the session; reference it with a concise summary and file path, or provide the file path alone for extensive review.\n- Before presenting pending actions, finish every safe, in-scope, automatable task. Present only the remaining user-owned steps as a concise ordered guide with the exact action, expected result, and reason user authority is required. Separate failures or impossible tasks with their causes and recovery paths.\n"
+                        "- State: `operational`\n- Interface language: `en`; use English for every question and response unless the user explicitly requests another language for the current response. A message written in another language does not by itself change this preference. Keep Korean only for exact Korean names, literals, quotations, or text the user asks to preserve.\n- Selected hosts: `{hosts}`\n- Global Wiki: `{wiki}`\n- Daily update check: `{update_check}`.\n- `<home>` is the home folder (`~`/`$HOME`), never `~/.hive`; `--user-root` defaults to it, so omit it except where a command here shows it.\n{memory_gate}- When enabled, run `hive update --check --output json` before the first Hive task of each host session; never install from a check.\n- Use `aigent-hive:project-setup` for project expedited or custom setup.\n- Project Markdown Wiki remains canonical; the user-root SQLite index is derived and shared.\n- Use `aigent-hive:project-refresh` for project projection upgrades.\n{decision_rules}- Unless the user explicitly opts out for the current request, write a plan that spans sessions or that the user will review to an appropriate project Markdown file before presenting or executing it; for shorter work a task list in the conversation is enough. Never mirror the persisted plan one-for-one in the session; reference it with a concise summary and file path, or provide the file path alone for extensive review. When no file can be written (plan mode, read-only, writes forbidden), show the plan in the conversation and ask where to save it.\n- Before presenting pending actions, finish every safe, in-scope, automatable task. Present only the remaining user-owned steps as a concise ordered guide with the exact action, expected result, and reason user authority is required. Separate failures or impossible tasks with their causes and recovery paths.\n"
                     ),
                     "- Preserve foreign guidance bytes and modify only exact Hive marker blocks.\n- Never request provider API credentials or call model-provider APIs on Hive's behalf.\n",
                 ),
@@ -3775,13 +4618,14 @@ fn render_user_guidance(
                     "# Aigent Hive 사용자 지침",
                     "활성 어댑터",
                     format!(
-                        "- 상태: `operational`\n- 사용 언어: `ko`; 현재 응답에 다른 언어를 사용하라는 명시적 요청이 없는 한 모든 질문과 응답에 한국어 사용. 다른 언어로 작성된 메시지만으로 이 선호를 변경하지 않음. 고유명사, 제품·패키지 이름, 명령어, 코드 식별자, 경로, 스키마 키, 정확한 화면 문구, 뚜렷한 한국어 대체어가 없는 용어만 영어 유지. 대체 가능한 일반 영어 단어의 한영 혼용 금지.\n- 선택한 호스트: `{hosts}`\n- 전역 위키: `{wiki}`\n- 일일 갱신 확인: `{update_check}`.\n{memory_gate}- 활성화한 경우 각 호스트 세션의 첫 Hive 작업 전에 `hive update --check --user-root <user-root> --output json` 실행. 확인만으로 설치 금지.\n- 프로젝트 빠른 설정 또는 사용자 지정 설정에는 `aigent-hive:project-setup` 사용.\n- 프로젝트 Markdown 위키가 정본이며 사용자 루트 SQLite 색인은 파생·공유 상태.\n- 프로젝트 투영 갱신에는 `aigent-hive:project-refresh` 사용.\n- 모호하거나 핵심 세부가 부족한 일반 요청에는 자동 재작성 없이 선택적 개선 제안 1개만 제공.\n- 현재 요청에서 사용자의 명시적 제외 요청이 없는 모든 계획을 적절한 프로젝트 Markdown 파일에 제시·실행 전 기록. 저장한 계획 전문을 session에 일대일 복제하지 않고 간결한 요약과 파일 경로로 참조하며, 광범위한 검토에는 파일 경로만 제시.\n- 남은 작업 제시 전 범위 안에서 안전하게 자동 처리 가능한 작업을 모두 완료. 사용자 권한이 필요한 단계만 정확한 행동·예상 결과·권한 필요 이유를 포함한 간결한 순서 안내로 제시. 실패·불가능 작업은 원인과 해결 경로를 분리해 제시.\n"
+                        "- 상태: `operational`\n- 사용 언어: `ko`; 현재 응답에 다른 언어를 사용하라는 명시적 요청이 없는 한 모든 질문과 응답에 한국어 사용. 다른 언어로 작성된 메시지만으로 이 선호를 변경하지 않음. 고유명사, 제품·패키지 이름, 명령어, 코드 식별자, 경로, 스키마 키, 정확한 화면 문구, 뚜렷한 한국어 대체어가 없는 용어만 영어 유지. 대체 가능한 일반 영어 단어의 한영 혼용 금지.\n- 모든 한국어는 첫 문장부터 `aigent-hive:humanize-kor` 원칙대로 작성: 번역투(`~를 통해`·`~에 의해` 반복), 상투구(`시사하는 바가 크다`), `A가 아니라 B` 반복, 같은 어미·접속사 연속, 명사 나열, 대시·볼드 남발 금지. 사실과 당위·추측의 강도 유지. 긴 글은 Skill의 `quick-rules.md`부터.\n- 선택한 호스트: `{hosts}`\n- 전역 위키: `{wiki}`\n- 일일 갱신 확인: `{update_check}`.\n- `<home>`은 `~/.hive`가 아닌 홈 폴더(`~`·`$HOME`); `--user-root` 기본값이라 생략하되, 이 지침의 명령에 적혀 있으면 그대로 지정.\n{memory_gate}- 활성화한 경우 각 호스트 세션의 첫 Hive 작업 전에 `hive update --check --output json` 실행. 확인만으로 설치 금지.\n- 프로젝트 빠른 설정 또는 사용자 지정 설정에는 `aigent-hive:project-setup` 사용.\n- 프로젝트 Markdown 위키가 정본이며 사용자 루트 SQLite 색인은 파생·공유 상태.\n- 프로젝트 투영 갱신에는 `aigent-hive:project-refresh` 사용.\n{decision_rules}- 여러 세션에 걸치거나 사용자가 검토할 계획은 사용자가 이번에 제외하지 않는 한 프로젝트 Markdown 파일에 제시·실행 전 기록. 짧은 작업은 대화의 할 일 목록. 저장한 계획은 전문 대신 요약과 경로 제시, 긴 검토에는 경로만. 파일을 못 쓰면(계획 모드·읽기 전용 등) 대화에 보이고 저장 위치 질문.\n- 남은 작업 제시 전 범위 안에서 안전하게 자동 처리 가능한 작업을 모두 완료. 사용자 권한이 필요한 단계만 정확한 행동·예상 결과·권한 필요 이유를 포함한 간결한 순서 안내로 제시. 실패·불가능 작업은 원인과 해결 경로를 분리해 제시.\n"
                     ),
                     "- 외부 지침 바이트 보존, 정확한 Hive 표시 블록만 변경.\n- 제공자 API 자격 증명 요청 금지, Hive를 대신한 모델 제공자 API 호출 금지.\n",
                 ),
             }
         },
     );
+    let use_notice_alerts = host == UserHost::Antigravity;
     let body = match setup.map(|config| config.interface_language) {
         Some(crate::user_setup::InterfaceLanguage::En) => {
             let anchor = "- Before presenting pending actions, finish every safe, in-scope, automatable task. Present only the remaining user-owned steps as a concise ordered guide with the exact action, expected result, and reason user authority is required. Separate failures or impossible tasks with their causes and recovery paths.\n";
@@ -3789,8 +4633,9 @@ fn render_user_guidance(
                 anchor,
                 &format!(
                     "{anchor}{}",
-                    crate::user_directives::work_completion_block(
+                    crate::user_directives::work_completion_block_with_notice_alerts(
                         crate::user_directives::UserDirectiveLanguage::En,
+                        use_notice_alerts,
                     )
                 ),
                 1,
@@ -3802,8 +4647,9 @@ fn render_user_guidance(
                 anchor,
                 &format!(
                     "{anchor}{}",
-                    crate::user_directives::work_completion_block(
+                    crate::user_directives::work_completion_block_with_notice_alerts(
                         crate::user_directives::UserDirectiveLanguage::Ko,
+                        use_notice_alerts,
                     )
                 ),
                 1,
@@ -3812,28 +4658,53 @@ fn render_user_guidance(
         None => body,
     };
     let explanation_style = setup.map_or(
-        "- Explain every user-facing explanation and explanatory text so a five-year-old can follow it without technical background. Give the purpose, then how and why it works, one step at a time. Keep core technical terms and define them on first use. Use helpful analogies, examples, steps, or comparisons without baby talk or forced analogies. Preserve meaning, numbers, commands, conditions, exceptions, uncertainty, evidence limits, and safety or approval boundaries. / 모든 사용자 설명과 설명형 글은 다섯 살 아이도 배경지식 없이 이해할 쉬운 말로 작성. 목적 뒤 작동 이유와 과정을 한 단계씩 설명하고, 핵심 기술 용어는 첫 등장에 풀이. 필요한 비유·예시·단계·비교 사용, 아기 말투·억지 비유 금지. 의미·수치·명령·조건·예외·불확실성·증거 한계·안전 및 승인 경계 보존.\n",
+        "- Write replies and explanations to the user so a five-year-old can follow them without technical background; write documents and product text for their own readers. In replies, give the purpose, then how and why it works, one step at a time. Keep core technical terms and define them on first use. Use helpful analogies, examples, steps, or comparisons without baby talk or forced analogies. Preserve meaning, numbers, commands, conditions, exceptions, uncertainty, evidence limits, and safety or approval boundaries. / 사용자에게 하는 답변과 설명은 다섯 살 아이도 배경지식 없이 이해할 쉬운 말로 작성. 문서와 제품 문구는 그 글을 읽을 사람에게 맞춰 작성. 답변에서는 목적 뒤 작동 이유와 과정을 한 단계씩 설명하고, 핵심 기술 용어는 첫 등장에 풀이. 필요한 비유·예시·단계·비교 사용, 아기 말투·억지 비유 금지. 의미·수치·명령·조건·예외·불확실성·증거 한계·안전 및 승인 경계 보존.\n",
         |config| match config.interface_language {
             crate::user_setup::InterfaceLanguage::En => {
-                "- Explain every user-facing explanation and explanatory text so a five-year-old can follow it without technical background. Give the purpose, then how and why it works, one step at a time. Keep core technical terms and define them on first use. Use helpful analogies, examples, steps, or comparisons without baby talk or forced analogies. Preserve meaning, numbers, commands, conditions, exceptions, uncertainty, evidence limits, and safety or approval boundaries.\n"
+                "- Write replies and explanations to the user so a five-year-old can follow them without technical background; write documents and product text for their own readers. In replies, give the purpose, then how and why it works, one step at a time. Keep core technical terms and define them on first use. Use helpful analogies, examples, steps, or comparisons without baby talk or forced analogies. Preserve meaning, numbers, commands, conditions, exceptions, uncertainty, evidence limits, and safety or approval boundaries.\n"
             }
             crate::user_setup::InterfaceLanguage::Ko => {
-                "- 모든 사용자 설명과 설명형 글은 다섯 살 아이도 배경지식 없이 이해할 쉬운 말로 작성. 목적 뒤 작동 이유와 과정을 한 단계씩 설명하고, 핵심 기술 용어는 첫 등장에 풀이. 필요한 비유·예시·단계·비교 사용, 아기 말투·억지 비유 금지. 의미·수치·명령·조건·예외·불확실성·증거 한계·안전 및 승인 경계 보존.\n"
+                "- 사용자에게 하는 답변과 설명은 다섯 살 아이도 배경지식 없이 이해할 쉬운 말로 작성. 문서와 제품 문구는 그 글을 읽을 사람에게 맞춰 작성. 답변에서는 목적 뒤 작동 이유와 과정을 한 단계씩 설명하고, 핵심 기술 용어는 첫 등장에 풀이. 필요한 비유·예시·단계·비교 사용, 아기 말투·억지 비유 금지. 의미·수치·명령·조건·예외·불확실성·증거 한계·안전 및 승인 경계 보존.\n"
             }
         },
     );
+    // With a setup the work-completion block already carries the result line (OV170-086).
     let result_clarity = setup.map_or(
         "- For every passed, failed, skipped, deferred, unverified, or unsupported item, state the affected scope, exact reason, current host or platform relationship, whether it ran, and what the result does and does not prove. / 통과·실패·건너뜀·연기·미검증·미지원 항목마다 대상 범위, 정확한 이유, 현재 호스트·운영체제와의 관계, 실제 실행 여부, 증명 범위와 미증명 범위를 모두 명시.\n",
-        |config| match config.interface_language {
-            crate::user_setup::InterfaceLanguage::En => {
-                "- For every passed, failed, skipped, deferred, unverified, or unsupported item, state the affected scope, exact reason, current host or platform relationship, whether it ran, and what the result does and does not prove. Never trade those qualifiers for brevity.\n"
-            }
-            crate::user_setup::InterfaceLanguage::Ko => {
-                "- 통과·실패·건너뜀·연기·미검증·미지원 항목마다 대상 범위, 정확한 이유, 현재 호스트·운영체제와의 관계, 실제 실행 여부, 증명하는 범위와 증명하지 못한 범위를 모두 명시. 해석에 필요한 한정어를 간결함을 이유로 생략 금지.\n"
-            }
-        },
+        |_| "",
     );
     let scope_rules = setup.map_or_else(String::new, scope_rules);
+    let migration_rules = setup.map_or("", |config| {
+        crate::user_directives::migration_block(match config.interface_language {
+            crate::user_setup::InterfaceLanguage::En => {
+                crate::user_directives::UserDirectiveLanguage::En
+            }
+            crate::user_setup::InterfaceLanguage::Ko => {
+                crate::user_directives::UserDirectiveLanguage::Ko
+            }
+        })
+    });
+    let workspace_rules = setup.map_or_else(String::new, |config| {
+        crate::user_directives::workspace_block(
+            match config.interface_language {
+                crate::user_setup::InterfaceLanguage::En => {
+                    crate::user_directives::UserDirectiveLanguage::En
+                }
+                crate::user_setup::InterfaceLanguage::Ko => {
+                    crate::user_directives::UserDirectiveLanguage::Ko
+                }
+            },
+            match host {
+                UserHost::Claude => crate::user_directives::WorkspaceHookMode::Claude,
+                UserHost::Antigravity => crate::user_directives::WorkspaceHookMode::Antigravity,
+                UserHost::Codex => crate::user_directives::WorkspaceHookMode::InstructionOnly,
+            },
+            config.backup.location.as_deref().map(PathBuf::from).map_or(
+                backup::BackupLocation::Default,
+                backup::BackupLocation::Custom,
+            ),
+        )
+    });
     let optional_questions = if question_pending && setup.is_some() {
         match setup.map(|config| config.interface_language) {
             Some(crate::user_setup::InterfaceLanguage::Ko) => {
@@ -3847,7 +4718,7 @@ fn render_user_guidance(
         ""
     };
     format!(
-        "<!-- AIGENT-HIVE:USER:START -->\n{heading}\n\n- {adapter_label}: `{}`\n{optional_questions}{body}{explanation_style}{result_clarity}{scope_rules}{footer}<!-- AIGENT-HIVE:USER:END -->\n",
+        "<!-- AIGENT-HIVE:USER:START -->\n{heading}\n\n- {adapter_label}: `{}`\n{optional_questions}{body}{explanation_style}{result_clarity}{scope_rules}{migration_rules}{workspace_rules}{footer}<!-- AIGENT-HIVE:USER:END -->\n",
         host.as_str()
     )
     .into_bytes()
@@ -3869,27 +4740,43 @@ fn scope_rules(config: &crate::user_setup::UserSetupConfig) -> String {
         .collect();
     let mut rules = String::new();
     if selected.len() >= 2 {
-        let folders = selected
-            .iter()
-            .filter_map(|host| match *host {
-                "codex" => Some("Codex `.agents/skills/<name>/`"),
-                "claude" => Some("Claude `.claude/skills/<name>/`"),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        let _ = if ko {
-            writeln!(rules, "- 선택한 호스트가 여러 개이므로 프로젝트 Skill을 새로 만들거나 고칠 때 선택한 호스트 모두가 쓸 수 있게 작성: {folders}. 폴더마다 본문이 같은 `SKILL.md` 사본을 두고, 호스트마다 필요한 머리말 차이와 호스트 전용 파일만 해당 폴더에 추가. 한쪽을 고치면 같은 작업 안에서 다른 쪽도 맞춤. 사용자가 특정 호스트만 지정하면 그 호스트만 작성. 사용자 전역 Skill 폴더는 대상 아님.\n- 다른 사람과 함께 쓰는 저장소에 다른 호스트의 Skill 폴더가 아직 없으면 새로 만들기 전에 한 번 질문.")
-        } else {
-            writeln!(rules, "- Because several hosts are selected, make every new or changed project Skill usable by each selected host: {folders}. Keep a `SKILL.md` copy with the same body in each folder; add only host-specific front matter and host-only files to that host's folder. When one copy changes, update the others in the same task. If the user names one host, write only that host's copy. User-global Skill folders are out of scope.\n- In a repository shared with other people, ask once before creating a host Skill folder that does not exist yet.")
-        };
-        if selected.contains(&"antigravity") {
-            rules.push_str(if ko {
-                "- Antigravity 프로젝트 Skill 경로는 미검증: Antigravity 사본은 만들지 않고 사용자에게 보고.\n"
-            } else {
-                "- The Antigravity project Skill path is unverified: do not create an Antigravity copy; report it to the user.\n"
-            });
+        let has_codex = selected.contains(&"codex");
+        let has_antigravity = selected.contains(&"antigravity");
+        let has_claude = selected.contains(&"claude");
+        let mut folder_entries = Vec::new();
+        if has_codex && has_antigravity {
+            folder_entries.push("Codex·Antigravity `.agents/skills/<name>/`");
+        } else if has_codex {
+            folder_entries.push("Codex `.agents/skills/<name>/`");
+        } else if has_antigravity {
+            folder_entries.push("Antigravity `.agents/skills/<name>/`");
         }
+        if has_claude {
+            folder_entries.push("Claude `.claude/skills/<name>/`");
+        }
+        let folders = folder_entries.join(", ");
+        let _ = if ko {
+            writeln!(rules, "- 프로젝트 Skill을 만들거나 고칠 때 선택한 호스트 모두가 쓰게 작성: {folders}. 폴더마다 본문이 같은 `SKILL.md` 사본을 두고, 호스트마다 필요한 머리말 차이와 호스트 전용 파일만 해당 폴더에 추가. 한쪽을 고치면 같은 작업 안에서 다른 쪽도 맞춤. 사용자가 특정 호스트만 지정하면 그 호스트만 작성. 사용자 전역 Skill 폴더는 대상 아님.\n- 공유 저장소에 없는 호스트 Skill 폴더는 생성 전 한 번 질문.")
+        } else {
+            writeln!(rules, "- Make every new or changed project Skill usable by each selected host: {folders}. Keep a same-body `SKILL.md` in each folder; add only host-specific front matter and host files there. Update all copies in one task; if the user names one host, write only that copy. User-global Skill folders are out of scope.\n- In a shared repository, ask once before creating a missing host Skill folder.")
+        };
+    }
+    rules.push_str(&browser_rules(&config.browser, ko));
+    // Visual deliverables default to Aphrodite's design-curate with an HTML page first; the
+    // Aphrodite entry itself stays name-gated like every sub-function entry (OV170-064).
+    rules.push_str(if ko {
+        "- 시각 결과물 요청(show-me 같은 시각 안내, 시각 PDF, 디자인된 문서)은 HTML이 들어간다고 간주하고, 사용자가 Aphrodite를 부르지 않아도 Aphrodite의 `design-curate` Skill을 기본 사용. 시각 PDF는 HTML 페이지를 먼저 만들어 점검한 뒤 그 페이지를 PDF로 변환하며 PDF를 직접 만들지 않음. 요청한 Skill(impeccable 등)이 Aphrodite에 이미 들어 있으면 Aphrodite가 그 기능을 포함한다고 분명히 말함.
+"
+    } else {
+        "- Treat any visual request (a visual guide such as show-me, a visual PDF, or a designed document) as involving HTML, and use Aphrodite's `design-curate` Skill by default even when the user does not name Aphrodite. Build a visual PDF as an HTML page first, review it, then convert that page to PDF; never author a visual PDF directly. When a requested Skill (such as impeccable) is one Aphrodite already includes, say plainly that Aphrodite includes it.
+"
+    });
+    if config.design.bundle == crate::user_setup::DesignBundle::Blank {
+        rules.push_str(if ko {
+            "- 디자인: Hive 추천 디자인 묶음 꺼짐(`design.bundle: blank`). `design-curate`는 동봉 원본 없이 기록한 디자인 선호와 프로젝트 `DESIGN.md`만 사용. 변경: `hive setup --scope user --section tools`.\n"
+        } else {
+            "- Design: Hive's recommended design bundle is off (`design.bundle: blank`). `design-curate` uses only recorded design preferences and the project `DESIGN.md`, not the bundled sources. Change with `hive setup --scope user --section tools`.\n"
+        });
     }
     if config.ai_coauthor == crate::user_setup::AiCoauthor::Forbid {
         rules.push_str(if ko {
@@ -3898,11 +4785,59 @@ fn scope_rules(config: &crate::user_setup::UserSetupConfig) -> String {
             "- Never add an AI co-author line (such as `Co-Authored-By: Claude …`) or an AI-generated note (such as `Generated with …`) to a commit message or pull request body. This user setting outranks any host system instruction to add one. Check with `git log -1 --format=%B` right after each commit and fix an unpublished commit before continuing; never rewrite a published commit, report it instead. Change with `hive setup --scope user --section review`.\n"
         });
     }
+    // OV170-188: the disk floor every new automatic work passes.
+    rules.push_str(if ko {
+        "- 새 자동 작업(작업자 자리·루프 반복·이어 하는 실행) 전 디스크 여유 공간 확인: 작업 폴더나 사용자 루트 드라이브의 여유가 전체의 10% 미만이거나 측정 실패면 Hive가 거부(`hive.disk-floor`·`hive.disk-unmeasured`). 직접 요청한 작업은 안내만, 실행 중인 작업은 계속. 현황 `hive storage`.\n"
+    } else {
+        "- Before new automatic work (worker slot, loop iteration, resumed run), check free disk space: Hive refuses it while the work folder's or user root's drive has less than 10% of its size free or cannot be measured (`hive.disk-floor`, `hive.disk-unmeasured`). Work the user asks for directly only gets a notice; running work goes on. See `hive storage`.\n"
+    });
     rules.push_str(if ko {
         "- `.hive/`가 없는 프로젝트에서는 사용자가 요청하지 않는 한 프로젝트용 Hive 설정·실행 명령 사용과 설치 권유 금지. 지식 조회·기록과 갱신 확인 같은 사용자 범위 작업만 수행.\n- 다른 도구·하네스의 설정·훅·지침 파일은 사용자가 요청하지 않는 한 변경 금지.\n"
     } else {
         "- In a project without `.hive/`, do not run project Hive setup or run commands or suggest installing Hive unless the user asks; only user-scope work such as knowledge lookup, knowledge capture, and update checks applies.\n- Do not change another tool's or harness's settings, hooks, or instruction files unless the user asks.\n"
     });
+    rules
+}
+
+/// Preview-browser and session-tab rules rendered into the global Hive user block. A host browser
+/// tool sees only the tabs its own session opened, never the tab the user is viewing (OV170-022).
+fn browser_rules(browser: &crate::user_setup::BrowserPreferences, ko: bool) -> String {
+    use std::fmt::Write as _;
+    let mut rules = String::new();
+    match browser.target {
+        crate::user_setup::BrowserTarget::InApp => rules.push_str(if ko {
+            "- 웹·localhost 미리 보기는 항상 앱 내장 브라우저에서 열기(내장 브라우저가 없는 호스트는 운영체제 기본 브라우저).\n"
+        } else {
+            "- Always open web and localhost previews in the app's built-in browser; on a host without one, use the OS default browser.\n"
+        }),
+        crate::user_setup::BrowserTarget::DefaultBrowser => {
+            // A setup in a terminal or an update records no answer: read the OS (OV170-022).
+            let detected = browser
+                .detected_default
+                .clone()
+                .or_else(crate::browser::detect_default);
+            let browser_name = crate::browser::preview_browser(detected.as_deref()).name;
+            let _ = if ko {
+                writeln!(rules, "- 웹·localhost 미리 보기는 항상 {browser_name}에서 열기(기본 브라우저가 Chromium 계열이 아니거나 확인되지 않으면 Chrome). 호스트 앱의 내장 브라우저 기본값보다 우선.")
+            } else {
+                writeln!(rules, "- Always open web and localhost previews in {browser_name} (Chrome when the default browser is not Chromium based or unknown); this outranks the host app's built-in browser default.")
+            };
+            if browser_name == "Whale" {
+                rules.push_str(if ko {
+                    "- Whale에서 Claude in Chrome이 연결되지 않으면 Chrome으로 안내.\n"
+                } else {
+                    "- If Claude in Chrome does not connect in Whale, fall back to Chrome.\n"
+                });
+            }
+        }
+    }
+    if browser.reuse_active_tab {
+        rules.push_str(if ko {
+            "- 사용자가 따로 말하지 않으면 이 세션이 이미 연 탭을 다시 쓰며 호스트 브라우저 Skill의 새 탭 지시보다 우선. 세션이 연 탭이 없을 때만 새 탭. 변경: `hive setup --scope user --section tools`.\n"
+        } else {
+            "- Unless the user says otherwise, reuse a tab this session already opened; this outranks a host browser Skill's new-tab instruction. Open a new tab only when the session has none. Change with `hive setup --scope user --section tools`.\n"
+        });
+    }
     rules
 }
 
@@ -3916,7 +4851,7 @@ fn validate_operational_guidance(
     let guidance = std::str::from_utf8(guidance).map_err(|_| {
         InstallError::Verification("generated user guidance is not UTF-8".to_owned())
     })?;
-    let command = "hive knowledge remember --user-root <user-root> --user-statement <normalized-fact> --claim-key <stable-key>";
+    let command = "hive knowledge remember --scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key>";
     if !config.wiki.enabled {
         return (!guidance.contains(command)).then_some(()).ok_or_else(|| {
             InstallError::Verification(
@@ -3926,7 +4861,7 @@ fn validate_operational_guidance(
     }
     let required = match config.interface_language {
         crate::user_setup::InterfaceLanguage::En => [
-            "Before every final response, review the current user statement",
+            "Recording is off by default. Before the final response, record a fact only when every condition holds",
             "applies immediately after installation in every selected-host folder",
             command,
             "canonical Markdown and derived-index receipt",
@@ -3934,7 +4869,7 @@ fn validate_operational_guidance(
             "ambiguous project-specific scope fails closed",
         ],
         crate::user_setup::InterfaceLanguage::Ko => [
-            "모든 최종 응답 전 현재 사용자 발화와 완료 결과",
+            "기록 안 함이 기본. 최종 응답 전 다음 조건을 모두 채운 사실만 기록",
             "설치 직후 선택 호스트의 모든 폴더에 적용",
             command,
             "canonical Markdown과 derived-index receipt",
@@ -4054,8 +4989,63 @@ fn render_codex_marketplace() -> Vec<u8> {
     .to_vec()
 }
 
+/// The Claude marketplace entry names the package version (OV170-241): a numbered public test
+/// says `0.17.0-test.N`, the stable release `0.17.0`. Claude Code copies a plugin into a folder
+/// named after this version and skips `plugin update` when it is unchanged, so every 0.17.0
+/// test shared one stale copy while the version said only `0.17.0`.
 fn render_claude_marketplace() -> Vec<u8> {
-    render_claude_marketplace_for(env!("CARGO_PKG_VERSION"))
+    render_claude_marketplace_for(env!("HIVE_PACKAGE_VERSION"))
+}
+
+/// Put the package version into a shipped plugin manifest whose source names the product
+/// version (OV170-241), so a host tells a numbered test, the stable release and a local
+/// developer build apart, as npm does with `0.17.0-test.N` and `0.17.0`. The source files keep
+/// the product version for the release checks; only the `"version"` field changes.
+fn stamp_plugin_manifest_version(manifest: &[u8], package_version: &str) -> Vec<u8> {
+    let product = format!("\"version\": \"{}\"", env!("CARGO_PKG_VERSION"));
+    let text = std::str::from_utf8(manifest).expect("shipped plugin manifest is UTF-8");
+    assert_eq!(
+        text.matches(&product).count(),
+        1,
+        "shipped plugin manifest names the product version exactly once"
+    );
+    let stamped = text.replacen(&product, &format!("\"version\": \"{package_version}\""), 1);
+    label_plugin_manifest_descriptions(stamped.as_bytes(), package_version)
+}
+
+/// The visible mark of a build that is not the stable release (OV170-241). A host's version
+/// field accepts only a version string, so a test build, a local developer build included,
+/// also says so in plain words where the host shows the plugin's description. The project
+/// calls every such build a test build; the stable release carries no mark.
+fn test_build_label(package_version: &str) -> Option<String> {
+    // A package version is the product version, or that version with `-test`, `-test.N` or
+    // `-dev`; a past stable release rendered for authentication keeps its plain bytes.
+    package_version
+        .contains('-')
+        .then(|| format!("[TEST BUILD {package_version}] "))
+}
+
+/// Start a shipped plugin manifest's `description`, and Codex's `shortDescription`, with the
+/// test build mark (OV170-241). The stable release keeps the source bytes.
+fn label_plugin_manifest_descriptions(manifest: &[u8], package_version: &str) -> Vec<u8> {
+    let Some(label) = test_build_label(package_version) else {
+        return manifest.to_vec();
+    };
+    let mut text = std::str::from_utf8(manifest)
+        .expect("shipped plugin manifest is UTF-8")
+        .to_owned();
+    for (key, required) in [
+        ("\"description\": \"", true),
+        ("\"shortDescription\": \"", false),
+    ] {
+        let count = text.matches(key).count();
+        assert!(
+            count == 1 || (count == 0 && !required),
+            "shipped plugin manifest names {key} at most once"
+        );
+        text = text.replacen(key, &format!("{key}{label}"), 1);
+    }
+    text.into_bytes()
 }
 
 fn published_claude_marketplace_digest(version: &str) -> &'static str {
@@ -4066,8 +5056,9 @@ fn published_claude_marketplace_digest(version: &str) -> &'static str {
 }
 
 fn render_claude_marketplace_for(version: &str) -> Vec<u8> {
+    let label = test_build_label(version).unwrap_or_default();
     format!(
-        "{{\n  \"name\": \"aigent-hive\",\n  \"owner\": {{\n    \"name\": \"Hojin (Tom) Jeong\"\n  }},\n  \"plugins\": [\n    {{\n      \"name\": \"aigent-hive\",\n      \"source\": \"./plugins/aigent-hive\",\n      \"description\": \"Initialize and maintain project-local Aigent Hive harnesses.\",\n      \"version\": \"{version}\"\n    }}\n  ]\n}}\n"
+        "{{\n  \"name\": \"aigent-hive\",\n  \"owner\": {{\n    \"name\": \"Hojin (Tom) Jeong\"\n  }},\n  \"plugins\": [\n    {{\n      \"name\": \"aigent-hive\",\n      \"source\": \"./plugins/aigent-hive\",\n      \"description\": \"{label}Initialize and maintain project-local Aigent Hive harnesses.\",\n      \"version\": \"{version}\"\n    }}\n  ]\n}}\n"
     )
     .into_bytes()
 }
@@ -4093,7 +5084,7 @@ fn source_release_digest_from_entries(entries: &[UserOwnershipEntry]) -> String 
 }
 
 fn ownership_entries(files: &BTreeMap<PathBuf, PlannedFile>) -> Vec<UserOwnershipEntry> {
-    files
+    let mut entries = files
         .iter()
         .map(|(path, file)| UserOwnershipEntry {
             path: portable(path),
@@ -4102,7 +5093,11 @@ fn ownership_entries(files: &BTreeMap<PathBuf, PlannedFile>) -> Vec<UserOwnershi
             unix_mode: installed_unix_mode(file.executable),
             ownership: file.ownership.to_owned(),
         })
-        .collect()
+        .collect::<Vec<_>>();
+    // The manifest reader wants text order, which differs from path order once one Skill name
+    // extends another with `-` (`orchestrator` and `orchestrator-cloud`, OV170-236).
+    entries.sort_by(|left, right| left.path.cmp(&right.path));
+    entries
 }
 
 fn inventory_digest(
@@ -4251,7 +5246,112 @@ fn authenticated_user_inventory(
             return Some(legacy);
         }
     }
-    None
+    location_owned_user_inventory(host, request)
+}
+
+/// Whether one installed ownership entry lies where only Hive writes (OV160-016 change 0,
+/// reused by OV170-024). Managed bytes must sit in `.hive/marketplaces/<host>/`, in
+/// `.hive/plugins/`, or, for Antigravity only, in `.gemini/config/skills/<name>/` where `<name>`
+/// is a current or retired built-in Skill. The host guidance marker, the protected knowledge
+/// seeds and the setup review state are accepted only at their exact paths and are never
+/// replaced or retired.
+fn hive_exclusive_entry(host: UserHost, entry: &UserOwnershipEntry) -> bool {
+    let path = Path::new(&entry.path);
+    if entry.path.contains("..")
+        || entry.path.contains('\\')
+        || path.is_absolute()
+        || path
+            .components()
+            .any(|component| !matches!(component, std::path::Component::Normal(_)))
+    {
+        return false;
+    }
+    match entry.ownership.as_str() {
+        "shared-marker" => {
+            return historical_guidance_path_allowed(host, &entry.path) && !entry.executable
+        }
+        "canonical-data-protected" => {
+            return historical_canonical_user_path(&entry.path) && !entry.executable
+        }
+        "shared-migration-state" => {
+            return entry.path == ".hive/config/user-setup-review.yml" && !entry.executable
+        }
+        "immutable-plugin-package"
+        | "host-skill-projection"
+        | "host-adapter-metadata"
+        | "user-install-manifest" => {}
+        _ => return false,
+    }
+    let marketplace = format!(".hive/marketplaces/{}/", host.as_str());
+    if entry.path.starts_with(&marketplace) || entry.path.starts_with(".hive/plugins/") {
+        return true;
+    }
+    host == UserHost::Antigravity && antigravity_builtin_skill_entry(&entry.path)
+}
+
+/// A file inside `.gemini/config/skills/<name>/` where `<name>` is a current or retired
+/// built-in Skill: only Hive writes there.
+fn antigravity_builtin_skill_entry(path: &str) -> bool {
+    path.strip_prefix(".gemini/config/skills/")
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(name, rest)| {
+            !rest.is_empty()
+                && hive_projection::canonical_builtin_skill_name(name)
+                    .ok()
+                    .flatten()
+                    .is_some()
+        })
+}
+
+/// Last authentication branch (OV170-024, old OV160-014b): location-based ownership instead of
+/// a per-release digest table. A self-consistent record of a public release from 0.9.0 up to the
+/// running version is accepted only when every entry passes `hive_exclusive_entry`, and every
+/// entry the running product no longer owns passes `retirable_hive_tree_entry`. The caller still
+/// checks every live managed byte against the record (`validate_authenticated_installed_bytes`),
+/// and the install transaction backs up every replaced or retired file first. A record that
+/// names any other path is refused: outside these locations nothing changes without an exact
+/// release digest.
+fn location_owned_user_inventory(
+    host: UserHost,
+    request: &InventoryAuthentication<'_>,
+) -> Option<AuthenticatedUserInventory> {
+    let recorded = parse_three_part_version(request.product_version).ok()?;
+    let running = parse_three_part_version(env!("CARGO_PKG_VERSION")).ok()?;
+    let current = request
+        .current_entries
+        .iter()
+        .map(|entry| entry.path.as_str())
+        .collect::<BTreeSet<_>>();
+    if recorded < (0, 9, 0)
+        || recorded > running
+        || request.installed_host_version_range.is_empty()
+        || !historical_guidance_path_allowed(host, &portable(request.installed_guidance_path))
+        || request.installed_entries.is_empty()
+        || request.source_release_digest
+            != source_release_digest_from_entries(request.installed_entries)
+        || !request
+            .installed_entries
+            .windows(2)
+            .all(|pair| pair[0].path < pair[1].path)
+        || !request.installed_entries.iter().all(|entry| {
+            hive_exclusive_entry(host, entry)
+                && (entry.ownership != "shared-marker"
+                    || entry.path == portable(request.installed_guidance_path))
+                && (!is_managed_ownership(&entry.ownership)
+                    || current.contains(entry.path.as_str())
+                    || retirable_hive_tree_entry(entry))
+        })
+    {
+        return None;
+    }
+    Some(AuthenticatedUserInventory {
+        product_version: request.product_version.to_owned(),
+        host,
+        host_version_range: request.installed_host_version_range.to_owned(),
+        source_release_digest: request.source_release_digest.to_owned(),
+        guidance_path: portable(request.installed_guidance_path),
+        entries: request.installed_entries.to_vec(),
+    })
 }
 
 /// A local `-dev` binary is intentionally not a public release identity. It may therefore use
@@ -4295,10 +5395,13 @@ fn developer_authenticated_user_inventory(
 fn retirable_hive_tree_entry(entry: &UserOwnershipEntry) -> bool {
     let path = Path::new(&entry.path);
     is_managed_ownership(&entry.ownership)
-        && path.starts_with(".hive")
-        && !path.starts_with(".hive/knowledge")
-        && !path.starts_with(".hive/config")
         && !entry.path.contains("..")
+        && ((path.starts_with(".hive")
+            && !path.starts_with(".hive/knowledge")
+            && !path.starts_with(".hive/config"))
+            // A built-in Skill file the running product no longer ships, such as a vendored
+            // upstream `SKILL.md` renamed to `UPSTREAM-SKILL.md` (OV170-079).
+            || antigravity_builtin_skill_entry(&entry.path))
 }
 
 fn same_product_package_inventory(
@@ -4835,7 +5938,7 @@ fn historical_09x_user_inventory(
         UserHost::Antigravity => ">=1.1.7 <1.2.0",
     };
     if request.installed_host_version_range != expected_range
-        || portable(request.installed_guidance_path) != historical_guidance_path(host)
+        || !historical_guidance_path_allowed(host, &portable(request.installed_guidance_path))
         || request.installed_entries.is_empty()
         || request.source_release_digest
             != source_release_digest_from_entries(request.installed_entries)
@@ -4888,7 +5991,7 @@ fn historical_09x_user_inventory(
                 }
             }
             "shared-marker" => {
-                if entry.path != historical_guidance_path(host) || entry.executable {
+                if entry.path != portable(request.installed_guidance_path) || entry.executable {
                     return None;
                 }
             }
@@ -4982,7 +6085,9 @@ fn historical_user_artifact_matches(
         return false;
     };
     // Authenticate variants derived from embedded immutable public-release bytes only.
-    // Installed metadata, or a self-consistent manifest, cannot authorize arbitrary bytes.
+    // Installed metadata, or a self-consistent manifest, cannot authorize arbitrary bytes here;
+    // `location_owned_user_inventory` accepts a self-consistent record only for bytes inside
+    // Hive-only locations.
     [DescriptorLanguage::En, DescriptorLanguage::Ko]
         .into_iter()
         .any(|language| {
@@ -5037,6 +6142,14 @@ fn historical_guidance_path(host: UserHost) -> String {
         UserHost::Antigravity => ".gemini/GEMINI.md",
     }
     .to_owned()
+}
+
+/// Whether a 0.9.0-0.16.1 release could have recorded `path` as its guidance file. Those
+/// releases' `guidance_path` wrote Codex guidance to `.codex/AGENTS.override.md` whenever that
+/// file was non-empty, and to `.codex/AGENTS.md` otherwise (#407 defect 2, OV170-206).
+fn historical_guidance_path_allowed(host: UserHost, path: &str) -> bool {
+    path == historical_guidance_path(host)
+        || (host == UserHost::Codex && path == ".codex/AGENTS.override.md")
 }
 
 fn historical_canonical_user_path(path: &str) -> bool {
@@ -5108,7 +6221,7 @@ fn historical_070_user_inventory(
     let mut entries = historical_070_host_entries(host);
     entries.push(historical_070_entry(
         guidance.clone(),
-        "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "sha256:2f88cd23c11992e668767fcf48a18ffddb457e69e8d33cfeffc8d1e5d91f7427",
         false,
         "shared-marker",
     ));
@@ -5121,7 +6234,7 @@ fn historical_070_user_inventory(
     ] {
         entries.push(historical_070_entry(
             path.to_owned(),
-            "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+            "sha256:2f88cd23c11992e668767fcf48a18ffddb457e69e8d33cfeffc8d1e5d91f7427",
             false,
             "canonical-data-protected",
         ));
@@ -5294,7 +6407,7 @@ fn legacy_antigravity_directory_scan_inventory() -> AuthenticatedUserInventory {
     ] {
         entries.push(entry(
             path.to_owned(),
-            "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+            "sha256:2f88cd23c11992e668767fcf48a18ffddb457e69e8d33cfeffc8d1e5d91f7427",
             ownership,
         ));
     }
@@ -5704,6 +6817,11 @@ fn ensure_no_open_transaction(
     arguments: &UserArguments,
     journal_relative: &Path,
 ) -> Result<(), InstallError> {
+    settle_transaction_record_claim(
+        &arguments.root_cap,
+        journal_relative,
+        TransactionRecord::Journal,
+    )?;
     if read_optional_regular(&arguments.root_cap, journal_relative, MAX_USER_FILE_BYTES)?.is_some()
     {
         return Err(InstallError::Conflict(format!(
@@ -5715,6 +6833,11 @@ fn ensure_no_open_transaction(
 }
 
 fn has_open_transaction(arguments: &UserArguments) -> Result<bool, InstallError> {
+    settle_transaction_record_claim(
+        &arguments.root_cap,
+        &transaction_journal_relative(arguments.host),
+        TransactionRecord::Journal,
+    )?;
     read_optional_regular(
         &arguments.root_cap,
         &transaction_journal_relative(arguments.host),
@@ -5734,6 +6857,11 @@ fn has_recoverable_dangling_codex_marketplace(
         return Ok(false);
     };
     let backup_relative = PathBuf::from(journal.backup);
+    settle_transaction_record_claim(
+        &arguments.root_cap,
+        &backup_relative.join("manifest.json"),
+        TransactionRecord::BackupManifest,
+    )?;
     let backup_bytes = read_optional_regular(
         &arguments.root_cap,
         &backup_relative.join("manifest.json"),
@@ -5822,31 +6950,28 @@ fn recover(
             .map(PathBuf::from)?
     };
     validate_relative(&backup_relative)?;
-    let backup_bytes = read_optional_regular(
+    settle_transaction_record_claim(
         &arguments.root_cap,
         &backup_relative.join("manifest.json"),
-        MAX_USER_FILE_BYTES,
-    )?
-    .ok_or_else(|| InstallError::Verification("user backup manifest is missing".to_owned()))?;
-    let mut backup: UserBackupManifest = serde_json::from_slice(&backup_bytes)
-        .map_err(|_| InstallError::Verification("user backup manifest is malformed".to_owned()))?;
-    if !(1..=3).contains(&backup.schema_version)
-        || backup.host != arguments.host
-        || (backup.schema_version == 3) != backup.index_removal.is_some()
-    {
-        return Err(InstallError::Verification(
-            "user backup manifest binding is invalid".to_owned(),
-        ));
-    }
-    if let Some(journal) = journal.as_ref() {
-        if journal.plan_digest != backup.plan_digest {
-            return Err(InstallError::Verification(
-                "user transaction journal does not match its backup".to_owned(),
-            ));
+        TransactionRecord::BackupManifest,
+    )?;
+    let mut backup = match read_recovery_backup(arguments, &backup_relative, journal.as_ref()) {
+        Ok(backup) => backup,
+        // U6 (#407 defect 5): a journal whose backup record is missing or unusable can never be
+        // compensated, so keeping it would stop every later update of this host at the same
+        // place. It is set aside instead and the following update reconciles the host. While
+        // the host program is unavailable its state cannot even be inspected, so the
+        // transaction stays open with its host until then (OV170-085 B5).
+        Err(InstallError::Verification(reason)) if journal.is_some() => {
+            if runner.qualify(host_program(arguments.host)).is_err() {
+                return Err(InstallError::Verification(reason));
+            }
+            return archive_unrecoverable_journal(arguments, &journal_relative, &reason);
         }
-    }
+        Err(error) => return Err(error),
+    };
     validate_host_recovery_preconditions(arguments, &backup)?;
-    let executable = qualify_recovery_host(arguments, &backup, runner)?;
+    let qualified = qualify_recovery_host(arguments, &backup, runner);
     if journal.is_none()
         && (!backup.host_mutations.is_empty() || backup.pending_host_transition.is_some())
     {
@@ -5865,30 +6990,61 @@ fn recover(
             None,
         )?;
     }
+    let executable = match qualified {
+        Ok(executable) => executable,
+        Err(InstallError::Unsupported(reason)) => {
+            return Err(recover_hive_files_without_host(
+                arguments,
+                &backup_relative,
+                &backup,
+                &reason,
+            ));
+        }
+        Err(error) => return Err(error),
+    };
     restore_missing_codex_marketplace_manifest(arguments, &backup)?;
-    if backup.pending_host_transition.is_some() {
-        let executable = executable.as_ref().ok_or_else(|| {
-            InstallError::Internal("qualified recovery host executable is missing".to_owned())
-        })?;
-        resolve_pending_host_transition(
+    let compensated = (|| {
+        if backup.pending_host_transition.is_some() {
+            let executable = executable.as_ref().ok_or_else(|| {
+                InstallError::Internal("qualified recovery host executable is missing".to_owned())
+            })?;
+            resolve_pending_host_transition(
+                arguments,
+                &backup_relative,
+                &mut backup,
+                executable,
+                runner,
+                true,
+            )?;
+        }
+        compensate_host_mutations(
             arguments,
             &backup_relative,
             &mut backup,
-            executable,
+            executable.as_ref(),
             runner,
             true,
-        )?;
+        )
+    })();
+    match compensated {
+        Ok(()) => {}
+        // U6 (#407 defect 5, ADR-0031): the host changed after this transaction, so the strict
+        // compensation cannot run and keeping the record would stop every later update here.
+        Err(InstallError::Conflict(reason)) => {
+            return Err(archive_conflicted_transaction(
+                arguments,
+                &journal_relative,
+                &backup_relative,
+                &backup,
+                journal.is_some(),
+                &reason,
+            ));
+        }
+        Err(error) => return Err(error),
     }
-    compensate_host_mutations(
-        arguments,
-        &backup_relative,
-        &mut backup,
-        executable.as_ref(),
-        runner,
-        true,
-    )?;
     let changed = restore_backup_files(arguments, &backup_relative, &backup)?;
     restore_root_index_after_rollback(arguments, &backup_relative, &backup)?;
+    realign_claude_plugin_version(arguments, &backup, executable.as_ref(), runner)?;
     let recovered_backup_bytes = read_optional_regular(
         &arguments.root_cap,
         &backup_relative.join("manifest.json"),
@@ -5920,6 +7076,246 @@ fn recover(
     })
 }
 
+fn read_recovery_backup(
+    arguments: &UserArguments,
+    backup_relative: &Path,
+    journal: Option<&UserTransactionJournal>,
+) -> Result<UserBackupManifest, InstallError> {
+    let backup_bytes = read_optional_regular(
+        &arguments.root_cap,
+        &backup_relative.join("manifest.json"),
+        MAX_USER_FILE_BYTES,
+    )?
+    .ok_or_else(|| InstallError::Verification("user backup manifest is missing".to_owned()))?;
+    parse_recovery_backup(&backup_bytes, arguments.host, journal)
+}
+
+fn parse_recovery_backup(
+    backup_bytes: &[u8],
+    host: UserHost,
+    journal: Option<&UserTransactionJournal>,
+) -> Result<UserBackupManifest, InstallError> {
+    let backup: UserBackupManifest = serde_json::from_slice(backup_bytes)
+        .map_err(|_| InstallError::Verification("user backup manifest is malformed".to_owned()))?;
+    if !(1..=3).contains(&backup.schema_version)
+        || backup.host != host
+        || (backup.schema_version == 3) != backup.index_removal.is_some()
+    {
+        return Err(InstallError::Verification(
+            "user backup manifest binding is invalid".to_owned(),
+        ));
+    }
+    if journal.is_some_and(|journal| journal.plan_digest != backup.plan_digest) {
+        return Err(InstallError::Verification(
+            "user transaction journal does not match its backup".to_owned(),
+        ));
+    }
+    Ok(backup)
+}
+
+/// U3 corpus test entry: reads a user-install backup manifest as recovery does, bound to the
+/// host it names. Returns its `schema_version`.
+#[cfg(test)]
+pub(crate) fn reads_user_backup_manifest(bytes: &[u8]) -> Result<u32, String> {
+    let value: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+    let host: UserHost =
+        serde_json::from_value(value["host"].clone()).map_err(|error| error.to_string())?;
+    parse_recovery_backup(bytes, host, None)
+        .map(|backup| backup.schema_version)
+        .map_err(|error| error.message().to_owned())
+}
+
+/// Back up the journal, move it to `.hive/quarantine/`, and report that this host's open
+/// transaction was closed without compensation; the next update recomputes the host state.
+fn archive_unrecoverable_journal(
+    arguments: &UserArguments,
+    journal_relative: &Path,
+    reason: &str,
+) -> Result<ActionResult, InstallError> {
+    let moved = backup::quarantine(&arguments.root_cap, journal_relative, "backup", reason)
+        .map_err(InstallError::Conflict)?
+        .ok_or_else(|| {
+            InstallError::Conflict("user transaction journal disappeared during recovery".into())
+        })?;
+    remove_owned_empty_dir(&arguments.root_cap, Path::new(".hive/install-transactions"))?;
+    let host = arguments.host.as_str();
+    Ok(ActionResult {
+        schema_version: 1,
+        action: "RecoverHiveUser",
+        status: "success",
+        exit_code: 0,
+        code: "hive.user-install-transaction-archived",
+        message: format!(
+            "the open {host} transaction could not be recovered ({reason}); its record was set \
+             aside and the next update reconciles {host}"
+        ),
+        changed_paths: vec![moved.path.clone(), moved.moved_to.clone()],
+        evidence: Vec::new(),
+        next_action: Some(format!(
+            "run hive install --scope user --host {host} --validate --output json"
+        )),
+        data: Some(json!({"host": host, "set_aside": moved})),
+    })
+}
+
+/// The file next to an archived transaction backup that holds the AI agent prompt.
+const AGENT_PROMPT_FILE: &str = "AGENT-PROMPT.txt";
+
+/// U6 (#407 defect 5, ADR-0031): the host state changed after the transaction, so its strict
+/// compensation failed. Hive never merges the backup with what changed since: the backup
+/// folder moves, unchanged, to `archived/` beside the other backups of this host (backups are
+/// kept, never pruned), gets the AI agent prompt for that merge, and the journal is set aside
+/// in `.hive/quarantine/`. Nothing of the backup is applied again. Only this host fails, and
+/// the next update reconciles it as usual, taking its own backup first.
+///
+/// An explicit recovery of a finished install (`interrupted` false) only wrote its own journal
+/// a moment ago: that journal is removed again and the backup, still the install's last one,
+/// stays where it is with the prompt beside it.
+fn archive_conflicted_transaction(
+    arguments: &UserArguments,
+    journal_relative: &Path,
+    backup_relative: &Path,
+    backup: &UserBackupManifest,
+    interrupted: bool,
+    reason: &str,
+) -> InstallError {
+    match archive_conflicted_transaction_inner(
+        arguments,
+        journal_relative,
+        backup_relative,
+        backup,
+        interrupted,
+        reason,
+    ) {
+        Ok(message) => InstallError::Conflict(message),
+        Err(error) => InstallError::Conflict(format!(
+            "{reason}; setting the transaction record aside also failed: {}",
+            error.message()
+        )),
+    }
+}
+
+fn archive_conflicted_transaction_inner(
+    arguments: &UserArguments,
+    journal_relative: &Path,
+    backup_relative: &Path,
+    backup: &UserBackupManifest,
+    interrupted: bool,
+    reason: &str,
+) -> Result<String, InstallError> {
+    let host = arguments.host.as_str();
+    let host_backups = Path::new(".hive/backups/user-install").join(host);
+    let name = backup_relative
+        .strip_prefix(&host_backups)
+        .ok()
+        .filter(|name| name.components().count() == 1)
+        .ok_or_else(|| {
+            InstallError::Conflict("transaction backup is outside this host's backups".into())
+        })?;
+    let archived = if interrupted {
+        let archived = host_backups.join("archived").join(name);
+        let (source_parent, source_name) =
+            capability_parent(&arguments.root_cap, backup_relative, false)?
+                .ok_or_else(|| InstallError::Conflict("transaction backup disappeared".into()))?;
+        let (target_parent, target_name) = capability_parent(&arguments.root_cap, &archived, true)?
+            .ok_or_else(|| InstallError::Internal("archive folder parent is missing".into()))?;
+        source_parent
+            .rename(&source_name, &target_parent, &target_name)
+            .map_err(|error| io_internal("archive transaction backup", backup_relative, error))?;
+        archived
+    } else {
+        backup_relative.to_path_buf()
+    };
+    let mut items: Vec<String> = backup
+        .entries
+        .iter()
+        .map(|entry| entry.path.clone())
+        .collect();
+    items.extend(
+        backup
+            .host_mutations
+            .iter()
+            .map(|mutation| format!("{host} setting changed by Hive: {mutation:?}")),
+    );
+    if let Some(pending) = &backup.pending_host_transition {
+        items.push(format!(
+            "{host} setting whose change was not confirmed: {:?}",
+            pending.mutation
+        ));
+    }
+    let archived_text = portable(&archived);
+    let change = if interrupted {
+        format!("undo an unfinished {host} update")
+    } else {
+        format!("return {host} to this backup")
+    };
+    let situation = format!(
+        "Hive could not {change} because {host} changed after it ({reason}). Hive kept the \
+         backup and changed nothing else."
+    );
+    let prompt = crate::agent_prompt::restore(
+        &crate::agent_prompt::root_label(&arguments.user_root),
+        &crate::agent_prompt::RestorePrompt {
+            situation: &situation,
+            backup: &archived_text,
+            current_copy: None,
+            items: &items,
+        },
+    );
+    let prompt_relative = archived.join(AGENT_PROMPT_FILE);
+    write_atomic(
+        &arguments.root_cap,
+        &prompt_relative,
+        prompt.as_bytes(),
+        false,
+        None,
+        None,
+    )?;
+    if !interrupted {
+        remove_transaction_journal(arguments, journal_relative)?;
+    } else if backup::quarantine(&arguments.root_cap, journal_relative, "backup", reason)
+        .map_err(InstallError::Conflict)?
+        .is_some()
+    {
+        remove_owned_empty_dir(&arguments.root_cap, Path::new(".hive/install-transactions"))?;
+    }
+    Ok(format!(
+        "{host} changed after Hive's backup, so Hive did not undo it; give an AI \
+         agent the prompt in {} to merge the kept backup with the current files. The backup was \
+         kept in {archived_text} and the next update continues ({reason})",
+        portable(&prompt_relative)
+    ))
+}
+
+/// OV170-085 B5: the host program is gone or outside the supported version range, so its
+/// state can be neither checked nor compensated. Hive still puts its own files back from the
+/// backup, keeps the transaction open (the host state stays unknown and is never adopted), and
+/// fails with a host-specific message so a multi-host update reports only this host.
+fn recover_hive_files_without_host(
+    arguments: &UserArguments,
+    backup_relative: &Path,
+    backup: &UserBackupManifest,
+    reason: &str,
+) -> InstallError {
+    let host = arguments.host.as_str();
+    if let Err(error) = restore_backup_files(arguments, backup_relative, backup) {
+        return InstallError::Unsupported(format!(
+            "{reason}; restoring Hive's own files also failed: {}",
+            error.message()
+        ));
+    }
+    if let Err(error) = restore_root_index_after_rollback(arguments, backup_relative, backup) {
+        return InstallError::Unsupported(format!(
+            "{reason}; Hive's own files were restored but the root index was not: {}",
+            error.message()
+        ));
+    }
+    InstallError::Unsupported(format!(
+        "{reason}; Hive's own files were restored from the backup and the {host} transaction stays open until {host} works again; then run hive install --scope user --host {host} --recover --output json"
+    ))
+}
+
 fn validate_host_recovery_preconditions(
     arguments: &UserArguments,
     backup: &UserBackupManifest,
@@ -5945,6 +7341,102 @@ fn validate_host_recovery_preconditions(
 
 fn transaction_journal_relative(host: UserHost) -> PathBuf {
     PathBuf::from(format!(".hive/install-transactions/{}.json", host.as_str()))
+}
+
+/// One of Hive's own transaction records: the journal is only ever created and deleted, while a
+/// backup manifest is created and then rewritten once in place.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TransactionRecord {
+    Journal,
+    BackupManifest,
+}
+
+/// Finishes or undoes an atomic write of a transaction record that a killed process left as a
+/// claim folder beside it (OV170-199). A record that reached its place keeps it and loses the
+/// leftovers. An unpublished staged copy was never seen, so it goes. An unfinished journal
+/// deletion is completed, because deletion is the last step of a commit or recovery. A backup
+/// manifest moved aside for a rewrite goes back: every rewrite either records planned digests
+/// before any installed file changes, marks a host transition before its command runs, or
+/// settles a transition that the earlier copy already marks pending, so recovery can work from
+/// the earlier copy.
+fn settle_transaction_record_claim(
+    root: &Dir,
+    relative: &Path,
+    record: TransactionRecord,
+) -> Result<(), InstallError> {
+    let Some((parent, destination)) = capability_parent(root, relative, false)? else {
+        return Ok(());
+    };
+    let claim_name = claim_name(relative);
+    let claim = match parent.open_dir_nofollow(&claim_name) {
+        Ok(claim) => claim,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(retained_claim_error(
+                relative,
+                "open unfinished transaction record claim",
+                error,
+            ))
+        }
+    };
+    let names = claim
+        .entries()
+        .map_err(|error| {
+            retained_claim_error(relative, "enumerate transaction record claim", error)
+        })?
+        .map(|entry| {
+            entry.map(|entry| entry.file_name()).map_err(|error| {
+                retained_claim_error(relative, "read transaction record claim entry", error)
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if names
+        .iter()
+        .any(|name| name != OsStr::new("claimed.bin") && name != OsStr::new("replacement.bin"))
+    {
+        return Err(InstallError::Conflict(format!(
+            "transaction record claim contains foreign entries at {}",
+            recovery_locator(relative).display()
+        )));
+    }
+    let published = match parent.symlink_metadata(&destination) {
+        Ok(metadata) if metadata.is_file() => true,
+        Ok(_) => {
+            return Err(InstallError::Conflict(format!(
+                "transaction record is not a regular file: {}",
+                relative.display()
+            )))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(error) => {
+            return Err(retained_claim_error(
+                relative,
+                "inspect transaction record",
+                error,
+            ))
+        }
+    };
+    if names
+        .iter()
+        .any(|name| name == OsStr::new("replacement.bin"))
+    {
+        claim.remove_file("replacement.bin").map_err(|error| {
+            retained_claim_error(relative, "clean unfinished transaction record copy", error)
+        })?;
+    }
+    let claimed = names.iter().any(|name| name == OsStr::new("claimed.bin"));
+    if claimed && !published && record == TransactionRecord::BackupManifest {
+        return restore_claim(&parent, &destination, claim, &claim_name, relative);
+    }
+    if claimed {
+        claim.remove_file("claimed.bin").map_err(|error| {
+            retained_claim_error(relative, "finish transaction record removal", error)
+        })?;
+    }
+    drop(claim);
+    parent
+        .remove_dir(&claim_name)
+        .map_err(|error| retained_claim_error(relative, "clean transaction record claim", error))
 }
 
 fn persist_backup(
@@ -5992,6 +7484,11 @@ fn read_transaction_journal(
     arguments: &UserArguments,
     journal_relative: &Path,
 ) -> Result<Option<UserTransactionJournal>, InstallError> {
+    settle_transaction_record_claim(
+        &arguments.root_cap,
+        journal_relative,
+        TransactionRecord::Journal,
+    )?;
     let Some(bytes) =
         read_optional_regular(&arguments.root_cap, journal_relative, MAX_USER_FILE_BYTES)?
     else {
@@ -6015,10 +7512,52 @@ fn restore_backup_files(
     backup_relative: &Path,
     backup: &UserBackupManifest,
 ) -> Result<Vec<String>, InstallError> {
+    restore_backup_files_under(arguments, backup_relative, backup, Path::new(""))
+}
+
+/// Restores only the backed-up files below `prefix` (all files for an empty prefix). A later
+/// full restore accepts files already put back, because each entry still matches its prior bytes.
+/// Below a non-empty prefix, folders left empty by removing newer files are removed too, so the
+/// tree is the earlier one exactly.
+fn restore_backup_files_under(
+    arguments: &UserArguments,
+    backup_relative: &Path,
+    backup: &UserBackupManifest,
+    prefix: &Path,
+) -> Result<Vec<String>, InstallError> {
+    let changed = restore_backup_entries_under(arguments, backup_relative, backup, prefix)?;
+    if prefix.as_os_str().is_empty() {
+        return Ok(changed);
+    }
+    let mut folders = BTreeSet::new();
+    for entry in backup.entries.iter().filter(|entry| !entry.existed) {
+        let mut folder = Path::new(&entry.path).parent();
+        while let Some(current) = folder.filter(|path| path.starts_with(prefix) && *path != prefix)
+        {
+            folders.insert(current.to_path_buf());
+            folder = current.parent();
+        }
+    }
+    // Deepest first, so a parent is empty once its children are gone.
+    for folder in folders.iter().rev() {
+        remove_owned_empty_dir(&arguments.root_cap, folder)?;
+    }
+    Ok(changed)
+}
+
+fn restore_backup_entries_under(
+    arguments: &UserArguments,
+    backup_relative: &Path,
+    backup: &UserBackupManifest,
+    prefix: &Path,
+) -> Result<Vec<String>, InstallError> {
     let mut changed = Vec::new();
     for entry in backup.entries.iter().rev() {
         let relative = PathBuf::from(&entry.path);
         validate_relative(&relative)?;
+        if !relative.starts_with(prefix) {
+            continue;
+        }
         reconcile_retained_claim(&arguments.root_cap, &relative, entry)?;
         if entry.existed {
             let bytes = read_optional_regular(
@@ -6112,6 +7651,39 @@ fn reconcile_retained_claim_bounded(
     }
     let prior_permissions = prior_backup_permissions(entry)?;
     let installed_permissions = installed_backup_permissions(entry)?;
+    if names
+        .iter()
+        .any(|name| name == OsStr::new("replacement.bin"))
+        && !retained_object_matches(
+            &claim,
+            Path::new("replacement.bin"),
+            entry.installed_digest.as_deref(),
+            installed_permissions,
+            maximum,
+        )?
+    {
+        // OV170-200: `stage_file` creates `replacement.bin` and then sets its mode and writes
+        // it; only a complete staged object is ever published (a hard link). A process killed
+        // while staging (an older release's `setup --apply` included) leaves a short or
+        // unconfigured private object that never reached the destination. It holds no user
+        // bytes, so it is removed and the claim recovers like one without a staged object.
+        claim.remove_file("replacement.bin").map_err(|error| {
+            retained_claim_error(relative, "clean unfinished staged replacement", error)
+        })?;
+        names.retain(|name| name != OsStr::new("replacement.bin"));
+    }
+    if names.is_empty() && entry.existed {
+        return reconcile_empty_replacement_claim(
+            root,
+            relative,
+            entry,
+            &parent,
+            claim,
+            &claim_name,
+            (prior_permissions, installed_permissions),
+            maximum,
+        );
+    }
     if names.iter().any(|name| name == OsStr::new("published.bin")) {
         validate_retained_object_bounded(
             &claim,
@@ -6265,6 +7837,48 @@ fn reconcile_retained_claim_bounded(
         .map_err(|error| retained_claim_error(relative, "clean retained claim directory", error))
 }
 
+/// OV170-089: an interrupted claim of an existing file can leave its claim directory empty.
+/// The claim protocol creates the directory before it moves the prior file in, and after a
+/// finished replacement or deletion it removes `claimed.bin` before the directory. A process
+/// killed between those steps (an older release's `setup --apply` included) leaves no object
+/// to recover: the destination still holds the prior bytes, the installed bytes, or (after a
+/// finished deletion) nothing, and the backup copy the caller restores from keeps the prior
+/// bytes. Only that empty directory is removed; any other destination stays a conflict.
+#[allow(clippy::too_many_arguments)]
+fn reconcile_empty_replacement_claim(
+    root: &Dir,
+    relative: &Path,
+    entry: &UserBackupEntry,
+    parent: &Dir,
+    claim: Dir,
+    claim_name: &OsStr,
+    (prior_permissions, installed_permissions): (Option<FilePermissions>, Option<FilePermissions>),
+    maximum: u64,
+) -> Result<(), InstallError> {
+    let current = read_optional_regular(root, relative, maximum)?;
+    let known = match &current {
+        None => entry.installed_digest.is_none(),
+        Some(bytes) => {
+            let digest = Some(sha256_digest(bytes));
+            let permissions = Some(file_permissions(root, relative)?);
+            (digest == entry.digest && permissions == prior_permissions)
+                || (entry.installed_digest.is_some()
+                    && digest == entry.installed_digest
+                    && permissions == installed_permissions)
+        }
+    };
+    if !known {
+        return Err(InstallError::Conflict(format!(
+            "recovery preserved a foreign destination beside an empty retained claim: {}",
+            relative.display()
+        )));
+    }
+    drop(claim);
+    parent
+        .remove_dir(claim_name)
+        .map_err(|error| retained_claim_error(relative, "clean empty retained claim", error))
+}
+
 fn validate_retained_object(
     claim: &Dir,
     name: &Path,
@@ -6282,6 +7896,20 @@ fn validate_retained_object(
         label,
         MAX_USER_FILE_BYTES,
     )
+}
+
+fn retained_object_matches(
+    claim: &Dir,
+    name: &Path,
+    expected_digest: Option<&str>,
+    expected_permissions: Option<FilePermissions>,
+    maximum: u64,
+) -> Result<bool, InstallError> {
+    let Some(bytes) = read_optional_regular(claim, name, maximum)? else {
+        return Ok(false);
+    };
+    Ok(Some(sha256_digest(&bytes).as_str()) == expected_digest
+        && Some(file_permissions(claim, name)?) == expected_permissions)
 }
 
 fn validate_retained_object_bounded(
@@ -6499,11 +8127,7 @@ fn qualify_recovery_host(
     if backup.host_mutations.is_empty() && backup.pending_host_transition.is_none() {
         return Ok(None);
     }
-    let program = match arguments.host {
-        UserHost::Codex => "codex",
-        UserHost::Claude => "claude",
-        UserHost::Antigravity => "agy",
-    };
+    let program = host_program(arguments.host);
     let executable = runner.qualify(program).map_err(|error| {
         InstallError::Unsupported(format!(
             "cannot compensate {} host state because {program} is unavailable: {error}",
@@ -6541,7 +8165,7 @@ fn rollback_after_failure(
     primary: InstallError,
 ) -> InstallError {
     // Compensate host registrations while the Hive marketplace files they point at
-    // still exist; a host cannot list a registered marketplace whose manifest is gone.
+    // still exist; Codex cannot list a registered marketplace whose manifest is gone.
     // When a confirmed mutation cannot be compensated, keep the files and journal so the
     // registration stays loadable for explicit recovery. With no confirmed mutation, only
     // an unresolved first transition remains; files roll back as before and recovery
@@ -6579,6 +8203,13 @@ fn rollback_after_failure(
             primary.message(),
             error.message()
         ));
+    }
+    if compensation.is_ok() {
+        if let Err(error) =
+            realign_claude_plugin_version(arguments, &transaction.backup, executable, runner)
+        {
+            return InstallError::Internal(format!("{}; {}", primary.message(), error.message()));
+        }
     }
     if let Err(error) = compensation {
         return InstallError::Internal(format!("{}; {}", primary.message(), error.message()));
@@ -6654,7 +8285,7 @@ fn probe_supported_host_version(
     let (minimum, maximum) = match host {
         UserHost::Codex => ((0, 145, 0), (1, 0, 0)),
         UserHost::Claude => ((2, 1, 0), (3, 0, 0)),
-        UserHost::Antigravity => ((1, 1, 7), (2, 0, 0)),
+        UserHost::Antigravity => ((1, 1, 7), (3, 0, 0)),
     };
     if parsed < minimum || parsed >= maximum {
         return Err(InstallError::Unsupported(format!(
@@ -6995,16 +8626,20 @@ fn expected_host_state_after(
             });
             Ok(HostStateSnapshot::Claude(state))
         }
-        (
-            HostMutation::ClaudePluginInstalled | HostMutation::ClaudePluginRefreshed,
-            HostStateSnapshot::Claude(state),
-        ) => {
+        (HostMutation::ClaudePluginInstalled, HostStateSnapshot::Claude(state)) => {
             let mut state = state.clone();
             state.plugin = Some(ClaudePluginState {
-                version: env!("CARGO_PKG_VERSION").to_owned(),
+                version: env!("HIVE_PACKAGE_VERSION").to_owned(),
                 enabled: true,
                 scope: "user".to_owned(),
             });
+            Ok(HostStateSnapshot::Claude(state))
+        }
+        // OV170-241: a refresh first removes the registered plugin; the `install` that follows
+        // copies the current package afresh (see `activation_commands`).
+        (HostMutation::ClaudePluginRefreshed, HostStateSnapshot::Claude(state)) => {
+            let mut state = state.clone();
+            state.plugin = None;
             Ok(HostStateSnapshot::Claude(state))
         }
         (
@@ -7012,7 +8647,12 @@ fn expected_host_state_after(
             HostStateSnapshot::Antigravity(state),
         ) => {
             let mut state = state.clone();
-            state.plugin = Some(expected_antigravity_plugin_state());
+            // `plugin install` replaces the files but keeps the user's enabled choice.
+            let enabled = state.plugin.as_ref().is_none_or(|plugin| plugin.enabled);
+            state.plugin = Some(AntigravityPluginState {
+                enabled,
+                ..expected_antigravity_plugin_state()
+            });
             Ok(HostStateSnapshot::Antigravity(state))
         }
         _ => Err(InstallError::Internal(
@@ -7075,29 +8715,33 @@ fn activation_commands<'a>(
                     Some(HostMutation::ClaudeMarketplaceAdded),
                 ));
             }
+            // OV170-241: never `plugin update`. Claude Code skips it when the version string is
+            // unchanged, and it reuses any cache folder already named after the new version, so
+            // a copy left by an earlier test (all named `0.17.0`) stayed stale even into the
+            // stable `0.17.0`. `install` on a registered plugin does nothing; `uninstall` then
+            // `install` always copies the current package, whatever folders remain.
             if before.plugin.is_some() {
                 commands.push((
                     vec![
                         "plugin",
-                        "update",
+                        "uninstall",
                         "aigent-hive@aigent-hive",
                         "--scope",
                         "user",
                     ],
                     Some(HostMutation::ClaudePluginRefreshed),
                 ));
-            } else {
-                commands.push((
-                    vec![
-                        "plugin",
-                        "install",
-                        "aigent-hive@aigent-hive",
-                        "--scope",
-                        "user",
-                    ],
-                    Some(HostMutation::ClaudePluginInstalled),
-                ));
             }
+            commands.push((
+                vec![
+                    "plugin",
+                    "install",
+                    "aigent-hive@aigent-hive",
+                    "--scope",
+                    "user",
+                ],
+                Some(HostMutation::ClaudePluginInstalled),
+            ));
             Ok(commands)
         }
         UserHost::Antigravity => {
@@ -7160,14 +8804,8 @@ fn success_result(
     message: &'static str,
     backup: Option<&str>,
 ) -> ActionResult {
-    let action = match arguments.mode {
-        UserMode::Validate => "ValidateHiveUser",
-        _ => match operation {
-            UserOperation::Install => "InstallHiveUser",
-            UserOperation::Update => "UpdateHiveUser",
-        },
-    };
-    ActionResult {
+    let action = action_name(operation, arguments.mode);
+    let mut result = ActionResult {
         schema_version: 1,
         action,
         status: "success",
@@ -7197,7 +8835,57 @@ fn success_result(
             "foreign_guidance_preserved": true,
             "provider_credentials_requested": false
         })),
+    };
+    attach_migration_guide(
+        &mut result,
+        plan.prior_product_version.as_deref(),
+        arguments.host,
+        false,
+    );
+    result
+}
+
+/// Points an install or update result at the migration guide when the replaced install record
+/// predates it (OV170-052). An applied change also gets the guide as its next action.
+fn attach_migration_guide(
+    result: &mut ActionResult,
+    prior: Option<&str>,
+    host: UserHost,
+    applied: bool,
+) {
+    let Some(pointer) = crate::migration::pointer(prior, Some(host.as_str())) else {
+        return;
+    };
+    if applied {
+        let next = crate::migration::pointer_sentence(&pointer);
+        result.next_action = Some(match result.next_action.take() {
+            Some(existing) => format!("{existing}; then {next}"),
+            None => next,
+        });
     }
+    match result.data.as_mut() {
+        Some(serde_json::Value::Object(map)) => {
+            map.insert("migration_guide".to_owned(), pointer);
+        }
+        _ => result.data = Some(json!({ "migration_guide": pointer })),
+    }
+}
+
+/// The oldest product version among this user's host install records (OV170-052). Only the
+/// migration guide pointer depends on it, so an unreadable record is skipped.
+pub(crate) fn oldest_installed_product_version(root: &Path) -> Option<String> {
+    let cap = open_user_root(root).ok()?;
+    [UserHost::Codex, UserHost::Claude, UserHost::Antigravity]
+        .iter()
+        .filter_map(|host| {
+            let relative = PathBuf::from(format!(".hive/install/{}.json", host.as_str()));
+            let bytes = read_optional_regular(&cap, &relative, MAX_USER_FILE_BYTES).ok()??;
+            let value = serde_json::from_slice::<serde_json::Value>(&bytes).ok()?;
+            let version = value["product_version"].as_str()?.to_owned();
+            Some((parse_three_part_version(&version).ok()?, version))
+        })
+        .min()
+        .map(|(_, version)| version)
 }
 
 fn failure(action: &'static str, error: &InstallError) -> ActionResult {
@@ -7270,7 +8958,11 @@ fn read_installed_manifest(
 
 fn recognized_host_version_range(host: UserHost, range: &str) -> bool {
     range == host.version_range()
-        || (host == UserHost::Antigravity && matches!(range, ">=1.1.7 <1.2.0" | ">=2.3.1 <3.0.0"))
+        || (host == UserHost::Antigravity
+            && matches!(
+                range,
+                ">=1.1.7 <1.2.0" | ">=1.1.7 <2.0.0" | ">=2.3.1 <3.0.0"
+            ))
 }
 
 fn valid_sha256(value: &str) -> bool {
@@ -8132,7 +9824,7 @@ mod tests {
             )
             .expect("valid plugin JSON");
             assert_eq!(plugin["name"], "aigent-hive");
-            assert_eq!(plugin["version"], env!("CARGO_PKG_VERSION"));
+            assert_eq!(plugin["version"], env!("HIVE_PACKAGE_VERSION"));
             assert!(root
                 .join("plugins/aigent-hive/skills/user-setup/SKILL.md")
                 .is_file());
@@ -8284,7 +9976,7 @@ mod tests {
                             "version": if *self.claude_marketplace_dangling.lock().expect("dangling") {
                                 "0.7.0"
                             } else {
-                                env!("CARGO_PKG_VERSION")
+                                env!("HIVE_PACKAGE_VERSION")
                             },
                             "scope": "user",
                             "enabled": *self.plugin_enabled.lock().expect("enabled"),
@@ -8499,6 +10191,18 @@ mod tests {
         plugin_installed: Mutex<bool>,
         plugin_probe_count: Mutex<usize>,
         stage_drift_on_probe: Option<usize>,
+        deny_install: Mutex<bool>,
+        program_missing: Mutex<bool>,
+        old_version: Mutex<bool>,
+        /// What `plugin list` reports for the registered plugin; `plugin install` resets it to
+        /// the current stage. Tests set an earlier release's registration here.
+        listed: Mutex<(&'static str, Vec<&'static str>)>,
+        /// `Some(enabled)` answers like Antigravity 1.5: a human `plugin list` and a
+        /// `plugin list --json` array with the enabled flag, which `plugin install` keeps.
+        listed_1_5_enabled: Mutex<Option<bool>>,
+        /// One `plugin install` leaves a stray file in its stage, so the update fails after
+        /// activation and rolls back.
+        stray_stage_file_on_install: Mutex<bool>,
     }
 
     impl AntigravityRunner {
@@ -8511,6 +10215,12 @@ mod tests {
                 plugin_installed: Mutex::new(false),
                 plugin_probe_count: Mutex::new(0),
                 stage_drift_on_probe: None,
+                deny_install: Mutex::new(false),
+                program_missing: Mutex::new(false),
+                old_version: Mutex::new(false),
+                listed: Mutex::new(("antigravity", vec!["skills", "hooks"])),
+                listed_1_5_enabled: Mutex::new(None),
+                stray_stage_file_on_install: Mutex::new(false),
             }
         }
 
@@ -8547,9 +10257,13 @@ mod tests {
                 .lock()
                 .expect("calls")
                 .push(format!("qualify:{program}"));
+            if *self.program_missing.lock().expect("program missing") {
+                return Err(SensorError::Failed);
+            }
             Ok(QualifiedExecutable::synthetic(program))
         }
 
+        #[allow(clippy::too_many_lines)]
         fn run(
             &self,
             _program: &QualifiedExecutable,
@@ -8564,7 +10278,47 @@ mod tests {
                     stderr: Vec::new(),
                     exit_code: None,
                     success: true,
-                    stdout: b"1.1.7\n".to_vec(),
+                    stdout: if *self.old_version.lock().expect("old version") {
+                        b"1.0.0\n".to_vec()
+                    } else {
+                        b"1.1.7\n".to_vec()
+                    },
+                });
+            }
+            if arguments == ["plugin", "list", "--json"] {
+                let enabled = self
+                    .listed_1_5_enabled
+                    .lock()
+                    .expect("1.5 list")
+                    .expect("--json only after the 1.5 human list");
+                let installed = *self.plugin_installed.lock().expect("plugin");
+                let (source, components) = self.listed.lock().expect("listed").clone();
+                let mut entry = json!({
+                    "name": "aigent-hive",
+                    "enabled": enabled,
+                    "version": "0.17.0",
+                    "source": source,
+                    "path": "/fixture/plugins/aigent-hive",
+                });
+                for component in components {
+                    entry[component] = json!(["fixture"]);
+                }
+                return Ok(CommandOutput {
+                    stderr: Vec::new(),
+                    exit_code: None,
+                    success: true,
+                    stdout: serde_json::to_vec(&if installed { json!([entry]) } else { json!([]) })
+                        .expect("Antigravity 1.5 list JSON"),
+                });
+            }
+            if arguments == ["plugin", "list"]
+                && self.listed_1_5_enabled.lock().expect("1.5").is_some()
+            {
+                return Ok(CommandOutput {
+                    stderr: Vec::new(),
+                    exit_code: None,
+                    success: true,
+                    stdout: b"Installed plugins:\n- aigent-hive\n".to_vec(),
                 });
             }
             if arguments == ["plugin", "list"] {
@@ -8581,6 +10335,7 @@ mod tests {
                         .expect("foreign racing stage");
                 }
                 let installed = *self.plugin_installed.lock().expect("plugin");
+                let (source, components) = self.listed.lock().expect("listed").clone();
                 return Ok(CommandOutput {
                     stderr: Vec::new(),
                     exit_code: None,
@@ -8589,9 +10344,9 @@ mod tests {
                         serde_json::to_vec(&json!({
                             "imports": [{
                                 "name": "aigent-hive",
-                                "source": "antigravity",
+                                "source": source,
                                 "importedAt": "2026-07-26T00:00:00Z",
-                                "components": ["skills"]
+                                "components": components
                             }]
                         }))
                         .expect("Antigravity import JSON")
@@ -8604,11 +10359,28 @@ mod tests {
                 return Ok(successful_output());
             }
             if arguments.len() == 3 && arguments[0] == "plugin" && arguments[1] == "install" {
-                Self::copy_tree(
-                    Path::new(arguments[2]),
-                    &self.root.join(ANTIGRAVITY_STAGE_RELATIVE),
-                );
+                if *self.deny_install.lock().expect("deny install") {
+                    return Ok(CommandOutput {
+                        stderr: b"Access is denied. (os error 5)\n".to_vec(),
+                        exit_code: Some(1),
+                        success: false,
+                        stdout: Vec::new(),
+                    });
+                }
+                let stage = self.root.join(ANTIGRAVITY_STAGE_RELATIVE);
+                Self::copy_tree(Path::new(arguments[2]), &stage);
+                let mut stray = self.stray_stage_file_on_install.lock().expect("stray");
+                if std::mem::take(&mut *stray) {
+                    fs::write(stage.join("stray.txt"), b"stray\n").expect("stray stage file");
+                }
                 *self.plugin_installed.lock().expect("plugin") = true;
+                // Like Antigravity, the registration lists hooks only when the source has them.
+                let components = if Path::new(arguments[2]).join("hooks.json").is_file() {
+                    vec!["skills", "hooks"]
+                } else {
+                    vec!["skills"]
+                };
+                *self.listed.lock().expect("listed") = ("antigravity", components);
                 return Ok(successful_output());
             }
             if arguments == ["plugin", "uninstall", "aigent-hive"] {
@@ -8786,6 +10558,28 @@ mod tests {
         assert!(config.exists());
     }
 
+    /// OV170-045: the preserving reinstall shares this removal and must keep the user's
+    /// consented host settings and their ledger; only `hive uninstall` reverts them.
+    #[test]
+    fn preserving_removal_keeps_host_settings_and_their_ledger() {
+        let temporary = tempdir().expect("tempdir");
+        let settings =
+            crate::user_setup::host_settings_ledger::seed_both_owners_for_test(temporary.path());
+        let ledger = temporary
+            .path()
+            .join(crate::user_setup::host_settings_ledger::LEDGER_PATH);
+        let saved_ledger = fs::read(&ledger).unwrap();
+        let runner = FakeRunner::new();
+        let removed =
+            execute_uninstall(&uninstall_args(temporary.path()), &runner).expect("removal");
+        assert!(removed.data.unwrap().get("host_settings").is_none());
+        assert_eq!(
+            fs::read_to_string(temporary.path().join(".claude/settings.json")).unwrap(),
+            settings
+        );
+        assert_eq!(fs::read(&ledger).unwrap(), saved_ledger);
+    }
+
     #[test]
     fn cli_parse_uses_the_physical_user_root_after_no_follow_validation() {
         let temporary = tempdir().expect("tempdir");
@@ -8951,6 +10745,204 @@ mod tests {
             result.data.expect("aggregate data")["preflight_completed"],
             json!(true)
         );
+    }
+
+    #[test]
+    fn validation_reports_a_host_with_a_pending_refresh_unverified_not_failed() {
+        // OV170-117: an older updater runs `--validate` after the update skipped a host whose
+        // program was gone; Hive set its older plugin copy aside, so a check would fail.
+        let temporary = tempdir().expect("tempdir");
+        write_operational_setup(temporary.path(), &["codex", "claude"]);
+        let user_root = temporary.path().canonicalize().expect("canonical root");
+        let runner = StatefulHostRunner::new(temporary.path(), HostSabotage::None);
+        let install = UserCommandArguments {
+            hosts: vec![UserHost::Codex, UserHost::Claude],
+            mode: UserMode::Apply,
+            user_root: user_root.clone(),
+        };
+        let installed = execute_command(UserOperation::Install, &install, &runner);
+        assert_eq!(installed.status, "success", "{}", installed.message);
+        pending_host::park(
+            &user_root,
+            crate::user_setup::SelectedHost::Claude,
+            "claude executable is unavailable",
+            "reinstall claude",
+        )
+        .expect("pending marker");
+        let plugin = temporary
+            .path()
+            .join(".hive/marketplaces/claude/plugins/aigent-hive");
+        fs::rename(&plugin, temporary.path().join("set-aside")).expect("set the copy aside");
+
+        for hosts in [
+            vec![UserHost::Claude],
+            vec![UserHost::Codex, UserHost::Claude],
+        ] {
+            let validate = UserCommandArguments {
+                hosts,
+                mode: UserMode::Validate,
+                user_root: user_root.clone(),
+            };
+            let result = execute_command(UserOperation::Update, &validate, &runner);
+            assert_eq!(result.action, "ValidateHiveUser");
+            assert_eq!(result.status, "success", "{}", result.message);
+            let data = result.data.expect("data");
+            assert_eq!(data["unverified_hosts"], json!(["claude"]));
+            assert!(data["hosts"]
+                .as_array()
+                .is_some_and(|hosts| hosts.contains(&json!("claude"))));
+        }
+
+        let codex_broken = temporary.path().join(".hive/install/codex.json");
+        fs::remove_file(&codex_broken).expect("break codex");
+        let both = UserCommandArguments {
+            hosts: vec![UserHost::Codex, UserHost::Claude],
+            mode: UserMode::Validate,
+            user_root,
+        };
+        assert_ne!(
+            execute_command(UserOperation::Update, &both, &runner).status,
+            "success",
+            "the other hosts are still checked"
+        );
+    }
+
+    /// A runner whose `program` cannot be found; every other call goes to `inner`.
+    struct WithoutProgram<'a, R> {
+        inner: &'a R,
+        program: &'static str,
+    }
+
+    impl<R: CommandRunner> CommandRunner for WithoutProgram<'_, R> {
+        fn qualify(&self, program: &str) -> Result<QualifiedExecutable, SensorError> {
+            if program == self.program {
+                return Err(SensorError::Failed);
+            }
+            self.inner.qualify(program)
+        }
+
+        fn run(
+            &self,
+            program: &QualifiedExecutable,
+            arguments: &[&str],
+            timeout: Duration,
+            output_limit: usize,
+        ) -> Result<CommandOutput, SensorError> {
+            self.inner.run(program, arguments, timeout, output_limit)
+        }
+    }
+
+    #[test]
+    fn plain_user_apply_finishes_without_a_removed_host_and_records_it_pending() {
+        // OV170-089: after its binary update a 0.11.0 updater on Linux or macOS runs
+        // `update --scope user`, and a 0.10.1 updater runs `install --scope user`. A host app
+        // the user removed must fail neither.
+        let temporary = tempdir().expect("tempdir");
+        write_operational_setup(temporary.path(), &["codex", "claude"]);
+        let user_root = temporary.path().canonicalize().expect("canonical root");
+        let runner = StatefulHostRunner::new(temporary.path(), HostSabotage::None);
+        let both = vec![UserHost::Codex, UserHost::Claude];
+        let install = UserCommandArguments {
+            hosts: both.clone(),
+            mode: UserMode::Apply,
+            user_root: user_root.clone(),
+        };
+        let installed = execute_command(UserOperation::Install, &install, &runner);
+        assert_eq!(installed.status, "success", "{}", installed.message);
+        let claude_record = fs::read(temporary.path().join(".hive/install/claude.json"))
+            .expect("claude ownership record");
+        let gone = WithoutProgram {
+            inner: &runner,
+            program: "claude",
+        };
+
+        for (operation, action, hosts) in [
+            (UserOperation::Update, "UpdateHiveUser", both.clone()),
+            (
+                UserOperation::Update,
+                "UpdateHiveUser",
+                vec![UserHost::Claude],
+            ),
+            (UserOperation::Install, "InstallHiveUser", both.clone()),
+            (
+                UserOperation::Install,
+                "InstallHiveUser",
+                vec![UserHost::Claude],
+            ),
+        ] {
+            let update = UserCommandArguments {
+                hosts: hosts.clone(),
+                mode: UserMode::Apply,
+                user_root: user_root.clone(),
+            };
+            let result = execute_command(operation, &update, &gone);
+            assert_eq!(result.action, action);
+            assert_eq!(result.status, "success", "{}", result.message);
+            assert_eq!(result.exit_code, 0);
+            let data = result.data.expect("data");
+            assert_eq!(data["unverified_hosts"], json!(["claude"]));
+            assert_eq!(
+                data["pending_host_refresh"]["claude"]["marker"],
+                json!(".hive/install/pending-host-refresh.json")
+            );
+            assert_eq!(
+                data["hosts"],
+                json!(hosts.iter().map(|host| host.as_str()).collect::<Vec<_>>())
+            );
+            assert!(result
+                .next_action
+                .as_deref()
+                .is_some_and(|next| next.contains("reinstall claude")));
+            assert_eq!(
+                pending_host::pending(&user_root)
+                    .into_iter()
+                    .map(|(host, _)| host)
+                    .collect::<Vec<_>>(),
+                vec![crate::user_setup::SelectedHost::Claude]
+            );
+            assert_eq!(
+                fs::read(temporary.path().join(".hive/install/claude.json"))
+                    .expect("claude ownership record kept"),
+                claude_record,
+                "nothing of the removed host changes"
+            );
+            // The older updater's `--validate` then reports the host pending, not failed.
+            let validate = UserCommandArguments {
+                hosts,
+                mode: UserMode::Validate,
+                user_root: user_root.clone(),
+            };
+            let checked = execute_command(operation, &validate, &gone);
+            assert_eq!(checked.action, "ValidateHiveUser");
+            assert_eq!(checked.status, "success", "{}", checked.message);
+        }
+    }
+
+    #[test]
+    fn plain_user_apply_still_fails_for_a_never_installed_host_without_a_program() {
+        let temporary = tempdir().expect("tempdir");
+        write_operational_setup(temporary.path(), &["codex", "claude"]);
+        let user_root = temporary.path().canonicalize().expect("canonical root");
+        let runner = StatefulHostRunner::new(temporary.path(), HostSabotage::None);
+        let gone = WithoutProgram {
+            inner: &runner,
+            program: "claude",
+        };
+        let update = UserCommandArguments {
+            hosts: vec![UserHost::Claude],
+            mode: UserMode::Apply,
+            user_root: user_root.clone(),
+        };
+        for operation in [UserOperation::Update, UserOperation::Install] {
+            let result = execute_command(operation, &update, &gone);
+            assert_ne!(result.status, "success");
+            assert!(
+                is_missing_host_executable(&result.message),
+                "{}",
+                result.message
+            );
+            assert_eq!(pending_host::pending(&user_root), Vec::new());
+        }
     }
 
     #[test]
@@ -9154,7 +11146,8 @@ mod tests {
         let mut manifest: UserOwnershipManifest =
             serde_json::from_slice(&fs::read(&manifest_path).expect("ownership manifest"))
                 .expect("ownership manifest JSON");
-        manifest.product_version = "0.9.0".to_owned();
+        // Below the 0.9.0 floor of the location rule (OV170-024), so no branch authenticates it.
+        manifest.product_version = "0.8.9".to_owned();
         manifest.plan_digest = inventory_digest(
             manifest.host,
             &manifest.product_version,
@@ -9454,6 +11447,38 @@ mod tests {
     }
 
     #[test]
+    fn one_broken_host_record_leaves_the_other_hosts_in_the_update_scope() {
+        let temporary = tempdir().expect("tempdir");
+        write_operational_setup(temporary.path(), &["codex", "claude"]);
+        let runner = StatefulHostRunner::new(temporary.path(), HostSabotage::None);
+        for host in [UserHost::Codex, UserHost::Claude] {
+            let install = args(temporary.path(), host, UserMode::Apply);
+            execute(UserOperation::Install, &install, &runner).expect("install selected host");
+        }
+        fs::write(
+            temporary.path().join(".hive/install/claude.json"),
+            b"not JSON\n",
+        )
+        .expect("corrupt one host record");
+
+        let (hosts, rejected) = saved_projection_scope(temporary.path()).expect("scope");
+        assert_eq!(hosts, ["codex"]);
+        assert_eq!(rejected.len(), 1);
+        assert!(rejected[0].starts_with("claude: "), "{rejected:?}");
+        assert_eq!(
+            authenticated_saved_projection_hosts(temporary.path()).expect("the rest continue"),
+            ["codex"]
+        );
+
+        fs::write(
+            temporary.path().join(".hive/install/codex.json"),
+            b"not JSON\n",
+        )
+        .expect("corrupt the last host record");
+        assert!(authenticated_saved_projection_hosts(temporary.path()).is_err());
+    }
+
+    #[test]
     fn authenticated_saved_projection_scope_accepts_authenticated_prior_release_hosts() {
         let temporary = tempdir().expect("tempdir");
         write_operational_setup(temporary.path(), &["codex"]);
@@ -9618,6 +11643,338 @@ mod tests {
         rewrite_as_sibling_package(temporary.path(), Some("notes/user-owned.md"));
 
         assert!(authenticated_saved_projection_hosts(temporary.path()).is_err());
+    }
+
+    /// Rewrite the Codex record as a self-consistent record of an earlier public release
+    /// (OV170-024): one managed file changes, optionally plus one extra entry.
+    fn rewrite_as_prior_release(root: &Path, version: &str, extra_path: Option<&str>) -> String {
+        let manifest_path = root.join(".hive/install/codex.json");
+        let mut manifest: UserOwnershipManifest =
+            serde_json::from_slice(&fs::read(&manifest_path).expect("manifest")).expect("JSON");
+        let index = manifest
+            .entries
+            .iter()
+            .position(|entry| entry.path.starts_with(".hive/marketplaces/codex/"))
+            .expect("marketplace entry");
+        let bytes = b"earlier public release bytes\n";
+        let changed = manifest.entries[index].path.clone();
+        fs::write(root.join(&changed), bytes).expect("prior bytes");
+        manifest.entries[index].digest = sha256_digest(bytes);
+        if let Some(path) = extra_path {
+            let mut extra = manifest.entries[index].clone();
+            extra.path = path.to_owned();
+            fs::create_dir_all(root.join(path).parent().expect("parent")).expect("parent");
+            fs::write(root.join(path), bytes).expect("extra bytes");
+            manifest.entries.push(extra);
+            manifest
+                .entries
+                .sort_by(|left, right| left.path.cmp(&right.path));
+        }
+        manifest.product_version = version.to_owned();
+        manifest.source_release_digest = source_release_digest_from_entries(&manifest.entries);
+        manifest.plan_digest = inventory_digest(
+            manifest.host,
+            &manifest.product_version,
+            &manifest.host_version_range,
+            Path::new(&manifest.guidance_path),
+            &manifest.source_release_digest,
+            &manifest.entries,
+        );
+        fs::write(&manifest_path, json_line(&manifest).expect("JSON")).expect("manifest");
+        changed
+    }
+
+    fn installed_codex(root: &Path) -> StatefulHostRunner {
+        write_operational_setup(root, &["codex"]);
+        let runner = StatefulHostRunner::new(root, HostSabotage::None);
+        let install = args(root, UserHost::Codex, UserMode::Apply);
+        execute(UserOperation::Install, &install, &runner).expect("install selected host");
+        runner
+    }
+
+    #[test]
+    fn location_owned_prior_release_is_backed_up_then_replaced() {
+        let temporary = tempdir().expect("tempdir");
+        let runner = installed_codex(temporary.path());
+        let changed = rewrite_as_prior_release(temporary.path(), "0.16.1", None);
+        let hosts = authenticated_saved_projection_hosts(temporary.path()).expect("location");
+        assert_eq!(hosts, ["codex"]);
+
+        let install = args(temporary.path(), UserHost::Codex, UserMode::Apply);
+        execute(UserOperation::Install, &install, &runner).expect("replace prior release");
+        assert_ne!(
+            fs::read(temporary.path().join(&changed)).expect("replaced"),
+            b"earlier public release bytes\n"
+        );
+        let backups = temporary.path().join(".hive/backups/user-install/codex");
+        let saved = fs::read_dir(&backups)
+            .expect("backups")
+            .filter_map(Result::ok)
+            .filter_map(|entry| fs::read(entry.path().join("files").join(&changed)).ok())
+            .collect::<Vec<_>>();
+        assert!(
+            saved
+                .iter()
+                .any(|bytes| bytes == b"earlier public release bytes\n"),
+            "the replaced prior bytes are backed up"
+        );
+    }
+
+    #[test]
+    fn update_from_a_release_before_the_guide_installs_it_and_points_to_it() {
+        let temporary = tempdir().expect("tempdir");
+        let runner = installed_codex(temporary.path());
+        let guide = crate::migration::installed_copy("codex");
+        let manifest_path = temporary.path().join(".hive/install/codex.json");
+        let read_manifest = || -> UserOwnershipManifest {
+            serde_json::from_slice(&fs::read(&manifest_path).expect("manifest")).expect("JSON")
+        };
+        // A current install holds the guide as a Hive-owned plugin package file.
+        assert_eq!(
+            fs::read(temporary.path().join(&guide)).expect("guide"),
+            crate::migration::GUIDE.as_bytes()
+        );
+        let entry = read_manifest()
+            .entries
+            .into_iter()
+            .find(|entry| Path::new(&entry.path) == guide)
+            .expect("guide is owned");
+        assert_eq!(entry.ownership, "immutable-plugin-package");
+        assert!(!entry.executable);
+        assert!(hive_exclusive_entry(UserHost::Codex, &entry));
+        let validate = execute(
+            UserOperation::Install,
+            &args(temporary.path(), UserHost::Codex, UserMode::Validate),
+            &runner,
+        )
+        .expect("valid");
+        assert!(validate
+            .data
+            .expect("data")
+            .get("migration_guide")
+            .is_none());
+
+        // A 0.16.1 record never had the guide: drop it, then mark the record as 0.16.1.
+        let mut manifest = read_manifest();
+        manifest
+            .entries
+            .retain(|entry| Path::new(&entry.path) != guide);
+        fs::write(&manifest_path, json_line(&manifest).expect("JSON")).expect("manifest");
+        fs::remove_file(temporary.path().join(&guide)).expect("remove guide");
+        rewrite_as_prior_release(temporary.path(), "0.16.1", None);
+
+        let dry_run = execute(
+            UserOperation::Update,
+            &args(temporary.path(), UserHost::Codex, UserMode::DryRun),
+            &runner,
+        )
+        .expect("dry run");
+        assert_eq!(
+            dry_run.data.as_ref().expect("data")["migration_guide"]["from_version"],
+            "0.16.1"
+        );
+        assert!(!dry_run
+            .next_action
+            .as_deref()
+            .unwrap_or_default()
+            .contains("migration guide"));
+        let applied = execute(
+            UserOperation::Update,
+            &args(temporary.path(), UserHost::Codex, UserMode::Apply),
+            &runner,
+        )
+        .expect("update from 0.16.1");
+        let pointer = &applied.data.as_ref().expect("data")["migration_guide"];
+        assert_eq!(pointer["command"], "hive migration guide --from 0.16.1");
+        assert_eq!(
+            pointer["path"],
+            "~/.hive/marketplaces/codex/plugins/aigent-hive/docs/migrations/0.17.0.md"
+        );
+        assert!(applied
+            .next_action
+            .as_deref()
+            .expect("next action")
+            .contains("hive migration guide --from 0.16.1"));
+        assert!(applied.changed_paths.contains(&portable(&guide)));
+        assert_eq!(
+            fs::read(temporary.path().join(&guide)).expect("guide"),
+            crate::migration::GUIDE.as_bytes()
+        );
+        assert!(read_manifest()
+            .entries
+            .iter()
+            .any(|entry| Path::new(&entry.path) == guide));
+    }
+
+    #[test]
+    fn self_consistent_manifest_naming_user_file_refused() {
+        for path in [
+            "notes/user-owned.md",
+            ".hive/config/projects.yml",
+            ".hive/knowledge/Claims/user.md",
+            ".codex/skills/user/SKILL.md",
+        ] {
+            let temporary = tempdir().expect("tempdir");
+            installed_codex(temporary.path());
+            rewrite_as_prior_release(temporary.path(), "0.16.1", Some(path));
+            let error = authenticated_saved_projection_hosts(temporary.path()).expect_err(path);
+            assert!(
+                error.contains("does not match an authenticated Hive release"),
+                "{path}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn self_consistent_manifest_naming_foreign_host_skill_refused() {
+        for path in [
+            ".hive/marketplaces/claude/plugins/aigent-hive/skills/athena/SKILL.md",
+            ".gemini/config/skills/athena/SKILL.md",
+        ] {
+            let temporary = tempdir().expect("tempdir");
+            installed_codex(temporary.path());
+            rewrite_as_prior_release(temporary.path(), "0.16.1", Some(path));
+            assert!(
+                authenticated_saved_projection_hosts(temporary.path()).is_err(),
+                "{path}"
+            );
+        }
+        // Antigravity's own staged Skills: only current or retired built-in names.
+        let entry = |path: &str| UserOwnershipEntry {
+            path: path.to_owned(),
+            digest: sha256_digest(b"x"),
+            executable: false,
+            unix_mode: installed_unix_mode(false),
+            ownership: "host-skill-projection".to_owned(),
+        };
+        assert!(hive_exclusive_entry(
+            UserHost::Antigravity,
+            &entry(".gemini/config/skills/athena/SKILL.md")
+        ));
+        assert!(!hive_exclusive_entry(
+            UserHost::Antigravity,
+            &entry(".gemini/config/skills/user-made/SKILL.md")
+        ));
+        assert!(!hive_exclusive_entry(
+            UserHost::Antigravity,
+            &entry(".hive/marketplaces/antigravity/../codex/x")
+        ));
+        assert!(hive_exclusive_entry(
+            UserHost::Antigravity,
+            &entry(&format!("{ANTIGRAVITY_SOURCE_RELATIVE}/plugin.json"))
+        ));
+        assert!(!hive_exclusive_entry(
+            UserHost::Codex,
+            &entry(&format!("{ANTIGRAVITY_SOURCE_RELATIVE}/plugin.json"))
+        ));
+    }
+
+    #[test]
+    fn future_version_manifest_refused() {
+        for version in ["0.17.1", "0.18.0", "1.0.0", "0.8.9", "0.17"] {
+            let temporary = tempdir().expect("tempdir");
+            installed_codex(temporary.path());
+            rewrite_as_prior_release(temporary.path(), version, None);
+            assert!(
+                authenticated_saved_projection_hosts(temporary.path()).is_err(),
+                "{version}"
+            );
+        }
+    }
+
+    #[test]
+    fn earlier_install_is_adopted_instead_of_reinstalled() {
+        let temporary = tempdir().expect("tempdir");
+        let root = temporary.path();
+        let runner = installed_codex(root);
+        let legacy = ".codex/skills/legacy-hive/SKILL.md";
+        let changed = rewrite_as_prior_release(root, "0.16.1", Some(legacy));
+        // The record names a path outside Hive-only locations, so no branch authenticates it.
+        assert!(authenticated_saved_projection_hosts(root).is_err());
+        let projects = root.join(".hive/config/projects.yml");
+        let projects_bytes = b"schema_version: 1\nprojects: []\n# sentinel\n";
+        fs::write(&projects, projects_bytes).expect("projects");
+
+        let preview = execute(
+            UserOperation::Install,
+            &args(root, UserHost::Codex, UserMode::DryRun),
+            &runner,
+        )
+        .expect("adoption preview");
+        assert_eq!(preview.code, "hive.user-install-dry-run-adoption-planned");
+        let adoption = &preview.data.as_ref().expect("data")["adoption"];
+        assert_eq!(adoption["prior_version"], "0.16.1");
+        assert_eq!(adoption["left_in_place"], json!([legacy]));
+        assert_eq!(adoption["reinstalled"], false);
+
+        let applied = execute(
+            UserOperation::Install,
+            &args(root, UserHost::Codex, UserMode::Apply),
+            &runner,
+        )
+        .expect("adoption apply");
+        assert_eq!(applied.code, "hive.user-install-complete-after-adoption");
+        assert_eq!(
+            fs::read(root.join(legacy)).expect("left in place"),
+            b"earlier public release bytes\n"
+        );
+        assert_ne!(
+            fs::read(root.join(&changed)).expect("replaced"),
+            b"earlier public release bytes\n"
+        );
+        assert_eq!(fs::read(&projects).expect("projects kept"), projects_bytes);
+        let reinstall_backups = fs::read_dir(root.join("hive-backups")).map_or(0, |entries| {
+            entries
+                .filter_map(Result::ok)
+                .filter(|entry| {
+                    entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with("reinstall-")
+                })
+                .count()
+        });
+        assert_eq!(reinstall_backups, 0, "no preserving reinstall ran");
+        assert_eq!(
+            authenticated_saved_projection_hosts(root).expect("current record"),
+            ["codex"]
+        );
+    }
+
+    #[test]
+    fn adoption_refuses_changed_bytes_and_out_of_range_records() {
+        // A changed adopted file refuses the whole adoption; the reinstall path stays.
+        let temporary = tempdir().expect("tempdir");
+        let root = temporary.path();
+        let runner = installed_codex(root);
+        let changed = rewrite_as_prior_release(root, "0.16.1", Some(".codex/skills/x/SKILL.md"));
+        fs::write(root.join(&changed), b"edited after install\n").expect("edit");
+        let dry_run = args(root, UserHost::Codex, UserMode::DryRun);
+        let Err(error) = build_plan_with(&dry_run, true) else {
+            panic!("changed bytes must not be adopted");
+        };
+        assert!(
+            error.message().starts_with(NOT_ADOPTABLE),
+            "{}",
+            error.message()
+        );
+        let preview = execute(UserOperation::Install, &dry_run, &runner).expect("fallback");
+        assert_eq!(
+            preview.code,
+            "hive.user-install-dry-run-preserving-reinstall-planned"
+        );
+        for version in ["0.18.0", "0.8.9"] {
+            let temporary = tempdir().expect("tempdir");
+            installed_codex(temporary.path());
+            rewrite_as_prior_release(temporary.path(), version, Some(".codex/skills/x/SKILL.md"));
+            let Err(error) = build_plan_with(
+                &args(temporary.path(), UserHost::Codex, UserMode::DryRun),
+                true,
+            ) else {
+                panic!("{version} must not be adopted");
+            };
+            assert!(error.message().starts_with(NOT_ADOPTABLE), "{version}");
+        }
     }
 
     #[test]
@@ -9943,16 +12300,15 @@ mod tests {
         assert_eq!(find_all(&second, USER_MARKER_START).len(), 1);
     }
 
-    #[test]
-    #[allow(clippy::too_many_lines)]
-    fn operational_user_guidance_keeps_the_selected_language_consistent() {
+    fn operational_config(
+        interface_language: crate::user_setup::InterfaceLanguage,
+    ) -> crate::user_setup::UserSetupConfig {
         use crate::user_setup::{
-            CatalogSelection, InterfaceLanguage, JudgeInvocation, SelectedHost, SkillPreferences,
-            SkillSelectionMode, UpdateCheckPreferences, UsageGuardPreferences, UserProfile,
-            UserSetupConfig, WikiBackend, WikiLanguage, WikiPreferences,
+            CatalogSelection, JudgeInvocation, SelectedHost, SkillPreferences, SkillSelectionMode,
+            UpdateCheckPreferences, UsageGuardPreferences, UserProfile, UserSetupConfig,
+            WikiBackend, WikiLanguage, WikiPreferences,
         };
-
-        let config = |interface_language| UserSetupConfig {
+        UserSetupConfig {
             schema_version: 1,
             interface_language,
             wiki: WikiPreferences {
@@ -9977,6 +12333,11 @@ mod tests {
             update_check: UpdateCheckPreferences::default(),
             judge_invocation: JudgeInvocation::Explicit,
             ai_coauthor: crate::user_setup::AiCoauthor::default(),
+            browser: crate::user_setup::BrowserPreferences::default(),
+            design: crate::user_setup::DesignPreferences::default(),
+            backup: crate::user_setup::BackupPreferences::default(),
+            available_providers: None,
+            worker_limit: crate::user_setup::WorkerLimitPreferences::default(),
             usage_guard: UsageGuardPreferences {
                 enabled: false,
                 stop_remaining_percent: 20,
@@ -9987,9 +12348,126 @@ mod tests {
                 discord: DiscordGuardPreferences::default(),
                 project_overrides: BTreeMap::new(),
                 host_windows: BTreeMap::new(),
+                tools: BTreeMap::new(),
+                relayed_max_slots: None,
+                structural_exception_hours: None,
+                auto: None,
             },
             preference_decisions: BTreeMap::new(),
-        };
+        }
+    }
+
+    /// Always-read user guidance budget (OV170-076 S14): too many rules get read and ignored.
+    /// Largest measured 2026-12-04 after S16/S20: 15,441 bytes (Korean, Claude, two hosts, Wiki on).
+    /// The S12 lines (deprecated notes, cleanup notice; 2026-12-07) were cut to fit under it.
+    /// Raised to 17,400 for the S14 phase 2 precedence line (about 230 bytes in Korean), the one
+    /// behavior rule the plan requires in the always-read block.
+    /// Raised to 18,200 for OV170-086 (2026-12-08): the user chose eleven guidance rules one by
+    /// one and asked to compress existing lines first and raise only the shortfall. Before
+    /// compression the largest render was 18,584 bytes; folding the duplicate result line into
+    /// the work-completion block, shortening the question and multi-host Skill lines and moving
+    /// the no-ask numbered-test sentence to the source AGENTS.md brought it to 18,122 bytes
+    /// (Korean, Claude). Next time a line is added, shorten another line instead.
+    const MAX_USER_GUIDANCE_BYTES: usize = 18_200;
+
+    /// OV170-202: agents read the bare `<user-root>` placeholder as `~/.hive`. Every rendered
+    /// guidance names `<home>` with its definition, and the update check needs no root at all.
+    #[test]
+    fn rendered_guidance_names_the_home_folder_and_never_the_user_root_placeholder() {
+        use crate::user_setup::InterfaceLanguage;
+        for language in [InterfaceLanguage::En, InterfaceLanguage::Ko] {
+            for host in [UserHost::Codex, UserHost::Claude, UserHost::Antigravity] {
+                let mut setup = operational_config(language);
+                setup.update_check.enabled = true;
+                let rendered = String::from_utf8(render_user_guidance(host, Some(&setup), true))
+                    .expect("guidance");
+                assert!(!rendered.contains("<user-root>"), "{rendered}");
+                assert!(!rendered.contains("--user-root ~/.hive"), "{rendered}");
+                assert!(rendered.contains("`<home>`"), "{rendered}");
+                assert!(
+                    rendered.contains("never `~/.hive`") || rendered.contains("`~/.hive`가 아닌")
+                );
+                assert!(
+                    rendered.contains("`hive update --check --output json`"),
+                    "{rendered}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn reject_dot_hive_user_root_reports_home_directory_instead_of_missing_setup() {
+        let home = tempdir().expect("tempdir");
+        let dot_hive = home.path().join(".hive");
+        fs::create_dir_all(dot_hive.join("config")).expect("config dir");
+        fs::write(
+            dot_hive.join("config").join("user-setup.yml"),
+            b"schema_version: 1\n",
+        )
+        .expect("setup file");
+
+        assert!(open_user_root(home.path()).is_ok());
+        let error = open_user_root(&dot_hive).expect_err(".hive must be rejected as --user-root");
+        assert!(
+            error
+                .message()
+                .contains("--user-root must be the user's home directory"),
+            "{}",
+            error.message()
+        );
+        assert!(
+            error.message().contains(&home.path().display().to_string()),
+            "{}",
+            error.message()
+        );
+    }
+
+    #[test]
+    fn user_guidance_stays_within_the_always_read_budget_and_keeps_decision_rules() {
+        use crate::user_setup::{DesignBundle, InterfaceLanguage, SelectedHost};
+        for language in [InterfaceLanguage::En, InterfaceLanguage::Ko] {
+            let mut config = operational_config(language);
+            config.selected_hosts = vec![
+                SelectedHost::Codex,
+                SelectedHost::Claude,
+                SelectedHost::Antigravity,
+            ];
+            config.browser.detected_default = Some("WhaleHTML.6ZRHBO2ZNP55TH".to_owned());
+            config.design.bundle = DesignBundle::Blank;
+            for host in [UserHost::Claude, UserHost::Codex, UserHost::Antigravity] {
+                let rendered = render_user_guidance(host, Some(&config), true);
+                assert!(
+                    rendered.len() <= MAX_USER_GUIDANCE_BYTES,
+                    "{host:?} {language:?}: {} bytes",
+                    rendered.len()
+                );
+                let text = String::from_utf8(rendered).expect("utf-8");
+                let intake = crate::user_directives::decision_rules_block(match language {
+                    InterfaceLanguage::En => crate::user_directives::UserDirectiveLanguage::En,
+                    InterfaceLanguage::Ko => crate::user_directives::UserDirectiveLanguage::Ko,
+                });
+                assert_eq!(text.matches(intake).count(), 1);
+                assert!(!text.contains("optional refinement suggestion"));
+                assert!(!text.contains("선택적 개선 제안"));
+                assert!(text.contains("decision 25") || text.contains("결정 25"));
+                // OV170-203: every host gets the same no-delegation rule.
+                assert_eq!(
+                    text.matches("Never hand the user a step you can do yourself")
+                        .count()
+                        + text.matches("사용자에게 넘기기 과잉 금지").count(),
+                    1,
+                    "{host:?} {language:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn operational_user_guidance_keeps_the_selected_language_consistent() {
+        use crate::user_setup::{InterfaceLanguage, SelectedHost};
+
+        let config = operational_config;
 
         let english = String::from_utf8(render_user_guidance(
             UserHost::Codex,
@@ -10013,6 +12491,41 @@ mod tests {
         let legacy: crate::user_setup::AiCoauthor =
             serde_json::from_value(serde_json::json!("forbid")).expect("forbid");
         assert_eq!(legacy, crate::user_setup::AiCoauthor::default());
+        // Preview browser: default Chromium browser (Chrome fallback) and the session's own tab.
+        assert!(english.contains("Always open web and localhost previews in Chrome"));
+        assert!(english.contains("reuse a tab this session already opened"));
+        assert!(english.contains("Open a new tab only when the session has none"));
+        assert!(!english.contains("tab the user is viewing"));
+        assert!(!english.contains("design bundle is off"));
+        // Visual requests default to Aphrodite's design-curate with the HTML page first.
+        assert!(english.contains("use Aphrodite's `design-curate` Skill by default"));
+        assert!(english.contains("Build a visual PDF as an HTML page first"));
+        assert!(english.contains("never author a visual PDF directly"));
+        let mut whale = config(InterfaceLanguage::Ko);
+        whale.browser.detected_default = Some("WhaleHTML.6ZRHBO2ZNP55TH".to_owned());
+        whale.design.bundle = crate::user_setup::DesignBundle::Blank;
+        let whale = String::from_utf8(render_user_guidance(UserHost::Claude, Some(&whale), false))
+            .expect("whale guidance");
+        assert!(whale.contains("미리 보기는 항상 Whale에서 열기"));
+        assert!(whale.contains("Whale에서 Claude in Chrome이 연결되지 않으면 Chrome으로 안내"));
+        assert!(whale.contains("이 세션이 이미 연 탭을 다시 쓰며"));
+        assert!(whale.contains("세션이 연 탭이 없을 때만 새 탭"));
+        assert!(!whale.contains("보고 있는 탭"));
+        assert!(!whale.contains("지원 미검증"));
+        assert!(whale.contains("`design.bundle: blank`"));
+        assert!(whale.contains("Aphrodite의 `design-curate` Skill을 기본 사용"));
+        assert!(whale.contains("시각 PDF는 HTML 페이지를 먼저 만들어"));
+        let mut in_app = config(InterfaceLanguage::En);
+        in_app.browser.target = crate::user_setup::BrowserTarget::InApp;
+        in_app.browser.reuse_active_tab = false;
+        let in_app = String::from_utf8(render_user_guidance(UserHost::Codex, Some(&in_app), false))
+            .expect("in-app guidance");
+        assert!(in_app.contains("app's built-in browser"));
+        assert!(!in_app.contains("reuse a tab this session already opened"));
+        let legacy: crate::user_setup::BrowserPreferences =
+            serde_json::from_value(serde_json::json!({})).expect("empty browser preferences");
+        assert_eq!(legacy, crate::user_setup::BrowserPreferences::default());
+        assert!(legacy.reuse_active_tab);
         let mut multi = config(InterfaceLanguage::Ko);
         multi.selected_hosts = vec![
             SelectedHost::Codex,
@@ -10022,10 +12535,10 @@ mod tests {
         let multi = String::from_utf8(render_user_guidance(UserHost::Claude, Some(&multi), false))
             .expect("multi-host guidance");
         assert!(multi.contains(
-            "선택한 호스트 모두가 쓸 수 있게 작성: Codex `.agents/skills/<name>/`, Claude `.claude/skills/<name>/`."
+            "선택한 호스트 모두가 쓰게 작성: Codex·Antigravity `.agents/skills/<name>/`, Claude `.claude/skills/<name>/`."
         ));
-        assert!(multi.contains("새로 만들기 전에 한 번 질문"));
-        assert!(multi.contains("Antigravity 프로젝트 Skill 경로는 미검증"));
+        assert!(multi.contains("생성 전 한 번 질문"));
+        assert!(!multi.contains("Antigravity 프로젝트 Skill 경로는 미검증"));
         assert!(multi.contains("`.hive/`가 없는 프로젝트에서는"));
         assert!(english.contains(
             "use English for every question and response unless the user explicitly requests another language for the current response"
@@ -10033,24 +12546,28 @@ mod tests {
         assert!(english.contains(
             "A message written in another language does not by itself change this preference"
         ));
-        assert!(english.contains("so a five-year-old can follow it"));
+        assert!(english.contains("so a five-year-old can follow them"));
+        assert!(english.contains("write documents and product text for their own readers"));
+        assert!(english.contains("write a plan that spans sessions or that the user will review"));
         assert!(english.contains("evidence limits, and safety or approval boundaries"));
         assert!(english.contains("without baby talk or forced analogies"));
         assert!(english.contains("For every passed, failed, skipped, deferred"));
-        assert!(english.contains("Before every final response, review the current user statement"));
+        assert!(english.contains("Recording is off by default. Before the final response, record a fact only when every condition holds"));
+        assert!(english.contains("record the new fact again under the same claim key"));
+        assert!(english.contains("Never create a new key (such as `-v2`) to avoid a replacement"));
+        assert!(english.contains("Never edit or delete claim files directly"));
+        assert!(!english.contains("must be recorded before the final response"));
+        assert!(english.contains("off by default never means skipping an explicit request"));
         assert!(english
             .contains("applies immediately after installation in every selected-host folder"));
         assert!(
             english.contains("An unregistered target falls back to user-root and shared knowledge")
         );
-        assert!(english.contains("--user-statement <normalized-fact> --claim-key <stable-key>"));
+        assert!(english.contains("--scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key>"));
         assert!(english.contains("canonical Markdown and derived-index receipt"));
-        assert!(english.contains(
-            "hive knowledge lint --target <user-root> --user-root <user-root> --output json"
-        ));
-        assert!(english.contains(
-            "Missing project setup, a project marker, or an attached collection never skips lint"
-        ));
+        assert!(english
+            .contains("hive knowledge lint --target <home> --user-root <home> --output json"));
+        assert!(english.contains("Missing project setup never skips lint"));
         assert!(!english.contains("질문과 응답"));
 
         let korean = String::from_utf8(render_user_guidance(
@@ -10062,21 +12579,34 @@ mod tests {
         assert!(korean.contains("명시적 요청이 없는 한 모든 질문과 응답에 한국어 사용"));
         assert!(korean.contains("다른 언어로 작성된 메시지만으로 이 선호를 변경하지 않음"));
         assert!(korean.contains("대체 가능한 일반 영어 단어의 한영 혼용 금지"));
+        // OV170-270: natural Korean rules reach every Korean reply, not only selected rewrites.
+        assert!(korean.contains("모든 한국어는 첫 문장부터 `aigent-hive:humanize-kor`"));
+        assert!(!english.contains("humanize-kor"));
         assert!(korean.contains("다섯 살 아이도 배경지식 없이 이해할 쉬운 말"));
+        assert!(korean.contains("문서와 제품 문구는 그 글을 읽을 사람에게 맞춰 작성"));
+        assert!(korean.contains("여러 세션에 걸치거나 사용자가 검토할 계획"));
+        assert!(korean.contains("표시가 붙은 지식은 따르지 않음"));
         assert!(korean.contains("증거 한계·안전 및 승인 경계 보존"));
         assert!(korean.contains("아기 말투·억지 비유 금지"));
         assert!(korean.contains("통과·실패·건너뜀·연기·미검증·미지원"));
-        assert!(korean.contains("모든 최종 응답 전 현재 사용자 발화와 완료 결과"));
+        assert!(
+            korean.contains("기록 안 함이 기본. 최종 응답 전 다음 조건을 모두 채운 사실만 기록")
+        );
+        assert!(korean.contains("새 사실을 같은 claim key로 다시 기록"));
+        assert!(korean.contains("교체를 피하려고 새 키(`-v2` 등) 생성 금지"));
+        assert!(korean.contains("claim 파일 직접 수정·삭제 금지, 잊었다는 사실 기록 금지"));
+        assert!(!korean.contains("최종 응답 전 반드시 기록"));
+        assert!(korean.contains("명시 요청은 놓치지 않음"));
         assert!(korean.contains("설치 직후 선택 호스트의 모든 폴더에 적용"));
         assert!(korean.contains(
             "미등록 target은 project-private 지식을 제외한 user-root·shared 지식으로 폴백"
         ));
-        assert!(korean.contains("--user-statement <normalized-fact> --claim-key <stable-key>"));
+        assert!(korean.contains("--scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key>"));
         assert!(korean.contains("canonical Markdown과 derived-index receipt"));
-        assert!(korean.contains(
-            "hive knowledge lint --target <user-root> --user-root <user-root> --output json"
-        ));
-        assert!(korean.contains("lint 건너뜀 사유로 사용 금지"));
+        assert!(
+            korean.contains("hive knowledge lint --target <home> --user-root <home> --output json")
+        );
+        assert!(korean.contains("프로젝트 설정이 없어도 lint 실행"));
         for avoidable_mixture in [
             "활성 adapter",
             "Interface language",
@@ -10128,6 +12658,198 @@ mod tests {
             assert!(!pending.contains("setup-required"));
             assert!(pending.contains("hive setup --scope user"));
             assert!(!pending.contains("Until then only"));
+        }
+    }
+
+    /// The workspace rule section of one rendered user block, up to the fixed footer.
+    fn workspace_section(guidance: &str) -> &str {
+        let start = guidance
+            .find("- Session workspace folder, rule 1")
+            .or_else(|| guidance.find("- 세션 작업 폴더 규칙 1"))
+            .expect("workspace rules");
+        let end = guidance
+            .find("- Preserve foreign guidance bytes")
+            .or_else(|| guidance.find("- 외부 지침 바이트 보존"))
+            .expect("footer");
+        &guidance[start..end]
+    }
+
+    #[test]
+    fn workspace_rules_render_in_all_three_host_blocks() {
+        use crate::user_setup::InterfaceLanguage;
+        use std::fmt::Write as _;
+        let mut snapshot = String::new();
+        for (language, code) in [(InterfaceLanguage::En, "en"), (InterfaceLanguage::Ko, "ko")] {
+            for host in [UserHost::Claude, UserHost::Codex, UserHost::Antigravity] {
+                let guidance = String::from_utf8(render_user_guidance(
+                    host,
+                    Some(&operational_config(language)),
+                    false,
+                ))
+                .expect("guidance");
+                let section = workspace_section(&guidance);
+                assert!(section.contains("hive workspace set --target"));
+                assert!(section.contains("hive-workspace"));
+                assert!(section.contains("`.git/info/exclude`"));
+                assert!(section.contains("autonomous-workflow"));
+                let hooked = section.contains("Claude Code");
+                assert_eq!(hooked, host == UserHost::Claude, "{}", host.as_str());
+                write!(snapshot, "=== {} ({code})\n{section}", host.as_str()).unwrap();
+            }
+        }
+        // No workspace rules before setup completes.
+        let pending =
+            String::from_utf8(render_user_guidance(UserHost::Claude, None, false)).unwrap();
+        assert!(!pending.contains("hive-workspace"));
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("src/user_install/workspace_rules.snap");
+        if std::env::var_os("HIVE_WRITE_WORKSPACE_SNAPSHOT").is_some() {
+            fs::write(&path, &snapshot).expect("write snapshot");
+        }
+        assert_eq!(snapshot, fs::read_to_string(&path).expect("snapshot"));
+    }
+
+    #[test]
+    fn workspace_rules_name_a_chosen_backup_folder() {
+        use crate::user_setup::InterfaceLanguage;
+        let folder = if cfg!(windows) {
+            r"F:\hive-backups"
+        } else {
+            "/Volumes/Backup/hive-backups"
+        };
+        for (language, words) in [
+            (
+                InterfaceLanguage::En,
+                format!("`~/hive-backups/` (earlier backups) and the backup folder `{folder}` stay allowed"),
+            ),
+            (
+                InterfaceLanguage::Ko,
+                format!("`~/hive-backups/`(옛 백업)·백업 폴더 `{folder}`는 허용"),
+            ),
+        ] {
+            let mut config = operational_config(language);
+            let default = String::from_utf8(render_user_guidance(UserHost::Claude, Some(&config), false))
+                .unwrap();
+            config.backup = crate::user_setup::BackupPreferences {
+                mode: Some(crate::user_setup::BackupMode::Custom),
+                location: Some(folder.to_owned()),
+            };
+            let chosen = String::from_utf8(render_user_guidance(UserHost::Claude, Some(&config), false))
+                .unwrap();
+            assert!(workspace_section(&chosen).contains(&words), "{chosen}");
+            assert_ne!(default, chosen);
+            assert!(!workspace_section(&default).contains("backup folder `"));
+        }
+    }
+
+    #[test]
+    fn workspace_rules_keep_foreign_guidance_bytes() {
+        use crate::user_setup::InterfaceLanguage;
+        let before = b"# My own notes\r\nKeep this line exactly.\r\n".as_slice();
+        let after = b"\n<!-- other-harness:start -->\nother rules\n<!-- other-harness:end -->\ntail without newline".as_slice();
+        let old_block = render_user_guidance(UserHost::Claude, None, false);
+        let existing = [before, &old_block, after].concat();
+        for language in [InterfaceLanguage::En, InterfaceLanguage::Ko] {
+            let block =
+                render_user_guidance(UserHost::Claude, Some(&operational_config(language)), false);
+            let merged = merge_user_marker(&existing, &block).expect("merge");
+            assert!(merged.starts_with(before));
+            assert!(merged.ends_with(after));
+            assert_eq!(
+                &merged[before.len()..before.len() + block.len()],
+                block.as_slice()
+            );
+            assert_eq!(merged.len(), before.len() + block.len() + after.len());
+            assert_eq!(find_all(&merged, USER_MARKER_START).len(), 1);
+            let text = String::from_utf8(merged).expect("UTF-8");
+            let inside = &text[text.find("<!-- AIGENT-HIVE:USER:START -->").unwrap()
+                ..text.find("<!-- AIGENT-HIVE:USER:END -->").unwrap()];
+            assert!(inside.contains("hive workspace set --target"));
+            assert!(!text[..before.len()].contains("hive-workspace"));
+        }
+    }
+
+    /// Released guidance files: the exact bytes the public 0.16.1 binary and the 0.17.0-test.14
+    /// test binary wrote, wrapped in user text (see tests/fixtures/managed-blocks/README.md).
+    const RELEASED_GUIDANCE: [(&str, UserHost, &[u8]); 4] = [
+        (
+            "0.16.1-claude",
+            UserHost::Claude,
+            include_bytes!("../../../tests/fixtures/managed-blocks/0.16.1-claude.md"),
+        ),
+        (
+            "0.16.1-codex",
+            UserHost::Codex,
+            include_bytes!("../../../tests/fixtures/managed-blocks/0.16.1-codex.md"),
+        ),
+        (
+            "0.17.0-test.14-claude",
+            UserHost::Claude,
+            include_bytes!("../../../tests/fixtures/managed-blocks/0.17.0-test.14-claude.md"),
+        ),
+        (
+            "0.17.0-test.14-codex",
+            UserHost::Codex,
+            include_bytes!("../../../tests/fixtures/managed-blocks/0.17.0-test.14-codex.md"),
+        ),
+    ];
+
+    /// `hive knowledge remember` commands that name no scope; a `--batch` file carries its own.
+    fn unscoped_remember_commands(text: &str) -> Vec<String> {
+        text.match_indices("hive knowledge remember")
+            .map(|(at, _)| {
+                let rest = &text[at..];
+                rest[..rest.find(['`', '\n']).unwrap_or(rest.len())].to_owned()
+            })
+            // Built at run time so the CLI option registry does not read them as install options.
+            .filter(|command| {
+                ["scope", "batch"]
+                    .iter()
+                    .all(|flag| !command.contains(&format!("--{flag}")))
+            })
+            .collect()
+    }
+
+    /// The old block and the bytes before and after it (the old block's own last newline is
+    /// part of the block, as `merge_user_marker` treats it).
+    fn split_released(name: &str, bytes: &[u8]) -> (usize, usize) {
+        let starts = find_all(bytes, USER_MARKER_START);
+        let ends = find_all(bytes, USER_MARKER_END);
+        assert_eq!((starts.len(), ends.len()), (1, 1), "{name}");
+        let end = ends[0] + USER_MARKER_END.len();
+        assert_eq!(bytes[end], b'\n', "{name}");
+        (starts[0], end + 1)
+    }
+
+    /// Cross-project PR-B: updating from the released guidance adds `--scope` to every remember
+    /// command inside the block and keeps every byte outside it.
+    #[test]
+    fn released_guidance_gains_scoped_remember_and_keeps_outside_bytes() {
+        use crate::user_setup::InterfaceLanguage;
+        for (name, host, bytes) in RELEASED_GUIDANCE {
+            let (start, end) = split_released(name, bytes);
+            let old_block = std::str::from_utf8(&bytes[start..end]).expect("UTF-8");
+            assert!(old_block.contains("hive knowledge remember"), "{name}");
+            assert!(
+                !unscoped_remember_commands(old_block).is_empty(),
+                "{name} must start unscoped"
+            );
+            for language in [InterfaceLanguage::Ko, InterfaceLanguage::En] {
+                let block = render_user_guidance(host, Some(&operational_config(language)), false);
+                let merged = merge_user_marker(bytes, &block).expect("merge");
+                let expected = [&bytes[..start], block.as_slice(), &bytes[end..]].concat();
+                assert!(
+                    merged == expected,
+                    "{name} {language:?}: outside bytes changed"
+                );
+                let inside = std::str::from_utf8(&block).expect("UTF-8");
+                assert!(inside.contains("hive knowledge remember"), "{name}");
+                assert_eq!(
+                    unscoped_remember_commands(inside),
+                    Vec::<String>::new(),
+                    "{name}"
+                );
+            }
         }
     }
 
@@ -10200,6 +12922,48 @@ mod tests {
     }
 
     #[test]
+    fn one_antigravity_install_exposes_each_skill_once() {
+        let temporary = tempdir().expect("tempdir");
+        let plan = build_plan(&args(
+            temporary.path(),
+            UserHost::Antigravity,
+            UserMode::DryRun,
+        ))
+        .expect("Antigravity plan");
+        // OV170-083: the registered plugin is Antigravity's only Skill source.
+        assert!(
+            !plan
+                .files
+                .keys()
+                .any(|path| path.starts_with(".gemini/config/skills")),
+            "no second copy outside the plugin"
+        );
+        let mut seen = BTreeMap::new();
+        for path in plan.files.keys() {
+            if path.file_name().and_then(|name| name.to_str()) == Some("SKILL.md") {
+                let skill = path
+                    .parent()
+                    .and_then(Path::file_name)
+                    .and_then(|name| name.to_str())
+                    .expect("Skill folder")
+                    .to_owned();
+                *seen.entry(skill).or_insert(0_usize) += 1;
+            }
+        }
+        assert!(seen.contains_key("user-setup"), "{seen:?}");
+        assert!(seen.values().all(|count| *count == 1), "{seen:?}");
+        // Copies earlier releases wrote there are retired by the next update.
+        let stale = UserOwnershipEntry {
+            path: ".gemini/config/skills/athena/SKILL.md".to_owned(),
+            digest: sha256_digest(b"x"),
+            executable: false,
+            unix_mode: installed_unix_mode(false),
+            ownership: "host-skill-projection".to_owned(),
+        };
+        assert!(retirable_hive_tree_entry(&stale));
+    }
+
+    #[test]
     fn user_plugin_plan_keeps_only_the_selected_host_skill_projection() {
         for host in [UserHost::Codex, UserHost::Claude, UserHost::Antigravity] {
             let temporary = tempdir().expect("tempdir");
@@ -10251,8 +13015,8 @@ mod tests {
             (
                 UserHost::Antigravity,
                 "1.1.7\n",
-                "1.2.17\n",
                 "2.0.0\n",
+                "3.0.0\n",
                 "agy 1.1.7\n",
             ),
         ] {
@@ -10311,7 +13075,7 @@ mod tests {
         for (host, stdout) in [
             (UserHost::Codex, b"codex-cli 1.0.0\n".as_slice()),
             (UserHost::Claude, b"3.0.0 (Claude Code)\n".as_slice()),
-            (UserHost::Antigravity, b"2.0.0\n".as_slice()),
+            (UserHost::Antigravity, b"3.0.0\n".as_slice()),
         ] {
             let temporary = tempdir().expect("tempdir");
             let arguments = args(temporary.path(), host, UserMode::Apply);
@@ -10622,7 +13386,7 @@ mod tests {
                     installed_guidance_path: Path::new(&manifest.guidance_path),
                     current_guidance_path: Path::new(&manifest.guidance_path),
                     current_source_release_digest:
-                        "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                        "sha256:2f88cd23c11992e668767fcf48a18ffddb457e69e8d33cfeffc8d1e5d91f7427",
                     current_entries: &[],
                     authenticated_prior: None,
                 },
@@ -10650,6 +13414,29 @@ mod tests {
                 &manifest.entries,
             )
             .is_none());
+        }
+    }
+
+    #[test]
+    fn release_0_10_1_generated_judge_metadata_is_a_hive_original() {
+        // OV170-114: 0.10.1 wrote the project-base Codex metadata for these retired Skills.
+        for name in ["adversarial-judge", "judge-evidence"] {
+            let relative = PathBuf::from(format!(".agents/skills/{name}/agents/openai.yaml"));
+            let generated = fs::read(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../harness/project-bases/0.10.1/skills")
+                    .join(name)
+                    .join("agents/openai.yaml"),
+            )
+            .unwrap();
+            assert!(authentic_historical_user_skill(
+                "0.10.1", &relative, &generated
+            ));
+            let mut edited = generated.clone();
+            edited.extend_from_slice(b"# my note\n");
+            assert!(!authentic_historical_user_skill(
+                "0.10.1", &relative, &edited
+            ));
         }
     }
 
@@ -10701,6 +13488,7 @@ mod tests {
                 ("0.15.2", 95),
                 ("0.15.3", 95),
                 ("0.16.0", 93),
+                ("0.16.1", 93),
             ]
         );
         assert!(HISTORICAL_USER_PLUGIN_RELEASES.iter().all(|(_, files)| {
@@ -10873,7 +13661,7 @@ mod tests {
                     installed_guidance_path: Path::new(&guidance),
                     current_guidance_path: Path::new(&guidance),
                     current_source_release_digest:
-                        "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                        "sha256:2f88cd23c11992e668767fcf48a18ffddb457e69e8d33cfeffc8d1e5d91f7427",
                     current_entries: &[],
                     authenticated_prior: None,
                 };
@@ -10895,9 +13683,100 @@ mod tests {
                     installed_entries: &tampered,
                     ..request
                 };
-                assert!(authenticated_user_inventory(host, &tampered_request).is_none());
+                // The release table refuses a changed digest. Only the location rule may still
+                // accept it (OV170-024): then every entry lies in a Hive-only location, and the
+                // live-byte check and the transaction backup still apply.
+                assert!(historical_09x_user_inventory(host, &tampered_request).is_none());
+                assert_eq!(
+                    authenticated_user_inventory(host, &tampered_request)
+                        .map(|inventory| inventory.entries.len()),
+                    location_owned_user_inventory(host, &tampered_request)
+                        .map(|inventory| inventory.entries.len()),
+                );
             }
         }
+    }
+
+    // #407 결함 19 재현: 실제 태그 v0.9.0–v0.14.2의 render_claude_marketplace() 바이트
+    // (각 릴리스의 CARGO_PKG_VERSION, 0.9.0만 owner "Aigent Hive maintainers")로 만든
+    // Claude 기록이 릴리스 표 인증(historical_09x_user_inventory)을 통과해야 한다.
+    #[test]
+    fn issue_407_defect_19_real_09_to_014_claude_marketplace_authenticates_by_release_table() {
+        let mut failures = Vec::new();
+        for version in [
+            "0.9.0", "0.9.1", "0.9.2", "0.9.3", "0.9.4", "0.9.5", "0.10.0", "0.10.1", "0.10.2",
+            "0.10.3", "0.11.0", "0.11.1", "0.12.0", "0.13.0", "0.13.1", "0.14.0", "0.14.1",
+            "0.14.2",
+        ] {
+            let owner = if version == "0.9.0" {
+                "Aigent Hive maintainers"
+            } else {
+                "Hojin (Tom) Jeong"
+            };
+            // Byte-for-byte copy of the template in `git show v<version>:crates/hive-cli/src/user_install.rs`.
+            let real_bytes = format!(
+                "{{\n  \"name\": \"aigent-hive\",\n  \"owner\": {{\n    \"name\": \"{owner}\"\n  }},\n  \"plugins\": [\n    {{\n      \"name\": \"aigent-hive\",\n      \"source\": \"./plugins/aigent-hive\",\n      \"description\": \"Initialize and maintain project-local Aigent Hive harnesses.\",\n      \"version\": \"{version}\"\n    }}\n  ]\n}}\n"
+            );
+            let real_digest = sha256_digest(real_bytes.as_bytes());
+            let files = HISTORICAL_USER_PLUGIN_RELEASES
+                .iter()
+                .find(|(candidate, _)| *candidate == version)
+                .expect("historical release")
+                .1;
+            let prefix = ".hive/marketplaces/claude/plugins/aigent-hive/";
+            let mut entries = files
+                .iter()
+                .filter(|(relative, _)| published_install_contains(UserHost::Claude, relative))
+                .map(|(relative, digest)| {
+                    let executable = relative.starts_with("bin/");
+                    UserOwnershipEntry {
+                        path: format!("{prefix}{relative}"),
+                        digest: (*digest).to_owned(),
+                        executable,
+                        unix_mode: installed_unix_mode(executable),
+                        ownership: "immutable-plugin-package".to_owned(),
+                    }
+                })
+                .collect::<Vec<_>>();
+            entries.push(UserOwnershipEntry {
+                path: ".hive/marketplaces/claude/.claude-plugin/marketplace.json".to_owned(),
+                digest: real_digest.clone(),
+                executable: false,
+                unix_mode: installed_unix_mode(false),
+                ownership: "host-adapter-metadata".to_owned(),
+            });
+            let guidance = historical_guidance_path(UserHost::Claude);
+            entries.push(UserOwnershipEntry {
+                path: guidance.clone(),
+                digest: sha256_digest(b"historical guidance"),
+                executable: false,
+                unix_mode: installed_unix_mode(false),
+                ownership: "shared-marker".to_owned(),
+            });
+            entries.sort_by(|left, right| left.path.cmp(&right.path));
+            let source_release_digest = source_release_digest_from_entries(&entries);
+            let request = InventoryAuthentication {
+                product_version: version,
+                installed_host_version_range: ">=2.1.0 <3.0.0",
+                source_release_digest: &source_release_digest,
+                installed_entries: &entries,
+                installed_guidance_path: Path::new(&guidance),
+                current_guidance_path: Path::new(&guidance),
+                current_source_release_digest:
+                    "sha256:2f88cd23c11992e668767fcf48a18ffddb457e69e8d33cfeffc8d1e5d91f7427",
+                current_entries: &[],
+                authenticated_prior: None,
+            };
+            if published_claude_marketplace_digest(version) != real_digest
+                || historical_09x_user_inventory(UserHost::Claude, &request).is_none()
+            {
+                failures.push(version);
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "real Claude marketplace bytes fail release-table authentication: {failures:?}"
+        );
     }
 
     #[test]
@@ -10928,6 +13807,7 @@ mod tests {
                         | "0.15.2"
                         | "0.15.3"
                         | "0.16.0"
+                        | "0.16.1"
                 ) {
                     assert!(plan.retired_files.keys().all(|path| {
                         !path.to_string_lossy().contains("ralph-loop")
@@ -10982,7 +13862,7 @@ mod tests {
             serde_json::from_slice(&fs::read(&manifest_path).expect("upgraded manifest"))
                 .expect("upgraded manifest JSON");
         assert_eq!(upgraded.product_version, env!("CARGO_PKG_VERSION"));
-        assert_eq!(upgraded.host_version_range, ">=1.1.7 <2.0.0");
+        assert_eq!(upgraded.host_version_range, ">=1.1.7 <3.0.0");
         execute(
             UserOperation::Update,
             &args(temporary.path(), UserHost::Antigravity, UserMode::Validate),
@@ -11001,6 +13881,11 @@ mod tests {
         // Every published stable needs its frozen Claude marketplace digest, or updating a real
         // installation of it fails authentication (found on the maintainer PC with 0.16.1-test.1).
         prior_published_user_install_updates_without_reinstall("0.16.0");
+    }
+
+    #[test]
+    fn prior_0_16_1_user_install_updates_without_reinstall() {
+        prior_published_user_install_updates_without_reinstall("0.16.1");
     }
 
     fn prior_published_user_install_updates_without_reinstall(version: &str) {
@@ -11075,6 +13960,83 @@ mod tests {
             &AntigravityRunner::new(temporary.path()),
         )
         .expect("prior Antigravity projection updates without reinstall");
+    }
+
+    #[test]
+    fn a_0_16_1_user_install_loses_only_its_own_retired_team_goal_and_run_skills() {
+        // OV170-238: the authenticated 0.16.1 record names every file it owns, references
+        // included. Only those go; a third-party Skill beside the plugin stays.
+        for host in [UserHost::Codex, UserHost::Claude, UserHost::Antigravity] {
+            let temporary = tempdir().expect("tempdir");
+            seed_historical_09x_user_install(temporary.path(), "0.16.1", host);
+            let prefix = format!(
+                ".hive/marketplaces/{}/plugins/aigent-hive/skills",
+                host.as_str()
+            );
+            let seeded = [
+                "multi-goal/SKILL.md",
+                "run/SKILL.md",
+                "run/references/checkpoint.md",
+                "run/references/handoff.md",
+                "run/references/policy-review.md",
+                "run/references/resume.md",
+                "team-execution/SKILL.md",
+                "team-execution/references/mediation.md",
+            ];
+            let foreign = temporary
+                .path()
+                .join(".claude/skills/team-execution/SKILL.md");
+            fs::create_dir_all(foreign.parent().expect("foreign parent")).expect("foreign parent");
+            fs::write(&foreign, b"third-party team Skill\n").expect("foreign Skill");
+            let mut arguments = args(temporary.path(), host, UserMode::Apply);
+            let mut config = operational_config(crate::user_setup::InterfaceLanguage::En);
+            config.selected_hosts = vec![match host {
+                UserHost::Codex => crate::user_setup::SelectedHost::Codex,
+                UserHost::Claude => crate::user_setup::SelectedHost::Claude,
+                UserHost::Antigravity => crate::user_setup::SelectedHost::Antigravity,
+            }];
+            arguments.setup_override = Some((
+                config,
+                ["athena", "poseidon", "product-update", "user-setup"]
+                    .map(str::to_owned)
+                    .to_vec(),
+            ));
+            let plan = build_plan(&arguments).expect("0.16.1 update plan");
+            for relative in seeded {
+                let path = format!("{prefix}/{relative}");
+                assert!(temporary.path().join(&path).is_file(), "seeded {path}");
+                assert!(plan.retired_files.contains_key(Path::new(&path)), "{path}");
+            }
+            if host == UserHost::Antigravity {
+                let runner = AntigravityRunner::new(temporary.path());
+                execute(UserOperation::Update, &arguments, &runner).expect("0.16.1 update");
+            } else {
+                let runner = StatefulHostRunner::new(temporary.path(), HostSabotage::None);
+                execute(UserOperation::Update, &arguments, &runner).expect("0.16.1 update");
+            }
+            for name in ["multi-goal", "run", "team-execution"] {
+                assert!(
+                    !temporary.path().join(&prefix).join(name).exists(),
+                    "{host:?} keeps retired {name}"
+                );
+            }
+            for moved in [
+                "athena/references/checkpoint.md",
+                "athena/references/handoff.md",
+                "athena/references/policy-review.md",
+                "athena/references/resume.md",
+                "poseidon/references/mediation.md",
+            ] {
+                assert!(
+                    temporary.path().join(&prefix).join(moved).is_file(),
+                    "{host:?} lacks {moved}"
+                );
+            }
+            assert_eq!(
+                fs::read(&foreign).expect("third-party Skill"),
+                b"third-party team Skill\n"
+            );
+        }
     }
 
     #[test]
@@ -11357,6 +14319,50 @@ mod tests {
     }
 
     #[test]
+    fn claude_plugin_carries_the_notice_mod_and_other_hosts_do_not() {
+        let temporary = tempdir().expect("tempdir");
+        let claude = build_desired_user_files(
+            &args(temporary.path(), UserHost::Claude, UserMode::DryRun),
+            None,
+        )
+        .expect("claude desired files");
+        let plugin = Path::new(".hive/marketplaces/claude/plugins/aigent-hive");
+        for (relative, bytes) in CLAUDE_MOD {
+            let planned = &claude.files[&plugin.join(relative)];
+            assert_eq!(planned.bytes, bytes);
+            assert_eq!(planned.ownership, "immutable-plugin-package");
+        }
+        let codex = build_desired_user_files(
+            &args(temporary.path(), UserHost::Codex, UserMode::DryRun),
+            None,
+        )
+        .expect("codex desired files");
+        assert!(!codex.files.keys().any(|path| path
+            .to_string_lossy()
+            .replace('\\', "/")
+            .contains("/hooks/")));
+        for language in [
+            crate::user_setup::InterfaceLanguage::En,
+            crate::user_setup::InterfaceLanguage::Ko,
+        ] {
+            let setup = operational_config(language);
+            let antigravity_guidance = String::from_utf8(render_user_guidance(
+                UserHost::Antigravity,
+                Some(&setup),
+                false,
+            ))
+            .expect("utf8");
+            assert!(antigravity_guidance.contains("`notice_alert_markdown`"));
+            assert!(antigravity_guidance.contains("> [!NOTE]"));
+            let claude_guidance =
+                String::from_utf8(render_user_guidance(UserHost::Claude, Some(&setup), false))
+                    .expect("utf8");
+            assert!(!claude_guidance.contains("`notice_alert_markdown`"));
+            assert!(claude_guidance.contains("`notice_markdown`"));
+        }
+    }
+
+    #[test]
     fn pre_scope_routing_test_inventory_accepts_only_the_exact_test_predecessor() {
         let temporary = tempdir().expect("tempdir");
         let arguments = args(temporary.path(), UserHost::Codex, UserMode::DryRun);
@@ -11445,7 +14451,7 @@ mod tests {
             installed_guidance_path: Path::new(".codex/AGENTS.md"),
             current_guidance_path: Path::new(".codex/AGENTS.md"),
             current_source_release_digest:
-                "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                "sha256:2f88cd23c11992e668767fcf48a18ffddb457e69e8d33cfeffc8d1e5d91f7427",
             current_entries: &[],
             authenticated_prior: None,
         };
@@ -11498,7 +14504,7 @@ mod tests {
             installed_guidance_path: Path::new(".codex/AGENTS.md"),
             current_guidance_path: Path::new(".codex/AGENTS.md"),
             current_source_release_digest:
-                "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                "sha256:2f88cd23c11992e668767fcf48a18ffddb457e69e8d33cfeffc8d1e5d91f7427",
             current_entries: &[],
             authenticated_prior: None,
         };
@@ -11605,7 +14611,7 @@ mod tests {
             &fs::read(temporary.path().join(".hive/install/antigravity.json")).expect("manifest"),
         )
         .expect("manifest JSON");
-        assert_eq!(manifest.host_version_range, ">=1.1.7 <2.0.0");
+        assert_eq!(manifest.host_version_range, ">=1.1.7 <3.0.0");
         assert!(manifest
             .entries
             .iter()
@@ -11797,15 +14803,18 @@ mod tests {
 
         let second = tempdir().expect("second");
         let outside = tempdir().expect("outside");
-        fs::create_dir_all(second.path().join(".gemini")).expect("gemini");
+        // OV170-083: Antigravity Skills live only in the registered plugin, so
+        // swap an ancestor of that plugin copy.
+        fs::create_dir_all(second.path().join(".hive")).expect("hive");
         let arguments = args(second.path(), UserHost::Antigravity, UserMode::Apply);
         let mut plan = build_plan(&arguments).expect("plan");
-        symlink(outside.path(), second.path().join(".gemini/config")).expect("ancestor symlink");
+        symlink(outside.path(), second.path().join(".hive/marketplaces"))
+            .expect("ancestor symlink");
         let error = apply_plan(&arguments, &mut plan, None, None, None)
             .err()
             .expect("ancestor swap conflict");
         assert!(matches!(error, InstallError::Conflict(_)));
-        assert!(!outside.path().join("plugins").exists());
+        assert!(!outside.path().join("antigravity").exists());
     }
 
     #[test]
@@ -12033,6 +15042,159 @@ mod tests {
             read_optional_regular(&root, &recovery_locator(relative), MAX_USER_FILE_BYTES)
                 .expect("claim read")
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn recovery_discards_an_unfinished_staged_replacement_and_restores_prior_bytes() {
+        // OV170-200: a process killed while `stage_file` wrote `replacement.bin` leaves a
+        // short private object beside the claimed prior file. It was never published, so
+        // recovery removes it and puts the prior bytes back (Windows 0.13.1 rescue, test.22).
+        let relative = Path::new(".gemini/config/plugins/aigent-hive/plugin.json");
+        let permissions = installed_file_permissions(false);
+        for (label, staged) in [
+            ("created but not written", b"".as_slice()),
+            ("partly written", b"installed".as_slice()),
+        ] {
+            let temporary = tempdir().expect("tempdir");
+            let root = open_user_root(temporary.path()).expect("root capability");
+            create_new_exclusive(&root, relative, b"prior owned bytes\n", permissions)
+                .expect("seed prior");
+            let (parent, destination) = capability_parent(&root, relative, false)
+                .expect("parent")
+                .expect("existing parent");
+            let claim_name = claim_name(relative);
+            parent.create_dir(&claim_name).expect("claim");
+            let claim = parent.open_dir_nofollow(&claim_name).expect("claim dir");
+            parent
+                .rename(&destination, &claim, OsStr::new("claimed.bin"))
+                .expect("claim prior");
+            stage_file(&claim, "replacement.bin", staged, permissions, relative)
+                .expect("unfinished replacement");
+            drop(claim);
+            let entry = UserBackupEntry {
+                path: portable(relative),
+                existed: true,
+                digest: Some(sha256_digest(b"prior owned bytes\n")),
+                installed_digest: Some(sha256_digest(b"installed bytes\n")),
+                installed_executable: Some(permissions.executable),
+                installed_unix_mode: permissions.unix_mode,
+                executable: permissions.executable,
+                unix_mode: permissions.unix_mode,
+            };
+            reconcile_retained_claim(&root, relative, &entry)
+                .unwrap_or_else(|error| panic!("{label}: {}", error.message()));
+            assert_eq!(
+                read_optional_regular(&root, relative, MAX_USER_FILE_BYTES)
+                    .expect("prior read")
+                    .as_deref(),
+                Some(b"prior owned bytes\n".as_slice()),
+                "{label}: prior bytes restored"
+            );
+            assert!(
+                parent.symlink_metadata(&claim_name).is_err(),
+                "{label}: claim removed"
+            );
+        }
+    }
+
+    #[test]
+    fn recovery_removes_an_empty_claim_left_by_an_interrupted_replacement() {
+        // OV170-089: a process killed after creating the claim directory (prior bytes still
+        // in place), after cleaning `claimed.bin` (installed bytes in place), or after a
+        // finished deletion leaves an empty claim. The caller restores from the backup copy.
+        let relative = Path::new(".gemini/config/plugins/aigent-hive/plugin.json");
+        let permissions = installed_file_permissions(false);
+        let prior = b"prior owned bytes\n".as_slice();
+        let installed = b"installed bytes\n".as_slice();
+        for (label, destination, installed_digest) in [
+            ("before the prior file moved", Some(prior), Some(installed)),
+            (
+                "after the replacement finished",
+                Some(installed),
+                Some(installed),
+            ),
+            ("after the deletion finished", None, None),
+        ] {
+            let temporary = tempdir().expect("tempdir");
+            let root = open_user_root(temporary.path()).expect("root capability");
+            create_new_exclusive(&root, relative, prior, permissions).expect("seed prior");
+            let (parent, file) = capability_parent(&root, relative, false)
+                .expect("parent")
+                .expect("existing parent");
+            match destination {
+                Some(bytes) if bytes != prior => {
+                    write_atomic_with_permissions(
+                        &root,
+                        relative,
+                        bytes,
+                        permissions,
+                        Some(prior),
+                        Some(permissions),
+                    )
+                    .expect("installed bytes");
+                }
+                Some(_) => {}
+                None => parent.remove_file(&file).expect("finished deletion"),
+            }
+            parent
+                .create_dir(claim_name(relative))
+                .expect("empty claim");
+            let entry = UserBackupEntry {
+                path: portable(relative),
+                existed: true,
+                digest: Some(sha256_digest(prior)),
+                installed_digest: installed_digest.map(sha256_digest),
+                installed_executable: installed_digest.map(|_| permissions.executable),
+                installed_unix_mode: installed_digest.and(permissions.unix_mode),
+                executable: permissions.executable,
+                unix_mode: permissions.unix_mode,
+            };
+            reconcile_retained_claim(&root, relative, &entry)
+                .unwrap_or_else(|error| panic!("{label}: {}", error.message()));
+            assert!(
+                parent.symlink_metadata(claim_name(relative)).is_err(),
+                "{label}: empty claim removed"
+            );
+            assert_eq!(
+                read_optional_regular(&root, relative, MAX_USER_FILE_BYTES).expect("read"),
+                destination.map(<[u8]>::to_vec),
+                "{label}: destination untouched"
+            );
+        }
+    }
+
+    #[test]
+    fn recovery_keeps_an_empty_claim_beside_a_foreign_destination() {
+        let temporary = tempdir().expect("tempdir");
+        let root = open_user_root(temporary.path()).expect("root capability");
+        let relative = Path::new(".gemini/config/plugins/aigent-hive/plugin.json");
+        let permissions = installed_file_permissions(false);
+        create_new_exclusive(&root, relative, b"someone else's bytes\n", permissions)
+            .expect("seed foreign");
+        let (parent, _) = capability_parent(&root, relative, false)
+            .expect("parent")
+            .expect("existing parent");
+        parent
+            .create_dir(claim_name(relative))
+            .expect("empty claim");
+        let entry = UserBackupEntry {
+            path: portable(relative),
+            existed: true,
+            digest: Some(sha256_digest(b"prior owned bytes\n")),
+            installed_digest: Some(sha256_digest(b"installed bytes\n")),
+            installed_executable: Some(permissions.executable),
+            installed_unix_mode: permissions.unix_mode,
+            executable: permissions.executable,
+            unix_mode: permissions.unix_mode,
+        };
+        let error = reconcile_retained_claim(&root, relative, &entry)
+            .expect_err("a foreign destination stays a conflict");
+        assert!(matches!(error, InstallError::Conflict(_)));
+        assert!(parent.symlink_metadata(claim_name(relative)).is_ok());
+        assert_eq!(
+            fs::read(temporary.path().join(relative)).expect("foreign bytes preserved"),
+            b"someone else's bytes\n"
         );
     }
 
@@ -12287,7 +15449,7 @@ mod tests {
                 .as_ref()
                 .expect("data")
                 .get("host_version_range"),
-            Some(&serde_json::Value::String(">=1.1.7 <2.0.0".to_owned()))
+            Some(&serde_json::Value::String(">=1.1.7 <3.0.0".to_owned()))
         );
         let manifest: UserOwnershipManifest = serde_json::from_slice(
             &fs::read(temporary.path().join(".hive/install/antigravity.json")).expect("manifest"),
@@ -12552,6 +15714,411 @@ mod tests {
         );
     }
 
+    /// test.19 regression (0.11.0 user report): every release before 0.17.0-test.19
+    /// registered the plugin with skills only. An update must take that registration as
+    /// Hive-owned, keep it in the backup and re-register the current shape.
+    #[test]
+    fn antigravity_update_migrates_an_earlier_release_registration() {
+        let temporary = tempdir().expect("tempdir");
+        let runner = AntigravityRunner::new(temporary.path());
+        let install = args(temporary.path(), UserHost::Antigravity, UserMode::Apply);
+        execute(UserOperation::Install, &install, &runner).expect("initial install");
+        *runner.listed.lock().expect("listed") = ("antigravity", vec!["skills"]);
+        assert!(
+            host_state::legacy_antigravity_plugin_states().contains(&AntigravityPluginState {
+                source: "antigravity".to_owned(),
+                components: vec!["skills".to_owned()],
+                enabled: true,
+            })
+        );
+
+        execute(UserOperation::Update, &install, &runner).expect("earlier registration updates");
+
+        assert_eq!(
+            probe_antigravity_state(&QualifiedExecutable::synthetic("agy"), &runner)
+                .expect("registered state")
+                .plugin,
+            Some(expected_antigravity_plugin_state())
+        );
+        let ownership: UserOwnershipManifest = serde_json::from_slice(
+            &fs::read(temporary.path().join(".hive/install/antigravity.json")).expect("manifest"),
+        )
+        .expect("ownership JSON");
+        let backup: UserBackupManifest = serde_json::from_slice(
+            &fs::read(
+                temporary
+                    .path()
+                    .join(ownership.last_backup.expect("backup"))
+                    .join("manifest.json"),
+            )
+            .expect("backup manifest"),
+        )
+        .expect("backup JSON");
+        assert_eq!(
+            backup
+                .antigravity_state_before
+                .expect("prior host state")
+                .plugin
+                .expect("prior plugin")
+                .components,
+            vec!["skills".to_owned()],
+            "the backup keeps the earlier registration"
+        );
+    }
+
+    #[test]
+    fn antigravity_rollback_restores_an_earlier_release_registration() {
+        // OV170-115: an older release's source had no hooks, so Antigravity listed only skills.
+        let temporary = tempdir().expect("tempdir");
+        seed_historical_09x_user_install(temporary.path(), "0.16.1", UserHost::Antigravity);
+        let source = temporary.path().join(ANTIGRAVITY_SOURCE_RELATIVE);
+        assert!(
+            !source.join("hooks.json").exists(),
+            "the earlier release shipped no hooks"
+        );
+        let runner = AntigravityRunner::new(temporary.path());
+        AntigravityRunner::copy_tree(&source, &temporary.path().join(ANTIGRAVITY_STAGE_RELATIVE));
+        *runner.plugin_installed.lock().expect("plugin") = true;
+        *runner.listed.lock().expect("listed") = ("antigravity", vec!["skills"]);
+        *runner.stray_stage_file_on_install.lock().expect("stray") = true;
+        let install = args(temporary.path(), UserHost::Antigravity, UserMode::Apply);
+
+        let error = execute(UserOperation::Update, &install, &runner)
+            .err()
+            .expect("the stray stage file fails the update after activation");
+
+        assert!(
+            runner
+                .calls
+                .lock()
+                .expect("calls")
+                .iter()
+                .filter(|call| call.starts_with("plugin install "))
+                .count()
+                == 2,
+            "the forward install and the compensating reinstall both ran: {}",
+            error.message()
+        );
+        assert!(
+            !error.message().contains("exact structured target state"),
+            "{}",
+            error.message()
+        );
+        assert_eq!(
+            probe_antigravity_state(&QualifiedExecutable::synthetic("agy"), &runner)
+                .expect("registered state")
+                .plugin
+                .expect("still registered")
+                .components,
+            vec!["skills".to_owned()],
+            "the rollback restores the earlier registration exactly"
+        );
+        assert!(
+            !source.join("hooks.json").exists(),
+            "the earlier source bytes are back"
+        );
+        assert!(!temporary
+            .path()
+            .join(".hive/install-transactions/antigravity.json")
+            .exists());
+    }
+
+    #[test]
+    fn antigravity_deactivation_removes_an_earlier_release_registration() {
+        let root = tempdir().unwrap();
+        write_operational_setup(root.path(), &["antigravity"]);
+        let runner = AntigravityRunner::new(root.path());
+        let install = args(root.path(), UserHost::Antigravity, UserMode::Apply);
+        execute(UserOperation::Install, &install, &runner).unwrap();
+        *runner.listed.lock().unwrap() = ("antigravity", vec!["skills"]);
+        let plans = deactivation::preview_using(
+            root.path(),
+            &[crate::user_setup::SelectedHost::Antigravity],
+            &runner,
+        )
+        .expect("an earlier release registration is Hive-owned");
+        deactivation::apply_using(root.path(), &plans, &runner).unwrap();
+        assert!(!*runner.plugin_installed.lock().unwrap());
+    }
+
+    #[test]
+    fn antigravity_update_matches_components_in_any_order() {
+        for listed in [vec!["hooks", "skills"], vec!["skills", "hooks"]] {
+            let temporary = tempdir().expect("tempdir");
+            let runner = AntigravityRunner::new(temporary.path());
+            let install = args(temporary.path(), UserHost::Antigravity, UserMode::Apply);
+            execute(UserOperation::Install, &install, &runner).expect("initial install");
+            *runner.listed.lock().expect("listed") = ("antigravity", listed.clone());
+            execute(UserOperation::Update, &install, &runner)
+                .unwrap_or_else(|error| panic!("{listed:?}: {error:?}"));
+        }
+    }
+
+    /// Antigravity 1.5 lets the user turn the Hive plugin off. An update refreshes it, keeps
+    /// it off, and backs up the earlier registration, for the current and an earlier shape.
+    #[test]
+    fn antigravity_update_keeps_a_disabled_plugin_disabled() {
+        for prior in [vec!["skills", "hooks"], vec!["skills"]] {
+            let temporary = tempdir().expect("tempdir");
+            let runner = AntigravityRunner::new(temporary.path());
+            let install = args(temporary.path(), UserHost::Antigravity, UserMode::Apply);
+            execute(UserOperation::Install, &install, &runner).expect("initial install");
+            *runner.listed_1_5_enabled.lock().expect("1.5") = Some(false);
+            *runner.listed.lock().expect("listed") = ("antigravity", prior.clone());
+
+            execute(UserOperation::Update, &install, &runner)
+                .unwrap_or_else(|error| panic!("{prior:?}: {error:?}"));
+
+            let plugin = probe_antigravity_state(&QualifiedExecutable::synthetic("agy"), &runner)
+                .expect("registered state")
+                .plugin
+                .expect("plugin");
+            assert!(plugin.same_shape(&expected_antigravity_plugin_state()));
+            assert!(!plugin.enabled, "{prior:?}: the user's off choice is kept");
+            assert!(
+                !runner
+                    .calls
+                    .lock()
+                    .expect("calls")
+                    .iter()
+                    .any(|call| call.starts_with("plugin enable")),
+                "never re-enabled"
+            );
+            let ownership: UserOwnershipManifest = serde_json::from_slice(
+                &fs::read(temporary.path().join(".hive/install/antigravity.json"))
+                    .expect("manifest"),
+            )
+            .expect("ownership JSON");
+            let backup: UserBackupManifest = serde_json::from_slice(
+                &fs::read(
+                    temporary
+                        .path()
+                        .join(ownership.last_backup.expect("backup"))
+                        .join("manifest.json"),
+                )
+                .expect("backup manifest"),
+            )
+            .expect("backup JSON");
+            let before = backup
+                .antigravity_state_before
+                .expect("prior host state")
+                .plugin
+                .expect("prior plugin");
+            assert!(
+                !before.enabled,
+                "the backup keeps the disabled registration"
+            );
+            assert_eq!(
+                before.components,
+                prior.iter().map(|c| (*c).to_owned()).collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
+    fn antigravity_update_refuses_an_unknown_registration_shape() {
+        for (source, components) in [
+            ("antigravity", vec!["skills", "mcpServers"]),
+            ("antigravity", vec!["agents"]),
+            ("marketplace", vec!["skills"]),
+        ] {
+            let temporary = tempdir().expect("tempdir");
+            let runner = AntigravityRunner::new(temporary.path());
+            let install = args(temporary.path(), UserHost::Antigravity, UserMode::Apply);
+            execute(UserOperation::Install, &install, &runner).expect("initial install");
+            *runner.listed.lock().expect("listed") = (source, components.clone());
+            let installs_before = runner
+                .calls
+                .lock()
+                .expect("calls")
+                .iter()
+                .filter(|call| call.starts_with("plugin install "))
+                .count();
+            let error = execute(UserOperation::Update, &install, &runner)
+                .err()
+                .expect("unknown shape conflicts");
+            assert!(
+                matches!(&error, InstallError::Conflict(message)
+                    if message.contains("unsupported native registration shape")),
+                "{source} {components:?}: {error:?}"
+            );
+            assert_eq!(
+                runner
+                    .calls
+                    .lock()
+                    .expect("calls")
+                    .iter()
+                    .filter(|call| call.starts_with("plugin install "))
+                    .count(),
+                installs_before,
+                "an unknown registration is never replaced"
+            );
+        }
+    }
+
+    #[test]
+    fn antigravity_failed_refresh_does_not_block_the_next_update() {
+        let temporary = tempdir().expect("tempdir");
+        let runner = AntigravityRunner::new(temporary.path());
+        let install = args(temporary.path(), UserHost::Antigravity, UserMode::Apply);
+        execute(UserOperation::Install, &install, &runner).expect("initial install");
+
+        *runner.deny_install.lock().expect("deny install") = true;
+        let error = execute(UserOperation::Update, &install, &runner)
+            .err()
+            .expect("the host refuses the refresh");
+        assert!(
+            error.message().contains("exit-code=1"),
+            "{}",
+            error.message()
+        );
+        assert!(
+            error.message().contains("reason=host-folder-locked"),
+            "{}",
+            error.message()
+        );
+
+        *runner.deny_install.lock().expect("deny install") = false;
+        let recover_args = args(temporary.path(), UserHost::Antigravity, UserMode::Recover);
+        recover(&recover_args, &runner).expect("recovery drops the unconfirmed refresh");
+        execute(UserOperation::Update, &install, &runner)
+            .expect("the next update repeats the refresh");
+        assert!(!temporary
+            .path()
+            .join(".hive/install-transactions/antigravity.json")
+            .exists());
+        assert_eq!(
+            probe_antigravity_state(&QualifiedExecutable::synthetic("agy"), &runner)
+                .expect("registered state")
+                .plugin,
+            Some(expected_antigravity_plugin_state())
+        );
+    }
+
+    /// Every file under `root` except Hive's own transaction, backup and quarantine evidence.
+    fn tree_without_evidence(root: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+        fn walk(
+            root: &Path,
+            directory: &Path,
+            files: &mut std::collections::BTreeMap<PathBuf, Vec<u8>>,
+        ) {
+            for entry in fs::read_dir(directory).expect("read tree") {
+                let path = entry.expect("tree entry").path();
+                let relative = path.strip_prefix(root).expect("relative").to_path_buf();
+                let text = relative.to_string_lossy().replace('\\', "/");
+                if [
+                    ".hive/install-transactions",
+                    ".hive/quarantine",
+                    ".hive/backups",
+                    "hive-backups",
+                    ".hive/locks",
+                ]
+                .iter()
+                .any(|prefix| text.starts_with(prefix))
+                {
+                    continue;
+                }
+                if path.is_dir() {
+                    walk(root, &path, files);
+                } else {
+                    files.insert(relative, fs::read(&path).expect("read file"));
+                }
+            }
+        }
+        let mut files = std::collections::BTreeMap::new();
+        walk(root, root, &mut files);
+        files
+    }
+
+    /// An Antigravity-only user whose Antigravity holds its plugin folder open (Windows `Access
+    /// is denied`): the update fails as a whole with `reason=host-folder-locked`, writes nothing
+    /// partial once Hive's recovery runs, keeps the saved answers, and the rerun after Antigravity
+    /// closes succeeds on its own (the host install asks nothing).
+    #[test]
+    fn antigravity_only_locked_update_leaves_no_partial_writes_and_reruns_cleanly() {
+        let temporary = tempdir().expect("tempdir");
+        write_operational_setup(temporary.path(), &["antigravity"]);
+        let runner = AntigravityRunner::new(temporary.path());
+        let install = args(temporary.path(), UserHost::Antigravity, UserMode::Apply);
+        execute(UserOperation::Install, &install, &runner).expect("initial install");
+        let setup = fs::read(temporary.path().join(".hive/config/user-setup.yml")).unwrap();
+        let before = tree_without_evidence(temporary.path());
+
+        *runner.deny_install.lock().expect("deny install") = true;
+        let error = execute(UserOperation::Update, &install, &runner)
+            .err()
+            .expect("Antigravity holds its plugin folder");
+        assert!(
+            error.message().contains("reason=host-folder-locked"),
+            "{}",
+            error.message()
+        );
+        let recover_args = args(temporary.path(), UserHost::Antigravity, UserMode::Recover);
+        recover(&recover_args, &runner).expect("recovery restores the host");
+        assert_eq!(tree_without_evidence(temporary.path()), before);
+        assert_eq!(
+            fs::read(temporary.path().join(".hive/config/user-setup.yml")).unwrap(),
+            setup
+        );
+
+        *runner.deny_install.lock().expect("deny install") = false;
+        execute(UserOperation::Update, &install, &runner).expect("the rerun succeeds");
+        assert_eq!(
+            fs::read(temporary.path().join(".hive/config/user-setup.yml")).unwrap(),
+            setup
+        );
+        assert!(!temporary
+            .path()
+            .join(".hive/install-transactions/antigravity.json")
+            .exists());
+    }
+
+    #[test]
+    fn recovery_without_a_working_host_restores_hive_files_and_keeps_the_host_open() {
+        for missing in [true, false] {
+            let temporary = tempdir().expect("tempdir");
+            let runner = AntigravityRunner::new(temporary.path());
+            let install = args(temporary.path(), UserHost::Antigravity, UserMode::Apply);
+            execute(UserOperation::Install, &install, &runner).expect("initial install");
+            *runner.deny_install.lock().expect("deny install") = true;
+            execute(UserOperation::Update, &install, &runner)
+                .err()
+                .expect("the host refuses the refresh");
+            let journal = temporary
+                .path()
+                .join(".hive/install-transactions/antigravity.json");
+            assert!(journal.exists());
+            *runner.deny_install.lock().expect("deny install") = false;
+            if missing {
+                *runner.program_missing.lock().expect("program missing") = true;
+            } else {
+                *runner.old_version.lock().expect("old version") = true;
+            }
+
+            let recover_args = args(temporary.path(), UserHost::Antigravity, UserMode::Recover);
+            let error = recover(&recover_args, &runner)
+                .err()
+                .expect("the host state cannot be checked");
+            assert!(matches!(error, InstallError::Unsupported(_)), "{error:?}");
+            assert!(
+                error
+                    .message()
+                    .contains("Hive's own files were restored from the backup"),
+                "{}",
+                error.message()
+            );
+            assert!(journal.exists(), "the unknown host state is never adopted");
+            assert!(*runner.plugin_installed.lock().expect("plugin"));
+
+            *runner.program_missing.lock().expect("program missing") = false;
+            *runner.old_version.lock().expect("old version") = false;
+            recover(&recover_args, &runner).expect("recovery finishes once the host works");
+            assert!(!journal.exists());
+            execute(UserOperation::Update, &install, &runner)
+                .expect("the next update repeats the refresh");
+        }
+    }
+
     #[test]
     fn antigravity_probe_parser_accepts_cli_shapes_and_rejects_duplicates() {
         assert_eq!(
@@ -12563,7 +16130,7 @@ mod tests {
                 "name": "aigent-hive",
                 "source": "antigravity",
                 "importedAt": "2026-07-26T00:00:00Z",
-                "components": ["skills"]
+                "components": ["skills", "hooks"]
             }]
         }))
         .expect("valid JSON");
@@ -12591,6 +16158,42 @@ mod tests {
         assert!(matches!(
             parse_antigravity_plugin_state(&duplicate),
             Err(InstallError::Verification(_))
+        ));
+    }
+
+    #[test]
+    fn antigravity_probe_parser_accepts_the_1_5_installed_list() {
+        let listed = |enabled: bool| {
+            serde_json::to_vec(&json!([
+                {"name": "other", "enabled": true, "source": "marketplace", "skills": ["x"]},
+                {
+                    "name": "aigent-hive",
+                    "enabled": enabled,
+                    "source": "antigravity",
+                    "path": "/fixture/plugins/aigent-hive",
+                    "skills": ["user-setup", "aphrodite"],
+                    "hooks": ["aigent-hive"]
+                }
+            ]))
+            .expect("listed JSON")
+        };
+        assert_eq!(
+            parse_antigravity_plugin_state(&listed(true)).expect("enabled state"),
+            Some(expected_antigravity_plugin_state())
+        );
+        // Antigravity 1.5.21 keeps listing a disabled plugin's components.
+        let disabled = parse_antigravity_plugin_state(&listed(false))
+            .expect("disabled state")
+            .expect("disabled plugin");
+        assert!(!disabled.enabled);
+        assert!(disabled.same_shape(&expected_antigravity_plugin_state()));
+        assert_ne!(disabled, expected_antigravity_plugin_state());
+        assert_eq!(
+            parse_antigravity_plugin_state(b"[]").expect("nothing installed"),
+            None
+        );
+        assert!(!host_state::antigravity_list_is_machine_readable(
+            b"Installed plugins:\n- aigent-hive (enabled)\n"
         ));
     }
 
@@ -12775,6 +16378,21 @@ mod tests {
         let diagnostic = sanitized_command_diagnostic(&["plugin", "list"], &unknown);
         assert!(diagnostic.contains("exit-code=unknown; reason=unclassified"));
         assert!(!diagnostic.contains("secret-value"));
+        // Antigravity open while `agy plugin install` moves its plugin folder (Windows).
+        let locked = CommandOutput {
+            stderr:
+                br"rename C:\Users\someone\.gemini\config\plugins\aigent-hive: Access is denied."
+                    .to_vec(),
+            exit_code: Some(1),
+            success: false,
+            stdout: Vec::new(),
+        };
+        let diagnostic = sanitized_command_diagnostic(&["plugin", "install", "source"], &locked);
+        assert!(
+            diagnostic.contains("reason=host-folder-locked"),
+            "{diagnostic}"
+        );
+        assert!(!diagnostic.contains("someone"));
     }
 
     #[test]
@@ -12969,6 +16587,142 @@ mod tests {
             .path()
             .join(".hive/install-transactions/antigravity.json")
             .exists());
+    }
+
+    #[test]
+    fn apply_settles_a_journal_write_interrupted_by_an_older_hive() {
+        // OV170-199: an older Hive killed while creating the transaction journal leaves the
+        // claim folder with only `replacement.bin`; killed while deleting it, with only
+        // `claimed.bin`. Neither copy is live, so the next apply settles the claim and starts
+        // instead of stopping on "prior user installation claim requires recovery" (WSL
+        // reproduction of the macOS 0.11.0 crash-leftovers cell, test.22).
+        let journal_bytes = br#"{"schema_version":1,"host":"antigravity","plan_digest":"sha256:00","backup":".hive/backups/user-install/antigravity/1-1"}
+"#;
+        for (label, entry, bytes) in [
+            ("creation not written", "replacement.bin", b"".as_slice()),
+            (
+                "creation partly written",
+                "replacement.bin",
+                b"{\"schema".as_slice(),
+            ),
+            (
+                "creation fully written",
+                "replacement.bin",
+                journal_bytes.as_slice(),
+            ),
+            ("deletion claimed", "claimed.bin", journal_bytes.as_slice()),
+        ] {
+            let temporary = tempdir().expect("tempdir");
+            let arguments = args(temporary.path(), UserHost::Antigravity, UserMode::Apply);
+            let journal = transaction_journal_relative(UserHost::Antigravity);
+            let (parent, _) = capability_parent(&arguments.root_cap, &journal, true)
+                .expect("journal parent")
+                .expect("created parent");
+            let claim_name = claim_name(&journal);
+            parent.create_dir(&claim_name).expect("claim");
+            let claim = parent.open_dir_nofollow(&claim_name).expect("claim dir");
+            stage_file(
+                &claim,
+                entry,
+                bytes,
+                installed_file_permissions(false),
+                &journal,
+            )
+            .expect("leftover object");
+            drop(claim);
+
+            let mut plan = build_plan(&arguments).expect("plan");
+            apply_plan(&arguments, &mut plan, None, None, None)
+                .unwrap_or_else(|error| panic!("{label}: {}", error.message()));
+            assert!(
+                parent.symlink_metadata(&claim_name).is_err(),
+                "{label}: claim removed"
+            );
+            let journal: UserTransactionJournal = serde_json::from_slice(
+                &fs::read(temporary.path().join(&journal)).expect("new journal"),
+            )
+            .expect("journal JSON");
+            assert_ne!(
+                journal.backup, ".hive/backups/user-install/antigravity/1-1",
+                "{label}: the leftover never became the live journal"
+            );
+        }
+    }
+
+    #[test]
+    fn recovery_restores_a_backup_manifest_moved_aside_by_an_interrupted_rewrite() {
+        // OV170-199: an older Hive killed while rewriting the backup manifest leaves it as
+        // `claimed.bin` in a claim folder, so the journal points at a backup without
+        // `manifest.json`. Recovery puts the earlier manifest back, drops any unfinished
+        // copy and recovers, instead of failing with "user backup manifest is missing"
+        // (macOS 0.11.0 crash-leftovers cell, test.22).
+        for (label, staged) in [
+            ("nothing staged", None),
+            ("partly staged", Some(b"{\"schema".as_slice())),
+        ] {
+            let temporary = tempdir().expect("tempdir");
+            fs::create_dir(temporary.path().join(".gemini")).expect("gemini");
+            fs::write(
+                temporary.path().join(".gemini/GEMINI.md"),
+                b"foreign guidance\n",
+            )
+            .expect("guidance");
+            let arguments = args(temporary.path(), UserHost::Antigravity, UserMode::Apply);
+            let mut plan = build_plan(&arguments).expect("plan");
+            apply_plan(&arguments, &mut plan, None, None, None).expect("partial apply");
+            let journal: UserTransactionJournal = serde_json::from_slice(
+                &fs::read(
+                    temporary
+                        .path()
+                        .join(transaction_journal_relative(UserHost::Antigravity)),
+                )
+                .expect("journal"),
+            )
+            .expect("journal JSON");
+            let manifest = PathBuf::from(&journal.backup).join("manifest.json");
+            let prior = fs::read(temporary.path().join(&manifest)).expect("backup manifest");
+            let (parent, destination) = capability_parent(&arguments.root_cap, &manifest, false)
+                .expect("backup parent")
+                .expect("existing backup");
+            let claim_name = claim_name(&manifest);
+            parent.create_dir(&claim_name).expect("claim");
+            let claim = parent.open_dir_nofollow(&claim_name).expect("claim dir");
+            parent
+                .rename(&destination, &claim, OsStr::new("claimed.bin"))
+                .expect("claim manifest");
+            if let Some(staged) = staged {
+                stage_file(
+                    &claim,
+                    "replacement.bin",
+                    staged,
+                    installed_file_permissions(false),
+                    &manifest,
+                )
+                .expect("unfinished rewrite");
+            }
+            drop(claim);
+
+            recover(&arguments, &FakeRunner::new())
+                .unwrap_or_else(|error| panic!("{label}: {}", error.message()));
+            assert_eq!(
+                fs::read(temporary.path().join(".gemini/GEMINI.md")).expect("guidance"),
+                b"foreign guidance\n",
+                "{label}: prior guidance restored"
+            );
+            assert_eq!(
+                fs::read(temporary.path().join(&manifest)).expect("restored manifest"),
+                prior,
+                "{label}: earlier manifest back in place"
+            );
+            assert!(
+                parent.symlink_metadata(&claim_name).is_err(),
+                "{label}: claim removed"
+            );
+            assert!(!temporary
+                .path()
+                .join(transaction_journal_relative(UserHost::Antigravity))
+                .exists());
+        }
     }
 
     #[test]
@@ -13204,7 +16958,8 @@ mod tests {
                     || call.starts_with("plugin remove ")
                     || call.starts_with("plugin uninstall ")
             }));
-            assert!(journal.is_file());
+            // ADR-0031: the record is set aside instead of blocking later updates.
+            assert!(!journal.exists());
         }
     }
 
@@ -13238,9 +16993,15 @@ mod tests {
             assert!(!calls[before_recovery..]
                 .iter()
                 .any(|call| call.contains("marketplace remove")));
+            // ADR-0031: an explicit recovery of a finished install keeps the backup in place.
             let backup: UserBackupManifest = serde_json::from_slice(
-                &fs::read(temporary.path().join(backup_relative).join("manifest.json"))
-                    .expect("backup manifest"),
+                &fs::read(
+                    temporary
+                        .path()
+                        .join(&backup_relative)
+                        .join("manifest.json"),
+                )
+                .expect("backup manifest"),
             )
             .expect("backup JSON");
             assert!(backup.pending_host_transition.is_none());
@@ -13488,6 +17249,7 @@ mod tests {
                 .expect("command crash");
             assert!(matches!(error, InstallError::Internal(_)));
             runner.seed_marketplace_only();
+            let (archived, _) = archived_transaction(temporary.path(), host);
             let before_recovery = runner.calls.lock().expect("calls").len();
             let recovery = recover(&arguments, &runner)
                 .err()
@@ -13498,11 +17260,9 @@ mod tests {
             assert!(!calls[before_recovery..]
                 .iter()
                 .any(|call| call.contains("marketplace remove")));
-            assert!(temporary
-                .path()
-                .join(format!(".hive/install-transactions/{}.json", host.as_str()))
-                .is_file());
-            let backup = transaction_backup(temporary.path(), host);
+            // ADR-0031: the unresolved record is set aside with its evidence, not kept open.
+            assert_archived_with_prompt(temporary.path(), host, &archived, recovery.message());
+            let backup = archived_backup(temporary.path(), &archived);
             assert!(backup.host_owned_state.is_none());
             assert!(backup.pending_host_transition.is_some());
         }
@@ -13523,6 +17283,7 @@ mod tests {
                 .expect("ambiguous inverse");
             assert!(matches!(error, InstallError::Internal(_)));
             assert_eq!(runner.external_state(), (true, false));
+            let (archived, _) = archived_transaction(temporary.path(), host);
             let before_retry = runner.calls.lock().expect("calls").len();
             let retry = recover(&arguments, &runner)
                 .err()
@@ -13532,11 +17293,9 @@ mod tests {
             assert!(!calls[before_retry..]
                 .iter()
                 .any(|call| call.contains("marketplace remove")));
-            assert!(temporary
-                .path()
-                .join(format!(".hive/install-transactions/{}.json", host.as_str()))
-                .is_file());
-            let backup = transaction_backup(temporary.path(), host);
+            // ADR-0031: the manual case is handed to an AI agent; the record is set aside.
+            assert_archived_with_prompt(temporary.path(), host, &archived, retry.message());
+            let backup = archived_backup(temporary.path(), &archived);
             assert!(backup.pending_host_transition.is_some());
             match backup
                 .host_owned_state
@@ -13547,6 +17306,252 @@ mod tests {
                 HostStateSnapshot::Antigravity(_) => panic!("unexpected Antigravity state"),
             }
         }
+    }
+
+    #[test]
+    fn plugin_manifests_carry_the_package_version_so_hosts_tell_channels_apart() {
+        // OV170-241: a numbered test, the stable release and a developer build each name
+        // their own version, as npm keeps `0.17.0-test.N` apart from `0.17.0`.
+        let stable = env!("CARGO_PKG_VERSION");
+        let test = format!("{stable}-test.25");
+        let dev = format!("{stable}-dev");
+        // A build that is not the stable release also says so in plain words where hosts show
+        // the description, since the version field takes only a version string.
+        let labelled = |source: &serde_json::Value, key: &str, version: &str| {
+            let plain = source[key].as_str().expect("source description");
+            if version == stable {
+                json!(plain)
+            } else {
+                json!(format!("[TEST BUILD {version}] {plain}"))
+            }
+        };
+        for manifest in [CLAUDE_PLUGIN_MANIFEST, ANTIGRAVITY_PLUGIN_MANIFEST] {
+            let source: serde_json::Value =
+                serde_json::from_slice(manifest).expect("source manifest JSON");
+            assert_eq!(source["version"], stable);
+            for version in [test.as_str(), stable, dev.as_str()] {
+                let stamped: serde_json::Value =
+                    serde_json::from_slice(&stamp_plugin_manifest_version(manifest, version))
+                        .expect("stamped manifest JSON");
+                let mut expected = source.clone();
+                expected["version"] = json!(version);
+                expected["description"] = labelled(&source, "description", version);
+                assert_eq!(
+                    stamped, expected,
+                    "only the version and the test mark change"
+                );
+            }
+        }
+        let codex: serde_json::Value =
+            serde_json::from_slice(CODEX_PLUGIN_MANIFEST).expect("Codex manifest JSON");
+        for version in [test.as_str(), stable, dev.as_str()] {
+            let written: serde_json::Value = serde_json::from_slice(
+                &label_plugin_manifest_descriptions(CODEX_PLUGIN_MANIFEST, version),
+            )
+            .expect("labelled Codex manifest JSON");
+            let mut expected = codex.clone();
+            expected["description"] = labelled(&codex, "description", version);
+            expected["interface"]["shortDescription"] =
+                labelled(&codex["interface"], "shortDescription", version);
+            assert_eq!(
+                written, expected,
+                "Codex keeps its version; only the test mark changes"
+            );
+        }
+        assert_eq!(
+            label_plugin_manifest_descriptions(CODEX_PLUGIN_MANIFEST, stable),
+            CODEX_PLUGIN_MANIFEST,
+            "the stable release keeps the source bytes"
+        );
+        let marketplace = |version: &str| -> serde_json::Value {
+            serde_json::from_slice(&render_claude_marketplace_for(version))
+                .expect("marketplace JSON")
+        };
+        assert_eq!(
+            marketplace(&test)["plugins"][0]["description"],
+            json!(format!(
+                "[TEST BUILD {test}] Initialize and maintain project-local Aigent Hive harnesses."
+            ))
+        );
+        assert_eq!(
+            marketplace(stable)["plugins"][0]["description"],
+            json!("Initialize and maintain project-local Aigent Hive harnesses.")
+        );
+        assert_ne!(
+            render_claude_marketplace_for(&test),
+            render_claude_marketplace_for(stable)
+        );
+        assert_eq!(
+            render_claude_marketplace(),
+            render_claude_marketplace_for(env!("HIVE_PACKAGE_VERSION"))
+        );
+    }
+
+    #[test]
+    fn claude_refresh_reinstalls_the_plugin_so_a_stale_copy_is_replaced() {
+        // OV170-241: Claude Code skips `plugin update` for an unchanged version and reuses a
+        // cache folder already named after the new one. A refresh therefore removes and
+        // installs the plugin, never `plugin update`.
+        let temporary = tempdir().expect("tempdir");
+        let runner = StatefulHostRunner::new(temporary.path(), HostSabotage::None);
+        runner.seed_installed_codex_state();
+        let arguments = args(temporary.path(), UserHost::Claude, UserMode::Apply);
+        execute(UserOperation::Update, &arguments, &runner).expect("update");
+        let calls = runner.calls.lock().expect("calls").clone();
+        let position = |wanted: &str| calls.iter().position(|call| call == wanted);
+        let refresh =
+            position("plugin marketplace update aigent-hive").expect("marketplace refresh");
+        let uninstall =
+            position("plugin uninstall aigent-hive@aigent-hive --scope user").expect("uninstall");
+        let install =
+            position("plugin install aigent-hive@aigent-hive --scope user").expect("install");
+        assert!(refresh < uninstall && uninstall < install, "{calls:?}");
+        assert!(
+            !calls.iter().any(|call| call.starts_with("plugin update ")),
+            "{calls:?}"
+        );
+        assert_eq!(runner.external_state(), (true, true));
+        let marketplace = temporary.path().join(".hive/marketplaces/claude");
+        let plugin: serde_json::Value = serde_json::from_slice(
+            &fs::read(marketplace.join("plugins/aigent-hive/.claude-plugin/plugin.json"))
+                .expect("Claude plugin manifest"),
+        )
+        .expect("Claude plugin JSON");
+        assert_eq!(plugin["version"], env!("HIVE_PACKAGE_VERSION"));
+        let listed: serde_json::Value = serde_json::from_slice(
+            &fs::read(marketplace.join(".claude-plugin/marketplace.json"))
+                .expect("Claude marketplace"),
+        )
+        .expect("Claude marketplace JSON");
+        assert_eq!(
+            listed["plugins"][0]["version"],
+            env!("HIVE_PACKAGE_VERSION")
+        );
+    }
+
+    /// Claude Code 2.1.352 as observed for OV170-241: `plugin update` registers the version the
+    /// Hive marketplace file names, and `plugin list --json` reports it.
+    struct ClaudeVersionRunner {
+        root: PathBuf,
+        version: Mutex<String>,
+        calls: Mutex<Vec<String>>,
+    }
+
+    impl CommandRunner for ClaudeVersionRunner {
+        fn qualify(&self, program: &str) -> Result<QualifiedExecutable, SensorError> {
+            Ok(QualifiedExecutable::synthetic(program))
+        }
+
+        fn run(
+            &self,
+            _program: &QualifiedExecutable,
+            arguments: &[&str],
+            _timeout: Duration,
+            _output_limit: usize,
+        ) -> Result<CommandOutput, SensorError> {
+            let command = arguments.join(" ");
+            self.calls.lock().expect("calls").push(command.clone());
+            let stdout = match command.as_str() {
+                "plugin marketplace list --json" => serde_json::to_vec(&json!([{
+                    "name": "aigent-hive",
+                    "source": "directory",
+                    "path": self.root.join(".hive/marketplaces/claude")
+                }]))
+                .expect("marketplace JSON"),
+                "plugin list --json" => serde_json::to_vec(&json!([{
+                    "id": "aigent-hive@aigent-hive",
+                    "version": *self.version.lock().expect("version"),
+                    "scope": "user",
+                    "enabled": true
+                }]))
+                .expect("plugin JSON"),
+                "plugin marketplace update aigent-hive" => Vec::new(),
+                "plugin update aigent-hive@aigent-hive --scope user" => {
+                    let listed: serde_json::Value = serde_json::from_slice(
+                        &fs::read(
+                            self.root
+                                .join(".hive/marketplaces/claude/.claude-plugin/marketplace.json"),
+                        )
+                        .expect("marketplace file"),
+                    )
+                    .expect("marketplace file JSON");
+                    listed["plugins"][0]["version"]
+                        .as_str()
+                        .expect("listed version")
+                        .clone_into(&mut self.version.lock().expect("version"));
+                    Vec::new()
+                }
+                other => panic!("unexpected Claude command: {other}"),
+            };
+            Ok(CommandOutput {
+                stdout,
+                ..successful_output()
+            })
+        }
+    }
+
+    #[test]
+    fn claude_rollback_realigns_the_plugin_to_the_restored_version() {
+        // OV170-241: compensation reinstalls from the newer files before they are restored, so
+        // after the restore Hive registers the earlier version again.
+        let temporary = tempdir().expect("tempdir");
+        let marketplace = temporary
+            .path()
+            .join(".hive/marketplaces/claude/.claude-plugin");
+        fs::create_dir_all(&marketplace).expect("marketplace folder");
+        let earlier = format!("{}-test.24", env!("CARGO_PKG_VERSION"));
+        let newer = format!("{}-test.25", env!("CARGO_PKG_VERSION"));
+        fs::write(
+            marketplace.join("marketplace.json"),
+            render_claude_marketplace_for(&earlier),
+        )
+        .expect("restored marketplace");
+        let runner = ClaudeVersionRunner {
+            root: temporary.path().canonicalize().expect("canonical root"),
+            version: Mutex::new(newer.clone()),
+            calls: Mutex::default(),
+        };
+        let arguments = args(temporary.path(), UserHost::Claude, UserMode::Apply);
+        let backup: UserBackupManifest = serde_json::from_value(json!({
+            "schema_version": 1,
+            "host": "claude",
+            "plan_digest": "sha256:test",
+            "entries": [],
+            "claude_state_before": {
+                "marketplace": null,
+                "plugin": {"version": earlier, "enabled": true, "scope": "user"}
+            }
+        }))
+        .expect("backup");
+        let executable = QualifiedExecutable::synthetic("claude");
+        realign_claude_plugin_version(&arguments, &backup, Some(&executable), &runner)
+            .expect("realigned");
+        assert_eq!(*runner.version.lock().expect("version"), earlier);
+        assert!(runner
+            .calls
+            .lock()
+            .expect("calls")
+            .contains(&"plugin update aigent-hive@aigent-hive --scope user".to_owned()));
+
+        runner.calls.lock().expect("calls").clear();
+        realign_claude_plugin_version(&arguments, &backup, Some(&executable), &runner)
+            .expect("already at the earlier version");
+        assert!(!runner
+            .calls
+            .lock()
+            .expect("calls")
+            .iter()
+            .any(|call| call.starts_with("plugin update ")));
+
+        fs::write(
+            marketplace.join("marketplace.json"),
+            render_claude_marketplace_for(&newer),
+        )
+        .expect("marketplace that was not restored");
+        newer.clone_into(&mut runner.version.lock().expect("version"));
+        let error = realign_claude_plugin_version(&arguments, &backup, Some(&executable), &runner)
+            .expect_err("a version that cannot return is reported");
+        assert!(error.message().contains("run hive update again"));
     }
 
     #[test]
@@ -13591,9 +17596,15 @@ mod tests {
         assert_eq!(runner.external_state(), (false, false));
         assert!(temporary
             .path()
-            .join(backup)
+            .join(&backup)
             .join("manifest.json")
             .is_file());
+        // ADR-0031: the backup stays the install's last one, with the agent prompt beside it,
+        // and the recovery journal written for this attempt does not stay open.
+        let prompt = Path::new(&backup).join(AGENT_PROMPT_FILE);
+        assert!(temporary.path().join(&prompt).is_file());
+        assert!(error.message().contains(&portable(&prompt)));
+        assert!(!has_open_transaction(&arguments).expect("transaction state"));
     }
 
     #[test]
@@ -13976,15 +17987,14 @@ mod tests {
             .path()
             .join(".hive/install-transactions/codex.json")
             .is_file());
-        let retry = recover(&arguments, &runner)
-            .err()
-            .expect("retry remains manual");
-        assert!(matches!(retry, InstallError::Conflict(_)));
-        assert_eq!(runner.external_state(), (true, true));
-        assert!(temporary
+        // OV170-085: the failed inverse left Hive's own confirmed state in place, so explicit
+        // recovery repeats it instead of staying stuck.
+        recover(&arguments, &runner).expect("recovery repeats the failed inverse");
+        assert_eq!(runner.external_state(), (false, false));
+        assert!(!temporary
             .path()
             .join(".hive/install-transactions/codex.json")
-            .is_file());
+            .exists());
     }
 
     #[test]
@@ -14101,5 +18111,325 @@ mod tests {
             .unwrap(),
             resource
         );
+    }
+    // #407 결함 5 재현 시작
+    /// U6: a leftover host journal whose backup manifest is gone must be archived and the host
+    /// reconciled from scratch. Today `recover()` fails ("user backup manifest is missing"),
+    /// the journal stays, and every later update for this host stops at the same place.
+    #[test]
+    fn issue_407_defect_5_leftover_journal_without_backup_is_archived_and_reconciled() {
+        let temporary = tempdir().expect("tempdir");
+        let runner = StatefulHostRunner::new(temporary.path(), HostSabotage::None);
+        let arguments = args(temporary.path(), UserHost::Codex, UserMode::Apply);
+        let installed = execute(UserOperation::Install, &arguments, &runner).expect("install");
+        let backup = installed.data.as_ref().unwrap()["backup"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let journal = temporary
+            .path()
+            .join(transaction_journal_relative(UserHost::Codex));
+        fs::create_dir_all(journal.parent().unwrap()).unwrap();
+        fs::write(
+            &journal,
+            json_line(&UserTransactionJournal {
+                schema_version: 1,
+                host: UserHost::Codex,
+                plan_digest: sha256_digest(b"crashed run"),
+                backup: format!("{backup}-lost"),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        // Same order as `apply_configured_host`: recover the open transaction, then update.
+        let recovery = args(temporary.path(), UserHost::Codex, UserMode::Recover);
+        let recovered = execute(UserOperation::Install, &recovery, &runner);
+        let updated = execute(UserOperation::Update, &arguments, &runner);
+        assert!(
+            recovered.is_ok() && updated.is_ok(),
+            "leftover journal blocked the host: recover={:?} update={:?}",
+            recovered.err().map(|error| error.message().to_owned()),
+            updated.err().map(|error| error.message().to_owned())
+        );
+        assert!(!journal.exists(), "leftover journal must be archived");
+    }
+
+    /// The archived copy of the open transaction's backup, its prompt file, and the journal.
+    fn archived_transaction(root: &Path, host: UserHost) -> (PathBuf, String) {
+        let journal: UserTransactionJournal = serde_json::from_slice(
+            &fs::read(root.join(transaction_journal_relative(host))).expect("transaction journal"),
+        )
+        .expect("journal JSON");
+        let name = Path::new(&journal.backup)
+            .file_name()
+            .expect("backup name")
+            .to_owned();
+        let archived = Path::new(".hive/backups/user-install")
+            .join(host.as_str())
+            .join("archived")
+            .join(name);
+        (archived, journal.backup)
+    }
+
+    fn archived_backup(root: &Path, archived: &Path) -> UserBackupManifest {
+        serde_json::from_slice(
+            &fs::read(root.join(archived).join("manifest.json")).expect("archived manifest"),
+        )
+        .expect("archived backup JSON")
+    }
+
+    fn assert_archived_with_prompt(root: &Path, host: UserHost, archived: &Path, message: &str) {
+        assert!(
+            !root.join(transaction_journal_relative(host)).exists(),
+            "the journal must not stay open: {message}"
+        );
+        assert!(root.join(archived).join("manifest.json").is_file());
+        let prompt = fs::read_to_string(root.join(archived).join(AGENT_PROMPT_FILE))
+            .expect("agent prompt file");
+        assert!(prompt.contains(&portable(archived)), "{prompt}");
+        assert!(prompt.contains("interface_language"), "{prompt}");
+        assert!(prompt.contains("keep every change I made"), "{prompt}");
+        assert!(
+            message.contains(&portable(&archived.join(AGENT_PROMPT_FILE))),
+            "{message}"
+        );
+        assert!(message.starts_with(host.as_str()), "{message}");
+        let quarantine = root.join(".hive/quarantine");
+        let mut found = false;
+        for date in fs::read_dir(&quarantine).expect("quarantine folder") {
+            let journal = date
+                .expect("quarantine entry")
+                .path()
+                .join(format!("install-transactions/{}.json", host.as_str()));
+            found |= journal.is_file();
+        }
+        assert!(found, "the journal is set aside, not deleted");
+    }
+
+    /// U6 (ADR-0031): the transaction has a usable backup, but the host changed after it, so
+    /// strict compensation fails. The journal and backup are set aside, nothing is applied
+    /// again, only this host fails with the AI agent prompt, and the next update runs.
+    #[test]
+    fn issue_407_defect_5_compensation_conflict_with_backup_is_archived_with_agent_prompt() {
+        for host in [UserHost::Codex, UserHost::Claude] {
+            let temporary = tempdir().expect("tempdir");
+            let runner =
+                StatefulHostRunner::new(temporary.path(), HostSabotage::DriftBeforeSecondMutation);
+            let arguments = args(temporary.path(), host, UserMode::Apply);
+            assert!(execute(UserOperation::Install, &arguments, &runner).is_err());
+            let (archived, original) = archived_transaction(temporary.path(), host);
+            let before_recovery = runner.calls.lock().expect("calls").len();
+            let recovery = args(temporary.path(), host, UserMode::Recover);
+            let error = execute(UserOperation::Install, &recovery, &runner)
+                .err()
+                .expect("this host reports the conflict");
+            assert!(matches!(error, InstallError::Conflict(_)));
+            assert_archived_with_prompt(temporary.path(), host, &archived, error.message());
+            assert!(!temporary.path().join(original).exists());
+            assert_eq!(runner.external_state(), (true, true));
+            let calls = runner.calls.lock().expect("calls");
+            assert!(!calls[before_recovery..].iter().any(|call| {
+                call.contains(" remove ")
+                    || call.starts_with("plugin remove ")
+                    || call.starts_with("plugin uninstall ")
+            }));
+            drop(calls);
+            assert!(
+                !has_open_transaction(&arguments).expect("transaction state"),
+                "the next update is not stopped by the old record"
+            );
+            let next = execute(UserOperation::Update, &arguments, &runner);
+            assert!(
+                next.is_ok(),
+                "the next update runs: {:?}",
+                next.err().map(|error| error.message().to_owned())
+            );
+        }
+    }
+
+    /// U6 (ADR-0031): an unresolved `pending_host_transition` cannot be attributed, so it is
+    /// set aside the same way instead of stopping every later update of the host.
+    #[test]
+    fn issue_407_defect_5_unresolved_pending_host_transition_is_no_dead_end() {
+        for host in [UserHost::Codex, UserHost::Claude] {
+            let temporary = tempdir().expect("tempdir");
+            let runner =
+                StatefulHostRunner::new(temporary.path(), HostSabotage::ForeignAfterFailedForward);
+            let arguments = args(temporary.path(), host, UserMode::Apply);
+            assert!(execute(UserOperation::Install, &arguments, &runner).is_err());
+            assert!(transaction_backup(temporary.path(), host)
+                .pending_host_transition
+                .is_some());
+            let (archived, _) = archived_transaction(temporary.path(), host);
+            let recovery = args(temporary.path(), host, UserMode::Recover);
+            let error = execute(UserOperation::Install, &recovery, &runner)
+                .err()
+                .expect("this host reports the unattributed transition");
+            assert!(matches!(error, InstallError::Conflict(_)));
+            assert_archived_with_prompt(temporary.path(), host, &archived, error.message());
+            assert_eq!(runner.external_state(), (true, false));
+            assert!(!has_open_transaction(&arguments).expect("transaction state"));
+        }
+    }
+    // #407 결함 5 재현 끝
+    // #407 결함 1 재현 시작
+    /// U1/U2: an update parked the only selected host (Antigravity app open or `agy` removed)
+    /// and set its older Hive copy aside, while its ownership record still names that copy.
+    /// Re-running `hive update` reads this saved scope first (`update_activation.rs`
+    /// `refresher.authenticated_hosts(..)?`), so it must not fail before the handoff that puts
+    /// the copy back (`pending_host::restore` in `__complete-user-update`).
+    #[test]
+    fn issue_407_defect_1_parked_single_antigravity_host_keeps_the_saved_scope_readable() {
+        let temporary = tempdir().expect("tempdir");
+        write_operational_setup(temporary.path(), &["antigravity"]);
+        seed_historical_09x_user_install(temporary.path(), "0.16.1", UserHost::Antigravity);
+        assert_eq!(
+            authenticated_saved_projection_hosts(temporary.path()).expect("before park"),
+            ["antigravity"]
+        );
+        let user_root = temporary.path().canonicalize().expect("canonical root");
+        let set_aside = pending_host::park(
+            &user_root,
+            crate::user_setup::SelectedHost::Antigravity,
+            "agy executable is unavailable",
+            "reinstall antigravity, then run hive update",
+        )
+        .expect("park");
+        assert!(set_aside, "the older Hive copy is set aside");
+        let scope = authenticated_saved_projection_hosts(temporary.path());
+        assert!(
+            scope.is_ok(),
+            "re-running `hive update` stops before the handoff: {:?}",
+            scope.err()
+        );
+        assert_eq!(
+            scope.unwrap(),
+            ["antigravity"],
+            "the parked host stays in scope"
+        );
+    }
+    // #407 결함 1 재현 끝
+    // #407 결함 2 재현 시작
+    /// A 0.9.0-0.16.1 Codex install wrote its guidance block to a non-empty
+    /// `.codex/AGENTS.override.md` (`guidance_path` of those releases) and recorded that path.
+    /// The record must still authenticate for update; the same record at `.codex/AGENTS.md`
+    /// does, so only the guidance path differs.
+    #[test]
+    fn issue_407_defect_2_codex_override_guidance_of_09x_releases_authenticates() {
+        let host = UserHost::Codex;
+        let authenticates = |version: &str, files: &[(&str, &str)], guidance: &str| {
+            let mut entries = files
+                .iter()
+                .filter(|(relative, _)| published_install_contains(host, relative))
+                .map(|(relative, digest)| {
+                    let executable = relative.starts_with("bin/");
+                    UserOwnershipEntry {
+                        path: format!(".hive/marketplaces/codex/plugins/aigent-hive/{relative}"),
+                        digest: (*digest).to_owned(),
+                        executable,
+                        unix_mode: installed_unix_mode(executable),
+                        ownership: "immutable-plugin-package".to_owned(),
+                    }
+                })
+                .collect::<Vec<_>>();
+            entries.push(UserOwnershipEntry {
+                path: ".hive/marketplaces/codex/.agents/plugins/marketplace.json".to_owned(),
+                digest: USER_070_CODEX_MARKETPLACE_DIGEST.to_owned(),
+                executable: false,
+                unix_mode: installed_unix_mode(false),
+                ownership: "host-adapter-metadata".to_owned(),
+            });
+            entries.push(UserOwnershipEntry {
+                path: guidance.to_owned(),
+                digest: sha256_digest(b"historical guidance"),
+                executable: false,
+                unix_mode: installed_unix_mode(false),
+                ownership: "shared-marker".to_owned(),
+            });
+            entries.sort_by(|left, right| left.path.cmp(&right.path));
+            let source_release_digest = source_release_digest_from_entries(&entries);
+            authenticated_user_inventory(
+                host,
+                &InventoryAuthentication {
+                    product_version: version,
+                    installed_host_version_range: ">=0.145.0 <1.0.0",
+                    source_release_digest: &source_release_digest,
+                    installed_entries: &entries,
+                    installed_guidance_path: Path::new(guidance),
+                    current_guidance_path: Path::new(guidance),
+                    current_source_release_digest: "sha256:0",
+                    current_entries: &[],
+                    authenticated_prior: None,
+                },
+            )
+            .is_some()
+        };
+        let mut refused = Vec::new();
+        for &(version, files) in HISTORICAL_USER_PLUGIN_RELEASES {
+            assert!(
+                authenticates(version, files, ".codex/AGENTS.md"),
+                "control {version}"
+            );
+            if !authenticates(version, files, ".codex/AGENTS.override.md") {
+                refused.push(version);
+            }
+        }
+        assert!(
+            refused.is_empty(),
+            "AGENTS.override.md records are refused for {refused:?}"
+        );
+    }
+    // #407 결함 2 재현 끝
+}
+
+#[cfg(test)]
+mod pre_0_17_role_swap_authentication {
+    use super::*;
+
+    /// 0.17.0 swapped the Apollon and Demeter roles (OV170-015). A Korean 0.16.1 projection
+    /// still carries the old descriptions and must authenticate for update (found on the
+    /// maintainer PC with 0.17.0-test.1).
+    #[test]
+    fn korean_0_16_1_apollon_and_demeter_projections_authenticate() {
+        for (name, description) in [
+            ("apollon", "(apollon) 글을 쓰고 다듬으며 요청문과 프롬프트를 정리. 사용자가 apollon, 아폴론, Apollo, 아폴로 중 하나를 부를 때만 사용."),
+            ("demeter", "(demeter) Hive 지식을 저장·검색·관리하고 다른 컴퓨터로 이전. 사용자가 demeter, 데메테르 중 하나를 부를 때만 사용."),
+        ] {
+            let relative = format!("skills/{name}/SKILL.md");
+            let source = HISTORICAL_USER_SKILL_CONTENTS
+                .iter()
+                .find(|(release, _)| *release == "0.16.1")
+                .and_then(|(_, files)| files.iter().find(|(path, _)| *path == relative))
+                .map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned())
+                .expect("frozen 0.16.1 Skill");
+            let installed: String = source
+                .lines()
+                .map(|line| {
+                    if line.starts_with("description:") {
+                        format!("description: {description}")
+                    } else {
+                        line.to_owned()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+                + if source.ends_with('\n') { "\n" } else { "" };
+            for host in [UserHost::Codex, UserHost::Claude] {
+                let path = format!(
+                    ".hive/marketplaces/{}/plugins/aigent-hive/{relative}",
+                    host.as_str()
+                );
+                assert!(
+                    historical_user_artifact_matches(
+                        "0.16.1",
+                        host,
+                        &path,
+                        &sha256_digest(installed.as_bytes())
+                    ),
+                    "{name} Korean 0.16.1 projection for {}",
+                    host.as_str()
+                );
+            }
+        }
     }
 }

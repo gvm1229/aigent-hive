@@ -71,6 +71,18 @@ class UsageSnapshotSchemaConformance(unittest.TestCase):
                 instance["remaining_percent"] = remaining_percent
                 validator.validate(instance)
 
+    def test_snapshot_accepts_only_known_recovery_signals(self) -> None:
+        validator = Draft202012Validator(USAGE_SNAPSHOT_SCHEMA)
+        for signal in ("allowed", "blocked", "unknown"):
+            with self.subTest(signal=signal):
+                instance = valid_snapshot()
+                instance["recovery_signal"] = signal
+                validator.validate(instance)
+        instance = valid_snapshot()
+        instance["recovery_signal"] = "recovered"
+        with self.assertRaises(ValidationError):
+            validator.validate(instance)
+
     def test_snapshot_rejects_non_sha256_account_scope_digest(self) -> None:
         instance = valid_snapshot()
         instance["account_scope_digest"] = RAW_ACCOUNT

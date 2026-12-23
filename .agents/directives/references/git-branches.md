@@ -4,33 +4,26 @@
 
 Maintain two default long-lived branches:
 
-- `main` — stable, publicly releasable baseline
-- `develop` — ongoing integration and ordinary development; ordinary fast-forward direct pushes
-  are allowed
+- `main` — stable release baseline
+- `develop` — integration and ordinary development (fast-forward push allowed)
 
 Use `release/staging` only with explicit user approval and a release-plan need. Require PRs,
 status checks, deletion protection, and non-fast-forward protection.
 
-Bootstrap rules:
-
-1. Create the reviewed initial project commit on `main`.
-2. Create `develop` from that commit.
-3. Push both branches.
+Bootstrap: initial commit on `main`, branch `develop`, push both.
 
 After bootstrap:
 
-- Perform ordinary work on `develop`.
-- Push ordinary verified commits directly to `develop`; do not require a pull request or required
-  status checks for this branch.
-- Do not commit ordinary work directly to `main`.
-- Every branch merges to `develop` first; every `main` pull request has `develop` as its head.
-  No feature, docs, test, or release branch merges directly to `main`.
+- Do each task on a branch from `develop`; always push the completed task branch to `origin` and
+  open a PR to `develop` without asking (unless explicitly forbidden); merge to `develop` without
+  approval once its task is complete (no WIP) and no CI check fails ([workflow](development-workflow.md)).
+- Never commit ordinary work to `main`. Every branch merges to `develop` first;
+  every `main` pull request has `develop` as its head; never propose an exception, which bypasses the rule.
+- Delete merged local and remote task branches so only `main` and `develop` remain.
 - Stable authority approves only the final `develop → main` integration.
-- Do not create named, purpose, feature, or snapshot branches under the default policy.
 - Create another branch only when the user explicitly authorizes that exception for a specific task.
-- An authorized non-default branch name must start with its work class: `feature/`, `fix/`,
-  `release/`, `docs/`, `test/`, `refactor/`, `build/`, or `chore/`. Do not prefix a branch with
-  an agent, model, assistant, or person name. Use the narrowest truthful work class.
-- Use `scripts/branch-policy.py` for authorized branch creation and rename; see the guide below.
-
-[Branch operation guide](../../../docs/guides/branching-rules.md).
+- A task or authorized branch name starts with its narrowest truthful work class: `feature/`,
+  `fix/`, `release/`, `docs/`, `test/`, `refactor/` or `build/`. Never `chore/` (too vague;
+  maintainer, 2026-12-18), `stack/`, or an agent, model, assistant or person name (`claude/`).
+- Use `scripts/branch-name.py` for authorized branch creation and rename
+  ([guide](../../../docs/guides/branching-rules.md)).

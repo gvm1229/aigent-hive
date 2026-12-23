@@ -52,7 +52,7 @@ def main() -> None:
     config = {'schema_version': 1, 'interface_language': 'en', 'wiki': {'enabled': True, 'language': 'both'}, 'profile': {'contexts': ['web-developer']}, 'persona': {'id': 'balanced'}, 'selected_hosts': ['codex'], 'skills': {'mode': 'all'}, 'usage_guard': {'enabled': False, 'stop_remaining_percent': 20, 'codexbar_fallback_enabled': False, 'discord': {'enabled': False}}}
     (user / '.hive/config/user-setup.yml').write_text(json.dumps(config), encoding='utf-8')
     for entry in fixed['facts'] + fixed['distractors']:
-        run('knowledge', 'remember', '--user-root', user, '--user-statement', entry[1], '--claim-key', 'ovx-' + entry[0], '--kind', 'preference')
+        run('knowledge', 'remember', '--user-root', user, '--scope', 'global', '--user-statement', entry[1], '--claim-key', 'ovx-' + entry[0], '--kind', 'preference')
     retrieval = []
     for identity, fact, queries in fixed['facts']:
         for index, query in enumerate(queries):

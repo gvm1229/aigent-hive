@@ -1,0 +1,242 @@
+name: Model table publish
+
+# Signs and publishes harness/roles/model-tiers.toml after a reviewed merge into develop (OV170-155).
+# verify (no secret) -> sign (Environment model-table-signing) -> GitHub Release -> npm.
+# Any failed check fails its job; later jobs need it, so a failed run publishes nothing.
+# No pull_request or pull_request_target trigger: PR code never runs next to the signing key.
+# Maintainer procedure: docs/guides/model-table-signing.md
+on:
+  push:
+    branches:
+      - develop
+    paths:
+      - harness/roles/model-tiers.toml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: model-table-publish
+  cancel-in-progress: false
+
+env:
+  PACKAGE_NAME: aigent-hive-model-table
+
+jobs:
+  verify:
+    name: Verify model table (no secret)
+    runs-on: ubuntu-24.04
+    outputs:
+      table_sha256: ${{ steps.verify.outputs.table_sha256 }}
+      version: ${{ steps.verify.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+      - name: Check table, defaults, trust document and publisher list
+        id: verify
+        shell: bash
+        run: |
+          python scripts/model_table_publish.py verify | tee "$RUNNER_TEMP/verify.json"
+          table_sha256=$(jq -er .table_sha256 "$RUNNER_TEMP/verify.json")
+          version=$(jq -er .version "$RUNNER_TEMP/verify.json")
+          [[ "$table_sha256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$version" =~ ^[1-9][0-9]*\.0\.[1-9][0-9]*$ ]]
+          echo "table_sha256=$table_sha256" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  sign:
+    name: Gate and sign
+    needs: verify
+    runs-on: ubuntu-24.04
+    environment:
+      name: model-table-signing
+      deployment: false
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Bind the event, branch and workflow file
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: |
+          [ "$EVENT_NAME" = push ] || { echo "::error::only a push to develop may sign"; exit 1; }
+          [ "$REF" = refs/heads/develop ] || { echo "::error::ref $REF is not develop"; exit 1; }
+          expected="$GITHUB_REPOSITORY/.github/workflows/model-table-publish.yml@refs/heads/develop"
+          [ "$WORKFLOW_REF" = "$expected" ] || { echo "::error::workflow ref $WORKFLOW_REF is not $expected"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+      - name: Collect the merged pull request and its reviews
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_COMMIT: ${{ github.sha }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/commits/$SOURCE_COMMIT/pulls" > "$RUNNER_TEMP/pulls.json"
+          number=$(jq -er --arg sha "$SOURCE_COMMIT" '[.[] | select(.merge_commit_sha == $sha and .base.ref == "develop" and .merged_at != null)] | if length == 1 then .[0].number else error("expected exactly one merged PR for the source commit") end' "$RUNNER_TEMP/pulls.json")
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$number" > "$RUNNER_TEMP/pull.json"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$number/reviews" | jq -s 'add // []' > "$RUNNER_TEMP/reviews.json"
+      - name: Check every gate, then sign the manifest
+        shell: bash
+        env:
+          SOURCE_COMMIT: ${{ github.sha }}
+          EXPECTED_TABLE_SHA256: ${{ needs.verify.outputs.table_sha256 }}
+          MODEL_TABLE_WORKFLOW_SHA256: ${{ vars.MODEL_TABLE_WORKFLOW_SHA256 }}
+          MODEL_TABLE_SIGNER_SHA256: ${{ vars.MODEL_TABLE_SIGNER_SHA256 }}
+          MODEL_TABLE_KEY_ID: ${{ vars.MODEL_TABLE_KEY_ID }}
+          MODEL_TABLE_SIGNING_KEY: ${{ secrets.MODEL_TABLE_SIGNING_KEY }}
+        run: |
+          python scripts/model_table_publish.py sign \
+            --source-commit "$SOURCE_COMMIT" \
+            --expected-table-sha256 "$EXPECTED_TABLE_SHA256" \
+            --pull "$RUNNER_TEMP/pull.json" \
+            --reviews "$RUNNER_TEMP/reviews.json" \
+            --out-dir "$RUNNER_TEMP/model-table-package" | tee "$RUNNER_TEMP/sign.json"
+          jq -e '.ok == true' "$RUNNER_TEMP/sign.json" > /dev/null
+          cp "$RUNNER_TEMP/sign.json" "$RUNNER_TEMP/model-table-package/.sign-report.json"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: model-table-package
+          path: ${{ runner.temp }}/model-table-package
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Publish GitHub Release files
+    needs: [verify, sign]
+    runs-on: ubuntu-24.04
+    environment:
+      name: model-table-signing
+      deployment: false
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+      SOURCE_COMMIT: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: model-table-package
+          path: ${{ runner.temp }}/package
+      - name: Check the package before publishing
+        id: check
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/package"
+          expected=".sign-report.json manifest.json manifest.json.sig model-tiers.toml package.json trust.json trust.json.sig"
+          actual=$(ls -A | sort | tr '\n' ' ' | sed 's/ $//')
+          [ "$actual" = "$expected" ] || { echo "::error::unexpected package files: $actual"; exit 1; }
+          [ "$(jq -er .version package.json)" = "$VERSION" ]
+          [ "$(jq -er .name package.json)" = "$PACKAGE_NAME" ]
+          jq -e 'has("scripts") | not' package.json > /dev/null
+          manifest_sha256=$(jq -er .manifest_sha256 .sign-report.json)
+          echo "manifest_sha256=$manifest_sha256" >> "$GITHUB_OUTPUT"
+          cd "$GITHUB_WORKSPACE"
+          python scripts/model_table_publish.py verify-package --dir "$RUNNER_TEMP/package" --version "$VERSION" --expect-manifest-sha256 "$manifest_sha256" | tee "$RUNNER_TEMP/local-check.json"
+      - name: Create the release with the signed files
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="model-table-$VERSION"
+          cd "$RUNNER_TEMP/package"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_COMMIT" \
+            --title "Model table $VERSION" --notes "Signed model table $VERSION from $SOURCE_COMMIT." --latest=false \
+            manifest.json manifest.json.sig model-tiers.toml trust.json trust.json.sig
+      - name: Download the published files and check the signed bytes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MANIFEST_SHA256: ${{ steps.check.outputs.manifest_sha256 }}
+        run: |
+          mkdir "$RUNNER_TEMP/downloaded"
+          gh release download "model-table-$VERSION" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/downloaded"
+          python scripts/model_table_publish.py verify-package --dir "$RUNNER_TEMP/downloaded" --version "$VERSION" --expect-manifest-sha256 "$MANIFEST_SHA256" | tee "$RUNNER_TEMP/release-check.json"
+
+  npm:
+    name: Publish npm package
+    needs: [verify, sign, release]
+    runs-on: ubuntu-24.04
+    environment:
+      name: model-table-signing
+      deployment: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: model-table-package
+          path: ${{ runner.temp }}/package
+      - name: Pack and check the file list
+        id: pack
+        shell: bash
+        run: |
+          manifest_sha256=$(jq -er .manifest_sha256 "$RUNNER_TEMP/package/.sign-report.json")
+          echo "manifest_sha256=$manifest_sha256" >> "$GITHUB_OUTPUT"
+          rm "$RUNNER_TEMP/package/.sign-report.json"
+          python scripts/model_table_publish.py verify-package --dir "$RUNNER_TEMP/package" --version "$VERSION" --expect-manifest-sha256 "$manifest_sha256" | tee "$RUNNER_TEMP/local-check.json"
+          cd "$RUNNER_TEMP/package"
+          npm pack --json --pack-destination "$RUNNER_TEMP" > "$RUNNER_TEMP/pack.json"
+          files=$(jq -r '.[0].files[].path' "$RUNNER_TEMP/pack.json" | sort | tr '\n' ' ' | sed 's/ $//')
+          [ "$files" = "manifest.json manifest.json.sig model-tiers.toml package.json trust.json trust.json.sig" ] || { echo "::error::unexpected npm files: $files"; exit 1; }
+          echo "tarball=$RUNNER_TEMP/$(jq -er '.[0].filename' "$RUNNER_TEMP/pack.json")" >> "$GITHUB_OUTPUT"
+      - name: Publish with trusted publishing and provenance
+        shell: bash
+        env:
+          TARBALL: ${{ steps.pack.outputs.tarball }}
+        run: |
+          npm publish "$TARBALL" --access public --provenance --tag latest
+      - name: Download from the registry and check the signed bytes
+        shell: bash
+        env:
+          MANIFEST_SHA256: ${{ steps.pack.outputs.manifest_sha256 }}
+        run: |
+          mkdir "$RUNNER_TEMP/registry"
+          cd "$RUNNER_TEMP/registry"
+          # A new version can take minutes to become readable; 2.0.3 needed over 100 seconds.
+          for attempt in $(seq 1 30); do
+            if npm pack "$PACKAGE_NAME@$VERSION" --prefer-online --json > pack.json; then
+              break
+            fi
+            [ "$attempt" -lt 30 ] || { echo "::error::$PACKAGE_NAME@$VERSION not readable from the registry"; exit 1; }
+            sleep 20
+          done
+          tar -xzf "$(jq -er '.[0].filename' pack.json)"
+          cd "$GITHUB_WORKSPACE"
+          python scripts/model_table_publish.py verify-package --dir "$RUNNER_TEMP/registry/package" --version "$VERSION" --expect-manifest-sha256 "$MANIFEST_SHA256" | tee "$RUNNER_TEMP/registry-check.json"

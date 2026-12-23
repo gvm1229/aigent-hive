@@ -113,7 +113,7 @@ class HostSemanticGraphCliTests(Phase1CliTestCase):
 
     def remember(self, key: str, fact: str) -> dict:
         return self.command("knowledge", "remember", "--user-root", str(self.setup_user_root),
-            "--user-statement", fact, "--claim-key", key, "--kind", "convention")
+            "--scope", "global", "--user-statement", fact, "--claim-key", key, "--kind", "convention")
 
     def graph(self, action: str, *args: str, expect: int = 0) -> dict:
         return self.command("knowledge", "graph", action, "--engine", "host-semantic",

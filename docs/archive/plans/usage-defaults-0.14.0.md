@@ -6,9 +6,9 @@
 ## 항목
 
 - [x] [G140-001] 기본값·전체 스위치·모든 실행 경로의 일치
-  - state: complete; evidence: repo:docs/research/cli-usage-settings-0.14.0.md#sha256:135a213351bf10e7d4ac861da0a2ead5af4e881fd375cf81a8a9fe1c1401d07e
+  - state: complete; evidence: repo:docs/research/cli-usage-settings-0.14.0.md#sha256:034834557a9dbd3d17cefec428610f01d8ee6b506510faa8ef2c03de2ca71cea
 - [x] [G140-002] 기존 사용자 선택·감시 전환·실제 상태 확인
-  - state: complete; depends: G140-001,P140-002; evidence: repo:docs/research/cli-usage-settings-0.14.0.md#sha256:135a213351bf10e7d4ac861da0a2ead5af4e881fd375cf81a8a9fe1c1401d07e
+  - state: complete; depends: G140-001,P140-002; evidence: repo:docs/research/cli-usage-settings-0.14.0.md#sha256:034834557a9dbd3d17cefec428610f01d8ee6b506510faa8ef2c03de2ca71cea
 
 ## G140-001 — 정책
 
@@ -63,5 +63,5 @@
 ## M08 비활성 정책의 실행 지침
 
 - `d2719dec`·`084ea468`: 실행 Skill/투영과 소스07의 v2 정책 평가·별도 승인 구분, v1 보호·역사 원문·실제 설치 보존
-- [자동 재개·세 호스트 투영](../../../tests/results/runs/20261025T053150-1ac42364b1d1.md)·[최종 투영](../../../tests/results/runs/20261025T053631-8adadd918a2c.md) 통과. Windows 임시 사용자·가짜 명령 범위, 실제 모델/감시 제어 제외
-- [당시 Linux 엔진 연결 실패](../../../tests/results/runs/20261025T052629-1ca98e48e808.md) 보존. 후속24e51fa7 세 OS CI와 반복 실행 검사의 [G140-001 수용](../../research/cli-usage-settings-0.14.0.md), G140-002의 Windows 실제 예약·감시 전환/복구는 위 후속 근거로 수용
+- 자동 재개·세 호스트 투영(`20261025T053150-1ac42364b1d1`, Git 이력)·최종 투영(`20261025T053631-8adadd918a2c`, Git 이력) 통과. Windows 임시 사용자·가짜 명령 범위, 실제 모델/감시 제어 제외
+- 당시 Linux 엔진 연결 실패(`20261025T052629-1ca98e48e808`, Git 이력) 보존. 후속24e51fa7 세 OS CI와 반복 실행 검사의 [G140-001 수용](../../research/cli-usage-settings-0.14.0.md), G140-002의 Windows 실제 예약·감시 전환/복구는 위 후속 근거로 수용

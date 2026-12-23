@@ -21,37 +21,71 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod agent_prompt;
+mod autonomous_loop;
+mod browser;
+mod cleanup;
 mod cli_help;
 mod custom_agent_cli;
+mod design;
 mod discord;
+mod disk_space;
 mod display_options;
-mod gods;
 mod human_output;
 mod judge;
 mod knowledge;
 mod knowledge_scan;
 mod korean;
 mod loop_engineering;
+mod migration;
 mod msg;
+mod notice;
 mod orchestration;
 mod policy;
+mod project_catalog;
 mod project_upgrade;
 mod report;
 mod role;
 mod roster;
+mod roster_models;
 mod run;
 mod session;
 mod source_wiki;
 mod storage;
+mod sub_functions;
 mod summon;
 mod update;
 mod update_activation;
 mod update_bridge;
 mod update_discovery;
+mod update_help;
+mod upgrade;
 mod usage;
 mod usage_control;
+mod usage_guard_tools;
 mod usage_install;
 mod usage_monitor;
+mod usage_notice;
+
+/// A directory link for tests: a symbolic link, or on Windows without the link privilege a
+/// junction (the same kind of directory link).
+#[cfg(test)]
+pub(crate) fn test_directory_link(real: &Path, linked: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(real, linked).unwrap();
+    #[cfg(windows)]
+    if std::os::windows::fs::symlink_dir(real, linked).is_err() {
+        let made = std::process::Command::new("cmd")
+            .arg("/C")
+            .arg("mklink")
+            .arg("/J")
+            .arg(linked)
+            .arg(real)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
+}
 
 #[cfg(test)]
 pub(crate) fn test_tempdir() -> tempfile::TempDir {
@@ -65,7 +99,9 @@ pub(crate) fn test_tempdir() -> tempfile::TempDir {
 }
 mod user_directives;
 mod user_install;
+mod user_root_argument;
 mod user_setup;
+mod workspace;
 
 const USAGE: &str = "\
 Aigent Hive
@@ -79,7 +115,7 @@ USAGE:
     hive summon --help
     hive msg --help
     hive stop --help
-    hive <god> <command> [options]
+    hive <sub-function> <command> [options]
     hive install --scope user (--host codex|claude|antigravity)...|--hosts <comma-separated-hosts> (--dry-run|--apply|--validate) [--user-root <dir>] [--output json]
     hive uninstall [--user-root <dir>] [--dry-run | --confirm] [--output json]
     hive check-target <path> [--output json]
@@ -93,16 +129,19 @@ USAGE:
     hive source-wiki index --target <source-root> [--output json]
     hive source-wiki query --target <source-root> --language en|ko (--text <query>|--tag <tag>) [--limit <1..100>] [--output json]
     hive source-wiki graph preview|enable|status|rebuild|disable|query|export --target <source-root> [--engine native-markdown|graphify-code] [--node-id <id>] [--text <query>] [--format json|html] [--output json]
-    hive source-wiki graph preview|enable|disable|status|prepare|apply|query --engine host-semantic --target <dir> --language en|ko --host codex|antigravity [--consent-digest <digest>] [--request-digest <digest> --input <result.json> --receipt <receipt.json>] [--node-id <id>] [--output json]
+    hive source-wiki graph preview|enable|disable|status|prepare|apply|query --engine host-semantic --target <dir> --language en|ko --host codex [--consent-digest <digest>] [--request-digest <digest> --input <result.json> --receipt <receipt.json>] [--node-id <id>] [--output json]
     hive update [--channel stable|test] [--user-root <absolute-dir>] [--confirm] [--interactive|--non-interactive] [--output json]
     hive update --check --user-root <absolute-dir> [--output json]
     hive knowledge add|authorize-confidential|collection|delete|export|import|ingest|lint|list|promote|query|read|refresh|remember|retrieve|scan|suppress --help
     hive discord inbound --host codex|claude|antigravity [--output json]
     hive report preview|collect|export --help
-    hive project upgrade --target <dir> (--scan|--dry-run|--apply|--validate|--recover) [--skill-merge-inputs <skill>|--skill-merges <json> --approve-skill-merge <digest>] [--output json]
+    hive project register [--target <dir>] [--id <name>] [--alias <name>]... [--user-root <dir>] [--output json]
+    hive project list [--user-root <dir>] [--output json]
+    hive project upgrade --target <dir> (--scan|--dry-run|--apply|--validate|--recover) [--skill-merge-inputs <skill>|--skill-merges <json> --approve-skill-merge <digest>] [--approve-protected <digest>] [--output json]
     hive session begin|check|update --target <dir> --host codex|claude|antigravity --session-id <id> --process-id <positive-u32> --path <project-relative-path> [--path <project-relative-path>]... [--output json]
     hive session close --target <dir> --host codex|claude|antigravity --session-id <id> [--output json]
     hive session recover --target <dir> [--output json]
+    hive session slot status|takeover|claim|confirm-launch|verify|update|release --target <dir> [--output json] (hive session slot --help)
     hive index rebuild --target <dir> [--output json]
     hive advanced route --request <json> [--output json]
     hive advanced prompt validate --request <input.json> --result <result.json> [--output json]
@@ -118,11 +157,12 @@ USAGE:
     hive prune --dry-run|--confirm [--user-root <dir>] [--output json]
     hive usage enforce --target <dir> --session-id <id> --process-id <positive-u32> [--host codex|claude|antigravity] [--account-digest <sha256:...>] [--user-root <dir>] [--output json]
     hive usage status --target <dir> --session-id <id> --process-id <positive-u32> [--host codex|claude|antigravity] [--user-root <dir>] [--output json]
-    hive usage threshold (--target <configured-project>|--user-root <user-root>) --remaining-percent <0..99> [--output json]
+    hive usage threshold (--target <configured-project>|--user-root <home>) --remaining-percent <0..99> [--output json]
     hive usage session --target <dir> --session-id <id> --process-id <positive-u32> [--host codex|claude|antigravity] [--user-root <dir>] --action enable|disable|toggle [--confirm-session-disable] [--output json]
     hive usage capture --host claude|antigravity (--target <dir>|--target-from-stdin) --stdin-json [--output json]
     hive usage summarize-tokens --request <normalized-events.json> [--output json]
-    hive usage fallback-install --host codex|claude|antigravity (--dry-run|--apply) [--confirm-install] [--output json]
+    hive usage relay --host claude --source ccd.get_usage --session-id <id> --process-id <positive-u32> --stdin-json [--target <dir>] [--output json]
+    hive usage fallback-install --host codex|claude (--dry-run|--apply) [--confirm-install] [--output json]
     hive role validate --target <dir> --role <role-id> [--output json]
     hive role handoff --target <dir> --request <request.json> [--output json]
     hive run checkpoint --target <dir> --request <request.json> --capabilities <fresh-json> [--output json]
@@ -250,12 +290,27 @@ fn main() -> ExitCode {
     update_bridge::mark_process_start();
     let mut arguments: Vec<String> = env::args().skip(1).collect();
     display_options::configure(&mut arguments);
+    // OV170-202: `--user-root ~/.hive` runs with the home folder instead of failing.
+    let user_root = user_root_argument::correct_process_arguments(&mut arguments);
     human_output::configure(&arguments);
+    match user_root {
+        Ok(corrected) => user_root_argument::emit_notices(&corrected),
+        Err(message) => return human_output::error(&message),
+    }
     if arguments == ["__setup-apply-worker"] {
         return user_setup::run_apply_worker();
     }
     if arguments.first().map(String::as_str) == Some("__complete-user-update") {
-        return user_setup::run_update_completion(&arguments[1..]);
+        let code = user_setup::run_update_completion(&arguments[1..]);
+        // OV170-089 U2: the handoff finished the user level; move the registered projects too.
+        upgrade::first_run::after_command(&arguments, code == ExitCode::SUCCESS);
+        // #407 defect 6: the old program image is released once the user level is done. A
+        // registered project that still waits for a merge or failed its conversion does not
+        // need the old image, and waiting for it made a 0.14.0-0.16.1 parent stop with exit 2.
+        if code == ExitCode::SUCCESS {
+            defer_replacement_cleanup();
+        }
+        return code;
     }
     if arguments.first().map(String::as_str) == Some("__cleanup-direct-replacement") {
         return update_activation::run_replacement_cleanup(&arguments[1..]);
@@ -270,20 +325,43 @@ fn main() -> ExitCode {
     if arguments == ["__usage-observation-supervisor"] {
         return usage_monitor::run_supervisor();
     }
-    #[cfg(debug_assertions)]
-    if arguments.first().map(String::as_str) == Some("__usage-monitor-qualification") {
-        return usage_monitor::run_qualification(&arguments[1..]);
+    // OV170-089 U2: the first command of this Hive finishes an older installation.
+    upgrade::first_run::before_command(&arguments);
+    // Hades removes what Hive left behind; the command's result names every removed item.
+    cleanup::before_command(&arguments);
+    let code = dispatch(arguments.clone());
+    upgrade::first_run::after_command(&arguments, code == ExitCode::SUCCESS);
+    // OV170-103: a failure an older updater could not show is named once per command run.
+    update_help::after_command(&arguments);
+    code
+}
+
+/// The update, its user setup validation and the first-run migration passed in this handoff:
+/// a locked retired image is cleaned on the next run instead of failing the older updater.
+fn defer_replacement_cleanup() {
+    let Ok(executable) = env::current_exe() else {
+        return;
+    };
+    match update_activation::defer_replacement_cleanup(&executable) {
+        Ok(Some(image)) => {
+            let shown = image.display().to_string();
+            eprintln!(
+                "Old program image cleanup deferred to next run: {}",
+                shown.trim_start_matches(r"\\?\")
+            );
+        }
+        Ok(None) => {}
+        Err(error) => eprintln!("Old program image cleanup is pending: {error}"),
     }
-    dispatch(arguments)
 }
 
 #[allow(clippy::too_many_lines)]
 fn dispatch(arguments: Vec<String>) -> ExitCode {
-    if let Some(god) = arguments
+    if let Some(sub_function) = arguments
         .first()
-        .and_then(|name| hive_core::gods::find(name))
+        .and_then(|name| hive_core::sub_functions::find(name))
     {
-        return gods::run_alias(god, &arguments[1..]);
+        return sub_functions::run_alias(sub_function, &arguments[1..]);
     }
     if let Some(code) = cli_help::moved_command(&arguments) {
         return code;
@@ -336,17 +414,21 @@ fn dispatch(arguments: Vec<String>) -> ExitCode {
         Some("report") => report::run(&arguments[1..]),
         Some("project") => project_upgrade::run(&arguments[1..]),
         Some("session") => session::run(&arguments[1..]),
+        Some("overclock") => session::run_overclock(&arguments[1..]),
         Some("index") => knowledge::run_index(&arguments[1..]),
         Some("advanced") => run_advanced(&arguments[1..]),
         Some("hook") => run_hook(&arguments[1..]),
         Some("policy") => policy::run(&arguments[1..]),
         Some("usage") => run_usage(&arguments[1..]),
+        Some("usage-guard") => usage_guard_tools::run(&arguments[1..]),
         Some("storage") => storage::run_storage(&arguments[1..]),
+        Some("workspace") => workspace::run(&arguments[1..]),
         Some("prune") => storage::run_prune(&arguments[1..]),
         Some("summon") => summon::run(&arguments[1..]),
         Some("msg") => msg::run(&arguments[1..]),
         Some("stop") => msg::run_stop(&arguments[1..]),
         Some("roster") => roster::run(&arguments[1..]),
+        Some("design") => design::run(&arguments[1..]),
         Some("role") => role::run_role(&arguments[1..]),
         Some("agent") => custom_agent_cli::run(&arguments[1..]),
         Some("run") => run::run_run(&arguments[1..]),
@@ -355,6 +437,7 @@ fn dispatch(arguments: Vec<String>) -> ExitCode {
         Some("judge") => judge::run_judge(&arguments[1..]),
         Some("korean") => korean::run(&arguments[1..]),
         Some("release") => update::run_release(&arguments[1..]),
+        Some("migration") => migration::run(&arguments[1..]),
         Some("update") if arguments.iter().any(|argument| argument == "--scope") => {
             user_install::run_update(&arguments[1..])
         }
@@ -444,6 +527,9 @@ fn run_usage(arguments: &[String]) -> ExitCode {
                 | "capture"
                 | "statusline"
                 | "summarize-tokens"
+                | "relay"
+                | "authorize"
+                | "exception"
         )
     ) {
         return usage_control::run_usage_control(arguments);
@@ -988,6 +1074,8 @@ fn reconcile_project_registry(
                             .map(|path| format!("user-root:{path}")),
                     );
                 }
+                // The project catalog card is derived; it never fails the setup.
+                crate::project_catalog::after_project_change(user_root, target);
             } else {
                 let registered = hive_wiki::shared::register_project_with_shared_index_disabled(
                     user_root,
@@ -1151,7 +1239,7 @@ fn emit_json_result(result: &ActionResult) {
     if human_output::emit_if_human(result) {
         return;
     }
-    match serde_json::to_string(result) {
+    match notice::json_line(result, &human_output::family()) {
         Ok(json) => println!("{json}"),
         Err(error) => {
             println!(
@@ -2423,22 +2511,52 @@ fn doctor() -> Result<(), String> {
     if !human_output::machine() {
         println!("aigent-hive {}", env!("CARGO_PKG_VERSION"));
     }
+    // Read-only: the installed usage monitor copy and whether it matches this program.
+    let monitor = user_install::resolve_user_root_path().map_or_else(
+        |_| serde_json::json!({"installed":false,"program_version":env!("HIVE_PACKAGE_VERSION")}),
+        |root| usage_monitor::version_report(&root),
+    );
+    // Read-only: each selected tool's usage-guard mode, reading source and age (OV170-053).
+    let tools = user_install::resolve_user_root_path().map_or_else(
+        |_| serde_json::json!({"configured":false,"tools":[]}),
+        |root| usage_guard_tools::status_report(&root),
+    );
+    let (code, message, next_action) = doctor_monitor_message(&monitor);
     emit_json_result(&ActionResult {
         schema_version: 1,
         action: "InspectInstallation",
         status: "success",
         exit_code: 0,
-        code: "hive.doctor-complete",
-        message: "Hive installation inspected".into(),
+        code,
+        message,
         changed_paths: vec![],
         evidence: vec![],
-        next_action: None,
+        next_action,
         data: Some(
             serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"path":current_directory,
-            "source_workspace":marker.is_file(),"model_api_client":false,"setup_renderer":true}),
+            "source_workspace":marker.is_file(),"model_api_client":false,"setup_renderer":true,
+            "usage_monitor":monitor,"usage_guard_tools":tools}),
         ),
     });
     Ok(())
+}
+
+/// The doctor summary: flags a usage monitor copy that is not this program's version.
+fn doctor_monitor_message(monitor: &serde_json::Value) -> (&'static str, String, Option<String>) {
+    if monitor["installed"] == true && monitor["version_matches"] != true {
+        let saved = monitor["monitor_version"].as_str().unwrap_or("unknown");
+        let program = monitor["program_version"].as_str().unwrap_or("unknown");
+        return (
+            "hive.doctor-monitor-outdated",
+            format!("Hive installation inspected; the usage monitor copy is {saved}, but this program is {program}"),
+            Some("run `hive update` (or any ordinary hive command after reinstalling) to replace the usage monitor copy; check with `hive usage monitor status`".into()),
+        );
+    }
+    (
+        "hive.doctor-complete",
+        "Hive installation inspected".into(),
+        None,
+    )
 }
 
 fn check_target(target: &Path) -> Result<(), String> {
@@ -2515,6 +2633,37 @@ mod tests {
                 "foreign path: {foreign}"
             );
         }
+    }
+
+    #[test]
+    fn doctor_flags_a_usage_monitor_copy_that_differs_from_the_program() {
+        let (code, message, next) = super::doctor_monitor_message(&serde_json::json!({
+            "installed":true,"monitor_version":"0.17.0-test.16",
+            "program_version":"0.17.0-test.18","version_matches":false}));
+        assert_eq!(code, "hive.doctor-monitor-outdated");
+        assert!(message.contains("0.17.0-test.16") && message.contains("0.17.0-test.18"));
+        assert!(next.unwrap().contains("hive update"));
+        for current in [
+            serde_json::json!({"installed":true,"monitor_version":"0.17.0","version_matches":true}),
+            serde_json::json!({"installed":false,"program_version":"0.17.0"}),
+        ] {
+            let (code, message, next) = super::doctor_monitor_message(&current);
+            assert_eq!(code, "hive.doctor-complete");
+            assert_eq!(message, "Hive installation inspected");
+            assert!(next.is_none());
+        }
+        let ko = crate::human_output::render(
+            &serde_json::json!({"action":"InspectInstallation","status":"success","exit_code":0,
+                "code":"hive.doctor-monitor-outdated","message":message_for_render(),
+                "changed_paths":[],"data":null,"next_action":null}),
+            crate::user_setup::InterfaceLanguage::Ko,
+            "doctor",
+        );
+        assert!(ko.contains("사용량 감시기 사본"), "{ko}");
+    }
+
+    fn message_for_render() -> String {
+        "Hive installation inspected; the usage monitor copy is a, but this program is b".into()
     }
 
     #[test]
@@ -2856,7 +3005,7 @@ mod tests {
             usage_guard_enabled: false,
             codexbar_fallback_enabled: false,
             discord_guard_enabled: false,
-            discord_webhook_url_env: None,
+            discord_channel_id: None,
             discord_message_fields: vec![
                 "remaining-usage".to_owned(),
                 "project".to_owned(),

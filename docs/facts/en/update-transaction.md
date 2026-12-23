@@ -9,7 +9,7 @@ summary: "Verified updates use a dry run, bounded backup, durable journal, and a
 tags: [recovery, transaction, update]
 aliases: ["Safe update transaction"]
 sources:
-  - "repo:crates/hive-update/src/transaction.rs#sha256:9b6b1f0d01bd69c287783f4d4089e3a580d848a7ff9b97cd13ee3445540edca4"
+  - "repo:crates/hive-update/src/transaction.rs#sha256:d8d1fd405b2f31295465e6f0aab57c926d1cb86391654c9a093a39328beee84e"
 links: [plugin-update-merge, release-verification]
 reviewed_revision: "git:55b0498374de1a10818ab15b2b0eda5fbb4a645d"
 status: active

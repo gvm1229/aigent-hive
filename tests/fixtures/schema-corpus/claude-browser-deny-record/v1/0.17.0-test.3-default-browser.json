@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "original": "{\n  \"model\": \"opus\"\n}\n",
+  "applied_digest": "sha256:fe269d3f7b69a6b1f11a4958189e943c110d4f2412b14cd32002979022b13338",
+  "added": [
+    "mcp__Claude_Browser__*",
+    "mcp__claude-in-chrome__tabs_create_mcp"
+  ]
+}

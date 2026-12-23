@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import unittest
 
 from jsonschema import Draft202012Validator
 from tests.conformance.support.harness import ACTION_RESULT_SCHEMA, Phase1CliTestCase, REPOSITORY_ROOT, read_yaml, snapshot_tree
@@ -63,7 +64,7 @@ class UpdateInteractionConformance(Phase1CliTestCase):
 
 
 class ApprovedUpdateResumeConformance(Phase1CliTestCase):
-    def test_confirmed_setup_resumes_before_fresh_software_approval_or_package_discovery(self):
+    def test_confirmed_setup_resumes_in_the_new_program_after_the_handoff(self):
         config = self.setup_user_root / ".hive/config/user-setup.yml"
         self.assertTrue(config.resolve().is_relative_to(self.work_root))
         config.unlink()  # Discard only the synthetic baseline created by setUp.
@@ -134,18 +135,33 @@ if sys.argv[1:]==['plugin','uninstall','aigent-hive'] and state.exists():
         progress = read_yaml(progress_path)
         self.assertEqual(progress["phase"], "applying")
         document.unlink()
+        # Upgrade contract U1: the old program reads no setup state before the handoff. A
+        # pending setup neither runs nor blocks here; without approval nothing is installed.
         command = [str(self.hive_binary),"update","--user-root",str(self.setup_user_root),"--output","json"]
-        resumed = subprocess.run(command,env=environment,input="",capture_output=True,text=True,timeout=30)
+        before_update = snapshot_tree(self.setup_user_root)
+        waiting = subprocess.run(command,env=environment,input="",capture_output=True,text=True,timeout=30)
+        self.assertEqual(waiting.returncode,2,(waiting.stdout,waiting.stderr))
+        self.assertEqual(json.loads(waiting.stdout)["code"],"hive.update-needs-input")
+        self.assertEqual(snapshot_tree(self.setup_user_root),before_update)
+        self.assertEqual(read_yaml(progress_path)["phase"], "applying")
+        # The new program's completion, which runs after the handoff, resumes the setup.
+        resumed = subprocess.run([str(self.hive_binary),"__complete-user-update","--user-root",
+            str(self.setup_user_root),"--interaction","non-interactive"],
+            env=environment,input="",capture_output=True,text=True,timeout=30)
         self.assertEqual(resumed.returncode,0,(resumed.stdout,resumed.stderr))
         result=json.loads(resumed.stdout)
         Draft202012Validator(ACTION_RESULT_SCHEMA).validate(result)
         self.assertEqual(result["action"],"UpdateHiveUser")
         self.assertEqual(result["code"],"hive.user-update-complete")
         self.assertTrue(result["data"]["recovered"])
-        self.assertEqual(result["data"]["steps"], {"core":"not-run","settings":"verified","harness":"verified","monitor":"inspected"})
+        steps = dict(result["data"]["steps"])
+        self.assertEqual(steps.pop("core", "not-run"), "not-run")
+        self.assertEqual(steps, {"settings":"verified","harness":"verified","monitor":"inspected"})
         self.assertFalse(result["data"]["effective_usage_policy"]["preflight"]["zero_quota_enabled"])
         self.assertEqual(result["data"]["monitor_state"]["controller_state"],"not-configured")
-        self.assertLessEqual(len(resumed.stdout.encode("utf-8")),8192)
+        # changed_paths lists every installed Skill file, so the bound grows with the catalog
+        # (OV170-236 added orchestrator-cloud and crossed 8 KiB).
+        self.assertLessEqual(len(resumed.stdout.encode("utf-8")),12288)
         completed = read_yaml(progress_path)
         self.assertEqual(completed["phase"], "complete")
         self.assertEqual(completed["operation_id"], progress["operation_id"])
@@ -157,8 +173,8 @@ if sys.argv[1:]==['plugin','uninstall','aigent-hive'] and state.exists():
         self.assertEqual(saved_result["data"]["settings_changes"]["changed_keys"],[])
         self.assertEqual(saved_result["data"]["pending_questions"],[])
         self.assertFalse(saved_result["data"]["effective_usage_policy"]["authorizes_dispatch"])
-        # The source debug binary has no install-owner receipt. Success therefore came from
-        # pending setup recovery before package discovery, not from installation/reconciliation.
+        # The source debug binary has no install-owner receipt, so a later update without
+        # approval stays a pure needs-input result that changes nothing.
         before=snapshot_tree(self.setup_user_root)
         repeated=subprocess.run(command,env=environment,input="",capture_output=True,text=True,timeout=10)
         self.assertEqual(repeated.returncode,2,(repeated.stdout,repeated.stderr))
@@ -232,3 +248,125 @@ if sys.argv[1:]==['plugin','uninstall','aigent-hive'] and state.exists():
         self.assertIsNone(result["data"]["effective_usage_policy"])
         self.assertEqual(result["data"]["monitor_state"]["sensor_queries"],0)
         self.assertEqual(result["data"]["resume_command"],result["next_action"])
+
+
+class SkippedHostRefreshConformance(Phase1CliTestCase):
+    """Upgrade contract U2 (#253): a host the update skips is recorded and refreshed later.
+
+    The update finishes without a host whose program is gone or whose app holds its own files
+    open. It names the host, the reason and the next step, and records a pending marker. The
+    next ordinary command after the host is usable again refreshes it and clears the marker.
+    """
+
+    def prepare(self):
+        (self.setup_user_root / ".hive/config/user-setup.yml").unlink()
+        commands = self.work_root / "commands"
+        commands.mkdir()
+        fixture = REPOSITORY_ROOT / "tests/fixtures/native-orchestration/agy-stub.py"
+        wrapper = f"import runpy\nrunpy.run_path({str(fixture)!r},run_name='__main__')\n"
+        if os.name == "nt":
+            (commands / "agy.py").write_text(wrapper, encoding="utf-8")
+            python = subprocess.list2cmdline([os.sys.executable])
+            (commands / "agy.cmd").write_text(f'@{python} "%~dp0\\agy.py" %*\r\n', encoding="utf-8")
+        else:
+            program = commands / "agy"
+            program.write_text(f"#!{os.sys.executable}\n" + wrapper, encoding="utf-8")
+            program.chmod(0o700)
+        self.with_host = {**os.environ, "PATH": str(commands),
+                          "HIVE_TEST_HOST_LOG": str(self.work_root / "host-actions")}
+        answers = self.work_root / "answers.json"
+        answers.write_text(json.dumps({"schema_version": 2, "interface_language": "en",
+            "wiki": {"enabled": False, "language": "en", "backend": "markdown"},
+            "profile": {"contexts": ["non-developer"]}, "persona": {"id": "balanced"},
+            "selected_hosts": ["antigravity"], "skills": {"mode": "all"}, "update_check": {"enabled": False},
+            "judge_invocation": "explicit", "preference_decisions": {},
+            "usage_guard": {"enforcement_enabled": False, "warnings_enabled": False, "stop_remaining_percent": 20,
+                "preflight": {"threshold_enabled": False, "reset_enabled": False, "zero_quota_enabled": False,
+                              "observation_failure": "warn"},
+                "midway": {"enabled": False, "threshold_enabled": False, "reset_enabled": False,
+                           "zero_quota_enabled": False, "observation_failure": "warn"}}}), encoding="utf-8")
+        installed = self.hive("setup", "--scope", "user", "--answers", str(answers), "--apply",
+                              env=self.with_host)
+        self.assertEqual(installed.returncode, 0, (installed.stdout, installed.stderr))
+        self.marker = self.setup_user_root / ".hive/install/pending-host-refresh.json"
+        self.stage = self.setup_user_root / ".gemini/config/plugins/aigent-hive"
+        self.source = self.setup_user_root / ".hive/marketplaces/antigravity/plugins/aigent-hive"
+
+    def hive(self, *arguments, env):
+        return subprocess.run([str(self.hive_binary), *arguments, "--user-root", str(self.setup_user_root),
+                               "--output", "json"], env=env, input="", capture_output=True, text=True,
+                              encoding="utf-8", timeout=120)
+
+    def complete_update(self, env):
+        return subprocess.run([str(self.hive_binary), "__complete-user-update", "--user-root",
+                               str(self.setup_user_root), "--interaction", "non-interactive"],
+                              env=env, input="", capture_output=True, text=True, encoding="utf-8", timeout=120)
+
+    def assert_skipped(self, completed, reason_part, hint_part):
+        self.assertEqual(completed.returncode, 0, (completed.stdout, completed.stderr))
+        result = json.loads(completed.stdout)
+        self.assertIn("antigravity", json.dumps(result["data"]))
+        self.assertIn(reason_part, json.dumps(result))
+        self.assertIn(hint_part, json.dumps(result))
+        self.assertTrue(self.marker.is_file(), "a pending marker records the skipped host")
+        entry = json.loads(self.marker.read_text(encoding="utf-8"))["hosts"]["antigravity"]
+        self.assertIn(reason_part, entry["reason"])
+        self.assertIn(hint_part, entry["next"])
+
+    def assert_refreshed_by_the_next_command(self):
+        later = self.hive("knowledge", "subjects", "list", env=self.with_host)
+        self.assertFalse(self.marker.exists(), (later.stdout, later.stderr))
+        self.assertIn("antigravity refreshed", later.stderr)
+        tree = lambda root: {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+        self.assertEqual(tree(self.stage), tree(self.source), "the host stage is current")
+
+    def test_a_removed_host_is_recorded_and_the_next_command_refreshes_it(self):
+        self.prepare()
+        without_host = {**self.with_host, "PATH": str(self.work_root / "no-commands")}
+        self.assert_skipped(self.complete_update(without_host), "executable is unavailable", "reinstall antigravity")
+        self.assert_refreshed_by_the_next_command()
+
+    def test_a_locked_host_is_recorded_and_the_next_command_after_unlock_refreshes_it(self):
+        if os.name != "nt":
+            self.skipTest("mandatory file locks exist only on Windows")
+        import ctypes
+        from ctypes import wintypes
+        self.prepare()
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateFileW.restype = wintypes.HANDLE
+        kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                                         wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+        held = self.stage / "plugin.json"
+        handle = kernel32.CreateFileW(str(held), 0x80000000, 0, None, 3, 0, None)
+        self.assertNotEqual(handle, wintypes.HANDLE(-1).value)
+        try:
+            self.assert_skipped(self.complete_update(self.with_host), "host-folder-locked",
+                                "then run `hive update` once more")
+            # Still locked: the next command leaves it pending.
+            self.hive("knowledge", "subjects", "list", env=self.with_host)
+            self.assertTrue(self.marker.is_file())
+        finally:
+            kernel32.CloseHandle(handle)
+        self.assert_refreshed_by_the_next_command()
+
+    # #407 결함 9 재현: 등록 프로젝트 하나가 남아(`<version>.pending`, done 없음) 있고 더 오래된
+    # 호스트 기록이 있으면 `first_run::migrate_before`가 `retry_pending_hosts`를 건너뛰어
+    # 다시 쓸 수 있게 된 보류 호스트가 갱신되지 않는다.
+    def test_407_defect_9_a_project_left_behind_does_not_block_the_skipped_host_refresh(self):
+        self.prepare()
+        without_host = {**self.with_host, "PATH": str(self.work_root / "no-commands")}
+        self.assert_skipped(self.complete_update(without_host), "executable is unavailable", "reinstall antigravity")
+        version = next(line.split('"')[1] for line in (REPOSITORY_ROOT / "Cargo.toml").read_text(encoding="utf-8").splitlines()
+                       if line.startswith("version = "))
+        # A host record an older Hive left (the skipped host keeps its older record in a real update).
+        (self.setup_user_root / ".hive/install/codex.json").write_text(
+            json.dumps({"schema_version": 1, "product_version": "0.16.1"}), encoding="utf-8")
+        migrations = self.setup_user_root / ".hive/migrations"
+        migrations.mkdir(parents=True, exist_ok=True)
+        (migrations / f"{version}.done").unlink(missing_ok=True)
+        merging = self.work_root / "merging-project"
+        merging.mkdir()
+        (migrations / f"{version}.pending").write_text(json.dumps({
+            "schema_version": 1, "to_version": version, "from_version": "0.16.1", "status": "finished",
+            "pending_projects": [str(merging)], "waiting_for_merge": []}), encoding="utf-8")
+        self.assert_refreshed_by_the_next_command()

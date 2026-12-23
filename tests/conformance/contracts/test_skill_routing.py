@@ -212,24 +212,91 @@ class Phase3RoutingContract(Phase1CliTestCase):
         self.assertIsNone(decision["selected_skill"])
         self.assertEqual(decision["load_skill_bodies"], [])
 
-    def test_complex_work_routes_to_verified_workflow_with_reason_codes(self) -> None:
-        process, result = self.invoke_route("complex-verified-workflow.json")
+    def test_complex_work_routes_to_autonomous_workflow_with_reason_codes(self) -> None:
+        process, result = self.invoke_route("complex-autonomous-workflow.json")
         self.assertEqual(process.returncode, 0, process.stderr)
         decision = self.decision(result)
         self.assertEqual(decision["route"], "hive-skill")
-        self.assertEqual(decision["selected_skill"], "verified-workflow")
-        self.assertEqual(decision["workflow_route"], "verified-workflow")
+        self.assertEqual(decision["selected_skill"], "autonomous-workflow")
+        self.assertEqual(decision["workflow_route"], "autonomous-workflow")
         self.assertEqual(
             decision["workflow_reason_codes"],
             ["dependency-graph", "independent-verifier"],
         )
 
-    def test_complex_work_blocks_when_verified_workflow_is_inactive(self) -> None:
-        process, result = self.invoke_route("complex-verified-workflow-inactive.json")
+    def test_complex_work_blocks_when_autonomous_workflow_is_inactive(self) -> None:
+        process, result = self.invoke_route("complex-autonomous-workflow-inactive.json")
         self.assertEqual(process.returncode, 3, process.stderr)
         decision = self.decision(result)
         self.assertEqual(decision["route"], "blocked")
         self.assertEqual(decision["workflow_route"], "required-but-unsupported")
+
+    def test_explicit_orchestrator_routes_to_run_work_and_loads_only_its_body(self) -> None:
+        process, result = self.invoke_route("explicit-orchestrator.json")
+        self.assertEqual(process.returncode, 0, process.stderr)
+        decision = self.decision(result)
+        self.assertEqual(decision["route"], "hive-skill")
+        self.assertEqual(decision["logical_action"], "RunWork")
+        self.assertEqual(decision["selected_skill"], "orchestrator")
+        self.assertEqual(decision["provided_by"], "hive")
+        self.assertEqual(decision["load_skill_bodies"], ["orchestrator"])
+
+    def test_explicit_orchestrator_is_blocked_when_not_installed(self) -> None:
+        process, result = self.invoke_route("explicit-orchestrator-inactive.json")
+        self.assertEqual(process.returncode, 3, process.stderr)
+        decision = self.decision(result)
+        self.assertEqual(decision["route"], "blocked")
+        self.assertIsNone(decision["selected_skill"])
+        self.assertEqual(decision["load_skill_bodies"], [])
+
+    def test_explicit_overclock_request_routes_to_the_overclock_skill(self) -> None:
+        # OV170-197: "overclock 켜 줘" names the Skill, so its body loads.
+        process, result = self.invoke_route("explicit-overclock.json")
+        self.assertEqual(process.returncode, 0, process.stderr)
+        decision = self.decision(result)
+        self.assertEqual(decision["route"], "hive-skill")
+        self.assertEqual(decision["logical_action"], "RunWork")
+        self.assertEqual(decision["selected_skill"], "overclock")
+        self.assertEqual(decision["provided_by"], "hive")
+        self.assertEqual(decision["load_skill_bodies"], ["overclock"])
+
+    def test_urgent_work_never_routes_to_overclock(self) -> None:
+        # OV170-197: "빨리 끝내 줘" is urgency, not an overclock request, even with overclock installed.
+        process, result = self.invoke_route("urgent-work-not-overclock.json")
+        self.assertEqual(process.returncode, 0, process.stderr)
+        decision = self.decision(result)
+        self.assertEqual(decision["route"], "host-native")
+        self.assertNotEqual(decision["selected_skill"], "overclock")
+        self.assertNotIn("overclock", decision["load_skill_bodies"])
+
+    def test_explicit_wrap_up_request_routes_to_the_wrap_up_skill(self) -> None:
+        # OV170-253: a request naming wrap-up loads only its body.
+        process, result = self.invoke_route("explicit-wrap-up.json")
+        self.assertEqual(process.returncode, 0, process.stderr)
+        decision = self.decision(result)
+        self.assertEqual(decision["route"], "hive-skill")
+        self.assertEqual(decision["logical_action"], "RunWork")
+        self.assertEqual(decision["selected_skill"], "wrap-up")
+        self.assertEqual(decision["load_skill_bodies"], ["wrap-up"])
+
+    def test_explicit_orchestrator_cloud_request_routes_to_its_skill(self) -> None:
+        # OV170-236: only a request naming orchestrator-cloud loads its body.
+        process, result = self.invoke_route("explicit-orchestrator-cloud.json")
+        self.assertEqual(process.returncode, 0, process.stderr)
+        decision = self.decision(result)
+        self.assertEqual(decision["route"], "hive-skill")
+        self.assertEqual(decision["logical_action"], "RunWork")
+        self.assertEqual(decision["selected_skill"], "orchestrator-cloud")
+        self.assertEqual(decision["load_skill_bodies"], ["orchestrator-cloud"])
+
+    def test_parallel_work_never_routes_to_orchestrator_cloud(self) -> None:
+        # OV170-236: plain run-work is not a cloud request, even with orchestrator-cloud installed.
+        process, result = self.invoke_route("parallel-work-not-orchestrator-cloud.json")
+        self.assertEqual(process.returncode, 0, process.stderr)
+        decision = self.decision(result)
+        self.assertEqual(decision["route"], "host-native")
+        self.assertNotEqual(decision["selected_skill"], "orchestrator-cloud")
+        self.assertNotIn("orchestrator-cloud", decision["load_skill_bodies"])
 
     def test_inactive_automatic_hive_candidate_is_blocked(self) -> None:
         process, result = self.invoke_route("inactive-hive-candidate.json")

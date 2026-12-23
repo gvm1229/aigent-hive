@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "note": "Antigravity aigent-hive plugin registrations that earlier Hive releases wrote. An update accepts these as Hive-owned prior state and re-registers the current shape. Add a shape only when a published release wrote it.",
+  "shapes": [
+    {
+      "source": "antigravity",
+      "components": ["skills"],
+      "written_by": "every published release from 0.9.0 through 0.17.0-test.18 (plugin stage without hooks; checked in each release tag)"
+    }
+  ]
+}

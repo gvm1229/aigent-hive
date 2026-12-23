@@ -48,7 +48,7 @@ def run_mode(work, mode):
     write_operational_user_setup(user)
     if mode == "baseline":
         for fact_id, text in facts.items():
-            hive("knowledge", "remember", "--user-root", str(user), "--user-statement", text,
+            hive("knowledge", "remember", "--user-root", str(user), "--scope", "global", "--user-statement", text,
                  "--claim-key", f"ovx-{fact_id}", "--kind", "preference")
     else:
         ordered = list(facts.items())
@@ -56,7 +56,7 @@ def run_mode(work, mode):
             batch = work / f"{mode}-{start}.json"
             batch.write_text(json.dumps({"schema_version": 1, "facts": [
                 {"normalized_fact": text, "claim_key": f"ovx-{fact_id}", "kind": "preference",
-                 "subject": host["subjects"][fact_id]} for fact_id, text in ordered[start:start + 8]]},
+                 "subject": host["subjects"][fact_id], "scope": "global"} for fact_id, text in ordered[start:start + 8]]},
                 ensure_ascii=False), encoding="utf-8")
             hive("knowledge", "remember", "--user-root", str(user), "--batch", str(batch))
     rows = []

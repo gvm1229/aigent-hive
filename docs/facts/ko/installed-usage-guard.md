@@ -5,12 +5,15 @@ topic_slug: installed-usage-guard
 language: ko
 counterpart: ../en/installed-usage-guard.md
 title: "설치 guard 대상 경계"
-summary: "설정 대상 경계·앱 유지·잠금 없는 재개와 감시 상태 구분"
+summary: "설정 대상 경계·감시 상태 구분, 감시는 알림만 전송"
 tags: [guard, source, usage]
 aliases: ["Installed usage policy"]
 sources:
-  - "repo:crates/hive-cli/src/usage_control.rs#sha256:50bbe234dff657b08dca42bc8cb17330a75d6aee436b5debd318fb039fd787c4"
-  - "repo:docs/guides/installed-usage-guard.md#sha256:b8bc06b557cc8582ecf988de4fce0c9c2aefd508d33adabcdb59668d078d988e"
+  - "repo:crates/hive-cli/src/usage_control.rs#fn:effective_thresholds#sha256:f8aadcf254bb757920d81ad5a92ba3a398aaaaea630ed0f17cbb121c38be1e41"
+  - "repo:crates/hive-cli/src/usage_control.rs#fn:inactive_target_result#sha256:d662c10fc2e4d492842086de63609bd7c2da5b3cbabae6b1e86d2c0b5ef3600a"
+  - "repo:crates/hive-cli/src/usage_control.rs#fn:open_global_runtime#sha256:375b01e1c5b4dbc24e19d935a4a79679418e0dccdd276a55565fa49080b7c975"
+  - "repo:crates/hive-cli/src/usage_control.rs#fn:read_effective_config#sha256:152be6327c067ec509912e54f214171c705d144fd014724a2da65fa711eb43b3"
+  - "repo:docs/guides/installed-usage-guard.md#sha256:158932f7be1304fe232d22bf035a8d59ebac3f5713ba3a99b7e76f42072e49f0"
 links: [automatic-dispatch-guard, source-development, usage-guard-thresholds]
 reviewed_revision: "git:2c804e7809832adcdd9cba8ec1cfd8f4e0bffb6e"
 status: active
@@ -22,4 +25,4 @@ status: active
 - 미설정 폴더의 대상별 제어·상태 없음, 설정 없이 쓰는 스킬 유지
 - 세션 제어는 정확한 설정 대상에 결합. 손상된 별도 그래프 CURRENT는 권한 근거 제외
 - 소스 시작 전 한 번 검사, 별도 감시기·도구마다 반복 검사 금지
-- 선택형 Windows 감시는 앱 유지·잠금 없는 직접 재개. 활성 설정과 실제 감시 생존 구분, 프로젝트 밖 전역 감시 해제 허용
+- 0.17.0부터 선택형 감시는 알림만 전송, 세션 중단 없음. 활성 설정과 실제 감시 생존 구분, 프로젝트 밖 전역 감시 해제 허용

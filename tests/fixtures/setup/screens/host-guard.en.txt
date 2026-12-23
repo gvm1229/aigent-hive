@@ -1,18 +1,18 @@
 
-[5/9] Claude Code · 5-hour limit
+[5/9] Codex · 5-hour threshold
 
-  Does your Claude Code subscription have a 5-hour usage limit?
-  Asked once for each selected app. No means only the weekly limit is guarded.
-  yes/no
+  Enter the Codex 5-hour remaining-quota threshold from 0 to 99.
+  Asked once for each selected app. At or below this remaining percentage you
+  get a notice and, with the automatic work limit on, Hive starts no new
+  automatic work. A subscription without a 5-hour limit never uses it.
+  Enter to keep/select: 20
 
 >
-[6/9] Claude Code · Guarded limits
+[6/9] Codex · Weekly threshold
 
-  Choose the limits to guard for Claude Code.
-  An unguarded limit never blocks work, even when it is exhausted or unmeasured.
-    1. 5-hour limit only
-    2. Weekly limit only
-    3. Both, each with its own threshold (current)
-  Enter to keep/select: Both, each with its own threshold
+  Enter the Codex weekly remaining-quota threshold from 0 to 99.
+  At or below this remaining percentage you get a notice and, with the automatic
+  work limit on, Hive starts no new automatic work.
+  Enter to keep/select: 20
 
 >

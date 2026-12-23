@@ -66,8 +66,11 @@ class LegacyUpdateImageTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 target.matching_target('0.15.0', package)
         import yaml
-        workflow = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())
-        steps = [step for job in workflow['jobs'].values() for step in job.get('steps', [])
+        # The Linux run stays in everyday CI; the two macOS runs moved to their own workflow.
+        workflows = [yaml.safe_load((ROOT / '.github/workflows' / name).read_text(encoding='utf-8'))
+                     for name in ('ci.yml', 'macos-hosted-checks.yml')]
+        steps = [step for workflow in workflows for job in workflow['jobs'].values()
+                 for step in job.get('steps', [])
                  if 'posix-legacy-ci.py' in step.get('run', '')]
         self.assertEqual(len(steps), 3)
         self.assertTrue(all("steps.legacy-target.outputs.ready == 'true'" in step['if'] for step in steps))

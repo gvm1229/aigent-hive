@@ -38,6 +38,7 @@ current catalog.
 | [Skill consent](architecture/skill-consent.md) | Optional Skill approval |
 | [Hook consent](architecture/hook-consent.md) | Fallback hook approval |
 | [Judge trust](architecture/judge-trust-boundary.md) | Clean-context Ed25519 quorum |
+| [업그레이드 계약](architecture/upgrade-contract.md) | 어떤 옛 버전에서도 갱신 한 번(U1–U9) |
 | [Release·update trust](architecture/release-update-trust-boundary.md) | Attestation·local integrity·migration·recovery |
 
 ## Decisions
@@ -67,6 +68,7 @@ current catalog.
 | [ADR-0019](decisions/ADR-0019-hive-native-iterative-execution.md) | Hive-native 반복 실행 소유권 |
 | [ADR-0020](decisions/ADR-0020-0.10.0-product-scope.md) | `0.10.0` 최종 제품 범위 |
 | [ADR-0023](decisions/ADR-0023-foundation-refactor.md) | 기존 기능 유지·핵심 흐름 우선 리팩터링 |
+| [호스트 메모리 끄기](decisions/host-memory-off.md) | 호스트 자체 메모리 끄기 권장과 이유(OV170-076 S19) |
 
 ## Guides
 
@@ -75,6 +77,7 @@ current catalog.
 | [Guide 안내](guides/README.md) | Guide MOC |
 | [Development](guides/development.md) | Dependency·build·test |
 | [Test lanes](guides/test-lanes.md) | Python 대장·실행 lane·fixture 경계 |
+| [CI 구성과 속도](guides/ci-pipeline.md) | 변경 분류·병합 관문·캐시·실행기 미할당 재실행 |
 | [선택형 의미 검색](guides/vector-search.md) | 질문별 검색 선택과 승인형 설치·복구 |
 | [Branching](guides/branching-rules.md) | `develop`·`main` integration |
 | [Commit](guides/commit-rules.md) | Task별 independent commit |
@@ -96,7 +99,7 @@ current catalog.
 | [`0.15.3`](releases/0.15.3.md) | 에이전트 주도 프로젝트 설정·여러 사실 기록·주제별 기억 회수 |
 | [`0.15.2`](releases/0.15.2.md) | 여러 앱 동시 설치·Claude·Antigravity 설치 복구 |
 | [`0.15.1`](releases/0.15.1.md) | 쉬운 명령 결과·로컬 프로젝트 감지·Hive 지식 기록 규칙 |
-| [`0.15.0`](releases/0.15.0.md) | 신 입구 9개·역할 설정·비활성 작업 미리보기 |
+| [`0.15.0`](releases/0.15.0.md) | 하위 기능 입구 9개·역할 설정·비활성 작업 미리보기 |
 | [`0.14.2`](releases/0.14.2.md) | 큰 감시 실행 파일 정리 복구 |
 | [`0.14.1`](releases/0.14.1.md) | 임계값 기록·지식 연결 수정, 감시 실행 파일 정리, 저장 공간 보고 |
 | [`0.14.0`](releases/0.14.0.md) | 모델 없는 터미널 설정·재개·자료 보존 제거 |
@@ -186,13 +189,13 @@ Fact별 catalog는 migration 완료 뒤 이 section과 [Fact 안내](facts/READM
 | --- | --- |
 | [Plan 안내](plans/README.md) | Plan structure |
 | [계획 상태 검사](guides/plan-state.md) | 단일 파서·생성 구간·출시 근거 연결 |
-| [Active plan](plans/PLAN.md) | Sole active plan entrypoint |
+| [Active plan](state/PLAN.md) | Sole active plan entrypoint |
 | [기반 구조 리팩터링](archive/plans/refactor-foundations.md) | 공통 기준·실행 순서·검증·되돌리기 |
 | [작업 후 개선 후보 검토](archive/plans/hook-review-candidates-0.11.0.md) | 승인 제안의 후보·사람 검토·자동 수정 방지 |
 | [지식·호스트 리팩터링](archive/plans/refactor-context-hosts.md) | 지식 이어 가기·Codex 우선 수용 |
 | [안전·설치 리팩터링](archive/plans/refactor-policy-transactions.md) | 코드 검사·파일 변경 책임 분리 |
 | [계획·상태 리팩터링](archive/plans/refactor-plan-state.md) | Markdown 정본 기반 집계 생성 |
-| [Backlog](plans/backlog/README.md) | 버전 비종속 후보 |
+| [Backlog](state/BACKLOG.md) | 버전 비종속 후보 |
 | [References](plans/references.md) | Non-normative references |
 | [`0.9.5` 출시 마감](archive/plans/releases/0.9.5/release-0.9.5-stable-publication.md) | Windows 공개 안정판 수용 완료 기록 |
 | [문서 구조 정리](archive/plans/releases/0.10.0/documentation-structure-0.10.0.md) | Archive·Backlog·현재 정본 축소 완료 기록 |
@@ -380,7 +383,7 @@ Fact별 catalog는 migration 완료 뒤 이 section과 [Fact 안내](facts/READM
 - [Aigent Hive v0.14.0 업데이트 내역:](releases/0.14.0.subscriber.ko.md)
 - [0.14.0 정식 배포 근거](research/stable-release-0.14.0.md)
 
-- [0.14.2 큰 파일 정리 결정](decisions/monitor-cleanup-0.14.2.md)·[활성 항목](plans/active/overhaul-0.14.2.md)
+- [0.14.2 큰 파일 정리 결정](decisions/monitor-cleanup-0.14.2.md)·[활성 항목](archive/plans/overhaul-0.14.2.md)
 - [OV142-001 버전 전환 근거](research/overhaul/OV142-001.md)
 - [OV142-002 큰 파일 삭제 근거](research/overhaul/OV142-002.md)
 - [OV142-003 정리 회귀와 이전판 자료 근거](research/overhaul/OV142-003.md)
@@ -393,12 +396,13 @@ Fact별 catalog는 migration 완료 뒤 이 section과 [Fact 안내](facts/READM
 
 - [OV142-007 공개 시험 근거](research/overhaul/OV142-007.md)
 - [에이전트 작업 규칙 저장](plans/agent-orchestration-rules.md)
+- [CI 시간 단축과 취소 낭비 감소](archive/plans/ci-speed-up.md)
 
 - [OV142-008 정식 게시와 PC 갱신 근거](research/overhaul/OV142-008.md)
 
 ## 재정비 단계 3 개발 근거
 
-- [기능 소속·역할 기본값 이전](architecture/god-ownership.md)
+- [기능 소속·역할 기본값 이전](architecture/subfunction-ownership.md)
 - [OV150-002](research/overhaul/OV150-002.md) · [OV150-003](research/overhaul/OV150-003.md) · [OV150-004](research/overhaul/OV150-004.md) · [OV150-005](research/overhaul/OV150-005.md) · [OV150-006](research/overhaul/OV150-006.md) · [OV150-007](research/overhaul/OV150-007.md) · [OV150-008](research/overhaul/OV150-008.md) · [OV150-009](research/overhaul/OV150-009.md)
 - [OV150-010](research/overhaul/OV150-010.md)
 - [0.15.0 개발 초안](releases/0.15.0.md)

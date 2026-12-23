@@ -14,6 +14,9 @@ CURRENT_REQUIRED = {
         "Do not select, invoke, install, or configure OMX/OMC for a new workflow",
         "creates a new Hive-native run identity",
         "dispatch-uncertain",
+        # Maintainer rule 2026-12-08: features live in their sub-function, cleanup in Hades.
+        "New user-facing features go in the fitting sub-function (`harness/subfunctions.toml`)",
+        "cleanup and deletion in Hades",
     ),
     "harness/directives/00-project-harness.md": (
         "verified host-native capabilities",
@@ -30,7 +33,7 @@ CURRENT_REQUIRED = {
         "including a 0.8.x OMX/OMC owner",
         "host_capability_unsupported",
     ),
-    "harness/skills/judge/references/evidence.md": (
+    "harness/skills/advisor/references/evidence.md": (
         "New judging uses the host-native owner",
         "preserved existing external compatibility owner",
         "legacy 0.8.x owner",
@@ -116,10 +119,9 @@ class V09HostNativeContractTests(unittest.TestCase):
 
     def test_run_data_skills_preserve_pinned_owner(self) -> None:
         for relative in (
-            "harness/skills/run/SKILL.md",
-            "harness/skills/run/references/checkpoint.md",
-            "harness/skills/run/references/resume.md",
-            "harness/skills/run/references/handoff.md",
+            "harness/skills/athena/references/checkpoint.md",
+            "harness/skills/athena/references/resume.md",
+            "harness/skills/athena/references/handoff.md",
             "harness/skills/project-refresh/SKILL.md",
         ):
             text = (REPOSITORY_ROOT / relative).read_text(encoding="utf-8")

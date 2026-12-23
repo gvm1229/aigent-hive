@@ -1,18 +1,18 @@
 # 02. Architecture Directive
 
-Runtime, orchestration, artifacts, Skills and data. Filesystem/credentials: `05-security-safety.md`.
+Product behavior: [rules](references/product-rules.md).
 
 ## Artifact boundary
 
-Keep source (code/tests/directives/docs), release bundles (reproducible binaries/versioned
-projections), and installed harnesses (generated files in independent consumer projects) separate.
-No consumer state in source, source directives in releases, or user data in releases/plugin caches.
-`harness/` alone owns consumer templates/Skills; host files are thin projections.
+Keep source, releases and consumer harnesses separate (`AGENTS.md` boundaries): no consumer
+state in source, source directives in releases, or user data in releases/plugin caches; host
+files are thin projections of `harness/`.
+Project setup stays manual forever: no automatic path may create, restore, prompt for, or suggest
+`.hive/` where it is absent. Automatic project refresh applies only where `.hive/` already exists.
 
 ## Runtime and orchestration
 
-- Use subscription-authenticated hosts and official provider CLI extensions only. No provider APIs,
-  credential requests or model/subagent process launch.
+- Official host extensions only. No provider APIs, credential requests or model/subagent process launch.
 - No provider CLI key injection/screenshots, including tmux/psmux send-keys/capture-pane or cmux.
   Claude stays interactive; no headless Claude.
 - The active vector plan permits a separately consented, non-generative local embedding indexer,
@@ -38,10 +38,9 @@ No consumer state in source, source directives in releases, or user data in rele
 ## External-owner compatibility
 
 - Do not select, invoke, install, or configure OMX/OMC for a new workflow.
-- Preserve legacy `.omx/.omc` bytes and pinned owner metadata as foreign read-only provenance.
+- Keep legacy `.omx/.omc` bytes and owner pins read-only.
 - Migrate legacy work only through an explicit validated action that creates a new Hive-native run
-  identity and leaves the old owner and bytes unchanged.
-- Never switch an existing run owner or silently substitute another runtime.
+  identity and leaves the old owner and bytes unchanged; never silently switch owner or runtime.
 
 ## CLI display
 
@@ -51,23 +50,27 @@ No consumer state in source, source directives in releases, or user data in rele
 
 ## Skill boundary
 
+- A Skill exists only for something the user calls; agent-only procedures are its references.
 - Use narrow descriptions and host-native discovery; do not add a duplicate prompt-classifier hook.
 - Keep execution Skills declarative: validate state and prepare envelopes for official host
-  extensions only. No provider calls, process launch, CLI key injection, or screen capture.
-- Product Skills: `harness/skills/<name>/`. Source exceptions: `.agents/skills/update-summary/`
-  and `.agents/skills/draft-devlog/`; neither ships. No general source Skill inventory.
+  extensions only.
+- Product Skills: `harness/skills/<name>/`. Source exceptions: `.agents/skills/update-summary/`,
+  `.agents/skills/draft-devlog/`, `.agents/skills/autonomous-workflow/` and
+  `.agents/skills/orchestrator/`; neither ships. No general source Skill inventory.
 - Reuse a consumer workflow in source only after scope, consent, safety, and conformance review.
   Never copy installed project state or weaken source-root, usage, or mutation boundaries.
 - Apply a Skill rename through the complete current inventory and transitive rename ledger in one
   reviewed migration. Historical release bases remain immutable.
-- Load only relevant approved Skills; none unrelated for simple questions.
+- Load only relevant approved Skills; none for simple questions.
+- New user-facing features go in the fitting sub-function (`harness/subfunctions.toml`);
+  cleanup and deletion in Hades.
 
 ## Canonical data
 
-- Markdown owns knowledge, roles, plans, run status, and evidence.
-- Tracked typed YAML/TOML owns setup, approval, and suppression authority.
-- SQLite is disposable, rebuilt without models/network; facts cannot live there alone.
-  Canonical FTS follows this rule. Optional derived vectors may use the approved local embedding
-  indexer; its absence must not affect FTS or canonical knowledge.
+- Markdown owns knowledge, roles, plans, run status, and evidence; tracked YAML/TOML owns setup,
+  approval, and suppression authority.
+- SQLite and canonical FTS are disposable, rebuilt without models/network (facts cannot live there
+  alone). Optional derived vectors use the approved local embedding indexer; its absence never
+  affects FTS or canonical knowledge.
 - Exact bilingual source fact pairs: `docs/facts/en/` and `docs/facts/ko/`.
 - Never use OMX Wiki or consumer `.hive/knowledge/` as source knowledge.

@@ -1,35 +1,36 @@
 schema_version: 1
 retired_names:
-  adversarial-judge: judge
-  ai-slop-cleaner: code-polish
+  adversarial-judge: advisor
   answer: quick-answer
   auto-setup-harness: project-setup
   auto-setup-project: project-setup
   best-practice-research: research-best-practices
-  clean-ai-slop: code-polish
+  clean-ai-slop: ai-slop-cleaner
+  code-polish: ai-slop-cleaner
   configure: user-setup
-  engineer-run: verified-workflow
-  handoff-role: run
-  hive-judge-package: judge
+  engineer-run: autonomous-workflow
+  handoff-role: athena
+  hive-judge-package: advisor
   hive-knowledge-capture: knowledge-capture
   hive-knowledge-maintenance: knowledge-manage
   hive-knowledge-promote: knowledge-manage
   hive-knowledge-query: knowledge-recall
   hive-knowledge-scan: knowledge-capture
-  hive-loop-engineering: verified-workflow
+  hive-loop-engineering: autonomous-workflow
   hive-migrate: project-transition
   hive-project-upgrade: project-refresh
   hive-prompt-refine: prompt-refine
-  hive-role-handoff: run
-  hive-run-checkpoint: run
-  hive-run-resume: run
+  hive-role-handoff: athena
+  hive-run-checkpoint: athena
+  hive-run-resume: athena
   hive-simple-question: quick-answer
   hive-update: product-update
   hive-usage-guard: usage-guard
   hive-wiki: knowledge-manage
   import-repository-knowledge: knowledge-capture
-  iterative-execution: verified-workflow
-  judge-evidence: judge
+  iterative-execution: autonomous-workflow
+  judge: advisor
+  judge-evidence: advisor
   knowledge-import: knowledge-capture
   knowledge-maintain: knowledge-manage
   knowledge-promote: knowledge-manage
@@ -39,35 +40,45 @@ retired_names:
   manage-usage: usage-guard
   manage-wiki: knowledge-manage
   migrate-project: project-transition
-  package-review: judge
-  ralph-loop: verified-workflow
+  multi-goal: orchestrator
+  package-review: advisor
+  ralph-loop: autonomous-workflow
   record-knowledge: knowledge-capture
   refine-prompt: prompt-refine
   research-practices: research-best-practices
-  resume-work: run
-  run-checkpoint: run
-  run-handoff: run
-  run-resume: run
-  save-progress: run
+  resume-work: athena
+  run: athena
+  run-checkpoint: athena
+  run-handoff: athena
+  run-resume: athena
+  save-progress: athena
   search-knowledge: knowledge-recall
   setup-harness: project-setup
   setup-hive: user-setup
   setup-project: project-setup
   share-knowledge: knowledge-manage
+  team-execution: orchestrator
   update-hive: product-update
   upgrade-project: project-refresh
-  verify-package: judge
+  verified-workflow: autonomous-workflow
+  verify-package: advisor
 lifecycle:
-  - { retired_name: ralph-loop, introduced_in: 0.9.0, renamed_in: 0.10.0, deprecated_in: 0.10.0, removed_in: 0.10.0, replacement: verified-workflow, transition_kind: rename }
-  - { retired_name: iterative-execution, introduced_in: 0.9.3, renamed_in: 0.10.0, deprecated_in: 0.10.0, removed_in: 0.10.0, replacement: verified-workflow, transition_kind: merge }
-  - { retired_name: package-review, introduced_in: 0.9.0, renamed_in: 0.10.0, deprecated_in: 0.10.0, removed_in: 0.10.0, replacement: judge, transition_kind: rename }
+  - { retired_name: ralph-loop, introduced_in: 0.9.0, renamed_in: 0.10.0, deprecated_in: 0.10.0, removed_in: 0.10.0, replacement: autonomous-workflow, transition_kind: rename }
+  - { retired_name: iterative-execution, introduced_in: 0.9.3, renamed_in: 0.10.0, deprecated_in: 0.10.0, removed_in: 0.10.0, replacement: autonomous-workflow, transition_kind: merge }
+  - { retired_name: package-review, introduced_in: 0.9.0, renamed_in: 0.10.0, deprecated_in: 0.10.0, removed_in: 0.10.0, replacement: advisor, transition_kind: rename }
   - { retired_name: knowledge-import, introduced_in: 0.9.0, renamed_in: 0.10.0, deprecated_in: 0.10.0, removed_in: 0.10.0, replacement: knowledge-capture, transition_kind: rename }
   - { retired_name: knowledge-maintain, introduced_in: 0.9.0, renamed_in: 0.16.0, deprecated_in: 0.16.0, removed_in: 0.16.0, replacement: knowledge-manage, transition_kind: merge }
   - { retired_name: knowledge-promote, introduced_in: 0.9.0, renamed_in: 0.16.0, deprecated_in: 0.16.0, removed_in: 0.16.0, replacement: knowledge-manage, transition_kind: merge }
   - { retired_name: knowledge-transfer, introduced_in: 0.10.0, renamed_in: 0.16.0, deprecated_in: 0.16.0, removed_in: 0.16.0, replacement: knowledge-manage, transition_kind: merge }
   - { retired_name: knowledge-scan, introduced_in: 0.10.0, renamed_in: 0.16.0, deprecated_in: 0.16.0, removed_in: 0.16.0, replacement: knowledge-capture, transition_kind: merge }
-  - { retired_name: run-checkpoint, introduced_in: 0.9.0, renamed_in: 0.16.0, deprecated_in: 0.16.0, removed_in: 0.16.0, replacement: run, transition_kind: merge }
-  - { retired_name: run-handoff, introduced_in: 0.9.0, renamed_in: 0.16.0, deprecated_in: 0.16.0, removed_in: 0.16.0, replacement: run, transition_kind: merge }
-  - { retired_name: run-resume, introduced_in: 0.9.0, renamed_in: 0.16.0, deprecated_in: 0.16.0, removed_in: 0.16.0, replacement: run, transition_kind: merge }
-  - { retired_name: adversarial-judge, introduced_in: 0.10.0, renamed_in: 0.16.0, deprecated_in: 0.16.0, removed_in: 0.16.0, replacement: judge, transition_kind: merge }
-  - { retired_name: judge-evidence, introduced_in: 0.10.0, renamed_in: 0.16.0, deprecated_in: 0.16.0, removed_in: 0.16.0, replacement: judge, transition_kind: merge }
+  - { retired_name: run-checkpoint, introduced_in: 0.9.0, renamed_in: 0.16.0, deprecated_in: 0.16.0, removed_in: 0.16.0, replacement: athena, transition_kind: merge }
+  - { retired_name: run-handoff, introduced_in: 0.9.0, renamed_in: 0.16.0, deprecated_in: 0.16.0, removed_in: 0.16.0, replacement: athena, transition_kind: merge }
+  - { retired_name: run-resume, introduced_in: 0.9.0, renamed_in: 0.16.0, deprecated_in: 0.16.0, removed_in: 0.16.0, replacement: athena, transition_kind: merge }
+  - { retired_name: adversarial-judge, introduced_in: 0.10.0, renamed_in: 0.16.0, deprecated_in: 0.16.0, removed_in: 0.16.0, replacement: advisor, transition_kind: merge }
+  - { retired_name: judge-evidence, introduced_in: 0.10.0, renamed_in: 0.16.0, deprecated_in: 0.16.0, removed_in: 0.16.0, replacement: advisor, transition_kind: merge }
+  - { retired_name: verified-workflow, introduced_in: 0.10.0, renamed_in: 0.17.0, deprecated_in: 0.17.0, removed_in: 0.17.0, replacement: autonomous-workflow, transition_kind: rename }
+  - { retired_name: code-polish, introduced_in: 0.9.0, renamed_in: 0.17.0, deprecated_in: 0.17.0, removed_in: 0.17.0, replacement: ai-slop-cleaner, transition_kind: rename }
+  - { retired_name: judge, introduced_in: 0.16.0, renamed_in: 0.17.0, deprecated_in: 0.17.0, removed_in: 0.17.0, replacement: advisor, transition_kind: rename }
+  - { retired_name: team-execution, introduced_in: 0.9.3, renamed_in: 0.17.0, deprecated_in: 0.17.0, removed_in: 0.17.0, replacement: orchestrator, transition_kind: merge }
+  - { retired_name: multi-goal, introduced_in: 0.9.3, renamed_in: 0.17.0, deprecated_in: 0.17.0, removed_in: 0.17.0, replacement: orchestrator, transition_kind: merge }
+  - { retired_name: run, introduced_in: 0.16.0, renamed_in: 0.17.0, deprecated_in: 0.17.0, removed_in: 0.17.0, replacement: athena, transition_kind: merge }

@@ -17,7 +17,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod codex_native;
-pub(crate) use codex_native::{MonitorSensor, MonitorThread};
+pub(crate) use codex_native::MonitorSensor;
 
 const CODEXBAR_VERSION: &str = "0.45.2";
 const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
@@ -79,6 +79,13 @@ pub(crate) enum SensorError {
     WrongWindows,
     Stale,
     ExecutableChanged,
+    /// Third-party usage readers never access Antigravity (Google's Antigravity terms).
+    TermsRestricted,
+    /// The session's only measurement is an agent relay older than 120 seconds (OV170-175).
+    RelayRequired,
+    /// The account has no subscription limit to measure: a relay's `not_applicable` answer,
+    /// a Codex API-key login or a Codex spend limit without a cap (OV170-165 `basis`).
+    NotApplicable,
     FallbackRequired(UsageHost),
 }
 
@@ -106,6 +113,9 @@ impl Display for SensorError {
             Self::WrongWindows => "usage sensor returned unexpected quota windows",
             Self::Stale => "usage sensor returned a stale snapshot",
             Self::ExecutableChanged => "usage sensor executable changed during qualification",
+            Self::TermsRestricted => hive_core::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL,
+            Self::RelayRequired => "the relayed usage measurement is older than 120 seconds",
+            Self::NotApplicable => "the account has no subscription usage limit to measure",
             Self::FallbackRequired(host) => {
                 return write!(
                     formatter,
@@ -237,9 +247,6 @@ pub(crate) struct QualifiedExecutable {
 }
 
 impl QualifiedExecutable {
-    pub(crate) fn path(&self) -> &Path {
-        &self.path
-    }
     #[cfg(test)]
     pub(crate) fn synthetic(program: &str) -> Self {
         Self {
@@ -401,7 +408,17 @@ impl CommandRunner for SystemCommandRunner {
     }
 }
 
+/// Host programs that in-process unit tests never look up on `PATH`: every test sees the same
+/// "no host installed" machine, whatever this computer has installed, and never touches a real
+/// host's state. Tests that need one pass an explicit fixture path instead.
+#[cfg(test)]
+const UNIT_TEST_ISOLATED_PROGRAMS: [&str; 3] = ["codex", "claude", "agy"];
+
 fn qualify_program(program: &str) -> Result<QualifiedExecutable, SensorError> {
+    #[cfg(test)]
+    if UNIT_TEST_ISOLATED_PROGRAMS.contains(&program) {
+        return Err(SensorError::Unavailable);
+    }
     let path = Path::new(program);
     let resolved = if path.components().count() > 1 {
         resolve_executable(path)
@@ -433,7 +450,16 @@ fn resolve_program_in_path(program: &str, search_path: &OsStr) -> Option<PathBuf
                     }
                 }
             }
-            for extension in ["exe", "", "cmd", "bat"] {
+            if program == "claude" {
+                // npm's wrappers in this folder start this file (OV170-252).
+                let native = "node_modules/@anthropic-ai/claude-code/bin/claude.exe";
+                if let Some(executable) = resolve_executable(&directory.join(native)) {
+                    return Some(executable);
+                }
+            }
+            // A name without an extension comes last: npm puts a Unix shell script there, which
+            // Windows cannot start.
+            for extension in ["exe", "cmd", "bat", ""] {
                 let candidate = if extension.is_empty() {
                     directory.join(program)
                 } else {
@@ -575,6 +601,9 @@ pub(crate) struct NormalizedWindow {
     pub(crate) window_minutes: Option<u32>,
     pub(crate) remaining_percent: f64,
     pub(crate) resets_at: u64,
+    /// Official provider recovery signal for this window (Codex only today).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) recovery_signal: Option<hive_core::usage_guard::RecoverySignal>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -587,6 +616,71 @@ pub(crate) struct NormalizedSnapshot {
     pub(crate) expires_at: u64,
     pub(crate) source_confidence: String,
     pub(crate) windows: Vec<NormalizedWindow>,
+    /// Official recovery signals the sensor read; `None` means recovery is inferred.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) recovery: Option<RecoveryReport>,
+    /// Per-model limits the provider reports beside the account limit (OV170-178). Recorded
+    /// only: they never enter `windows`, the guard decision or the evidence digest.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) model_windows: Vec<ModelWindow>,
+    /// Whether this reading could report per-model limits at all (OV170-168): a Codex reply or
+    /// a desktop relay can, the terminal status line cannot. Without it every model's own
+    /// limit is unknown; with it a model without its own limit has none.
+    #[serde(skip)]
+    pub(crate) model_windows_read: bool,
+}
+
+/// One per-model limit (Codex `rateLimitsByLimitId` bucket other than `codex`, OV170-178).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub(crate) struct ModelWindow {
+    /// The provider's bucket key, verbatim (for example a model alias).
+    pub(crate) limit_id: String,
+    /// Codex `limitName`, verbatim.
+    pub(crate) limit_name: Option<String>,
+    /// Codex `normalModelSlug`: the model this limit applies to.
+    pub(crate) model: Option<String>,
+    /// The bucket's windows, normalized like the account windows. Empty when `unreadable`.
+    pub(crate) windows: Vec<NormalizedWindow>,
+    /// Codex `rateLimitReachedType` of this bucket; its windows are then reported at 0%.
+    pub(crate) rate_limit_reached_type: Option<String>,
+    /// Codex `spendControlReached` of this bucket; `true` reports its windows at 0%.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) spend_control_reached: bool,
+    /// Why the bucket could not be read. An unreadable limit is unknown, never plenty.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) unreadable: Option<&'static str>,
+}
+
+/// What a sensor read from the provider's official recovery signals (OV170-170).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub(crate) struct RecoveryReport {
+    /// Codex `ordinaryUsageAllowed`; `None` when the provider returned null (unknown).
+    pub(crate) ordinary_usage_allowed: Option<bool>,
+    /// Codex `rateLimitReachedType` of the selected limit, verbatim.
+    pub(crate) rate_limit_reached_type: Option<String>,
+    /// Codex `spendControlReached` of the selected limit: `true` is a stop signal (OV170-176).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) spend_control_reached: bool,
+    /// Windows the provider blocks; their remaining quota is reported as 0.
+    pub(crate) blocked_windows: Vec<&'static str>,
+    /// Set when the signals disagree with each other or with the percentages.
+    /// The blocking side wins.
+    pub(crate) contradiction: Option<&'static str>,
+}
+
+impl NormalizedSnapshot {
+    /// `official` when recovery is decided by provider signals, else `inferred`.
+    pub(crate) fn recovery_source(&self) -> &'static str {
+        if self
+            .windows
+            .iter()
+            .any(|window| window.recovery_signal.is_some())
+        {
+            "official"
+        } else {
+            "inferred"
+        }
+    }
 }
 
 impl NormalizedSnapshot {
@@ -620,6 +714,7 @@ impl NormalizedSnapshot {
                 resets_at_unix_seconds: i64::try_from(window.resets_at)
                     .expect("supported timestamps fit i64"),
                 source_confidence: SourceConfidence::High,
+                recovery_signal: window.recovery_signal,
             })
             .collect()
     }
@@ -852,6 +947,10 @@ pub(crate) fn native_then_fallback<T>(
     native: Result<T, SensorError>,
     fallback: impl FnOnce() -> Result<T, SensorError>,
 ) -> Result<T, SensorError> {
+    if host == UsageHost::Antigravity {
+        // Only Antigravity's own usage callback counts; no third-party reader fallback.
+        return native;
+    }
     match native {
         Ok(value) => Ok(value),
         Err(error) if error.allows_native_fallback() => fallback().map_err(|fallback_error| {
@@ -897,6 +996,9 @@ fn check_codexbar_with_runner_for_account(
     account_digest: Option<&str>,
     now: SystemTime,
 ) -> Result<NormalizedSnapshot, SensorError> {
+    if host == UsageHost::Antigravity {
+        return Err(SensorError::TermsRestricted);
+    }
     let executable = runner.qualify("codexbar").map_err(|error| {
         if error == SensorError::Unavailable {
             SensorError::FallbackRequired(host)
@@ -1386,6 +1488,9 @@ fn normalize_output_for_account(
         expires_at,
         source_confidence: "local".to_owned(),
         windows,
+        recovery: None,
+        model_windows: Vec::new(),
+        model_windows_read: false,
     })
 }
 
@@ -1465,6 +1570,7 @@ fn normalize_window(
         window_minutes: Some(expected_minutes),
         remaining_percent: 100.0 - window.used_percent,
         resets_at: parse_iso8601_z(window.resets_at.as_deref().ok_or(SensorError::Malformed)?)?,
+        recovery_signal: None,
     })
 }
 
@@ -1488,6 +1594,7 @@ fn normalize_antigravity_window(
         window_minutes,
         remaining_percent: 100.0 - window.used_percent,
         resets_at: parse_iso8601_z(window.resets_at.as_deref().ok_or(SensorError::Malformed)?)?,
+        recovery_signal: None,
     })
 }
 
@@ -1779,6 +1886,31 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn unit_tests_never_find_an_installed_host_program() {
+        let runner = super::SystemCommandRunner;
+        for program in ["codex", "claude", "agy"] {
+            assert!(
+                matches!(runner.qualify(program), Err(SensorError::Unavailable)),
+                "{program} must stay unavailable in unit tests"
+            );
+        }
+        // An explicit fixture path is still resolved, even when it is named like a host.
+        let root = tempfile::tempdir().expect("fixture folder");
+        let fixture = root
+            .path()
+            .join(if cfg!(windows) { "codex.exe" } else { "codex" });
+        fs::write(&fixture, b"fixture").expect("fixture program");
+        make_executable(&fixture);
+        let qualified = runner
+            .qualify(fixture.to_str().expect("fixture path should be UTF-8"))
+            .expect("explicit fixture path");
+        assert_eq!(
+            fs::canonicalize(&qualified.path).expect("qualified path"),
+            fs::canonicalize(&fixture).expect("fixture path")
+        );
+    }
+
     fn success(stdout: impl Into<Vec<u8>>) -> CommandOutput {
         CommandOutput {
             stderr: Vec::new(),
@@ -1803,7 +1935,11 @@ mod tests {
                 window_minutes: Some(300),
                 resets_at: 1_300,
                 quota_pool: None,
+                recovery_signal: None,
             }],
+            recovery: None,
+            model_windows: Vec::new(),
+            model_windows_read: false,
         }
     }
 
@@ -1891,6 +2027,31 @@ mod tests {
                     .canonicalize()
                     .expect("native fixture should resolve")
             )
+        );
+    }
+
+    /// OV170-252: an npm installation of Claude Code was always reported as unverified, because
+    /// the Unix shell wrapper next to `claude.cmd` was picked and Windows cannot start it.
+    #[cfg(windows)]
+    #[test]
+    fn resolves_a_startable_claude_behind_the_npm_shims() {
+        let directory = tempfile::tempdir().expect("temporary directory should exist");
+        let search_path = OsString::from(directory.path());
+        let command = directory.path().join("claude.cmd");
+        fs::write(directory.path().join("claude"), b"#!/bin/sh\n").expect("shell shim");
+        fs::write(&command, b"@exit /b 0\r\n").expect("command shim");
+        assert_eq!(
+            resolve_program_in_path("claude", &search_path),
+            Some(command.canonicalize().expect("command shim should resolve"))
+        );
+        let native = directory
+            .path()
+            .join("node_modules/@anthropic-ai/claude-code/bin/claude.exe");
+        fs::create_dir_all(native.parent().expect("native parent")).expect("native folder");
+        fs::write(&native, b"fixture").expect("native executable");
+        assert_eq!(
+            resolve_program_in_path("claude", &search_path),
+            Some(native.canonicalize().expect("native should resolve"))
         );
     }
 
@@ -2031,24 +2192,43 @@ mod tests {
     }
 
     #[test]
-    fn antigravity_omits_all_accounts_and_enforces_both_quota_pools() {
-        let output = antigravity_row(None, Some(serde_json::json!(10_080)), 44, 95);
-        let runner = FakeRunner::new([Ok(success("CodexBar 0.45.2\n")), Ok(success(output))]);
+    fn codexbar_never_reads_antigravity_usage() {
+        let runner = FakeRunner::new([]);
+        assert_eq!(
+            check_codexbar_provider_with_runner(
+                &runner,
+                UsageHost::Antigravity,
+                &account_digest(),
+                now("2026-07-23T12:00:30Z"),
+            ),
+            Err(SensorError::TermsRestricted)
+        );
+        assert_eq!(
+            super::check_codexbar_provider_unique_with_runner(
+                &runner,
+                UsageHost::Antigravity,
+                now("2026-07-23T12:00:30Z"),
+            ),
+            Err(SensorError::TermsRestricted)
+        );
+        assert!(runner.invocations.borrow().is_empty());
+        assert_eq!(
+            SensorError::TermsRestricted.to_string(),
+            hive_core::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL
+        );
+        assert!(!ANTIGRAVITY_USAGE_ARGUMENTS.contains(&"--all-accounts"));
+    }
 
-        let snapshot = check_codexbar_provider_with_runner(
-            &runner,
+    #[test]
+    fn antigravity_callback_snapshots_enforce_both_quota_pools() {
+        let output = antigravity_row(None, Some(serde_json::json!(10_080)), 44, 95);
+        let snapshot = normalize_output_for_account(
+            &output,
             UsageHost::Antigravity,
-            &account_digest(),
-            now("2026-07-23T12:00:30Z"),
+            Some(&account_digest()),
+            parse_iso8601_z("2026-07-23T12:00:30Z").expect("fixture should parse"),
         )
         .expect("both Antigravity quota pools should normalize");
-
-        let invocations = runner.invocations.borrow();
-        assert_eq!(invocations[1].arguments, ANTIGRAVITY_USAGE_ARGUMENTS);
-        assert!(!invocations[1]
-            .arguments
-            .iter()
-            .any(|argument| argument == "--all-accounts"));
         assert_eq!(snapshot.provider, "antigravity");
         assert_eq!(snapshot.windows.len(), 2);
         assert_eq!(snapshot.windows[0].name, "provider");
@@ -2489,7 +2669,24 @@ mod tests {
 
     #[test]
     fn allowlisted_native_errors_fallback_at_most_once_for_every_provider() {
-        for host in [UsageHost::Codex, UsageHost::Claude, UsageHost::Antigravity] {
+        let calls = Cell::new(0);
+        assert_eq!(
+            native_then_fallback(
+                UsageHost::Antigravity,
+                Err::<u8, _>(SensorError::Unavailable),
+                || {
+                    calls.set(calls.get() + 1);
+                    Ok(7)
+                }
+            ),
+            Err(SensorError::Unavailable)
+        );
+        assert_eq!(
+            calls.get(),
+            0,
+            "Antigravity never uses a third-party fallback"
+        );
+        for host in [UsageHost::Codex, UsageHost::Claude] {
             for error in [
                 SensorError::Unavailable,
                 SensorError::Unsupported,
@@ -2511,7 +2708,7 @@ mod tests {
 
     #[test]
     fn unavailable_fallback_is_reported_once_for_the_exact_provider() {
-        for host in [UsageHost::Codex, UsageHost::Claude, UsageHost::Antigravity] {
+        for host in [UsageHost::Codex, UsageHost::Claude] {
             let calls = Cell::new(0);
             assert_eq!(
                 native_then_fallback(host, Err::<u8, _>(SensorError::Unavailable), || {

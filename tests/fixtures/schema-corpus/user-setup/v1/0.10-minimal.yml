@@ -1,0 +1,16 @@
+schema_version: 1
+interface_language: ko
+wiki:
+  language: ko
+profile:
+  contexts:
+  - non-developer
+persona:
+  id: balanced
+selected_hosts:
+- codex
+skills:
+  mode: all
+usage_guard:
+  enabled: false
+  stop_remaining_percent: 5

@@ -1,5 +1,7 @@
 # 사용량 보호의 날짜별 승인
 
+> 중단 관련 결정은 [ADR-0032](ADR-0032-usage-monitor-only.md)로 대체(2026-12-23). 아래는 당시 기록
+
 에이전트 지침 [07](../../.agents/directives/07-installed-usage-guard.md)에서 옮긴 날짜별 승인 기록.
 
 ## 2026-10-23 실제 시험 승인
@@ -19,7 +21,7 @@
 - 저장된 `preflight.observation_failure = "block"`은 형식 오류 같은 무결성 실패에만 적용
 - Claude 상태 표시줄 연결: `hive setup --scope user --section usage --claude-statusline`이 미리보기와 확인 지문 뒤에만 `~/.claude/settings.json`의 `statusLine` 항목 하나만 변경. 기존 명령은 이어 실행, 되돌리기 기록 보존. 사용자 동의에 따른 제품 동작이고 05 지침의 전역 설정 금지에 대한 유일한 예외. 에이전트의 실제 호스트 파일 수정은 계속 금지
 
-## 2026-11-21 멈춤 기준 96% 사용
+## 2026-11-21 멈춤 기준 96% 사용(2026-12-08 남은 20%로 대체)
 
 - 유지관리자 결정: 주간 87% 사용 시점에 멈춤 기준을 96% 사용(남은 4%)으로 변경 후 작업 계속
 - 적용: `hive usage threshold --user-root <home> --remaining-percent 4`(전역, 이전 10). 현재 기준 값은 남은 비율 하나라 Codex에도 남은 4%로 적용
@@ -30,3 +32,16 @@
 - 유지관리자 원문: "Disable the usage guard for this session only while proceeding. You are authorized to do so if needed."
 - 적용: 조율 중인 Claude 세션 연결 하나에 `hive usage session --action disable --confirm-session-disable`. 전역 남은 4% 기준과 0% 보호 유지
 - 한계: 다음 세션·다른 프로젝트에 전파 없음
+
+## 2026-12-08 멈춤 기준 남은 20%
+
+- 유지관리자 결정: 멈춤 기준은 제품 기본값인 남은 20%. 이전 기록의 0%·4%·5%·10%·60% 기준 모두 대체
+- 호스트별 변환: 각 호스트의 측정값을 먼저 남은 비율로 바꾼 뒤 비교. Claude는 사용한 비율을 알려 주므로 80% 사용에서 멈춤. Codex는 남은 비율을 알려 주므로 남은 20%에서 멈춤
+- 적용: 이 PC의 전역 기준을 남은 20%로 되돌림(`hive usage threshold --user-root <home> --remaining-percent 20`). 제품 기본값 변경 없음
+
+## 2026-12-16 방식을 고른 뒤 측정 없음은 자동 작업만 정지(OV170-165, 설계 결정 32)
+
+- 유지관리자 결정: 사용량 보호 방식(`auto`·`hard-cap`)을 고른 뒤에는 측정이 없을 때 자동으로 도는 작업을 시작하지 않음(`hive.usage-unknown-automatic`). 직접 시킨 일은 지금처럼 경고 뒤 계속
+- 2026-11-21 결정(OV160-013, 측정 없음은 경고 후 계속)과의 관계: 직접 시킨 일에는 그대로 적용. 자동 작업에만 이 결정이 앞섬
+- 방식을 아직 고르지 않은 설정(`mode_source: pending-question`): 2026-11-21 결정 그대로. 갱신만으로는 동작 변경 없음
+- `auto`의 직접 시킨 일 차단 0건. 주간 하한(기본 남은 5%)과 0자리 답은 자동 작업에만 적용. 크레딧·추가 요금으로 하한 이동 0건

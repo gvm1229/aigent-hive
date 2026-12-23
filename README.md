@@ -1,5 +1,8 @@
 # Aigent Hive
 
+> **Update stuck on an older Hive?** Run `npx -y aigent-hive@latest update --confirm`. It runs the newest Hive directly, replaces the global install and moves your settings and registered projects to the new structure.
+> If `hive update` fails or says it is unfinished, follow the [update guide](https://aigent-hive-website.vercel.app/update/) step by step; your settings and knowledge stay in place.
+
 <p align="center">
   <img src="docs/assets/branding/hive-readme-banner-en.png" alt="hive — persistent context for every project" width="100%">
 </p>
@@ -136,6 +139,67 @@ authorizes dispatch by itself. Ordinary answers and manual work do not run it:
 ```console
 hive usage enforce --target <project> --session-id <id> --process-id <pid> --output json
 ```
+
+Usage protection has two modes. `auto`, the default for new installs, decides how many
+automatic tasks may start and how large they are from the usage left and the reset time, waits
+for a reset that is close, and keeps the last 5% of the weekly limit away from automatic work.
+Work you ask for directly gets a one-line notice and continues. `hard-cap` stops at a fixed
+share left (20% by default). Setups made before 0.17.0 keep `hard-cap` until you choose:
+
+```console
+hive usage-guard set --mode auto
+```
+
+## Gemini Antigravity support
+
+Hive works with Gemini Antigravity in a narrower way than with Codex and Claude Code.
+
+- **What works:** Hive installs its Skills and instructions into Antigravity. You then use `agy`
+  or the Antigravity app yourself, just like the other apps, and Hive reads the usage numbers that
+  Antigravity sends on its own.
+- **What Hive never does with Antigravity:** start it or steer it by itself. That means no handing
+  it a task as a worker, no using it to review or judge another app's work, no autonomous loops,
+  and no automatic restarts. Codex and Claude Code can do these jobs because their own official
+  command-line and hook features allow it.
+- **Why:** Google's [Antigravity terms](https://antigravity.google/terms) (read 2026-12-17)
+  allow calling the unmodified Antigravity CLI from another tool. They forbid using Antigravity
+  sign-in tokens in other software and turning Antigravity into a model proxy, and breaking them
+  can suspend your Antigravity access. Hive has not yet tested where the allowed use ends, so it
+  refuses these jobs by a fixed rule, not a setting you could switch on by mistake. See
+  [Other AI providers](#other-ai-providers-and-calls-hive-does-not-make).
+- **Gemini models in other tools:** Google's [Antigravity FAQ](https://antigravity.google/docs/faq/)
+  points third-party tools to a Gemini API key from Google AI Studio or the Gemini Platform API
+  instead. Hive never asks for or stores model-provider API keys, so it does not offer that route.
+
+## Other AI providers and calls Hive does not make
+
+Some calls between AI apps are technically possible, but Hive leaves them out on purpose: a
+provider's terms limit them or do not clearly allow them, and breaking those terms can cost you
+your account. The terms below were read on 2026-12-17. Hive does not claim a call breaks the
+terms unless the terms say so.
+
+| Call | What the terms say | What Hive does |
+| --- | --- | --- |
+| `claude -p` (Claude Code's non-interactive mode) on your Claude subscription, started by Hive or by another app | Anthropic's [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) (section 3) forbid access by bots, scripts or other automated means unless you use an API key or Anthropic explicitly allows it. The [Claude Code legal page](https://code.claude.com/docs/en/legal-and-compliance) says subscription sign-in is for ordinary use of Claude Code, that products built on Claude should use API keys, and that Anthropic may enforce this without notice. Neither page clearly allows or forbids this call | Held back until the terms clearly allow it |
+| Hive starting `agy` or the Antigravity app as a worker, reviewer or loop | Google's [Antigravity terms](https://antigravity.google/terms) (section 6) allow running the unmodified Antigravity CLI in headless mode, also from another tool. They forbid using Antigravity sign-in tokens in other software, turning Antigravity into a model proxy, and sharing one plan between people. Breaking them can suspend your Antigravity access | Not used: Hive has not yet tested the allowed use, and the maintainer keeps it off until then |
+| Reading or reusing an app's sign-in token or credential file | Anthropic's legal page forbids tools that collect, store or pass on Claude sign-in tokens. Antigravity terms section 6(a) forbid using its tokens in other software. OpenAI's [Codex sign-in guide](https://learn.chatgpt.com/docs/auth) says to treat `~/.codex/auth.json` like a password | Never |
+
+From 0.17.0, Hive uses another provider only when three checks pass right before each use: you
+chose that provider in `hive setup` (the `user-providers` question), a confirmed bridge goes there
+from the app you are in, and that bridge's own status check passes. If any check fails, Hive
+continues in a fresh session of the same provider and tells you in one line; it never stops for
+this reason. Inside one app, Hive uses only that app's own sessions and subagents.
+
+<!-- provider-bridges:en:start -->
+| Direction | Status | Why |
+| --- | --- | --- |
+| Claude Code → Codex | Used after checks | OpenAI's official plugin [codex-plugin-cc](https://github.com/openai/codex-plugin-cc) runs your local Codex CLI with your own sign-in; status check `/codex:setup` |
+| Codex → Claude | Not used (unconfirmed) | No official way found; third-party plugins call `claude -p`, which is held back above |
+| Antigravity → Claude | Not used (unconfirmed) | Claude models in Antigravity's model picker are documented but not tested |
+| Antigravity → Codex | Not used (unconfirmed) | No way found |
+| Claude Code → Antigravity | Never used | Hive never starts Antigravity |
+| Codex → Antigravity | Never used | Hive never starts Antigravity |
+<!-- provider-bridges:en:end -->
 
 ## Supported platforms
 

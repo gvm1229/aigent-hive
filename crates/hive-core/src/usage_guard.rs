@@ -3,6 +3,9 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+pub mod auto;
+pub mod relay;
+
 /// Remaining percentage at or below which automatic work must stop.
 pub const DEFAULT_STOP_THRESHOLD_PERCENT: f64 = 10.0;
 /// Backward-compatible quota pool for providers with one shared limit.
@@ -11,6 +14,14 @@ pub const DEFAULT_QUOTA_POOL: &str = "default";
 pub const DEFAULT_MAX_FUTURE_SKEW_SECONDS: i64 = 5;
 /// Maximum lifetime of a permit after evaluation.
 pub const DEFAULT_PERMIT_DEADLINE_SECONDS: i64 = 5;
+/// `resets_at_unix_seconds` of a window whose provider reported no reset time
+/// (Codex `RateLimitWindow.resetsAt` null, OV170-177): 9999-12-31T23:59:59Z.
+///
+/// The value never passes, so the window is not stale and its permit expiry comes from the
+/// measurement alone. It stays the same across readings, so no period rollover is inferred
+/// from it. Reset times are then never compared, and a rise in remaining quota is a recovery
+/// only through an official [`RecoverySignal`]. Show it as "reset time unknown", never as a date.
+pub const UNKNOWN_RESET_UNIX_SECONDS: i64 = 253_402_300_799;
 
 /// A quota window required by the usage policy.
 #[derive(Debug, Clone, Copy, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -34,6 +45,24 @@ pub enum SourceConfidence {
     Medium,
     /// The sensor cannot establish a trustworthy measurement.
     Low,
+}
+
+/// Provider-reported permission for ordinary included usage on one quota window.
+///
+/// Codex app-server `account/rateLimits/read` reports `ordinaryUsageAllowed`
+/// (account-wide) and `rateLimitReachedType` (per limit). When a sensor reads
+/// that signal, recovery is decided only from it, never from percentages or
+/// reset times. A snapshot without this field comes from a sensor or protocol
+/// version that has no such signal; recovery is then inferred as before.
+#[derive(Debug, Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecoverySignal {
+    /// The provider allows ordinary usage and this window is not exhausted.
+    Allowed,
+    /// The provider blocks ordinary usage on this window, or the reported values contradict.
+    Blocked,
+    /// The provider returned the field as null: recovery is unknown.
+    Unknown,
 }
 
 /// A provider-neutral quota measurement from a side-effect-free local sensor.
@@ -64,6 +93,17 @@ pub struct UsageSnapshot {
     pub resets_at_unix_seconds: i64,
     /// Sensor confidence asserted for this measurement.
     pub source_confidence: SourceConfidence,
+    /// Official provider recovery signal; absent when the provider reports none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_signal: Option<RecoverySignal>,
+}
+
+impl UsageSnapshot {
+    /// False when the provider reported no reset time ([`UNKNOWN_RESET_UNIX_SECONDS`]).
+    #[must_use]
+    pub const fn reset_time_known(&self) -> bool {
+        self.resets_at_unix_seconds != UNKNOWN_RESET_UNIX_SECONDS
+    }
 }
 
 /// Fixed provider-neutral requirements for automatic usage enforcement.
@@ -261,6 +301,11 @@ pub struct UsageReset {
 /// first measurement is therefore only a baseline. Measurements that move
 /// backwards in time are ignored here and remain the responsibility of normal
 /// monotonicity validation. An expired previous observation is not a reset baseline.
+///
+/// When either observation carries an official [`RecoverySignal`], recovery is
+/// decided only by that signal: a window recovers when the earlier observation
+/// was `blocked` and the current one is `allowed`. A rise in the remaining
+/// percentage alone is then not a recovery, and `unknown` never recovers.
 #[must_use]
 pub fn detect_usage_reset(
     current_snapshots: &[UsageSnapshot],
@@ -274,14 +319,36 @@ pub fn detect_usage_reset(
                 && current.quota_window == previous.quota_window
                 && current.measured_at_unix_seconds >= previous.measured_at_unix_seconds
                 && current.measured_at_unix_seconds < previous.expires_at_unix_seconds
-                && current.remaining_percent > previous.remaining_percent)
-                .then_some(UsageReset {
-                    window: current.quota_window,
-                    previous_percent: previous.remaining_percent,
-                    current_percent: current.remaining_percent,
-                })
+                && recovered(current, previous))
+            .then_some(UsageReset {
+                window: current.quota_window,
+                previous_percent: previous.remaining_percent,
+                current_percent: current.remaining_percent,
+            })
         })
     })
+}
+
+/// Whether an official recovery signal is present on either observation.
+///
+/// Callers that also infer a reset from reset times (for example, a provider
+/// period rollover) must skip that inference when this returns `true`.
+#[must_use]
+pub fn official_recovery_signal(current: &UsageSnapshot, previous: &UsageSnapshot) -> bool {
+    current.recovery_signal.is_some() || previous.recovery_signal.is_some()
+}
+
+fn recovered(current: &UsageSnapshot, previous: &UsageSnapshot) -> bool {
+    if official_recovery_signal(current, previous) {
+        current.recovery_signal == Some(RecoverySignal::Allowed)
+            && previous.recovery_signal == Some(RecoverySignal::Blocked)
+    } else {
+        // Without a reset time a rise cannot be told from a correction: only an official
+        // signal recovers such a window (OV170-177).
+        current.reset_time_known()
+            && previous.reset_time_known()
+            && current.remaining_percent > previous.remaining_percent
+    }
 }
 
 /// A non-cloneable, one-shot authorization for one automatic dispatch.
@@ -490,15 +557,9 @@ impl GuardedWindow {
     pub const fn stop_remaining_percent(&self) -> u8 {
         self.stop_threshold_percent
     }
-
-    /// Remaining percentage at or below which this window blocks.
-    #[must_use]
-    pub fn stop_threshold_percent(&self) -> f64 {
-        f64::from(self.stop_threshold_percent)
-    }
 }
 
-/// Keep only the measurements of guarded windows, so that unguarded windows never block.
+/// Keep only the measurements of guarded windows, so that the others are never required.
 ///
 /// Every quota pool must report every guarded window. A pool that reports only a
 /// provider-defined window keeps it, because its cadence is not asserted.
@@ -548,102 +609,13 @@ pub fn select_guarded_snapshots(
         .collect())
 }
 
-/// Evaluate each guarded window against its own threshold.
-///
-/// `snapshots` should come from [`select_guarded_snapshots`]. Unlike [`evaluate_usage`], no
-/// window takes precedence: every guarded window must be valid and above its threshold. A
-/// provider-defined window uses the strictest guarded threshold.
-#[must_use]
-pub fn evaluate_guarded_usage(
-    policy: &UsagePolicy,
-    guarded: &[GuardedWindow],
-    snapshots: &[UsageSnapshot],
-    now_unix_seconds: i64,
-) -> UsageDecision {
-    let selected = match select_guarded_snapshots(guarded, snapshots) {
-        Ok(selected) => selected,
-        Err(reason) => return UsageDecision::Unknown(reason),
-    };
-    let strictest = guarded
-        .iter()
-        .map(GuardedWindow::stop_threshold_percent)
-        .fold(0.0, f64::max);
-    let mut blocked: Option<UsageBlock> = None;
-    for snapshot in &selected {
-        let pool = raw_quota_pool(snapshot);
-        if let Err(reason) = unique_snapshot(&selected, pool, snapshot.quota_window) {
-            return UsageDecision::Unknown(reason);
-        }
-        if snapshot.quota_window != UsageWindow::Provider
-            && selected.iter().any(|other| {
-                raw_quota_pool(other) == pool && other.quota_window == UsageWindow::Provider
-            })
-        {
-            return UsageDecision::Unknown(UsageUnknownReason::ConflictingWindowKinds {
-                quota_pool: pool.to_owned(),
-            });
-        }
-        if let Some(reason) = validate_snapshot(policy, snapshot, now_unix_seconds) {
-            return UsageDecision::Unknown(reason);
-        }
-        let threshold = guarded
-            .iter()
-            .find(|entry| entry.window == snapshot.quota_window)
-            .map_or(strictest, GuardedWindow::stop_threshold_percent);
-        if snapshot.remaining_percent <= threshold
-            && blocked
-                .as_ref()
-                .is_none_or(|block| snapshot.remaining_percent < block.remaining_percent)
-        {
-            blocked = Some(UsageBlock {
-                window: snapshot.quota_window,
-                remaining_percent: snapshot.remaining_percent,
-                threshold_percent: threshold,
-            });
-        }
-    }
-    if let Some(block) = blocked {
-        return UsageDecision::Block(block);
-    }
-    let policy_expiry = now_unix_seconds.saturating_add(policy.permit_deadline_seconds());
-    UsageDecision::Allow(UsagePermit {
-        expires_at_unix_seconds: selected
-            .iter()
-            .map(|snapshot| snapshot.expires_at_unix_seconds)
-            .min()
-            .unwrap_or(policy_expiry)
-            .min(policy_expiry),
-        consumed: false,
-    })
-}
-
-/// Evaluate exhaustion independently of the ordinary threshold; the caller selects this check.
-/// Every supplied quota window is checked, including a weekly window hidden by session precedence.
-#[must_use]
-pub fn evaluate_zero_quota(
-    policy: &UsagePolicy,
-    snapshots: &[UsageSnapshot],
-    now_unix_seconds: i64,
-) -> UsageDecision {
-    evaluate_all_windows(policy, snapshots, now_unix_seconds, true)
-}
-
-/// Validate every observed window without enforcing a quota floor or zero-quota stop.
-/// Used by a separately selected reset check. Actual dispatch still needs its own authority.
+/// Validate every observed window without applying a threshold. The permit it returns only says
+/// that the measurement is current; what may start is the caller's decision.
 #[must_use]
 pub fn evaluate_observation_only(
     policy: &UsagePolicy,
     snapshots: &[UsageSnapshot],
     now_unix_seconds: i64,
-) -> UsageDecision {
-    evaluate_all_windows(policy, snapshots, now_unix_seconds, false)
-}
-
-fn evaluate_all_windows(
-    policy: &UsagePolicy,
-    snapshots: &[UsageSnapshot],
-    now_unix_seconds: i64,
-    stop_at_zero: bool,
 ) -> UsageDecision {
     let mut zero_policy = policy.clone();
     zero_policy.stop_threshold_percent = 0;
@@ -667,16 +639,6 @@ fn evaluate_all_windows(
         {
             return UsageDecision::Unknown(reason);
         }
-    }
-    if let Some(snapshot) = snapshots
-        .iter()
-        .find(|snapshot| stop_at_zero && snapshot.remaining_percent == 0.0)
-    {
-        return UsageDecision::Block(UsageBlock {
-            window: snapshot.quota_window,
-            remaining_percent: 0.0,
-            threshold_percent: 0.0,
-        });
     }
     UsageDecision::Allow(UsagePermit {
         expires_at_unix_seconds: snapshots
@@ -827,6 +789,20 @@ fn validate_monotonicity(
             current_unix_seconds: current.measured_at_unix_seconds,
         });
     }
+    if !current.reset_time_known() || !previous.reset_time_known() {
+        // Reset times cannot be compared. A rise is accepted only as an official recovery
+        // (previous `blocked`, current `allowed`); any other signal pair does not vouch for it
+        // (OV170-177).
+        if !recovered(current, previous) && current.remaining_percent > previous.remaining_percent {
+            return Some(UsageUnknownReason::SameResetRemainingIncrease {
+                window: current.quota_window,
+                previous_percent: previous.remaining_percent,
+                current_percent: current.remaining_percent,
+                reset_at_unix_seconds: current.resets_at_unix_seconds,
+            });
+        }
+        return None;
+    }
     if current.resets_at_unix_seconds < previous.resets_at_unix_seconds {
         return Some(UsageUnknownReason::ResetRegression {
             window: current.quota_window,
@@ -850,10 +826,10 @@ fn validate_monotonicity(
 #[cfg(test)]
 mod tests {
     use super::{
-        detect_usage_reset, evaluate_guarded_usage, evaluate_observation_only, evaluate_usage,
-        evaluate_zero_quota, select_guarded_snapshots, GuardedWindow, SourceConfidence,
-        UsageDecision, UsagePermitError, UsagePolicy, UsagePolicyError, UsageSnapshot,
-        UsageUnknownReason, UsageWindow,
+        detect_usage_reset, evaluate_observation_only, evaluate_usage, select_guarded_snapshots,
+        GuardedWindow, RecoverySignal, SourceConfidence, UsageDecision, UsagePermitError,
+        UsagePolicy, UsagePolicyError, UsageSnapshot, UsageUnknownReason, UsageWindow,
+        UNKNOWN_RESET_UNIX_SECONDS,
     };
 
     const NOW: i64 = 1_000;
@@ -863,71 +839,28 @@ mod tests {
     }
 
     #[test]
-    fn guarded_windows_ignore_unguarded_exhaustion_and_missing_data() {
+    fn guarded_windows_keep_only_their_own_measurements_and_name_a_missing_one() {
         let weekly = [guard(UsageWindow::Weekly, 10)];
-        // A: the 5-hour window is exhausted but only weekly is guarded.
-        assert!(matches!(
-            evaluate_guarded_usage(&policy(), &weekly, &pair(0.0, 50.0), NOW),
-            UsageDecision::Allow(_)
-        ));
         let selected = select_guarded_snapshots(&weekly, &pair(0.0, 50.0)).unwrap();
         assert_eq!(selected.len(), 1);
-        assert!(matches!(
-            evaluate_zero_quota(&policy(), &selected, NOW),
-            UsageDecision::Allow(_)
-        ));
+        assert_eq!(selected[0].quota_window, UsageWindow::Weekly);
         // A missing unguarded session measurement does not matter.
         let weekly_only = [snapshot(UsageWindow::Weekly, 50.0)];
-        assert!(matches!(
-            evaluate_guarded_usage(&policy(), &weekly, &weekly_only, NOW),
-            UsageDecision::Allow(_)
-        ));
-        // A guarded weekly window at its threshold blocks.
-        assert!(matches!(
-            evaluate_guarded_usage(&policy(), &weekly, &pair(90.0, 10.0), NOW),
-            UsageDecision::Block(block) if block.window == UsageWindow::Weekly
-        ));
-    }
-
-    #[test]
-    fn both_windows_use_their_own_thresholds_without_session_precedence() {
-        let both = [
-            guard(UsageWindow::Session, 30),
-            guard(UsageWindow::Weekly, 10),
-        ];
-        assert!(matches!(
-            evaluate_guarded_usage(&policy(), &both, &pair(31.0, 11.0), NOW),
-            UsageDecision::Allow(_)
-        ));
-        assert!(matches!(
-            evaluate_guarded_usage(&policy(), &both, &pair(30.0, 90.0), NOW),
-            UsageDecision::Block(block) if block.window == UsageWindow::Session
-                && (block.threshold_percent - 30.0).abs() < f64::EPSILON
-        ));
-        assert!(matches!(
-            evaluate_guarded_usage(&policy(), &both, &pair(90.0, 10.0), NOW),
-            UsageDecision::Block(block) if block.window == UsageWindow::Weekly
-                && (block.threshold_percent - 10.0).abs() < f64::EPSILON
-        ));
-    }
-
-    #[test]
-    fn a_missing_guarded_window_is_named() {
+        assert_eq!(
+            select_guarded_snapshots(&weekly, &weekly_only)
+                .unwrap()
+                .len(),
+            1
+        );
         let five_hour = [guard(UsageWindow::Session, 20)];
         for snapshots in [vec![], vec![snapshot(UsageWindow::Weekly, 80.0)]] {
-            assert!(matches!(
-                evaluate_guarded_usage(&policy(), &five_hour, &snapshots, NOW),
-                UsageDecision::Unknown(UsageUnknownReason::MissingWindow {
+            assert_eq!(
+                select_guarded_snapshots(&five_hour, &snapshots),
+                Err(UsageUnknownReason::MissingWindow {
                     window: UsageWindow::Session
                 })
-            ));
+            );
         }
-        let mut stale = pair(90.0, 90.0);
-        stale[0].expires_at_unix_seconds = NOW;
-        assert!(matches!(
-            evaluate_guarded_usage(&policy(), &five_hour, &stale, NOW),
-            UsageDecision::Unknown(UsageUnknownReason::StaleMeasurement { .. })
-        ));
         assert_eq!(
             GuardedWindow::new(UsageWindow::Provider, 10),
             Err(UsagePolicyError::UnguardableWindow)
@@ -936,7 +869,7 @@ mod tests {
     }
 
     #[test]
-    fn reset_observation_validation_does_not_apply_a_threshold_or_zero_stop() {
+    fn an_observation_check_never_applies_a_threshold_or_stops_at_zero() {
         for remaining in [0.0, 1.0, 20.0, 50.0] {
             assert!(matches!(
                 evaluate_observation_only(&policy(), &pair(remaining, 0.0), NOW),
@@ -956,63 +889,39 @@ mod tests {
     }
 
     #[test]
-    fn zero_quota_checks_every_window_without_applying_the_ordinary_threshold() {
+    fn an_observation_check_rejects_unknown_or_hidden_invalid_windows() {
         assert!(matches!(
-            evaluate_zero_quota(&policy(), &pair(1.0, 1.0), NOW),
-            UsageDecision::Allow(_)
-        ));
-        assert!(matches!(
-            evaluate_zero_quota(&policy(), &pair(90.0, 0.0), NOW),
-            UsageDecision::Block(_)
-        ));
-        assert!(matches!(
-            evaluate_zero_quota(&policy(), &pair(0.0, 90.0), NOW),
-            UsageDecision::Block(_)
-        ));
-        let pools = [
-            scoped_snapshot("gemini-weekly", UsageWindow::Provider, 50.0),
-            scoped_snapshot("3p-weekly", UsageWindow::Provider, 0.0),
-        ];
-        assert!(matches!(
-            evaluate_zero_quota(&policy(), &pools, NOW),
-            UsageDecision::Block(_)
-        ));
-    }
-
-    #[test]
-    fn zero_quota_rejects_unknown_or_hidden_invalid_windows() {
-        assert!(matches!(
-            evaluate_zero_quota(&policy(), &[], NOW),
+            evaluate_observation_only(&policy(), &[], NOW),
             UsageDecision::Unknown(_)
         ));
         for invalid in [f64::NAN, f64::INFINITY, -1.0, 101.0] {
             assert!(matches!(
-                evaluate_zero_quota(&policy(), &pair(90.0, invalid), NOW),
+                evaluate_observation_only(&policy(), &pair(90.0, invalid), NOW),
                 UsageDecision::Unknown(_)
             ));
         }
         let mut windows = pair(90.0, 1.0);
         windows[1].expires_at_unix_seconds = NOW;
         assert!(matches!(
-            evaluate_zero_quota(&policy(), &windows, NOW),
+            evaluate_observation_only(&policy(), &windows, NOW),
             UsageDecision::Unknown(_)
         ));
         windows = pair(90.0, 1.0);
         windows[1].resets_at_unix_seconds = NOW;
         assert!(matches!(
-            evaluate_zero_quota(&policy(), &windows, NOW),
+            evaluate_observation_only(&policy(), &windows, NOW),
             UsageDecision::Unknown(_)
         ));
         windows = pair(90.0, 1.0);
         windows[1].account_scope_digest = "sha256:other".to_owned();
         assert!(matches!(
-            evaluate_zero_quota(&policy(), &windows, NOW),
+            evaluate_observation_only(&policy(), &windows, NOW),
             UsageDecision::Unknown(_)
         ));
         windows = pair(90.0, 1.0);
         windows.push(windows[1].clone());
         assert!(matches!(
-            evaluate_zero_quota(&policy(), &windows, NOW),
+            evaluate_observation_only(&policy(), &windows, NOW),
             UsageDecision::Unknown(_)
         ));
     }
@@ -1035,6 +944,7 @@ mod tests {
             expires_at_unix_seconds: NOW + 30,
             resets_at_unix_seconds: NOW + 3_600,
             source_confidence: SourceConfidence::High,
+            recovery_signal: None,
         }
     }
 
@@ -1157,6 +1067,63 @@ mod tests {
         .is_some());
         current.measured_at_unix_seconds = previous.expires_at_unix_seconds;
         assert!(detect_usage_reset(&[current], &[previous]).is_none());
+    }
+
+    #[test]
+    fn official_recovery_signal_replaces_percentage_inference() {
+        let mut previous = scoped_snapshot("primary", UsageWindow::Session, 0.0);
+        previous.recovery_signal = Some(RecoverySignal::Blocked);
+        let mut current = previous.clone();
+        current.measured_at_unix_seconds += 1;
+        current.remaining_percent = 100.0;
+        // Blocked -> allowed is the only recovery.
+        current.recovery_signal = Some(RecoverySignal::Allowed);
+        assert!(detect_usage_reset(
+            std::slice::from_ref(&current),
+            std::slice::from_ref(&previous)
+        )
+        .is_some());
+        // Still blocked or unknown: no recovery, whatever the percentage says.
+        for signal in [RecoverySignal::Blocked, RecoverySignal::Unknown] {
+            current.recovery_signal = Some(signal);
+            assert!(detect_usage_reset(
+                std::slice::from_ref(&current),
+                std::slice::from_ref(&previous)
+            )
+            .is_none());
+        }
+        // Allowed before and after: a percentage rise alone is not a recovery.
+        previous.recovery_signal = Some(RecoverySignal::Allowed);
+        previous.remaining_percent = 30.0;
+        current.recovery_signal = Some(RecoverySignal::Allowed);
+        assert!(detect_usage_reset(
+            std::slice::from_ref(&current),
+            std::slice::from_ref(&previous)
+        )
+        .is_none());
+        // Unknown before: recovery cannot be inferred.
+        previous.recovery_signal = Some(RecoverySignal::Unknown);
+        assert!(detect_usage_reset(
+            std::slice::from_ref(&current),
+            std::slice::from_ref(&previous)
+        )
+        .is_none());
+        // A stale baseline carries a stale signal and is ignored.
+        previous.recovery_signal = Some(RecoverySignal::Blocked);
+        current.measured_at_unix_seconds = previous.expires_at_unix_seconds;
+        assert!(detect_usage_reset(&[current], &[previous]).is_none());
+    }
+
+    #[test]
+    fn signal_round_trips_and_is_omitted_when_absent() {
+        let mut snapshot = scoped_snapshot("primary", UsageWindow::Session, 30.0);
+        let legacy = serde_json::to_value(&snapshot).expect("serialize");
+        assert!(legacy.get("recovery_signal").is_none());
+        snapshot.recovery_signal = Some(RecoverySignal::Blocked);
+        let value = serde_json::to_value(&snapshot).expect("serialize");
+        assert_eq!(value["recovery_signal"], "blocked");
+        let parsed: UsageSnapshot = serde_json::from_value(legacy).expect("legacy parses");
+        assert_eq!(parsed.recovery_signal, None);
     }
 
     #[test]
@@ -1497,6 +1464,109 @@ mod tests {
     }
 
     #[test]
+    fn seventy_five_unknown_reset_time_keeps_the_window_and_needs_an_official_recovery() {
+        // A provider window with no reset time: not stale, the floor still applies.
+        let mut low = scoped_snapshot("unknown-cadence-primary", UsageWindow::Provider, 5.0);
+        low.resets_at_unix_seconds = UNKNOWN_RESET_UNIX_SECONDS;
+        assert!(!low.reset_time_known());
+        assert!(matches!(
+            evaluate_usage(&policy(), std::slice::from_ref(&low), &[], NOW),
+            UsageDecision::Block(_)
+        ));
+        let mut high = low.clone();
+        high.remaining_percent = 57.0;
+        let UsageDecision::Allow(permit) =
+            evaluate_usage(&policy(), std::slice::from_ref(&high), &[], NOW)
+        else {
+            panic!("an unknown reset time must not make the window stale");
+        };
+        assert_eq!(permit.expires_at_unix_seconds, NOW + 5);
+        assert!(matches!(
+            evaluate_observation_only(&policy(), std::slice::from_ref(&high), NOW),
+            UsageDecision::Allow(_)
+        ));
+
+        // Without an official signal a rise is neither a recovery nor accepted.
+        let mut rise = high.clone();
+        rise.measured_at_unix_seconds = NOW + 1;
+        assert!(
+            detect_usage_reset(std::slice::from_ref(&rise), std::slice::from_ref(&low)).is_none()
+        );
+        assert_unknown(
+            std::slice::from_ref(&rise),
+            std::slice::from_ref(&low),
+            |reason| {
+                matches!(
+                    reason,
+                    UsageUnknownReason::SameResetRemainingIncrease { .. }
+                )
+            },
+        );
+        // A known reset time is not compared with an unknown one; a fall stays accepted.
+        let mut known = low.clone();
+        known.resets_at_unix_seconds = NOW + 3_600;
+        known.remaining_percent = 4.0;
+        known.measured_at_unix_seconds = NOW + 1;
+        assert!(matches!(
+            evaluate_usage(
+                &policy(),
+                std::slice::from_ref(&known),
+                std::slice::from_ref(&low),
+                NOW
+            ),
+            UsageDecision::Block(_)
+        ));
+
+        // A signal that is not blocked -> allowed does not vouch for a rise.
+        for (before, after) in [
+            (Some(RecoverySignal::Allowed), None),
+            (Some(RecoverySignal::Blocked), None),
+            (Some(RecoverySignal::Allowed), Some(RecoverySignal::Allowed)),
+            (Some(RecoverySignal::Blocked), Some(RecoverySignal::Blocked)),
+            (None, Some(RecoverySignal::Allowed)),
+            (Some(RecoverySignal::Unknown), Some(RecoverySignal::Allowed)),
+        ] {
+            let mut earlier = low.clone();
+            earlier.remaining_percent = 20.0;
+            earlier.recovery_signal = before;
+            let mut later = rise.clone();
+            later.remaining_percent = 80.0;
+            later.recovery_signal = after;
+            assert!(detect_usage_reset(
+                std::slice::from_ref(&later),
+                std::slice::from_ref(&earlier)
+            )
+            .is_none());
+            assert_unknown(
+                std::slice::from_ref(&later),
+                std::slice::from_ref(&earlier),
+                |reason| {
+                    matches!(
+                        reason,
+                        UsageUnknownReason::SameResetRemainingIncrease { .. }
+                    )
+                },
+            );
+        }
+
+        // The official signal decides: blocked -> allowed recovers and is accepted.
+        low.recovery_signal = Some(RecoverySignal::Blocked);
+        rise.recovery_signal = Some(RecoverySignal::Allowed);
+        assert!(
+            detect_usage_reset(std::slice::from_ref(&rise), std::slice::from_ref(&low)).is_some()
+        );
+        assert!(matches!(
+            evaluate_usage(
+                &policy(),
+                std::slice::from_ref(&rise),
+                std::slice::from_ref(&low),
+                NOW
+            ),
+            UsageDecision::Allow(_)
+        ));
+    }
+
+    #[test]
     fn permit_uses_the_earliest_expiry_and_can_only_be_consumed_once() {
         let mut current = vec![
             scoped_snapshot("gemini", UsageWindow::Weekly, 57.0),
@@ -1530,5 +1600,97 @@ mod tests {
                 attempted_at_unix_seconds: NOW + 5,
             })
         );
+    }
+}
+
+/// Remaining-percent change that counts as a sharp drop while delegated workers run.
+pub const DELEGATION_DROP_PERCENT_POINTS: u8 = 20;
+/// Window in which a sharp drop is measured.
+pub const DELEGATION_DROP_WINDOW_SECONDS: u64 = 10 * 60;
+
+/// Decision before preparing one more delegated worker (OV170-025).
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case", tag = "decision")]
+pub enum DelegationDecision {
+    /// Another worker may start; each running worker may use this many percent points.
+    Allow { per_worker_percent: u8 },
+    /// Remaining usage fell sharply inside the window; prepare no new worker.
+    StopNewWorkers { dropped_percent_points: u8 },
+    /// Remaining usage is at or below the stop threshold.
+    AtThreshold,
+}
+
+/// Re-check usage while delegated workers run. `samples` are `(unix_seconds, remaining_percent)`
+/// readings of one guarded window, oldest first; `stop_remaining_percent` is the user's guard.
+/// The headroom above the threshold is split evenly across running workers plus the new one.
+#[must_use]
+pub fn evaluate_delegation(
+    samples: &[(u64, u8)],
+    stop_remaining_percent: u8,
+    running_workers: u8,
+) -> DelegationDecision {
+    let Some(&(latest_time, latest)) = samples.last() else {
+        return DelegationDecision::AtThreshold;
+    };
+    if latest <= stop_remaining_percent {
+        return DelegationDecision::AtThreshold;
+    }
+    let peak = samples
+        .iter()
+        .filter(|(time, _)| latest_time.saturating_sub(*time) <= DELEGATION_DROP_WINDOW_SECONDS)
+        .map(|(_, remaining)| *remaining)
+        .max()
+        .unwrap_or(latest);
+    let dropped = peak.saturating_sub(latest);
+    if dropped >= DELEGATION_DROP_PERCENT_POINTS {
+        return DelegationDecision::StopNewWorkers {
+            dropped_percent_points: dropped,
+        };
+    }
+    let headroom = latest - stop_remaining_percent;
+    DelegationDecision::Allow {
+        per_worker_percent: headroom / running_workers.saturating_add(1),
+    }
+}
+
+#[cfg(test)]
+mod delegation_tests {
+    use super::*;
+
+    #[test]
+    fn delegation_stops_new_workers_on_a_sharp_drop_and_splits_headroom() {
+        // The 2026-11-21 incident: four parallel Codex workers took the 30-day limit from 94% to 0%.
+        let incident = [(0, 94), (300, 80), (600, 66)];
+        assert_eq!(
+            evaluate_delegation(&incident, 20, 4),
+            DelegationDecision::StopNewWorkers {
+                dropped_percent_points: 28
+            }
+        );
+        assert_eq!(
+            evaluate_delegation(&[(0, 94), (3000, 70)], 20, 4),
+            DelegationDecision::Allow {
+                per_worker_percent: 10
+            }
+        );
+        assert_eq!(
+            evaluate_delegation(&[(0, 50)], 20, 0),
+            DelegationDecision::Allow {
+                per_worker_percent: 30
+            }
+        );
+        assert_eq!(
+            evaluate_delegation(&[(0, 21), (60, 20)], 20, 1),
+            DelegationDecision::AtThreshold
+        );
+        assert_eq!(
+            evaluate_delegation(&[], 20, 1),
+            DelegationDecision::AtThreshold
+        );
+        // A slow decline across a longer time is not a sharp drop.
+        assert!(matches!(
+            evaluate_delegation(&[(0, 90), (1200, 75), (2400, 60)], 20, 2),
+            DelegationDecision::Allow { .. }
+        ));
     }
 }

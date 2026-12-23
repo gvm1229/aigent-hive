@@ -43,8 +43,7 @@ fn summarize(status: &Value, stopped: bool) -> Value {
         "heartbeat_fresh":status["controller_heartbeat_fresh"],
         "observation":{"count":status["state"]["observation_count"],"last_success":status["state"]["last_success"],
             "health":if state=="unverified" {json!("unverified")} else {status["sensor_health"].clone()}},
-        "control":{"supported_on_this_os":status["automatic_control_available"],
-            "compatibility":status["desktop_compatibility"]["state"],"connected":status["state"]["control_connected"]},
+        "supported_on_this_os":status["supported_on_this_os"],
         "sensor_queries":0
     })
 }
@@ -108,16 +107,15 @@ mod tests {
     }
 
     #[test]
-    fn running_controller_does_not_imply_verified_observation_or_control() {
+    fn running_controller_does_not_imply_verified_observation() {
         let data = summarize(
             &json!({"configuration":{},"saved_selection_verified":true,
             "verified_saved_selection":true,"controller_alive":true,"monitoring_verified":false,
-            "state":{"observation_count":0,"control_connected":false}}),
+            "state":{"observation_count":0}}),
             false,
         );
         assert_eq!(data["controller_state"], "running");
         assert_eq!(data["monitoring_verified"], false);
         assert_eq!(data["observation"]["count"], 0);
-        assert_eq!(data["control"]["connected"], false);
     }
 }

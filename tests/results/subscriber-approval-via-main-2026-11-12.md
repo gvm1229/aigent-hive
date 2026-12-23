@@ -9,9 +9,9 @@
 | 명령·범위 | 결과·증명 | 한계 |
 | --- | --- | --- |
 | `python -m unittest tests.conformance.release.test_stable_release_discord_notification -q` | 25개, 종료값 0, 건너뜀 없음. 허용 변수·누락·다른 값·지문·파일명·한 줄 제약과 배너→안내 순서 | 로컬 HTTP 수신기, 실제 Discord 제외 |
-| `python scripts/test-lanes.py --lane release` | 151개, 종료값 0, 10개 건너뜀. [기록](runs/20261111T161538-34693b9e22bd.md) | 아래 운영체제·실행 파일 제약 |
-| `python scripts/test-lanes.py --lane documentation` | 163개, 종료값 0, 2개 건너뜀. [기록](runs/20261111T161549-9213e0a18391.md) | 아래 심볼릭 링크 권한 제약 |
-| `python scripts/test-lanes.py --lane security` | 103개, 종료값 0, 5개 건너뜀. [기록](runs/20261111T161559-9d9fbe822145.md) | 아래 운영체제·권한 제약 |
+| `python scripts/test-lanes.py --lane release` | 151개, 종료값 0, 10개 건너뜀. 기록(`20261111T161538-34693b9e22bd`, Git 이력) | 아래 운영체제·실행 파일 제약 |
+| `python scripts/test-lanes.py --lane documentation` | 163개, 종료값 0, 2개 건너뜀. 기록(`20261111T161549-9213e0a18391`, Git 이력) | 아래 심볼릭 링크 권한 제약 |
+| `python scripts/test-lanes.py --lane security` | 103개, 종료값 0, 5개 건너뜀. 기록(`20261111T161559-9d9fbe822145`, Git 이력) | 아래 운영체제·권한 제약 |
 | `python scripts/check-human-documentation-style.py --all --output json` | 종료값 0, 지적 0건. 기존 안내 초안 17행의 지문 결합 예외 | 안내문 재작성·문구 승인 증명 제외 |
 | 두 workflow의 모든 `run`을 Git Bash의 `bash -n`에 입력 | 21개 구문 검사 종료값 0 | GitHub Actions 의미 검사·실제 실행 제외 |
 | `python scripts/check-markdown-links.py --output json`, `python scripts/check-plan-state.py` | 종료값 0 | 저장소 문서 연결·계획 정합성 범위 |
@@ -58,8 +58,8 @@
 | 실제 실행 명령 | Windows 11·Codex 결과 | 증명 범위·한계 |
 | --- | --- | --- |
 | `python -m unittest tests.conformance.release.test_stable_release_discord_notification -q` | 25개, 종료값 0, 건너뜀 없음 | 로컬 수신기와 workflow 계약, 실제 GitHub·Discord 제외 |
-| `python scripts/test-lanes.py --lane release` | 151개, 종료값 0, 10개 건너뜀. [실행 기록](runs/20261111T181508-9a56d21dc3b7.md) | 위 기존 운영체제·고정 실행 파일·심볼릭 링크 제약 동일. 이후 변경은 문서·문체 예외뿐, 출시 스크립트·workflow 동일 |
-| `python scripts/test-lanes.py --lane documentation` | 163개, 종료값 0, 2개 건너뜀. [실행 기록](runs/20261111T181748-7aa94b7214c6.md) | Windows 심볼릭 링크 권한 부재 반례 2건 제외, junction 검사는 실행 |
+| `python scripts/test-lanes.py --lane release` | 151개, 종료값 0, 10개 건너뜀. 실행 기록(`20261111T181508-9a56d21dc3b7`, Git 이력) | 위 기존 운영체제·고정 실행 파일·심볼릭 링크 제약 동일. 이후 변경은 문서·문체 예외뿐, 출시 스크립트·workflow 동일 |
+| `python scripts/test-lanes.py --lane documentation` | 163개, 종료값 0, 2개 건너뜀. 실행 기록(`20261111T181748-7aa94b7214c6`, Git 이력) | Windows 심볼릭 링크 권한 부재 반례 2건 제외, junction 검사는 실행 |
 | `python scripts/check-human-documentation-style.py --all` | 종료값 0, 지적·실패 0건 | 전체 저장소 문체 검사, 안내문 내용 승인 증명 제외 |
 | 링크·계획 상태 검사 | 각각 종료값 0 | 문서 연결·14개 계획 항목 정합성 범위 |
 | Source Wiki 색인 재생성·lint | 각각 종료값 0, 264개 문서, 경고·오류 0건 | 정본 사실 쌍과 파생 색인의 일치, 외부 서비스 동작 제외 |

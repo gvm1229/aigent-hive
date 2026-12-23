@@ -61,6 +61,26 @@ Model provider SDK·network model client dependency 없음.
 
 ## 빠른 검증
 
+push 전마다 먼저 실행:
+
+```console
+python scripts/dev-check.py quick
+python scripts/dev-check.py quick --base origin/develop
+```
+
+- 목표 1–3분, 첫 실패에서 중단. Linux cloud 컨테이너와 Windows 공통, 추가 Python 패키지 불필요(`cargo`만 필요)
+- 순서: `cargo fmt --all --check` → 계획 상태 → Markdown 링크 → 상태 등록 → 동봉 Skill 지문 → `docs/facts` 고정 지문 → 바뀐 파일 문체 검사
+- Skill 지문과 `docs/facts` 고정 지문은 HEAD 커밋 기준(push 대상 바이트). 나머지는 작업 트리 기준, 커밋 안 된 변경이 있으면 경고 한 줄
+- 문체 검사는 `--base`(기본 `origin/develop`)와의 분기점 이후 바뀐 파일과 추적 안 된 새 파일만. 전체 검사는 CI의 `--all`
+- CI 대체 아님, git 훅 자동 설치 없음. 기준 ref가 오래되었으면 먼저 `git fetch origin develop`
+
+```console
+python scripts/check-human-documentation-style.py --changed --base origin/develop
+python scripts/check-human-documentation-style.py --all --output json
+```
+
+전체 검사:
+
 ```console
 python scripts/dev-check.py rust
 python scripts/dev-check.py python
@@ -82,6 +102,32 @@ cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --all-targets --all-features --locked
 python -m unittest discover -s tests/conformance -v
 ```
+
+CLI 선택지 등록 시험은 파서 원본의 `"--…"` 문자열을 시험 코드까지 모두 검사. 새 Hive 선택지는
+`cli_help.rs` 명령 목록에, git 같은 다른 프로그램의 인자는 `cli_help/tests.rs`의 `SOURCES`
+무시 목록에 추가. 도움말을 바꾸면 `HIVE_WRITE_HELP_SNAPSHOT=1 cargo test -p hive-cli help_fits_eighty`로
+`help.snap` 재생성.
+
+로컬 lane 실행 주의:
+
+- `python scripts/test-lanes.py --lane <lane> </dev/null`처럼 표준 입력 닫기. 닫지 않으면 branch-policy 시험이 입력 대기로 멈춤
+- lane은 checkout 안의 `target/debug/hive` 고정 경로 사용. 다른 `CARGO_TARGET_DIR` 사용 시 실행 파일 복사(심볼릭 링크 거부)
+- `cli_help.rs`에 등록한 모든 명령은 `harness/subfunctions.toml`에 담당 하위 기능 필요(`notice.rs` 시험). 바꾼 뒤 `scripts/generate-subfunctions.py`로 재생성
+- 시험이 인용하는 원본을 고치면 `docs/facts`의 `repo:<경로>#sha256:` 지문 갱신 필요
+- 큰 원본은 파일 전체 대신 인용 구획만 지문: `repo:<경로>#fn:<Rust 함수 이름>#sha256:` 또는 `repo:<경로>#heading:<Markdown 제목>#sha256:`. 구획 규칙은 `scripts/source_section.py` 머리말, Rust 쪽은 `crates/hive-wiki/src/source.rs`의 같은 규칙. 이름이 둘 이상이면 실패. 지문 다시 계산: `python3 scripts/repin-fact-sources.py [사실 페이지...]`(작업 트리 기준)
+- 클라우드 컨테이너의 contract lane은 Copier 부재·root 실행·Windows 전용 시험 때문에 변경과 무관한 실패 다수. 판단 전 develop 기준 결과와 비교
+- 클라우드 컨테이너에서 `usage_monitor::activation::runner::tests::activation_phase_recovery_preserves_one_registration_and_start`는 단독 실행에서도 20분 넘게 멈춤(2026-12-18). 전체 `cargo test -p hive-cli --bin hive`는 `-- --skip activation_phase_recovery`로 실행하고 이 시험은 CI 결과로 확인
+- `cargo test` 실행 중에는 `dev-check.py`·`check-markdown-links.py`가 시험이 만든 `crates/hive-cli/.tmp*` 임시 파일 때문에 실패. 시험이 끝난 뒤 실행
+- 클라우드 컨테이너의 Rust가 CI의 stable보다 오래되면 `cargo build`가 불안정 기능 오류(E0658)로 멈춤. `rustup update stable --no-self-update` 뒤 빌드
+- 클라우드 컨테이너의 HTTPS 프록시 인증서를 `hive`가 믿지 않아 `hive update`의 npm 조회가 `invalid peer certificate: UnknownIssuer`로 실패(`SSL_CERT_FILE` 무시). GitHub 실행기·실제 PC에는 없는 제약
+- 옛 릴리스 태그가 없는 clone에서는 `tests/conformance/release`의 `test_historical_project_bases`·`test_project_base_coverage` 6건이 변경과 무관하게 실패
+
+## Claude Code 클라우드 세션 권한
+
+[`.claude/settings.json`](../../.claude/settings.json): 이 저장소만 연 Claude Code 세션의 공용 권한 설정.
+`cargo`·`python`·`uv`·`git`·`gh api` 명령은 확인 없이 실행, `git push --force`와 `claude -p`는 거부.
+프로젝트 설정의 `defaultMode: "auto"`는 Claude Code가 무시하므로 미기재. 세션 시작 시 입력창 옆 권한 선택에서 Auto 직접 선택.
+개인 설정은 추적하지 않는 `.claude/settings.local.json`에 기록.
 
 ## Local developer binary
 

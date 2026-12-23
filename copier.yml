@@ -9,7 +9,7 @@ _exclude:
   # Global setup is installed into the user's host directory, never a project.
   - ".agents/skills/user-setup"
   - ".claude/skills/user-setup"
-  - "{% if primary_host not in ['codex', 'claude'] %}.hive/config/skill-providers.json{% endif %}"
+  - "{% if primary_host not in ['codex', 'claude', 'antigravity'] %}.hive/config/skill-providers.json{% endif %}"
   # Project selection controls generated Skill directories.
   - "{% if 'aither' not in selected_project_skills %}.agents/skills/aither{% endif %}"
   - "{% if 'aither' not in selected_project_skills %}.claude/skills/aither{% endif %}"
@@ -25,28 +25,38 @@ _exclude:
   - "{% if 'eileithyia' not in selected_project_skills %}.claude/skills/eileithyia{% endif %}"
   - "{% if 'hades' not in selected_project_skills %}.agents/skills/hades{% endif %}"
   - "{% if 'hades' not in selected_project_skills %}.claude/skills/hades{% endif %}"
+  - "{% if 'aphrodite' not in selected_project_skills %}.agents/skills/aphrodite{% endif %}"
+  - "{% if 'aphrodite' not in selected_project_skills %}.claude/skills/aphrodite{% endif %}"
   - "{% if 'hephaistos' not in selected_project_skills %}.agents/skills/hephaistos{% endif %}"
   - "{% if 'hephaistos' not in selected_project_skills %}.claude/skills/hephaistos{% endif %}"
   - "{% if 'poseidon' not in selected_project_skills %}.agents/skills/poseidon{% endif %}"
   - "{% if 'poseidon' not in selected_project_skills %}.claude/skills/poseidon{% endif %}"
+  - "{% if 'ai-slop-cleaner' not in selected_project_skills %}.agents/skills/ai-slop-cleaner{% endif %}"
+  - "{% if 'ai-slop-cleaner' not in selected_project_skills %}.claude/skills/ai-slop-cleaner{% endif %}"
   - "{% if 'amend-directive' not in selected_project_skills %}.agents/skills/amend-directive{% endif %}"
   - "{% if 'amend-directive' not in selected_project_skills %}.claude/skills/amend-directive{% endif %}"
-  - "{% if 'code-polish' not in selected_project_skills %}.agents/skills/code-polish{% endif %}"
-  - "{% if 'code-polish' not in selected_project_skills %}.claude/skills/code-polish{% endif %}"
+  - "{% if 'autonomous-workflow' not in selected_project_skills %}.agents/skills/autonomous-workflow{% endif %}"
+  - "{% if 'autonomous-workflow' not in selected_project_skills %}.claude/skills/autonomous-workflow{% endif %}"
+  - "{% if 'design-curate' not in selected_project_skills %}.agents/skills/design-curate{% endif %}"
+  - "{% if 'design-curate' not in selected_project_skills %}.claude/skills/design-curate{% endif %}"
   - "{% if 'custom-subagent-create' not in selected_project_skills %}.agents/skills/custom-subagent-create{% endif %}"
   - "{% if 'custom-subagent-create' not in selected_project_skills %}.claude/skills/custom-subagent-create{% endif %}"
   - "{% if 'humanize-kor' not in selected_project_skills %}.agents/skills/humanize-kor{% endif %}"
   - "{% if 'humanize-kor' not in selected_project_skills %}.claude/skills/humanize-kor{% endif %}"
-  - "{% if 'judge' not in selected_project_skills %}.agents/skills/judge{% endif %}"
-  - "{% if 'judge' not in selected_project_skills %}.claude/skills/judge{% endif %}"
+  - "{% if 'advisor' not in selected_project_skills %}.agents/skills/advisor{% endif %}"
+  - "{% if 'advisor' not in selected_project_skills %}.claude/skills/advisor{% endif %}"
   - "{% if 'knowledge-capture' not in selected_project_skills %}.agents/skills/knowledge-capture{% endif %}"
   - "{% if 'knowledge-capture' not in selected_project_skills %}.claude/skills/knowledge-capture{% endif %}"
   - "{% if 'knowledge-manage' not in selected_project_skills %}.agents/skills/knowledge-manage{% endif %}"
   - "{% if 'knowledge-manage' not in selected_project_skills %}.claude/skills/knowledge-manage{% endif %}"
   - "{% if 'knowledge-recall' not in selected_project_skills %}.agents/skills/knowledge-recall{% endif %}"
   - "{% if 'knowledge-recall' not in selected_project_skills %}.claude/skills/knowledge-recall{% endif %}"
-  - "{% if 'multi-goal' not in selected_project_skills %}.agents/skills/multi-goal{% endif %}"
-  - "{% if 'multi-goal' not in selected_project_skills %}.claude/skills/multi-goal{% endif %}"
+  - "{% if 'orchestrator' not in selected_project_skills %}.agents/skills/orchestrator{% endif %}"
+  - "{% if 'orchestrator' not in selected_project_skills %}.claude/skills/orchestrator{% endif %}"
+  - "{% if 'orchestrator-cloud' not in selected_project_skills %}.agents/skills/orchestrator-cloud{% endif %}"
+  - "{% if 'orchestrator-cloud' not in selected_project_skills %}.claude/skills/orchestrator-cloud{% endif %}"
+  - "{% if 'overclock' not in selected_project_skills %}.agents/skills/overclock{% endif %}"
+  - "{% if 'overclock' not in selected_project_skills %}.claude/skills/overclock{% endif %}"
   - "{% if 'product-update' not in selected_project_skills %}.agents/skills/product-update{% endif %}"
   - "{% if 'product-update' not in selected_project_skills %}.claude/skills/product-update{% endif %}"
   - "{% if 'project-refresh' not in selected_project_skills %}.agents/skills/project-refresh{% endif %}"
@@ -61,16 +71,12 @@ _exclude:
   - "{% if 'quick-answer' not in selected_project_skills %}.claude/skills/quick-answer{% endif %}"
   - "{% if 'research-best-practices' not in selected_project_skills %}.agents/skills/research-best-practices{% endif %}"
   - "{% if 'research-best-practices' not in selected_project_skills %}.claude/skills/research-best-practices{% endif %}"
-  - "{% if 'run' not in selected_project_skills %}.agents/skills/run{% endif %}"
-  - "{% if 'run' not in selected_project_skills %}.claude/skills/run{% endif %}"
   - "{% if 'ship' not in selected_project_skills %}.agents/skills/ship{% endif %}"
   - "{% if 'ship' not in selected_project_skills %}.claude/skills/ship{% endif %}"
-  - "{% if 'team-execution' not in selected_project_skills %}.agents/skills/team-execution{% endif %}"
-  - "{% if 'team-execution' not in selected_project_skills %}.claude/skills/team-execution{% endif %}"
   - "{% if 'usage-guard' not in selected_project_skills %}.agents/skills/usage-guard{% endif %}"
   - "{% if 'usage-guard' not in selected_project_skills %}.claude/skills/usage-guard{% endif %}"
-  - "{% if 'verified-workflow' not in selected_project_skills %}.agents/skills/verified-workflow{% endif %}"
-  - "{% if 'verified-workflow' not in selected_project_skills %}.claude/skills/verified-workflow{% endif %}"
+  - "{% if 'wrap-up' not in selected_project_skills %}.agents/skills/wrap-up{% endif %}"
+  - "{% if 'wrap-up' not in selected_project_skills %}.claude/skills/wrap-up{% endif %}"
   # Claude project projection carries Skill bodies only, matching the Rust renderer.
   - ".claude/skills/*/agents"
   # The Discord onboarding guide belongs to the user-level installation.
@@ -293,7 +299,7 @@ discord_message_fields:
     - host
     - resume
 
-discord_webhook_url_env:
+discord_channel_id:
   type: str
   when: false
   default: ""
@@ -302,30 +308,36 @@ selected_project_skills:
   type: yaml
   when: false
   default:
+    - advisor
+    - ai-slop-cleaner
     - aither
     - amend-directive
+    - aphrodite
     - apollon
     - artemis
     - athena
-    - code-polish
+    - autonomous-workflow
+    - custom-subagent-create
     - demeter
+    - design-curate
     - eileithyia
     - hades
     - hephaistos
     - humanize-kor
-    - judge
     - knowledge-capture
     - knowledge-manage
     - knowledge-recall
-    - multi-goal
+    - orchestrator
+    - orchestrator-cloud
+    - overclock
     - poseidon
     - product-update
     - project-refresh
+    - project-setup
+    - project-transition
     - prompt-refine
     - quick-answer
     - research-best-practices
-    - run
     - ship
-    - team-execution
     - usage-guard
-    - verified-workflow
+    - wrap-up

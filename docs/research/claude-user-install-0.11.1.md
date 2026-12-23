@@ -6,7 +6,7 @@
 - [후보 36940738218](https://github.com/gvm1229/aigent-hive/actions/runs/36940738218)·[복구 게시 36942587351](https://github.com/gvm1229/aigent-hive/actions/runs/36942587351) 성공, npm 여섯 공개 압축 파일의 후보 지문 일치·test.5·latest 0.11.0 독립 확인
 - 공개 Windows 실행 파일: `sha256:2423ae6a1a8958ec429713989f355fadbbf2facde8e830744e788e2cda438799`
 - [실제 Claude 수용](../../tests/results/runs/20261001T234717-11673280f355.md): Codex·Windows, Claude 2.1.163·공개 test.5, 일반·공백·한글 경로의 설치·검증·재설치·갱신 통과, 외부 지침·설정·지식·선호 파일 보존; 모델 호출 0건
-- [실제 Codex 수용](../../tests/results/runs/20261001T234849-8d69a32ac064.md): Codex·Windows, 실제 0.159.0 격리 설치·검증·재설치·갱신과 새 app-server의 Hive 기본 스킬 2개 발견 통과, 외부 지침 보존; 모델 호출 0건
+- 실제 Codex 수용(`20261001T234849-8d69a32ac064`, Git 이력): Codex·Windows, 실제 0.159.0 격리 설치·검증·재설치·갱신과 새 app-server의 Hive 기본 스킬 2개 발견 통과, 외부 지침 보존; 모델 호출 0건
 - 미증명: 실제 사용자 설치·GUI 스킬 선택·명시 모델 호출·자연어 모델 호출, Claude 구독 대화의 스킬·질문 도구·원래 신고자 기기·UNC·긴 경로
 - 최초 게시의 npm 접수 뒤 처리 지연·현재 파일에 0.11.0 표시를 붙인 수용 자료 오류의 정정·동일 후보 복구; 제품 소유권·복구 조건 변경 0건
 

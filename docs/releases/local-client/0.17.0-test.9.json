@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "package_version": "0.17.0-test.9",
+  "product_digest": "sha256:25647c86f17fa3b5661cebe7428f97fe980a1f415da446ab2721d2f9f646f795",
+  "os": "Windows 11",
+  "date": "2026-12-02",
+  "fresh_install": {
+    "result": "pass",
+    "exit_code": 0,
+    "code": "hive.user-setup-complete",
+    "unverified_hosts": [],
+    "unverified_reasons": {}
+  },
+  "hosts": {
+    "claude": {
+      "version": "2.1.332 (Claude Code)",
+      "result": "pass"
+    },
+    "codex": {
+      "version": "codex-cli 0.171.0",
+      "result": "pass"
+    },
+    "antigravity": {
+      "version": "1.5.21",
+      "result": "pass"
+    }
+  },
+  "update_from_previous": {
+    "result": "pass",
+    "exit_code": 0,
+    "code": "hive.update-complete",
+    "unverified_hosts": [],
+    "unverified_reasons": {},
+    "from_package_version": "0.17.0-test.8",
+    "previous_install": {
+      "result": "pass",
+      "code": "hive.user-setup-complete",
+      "hosts": [
+        "claude",
+        "codex"
+      ]
+    }
+  },
+  "usage_monitor": {
+    "result": "pass",
+    "scope": "real-installation-read-only",
+    "state": "running",
+    "version": "0.17.0-test.9"
+  },
+  "claude_session": {
+    "result": "pass",
+    "note": "2026-12-02 maintainer confirmed in a new Claude Code session on the updated real install: /skills lists aigent-hive Skills with 하위 기능 wording, /hooks lists aigent-hive hooks, Apollon notice shows the bold-border colored box with the role li"
+  }
+}

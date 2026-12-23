@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "group": "B",
+  "parents": ["0.9.5", "0.10.0", "0.10.1"],
+  "source": "git show v0.10.1:crates/hive-cli/src/update_activation.rs (refresh_user_projection)",
+  "forms": [
+    {
+      "entry": "user-install",
+      "arguments": ["install", "--scope", "user", "--hosts", "codex,claude", "--apply", "--user-root", "{user_root}", "--output", "json"],
+      "expected": {"action": "InstallHiveUser", "status": "success", "exit_code": 0}
+    },
+    {
+      "entry": "user-install",
+      "arguments": ["install", "--scope", "user", "--hosts", "codex,claude", "--validate", "--user-root", "{user_root}", "--output", "json"],
+      "expected": {"action": "ValidateHiveUser", "status": "success", "exit_code": 0}
+    }
+  ]
+}

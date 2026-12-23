@@ -8,8 +8,9 @@
 //! (`dispatch-uncertain`) or that expired unclaimed blocks the flow; only an explicit requeue
 //! with the blocked envelope digest creates a new attempt. A quarantined step stops the flow.
 //!
-//! This module owns pure data only: records, paths, the state derivation, the cross-provider
-//! rule and the status line text. It never performs I/O, launches a host or worker, or calls a
+//! This module owns pure data only: records, paths, the state derivation and the status line
+//! text. A reviewer on the builder's own provider is allowed (decision 20, OV170-159); the CLI
+//! prefers another provider only when that provider is usable. It never performs I/O, launches a host or worker, or calls a
 //! model provider. Status lines are built only from Hive records (the profile resolved when the
 //! flow started and the message state derived from claim and receipt files), never from a CLI
 //! screen.
@@ -30,7 +31,7 @@ pub const MAX_ATTEMPTS: u32 = 99;
 #[derive(Debug, Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum FlowKind {
-    /// Builder, then a cross-provider reviewer, then an optional advisor.
+    /// Builder, then a reviewer (another provider when usable), then an optional advisor.
     Review,
 }
 
@@ -91,10 +92,9 @@ impl StepKind {
 pub enum HostMode {
     /// Claude: the subscribed interactive host; no non-interactive Claude invocation.
     InteractiveHost,
-    /// Codex: a worker whose invocation the host hook owns.
+    /// Codex: a worker whose invocation the host hook owns. Antigravity and Gemini are never
+    /// flow workers or reviewers (Google's Antigravity terms).
     Worker,
-    /// Gemini: a peer worker, unverified until its own real acceptance.
-    PeerWorkerUnverified,
 }
 
 impl HostMode {
@@ -102,7 +102,6 @@ impl HostMode {
     pub fn for_provider(provider: &str) -> Self {
         match provider {
             "claude" => Self::InteractiveHost,
-            "gemini" => Self::PeerWorkerUnverified,
             _ => Self::Worker,
         }
     }
@@ -110,37 +109,112 @@ impl HostMode {
 
 /// Step identity resolved through the roster when the flow starts and frozen in the record.
 #[derive(Debug, Clone, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "StepProfileRecord", into = "StepProfileRecord")]
 pub struct StepProfile {
     pub role: String,
-    pub god: Option<String>,
+    pub sub_function: Option<String>,
     pub provider: String,
     pub model: String,
     pub effort: String,
+    /// Key the stored flow record used for `sub_function`; a pre-OV170-072 record keeps `god`.
+    pub sub_function_key: crate::sub_functions::RecordKey,
+}
+
+/// Stored step profile layout; `god` is the old key of `sub_function` (OV170-072).
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct StepProfileRecord {
+    role: String,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::sub_functions::StoredName::is_absent"
+    )]
+    sub_function: crate::sub_functions::StoredName,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::sub_functions::StoredName::is_absent"
+    )]
+    god: crate::sub_functions::StoredName,
+    provider: String,
+    model: String,
+    effort: String,
+}
+
+impl TryFrom<StepProfileRecord> for StepProfile {
+    type Error = String;
+    fn try_from(record: StepProfileRecord) -> Result<Self, String> {
+        let (sub_function, sub_function_key) =
+            crate::sub_functions::read_record_key(record.sub_function, record.god, "sub_function")?;
+        Ok(Self {
+            role: record.role,
+            sub_function,
+            provider: record.provider,
+            model: record.model,
+            effort: record.effort,
+            sub_function_key,
+        })
+    }
+}
+
+impl From<StepProfile> for StepProfileRecord {
+    fn from(profile: StepProfile) -> Self {
+        let (sub_function, god) =
+            crate::sub_functions::write_record_key(profile.sub_function, profile.sub_function_key);
+        Self {
+            role: profile.role,
+            sub_function,
+            god,
+            provider: profile.provider,
+            model: profile.model,
+            effort: profile.effort,
+        }
+    }
 }
 
 impl StepProfile {
-    /// God display name, or the role id when no god names this role.
+    /// Sub-function display name, or the role id when no sub-function names this role.
     #[must_use]
-    pub fn god_display(&self) -> String {
-        self.god
+    pub fn sub_function_display(&self) -> String {
+        self.sub_function
             .as_deref()
-            .and_then(crate::gods::find)
-            .map_or_else(|| self.role.clone(), crate::gods::God::display_name)
+            .and_then(crate::sub_functions::find)
+            .map_or_else(
+                || self.role.clone(),
+                crate::sub_functions::SubFunction::display_name,
+            )
     }
 
-    /// Real acceptance exists only for Claude and Codex; Gemini stays unverified.
+    /// Refuse sending a step to a provider that is never an automated worker.
+    /// # Errors
+    /// Returns the terms-of-service refusal for Antigravity and Gemini.
+    pub fn refuse_dispatch(&self) -> Result<(), String> {
+        crate::automation_terms::refuse_automated(&self.provider)
+    }
+
+    /// Real acceptance exists only for Claude and Codex.
     #[must_use]
     pub fn verified(&self) -> bool {
-        HostMode::for_provider(&self.provider) != HostMode::PeerWorkerUnverified
+        matches!(self.provider.as_str(), "claude" | "codex")
     }
 
     fn validate(&self) -> Result<(), String> {
+        crate::automation_terms::refuse_automated(&self.provider)?;
+        self.validate_stored()
+    }
+
+    /// A stored step is read leniently (OV170-038): a 0.16.x record may still name Antigravity
+    /// or Gemini. It stays readable and unverified; sending to it is refused by
+    /// [`StepProfile::refuse_dispatch`].
+    fn validate_stored(&self) -> Result<(), String> {
         if [&self.role, &self.provider, &self.model, &self.effort]
             .iter()
             .any(|value| !valid_id(value))
-            || self.god.as_deref().is_some_and(|god| !valid_id(god))
-            || !matches!(self.provider.as_str(), "claude" | "codex" | "gemini")
+            || self
+                .sub_function
+                .as_deref()
+                .is_some_and(|sub_function| !valid_id(sub_function))
+            || !(matches!(self.provider.as_str(), "claude" | "codex")
+                || crate::automation_terms::is_terms_restricted(&self.provider))
         {
             return Err("invalid flow step profile".into());
         }
@@ -168,7 +242,10 @@ pub struct FlowRecord {
     /// Roster role that sends the first step message.
     pub initiator_role: String,
     pub steps: Vec<FlowStep>,
-    pub allow_same_provider: bool,
+    /// Retired opt-in (OV170-159). Records written before 0.17.0 keep their stored value so
+    /// their digest still matches; new records omit it. It no longer changes any rule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_same_provider: Option<bool>,
     pub brief_file: String,
     pub brief_digest: String,
     pub brief_bytes: u64,
@@ -193,13 +270,16 @@ impl FlowRecord {
     /// Rejects an invalid definition.
     pub fn seal(mut self) -> Result<Self, String> {
         self.flow_digest = self.computed_digest()?;
+        for step in &self.steps {
+            step.profile.validate()?;
+        }
         self.validate()?;
         Ok(self)
     }
 
     /// # Errors
-    /// Rejects unsafe ids, a wrong step order, a same-provider review without opt-in, a wrong
-    /// brief path, a wrong trust label or a digest mismatch.
+    /// Rejects unsafe ids, a wrong step order, a wrong brief path, a wrong trust label or a
+    /// digest mismatch. A same-provider reviewer is valid (decision 20).
     pub fn validate(&self) -> Result<(), String> {
         if self.schema_version != FLOW_SCHEMA_VERSION
             || self.trust != UNTRUSTED_DATA
@@ -228,13 +308,8 @@ impl FlowRecord {
             if step.index as usize != index || step.kind != *kind {
                 return Err("flow steps are out of order".into());
             }
-            step.profile.validate()?;
+            step.profile.validate_stored()?;
         }
-        check_cross_provider(
-            &self.steps[0].profile,
-            &self.steps[1].profile,
-            self.allow_same_provider,
-        )?;
         if self.brief_file != brief_path(&self.flow_id) {
             return Err("flow brief path is outside its flow folder".into());
         }
@@ -255,23 +330,6 @@ impl FlowRecord {
         right.flow_digest.clear();
         left == right
     }
-}
-
-/// Reviewer must run on another provider than the builder unless explicitly allowed.
-/// # Errors
-/// Returns the refusal sentence.
-pub fn check_cross_provider(
-    builder: &StepProfile,
-    reviewer: &StepProfile,
-    allow_same_provider: bool,
-) -> Result<(), String> {
-    if !allow_same_provider && builder.provider == reviewer.provider {
-        return Err(format!(
-            "reviewer {} resolves to the builder's provider {}; cross review needs another provider (or --allow-same-provider)",
-            reviewer.role, builder.provider
-        ));
-    }
-    Ok(())
 }
 
 /// Result of the previous step carried into the next step as data.
@@ -461,26 +519,23 @@ pub fn provider_display_name(provider: &str) -> String {
     match provider {
         "claude" => "Claude".into(),
         "codex" => "Codex".into(),
-        "gemini" => "Gemini".into(),
         other => other.into(),
     }
 }
 
-/// Short model display names for the exact ids the roster uses. Unknown ids stay raw, so the
-/// screen never invents a name.
+/// Short model display names for the exact ids the roster uses. Claude ids need no entry here:
+/// [`claude_display_name`] reads them, so a synced model table never leaves a name behind.
+/// Other unknown ids stay raw, so the screen never invents a name.
 const MODEL_DISPLAY_NAMES: &[(&str, &str)] = &[
-    ("claude-fable-5-2", "Fable 5.2"),
-    ("claude-fable-5-1", "Fable 5.1"),
-    ("claude-fable-5", "Fable 5"),
-    ("claude-opus-5-5", "Opus 5.5"),
-    ("claude-opus-5", "Opus 5"),
-    ("claude-opus-4-8", "Opus 4.8"),
-    ("claude-sonnet-5-5", "Sonnet 5.5"),
-    ("claude-sonnet-5", "Sonnet 5"),
-    ("claude-haiku-5-5", "Haiku 5.5"),
+    ("gpt-6.1-sol", "GPT-6.1 Sol"),
+    ("gpt-6-sol", "GPT-6 Sol"),
+    ("gpt-6.1-terra", "GPT-6.1 Terra"),
+    ("gpt-6-luna", "GPT-6 Luna"),
     ("gpt-5.6-terra", "GPT-5.6 Terra"),
     ("gpt-5.6-sol", "GPT-5.6 Sol"),
     ("gpt-5.6-luna", "GPT-5.6 Luna"),
+    ("gemini-4-neon-high", "Gemini 4 Neon (High)"),
+    ("gemini-4-neon-medium", "Gemini 4 Neon (Medium)"),
 ];
 
 #[must_use]
@@ -488,10 +543,31 @@ pub fn model_display_name(model: &str) -> String {
     MODEL_DISPLAY_NAMES
         .iter()
         .find_map(|(id, name)| (*id == model).then(|| (*name).to_owned()))
+        .or_else(|| claude_display_name(model))
         .unwrap_or_else(|| model.to_owned())
 }
 
-/// `Athena (Claude Fable 5.2 · high) ▸ 검토 중`, with ` [미검증]` / ` [unverified]` for Gemini.
+/// `claude-opus-5-6` → `Opus 5.6`. Only the exact `claude-<family>-<major>[-<minor>]` form of a
+/// known family with one- or two-digit versions; a dated snapshot or any other id gives `None`.
+fn claude_display_name(model: &str) -> Option<String> {
+    let mut parts = model.strip_prefix("claude-")?.split('-');
+    let family = match parts.next()? {
+        "fable" => "Fable",
+        "opus" => "Opus",
+        "sonnet" => "Sonnet",
+        "haiku" => "Haiku",
+        _ => return None,
+    };
+    let version: Vec<&str> = parts.collect();
+    let valid = (1..=2).contains(&version.len())
+        && version
+            .iter()
+            .all(|part| (1..=2).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit()));
+    valid.then(|| format!("{family} {}", version.join(".")))
+}
+
+/// `Athena (Claude Fable 5.2 · high) ▸ 검토 중`, with ` [미검증]` / ` [unverified]` for an
+/// unknown provider.
 #[must_use]
 pub fn status_line(
     profile: &StepProfile,
@@ -501,7 +577,7 @@ pub fn status_line(
 ) -> String {
     let mut line = format!(
         "{} ({} {} · {}) ▸ {}",
-        profile.god_display(),
+        profile.sub_function_display(),
         provider_display_name(&profile.provider),
         model_display_name(&profile.model),
         profile.effort,
@@ -661,24 +737,47 @@ mod tests {
 
     fn profile(
         role: &str,
-        god: Option<&str>,
+        sub_function: Option<&str>,
         provider: &str,
         model: &str,
         effort: &str,
     ) -> StepProfile {
         StepProfile {
             role: role.into(),
-            god: god.map(Into::into),
+            sub_function: sub_function.map(Into::into),
             provider: provider.into(),
             model: model.into(),
             effort: effort.into(),
+            sub_function_key: crate::sub_functions::RecordKey::Current,
         }
+    }
+
+    #[test]
+    fn flow_record_with_the_old_god_key_reads_and_keeps_its_digest() {
+        let current = record(claude(), codex(), None).unwrap();
+        let text = serde_json::to_string(&current).unwrap();
+        assert!(text.contains("\"sub_function\":\"hephaistos\"") && !text.contains("\"god\""));
+        let mut legacy = current.clone();
+        for step in &mut legacy.steps {
+            step.profile.sub_function_key = crate::sub_functions::RecordKey::Legacy;
+        }
+        let legacy = legacy.seal().unwrap();
+        let stored = serde_json::to_string(&legacy).unwrap();
+        assert!(stored.contains("\"god\":\"hephaistos\"") && !stored.contains("\"sub_function\""));
+        let read: FlowRecord = serde_json::from_str(&stored).unwrap();
+        read.validate().unwrap();
+        assert_eq!(
+            read.steps[1].profile.sub_function.as_deref(),
+            Some("athena")
+        );
+        assert_eq!(read.steps[1].profile.sub_function_display(), "Athena");
+        assert_eq!(serde_json::to_string(&read).unwrap(), stored);
     }
 
     fn record(
         builder: StepProfile,
         reviewer: StepProfile,
-        allow: bool,
+        allow: Option<bool>,
     ) -> Result<FlowRecord, String> {
         let flow_id = flow_id_for(&crate::sha256_digest(b"flow-key"));
         FlowRecord {
@@ -812,34 +911,53 @@ mod tests {
                 format!("Athena (Codex GPT-5.6 Terra · max) ▸ {text}")
             );
         }
-        let gemini = profile(
-            "hive-research-specialist",
-            None,
-            "gemini",
-            "gemini-3-pro-preview",
-            "high",
-        );
-        assert_eq!(
-            status_line(
-                &gemini,
-                StepKind::Reviewer,
-                Some(MessageState::Queued),
-                true
-            ),
-            "hive-research-specialist (Gemini gemini-3-pro-preview · high) ▸ 대기 [미검증]"
-        );
-        assert!(!gemini.verified());
+        for provider in ["gemini", "antigravity"] {
+            let refused = profile(
+                "hive-research-specialist",
+                None,
+                provider,
+                "gemini-3-pro-preview",
+                "high",
+            );
+            assert!(!refused.verified());
+            assert_eq!(
+                refused.validate().unwrap_err(),
+                crate::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL
+            );
+            // OV170-038: a stored record stays readable; sending to it is refused.
+            refused.validate_stored().unwrap();
+            assert_eq!(
+                refused.refuse_dispatch().unwrap_err(),
+                crate::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL
+            );
+        }
         assert_eq!(HostMode::for_provider("claude"), HostMode::InteractiveHost);
         assert_eq!(HostMode::for_provider("codex"), HostMode::Worker);
     }
 
     #[test]
-    fn flow_record_requires_cross_provider_review_and_binds_fields() {
-        let sealed = record(claude(), codex(), false).unwrap();
+    fn flow_record_allows_same_provider_review_and_binds_fields() {
+        let sealed = record(claude(), codex(), None).unwrap();
         sealed.validate().unwrap();
-        let same = record(claude(), claude(), false).unwrap_err();
-        assert!(same.contains("cross review"), "{same}");
-        record(claude(), claude(), true).unwrap();
+        // Decision 20 (OV170-159): a same-provider reviewer is valid without any opt-in.
+        record(claude(), claude(), None)
+            .unwrap()
+            .validate()
+            .unwrap();
+        let stored = serde_json::to_value(&sealed).unwrap();
+        assert!(stored.get("allow_same_provider").is_none(), "{stored}");
+        // Records stored before 0.17.0 keep the retired field and still validate.
+        for old in [false, true] {
+            let legacy = record(claude(), claude(), Some(old)).unwrap();
+            let bytes = serde_json::to_string(&legacy).unwrap();
+            assert!(
+                bytes.contains(&format!("\"allow_same_provider\":{old}")),
+                "{bytes}"
+            );
+            let read: FlowRecord = serde_json::from_str(&bytes).unwrap();
+            read.validate().unwrap();
+            assert_eq!(serde_json::to_string(&read).unwrap(), bytes);
+        }
         let mut forged = sealed.clone();
         forged.steps[1].profile.model = "other".into();
         assert!(forged.validate().unwrap_err().contains("digest"));
@@ -858,7 +976,7 @@ mod tests {
 
     #[test]
     fn flow_step_links_are_deterministic_and_bounded() {
-        let sealed = record(claude(), codex(), false).unwrap();
+        let sealed = record(claude(), codex(), None).unwrap();
         let id = step_message_id(&sealed.flow_id, 1, 2);
         assert_eq!(id, step_message_id(&sealed.flow_id, 1, 2));
         assert_ne!(id, step_message_id(&sealed.flow_id, 1, 1));
@@ -927,5 +1045,40 @@ mod tests {
         assert!(String::from_utf8(escape)
             .unwrap()
             .contains("| ok\u{fffd}[2J"));
+    }
+
+    /// Every Claude model of the table has the table's screen name, so a synced version never
+    /// shows as a raw id.
+    #[test]
+    fn every_claude_table_model_has_a_display_name() {
+        // Read at test time: the table is data and is never embedded in a build.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../harness/roles/model-tiers.toml");
+        let table: toml::Value = toml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        for entry in table["hosts"]["claude"]["models"].as_array().unwrap() {
+            let name = entry["name"].as_str().unwrap();
+            let model = entry["model"].as_str().unwrap();
+            assert_eq!(format!("Claude {}", model_display_name(model)), name);
+        }
+    }
+
+    #[test]
+    fn claude_names_come_from_the_id_and_other_ids_stay_raw() {
+        assert_eq!(model_display_name("claude-opus-5"), "Opus 5");
+        assert_eq!(model_display_name("claude-opus-4-8"), "Opus 4.8");
+        assert_eq!(model_display_name("claude-sonnet-6-10"), "Sonnet 6.10");
+        for raw in [
+            "claude-opus",
+            "claude-opus-",
+            "claude-opus-5-",
+            "claude-opus-5-6-1",
+            "claude-opus-4-5-20251101",
+            "claude-opus-5-20251101",
+            "claude-opus-5-x",
+            "claude-nova-5",
+            "opus",
+        ] {
+            assert_eq!(model_display_name(raw), raw);
+        }
     }
 }

@@ -3,10 +3,32 @@ schema_version: 1
 skills: []
 {% else -%}
 skills:
+{% if 'advisor' in selected_project_skills -%}
+- name: advisor
+  source_type: built-in
+  content_digest: sha256:8dacc8f91dc539d5e13894ea4967b0c4f09b8a1ec7401663e7a2a5c5174c92cf
+  side_effect_class: read-only
+  capabilities:
+  - filesystem-read
+  - run-state
+  - subagents
+  consent_digest: null
+{% endif -%}
+{% if 'ai-slop-cleaner' in selected_project_skills -%}
+- name: ai-slop-cleaner
+  source_type: built-in
+  content_digest: sha256:b3e0616ab2d66e65d54f5b7312853398b77b94303286c32384aedd9962909604
+  side_effect_class: project-write
+  capabilities:
+  - filesystem-read
+  - filesystem-write
+  - shell
+  consent_digest: null
+{% endif -%}
 {% if 'aither' in selected_project_skills -%}
 - name: aither
   source_type: built-in
-  content_digest: sha256:9d3ab36dfb86853cb3589a8591bcfdc393ed2eb29a179e0f386a2309f0b86e87
+  content_digest: sha256:fe015c73e938652b75064bec89d4f6ac8dd730daea7021dbd7dd7c4d4f5dda50
   side_effect_class: read-only
   capabilities:
   - filesystem-read
@@ -15,7 +37,7 @@ skills:
 {% if 'amend-directive' in selected_project_skills -%}
 - name: amend-directive
   source_type: built-in
-  content_digest: sha256:8e9ad50eb58c10d535c7773e58d95a40b07e84da47a223fbd9655e15969ac15c
+  content_digest: sha256:47a488e35389c4cc8835388cccb0df06d7844e6947ce51bf0b3c58166425eef9
   side_effect_class: project-write
   capabilities:
   - filesystem-read
@@ -23,10 +45,19 @@ skills:
   - shell
   consent_digest: null
 {% endif -%}
+{% if 'aphrodite' in selected_project_skills -%}
+- name: aphrodite
+  source_type: built-in
+  content_digest: sha256:35fd313b500235aa5359d89d7cfc78598412444ac9b3c97235ee427fcb890284
+  side_effect_class: read-only
+  capabilities:
+  - filesystem-read
+  consent_digest: null
+{% endif -%}
 {% if 'apollon' in selected_project_skills -%}
 - name: apollon
   source_type: built-in
-  content_digest: sha256:9c3834217cb2a0a13e86a8342de08045aa59ceeedc6ec4eaf44b88dc38b7d859
+  content_digest: sha256:078672c22efcdb34b805d35b9192de2510443bae9ca07da970814ced3b027d92
   side_effect_class: read-only
   capabilities:
   - filesystem-read
@@ -35,7 +66,7 @@ skills:
 {% if 'artemis' in selected_project_skills -%}
 - name: artemis
   source_type: built-in
-  content_digest: sha256:61fe63605839f01b33df24ee565192929b4b2315819ff5fa4ad5d0d403e62beb
+  content_digest: sha256:d59b25ad00ab7c4a4e692ed9979e0215bd49d590c884564fafcecc4f41e04af5
   side_effect_class: read-only
   capabilities:
   - filesystem-read
@@ -44,16 +75,18 @@ skills:
 {% if 'athena' in selected_project_skills -%}
 - name: athena
   source_type: built-in
-  content_digest: sha256:736754bdf14368b61f01c74e3f3bd3bd9d285416e22d2ac843f07ecb316a34a0
-  side_effect_class: read-only
+  content_digest: sha256:2d9101e9348903d846128480970aaef854d1d0eddfadb3d858bf9f649f3d9f9e
+  side_effect_class: project-write
   capabilities:
   - filesystem-read
+  - filesystem-write
+  - run-state
   consent_digest: null
 {% endif -%}
-{% if 'code-polish' in selected_project_skills -%}
-- name: code-polish
+{% if 'autonomous-workflow' in selected_project_skills -%}
+- name: autonomous-workflow
   source_type: built-in
-  content_digest: sha256:834fe741e1125b76f457ba3b421e73567b3bdcee475ddaa1b16997677bea5f43
+  content_digest: sha256:37638b5afacfcbafaeac31e45b23aea323353d21d921ff89098e164678452530
   side_effect_class: project-write
   capabilities:
   - filesystem-read
@@ -77,16 +110,27 @@ skills:
 {% if 'demeter' in selected_project_skills -%}
 - name: demeter
   source_type: built-in
-  content_digest: sha256:69db6ec2c15836bdba3d930584077f8250e96939d846de1be841d45eca17cabe
+  content_digest: sha256:14940e2914d3dcdbc85d65cbfc782444f8d2148b9f5838f849cf9d2f35430e88
   side_effect_class: read-only
   capabilities:
   - filesystem-read
   consent_digest: null
 {% endif -%}
+{% if 'design-curate' in selected_project_skills -%}
+- name: design-curate
+  source_type: built-in
+  content_digest: sha256:27e056f74dd1b70abb5336299824372b57ee7a364a0996e8db18f650a0c0a81a
+  side_effect_class: project-write
+  capabilities:
+  - filesystem-read
+  - filesystem-write
+  - shell
+  consent_digest: null
+{% endif -%}
 {% if 'eileithyia' in selected_project_skills -%}
 - name: eileithyia
   source_type: built-in
-  content_digest: sha256:3a612ba82af99404402e500f2826ce6ceafa2cbd064f0464e4b657b1781384c7
+  content_digest: sha256:65f03b7d62c64c143a360ba06655f0deb739897bf3410384d38a93888780f3dc
   side_effect_class: read-only
   capabilities:
   - filesystem-read
@@ -95,7 +139,7 @@ skills:
 {% if 'hades' in selected_project_skills -%}
 - name: hades
   source_type: built-in
-  content_digest: sha256:8e592bd1e3899d32353cb4ec93b00bad5e3cdd096ec685bcbd7110aa7c299a19
+  content_digest: sha256:eff4f09b321f77c7345f0af11d3b0c7d12bbca7956cc412ca10dc353e7b38dca
   side_effect_class: read-only
   capabilities:
   - filesystem-read
@@ -104,7 +148,7 @@ skills:
 {% if 'hephaistos' in selected_project_skills -%}
 - name: hephaistos
   source_type: built-in
-  content_digest: sha256:cf6ae542648adb151468eb877fa0d7ff8f5455d5cb972b111955a11cbd5e817d
+  content_digest: sha256:f602161d89af9a3178b83f95649540dfdc79e10f8654f5a3bd162e7ca8be4a3f
   side_effect_class: read-only
   capabilities:
   - filesystem-read
@@ -113,7 +157,7 @@ skills:
 {% if 'humanize-kor' in selected_project_skills -%}
 - name: humanize-kor
   source_type: built-in
-  content_digest: sha256:b356691df025bb30def279528450be5c5c9085adf11457efcda87834ef452f67
+  content_digest: sha256:9b3bab28585b5682de4c5b47f26603bd3c51ae6ab3b4915f615ec4663cbfc162
   side_effect_class: project-write
   capabilities:
   - filesystem-read
@@ -121,21 +165,10 @@ skills:
   - shell
   consent_digest: null
 {% endif -%}
-{% if 'judge' in selected_project_skills -%}
-- name: judge
-  source_type: built-in
-  content_digest: sha256:eff261723439586f4b8e0b5b78b6976c33f56a6bfb38f13439e56fe140ca13e9
-  side_effect_class: read-only
-  capabilities:
-  - filesystem-read
-  - run-state
-  - subagents
-  consent_digest: null
-{% endif -%}
 {% if 'knowledge-capture' in selected_project_skills -%}
 - name: knowledge-capture
   source_type: built-in
-  content_digest: sha256:3ddc5bf3e58c774266ce2bb11654fa54c80e0a09c519347b9de54d61eedaaa11
+  content_digest: sha256:aedbdcd4cba90be019b77bf9a0e23c717a4c3d420df55238adccc4cb4da1a8f6
   side_effect_class: external-write
   capabilities:
   - filesystem-read
@@ -148,7 +181,7 @@ skills:
 {% if 'knowledge-manage' in selected_project_skills -%}
 - name: knowledge-manage
   source_type: built-in
-  content_digest: sha256:b1b7ad59c87dd00925c9f48b523d56fe5123a2e4ed2d4a051b7a832beeed33ef
+  content_digest: sha256:8cc9d0477116a0aa8d12b04eeaabdd2faeb58f323f8bd15c13de602035e60e5f
   side_effect_class: external-write
   capabilities:
   - filesystem-read
@@ -161,7 +194,7 @@ skills:
 {% if 'knowledge-recall' in selected_project_skills -%}
 - name: knowledge-recall
   source_type: built-in
-  content_digest: sha256:d80f5871428941be1d05b12d488857f40bb894752c0c4354cee12f15a46578f6
+  content_digest: sha256:7d4e1aea9f3ea5cdf8a1d098a59eec202e351a29dc1b9f9236f0ed3eff118f78
   side_effect_class: read-only
   capabilities:
   - filesystem-read
@@ -169,10 +202,10 @@ skills:
   - shell
   consent_digest: null
 {% endif -%}
-{% if 'multi-goal' in selected_project_skills -%}
-- name: multi-goal
+{% if 'orchestrator' in selected_project_skills -%}
+- name: orchestrator
   source_type: built-in
-  content_digest: sha256:78519d508ec6b8836c67e2e608c07398aa093bbd70fe0bf5ed69e77f824c7f94
+  content_digest: sha256:6e542de1eef6e36214a4f10cc89b9571107ee5cf933ad8d5bc3778e02a1e76b2
   side_effect_class: project-write
   capabilities:
   - filesystem-read
@@ -182,19 +215,48 @@ skills:
   - subagents
   consent_digest: null
 {% endif -%}
+{% if 'orchestrator-cloud' in selected_project_skills -%}
+- name: orchestrator-cloud
+  source_type: built-in
+  content_digest: sha256:c9f90e5fb655047696d0788f1ceb1db323e7e6bfb7b82552db3482ce9c06bddb
+  side_effect_class: project-write
+  capabilities:
+  - filesystem-read
+  - filesystem-write
+  - run-state
+  - shell
+  - subagents
+  consent_digest: null
+{% endif -%}
+{% if 'overclock' in selected_project_skills -%}
+- name: overclock
+  source_type: built-in
+  content_digest: sha256:c57bea0b9cd68c31cda3262c7dabdbbd0d0a5af02db65dc696c3a7d8a89295a5
+  side_effect_class: project-write
+  capabilities:
+  - filesystem-read
+  - filesystem-write
+  - run-state
+  - shell
+  consent_digest: null
+{% endif -%}
 {% if 'poseidon' in selected_project_skills -%}
 - name: poseidon
   source_type: built-in
-  content_digest: sha256:d68986cffd108857365eae115bba9ef4ddfd2d42f93e7c9195f4290fbd4b5266
-  side_effect_class: read-only
+  content_digest: sha256:2782ae9f4191ed92aad5554105cd51ddd9393f1c99ddf6fa138f9df172ce0f6c
+  side_effect_class: project-write
   capabilities:
   - filesystem-read
+  - filesystem-write
+  - run-state
+  - shell
+  - subagents
   consent_digest: null
 {% endif -%}
 {% if 'product-update' in selected_project_skills -%}
 - name: product-update
   source_type: built-in
-  content_digest: sha256:4f701367ef653b5119ae2927d20e35986c498df23aee84d0e6f5adb5b8ee97b6
+  content_digest: sha256:202230aa9d42450fc54427bee155c36eda8146593b75cd65a723b15594900bce
   side_effect_class: project-write
   capabilities:
   - filesystem-read
@@ -205,7 +267,7 @@ skills:
 {% if 'project-refresh' in selected_project_skills -%}
 - name: project-refresh
   source_type: built-in
-  content_digest: sha256:8c252fa5ef5c4c40647cc11127a404f0bac7c096648e8b3ca9f8af9655203067
+  content_digest: sha256:0e6cfab722e748e9b2e93d9a7b850ccaab875f695a08c7d7959651de0e5e631e
   side_effect_class: project-write
   capabilities:
   - filesystem-read
@@ -216,7 +278,7 @@ skills:
 {% if 'project-setup' in selected_project_skills -%}
 - name: project-setup
   source_type: built-in
-  content_digest: sha256:01cf16fb17646efbb3fa714d6f851dcb6b19b22914547f5316136fafb145611a
+  content_digest: sha256:ad2307e6387895093ec35c534617e2b5569575892ac905cf2bf56b8dc64ad66c
   side_effect_class: project-write
   capabilities:
   - filesystem-read
@@ -238,7 +300,7 @@ skills:
 {% if 'prompt-refine' in selected_project_skills -%}
 - name: prompt-refine
   source_type: built-in
-  content_digest: sha256:bbd9a76fed57e1276aa94266709d79f656eafebc98e58723c5f8286b979399ed
+  content_digest: sha256:afadf3bbd2f51b79e49ac028fc0d72c88ee9187df31c263ffec120bdc6f5d475
   side_effect_class: none
   capabilities: []
   consent_digest: null
@@ -246,7 +308,7 @@ skills:
 {% if 'quick-answer' in selected_project_skills -%}
 - name: quick-answer
   source_type: built-in
-  content_digest: sha256:c0c9e6a8f23861e8c316c9e38091430fda5125ea0d371ed57b14f9f1631ac1a1
+  content_digest: sha256:6b5cbcd42f36549d027156fa8112e2dad6c5d08c8f51aa5b6b6a3d864b0c1ff7
   side_effect_class: none
   capabilities: []
   consent_digest: null
@@ -262,45 +324,21 @@ skills:
   - shell
   consent_digest: null
 {% endif -%}
-{% if 'run' in selected_project_skills -%}
-- name: run
-  source_type: built-in
-  content_digest: sha256:b0163dc5734d08fd4e999d3e214cb9c8a846c8ce1dd6fa4c794ba9e0945366e0
-  side_effect_class: project-write
-  capabilities:
-  - filesystem-read
-  - filesystem-write
-  - run-state
-  consent_digest: null
-{% endif -%}
 {% if 'ship' in selected_project_skills -%}
 - name: ship
   source_type: built-in
-  content_digest: sha256:4b37fb1da9359f17bdc4a066c0fdf0c03494067c01567f8eacf9a7ce0f6ece47
+  content_digest: sha256:07561b853b5ad34af4a928c111bfcb75de52830837488007eb655d32689c0060
   side_effect_class: project-write
   capabilities:
   - filesystem-read
   - filesystem-write
   - shell
-  consent_digest: null
-{% endif -%}
-{% if 'team-execution' in selected_project_skills -%}
-- name: team-execution
-  source_type: built-in
-  content_digest: sha256:64be6b47a882ec8aa43b3bcc5357923a65f98edf7dcc58cf2ed68c6babcc776e
-  side_effect_class: project-write
-  capabilities:
-  - filesystem-read
-  - filesystem-write
-  - run-state
-  - shell
-  - subagents
   consent_digest: null
 {% endif -%}
 {% if 'usage-guard' in selected_project_skills -%}
 - name: usage-guard
   source_type: built-in
-  content_digest: sha256:26852e1a4681177d0451f22085229d54a1df872b29fa53376b35bc564a07800d
+  content_digest: sha256:6a123ab2b8f443e6d2b50b8c70974d34784dc1a1e81bdb2c367354fab077f11b
   side_effect_class: project-write
   capabilities:
   - filesystem-read
@@ -309,17 +347,16 @@ skills:
   - shell
   consent_digest: null
 {% endif -%}
-{% if 'verified-workflow' in selected_project_skills -%}
-- name: verified-workflow
+{% if 'wrap-up' in selected_project_skills -%}
+- name: wrap-up
   source_type: built-in
-  content_digest: sha256:f06e29b9f7738d4ef33c16bd45fea4844e9408b87ee287c611d152d2f6c76cf6
+  content_digest: sha256:55dbe9a631b22d5816740b4561710a6a5af046d7197d1c7c20719ba4a5cfe4fe
   side_effect_class: project-write
   capabilities:
   - filesystem-read
   - filesystem-write
   - run-state
   - shell
-  - subagents
   consent_digest: null
 {% endif -%}
 {% endif -%}

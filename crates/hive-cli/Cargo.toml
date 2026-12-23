@@ -30,6 +30,9 @@ serde.workspace = true
 serde_json.workspace = true
 serde_json_canonicalizer.workspace = true
 serde_yaml.workspace = true
+# Hades reads running processes' working folders before it removes an agent worktree; the
+# disk floor (OV170-188) reads each drive's free and total bytes.
+sysinfo = { version = "=0.39.6", default-features = false, features = ["system", "disk"] }
 toml.workspace = true
 ureq.workspace = true
 tempfile.workspace = true
@@ -41,7 +44,6 @@ nix = { version = "=0.31.3", default-features = false, features = ["process", "s
 core-foundation = "=0.10.1"
 libproc = "=0.14.11"
 security-framework = "=3.7.0"
-sysinfo = { version = "=0.39.6", default-features = false, features = ["system"] }
 
 [dev-dependencies]
 ed25519-dalek.workspace = true

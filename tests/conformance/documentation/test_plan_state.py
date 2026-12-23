@@ -16,9 +16,9 @@ class PlanStateTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.write("docs/plans/PLAN.md", "> Product version: `0.11.0`\n\n## Active fragments\n\n"
+        self.write("docs/state/PLAN.md", "> Product version: `0.11.0`\n\n## Active fragments\n\n"
                    "| Fragment | Checklist | 범위 |\n| --- | --- | --- |\n"
-                   "| [one](active/one.md) | A-* | 예제 |\n\n## Summary\n"
+                   "| [one](../plans/active/one.md) | A-* | 예제 |\n\n## Summary\n"
                    + policy.START + "\nold\n" + policy.END + "\nTAIL\n")
         self.write("docs/state/CURRENT.md", "USER PREFIX\n" + policy.START + "\nold\n" + policy.END + "\nUSER SUFFIX\n")
         self.fragment("- [ ] [A-001] first\n  - state: agent-owned\n")
@@ -37,6 +37,20 @@ class PlanStateTests(unittest.TestCase):
         p = self.write(relative, text)
         return "repo:" + relative + "#sha256:" + hashlib.sha256(p.read_bytes()).hexdigest()
 
+    def test_crlf_and_lf_checkouts_give_one_digest(self):
+        # `*.ps1 eol=crlf`: Windows checks out CRLF, Git stores LF; one commit, one digest.
+        lf = b"Write-Host 'a'\nWrite-Host 'b'\n"
+        crlf = lf.replace(b"\n", b"\r\n")
+        expected = hashlib.sha256(lf).hexdigest()
+        self.assertEqual(policy.repository_digest(lf, "scripts/install.ps1"), expected)
+        self.assertEqual(policy.repository_digest(crlf, "scripts/install.ps1"), expected)
+        self.assertEqual(policy.repository_digest(crlf, "scripts/RUN.CMD"), expected)
+        # Every other file, binary ones included, is hashed byte for byte.
+        binary = b"%PDF-1.7\r\n\x00\xff\r\n"
+        self.assertEqual(policy.repository_digest(binary, "docs/guide.pdf"),
+                         hashlib.sha256(binary).hexdigest())
+        self.assertNotEqual(policy.repository_digest(crlf, "docs/notes.md"), expected)
+
     def test_ignores_unregistered_historical_and_backlog_items(self):
         self.write("docs/plans/active/history.md", "- [x] [OLD-001] historical\n")
         self.write("docs/plans/backlog/idea.md", "- [x] [OLD-002] candidate\n")
@@ -45,8 +59,8 @@ class PlanStateTests(unittest.TestCase):
         self.assertEqual(plan.completed_product_ids(), set())
 
     def test_versioned_fragment_filename_is_supported(self):
-        p = self.root / "docs/plans/PLAN.md"
-        p.write_text(p.read_text(encoding="utf-8").replace("active/one.md", "active/work-0.11.0.md"), encoding="utf-8")
+        p = self.root / "docs/state/PLAN.md"
+        p.write_text(p.read_text(encoding="utf-8").replace("../plans/active/one.md", "../plans/active/work-0.11.0.md"), encoding="utf-8")
         (self.root / "docs/plans/active/one.md").rename(self.root / "docs/plans/active/work-0.11.0.md")
         self.assertEqual(set(policy.load_plan(self.root).criteria), {"A-001"})
 
@@ -163,7 +177,7 @@ class PlanStateTests(unittest.TestCase):
         self.assertEqual(len(policy.render(policy.load_plan(self.root))), 2)
         self.assertEqual(before, {p: p.read_bytes() for p in self.root.rglob("*.md")})
         self.assertEqual(len(policy.render(policy.load_plan(self.root), write=True)), 2)
-        for path in (self.root / "docs/plans/PLAN.md", self.root / "docs/state/CURRENT.md"):
+        for path in (self.root / "docs/state/PLAN.md", self.root / "docs/state/CURRENT.md"):
             prior, after = before[path], path.read_bytes()
             self.assertEqual(prior.split(policy.START.encode())[0], after.split(policy.START.encode())[0])
             self.assertEqual(prior.split(policy.END.encode())[1], after.split(policy.END.encode())[1])
@@ -174,14 +188,14 @@ class PlanStateTests(unittest.TestCase):
         p.write_bytes(p.read_bytes().replace(b"\n", b"\r\n"))
         policy.render(policy.load_plan(self.root), write=True)
         self.assertNotIn(b"\n", p.read_bytes().replace(b"\r\n", b""))
-        before = (self.root / "docs/plans/PLAN.md").read_bytes()
+        before = (self.root / "docs/state/PLAN.md").read_bytes()
         p.write_bytes(b"missing markers")
         with self.assertRaises(policy.PlanError): policy.render(policy.load_plan(self.root), write=True)
-        self.assertEqual(before, (self.root / "docs/plans/PLAN.md").read_bytes())
+        self.assertEqual(before, (self.root / "docs/state/PLAN.md").read_bytes())
 
     def test_changed_inputs_are_not_overwritten(self):
         plan = policy.load_plan(self.root)
-        p = self.root / "docs/plans/PLAN.md"
+        p = self.root / "docs/state/PLAN.md"
         p.write_bytes(p.read_bytes() + b"concurrent edit\n")
         with self.assertRaisesRegex(policy.PlanError, "changed"): policy.render(plan, write=True)
         self.assertTrue(p.read_bytes().endswith(b"concurrent edit\n"))
@@ -204,10 +218,10 @@ class PlanStateTests(unittest.TestCase):
         self.assertFalse(list(self.root.rglob('.hive-plan-*')))
 
     def test_rejects_escaping_or_unlinked_registration(self):
-        p = self.root / "docs/plans/PLAN.md"
+        p = self.root / "docs/state/PLAN.md"
         original = p.read_text(encoding="utf-8")
-        for link in ("../secret.md", "active/../secret.md", "active/missing.md"):
-            p.write_text(original.replace("active/one.md", link), encoding="utf-8")
+        for link in ("../secret.md", "../plans/active/../secret.md", "../plans/active/missing.md", "active/one.md"):
+            p.write_text(original.replace("../plans/active/one.md", link), encoding="utf-8")
             with self.assertRaises(policy.PlanError): policy.load_plan(self.root)
 
 

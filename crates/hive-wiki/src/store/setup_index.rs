@@ -1,7 +1,7 @@
 //! Explicit setup approval binds the exact local source declarations before any external read.
 use super::{
-    registry_bytes, CapMetadataExt, CollectionKind, CollectionState, RagStore, StoreCommit,
-    UserSetupIndexScope, WikiError, COLLECTION_REGISTRY_RELATIVE,
+    registry_bytes, CollectionKind, CollectionState, RagStore, StoreCommit, UserSetupIndexScope,
+    WikiError, COLLECTION_REGISTRY_RELATIVE,
 };
 use hive_core::sha256_digest;
 use std::path::{Path, PathBuf};
@@ -150,21 +150,17 @@ impl RagStore {
             self.load_registry_optional()?,
             false,
         )?;
-        let identity = self
-            .root
-            .dir_metadata()
-            .map_err(|error| WikiError::Io(error.to_string()))?;
         let projects_digest = match &declarations[1].original {
             crate::CapabilityFileState::Missing => None,
             crate::CapabilityFileState::File { bytes, .. } => Some(sha256_digest(bytes)),
         };
         // Use the normalized resulting registry so publishing that same registry does not
         // invalidate a retry. All other registration metadata remains exactly byte-bound.
+        // Upgrade contract U5: this digest is stored in setup progress, so it binds the root
+        // path, not device and inode numbers that change after an operating system update.
         let binding = serde_json::to_vec(&(
-            "setup-index-scope-v1",
+            "setup-index-scope-v2",
             self.root_path.as_os_str().as_encoded_bytes(),
-            CapMetadataExt::dev(&identity),
-            CapMetadataExt::ino(&identity),
             &registry,
             projects_digest,
         ))

@@ -149,10 +149,9 @@ fn storage_preview_and_session_changes_report_outcomes_without_rewriting_user_te
     assert!(output.contains("위치: active"));
     assert!(output.contains("--confirm"));
     let session = json!({"action":"ControlUsageSession","status":"success","exit_code":0,
-        "data":{"guard_enabled":false,"quota_reset_guard_enabled":true,"session_recheck_required":true}});
+        "data":{"guard_enabled":false,"session_recheck_required":true}});
     let output = render(&session, InterfaceLanguage::Ko, "usage");
     assert!(output.contains("일반 사용량 보호: 아니요"));
-    assert!(output.contains("사용량 초기화 보호: 예"));
     assert!(output.contains("다음 단계:"));
     let page = json!({"action":"ReadKnowledge","status":"success","exit_code":0,"data":{"body":"prepared"}});
     assert!(render(&page, InterfaceLanguage::Ko, "knowledge").contains("내용: prepared"));
@@ -384,5 +383,196 @@ fn a_pending_setup_shows_the_agent_path_and_the_terminal_resume() {
             )),
             "{text}"
         );
+    }
+}
+
+#[test]
+fn roster_notices_show_in_dispatch_results_in_both_languages() {
+    let notices = json!([
+        "roster.toml workspace provider gemini is not used for automated work; using codex instead",
+        "roster.toml role hive-reviewer selects antigravity, which is not used for automated work; its provider, model and effort there are ignored",
+        format!("ignored [providers.gemini] in roster.toml: {}", hive_core::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL),
+    ]);
+    let success = json!({"action":"Message","status":"success","exit_code":0,"code":"hive.msg-queued",
+        "message":"queued","data":{"messages":[],"roster_notices":notices}});
+    let en = render(&success, InterfaceLanguage::En, "msg");
+    assert!(en.contains("\nRoster notices:\n- roster.toml workspace provider gemini is not used for automated work; using codex instead"), "{en}");
+    let ko = render(&success, InterfaceLanguage::Ko, "msg");
+    assert!(ko.contains("\n역할 설정 안내:\n- roster.toml의 기본 제공자 gemini는 자동 작업에 쓰지 않으므로 codex(으)로 대신 실행합니다."), "{ko}");
+    assert!(ko.contains("roster.toml의 hive-reviewer 역할이 지정한 antigravity는 자동 작업에 쓰지 않으므로 그 층의 제공자·모델·노력 수준 설정을 무시합니다."), "{ko}");
+    assert!(
+        ko.contains(hive_core::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL_KO),
+        "{ko}"
+    );
+    assert!(!ko.contains("영문 원문"), "{ko}");
+    let failure = json!({"action":"Summon","status":"error","exit_code":2,"code":"hive.summon-refused",
+        "message":"missing option --authority-id","data":{"enabled":false,"roster_notices":[notices[0].clone()]}});
+    assert!(render(&failure, InterfaceLanguage::En, "summon").contains("Roster notices:"));
+    assert!(render(&failure, InterfaceLanguage::Ko, "summon").contains("역할 설정 안내:"));
+}
+
+/// A blocked remember whose facts have no project store keeps the Apollon notice in human
+/// output too, followed by the failure explanation (PR #235 review).
+#[test]
+fn blocked_project_facts_keep_the_apollon_notice_in_human_output() {
+    for (code, group, ko_heading, en_heading) in [
+        (
+            "hive.knowledge-needs-directive",
+            "directive",
+            "지침에 넣어야 함 (기록 안 함)",
+            "Needs a directive (not recorded)",
+        ),
+        (
+            "hive.knowledge-no-project-store",
+            "no-project-store",
+            "프로젝트 저장소 없음 (기록 안 함)",
+            "No project store (not recorded)",
+        ),
+        (
+            "hive.knowledge-scope-required",
+            "needs-scope",
+            "저장 범위 선택 필요 (기록 안 함)",
+            "Needs a scope choice (not recorded)",
+        ),
+        (
+            "hive.knowledge-project-unknown",
+            "project-not-found",
+            "프로젝트를 찾지 못함 (기록 안 함)",
+            "Project not found (not recorded)",
+        ),
+    ] {
+        let mut value = json!({"schema_version":1,"action":"RememberKnowledge","status":"blocked",
+            "exit_code":3,"code":code,"message":"nothing was recorded","changed_paths":[],
+            "evidence":[],"next_action":null,"data":{"recorded":false,"facts":[
+                {"kind":"convention","subject":"release/notes","normalized_fact":"first rule",
+                 "disposition":"blocked","scope":group}]}});
+        assert!(crate::notice::decorate(&mut value, "knowledge"));
+        let ko = render(&value, InterfaceLanguage::Ko, "knowledge");
+        assert!(ko.starts_with("Apollon 호출 · 지식 기록 1개\n"), "{ko}");
+        assert!(
+            ko.contains(&format!(
+                "\n{ko_heading}\n- [관례] release/notes: first rule\n"
+            )),
+            "{ko}"
+        );
+        let en = render(&value, InterfaceLanguage::En, "knowledge");
+        assert!(en.starts_with("Apollon called"), "{en}");
+        assert!(en.contains(&format!("\n{en_heading}\n")), "{en}");
+    }
+}
+
+/// A notice that only says "nothing to do" keeps the result's own sentence beside it, so a
+/// direct `hive project sync` on an out-of-range project still shows why and the migration
+/// guide pointer (OV170-052); a notice listing changed items does not repeat the message.
+#[test]
+fn nothing_notice_keeps_the_result_message_and_item_notices_do_not_repeat_it() {
+    let message = "global Hive 0.17.0 is outside this project's range >=0.16, <0.17; raise [hive] \
+                   range in .hive/project.toml to accept it; `hive migration guide` section 4.3 \
+                   explains moving this project";
+    let mut value = json!({"schema_version":1,"action":"SyncProjectHarness","status":"success",
+        "exit_code":0,"code":"hive.project-sync-out-of-range","message":message,
+        "changed_paths":[],"evidence":[],"next_action":null,
+        "data":{"from_version":"0.16.1","to_version":"0.17.0","range":">=0.16, <0.17",
+                "migration_guide":"`hive migration guide` section 4.3"}});
+    assert!(crate::notice::decorate(&mut value, "project"));
+    assert!(crate::notice::reports_nothing(&value));
+    let ko = render(&value, InterfaceLanguage::Ko, "project");
+    assert!(ko.contains("맞출 파일 없음"), "{ko}");
+    assert!(ko.contains("\n안내(영문 원문): "), "{ko}");
+    assert!(ko.contains("`hive migration guide` section 4.3"), "{ko}");
+    assert_eq!(
+        ko.matches("outside this project's range").count(),
+        1,
+        "{ko}"
+    );
+    let en = render(&value, InterfaceLanguage::En, "project");
+    assert!(en.contains("project Hive already aligned"), "{en}");
+    assert!(en.contains("\nGlobal Hive 0.17.0 is outside"), "{en}");
+    assert!(en.contains("`hive migration guide` section 4.3"), "{en}");
+    assert_eq!(
+        en.matches("outside this project's range").count(),
+        1,
+        "{en}"
+    );
+
+    // A sync that waits says so in plain words, with its reason as words rather than a code.
+    let mut value = json!({"schema_version":1,"action":"SyncProjectHarness","status":"success",
+        "exit_code":0,"code":"hive.project-sync-skipped",
+        "message":"project sync waits for a later session: uncommitted-hive-changes",
+        "changed_paths":[],"evidence":[],"next_action":null,
+        "data":{"reason":"uncommitted-hive-changes"}});
+    assert!(crate::notice::decorate(&mut value, "project"));
+    let ko = render(&value, InterfaceLanguage::Ko, "project");
+    assert!(
+        ko.contains("\n프로젝트 Hive 맞추기를 다음 세션으로 미뤘습니다."),
+        "{ko}"
+    );
+    assert!(
+        ko.contains("\n안내: 커밋하지 않은 Hive 파일 수정이 있음"),
+        "{ko}"
+    );
+    assert!(!ko.contains("uncommitted-hive-changes"), "{ko}");
+    let en = render(&value, InterfaceLanguage::En, "project");
+    assert!(
+        en.contains("\nProject sync waits for a later session."),
+        "{en}"
+    );
+    assert!(!en.contains("uncommitted-hive-changes"), "{en}");
+
+    let message = "project Hive matches global Hive 0.17.0";
+    let mut value = json!({"schema_version":1,"action":"SyncProjectHarness","status":"success",
+        "exit_code":0,"code":"hive.project-synced","message":message,
+        "changed_paths":[".hive/project.lock","AGENTS.md"],"evidence":[],"next_action":null,
+        "data":{"from_version":"0.16.1","to_version":"0.17.0"}});
+    assert!(crate::notice::decorate(&mut value, "project"));
+    assert!(!crate::notice::reports_nothing(&value));
+    for language in [InterfaceLanguage::Ko, InterfaceLanguage::En] {
+        let text = render(&value, language, "project");
+        assert!(text.contains("AGENTS.md"), "{text}");
+        assert!(!text.contains("matches global Hive"), "{text}");
+    }
+}
+
+/// OV170-188: `hive storage` shows each drive's free space against the 10% floor.
+#[test]
+fn storage_shows_free_space_and_the_disk_floor() {
+    let value = json!({"action":"ReportStorage","status":"success","exit_code":0,
+        "code":"hive.storage-reported","message":"[Hades] Hive storage measured without changes",
+        "data":{"total_bytes":0,"categories":[],"disk":{"floor_percent":10,"drives":[
+            {"path":"/home/u","available_bytes":5_u64 << 30,"total_bytes":100_u64 << 30,
+             "floor_bytes":10_u64 << 30,"free_percent":5,"meets_floor":false},
+            {"path":"/work","measured":false,"reason":"no drive"}]}}});
+    let english = render(&value, InterfaceLanguage::En, "storage");
+    assert!(
+        english.contains("Disk (/home/u): 5.0 GB free of 100.0 GB (5%), floor 10.0 GB (10%), below the floor, no new automatic work"),
+        "{english}"
+    );
+    assert!(
+        english.contains("Disk (/work): free space could not be measured"),
+        "{english}"
+    );
+    let korean = render(&value, InterfaceLanguage::Ko, "storage");
+    assert!(
+        korean.contains("디스크(/home/u): 여유 5.0 GB / 전체 100.0 GB (5%), 기준 10.0 GB(10%), 기준 미달, 새 자동 작업 중단"),
+        "{korean}"
+    );
+    assert!(
+        korean.contains("디스크(/work): 여유 공간을 측정하지 못해"),
+        "{korean}"
+    );
+}
+
+/// OV170-257: the check and the status show the advice a person can act on.
+#[test]
+fn usage_results_show_the_recommendation_once() {
+    let advice = "5시간 한도가 30%만 남았으니 작은 작업부터 하시는 것이 좋습니다.";
+    for (action, code) in [
+        ("CheckUsage", "hive.usage-allowed"),
+        ("ShowUsageStatus", "hive.usage-status"),
+    ] {
+        let value = json!({"action":action,"status":"success","exit_code":0,"code":code,
+            "message":advice,"data":{"auto_notice":advice}});
+        let text = render(&value, InterfaceLanguage::Ko, "usage");
+        assert_eq!(text.matches(advice).count(), 1, "{text}");
     }
 }

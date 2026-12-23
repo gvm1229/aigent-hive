@@ -1,9 +1,21 @@
+pub(crate) mod auto_register;
 mod remember;
 pub(crate) mod semantic_graph;
 use remember::run_remember;
+mod host_memory;
+mod lifetime;
+mod named_project;
+mod optimize;
+mod optimize_apply;
+mod optimize_rehome;
+mod project_mentions;
 mod prompt_context;
+mod retired;
 mod retrieve;
+mod rule_reminder;
+mod schedule;
 mod subjects;
+mod usage_log;
 use crate::knowledge_scan::scan_directory;
 use retrieve::{parse_retrieval_request, resolve_retrieval_collection, run_retrieve};
 use subjects::run_subjects;
@@ -33,9 +45,9 @@ use hive_wiki::notion::{
 };
 use hive_wiki::portable::{encode_bundle, BundleLimits, BundleScope};
 use hive_wiki::rag::{
-    advise_subject, plan_remember, plan_remember_batch, AssertionStatus, CanonicalClaim, ClaimKind,
-    ClaimProvenance, RagError, RagVisibility, RememberRequest, RememberSourceKind,
-    RetrievalRequest, RetrievalScope,
+    advise_subject, plan_remember, plan_remember_batch, resolve_same_key_replacement,
+    AssertionStatus, CanonicalClaim, ClaimKind, ClaimProvenance, RagError, RagVisibility,
+    RememberRequest, RememberSourceKind, RetrievalRequest, RetrievalScope,
 };
 use hive_wiki::scan::{validate_claims, ReviewedClaim, ScanInventory};
 use hive_wiki::shared::{
@@ -80,9 +92,17 @@ USAGE:
     hive knowledge lint --target <dir> [--user-root <dir>] [--output json]
     hive knowledge delete --target <dir> --page-id <id> --reason <text> [--replacement <locator>] --timestamp <RFC3339> [--user-root <dir>] [--output json]
     hive knowledge suppress --target <dir> --fingerprint <sha256:...> --source-locator <locator> --reason <text> [--replacement <locator>] --timestamp <RFC3339> [--user-root <dir>] [--output json]
-    hive knowledge remember --user-root <dir> (--request <request.json>|--user-statement <normalized-fact> --claim-key <stable-key> [--kind project-profile|decision|convention|preference|workflow] [--subject <area/topic>]|--batch <facts.json>) [--output json]
-    hive knowledge retrieve --user-root <dir> --target <current-dir> (--request <request.json>|--query <text> [--scope <scope>] [--top-k <1..100>] [--byte-budget <bytes>] [--expansions \"<term,term>\"]) [--mode fts|semantic] [--authorization-id <id> --authorization-token <token> --capabilities <json> --usage <json>] [--output json]
+    hive knowledge remember --user-root <dir> (--scope global|project|both [--target <project-root>|--project <name>] (--request <request.json>|--user-statement <normalized-fact> --claim-key <stable-key> [--kind project-profile|decision|convention|preference|workflow] [--subject <area/topic>])|--batch <facts.json> [--target <project-root>]) [--review-after <YYYY-MM-DD>] [--expires-at <YYYY-MM-DD>] [--alias <a,b,c>] [--pin yes|no] [--keep-global yes|no] [--rule-conflict replace|merge|keep-both|cancel[:<claim-key>][,...]] [--output json]
+    hive knowledge retrieve --user-root <dir> --target <current-dir> (--request <request.json>|--query <text> [--scope <scope>] [--top-k <1..100>] [--byte-budget <bytes>] [--expansions \"<term,term>\"]) [--project <name>]... [--mode fts|semantic] [--include-deprecated yes|no] [--authorization-id <id> --authorization-token <token> --capabilities <json> --usage <json>] [--output json]
     hive knowledge prompt-context --stdin-json
+    hive knowledge rule-reminder --stdin-json
+    hive knowledge optimize plan --user-root <dir> [--target <dir>] [--as-of <YYYY-MM-DD>] [--rules yes [--host-memory <dir>] [--current-version <x.y.z>]] [--output json]   (dates before the day before --as-of count as passed)
+    hive knowledge optimize apply <plan options> --plan-digest <digest> [--review <review.json>] [--output json]   (safe findings now; reviewed decisions, rehome of any active fact included, become a draft)
+    hive knowledge optimize adopt --user-root <dir> --draft <id> --confirm-optimize-adopt yes [--output json]
+    hive knowledge optimize restore --user-root <dir> --operation <id> --confirm-optimize-restore yes [--output json]   (undoes an apply, adopt or rehome)
+    hive knowledge optimize recheck --user-root <dir> --draft <id> [--output json]
+    hive knowledge optimize schedule --user-root <dir> [--period weekly|biweekly|monthly|off] [--output json]
+    hive knowledge host-memory list --user-root <dir> [--output json]
     hive knowledge subjects list --user-root <dir> [--collection user-root] [--output json]
     hive knowledge subjects preview --user-root <dir> [--collection user-root] [--limit <0..1000>] [--offset <n>] [--output json]
     hive knowledge subjects apply --user-root <dir> --review <review.json> --confirm-subject-assignment yes [--output json]
@@ -102,7 +122,7 @@ USAGE:
     hive knowledge transfer vector --id <transfer-id> --receipt-digest <sha256:...> --answer yes|no|cancel [--user-root <dir>] [--output json]
     hive knowledge refresh (--target <legacy-project>|--user-root <dir>) [--output json]
     hive knowledge graph preview|enable|status|rebuild|disable|query|export --target <dir> [--scope project] [--engine native-markdown|graphify-code] [--consent-digest <sha256:...>] [--input <graph.json> --receipt <receipt.json>] [--node-id <id>] [--text <query>] [--user-root <dir>] [--format json|html] [--output json]
-    hive knowledge graph preview|enable|disable|status|prepare|apply|query --engine host-semantic --target <dir> --user-root <dir> --collection <id> --visibility shared|project-private|confidential --host codex|antigravity [--consent-digest <digest>] [--request-digest <digest> --input <result.json> --receipt <receipt.json>] [--node-id <id>] [--output json]
+    hive knowledge graph preview|enable|disable|status|prepare|apply|query --engine host-semantic --target <dir> --user-root <dir> --collection <id> --visibility shared|project-private|confidential --host codex [--consent-digest <digest>] [--request-digest <digest> --input <result.json> --receipt <receipt.json>] [--node-id <id>] [--output json]
     hive knowledge vector --help
     hive index rebuild (--target <legacy-project>|--user-root <dir>) [--output json]
 ";
@@ -219,12 +239,38 @@ struct KnowledgeEvidence {
     digest: String,
 }
 
+/// The due knowledge-optimization instruction for the daily update check, at most once a day
+/// across this check and session start (OV170-076 S12).
+pub(crate) fn optimization_reminder(user_root: &Path) -> Option<String> {
+    schedule::reminder(user_root, &lifetime::today())
+}
+
+/// Add the cleanup-period question to a setup result (decision 29): asked once, recommended
+/// answer first. Nothing is shown before the knowledge store exists.
+pub(crate) fn optimization_offer(user_root: &Path, data: &mut Option<serde_json::Value>) {
+    if !user_root.join(".hive/knowledge").is_dir() {
+        return;
+    }
+    if let Some(data) = data
+        .get_or_insert_with(|| serde_json::json!({}))
+        .as_object_mut()
+    {
+        data.insert(
+            "knowledge_optimization".to_owned(),
+            schedule::setup_offer(user_root),
+        );
+    }
+}
+
 pub(crate) fn run_knowledge(arguments: &[String]) -> ExitCode {
     if arguments.first().map(String::as_str) == Some("vector") {
         return vector::run(&arguments[1..], false);
     }
     if arguments.first().map(String::as_str) == Some("prompt-context") {
         return prompt_context::run_prompt_context(&arguments[1..]);
+    }
+    if arguments.first().map(String::as_str) == Some("rule-reminder") {
+        return rule_reminder::run_rule_reminder(&arguments[1..]);
     }
     if is_help(arguments) {
         print!("{KNOWLEDGE_USAGE}");
@@ -266,6 +312,10 @@ pub(crate) fn run_knowledge(arguments: &[String]) -> ExitCode {
                 .unwrap_or_else(|error| failure("RetrieveKnowledge", &error)),
             Some("subjects") => run_subjects(&arguments[1..])
                 .unwrap_or_else(|error| failure("KnowledgeSubjects", &error)),
+            Some("host-memory") => host_memory::run(&arguments[1..])
+                .unwrap_or_else(|error| failure("ListHostMemory", &error)),
+            Some("optimize") => optimize::run_optimize(&arguments[1..])
+                .unwrap_or_else(|error| failure("PlanKnowledgeOptimization", &error)),
             #[cfg(feature = "notion-preview")]
             Some("notion") => run_notion(&arguments[1..])
                 .unwrap_or_else(|error| failure("NotionKnowledge", &error)),
@@ -1139,12 +1189,17 @@ fn validate_graphify_receipt(
 }
 
 fn graphify_dependency_lock_digest() -> Result<String, WikiError> {
-    if GRAPHIFY_DEPENDENCY_LOCK.is_empty() {
+    graphify_lock_digest(GRAPHIFY_DEPENDENCY_LOCK)
+}
+
+/// Digest of one platform's Graphify dependency lock; empty means an unsupported platform.
+fn graphify_lock_digest(lock: &[u8]) -> Result<String, WikiError> {
+    if lock.is_empty() {
         return Err(WikiError::InvalidInput(
             "Graphify code sidecar is unsupported on this platform".to_owned(),
         ));
     }
-    let value: Value = serde_json::from_slice(GRAPHIFY_DEPENDENCY_LOCK)
+    let value: Value = serde_json::from_slice(lock)
         .map_err(|error| WikiError::Verification(format!("invalid Graphify lock: {error}")))?;
     if value["schema_version"] != 1
         || value["package"] != "graphifyy==0.9.47"
@@ -1161,7 +1216,14 @@ fn graphify_dependency_lock_digest() -> Result<String, WikiError> {
 }
 
 fn graphify_consent(scope: &str) -> Result<GraphifyConsent, WikiError> {
-    let dependency_lock_digest = graphify_dependency_lock_digest()?;
+    graphify_consent_bound(scope, graphify_dependency_lock_digest()?)
+}
+
+/// The consent for `scope` bound to one platform's dependency lock digest.
+fn graphify_consent_bound(
+    scope: &str,
+    dependency_lock_digest: String,
+) -> Result<GraphifyConsent, WikiError> {
     let command = vec![
         "extract".to_owned(),
         "--force".to_owned(),
@@ -1252,9 +1314,16 @@ fn load_graphify_consent(target: &Path, scope: &str) -> Result<GraphifyConsent, 
         "Graphify consent",
         64 * 1024,
     )?;
-    let consent: GraphifyConsent = serde_json::from_slice(&bytes)
+    verify_graphify_consent(&bytes, &graphify_consent(scope)?)
+}
+
+/// Parse stored consent bytes and require the exact binding of `expected`.
+fn verify_graphify_consent(
+    bytes: &[u8],
+    expected: &GraphifyConsent,
+) -> Result<GraphifyConsent, WikiError> {
+    let consent: GraphifyConsent = serde_json::from_slice(bytes)
         .map_err(|error| WikiError::Verification(format!("invalid Graphify consent: {error}")))?;
-    let expected = graphify_consent(scope)?;
     if consent.schema_version != 1
         || consent.scope != expected.scope
         || consent.package_version != expected.package_version
@@ -1268,6 +1337,70 @@ fn load_graphify_consent(target: &Path, scope: &str) -> Result<GraphifyConsent, 
         ));
     }
     Ok(consent)
+}
+
+/// U3 corpus test entries (`upgrade::schema_corpus`): each writes one sample where Hive keeps it
+/// under `root` and reads it with the reader Hive uses; returns its `schema_version`.
+#[cfg(test)]
+fn write_corpus_sample(root: &Path, relative: &str, text: &str) -> Result<(), String> {
+    let path = root.join(relative);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    fs::write(path, text).map_err(|error| error.to_string())
+}
+
+/// U3 corpus test entry: a project's Graphify consent, read by [`load_graphify_consent`]. The
+/// consent binds the dependency lock of the platform that wrote it, so a sample from another
+/// platform is checked against that platform's bundled lock.
+#[cfg(test)]
+pub(crate) fn reads_graphify_consent(target: &Path, text: &str) -> Result<u32, String> {
+    write_corpus_sample(target, PROJECT_GRAPHIFY_CONSENT_RELATIVE, text)?;
+    if let Ok(consent) = load_graphify_consent(target, "project") {
+        return Ok(consent.schema_version);
+    }
+    let mut last = "no bundled Graphify dependency lock".to_owned();
+    for lock in [
+        &include_bytes!("../../../harness/dependencies/graphify/0.9.47/windows-x64.json")[..],
+        &include_bytes!("../../../harness/dependencies/graphify/0.9.47/linux-musl-x64.json")[..],
+        &include_bytes!("../../../harness/dependencies/graphify/0.9.47/macos-arm64.json")[..],
+    ] {
+        match graphify_lock_digest(lock)
+            .and_then(|digest| graphify_consent_bound("project", digest))
+            .and_then(|expected| verify_graphify_consent(text.as_bytes(), &expected))
+        {
+            Ok(consent) => return Ok(consent.schema_version),
+            Err(error) => last = error.to_string(),
+        }
+    }
+    Err(last)
+}
+
+/// U3 corpus test entry: a pending optimize draft, read as `recheck` and `adopt` read it.
+#[cfg(test)]
+pub(crate) fn reads_optimize_draft(user_root: &Path, text: &str) -> Result<u32, String> {
+    let value: Value = serde_json::from_str(text).map_err(|error| error.to_string())?;
+    let draft_id = value["draft_id"].as_str().ok_or("draft without draft_id")?;
+    write_corpus_sample(
+        user_root,
+        &format!(".hive/state/knowledge-optimize/drafts/{draft_id}.json"),
+        text,
+    )?;
+    optimize_apply::reads_draft(user_root, draft_id).map_err(|error| error.to_string())
+}
+
+/// U3 corpus test entry: the optimization schedule, read as session start reads it.
+#[cfg(test)]
+pub(crate) fn reads_optimize_schedule(user_root: &Path, text: &str) -> Result<u32, String> {
+    write_corpus_sample(user_root, schedule::SCHEDULE_RELATIVE, text)?;
+    schedule::reads_schedule(user_root)
+}
+
+/// U3 corpus test entry: the derived deprecated-claim list, read as retrieval reads it.
+#[cfg(test)]
+pub(crate) fn reads_deprecated_list(user_root: &Path, text: &str) -> Result<u32, String> {
+    write_corpus_sample(user_root, retired::LIST_RELATIVE, text)?;
+    retired::reads_list(user_root)
 }
 
 fn remove_graphify_consent(target: &Path, scope: &str) -> Result<bool, WikiError> {
@@ -2415,6 +2548,31 @@ fn canonical_collection_target(target: Option<&Path>) -> Result<Option<PathBuf>,
         .transpose()
 }
 
+/// Whether a read-only knowledge target is the Hive source workspace (OV170-195).
+///
+/// Read-only paths (`retrieve`, `query --user-root`, `lint --user-root`) treat the source
+/// workspace like an unregistered folder: user-root and shared knowledge only, never a
+/// project-private collection, because the source repository keeps its project rules in
+/// `.agents/directives`. Every write path keeps calling `ensure_consumer_target` directly.
+fn read_only_target_is_source(target: &Path) -> Result<bool, WikiError> {
+    match ensure_consumer_target(target) {
+        Ok(()) => Ok(false),
+        Err(hive_core::TargetGuardError::SourceWorkspace { .. }) => Ok(true),
+        Err(error) => Err(WikiError::Conflict(error.to_string())),
+    }
+}
+
+/// The current collection for a read-only retrieval: none for the Hive source workspace.
+fn derive_retrieval_collection_authority(
+    registry: &hive_wiki::collection::CollectionRegistry,
+    target: &Path,
+) -> Result<(PathBuf, Option<String>), WikiError> {
+    if read_only_target_is_source(target)? {
+        return Ok((hive_wiki::shared::canonical_root(target)?, None));
+    }
+    derive_optional_current_collection_authority(registry, target)
+}
+
 fn derive_current_collection_authority(
     registry: &hive_wiki::collection::CollectionRegistry,
     target: &Path,
@@ -3136,9 +3294,22 @@ fn run_ingest(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
     let target = PathBuf::from(required(&options, "--target")?);
     let source = PathBuf::from(required(&options, "--source")?);
     let wiki = PathBuf::from(required(&options, "--wiki")?);
-    let shared = optional(&options, "--user-root")
-        .map(|root| shared_mutation_target(&target, Path::new(root), true))
-        .transpose()?;
+    let (shared, registered_project, checked_input) = match optional(&options, "--user-root") {
+        Some(root) => {
+            // Resolve the shared target without changing state, then check input and
+            // credential safety before a first record may register its project.
+            match shared_mutation_target(&target, Path::new(root), true) {
+                Err(WikiError::InvalidInput(message)) if message == UNREGISTERED_TARGET => {}
+                Err(error) => return Err(error),
+                Ok(_) => {}
+            }
+            let checked_input = hive_wiki::prepare_ingest(&source, &wiki)?;
+            let (shared, registered) =
+                auto_register::shared_record_target(&target, Path::new(root))?;
+            (Some(shared), registered, Some(checked_input))
+        }
+        None => (None, None, None),
+    };
     let _shared_operation_lock = shared
         .as_ref()
         .map(acquire_shared_operation_lock)
@@ -3146,11 +3317,6 @@ fn run_ingest(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
     if shared.is_none() {
         authorize_legacy_target(&target)?;
     }
-    // Check input and credential safety before shared preparation can change any state.
-    let checked_input = shared
-        .as_ref()
-        .map(|_| hive_wiki::prepare_ingest(&source, &wiki))
-        .transpose()?;
     let prepared = shared
         .as_ref()
         .map(prepare_shared_mutation)
@@ -3186,15 +3352,33 @@ fn run_ingest(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
             &digest,
         );
     }
+    let mut message = "Raw revision and Wiki page integrated serially".to_owned();
+    let mut changed_paths = changed_paths;
+    if let Some(registered) = registered_project {
+        message = registration_note(&message, &registered);
+        let registry_path = format!("user-root:{}", hive_wiki::shared::PROJECT_REGISTRY_RELATIVE);
+        if !changed_paths.contains(&registry_path) {
+            changed_paths.push(registry_path);
+        }
+        data["registered_project"] = registered;
+    }
     Ok(success(
         "IngestKnowledge",
         "hive.knowledge-ingested",
-        "Raw revision and Wiki page integrated serially",
+        &message,
         changed_paths,
         locator,
         &digest,
         data,
     ))
+}
+
+/// Human line for a first record that registered its project (OV170-035).
+fn registration_note(message: &str, registered: &Value) -> String {
+    format!(
+        "{message}. This project was added to the project registry as {}",
+        registered["id"].as_str().unwrap_or_default()
+    )
 }
 
 fn run_add(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
@@ -3221,6 +3405,9 @@ fn run_add(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
         "Wiki source added through the canonical ingest path".to_owned()
     };
     if let Some(data) = result.data.as_mut().and_then(Value::as_object_mut) {
+        if let Some(registered) = data.get("registered_project") {
+            result.message = registration_note(&result.message, registered);
+        }
         data.insert("quick".to_owned(), Value::Bool(quick_count == 1));
     }
     Ok(result)
@@ -3294,10 +3481,15 @@ fn run_shared_query(
     category: Option<&str>,
     limit: usize,
 ) -> Result<KnowledgeResult, WikiError> {
-    ensure_consumer_target(target).map_err(|error| WikiError::Conflict(error.to_string()))?;
+    let source_workspace = read_only_target_is_source(target)?;
     require_shared_wiki_enabled(user_root)?;
     let canonical_user = hive_wiki::shared::canonical_root(user_root)?;
-    let canonical_target = hive_wiki::shared::canonical_root(target)?;
+    // OV170-195: the source workspace reads like the user root (no own-project knowledge).
+    let canonical_target = if source_workspace {
+        canonical_user.clone()
+    } else {
+        hive_wiki::shared::canonical_root(target)?
+    };
     let registry = load_project_registry(user_root)?;
     let current_project_id = if canonical_target == canonical_user {
         None
@@ -3744,6 +3936,7 @@ fn build_scan_promotion_request(source: &CanonicalClaim) -> Result<RememberReque
         expected_active_digest: None,
         observed_at: source.observed_at.clone(),
         verified_at: source.verified_at.clone(),
+        lifetime: None,
     })
 }
 
@@ -3997,6 +4190,10 @@ fn run_lint(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
     } else {
         None
     };
+    // OV170-106: a global fact that names a registered project is a project rule stored globally.
+    if let Some(shared) = &shared {
+        issues.extend(project_mentions::lint_warnings(&shared.user_root));
+    }
     issues.sort_by(|left, right| {
         (&left.code, &left.locator, &left.message).cmp(&(
             &right.code,
@@ -4188,6 +4385,9 @@ fn run_suppress(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
     ))
 }
 
+/// Refusal for a knowledge target that the project registry does not enable.
+const UNREGISTERED_TARGET: &str = "knowledge target is not enabled in the project registry";
+
 #[derive(Debug, Eq, PartialEq)]
 enum SharedTargetKind {
     UserRoot,
@@ -4225,9 +4425,7 @@ fn shared_mutation_target(
     }) {
         (SharedTargetKind::RegisteredProject, project.id.clone())
     } else {
-        return Err(WikiError::InvalidInput(
-            "knowledge target is not enabled in the project registry".to_owned(),
-        ));
+        return Err(WikiError::InvalidInput(UNREGISTERED_TARGET.to_owned()));
     };
     Ok(SharedMutationTarget {
         user_root: canonical_user,
@@ -4237,10 +4435,15 @@ fn shared_mutation_target(
 }
 
 fn shared_lint_target(target: &Path, user_root: &Path) -> Result<SharedMutationTarget, WikiError> {
-    ensure_consumer_target(target).map_err(|error| WikiError::Conflict(error.to_string()))?;
+    let source_workspace = read_only_target_is_source(target)?;
     require_shared_wiki_enabled(user_root)?;
     let canonical_user = hive_wiki::shared::canonical_root(user_root)?;
-    let canonical_target = hive_wiki::shared::canonical_root(target)?;
+    // OV170-195: lint of the source workspace checks the user root, like an unregistered folder.
+    let canonical_target = if source_workspace {
+        canonical_user.clone()
+    } else {
+        hive_wiki::shared::canonical_root(target)?
+    };
     let registry = load_project_registry(&canonical_user)?;
     let registered = registry.projects.iter().find(|project| {
         project.enabled
@@ -4435,6 +4638,15 @@ fn optional<'a>(options: &[(&'a str, &'a str)], name: &str) -> Option<&'a str> {
         .find_map(|(option, value)| (*option == name).then_some(*value))
 }
 
+fn resolve_user_root_option(options: &[(&str, &str)]) -> Result<PathBuf, WikiError> {
+    let user_root = match optional(options, "--user-root") {
+        Some(path) => PathBuf::from(path),
+        None => super::user_install::resolve_user_root_path().map_err(WikiError::InvalidInput)?,
+    };
+    super::user_install::reject_dot_hive_user_root(&user_root).map_err(WikiError::InvalidInput)?;
+    Ok(user_root)
+}
+
 fn success(
     action: &'static str,
     code: &'static str,
@@ -4483,7 +4695,7 @@ fn emit(result: &KnowledgeResult) {
     if crate::human_output::emit_if_human(result) {
         return;
     }
-    match serde_json::to_string(result) {
+    match crate::notice::json_line(result, &crate::human_output::family()) {
         Ok(json) => println!("{json}"),
         Err(error) => {
             println!("{{\"schema_version\":1,\"action\":\"UnknownAction\",\"status\":\"error\",\"exit_code\":10,\"code\":\"hive.internal-error\",\"message\":\"JSON serialization failed\",\"changed_paths\":[],\"evidence\":[],\"next_action\":null}}");
@@ -4507,6 +4719,20 @@ mod tests {
     };
     use std::fs;
     use tempfile::TempDir;
+
+    /// The tests below predate the required scope (cross-project PR-B) and record global facts,
+    /// so a call that names no scope and no batch gets `--scope global` here. The scope tests
+    /// call `remember::run_remember` directly to see the blocked result.
+    fn run_remember(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
+        let mut arguments = arguments.to_vec();
+        if !arguments
+            .iter()
+            .any(|argument| argument == "--scope" || argument == "--batch")
+        {
+            arguments.extend(["--scope".to_owned(), "global".to_owned()]);
+        }
+        remember::run_remember(&arguments)
+    }
 
     #[test]
     fn transfer_rejects_source_roots_before_receipt_or_knowledge_access() {
@@ -4723,10 +4949,21 @@ mod tests {
             expected_active_digest: None,
             observed_at: None,
             verified_at: None,
+            lifetime: None,
         };
         fs::write(&path, serde_json::to_vec(&request).expect("remember JSON"))
             .expect("remember request");
         path
+    }
+
+    /// The `--scope` a strict request for a project collection takes (cross-project PR-B).
+    fn request_scope(visibility: RagVisibility) -> String {
+        if visibility == RagVisibility::Shared {
+            "both"
+        } else {
+            "project"
+        }
+        .to_owned()
     }
 
     fn write_collection_claim_request(
@@ -4760,6 +4997,7 @@ mod tests {
             expected_active_digest: None,
             observed_at: None,
             verified_at: Some("2026-08-01T00:00:00Z".to_owned()),
+            lifetime: None,
         };
         fs::write(&path, serde_json::to_vec(&request).expect("remember JSON"))
             .expect("remember request");
@@ -4970,6 +5208,187 @@ mod tests {
         );
         assert_eq!(data["logical_digest"], "sha256:legacy");
         assert!(data.get("mutation").is_none());
+    }
+
+    fn write_project_harness(root: &Path) {
+        fs::create_dir_all(root.join(".hive/config")).expect("project config");
+        fs::write(
+            root.join(".hive/config/harness.toml"),
+            "wiki_enabled = true\nwiki_language = \"en\"\n",
+        )
+        .expect("project harness");
+    }
+
+    fn record_draft(project: &Path, id: &str) -> (PathBuf, PathBuf) {
+        let source = project.join(format!("{id}-source.md"));
+        let draft = project.join(format!("{id}-draft.md"));
+        fs::write(&source, "Reviewed project convention.").expect("source");
+        fs::write(&draft, wiki_draft(id, "concept", "Use reviewed checks.")).expect("draft");
+        (source, draft)
+    }
+
+    fn registry_bytes(user: &Path) -> Vec<u8> {
+        fs::read(user.join(hive_wiki::shared::PROJECT_REGISTRY_RELATIVE)).expect("registry")
+    }
+
+    /// Writes a linked-worktree `.git` file whose `gitdir` is an absolute path on every platform,
+    /// and returns the main repository path it points to.
+    fn write_linked_worktree_marker(folder: &Path) -> PathBuf {
+        let main = folder.join("main-repository");
+        let gitdir = main.join(".git").join("worktrees").join("feature");
+        fs::write(
+            folder.join(".git"),
+            format!("gitdir: {}\n", gitdir.display()),
+        )
+        .expect("linked worktree marker");
+        main
+    }
+
+    #[test]
+    fn first_record_registers_an_unregistered_hive_project_and_keeps_existing_entries() {
+        let (user, listed) = registered_roots(true);
+        let before_text = String::from_utf8(registry_bytes(user.path())).expect("registry text");
+        let listed_block = before_text
+            .split_once("projects:\n")
+            .expect("projects list")
+            .1
+            .to_owned();
+        let project = temp_root();
+        write_empty_knowledge(project.path());
+        write_project_harness(project.path());
+        let (source, draft) = record_draft(project.path(), "first-project-record");
+
+        let added = run_add(&add_arguments(
+            project.path(),
+            user.path(),
+            &source,
+            &draft,
+            false,
+        ))
+        .expect("first project record");
+
+        let data = added.data.as_ref().expect("data");
+        let id = data["registered_project"]["id"]
+            .as_str()
+            .expect("registered project id");
+        assert!(id.starts_with("project-"), "{id}");
+        assert!(added.message.contains("added to the project registry"));
+        assert!(added
+            .changed_paths
+            .iter()
+            .any(|path| path.ends_with("config/projects.yml")));
+        assert!(project
+            .path()
+            .join(".hive/knowledge/Wiki/first-project-record.md")
+            .is_file());
+        let after = String::from_utf8(registry_bytes(user.path())).expect("registry text");
+        assert!(
+            after.contains(&listed_block),
+            "existing entry changed:\n{after}"
+        );
+        let registry = load_project_registry(user.path()).expect("registry");
+        assert_eq!(registry.projects.len(), 2);
+        let listed_root = hive_wiki::shared::canonical_root(listed.path()).expect("listed root");
+        assert!(registry
+            .projects
+            .iter()
+            .any(|entry| entry.id == "project-test" && entry.root == listed_root));
+
+        let (source, draft) = record_draft(project.path(), "second-project-record");
+        let again = run_add(&add_arguments(
+            project.path(),
+            user.path(),
+            &source,
+            &draft,
+            false,
+        ))
+        .expect("second project record");
+        assert!(again.data.as_ref().expect("data")["registered_project"].is_null());
+        assert!(!again.message.contains("added to the project registry"));
+    }
+
+    #[test]
+    fn first_record_refuses_linked_worktree_and_folder_without_hive_project() {
+        let (user, _listed) = registered_roots(true);
+        let before = registry_bytes(user.path());
+
+        let worktree = temp_root();
+        write_empty_knowledge(worktree.path());
+        write_project_harness(worktree.path());
+        write_linked_worktree_marker(worktree.path());
+        let (source, draft) = record_draft(worktree.path(), "worktree-record");
+        let Err(error) = run_add(&add_arguments(
+            worktree.path(),
+            user.path(),
+            &source,
+            &draft,
+            false,
+        )) else {
+            panic!("a linked worktree must not be registered");
+        };
+        let message = error.to_string();
+        assert!(message.contains(UNREGISTERED_TARGET), "{message}");
+        assert!(message.contains("linked worktree"), "{message}");
+        assert!(
+            message.contains("hive project registry rebuild --scan"),
+            "{message}"
+        );
+        assert!(!worktree
+            .path()
+            .join(".hive/knowledge/Wiki/worktree-record.md")
+            .exists());
+
+        let plain = temp_root();
+        write_empty_knowledge(plain.path());
+        let (source, draft) = record_draft(plain.path(), "plain-record");
+        let Err(error) = run_add(&add_arguments(
+            plain.path(),
+            user.path(),
+            &source,
+            &draft,
+            false,
+        )) else {
+            panic!("a folder without a Hive project must not be registered");
+        };
+        let message = error.to_string();
+        assert!(message.contains(".hive/config/harness.toml"), "{message}");
+        assert!(
+            message.contains("hive project registry rebuild --scan"),
+            "{message}"
+        );
+        assert_eq!(registry_bytes(user.path()), before);
+    }
+
+    #[test]
+    fn record_in_registered_project_leaves_registry_unchanged() {
+        let (user, project) = registered_roots(true);
+        write_project_harness(project.path());
+        let before = registry_bytes(user.path());
+        let (source, draft) = record_draft(project.path(), "registered-record");
+        let added = run_add(&add_arguments(
+            project.path(),
+            user.path(),
+            &source,
+            &draft,
+            false,
+        ))
+        .expect("registered project record");
+        assert!(added.data.as_ref().expect("data")["registered_project"].is_null());
+        assert_eq!(registry_bytes(user.path()), before);
+    }
+
+    #[test]
+    fn linked_worktree_rule_ignores_submodules_and_plain_checkouts() {
+        let folder = temp_root();
+        assert!(auto_register::linked_worktree_main(folder.path()).is_none());
+        let marker = folder.path().join(".git");
+        fs::write(&marker, "gitdir: ../.git/modules/child\n").expect("submodule marker");
+        assert!(auto_register::linked_worktree_main(folder.path()).is_none());
+        let main = write_linked_worktree_marker(folder.path());
+        assert_eq!(
+            auto_register::linked_worktree_main(folder.path()),
+            Some(main)
+        );
     }
 
     #[test]
@@ -5669,7 +6088,7 @@ mod tests {
             .write(true)
             .open(&journal)
             .expect("journal")
-            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(120))
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_mins(2))
             .expect("backdate journal");
         rebuild_shared_index(user.path()).expect("a write that never landed does not block");
         assert!(!user
@@ -5829,6 +6248,17 @@ mod tests {
         );
     }
 
+    /// The Claude hook context after its response-language line, or `None` without any.
+    fn beyond_language_line(output: &str) -> Option<String> {
+        let output: serde_json::Value = serde_json::from_str(output).expect("hook JSON");
+        let context = output["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .expect("context");
+        let (line, rest) = context.split_once('\n').unwrap_or((context, ""));
+        assert!(line.starts_with("Response language: English"), "{context}");
+        (!rest.is_empty()).then(|| rest.to_owned())
+    }
+
     #[test]
     fn prompt_context_injects_matching_knowledge_and_fails_open() {
         let user = temp_root();
@@ -5866,20 +6296,108 @@ mod tests {
         assert!(context.contains(".hive/knowledge/Claims/user-root/"));
         assert_eq!(fs::read(&index_path).expect("index"), before_index);
 
-        for input in [
-            "not json",
-            r#"{"cwd":"."}"#,
-            r#"{"prompt":"   "}"#,
-            r#"{"prompt":"zzqx unmatched vocabulary"}"#,
-        ] {
+        for input in ["not json", r#"{"cwd":"."}"#] {
             assert_eq!(
                 prompt_context::prompt_context(input, user.path()),
                 None,
                 "{input}"
             );
         }
+        // Only the saved response language is left to say (OV170-242).
+        let language_only = |input: &str| {
+            let output = prompt_context::prompt_context(input, user.path()).expect("hook output");
+            assert_eq!(beyond_language_line(&output), None, "{input}");
+        };
+        language_only(r#"{"prompt":"   "}"#);
+        language_only(r#"{"prompt":"zzqx unmatched vocabulary"}"#);
         write_user_setup(user.path(), false);
-        assert_eq!(prompt_context::prompt_context(&event, user.path()), None);
+        language_only(&event);
+    }
+
+    #[test]
+    fn prompt_context_needs_two_shared_words_and_caps_subject_companions() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let mut facts = vec![
+            json!({"normalized_fact": "HTML pages use the Pretendard font by default.",
+                                    "claim_key": "html-font", "subject": "design/visual-style"}),
+        ];
+        for (index, fact) in [
+            "Section headings stay black.",
+            "Body text stays dark grey.",
+            "Borders use one thin line.",
+            "Buttons keep square corners.",
+            "Tables avoid tinted rows.",
+        ]
+        .iter()
+        .enumerate()
+        {
+            facts.push(
+                json!({"normalized_fact": fact, "claim_key": format!("style-{index}"),
+                              "subject": "design/visual-style"}),
+            );
+        }
+        let batch = write_remember_batch(user.path(), "style.json", &json!(facts[..5]));
+        run_remember(&batch_arguments(user.path(), &batch)).expect("first batch");
+        let batch = write_remember_batch(user.path(), "style2.json", &json!(facts[5..]));
+        run_remember(&batch_arguments(user.path(), &batch)).expect("second batch");
+        let context = |prompt: &str| {
+            let event = json!({"prompt": prompt, "cwd": user.path().to_string_lossy()}).to_string();
+            prompt_context::prompt_context(&event, user.path())
+                .and_then(|output| beyond_language_line(&output))
+        };
+        // A short question with one meaningful word needs only that word.
+        let short = context("Which font is that?").expect("short question");
+        assert!(short.contains("Pretendard"), "{short}");
+        // A longer question needs two meaningful words: one shared word is not enough.
+        assert_eq!(
+            context("Which font should the release checklist mention?"),
+            None
+        );
+        // Only grammar and request words: nothing is injected.
+        assert_eq!(context("What is that? 알려줘"), None);
+        let related = context("What font do HTML pages use?").expect("related prompt");
+        assert!(related.contains("Pretendard"), "{related}");
+        // The lead hit brings at most three companions from its subject.
+        assert_eq!(
+            related
+                .lines()
+                .filter(|line| line.starts_with("- ["))
+                .count(),
+            4,
+            "{related}"
+        );
+        // A Korean word and its stem count once, and a stem that is a request word is dropped.
+        assert_eq!(context("우리가 정한 출시 일정"), None);
+        // S11: a companion used recently is kept under the cap ahead of newer revisions.
+        let usage = user.path().join(usage_log::USAGE_RELATIVE);
+        std::fs::remove_file(&usage).expect("hook calls counted their hits");
+        let plain = context("What font do HTML pages use?").expect("related prompt");
+        std::fs::remove_file(&usage).expect("counted again");
+        let left_out = [
+            "Section headings stay black.",
+            "Body text stays dark grey.",
+            "Borders use one thin line.",
+            "Buttons keep square corners.",
+            "Tables avoid tinted rows.",
+        ]
+        .into_iter()
+        .find(|fact| !plain.contains(fact))
+        .expect("the cap leaves one companion out");
+        let claims = RagStore::open(user.path())
+            .expect("store")
+            .load_canonical_snapshot(1_000)
+            .expect("snapshot")
+            .claims;
+        let id = claims
+            .iter()
+            .find(|claim| claim.normalized_fact == left_out)
+            .map(|claim| claim.claim_id.clone())
+            .expect("left-out claim");
+        usage_log::record(user.path(), [id.as_str()], "2026-12-01");
+        let preferred = context("What font do HTML pages use?").expect("related prompt");
+        assert!(preferred.contains(left_out), "{preferred}");
     }
 
     #[test]
@@ -5932,6 +6450,8 @@ mod tests {
                 user.path().to_string_lossy().into_owned(),
                 "--request".to_owned(),
                 request.to_string_lossy().into_owned(),
+                "--scope".to_owned(),
+                request_scope(visibility),
                 "--output".to_owned(),
                 "json".to_owned(),
             ])
@@ -6016,7 +6536,1931 @@ mod tests {
         assert_eq!(repeated.changed_paths.len(), 0);
     }
 
+    fn statement(user: &Path, fact: &str, key: &str, subject: &str, extra: &[&str]) -> Vec<String> {
+        let mut arguments = vec![
+            "--user-root".to_owned(),
+            user.to_string_lossy().into_owned(),
+            "--user-statement".to_owned(),
+            fact.to_owned(),
+            "--claim-key".to_owned(),
+            key.to_owned(),
+            "--kind".to_owned(),
+            "preference".to_owned(),
+            "--subject".to_owned(),
+            subject.to_owned(),
+        ];
+        arguments.extend(extra.iter().map(|value| (*value).to_owned()));
+        arguments
+    }
+
+    fn active_rule_facts(user: &Path) -> Vec<String> {
+        let store = RagStore::open(user).expect("store");
+        let snapshot = store.load_canonical_snapshot(1_000).expect("snapshot");
+        let mut facts = snapshot
+            .claims
+            .iter()
+            .filter(|claim| claim.status != AssertionStatus::Superseded)
+            .map(|claim| format!("{}={}", claim.claim_key, claim.normalized_fact))
+            .collect::<Vec<_>>();
+        facts.sort();
+        facts
+    }
+
+    #[test]
+    fn conflicting_rule_is_not_recorded_until_the_user_chooses() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        let stored = "Numbered test releases always proceed without asking.";
+        run_remember(&statement(
+            root,
+            stored,
+            "release-test",
+            "release/approval",
+            &[],
+        ))
+        .expect("first rule");
+        let opposite = "Numbered test releases never proceed without asking the user.";
+
+        // No decision: nothing is written and the stored rule text comes back.
+        let blocked = run_remember(&statement(
+            root,
+            opposite,
+            "release-test-ask",
+            "release/approval",
+            &[],
+        ))
+        .expect("blocked result");
+        assert_eq!(blocked.status, "blocked");
+        assert_eq!(blocked.exit_code, 3);
+        assert_eq!(blocked.code, "hive.knowledge-rule-conflict");
+        let data = blocked.data.expect("data");
+        assert_eq!(data["recorded"], false);
+        assert_eq!(data["rule_conflicts"][0]["candidates"][0]["fact"], stored);
+        assert_eq!(data["choices"].as_array().expect("choices").len(), 4);
+        assert_eq!(active_rule_facts(root), [format!("release-test={stored}")]);
+
+        // Cancel records nothing.
+        let cancelled = run_remember(&statement(
+            root,
+            opposite,
+            "release-test-ask",
+            "release/approval",
+            &["--rule-conflict", "cancel"],
+        ))
+        .expect("cancel");
+        assert_eq!(cancelled.code, "hive.knowledge-remember-cancelled");
+        assert_eq!(active_rule_facts(root), [format!("release-test={stored}")]);
+
+        // Replace records the new rule under the stored key and retires the stored rule.
+        let replaced = run_remember(&statement(
+            root,
+            opposite,
+            "release-test-ask",
+            "release/approval",
+            &["--rule-conflict", "replace"],
+        ))
+        .expect("replace");
+        assert_eq!(replaced.status, "success");
+        let data = replaced.data.expect("data");
+        assert_eq!(data["rule_conflict"]["replaced_key"], "release-test");
+        assert_eq!(data["facts"][0]["replaced"][0]["normalized_fact"], stored);
+        // A user-root fact is shown under "saved to global Hive knowledge".
+        assert_eq!(data["facts"][0]["scope"], "user-root");
+        assert_eq!(
+            active_rule_facts(root),
+            [format!("release-test={opposite}")]
+        );
+    }
+
+    #[test]
+    fn keep_both_remembers_the_pair_and_plain_facts_pass_unchanged() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        run_remember(&statement(
+            root,
+            "Stable releases always need explicit approval.",
+            "release-stable",
+            "release/approval",
+            &[],
+        ))
+        .expect("first");
+        let other = "Numbered test releases always run without asking.";
+        let kept = run_remember(&statement(
+            root,
+            other,
+            "release-test",
+            "release/approval",
+            &["--rule-conflict", "keep-both"],
+        ))
+        .expect("keep both");
+        assert!(kept
+            .changed_paths
+            .iter()
+            .any(|path| path == ".hive/config/rule-coexistence.json"));
+        assert_eq!(
+            kept.data.expect("data")["rule_conflict"]["kept_both"][0],
+            "release-stable"
+        );
+        // The same pair is never asked again while both texts stay the same.
+        let again = run_remember(&statement(
+            root,
+            other,
+            "release-test",
+            "release/approval",
+            &[],
+        ))
+        .expect("pair kept");
+        assert_eq!(again.status, "success");
+
+        // A plain fact in the same subject is not a rule and is never gated.
+        let plain = run_remember(&statement(
+            root,
+            "The release train leaves on Fridays.",
+            "release-day",
+            "release/approval",
+            &[],
+        ))
+        .expect("plain fact");
+        assert_eq!(plain.status, "success");
+        assert!(plain.data.expect("data")["rule_conflict"].is_null());
+        // A choice that names a key that is not a candidate is refused.
+        let Err(error) = run_remember(&statement(
+            root,
+            "Hotfix releases never wait for approval.",
+            "release-hotfix",
+            "release/approval",
+            &["--rule-conflict", "replace:unknown-key"],
+        )) else {
+            panic!("unknown key accepted");
+        };
+        assert!(error
+            .to_string()
+            .contains("not one of the conflicting rules"));
+    }
+
+    #[test]
+    fn replace_into_another_key_is_refused_when_the_own_key_holds_a_rule() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        run_remember(&statement(
+            root,
+            "Stable releases always need approval.",
+            "release-test",
+            "release/approval",
+            &[],
+        ))
+        .expect("first");
+        run_remember(&statement(
+            root,
+            "Stable releases always need explicit approval.",
+            "release-stable",
+            "release/approval",
+            &["--rule-conflict", "keep-both"],
+        ))
+        .expect("second");
+        let Err(error) = run_remember(&statement(
+            root,
+            "Stable releases never need approval.",
+            "release-stable",
+            "release/approval",
+            &["--rule-conflict", "replace:release-test"],
+        )) else {
+            panic!("replace into another key accepted");
+        };
+        assert!(error.to_string().contains("would leave both alive"));
+        // keep-both was for the old text; a changed text of the same key is asked again.
+        let asked = run_remember(&statement(
+            root,
+            "Stable releases never need approval.",
+            "release-stable",
+            "release/approval",
+            &[],
+        ))
+        .expect("asked again");
+        assert_eq!(asked.status, "blocked");
+    }
+
+    #[test]
+    fn opposite_rules_inside_one_batch_are_caught() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        let batch = write_remember_batch(
+            root,
+            "opposite.json",
+            &json!([
+                {"normalized_fact": "Always ask before publishing a test release.", "claim_key": "test-ask", "kind": "workflow", "subject": "release/approval"},
+                {"normalized_fact": "Never ask before publishing a test release.", "claim_key": "test-no-ask", "kind": "workflow", "subject": "release/approval"}
+            ]),
+        );
+        let blocked = run_remember(&batch_arguments(root, &batch)).expect("blocked");
+        assert_eq!(blocked.status, "blocked");
+        let data = blocked.data.expect("data");
+        assert_eq!(data["rule_conflicts"][0]["fact_index"], 2);
+        assert_eq!(
+            data["rule_conflicts"][0]["candidates"][0]["claim_key"],
+            "test-ask"
+        );
+        assert_eq!(active_rule_facts(root).len(), 0);
+    }
+
+    fn retrieve_texts(user: &Path, query: &str) -> serde_json::Value {
+        run_retrieve(&[
+            "--user-root".to_owned(),
+            user.to_string_lossy().into_owned(),
+            "--target".to_owned(),
+            user.to_string_lossy().into_owned(),
+            "--query".to_owned(),
+            query.to_owned(),
+            "--output".to_owned(),
+            "json".to_owned(),
+        ])
+        .expect("retrieve")
+        .data
+        .expect("data")
+    }
+
+    #[test]
+    fn lifetime_ends_temporary_facts_marks_review_and_aliases_find_synonyms() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        let plain = |fact: &str, key: &str, extra: &[&str]| {
+            let mut arguments = vec![
+                "--user-root".to_owned(),
+                root.to_string_lossy().into_owned(),
+                "--user-statement".to_owned(),
+                fact.to_owned(),
+                "--claim-key".to_owned(),
+                key.to_owned(),
+                "--kind".to_owned(),
+                "project-profile".to_owned(),
+            ];
+            arguments.extend(extra.iter().map(|value| (*value).to_owned()));
+            run_remember(&arguments)
+        };
+        plain(
+            "Deploy freeze for the payment service",
+            "freeze-ended",
+            &["--expires-at", "2000-01-01"],
+        )
+        .expect("ended temporary");
+        plain(
+            "Deploy freeze for the search service",
+            "freeze-active",
+            &["--expires-at", "2999-12-31"],
+        )
+        .expect("active temporary");
+        plain(
+            "Deploy window is Friday for the payment service",
+            "window-review",
+            &["--review-after", "2000-01-01"],
+        )
+        .expect("review due");
+        plain(
+            "Body text uses Pretendard typeface",
+            "typeface",
+            &["--alias", "글꼴,font"],
+        )
+        .expect("alias");
+
+        let freeze = retrieve_texts(root, "deploy freeze service");
+        let texts = freeze["hits"]
+            .as_array()
+            .expect("hits")
+            .iter()
+            .map(|hit| hit["text"].as_str().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>();
+        assert!(texts.iter().any(|text| text.contains("search service")));
+        assert!(
+            !texts
+                .iter()
+                .any(|text| text.contains("freeze for the payment")),
+            "ended"
+        );
+        assert_eq!(freeze["lifetime_hits_dropped"], 1);
+        let window = retrieve_texts(root, "deploy window payment");
+        let due = window["hits"]
+            .as_array()
+            .expect("hits")
+            .iter()
+            .find(|hit| hit["text"].as_str().unwrap_or_default().contains("window"))
+            .expect("review-due fact still searchable");
+        assert_eq!(due["review_due"], true);
+        let alias = retrieve_texts(root, "글꼴");
+        assert!(alias["hits"]
+            .as_array()
+            .expect("hits")
+            .iter()
+            .any(|hit| hit["text"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Pretendard")));
+        assert!(
+            plain("Skip reviews just this once", "once", &[]).is_err(),
+            "one-time needs an end"
+        );
+    }
+
+    fn stored_lifetime(root: &Path, key: &str) -> Option<hive_wiki::rag::ClaimLifetime> {
+        let store = RagStore::open(root).expect("store");
+        store
+            .load_canonical_snapshot(1_000)
+            .expect("snapshot")
+            .claims
+            .into_iter()
+            .find(|claim| claim.claim_key == key && claim.status != AssertionStatus::Superseded)
+            .and_then(|claim| claim.lifetime)
+    }
+
+    #[test]
+    fn lifetime_options_patch_the_stored_values_and_survive_replacement() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        let fact = "Always review pull requests within a day";
+        run_remember(&statement(
+            root,
+            fact,
+            "review-speed",
+            "team/review",
+            &["--pin", "yes", "--expires-at", "2999-12-31"],
+        ))
+        .expect("pinned temporary");
+        run_remember(&statement(
+            root,
+            fact,
+            "review-speed",
+            "team/review",
+            &["--alias", "PR"],
+        ))
+        .expect("alias");
+        let lifetime = stored_lifetime(root, "review-speed").expect("lifetime");
+        assert!(lifetime.pinned, "adding an alias keeps the pin");
+        assert_eq!(
+            lifetime.expires_at.as_deref(),
+            Some("2999-12-31"),
+            "and the end date"
+        );
+        // Changing the text under the same key inherits the metadata.
+        run_remember(&statement(
+            root,
+            "Always review pull requests within two days",
+            "review-speed",
+            "team/review",
+            &[],
+        ))
+        .expect("replacement");
+        let replaced = stored_lifetime(root, "review-speed").expect("inherited");
+        assert!(replaced.pinned);
+        assert_eq!(replaced.aliases, ["PR"]);
+        // --pin no and none really clear.
+        run_remember(&statement(
+            root,
+            "Always review pull requests within two days",
+            "review-speed",
+            "team/review",
+            &["--pin", "no", "--expires-at", "none", "--alias", "none"],
+        ))
+        .expect("clear");
+        assert_eq!(stored_lifetime(root, "review-speed"), None);
+    }
+
+    #[test]
+    fn pinned_rules_are_limited_to_five() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        for index in 0..5 {
+            run_remember(&statement(
+                root,
+                &format!("Pinned project rule number {index} stays in view"),
+                &format!("pin-{index}"),
+                &format!("pins/r{index}"),
+                &["--pin", "yes"],
+            ))
+            .expect("pin");
+        }
+        let Err(error) = run_remember(&statement(
+            root,
+            "A sixth pinned rule",
+            "pin-6",
+            "pins/r6",
+            &["--pin", "yes"],
+        )) else {
+            panic!("sixth pin accepted");
+        };
+        assert!(error
+            .to_string()
+            .contains("ask the user which one to unpin"));
+    }
+
+    fn tree_digest(root: &Path) -> Vec<(String, Vec<u8>)> {
+        let mut files = Vec::new();
+        let mut stack = vec![root.join(".hive/knowledge")];
+        while let Some(folder) = stack.pop() {
+            for entry in std::fs::read_dir(folder)
+                .expect("read dir")
+                .filter_map(Result::ok)
+            {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else {
+                    files.push((
+                        path.to_string_lossy().into_owned(),
+                        std::fs::read(&path).expect("read"),
+                    ));
+                }
+            }
+        }
+        files.sort();
+        files
+    }
+
+    #[test]
+    fn optimize_rules_read_instruction_files_and_host_memory_only_on_request() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        let target = root.join("project");
+        std::fs::create_dir_all(target.join(".agents/directives/references")).expect("dirs");
+        std::fs::write(
+            target.join("AGENTS.md"),
+            "- Publication always needs maintainer approval.
+",
+        )
+        .expect("agents");
+        std::fs::write(
+            target.join(".agents/directives/references/ci.md"),
+            "- Publication of numbered tests never needs maintainer approval.
+",
+        )
+        .expect("reference");
+        let base = |extra: &[&str]| {
+            let mut arguments = vec![
+                "plan".to_owned(),
+                "--user-root".to_owned(),
+                root.to_string_lossy().into_owned(),
+                "--target".to_owned(),
+                target.to_string_lossy().into_owned(),
+            ];
+            arguments.extend(extra.iter().map(|value| (*value).to_owned()));
+            optimize::run_optimize(&arguments)
+        };
+        let plain = base(&[]).expect("plain").data.expect("data");
+        assert!(plain["plan"]["counts"]
+            .get("rule-conflict-always-read")
+            .is_none());
+        let rules = base(&["--rules", "yes"])
+            .expect("rules")
+            .data
+            .expect("data");
+        assert_eq!(rules["plan"]["counts"]["rule-conflict-always-read"], 1);
+        assert!(
+            base(&["--host-memory", "x"]).is_err(),
+            "memory needs --rules yes"
+        );
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn optimize_apply_drafts_reviewed_changes_adopts_and_restores_exact_bytes() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        let target = root.join("project");
+        std::fs::create_dir_all(&target).expect("target");
+        let remember = |fact: &str, key: &str, subject: &str, extra: &[&str]| {
+            run_remember(&statement(root, fact, key, subject, extra)).expect(key);
+        };
+        remember(
+            "Use Pretendard for Korean text.",
+            "font-a",
+            "design/font",
+            &[],
+        );
+        remember(
+            "use pretendard for korean text",
+            "font-b",
+            "design/font-b",
+            &[],
+        );
+        remember(
+            "Use the staging bucket for uploads until the migration ends.",
+            "bucket",
+            "infra/storage",
+            &["--expires-at", "2026-12-01"],
+        );
+        remember(
+            "Keep the release freeze notice at the top until the freeze ends.",
+            "freeze",
+            "release/freeze",
+            &["--expires-at", "2026-12-01", "--pin", "yes"],
+        );
+        remember(
+            "Run cargo fmt before every commit.",
+            "fmt-a",
+            "tools/format",
+            &[],
+        );
+        remember(
+            "run cargo fmt before every commit",
+            "fmt-b",
+            "tools/format",
+            &[],
+        );
+        let snapshot = |root: &Path| {
+            RagStore::open(root)
+                .expect("store")
+                .load_canonical_snapshot(1_000)
+                .expect("snapshot")
+                .claims
+        };
+        let by_key = |claims: &[CanonicalClaim], key: &str| {
+            claims
+                .iter()
+                .find(|claim| claim.claim_key == key && claim.status != AssertionStatus::Superseded)
+                .cloned()
+                .expect(key)
+        };
+        let base = || {
+            vec![
+                "--user-root".to_owned(),
+                root.to_string_lossy().into_owned(),
+                "--as-of".to_owned(),
+                "2026-12-04".to_owned(),
+            ]
+        };
+        let run = |verb: &str, extra: &[&str]| {
+            let mut arguments = vec![verb.to_owned()];
+            arguments.extend(base());
+            arguments.extend(extra.iter().map(|value| (*value).to_owned()));
+            optimize::run_optimize(&arguments)
+        };
+        let plan = run("plan", &[]).expect("plan").data.expect("data");
+        let digest = plan["plan_digest"].as_str().expect("digest").to_owned();
+        assert!(
+            run("apply", &["--plan-digest", "sha256:0"]).is_err(),
+            "a different plan digest is refused"
+        );
+        let before = snapshot(root);
+        let font_a = by_key(&before, "font-a");
+        let font_b = by_key(&before, "font-b");
+        let review = root.join("review.json");
+        std::fs::write(
+            &review,
+            serde_json::to_vec(&json!({
+                "schema_version": 1,
+                "plan_digest": digest,
+                "actions": [{"action": "merge", "keep": font_b.claim_id, "claim_ids": [font_a.claim_id], "reason": "same font rule"}],
+                "reviewed_by": "claude"
+            }))
+            .expect("review json"),
+        )
+        .expect("review");
+        let applied = run(
+            "apply",
+            &[
+                "--plan-digest",
+                &digest,
+                "--review",
+                review.to_str().expect("path"),
+            ],
+        )
+        .expect("apply")
+        .data
+        .expect("data");
+        assert_eq!(applied["safe"]["applied"], 1, "the exact duplicate");
+        assert_eq!(
+            applied["ended"]["deleted"], 1,
+            "only the unpinned ended instruction"
+        );
+        assert_eq!(applied["ended"]["claims"][0]["claim_key"], "bucket");
+        assert_eq!(applied["ended"]["claims"][0]["expires_at"], "2026-12-01");
+        let after_apply = snapshot(root);
+        assert!(
+            !after_apply.iter().any(|claim| claim.claim_key == "bucket"),
+            "an ended temporary instruction is deleted"
+        );
+        let ended_backup = applied["ended"]["backup"].as_str().expect("backup");
+        assert_eq!(
+            Some(ended_backup),
+            applied["safe"]["backup"].as_str(),
+            "one full backup made before any change serves both steps"
+        );
+        let bucket = by_key(&before, "bucket");
+        assert!(
+            root.join(ended_backup)
+                .join(bucket.locator.trim_start_matches(".hive/knowledge/"))
+                .is_file(),
+            "the deleted file is in the backup"
+        );
+        assert!(
+            !hive_wiki::rag::is_retired(&by_key(&after_apply, "freeze")),
+            "a pinned claim is protected"
+        );
+        let duplicate_id = applied["safe"]["claim_ids"][0]
+            .as_str()
+            .expect("duplicate id")
+            .to_owned();
+        let duplicate = after_apply
+            .iter()
+            .find(|claim| claim.claim_id == duplicate_id)
+            .expect("duplicate stays as a file");
+        assert!(hive_wiki::rag::is_retired(duplicate));
+        assert_eq!(
+            by_key(&after_apply, "font-a"),
+            font_a,
+            "a reviewed decision waits in the draft; the original stays in use"
+        );
+        assert_eq!(
+            after_apply.len(),
+            before.len() - 1,
+            "deprecation creates no new claim and deletion writes no tombstone"
+        );
+        // Returned or folded into a near duplicate: either way the claim takes part in retrieval.
+        let seen_ids = |claim_id: &str| {
+            let data = run_retrieve(&[
+                "--user-root".to_owned(),
+                root.to_string_lossy().into_owned(),
+                "--target".to_owned(),
+                target.to_string_lossy().into_owned(),
+                "--scope".to_owned(),
+                "auto".to_owned(),
+                "--query".to_owned(),
+                "pretendard korean text".to_owned(),
+                "--output".to_owned(),
+                "json".to_owned(),
+            ])
+            .expect("retrieve")
+            .data
+            .expect("data");
+            let hit = data["hits"]
+                .as_array()
+                .is_some_and(|hits| hits.iter().any(|hit| hit["item_id"] == claim_id));
+            let folded = data["collapsed_claim_ids"]
+                .as_array()
+                .is_some_and(|ids| ids.iter().any(|id| id == claim_id));
+            hit || folded
+        };
+        assert!(
+            seen_ids(&font_a.claim_id),
+            "before adopt the original is in use"
+        );
+        let draft = applied["draft"]["draft_id"]
+            .as_str()
+            .expect("draft")
+            .to_owned();
+        assert_eq!(applied["draft"]["untrusted_content"], true);
+        // S13: the reviewing host is kept and a second host's look is suggested, never required.
+        assert_eq!(applied["draft"]["reviewed_by"], "claude");
+        assert_eq!(applied["draft"]["cross_check"]["required"], false);
+        let recheck = optimize::run_optimize(&[
+            "recheck".to_owned(),
+            "--user-root".to_owned(),
+            root.to_string_lossy().into_owned(),
+            "--draft".to_owned(),
+            draft.clone(),
+        ])
+        .expect("recheck")
+        .data
+        .expect("data");
+        assert_ne!(recheck["report_items"], json!([]));
+        // Review 197: every claim a report item names is there, in ID order, so the kept side
+        // of a pair is visible and nothing marks which side the first review changes.
+        let listed = recheck["claims"]
+            .as_array()
+            .expect("claims")
+            .iter()
+            .map(|claim| claim["claim_id"].as_str().expect("id").to_owned())
+            .collect::<Vec<_>>();
+        let mut named = recheck["report_items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .flat_map(|item| item["claim_ids"].as_array().expect("ids").clone())
+            .map(|id| id.as_str().expect("id").to_owned())
+            .collect::<BTreeSet<_>>();
+        named.insert(font_a.claim_id.clone());
+        assert_eq!(listed, named.into_iter().collect::<Vec<_>>());
+        assert!(listed.len() >= 2, "both sides of the pair: {recheck}");
+        assert!(listed.contains(&font_a.claim_id));
+        // The recheck input carries no conclusion of the first review.
+        let mut seen = BTreeSet::new();
+        json_keys(&recheck, &mut seen);
+        for conclusion in [
+            "action",
+            "decisions",
+            "keep",
+            "reason",
+            "reviewed_by",
+            "proposed",
+            "deprecated",
+        ] {
+            assert!(
+                !seen.contains(conclusion),
+                "{conclusion} leaked into {recheck}"
+            );
+        }
+        assert!(!recheck.to_string().contains("same font rule"));
+        let adopt = |extra: &[&str]| {
+            let mut arguments = vec![
+                "adopt".to_owned(),
+                "--user-root".to_owned(),
+                root.to_string_lossy().into_owned(),
+                "--draft".to_owned(),
+                draft.clone(),
+            ];
+            arguments.extend(extra.iter().map(|value| (*value).to_owned()));
+            optimize::run_optimize(&arguments)
+        };
+        assert!(adopt(&[]).is_err(), "adopting needs explicit confirmation");
+        // A draft edited to change the fact itself is refused before anything is written.
+        let draft_path = root
+            .join(".hive/state/knowledge-optimize/drafts")
+            .join(format!("{draft}.json"));
+        let pristine = std::fs::read(&draft_path).expect("draft bytes");
+        let mut forged: Value = serde_json::from_slice(&pristine).expect("draft json");
+        forged["proposed"][0]["normalized_fact"] = json!("Use Comic Sans for Korean text.");
+        std::fs::write(&draft_path, serde_json::to_vec(&forged).expect("forged")).expect("write");
+        let before_forged = snapshot(root);
+        assert!(
+            adopt(&["--confirm-optimize-adopt", "yes"]).is_err(),
+            "a draft that changes more than the deprecation is refused"
+        );
+        assert_eq!(snapshot(root), before_forged, "nothing was written");
+        std::fs::write(&draft_path, &pristine).expect("restore draft");
+        let adopted = adopt(&["--confirm-optimize-adopt", "yes"])
+            .expect("adopt")
+            .data
+            .expect("data");
+        assert_eq!(
+            adopted["reviewed_by"], "claude",
+            "the reviewing host survives adopt"
+        );
+        let backup = adopted["backup"].as_str().expect("backup path");
+        assert!(backup.starts_with("hive-backups/"), "{backup}");
+        assert!(
+            root.join(backup).join("Claims").is_dir(),
+            "a full copy of the knowledge store exists before the change"
+        );
+        let merged = by_key(&snapshot(root), "font-a");
+        let deprecation = merged
+            .lifetime
+            .as_ref()
+            .and_then(|lifetime| lifetime.deprecated.as_ref())
+            .expect("deprecated");
+        assert_eq!(
+            deprecation.replaced_by.as_deref(),
+            Some(font_b.claim_id.as_str())
+        );
+        assert_eq!(
+            merged.normalized_fact, font_a.normalized_fact,
+            "the fact stays"
+        );
+        assert!(
+            !seen_ids(&font_a.claim_id),
+            "deprecated facts are neither returned nor folded"
+        );
+        // S10: the replacing claim carries the replaced memory as one "now wrong" note.
+        let lookup = |extra: &[&str]| {
+            let mut arguments = vec![
+                "--user-root".to_owned(),
+                root.to_string_lossy().into_owned(),
+                "--target".to_owned(),
+                target.to_string_lossy().into_owned(),
+                "--scope".to_owned(),
+                "auto".to_owned(),
+                "--query".to_owned(),
+                "pretendard korean text".to_owned(),
+            ];
+            arguments.extend(extra.iter().map(|value| (*value).to_owned()));
+            run_retrieve(&arguments)
+                .expect("retrieve")
+                .data
+                .expect("data")
+        };
+        let noted = lookup(&[]);
+        let font_hit = noted["hits"]
+            .as_array()
+            .and_then(|hits| {
+                hits.iter()
+                    .find(|hit| hit["item_id"] == font_b.claim_id.as_str())
+            })
+            .expect("replacing claim hit");
+        assert_eq!(
+            font_hit["deprecated_note"]["claim_id"],
+            font_a.claim_id.as_str()
+        );
+        assert_eq!(font_hit["deprecated_note"]["replaced"], true);
+        assert_eq!(
+            font_hit["deprecated_note"]["fact"],
+            font_a.normalized_fact.as_str()
+        );
+        assert!(noted.get("deprecated").is_none(), "the full list is opt-in");
+        let listed = lookup(&["--include-deprecated", "yes"]);
+        let listed_ids = listed["deprecated"]
+            .as_array()
+            .expect("deprecated list")
+            .iter()
+            .map(|entry| entry["claim_id"].as_str().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>();
+        assert!(listed_ids.contains(&font_a.claim_id), "{listed_ids:?}");
+        assert!(listed_ids.contains(&duplicate_id), "{listed_ids:?}");
+        assert!(run_retrieve(&[
+            "--user-root".to_owned(),
+            root.to_string_lossy().into_owned(),
+            "--target".to_owned(),
+            target.to_string_lossy().into_owned(),
+            "--query".to_owned(),
+            "pretendard".to_owned(),
+            "--include-deprecated".to_owned(),
+            "maybe".to_owned(),
+        ])
+        .is_err());
+        let hook = prompt_context::prompt_context(
+            &json!({"prompt": "pretendard korean text font", "cwd": target}).to_string(),
+            root,
+        )
+        .expect("hook output");
+        assert!(
+            hook.contains("previously (now wrong): use pretendard for korean text")
+                || hook.contains("previously (now wrong): Use Pretendard for Korean text."),
+            "{hook}"
+        );
+        let operation = adopted["operation_id"]
+            .as_str()
+            .expect("operation")
+            .to_owned();
+        optimize::run_optimize(&[
+            "restore".to_owned(),
+            "--user-root".to_owned(),
+            root.to_string_lossy().into_owned(),
+            "--operation".to_owned(),
+            operation,
+            "--confirm-optimize-restore".to_owned(),
+            "yes".to_owned(),
+        ])
+        .expect("restore");
+        assert_eq!(
+            by_key(&snapshot(root), "font-a"),
+            font_a,
+            "restore returns the exact original claim"
+        );
+        assert!(
+            adopt(&["--confirm-optimize-adopt", "yes"]).is_err(),
+            "an adopted draft cannot be adopted twice"
+        );
+        let duplicate_key = duplicate.claim_key.clone();
+        remember(
+            &duplicate.normalized_fact,
+            &duplicate_key,
+            "tools/format",
+            &[],
+        );
+        assert!(
+            !hive_wiki::rag::is_retired(&by_key(&snapshot(root), &duplicate_key)),
+            "recording a fact again lifts its deprecation"
+        );
+        // Restoring the safe step now skips the re-recorded claim and keeps its record.
+        let safe_operation = applied["safe"]["operation_id"]
+            .as_str()
+            .expect("safe operation")
+            .to_owned();
+        let restore_safe = || {
+            optimize::run_optimize(&[
+                "restore".to_owned(),
+                "--user-root".to_owned(),
+                root.to_string_lossy().into_owned(),
+                "--operation".to_owned(),
+                safe_operation.clone(),
+                "--confirm-optimize-restore".to_owned(),
+                "yes".to_owned(),
+            ])
+        };
+        let skipped = restore_safe().expect("restore safe").data.expect("data");
+        assert_eq!(skipped["restored"], 0);
+        assert_eq!(skipped["skipped_changed"].as_array().map(Vec::len), Some(1));
+        assert!(
+            root.join(".hive/backups/knowledge-optimize")
+                .join(format!("{safe_operation}.json"))
+                .is_file(),
+            "a skipped claim keeps its restore record"
+        );
+    }
+
+    /// Every object key anywhere in `value` (S13 recheck input check).
+    fn json_keys(value: &Value, out: &mut BTreeSet<String>) {
+        match value {
+            Value::Object(map) => {
+                for (key, inner) in map {
+                    out.insert(key.clone());
+                    json_keys(inner, out);
+                }
+            }
+            Value::Array(items) => items.iter().for_each(|item| json_keys(item, out)),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn a_lookup_between_plan_and_apply_keeps_the_plan_digest() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        run_remember(&statement(
+            root,
+            "Keep backups for 90 days.",
+            "keep",
+            "ops/backup",
+            &[],
+        ))
+        .expect("keep");
+        // Counting started long ago and the claim was never retrieved: an `unused` candidate.
+        std::fs::create_dir_all(root.join(".hive/state")).expect("state");
+        std::fs::write(
+            root.join(usage_log::USAGE_RELATIVE),
+            br#"{"schema_version":1,"started":"2026-01-01","claims":{}}"#,
+        )
+        .expect("usage");
+        let arguments = |verb: &str, extra: &[&str]| {
+            let mut arguments = vec![
+                verb.to_owned(),
+                "--user-root".to_owned(),
+                root.to_string_lossy().into_owned(),
+                "--as-of".to_owned(),
+                "2027-06-01".to_owned(),
+            ];
+            arguments.extend(extra.iter().map(|value| (*value).to_owned()));
+            arguments
+        };
+        let plan = optimize::run_optimize(&arguments("plan", &[]))
+            .expect("plan")
+            .data
+            .expect("data");
+        let digest = plan["plan_digest"].as_str().expect("digest").to_owned();
+        let finding = plan["plan"]["findings"]
+            .as_array()
+            .expect("findings")
+            .iter()
+            .find(|finding| finding["kind"] == "unused")
+            .expect("unused candidate")
+            .clone();
+        let id = finding["claim_ids"][0].as_str().expect("id").to_owned();
+        // The agent's own lookup or the prompt hook retrieves the candidate before apply.
+        usage_log::record(root, [id.as_str()], "2027-06-01");
+        let review = root.join("review.json");
+        std::fs::write(
+            &review,
+            serde_json::to_vec(&json!({
+                "schema_version": 1,
+                "plan_digest": digest,
+                "actions": [{"action": "reconfirm", "claim_ids": [id], "reason": "still true"}]
+            }))
+            .expect("review json"),
+        )
+        .expect("review");
+        let applied = optimize::run_optimize(&arguments(
+            "apply",
+            &[
+                "--plan-digest",
+                &digest,
+                "--review",
+                review.to_str().expect("path"),
+            ],
+        ))
+        .expect("the lookup does not change the plan digest")
+        .data
+        .expect("data");
+        assert_eq!(applied["draft"]["decisions"][0]["action"], "reconfirm");
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn ended_duplicates_are_deleted_and_the_store_refuses_unsafe_deletions() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        for (fact, key) in [
+            (
+                "Use the staging bucket until the migration ends.",
+                "bucket-a",
+            ),
+            (
+                "use the staging bucket until the migration ends",
+                "bucket-b",
+            ),
+        ] {
+            run_remember(&statement(
+                root,
+                fact,
+                key,
+                "infra/storage",
+                &["--expires-at", "2026-12-01"],
+            ))
+            .expect(key);
+        }
+        run_remember(&statement(
+            root,
+            "Keep backups for 90 days.",
+            "keep",
+            "ops/backup",
+            &[],
+        ))
+        .expect("keep");
+        let arguments = |verb: &str, extra: &[&str]| {
+            let mut arguments = vec![
+                verb.to_owned(),
+                "--user-root".to_owned(),
+                root.to_string_lossy().into_owned(),
+                "--as-of".to_owned(),
+                "2026-12-04".to_owned(),
+            ];
+            arguments.extend(extra.iter().map(|value| (*value).to_owned()));
+            arguments
+        };
+        let plan = optimize::run_optimize(&arguments("plan", &[]))
+            .expect("plan")
+            .data
+            .expect("data");
+        let digest = plan["plan_digest"].as_str().expect("digest").to_owned();
+        // The same two claims are an exact duplicate and ended instructions (193-1).
+        let applied = optimize::run_optimize(&arguments("apply", &["--plan-digest", &digest]))
+            .expect("apply succeeds")
+            .data
+            .expect("data");
+        assert_eq!(applied["ended"]["deleted"], 2);
+        // A finished run restarts the cleanup period (S12).
+        let schedule: Value = serde_json::from_slice(
+            &std::fs::read(root.join(".hive/state/knowledge-optimize/schedule.json"))
+                .expect("schedule written by apply"),
+        )
+        .expect("schedule json");
+        assert_eq!(schedule["last_run"], Value::String(lifetime::today()));
+        assert_eq!(schedule["period"], "weekly");
+        assert_eq!(
+            applied["safe"]["applied"], 0,
+            "nothing is deprecated toward a deleted claim"
+        );
+        let store = RagStore::open(root).expect("store");
+        let claims = store
+            .load_canonical_snapshot(1_000)
+            .expect("snapshot")
+            .claims;
+        assert_eq!(
+            claims
+                .iter()
+                .map(|claim| claim.claim_key.as_str())
+                .collect::<Vec<_>>(),
+            ["keep"]
+        );
+        // Store-level refusals: a claim without an end date, a stale copy, the same claim twice.
+        let keep = claims[0].clone();
+        assert!(matches!(
+            store.delete_ended_claims(std::slice::from_ref(&keep)),
+            Err(WikiError::InvalidInput(_))
+        ));
+        let mut dated = keep.clone();
+        dated.lifetime = Some(hive_wiki::rag::ClaimLifetime {
+            expires_at: Some("2026-12-01".to_owned()),
+            ..hive_wiki::rag::ClaimLifetime::default()
+        });
+        assert!(matches!(
+            store.delete_ended_claims(std::slice::from_ref(&dated)),
+            Err(WikiError::Conflict(_))
+        ));
+        run_remember(&statement(
+            root,
+            "Pause deploys until the freeze ends.",
+            "freeze",
+            "release/freeze",
+            &["--expires-at", "2026-12-01"],
+        ))
+        .expect("freeze");
+        let freeze = store
+            .load_canonical_snapshot(1_000)
+            .expect("snapshot")
+            .claims
+            .into_iter()
+            .find(|claim| claim.claim_key == "freeze")
+            .expect("freeze claim");
+        assert!(matches!(
+            store.delete_ended_claims(&[freeze.clone(), freeze.clone()]),
+            Err(WikiError::InvalidInput(_))
+        ));
+        assert_eq!(
+            store
+                .load_canonical_snapshot(1_000)
+                .expect("snapshot")
+                .claims
+                .len(),
+            2,
+            "a refused deletion deletes nothing"
+        );
+        store
+            .delete_ended_claims(std::slice::from_ref(&freeze))
+            .expect("exact ended claim is deleted");
+        assert!(!root.join(&freeze.locator).exists());
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn deprecated_claims_leave_every_user_facing_path() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        let target = root.join("project");
+        std::fs::create_dir_all(&target).expect("target");
+        let remember = |fact: &str, key: &str, subject: &str, extra: &[&str]| {
+            run_remember(&statement(root, fact, key, subject, extra)).expect(key)
+        };
+        remember(
+            "Use Pretendard for Korean body text.",
+            "font-body",
+            "design/font",
+            &[],
+        );
+        remember(
+            "Always use Pretendard Bold for Korean headings.",
+            "font-heading",
+            "design/font",
+            &["--pin", "yes"],
+        );
+        let store = RagStore::open(root).expect("store");
+        let claims = store
+            .load_canonical_snapshot(1_000)
+            .expect("snapshot")
+            .claims;
+        let heading = claims
+            .iter()
+            .find(|claim| claim.claim_key == "font-heading")
+            .cloned()
+            .expect("heading");
+        // Deprecate directly through the store, as an adopted draft would.
+        let mut retired = heading.clone();
+        let mut lifetime = retired.lifetime.take().unwrap_or_default();
+        lifetime.deprecated = Some(hive_wiki::rag::ClaimDeprecation {
+            at: "2026-12-04T00:00:00Z".to_owned(),
+            reason: "the user retired it".to_owned(),
+            replaced_by: None,
+        });
+        retired.lifetime = Some(lifetime);
+        retired.digest = hive_wiki::rag::claim_digest(&retired);
+        store
+            .replace_active_claims(&[(heading.clone(), retired)])
+            .expect("deprecate");
+
+        // Retrieval hits, subject companions and folded ids, explicit and automatic.
+        {
+            let scope = "auto";
+            let data = run_retrieve(&[
+                "--user-root".to_owned(),
+                root.to_string_lossy().into_owned(),
+                "--target".to_owned(),
+                target.to_string_lossy().into_owned(),
+                "--scope".to_owned(),
+                scope.to_owned(),
+                "--query".to_owned(),
+                "Pretendard Korean headings bold".to_owned(),
+                "--output".to_owned(),
+                "json".to_owned(),
+            ])
+            .expect("retrieve")
+            .data
+            .expect("data");
+            // Only its "deprecated" note may name it (PR 7 builds the missing list on lookup).
+            let mut without_notes = data.clone();
+            for hit in without_notes["hits"].as_array_mut().expect("hits") {
+                hit.as_object_mut().expect("hit").remove("deprecated_note");
+            }
+            assert!(
+                !without_notes.to_string().contains(&heading.claim_id),
+                "{scope}: the deprecated claim is nowhere else in the result"
+            );
+            assert!(
+                data["hits"].as_array().is_some_and(|hits| !hits.is_empty()),
+                "{scope}: the live claim is still found"
+            );
+        }
+        // S10: the same-subject hit carries the retired memory as one "deprecated" note; it is
+        // still never a hit of its own. The lookup above built the missing list (PR 7); a
+        // refresh keeps it the same.
+        assert!(
+            root.join(retired::LIST_RELATIVE).is_file(),
+            "built on lookup"
+        );
+        retired::refresh(
+            root,
+            &store
+                .load_canonical_snapshot(1_000)
+                .expect("snapshot")
+                .claims,
+        );
+        {
+            let data = run_retrieve(&[
+                "--user-root".to_owned(),
+                root.to_string_lossy().into_owned(),
+                "--target".to_owned(),
+                target.to_string_lossy().into_owned(),
+                "--query".to_owned(),
+                "Pretendard Korean body text".to_owned(),
+            ])
+            .expect("retrieve")
+            .data
+            .expect("data");
+            let hits = data["hits"].as_array().expect("hits");
+            assert!(hits
+                .iter()
+                .all(|hit| hit["item_id"] != heading.claim_id.as_str()));
+            let body = hits
+                .iter()
+                .find(|hit| hit["title"] == "font-body")
+                .expect("body hit");
+            assert_eq!(body["deprecated_note"]["replaced"], false);
+            assert_eq!(
+                body["deprecated_note"]["fact"],
+                heading.normalized_fact.as_str()
+            );
+            assert_eq!(body["deprecated_note"]["reason"], "the user retired it");
+            assert_eq!(
+                retired::note_line(body).as_deref(),
+                Some("deprecated: Always use Pretendard Bold for Korean headings. · reason: the user retired it")
+            );
+        }
+        // Subject list and subject advice count only live claims.
+        let listed = subjects::run_subjects(&[
+            "list".to_owned(),
+            "--user-root".to_owned(),
+            root.to_string_lossy().into_owned(),
+        ])
+        .expect("list")
+        .data
+        .expect("data");
+        assert_eq!(listed["subjects"][0]["active_claims"], 1);
+        // Similar-fact notices and the rule gate ignore it.
+        let similar = remember(
+            "Always use Pretendard Bold for Korean headings in slides.",
+            "font-heading-slides",
+            "design/font",
+            &[],
+        );
+        let similar = similar.data.expect("data");
+        assert!(
+            !similar.to_string().contains(&heading.claim_id),
+            "neither a similar-fact notice nor a gate candidate"
+        );
+        // Pinned rules and the optimization plan skip it.
+        let snapshot = store.load_canonical_snapshot(1_000).expect("snapshot");
+        assert_eq!(
+            lifetime::pinned_rules(&snapshot.claims, USER_ROOT_COLLECTION_ID).len(),
+            0
+        );
+        let plan = optimize::run_optimize(&[
+            "plan".to_owned(),
+            "--user-root".to_owned(),
+            root.to_string_lossy().into_owned(),
+            "--as-of".to_owned(),
+            "2026-12-04".to_owned(),
+        ])
+        .expect("plan")
+        .data
+        .expect("data");
+        assert!(!plan["plan"]["findings"]
+            .to_string()
+            .contains(&heading.claim_id));
+        assert_eq!(plan["plan"]["volume"]["deprecated_claims"], 1);
+        // A forget request for a claim no finding names still goes through a draft.
+        let body = store
+            .load_canonical_snapshot(1_000)
+            .expect("snapshot")
+            .claims
+            .into_iter()
+            .find(|claim| claim.claim_key == "font-body")
+            .expect("body");
+        assert!(!plan["plan"]["findings"]
+            .to_string()
+            .contains(&body.claim_id));
+        let review = root.join("forget.json");
+        std::fs::write(
+            &review,
+            serde_json::to_vec(&json!({"schema_version": 1, "plan_digest": plan["plan_digest"],
+                "actions": [{"action": "deprecate", "claim_ids": [body.claim_id], "reason": "the user asked to forget it"}]}))
+            .expect("json"),
+        )
+        .expect("review");
+        let drafted = optimize::run_optimize(&[
+            "apply".to_owned(),
+            "--user-root".to_owned(),
+            root.to_string_lossy().into_owned(),
+            "--as-of".to_owned(),
+            "2026-12-04".to_owned(),
+            "--plan-digest".to_owned(),
+            plan["plan_digest"].as_str().expect("digest").to_owned(),
+            "--review".to_owned(),
+            review.to_string_lossy().into_owned(),
+        ])
+        .expect("forget draft")
+        .data
+        .expect("data");
+        assert_eq!(drafted["draft"]["decisions"][0]["action"], "deprecate");
+    }
+
+    #[test]
+    fn optimize_plan_reports_without_changing_canonical_knowledge() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        run_remember(&statement(
+            root,
+            "Use Pretendard for Korean text.",
+            "font-a",
+            "design/font",
+            &[],
+        ))
+        .expect("a");
+        run_remember(&statement(
+            root,
+            "use pretendard for korean text",
+            "font-b",
+            "design/font-b",
+            &[],
+        ))
+        .expect("b");
+        let before = tree_digest(root);
+        let result = optimize::run_optimize(&[
+            "plan".to_owned(),
+            "--user-root".to_owned(),
+            root.to_string_lossy().into_owned(),
+            "--as-of".to_owned(),
+            "2026-12-04".to_owned(),
+        ])
+        .expect("plan");
+        assert_eq!(result.code, "hive.knowledge-optimize-planned");
+        let data = result.data.expect("data");
+        assert_eq!(data["plan"]["counts"]["exact-duplicate"], 1);
+        assert_eq!(data["changed"], false);
+        assert_eq!(
+            tree_digest(root),
+            before,
+            "canonical knowledge bytes unchanged"
+        );
+        // An uninitialized user root gets an empty plan and stays untouched.
+        let fresh = temp_root();
+        write_user_setup(fresh.path(), true);
+        let files = |root: &Path| {
+            let mut names = Vec::new();
+            let mut stack = vec![root.to_path_buf()];
+            while let Some(folder) = stack.pop() {
+                for entry in std::fs::read_dir(folder)
+                    .expect("dir")
+                    .filter_map(Result::ok)
+                {
+                    if entry.path().is_dir() {
+                        stack.push(entry.path());
+                    } else {
+                        names.push((entry.path(), std::fs::read(entry.path()).expect("read")));
+                    }
+                }
+            }
+            names.sort();
+            names
+        };
+        let untouched = files(fresh.path());
+        let empty = optimize::run_optimize(&[
+            "plan".to_owned(),
+            "--user-root".to_owned(),
+            fresh.path().to_string_lossy().into_owned(),
+        ])
+        .expect("empty plan");
+        assert_eq!(empty.data.expect("data")["initialized"], false);
+        assert_eq!(
+            files(fresh.path()),
+            untouched,
+            "the whole user root is unchanged"
+        );
+    }
+
+    #[test]
+    fn batch_with_an_unresolved_rule_conflict_writes_nothing() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        run_remember(&statement(
+            root,
+            "Always use Pretendard for Korean text.",
+            "font-korean",
+            "design/font",
+            &[],
+        ))
+        .expect("first");
+        let batch = write_remember_batch(
+            root,
+            "rules.json",
+            &json!([
+                {"normalized_fact": "Never use Pretendard for Korean text in code blocks.", "claim_key": "font-code", "kind": "preference", "subject": "design/font"},
+                {"normalized_fact": "The design files live in Figma.", "claim_key": "design-files", "kind": "project-profile"}
+            ]),
+        );
+        let blocked = run_remember(&batch_arguments(root, &batch)).expect("blocked");
+        assert_eq!(blocked.status, "blocked");
+        assert_eq!(
+            blocked.data.expect("data")["rule_conflicts"][0]["fact_index"],
+            1
+        );
+        assert_eq!(active_rule_facts(root).len(), 1);
+        let resolved = write_remember_batch(
+            root,
+            "resolved.json",
+            &json!([
+                {"normalized_fact": "Never use Pretendard for Korean text in code blocks.", "claim_key": "font-code", "kind": "preference", "subject": "design/font", "rule_conflict": "keep-both"},
+                {"normalized_fact": "The design files live in Figma.", "claim_key": "design-files", "kind": "project-profile"}
+            ]),
+        );
+        let written = run_remember(&batch_arguments(root, &resolved)).expect("written");
+        assert_eq!(written.status, "success");
+        assert_eq!(active_rule_facts(root).len(), 3);
+    }
+
+    /// A consumer project: a folder with a Hive project file, not yet in the registry.
+    fn consumer_project() -> TempDir {
+        let project = temp_root();
+        write_empty_knowledge(project.path());
+        write_project_harness(project.path());
+        project
+    }
+
+    fn project_collection_id(user: &Path, project: &Path) -> String {
+        let store = RagStore::open(user).expect("store");
+        let registry = store.load_registry().expect("collection registry");
+        derive_optional_current_collection_authority(&registry, project)
+            .expect("collection authority")
+            .1
+            .expect("attached project collection")
+    }
+
+    fn collection_claim_files(user: &Path, collection: &str) -> Vec<PathBuf> {
+        let Ok(entries) = fs::read_dir(user.join(".hive/knowledge/Claims").join(collection)) else {
+            return Vec::new();
+        };
+        let mut files = entries
+            .map(|entry| entry.expect("claim entry").path())
+            .collect::<Vec<_>>();
+        files.sort();
+        files
+    }
+
+    /// The Korean Apollon notice of a remember result, as the JSON output carries it.
+    fn ko_notice(result: &KnowledgeResult) -> String {
+        let mut value = serde_json::to_value(result).expect("result JSON");
+        assert!(crate::notice::decorate(&mut value, "knowledge"), "{value}");
+        crate::notice::render(&value, crate::user_setup::InterfaceLanguage::Ko).expect("notice")
+    }
+
+    #[test]
+    fn consumer_project_facts_are_stored_in_the_project_collection() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        let project = consumer_project();
+        let target = project.path().to_str().expect("UTF-8 fixture");
+
+        // The first project record registers the project and stores the fact in its collection.
+        let stored = run_remember(&statement(
+            root,
+            "The design files live in Figma.",
+            "design-files",
+            "design/files",
+            &["--scope", "project", "--target", target],
+        ))
+        .expect("project fact");
+        assert_eq!(stored.status, "success");
+        let data = stored.data.as_ref().expect("data");
+        assert_eq!(data["facts"][0]["scope"], "project");
+        assert_eq!(data["facts"][0]["visibility"], "project-private");
+        assert!(data["registered_project"]["id"].is_string(), "{data}");
+        let collection = project_collection_id(root, project.path());
+        assert_ne!(collection, USER_ROOT_COLLECTION_ID);
+        assert_eq!(collection_claim_files(root, &collection).len(), 1);
+        assert_eq!(user_root_claim_files(root), Vec::<PathBuf>::new());
+        assert!(
+            ko_notice(&stored).contains(
+                "이 프로젝트에만 저장\n- [선호] design/files: The design files live in Figma."
+            ),
+            "{}",
+            ko_notice(&stored)
+        );
+
+        // The same fact again is a no-op inside the project collection.
+        let again = run_remember(&statement(
+            root,
+            "The design files live in Figma.",
+            "design-files",
+            "design/files",
+            &["--scope", "project", "--target", target],
+        ))
+        .expect("same project fact");
+        let data = again.data.expect("data");
+        assert_eq!(data["facts"][0]["disposition"], "noop");
+        assert!(data["registered_project"].is_null());
+
+        // A changed fact under the same key replaces the stored one in that collection.
+        let changed = run_remember(&statement(
+            root,
+            "The design files live in Penpot.",
+            "design-files",
+            "design/files",
+            &["--scope", "project", "--target", target],
+        ))
+        .expect("changed project fact");
+        let data = changed.data.expect("data");
+        assert_eq!(
+            data["facts"][0]["replaced"][0]["normalized_fact"],
+            "The design files live in Figma."
+        );
+
+        // `both` stays in the project collection but is shared with every project.
+        let both = run_remember(&statement(
+            root,
+            "Release notes list only completed features.",
+            "release-notes-completed",
+            "release/notes",
+            &["--scope", "both", "--target", target],
+        ))
+        .expect("both fact");
+        let data = both.data.as_ref().expect("data");
+        assert_eq!(data["facts"][0]["scope"], "both");
+        assert_eq!(data["facts"][0]["visibility"], "shared");
+        assert!(ko_notice(&both).contains(
+            "둘 다\n- [선호] release/notes: Release notes list only completed features."
+        ));
+        assert_eq!(user_root_claim_files(root), Vec::<PathBuf>::new());
+        let active = active_rule_facts(root);
+        assert!(active.contains(&"design-files=The design files live in Penpot.".to_owned()));
+        assert!(!active.contains(&"design-files=The design files live in Figma.".to_owned()));
+        assert!(active.contains(
+            &"release-notes-completed=Release notes list only completed features.".to_owned()
+        ));
+    }
+
+    #[test]
+    fn a_hive_folder_without_its_project_file_has_no_project_store() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        let claims = root.join(".hive/knowledge/Claims");
+        // A `.hive/` without the project file `.hive/config/harness.toml` is no project
+        // either: the same blocked notice, not the first-record registration refusal.
+        let bare = temp_root();
+        fs::create_dir(bare.path().join(".hive")).expect("bare .hive");
+        let bare_target = bare.path().to_str().expect("UTF-8 fixture");
+        let bare_result = run_remember(&statement(
+            root,
+            "The design files live in Figma.",
+            "design-files",
+            "design/files",
+            &["--scope", "both", "--target", bare_target],
+        ))
+        .expect("bare .hive folder is a blocked result, not an error");
+        assert_eq!(bare_result.status, "blocked");
+        assert_eq!(bare_result.code, "hive.knowledge-no-project-store");
+        assert!(ko_notice(&bare_result).contains("프로젝트 저장소 없음 (기록 안 함)"));
+        assert!(!claims.exists());
+        assert!(!bare.path().join(".hive/config").exists());
+    }
+
+    #[test]
+    fn source_workspace_reads_user_root_knowledge_but_keeps_write_guards() {
+        // OV170-195: read-only commands fall back to user-root knowledge in the source repo.
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        let recorded = run_remember(&statement(
+            root,
+            "Backups go to a dated folder on the F drive.",
+            "backup-location-drive",
+            "storage/backup",
+            &[],
+        ))
+        .expect("global fact");
+        assert_eq!(recorded.status, "success", "{}", recorded.message);
+        let source = temp_root();
+        fs::write(source.path().join("hive-source.json"), b"{}").expect("source marker");
+        let source_target = source.path().to_string_lossy().into_owned();
+        let user_target = root.to_string_lossy().into_owned();
+
+        let retrieve = |target: &str| {
+            run_retrieve(&[
+                "--user-root".to_owned(),
+                user_target.clone(),
+                "--target".to_owned(),
+                target.to_owned(),
+                "--scope".to_owned(),
+                "auto".to_owned(),
+                "--query".to_owned(),
+                "backups F drive".to_owned(),
+                "--top-k".to_owned(),
+                "3".to_owned(),
+                "--output".to_owned(),
+                "json".to_owned(),
+            ])
+            .expect("retrieve")
+        };
+        let from_source = retrieve(&source_target);
+        assert_eq!(from_source.status, "success", "{}", from_source.message);
+        assert_eq!(from_source.code, "hive.knowledge-retrieved");
+        let source_data = from_source.data.expect("data");
+        let hits = source_data["hits"].as_array().expect("hits");
+        assert!(
+            hits.iter().any(|hit| hit["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("F drive"))),
+            "{source_data}"
+        );
+        assert!(hits.iter().all(|hit| hit["collection_id"] == "user-root"));
+        let from_user = retrieve(&user_target).data.expect("data");
+        assert_eq!(source_data["hits"], from_user["hits"]);
+
+        let query = run_shared_query(source.path(), root, Some("backups"), None, None, 20)
+            .expect("query in the source workspace reads like the user root");
+        let query_data = query.data.expect("data");
+        assert_eq!(query_data["project_hit_count"], 0);
+        let user_query =
+            run_shared_query(root, root, Some("backups"), None, None, 20).expect("user query");
+        assert_eq!(query_data["hits"], user_query.data.expect("data")["hits"]);
+
+        let lint_target = shared_lint_target(source.path(), root).expect("lint target");
+        assert!(matches!(
+            lint_target.target_kind,
+            SharedTargetKind::UserRoot
+        ));
+        assert_eq!(lint_target.namespace, "user-root");
+
+        // Write paths keep the consumer guard.
+        assert!(matches!(
+            hive_core::ensure_consumer_target(source.path()),
+            Err(hive_core::TargetGuardError::SourceWorkspace { .. })
+        ));
+        let Err(WikiError::Conflict(message)) = shared_mutation_target(source.path(), root, true)
+        else {
+            panic!("shared writes into the source workspace must conflict");
+        };
+        assert!(message.contains("source workspace"), "{message}");
+        assert!(matches!(
+            canonical_collection_target(Some(source.path())),
+            Err(WikiError::Conflict(_))
+        ));
+        let registry = RagStore::open(root)
+            .expect("store")
+            .load_registry()
+            .expect("registry");
+        assert!(matches!(
+            derive_current_collection_authority(&registry, source.path()),
+            Err(WikiError::Conflict(_))
+        ));
+        let directive = run_remember(&statement(
+            root,
+            "Release notes list only completed features.",
+            "release-notes-completed",
+            "release/notes",
+            &["--scope", "project", "--target", &source_target],
+        ))
+        .expect("source workspace");
+        assert_eq!(directive.code, "hive.knowledge-needs-directive");
+        assert!(!source.path().join(".hive").exists());
+        assert_eq!(
+            fs::read(source.path().join("hive-source.json")).expect("marker"),
+            b"{}"
+        );
+    }
+
+    #[test]
+    fn project_facts_without_a_project_store_are_blocked_and_listed() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        let claims = root.join(".hive/knowledge/Claims");
+        let source = temp_root();
+        fs::write(source.path().join("hive-source.json"), b"{}").expect("source marker");
+        let source_target = source.path().to_str().expect("UTF-8 fixture");
+        let plain = temp_root();
+        let plain_target = plain.path().to_str().expect("UTF-8 fixture");
+
+        // A Hive source workspace keeps project rules in its directives: nothing is recorded.
+        for scope in ["project", "both"] {
+            let directive = run_remember(&statement(
+                root,
+                "Release notes list only completed features.",
+                "release-notes-completed",
+                "release/notes",
+                &["--scope", scope, "--target", source_target],
+            ))
+            .expect("source workspace");
+            assert_eq!(directive.status, "blocked");
+            assert_eq!(directive.code, "hive.knowledge-needs-directive");
+            assert_eq!(directive.changed_paths, Vec::<String>::new());
+            let notice = ko_notice(&directive);
+            assert!(
+                notice.contains(
+                    "지침에 넣어야 함 (기록 안 함)\n- [선호] release/notes: Release notes list only completed features."
+                ),
+                "{notice}"
+            );
+            let data = directive.data.expect("data");
+            assert_eq!(data["recorded"], false);
+            assert_eq!(data["destination"], "directives");
+            assert_eq!(data["facts"][0]["claim_key"], "release-notes-completed");
+            assert_eq!(data["facts"][0]["requested_scope"], scope);
+        }
+        assert!(!claims.exists());
+        assert!(!source.path().join(".hive").exists());
+
+        // A folder without `.hive/` has no project store either.
+        let none = run_remember(&statement(
+            root,
+            "The design files live in Figma.",
+            "design-files",
+            "design/files",
+            &["--scope", "project", "--target", plain_target],
+        ))
+        .expect("plain folder");
+        assert_eq!(none.status, "blocked");
+        assert_eq!(none.code, "hive.knowledge-no-project-store");
+        assert!(none
+            .next_action
+            .as_deref()
+            .is_some_and(|action| action.contains("hive setup --scope project")));
+        assert!(ko_notice(&none).contains(
+            "프로젝트 저장소 없음 (기록 안 함)\n- [선호] design/files: The design files live in Figma."
+        ));
+        assert!(!claims.exists());
+        assert!(!plain.path().join(".hive").exists());
+
+        // One blocked fact stops the whole batch before anything is written.
+        let mixed = write_remember_batch(
+            root,
+            "mixed.json",
+            &json!([
+                {"normalized_fact": "HTML pages use a minimal visual style.", "claim_key": "design-visual-style", "kind": "preference"},
+                {"normalized_fact": "Release notes list only completed features.", "claim_key": "release-notes-completed", "kind": "convention", "scope": "project"}
+            ]),
+        );
+        let mut arguments = batch_arguments(root, &mixed);
+        arguments.extend(["--target".to_owned(), source_target.to_owned()]);
+        let blocked = run_remember(&arguments).expect("mixed batch");
+        assert_eq!(blocked.code, "hive.knowledge-needs-directive");
+        let notice = ko_notice(&blocked);
+        assert!(!notice.contains("minimal visual style"), "{notice}");
+        assert!(notice.contains("- [관례] Release notes list only completed features."));
+        let data = blocked.data.expect("data");
+        assert_eq!(data["facts"].as_array().expect("facts").len(), 1);
+        assert_eq!(data["facts"][0]["fact"], 2);
+        assert!(!claims.exists());
+
+        // An explicit user-root fact is still written globally.
+        let global = run_remember(&statement(
+            root,
+            "HTML pages use a minimal visual style.",
+            "design-visual-style",
+            "design/visual-style",
+            &["--scope", "user-root"],
+        ))
+        .expect("user-root");
+        assert_eq!(global.status, "success");
+        assert_eq!(user_root_claim_files(root).len(), 1);
+    }
+
+    #[test]
+    fn mixed_batch_stores_each_fact_in_its_place_in_one_publication() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        let project = consumer_project();
+        let batch = write_remember_batch(
+            root,
+            "places.json",
+            &json!([
+                {"normalized_fact": "Project pages use the brand teal.", "claim_key": "project-teal", "kind": "convention", "subject": "design/color", "scope": "both"},
+                {"normalized_fact": "HTML pages use a minimal visual style.", "claim_key": "design-visual-style", "kind": "preference", "subject": "design/visual-style"},
+                {"normalized_fact": "The design files live in Figma.", "claim_key": "design-files", "kind": "project-profile", "subject": "design/files", "scope": "project"}
+            ]),
+        );
+        let mut arguments = batch_arguments(root, &batch);
+        arguments.extend([
+            "--target".to_owned(),
+            project.path().to_string_lossy().into_owned(),
+        ]);
+        let written = run_remember(&arguments).expect("mixed batch");
+        assert_eq!(written.status, "success");
+        let data = written.data.as_ref().expect("data");
+        let scopes = data["facts"]
+            .as_array()
+            .expect("facts")
+            .iter()
+            .map(|fact| fact["scope"].as_str().expect("scope").to_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(scopes, ["both", "user-root", "project"]);
+        assert_eq!(
+            data["graph_update"]
+                .as_array()
+                .expect("graph updates")
+                .len(),
+            3
+        );
+        let collection = project_collection_id(root, project.path());
+        assert_eq!(collection_claim_files(root, &collection).len(), 2);
+        assert_eq!(user_root_claim_files(root).len(), 1);
+        let notice = ko_notice(&written);
+        assert!(
+            notice.contains(
+                "전역 Hive 지식에 저장\n- [선호] design/visual-style: HTML pages use a minimal visual style.\n\
+                 이 프로젝트에만 저장\n- [프로젝트 정보] design/files: The design files live in Figma.\n\
+                 둘 다\n- [관례] design/color: Project pages use the brand teal."
+            ),
+            "{notice}"
+        );
+    }
+
+    #[test]
+    fn project_scope_needs_a_target_and_a_known_value() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        let root = user.path();
+        for scope in ["project", "both"] {
+            let missing = run_remember(&statement(
+                root,
+                "A fact.",
+                "a-fact",
+                "misc/a",
+                &["--scope", scope],
+            ))
+            .err()
+            .expect("no target");
+            assert!(missing.to_string().contains("--target"));
+        }
+        let unknown = run_remember(&statement(
+            root,
+            "A fact.",
+            "a-fact",
+            "misc/a",
+            &["--scope", "team"],
+        ))
+        .err()
+        .expect("bad scope");
+        assert!(unknown
+            .to_string()
+            .contains("global (alias user-root), project, or both"));
+        let batch = write_remember_batch(
+            root,
+            "one.json",
+            &json!([{"normalized_fact": "A fact.", "claim_key": "a-fact"}]),
+        );
+        let mut arguments = batch_arguments(root, &batch);
+        arguments.extend(["--scope".to_owned(), "project".to_owned()]);
+        assert!(run_remember(&arguments).is_err());
+        let both = write_remember_batch(
+            root,
+            "both.json",
+            &json!([{"normalized_fact": "A fact.", "claim_key": "a-fact", "scope": "both"}]),
+        );
+        let no_target = run_remember(&batch_arguments(root, &both))
+            .err()
+            .expect("batch project fact without --target");
+        assert!(no_target.to_string().contains("--target"));
+        assert_eq!(user_root_claim_files(root), Vec::<PathBuf>::new());
+    }
+
+    /// Facts without a `scope` are global facts in these tests (see [`run_remember`]).
     fn write_remember_batch(root: &Path, name: &str, facts: &serde_json::Value) -> PathBuf {
+        let mut facts = facts.clone();
+        for fact in facts.as_array_mut().into_iter().flatten() {
+            if fact.get("scope").is_none() {
+                fact["scope"] = json!("global");
+            }
+        }
         let path = root.join(name);
         fs::write(
             &path,
@@ -6242,6 +8686,7 @@ mod tests {
                 expected_active_digest: None,
                 observed_at: None,
                 verified_at: None,
+                lifetime: None,
             };
             let plan = plan_remember(&working, &request, generation).expect("plan");
             working.push(plan.new_claim.clone().expect("new claim"));
@@ -6593,6 +9038,7 @@ mod tests {
             expected_active_digest: None,
             observed_at: None,
             verified_at: None,
+            lifetime: None,
         };
         let plan = plan_remember(&snapshot.claims, &request, generation).expect("plan");
         store
@@ -6732,10 +9178,11 @@ mod tests {
             "conflict.json",
             &json!([
                 {"normalized_fact": "Reports start with a one-line summary.", "claim_key": "report-summary"},
-                {"normalized_fact": "Reports use a light theme.", "claim_key": "report-theme"},
+                {"normalized_fact": "Reports use a light theme.", "claim_key": "report-theme", "kind": "decision"},
                 {"normalized_fact": "Reports cite every number.", "claim_key": "report-citations"}
             ]),
         );
+        // A changed fact of another kind is not a simple replacement: it still rejects.
         let Err(error) = run_remember(&batch_arguments(user.path(), &conflicting)) else {
             panic!("divergent current truth must reject the whole batch");
         };
@@ -6780,6 +9227,160 @@ mod tests {
             .expect("store")
             .validate_current()
             .expect("unchanged valid store");
+    }
+
+    fn statement_arguments(user: &Path, fact: &str, key: &str) -> Vec<String> {
+        [
+            "--user-root",
+            &user.to_string_lossy(),
+            "--user-statement",
+            fact,
+            "--claim-key",
+            key,
+            "--output",
+            "json",
+        ]
+        .map(str::to_owned)
+        .to_vec()
+    }
+
+    fn active_facts(user: &Path, key: &str) -> Vec<(String, AssertionStatus)> {
+        let snapshot = RagStore::open(user)
+            .expect("store")
+            .load_canonical_snapshot(u64::MAX)
+            .expect("snapshot");
+        let mut facts = snapshot
+            .claims
+            .into_iter()
+            .filter(|claim| claim.claim_key == key)
+            .map(|claim| (claim.normalized_fact, claim.status))
+            .collect::<Vec<_>>();
+        facts.sort_by(|left, right| left.0.cmp(&right.0));
+        facts
+    }
+
+    #[test]
+    fn simple_remember_replaces_a_changed_fact_under_the_same_key() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        // The stored fact carries a subject and a non-default kind.
+        let mut stored =
+            statement_arguments(user.path(), "Reports use a dark theme.", "report-theme");
+        stored.extend(["--subject", "design/report", "--kind", "decision"].map(str::to_owned));
+        run_remember(&stored).expect("first fact");
+        let changed = run_remember(&statement_arguments(
+            user.path(),
+            "Reports use a light theme.",
+            "report-theme",
+        ))
+        .expect("changed fact replaces the old one");
+        let data = changed.data.expect("data");
+        assert_eq!(data["facts"][0]["disposition"], "supersede");
+        // Without --subject and --kind the replacement keeps the stored subject and kind.
+        assert_eq!(data["facts"][0]["subject"], "design/report");
+        assert_eq!(data["facts"][0]["kind"], "decision");
+        assert_eq!(
+            data["facts"][0]["replaced"][0]["normalized_fact"],
+            "Reports use a dark theme."
+        );
+        assert_eq!(
+            active_facts(user.path(), "report-theme"),
+            vec![
+                (
+                    "Reports use a dark theme.".to_owned(),
+                    AssertionStatus::Superseded
+                ),
+                (
+                    "Reports use a light theme.".to_owned(),
+                    AssertionStatus::UserStated
+                ),
+            ]
+        );
+        // Restating the current fact stays a no-op and replaces nothing.
+        let same = run_remember(&statement_arguments(
+            user.path(),
+            "Reports use a light theme.",
+            "report-theme",
+        ))
+        .expect("restatement");
+        let data = same.data.expect("data");
+        assert_eq!(data["facts"][0]["disposition"], "noop");
+        assert!(data["facts"][0].get("replaced").is_none());
+        // Retrieval no longer returns the old fact.
+        let hits = run_retrieve(&[
+            "--user-root".to_owned(),
+            user.path().to_string_lossy().into_owned(),
+            "--target".to_owned(),
+            user.path().to_string_lossy().into_owned(),
+            "--scope".to_owned(),
+            "auto".to_owned(),
+            "--query".to_owned(),
+            "report theme".to_owned(),
+            "--output".to_owned(),
+            "json".to_owned(),
+        ])
+        .expect("retrieve")
+        .data
+        .expect("data")["hits"]
+            .as_array()
+            .expect("hits")
+            .iter()
+            .map(|hit| hit["text"].as_str().expect("text").to_owned())
+            .collect::<Vec<_>>();
+        assert!(
+            hits.iter().any(|text| text.contains("light theme")),
+            "{hits:?}"
+        );
+        assert!(
+            !hits.iter().any(|text| text.contains("dark theme")),
+            "{hits:?}"
+        );
+        RagStore::open(user.path())
+            .expect("store")
+            .validate_current()
+            .expect("valid store");
+    }
+
+    #[test]
+    fn batch_remember_replaces_changed_facts_and_keeps_the_rest() {
+        let user = temp_root();
+        write_user_setup(user.path(), true);
+        write_empty_knowledge(user.path());
+        // The stored fact carries a subject and a non-default kind.
+        let mut stored =
+            statement_arguments(user.path(), "Reports use a dark theme.", "report-theme");
+        stored.extend(["--subject", "design/report", "--kind", "decision"].map(str::to_owned));
+        run_remember(&stored).expect("first fact");
+        let batch = write_remember_batch(
+            user.path(),
+            "replace.json",
+            &json!([
+                {"normalized_fact": "Reports use a light theme.", "claim_key": "report-theme"},
+                {"normalized_fact": "Reports cite every number.", "claim_key": "report-citations"}
+            ]),
+        );
+        let result = run_remember(&batch_arguments(user.path(), &batch)).expect("batch");
+        let data = result.data.expect("data");
+        assert_eq!(data["facts"][0]["disposition"], "supersede");
+        assert_eq!(data["facts"][0]["subject"], "design/report");
+        assert_eq!(data["facts"][0]["kind"], "decision");
+        assert_eq!(
+            data["facts"][0]["replaced"][0]["normalized_fact"],
+            "Reports use a dark theme."
+        );
+        assert_eq!(data["facts"][1]["disposition"], "insert");
+        assert!(data["facts"][1].get("replaced").is_none());
+        assert_eq!(
+            active_facts(user.path(), "report-theme")
+                .into_iter()
+                .filter(|(_, status)| *status != AssertionStatus::Superseded)
+                .collect::<Vec<_>>(),
+            vec![(
+                "Reports use a light theme.".to_owned(),
+                AssertionStatus::UserStated
+            )]
+        );
     }
 
     #[test]
@@ -7009,6 +9610,8 @@ mod tests {
             user.path().to_string_lossy().into_owned(),
             "--request".to_owned(),
             request.to_string_lossy().into_owned(),
+            "--scope".to_owned(),
+            "project".to_owned(),
             "--output".to_owned(),
             "json".to_owned(),
         ])
@@ -7336,6 +9939,8 @@ mod tests {
             user.path().to_string_lossy().into_owned(),
             "--request".to_owned(),
             request.to_string_lossy().into_owned(),
+            "--scope".to_owned(),
+            "project".to_owned(),
             "--output".to_owned(),
             "json".to_owned(),
         ])
@@ -7541,4 +10146,25 @@ mod tests {
         assert!(project.path().join(SHARED_INDEX_RELATIVE).is_file());
         assert_eq!(fs::read(sentinel).expect("external bytes"), b"outside");
     }
+
+    /// Required `--scope` and `--project` on remember and retrieve (cross-project PR-B).
+    mod scope_tests;
+
+    /// Rehome, the hook pointer line and project rot links (cross-project PR-C).
+    mod rehome_tests;
+
+    /// The hook pointer never names the session's own project.
+    mod pointer_tests;
+
+    /// A global fact that names a registered project is held back (OV170-106).
+    mod global_guard_tests;
+
+    /// Pinned rules reach every prompt with the session project's pins (OV170-107).
+    mod pinned_delivery_tests;
+
+    /// The saved response language reaches every prompt and survives compaction (OV170-242).
+    mod response_language_tests;
+
+    /// Memory written by released binaries moves without loss (OV170-077 PR 7).
+    mod migration_tests;
 }

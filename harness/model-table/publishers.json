@@ -1,0 +1,6 @@
+{
+  "schema": "hive.model-table.publishers/v1",
+  "maintainers": ["gvm1229"],
+  "publishers": ["gvm1229"],
+  "require_approval": false
+}

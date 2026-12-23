@@ -16,7 +16,7 @@
 
 ### 안내 위치
 
-- 신 입구 `poseidon`은 생성 파일. 생성 입력 `harness/gods.toml`의 Poseidon `steps`에 중재 방식 안내 한 줄 추가, `generate-gods.py`로 재생성
+- 하위 기능 입구 `poseidon`은 생성 파일. 생성 입력 `harness/gods.toml`의 Poseidon `steps`에 중재 방식 안내 한 줄 추가, `generate-gods.py`로 재생성
 - 세부 절차는 Poseidon 소유 `team-execution`의 새 참조 `references/mediation.md`. `SKILL.md`에는 짧은 "Mediation Mode" 절과 연결만 추가
 - 설명(`description`)·한국어 표시 설명 변경 없음. 호출 조건 그대로
 
@@ -39,7 +39,7 @@
 | 대상 | 변경 |
 | --- | --- |
 | 사본 | `scripts/sync-user-plugin.py`로 플러그인·템플릿 두 곳의 `team-execution`(참조 포함)과 `active-skills.yml.jinja` 해시 재생성 |
-| 신 입구 | `generate-gods.py`로 `poseidon` Skill 4곳 재생성, 67개 일치 |
+| 하위 기능 입구 | `generate-gods.py`로 `poseidon` Skill 4곳 재생성, 67개 일치 |
 | 소유 경로 | `harness/manifest.toml`에 `.agents`·`.claude` 아래 `team-execution/references/mediation.md` 2건, `hive-core`의 Skill 투영 경로 허용 목록에 1건 |
 | 투영·렌더 | `hive-projection` 참조 목록 추가, 기본 투영 파일 수 Codex·Antigravity 70 → 71, Claude 43 → 44. `hive-render` 새 Skill 본문 시험 목록과 Claude → Codex 재설정 삭제 수 42 → 43 |
 | 출시 표면 | `harness/release/0.16.0/release-surface-inventory.json`과 시험 출시 고정물 `valid-0.16.0`에 경로 1건, 고정물 `bundle-manifest.json` 지문·길이 갱신 |

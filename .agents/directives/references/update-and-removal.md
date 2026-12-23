@@ -17,4 +17,4 @@
 - Deleting deprecated, incorrect, or superseded active knowledge is allowed only through the
   documented current-truth policy.
 - Hard history erasure, branch deletion, force-push, release deletion, and key rotation require explicit user authority.
-- Report what was removed and whether Git history or a time-limited backup can recover it.
+- Report what was removed and if Git history or a time-limited backup can recover it.

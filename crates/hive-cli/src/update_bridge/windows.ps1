@@ -12,6 +12,8 @@ $pipeOut = [IO.StreamWriter]::new([Console]::OpenStandardOutput(),[Text.UTF8Enco
 $pipeOut.AutoFlush = $true
 $image = $null
 $console = $null
+# Set once the parent's image name is a Hive updater; a failure before that proves no Hive parent.
+$hiveParent = $false
 
 function Reply($value) { $pipeOut.WriteLine(($value | ConvertTo-Json -Compress -Depth 12)) }
 function Request {
@@ -39,6 +41,7 @@ try {
         [IO.Path]::GetFileName([string]$parent.ExecutablePath) -notin @('hive.exe','hive-direct-update-helper.exe')) {
         Reply @{ event='not-legacy-parent' }; exit 0
     }
+    $hiveParent = $true
     $registrySource = '{{REGISTRY_SOURCE}}'
     if ((Sha256 $registrySource) -ne '{{REGISTRY_DIGEST}}') { throw 'public registry differs' }
     $registry = $registrySource | ConvertFrom-Json
@@ -91,7 +94,7 @@ try {
     }
 } catch {
     # Do not forward command lines, native diagnostics, or memory contents as user-visible errors.
-    Reply @{ event='closed'; reason='parent-or-console-unavailable' }
+    Reply @{ event='closed'; reason='parent-or-console-unavailable'; hive_parent=$hiveParent }
     exit 0
 } finally {
     if ($null -ne $console) { $console.Dispose() }

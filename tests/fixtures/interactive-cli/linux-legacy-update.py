@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import shutil
 import subprocess
@@ -121,7 +122,7 @@ if args[:2]==['plugin','install']:
     if stage.exists():shutil.rmtree(stage)
     shutil.copytree(args[2],stage)
 if args==['plugin','list']:
-    print(json.dumps({'imports':[{'name':'aigent-hive','source':'antigravity','importedAt':'2026-07-27T00:00:00Z','components':['skills']}]} if stage.exists() else {'imports':[]}))
+    print(json.dumps({'imports':[{'name':'aigent-hive','source':'antigravity','importedAt':'2026-07-27T00:00:00Z','components':['skills','hooks']}]} if stage.exists() else {'imports':[]}))
 elif args==['plugin','uninstall','aigent-hive']:
     if stage.exists():shutil.rmtree(stage)
     print('{}')
@@ -140,7 +141,7 @@ if args==['--version']:print('codex-cli 0.145.0');raise SystemExit(0)
 if args==['plugin','marketplace','list','--json']:
     print(json.dumps({'marketplaces':[{'name':'aigent-hive','root':market}] if state['marketplace'] else []}));raise SystemExit(0)
 if args==['plugin','list','--json']:
-    entries=[{'pluginId':'aigent-hive@aigent-hive','version':'0.16.1','enabled':True,'source':{'path':market+'/plugins/aigent-hive'},'marketplaceSource':{'source':market}}] if state['plugin'] else []
+    entries=[{'pluginId':'aigent-hive@aigent-hive','version':'0.17.0','enabled':True,'source':{'path':market+'/plugins/aigent-hive'},'marketplaceSource':{'source':market}}] if state['plugin'] else []
     print(json.dumps({'installed':entries+[{'pluginId':'foreign@foreign'}],'available':[]}));raise SystemExit(0)
 if args[:3]==['plugin','marketplace','add'] and args[3:]==[market,'--json']:state['marketplace']=True
 elif args==['plugin','add','aigent-hive@aigent-hive','--json']:state['plugin']=True
@@ -172,7 +173,7 @@ environment = {"HOME": str(user), "USERPROFILE": str(user), "PATH": str(shim), "
 if mode in {"slow", "late-slow", "parent-exit-apply"}:
     environment["HIVE_TEST_SLOW_ONCE"] = "1"
 if mode == "worker-unowned":
-    request = {"schema_version": 1, "package_version": "0.16.1", "catalog_digest": "sha256:" + "0" * 64,
+    request = {"schema_version": 1, "package_version": "0.17.0", "catalog_digest": "sha256:" + "0" * 64,
         "deadline_unix_millis": int(time.time() * 1000) + 90000, "parent_process_id": os.getpid(),
         "user_root": str(user), "operation_id": "a" * 64, "answers": "e30=", "expected_config": None}
     result = subprocess.run(["/build/debug/hive", "__setup-apply-worker"], input=json.dumps(request),
@@ -189,6 +190,7 @@ if mode == "worker-unowned":
 command = [str(binary), "update", "--channel", "test", "--user-root", str(user)]
 answers = []
 terminal_runs = []
+terminal_outputs = []
 owned_children = set()
 
 
@@ -212,6 +214,18 @@ def mac_process_alive(pid):
     result = subprocess.run(["/bin/ps", "-p", str(pid), "-o", "stat="],
                             capture_output=True, text=True, timeout=5)
     return bool(result.stdout.strip()) and not result.stdout.strip().startswith("Z")
+
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+def at_input_marker(text):
+    """True only when the last line is the bare `> ` input marker.
+
+    The predecessor writes its update line in pieces ("0.13.2-test.1", " -> ", ...),
+    so a read can end on "-> "; that must not count as a question.
+    """
+    return ANSI.sub("", text.rsplit("\n", 1)[-1]).lstrip("\r") == "> "
+
 
 def terminal_run(command, stop=None):
     answers = []
@@ -241,7 +255,7 @@ def terminal_run(command, stop=None):
                         reply, kind = "yes", "software"
                     elif "comma-separated): " in text:
                         reply, kind = "antigravity", "old-host"
-                    elif text.endswith("> "):
+                    elif at_input_marker(text):
                         if first_question is None:
                             first_question = time.monotonic()
                         if stop == "ctrl-c":
@@ -313,6 +327,7 @@ def terminal_run(command, stop=None):
         os.close(descriptor)
 
     terminal_runs.append({"stop": stop, "elapsed_seconds": round(time.monotonic() - began, 3), "status": status})
+    terminal_outputs.append(output[-6000:].decode(errors="replace"))
     return answers
 
 if mode in {"confirm", "migration-review"}:
@@ -331,7 +346,9 @@ else:
     answers = terminal_run(command, "cancel" if mode in {"cancel", "cancel-resume"} else "hold" if mode == "deadline" else mode if mode in {"slow", "late-slow", "parent-exit", "parent-exit-apply"} else None)
 
 config = user / ".hive/config/user-setup.yml"
-progress = (user / ".hive/config/setup-progress/user.yml").read_text()
+progress_file = user / ".hive/config/setup-progress/user.yml"
+assert progress_file.is_file(), (terminal_runs, terminal_outputs[-1:])
+progress = progress_file.read_text()
 if mode in {"cancel", "cancel-resume", "deadline", "slow", "late-slow", "parent-exit", "parent-exit-apply"}:
     assert "phase: complete" not in progress
     if mode not in {"slow", "late-slow", "parent-exit-apply"}:
@@ -577,7 +594,7 @@ if mode == "migration-review":
     migrated = [(path, record) for path, record in migrated if record.get("migration", {}).get("from_schema") == 1]
     assert len(migrated) == 1, migrated
     migration_path, record = migrated[0]
-    assert record["migration"]["to_schema"] == 2 and record["migration"]["policy_version"] == "0.16.1"
+    assert record["migration"]["to_schema"] == 2 and record["migration"]["policy_version"] == "0.17.0"
     assert record["phase"] == "complete" and record["before_digest"] != record["after_digest"]
     migration_receipt = migration_path.read_bytes()
     answers += terminal_run([str(binary), "setup", "--scope", "user", "--user-root", str(user)])
@@ -590,9 +607,9 @@ if mode == "migration-review":
     assert decision["origin"] == "explicit" and decision["input_channel"] == "terminal"
     assert settings["pending_questions"] == []
     # The frozen handshake used the registry's public test label. The following
-    # command is owned by development 0.16.1, so authenticate its private fixture as 0.16.1.
+    # command is owned by development 0.17.0, so authenticate its private fixture as 0.17.0.
     (package / "package.json").write_text(json.dumps({"name": "@aigent-hive/linux-x64",
-        "version": "0.16.1", "aigentHive": {"productVersion": "0.16.1"}}))
+        "version": "0.17.0", "aigentHive": {"productVersion": "0.17.0"}}))
     later = subprocess.run([str(binary), "update", "--channel", "test", "--confirm", "--non-interactive", "--user-root", str(user), "--output", "json"],
                            env=environment, input="", capture_output=True, text=True, timeout=30)
     assert later.returncode == 0, (later.stdout, later.stderr)
@@ -606,12 +623,12 @@ incoming = json.loads((root / "incoming.json").read_text())
 assert incoming["sha256"] == hashlib.sha256(binary.read_bytes()).hexdigest()
 evidence = {"scenario": mode, "predecessor_sha256": old_digest, "incoming_source_sha256": source_digest,
     "incoming_stripped_sha256": incoming["sha256"], "installer_stub": incoming["installer"], "answers": answers,
-    "original_parent": "public " + version + " " + platform, "incoming": "development 0.16.1",
+    "original_parent": "public " + version + " " + platform, "incoming": "development 0.17.0",
     "registry_target": incoming["registry_target"], "private_user_mount": False, "terminal_runs": terminal_runs,
     "installer_invocations": int((root / "install-count").read_text()),
     "scope": ("Hosted isolated POSIX VM" if hosted else "Linux Docker") + " PTY/pipe component test; fake installer and Antigravity; no model, actual host or public14 acceptance"}
 if mode == "migration-review":
-    evidence["followup"] = {"private_package_version": "0.16.1", "initial_registry_target": incoming["registry_target"],
+    evidence["followup"] = {"private_package_version": "0.17.0", "initial_registry_target": incoming["registry_target"],
         "settings_preserved": True, "original_migration_receipt_preserved": True,
         "no_reinstall": True, "scope": "current development package reconciliation; not public 0.14 acceptance"}
 results = root / "results" if hosted else Path("/results")

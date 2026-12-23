@@ -4,7 +4,7 @@
 
 Apply the status meanings from `01-behavior.md`:
 
-1. Reconcile the request, owning checklist, worktree, evidence, and authorized remote actions.
+1. Reconcile the request, owning checklist, worktree, evidence, and required task-branch push/PR (03).
    Record user-directed priority changes; a completed subtask does not complete its suspended parent.
 2. Record remaining `agent-owned`, `awaiting-user-authority`, `awaiting-external-evidence`, and
    `blocked` items in the active-session manifest.

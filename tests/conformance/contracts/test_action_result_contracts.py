@@ -65,6 +65,8 @@ EXPECTED_ACTIONS = {
     "ControlUsageSession",
     "ManageUsageMonitor",
     "CaptureUsage",
+    "RelayUsage",
+    "CheckUsageRelay",
     "InstallUsageFallback",
     "AnswerSimpleQuestion",
     "RefinePrompt",
@@ -85,6 +87,7 @@ EXPECTED_ACTIONS = {
     "ReadKnowledge",
     "RememberKnowledge",
     "RetrieveKnowledge",
+    "PlanKnowledgeOptimization",
     "AuthorizeConfidentialKnowledge",
     "MapKnowledgeCollection",
     "RefreshKnowledge",
@@ -122,6 +125,9 @@ EXPECTED_ACTIONS = {
     "QuerySourceWiki",
     "RebuildSourceWikiIndex",
     "UpdateHarness",
+    "SyncProjectHarness",
+    "RebuildProjectRegistry",
+    "ShowMigrationGuide",
 }
 
 EXPECTED_KNOWLEDGE_ACTIONS = {action for action in EXPECTED_ACTIONS if "Knowledge" in action}

@@ -37,12 +37,16 @@ pub(super) fn resume(
         let (result, repaired) = settings(root, progress, None)?;
         let bytes = serde_json::to_vec(&progress.answers)
             .map_err(|e| SetupError::Internal(e.to_string()))?;
-        super::legacy::finish_monitor(root, &bytes, progress)?;
-        Ok((result, repaired))
+        let unverified = super::legacy::finish_monitor(root, &bytes, progress)?;
+        Ok((result, repaired, unverified))
     })();
-    let repaired = application.as_ref().is_ok_and(|(_, repaired)| *repaired);
+    let repaired = application.as_ref().is_ok_and(|(_, repaired, _)| *repaired);
+    let unverified = application
+        .as_ref()
+        .ok()
+        .and_then(|(_, _, unverified)| unverified.clone());
     let mut result =
-        super::application::finish(&store, progress, application.map(|(result, _)| result))?;
+        super::application::finish(&store, progress, application.map(|(result, ..)| result))?;
     result.code = "hive.user-setup-complete";
     result.message = match (language, repaired) {
         (InterfaceLanguage::Ko, true) => "남아 있던 설정 적용과 검증을 마쳤습니다.",
@@ -59,6 +63,7 @@ pub(super) fn resume(
         serde_json::json!({"operation_id":progress.operation_id,"recovered":true,"remaining_applied":repaired,"model_calls":0}),
     );
     super::monitor_review::report(root, progress, language, &mut result)?;
+    super::monitor_start::report_unverified(&mut result, unverified);
     Ok(result)
 }
 

@@ -1,6 +1,7 @@
 # Persistent roles
 
 지속형 팀원은 영구 process가 아니라 stable role identity와 갱신 가능한 handoff로 표현.
+기본 내장 roster 역할은 `orchestrator`, `worker`, `advisor` 3개이며, 이전 6개 역할 이름은 업그레이드 호환 별칭으로 유지.
 
 Setup은 승인한 `.hive/config/role-seeds.yml` entry마다
 `<role-id>.md`를 staging에서 materialize. Materialize 이후 이 Markdown이

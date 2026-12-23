@@ -140,7 +140,7 @@ OMC_MERGE = frozenset(
     }
 )
 
-CURRENT_SOURCE_SKILLS = frozenset({"draft-devlog", "update-summary"})
+CURRENT_SOURCE_SKILLS = frozenset({"autonomous-workflow", "draft-devlog", "orchestrator", "update-summary"})
 CURRENT_CONSUMER_SKILLS = frozenset(
     {
         "athena",
@@ -152,11 +152,13 @@ CURRENT_CONSUMER_SKILLS = frozenset(
         "demeter",
         "aither",
         "hades",
-        "quick-answer", "project-setup", "code-polish", "humanize-kor", "verified-workflow",
+        "aphrodite",
+        "quick-answer", "project-setup", "ai-slop-cleaner", "design-curate", "humanize-kor", "autonomous-workflow",
         "knowledge-manage", "knowledge-capture", "prompt-refine", "research-best-practices",
         "knowledge-recall", "usage-guard", "ship", "amend-directive", "user-setup",
-        "run", "project-transition", "product-update", "project-refresh", "judge",
-        "team-execution", "multi-goal", "custom-subagent-create",
+        "project-transition", "product-update", "project-refresh", "advisor",
+        "orchestrator", "orchestrator-cloud", "overclock", "wrap-up",
+        "custom-subagent-create",
     }
 )
 CURRENT_SHARED_SKILLS = CURRENT_SOURCE_SKILLS & CURRENT_CONSUMER_SKILLS
@@ -476,9 +478,9 @@ class V09SkillInventoryDocumentContract(unittest.TestCase):
         )
         self.assertEqual(actual_source, CURRENT_SOURCE_SKILLS)
         self.assertEqual(actual_consumer, CURRENT_CONSUMER_SKILLS)
-        self.assertEqual(len(CURRENT_SOURCE_SKILLS), 2)
-        self.assertEqual(len(CURRENT_CONSUMER_SKILLS), 31)
-        self.assertEqual(len(CURRENT_SHARED_SKILLS), 0)
+        self.assertEqual(len(CURRENT_SOURCE_SKILLS), 4)
+        self.assertEqual(len(CURRENT_CONSUMER_SKILLS), 34)
+        self.assertEqual(CURRENT_SHARED_SKILLS, frozenset({"autonomous-workflow", "orchestrator"}))
 
         catalog_text = (REPOSITORY_ROOT / "docs/skills.md").read_text(encoding="utf-8")
         consumer_values = re.findall(
@@ -489,7 +491,7 @@ class V09SkillInventoryDocumentContract(unittest.TestCase):
         self.assertEqual(len(consumer_values), len(CURRENT_CONSUMER_SKILLS))
         self.assertEqual(set(consumer_values), CURRENT_CONSUMER_SKILLS)
         self.assertIn(
-            "Source 전용 Skill: 비출하 `update-summary|draft-devlog` 2건",
+            "Source 전용 Skill: 비출하 `update-summary|draft-devlog|autonomous-workflow|orchestrator` 4건",
             catalog_text,
         )
 
@@ -675,8 +677,108 @@ class V09RuntimeBoundaryContract(unittest.TestCase):
         manifest = REPOSITORY_ROOT / "harness/plugins/aigent-hive/.claude-plugin/plugin.json"
         self.assertEqual(
             list(json.loads(manifest.read_text(encoding="utf-8"))["hooks"]),
-            ["UserPromptSubmit"],
+            ["SessionStart", "UserPromptSubmit", "PreToolUse", "Stop", "SessionEnd"],
         )
+
+    def test_usage_guard_hooks_stop_only_from_a_fresh_reading_and_can_be_turned_off(self) -> None:
+        # Documented exception (docs/architecture/hook-consent.md, OV170-053 fix 3).
+        manifest = REPOSITORY_ROOT / "harness/plugins/aigent-hive/.claude-plugin/plugin.json"
+        hooks = json.loads(manifest.read_text(encoding="utf-8"))["hooks"]
+        prompt = [hook["command"] for entry in hooks["UserPromptSubmit"] for hook in entry["hooks"]]
+        self.assertEqual(
+            prompt,
+            [
+                "hive knowledge prompt-context --stdin-json 2>/dev/null || true",
+                "hive usage-guard hook --host claude --event UserPromptSubmit --stdin-json 2>/dev/null || true",
+            ],
+        )
+        text = (REPOSITORY_ROOT / "crates/hive-cli/src/usage_guard_tools/hook.rs").read_text(encoding="utf-8")
+        self.assertIn("HIVE_USAGE_GUARD_HOOK", text)
+        for forbidden in ("Command::new(", "updatedInput", "additionalContext", "remember"):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, text)
+
+    def test_project_sync_hook_is_the_only_session_start_hook(self) -> None:
+        # Documented exception (docs/architecture/hook-consent.md, OV170-031).
+        manifest = REPOSITORY_ROOT / "harness/plugins/aigent-hive/.claude-plugin/plugin.json"
+        hooks = json.loads(manifest.read_text(encoding="utf-8"))["hooks"]["SessionStart"]
+        commands = [hook["command"] for entry in hooks for hook in entry["hooks"]]
+        self.assertEqual(
+            commands,
+            [
+                "hive project sync --hook claude --stdin-json 2>/dev/null || true",
+                "hive workspace hook session-start --stdin-json 2>/dev/null || true",
+                # Documented exception (OV170-076 S16): rule reminder after compaction only.
+                "hive knowledge rule-reminder --stdin-json 2>/dev/null || true",
+                # Documented exception (OV170-239): the last saved handoff, as data.
+                "hive run auto-handoff hook --host claude --event SessionStart --stdin-json 2>/dev/null || true",
+            ],
+        )
+        sync = REPOSITORY_ROOT / "crates/hive-cli/src/project_upgrade/sync.rs"
+        text = sync.read_text(encoding="utf-8")
+        self.assertIn("HIVE_PROJECT_SYNC", text)
+        for forbidden in ('"agy"', '"claude").arg', '"codex").arg', '"gemini"', "Command::new(\"hive\")"):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, text)
+        # The only process the hook starts is Git, through the shared isolated Git helper.
+        self.assertEqual(text.count("Command::new("), 0)
+        self.assertEqual(text.count("crate::user_install::git_command()"), 1)
+
+    def test_workspace_hooks_are_bounded_and_move_nothing(self) -> None:
+        # Documented exception (docs/architecture/hook-consent.md, OV170-048/049).
+        manifest = REPOSITORY_ROOT / "harness/plugins/aigent-hive/.claude-plugin/plugin.json"
+        hooks = json.loads(manifest.read_text(encoding="utf-8"))["hooks"]
+        expected = {
+            "PreToolUse": "hive workspace hook pre-tool --stdin-json 2>/dev/null || true",
+            "Stop": "hive workspace hook stop --stdin-json 2>/dev/null || true",
+            "SessionEnd": "hive workspace hook session-end --stdin-json 2>/dev/null || true",
+        }
+        # Documented exception (OV170-076 S16): the rule reminder before the question tool.
+        reminder = "hive knowledge rule-reminder --stdin-json 2>/dev/null || true"
+        # Documented exception (OV170-053 fix 3): the usage-guard stop hook on every tool.
+        usage = "hive usage-guard hook --host claude --event PreToolUse --stdin-json 2>/dev/null || true"
+        handoff = "hive run auto-handoff hook --host claude --event Stop --stdin-json 2>/dev/null || true"
+        for event, command in expected.items():
+            with self.subTest(event=event):
+                commands = [hook["command"] for entry in hooks[event] for hook in entry["hooks"]]
+                # Documented exception (OV170-239): the automatic handoff at the end of a turn.
+                wanted = {
+                    "PreToolUse": [command, reminder, usage],
+                    "Stop": [command, handoff],
+                }.get(event, [command])
+                self.assertEqual(commands, wanted)
+        self.assertEqual(
+            hooks["PreToolUse"][0]["matcher"], "Write|Edit|NotebookEdit|Bash|PowerShell"
+        )
+        self.assertEqual(hooks["PreToolUse"][1]["matcher"], "AskUserQuestion")
+        self.assertEqual(hooks["PreToolUse"][2]["matcher"], "*")
+        text = (REPOSITORY_ROOT / "crates/hive-cli/src/workspace/hooks.rs").read_text(encoding="utf-8")
+        self.assertIn("HIVE_WORKSPACE_GUARD", text)
+        self.assertIn('"stop_hook_active"', text)
+        for forbidden in ("fs::rename", "remove_dir", "Command::new(", "updatedInput"):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, text)
+        self.assertEqual(text.count("fs::remove_file("), 1)
+
+    def test_automatic_handoff_hooks_record_only_and_never_continue_a_turn(self) -> None:
+        # Documented exception (docs/architecture/hook-consent.md, OV170-239).
+        plugin = REPOSITORY_ROOT / "harness/plugins/aigent-hive"
+        events = json.loads((plugin / "hooks.json").read_text(encoding="utf-8"))["aigent-hive"]
+        self.assertEqual(
+            [hook["command"] for hook in events["Stop"]],
+            ["hive run auto-handoff hook --host antigravity --event Stop --stdin-json"],
+        )
+        self.assertEqual(
+            events["SessionStart"][-1]["command"],
+            "hive run auto-handoff hook --host antigravity --event SessionStart --stdin-json",
+        )
+        text = (REPOSITORY_ROOT / "crates/hive-cli/src/run/auto_handoff.rs").read_text(encoding="utf-8")
+        self.assertIn("HIVE_AUTO_HANDOFF", text)
+        for forbidden in (
+            '"decision"', '"continue"', "last_assistant_message", "transcript_path", "Command::new(",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, text)
 
     def test_scanner_detects_executable_and_activation_dependencies(self) -> None:
         hostile = "\n".join(

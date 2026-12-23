@@ -237,6 +237,14 @@
     .app .caveats .sub { color: var(--gray); }
     .app code { font-size: 12.5px; background: var(--soft); border-radius: 5px; padding: 0 4px; }
     .app .caveats code { background: var(--white); }
+    .limits { margin-top: 28px; }
+    .limits h3 { margin: 0 0 6px; font-size: 18px; color: var(--navy); }
+    .limits p { margin: 0 0 12px; font-size: 14px; color: var(--charcoal); }
+    .limits .scroll { overflow-x: auto; }
+    .limits table { width: 100%; border-collapse: collapse; font-size: 14px; background: var(--white); }
+    .limits th, .limits td { text-align: left; vertical-align: top; padding: 10px 12px; border-bottom: 1px solid var(--line); word-break: keep-all; }
+    .limits th { font-size: 12px; font-weight: 700; color: var(--gray); }
+    .limits td:nth-child(2) { font-weight: 600; color: var(--navy); white-space: nowrap; }
     /* News */
     .news { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
     .news a.item { display: block; text-decoration: none; border: 1px solid var(--line); border-top: 3px solid var(--gold); border-radius: 12px; padding: 16px 18px; background: var(--white); }
@@ -360,6 +368,8 @@
           <p data-i18n="appsLead"></p>
         </div>
         <div class="apps" id="apps-grid"></div>
+        <div class="limits" id="usage-limits"></div>
+        <div class="limits" id="provider-bridges"></div>
       </div>
     </section>
 
@@ -489,6 +499,12 @@
         appsTitle: "쓰던 AI 앱 그대로",
         appsLead: "Codex·Claude Code·Gemini Antigravity 중 여러 앱을 한 번의 설정으로. 앱마다 되는 것과 아직 확인 중인 것을 그대로 표시.",
         worksHead: "되는 것", caveatHead: "미검증·주의",
+        limitsTitle: "사용량을 읽지 못하는 경우",
+        limitsLead: "측정 불가는 공식 경로를 다 찾아봐도 값이 없는 경우, 측정 대상 없음은 구독 한도가 없는 계정, 미확인은 아직 실제로 확인하지 못한 경우. 이런 환경에서는 사용량을 모르는 상태로 취급.",
+        limitsHead: ["경우", "분류", "근거"],
+        bridgesTitle: "다른 AI 제공자 호출",
+        bridgesLead: "0.17.0부터 다른 제공자는 쓰기 직전 세 확인(설정에서 고른 제공자, 확인된 연결 수단, 그 수단의 상태 확인)을 모두 통과할 때만 사용. 하나라도 실패하면 같은 제공자의 새 세션으로 이어 가고 한 줄로 알림. 기술적으로 가능해도 약관이 막거나 분명히 허용하지 않는 호출은 일부러 제외(아래 자주 묻는 질문 참고).",
+        bridgesHead: ["방향", "상태", "이유"],
         newsTitle: "최근 업데이트", newsAll: "전체 릴리스 보기 →",
         faqTitle: "자주 묻는 질문",
         closingTitle: "프로젝트를 기억하는 AI 에이전트, 지금 시작",
@@ -531,6 +547,12 @@
         appsTitle: "Keep the AI apps you already use",
         appsLead: "Set up Codex, Claude Code and Gemini Antigravity, in any combination, with a single setup. Each card shows what works and what is still being verified.",
         worksHead: "What works", caveatHead: "Not yet verified · caveats",
+        limitsTitle: "When usage can't be read",
+        limitsLead: "Not measurable: no official source has the value. Nothing to measure: the account has no subscription limit. Unconfirmed: not yet checked on a real account. In these setups Hive treats usage as unknown.",
+        limitsHead: ["Setup", "Status", "Why"],
+        bridgesTitle: "Calling other AI providers",
+        bridgesLead: "From 0.17.0, Hive uses another provider only when three checks pass right before use: you chose it in setup, a confirmed bridge goes there, and that bridge's status check passes. If any check fails, Hive continues in a fresh session of the same provider and tells you in one line. Calls that the terms forbid or do not clearly allow are left out on purpose, even when they are technically possible (see the FAQ below).",
+        bridgesHead: ["Direction", "Status", "Why"],
         newsTitle: "Recent releases", newsAll: "All releases →",
         faqTitle: "Frequently asked questions",
         closingTitle: "An AI agent that remembers your project. Start now.",
@@ -573,6 +595,12 @@
         appsTitle: "いつもの AI アプリのままで",
         appsLead: "Codex・Claude Code・Gemini Antigravity のうち複数のアプリを一度の設定で。アプリごとに、できることとまだ確認中のことをそのまま表示。",
         worksHead: "できること", caveatHead: "未検証・注意点",
+        limitsTitle: "使用量を読み取れない場合",
+        limitsLead: "測定不可は公式の経路をすべて調べても値がない場合、測定対象なしはサブスクリプションの上限がないアカウント、未確認はまだ実際に確認していない場合。これらの環境では使用量を不明として扱う。",
+        limitsHead: ["環境", "分類", "根拠"],
+        bridgesTitle: "ほかの AI 提供元の呼び出し",
+        bridgesLead: "0.17.0 から、ほかの提供元は使う直前の 3 つの確認 (設定で選んだ提供元、確認済みの接続手段、その手段の状態確認) をすべて通過したときだけ使用。1 つでも失敗すると同じ提供元の新しいセッションで続け、1 行で知らせる。技術的に可能でも、規約が禁止するか明確に許可していない呼び出しは意図的に除外 (下のよくある質問を参照)。",
+        bridgesHead: ["方向", "状態", "理由"],
         newsTitle: "最近のリリース", newsAll: "すべてのリリース →",
         faqTitle: "よくある質問",
         closingTitle: "プロジェクトを覚えている AI エージェントを、今すぐ",
@@ -604,7 +632,7 @@
     ];
     const FLOW_CMD = "$ hive msg flow start --builder hephaistos --reviewer athena --task t1 --file login.md --target . --user-root ~";
     const USAGE_CMD = "$ hive usage threshold --user-root ~ --host claude --window weekly --stop-used-percent 96";
-    const STATUSLINE = "hive setup --scope user --section usage --claude-statusline preview";
+    const USAGE_FIX = "claude update";
 
     /*
      * Scenes compare the same request before and after one release (`from` → `to`, default 0.15.x →
@@ -701,9 +729,9 @@
             { t: "user", s: "Claude 주간 사용량 96%에서 멈추게 해 줘." },
             { t: "term", lines: [USAGE_CMD, "#Claude 주간: 사용 96%에서 중지"] },
             { t: "aside", s: "며칠 뒤, 사용량을 읽지 못한 상황" },
-            { t: "warn", title: "사용량을 읽지 못함 · Claude 주간 한도", lines: ["원인: 상태 표시줄 연결 없음", "해결: `" + STATUSLINE + "`", "작업은 경고와 함께 계속"] }
+            { t: "warn", title: "사용량을 읽지 못함 · Claude 주간 한도", lines: ["원인: 이 세션의 사용량 기록 없음", "해결: `" + USAGE_FIX + "`", "작업은 경고와 함께 계속"] }
           ], outcome: "화면과 같은 숫자, 막히지 않는 작업" },
-          notes: ["상태 표시줄 연결은 미리보기 뒤 승인. 기존 표시줄 유지, 되돌리기 가능", "터미널의 Claude Code에서 사용. 데스크톱 앱 Code 탭은 미확인"]
+          notes: ["Claude 사용량은 Hive 플러그인이 자동으로 측정. 상태 표시줄 연결 불필요", "터미널 Claude Code 2.1.287, 데스크톱 앱 2.1.286부터. macOS 데스크톱 앱에서 확인, Windows·Linux는 미확인", "예시는 정한 %에서 멈추는 고정 하한 방식. 새 설치의 기본은 자동 조절: 남은 양과 초기화 시각에 맞춰 자동으로 도는 작업의 수와 크기를 정하고 주간 한도의 마지막 5%는 자동 작업에 쓰지 않음. 직접 시킨 일은 안내만 하고 계속"]
         },
         {
           id: "msg", tab: "AI 간 검토 전달", experimental: true, title: "창을 오가며 복사하지 않는 작성·검토 흐름",
@@ -835,9 +863,9 @@
             { t: "user", s: "Stop at 96% of my weekly Claude usage." },
             { t: "term", lines: [USAGE_CMD, "#Claude weekly: stop at 96% used"] },
             { t: "aside", s: "A few days later, usage can't be read" },
-            { t: "warn", title: "Usage unreadable · Claude weekly limit", lines: ["Cause: status line not connected", "Fix: `" + STATUSLINE + "`", "Work continues with a warning"] }
+            { t: "warn", title: "Usage unreadable · Claude weekly limit", lines: ["Cause: no usage record for this session", "Fix: `" + USAGE_FIX + "`", "Work continues with a warning"] }
           ], outcome: "Same numbers as your app, and work keeps going" },
-          notes: ["The status-line connection is previewed and needs your approval. Your existing status line keeps working and the change can be reverted", "For Claude Code in a terminal. The desktop app's Code tab is not confirmed"]
+          notes: ["The Hive plugin measures Claude usage by itself. You do not need to connect a status line", "From Claude Code 2.1.287 in a terminal and 2.1.286 in the desktop app. Checked in the macOS desktop app; Windows and Linux are not checked", "The example uses the hard cap, which stops at the percentage you set. New installs default to auto pacing: it sizes and counts automatic work from the usage left and the reset time, and keeps the last 5% of the weekly limit away from automatic work. Work you ask for gets a notice and continues"]
         },
         {
           id: "msg", tab: "AI-to-AI review", experimental: true, title: "Build and review without copying between windows",
@@ -969,9 +997,9 @@
             { t: "user", s: "Claude の週間使用量が 96% になったら止めて。" },
             { t: "term", lines: [USAGE_CMD, "#Claude 週間: 使用率 96% で停止"] },
             { t: "aside", s: "数日後、使用量を読み取れない状況" },
-            { t: "warn", title: "使用量を読み取れません · Claude 週間上限", lines: ["原因: ステータスラインが未接続", "対処: `" + STATUSLINE + "`", "警告を出しつつ作業は続行"] }
+            { t: "warn", title: "使用量を読み取れません · Claude 週間上限", lines: ["原因: このセッションの使用量記録なし", "対処: `" + USAGE_FIX + "`", "警告を出しつつ作業は続行"] }
           ], outcome: "画面と同じ数字で、作業も止まらない" },
-          notes: ["ステータスラインの接続はプレビューしてから承認。既存のステータスラインはそのまま使え、元に戻すことも可能", "ターミナルの Claude Code で使用。デスクトップアプリの Code タブは未確認"]
+          notes: ["Claude の使用量は Hive プラグインが自動で測定。ステータスラインの接続は不要", "ターミナルの Claude Code 2.1.287、デスクトップアプリ 2.1.286 から。macOS のデスクトップアプリで確認、Windows と Linux は未確認", "例は決めた % で止める固定下限の方式。新規インストールの既定は自動調整: 残量とリセット時刻に合わせて自動で動く作業の数と大きさを決め、週間上限の最後の 5% は自動作業に使わない。直接頼んだ作業は案内だけ出して続行"]
         },
         {
           id: "msg", tab: "AI 間のレビュー受け渡し", experimental: true, title: "ウィンドウ間でコピーしない作成・レビューの流れ",
@@ -1053,6 +1081,69 @@
       ]
     };
 
+    // Known usage limits: docs/guides/installed-usage-guard.md "알려진 한계" (checked 2026-12-16).
+    const USAGE_LIMITS = {
+      ko: [
+        ["Claude 데스크톱 앱 Code 탭", "측정 불가", "앱이 에이전트에게만 사용량 도구를 줌. Hive가 직접 읽는 경로 없음, 터미널에서 사용"],
+        ["Claude 모델별 주간 한도(터미널)", "측정 불가", "상태 표시줄 입력에 5시간·주간 한도만 있음"],
+        ["Claude API 키·Bedrock·Vertex", "측정 대상 없음", "구독 한도가 없는 계정"],
+        ["Claude Team·Enterprise", "미확인", "상태 표시줄 문서의 사용량 대상은 Pro·Max·Ultra뿐, 실제 계정 확인 전"],
+        ["Codex API 키 로그인", "측정 대상 없음", "구독 한도가 없는 계정"],
+        ["Antigravity IDE", "미확인", "공식 사용량 명령의 출력 확인 전"]
+      ],
+      en: [
+        ["Claude desktop app, Code tab", "Not measurable", "The app gives its usage tool only to the agent; Hive has no direct source. Use a terminal"],
+        ["Claude per-model weekly limits (terminal)", "Not measurable", "The status-line input has only the 5-hour and weekly limits"],
+        ["Claude API key, Bedrock, Vertex", "Nothing to measure", "The account has no subscription limit"],
+        ["Claude Team, Enterprise", "Unconfirmed", "The status-line docs list usage only for Pro, Max and Ultra; not checked on a real account"],
+        ["Codex API key sign-in", "Nothing to measure", "The account has no subscription limit"],
+        ["Antigravity IDE", "Unconfirmed", "The official usage command's output is not checked yet"]
+      ],
+      ja: [
+        ["Claude デスクトップアプリの Code タブ", "測定不可", "アプリは使用量ツールをエージェントにだけ渡す。Hive が直接読む経路はなし、ターミナルで使用"],
+        ["Claude のモデル別週間上限 (ターミナル)", "測定不可", "ステータスラインの入力には 5 時間と週間の上限だけ"],
+        ["Claude の API キー・Bedrock・Vertex", "測定対象なし", "サブスクリプションの上限がないアカウント"],
+        ["Claude Team・Enterprise", "未確認", "ステータスラインの文書で使用量の対象は Pro・Max・Ultra だけ、実際のアカウントで未確認"],
+        ["Codex の API キーでのログイン", "測定対象なし", "サブスクリプションの上限がないアカウント"],
+        ["Antigravity IDE", "未確認", "公式の使用量コマンドの出力を未確認"]
+      ]
+    };
+
+    // Bridges to other providers: crates/hive-core/src/provider_bridge.rs BRIDGES (OV170-163).
+    // A hive-core test checks each marked list against that table, row by row.
+    const PROVIDER_BRIDGES = {
+      ko: [
+        // provider-bridges:ko:start
+        ["Claude Code → Codex", "확인 뒤 사용", "OpenAI 공식 플러그인 codex-plugin-cc가 사용자 자신의 로그인으로 이 컴퓨터의 Codex CLI 실행. 상태 확인은 /codex:setup"],
+        ["Codex → Claude", "미확인, 사용 안 함", "공식 수단을 찾지 못함. 제3자 플러그인은 보류 중인 claude -p를 실행"],
+        ["Antigravity → Claude", "미확인, 사용 안 함", "Antigravity 모델 선택지의 Claude 모델은 문서로만 확인, 실제 시험 전"],
+        ["Antigravity → Codex", "미확인, 사용 안 함", "수단을 찾지 못함"],
+        ["Claude Code → Antigravity", "사용 금지", "Hive의 Antigravity 자동 실행 금지"],
+        ["Codex → Antigravity", "사용 금지", "Hive의 Antigravity 자동 실행 금지"]
+        // provider-bridges:ko:end
+      ],
+      en: [
+        // provider-bridges:en:start
+        ["Claude Code → Codex", "Used after checks", "OpenAI's official plugin codex-plugin-cc runs your local Codex CLI with your own sign-in; status check /codex:setup"],
+        ["Codex → Claude", "Not used (unconfirmed)", "No official way found; third-party plugins call claude -p, which is held back"],
+        ["Antigravity → Claude", "Not used (unconfirmed)", "Claude models in Antigravity's model picker are documented but not tested"],
+        ["Antigravity → Codex", "Not used (unconfirmed)", "No way found"],
+        ["Claude Code → Antigravity", "Never used", "Hive never starts Antigravity"],
+        ["Codex → Antigravity", "Never used", "Hive never starts Antigravity"]
+        // provider-bridges:en:end
+      ],
+      ja: [
+        // provider-bridges:ja:start
+        ["Claude Code → Codex", "確認後に使用", "OpenAI 公式プラグイン codex-plugin-cc が、ご自身のログインでこのコンピューターの Codex CLI を実行。状態確認は /codex:setup"],
+        ["Codex → Claude", "未確認のため不使用", "公式の手段は見つからず。サードパーティのプラグインは保留中の claude -p を実行"],
+        ["Antigravity → Claude", "未確認のため不使用", "Antigravity のモデル選択にある Claude モデルは文書で確認しただけで、実際には未テスト"],
+        ["Antigravity → Codex", "未確認のため不使用", "手段が見つからない"],
+        ["Claude Code → Antigravity", "使用禁止", "Hive は Antigravity を自動で起動しない"],
+        ["Codex → Antigravity", "使用禁止", "Hive は Antigravity を自動で起動しない"]
+        // provider-bridges:ja:end
+      ]
+    };
+
     const REL = "https://github.com/gvm1229/aigent-hive/blob/main/docs/releases/";
     const NEWS = {
       ko: [
@@ -1078,6 +1169,7 @@
         { q: "어떤 AI 앱에서 쓸 수 있나요?", a: "Codex, Claude Code, Gemini Antigravity. 한 번의 설정으로 여러 앱을 함께 선택 가능. 앱별 확인 범위는 위의 지원 앱 구역 참고." },
         { q: "내 지식과 설정은 어디에 저장되나요?", a: "내 컴퓨터. 지식과 설정은 Markdown·YAML·TOML 텍스트 파일이고, 검색 색인은 언제든 다시 생성 가능. Discord 같은 외부 알림은 따로 동의할 때만 사용." },
         { q: "Hive가 AI를 대신 실행하나요?", a: "아니요. 모델과 작업자 실행은 각 AI 앱 담당. Hive는 설정·지식·사용량 보호·작업 전달 기록만 관리하고, 자동 작업자 실행은 꺼져 있으며 이 버전에는 켜는 방법도 없음." },
+        { q: "기술적으로 되는데도 Hive가 하지 않는 호출이 있나요?", a: "있음. 약관 원문은 2026-12-17 확인. (1) Claude 구독 로그인으로 `claude -p` 자동 실행: Anthropic 소비자 약관 3조가 API 키나 명시적 허용 없는 자동 접근을 금지하고, Claude Code 법률 안내는 구독 로그인을 일반 사용용으로 안내. 이 호출의 허용 여부가 분명하지 않아 사용 보류. (2) Hive가 `agy`나 Antigravity를 작업자로 실행: Antigravity 약관 6조는 수정하지 않은 CLI 호출은 허용하지만 로그인 토큰의 다른 소프트웨어 사용과 모델 중계는 금지하고, 어기면 Antigravity 사용 정지 가능. Hive가 허용 범위를 아직 시험하지 않아 사용 안 함. (3) 앱의 로그인 토큰·자격 증명 파일 읽기: 항상 거부. 자세한 출처는 README의 \"다른 AI 제공자와 Hive가 하지 않는 호출\" 참고." },
         { q: "설치에 무엇이 필요한가요?", a: "macOS·Windows·Linux 중 하나. npm 설치만 Node.js와 npm이 필요하고, curl·PowerShell·명령 프롬프트 설치는 필요 없음. 설치된 `hive`는 독립 실행 파일." },
         { q: "업데이트가 잘못되면 되돌릴 수 있나요?", a: "설치·갱신·제거 전에 설정·프로젝트 목록·바뀔 파일을 `~/hive-backups`에 복사. `hive storage backup list`로 확인하고 `hive storage backup restore --id <id>`로 복원 미리보기. 지식 전체와 `hive setup` 변경은 백업 범위 밖." },
         { q: "제거는 어떻게 하나요?", a: "`hive uninstall --dry-run`으로 먼저 미리보기. 프로그램을 제거해도 재설치를 위해 설정·지식·기록·프로젝트 자료는 남음." }
@@ -1087,6 +1179,7 @@
         { q: "Which AI apps does it work with?", a: "Codex, Claude Code and Gemini Antigravity. You can select several in one setup. See the apps section above for what is verified in each." },
         { q: "Where are my knowledge and settings stored?", a: "On your computer. Knowledge and settings are Markdown, YAML and TOML text files, and the search index can be rebuilt at any time. External notices such as Discord are used only with your separate consent." },
         { q: "Does Hive run the AI for me?", a: "No. Each AI app runs its own models and workers. Hive only manages settings, knowledge, usage protection and handoff records. Automatic worker execution is off, and this release has no way to turn it on." },
+        { q: "Are there calls Hive won't make even though they work?", a: "Yes. The terms were read on 2026-12-17. (1) Running `claude -p` automatically on a Claude subscription: Anthropic's Consumer Terms (section 3) forbid automated access without an API key or explicit permission, and the Claude Code legal page says subscription sign-in is for ordinary use. Because the terms do not clearly allow this call, Hive holds it back. (2) Hive starting `agy` or Antigravity as a worker: Antigravity's terms (section 6) allow calling the unmodified CLI but forbid using its sign-in tokens in other software or as a model proxy, and breaking them can suspend your Antigravity access. Hive has not tested the allowed use yet, so it does not use it. (3) Reading an app's sign-in token or credential file: never. Sources are in the README section \"Other AI providers and calls Hive does not make\"." },
         { q: "What do I need to install it?", a: "macOS, Windows or Linux. Only the npm method needs Node.js and npm; the curl, PowerShell and Command Prompt installers don't. The installed `hive` is a standalone binary." },
         { q: "Can I roll back a bad update?", a: "Before an install, update or uninstall, Hive copies your settings, the project list and the files about to change to `~/hive-backups`. List them with `hive storage backup list` and preview a restore with `hive storage backup restore --id <id>`. The backup does not cover your whole knowledge store or changes made with `hive setup`." },
         { q: "How do I uninstall it?", a: "Preview with `hive uninstall --dry-run` first. Removing the program keeps your settings, knowledge, history and project data for a later reinstall." }
@@ -1096,6 +1189,7 @@
         { q: "どの AI アプリで使えますか？", a: "Codex、Claude Code、Gemini Antigravity です。一度の設定で複数のアプリを選べます。アプリごとの確認範囲は、上の対応アプリの欄をご覧ください。" },
         { q: "知識や設定はどこに保存されますか？", a: "お使いのコンピューター上です。知識と設定は Markdown・YAML・TOML のテキストファイルで、検索インデックスはいつでも作り直せます。Discord などの外部通知は、別途同意したときだけ使います。" },
         { q: "Hive が AI を代わりに実行しますか？", a: "いいえ。モデルやワーカーの実行は各 AI アプリが担当します。Hive は設定・知識・使用量の保護・作業の受け渡し記録だけを管理します。ワーカーの自動実行はオフで、このバージョンにはオンにする方法もありません。" },
+        { q: "技術的にはできても Hive が行わない呼び出しはありますか？", a: "あります。規約の原文は 2026-12-17 に確認しました。(1) Claude のサブスクリプションのログインで `claude -p` を自動実行すること: Anthropic の消費者向け規約 第 3 条は API キーや明示的な許可のない自動アクセスを禁止し、Claude Code の法的情報ページはサブスクリプションのログインを通常の利用向けと案内しています。この呼び出しが許可されているか明確でないため、使用を保留しています。(2) Hive が `agy` や Antigravity をワーカーとして起動すること: Antigravity の規約 第 6 条は改変していない CLI の呼び出しを許可する一方、ログイントークンをほかのソフトウェアで使うことやモデルの中継を禁止しており、違反すると Antigravity の利用が停止されることがあります。Hive は許可された使い方をまだテストしていないため使いません。(3) アプリのログイントークンや認証情報ファイルを読むこと: 常に行いません。出典は README の「Other AI providers and calls Hive does not make」をご覧ください。" },
         { q: "インストールに何が必要ですか？", a: "macOS・Windows・Linux のいずれかが必要です。Node.js と npm が必要なのは npm でのインストールだけで、curl・PowerShell・コマンドプロンプトのインストーラーでは不要です。インストールされた `hive` は単体で動く実行ファイルです。" },
         { q: "アップデートに失敗したら元に戻せますか？", a: "インストール・更新・アンインストールの前に、設定・プロジェクト一覧・変更されるファイルを `~/hive-backups` にコピーします。`hive storage backup list` で確認し、`hive storage backup restore --id <id>` で復元をプレビューできます。知識全体と `hive setup` による変更は対象外です。" },
         { q: "アンインストールするにはどうすればよいですか？", a: "まず `hive uninstall --dry-run` でプレビューしてください。プログラムを削除しても、再インストールに備えて設定・知識・履歴・プロジェクトのデータは残ります。" }
@@ -1315,6 +1409,14 @@
           <div><p class="sub">${esc(t.worksHead)}</p>${list(a.works)}</div>
           <div class="caveats"><p class="sub">${esc(t.caveatHead)}</p>${list(a.caveats)}</div>
         </article>`).join("");
+      const head = t.limitsHead.map((h) => `<th scope="col">${esc(h)}</th>`).join("");
+      const rows = USAGE_LIMITS[lang].map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join("")}</tr>`).join("");
+      document.getElementById("usage-limits").innerHTML = `<h3>${esc(t.limitsTitle)}</h3><p>${esc(t.limitsLead)}</p>
+        <div class="scroll"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
+      const bridgeHead = t.bridgesHead.map((h) => `<th scope="col">${esc(h)}</th>`).join("");
+      const bridgeRows = PROVIDER_BRIDGES[lang].map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join("")}</tr>`).join("");
+      document.getElementById("provider-bridges").innerHTML = `<h3>${esc(t.bridgesTitle)}</h3><p>${esc(t.bridgesLead)}</p>
+        <div class="scroll"><table><thead><tr>${bridgeHead}</tr></thead><tbody>${bridgeRows}</tbody></table></div>`;
     }
     function renderNews() {
       document.getElementById("news-grid").innerHTML = NEWS[lang].map((n) => `

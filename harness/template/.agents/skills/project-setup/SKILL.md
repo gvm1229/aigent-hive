@@ -8,14 +8,14 @@ description: (project-setup) Configure or reconfigure a local Hive harness only 
 Use only the explicitly identified consumer project and selected user root. Bare or global Hive
 setup belongs to user-setup. Never put a consumer harness in a `hive-source.json` workspace.
 Invoking this Skill means the user wants you, the AI agent, to run setup. You drive it in chat.
-The interactive terminal `hive setup --target <project-root> --user-root <user-root>` is optional,
+The interactive terminal `hive setup --target <project-root> --user-root <home>` is optional,
 only when the user asks for it. A hidden tool PTY is not a user terminal; never wait on one.
 
 ## Inspect, decide, confirm, apply
 
 1. Inspect both scopes once with the same explicit roots: `hive setup --scope user --user-root
-   <user-root> --show --summary --output json` and `hive setup --target <project-root> --user-root
-   <user-root> --show --summary --output json`. Without a user-named root, use the user's home
+   <home> --show --summary --output json` and `hive setup --target <project-root> --user-root
+   <home> --show --summary --output json`. Without a user-named root, use the user's home
    folder and reuse the root echoed in `next_action`. For an inspection-only request, report and
    stop. If `agent_setup.user_setup_required` is true, finish global choices through user-setup
    first. An already configured project has no `agent_setup`: report its state, ask what to
@@ -41,7 +41,7 @@ only when the user asks for it. A hidden tool PTY is not a user terminal; never 
 5. Copy `answer_patch_template`, keep `kind` and `schema_version`, fill only `answers`, save it as
    `<patch-file>` in the system temporary folder (outside the project; delete it afterwards),
    preview it with `--dry-run` in place of `--apply` (writes nothing), then run the status `next_action`:
-   `hive setup --target <project-root> --user-root <user-root> --answers <patch-file> --input-channel agent --apply --summary --output json`.
+   `hive setup --target <project-root> --user-root <home> --answers <patch-file> --input-channel agent --apply --summary --output json`.
    No capability file is needed: `--capabilities` is optional for `--dry-run`, `--apply` and
    `--validate`, and the CLI uses the same saved or detected host capabilities as terminal setup.
    No command generates one. Pass `--capabilities` only with trusted supplied material; never fabricate one.
@@ -62,7 +62,7 @@ also record them as project knowledge. Never invoke a provider API or a separate
 Read [structured choices](references/structured-choices.md) for patch details, custom overrides
 or separate consent. Separate consent requires the full `--dry-run` preview without `--summary`
 before apply; a summary never replaces approval scope. For an explicit question explanation,
-request only `hive setup --target <project-root> --user-root <user-root> --describe --question
+request only `hive setup --target <project-root> --user-root <home> --describe --question
 <question-id> --output json`. A full section/schema is a diagnostic, not a setup prerequisite.
 
 ## Preserve authority
@@ -83,8 +83,9 @@ request only `hive setup --target <project-root> --user-root <user-root> --descr
 - Return to any remaining authorized outer task after verified setup. A finished Skill is not a
   claim that the outer task is complete.
 
-For optional model-choice advice in Codex, suggest available Luna low for quick project setup and
-prefer normal speed. Evidence covers quick-setup accuracy, not custom-role reliability, measured
-speed or cost savings. Do not recommend a model for unqualified routes. On other hosts, discuss
-only their available light models; do not present Codex model names. Keep model and speed changes
-under the user's control. The direct CLI needs no model.
+For optional model-choice advice, suggest the lowest-tier model available on the current host for
+quick project setup, at low effort and normal speed: for example Luna for GPT, Haiku for Claude or
+Flash for Gemini. The names are examples; name only models the current host offers. Evidence covers
+quick-setup accuracy with Luna in Codex, not other models, custom-role reliability, measured speed
+or cost savings. Do not recommend a model for unqualified routes.
+Keep model and speed changes under the user's control. The direct CLI needs no model.

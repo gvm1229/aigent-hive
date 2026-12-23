@@ -39,7 +39,8 @@ pub enum Host {
     Codex,
     /// Claude Code.
     Claude,
-    /// Gemini Antigravity.
+    /// Gemini Antigravity, as a human-interactive run owner only. It is never an automatic
+    /// dispatch or continuation target (Google's Antigravity terms).
     Antigravity,
 }
 
@@ -581,7 +582,9 @@ pub struct ContinuationState {
 }
 
 impl RunState {
-    const fn terminal(self) -> bool {
+    /// Whether the run is finished for good.
+    #[must_use]
+    pub const fn terminal(self) -> bool {
         matches!(self, Self::Succeeded | Self::Cancelled)
     }
 }

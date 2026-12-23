@@ -6,10 +6,13 @@ Release-generated package for Codex, Claude Code, and Antigravity.
 - Generated Skill projection: `skills/`
 - Codex manifest: `.codex-plugin/plugin.json`
 - Claude Code manifest: `.claude-plugin/plugin.json`
-- Antigravity manifest: `plugin.json`
+- Antigravity manifest: `plugin.json` (root `hooks.json` for Antigravity 2.0/Chat, `agy` CLI, and Antigravity IDE)
 - Claude status-line capture: opt-in `bin/hive-claude-usage-capture`
+- Antigravity status-line capture: `bin/hive-antigravity-usage-capture` (`hive usage capture --host antigravity --stdin-json`)
 
-Recommended Claude status-line connection (consented, reversible):
+The plugin's mod (`hooks/usage.ts`) measures Claude usage by itself from Claude Code 2.1.287
+(desktop app 2.1.286). Connect the status line only for an older Claude Code or where plugin
+code is blocked (consented, reversible):
 
 ```sh
 hive setup --scope user --section usage --claude-statusline preview
@@ -30,11 +33,48 @@ line; `hive usage status` and the enforce warning show its reason.
 The Claude Code manifest registers one `UserPromptSubmit` hook:
 `hive knowledge prompt-context --stdin-json`. For each prompt it runs one local lookup
 (top 5, 4 KiB) with the prompt text and the session folder, and adds the matches as
-context. It writes nothing, never stores the prompt, and never blocks the prompt: a
-disabled Global Wiki, a missing `hive` command, an error, or no match adds nothing.
+context. The first line always restates the response language saved in user setup, and that a
+message in another language does not change it. It writes nothing, never stores the prompt, and
+never blocks the prompt: a disabled Global Wiki, an error, or no match adds only that line, and
+a missing `hive` command or user setup adds nothing. The same line opens the reminder after a
+context compaction. `HIVE_RULE_REMINDER=off` removes the line.
 The hook comes with the plugin; it does not change `~/.claude/settings.json`. It is on
 by default. To stop it, set `HIVE_KNOWLEDGE_PROMPT_CONTEXT=off` or disable the plugin.
-It runs next to other plugins' hooks; Hive does not ask you to remove other harnesses. Codex and Antigravity do not have this hook.
+It runs next to other plugins' hooks; Hive does not ask you to remove other harnesses.
+
+## Antigravity plugin hooks (Antigravity 2.0/Chat, `agy` CLI, Antigravity IDE)
+
+The Antigravity plugin root `hooks.json` registers non-reinvoking lifecycle hooks:
+
+- `SessionStart`: `hive project sync --hook antigravity --stdin-json`, `hive workspace hook session-start --host antigravity --stdin-json`, `hive knowledge rule-reminder --host antigravity --stdin-json`, and `hive run auto-handoff hook --host antigravity --event SessionStart --stdin-json`
+- `PreInvocation`: `hive knowledge prompt-context --host antigravity --stdin-json` (on `invocationNum == 0` only) and `hive usage-guard hook --host antigravity --event PreInvocation --stdin-json`
+- `PreToolUse`: workspace home-folder guard (`write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|run_command`), rule reminder on `ask_question`, and `hive usage-guard hook --host antigravity --event PreToolUse --stdin-json` (`*`)
+- `Stop`: `hive run auto-handoff hook --host antigravity --event Stop --stdin-json` saves a handoff record and always answers `{}`. No `Stop` continuation hook is registered under Google Antigravity terms (`OV170-028`).
+- Disable switches: `HIVE_PROJECT_SYNC=off`, `HIVE_WORKSPACE_GUARD=off`, `HIVE_RULE_REMINDER=off`, `HIVE_KNOWLEDGE_PROMPT_CONTEXT=off`, `HIVE_USAGE_GUARD_HOOK=off`, `HIVE_AUTO_HANDOFF=off`. Codex has only the project sync and automatic handoff hooks.
+
+## Automatic handoff (Claude Code, Codex, Antigravity)
+
+When a turn ends, `hive run auto-handoff hook --event Stop` compares the folder's Git state
+(branch, commit, changed files) with the last saved one. Only when it differs, Hive replaces one
+small record in `~/.hive/runtime/handoffs/`, and checkpoints the project's active Hive run when
+there is one. The next session in that folder gets the record as data at `SessionStart`.
+The record holds Git facts and an optional note the agent saved with
+`hive run auto-handoff save`; never conversation text, tool output, secrets or absolute paths.
+A failure never blocks the turn: one short notice per session. Codex asks you once to trust the
+new hooks; until then it saves nothing. To stop it, set `HIVE_AUTO_HANDOFF=off` or disable the
+plugin. Read a record with `hive run auto-handoff show --target <project> [--all]`.
+
+## Usage guard stop (Claude Code)
+
+The Claude Code manifest also registers `hive usage-guard hook --host claude` for
+`UserPromptSubmit` and for every tool (`PreToolUse`). It reads one stored usage reading
+that the plugin's mod or the status line wrote, and `rate_limits` in the hook input when
+Claude Code sends it. With the hard cap, when a guarded limit is at or below its floor, the
+hook denies the tool, blocks the prompt and ends the turn, naming the tool, the limit, the
+reading's age and its source. Such a value counts until that limit resets, because use inside
+one window only grows. A missing reading, or one above the floor and older than 15 minutes,
+means "usage unknown" and never blocks. It stores no prompt or tool input and
+reads no credential. To stop it, set `HIVE_USAGE_GUARD_HOOK=off` or disable the plugin.
 
 ## Message hook setup
 

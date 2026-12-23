@@ -1,7 +1,8 @@
 //! Verified copies outside `.hive` (OV160-023).
 //!
 //! `.hive/backups` sits inside the trees that reinstall and uninstall of 0.15.3 and earlier
-//! delete, so recovery copies live in `<user-root>/hive-backups` and Hive never prunes them.
+//! delete, so recovery copies live in `<home>/hive-backups`, or in the folder the user
+//! chose ([`location`], OV170-109), and Hive never prunes them.
 use super::{
     capability_metadata, file_permissions, installed_unix_mode, io_internal, json_line,
     lock_user_setup, open_canonical_user_root, portable, read_optional_regular, unix_seconds,
@@ -11,13 +12,18 @@ use crate::ActionResult;
 use cap_fs_ext::DirExt;
 use cap_std::fs::Dir;
 use hive_core::sha256_digest;
+use hive_core::state_registry::{Rebuild, StateClass, StateEntry};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 
-const ROOT: &str = "hive-backups";
+pub(crate) mod location;
+mod relocate;
+pub(crate) use location::BackupLocation;
+pub(crate) use relocate::move_command;
+
 const MANIFEST: &str = "manifest.json";
 const FILE_LIMIT: u64 = 128 * 1024 * 1024;
 const TOTAL_LIMIT: u64 = 512 * 1024 * 1024;
@@ -29,10 +35,15 @@ const HOST_FILES: &[&str] = &[
     ".codex/AGENTS.md",
     ".codex/AGENTS.override.md",
     ".gemini/GEMINI.md",
+    ".gemini/antigravity-cli/settings.json",
 ];
 const HIVE_FILES: &[&str] = &[
     ".hive/roster.toml",
     ".hive/state/claude-statusline.json",
+    ".hive/state/antigravity-statusline.json",
+    ".hive/state/claude-browser-deny.json",
+    ".hive/state/host-settings.json",
+    ".hive/state/host-memory.json",
     ".hive/runtime/usage-monitor/config.json",
     ".hive/runtime/usage-monitor/disable.json",
     ".hive/install/codex.json",
@@ -244,19 +255,69 @@ pub(super) fn create(
         return Ok(None);
     }
 
+    let created_at = unix_seconds()?;
+    let (location, folder) = open_for_write(root)?;
+    let name = format!("{operation}-{created_at}-{}", nonce()?);
+    publish(
+        &folder,
+        Path::new(&name),
+        operation,
+        created_at,
+        copies,
+        skipped,
+    )?;
+    Ok(Some(location.entry(&name)))
+}
+
+/// The saved backup folder, created when missing.
+fn open_for_write(root: &Dir) -> Result<(BackupLocation, Dir), InstallError> {
+    let location = location::load(root)?;
+    let folder = location.open(root, true)?.ok_or_else(|| {
+        InstallError::Conflict(format!(
+            "cannot open the backup folder {}; nothing was changed",
+            location.label()
+        ))
+    })?;
+    Ok((location, folder))
+}
+
+/// Every folder a backup may be read from: the saved one first, then the default folder that
+/// earlier backups used.
+fn readable_folders(root: &Dir) -> Result<Vec<(BackupLocation, Dir)>, InstallError> {
+    let current = location::load(root)?;
+    let mut folders = Vec::new();
+    if current != BackupLocation::Default {
+        if let Some(folder) = current.open(root, false)? {
+            folders.push((current, folder));
+        }
+    }
+    if let Some(folder) = BackupLocation::Default.open(root, false)? {
+        folders.push((BackupLocation::Default, folder));
+    }
+    Ok(folders)
+}
+
+fn nonce() -> Result<String, InstallError> {
     let mut nonce = [0_u8; 8];
     getrandom::fill(&mut nonce)
         .map_err(|error| InstallError::Internal(format!("cannot name the backup: {error}")))?;
-    let created_at = unix_seconds()?;
-    let directory = Path::new(ROOT).join(format!(
-        "{operation}-{created_at}-{}",
-        &sha256_digest(&nonce)["sha256:".len()..][..16]
-    ));
+    Ok(sha256_digest(&nonce)["sha256:".len()..][..16].to_owned())
+}
+
+/// Write verified copies and, last, the manifest that makes the folder restorable.
+fn publish(
+    folder: &Dir,
+    directory: &Path,
+    operation: &str,
+    created_at: u64,
+    copies: Vec<(PathBuf, Vec<u8>, bool)>,
+    skipped: Vec<String>,
+) -> Result<(), InstallError> {
     let mut entries = Vec::new();
     for (path, bytes, executable) in copies {
         let copy = directory.join("files").join(&path);
-        write_private(root, &copy, &bytes)?;
-        if read_optional_regular(root, &copy, FILE_LIMIT)?.as_deref() != Some(bytes.as_slice()) {
+        write_private(folder, &copy, &bytes)?;
+        if read_optional_regular(folder, &copy, FILE_LIMIT)?.as_deref() != Some(bytes.as_slice()) {
             return Err(InstallError::Verification(format!(
                 "backup copy does not match its source; nothing was changed: {}",
                 path.display()
@@ -270,7 +331,7 @@ pub(super) fn create(
     }
     // Written last: a folder without a manifest is an incomplete backup and is never restored.
     write_private(
-        root,
+        folder,
         &directory.join(MANIFEST),
         &json_line(&Manifest {
             schema_version: 1,
@@ -280,8 +341,209 @@ pub(super) fn create(
             entries,
             skipped,
         })?,
+    )
+}
+
+/// Derived state that Hive set aside instead of stopping (OV170-088, upgrade contract U4).
+/// Paths are relative to the user root and contain no private path.
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct Quarantined {
+    /// The file that did not match.
+    pub(crate) path: String,
+    /// The field that did not match, such as `binding.path_digest`, or `document`.
+    pub(crate) field: String,
+    /// Why it did not match, without file contents.
+    pub(crate) reason: String,
+    /// The verified copy in the backup folder.
+    pub(crate) backup: String,
+    /// Where the file now lives under `.hive/quarantine/`.
+    pub(crate) moved_to: String,
+    /// What Hive does instead, from the state registry.
+    pub(crate) rebuild: &'static str,
+}
+
+fn registered_derived(relative: &Path) -> Result<&'static StateEntry, InstallError> {
+    let path = portable(relative);
+    match hive_core::state_registry::classify(&path) {
+        Some(entry) if entry.class == StateClass::Derived => Ok(entry),
+        _ => Err(InstallError::Conflict(format!(
+            "{path} is not registered derived state; it was preserved"
+        ))),
+    }
+}
+
+fn utc_date(seconds: u64) -> String {
+    hive_core::workspace::civil_date(i64::try_from(seconds / 86_400).unwrap_or(i64::MAX))
+}
+
+fn remove_exact(root: &Dir, relative: &Path, bytes: &[u8]) -> Result<(), InstallError> {
+    let Some((parent, name)) = super::capability_parent(root, relative, false)? else {
+        return Ok(());
+    };
+    // Re-read under the caller's lock: a file another writer replaced is not removed.
+    if read_optional_regular(root, relative, FILE_LIMIT)?.as_deref() != Some(bytes) {
+        return Err(InstallError::Conflict(format!(
+            "{} changed while it was set aside; it was preserved",
+            portable(relative)
+        )));
+    }
+    parent
+        .remove_file(&name)
+        .map_err(|error| io_internal("remove", relative, error))
+}
+
+/// Copy derived files to one verified backup, then remove them. Returns the backup folder
+/// and the removed paths. Nothing is validated: this is the escape hatch that must work on
+/// damaged state (upgrade contract U8). User data is refused.
+pub(crate) fn backup_then_remove(
+    root: &Dir,
+    operation: &str,
+    paths: &[PathBuf],
+) -> Result<(Option<String>, Vec<String>), String> {
+    backup_then_remove_inner(root, operation, paths).map_err(|error| error.message().to_owned())
+}
+
+fn backup_then_remove_inner(
+    root: &Dir,
+    operation: &str,
+    paths: &[PathBuf],
+) -> Result<(Option<String>, Vec<String>), InstallError> {
+    let mut copies = Vec::new();
+    let mut unread = Vec::new();
+    for path in paths {
+        registered_derived(path)?;
+        if non_regular(root, path)? {
+            unread.push(path.clone());
+        } else if let Some(bytes) = read_optional_regular(root, path, FILE_LIMIT)? {
+            copies.push((path.clone(), bytes, false));
+        }
+    }
+    let mut backup = None;
+    let mut removed = Vec::new();
+    if !copies.is_empty() {
+        let created_at = unix_seconds()?;
+        let (location, folder) = open_for_write(root)?;
+        let name = format!("{}-{operation}-{}", utc_date(created_at), nonce()?);
+        publish(
+            &folder,
+            Path::new(&name),
+            operation,
+            created_at,
+            copies.clone(),
+            Vec::new(),
+        )?;
+        for (path, bytes, _) in &copies {
+            remove_exact(root, path, bytes)?;
+            removed.push(portable(path));
+        }
+        backup = Some(portable(&location.entry(&name)));
+    }
+    for path in &unread {
+        set_aside_unread(root, path)?;
+        removed.push(portable(path));
+    }
+    Ok((backup, removed))
+}
+
+/// Whether a folder or link sits where a derived file belongs.
+fn non_regular(root: &Dir, relative: &Path) -> Result<bool, InstallError> {
+    let Some((parent, name)) = super::capability_parent(root, relative, false)? else {
+        return Ok(false);
+    };
+    match parent.symlink_metadata(&name) {
+        Ok(metadata) => Ok(metadata.file_type().is_symlink() || !metadata.is_file()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(io_internal("inspect", relative, error)),
+    }
+}
+
+/// Move a folder or link at a derived path to `.hive/quarantine/<date>/` without reading or
+/// following it, so the escape hatch still works on damaged state (upgrade contract U8).
+fn set_aside_unread(root: &Dir, relative: &Path) -> Result<(), InstallError> {
+    let Some((parent, name)) = super::capability_parent(root, relative, false)? else {
+        return Ok(());
+    };
+    let inner = relative.strip_prefix(".hive").unwrap_or(relative);
+    let mut target = Path::new(".hive/quarantine")
+        .join(utc_date(unix_seconds()?))
+        .join(inner);
+    let file_name = target
+        .file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+    target.set_file_name(format!("{file_name}.{}", nonce()?));
+    let (target_parent, target_name) =
+        super::capability_parent(root, &target, true)?.ok_or_else(|| {
+            InstallError::Conflict(format!(
+                "cannot open the quarantine folder for {}; it was preserved",
+                portable(relative)
+            ))
+        })?;
+    parent
+        .rename(&name, &target_parent, &target_name)
+        .map_err(|error| io_internal("set aside", relative, error))
+}
+
+/// Back up one derived file, move it to `.hive/quarantine/<date>/`, and report it. `None`
+/// when the file is already gone. The caller holds the lock that guards the file.
+pub(crate) fn quarantine(
+    root: &Dir,
+    relative: &Path,
+    field: &str,
+    reason: &str,
+) -> Result<Option<Quarantined>, String> {
+    quarantine_inner(root, relative, field, reason).map_err(|error| error.message().to_owned())
+}
+
+fn quarantine_inner(
+    root: &Dir,
+    relative: &Path,
+    field: &str,
+    reason: &str,
+) -> Result<Option<Quarantined>, InstallError> {
+    let entry = registered_derived(relative)?;
+    let Some(bytes) = read_optional_regular(root, relative, FILE_LIMIT)? else {
+        return Ok(None);
+    };
+    let created_at = unix_seconds()?;
+    let date = utc_date(created_at);
+    let (location, folder) = open_for_write(root)?;
+    let name = format!("{date}-quarantine-{}", nonce()?);
+    publish(
+        &folder,
+        Path::new(&name),
+        "quarantine",
+        created_at,
+        vec![(relative.to_path_buf(), bytes.clone(), false)],
+        Vec::new(),
     )?;
-    Ok(Some(directory))
+    let inner = relative.strip_prefix(".hive").unwrap_or(relative);
+    let mut target = Path::new(".hive/quarantine").join(&date).join(inner);
+    if read_optional_regular(root, &target, FILE_LIMIT)?.is_some() {
+        let name = target
+            .file_name()
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+        target.set_file_name(format!("{name}.{}", nonce()?));
+    }
+    write_private(root, &target, &bytes)?;
+    if read_optional_regular(root, &target, FILE_LIMIT)?.as_deref() != Some(bytes.as_slice()) {
+        return Err(InstallError::Verification(format!(
+            "quarantine copy does not match {}; it was preserved",
+            portable(relative)
+        )));
+    }
+    remove_exact(root, relative, &bytes)?;
+    Ok(Some(Quarantined {
+        path: portable(relative),
+        field: field.to_owned(),
+        reason: reason.to_owned(),
+        backup: portable(&location.entry(&name)),
+        moved_to: portable(&target),
+        rebuild: match entry.rebuild {
+            Rebuild::Keep => "keep",
+            Rebuild::Recompute => "recompute",
+            Rebuild::StartEmpty => "start-empty",
+        },
+    }))
 }
 
 fn valid_id(id: &str) -> bool {
@@ -292,9 +554,9 @@ fn valid_id(id: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
-fn read_manifest(root: &Dir, id: &str) -> Result<Option<Manifest>, InstallError> {
-    let path = Path::new(ROOT).join(id).join(MANIFEST);
-    let Some(bytes) = read_optional_regular(root, &path, FILE_LIMIT)? else {
+fn read_manifest(folder: &Dir, id: &str) -> Result<Option<Manifest>, InstallError> {
+    let path = Path::new(id).join(MANIFEST);
+    let Some(bytes) = read_optional_regular(folder, &path, FILE_LIMIT)? else {
         return Ok(None);
     };
     let manifest: Manifest = serde_json::from_slice(&bytes)
@@ -327,46 +589,70 @@ fn success(action: &'static str, code: &'static str, message: &str) -> ActionRes
     }
 }
 
-fn list(user_root: &Path) -> Result<ActionResult, InstallError> {
-    let (_, root) = open_canonical_user_root(user_root)?;
-    let base = Path::new(ROOT);
+/// Complete backups in one folder, newest first. Folders that a person made by hand, or that
+/// are incomplete, are left alone.
+fn complete_backups(folder: &Dir, label: &Path) -> Result<Vec<(u64, String, usize)>, InstallError> {
     let mut found = Vec::new();
-    match root.open_dir_nofollow(base) {
-        Ok(directory) => {
-            for entry in directory
-                .entries()
-                .map_err(|error| io_internal("list", base, error))?
-            {
-                let entry = entry.map_err(|error| io_internal("list", base, error))?;
-                let Some(id) = entry.file_name().to_str().map(str::to_owned) else {
-                    continue;
-                };
-                if !valid_id(&id) || !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                    continue;
-                }
-                // Folders that a person made by hand, or that are incomplete, are left alone.
-                let Ok(Some(manifest)) = read_manifest(&root, &id) else {
-                    continue;
-                };
-                found.push((manifest.created_at, id, manifest.entries.len()));
-            }
+    for entry in folder
+        .entries()
+        .map_err(|error| io_internal("list", label, error))?
+    {
+        let entry = entry.map_err(|error| io_internal("list", label, error))?;
+        let Some(id) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if !valid_id(&id) || !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(io_internal("open", base, error)),
+        let Ok(Some(manifest)) = read_manifest(folder, &id) else {
+            continue;
+        };
+        found.push((manifest.created_at, id, manifest.entries.len()));
     }
     found.sort_by(|left, right| right.cmp(left));
+    Ok(found)
+}
+
+fn items(found: Vec<(u64, String, usize)>) -> Vec<serde_json::Value> {
+    found
+        .into_iter()
+        .map(|(created_at, id, count)| json!({"name":id,"created_at":created_at,"count":count}))
+        .collect()
+}
+
+fn list(user_root: &Path) -> Result<ActionResult, InstallError> {
+    let (_, root) = open_canonical_user_root(user_root)?;
+    let current = location::load(&root)?;
     let mut result = success(
         "ListHiveBackups",
         "hive.backups-listed",
         "recovery backups were listed; nothing was changed",
     );
-    result.data = Some(json!({
-        "location": ROOT,
-        "items": found
-            .into_iter()
-            .map(|(created_at, id, count)| json!({"name":id,"created_at":created_at,"count":count}))
-            .collect::<Vec<_>>(),
-    }));
+    let found = match current.open(&root, false)? {
+        Some(folder) => complete_backups(&folder, Path::new(&current.label()))?,
+        None => Vec::new(),
+    };
+    let mut data = json!({
+        "location": current.label(),
+        "items": items(found),
+    });
+    // After the folder moved, backups made before stay in the default folder until the user
+    // moves them; they are listed and can still be restored.
+    if current != BackupLocation::Default {
+        let old = match BackupLocation::Default.open(&root, false)? {
+            Some(folder) => complete_backups(&folder, Path::new(location::DEFAULT_DIR))?,
+            None => Vec::new(),
+        };
+        if !old.is_empty() {
+            result.next_action = Some(format!(
+                "hive storage backup move --user-root \"{}\"",
+                user_root.display()
+            ));
+        }
+        data["old_location"] = json!(location::DEFAULT_DIR);
+        data["old_items"] = json!(items(old));
+    }
+    result.data = Some(data);
     Ok(result)
 }
 
@@ -377,9 +663,53 @@ struct Change {
     current: Option<Vec<u8>>,
 }
 
-/// The verified files of one backup that differ from what is on disk now.
-fn planned_changes(root: &Dir, id: &str, only: Option<&str>) -> Result<Vec<Change>, InstallError> {
-    let manifest = read_manifest(root, id)?.ok_or_else(|| {
+/// ADR-0031: a CLI restore overwrites files, so later changes in them can be lost. It is never
+/// called irreversible: the files it replaces are always backed up first.
+const RESTORE_WARNING_EN: &str = "Restoring overwrites the listed files, so changes made after \
+     the backup may be lost. Hive backs up the current files first. To keep your later changes, \
+     give an AI agent the prompt shown with this result instead.";
+const RESTORE_WARNING_KO: &str = "복원하면 목록의 파일을 덮어써 백업 뒤에 바꾼 내용이 사라질 수 \
+     있습니다. 덮어쓰기 전에 지금 파일을 먼저 백업합니다. 나중에 바꾼 내용을 지키려면 이 결과의 AI \
+     에이전트 프롬프트를 AI 에이전트에 넣어 합치세요.";
+
+/// The overwrite warning and the AI agent prompt every restore result carries (ADR-0031).
+fn restore_guidance(
+    user_root: &Path,
+    backup: &str,
+    current_copy: Option<&str>,
+    items: &[String],
+) -> serde_json::Value {
+    let prompt = crate::agent_prompt::restore(
+        &crate::agent_prompt::root_label(user_root),
+        &crate::agent_prompt::RestorePrompt {
+            situation: "I want files back from a Hive backup without losing the changes I made \
+                        after it.",
+            backup,
+            current_copy,
+            items,
+        },
+    );
+    json!({
+        "restore_warning": {"ko": RESTORE_WARNING_KO, "en": RESTORE_WARNING_EN},
+        "agent_prompt": prompt,
+    })
+}
+
+/// The verified files of one backup that differ from what is on disk now, and where the
+/// backup is.
+fn planned_changes(
+    root: &Dir,
+    id: &str,
+    only: Option<&str>,
+) -> Result<(String, Vec<Change>), InstallError> {
+    let mut found = None;
+    for (location, folder) in readable_folders(root)? {
+        if let Some(manifest) = read_manifest(&folder, id)? {
+            found = Some((location.entry_text(id), folder, manifest));
+            break;
+        }
+    }
+    let (backup, folder, manifest) = found.ok_or_else(|| {
         InstallError::Input(format!("no complete recovery backup has this id: {id}"))
     })?;
     if let Some(only) = only {
@@ -400,8 +730,8 @@ fn planned_changes(root: &Dir, id: &str, only: Option<&str>) -> Result<Vec<Chang
         if !selected {
             continue;
         }
-        let copy = Path::new(ROOT).join(id).join("files").join(&path);
-        let bytes = read_optional_regular(root, &copy, FILE_LIMIT)?
+        let copy = Path::new(id).join("files").join(&path);
+        let bytes = read_optional_regular(&folder, &copy, FILE_LIMIT)?
             .filter(|bytes| sha256_digest(bytes) == entry.digest)
             .ok_or_else(|| {
                 InstallError::Conflict(format!(
@@ -419,7 +749,7 @@ fn planned_changes(root: &Dir, id: &str, only: Option<&str>) -> Result<Vec<Chang
             });
         }
     }
-    Ok(changes)
+    Ok((backup, changes))
 }
 
 fn restore(
@@ -435,7 +765,11 @@ fn restore(
     let _lease = confirm
         .map(|_| lock_user_setup(&root).map_err(InstallError::Conflict))
         .transpose()?;
-    let changes = planned_changes(&root, id, only)?;
+    let (backup, changes) = planned_changes(&root, id, only)?;
+    let items: Vec<String> = changes
+        .iter()
+        .map(|change| portable(&change.path))
+        .collect();
     let preview: Vec<_> = changes
         .iter()
         .map(|change| {
@@ -452,7 +786,7 @@ fn restore(
         let mut result = success(
             "RestoreHiveBackup",
             "hive.backup-restore-previewed",
-            "restore preview only; nothing was changed",
+            &format!("restore preview only; nothing was changed. {RESTORE_WARNING_EN}"),
         );
         if !changes.is_empty() {
             let selection = only.map_or_else(String::new, |only| format!(" --path \"{only}\""));
@@ -461,7 +795,10 @@ fn restore(
                 user_root.display()
             ));
         }
-        result.data = Some(json!({"items": preview, "approval_digest": approval}));
+        let mut data = restore_guidance(user_root, &backup, None, &items);
+        data["items"] = json!(preview);
+        data["approval_digest"] = json!(approval);
+        result.data = Some(data);
         return Ok(result);
     };
     if confirm != approval {
@@ -479,7 +816,7 @@ fn restore(
     let mut result = success(
         "RestoreHiveBackup",
         "hive.backup-restored",
-        "selected backup files were restored; no file was deleted",
+        &format!("selected backup files were restored; no file was deleted. {RESTORE_WARNING_EN}"),
     );
     for change in changes {
         let existing = change
@@ -512,7 +849,10 @@ fn restore(
         })?;
         result.changed_paths.push(portable(&change.path));
     }
-    result.data = Some(json!({"backup": saved.as_deref().map(portable)}));
+    let saved_text = saved.as_deref().map(portable);
+    let mut data = restore_guidance(user_root, &backup, saved_text.as_deref(), &items);
+    data["backup"] = json!(saved_text);
+    result.data = Some(data);
     Ok(result)
 }
 
@@ -520,6 +860,60 @@ fn restore(
 pub(crate) fn before_update(user_root: &Path) -> Result<Option<PathBuf>, String> {
     open_canonical_user_root(user_root)
         .and_then(|(_, root)| create(&root, "update", Vec::new()))
+        .map_err(|error| error.message().to_owned())
+}
+
+/// A verified copy of the project registry taken before `hive project registry rebuild` adds
+/// entries (OV170-026).
+pub(crate) fn before_registry_rebuild(user_root: &Path) -> Result<Option<PathBuf>, String> {
+    open_canonical_user_root(user_root)
+        .and_then(|(_, root)| {
+            create(
+                &root,
+                "registry-rebuild",
+                vec![PathBuf::from(".hive/config/projects.yml")],
+            )
+        })
+        .map_err(|error| error.message().to_owned())
+}
+
+/// A verified copy of the collection registry taken before `hive project register` records
+/// another folder of a project (`extra_locators`). An older 0.17 test build refuses that field,
+/// so rolling back restores this copy.
+pub(crate) fn before_catalog_move(user_root: &Path) -> Result<Option<PathBuf>, String> {
+    open_canonical_user_root(user_root)
+        .and_then(|(_, root)| {
+            create(
+                &root,
+                "catalog-move",
+                vec![PathBuf::from(".hive/config/collections.yml")],
+            )
+        })
+        .map_err(|error| error.message().to_owned())
+}
+
+/// A verified copy of the user roster taken before `hive update` renames its old `[gods]`
+/// table (OV170-072).
+pub(crate) fn before_roster_rename(user_root: &Path) -> Result<Option<PathBuf>, String> {
+    open_canonical_user_root(user_root)
+        .and_then(|(_, root)| {
+            create(
+                &root,
+                "roster-rename",
+                vec![PathBuf::from(".hive/roster.toml")],
+            )
+        })
+        .map_err(|error| error.message().to_owned())
+}
+
+/// A verified copy taken before Hive edits one host settings file after the user's approval.
+pub(crate) fn before_host_settings_change(
+    user_root: &Path,
+    operation: &str,
+    settings: &str,
+) -> Result<Option<PathBuf>, String> {
+    open_canonical_user_root(user_root)
+        .and_then(|(_, root)| create(&root, operation, vec![PathBuf::from(settings)]))
         .map_err(|error| error.message().to_owned())
 }
 
@@ -589,6 +983,47 @@ mod tests {
             fs::read(user.join(replaced).join("files").join(PROJECTS)).unwrap(),
             b"projects: []\n"
         );
+    }
+
+    /// ADR-0031: a CLI restore warns that overwriting can lose later changes, points to the AI
+    /// agent prompt, never calls itself irreversible, and still saves what it replaces first.
+    #[test]
+    fn issue_407_defect_5_restore_warns_of_overwrites_and_offers_the_agent_prompt() {
+        let (_temporary, user, root) = seeded();
+        let id = id_of(&create(&root, "install", Vec::new()).unwrap().unwrap());
+        fs::write(user.join(PROJECTS), b"a later edit\n").unwrap();
+        let preview = restore(&user, &id, None, None).unwrap();
+        let approval = preview.data.as_ref().unwrap()["approval_digest"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let restored = restore(&user, &id, None, Some(&approval)).unwrap();
+        for result in [&preview, &restored] {
+            let data = result.data.as_ref().unwrap();
+            let prompt = data["agent_prompt"].as_str().unwrap();
+            assert!(prompt.contains(&format!("hive-backups/{id}")), "{prompt}");
+            assert!(prompt.contains(PROJECTS), "{prompt}");
+            assert!(result.message.contains("may be lost"), "{}", result.message);
+            assert!(result.message.contains("AI agent"), "{}", result.message);
+            assert!(data["restore_warning"]["ko"]
+                .as_str()
+                .unwrap()
+                .contains("사라질 수"));
+            let text = serde_json::to_string(result).unwrap().to_lowercase();
+            for forbidden in ["irreversible", "cannot be undone", "되돌릴 수 없"] {
+                assert!(!text.contains(forbidden), "{forbidden}: {text}");
+            }
+        }
+        let saved = restored.data.as_ref().unwrap()["backup"].as_str().unwrap();
+        assert_eq!(
+            fs::read(user.join(saved).join("files").join(PROJECTS)).unwrap(),
+            b"a later edit\n",
+            "the overwritten file was saved before the restore"
+        );
+        assert!(restored.data.as_ref().unwrap()["agent_prompt"]
+            .as_str()
+            .unwrap()
+            .contains(saved));
     }
 
     #[test]
@@ -669,10 +1104,114 @@ mod tests {
         assert!(create(&root, "install", [PathBuf::from(".codex/auth.json")]).is_err());
     }
 
+    fn choose(user: &Path, folder: &Path) {
+        fs::write(
+            user.join(".hive/config/user-setup.yml"),
+            format!(
+                "schema_version: 1\nbackup:\n  location: '{}'\n",
+                folder.display()
+            ),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_chosen_folder_elsewhere_receives_every_kind_of_backup() {
+        let (_temporary, user, root) = seeded();
+        let other = tempfile::tempdir().unwrap();
+        let folder = other.path().canonicalize().unwrap().join("Hive backups");
+        choose(&user, &folder);
+
+        let saved = create(&root, "install", Vec::new()).unwrap().unwrap();
+        assert!(saved.starts_with(&folder), "{}", saved.display());
+        assert!(!user.join(location::DEFAULT_DIR).exists());
+        assert_eq!(
+            fs::read(saved.join("files").join(PROJECTS)).unwrap(),
+            b"sixteen projects\n"
+        );
+        let id = id_of(&saved);
+        let listed = list(&user).unwrap().data.unwrap();
+        assert_eq!(listed["location"], folder.display().to_string());
+        assert_eq!(listed["items"][0]["name"], id);
+        assert_eq!(listed["old_items"], json!([]));
+
+        let derived = ".hive/index/knowledge.sqlite3";
+        fs::create_dir_all(user.join(".hive/index")).unwrap();
+        fs::write(user.join(derived), b"derived").unwrap();
+        let moved = quarantine(&root, Path::new(derived), "document", "test")
+            .unwrap()
+            .unwrap();
+        assert!(Path::new(&moved.backup).starts_with(portable(&folder)));
+        assert!(!user.join(location::DEFAULT_DIR).exists());
+    }
+
+    /// Upgrade contract U4 (OV170-224 item 2c): every registered derived path, not only setup
+    /// progress, is backed up and set aside when damaged; user data is never set aside.
+    #[test]
+    fn every_registered_derived_path_is_set_aside_and_user_data_is_refused() {
+        use hive_core::state_registry::STATE_REGISTRY;
+
+        let (_temporary, user, root) = seeded();
+        let damaged: &[u8] = b"{{{ damaged";
+        for entry in STATE_REGISTRY {
+            // The quarantine folder is where set-aside files go; it is not set aside itself.
+            if entry.path == ".hive/quarantine/" {
+                continue;
+            }
+            let relative = if entry.path.ends_with('/') {
+                format!("{}damaged-record.json", entry.path)
+            } else {
+                entry.path.to_owned()
+            };
+            let class = hive_core::state_registry::classify(&relative).map(|found| found.class);
+            fs::create_dir_all(user.join(&relative).parent().unwrap()).unwrap();
+            fs::write(user.join(&relative), damaged).unwrap();
+            let result = quarantine(&root, Path::new(&relative), "document", "test");
+            if class == Some(StateClass::Derived) {
+                let moved = result
+                    .unwrap_or_else(|error| panic!("{relative}: {error}"))
+                    .unwrap_or_else(|| panic!("{relative}: nothing was set aside"));
+                assert_eq!(moved.path, relative);
+                assert!(!user.join(&relative).exists(), "{relative}");
+                assert_eq!(
+                    fs::read(user.join(&moved.moved_to)).unwrap(),
+                    damaged,
+                    "{relative}"
+                );
+                assert_eq!(
+                    fs::read(user.join(&moved.backup).join("files").join(&relative)).unwrap(),
+                    damaged,
+                    "{relative}"
+                );
+            } else {
+                assert!(result.is_err(), "{relative}: user data was set aside");
+                assert_eq!(
+                    fs::read(user.join(&relative)).unwrap(),
+                    damaged,
+                    "{relative}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_unusable_chosen_folder_stops_the_backup_before_any_change() {
+        let (_temporary, user, root) = seeded();
+        let other = tempfile::tempdir().unwrap();
+        let blocker = other.path().canonicalize().unwrap().join("a-file");
+        fs::write(&blocker, b"x").unwrap();
+        choose(&user, &blocker.join("inside"));
+        assert!(create(&root, "install", Vec::new()).is_err());
+        assert!(before_update(&user).is_err());
+        assert!(!user.join(location::DEFAULT_DIR).exists());
+        choose(&user, Path::new("relative/folder"));
+        assert!(create(&root, "install", Vec::new()).is_err());
+    }
+
     #[test]
     fn a_backup_that_cannot_be_written_fails_and_an_empty_root_needs_none() {
         let (_temporary, user, root) = seeded();
-        fs::write(user.join(ROOT), b"not a folder").unwrap();
+        fs::write(user.join(location::DEFAULT_DIR), b"not a folder").unwrap();
         assert!(create(&root, "install", Vec::new()).is_err());
         assert_eq!(
             fs::read(user.join(PROJECTS)).unwrap(),

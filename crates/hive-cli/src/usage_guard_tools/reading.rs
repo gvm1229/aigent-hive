@@ -1,0 +1,241 @@
+//! The latest usage reading of each tool, kept in the user root (OV170-053 fix 3).
+//!
+//! One file per tool: `.hive/runtime/usage-guard/tools/<tool>.json`. A reading holds only the
+//! source name, the observation time and the remaining percent and reset time of each limit. No
+//! session text, prompt, account email or credential is kept. The newest observation wins, so
+//! the Claude Code CLI and the desktop Code tab of one OS user share one reading (all surfaces of
+//! one account report the same limits).
+use crate::run::{AdapterError, PinnedTarget};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// A reading older than this is stale: usage unknown, never a block (15 minutes).
+pub(crate) const STALE_AFTER_SECONDS: u64 = 15 * 60;
+const MAX_READING_BYTES: usize = 16 * 1024;
+pub(crate) const SETUP_PATH: &str = ".hive/config/user-setup.yml";
+
+/// The two limits every tool guard knows.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) enum Limit {
+    FiveHour,
+    Weekly,
+}
+
+impl Limit {
+    pub(crate) const ALL: [Self; 2] = [Self::FiveHour, Self::Weekly];
+
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::FiveHour => "five-hour",
+            Self::Weekly => "weekly",
+        }
+    }
+
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        match value {
+            "five-hour" => Some(Self::FiveHour),
+            "weekly" => Some(Self::Weekly),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn label(self, korean: bool) -> &'static str {
+        match (self, korean) {
+            (Self::FiveHour, true) => "5시간 한도",
+            (Self::FiveHour, false) => "5-hour limit",
+            (Self::Weekly, true) => "주간 한도",
+            (Self::Weekly, false) => "weekly limit",
+        }
+    }
+}
+
+/// One limit of one reading.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LimitReading {
+    pub(crate) remaining_percent: f64,
+    /// Unix seconds of the limit's reset; `0` when the source does not say.
+    pub(crate) resets_at_unix_seconds: u64,
+}
+
+/// The latest reading of one tool.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ToolReading {
+    pub(crate) schema_version: u32,
+    pub(crate) tool: String,
+    /// `claude-statusline`, `antigravity-statusline` or `codex-app-server`.
+    pub(crate) source: String,
+    pub(crate) observed_at_unix_seconds: u64,
+    /// Keyed by [`Limit::as_str`]. A limit the source does not report is absent.
+    pub(crate) limits: BTreeMap<String, LimitReading>,
+}
+
+impl ToolReading {
+    pub(crate) fn new(tool: &str, source: &str, observed_at: u64) -> Self {
+        Self {
+            schema_version: 1,
+            tool: tool.to_owned(),
+            source: source.to_owned(),
+            observed_at_unix_seconds: observed_at,
+            limits: BTreeMap::new(),
+        }
+    }
+
+    /// Keep the lowest remaining value when a source reports several pools for one limit.
+    pub(crate) fn with_limit(mut self, limit: Limit, remaining: f64, resets_at: u64) -> Self {
+        if !remaining.is_finite() || !(0.0..=100.0).contains(&remaining) {
+            return self;
+        }
+        let entry = self
+            .limits
+            .entry(limit.as_str().to_owned())
+            .or_insert(LimitReading {
+                remaining_percent: remaining,
+                resets_at_unix_seconds: resets_at,
+            });
+        if remaining < entry.remaining_percent {
+            *entry = LimitReading {
+                remaining_percent: remaining,
+                resets_at_unix_seconds: resets_at,
+            };
+        }
+        self
+    }
+
+    pub(crate) fn limit(&self, limit: Limit) -> Option<&LimitReading> {
+        self.limits.get(limit.as_str())
+    }
+
+    pub(crate) fn age(&self, now: u64) -> u64 {
+        now.saturating_sub(self.observed_at_unix_seconds)
+    }
+
+    pub(crate) fn stale(&self, now: u64) -> bool {
+        self.age(now) > STALE_AFTER_SECONDS
+    }
+}
+
+fn relative(tool: &str) -> PathBuf {
+    PathBuf::from(format!(".hive/runtime/usage-guard/tools/{tool}.json"))
+}
+
+/// Open the user root only when a global Hive setup exists. Never creates the user root.
+pub(crate) fn open_root(user_root: &Path) -> Option<PinnedTarget> {
+    if !user_root.join(SETUP_PATH).is_file() {
+        return None;
+    }
+    PinnedTarget::open_usage(user_root).ok()
+}
+
+/// The stored reading of `tool`, if any and well formed.
+pub(crate) fn read(user_root: &Path, tool: &str) -> Option<ToolReading> {
+    let root = open_root(user_root)?;
+    let bytes = root
+        .read_optional(&relative(tool), MAX_READING_BYTES)
+        .ok()??;
+    serde_json::from_slice::<ToolReading>(&bytes)
+        .ok()
+        .filter(|reading| reading.schema_version == 1 && reading.tool == tool)
+}
+
+/// Store `reading` unless a newer one is already there. Returns whether it was written.
+pub(crate) fn write(user_root: &Path, reading: &ToolReading) -> Result<bool, AdapterError> {
+    let Some(root) = open_root(user_root) else {
+        return Ok(false);
+    };
+    let path = relative(&reading.tool);
+    let mut bytes = serde_json::to_vec(reading)
+        .map_err(|error| AdapterError::Internal(format!("cannot encode reading: {error}")))?;
+    bytes.push(b'\n');
+    for attempt in 0..3 {
+        let snapshot = root.snapshot_bounded(&path, MAX_READING_BYTES)?;
+        if let Some(existing) = snapshot
+            .bytes()
+            .and_then(|old| serde_json::from_slice::<ToolReading>(old).ok())
+        {
+            if existing.observed_at_unix_seconds > reading.observed_at_unix_seconds {
+                return Ok(false);
+            }
+        }
+        match root.publish_runtime(&path, &snapshot, &bytes) {
+            Ok(changed) => return Ok(changed),
+            Err(AdapterError::Conflict(_)) if attempt < 2 => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(AdapterError::Conflict(
+        "tool usage reading changed concurrently".to_owned(),
+    ))
+}
+
+/// A Codex reading from core snapshots (the monitor's app-server observations).
+pub(crate) fn from_core_snapshots(
+    tool: &str,
+    source: &str,
+    snapshots: &[hive_core::usage_guard::UsageSnapshot],
+) -> Option<ToolReading> {
+    let observed = snapshots
+        .iter()
+        .map(|snapshot| u64::try_from(snapshot.measured_at_unix_seconds).unwrap_or(0))
+        .max()?;
+    let mut reading = ToolReading::new(tool, source, observed);
+    for snapshot in snapshots {
+        let limit = match snapshot.quota_window {
+            hive_core::usage_guard::UsageWindow::Session => Limit::FiveHour,
+            hive_core::usage_guard::UsageWindow::Weekly
+            | hive_core::usage_guard::UsageWindow::Provider => Limit::Weekly,
+        };
+        reading = reading.with_limit(
+            limit,
+            snapshot.remaining_percent,
+            u64::try_from(snapshot.resets_at_unix_seconds).unwrap_or(0),
+        );
+    }
+    (!reading.limits.is_empty()).then_some(reading)
+}
+
+/// A reading from a normalized native snapshot (`account/rateLimits/read` for Codex).
+pub(crate) fn from_normalized(
+    tool: &str,
+    source: &str,
+    snapshot: &crate::usage::NormalizedSnapshot,
+) -> Option<ToolReading> {
+    from_core_snapshots(tool, source, &snapshot.core_snapshots())
+}
+
+/// An Antigravity reading from its statusLine `quota` buckets. Weekly pools map to the weekly
+/// limit and 5-hour pools to the 5-hour limit; disabled or unknown buckets are skipped.
+pub(crate) fn from_antigravity_quota(
+    quota: &BTreeMap<String, serde_json::Value>,
+    observed_at: u64,
+) -> Option<ToolReading> {
+    let mut reading = ToolReading::new("antigravity", "antigravity-statusline", observed_at);
+    for (id, bucket) in quota {
+        let limit = if id.ends_with("-weekly") {
+            Limit::Weekly
+        } else if id.ends_with("-5h") {
+            Limit::FiveHour
+        } else {
+            continue;
+        };
+        if bucket["disabled"] == true {
+            continue;
+        }
+        let Some(fraction) = bucket["remaining_fraction"].as_f64() else {
+            continue;
+        };
+        let resets_at = bucket["reset_time"]
+            .as_str()
+            .and_then(|text| crate::usage::parse_iso8601_z(text).ok())
+            .unwrap_or(0);
+        // A full pool with a past reset is one the plan does not use (OV170-065).
+        #[allow(clippy::float_cmp)]
+        if resets_at != 0 && resets_at <= observed_at && fraction == 1.0 {
+            continue;
+        }
+        reading = reading.with_limit(limit, fraction * 100.0, resets_at);
+    }
+    (!reading.limits.is_empty()).then_some(reading)
+}

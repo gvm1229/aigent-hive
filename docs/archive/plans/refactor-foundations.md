@@ -49,7 +49,7 @@
 - [x] [RFB-002] 기준 코드의 CLI·파일 변경 목록·출력·성능·지침 크기 기록과 호환성 비교 자료 확보
   - state: complete; evidence: repo:tests/results/runs/20260919T054656-9b4165cadab7.md#sha256:3c781628869eb4c2ac89db00841305e4ccf4a9b7485cb65f62272ea3bd86c88c
 - [x] [RFR-001] 나머지 리팩터링 기준의 근거 연결, 전체 회귀와 운영체제별 파일 변경 수용, 후속 공개 시험 조건 정합화
-  - state: complete; depends: DCR-006; evidence: repo:docs/research/0.11.0-test9-qualification.md#sha256:a2866f12daf03e438b220264686b045d82f41a4fb7a793cfb3781cd62d6a03c4
+  - state: complete; depends: DCR-006; evidence: repo:docs/research/0.11.0-test9-qualification.md#sha256:4c05f52a6dd64ad669afaece59e3d0e639400d7f4976cb62fcc6f70a9ddb27b6
 
 ## 측정과 판정
 

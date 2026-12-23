@@ -281,6 +281,28 @@ pub(crate) fn encode(ledger: &SkillProviders) -> Result<Vec<u8>, RenderError> {
     Ok(bytes)
 }
 
+/// A canonical provider ledger (CRLF checkouts read as LF, OV170-084), before its version and
+/// content proofs are checked.
+pub(crate) fn parse(bytes: &[u8]) -> Result<SkillProviders, RenderError> {
+    let bytes =
+        &hive_core::project_store::record_line_ends(Path::new(PROVIDERS_PATH), bytes.to_vec())[..];
+    let ledger: SkillProviders = serde_json::from_slice(bytes).map_err(|error| {
+        RenderError::Verification(format!("invalid Skill provider ledger: {error}"))
+    })?;
+    if ledger.schema_version != 1
+        || !matches!(
+            ledger.provider.as_str(),
+            "aigent-hive:codex" | "aigent-hive:claude" | "aigent-hive:antigravity"
+        )
+        || encode(&ledger)? != bytes
+    {
+        return Err(RenderError::Verification(
+            "Skill provider ledger is not canonical or version-bound".to_owned(),
+        ));
+    }
+    Ok(ledger)
+}
+
 /// Validate recorded provider content against an authenticated release tree.
 ///
 /// # Errors
@@ -293,17 +315,8 @@ pub fn covered(
     let Some(bytes) = bytes else {
         return Ok(BTreeSet::new());
     };
-    let ledger: SkillProviders = serde_json::from_slice(bytes).map_err(|error| {
-        RenderError::Verification(format!("invalid Skill provider ledger: {error}"))
-    })?;
-    if ledger.schema_version != 1
-        || ledger.product_version != version
-        || !matches!(
-            ledger.provider.as_str(),
-            "aigent-hive:codex" | "aigent-hive:claude"
-        )
-        || encode(&ledger)? != bytes
-    {
+    let ledger = parse(bytes)?;
+    if ledger.product_version != version {
         return Err(RenderError::Verification(
             "Skill provider ledger is not canonical or version-bound".to_owned(),
         ));

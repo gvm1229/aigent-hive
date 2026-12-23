@@ -9,8 +9,9 @@ summary: "관리자 세션의 필요한 임시 작업 폴더 생성 허용, 검�
 tags: [git, workflow, worktree]
 aliases: ["temporary clone cleanup", "worktree cleanup"]
 sources:
-  - "repo:.agents/directives/06-session-coordination.md#sha256:8c889202b65d024691c567253833d3d57f621800c0802ab83d1bdf0df1c0cd20"
-  - "repo:.agents/directives/references/git-worktrees.md#sha256:74afce43b00e5e72b0342020cc4022446aee632b0d10f615a5509e31ed41ea7f"
+  - "repo:.agents/directives/06-session-coordination.md#sha256:b733d2a1e4eae76ec6b43c40491b70c95832355defba7bb7c03dfc06525bc0ff"
+  - "repo:.agents/directives/references/git-worktrees.md#sha256:1ee88b01fbeecc575bceaba83fbd26c5a4d0f1efbc82fd2a6cffa79b663bdbe0"
+  - "repo:crates/hive-cli/src/cleanup/worktrees.rs#sha256:58b21fa3ed7c56c418febf410ec0758d7abbb92a197661b213303edf920cfd46"
 links: [source-development]
 reviewed_revision: "git:e032bd9f8a1e404cf473dfd78982c9f7780abb13"
 status: active
@@ -23,3 +24,4 @@ status: active
 - 병합·종료 뒤 커밋 도달성과 필요한 push 확인, 소유 임시 폴더 제거, 로컬·원격 병합 브랜치 삭제, prune
 - 종료 시 소유 임시 작업 폴더 잔존 금지, 미커밋·미병합 작업의 안전한 보존
 - 강제 제거·기준 작업 폴더 제거 금지
+- 팀 작업 레인(`.hive-lanes/<lane>`, `hive/lane-<lane>` 브랜치): Hades 자동 정리가 변경 없는 레인 폴더를 병합 뒤, 또는 마지막 커밋이 7일 넘고 원격 브랜치가 사라졌을 때 제거. 병합된 브랜치만 `git branch -d`로 삭제

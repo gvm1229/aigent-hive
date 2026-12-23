@@ -9,7 +9,7 @@ summary: "소스 전용 update-summary의 검증 기반 제품 홍보: 새 기�
 tags: [development, release-notes, skill]
 aliases: ["update-summary"]
 sources:
-  - "repo:.agents/skills/update-summary/SKILL.md#sha256:37f8bc71e3ef0e02ccaa82fc2d430dfb61be148f26be1709ac439c0424b8daf8"
+  - "repo:.agents/skills/update-summary/SKILL.md#sha256:3d7c8715b6ba83a2ddf3193182726328c6087897e80f3ed6a59b7360af2495dc"
   - "repo:docs/archive/plans/foundations/source-update-summary-skill.md#sha256:4c2eb48e174ddacef78f3b1d576db2f703f4807632feac925458128da4dd9039"
   - "repo:docs/decisions/subscriber-approval-via-main-2026-11-12.md#sha256:0e919445e53ecef2030dfc422679f20a22b519a37dc64ada56494ceb871e92d9"
   - "repo:docs/releases/0.10.0.subscriber.ko.md#sha256:ce658d7a5addabc93d69c99d3bea80fd0137c61d3141c9880c05fa1e50d4e426"

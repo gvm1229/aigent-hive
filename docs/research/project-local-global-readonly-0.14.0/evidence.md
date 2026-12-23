@@ -89,9 +89,9 @@ register A → 이전 projects 목록 읽기 → register B → sync(이전 목�
 projects_rows=2 enabled_b=true collection_b_state=Detached
 ```
 
-[reconcile-interleaving.rs](reconcile-interleaving.rs)와 [실행 기록](../../../tests/results/runs/20261104T063706-f4031ee151af.md). 새 B 등록이 현재 projects에는 남지만 collections에서는 해제되는 결과. 스냅샷 읽기와 동기화 사이의 순서를 강제한 함수 경계 증거. 실제 CLI의 정확한 선점 시점 재현과 구분. 연결 상태 변경 외의 본문 손실·행 삭제·소비자 사건 인과 확정 없음.
+[reconcile-interleaving.rs](reconcile-interleaving.rs)와 실행 기록(`20261104T063706-f4031ee151af`, Git 이력). 새 B 등록이 현재 projects에는 남지만 collections에서는 해제되는 결과. 스냅샷 읽기와 동기화 사이의 순서를 강제한 함수 경계 증거. 실제 CLI의 정확한 선점 시점 재현과 구분. 연결 상태 변경 외의 본문 손실·행 삭제·소비자 사건 인과 확정 없음.
 
-같은 소스의 `hive-wiki` 라이브러리를 연결한 실행 파일의 빌드 기록: [Windows 의존성 연결](../../../tests/results/runs/20261104T063645-67f36078d196.md). 재실행은 해당 `reconcile-interleaving.rs`를 Rust1.99.0·같은 빌드의 rlib·native 의존성으로 연결한 뒤, 존재하지 않는 절대 `tests/work/` 경로 인자 전달.
+같은 소스의 `hive-wiki` 라이브러리를 연결한 실행 파일의 빌드 기록: Windows 의존성 연결(`20261104T063645-67f36078d196`, Git 이력). 재실행은 해당 `reconcile-interleaving.rs`를 Rust1.99.0·같은 빌드의 rlib·native 의존성으로 연결한 뒤, 존재하지 않는 절대 `tests/work/` 경로 인자 전달.
 
 G의 색인 누락·손상·변경 중 표시를 각각 만든 뒤 retrieve: 각 종료5, 자동 복구·지속 변경 0건. 누락은 감시 사건0종, 손상·변경 중 표시는 잠금 사건 각6종. 시험 입력 조작은 명령 실행 전에 수행하고, 명령 변경과 별도 계산. 파일을 복원한 뒤 정상 전역 검색1건 확인. 실제 강제 종료·전원 손실·모든 중단 지점의 시험 제외.
 
@@ -99,13 +99,13 @@ G의 색인 누락·손상·변경 중 표시를 각각 만든 뒤 retrieve: 각
 
 | 명령·기록 | 실제 결과 | 증명 범위·미증명 범위 |
 | --- | --- | --- |
-| [소스 빌드](../../../tests/results/runs/20261104T062441-fc199fa3b975.md) | 성공, 제품 소스 변경 없음 | Rust1.99.0·Windows 로컬 빌드. 공개 배포 파일·다른 OS와 구분 |
-| [완전한 가짜 CLI 재현](../../../tests/results/runs/20261104T063148-eb2ee686fb8a.md) | 성공, 기록79건 | 상태 준비·승인·본 시험 포함79건. 새 모드의 수용 시험 수와 구분 |
-| [기존 hive-wiki --lib](../../../tests/results/runs/20261104T063308-771169c67484.md) | 199통과·1실패·1명시 제외 | Windows 잠금 경합 `os error 5`. 제외는 5만개 초과 비밀 조각 규모 시험. 전체 합격 주장 금지 |
-| [잠금 경합 단독 재시험](../../../tests/results/runs/20261104T063408-29c61bfcae39.md) | 1통과 | 앞선 실패의 삭제·원인 해결 근거와 구분. 운영체제 경합의 간헐 실패 가능성 유지 |
-| [기존 knowledge::tests](../../../tests/results/runs/20261104T063426-9b6345b0bd82.md) | 28통과 | 인증·공유·조회·실패 복구 경로. 나머지 CLI·역사적 통합 시험은 필터 제외 |
-| [공유·승격·세션 CLI](../../../tests/results/runs/20261104T063532-427c17967138.md) | 13통과·1건너뜀 | Windows에서 POSIX 권한 모드 경합 제외. 별도 기록 도구가 결과 색인을 갱신해 source_changed_during_run=true; 제품 수용의 깨끗한 소스 근거로 계산 제외 |
-| [격리 CLI 최종 재검증](../../../tests/results/runs/20261104T065215-aa5c3643e0b7.md) | 13통과·1건너뜀 | 같은 POSIX 한계. 실행 중 소스 변경 없음, CLI의 실행 전후 지문 일치. 기존 공유 방식의 회귀 범위만 증명 |
+| 소스 빌드(`20261104T062441-fc199fa3b975`, Git 이력) | 성공, 제품 소스 변경 없음 | Rust1.99.0·Windows 로컬 빌드. 공개 배포 파일·다른 OS와 구분 |
+| 완전한 가짜 CLI 재현(`20261104T063148-eb2ee686fb8a`, Git 이력) | 성공, 기록79건 | 상태 준비·승인·본 시험 포함79건. 새 모드의 수용 시험 수와 구분 |
+| 기존 hive-wiki --lib(`20261104T063308-771169c67484`, Git 이력) | 199통과·1실패·1명시 제외 | Windows 잠금 경합 `os error 5`. 제외는 5만개 초과 비밀 조각 규모 시험. 전체 합격 주장 금지 |
+| 잠금 경합 단독 재시험(`20261104T063408-29c61bfcae39`, Git 이력) | 1통과 | 앞선 실패의 삭제·원인 해결 근거와 구분. 운영체제 경합의 간헐 실패 가능성 유지 |
+| 기존 knowledge::tests(`20261104T063426-9b6345b0bd82`, Git 이력) | 28통과 | 인증·공유·조회·실패 복구 경로. 나머지 CLI·역사적 통합 시험은 필터 제외 |
+| 공유·승격·세션 CLI(`20261104T063532-427c17967138`, Git 이력) | 13통과·1건너뜀 | Windows에서 POSIX 권한 모드 경합 제외. 별도 기록 도구가 결과 색인을 갱신해 source_changed_during_run=true; 제품 수용의 깨끗한 소스 근거로 계산 제외 |
+| 격리 CLI 최종 재검증(`20261104T065215-aa5c3643e0b7`, Git 이력) | 13통과·1건너뜀 | 같은 POSIX 한계. 실행 중 소스 변경 없음, CLI의 실행 전후 지문 일치. 기존 공유 방식의 회귀 범위만 증명 |
 
 최초 재현 입력의 프로젝트 스킬 형식과 승인 기한 오류 2회, Rust 단독 연결의 native 경로 누락 1회는 시험 수단 오류. 원인 교정 후 새 임시 경로에서 성공, 원래 실패 기록 보존. 제품 결함으로 집계 제외.
 
@@ -119,6 +119,6 @@ G의 색인 누락·손상·변경 중 표시를 각각 만든 뒤 retrieve: 각
 python docs/research/project-local-global-readonly-0.14.0/reproduce.py --binary target/debug/hive.exe --work tests/work/knowledge-boundary-nested-final-20261104 --nested-user-root
 ```
 
-A 내부 `isolated-root/.hive/config/user-setup.yml`에 가짜 운영 설정 준비. 그 루트를 `--user-root`로 주어 remember·현대 프로젝트 setup·retrieve 성공. [최초 실행](../../../tests/results/runs/20261104T063915-237c90d3717b.md)과 [제공 명령 재실행](../../../tests/results/runs/20261104T064902-4b22d276c212.md)에서 확인.
+A 내부 `isolated-root/.hive/config/user-setup.yml`에 가짜 운영 설정 준비. 그 루트를 `--user-root`로 주어 remember·현대 프로젝트 setup·retrieve 성공. 최초 실행(`20261104T063915-237c90d3717b`, Git 이력)과 제공 명령 재실행(`20261104T064902-4b22d276c212`, Git 이력)에서 확인.
 
 이 경로의 저장소는 별도 사용자 범위의 읽기·쓰기 저장소. 기존 G와 동시에 조회하는 인자·중앙 쓰기 금지 정책 부재. G를 별도 조회하면 R2의 잠금 쓰기 발생. 별도 루트 지원 확인을 요청 기능의 완성이나 일반 전역 설정·설치 전체 수용으로 바꾸지 않는 경계.

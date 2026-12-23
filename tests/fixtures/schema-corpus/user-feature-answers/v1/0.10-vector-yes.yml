@@ -1,0 +1,4 @@
+schema_version: 1
+vector_search: "yes"
+introduced_in: "0.10.0"
+answered_at_unix: 1788352358

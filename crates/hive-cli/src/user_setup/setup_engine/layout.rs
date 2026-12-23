@@ -64,6 +64,12 @@ pub(super) fn title(text: &str) -> String {
     paint(text, "1;36")
 }
 
+/// A choice already taken elsewhere, such as a Discord channel chosen for another kind. The
+/// label also says so in words, so it reads the same without colour.
+pub(super) fn chosen(text: &str) -> String {
+    paint(text, "35")
+}
+
 /// A preview section name.
 pub(super) fn section(text: &str) -> String {
     paint(text, "1")
@@ -93,9 +99,19 @@ fn char_width(character: char) -> usize {
     }
 }
 
-/// Display columns of plain text.
+/// Display columns of text; colour escape sequences take no columns.
 pub(super) fn width(text: &str) -> usize {
-    text.chars().map(char_width).sum()
+    let mut columns = 0;
+    let mut escape = false;
+    for character in text.chars() {
+        match (escape, character) {
+            (false, '\u{1b}') => escape = true,
+            (true, 'm') => escape = false,
+            (true, _) => {}
+            (false, _) => columns += char_width(character),
+        }
+    }
+    columns
 }
 
 /// Wraps plain text at spaces so that each line, with its indent, fits `WIDTH` columns.
@@ -201,6 +217,17 @@ pub(super) fn values(
             if !selected.is_empty() {
                 lines.push(selected.join(", "));
             }
+            // What an "all" choice turns off: whole purposes first, then single features.
+            let excluded: Vec<&str> = ["excluded_groups", "excluded"]
+                .iter()
+                .filter_map(|key| record.get(*key).and_then(Value::as_array))
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            if !excluded.is_empty() {
+                let label = if korean { "끈 기능" } else { "Turned off" };
+                lines.push(format!("{label}: {}", excluded.join(", ")));
+            }
             lines
         }
         Value::Object(record) => {
@@ -236,13 +263,11 @@ pub(super) fn display_title(id: &str, korean: bool) -> String {
     super::host_windows::instance(id).map_or_else(
         || question_title(id, korean).to_owned(),
         |(template, host)| {
-            // A provider-only host answers one threshold, titled like the single legacy one.
-            let title = if host == super::host_windows::PROVIDER_ONLY_HOST {
-                question_title("usage-threshold", korean)
-            } else {
+            format!(
+                "{} · {}",
+                super::host_windows::host_label(host),
                 question_title(template, korean)
-            };
-            format!("{} · {title}", super::host_windows::host_label(host))
+            )
         },
     )
 }
@@ -253,6 +278,7 @@ pub(super) fn question_title(id: &str, korean: bool) -> &'static str {
         "user-language" | "project-language" => ("언어", "Language"),
         "user-mode" | "project-mode" => ("설정 방식", "Setup mode"),
         "user-section" => ("변경할 설정", "Settings to change"),
+        "user-resume" => ("끝내지 않은 설정", "Unfinished setup"),
         "user-wiki" | "project-wiki" => ("지식 저장", "Knowledge storage"),
         "user-wiki-language" | "project-wiki-language" => ("지식 문서 언어", "Knowledge language"),
         "user-index-rebuild" => ("검색 색인 복구", "Search index repair"),
@@ -261,6 +287,14 @@ pub(super) fn question_title(id: &str, korean: bool) -> &'static str {
         "user-persona-text" | "project-persona-text" => ("답변 방식 설명", "Response style text"),
         "user-judge" => ("독립 검토", "Independent review"),
         "user-ai-coauthor" => ("AI 공동 작성자", "AI co-authors"),
+        "user-browser" => ("미리 보기 브라우저", "Preview browser"),
+        "user-design-bundle" => ("디자인 묶음", "Design bundle"),
+        "user-backup-mode" => ("백업 폴더", "Backup folder"),
+        "user-backup-location" => ("백업 폴더 경로", "Backup folder path"),
+        "user-providers" => ("다른 AI 제공자", "Other AI providers"),
+        "user-worker-limit" => ("작업자 최대 개수", "Most workers at once"),
+        "user-worker-limit-count" => ("작업자 개수", "Worker count"),
+        "usage-auto-settings" => ("자동 조절 세부 값", "Auto pacing details"),
         "user-skills" | "project-skills" => ("기능 묶음", "Feature bundle"),
         "user-contexts" => ("배경과 관심사", "Background"),
         "user-context-description" => ("추가 배경", "More background"),
@@ -270,27 +304,32 @@ pub(super) fn question_title(id: &str, korean: bool) -> &'static str {
         "usage-warnings" => ("사용량 안내", "Usage notices"),
         "usage-threshold" | "project-threshold" => ("잔여량 기준", "Remaining-quota threshold"),
         "usage-project-overrides" => ("프로젝트별 기준", "Project thresholds"),
-        "usage-host-five-hour-limit" => ("5시간 한도 여부", "5-hour limit"),
-        "usage-host-guard" => ("보호할 한도", "Guarded limits"),
         "usage-host-five-hour-threshold" => ("5시간 잔여량 기준", "5-hour threshold"),
         "usage-host-weekly-threshold" => ("주간 잔여량 기준", "Weekly threshold"),
-        "usage-preflight-threshold" => ("시작 전 기준 이하", "Before start: threshold"),
-        "usage-preflight-reset" => ("시작 전 기간 초기화", "Before start: period reset"),
-        "usage-preflight-zero-quota" => ("시작 전 0%", "Before start: zero quota"),
-        "usage-preflight-failure" => ("시작 전 조회 실패", "Before start: failed check"),
+        "usage-preflight-threshold" => ("자동 작업 제한", "Automatic work limit"),
         "usage-monitor" => ("실행 중 감시", "Usage monitoring"),
         "user-monitor-activation" => ("감시 등록", "Monitor registration"),
         "user-monitor-withdrawal" => ("감시 동의 철회", "Monitor consent withdrawal"),
-        "usage-midway-threshold" => ("실행 중 기준 이하", "During work: threshold"),
-        "usage-midway-reset" => ("실행 중 기간 초기화", "During work: period reset"),
-        "usage-midway-zero-quota" => ("실행 중 0%", "During work: zero quota"),
-        "usage-midway-failure" => ("실행 중 조회 실패", "During work: failed check"),
         "codexbar-fallback" => ("CodexBar 대체 조회", "CodexBar fallback"),
         "discord-enabled" => ("Discord 알림", "Discord notices"),
-        "discord-environment" => ("Discord 환경 변수", "Discord variable"),
+        "discord-layout" => ("Discord 채널 배치", "Discord channel layout"),
+        "discord-channel" => ("Discord 기본 채널", "Discord default channel"),
+        "discord-review" => ("Discord 채널 확인", "Discord channel check"),
+        "discord-channel-usage-guard" => {
+            ("Discord 사용량 보호 채널", "Discord usage-guard channel")
+        }
+        "discord-channel-loop" => ("Discord 반복 작업 채널", "Discord loop channel"),
+        "discord-channel-decision" => ("Discord 결정 질문 채널", "Discord decision channel"),
+        "discord-channel-mediation" => ("Discord 팀 중재 채널", "Discord mediation channel"),
+        "discord-channel-orchestrator" => {
+            ("Discord 자리 현황판 채널", "Discord slot dashboard channel")
+        }
+        "discord-decision-user" => ("결정 질문에 답할 사람", "Decision answerer"),
+        "discord-no-reply" => ("답이 없을 때", "When nobody answers"),
+        "discord-decision-wait" => ("기다리는 시간", "Waiting time"),
+        "discord-dashboard" => ("자리 현황판", "Slot dashboard"),
         "discord-privacy" => ("Discord 공개 범위", "Discord privacy"),
         "discord-fields" => ("Discord 항목", "Discord fields"),
-        "monitor-popup" => ("중단 알림 창", "Interruption notice"),
         "project-name" => ("프로젝트 이름", "Project name"),
         "project-kind" => ("프로젝트 종류", "Project kind"),
         "project-host" => ("사용할 앱", "App"),
@@ -392,12 +431,11 @@ mod tests {
 
     #[test]
     fn host_window_question_names_the_app_in_the_step_title() {
-        let answers = serde_json::json!({"selected_hosts":["claude"]});
+        let answers = serde_json::json!({"selected_hosts":["codex"]});
         let questions = super::super::host_windows::expand(
             &super::super::catalog().unwrap().questions,
             &answers,
         );
-        let current = serde_json::json!("both");
         for (language, name) in [
             (
                 crate::user_setup::InterfaceLanguage::Ko,
@@ -410,8 +448,8 @@ mod tests {
         ] {
             let mut screen = String::new();
             for (id, value, step, input) in [
-                ("usage-host-five-hour-limit-claude", None, (5, 9), "yes\n"),
-                ("usage-host-guard-claude", Some(&current), (6, 9), "\n"),
+                ("usage-host-five-hour-threshold-codex", None, (5, 9), "20\n"),
+                ("usage-host-weekly-threshold-codex", None, (6, 9), "\n"),
             ] {
                 let question = questions.iter().find(|q| q.id == id).unwrap();
                 let mut terminal = super::super::terminal::Terminal {

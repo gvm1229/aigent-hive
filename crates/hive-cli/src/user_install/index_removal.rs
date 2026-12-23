@@ -4,7 +4,7 @@ use super::{
     sha256_digest, validate_relative, write_atomic_with_permissions, FilePermissions, InstallError,
     UserArguments, UserTransaction, MAX_DERIVED_INDEX_BYTES, MAX_USER_FILE_BYTES,
 };
-use cap_fs_ext::{DirExt, MetadataExt};
+use cap_fs_ext::DirExt;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
@@ -18,7 +18,9 @@ const PATHS: [&str; 8] = hive_wiki::shared::SHARED_DERIVED_RELATIVES;
 pub(super) struct RemovalBackup {
     schema_version: u32,
     root_digest: String,
-    root_identity: (u64, u64),
+    /// Written by 0.16 and earlier; read and ignored (upgrade contract U5).
+    #[serde(default, rename = "root_identity", skip_serializing)]
+    _legacy_root_identity: Option<serde_json::Value>,
     entries: Vec<Entry>,
 }
 
@@ -38,17 +40,11 @@ fn maximum(path: &str) -> u64 {
     }
 }
 
-fn binding(arguments: &UserArguments) -> Result<(String, (u64, u64)), InstallError> {
+/// The stored root binding: the canonical path digest only (upgrade contract U5).
+fn binding(arguments: &UserArguments) -> Result<String, InstallError> {
     let canonical = hive_wiki::shared::canonical_root(&arguments.user_root)
         .map_err(|error| InstallError::Conflict(error.to_string()))?;
-    let metadata = arguments
-        .root_cap
-        .dir_metadata()
-        .map_err(|error| InstallError::Conflict(error.to_string()))?;
-    Ok((
-        sha256_digest(canonical.to_string_lossy().as_bytes()),
-        (metadata.dev(), metadata.ino()),
-    ))
+    Ok(sha256_digest(canonical.to_string_lossy().as_bytes()))
 }
 
 fn payload(backup: &Path, path: &str) -> PathBuf {
@@ -74,7 +70,7 @@ fn validate(
     snapshot: &RemovalBackup,
 ) -> Result<(), InstallError> {
     validate_directory(arguments, backup)?;
-    let (digest, identity) = binding(arguments)?;
+    let digest = binding(arguments)?;
     let paths: BTreeSet<_> = snapshot
         .entries
         .iter()
@@ -82,7 +78,6 @@ fn validate(
         .collect();
     if snapshot.schema_version != 1
         || snapshot.root_digest != digest
-        || snapshot.root_identity != identity
         || snapshot.entries.len() != PATHS.len()
         || paths != PATHS.into_iter().collect()
         || snapshot.entries.iter().any(|entry| {
@@ -147,11 +142,11 @@ fn capture(arguments: &UserArguments, backup: &Path) -> Result<RemovalBackup, In
             permissions,
         });
     }
-    let (root_digest, root_identity) = binding(arguments)?;
+    let root_digest = binding(arguments)?;
     Ok(RemovalBackup {
         schema_version: 1,
         root_digest,
-        root_identity,
+        _legacy_root_identity: None,
         entries,
     })
 }

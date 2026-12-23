@@ -9,8 +9,9 @@ summary: "Maintainer sessions may create needed temporary worktrees; owned workt
 tags: [git, workflow, worktree]
 aliases: ["temporary clone cleanup", "worktree cleanup"]
 sources:
-  - "repo:.agents/directives/06-session-coordination.md#sha256:8c889202b65d024691c567253833d3d57f621800c0802ab83d1bdf0df1c0cd20"
-  - "repo:.agents/directives/references/git-worktrees.md#sha256:74afce43b00e5e72b0342020cc4022446aee632b0d10f615a5509e31ed41ea7f"
+  - "repo:.agents/directives/06-session-coordination.md#sha256:b733d2a1e4eae76ec6b43c40491b70c95832355defba7bb7c03dfc06525bc0ff"
+  - "repo:.agents/directives/references/git-worktrees.md#sha256:1ee88b01fbeecc575bceaba83fbd26c5a4d0f1efbc82fd2a6cffa79b663bdbe0"
+  - "repo:crates/hive-cli/src/cleanup/worktrees.rs#sha256:58b21fa3ed7c56c418febf410ec0758d7abbb92a197661b213303edf920cfd46"
 links: [source-development]
 reviewed_revision: "git:e032bd9f8a1e404cf473dfd78982c9f7780abb13"
 status: active
@@ -23,3 +24,7 @@ Maintainer sessions may create as many temporary worktrees as parallel or isolat
 verify reachability and required pushes, remove owned temporary worktrees, delete merged branches
 locally and on origin, then prune. Leave no owned temporary worktree at closure. Preserve dirty
 or unmerged work safely; force removal and primary-worktree removal remain prohibited.
+
+Hades self-cleanup removes a clean team lane worktree (`.hive-lanes/<lane>` on `hive/lane-<lane>`)
+once its branch is merged, or once its last commit is older than 7 days and its upstream branch is
+gone; only merged branches are deleted, with `git branch -d`.

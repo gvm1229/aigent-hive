@@ -108,9 +108,21 @@ fn seed_historical_project(target: &Path, version: &str) {
     fs::write(&harness, historical_harness).expect("historical harness config");
     fs::copy(&original_answers, target.join(".hive/setup-answers.yml"))
         .expect("restore historical expedited answers");
-    // The historical install predates the provider ledger created by setup above.
-    fs::remove_file(target.join(hive_render::skill_delivery::PROVIDERS_PATH))
-        .expect("remove current-only provider record from the historical fixture");
+    // A historical install keeps its settings in the old `.hive/config/*` files: put the
+    // stored settings back there and drop the 0.17.0 `project.toml`/`project.lock`. It also
+    // predates the provider ledger created by setup above.
+    for (path, text) in hive_core::project_store::read_project_settings(target) {
+        if path == hive_render::skill_delivery::PROVIDERS_PATH {
+            continue;
+        }
+        fs::write(target.join(&path), text).expect("historical settings file");
+    }
+    for path in [".hive/project.toml", ".hive/project.lock"] {
+        if target.join(path).exists() {
+            fs::remove_file(target.join(path)).expect("remove 0.17.0 settings home");
+        }
+    }
+    let _ = fs::remove_file(target.join(hive_render::skill_delivery::PROVIDERS_PATH));
 
     write_historical_project_base(target, version);
 }
@@ -340,6 +352,14 @@ fn compiled_cli_migrates_the_complete_095_project_selection_before_rendering() {
             result["data"]["skill_merges"],
             json!([
                 {
+                    "sources": ["run-checkpoint", "run-handoff", "run-resume"],
+                    "target": "athena"
+                },
+                {
+                    "sources": ["iterative-execution", "ralph-loop"],
+                    "target": "autonomous-workflow"
+                },
+                {
                     "sources": ["knowledge-capture", "knowledge-import"],
                     "target": "knowledge-capture"
                 },
@@ -348,12 +368,8 @@ fn compiled_cli_migrates_the_complete_095_project_selection_before_rendering() {
                     "target": "knowledge-manage"
                 },
                 {
-                    "sources": ["run-checkpoint", "run-handoff", "run-resume"],
-                    "target": "run"
-                },
-                {
-                    "sources": ["iterative-execution", "ralph-loop"],
-                    "target": "verified-workflow"
+                    "sources": ["multi-goal", "team-execution"],
+                    "target": "orchestrator"
                 }
             ])
         );
@@ -373,7 +389,7 @@ fn compiled_cli_migrates_the_complete_095_project_selection_before_rendering() {
         );
     }
     let current = fs::read_to_string(&harness_path).expect("current harness");
-    assert!(current.contains("\"verified-workflow\""));
+    assert!(current.contains("\"autonomous-workflow\""));
     assert!(!current.contains("\"iterative-execution\""));
     assert!(!current.contains("\"ralph-loop\""));
     assert!(!target.join(".agents/skills/iterative-execution").exists());
@@ -381,9 +397,11 @@ fn compiled_cli_migrates_the_complete_095_project_selection_before_rendering() {
     for (retired, current_name) in [
         ("knowledge-maintain", "knowledge-manage"),
         ("knowledge-promote", "knowledge-manage"),
-        ("run-checkpoint", "run"),
-        ("run-handoff", "run"),
-        ("run-resume", "run"),
+        ("multi-goal", "orchestrator"),
+        ("run-checkpoint", "athena"),
+        ("run-handoff", "athena"),
+        ("run-resume", "athena"),
+        ("team-execution", "orchestrator"),
     ] {
         assert!(!current.contains(&format!("\"{retired}\"")));
         assert!(current.contains(&format!("\"{current_name}\"")));
@@ -456,7 +474,7 @@ fn compiled_cli_converges_after_one_apply_with_a_conflicting_092_projection() {
 #[test]
 fn refresh_previews_detection_and_rolls_back_before_confirmed_migration() {
     for version in [
-        "0.14.0", "0.14.1", "0.14.2", "0.15.0", "0.15.1", "0.15.2", "0.15.3", "0.16.0",
+        "0.14.0", "0.14.1", "0.14.2", "0.15.0", "0.15.1", "0.15.2", "0.15.3", "0.16.0", "0.16.1",
     ] {
         let temporary = secure_tempdir();
         let target = temporary.path().join("consumer");
@@ -489,7 +507,9 @@ fn refresh_previews_detection_and_rolls_back_before_confirmed_migration() {
             result["data"]["normalized_fields"]
                 .as_array()
                 .unwrap()
-                .contains(&json!("project_kind:general->coding")),
+                .contains(&json!(
+                    "project_kind_suggestion:general->coding (existing choice preserved)"
+                )),
             "{version}: {result}"
         );
         assert_eq!(fs::read(&answers_path).unwrap(), original);
@@ -504,7 +524,8 @@ fn refresh_previews_detection_and_rolls_back_before_confirmed_migration() {
         assert_eq!(fs::read(&marker_path).unwrap(), original_marker);
         require_success(&run_hive(&arguments("--apply")), "refresh apply");
         let answers: Value = serde_yaml::from_slice(&fs::read(&answers_path).unwrap()).unwrap();
-        assert_eq!(answers["project_kind"], "coding");
+        // The stored kind is the user's answer: detection only suggests (OV170-099).
+        assert_eq!(answers["project_kind"], "general");
         assert_eq!(
             answers["project_profile"]["frameworks"][0]["name"],
             "Next.js"
@@ -585,5 +606,256 @@ fn compiled_cli_migrates_max_panes_to_max_workers_and_refuses_a_conflict() {
             "harness_version = \"{}\"",
             env!("CARGO_PKG_VERSION")
         )));
+    }
+}
+
+/// OV170-036: an older project whose team created `.hive/project.toml` upgrades with
+/// `project upgrade --apply`, which then moves the old settings files into
+/// `project.toml`/`project.lock`; a failed apply leaves the old layout untouched.
+#[test]
+fn compiled_cli_moves_old_settings_files_after_upgrading_older_projects() {
+    let moved = [
+        ".hive/config/role-seeds.yml",
+        ".hive/config/knowledge-scope.yml",
+        ".hive/config/approved-skills.yml",
+        ".hive/config/project-base.json",
+    ];
+    for version in ["0.9.1", "0.16.1"] {
+        let temporary = secure_tempdir();
+        let target = temporary.path().join("consumer");
+        fs::create_dir_all(&target).expect("consumer directory");
+        seed_historical_project(&target, version);
+        let settings = target.join(".hive/project.toml");
+        fs::write(
+            &settings,
+            "schema_version = 1\n\n[hive]\nrange = \"0.17\"\n",
+        )
+        .unwrap();
+        let answers = fs::read(target.join(".hive/setup-answers.yml")).unwrap();
+        let target_text = target.to_str().expect("target UTF-8");
+        let upgrade = |mode: &str| {
+            run_hive(&[
+                "project",
+                "upgrade",
+                "--target",
+                target_text,
+                mode,
+                "--output",
+                "json",
+            ])
+        };
+        let failed = run_hive_with_environment(
+            &[
+                "project",
+                "upgrade",
+                "--target",
+                target_text,
+                "--apply",
+                "--output",
+                "json",
+            ],
+            "HIVE_PROJECT_UPGRADE_FAIL_AFTER",
+            "1",
+        );
+        assert!(!failed.status.success(), "{version}");
+        for path in moved {
+            assert!(
+                target.join(path).is_file(),
+                "{version}: {path} kept after a failure"
+            );
+        }
+        assert!(!target.join(".hive/project.lock").exists(), "{version}");
+
+        require_success(&upgrade("--apply"), version);
+        for path in moved {
+            assert!(!target.join(path).exists(), "{version}: {path} moved");
+        }
+        let text = fs::read_to_string(&settings).unwrap();
+        assert!(
+            text.starts_with("schema_version = 1\n\n[hive]\nrange = \"0.17\"\n"),
+            "{text}"
+        );
+        assert!(text.contains("[sections.skills]"), "{version}");
+        let lock = fs::read_to_string(target.join(".hive/project.lock")).unwrap();
+        assert!(lock.contains("path = \".hive/config/project-base.json\"\ncontent = "));
+        // The upgrade may migrate answers, but Copier's answers file keeps its path.
+        assert!(
+            target.join(".hive/setup-answers.yml").is_file(),
+            "{version}: Copier's answers file stays"
+        );
+        assert!(!text.contains(&String::from_utf8_lossy(&answers).into_owned()));
+        require_success(&upgrade("--validate"), version);
+        require_success(
+            &run_hive(&[
+                "project",
+                "sync",
+                "--target",
+                target_text,
+                "--check",
+                "--output",
+                "json",
+            ]),
+            version,
+        );
+    }
+}
+
+#[test]
+fn compiled_cli_adds_the_orchestrator_skill_when_a_016_project_upgrades() {
+    // OV170-158: the product orchestrator Skill reaches a project set up by the last stable
+    // release, byte-identical to the shipped body, through the ordinary project upgrade.
+    // OV170-197: the overclock Skill rides along in the same suites.
+    // OV170-236: so does the orchestrator-cloud Skill.
+    let temporary = secure_tempdir();
+    let target = temporary.path().join("consumer");
+    fs::create_dir_all(&target).expect("consumer directory");
+    seed_historical_project(&target, "0.16.1");
+    let skill = target.join(".agents/skills/orchestrator/SKILL.md");
+    let overclock = target.join(".agents/skills/overclock/SKILL.md");
+    let cloud = target.join(".agents/skills/orchestrator-cloud/SKILL.md");
+    assert!(!skill.exists());
+    assert!(!overclock.exists());
+    assert!(!cloud.exists());
+    // OV170-253: and the wrap-up Skill.
+    let wrap_up = target.join(".agents/skills/wrap-up/SKILL.md");
+    assert!(!wrap_up.exists());
+    for mode in ["--apply", "--validate"] {
+        require_success(
+            &run_hive(&[
+                "project",
+                "upgrade",
+                "--target",
+                target.to_str().expect("target UTF-8"),
+                mode,
+                "--output",
+                "json",
+            ]),
+            mode,
+        );
+    }
+    assert_eq!(
+        fs::read(&skill).expect("orchestrator Skill after upgrade"),
+        fs::read(root().join("harness/skills/orchestrator/SKILL.md")).expect("shipped Skill")
+    );
+    assert_eq!(
+        fs::read(&overclock).expect("overclock Skill after upgrade"),
+        fs::read(root().join("harness/skills/overclock/SKILL.md")).expect("shipped Skill")
+    );
+    assert_eq!(
+        fs::read(&cloud).expect("orchestrator-cloud Skill after upgrade"),
+        fs::read(root().join("harness/skills/orchestrator-cloud/SKILL.md")).expect("shipped Skill")
+    );
+    assert_eq!(
+        fs::read(&wrap_up).expect("wrap-up Skill after upgrade"),
+        fs::read(root().join("harness/skills/wrap-up/SKILL.md")).expect("shipped Skill")
+    );
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn compiled_cli_retires_team_execution_multi_goal_and_run_when_a_016_project_upgrades() {
+    // OV170-238: parallel work moved to `orchestrator`, and `run` is no longer a Skill. Upgrading
+    // a 0.16.1 project deletes only the retired copies that still match the authenticated base
+    // and keeps a locally edited one. The selection merges into the current owners.
+    let temporary = secure_tempdir();
+    let target = temporary.path().join("consumer");
+    fs::create_dir_all(&target).expect("consumer directory");
+    seed_historical_project(&target, "0.16.1");
+
+    let harness_path = target.join(".hive/config/harness.toml");
+    let harness = fs::read_to_string(&harness_path).expect("historical harness");
+    let replacement = "selected_project_skills = [\"athena\", \"multi-goal\", \"poseidon\", \"run\", \"team-execution\"]";
+    let rewritten = harness
+        .lines()
+        .map(|line| {
+            if line.starts_with("selected_project_skills = ") {
+                replacement
+            } else {
+                line
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    fs::write(&harness_path, rewritten).expect("historical selection");
+    write_historical_project_base(&target, "0.16.1");
+
+    let retired_unmodified = [
+        ".agents/skills/multi-goal/SKILL.md",
+        ".agents/skills/multi-goal/agents/openai.yaml",
+        ".agents/skills/run/SKILL.md",
+        ".agents/skills/run/references/checkpoint.md",
+        ".agents/skills/run/references/handoff.md",
+        ".agents/skills/run/references/policy-review.md",
+        ".agents/skills/run/references/resume.md",
+        ".agents/skills/team-execution/references/mediation.md",
+    ];
+    for path in retired_unmodified {
+        assert!(target.join(path).is_file(), "seeded {path}");
+    }
+    let edited = target.join(".agents/skills/team-execution/SKILL.md");
+    let mut edited_bytes = fs::read(&edited).expect("historical team-execution Skill");
+    edited_bytes.extend_from_slice(b"\n# my local note\n");
+    fs::write(&edited, &edited_bytes).expect("edit team-execution Skill");
+
+    for mode in ["--apply", "--validate"] {
+        require_success(
+            &run_hive(&[
+                "project",
+                "upgrade",
+                "--target",
+                target.to_str().expect("target UTF-8"),
+                mode,
+                "--output",
+                "json",
+            ]),
+            mode,
+        );
+    }
+
+    for path in retired_unmodified {
+        assert!(!target.join(path).exists(), "retired copy {path} remains");
+    }
+    assert!(!target.join(".agents/skills/multi-goal").exists());
+    assert!(!target.join(".agents/skills/run").exists());
+    assert_eq!(
+        fs::read(&edited).expect("edited Skill kept"),
+        edited_bytes,
+        "a locally edited retired Skill is user data"
+    );
+    let current = fs::read_to_string(&harness_path).expect("current harness");
+    for retired in ["multi-goal", "run", "team-execution"] {
+        assert!(!current.contains(&format!("\"{retired}\"")), "{retired}");
+    }
+    for owner in ["athena", "orchestrator", "poseidon"] {
+        assert!(current.contains(&format!("\"{owner}\"")), "{owner}");
+    }
+    for (path, shipped) in [
+        (
+            ".agents/skills/poseidon/references/mediation.md",
+            "harness/skills/poseidon/references/mediation.md",
+        ),
+        (
+            ".agents/skills/athena/references/checkpoint.md",
+            "harness/skills/athena/references/checkpoint.md",
+        ),
+        (
+            ".agents/skills/athena/references/handoff.md",
+            "harness/skills/athena/references/handoff.md",
+        ),
+        (
+            ".agents/skills/athena/references/policy-review.md",
+            "harness/skills/athena/references/policy-review.md",
+        ),
+        (
+            ".agents/skills/athena/references/resume.md",
+            "harness/skills/athena/references/resume.md",
+        ),
+    ] {
+        assert_eq!(
+            fs::read(target.join(path)).expect("moved reference after upgrade"),
+            fs::read(root().join(shipped)).expect("shipped reference"),
+            "{path}"
+        );
     }
 }

@@ -9,10 +9,12 @@ summary: "Hive passes ordinary Windows paths to Claude plugin commands and retai
 tags: [claude, installation, windows]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/usage.rs#sha256:ce45a82f02376c71b9bd25a7daf377c11fa1c9b55a4f08098098f97cd7ae920f"
-  - "repo:crates/hive-cli/src/user_install.rs#sha256:a5230754ef154b932d4a3be84494ea54f4a82f99d3597c9e31ad787f309c9e3a"
-  - "repo:crates/hive-cli/src/user_install/host_state.rs#sha256:06d0a60f41b81e9ff759eb7f34a1e307abfe381a991bf5cc19b9cb653a7dfc0a"
-  - "repo:scripts/qualify-claude-user-install.py#sha256:29efd013c8f258c979e14095297db8e277737bfdbb63620ec776dd315fe2de52"
+  - "repo:crates/hive-cli/src/usage.rs#fn:read_bounded#sha256:421e80433534122ca6897c864611bbbe0177723264be246577277f9ae572202f"
+  - "repo:crates/hive-cli/src/usage.rs#fn:receive_output#sha256:f3de02e0abfaa155ce8cf85d540362b3981cbc9128d00ea869dda5baf2de618e"
+  - "repo:crates/hive-cli/src/usage.rs#fn:spawn_bounded_reader#sha256:2c24ec9a951a6a53845bad20bbf954bd5f32473081898f02ffb83a37e06ae273"
+  - "repo:crates/hive-cli/src/user_install.rs#fn:activation_commands#sha256:84fbcfdbc85c8050f753fd7db254192539695333cdfcd021573ddb63bac8a857"
+  - "repo:crates/hive-cli/src/user_install/host_state.rs#sha256:8296429e5b567305cb304996090de956db46c197a22e5530328314361e2dcbcf"
+  - "repo:scripts/qualify-claude-user-install.py#sha256:ca4936cf9a0ce57ae61ad70393c0f17f17767e5f1cf1715dbab4550da1be6ffd"
   - "repo:tests/results/legacy/af6a478d5074c2d3a277.md#sha256:ff1b2012dc26150493fa439cf4eab9f546d64549640d94622d9e1ee9704ff9bd"
   - "repo:tests/results/runs/20261001T234717-11673280f355.md#sha256:72fa345ddb6e4feff83592041055cf32edb4a3bd3347cee6a5af5423328ea692"
 links: [multi-host-user-install, supported-hosts]

@@ -12,7 +12,7 @@
 - Primary fact 1개
 - 직접 필요한 context만 포함
 - Exact bilingual pair와 reciprocal counterpart
-- Current repository source locator·digest
+- Current repository source locator·digest. 큰 원본은 인용 구획(`#fn:<이름>`·`#heading:<제목>`) 지문
 - Reviewed Git revision
 - Related fact는 body 병합 대신 link
 - Raw transcript·tool output·runtime state 수집 금지
@@ -28,6 +28,12 @@
 | Fable 검토 소유권 | [en](en/fable-advisor-ownership.md) | [ko](ko/fable-advisor-ownership.md) · [근거](../research/fable-advisor-ownership.md) |
 | 임계값 확인 기록의 일치 | [en](en/usage-threshold-provenance.md) | [ko](ko/usage-threshold-provenance.md) |
 | 프로젝트 지식 저장과 접근 | [en](en/project-knowledge-storage-policy.md) | [ko](ko/project-knowledge-storage-policy.md) |
+| 프로젝트 범위 지식 기록 | [en](en/project-scoped-remember.md) | [ko](ko/project-scoped-remember.md) |
+| remember 범위 필수 | [en](en/remember-scope-required.md) | [ko](ko/remember-scope-required.md) |
+| 프로젝트 이름이 든 전역 사실 차단 | [en](en/project-fact-global-guard.md) | [ko](ko/project-fact-global-guard.md) |
+| 고정 규칙 매 요청 전달 | [en](en/pinned-rules-every-prompt.md) | [ko](ko/pinned-rules-every-prompt.md) |
+| 저장된 응답 언어 매 요청 상기 | [en](en/response-language-line.md) | [ko](ko/response-language-line.md) |
+| 자리 옮기기와 프로젝트 안내 한 줄 | [en](en/knowledge-rehome.md) | [ko](ko/knowledge-rehome.md) |
 | Windows 실행 파일의 버전 문자 해석 | [en](en/windows-native-version-output.md) | [ko](ko/windows-native-version-output.md) |
 | 대화형 CLI 모델 수용과 지속 회귀 | [en](en/interactive-cli-model-qualification.md) | [ko](ko/interactive-cli-model-qualification.md) |
 | Windows 구버전 연결의 환경 전달 | [en](en/windows-legacy-bridge-environment.md) | [ko](ko/windows-legacy-bridge-environment.md) |
@@ -47,6 +53,7 @@
 | 반복 압축 뒤 지침 복구 | [en](en/directive-context-recovery.md) | [ko](ko/directive-context-recovery.md) |
 | Windows 종료 중 관측 경계 | [en](en/windows-process-observation.md) | [ko](ko/windows-process-observation.md) |
 | 프로젝트 전체 정책 검사 설계 | [en](en/project-policy-enforcement.md) | [ko](ko/project-policy-enforcement.md) |
+| Actions의 PR 생성·승인 허용 금지 | [en](en/actions-pr-permission-off.md) | [ko](ko/actions-pr-permission-off.md) |
 | 소스 브랜치 이름 규칙 | [en](en/branch-naming-policy.md) | [ko](ko/branch-naming-policy.md) |
 | `0.11.0` 기반 구조 리팩터링 | [en](en/foundation-refactor.md) | [ko](ko/foundation-refactor.md) |
 | 호스트 훅 검사기 실행 실패 | [en](en/native-hook-launcher-failure.md) | [ko](ko/native-hook-launcher-failure.md) |
@@ -152,8 +159,14 @@
 | Multi-host user install | [en](en/multi-host-user-install.md) | [ko](ko/multi-host-user-install.md) |
 | v0.9 Skill suite | [en](en/v0-9-skill-suite-plan.md) | [ko](ko/v0-9-skill-suite-plan.md) |
 | v0.9 full release | [en](en/v0-9-full-release.md) | [ko](ko/v0-9-full-release.md) |
-
 | 협업자의 Hive 설치 선택권 | [en](en/optional-collaborator-hive.md) | [ko](ko/optional-collaborator-hive.md) |
+| 0.12.0 범위 | [en](en/v0-11-2-scope.md) | [ko](ko/v0-11-2-scope.md) |
+| 기본 활성 소진 보호 | [en](en/zero-quota-safeguard.md) | [ko](ko/zero-quota-safeguard.md) |
+| 사용량 중단 기본 비활성화 계획 | [en](en/usage-default-off-scope.md) | [ko](ko/usage-default-off-scope.md) |
+| 재정비 구독자 안내 사전 승인 종료 | [English](en/overhaul-subscriber-approval.md) | [한국어](ko/overhaul-subscriber-approval.md) |
+| 감시 실행 파일 보관 | [en](en/monitor-executable-retention.md) | [ko](ko/monitor-executable-retention.md) |
+| 점수 기반 Hive 개선 방향 | [en](en/harness-improvement-research.md) | [ko](ko/harness-improvement-research.md) |
+| GitHub Actions의 Windows 후보 확인 | [en](en/windows-candidate-check.md) | [ko](ko/windows-candidate-check.md) |
 
 ## 정본 관계
 
@@ -169,14 +182,4 @@ Derived SQLite와 advisory lock:
 
 둘 다 Git 제외 상태. Explicit `hive source-wiki index`만 rebuild authority 보유.
 
-| 0.12.0 범위 | [en](en/v0-11-2-scope.md) | [ko](ko/v0-11-2-scope.md) |
-
-| 기본 활성 소진 보호 | [en](en/zero-quota-safeguard.md) | [ko](ko/zero-quota-safeguard.md) |
-
 - [0.13.2 이전 사용량 보호 사실 본문 보존](../archive/facts/usage-guard-before-0.13.2.md)
-
-| 사용량 중단 기본 비활성화 계획 | [en](en/usage-default-off-scope.md) | [ko](ko/usage-default-off-scope.md) |
-
-| 재정비 구독자 안내 자동 승인 | [English](en/overhaul-subscriber-approval.md) | [한국어](ko/overhaul-subscriber-approval.md) |
-
-| 감시 실행 파일 보관 | [en](en/monitor-executable-retention.md) | [ko](ko/monitor-executable-retention.md) |

@@ -86,7 +86,17 @@ def run_lane(name: str, lane: dict[str, Any], *, module_timings: bool) -> dict[s
         try:
             subprocess.run(command, cwd=ROOT, check=True)
         except subprocess.CalledProcessError as error:
-            raise LaneError(f"lane '{name}' failed with exit code {error.returncode}") from error
+            failure = LaneError(f"lane '{name}' failed with exit code {error.returncode}")
+            # Keep the failed lane in the run report, so a later pass can be marked flaky.
+            failure.report = {
+                "name": name,
+                "owner": lane["owner"],
+                "release_gate": lane["release_gate"],
+                "status": "failed",
+                "elapsed_seconds": round(time.monotonic() - started, 3),
+                "modules": timings,
+            }
+            raise failure from error
         if module_timings:
             timings.append(
                 {
@@ -100,6 +110,7 @@ def run_lane(name: str, lane: dict[str, Any], *, module_timings: bool) -> dict[s
         "name": name,
         "owner": lane["owner"],
         "release_gate": lane["release_gate"],
+        "status": "passed",
         "elapsed_seconds": round(elapsed, 3),
         "modules": timings,
     }
@@ -153,6 +164,11 @@ def parser() -> argparse.ArgumentParser:
     group.add_argument("--list", action="store_true", help="list the validated lane inventory")
     command.add_argument("--changed-from", help="with --all, run only lanes affected since this Git ref")
     command.add_argument("--timing-json", type=Path, help="write lane and module timing evidence")
+    command.add_argument(
+        "--keep-evidence",
+        action="store_true",
+        help="write run report under tests/results/runs/ instead of tests/work/runs/",
+    )
     return command
 
 
@@ -182,11 +198,15 @@ def main(arguments: Sequence[str] | None = None) -> int:
             "Python conformance: " + ", ".join(names),
             [sys.executable, str(Path(__file__).resolve()), *(arguments or sys.argv[1:])],
             paths=("target/debug",),
+            keep_evidence=parsed.keep_evidence,
         )
-        reports = [
-            run_lane(name, lanes[name], module_timings=parsed.timing_json is not None)
-            for name in names
-        ]
+        for name in names:
+            try:
+                reports.append(run_lane(name, lanes[name], module_timings=parsed.timing_json is not None))
+            except LaneError as error:
+                if getattr(error, "report", None):
+                    reports.append(error.report)
+                raise
         if parsed.timing_json:
             rendered = json.dumps(
                 {"schema_version": 1, "lanes": reports}, ensure_ascii=False, indent=2

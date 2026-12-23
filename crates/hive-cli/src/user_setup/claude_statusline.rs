@@ -1,7 +1,8 @@
 //! Consented Claude Code status-line connection for usage measurement (OV160-013 U4).
 //!
-//! Claude subscription usage is readable only from the status-line command input. This module
-//! changes only the `statusLine` member of `<user-root>/.claude/settings.json`, and only after
+//! The Hive plugin measures by itself (OV170-245); this connection serves an older Claude Code or
+//! a place where plugin code is blocked. This module
+//! changes only the `statusLine` member of `<home>/.claude/settings.json`, and only after
 //! the user approves the exact digest that a preview showed. An existing status-line command
 //! keeps running: Hive passes the same input through to it. Other settings bytes stay unchanged,
 //! and `revert` restores the previous state from a Hive-owned record.
@@ -17,14 +18,25 @@ const STATE_PATH: &str = ".hive/state/claude-statusline.json";
 const MAX_SETTINGS_BYTES: u64 = 1024 * 1024;
 const CAPTURE_COMMAND: &str = "hive usage statusline --host claude";
 const PREVIEW_COMMAND: &str = "hive setup --scope user --section usage --claude-statusline preview";
-const DESKTOP_LIMIT: &str = "Claude desktop app Code tab: status-line execution is not yet verified; if no measurement arrives there, use Claude Code in a terminal or keep the missing-measurement warning";
+const DESKTOP_LIMIT: &str = "Claude desktop app Code tab: the app did not run the status line when checked (macOS, 2.1.354, 2026-12-22); the Hive Claude plugin measures usage there by itself";
+
+/// When the status line is still worth connecting (OV170-245).
+const WHEN_NEEDED: &str = "the Hive Claude plugin measures usage by itself from Claude Code 2.1.287 (desktop app 2.1.286); connect the status line only for an older Claude Code or where plugin code is blocked";
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct ConnectionRecord {
     schema_version: u32,
-    /// Exact settings bytes before Hive connected the status line; `None` when absent.
+    /// Settings bytes before apply, kept only by earlier records; read, never written again
+    /// (OV170-043).
+    #[serde(default, skip_serializing)]
     original: Option<String>,
+    /// Digest of the settings bytes before Hive connected the status line, or `absent`.
+    #[serde(default)]
+    original_digest: Option<String>,
+    /// The edit Hive made, to undo it exactly while nothing else changed.
+    #[serde(default)]
+    splice: Option<super::host_settings_ledger::Splice>,
     /// Digest of the settings bytes that Hive wrote.
     applied_digest: String,
     previous_status_line: Option<Value>,
@@ -186,6 +198,27 @@ fn connected_value(previous: Option<&Value>) -> Result<Value, Failure> {
 struct Settings {
     bytes: Option<Vec<u8>>,
     status_line: Option<Value>,
+    hooks_disabled: bool,
+}
+
+/// What the user's Claude settings say about usage measurement (OV170-240).
+pub(crate) struct MeasurementSettings {
+    pub(crate) status_line_connected: bool,
+    /// `disableAllHooks` stops plugin code and custom status lines together.
+    pub(crate) hooks_disabled: bool,
+}
+
+/// `None` without a Claude folder or with settings Hive cannot read.
+pub(crate) fn measurement_settings(root: &Path) -> Option<MeasurementSettings> {
+    let dir = crate::user_install::open_user_root_for_setup(root).ok()?;
+    if !dir.is_dir(".claude") {
+        return None;
+    }
+    let settings = read_settings(&dir).ok()?;
+    Some(MeasurementSettings {
+        status_line_connected: is_connected(settings.status_line.as_ref()),
+        hooks_disabled: settings.hooks_disabled,
+    })
 }
 
 fn read_settings(root: &cap_std::fs::Dir) -> Result<Settings, Failure> {
@@ -195,28 +228,79 @@ fn read_settings(root: &cap_std::fs::Dir) -> Result<Settings, Failure> {
         MAX_SETTINGS_BYTES,
     )
     .map_err(|error| conflict(&error))?;
-    let status_line = match &bytes {
+    let (status_line, hooks_disabled) = match &bytes {
         Some(bytes) => {
             let value = serde_json::from_slice::<Value>(bytes)
                 .map_err(|_| conflict("Claude settings.json is not valid JSON; nothing changed"))?;
             let object = value
                 .as_object()
                 .ok_or_else(|| conflict("Claude settings.json is not a JSON object"))?;
-            object.get("statusLine").cloned()
+            (
+                object.get("statusLine").cloned(),
+                object.get("disableAllHooks") == Some(&Value::Bool(true)),
+            )
         }
-        None => None,
+        None => (None, false),
     };
-    Ok(Settings { bytes, status_line })
+    Ok(Settings {
+        bytes,
+        status_line,
+        hooks_disabled,
+    })
 }
 
+const OWNER: &str = "claude-statusline";
+
 fn read_record(root: &cap_std::fs::Dir) -> Result<Option<ConnectionRecord>, Failure> {
-    crate::user_install::read_user_setup_file(root, Path::new(STATE_PATH), MAX_SETTINGS_BYTES * 2)
+    super::host_settings_ledger::read(root, OWNER, STATE_PATH)
         .map_err(|error| conflict(&error))?
-        .map(|bytes| {
-            serde_json::from_slice::<ConnectionRecord>(&bytes)
+        .map(|value| {
+            serde_json::from_value::<ConnectionRecord>(value)
                 .map_err(|_| conflict("the Hive status-line record is damaged"))
         })
         .transpose()
+}
+
+/// U3 corpus test entry: the `schema_version` of this owner's record, read as setup reads it.
+#[cfg(test)]
+pub(super) fn reads_record(root: &cap_std::fs::Dir) -> Result<Option<u32>, String> {
+    read_record(root)
+        .map(|record| record.map(|record| record.schema_version))
+        .map_err(|(_, message)| message)
+}
+
+fn write_record(root: &cap_std::fs::Dir, record: Option<&ConnectionRecord>) -> Result<(), Failure> {
+    let value = record
+        .map(serde_json::to_value)
+        .transpose()
+        .map_err(|error| ("hive.internal", error.to_string()))?;
+    super::host_settings_ledger::write(root, OWNER, STATE_PATH, value.as_ref())
+        .map_err(|error| conflict(&error))
+}
+
+/// Restore the previous status line during `hive uninstall`. `Ok(false)`: nothing Hive owns.
+pub(crate) fn revert_for_uninstall(user_root: &Path) -> Result<bool, String> {
+    let root = crate::user_install::open_user_root_for_setup(user_root)?;
+    if read_record(&root)
+        .map_err(|(_, message)| message)?
+        .is_none()
+        || !root.is_dir(".claude")
+    {
+        return Ok(false);
+    }
+    let mut arguments = Arguments {
+        action: Action::Revert,
+        confirm: None,
+        root: user_root.to_path_buf(),
+    };
+    let preview = execute(&arguments).map_err(|(_, message)| message)?;
+    arguments.confirm = preview
+        .data
+        .as_ref()
+        .and_then(|data| data["approval_digest"].as_str())
+        .map(str::to_owned);
+    execute(&arguments).map_err(|(_, message)| message)?;
+    Ok(true)
 }
 
 fn optional_digest(bytes: Option<&[u8]>) -> String {
@@ -252,12 +336,25 @@ fn execute(arguments: &Arguments) -> Result<ActionResult, Failure> {
         let record =
             record.ok_or_else(|| conflict("Hive has not connected the Claude status line"))?;
         let current = settings.bytes.as_deref();
-        let after = if optional_digest(current) == record.applied_digest {
-            // Nothing else changed since apply: restore the exact original bytes.
+        let unchanged = optional_digest(current) == record.applied_digest;
+        let after = if unchanged && record.original.is_some() {
+            // An earlier record: restore its exact original bytes.
             record
                 .original
                 .as_ref()
                 .map(|text| text.as_bytes().to_vec())
+        } else if unchanged && record.original_digest.as_deref() == Some("absent") {
+            // Hive created the file and nothing else changed since: remove it again.
+            None
+        } else if let Some(original) = record
+            .splice
+            .as_ref()
+            .filter(|_| unchanged)
+            .and_then(|splice| splice.undo(std::str::from_utf8(current.unwrap_or_default()).ok()?))
+            .filter(|text| Some(optional_digest(Some(text.as_bytes()))) == record.original_digest)
+        {
+            // Nothing else changed since apply: undo Hive's one edit exactly.
+            Some(original.into_bytes())
         } else if settings.status_line.as_ref() == Some(&record.connected_status_line) {
             let text = std::str::from_utf8(current.unwrap_or_default())
                 .map_err(|_| conflict("Claude settings.json is not UTF-8"))?;
@@ -303,11 +400,15 @@ fn execute(arguments: &Arguments) -> Result<ActionResult, Failure> {
             .map_err(|message| conflict(&message))?
             .into_bytes();
         let record = ConnectionRecord {
-            schema_version: 1,
-            original: settings
-                .bytes
-                .as_deref()
-                .map(|bytes| String::from_utf8_lossy(bytes).into_owned()),
+            schema_version: 2,
+            original: None,
+            original_digest: Some(optional_digest(settings.bytes.as_deref())),
+            splice: settings.bytes.as_ref().map(|_| {
+                super::host_settings_ledger::Splice::between(
+                    &text,
+                    std::str::from_utf8(&after).unwrap_or_default(),
+                )
+            }),
             applied_digest: sha256_digest(&after),
             previous_status_line: settings.status_line.clone(),
             connected_status_line: connected.clone(),
@@ -364,25 +465,7 @@ fn execute(arguments: &Arguments) -> Result<ActionResult, Failure> {
     }
     // Keep the revert record before the host file changes, so a failed write stays recoverable.
     if let Some(record) = &record_change {
-        {
-            let bytes = serde_json::to_vec_pretty(record)
-                .map_err(|error| ("hive.internal", error.to_string()))?;
-            root.create_dir_all(".hive/state")
-                .map_err(|error| conflict(&error.to_string()))?;
-            let existing = crate::user_install::read_user_setup_file(
-                &root,
-                Path::new(STATE_PATH),
-                MAX_SETTINGS_BYTES * 2,
-            )
-            .map_err(|error| conflict(&error))?;
-            crate::user_install::replace_user_setup_file(
-                &root,
-                Path::new(STATE_PATH),
-                existing.as_deref(),
-                Some(&bytes),
-            )
-            .map_err(|error| conflict(&error))?;
-        }
+        write_record(&root, Some(record))?;
     }
     crate::user_install::replace_user_setup_file(
         &root,
@@ -392,19 +475,7 @@ fn execute(arguments: &Arguments) -> Result<ActionResult, Failure> {
     )
     .map_err(|error| conflict(&error))?;
     if arguments.action == Action::Revert {
-        let existing = crate::user_install::read_user_setup_file(
-            &root,
-            Path::new(STATE_PATH),
-            MAX_SETTINGS_BYTES * 2,
-        )
-        .map_err(|error| conflict(&error))?;
-        crate::user_install::replace_user_setup_file(
-            &root,
-            Path::new(STATE_PATH),
-            existing.as_deref(),
-            None,
-        )
-        .map_err(|error| conflict(&error))?;
+        write_record(&root, None)?;
     }
     Ok(ActionResult {
         schema_version: 1,
@@ -421,7 +492,10 @@ fn execute(arguments: &Arguments) -> Result<ActionResult, Failure> {
         } else {
             "the Claude status line now records usage for Hive; the first measurement arrives after the next Claude response".to_owned()
         },
-        changed_paths: vec![SETTINGS_PATH.to_owned(), STATE_PATH.to_owned()],
+        changed_paths: vec![
+            SETTINGS_PATH.to_owned(),
+            super::host_settings_ledger::LEDGER_PATH.to_owned(),
+        ],
         evidence: vec![Evidence {
             kind: "file",
             locator: SETTINGS_PATH.to_owned(),
@@ -432,7 +506,8 @@ fn execute(arguments: &Arguments) -> Result<ActionResult, Failure> {
     })
 }
 
-/// Add the connection offer to a completed usage-section result when Claude is not connected.
+/// Add the status-line state to a completed usage-section result. It asks nothing of the user:
+/// the plugin measures without a connection (OV170-245).
 pub(crate) fn offer(root: &Path, result: &mut ActionResult) {
     let Ok(dir) = crate::user_install::open_user_root_for_setup(root) else {
         return;
@@ -450,20 +525,25 @@ pub(crate) fn offer(root: &Path, result: &mut ActionResult) {
             json!({
                 "connected": connected,
                 "preview_command": PREVIEW_COMMAND,
-                "reason": "Claude usage is measurable only from the status-line input",
+                "reason": WHEN_NEEDED,
                 "desktop_app_limit": DESKTOP_LIMIT,
             }),
         );
     }
-    if !connected && result.next_action.is_none() {
-        result.next_action = Some(format!(
-            "to measure Claude usage, review the status-line connection: {PREVIEW_COMMAND}"
-        ));
-    }
 }
 
 /// Replace, insert or remove only the top-level `statusLine` member of a JSON object text.
-fn splice_status_line(text: &str, value: Option<&Value>) -> Result<String, String> {
+pub(super) fn splice_status_line(text: &str, value: Option<&Value>) -> Result<String, String> {
+    splice_member(text, "statusLine", value)
+}
+
+/// Replace, insert or remove only one top-level member of a JSON object text; every other
+/// member keeps its bytes.
+pub(super) fn splice_member(
+    text: &str,
+    key: &str,
+    value: Option<&Value>,
+) -> Result<String, String> {
     let members = top_level_members(text)?;
     let rendered = value
         .map(|value| {
@@ -472,7 +552,7 @@ fn splice_status_line(text: &str, value: Option<&Value>) -> Result<String, Strin
                 .map_err(|error| error.to_string())
         })
         .transpose()?;
-    let existing = members.iter().find(|member| member.key == "statusLine");
+    let existing = members.iter().find(|member| member.key == key);
     let output = match (existing, rendered) {
         (Some(member), Some(rendered)) => format!(
             "{}{}{}",
@@ -492,7 +572,7 @@ fn splice_status_line(text: &str, value: Option<&Value>) -> Result<String, Strin
             let close = members.close;
             if members.is_empty() {
                 format!(
-                    "{}\n  \"statusLine\": {}\n{}",
+                    "{}\n  \"{key}\": {}\n{}",
                     &text[..=members.open],
                     rendered,
                     &text[close..]
@@ -500,7 +580,7 @@ fn splice_status_line(text: &str, value: Option<&Value>) -> Result<String, Strin
             } else {
                 let last_end = members.last().map_or(close, |member| member.value_end);
                 format!(
-                    "{},\n  \"statusLine\": {}{}",
+                    "{},\n  \"{key}\": {}{}",
                     &text[..last_end],
                     rendered,
                     &text[last_end..]
@@ -512,40 +592,34 @@ fn splice_status_line(text: &str, value: Option<&Value>) -> Result<String, Strin
     // The spliced text must stay valid JSON with every other member unchanged.
     let before = serde_json::from_str::<Value>(text).map_err(|error| error.to_string())?;
     let after = serde_json::from_str::<Value>(&output)
-        .map_err(|_| "the status-line change would break settings.json".to_owned())?;
+        .map_err(|_| format!("the `{key}` change would break settings.json"))?;
     let (Some(before), Some(after)) = (before.as_object(), after.as_object()) else {
         return Err("Claude settings.json is not a JSON object".to_owned());
     };
     let others_same = before
         .iter()
-        .filter(|(key, _)| key.as_str() != "statusLine")
-        .all(|(key, old)| after.get(key) == Some(old))
-        && after
-            .keys()
-            .filter(|key| key.as_str() != "statusLine")
-            .count()
-            == before
-                .keys()
-                .filter(|key| key.as_str() != "statusLine")
-                .count();
-    if !others_same || after.get("statusLine") != value {
-        return Err("the status-line change would alter other settings".to_owned());
+        .filter(|(name, _)| name.as_str() != key)
+        .all(|(name, old)| after.get(name) == Some(old))
+        && after.keys().filter(|name| name.as_str() != key).count()
+            == before.keys().filter(|name| name.as_str() != key).count();
+    if !others_same || after.get(key) != value {
+        return Err(format!("the `{key}` change would alter other settings"));
     }
     Ok(output)
 }
 
-struct Member {
-    key: String,
-    key_start: usize,
-    value_start: usize,
-    value_end: usize,
+pub(super) struct Member {
+    pub(super) key: String,
+    pub(super) key_start: usize,
+    pub(super) value_start: usize,
+    pub(super) value_end: usize,
     previous_value_end: Option<usize>,
     next_key_start: Option<usize>,
 }
 
-struct Members {
-    open: usize,
-    close: usize,
+pub(super) struct Members {
+    pub(super) open: usize,
+    pub(super) close: usize,
     list: Vec<Member>,
 }
 
@@ -556,7 +630,7 @@ impl std::ops::Deref for Members {
     }
 }
 
-fn top_level_members(text: &str) -> Result<Members, String> {
+pub(super) fn top_level_members(text: &str) -> Result<Members, String> {
     let bytes = text.as_bytes();
     let invalid = || "Claude settings.json is not a simple JSON object".to_owned();
     let mut index = skip_space(bytes, 0);
@@ -610,7 +684,7 @@ fn top_level_members(text: &str) -> Result<Members, String> {
     }
 }
 
-fn skip_space(bytes: &[u8], mut index: usize) -> usize {
+pub(super) fn skip_space(bytes: &[u8], mut index: usize) -> usize {
     while bytes
         .get(index)
         .is_some_and(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
@@ -632,7 +706,7 @@ fn skip_string(bytes: &[u8], start: usize) -> Option<usize> {
     None
 }
 
-fn skip_value(bytes: &[u8], start: usize) -> Option<usize> {
+pub(super) fn skip_value(bytes: &[u8], start: usize) -> Option<usize> {
     match bytes.get(start)? {
         b'"' => skip_string(bytes, start),
         b'{' | b'[' => {
@@ -739,6 +813,10 @@ mod tests {
         assert_eq!(reverted.code, "hive.claude-statusline-reverted");
         assert!(!root.path().join(SETTINGS_PATH).exists());
         assert!(!root.path().join(STATE_PATH).exists());
+        assert!(!root
+            .path()
+            .join(super::super::host_settings_ledger::LEDGER_PATH)
+            .exists());
     }
 
     #[test]
@@ -810,6 +888,48 @@ mod tests {
             serde_json::from_slice(&std::fs::read(root.path().join(SETTINGS_PATH)).unwrap())
                 .unwrap();
         assert_eq!(parsed, json!({"model": "sonnet"}));
+    }
+
+    #[test]
+    fn uninstall_revert_restores_settings_and_leaves_a_user_edited_line() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join(".claude")).unwrap();
+        let original = "{\"model\": \"opus\", \"statusLine\": {\"type\": \"command\", \"command\": \"mine\"}}\n";
+        std::fs::write(root.path().join(SETTINGS_PATH), original).unwrap();
+        let ledger = root
+            .path()
+            .join(super::super::host_settings_ledger::LEDGER_PATH);
+        let connect = |root: &Path| {
+            let preview = call(root, "preview", None).data.unwrap();
+            let applied = call(
+                root,
+                "apply",
+                Some(preview["approval_digest"].as_str().unwrap()),
+            );
+            assert_eq!(applied.code, "hive.claude-statusline-connected");
+        };
+        connect(root.path());
+        assert!(ledger.exists());
+        assert_eq!(revert_for_uninstall(root.path()), Ok(true));
+        assert_eq!(
+            std::fs::read_to_string(root.path().join(SETTINGS_PATH)).unwrap(),
+            original
+        );
+        assert!(!ledger.exists());
+        // Nothing Hive owns any more.
+        assert_eq!(revert_for_uninstall(root.path()), Ok(false));
+
+        // A status line the user replaced after Hive connected it stays, with a reason.
+        connect(root.path());
+        let edited = "{\"model\": \"opus\", \"statusLine\": {\"type\": \"command\", \"command\": \"edited\"}}\n";
+        std::fs::write(root.path().join(SETTINGS_PATH), edited).unwrap();
+        let reason = revert_for_uninstall(root.path()).unwrap_err();
+        assert!(reason.contains("revert it manually"), "{reason}");
+        assert_eq!(
+            std::fs::read_to_string(root.path().join(SETTINGS_PATH)).unwrap(),
+            edited
+        );
+        assert!(ledger.exists());
     }
 
     #[test]

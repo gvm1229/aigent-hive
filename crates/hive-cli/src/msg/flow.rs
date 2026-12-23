@@ -16,9 +16,9 @@ use super::{
 use crate::run::{parse_options, read_explicit_file, required};
 use crate::ActionResult;
 use hive_core::flow::{
-    self, check_cross_provider, derive_flow, status_line, FlowKind, FlowMessageLink, FlowRecord,
-    FlowState, FlowStep, HostMode, PreviousResult, ReplacedMessage, StepDisplay, StepKind,
-    StepLink, StepProfile, FLOWS_ROOT, FLOW_SCHEMA_VERSION, MAX_ATTEMPTS,
+    self, derive_flow, status_line, FlowKind, FlowMessageLink, FlowRecord, FlowState, FlowStep,
+    HostMode, PreviousResult, ReplacedMessage, StepDisplay, StepKind, StepLink, StepProfile,
+    FLOWS_ROOT, FLOW_SCHEMA_VERSION, MAX_ATTEMPTS,
 };
 use hive_core::mediation::{
     self, MessageReceipt, MessageState, MAX_BODY_BYTES, MAX_RESULT_BYTES, UNTRUSTED_DATA,
@@ -28,7 +28,6 @@ use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-const ALLOW_SAME_PROVIDER: &str = "--allow-same-provider";
 const MAX_INPUT_BYTES: usize = 1024 * 1024;
 
 pub(super) fn run(arguments: &[String]) -> Result<ActionResult, MsgError> {
@@ -207,7 +206,7 @@ fn derive(observed: &[StepObservation]) -> (FlowState, Option<usize>) {
 // ---------------------------------------------------------------------------------------------
 // Profiles.
 
-/// Roster-resolved profile; the god is the named god or the first god mapped to the role.
+/// Roster-resolved profile; the sub-function is the named one or the first one mapped to the role.
 fn resolve_profile(
     context: &Context,
     name: &str,
@@ -221,20 +220,27 @@ fn resolve_profile(
     );
     let (role, provider, resolved) =
         resolution.map_err(|error| MsgError::input(format!("{flag}: unknown role: {error}")))?;
-    let god = hive_core::gods::find(name)
-        .map(|god| god.name.to_owned())
+    let sub_function = hive_core::sub_functions::find(name)
+        .map(|sub_function| sub_function.name.to_owned())
         .or_else(|| {
-            hive_core::gods::GODS
+            hive_core::sub_functions::SUB_FUNCTIONS
                 .iter()
-                .find(|god| context.roster.gods.get(god.name).is_some_and(|r| r == role))
-                .map(|god| god.name.to_owned())
+                .find(|sub_function| {
+                    context
+                        .roster
+                        .sub_functions
+                        .get(sub_function.name)
+                        .is_some_and(|r| r == role)
+                })
+                .map(|sub_function| sub_function.name.to_owned())
         });
     Ok(StepProfile {
         role: role.to_owned(),
-        god,
+        sub_function,
         provider: provider.to_owned(),
         model: resolved.model.unwrap_or_default(),
         effort: resolved.effort.unwrap_or_default(),
+        sub_function_key: hive_core::sub_functions::RecordKey::Current,
     })
 }
 
@@ -261,38 +267,14 @@ fn selected_provider_names(user_root: &str, except: &str) -> Result<Vec<String>,
     Ok(config
         .selected_hosts
         .iter()
-        .map(|host| match host.as_str() {
-            "antigravity" => "gemini",
-            provider => provider,
-        })
+        .map(|host| host.as_str())
+        // Antigravity is a human-selected host only; it is never a reviewer candidate.
+        .filter(|provider| !hive_core::automation_terms::is_terms_restricted(provider))
         .filter(|provider| *provider != except)
         .map(str::to_owned)
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect())
-}
-
-fn provider_command(options: &[(&str, &str)], providers: &[String]) -> String {
-    let mut base = String::from("hive msg flow start");
-    for (option, value) in options {
-        if *option != "--reviewer-provider" {
-            base.push(' ');
-            base.push_str(option);
-            base.push_str(" \"");
-            base.push_str(&value.replace('"', "\\\""));
-            base.push('"');
-        }
-    }
-    let commands = if providers.is_empty() {
-        format!("{base} --allow-same-provider")
-    } else {
-        providers
-            .iter()
-            .map(|provider| format!("{base} --reviewer-provider {provider}"))
-            .collect::<Vec<_>>()
-            .join(" OR ")
-    };
-    format!("Choose a reviewer provider and run: {commands}")
 }
 
 type StepInput = (String, Option<String>, Vec<u8>, Option<PreviousResult>);
@@ -356,6 +338,92 @@ fn step_input(
     }
 }
 
+/// A usage check made before a flow writes anything, for the step it will create.
+struct Checked {
+    step: u32,
+    attempt: u32,
+    authorization: crate::usage_control::AutomaticAuthorization,
+}
+
+fn usage_refusal(error: crate::run::AdapterError) -> MsgError {
+    match crate::usage_control::refusal_parts(&error) {
+        Some((code, reason)) => MsgError::blocked(code, reason),
+        None => MsgError::from(error),
+    }
+}
+
+/// OV170-172: a step message starts a worker without anyone typing it, so it is automatic work
+/// (kind `lane`). The host session that creates it must pass the automatic check; without a
+/// session nothing is queued and the flow stays ready for `msg flow advance`. `None` when the
+/// folder has no usage protection to check.
+fn usage_check(
+    context: &Context,
+    flow_id: &str,
+    step: u32,
+    attempt: u32,
+) -> Result<Option<Checked>, MsgError> {
+    let Some(host) =
+        crate::usage_control::automatic_check_host(&context.target, &context.user_root)?
+    else {
+        return Ok(None);
+    };
+    let Some(session) = context.usage_session.as_ref() else {
+        return Err(MsgError::blocked(
+            "hive.msg-flow-usage-session-required",
+            "the next flow step starts automatic work, so Hive checks usage for the host session first; nothing was queued",
+        )
+        .with_next_action(
+            "repeat with --session-id <host session id> --process-id <host process id>, for example `hive msg flow advance --flow <id> --session-id <id> --process-id <pid>`",
+        ));
+    };
+    let task = flow::step_key(flow_id, step, attempt);
+    let answer = crate::usage_control::authorize_automatic_dispatch(
+        &crate::usage_control::AutomaticRequest {
+            target: context.target.requested_path(),
+            host: &host,
+            session_id: &session.session_id,
+            process_id: session.process_id,
+            user_root: Some(&context.user_root),
+            kind: crate::usage_control::AutomaticKind::Lane,
+            task_id: &task,
+            run_id: None,
+            account: None,
+        },
+        |_| Ok(()),
+    )
+    .map_err(usage_refusal)?;
+    if answer.permit.is_none() {
+        return Err(MsgError::blocked(
+            answer.preflight.result.code,
+            answer.preflight.result.message.clone(),
+        ));
+    }
+    Ok(Some(Checked {
+        step,
+        attempt,
+        authorization: answer,
+    }))
+}
+
+/// Spend the check for this step right before its message is written; a check made earlier
+/// for another step is not used.
+fn usage_gate(
+    context: &Context,
+    flow_id: &str,
+    step: u32,
+    attempt: u32,
+    checked: Option<Checked>,
+) -> Result<(), MsgError> {
+    let checked = match checked {
+        Some(checked) if checked.step == step && checked.attempt == attempt => Some(checked),
+        _ => usage_check(context, flow_id, step, attempt)?,
+    };
+    if let Some(checked) = checked {
+        checked.authorization.spend().map_err(usage_refusal)?;
+    }
+    Ok(())
+}
+
 /// Publish one step attempt: message (idempotent key), then step link, then message link.
 fn create_step(
     context: &Context,
@@ -364,11 +432,19 @@ fn create_step(
     index: usize,
     attempt: u32,
     replaces: Option<ReplacedMessage>,
+    checked: Option<Checked>,
 ) -> Result<(String, Vec<String>), MsgError> {
     // OV160-005: no step inside an active stop, and none after a pinned check changed.
     stop::gate(context, Some(&record.flow_id), Some(&record.task))?;
     containment::verify_checks(context, &record.flow_id)?;
+    let step_number = u32::try_from(index).unwrap_or(u32::MAX);
+    usage_gate(context, &record.flow_id, step_number, attempt, checked)?;
     let step = &record.steps[index];
+    // OV170-038: a stored 0.16.x step that names Antigravity or Gemini stays readable;
+    // only sending to it is refused.
+    step.profile
+        .refuse_dispatch()
+        .map_err(|reason| MsgError::blocked("hive.msg-flow-provider-refused", reason))?;
     if !profile_current(context, &step.profile) {
         return Err(MsgError::blocked(
             "hive.msg-flow-profile-changed",
@@ -441,12 +517,20 @@ type Advanced = (Vec<StepObservation>, Option<String>, Vec<String>);
 
 /// Create the next step when the flow is `ready`; otherwise change nothing.
 fn advance(context: &Context, record: &FlowRecord) -> Result<Advanced, MsgError> {
+    advance_checked(context, record, None)
+}
+
+fn advance_checked(
+    context: &Context,
+    record: &FlowRecord,
+    checked: Option<Checked>,
+) -> Result<Advanced, MsgError> {
     let observed = observe(context, record)?;
     let (state, current) = derive(&observed);
     let (FlowState::Ready, Some(index)) = (state, current) else {
         return Ok((observed, None, Vec::new()));
     };
-    let (message_id, changed) = create_step(context, record, &observed, index, 1, None)?;
+    let (message_id, changed) = create_step(context, record, &observed, index, 1, None, checked)?;
     Ok((observe(context, record)?, Some(message_id), changed))
 }
 
@@ -489,8 +573,8 @@ fn step_view(context: &Context, step: &FlowStep, observed: &StepObservation) -> 
         "index": step.index,
         "kind": step.kind,
         "role": profile.role,
-        "god": profile.god,
-        "god_display": profile.god_display(),
+        "sub_function": profile.sub_function,
+        "sub_function_display": profile.sub_function_display(),
         "provider": profile.provider,
         "provider_display": flow::provider_display_name(&profile.provider),
         "model": profile.model,
@@ -550,7 +634,11 @@ fn flow_view(
         "state": state.as_str(),
         "state_label": {"ko": flow_state_label(state, true), "en": flow_state_label(state, false)},
         "current_step": current,
-        "allow_same_provider": record.allow_same_provider,
+        "reviewer_independence": if record.steps[0].profile.provider == record.steps[1].profile.provider {
+            "same-provider-fresh-context"
+        } else {
+            "cross-provider"
+        },
         "brief": {"path": record.brief_file, "digest": record.brief_digest, "bytes": record.brief_bytes},
         "steps": steps,
         "checks": checks,
@@ -612,14 +700,8 @@ fn status_result(
 /// purpose, like `msg send`.
 #[allow(clippy::too_many_lines)]
 fn start(arguments: &[String]) -> Result<ActionResult, MsgError> {
-    let allow_same_provider = arguments.iter().any(|a| a == ALLOW_SAME_PROVIDER);
-    let arguments: Vec<String> = arguments
-        .iter()
-        .filter(|a| *a != ALLOW_SAME_PROVIDER)
-        .cloned()
-        .collect();
     let options = parse_options(
-        &arguments,
+        arguments,
         &[
             "--kind",
             "--builder",
@@ -636,6 +718,8 @@ fn start(arguments: &[String]) -> Result<ActionResult, MsgError> {
             "--now",
             "--target",
             "--user-root",
+            "--session-id",
+            "--process-id",
         ],
     )?;
     let context = Context::open(&options)?;
@@ -651,43 +735,35 @@ fn start(arguments: &[String]) -> Result<ActionResult, MsgError> {
         None,
     )?;
     let reviewer_name = required(&options, "--reviewer")?;
-    let reviewer_provider =
-        if let Some(provider) = option(&options, "--reviewer-provider") {
-            if !matches!(provider, "codex" | "claude" | "gemini") {
-                return Err(MsgError::input(
-                    "--reviewer-provider must be codex, claude or gemini",
-                ));
-            }
-            Some(provider.to_owned())
-        } else if allow_same_provider {
-            None
+    let reviewer_provider = if let Some(provider) = option(&options, "--reviewer-provider") {
+        if hive_core::automation_terms::is_terms_restricted(provider) {
+            return Err(MsgError::input(
+                hive_core::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL,
+            ));
+        }
+        if !matches!(provider, "codex" | "claude") {
+            return Err(MsgError::input(
+                "--reviewer-provider must be codex or claude",
+            ));
+        }
+        Some(provider.to_owned())
+    } else {
+        // Decision 20 (OV170-159): a same-provider reviewer is allowed. Another provider is
+        // preferred only when the user selected it and the reviewer resolves there; nothing
+        // is refused because no other provider is available.
+        let roster_reviewer = resolve_profile(&context, reviewer_name, "--reviewer", None)?;
+        if roster_reviewer.provider == builder.provider {
+            let others = option(&options, "--user-root")
+                .map(|root| selected_provider_names(root, &builder.provider))
+                .transpose()?
+                .unwrap_or_default();
+            others.into_iter().find(|provider| {
+                resolve_profile(&context, reviewer_name, "--reviewer", Some(provider)).is_ok()
+            })
         } else {
-            let others =
-                selected_provider_names(required(&options, "--user-root")?, &builder.provider)?;
-            let roster_reviewer = resolve_profile(&context, reviewer_name, "--reviewer", None)?;
-            let same_provider = check_cross_provider(&builder, &roster_reviewer, false).err();
-            if same_provider.is_none() {
-                // The roster already puts the reviewer on another provider: keep test.3 behavior.
-                None
-            } else if others.len() == 1
-                && resolve_profile(&context, reviewer_name, "--reviewer", Some(&others[0])).is_ok()
-            {
-                Some(others[0].clone())
-            } else {
-                let reason = same_provider.unwrap_or_default();
-                return Err(MsgError::blocked("hive.msg-flow-same-provider", reason)
-                    .with_next_action(provider_command(
-                        &options,
-                        &context
-                            .roster
-                            .providers
-                            .keys()
-                            .filter(|provider| *provider != &builder.provider)
-                            .cloned()
-                            .collect::<Vec<_>>(),
-                    )));
-            }
-        };
+            None
+        }
+    };
     let reviewer = resolve_profile(
         &context,
         reviewer_name,
@@ -697,8 +773,6 @@ fn start(arguments: &[String]) -> Result<ActionResult, MsgError> {
     let advisor = option(&options, "--advisor")
         .map(|name| resolve_profile(&context, name, "--advisor", None))
         .transpose()?;
-    check_cross_provider(&builder, &reviewer, allow_same_provider)
-        .map_err(|reason| MsgError::blocked("hive.msg-flow-same-provider", reason))?;
     let task = checked_id(required(&options, "--task")?, "--task")?;
     let initiator = match option(&options, "--from") {
         Some(name) => {
@@ -745,6 +819,8 @@ fn start(arguments: &[String]) -> Result<ActionResult, MsgError> {
     let flow_id = flow::flow_id_for(&mediation::idempotency_digest(&key).map_err(MsgError::input)?);
     // Inside an active stop nothing is written, not even the brief.
     stop::gate(&context, Some(&flow_id), Some(&task))?;
+    // OV170-172: nothing is written either when the first step may not start automatically.
+    let checked = usage_check(&context, &flow_id, 0, 1)?;
     let pins = option(&options, "--check")
         .map(|check| {
             containment::pin_check(&context, &flow_id, check, option(&options, "--worktree"))
@@ -768,7 +844,7 @@ fn start(arguments: &[String]) -> Result<ActionResult, MsgError> {
                 profile,
             })
             .collect(),
-        allow_same_provider,
+        allow_same_provider: None,
         brief_digest,
         brief_bytes: brief.len() as u64,
         message_ttl_seconds: duration(&options, "--ttl", mediation::DEFAULT_MESSAGE_TTL_SECONDS)?,
@@ -822,7 +898,7 @@ fn start(arguments: &[String]) -> Result<ActionResult, MsgError> {
         }
     }
     let record = load_flow(&context, &flow_id)?;
-    let (observed, created, step_changed) = advance(&context, &record)?;
+    let (observed, created, step_changed) = advance_checked(&context, &record, checked)?;
     changed.extend(step_changed);
     let (code, message) = if duplicate {
         (
@@ -849,7 +925,14 @@ fn flow_options(
     arguments: &[String],
     extra: &[&'static str],
 ) -> Result<Vec<(String, String)>, MsgError> {
-    let mut allowed = vec!["--flow", "--now", "--target", "--user-root"];
+    let mut allowed = vec![
+        "--flow",
+        "--now",
+        "--target",
+        "--user-root",
+        "--session-id",
+        "--process-id",
+    ];
     allowed.extend_from_slice(extra);
     Ok(parse_options(arguments, &allowed)?
         .into_iter()
@@ -957,6 +1040,7 @@ fn requeue(arguments: &[String]) -> Result<ActionResult, MsgError> {
         index,
         latest.number + 1,
         Some(replaces),
+        None,
     )?;
     let observed = observe(&context, &record)?;
     let mut result = success(

@@ -85,6 +85,22 @@ def read(root: Path, relative: str, inputs: dict[Path, bytes], *, limit=MAX_PLAN
         raise PlanError(f"invalid UTF-8: {relative}") from error
 
 
+# Suffixes `.gitattributes` checks out with CRLF (`text eol=crlf`) while Git stores LF.
+CRLF_CHECKOUT_SUFFIXES = (".bat", ".cmd", ".ps1")
+
+
+def repository_digest(payload: bytes, relative: str = "") -> str:
+    """SHA-256 of a repository file, independent of the checkout's line endings.
+
+    A file `.gitattributes` checks out with CRLF is hashed with CRLF read as LF, so one commit
+    gives one digest on Windows and Linux (the digest of the stored Git blob content). Every
+    other file, binary ones included, is hashed byte for byte.
+    """
+    if relative.lower().endswith(CRLF_CHECKOUT_SUFFIXES):
+        payload = payload.replace(b"\r\n", b"\n")
+    return hashlib.sha256(payload).hexdigest()
+
+
 def field(text: str, name: str) -> str:
     values = re.findall(r"^> " + re.escape(name) + r":\s*`?([^`\r\n]+?)`?\s*$", text, re.M)
     if len(values) != 1:
@@ -99,7 +115,7 @@ def evidence_input(root: Path, locator: str, inputs: dict[Path, bytes]) -> None:
     if not match[1].endswith(".md"):
         raise PlanError("evidence reference must be Markdown")
     text = read(root, match[1], inputs, limit=1024 * 1024)
-    if hashlib.sha256(inputs[root / match[1]]).hexdigest() != match[2]:
+    if repository_digest(inputs[root / match[1]], match[1]) != match[2]:
         raise PlanError(f"stale evidence reference: {match[1]}")
     if match[1].startswith("tests/results/runs/"):
         report = re.search(r"```json\s*\n(.*?)\n```", text, re.S)
@@ -130,7 +146,7 @@ def metadata(line: str) -> dict[str, str]:
 def load_plan(root: Path) -> Plan:
     root = root.absolute()
     inputs = {}
-    text = read(root, "docs/plans/PLAN.md", inputs)
+    text = read(root, "docs/state/PLAN.md", inputs)
     version = field(text, "Product version")
     if not VERSION.fullmatch(version):
         raise PlanError("invalid product version in plan")
@@ -149,9 +165,9 @@ def load_plan(root: Path) -> Plan:
             if columns[0] not in ("Fragment", "---"):
                 raise PlanError("unlinked fragment row")
             continue
-        if len(columns) != 3 or len(links) != 1 or not re.fullmatch(r"active/[a-z0-9][a-z0-9.-]*\.md", links[0]):
+        if len(columns) != 3 or len(links) != 1 or not re.fullmatch(r"\.\./plans/active/[a-z0-9][a-z0-9.-]*\.md", links[0]):
             raise PlanError("invalid active fragment registration")
-        relative = "docs/plans/" + links[0]
+        relative = "docs/" + links[0].removeprefix("../")
         if relative in [path for path, _ in groups]:
             raise PlanError("duplicate active fragment registration")
         groups.append((relative, columns[2]))
@@ -276,7 +292,7 @@ def replace_section(original: bytes, body: str) -> bytes:
 
 def render(plan: Plan, *, write: bool = False) -> list[str]:
     bodies = summaries(plan)
-    paths = ("docs/plans/PLAN.md", "docs/state/CURRENT.md")
+    paths = ("docs/state/PLAN.md", "docs/state/CURRENT.md")
     changes = []
     for relative, body in zip(paths, bodies):
         read(plan.root, relative, plan.inputs)

@@ -1,0 +1,675 @@
+//! Per-tool usage guard for every selected host (OV170-053 fix 3, sub-function Aither).
+//!
+//! Each selected tool (Codex, Claude Code, Antigravity) has its own 5-hour and weekly floors.
+//! The guard reads each tool's latest usage only from official surfaces:
+//!
+//! - Claude Code: the status-line `rate_limits` snapshot, written by `hive usage statusline`.
+//! - Antigravity CLI: the statusLine `quota` buckets, written by `hive usage capture`.
+//! - Codex: the app-server `account/rateLimits/read` answer.
+//!
+//! A reading older than 15 minutes, or none, means "usage unknown". A reached floor sends a
+//! notice and holds back new automatic work; it never stops a running session or work the user
+//! asked for (ADR-0032).
+mod codex;
+mod hook;
+mod notice;
+pub(crate) mod reading;
+mod session_start;
+#[cfg(test)]
+mod tests;
+
+use crate::user_setup::{SelectedHost, UsageGuardPreferences, UserSetupConfig};
+use crate::{emit_action_result, ActionResult};
+use hive_core::preferences::ToolUsageLimits;
+use reading::{Limit, ToolReading};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub(crate) use notice::{notify_passed_resets, notify_stored, record_reading_and_notify};
+#[cfg(test)]
+pub(crate) use notice::{
+    notify_passed_resets_with, notify_stored_with, record_with as record_with_for_test,
+};
+
+pub(crate) use session_start::session_start_line;
+
+pub(crate) const TOOLS: [SelectedHost; 3] = [
+    SelectedHost::Codex,
+    SelectedHost::Claude,
+    SelectedHost::Antigravity,
+];
+
+pub(crate) fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs())
+}
+
+pub(crate) fn parse_tool(value: &str) -> Option<SelectedHost> {
+    TOOLS.into_iter().find(|tool| tool.as_str() == value)
+}
+
+pub(crate) const fn tool_name(tool: SelectedHost) -> &'static str {
+    match tool {
+        SelectedHost::Codex => "Codex",
+        SelectedHost::Claude => "Claude Code",
+        SelectedHost::Antigravity => "Antigravity",
+    }
+}
+
+/// One tool's floors as the guard applies them, with where they came from.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct EffectiveLimits {
+    /// `None` only for an older per-app choice that left this limit unguarded.
+    pub(crate) five_hour: Option<u8>,
+    pub(crate) weekly: Option<u8>,
+    /// `tools`, `host-windows` (older per-app choice) or `single-threshold` (older single floor).
+    pub(crate) origin: &'static str,
+}
+
+impl EffectiveLimits {
+    pub(crate) const fn floor(&self, limit: Limit) -> Option<u8> {
+        match limit {
+            Limit::FiveHour => self.five_hour,
+            Limit::Weekly => self.weekly,
+        }
+    }
+}
+
+/// Read one tool's floors. Lossless migration on read: a `tools` entry wins; otherwise an older
+/// per-app window choice (`host_windows`) keeps its guarded limits; otherwise the single legacy
+/// threshold applies to both limits. Older keys are never rewritten here.
+pub(crate) fn effective_limits(
+    guard: &UsageGuardPreferences,
+    tool: SelectedHost,
+) -> EffectiveLimits {
+    if let Some(limits) = guard.tools.get(&tool) {
+        return EffectiveLimits {
+            five_hour: Some(limits.five_hour_remaining_percent),
+            weekly: Some(limits.weekly_remaining_percent),
+            origin: "tools",
+        };
+    }
+    if let Some(windows) = guard.host_windows.get(&tool) {
+        if tool == SelectedHost::Antigravity {
+            // Antigravity's one older threshold applied to every quota pool.
+            let floor = windows
+                .weekly_stop_remaining_percent
+                .or(windows.five_hour_stop_remaining_percent);
+            return EffectiveLimits {
+                five_hour: floor,
+                weekly: floor,
+                origin: "host-windows",
+            };
+        }
+        return EffectiveLimits {
+            five_hour: windows
+                .five_hour_guarded()
+                .then_some(windows.five_hour_stop_remaining_percent)
+                .flatten(),
+            weekly: windows
+                .weekly_guarded()
+                .then_some(windows.weekly_stop_remaining_percent)
+                .flatten(),
+            origin: "host-windows",
+        };
+    }
+    EffectiveLimits {
+        five_hour: Some(guard.stop_remaining_percent),
+        weekly: Some(guard.stop_remaining_percent),
+        origin: "single-threshold",
+    }
+}
+
+/// The values a `tools` entry starts from when one limit is changed: an unguarded older limit
+/// takes the single legacy threshold.
+pub(crate) fn stored_or_migrated(
+    guard: &UsageGuardPreferences,
+    tool: SelectedHost,
+) -> ToolUsageLimits {
+    let limits = effective_limits(guard, tool);
+    ToolUsageLimits {
+        five_hour_remaining_percent: limits.five_hour.unwrap_or(guard.stop_remaining_percent),
+        weekly_remaining_percent: limits.weekly.unwrap_or(guard.stop_remaining_percent),
+        auto: guard.tools.get(&tool).and_then(|limits| limits.auto),
+    }
+}
+
+/// One limit at or below its floor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Crossing {
+    pub(crate) limit: Limit,
+    pub(crate) remaining_percent: f64,
+    pub(crate) floor: u8,
+}
+
+/// The guard's view of one tool now.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Verdict {
+    /// At least one limit is at or below its floor.
+    Below(Vec<Crossing>),
+    /// Every reported, guarded limit is above its floor.
+    Above,
+    /// No reading, a stale reading, or no current value for any guarded limit.
+    Unknown(&'static str),
+}
+
+/// Compare a reading with the floors. A limit whose reset time has passed has no current value.
+///
+/// Use inside one Claude limit window only grows, so a stale Claude value at or below its floor
+/// still counts until the reset the reading names (OV170-240). A stale value above its floor
+/// counts for nothing. Other tools keep the age rule: a Codex limit can refill early.
+pub(crate) fn evaluate(
+    limits: &EffectiveLimits,
+    reading: Option<&ToolReading>,
+    now: u64,
+) -> Verdict {
+    let Some(reading) = reading else {
+        return Verdict::Unknown("no-reading");
+    };
+    let stale = reading.stale(now);
+    if stale && reading.tool != SelectedHost::Claude.as_str() {
+        return Verdict::Unknown("reading-stale");
+    }
+    let mut known = false;
+    let mut crossings = Vec::new();
+    for limit in Limit::ALL {
+        let (Some(floor), Some(value)) = (limits.floor(limit), reading.limit(limit)) else {
+            continue;
+        };
+        if value.resets_at_unix_seconds <= now && (stale || value.resets_at_unix_seconds != 0) {
+            continue;
+        }
+        known = true;
+        if value.remaining_percent <= f64::from(floor) {
+            crossings.push(Crossing {
+                limit,
+                remaining_percent: value.remaining_percent,
+                floor,
+            });
+        }
+    }
+    if !crossings.is_empty() {
+        Verdict::Below(crossings)
+    } else if stale {
+        Verdict::Unknown("reading-stale")
+    } else if known {
+        Verdict::Above
+    } else {
+        Verdict::Unknown("no-guarded-limit-reported")
+    }
+}
+
+/// Read the authenticated global setup; `None` when there is none.
+pub(crate) fn load_config(user_root: &Path) -> Option<UserSetupConfig> {
+    let root = crate::user_install::open_user_root_for_setup(user_root).ok()?;
+    let bytes = crate::user_install::read_user_setup_file(
+        &root,
+        Path::new(reading::SETUP_PATH),
+        crate::user_setup::MAX_USER_SETUP_BYTES,
+    )
+    .ok()??;
+    crate::user_setup::parse_and_validate_installed_config(&bytes).ok()
+}
+
+pub(crate) fn korean(config: &UserSetupConfig) -> bool {
+    config.interface_language == crate::user_setup::InterfaceLanguage::Ko
+}
+
+/// What Hive can hold back on one host. Work the user asks for is never stopped anywhere.
+const fn surfaces(tool: SelectedHost) -> &'static [&'static str] {
+    match tool {
+        SelectedHost::Claude => &[
+            "hive-automatic-work: new worker slots, loops and automatic resumes are held back at the floor",
+            "claude-code-subagents: new subagent and session starts are held back by the Hive plugin hook (PreToolUse)",
+            "work-you-ask-for: notice only, never stopped",
+        ],
+        SelectedHost::Codex | SelectedHost::Antigravity => &[
+            "hive-automatic-work: new worker slots, loops and automatic resumes are held back at the floor",
+            "host-subagents: not held back; no hook reports their start",
+            "work-you-ask-for: notice only, never stopped",
+        ],
+    }
+}
+
+/// One tool's status line for `hive usage-guard status` and `hive doctor`.
+pub(crate) fn tool_status(
+    config: &UserSetupConfig,
+    user_root: &Path,
+    tool: SelectedHost,
+    now: u64,
+) -> Value {
+    let guard = &config.usage_guard;
+    let limits = effective_limits(guard, tool);
+    let reading = reading::read(user_root, tool.as_str());
+    let verdict = evaluate(&limits, reading.as_ref(), now);
+    let mode = if !guard.projection_enabled() {
+        "off"
+    } else if matches!(verdict, Verdict::Unknown(_)) {
+        "usage-unknown"
+    } else {
+        "on"
+    };
+    let recommendation =
+        crate::usage_control::recommend_reading(guard, tool, reading.as_ref(), now, korean(config));
+    let (state, reason, crossings) = match &verdict {
+        Verdict::Below(crossings) => ("below-floor", None, crossings.clone()),
+        Verdict::Above => ("above-floor", None, Vec::new()),
+        Verdict::Unknown(reason) => ("unknown", Some(*reason), Vec::new()),
+    };
+    json!({
+        "tool": tool.as_str(),
+        "auto": {
+            "effective": guard.auto_settings(tool.as_str()),
+            "weekly_floor": guard.weekly_floor(tool.as_str(), None),
+        },
+        "mode": mode,
+        "state": state,
+        "unknown_reason": reason,
+        "recommendation": recommendation.map(|advice| json!({
+            "state": advice.state.as_str(),
+            "line": advice.line(),
+        })),
+        "source": reading.as_ref().map(|reading| reading.source.clone()),
+        "reading_age_seconds": reading.as_ref().map(|reading| reading.age(now)),
+        "stale_after_seconds": reading::STALE_AFTER_SECONDS,
+        "limits": Limit::ALL.iter().map(|limit| json!({
+            "limit": limit.as_str(),
+            "floor_remaining_percent": limits.floor(*limit),
+            "remaining_percent": reading.as_ref().and_then(|reading| reading.limit(*limit)).map(|value| value.remaining_percent),
+        })).collect::<Vec<_>>(),
+        "below": crossings.iter().map(|crossing| crossing.limit.as_str()).collect::<Vec<_>>(),
+        "floors_origin": limits.origin,
+        "surfaces": surfaces(tool),
+    })
+}
+
+/// Every selected tool's status. Empty without a global setup.
+pub(crate) fn status_report(user_root: &Path) -> Value {
+    let Some(config) = load_config(user_root) else {
+        return json!({"configured": false, "tools": []});
+    };
+    let now = now();
+    let tools = TOOLS
+        .into_iter()
+        .filter(|tool| config.selected_hosts.contains(tool))
+        .map(|tool| tool_status(&config, user_root, tool, now))
+        .collect::<Vec<_>>();
+    json!({
+        "configured": true,
+        "enabled": config.usage_guard.projection_enabled(),
+        "thresholds_enabled": config.usage_guard.thresholds_enabled(),
+        "tools": tools,
+    })
+}
+
+/// A short human summary of each tool: `Claude Code: on (claude-statusline, 2 min old)`, then
+/// what to do now when a current value gives advice.
+pub(crate) fn status_summary(report: &Value, korean: bool) -> String {
+    let lines = report["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|tool| {
+            let name = parse_tool(tool["tool"].as_str().unwrap_or_default()).map_or("?", tool_name);
+            let mode = tool["mode"].as_str().unwrap_or("unknown");
+            let source = tool["source"].as_str().unwrap_or(if korean {
+                "기록 없음"
+            } else {
+                "no reading"
+            });
+            let age = tool["reading_age_seconds"]
+                .as_u64()
+                .map_or_else(String::new, |age| {
+                    if korean {
+                        format!(", {}분 전", age / 60)
+                    } else {
+                        format!(", {} min old", age / 60)
+                    }
+                });
+            let floors = tool["limits"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|limit| {
+                    let label = Limit::parse(limit["limit"].as_str().unwrap_or_default())
+                        .map_or("?", |l| l.label(korean));
+                    let floor = limit["floor_remaining_percent"]
+                        .as_u64()
+                        .map_or_else(|| "-".to_owned(), |value| format!("{value}%"));
+                    let left = limit["remaining_percent"]
+                        .as_f64()
+                        .map_or_else(|| "?".to_owned(), |value| format!("{value:.0}%"));
+                    if korean {
+                        format!("{label} 남은 {left}·하한 {floor}")
+                    } else {
+                        format!("{label} {left} left, floor {floor}")
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("; ");
+            let advice = tool["recommendation"]["line"]
+                .as_str()
+                .map_or_else(String::new, |line| format!("\n  {line}"));
+            format!("{name}: {mode} ({source}{age}) — {floors}{advice}")
+        })
+        .collect::<Vec<_>>();
+    lines.join("\n")
+}
+
+struct Options {
+    user_root: Option<PathBuf>,
+    tool: Option<String>,
+    limit: Option<String>,
+    threshold: Option<String>,
+    auto: Option<String>,
+    host: Option<String>,
+    event: Option<String>,
+    stdin_json: bool,
+    refresh: bool,
+}
+
+fn parse_options(arguments: &[String]) -> Result<Options, String> {
+    let mut options = Options {
+        user_root: None,
+        tool: None,
+        limit: None,
+        threshold: None,
+        auto: None,
+        host: None,
+        event: None,
+        stdin_json: false,
+        refresh: false,
+    };
+    let mut index = 0;
+    while index < arguments.len() {
+        let key = arguments[index].as_str();
+        match key {
+            "--stdin-json" => {
+                options.stdin_json = true;
+                index += 1;
+                continue;
+            }
+            "--refresh" => {
+                options.refresh = true;
+                index += 1;
+                continue;
+            }
+            _ => {}
+        }
+        let value = arguments
+            .get(index + 1)
+            .ok_or_else(|| format!("{key} requires a value"))?
+            .clone();
+        let slot = match key {
+            "--user-root" => {
+                options.user_root = Some(PathBuf::from(value));
+                index += 2;
+                continue;
+            }
+            "--tool" => &mut options.tool,
+            "--limit" => &mut options.limit,
+            "--threshold" => &mut options.threshold,
+            "--auto" => &mut options.auto,
+            "--host" => &mut options.host,
+            "--event" => &mut options.event,
+            "--output" if value == "json" => {
+                index += 2;
+                continue;
+            }
+            _ => return Err(format!("unknown option: {key}")),
+        };
+        if slot.replace(value).is_some() {
+            return Err(format!("{key} was given twice"));
+        }
+        index += 2;
+    }
+    Ok(options)
+}
+
+fn user_root(options: &Options) -> Result<PathBuf, String> {
+    options
+        .user_root
+        .clone()
+        .map_or_else(crate::user_install::resolve_user_root_path, Ok)
+}
+
+pub(crate) const USAGE: &str = "hive usage-guard status [--refresh] [--user-root <dir>] [--output json]
+hive usage-guard set --tool <claude|codex|antigravity> --limit <five-hour|weekly> --threshold <0..99> [--user-root <dir>] [--output json]
+hive usage-guard set --auto <key>=<value> [--tool <claude|codex|antigravity>] [--user-root <dir>] [--output json]
+hive usage-guard hook --host <claude|antigravity> --event <PreToolUse|UserPromptSubmit> --stdin-json [--user-root <dir>]
+";
+
+fn result(
+    code: &'static str,
+    message: String,
+    exit_code: u8,
+    data: Value,
+    changed: Vec<String>,
+    next: Option<String>,
+) -> ActionResult {
+    ActionResult {
+        schema_version: 1,
+        action: "UsageGuardTools",
+        status: if exit_code == 0 { "success" } else { "error" },
+        exit_code,
+        code,
+        message,
+        changed_paths: changed,
+        evidence: Vec::new(),
+        next_action: next,
+        data: Some(data),
+    }
+}
+
+pub(crate) fn run(arguments: &[String]) -> ExitCode {
+    match arguments.first().map(String::as_str) {
+        Some("hook") => hook::run(&arguments[1..]),
+        Some("--help" | "-h") | None => {
+            print!("{USAGE}");
+            ExitCode::SUCCESS
+        }
+        Some("status") => emit_action_result(&run_status(&arguments[1..])),
+        Some("set") => emit_action_result(&run_set(&arguments[1..])),
+        Some(other) => emit_action_result(&result(
+            "hive.invalid-input",
+            format!("unknown usage-guard action: {other}"),
+            2,
+            json!({"usage": USAGE}),
+            Vec::new(),
+            None,
+        )),
+    }
+}
+
+fn invalid(message: String) -> ActionResult {
+    result(
+        "hive.invalid-input",
+        message,
+        2,
+        json!({"usage": USAGE}),
+        Vec::new(),
+        None,
+    )
+}
+
+fn run_status(arguments: &[String]) -> ActionResult {
+    let options = match parse_options(arguments) {
+        Ok(options) => options,
+        Err(message) => return invalid(message),
+    };
+    let root = match user_root(&options) {
+        Ok(root) => root,
+        Err(message) => return invalid(message),
+    };
+    let mut refreshed = Value::Null;
+    if options.refresh {
+        refreshed = codex::refresh_official(&root, now());
+    }
+    let mut report = status_report(&root);
+    report["codex_refresh"] = refreshed;
+    let korean = load_config(&root).is_some_and(|config| korean(&config));
+    let summary = status_summary(&report, korean);
+    let configured = report["configured"] == true;
+    result(
+        if configured {
+            "hive.usage-guard-tools-status"
+        } else {
+            "hive.usage-guard-not-configured"
+        },
+        if configured {
+            summary
+        } else if korean {
+            "전역 Hive 설정이 없어 사용량 보호 대상 도구가 없음".to_owned()
+        } else {
+            "no global Hive setup; no tool is guarded".to_owned()
+        },
+        0,
+        report,
+        Vec::new(),
+        (!configured).then(|| "hive setup --scope user --section usage".to_owned()),
+    )
+}
+
+fn run_set(arguments: &[String]) -> ActionResult {
+    let options = match parse_options(arguments) {
+        Ok(options) => options,
+        Err(message) => return invalid(message),
+    };
+    if let Some(setting) = &options.auto {
+        return run_set_auto(&options, setting);
+    }
+    let Some(tool) = options.tool.as_deref().and_then(parse_tool) else {
+        return invalid("--tool must be claude, codex or antigravity".to_owned());
+    };
+    let (Some(limit), Some(threshold)) = (&options.limit, &options.threshold) else {
+        return invalid("give --limit with --threshold, or --auto".to_owned());
+    };
+    let Some(limit) = Limit::parse(limit) else {
+        return invalid("--limit must be five-hour or weekly".to_owned());
+    };
+    let Some(percent) = threshold.parse::<u8>().ok().filter(|value| *value <= 99) else {
+        return invalid("--threshold must be an integer from 0 to 99".to_owned());
+    };
+    let five_hour = limit == Limit::FiveHour;
+    let root = match user_root(&options) {
+        Ok(root) => root,
+        Err(message) => return invalid(message),
+    };
+    let korean = load_config(&root).is_some_and(|config| korean(&config));
+    match crate::user_setup::set_tool_guard(&root, tool, five_hour, percent) {
+        Ok(update) => {
+            let name = tool_name(tool);
+            let before = if five_hour {
+                update.previous.five_hour_remaining_percent
+            } else {
+                update.previous.weekly_remaining_percent
+            };
+            let message = if korean {
+                format!(
+                    "{name} {} 하한: 남은 {before}% → {percent}%",
+                    limit.label(true)
+                )
+            } else {
+                format!(
+                    "{name} {} floor: {before}% left → {percent}%",
+                    limit.label(false)
+                )
+            };
+            result(
+                if update.changed_paths.is_empty() {
+                    "hive.usage-guard-unchanged"
+                } else {
+                    "hive.usage-guard-updated"
+                },
+                message,
+                0,
+                json!({
+                    "tool": tool.as_str(),
+                    "previous": update.previous,
+                    "current": update.current,
+                }),
+                update.changed_paths,
+                None,
+            )
+        }
+        Err(message) => result(
+            "hive.usage-guard-set-failed",
+            message,
+            3,
+            json!({"tool": tool.as_str()}),
+            Vec::new(),
+            None,
+        ),
+    }
+}
+
+/// `hive usage-guard set --auto` (OV170-165).
+fn run_set_auto(options: &Options, setting: &str) -> ActionResult {
+    if options.limit.is_some() || options.threshold.is_some() {
+        return invalid("give --auto alone, without --limit or --threshold".to_owned());
+    }
+    let tool = match options.tool.as_deref() {
+        None => None,
+        Some(value) => match parse_tool(value) {
+            Some(tool) => Some(tool),
+            None => return invalid("--tool must be claude, codex or antigravity".to_owned()),
+        },
+    };
+    let Some((key, value)) = setting.split_once('=') else {
+        return invalid(
+            "--auto needs <key>=<value>, for example weekly_floor_percent=10".to_owned(),
+        );
+    };
+    let Some(value) = serde_json::from_str::<Value>(value)
+        .ok()
+        .filter(Value::is_number)
+    else {
+        return invalid("--auto value must be a number".to_owned());
+    };
+    let root = match user_root(options) {
+        Ok(root) => root,
+        Err(message) => return invalid(message),
+    };
+    let korean = load_config(&root).is_some_and(|config| korean(&config));
+    match crate::user_setup::set_usage_auto(&root, tool, key, &value) {
+        Ok(update) => {
+            let every = if korean {
+                "모든 도구"
+            } else {
+                "every tool"
+            };
+            let scope = tool.map_or(every, tool_name);
+            result(
+                if update.changed_paths.is_empty() {
+                    "hive.usage-guard-unchanged"
+                } else {
+                    "hive.usage-guard-updated"
+                },
+                if korean {
+                    format!("{scope} 자동 조절 설정 {key} = {value}")
+                } else {
+                    format!("{scope} auto pacing setting {key} = {value}")
+                },
+                0,
+                json!({
+                    "tool": tool.map(SelectedHost::as_str),
+                    "previous": update.previous,
+                    "current": update.current,
+                }),
+                update.changed_paths,
+                None,
+            )
+        }
+        Err(message) => result(
+            "hive.usage-guard-set-failed",
+            message,
+            3,
+            json!({"tool": tool.map(SelectedHost::as_str)}),
+            Vec::new(),
+            None,
+        ),
+    }
+}

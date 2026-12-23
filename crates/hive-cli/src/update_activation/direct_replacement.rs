@@ -17,6 +17,10 @@ use std::{
 const RECORD: &str = "share/aigent-hive/replacement-pending.json";
 const RECEIPT: &str = "share/aigent-hive/install-receipt.json";
 const INSTALL_PENDING: &str = "share/aigent-hive/install-receipt.pending.json";
+/// Records set aside because they could not be finished: another prefix's identity, or a
+/// newer install that had to proceed while an older retired image was still locked. Their
+/// retired images are removed later, best effort, and never block an update.
+const RETIRED: &str = "share/aigent-hive/replacement-retired";
 #[cfg(windows)]
 const LEASE: &str = "share/aigent-hive/replacement-operation.lock";
 const LIMIT: u64 = 32 * 1024;
@@ -33,13 +37,116 @@ struct Record {
     after_package_version: String,
 }
 
-fn prefix_identity(root: &Dir) -> Result<String, String> {
-    let metadata = root
-        .dir_metadata()
+/// The stored prefix identity (upgrade contract U5): the canonical prefix path only. Device
+/// and inode numbers change after an operating system update or a restore.
+fn prefix_identity(prefix: &Path) -> Result<String, String> {
+    let canonical = prefix
+        .canonicalize()
         .map_err(|_| "direct prefix identity unavailable")?;
+    serde_json::to_vec(&(
+        "direct-replacement-root-v2",
+        canonical.as_os_str().as_encoded_bytes(),
+    ))
+    .map(|bytes| sha256_digest(&bytes))
+    .map_err(|_| "cannot encode direct prefix identity".into())
+}
+
+/// Read-only compatibility with records that 0.16 and earlier installers wrote. Never
+/// written: compared once against the current directory, inside this run.
+fn legacy_prefix_identity(root: &Dir) -> Option<String> {
+    let metadata = root.dir_metadata().ok()?;
     serde_json::to_vec(&("direct-replacement-root-v1", metadata.dev(), metadata.ino()))
+        .ok()
         .map(|bytes| sha256_digest(&bytes))
-        .map_err(|_| "cannot encode direct prefix identity".into())
+}
+
+fn prefix_matches(root: &Dir, prefix: &Path, stored: &str) -> bool {
+    prefix_identity(prefix).is_ok_and(|identity| identity == stored)
+        || legacy_prefix_identity(root).is_some_and(|identity| identity == stored)
+}
+
+/// Move an unfinishable record aside. The retired image it names stays until `sweep_retired`
+/// can remove it; nothing here can fail the update.
+fn retire_record(root: &Dir, bytes: &[u8]) {
+    let name = format!("{}.json", &sha256_digest(bytes)["sha256:".len()..][..32]);
+    let target = Path::new(RETIRED).join(name);
+    if crate::user_install::replace_user_setup_file(root, &target, None, Some(bytes)).is_ok()
+        || read(root, &target, LIMIT).ok().flatten().as_deref() == Some(bytes)
+    {
+        let _ = remove(root, Path::new(RECORD), bytes);
+    }
+}
+
+/// Best effort: remove retired images whose bytes still match their set-aside record, then the
+/// record. A locked or changed image is kept for a later run. Errors are ignored by design.
+/// Only records at least `min_age` old are touched; the removed paths are returned relative to
+/// the prefix so the Hades cleanup can name every one.
+fn sweep_retired(root: &Dir, min_age: Duration) -> Vec<PathBuf> {
+    use cap_fs_ext::DirExt;
+    let mut removed = Vec::new();
+    let Ok(directory) = root.open_dir_nofollow(RETIRED) else {
+        return removed;
+    };
+    let Ok(entries) = directory.entries() else {
+        return removed;
+    };
+    for entry in entries.flatten() {
+        if !old_enough(&entry, min_age) {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(name) = name.to_str().filter(|name| {
+            Path::new(name)
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+        }) else {
+            continue;
+        };
+        let relative = Path::new(RETIRED).join(name);
+        let Ok(Some(bytes)) = read(root, &relative, LIMIT) else {
+            continue;
+        };
+        let Ok(record) = decode(&bytes) else {
+            continue;
+        };
+        let backup = Path::new("bin").join(&record.backup_name);
+        match read(root, &backup, MAX_BINARY_BYTES) {
+            Ok(None) => {}
+            Ok(Some(image)) if sha256_digest(&image) == record.before_sha256 => {
+                if remove(root, &backup, &image).is_err() {
+                    continue;
+                }
+                removed.push(backup);
+            }
+            _ => continue,
+        }
+        if remove(root, &relative, &bytes).is_ok() {
+            removed.push(relative);
+        }
+    }
+    removed
+}
+
+/// Whether a retired record was set aside at least `min_age` ago. The age only gates the sweep;
+/// it is never part of a fingerprint.
+fn old_enough(entry: &cap_std::fs::DirEntry, min_age: Duration) -> bool {
+    min_age.is_zero()
+        || entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .is_ok_and(|modified| {
+                modified
+                    .into_std()
+                    .elapsed()
+                    .is_ok_and(|age| age >= min_age)
+            })
+}
+
+/// Hades automatic cleanup: sweep retired images under `prefix` whose records are at least
+/// `min_age` old. Returns the removed paths relative to the prefix.
+pub(crate) fn sweep_retired_at(prefix: &Path, min_age: Duration) -> Vec<PathBuf> {
+    crate::user_install::open_user_root_for_setup(prefix)
+        .map_or_else(|_| Vec::new(), |root| sweep_retired(&root, min_age))
 }
 
 pub(crate) fn run_scope(arguments: &[String]) -> ExitCode {
@@ -48,7 +155,7 @@ pub(crate) fn run_scope(arguments: &[String]) -> ExitCode {
     }
     let outcome = crate::run::PinnedTarget::open_usage(Path::new(&arguments[1]))
         .map_err(|e| e.message().to_owned())
-        .and_then(|root| prefix_identity(root.target_dir()));
+        .and_then(|_| prefix_identity(Path::new(&arguments[1])));
     match outcome {
         Ok(identity) => {
             println!("{}", json!({"prefix_identity":identity}));
@@ -185,7 +292,11 @@ impl Pending {
     fn verify(&self) -> Result<(), String> {
         let current = crate::run::PinnedTarget::open_usage(&self.prefix)
             .map_err(|error| error.message().to_owned())?;
-        if prefix_identity(current.target_dir())? != self.record.prefix_identity {
+        if !prefix_matches(
+            current.target_dir(),
+            &self.prefix,
+            &self.record.prefix_identity,
+        ) {
             return Err("direct replacement prefix changed; preserved".into());
         }
         if read(&self.root, Path::new(RECORD), LIMIT)?.as_deref() != Some(self.bytes.as_slice()) {
@@ -215,9 +326,6 @@ fn peek(root: &Dir, path: &Path, limit: u64) -> Result<Option<Vec<u8>>, String> 
 }
 
 fn authenticate_snapshot(root: &Dir, record: &Record) -> Result<(), String> {
-    if prefix_identity(root)? != record.prefix_identity {
-        return Err("direct replacement belongs to another prefix".into());
-    }
     let active = read(root, Path::new("bin/hive.exe"), MAX_BINARY_BYTES)?
         .ok_or("replacement executable missing")?;
     let receipt =
@@ -271,6 +379,13 @@ fn authenticate_snapshot(root: &Dir, record: &Record) -> Result<(), String> {
     Ok(())
 }
 
+/// The cleanup a handoff deferred (see `defer_after_handoff`) is done now: say so.
+fn report_swept(removed: &[PathBuf]) {
+    if removed.iter().any(|path| path.starts_with("bin")) {
+        eprintln!("Old program image cleanup finished (deferred from the previous update).");
+    }
+}
+
 fn load(executable: &Path, confirmation: Option<&str>) -> Result<Option<Pending>, String> {
     if executable.file_name().and_then(|s| s.to_str()) != Some("hive.exe")
         || executable
@@ -290,6 +405,7 @@ fn load(executable: &Path, confirmation: Option<&str>) -> Result<Option<Pending>
         .ok_or("replacement prefix missing")?
         .to_path_buf();
     let root = crate::user_install::open_user_root_for_setup(&prefix)?;
+    report_swept(&sweep_retired(&root, Duration::ZERO));
     if peek(&root, Path::new(RECORD), LIMIT)?.is_none() {
         return Ok(None);
     }
@@ -298,9 +414,18 @@ fn load(executable: &Path, confirmation: Option<&str>) -> Result<Option<Pending>
     let Some(candidate) = peek(&root, Path::new(RECORD), LIMIT)? else {
         return Ok(None);
     };
-    let record = decode(&candidate)?;
+    let Ok(record) = decode(&candidate) else {
+        // An unreadable record is derived state (U4): set aside, never an update blocker.
+        retire_record(&root, &candidate);
+        return Ok(None);
+    };
     if confirmation.is_some_and(|expected| expected != sha256_digest(&candidate)) {
         return Err("replacement confirmation differs".into());
+    }
+    if !prefix_matches(&root, &prefix, &record.prefix_identity) {
+        // Another prefix's or an unattributable identity (U5): set aside silently.
+        retire_record(&root, &candidate);
+        return Ok(None);
     }
     authenticate_snapshot(&root, &record)?;
     // A retained CAS record can only restore the same typed installer intent.
@@ -428,6 +553,47 @@ fn finish_publication(transaction: Pending) -> Result<Option<Pending>, String> {
     }
     transaction.verify()?;
     Ok(Some(transaction))
+}
+
+/// After an older updater handed the update to this program and the update, the user setup
+/// validation and the first-run migration all passed: when the retired image is still the
+/// running older updater (locked), set its record aside so that older updater finds nothing
+/// left to finish and ends with success. The retired image is removed on the next run, which
+/// reports it. Older updaters (0.16 and earlier) cannot read this program's prefix identity,
+/// so finishing the record themselves fails (`direct replacement belongs to another prefix`).
+///
+/// Returns the retired image path when the cleanup was deferred. A retired image that is not
+/// locked is left to the ordinary finish; any other failure is returned unchanged.
+pub(crate) fn defer_after_handoff(executable: &Path) -> Result<Option<PathBuf>, String> {
+    if !cfg!(windows) {
+        return Ok(None);
+    }
+    let Some(pending) = load(executable, None)? else {
+        return Ok(None);
+    };
+    let backup = pending.backup();
+    let Some(bytes) = read(&pending.root, &backup, MAX_BINARY_BYTES)? else {
+        return Ok(None);
+    };
+    if sha256_digest(&bytes) != pending.record.before_sha256 {
+        return Err("replacement backup changed; preserved".into());
+    }
+    let mut options = OpenOptions::new();
+    options.write(true).follow(FollowSymlinks::No);
+    match pending.root.open_with(&backup, &options) {
+        Ok(file) => {
+            drop(file);
+            return Ok(None);
+        }
+        Err(error) if image_in_use(&error) => {}
+        Err(error) => return Err(format!("cannot access exact retired image: {error}")),
+    }
+    pending.verify()?;
+    retire_record(&pending.root, &pending.bytes);
+    if read(&pending.root, Path::new(RECORD), LIMIT)?.is_some() {
+        return Err("replacement record could not be set aside; preserved".into());
+    }
+    Ok(Some(pending.prefix.join(backup)))
 }
 
 pub(super) fn finish(
@@ -577,10 +743,7 @@ mod tests {
         fs::create_dir_all(temp.path().join("share/aigent-hive")).unwrap();
         let record = Record {
             schema_version: 1,
-            prefix_identity: prefix_identity(
-                &crate::user_install::open_user_root_for_setup(temp.path()).unwrap(),
-            )
-            .unwrap(),
+            prefix_identity: prefix_identity(temp.path()).unwrap(),
             backup_name: format!(".hive-replace-backup-{}", "a".repeat(32)),
             before_sha256: sha256_digest(b"old image"),
             after_sha256: sha256_digest(b"new image"),
@@ -628,8 +791,101 @@ mod tests {
         assert!(load(&executable, None).unwrap().is_none());
     }
 
+    /// OV170-085 B6 check: a retired image another process still holds stays pending without an
+    /// error, and the next run finishes it once the holder lets go.
+    #[cfg(windows)]
     #[test]
-    fn changed_backup_scope_active_image_or_confirmation_is_preserved() {
+    fn a_held_retired_image_stays_pending_and_finishes_after_release() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (temp, executable, record) = fixture();
+        let backup = temp.path().join("bin").join(&record.backup_name);
+        let holder = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&backup)
+            .unwrap();
+        let pending = finish_loaded(load(&executable, None).unwrap(), false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(pending["state"], "after-process-exit");
+        assert!(backup.exists());
+        drop(holder);
+        let finished = finish_loaded(load(&executable, None).unwrap(), false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(finished["state"], "complete");
+        assert!(!backup.exists());
+        assert!(!temp.path().join(RECORD).exists());
+    }
+
+    /// A handoff from an older updater whose own image is the retired one (still running):
+    /// the cleanup is deferred, so that updater finds no record it cannot read and succeeds; the
+    /// next run removes the image. A retired image nobody holds is left to the ordinary finish.
+    #[cfg(windows)]
+    #[test]
+    fn a_handoff_defers_a_locked_retired_image_to_the_next_run() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (temp, executable, record) = fixture();
+        assert_eq!(defer_after_handoff(&executable).unwrap(), None);
+        assert!(
+            temp.path().join(RECORD).is_file(),
+            "an unlocked image finishes normally"
+        );
+        let backup = temp.path().join("bin").join(&record.backup_name);
+        let holder = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&backup)
+            .unwrap();
+        let deferred = defer_after_handoff(&executable).unwrap().unwrap();
+        assert!(deferred.ends_with(Path::new("bin").join(&record.backup_name)));
+        assert!(
+            !temp.path().join(RECORD).exists(),
+            "the older updater sees nothing to finish"
+        );
+        assert!(backup.exists(), "the running image stays");
+        assert!(load(&executable, None).unwrap().is_none());
+        assert!(backup.exists(), "still held: kept for a later run");
+        drop(holder);
+        // The next run (any finish) removes the image the record named.
+        assert!(load(&executable, None).unwrap().is_none());
+        assert!(!backup.exists());
+        assert_eq!(fs::read(&executable).unwrap(), b"new image");
+    }
+
+    /// Upgrade contract U1 (OV170-090): a pending replacement whose retired image another
+    /// process still holds, or a record that cannot be read, never stops `hive update` before
+    /// the handoff. The record stays for a later retry.
+    #[cfg(windows)]
+    #[test]
+    fn update_continues_with_a_pending_direct_replacement_record() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (temp, executable, record) = fixture();
+        let user = crate::test_tempdir();
+        let backup = temp.path().join("bin").join(&record.backup_name);
+        let holder = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&backup)
+            .unwrap();
+        crate::update_activation::resume_direct_replacement(&executable);
+        assert!(temp.path().join(RECORD).exists());
+        assert!(backup.exists());
+        drop(holder);
+        fs::write(temp.path().join(RECORD), b"{broken").unwrap();
+        crate::update_activation::resume_direct_replacement(&executable);
+        // The unreadable record is set aside, not deleted.
+        assert!(!temp.path().join(RECORD).exists());
+        let retired = fs::read_dir(temp.path().join(RETIRED))
+            .unwrap()
+            .next()
+            .unwrap();
+        assert_eq!(fs::read(retired.unwrap().path()).unwrap(), b"{broken");
+        assert!(!user.path().join(".hive").exists());
+    }
+
+    #[test]
+    fn changed_backup_active_image_or_confirmation_is_preserved_and_foreign_records_retire() {
         for change in ["backup", "active", "scope", "confirmation", "root"] {
             let (temp, executable, mut record) = fixture();
             if change == "backup" {
@@ -660,13 +916,69 @@ mod tests {
             }
             let record_bytes = fs::read(temp.path().join(RECORD)).unwrap();
             let confirmation = (change == "confirmation").then_some("sha256:wrong");
-            assert!(load(&executable, confirmation).is_err(), "{change}");
-            assert_eq!(fs::read(temp.path().join(RECORD)).unwrap(), record_bytes);
+            if matches!(change, "scope" | "root") {
+                // Upgrade contract U4/U5: an unreadable or unattributable record is set aside
+                // silently and never blocks; its files stay.
+                assert!(
+                    load(&executable, confirmation).unwrap().is_none(),
+                    "{change}"
+                );
+                assert!(!temp.path().join(RECORD).exists());
+                let retired: Vec<_> = fs::read_dir(temp.path().join(RETIRED))
+                    .unwrap()
+                    .map(|entry| fs::read(entry.unwrap().path()).unwrap())
+                    .collect();
+                assert_eq!(retired, vec![record_bytes.clone()]);
+                assert!(temp
+                    .path()
+                    .join("bin")
+                    .join(".hive-replace-backup-".to_owned() + &"a".repeat(32))
+                    .exists());
+            } else {
+                assert!(load(&executable, confirmation).is_err(), "{change}");
+                assert_eq!(fs::read(temp.path().join(RECORD)).unwrap(), record_bytes);
+            }
             assert_eq!(
                 fs::read(temp.path().join("bin/neighbor.txt")).unwrap(),
                 b"preserve user content"
             );
         }
+    }
+
+    /// A record written by a 0.16 installer carries the old device and inode identity. It is
+    /// still accepted, so the pending cleanup finishes instead of being set aside.
+    #[test]
+    fn a_legacy_device_bound_prefix_identity_is_still_accepted() {
+        let (temp, executable, mut record) = fixture();
+        record.prefix_identity = legacy_prefix_identity(
+            &crate::user_install::open_user_root_for_setup(temp.path()).unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join(RECORD),
+            serde_json::to_vec(&record).unwrap(),
+        )
+        .unwrap();
+        assert!(load(&executable, None).unwrap().is_some());
+    }
+
+    /// Retired records are swept once their image is gone or unlocked; a changed image stays.
+    #[test]
+    fn retired_records_are_swept_best_effort() {
+        let (temp, executable, record) = fixture();
+        let bytes = fs::read(temp.path().join(RECORD)).unwrap();
+        fs::remove_file(temp.path().join(RECORD)).unwrap();
+        fs::create_dir_all(temp.path().join(RETIRED)).unwrap();
+        fs::write(temp.path().join(RETIRED).join("a.json"), &bytes).unwrap();
+        let backup = temp.path().join("bin").join(&record.backup_name);
+        fs::write(&backup, b"changed image").unwrap();
+        assert!(load(&executable, None).unwrap().is_none());
+        assert!(backup.exists());
+        assert!(temp.path().join(RETIRED).join("a.json").exists());
+        fs::write(&backup, b"old image").unwrap();
+        assert!(load(&executable, None).unwrap().is_none());
+        assert!(!backup.exists());
+        assert!(!temp.path().join(RETIRED).join("a.json").exists());
     }
 
     #[test]

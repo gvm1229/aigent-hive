@@ -5,7 +5,7 @@ description: "(aither) Checks usage and manages the usage protection threshold. 
 
 # Aither
 
-<!-- Generated from harness/gods.toml by scripts/generate-gods.py. -->
+<!-- Generated from harness/subfunctions.toml by scripts/generate-subfunctions.py. -->
 
 Use this entry only when the user names aither, 아이테르, Aether, 에테르. Generic task requests use the existing task-specific Skills.
 

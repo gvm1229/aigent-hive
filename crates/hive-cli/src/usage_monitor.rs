@@ -1,28 +1,28 @@
-//! Independent Windows Codex interruption. Never starts model work or persists transcripts.
+//! The usage monitor: measures Codex on Windows and watches the values other tools hand over.
+//! It informs and records; it never stops a session, starts model work or keeps transcripts.
 mod activation;
-mod desktop;
 mod platform;
 mod preferences;
-#[cfg(debug_assertions)]
-mod qualification;
 pub(crate) mod review;
 mod sensor;
+mod session_lines;
 mod state;
 mod status;
-mod threshold;
+mod stored;
 mod transition;
 pub(crate) use transition::StoppedReader;
 mod upgrade;
 
 #[cfg(debug_assertions)]
-pub(crate) use qualification::run_qualification;
-#[cfg(debug_assertions)]
 pub(crate) use sensor::run_supervisor;
 pub(crate) use sensor::run_worker;
 pub(crate) use status::setup_status;
 pub(crate) use upgrade::prune_unused;
-pub(crate) use upgrade::resume_after_setup;
 pub(crate) use upgrade::upgrade_existing;
+pub(crate) use upgrade::{
+    last_restore as last_setup_restore, restore_after_failed_setup, resume_after_setup,
+};
+pub(crate) use upgrade::{refresh_stale, version_report};
 
 use crate::run::{AdapterError, PinnedTarget};
 use crate::{emit_action_result, ActionResult};
@@ -30,7 +30,6 @@ use base64::Engine;
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::OpenOptions;
 use hive_core::sha256_digest;
-use hive_core::usage_guard::UsageSnapshot;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use state::{MonitorState, BLIND_SECONDS, POLL_SECONDS};
@@ -46,10 +45,11 @@ const CONFIG: &str = ".hive/runtime/usage-monitor/config.json";
 const STATE: &str = ".hive/runtime/usage-monitor/state.json";
 const STARTUP: &str = ".hive/runtime/usage-monitor/startup.json";
 
-const HELP: &str = "hive usage monitor preview|enable|disable|status --user-root <dir> [--confirm <preview-digest> --confirm-session-interruption] [--output json]\n";
+const HELP: &str = "hive usage monitor preview|enable|disable|status --user-root <dir> [--confirm <preview-digest>] [--output json]\n";
 
+// Tolerant reader (upgrade contract U3): a newer Hive may add fields that this
+// long-running monitor must ignore instead of failing.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
 struct Configuration {
     schema_version: u8,
     enabled: bool,
@@ -62,8 +62,9 @@ struct Configuration {
     launcher: Option<TaskLauncher>,
 }
 
+// Tolerant reader (upgrade contract U3): a newer Hive may add fields that this
+// long-running monitor must ignore instead of failing.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
 struct TaskLauncher {
     executable: PathBuf,
     arguments: String,
@@ -184,49 +185,14 @@ fn with_state<T>(
     let _lock = lock(root, "state.lock")?;
     let mut state: MonitorState = load(root, STATE)?.unwrap_or_else(MonitorState::new);
     state.migrate()?;
-    let generation = state.generation;
     let result = apply(&mut state)?;
-    if state.generation != generation {
-        if let Some(incident) = state.incident.as_mut() {
-            incident.detected_at_ms = Some(
-                u64::try_from(
-                    SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_millis(),
-                )
-                .unwrap_or(u64::MAX),
-            );
-        }
-    }
     write(root, STATE, &state)?;
     Ok(result)
 }
 
-/// Deduplicate an observed refill; this never grants permission or blocks a new request.
-pub(crate) fn reset_already_dispatched(
-    root: &PinnedTarget,
-    current: &[UsageSnapshot],
-    previous: &[UsageSnapshot],
-) -> bool {
-    load::<MonitorState>(root, STATE)
-        .ok()
-        .flatten()
-        .is_some_and(|state| {
-            matches!(state.schema_version, 2 | 3)
-                && state.reset_already_dispatched(current, previous)
-        })
-}
-
-pub(crate) fn monitor_enabled(root: &PinnedTarget) -> bool {
-    load::<Configuration>(root, CONFIG)
-        .ok()
-        .flatten()
-        .is_some_and(|configuration| configuration.enabled)
-}
-
+// Tolerant reader (upgrade contract U3): a newer Hive may add fields that this
+// long-running monitor must ignore instead of failing.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct SavedMonitorChoice {
     pub enabled: bool,
     pub configured: bool,
@@ -251,6 +217,60 @@ pub(crate) fn inspect_saved_choice(user_root: &Path) -> Result<SavedMonitorChoic
     })
 }
 
+/// The choice a setup or update must keep. A monitor that an earlier setup turned off and could
+/// not bring back is still one the user has on (OV170-249), so the next update starts it again.
+pub(crate) fn inspect_setup_choice(user_root: &Path) -> Result<SavedMonitorChoice, AdapterError> {
+    let mut choice = inspect_saved_choice(user_root)?;
+    if choice.configured && !choice.enabled {
+        choice.enabled =
+            transition::left_off_by_failed_setup(&PinnedTarget::open_usage(user_root)?)?;
+    }
+    Ok(choice)
+}
+
+/// Upgrade contract U4 for the routes that write setup progress: damaged derived monitor
+/// records never block them. A choice that cannot be read is read again under the monitor
+/// control lock (a live writer keeps the original error). If it is still unreadable, the
+/// monitor's choice and history files get a verified backup and move to `.hive/quarantine/`,
+/// and the choice reads as not configured. Returns the files set aside.
+pub(crate) fn inspect_saved_choice_or_reset(
+    user_root: &Path,
+) -> Result<
+    (
+        SavedMonitorChoice,
+        Vec<crate::user_install::backup::Quarantined>,
+    ),
+    AdapterError,
+> {
+    let failure = match inspect_setup_choice(user_root) {
+        Ok(choice) => return Ok((choice, Vec::new())),
+        Err(failure) => failure,
+    };
+    let root = PinnedTarget::open_usage(user_root)?;
+    let Ok(_control) = lock(&root, "control.lock") else {
+        return Err(failure);
+    };
+    if let Ok(choice) = inspect_setup_choice(user_root) {
+        return Ok((choice, Vec::new()));
+    }
+    let Ok(dir) = crate::user_install::open_user_root_for_setup(user_root) else {
+        return Err(failure);
+    };
+    let mut moved = Vec::new();
+    for path in [CONFIG, STATE, STARTUP] {
+        moved.extend(
+            crate::user_install::backup::quarantine(
+                &dir,
+                Path::new(path),
+                "usage_monitor",
+                failure.message(),
+            )
+            .map_err(|message| error(&message))?,
+        );
+    }
+    Ok((inspect_saved_choice(user_root)?, moved))
+}
+
 /// Whether `disable.json` records this setup operation's stop from `expected_digest` to the
 /// current configuration, the same match `quiesce_for_setup` accepts. Only the latest stop is
 /// journaled, so a later operation's stop overwrites the record and both checks then miss it.
@@ -268,7 +288,11 @@ pub(crate) fn setup_stop_recorded(
     Ok(journal.is_some_and(|journal| {
         journal["operation_id"] == operation_id
             && journal["before_digest"] == expected_digest
-            && journal["after_digest"] == current.as_str()
+            && (journal["after_digest"] == current.as_str()
+                || matches!(
+                    transition::setup_pause(&root),
+                    Ok(Some(transition::Pause::Moved))
+                ))
     }))
 }
 
@@ -306,36 +330,6 @@ pub(crate) fn quiesce_for_uninstall(
     )?;
     activation::retire_disabled(&root)?;
     Ok(stopped)
-}
-
-pub(crate) fn threshold_already_handled(
-    root: &PinnedTarget,
-    policy: &crate::usage_control::MonitorPolicy,
-    snapshots: &[UsageSnapshot],
-    automatic: bool,
-) -> bool {
-    !automatic
-        && cfg!(windows)
-        && monitor_enabled(root)
-        && load::<MonitorState>(root, STATE)
-            .ok()
-            .flatten()
-            .is_some_and(|state| {
-                state.schema_version == 3 && threshold::handled(&state, policy, snapshots)
-            })
-}
-
-pub(crate) fn session_process_identity(pid: u32) -> Option<String> {
-    use crate::usage::CommandRunner;
-    let executable = crate::usage::SystemCommandRunner.qualify("codex").ok()?;
-    platform::call(
-        &json!({"operation":"session-identity","pid":pid,"executable":executable.path()}),
-        Duration::from_secs(5),
-    )
-    .ok()?
-    .get("digest")?
-    .as_str()
-    .map(str::to_owned)
 }
 
 pub(crate) fn run(args: &[String]) -> ExitCode {
@@ -405,19 +399,10 @@ fn parse_and_run(args: &[String]) -> Result<Value, AdapterError> {
     }
     let mut root = None;
     let mut confirm = None;
-    let mut terminate = false;
     let mut output = false;
     let mut index = 1;
     while index < args.len() {
         let option = args[index].as_str();
-        if option == "--confirm-session-interruption" {
-            if terminate {
-                return Err(error("duplicate confirmation"));
-            }
-            terminate = true;
-            index += 1;
-            continue;
-        }
         let value = args
             .get(index + 1)
             .ok_or_else(|| AdapterError::Input("missing monitor option value".into()))?;
@@ -433,12 +418,14 @@ fn parse_and_run(args: &[String]) -> Result<Value, AdapterError> {
         }
         index += 2;
     }
-    if (action == "enable") != (confirm.is_some() && terminate)
-        || (action != "enable" && (confirm.is_some() || terminate))
-    {
+    if (action == "enable") != confirm.is_some() {
         return Err(error("monitor confirmation does not match action"));
     }
-    let root_path = root.ok_or_else(|| AdapterError::Input("--user-root is required".into()))?;
+    let root_path = match root {
+        Some(path) => path,
+        None => crate::user_install::resolve_user_root_path().map_err(AdapterError::Input)?,
+    };
+    crate::user_install::reject_dot_hive_user_root(&root_path).map_err(AdapterError::Input)?;
     let root = PinnedTarget::open_usage(&root_path)?;
     root.read_required(Path::new(".hive/config/user-setup.yml"), 65536)?;
     match action {
@@ -493,17 +480,17 @@ fn monitor_status(root: &PinnedTarget) -> Result<Value, AdapterError> {
     Ok(
         json!({"configuration":configuration,"state":state,"startup":load::<Value>(root, STARTUP).ok().flatten(),"observation_gap_seconds":gap.as_secs(),"controller_alive":alive,"controller_heartbeat_fresh":heartbeat_fresh,"sensor_health":sensor_health,
         "configured_monitor_version":configuration.as_ref().map(|config| &config.version),"running_monitor_version":alive.then_some(&state.runtime_version),
-        "last_query_source":state.last_query_source,"last_primary_error":state.primary_query_error,"last_query_error":state.last_query_error,"consecutive_query_failures":state.consecutive_query_failures,"last_stop_confirmed":state.incident.as_ref().map(|incident| incident.stop_confirmed),
-        "automatic_control_available":cfg!(windows),"compatibility_policy":"protocol","monitoring_verified": require_app_safe_control().is_ok() && selection.as_ref().is_ok_and(|value| *value == Some(true)) && alive && heartbeat_fresh
-            && observed && state.last_query_error.is_none() && state.control_compatibility.as_deref() == Some("compatible") && state.control_connected && !state.control_stopping && state.unknown_sessions == 0 && state.threshold_policy_errors == 0,
-        "desktop_compatibility":{"actual_version":state.desktop_version,"state":if !alive || !heartbeat_fresh {"unavailable"} else {state.control_compatibility.as_deref().unwrap_or("pending")},"stage":state.control_stage,"error":state.control_error},
+        "program_version":env!("HIVE_PACKAGE_VERSION"),"monitor_version_matches":upgrade::version_matches(configuration.as_ref()),
+        "last_query_source":state.last_query_source,"last_primary_error":state.primary_query_error,"last_query_error":state.last_query_error,"consecutive_query_failures":state.consecutive_query_failures,
+        "supported_on_this_os":cfg!(windows),"monitoring_verified": require_supported_os().is_ok() && selection.as_ref().is_ok_and(|value| *value == Some(true)) && alive && heartbeat_fresh
+            && observed && state.last_query_error.is_none(),
         "upgrade":load::<Value>(root, upgrade::JOURNAL)?,
         "saved_selection_verified":selection.is_ok(),
         "verified_saved_selection":selection.as_ref().ok().copied().flatten(),
         "selection_error":selection.as_ref().err().map(AdapterError::message),
         "disable":load::<Value>(root, transition::JOURNAL)?,
-        "scope":"local-windows-codex","resume_lock":false,"server_billing_interruption_verified":false,
-        "usage_windows":codex_usage_windows(root)}),
+        "usage_windows":codex_usage_windows(root),
+        "providers":stored::report(root.requested_path())}),
     )
 }
 
@@ -555,7 +542,23 @@ fn configuration(root: &Path) -> Result<Configuration, AdapterError> {
     })
 }
 
+/// The scheduled task starts the monitor through a headless console host (OV170-053).
+///
+/// `conhost.exe --headless` gives the console program a console that has no window, so
+/// nothing appears at logon or at a restart. Before 0.17.0 the action ran
+/// `powershell.exe -WindowStyle Hidden`, which still flashed a console window.
 fn task_launcher(executable: &Path, root_text: &str) -> Option<TaskLauncher> {
+    std::env::var_os("SystemRoot").map(|path| TaskLauncher {
+        executable: Path::new(&path).join("System32").join("conhost.exe"),
+        arguments: format!(
+            "--headless \"{}\" usage monitor run --user-root \"{root_text}\" --output json",
+            executable.to_string_lossy()
+        ),
+    })
+}
+
+/// The pre-0.17.0 `PowerShell` action, recognized only so an update can remove it exactly.
+fn legacy_task_launcher(executable: &Path, root_text: &str) -> Option<TaskLauncher> {
     let launch = format!(
         "& '{}' usage monitor run --user-root '{}' --output json\nexit $LASTEXITCODE",
         executable.to_string_lossy().replace('\'', "''"),
@@ -573,6 +576,12 @@ fn task_launcher(executable: &Path, root_text: &str) -> Option<TaskLauncher> {
             "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {encoded}"
         ),
     })
+}
+
+/// Whether a saved action is one Hive wrote: the current windowless one or the legacy one.
+fn owned_launcher(launcher: &TaskLauncher, executable: &Path, root_text: &str) -> bool {
+    task_launcher(executable, root_text).as_ref() == Some(launcher)
+        || legacy_task_launcher(executable, root_text).as_ref() == Some(launcher)
 }
 
 fn monitor_task_name(root: &Path) -> String {
@@ -638,6 +647,17 @@ pub(crate) fn setup_activation_preview(root: &Path) -> Result<Value, AdapterErro
     preview(root)
 }
 
+/// Setup reads the adapter's own timeout source, never a copy of its text.
+pub(crate) fn is_inspect_task_timeout(failure: &AdapterError) -> bool {
+    platform::is_timeout(failure, "inspect-task")
+}
+
+/// The real error `platform::call` returns when this adapter operation runs out of time.
+#[cfg(test)]
+pub(crate) fn adapter_timeout(operation: &str) -> AdapterError {
+    platform::timed_out(&json!({"operation":operation}))
+}
+
 pub(crate) fn activate_after_setup(root: &Path, approval: &str) -> Result<Value, AdapterError> {
     enable(&PinnedTarget::open_usage(root)?, approval)
 }
@@ -655,9 +675,9 @@ fn preview_bound(
     };
     let mut data = json!({"configuration":config,"adapter_digest":sha256_digest(platform::SCRIPT.as_bytes()),
         "poll_seconds":POLL_SECONDS,"sample_timeout_seconds":5,"retry_seconds":2,"unresponsive_seconds":BLIND_SECONDS,
-        "scope":"all-local-chats-in-current-user-OpenAI.Codex-package","emergency_termination":false,"session_interrupt":available,"app_preserved":available,"compatibility_policy":"protocol","automatic_control_available":available,
+        
         "changed_paths":changed,"scheduled_task_operation":if available {"register-current-user-login"} else {"none-unsupported-os"},
-        "remove":"hive usage monitor disable --user-root <user-root> --output json",
+        "remove":"hive usage monitor disable --user-root <home> --output json",
         "supports_current_os":available,"remote_execution_supported":false,"activation_binding":binding});
     pinned.verify_current()?;
     let digest = sha256_digest(&serialize(&data)?);
@@ -673,12 +693,12 @@ fn task_request(config: &Configuration, operation: &str) -> Value {
         });
     json!({"operation":operation,"task_name":config.task_name,"executable":executable,"arguments":arguments})
 }
-fn require_app_safe_control() -> Result<(), AdapterError> {
+fn require_supported_os() -> Result<(), AdapterError> {
     if cfg!(windows) {
         Ok(())
     } else {
         Err(AdapterError::Unsupported(
-            "session interruption supports Windows Codex only".into(),
+            "the usage monitor supports Windows only".into(),
         ))
     }
 }
@@ -690,22 +710,19 @@ fn require_desktop_inspection(inspection: &Value) -> Result<(), AdapterError> {
     }
 }
 fn prepare_activation(state: &mut MonitorState) {
-    state.suppress_pending();
     // Only an explicit enable starts a new observation period. A controller crash
     // or upgrade must retain its prior gap and must not gain sixty extra seconds.
     state.observation_count = 0;
     state.observation_watch_started_at = None;
     state.watch_started_uptime_ms = None;
     state.last_success_uptime_ms = None;
-    state.sensor_outage_stopped_at = None;
     state.observation_outage_noticed_at = None;
-    state.control_connected = false;
     state.heartbeat = 0;
     state.heartbeat_uptime_ms = None;
 }
 
 fn usage_policy_disabled(root: &PinnedTarget) -> Result<bool, AdapterError> {
-    Ok(!preferences::load(root)?.checks.enabled)
+    Ok(!preferences::enabled(root)?)
 }
 
 fn enable(root: &PinnedTarget, confirm: &str) -> Result<Value, AdapterError> {
@@ -747,22 +764,204 @@ fn controller(root: &PinnedTarget) -> Result<Value, AdapterError> {
     let mut report = json!({"started_at":now(),"pid":std::process::id(),
         "version":env!("HIVE_PACKAGE_VERSION"),"error":null});
     write(root, STARTUP, &report)?;
-    let result = controller_scoped(root, None);
+    let result = controller_run(root);
     if let Err(failure) = &result {
         report["error"] = json!(failure.message());
+        report["exited_at"] = json!(now());
+        // `hive usage monitor status` and the next session start show it (`stopped_monitor_line`).
+        // Monitor errors are never sent to Discord (maintainer, 2026-12-23, OV170-251).
         let _ = write(root, STARTUP, &report);
     }
     result
 }
 
-fn controller_scoped(
+/// Startup checks run right after logon, when PowerShell can take far longer than usual.
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(20);
+/// Pause before each retry of a failed startup check, in seconds; the last one repeats.
+const STARTUP_RETRY_PAUSES: [u64; 5] = [2, 5, 15, 30, 60];
+
+fn startup_pause(failures: u32) -> Duration {
+    let index = usize::try_from(failures.saturating_sub(1))
+        .unwrap_or(usize::MAX)
+        .min(STARTUP_RETRY_PAUSES.len() - 1);
+    Duration::from_secs(STARTUP_RETRY_PAUSES[index])
+}
+
+/// Run one startup check until it succeeds. A failed Windows adapter call (a `Safety` error,
+/// such as "Windows monitor adapter timed out during inspect") is retried after a growing
+/// pause instead of ending the monitor: before #484 one slow check right after logon left the
+/// PC without a monitor until the next logon. `failed` sees each failure with its count and
+/// returns false to stop retrying (for example when the monitor was disabled meanwhile).
+/// Returns the value and the number of failures before it, or `None` when told to stop.
+fn retry_startup(
+    mut attempt: impl FnMut() -> Result<Value, AdapterError>,
+    mut failed: impl FnMut(u32, &AdapterError) -> Result<bool, AdapterError>,
+    mut pause: impl FnMut(Duration),
+) -> Result<Option<(Value, u32)>, AdapterError> {
+    let mut failures = 0_u32;
+    loop {
+        match attempt() {
+            Ok(value) => return Ok(Some((value, failures))),
+            Err(failure @ AdapterError::Safety(_)) => {
+                failures = failures.saturating_add(1);
+                if !failed(failures, &failure)? {
+                    return Ok(None);
+                }
+                pause(startup_pause(failures));
+            }
+            Err(failure) => return Err(failure),
+        }
+    }
+}
+
+/// The startup check callback for the real monitor: keep the last error visible in
+/// `startup.json` and stop when the monitor was disabled.
+fn startup_failure(
     root: &PinnedTarget,
-    qualification: Option<String>,
-) -> Result<Value, AdapterError> {
+    failures: u32,
+    failure: &AdapterError,
+) -> Result<bool, AdapterError> {
+    if usage_policy_disabled(root)?
+        || !load::<Configuration>(root, CONFIG)?.is_some_and(|config| config.enabled)
+    {
+        return Ok(false);
+    }
+    if let Some(mut report) = load::<Value>(root, STARTUP)? {
+        report["error"] = json!(failure.message());
+        report["startup_failures"] = json!(failures);
+        let _ = write(root, STARTUP, &report);
+    }
+    Ok(true)
+}
+
+/// Clear the startup error once the checks pass, keeping how many failures came first.
+fn startup_recovered(root: &PinnedTarget, failures: u32) {
+    if failures == 0 {
+        return;
+    }
+    if let Ok(Some(mut report)) = load::<Value>(root, STARTUP) {
+        report["error"] = Value::Null;
+        report["startup_failures"] = json!(failures);
+        let _ = write(root, STARTUP, &report);
+    }
+}
+
+/// One session-start line when the monitor is enabled but not running (#484, OV170-230).
+///
+/// Read-only and fast: no PowerShell call. The heartbeat is written every second while the
+/// controller loop runs, so a heartbeat older than two minutes means no monitor is measuring.
+/// A monitor started in the last two minutes without an error is still starting and is not
+/// reported.
+pub(crate) fn stopped_monitor_line(user_root: &Path, korean: bool) -> Option<String> {
+    let root = PinnedTarget::open_usage(user_root).ok()?;
+    let config = load::<Configuration>(&root, CONFIG).ok().flatten()?;
+    if !config.enabled || usage_policy_disabled(&root).unwrap_or(true) {
+        return None;
+    }
+    let state = load::<MonitorState>(&root, STATE).ok().flatten();
+    let startup = load::<Value>(&root, STARTUP).ok().flatten();
+    monitor_down_line(
+        &config.task_name,
+        state.as_ref(),
+        startup.as_ref(),
+        now(),
+        korean,
+    )
+    .or_else(|| unmeasured_line(state.as_ref()?, korean))
+}
+
+/// A running monitor that gets no Codex value while the app is open.
+fn unmeasured_line(state: &MonitorState, korean: bool) -> Option<String> {
+    let since = state
+        .observation_outage_noticed_at
+        .filter(|_| state.app_alive)?;
+    Some(session_lines::unmeasured_session_line(
+        since,
+        state.last_query_error.as_deref(),
+        korean,
+    ))
+}
+
+const DOWN_AFTER_SECONDS: u64 = 120;
+
+fn monitor_down_line(
+    task: &str,
+    state: Option<&MonitorState>,
+    startup: Option<&Value>,
+    at: u64,
+    korean: bool,
+) -> Option<String> {
+    let heartbeat = state.map_or(0, |state| state.heartbeat);
+    if heartbeat > 0 && at.saturating_sub(heartbeat) < DOWN_AFTER_SECONDS {
+        return None;
+    }
+    let error = startup.and_then(|startup| startup["error"].as_str());
+    let started = startup.and_then(|startup| startup["started_at"].as_u64());
+    if error.is_none()
+        && started.is_some_and(|started| {
+            started > heartbeat && at.saturating_sub(started) < DOWN_AFTER_SECONDS
+        })
+    {
+        return None;
+    }
+    let since = (heartbeat > 0).then_some(heartbeat);
+    Some(session_lines::monitor_down_session_line(
+        since, error, task, korean,
+    ))
+}
+
+/// The two startup checks (desktop inspection, then this process's identity), each retried
+/// by `retry_startup`. `None` when the monitor was disabled while they were retried.
+fn startup_checks(
+    root: &PinnedTarget,
+    config: &Configuration,
+) -> Result<Option<(Value, Value)>, AdapterError> {
+    let Some((initial, inspect_failures)) = retry_startup(
+        || {
+            let inspection = platform::call(
+                &json!({"operation":"inspect","caller_pid":std::process::id()}),
+                STARTUP_TIMEOUT,
+            )?;
+            require_desktop_inspection(&inspection)?;
+            Ok(inspection)
+        },
+        |failures, failure| startup_failure(root, failures, failure),
+        thread::sleep,
+    )?
+    else {
+        return Ok(None);
+    };
+    if let Some(tick) = initial["uptime_ms"].as_u64() {
+        sensor::seed_uptime(tick);
+    }
+    if initial["caller_within_app"] == true {
+        return Err(error(
+            "monitor must run independently through its scheduled task",
+        ));
+    }
+    let pid = std::process::id();
+    let Some((identity, identity_failures)) = retry_startup(
+        || {
+            platform::call(
+                &json!({"operation":"session-identity","pid":pid,"executable":config.executable}),
+                STARTUP_TIMEOUT,
+            )
+        },
+        |failures, failure| startup_failure(root, failures, failure),
+        thread::sleep,
+    )?
+    else {
+        return Ok(None);
+    };
+    startup_recovered(root, inspect_failures.saturating_add(identity_failures));
+    Ok(Some((initial, identity)))
+}
+
+fn controller_run(root: &PinnedTarget) -> Result<Value, AdapterError> {
     if usage_policy_disabled(root)? {
         return Ok(json!({"stopped":true,"reason":"usage-policy-disabled"}));
     }
-    require_app_safe_control()?;
+    require_supported_os()?;
     let _lease = lock(root, "controller.lock")?;
     let config: Configuration =
         load(root, CONFIG)?.ok_or_else(|| error("monitor has not been enabled"))?;
@@ -773,24 +972,10 @@ fn controller_scoped(
     {
         return Err(error("monitor executable or configuration changed"));
     }
-    let initial = platform::call(
-        &json!({"operation":"inspect","caller_pid":std::process::id()}),
-        Duration::from_secs(5),
-    )?;
-    require_desktop_inspection(&initial)?;
-    if let Some(tick) = initial["uptime_ms"].as_u64() {
-        sensor::seed_uptime(tick);
-    }
-    if initial["caller_within_app"] == true {
-        return Err(error(
-            "monitor must run independently through its scheduled task",
-        ));
-    }
+    let Some((initial, identity)) = startup_checks(root, &config)? else {
+        return Ok(json!({"stopped":true,"reason":"disabled-during-startup"}));
+    };
     let pid = std::process::id();
-    let identity = platform::call(
-        &json!({"operation":"session-identity","pid":pid,"executable":config.executable}),
-        Duration::from_secs(5),
-    )?;
     with_state(root, |state| {
         state.controller_pid = Some(pid);
         state.controller_identity = identity["digest"].as_str().map(str::to_owned);
@@ -798,8 +983,10 @@ fn controller_scoped(
         Ok(())
     })?;
     let active = initial["app_count"].as_u64().is_none_or(|count| count > 0);
-    let desktop = desktop::Desktop::start_scoped(qualification);
-    let mut fault_notice = None;
+    // Claude Code and Antigravity: the last values they handed over (OV170-251).
+    let _stored = stored::watch(root.requested_path());
+    // The first reading of this process only re-baselines (OV170-053 follow-up).
+    let mut rebaseline = true;
     loop {
         if usage_policy_disabled(root)? {
             return Ok(json!({"stopped":true,"reason":"usage-policy-disabled"}));
@@ -807,267 +994,58 @@ fn controller_scoped(
         if load::<Configuration>(root, CONFIG)?.is_some_and(|current| !current.enabled) {
             return Ok(json!({"stopped":true}));
         }
-        if let Ok(value) = controller_loop(root, active, &desktop) {
+        if let Ok(value) = controller_loop(root, active, &mut rebaseline) {
             return Ok(value);
         }
         if usage_policy_disabled(root)? {
             return Ok(json!({"stopped":true,"reason":"usage-policy-disabled"}));
         }
-        let selected = preferences::load(root)?;
-        let incident = match with_state(root, |s| {
-            if selected.stop_on_failure() {
-                Ok(s.controller_fault(now()))
-            } else {
-                s.controller_warning(now());
-                Ok(None)
-            }
-        }) {
-            Ok(value) => value,
-            Err(_) if selected.stop_on_failure() => fault_notice
-                .is_none()
-                .then(|| sha256_digest(b"monitor-state-repair-required")),
-            Err(_) => None,
-        };
-        if let Some(incident) = incident {
-            desktop.stop(&incident, Some(now().saturating_mul(1000)));
-            if selected.notify() {
-                let _notice =
-                    platform::notify("monitor-fault", false, &incident, root.requested_path());
-            }
-            fault_notice = Some(incident);
-        }
-        // Recover observation without repeatedly stopping user-resumed work.
+        // The error is recorded for `status`; it never stops work or sends a notice (OV170-251).
+        let _ = with_state(root, |s| {
+            s.controller_warning(now());
+            Ok(())
+        });
         thread::sleep(Duration::from_secs(2));
     }
-}
-
-fn collect_notice(root: &PinnedTarget, notification: &mut Option<(String, Receiver<bool>)>) {
-    if let Some((digest, rx)) = &*notification {
-        if let Ok(delivered) = rx.try_recv() {
-            let _ = with_state(root, |s| {
-                if let Some(i) = s.incident.as_mut().filter(|i| &i.digest == digest) {
-                    i.notification = if delivered { "delivered" } else { "failed" }.into();
-                }
-                Ok(())
-            });
-            *notification = None;
-        }
-    }
-}
-
-fn record_control(
-    root: &PinnedTarget,
-    packet: &Value,
-    active: bool,
-    control_connected: bool,
-) -> Result<(), AdapterError> {
-    with_state(root, |s| {
-        s.control_connected = control_connected;
-        if let Some(version) = packet["desktop_version"].as_str().filter(|v| v.len() <= 64) {
-            s.desktop_version = Some(version.into());
-        }
-        s.control_compatibility = Some(
-            if control_connected && packet["compatibility"] == "compatible" {
-                "compatible"
-            } else if control_connected && packet["compatibility"] == "incompatible" {
-                "incompatible"
-            } else if control_connected {
-                "pending"
-            } else {
-                "unavailable"
-            }
-            .into(),
-        );
-        s.control_stage = packet["compatibility_stage"]
-            .as_str()
-            .filter(|v| matches!(*v, "identity" | "initialize" | "observe" | "interrupt"))
-            .map(str::to_owned);
-        if let Some(reason) = packet["control_error"].as_str().filter(|v| {
-            v.starts_with("desktop-")
-                && v.len() <= 64
-                && v.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')
-        }) {
-            s.control_error = Some(reason.into());
-        } else if control_connected {
-            s.control_error = None;
-        } else if s.control_error.is_none() {
-            s.control_error = Some("desktop-control-disconnected".into());
-        }
-        s.control_stopping = packet["control_stopping"] == true;
-        s.activity_observed_at =
-            (control_connected && packet["activity_observed"] == true).then(now);
-        s.app_alive = active;
-        if !control_connected {
-            if let Some(i) = s.incident.as_mut().filter(|i| i.stop_finished_at.is_none()) {
-                i.stop_confirmed = false;
-                i.stop_error = Some("desktop-control-unavailable".into());
-            }
-        }
-        if control_connected {
-            s.active_turns = packet["active_turns"].as_u64().unwrap_or_default();
-            s.known_sessions = packet["known_sessions"].as_u64().unwrap_or_default();
-            s.unknown_sessions = packet["unknown_sessions"].as_u64().unwrap_or_default();
-            if let Some(i) = s.incident.as_mut() {
-                if packet["stop"]["incident"].as_str() == Some(i.digest.as_str()) {
-                    i.record_session_stop(&packet["stop"], now());
-                    if let Some(confirmed) = packet["stop"]["confirmed_sessions"].as_array() {
-                        for receipt in &mut s.threshold_receipts {
-                            if i.threshold_details.iter().any(|detail| {
-                                detail.session_digest == receipt.session_digest
-                                    && detail.policy_digest == receipt.policy_digest
-                                    && detail.turn_digest == receipt.turn_digest
-                            }) && confirmed.iter().any(|value| {
-                                value.as_str() == Some(receipt.session_digest.as_str())
-                            }) {
-                                receipt.confirmed = true;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        Ok(())
-    })
-    .or_else(|failure| {
-        if matches!(failure, AdapterError::Conflict(_)) {
-            Ok(())
-        } else {
-            Err(failure)
-        }
-    })
 }
 
 fn record_sample(
     root: &PinnedTarget,
     measured: SampleResult,
     elapsed: u64,
-    policies: &[crate::usage_control::MonitorPolicy],
+    rebaseline: bool,
 ) -> (bool, bool) {
-    let Ok(selected) = preferences::load(root) else {
-        return (false, false);
-    };
-    #[cfg(debug_assertions)]
-    let measured = qualification::observation(root.requested_path(), measured);
-    with_state(root, |state| {
+    // Its store and any Discord notice run on their own thread, never delaying the heartbeat.
+    let reading = measured.snapshots.as_ref().ok().and_then(|snapshots| {
+        crate::usage_guard_tools::reading::from_core_snapshots(
+            "codex",
+            "codex-app-server",
+            snapshots,
+        )
+    });
+    let result = with_state(root, |state| {
         state.query_elapsed_ms = Some(elapsed);
-        let result = state.record_query(measured, now());
-        selected.filter_pending(state);
-        if result.0 {
-            threshold::observe(state, policies, &state.baseline.clone(), now());
-        }
-        selected.filter_pending(state);
-        Ok(result)
+        Ok(state.record_query_after_start(measured, now(), rebaseline))
     })
-    .unwrap_or((false, false))
-}
-
-fn claim_halt(
-    root: &PinnedTarget,
-    digest: &str,
-    selected: &preferences::Preferences,
-) -> Result<Option<(state::Incident, bool)>, AdapterError> {
-    with_state(root, |s| {
-        selected.filter_pending(s);
-        let Some(current) = s.incident.as_mut().filter(|i| i.digest == digest) else {
-            return Ok(None);
-        };
-        if current.stop_dispatched_at.is_some() || current.policy_suppressed {
-            return Ok(None);
-        }
-        current.stop_dispatched_at = Some(now());
-        if current.reason == "usage-reset" {
-            s.last_reset_dispatched_at = Some(current.detected_at);
-        }
-        let notify = current.notification == "pending" && selected.notify();
-        if notify {
-            current.notification = "requested".into();
-        } else if current.notification == "pending" {
-            current.notification = "suppressed".into();
-        }
-        Ok(Some((current.clone(), notify)))
-    })
-    .or_else(|failure| {
-        if matches!(failure, AdapterError::Conflict(_)) {
-            Ok(None)
-        } else {
-            Err(failure)
-        }
-    })
-}
-
-fn dispatch_halt(
-    root: &PinnedTarget,
-    desktop: &desktop::Desktop,
-    incident: Option<state::Incident>,
-    sent_incident: &mut Option<String>,
-    notification: &mut Option<(String, Receiver<bool>)>,
-) -> Result<(), AdapterError> {
-    let selected = preferences::load(root)?;
-    if let Some(incident) = incident {
-        let Some((incident, should_notify)) = claim_halt(root, &incident.digest, &selected)? else {
-            return Ok(());
-        };
-        if sent_incident.as_deref() != Some(incident.digest.as_str()) {
-            desktop.stop_scoped(
-                &incident.digest,
-                Some(
-                    incident
-                        .detected_at_ms
-                        .unwrap_or_else(|| incident.detected_at.saturating_mul(1000)),
-                ),
-                incident.target_sessions.as_deref(),
-            );
-            *sent_incident = Some(incident.digest.clone());
-        }
-        if should_notify {
-            *notification = Some((
-                incident.digest.clone(),
-                platform::notify(
-                    &incident.reason,
-                    incident.stop_confirmed,
-                    &incident.digest,
-                    root.requested_path(),
-                ),
-            ));
-        }
-    } else if sent_incident.take().is_some() {
-        desktop.clear();
+    .unwrap_or((false, false));
+    if let Some(reading) = reading {
+        let user_root = root.requested_path().to_path_buf();
+        thread::spawn(move || {
+            crate::usage_guard_tools::record_reading_and_notify(&user_root, &reading);
+        });
     }
-    Ok(())
+    result
 }
 
 type SampleWorker = (Instant, Receiver<SampleResult>);
-
-type PolicyJob = (
-    Vec<crate::usage::MonitorThread>,
-    Vec<threshold::ActiveSession>,
-    mpsc::SyncSender<(Vec<crate::usage_control::MonitorPolicy>, u64)>,
-);
-
-fn policy_worker(root: PathBuf) -> mpsc::SyncSender<PolicyJob> {
-    let (send, receive) = mpsc::sync_channel::<PolicyJob>(1);
-    thread::spawn(move || {
-        while let Ok((contexts, active, reply)) = receive.recv() {
-            let _ = reply.send(threshold::policies(&root, &contexts, &active));
-        }
-    });
-    send
-}
 
 #[allow(clippy::too_many_lines)]
 fn controller_loop(
     root: &PinnedTarget,
     mut active: bool,
-    desktop: &desktop::Desktop,
+    rebaseline: &mut bool,
 ) -> Result<Value, AdapterError> {
     let sensor = sensor_worker();
-    let policy_worker = policy_worker(root.requested_path().to_owned());
-    let mut contexts: Vec<crate::usage::MonitorThread> = Vec::new();
-    let mut sessions: Vec<threshold::ActiveSession> = Vec::new();
-    let mut policies = Vec::new();
-    let mut policy_job = None;
-    let mut next_policy = Instant::now();
-    let mut policies_at = Instant::now();
     let started = Instant::now();
     let gap = with_state(root, |state| {
         Ok(state.observation_gap_monotonic(active, now(), sensor::uptime_ms()))
@@ -1077,21 +1055,31 @@ fn controller_loop(
     let mut independent = false;
     let mut inspect: Option<Receiver<Result<Value, ()>>> = None;
     let mut next_inspect = started;
-    let mut last_control = started
-        .checked_sub(Duration::from_secs(30))
-        .unwrap_or(started);
-    let mut control_connected = false;
-    let mut sent_incident = None;
-    let mut notification: Option<(String, Receiver<bool>)> = None;
     let mut last_publish = started
         .checked_sub(Duration::from_secs(2))
         .unwrap_or(started);
+    let mut last_tick = started;
+    let mut last_wall = now();
     loop {
         let tick = Instant::now();
+        // A long pause in this 50 ms loop means the computer slept or the process froze.
+        // The pause is not an observation gap; re-arm and give the host app a grace window
+        // to come back (OV170-078).
+        let wall = now();
+        if tick.duration_since(last_tick).as_secs() >= state::STALL_SECONDS
+            || wall.saturating_sub(last_wall) >= state::STALL_SECONDS
+        {
+            cadence.resume(tick.duration_since(started));
+            with_state(root, |s| {
+                s.rearm_after_stall(wall, sensor::uptime_ms());
+                Ok(())
+            })?;
+        }
+        last_tick = tick;
+        last_wall = wall;
         if usage_policy_disabled(root)? {
             return Ok(json!({"stopped":true,"reason":"usage-policy-disabled"}));
         }
-        collect_notice(root, &mut notification);
         let Some(current): Option<Configuration> = load(root, CONFIG)? else {
             return Err(error("monitor configuration disappeared"));
         };
@@ -1117,63 +1105,6 @@ fn controller_loop(
                 inspect = None;
             }
         }
-        while let Ok(packet) = desktop.events.try_recv() {
-            if packet["type"] == "catalog" {
-                contexts = serde_json::from_value(packet["contexts"].clone()).unwrap_or_default();
-                #[cfg(debug_assertions)]
-                qualification::scope_contexts(root.requested_path(), &mut contexts);
-                next_policy = tick;
-                continue;
-            }
-            control_connected = packet["connected"] == true;
-            if control_connected {
-                last_control = tick;
-                active = true;
-                sessions =
-                    serde_json::from_value(packet["active_sessions"].clone()).unwrap_or_default();
-            }
-            record_control(root, &packet, active, control_connected)?;
-        }
-        if policy_job.is_none() && tick >= next_policy {
-            let (send, receive) = mpsc::sync_channel(1);
-            let _ = policy_worker.try_send((contexts.clone(), sessions.clone(), send));
-            policy_job = Some((tick, receive));
-            next_policy = tick + Duration::from_secs(2);
-        }
-        if let Some((began, receive)) = &policy_job {
-            if let Ok((updated, errors)) = receive.try_recv() {
-                policies = updated;
-                policies_at = tick;
-                let selected = preferences::load(root)?;
-                with_state(root, |state| {
-                    state.threshold_policy_errors = errors;
-                    selected.filter_pending(state);
-                    if state
-                        .last_success
-                        .is_some_and(|at| now().saturating_sub(at) <= 5)
-                    {
-                        threshold::observe(state, &policies, &state.baseline.clone(), now());
-                    }
-                    selected.filter_pending(state);
-                    Ok(())
-                })?;
-                policy_job = None;
-            } else if began.elapsed() >= Duration::from_secs(5) {
-                policies.clear();
-                with_state(root, |state| {
-                    state.threshold_policy_errors =
-                        u64::try_from(sessions.len()).unwrap_or(u64::MAX);
-                    Ok(())
-                })?;
-                policy_job = None;
-            }
-        }
-        if policies_at.elapsed() > Duration::from_secs(20) {
-            policies.clear();
-        }
-        if last_control.elapsed() >= Duration::from_secs(3) {
-            control_connected = false;
-        }
         if !active {
             cadence.idle(tick.duration_since(started));
         }
@@ -1193,40 +1124,25 @@ fn controller_loop(
                     primary_error: None,
                 });
                 let (success, needs_independent) =
-                    record_sample(root, measured, elapsed, &policies);
+                    record_sample(root, measured, elapsed, *rebaseline);
+                if success {
+                    *rebaseline = false;
+                }
                 independent = needs_independent;
                 cadence.complete(tick.duration_since(started), success);
                 sample = None;
             }
         }
         if active && cadence.blind(tick.duration_since(started)) {
-            let selected = preferences::load(root)?;
             with_state(root, |state| {
-                if selected.stop_on_failure() {
-                    state.observation_blind(now());
-                } else {
-                    state.observation_warning(now());
-                }
-                selected.filter_pending(state);
+                state.observation_warning(now());
                 Ok(())
             })?;
         }
-        let state: MonitorState = load(root, STATE)?.unwrap_or_else(MonitorState::new);
-        dispatch_halt(
-            root,
-            desktop,
-            state.incident,
-            &mut sent_incident,
-            &mut notification,
-        )?;
         if last_publish.elapsed() >= Duration::from_secs(1) {
             let _ = with_state(root, |s| {
                 s.heartbeat = now();
                 s.heartbeat_uptime_ms = sensor::uptime_ms();
-                s.control_connected = control_connected;
-                if !control_connected {
-                    s.control_compatibility = Some("unavailable".into());
-                }
                 s.app_alive = active;
                 let _ = s.observation_gap_monotonic(active, now(), sensor::uptime_ms());
                 Ok(())
@@ -1240,6 +1156,112 @@ fn controller_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #484: a slow first check right after logon is retried with growing pauses instead of
+    /// ending the monitor; the number of failures before success is reported.
+    #[test]
+    fn startup_check_timeout_is_retried_instead_of_ending_the_monitor() {
+        let mut calls = 0;
+        let mut seen = Vec::new();
+        let mut pauses = Vec::new();
+        let result = retry_startup(
+            || {
+                calls += 1;
+                if calls <= 6 {
+                    Err(error("Windows monitor adapter timed out during inspect"))
+                } else {
+                    Ok(json!({"available":true}))
+                }
+            },
+            |failures, failure| {
+                seen.push((failures, failure.message().to_owned()));
+                Ok(true)
+            },
+            |pause| pauses.push(pause.as_secs()),
+        )
+        .unwrap();
+        assert_eq!(result, Some((json!({"available":true}), 6)));
+        assert_eq!(pauses, [2, 5, 15, 30, 60, 60]);
+        assert_eq!(seen.len(), 6);
+        assert!(seen
+            .iter()
+            .all(|(_, message)| message.contains("timed out during inspect")));
+    }
+
+    #[test]
+    fn startup_retry_stops_when_disabled_and_never_retries_unsupported_platforms() {
+        let stopped = retry_startup(
+            || Err(error("Windows monitor adapter failed during inspect")),
+            |failures, _| Ok(failures < 3),
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(stopped, None);
+        let mut calls = 0;
+        let unsupported = retry_startup(
+            || {
+                calls += 1;
+                Err(AdapterError::Unsupported("not Windows".into()))
+            },
+            |_, _| Ok(true),
+            |_| {},
+        );
+        assert!(matches!(unsupported, Err(AdapterError::Unsupported(_))));
+        assert_eq!(calls, 1);
+    }
+
+    /// #484: a stopped monitor is named at session start; a running or just-started one is not.
+    #[test]
+    fn session_start_names_a_monitor_that_is_not_running() {
+        let task = "AigentHive-UsageMonitor-463f6decec1ce880";
+        let at = 1_797_761_000;
+        let mut state = MonitorState::new();
+        state.heartbeat = at - 5;
+        assert_eq!(monitor_down_line(task, Some(&state), None, at, true), None);
+        // The 2026-12-19 case: the last heartbeat is a day old and startup failed.
+        state.heartbeat = at - 99_710;
+        let startup = json!({"started_at":at - 3_600,"error":"Windows monitor adapter timed out during inspect"});
+        let korean = monitor_down_line(task, Some(&state), Some(&startup), at, true).unwrap();
+        assert!(korean.contains("실행 중이 아니라"), "{korean}");
+        assert!(korean.contains("timed out during inspect"), "{korean}");
+        assert!(
+            korean.contains(&format!("schtasks /Run /TN \"{task}\"")),
+            "{korean}"
+        );
+        let english = monitor_down_line(task, Some(&state), Some(&startup), at, false).unwrap();
+        assert!(english.contains("is not running since"), "{english}");
+        // Started a minute ago without an error: still starting, not reported.
+        let starting = json!({"started_at":at - 60,"error":null});
+        assert_eq!(
+            monitor_down_line(task, Some(&state), Some(&starting), at, true),
+            None
+        );
+        // Still retrying its startup checks: reported with the last error.
+        let retrying = json!({"started_at":at - 60,"error":"Windows monitor adapter timed out during inspect","startup_failures":3});
+        assert!(monitor_down_line(task, Some(&state), Some(&retrying), at, true).is_some());
+        // No state at all (never ran): reported without a since time.
+        let never = monitor_down_line(task, None, None, at, false).unwrap();
+        assert!(!never.contains(" since "), "{never}");
+    }
+
+    /// Upgrade contract U3: a monitor started by this version ignores fields that a newer
+    /// Hive writes, instead of failing before it can be re-bound.
+    #[test]
+    fn monitor_records_ignore_fields_from_a_newer_hive() {
+        let configuration: Configuration = serde_json::from_value(json!({
+            "schema_version": 1, "enabled": true, "version": "0.17.0",
+            "executable": "hive", "executable_digest": "sha256:x", "task_name": "t",
+            "arguments": "", "launcher": {"executable": "w", "arguments": "", "later": 1},
+            "added_in_a_later_version": true
+        }))
+        .unwrap();
+        assert!(configuration.enabled);
+        let choice: SavedMonitorChoice = serde_json::from_value(json!({
+            "enabled": false, "configured": true, "config_digest": "absent", "later": 1
+        }))
+        .unwrap();
+        assert!(choice.configured);
+    }
 
     fn opted_in_user_policy() -> Value {
         let mut guard = serde_json::to_value(hive_core::preferences::UsageProtection::from_legacy(
@@ -1280,42 +1302,18 @@ mod tests {
         assert!(usage_policy_disabled(&root).is_err());
     }
     #[test]
-    fn live_contract_failure_and_disconnect_never_reuse_compatible_state() {
-        let temporary = tempfile::tempdir().unwrap();
-        let root = PinnedTarget::open_usage(temporary.path()).unwrap();
-        record_control(&root, &json!({"desktop_version":"99.0.0.0","compatibility":"compatible","compatibility_stage":"observe","activity_observed":true}), true, true).unwrap();
-        let state: MonitorState = load(&root, STATE).unwrap().unwrap();
-        assert_eq!(state.control_compatibility.as_deref(), Some("compatible"));
-        assert!(state.incident.is_none());
-        record_control(&root, &json!({"compatibility":"incompatible","compatibility_stage":"interrupt","control_error":"desktop-interrupt-protocol-mismatch"}), true, true).unwrap();
-        let state: MonitorState = load(&root, STATE).unwrap().unwrap();
-        assert_eq!(state.control_compatibility.as_deref(), Some("incompatible"));
-        record_control(&root, &json!({"connected":false}), true, false).unwrap();
-        let state: MonitorState = load(&root, STATE).unwrap().unwrap();
-        assert_eq!(state.control_compatibility.as_deref(), Some("unavailable"));
-        assert_eq!(
-            state.control_error.as_deref(),
-            Some("desktop-interrupt-protocol-mismatch")
-        );
-        assert!(state.activity_observed_at.is_none());
-    }
-    #[test]
     fn explicit_reenable_does_not_reuse_a_disabled_observation_gap() {
         let mut state = MonitorState::new();
         state.last_success = Some(100);
         state.observation_count = 3;
         state.watch_started_uptime_ms = Some(90_000);
         state.last_success_uptime_ms = Some(100_000);
-        state.observation_blind(101);
-        let incident = serde_json::to_value(&state.incident).unwrap();
+        state.observation_warning(101);
+        let event = state.event.clone();
         prepare_activation(&mut state);
         assert_eq!(state.observation_count, 0);
         assert_eq!(state.last_success, Some(100));
-        assert_eq!(
-            serde_json::to_value(&state.incident).unwrap()["digest"],
-            incident["digest"]
-        );
-        assert!(state.incident.as_ref().unwrap().policy_suppressed);
+        assert_eq!(state.event, event);
         assert_eq!(
             state.observation_gap_monotonic(true, 900, Some(900_000)),
             Duration::ZERO
@@ -1328,9 +1326,9 @@ mod tests {
             state.observation_gap_monotonic(true, 960, Some(960_000)),
             Duration::from_secs(BLIND_SECONDS)
         );
-        state.observation_blind(960);
+        state.observation_warning(960);
         assert_eq!(state.generation, 2);
-        state.observation_blind(961);
+        state.observation_warning(961);
         assert_eq!(state.generation, 2);
     }
 
@@ -1382,11 +1380,11 @@ mod tests {
         let temporary = tempfile::tempdir().unwrap();
         let root = PinnedTarget::open_usage(temporary.path()).unwrap();
         let view = preview(temporary.path()).unwrap();
-        assert_eq!(view["automatic_control_available"], cfg!(windows));
-        assert_eq!(view["session_interrupt"], cfg!(windows));
+        for removed in ["automatic_control_available", "session_interrupt"] {
+            assert!(view.get(removed).is_none(), "{removed}");
+        }
         assert_eq!(view["configuration"]["enabled"], cfg!(windows));
         assert_eq!(view["supports_current_os"], cfg!(windows));
-        assert_eq!(view["emergency_termination"], false);
         assert!(!temporary.path().join(".hive").exists());
         assert!(enable(&root, view["preview_digest"].as_str().unwrap()).is_err());
         assert!(controller(&root).is_err());
@@ -1435,10 +1433,11 @@ mod tests {
         }
     }
     #[test]
-    fn unsupported_and_malformed_commands_cannot_enable_termination() {
+    fn unsupported_and_malformed_commands_are_refused() {
         for args in [
             vec!["enable"],
-            vec!["run", "--confirm-session-interruption"],
+            vec!["enable", "--confirm", "x", "--confirm-session-interruption"],
+            vec!["run", "--confirm", "x"],
             vec!["status", "--output", "json", "--incident", "x"],
         ] {
             assert!(
@@ -1447,96 +1446,40 @@ mod tests {
         }
     }
     #[test]
-    fn dispatch_claim_is_atomic_and_never_replays_the_same_event() {
-        let selected = preferences::Preferences {
-            checks: hive_core::preferences::UsageProtection::from_legacy(true, true, true).midway,
-            popup_enabled: true,
+    fn scheduled_task_action_is_windowless_and_the_legacy_action_stays_removable() {
+        let executable = Path::new("C:\\Users\\u\\.hive\\runtime\\usage-monitor\\bin\\hive.exe");
+        let root = "C:\\Users\\u";
+        let Some(current) = task_launcher(executable, root) else {
+            assert!(std::env::var_os("SystemRoot").is_none());
+            return;
         };
-        let temporary = tempfile::tempdir().unwrap();
-        let root = PinnedTarget::open_usage(temporary.path()).unwrap();
-        let incident = with_state(&root, |s| {
-            s.halt("usage-reset", 100);
-            Ok(s.incident.as_ref().unwrap().digest.clone())
-        })
-        .unwrap();
-        let held = lock(&root, "state.lock").unwrap();
-        assert!(claim_halt(&root, &incident, &selected)
-            .unwrap()
-            .map(|(_, notify)| notify)
-            .is_none());
-        assert!(record_control(&root, &json!({"control_stopping":false}), true, true).is_ok());
-        drop(held);
-        assert_eq!(
-            claim_halt(&root, &incident, &selected)
-                .unwrap()
-                .map(|(_, notify)| notify),
-            Some(true)
-        );
-        assert_eq!(
-            claim_halt(&root, &incident, &selected)
-                .unwrap()
-                .map(|(_, notify)| notify),
-            None
-        );
-        with_state(&root, |s| {
-            s.incident = None;
-            Ok(())
-        })
-        .unwrap();
-        assert!(claim_halt(&root, &incident, &selected)
-            .unwrap()
-            .map(|(_, notify)| notify)
-            .is_none());
-        assert!(load::<MonitorState>(&root, STATE)
-            .unwrap()
-            .unwrap()
-            .incident
-            .is_none());
+        assert!(current.executable.ends_with("conhost.exe"));
+        assert!(current.arguments.starts_with("--headless \""));
+        assert!(current.arguments.contains("usage monitor run --user-root"));
+        let lowered = current.arguments.to_lowercase();
+        assert!(!lowered.contains("powershell") && !lowered.contains("windowstyle"));
+        let legacy = legacy_task_launcher(executable, root).unwrap();
+        assert!(legacy.executable.ends_with("powershell.exe"));
+        assert!(owned_launcher(&current, executable, root));
+        assert!(owned_launcher(&legacy, executable, root));
+        let foreign = TaskLauncher {
+            executable: "foreign.exe".into(),
+            arguments: current.arguments.clone(),
+        };
+        assert!(!owned_launcher(&foreign, executable, root));
     }
 
     #[test]
-    fn dispatch_claim_uses_filtered_targets_and_requires_popup_choice() {
-        let temporary = tempfile::tempdir().unwrap();
-        let root = PinnedTarget::open_usage(temporary.path()).unwrap();
-        let mut selected = preferences::Preferences {
-            checks: hive_core::preferences::UsageProtection::from_legacy(true, true, true).midway,
-            popup_enabled: false,
-        };
-        let digest = with_state(&root, |state| {
-            state.halt("usage-reset", 100);
-            Ok(state.incident.as_ref().unwrap().digest.clone())
-        })
-        .unwrap();
-        let (claimed, notify) = claim_halt(&root, &digest, &selected).unwrap().unwrap();
-        assert!(!notify);
-        assert_eq!(claimed.notification, "suppressed");
-        assert!(claimed.stop_dispatched_at.is_some());
-        selected.checks.reset_enabled = false;
-        selected.popup_enabled = true;
-        let digest = with_state(&root, |state| {
-            state.halt("usage-reset", 101);
-            Ok(state.incident.as_ref().unwrap().digest.clone())
-        })
-        .unwrap();
-        assert!(claim_halt(&root, &digest, &selected).unwrap().is_none());
-        let history = load::<MonitorState>(&root, STATE)
-            .unwrap()
-            .unwrap()
-            .incident
-            .unwrap();
-        assert_eq!(history.digest, digest);
-        assert!(history.policy_suppressed);
-        assert_eq!(history.stop_dispatched_at, None);
-    }
-    #[test]
-    fn no_monitor_event_is_a_dispatch_permission_or_resume_lock() {
-        let source = include_str!("usage_control.rs");
-        assert!(!source.contains("usage_monitor::check_dispatch"));
-        assert!(!HELP.contains("acknowledge"));
-        for args in [vec!["acknowledge"], vec!["status", "--incident", "old"]] {
-            assert!(
-                parse_and_run(&args.into_iter().map(str::to_owned).collect::<Vec<_>>()).is_err()
-            );
-        }
+    fn session_start_names_a_running_monitor_without_a_codex_value() {
+        let mut state = MonitorState::new();
+        state.app_alive = true;
+        assert_eq!(unmeasured_line(&state, true), None);
+        state.observation_outage_noticed_at = Some(1_797_761_000);
+        state.last_query_error = Some("usage sensor timed out".into());
+        let line = unmeasured_line(&state, true).unwrap();
+        assert!(line.contains("재지 못하고 있음"), "{line}");
+        assert!(line.contains("작업은 멈추지 않음"), "{line}");
+        state.app_alive = false;
+        assert_eq!(unmeasured_line(&state, true), None);
     }
 }

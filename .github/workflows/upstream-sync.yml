@@ -1,0 +1,71 @@
+name: Upstream sync
+
+# Weekly byte-for-byte refresh of vendored upstream Skill sources (harness/upstream/UPSTREAM.lock).
+# Pushes one branch and keeps one issue open until a session merges it through a pull request into
+# develop; Actions never creates pull requests (docs/decisions/actions-pr-permission-off.md).
+on:
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: read
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Upstream sync
+    runs-on: ubuntu-latest
+    env:
+      BRANCH: build/upstream-sync
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: develop
+          fetch-depth: 0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+      - run: python -m pip install --disable-pip-version-check -r requirements-conformance.txt
+      - name: Sync vendored sources
+        # `shell: bash` runs with `-eo pipefail`, so a failing script is not hidden by `tee`.
+        shell: bash
+        run: |
+          python scripts/sync-upstream.py --pr-body "$RUNNER_TEMP/upstream-body.md" | tee "$RUNNER_TEMP/upstream-report.json"
+          python scripts/sync-user-plugin.py
+      - name: Push the branch and report it in one issue
+        shell: bash
+        run: |
+          report="$RUNNER_TEMP/upstream-report.json"
+          # A new upstream commit that changes no vendored file needs no review.
+          changed=$(jq -r .changed "$report")
+          if [ "$changed" != true ]; then
+            if jq -e 'any(.sources[]; .status == "skipped")' "$report" > /dev/null; then
+              echo "::error::An upstream source could not be read; see the sync report above."
+              exit 1
+            fi
+            echo "No upstream change."
+            python scripts/sync-notice.py unchanged --job upstream-sync
+            exit 0
+          fi
+          # A session may have added commits to the branch of an open pull request; keep them.
+          open_pr=$(python scripts/sync-notice.py open-pr --job upstream-sync)
+          if [ -z "$open_pr" ]; then
+            git config user.name "Hojin Jeong"
+            git config user.email "hojini1229@gmail.com"
+            git switch -C "$BRANCH"
+            git add -A harness crates
+            git commit -q -m "chore: 상류 원본 주간 동기화"
+            git push --force-with-lease origin "$BRANCH"
+          fi
+          python scripts/sync-notice.py changed --job upstream-sync --body-file "$RUNNER_TEMP/upstream-body.md"
+      - name: Report a failed run
+        if: failure()
+        shell: bash
+        run: python scripts/sync-notice.py failed --job upstream-sync

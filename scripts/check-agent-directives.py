@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check active Agent directive ownership, size budgets, and projection parity."""
+"""Check active Agent directive ownership, size budgets, approval mentions and projection parity."""
 
 from __future__ import annotations
 
@@ -26,6 +26,94 @@ ROUTER_TARGETS = (
     ".agents/directives/07-installed-usage-guard.md",
     ".agents/directives/08-human-documentation-style.md",
 )
+
+
+# Words that mark a line deciding whether an action needs the user's approval or a question.
+# The check cannot judge a contradiction; it forces every such line to be reviewed together.
+APPROVAL_WORDS = re.compile(
+    r"approv|authori|without asking|\bask(?:s|ed|ing)?\b|consent|permission|승인|묻지|묻고|질문|허락|동의", re.IGNORECASE
+)
+APPROVAL_MENTIONS = ".agents/directives/approval-mentions.json"
+# OV170-076 S14 phase 2: the same reviewed list for the guidance Hive ships to users. Skill
+# copies under harness/plugins and harness/template are byte copies of harness/skills.
+SHIPPED_APPROVAL_MENTIONS = "harness/approval-mentions.json"
+MENTION_LISTS = {
+    "source": (APPROVAL_MENTIONS, "approval-mention-drift",
+               "Reviewed approval/asking lines; see .agents/directives/references/rule-writing.md"),
+    "shipped": (SHIPPED_APPROVAL_MENTIONS, "shipped-approval-mention-drift",
+                "Reviewed approval/asking lines of shipped guidance; see "
+                "harness/skills/amend-directive/references/rule-writing.md"),
+}
+
+
+def mention_paths(root: Path, scope: str) -> list[Path]:
+    if scope == "shipped":
+        return [
+            *sorted((root / "harness/directives").glob("*.md")),
+            root / "harness/template/AGENTS.md.jinja",
+            root / "crates/hive-cli/src/user_directives.rs",
+            *sorted((root / "harness/skills").glob("*/SKILL.md")),
+            *sorted((root / "harness/skills").glob("*/references/rule-writing.md")),
+        ]
+    return [
+        root / "AGENTS.md",
+        *sorted((root / ".agents/directives").rglob("*.md")),
+        *sorted((root / ".agents/skills").rglob("SKILL.md")),
+    ]
+
+
+def approval_mention_lines(root: Path, scope: str = "source") -> list[dict[str, str]]:
+    """Return every directive or Skill line of the scope that mentions approval or asking."""
+    paths = mention_paths(root, scope)
+    lines: list[dict[str, str]] = []
+    for path in paths:
+        if not path.is_file():
+            continue
+        relative = path.relative_to(root).as_posix()
+        for raw in path.read_text(encoding="utf-8").splitlines():
+            if APPROVAL_WORDS.search(raw):
+                lines.append({"path": relative, "text": " ".join(raw.split())})
+    return lines
+
+
+def check_approval_mentions(root: Path, scope: str = "source") -> list[dict[str, object]]:
+    """Fail when approval-mention lines differ from the reviewed list."""
+    list_path, drift_code, _ = MENTION_LISTS[scope]
+    try:
+        data = json.loads((root / list_path).read_text(encoding="utf-8"))
+        if data.get("schema_version") != 1 or not isinstance(data.get("lines"), list):
+            raise ValueError("invalid approval mention list")
+        expected = [(item["path"], item["text"]) for item in data["lines"]]
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+        return [{"code": "invalid-approval-mentions", "list": list_path, "reason": str(error)}]
+    actual = [(item["path"], item["text"]) for item in approval_mention_lines(root, scope)]
+    remaining = list(expected)
+    added = []
+    for item in actual:
+        if item in remaining:
+            remaining.remove(item)
+        else:
+            added.append(item)
+    if not added and not remaining:
+        return []
+    return [{
+        "code": drift_code,
+        "added": [{"path": path, "text": text} for path, text in added],
+        "removed": [{"path": path, "text": text} for path, text in remaining],
+        "fix": "review every listed approval line together, then run "
+               "scripts/check-agent-directives.py --update-approval-mentions",
+    }]
+
+
+def write_approval_mentions(root: Path, scope: str = "source") -> None:
+    list_path, _, purpose = MENTION_LISTS[scope]
+    data = {
+        "schema_version": 1,
+        "purpose": purpose,
+        "lines": approval_mention_lines(root, scope),
+    }
+    with (root / list_path).open("w", encoding="utf-8", newline="\n") as stream:
+        stream.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
 
 
 def normalized_bullets(path: Path) -> list[str]:
@@ -150,6 +238,8 @@ def run() -> dict[str, object]:
         failures.append({"code": "source-directive-budget", "actual": source_bytes})
     read_sets, read_failures = check_read_budgets(ROOT)
     failures.extend(read_failures)
+    failures.extend(check_approval_mentions(ROOT))
+    failures.extend(check_approval_mentions(ROOT, "shipped"))
     reference_bytes = sum(path.stat().st_size for path in
                           (ROOT / ".agents/directives/references").rglob("*.md"))
     metrics.update(source_reference_bytes=reference_bytes,
@@ -174,17 +264,20 @@ def run() -> dict[str, object]:
             failures.append({"code": "directive-projection-drift", "target": source.name})
 
     source_duplicates = duplicate_findings(tuple(path for path in SOURCE_FILES if path.name != "00-editing-discipline.md"))
-    consumer_duplicates = duplicate_findings(CONSUMER_DIRECTIVES + (ROOT / "harness/skills/verified-workflow/SKILL.md",))
+    consumer_duplicates = duplicate_findings(CONSUMER_DIRECTIVES + (ROOT / "harness/skills/autonomous-workflow/SKILL.md",))
     for scope, findings in (("source", source_duplicates), ("consumer", consumer_duplicates)):
         for finding in findings:
             failures.append({"code": "duplicate-normative-bullet", "scope": scope, **finding})
 
-    verified = (ROOT / "harness/skills/verified-workflow/SKILL.md").read_text(encoding="utf-8")
-    if ".agents/directives/00-project-harness.md" not in verified:
-        failures.append({"code": "verified-workflow-route-missing"})
+    autonomous = (ROOT / "harness/skills/autonomous-workflow/SKILL.md").read_bytes()
+    if autonomous != (ROOT / ".agents/skills/autonomous-workflow/SKILL.md").read_bytes():
+        failures.append({"code": "autonomous-workflow-source-copy-drift"})
     for forbidden in ("Abort the continued task only", "Before a whole Goal or task becomes"):
-        if forbidden in verified:
-            failures.append({"code": "verified-workflow-common-rule-copy", "text": forbidden})
+        if forbidden.encode() in autonomous:
+            failures.append({"code": "autonomous-workflow-common-rule-copy", "text": forbidden})
+    orchestrator = (ROOT / "harness/skills/orchestrator/SKILL.md").read_bytes()
+    if orchestrator != (ROOT / ".agents/skills/orchestrator/SKILL.md").read_bytes():
+        failures.append({"code": "orchestrator-source-copy-drift"})
 
     renderer = (ROOT / "crates/hive-render/src/lib.rs").read_text(encoding="utf-8")
     function = renderer.split("fn render_agents_marker(", 1)[1].split("fn merge_shared_marker", 1)[0]
@@ -198,7 +291,13 @@ def run() -> dict[str, object]:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", choices=("json",), default="json")
-    parser.parse_args()
+    parser.add_argument("--update-approval-mentions", action="store_true",
+                        help="rewrite both reviewed approval-mention lists (source and shipped) "
+                             "from current lines")
+    args = parser.parse_args()
+    if args.update_approval_mentions:
+        write_approval_mentions(ROOT)
+        write_approval_mentions(ROOT, "shipped")
     result = run()
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 1 if result["failure_count"] else 0

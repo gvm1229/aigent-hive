@@ -37,7 +37,7 @@
   - state: complete; evidence: repo:docs/decisions/ADR-0026-official-cli-extension-points.md#sha256:de58ee344cdb4f4b933a1ba490da5eea13bc076fbdb38c532d1f66bae16e7c66
   - 근거 보존: [환경·차단 기록](../../research/overhaul/OVX-005.md)
   - 종료 이유: ADR-0026의 공식 확장점 한정으로 창 열기·자동 입력·화면 회수 실험 폐기. 실제 제공자 실행 성공과 구분
-  - 대체: 단계 3 [OV150-001](../active/0.15.0-orchestrator.md)의 프로젝트 한정 훅·파일 봉투·Codex 왕복, 후속 작업자 프로필·복구 검증
+  - 대체: 단계 3 [OV150-001](../../archive/plans/0.15.0-orchestrator.md)의 프로젝트 한정 훅·파일 봉투·Codex 왕복, 후속 작업자 프로필·복구 검증
 - [x] [OVX-006] 창 실험 2 — 새 설계로 대체 종료
   - state: complete; evidence: repo:docs/decisions/ADR-0026-official-cli-extension-points.md#sha256:de58ee344cdb4f4b933a1ba490da5eea13bc076fbdb38c532d1f66bae16e7c66
   - 근거 보존: [알림 왕복 미실행](../../research/overhaul/OVX-006.md)
@@ -58,7 +58,7 @@
   - 반영: 02의 Runtime and orchestration·Skill boundary, 단계 3·6·7과 README. ADR-0019 수정·대체 없음
   - 확인: 승인 원문·날짜 보존, 지침 읽기 예산·문서·계획 검사. 실제 제공자 CLI·모델 실행 없음
 - [x] [OVX-010] develop 병합과 단계 브랜치 종료
-  - state: complete; depends: OVX-001,OVX-002,OVX-004,OVX-008,OVX-009; evidence: repo:docs/research/overhaul/stage-2-review.md#sha256:b2c0e536cad2a7ef61114d1524f96594aac1c24acc4deab4f3a5957a3f08ef02
+  - state: complete; depends: OVX-001,OVX-002,OVX-004,OVX-008,OVX-009; evidence: repo:docs/research/overhaul/stage-2-review.md#sha256:1d40415a5610dce01625071c958cea99fe70566020acb517473f4e8d6795f75f
   - 결과: Fable 단계 검토(COMMENT) 지적 반영 뒤 `develop`에 fast-forward 병합, 단계 브랜치 로컬·원격 삭제
   - 변경: 단계 브랜치 `test/overhaul-2-baseline`를 최신 `develop`에 병합(fast-forward 우선, 아니면 merge 커밋), `develop` push. 병합 뒤 단계 브랜치 삭제
   - 확인: `git branch --merged develop`에 단계 브랜치 포함, `develop`과 `origin/develop` 일치

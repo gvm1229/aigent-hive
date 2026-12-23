@@ -1,9 +1,7 @@
 use super::{emit_action_result, ActionResult, Evidence};
 use hive_core::sha256_digest;
-use hive_update::SemVersion;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -14,13 +12,19 @@ const MAX_STATE_BYTES: u64 = 64 * 1024;
 const MAX_METADATA_BYTES: usize = 1024 * 1024;
 const SUCCESS_THROTTLE_SECONDS: i64 = 24 * 60 * 60;
 const NETWORK_TIMEOUT: Duration = Duration::from_secs(10);
+/// The exact npm package this program was built as, such as `0.17.0-test.18` (OV170-202).
+const INSTALLED_PACKAGE: &str = env!("HIVE_PACKAGE_VERSION");
+/// Version 2 names the installed package, so a record another install wrote is never reused.
+const STATE_SCHEMA_VERSION: u32 = 2;
 
 const UPDATE_CHECK_USAGE: &str = "\
 Check the fixed npm registry metadata endpoint for a newer Aigent Hive version.
 
 USAGE:
-    hive update --check --user-root <absolute-dir> [--output json]
+    hive update --check [--user-root <home>] [--output json]
 
+--user-root defaults to the home folder; it is never the ~/.hive folder.
+A test install compares with the npm test release, any other install with the stable release.
 The check never installs or activates an update.
 ";
 
@@ -34,6 +38,7 @@ struct Arguments {
 struct UpdateCheckState {
     schema_version: u32,
     last_success_unix: i64,
+    installed_version: String,
     latest_version: String,
 }
 
@@ -86,7 +91,18 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     }
     let result = parse_arguments(arguments).and_then(|arguments| {
         let now = current_unix_time()?;
-        check(&arguments, now, &RegistryClient)
+        let mut result = check(&arguments, now, &RegistryClient)?;
+        // The daily check also carries the due knowledge-optimization line (OV170-076 S12).
+        if let (Some(instruction), Some(serde_json::Value::Object(data))) = (
+            crate::knowledge::optimization_reminder(&arguments.user_root),
+            result.data.as_mut(),
+        ) {
+            data.insert(
+                "knowledge_optimization".to_owned(),
+                serde_json::json!({"due": true, "instruction": instruction}),
+            );
+        }
+        Ok(result)
     });
     emit_action_result(&result.unwrap_or_else(failure))
 }
@@ -125,8 +141,10 @@ fn parse_arguments(arguments: &[String]) -> Result<Arguments, String> {
     if !check || output.as_deref().is_some_and(|value| value != "json") {
         return Err("update check requires --check and --output json".to_owned());
     }
-    let user_root =
-        PathBuf::from(user_root.ok_or_else(|| "update check requires --user-root".to_owned())?);
+    let user_root = match user_root {
+        Some(path) => PathBuf::from(path),
+        None => super::user_install::resolve_user_root_path()?,
+    };
     let absolute = if user_root.is_absolute() {
         user_root
     } else {
@@ -135,6 +153,7 @@ fn parse_arguments(arguments: &[String]) -> Result<Arguments, String> {
             .join(user_root)
     };
     let user_root = hive_core::normalize_platform_root(&absolute);
+    super::user_install::reject_dot_hive_user_root(&user_root)?;
     Ok(Arguments { user_root })
 }
 
@@ -143,6 +162,16 @@ fn check(
     arguments: &Arguments,
     now_unix: i64,
     client: &impl MetadataClient,
+) -> Result<ActionResult, String> {
+    check_installed(arguments, now_unix, client, INSTALLED_PACKAGE)
+}
+
+#[allow(clippy::too_many_lines)]
+fn check_installed(
+    arguments: &Arguments,
+    now_unix: i64,
+    client: &impl MetadataClient,
+    installed: &str,
 ) -> Result<ActionResult, String> {
     let root = super::user_install::open_user_root_for_setup(&arguments.user_root)?;
     let config = super::user_setup::load_operational_config(&root)
@@ -155,6 +184,7 @@ fn check(
             None,
             None,
             false,
+            None,
             Vec::new(),
             Vec::new(),
         ));
@@ -165,65 +195,64 @@ fn check(
     let state = existing
         .as_deref()
         .and_then(|bytes| serde_json::from_slice::<UpdateCheckState>(bytes).ok())
-        .filter(|state| state.schema_version == 1);
-    if state.as_ref().is_some_and(|state| {
+        .filter(|state| {
+            state.schema_version == STATE_SCHEMA_VERSION && state.installed_version == installed
+        });
+    if let Some(state) = state.as_ref().filter(|state| {
         now_unix >= state.last_success_unix
             && now_unix - state.last_success_unix < SUCCESS_THROTTLE_SECONDS
     }) {
-        let current: SemVersion = env!("CARGO_PKG_VERSION")
-            .parse()
-            .map_err(|error| format!("compiled Hive version is invalid: {error}"))?;
-        let latest = state
-            .as_ref()
-            .and_then(|state| state.latest_version.parse::<SemVersion>().ok());
-        let update_available = latest.is_some_and(|latest| latest > current);
-        return Ok(outcome(
-            "hive.update-check-throttled",
-            "the last successful update check is less than 24 hours old",
-            Some(&current.to_string()),
-            state.as_ref().map(|state| state.latest_version.as_str()),
-            update_available,
-            Vec::new(),
-            Vec::new(),
-        ));
+        return Ok(
+            match super::update_activation::recorded_check_target(&state.latest_version, installed)
+                .ok()
+            {
+                Some(target) => compared(
+                    "hive.update-check-throttled",
+                    Some("the last successful update check is less than 24 hours old"),
+                    installed,
+                    &target,
+                    Vec::new(),
+                    Vec::new(),
+                ),
+                None => outcome(
+                    "hive.update-check-throttled",
+                    "the last successful update check is less than 24 hours old",
+                    Some(installed),
+                    Some(&state.latest_version),
+                    false,
+                    None,
+                    Vec::new(),
+                    Vec::new(),
+                ),
+            },
+        );
     }
 
+    let deferred = |error: String| {
+        outcome(
+            "hive.update-check-deferred",
+            &format!("update check deferred until the next host session: {error}"),
+            Some(installed),
+            None,
+            false,
+            None,
+            Vec::new(),
+            Vec::new(),
+        )
+    };
     let metadata = match client.fetch() {
         Ok(metadata) => metadata,
-        Err(error) => {
-            return Ok(outcome(
-                "hive.update-check-deferred",
-                &format!("update check deferred until the next host session: {error}"),
-                Some(env!("CARGO_PKG_VERSION")),
-                None,
-                false,
-                Vec::new(),
-                Vec::new(),
-            ));
-        }
+        Err(error) => return Ok(deferred(error)),
     };
-    let latest = match latest_version(&metadata) {
-        Ok(latest) => latest,
-        Err(error) => {
-            return Ok(outcome(
-                "hive.update-check-deferred",
-                &format!("update check deferred until the next host session: {error}"),
-                Some(env!("CARGO_PKG_VERSION")),
-                None,
-                false,
-                Vec::new(),
-                Vec::new(),
-            ));
-        }
+    let target = match super::update_activation::check_target(&metadata, installed) {
+        Ok(target) => target,
+        Err(error) => return Ok(deferred(error)),
     };
-    let current: SemVersion = env!("CARGO_PKG_VERSION")
-        .parse()
-        .map_err(|error| format!("compiled Hive version is invalid: {error}"))?;
-    let update_available = latest > current;
     let state = UpdateCheckState {
-        schema_version: 1,
+        schema_version: STATE_SCHEMA_VERSION,
         last_success_unix: now_unix,
-        latest_version: latest.to_string(),
+        installed_version: installed.to_owned(),
+        latest_version: target.exact.clone(),
     };
     let mut desired = serde_json_canonicalizer::to_vec(&state)
         .map_err(|error| format!("cannot serialize update-check state: {error}"))?;
@@ -234,20 +263,15 @@ fn check(
         existing.as_deref(),
         Some(&desired),
     )?;
-    Ok(outcome(
-        if update_available {
+    Ok(compared(
+        if target.newer {
             "hive.update-available"
         } else {
             "hive.update-check-current"
         },
-        if update_available {
-            "a newer Aigent Hive version is available; no update was installed"
-        } else {
-            "Aigent Hive is current; no update was installed"
-        },
-        Some(&current.to_string()),
-        Some(&latest.to_string()),
-        update_available,
+        None,
+        installed,
+        &target,
         vec![UPDATE_CHECK_STATE_RELATIVE.to_owned()],
         vec![Evidence {
             kind: "report",
@@ -257,19 +281,54 @@ fn check(
     ))
 }
 
-fn latest_version(bytes: &[u8]) -> Result<SemVersion, String> {
-    #[derive(Deserialize)]
-    struct RegistryMetadata {
-        versions: BTreeMap<String, serde_json::Value>,
+/// The command that installs `target`: test releases need the explicit test channel.
+fn update_command(target: &super::update_activation::CheckTarget) -> &'static str {
+    if target.test_channel {
+        "hive update --channel test"
+    } else {
+        "hive update"
     }
-    let metadata: RegistryMetadata = serde_json::from_slice(bytes)
-        .map_err(|error| format!("registry response is malformed JSON: {error}"))?;
-    metadata
-        .versions
-        .keys()
-        .filter_map(|version| version.parse::<SemVersion>().ok())
-        .max()
-        .ok_or_else(|| "registry response contains no strict released version".to_owned())
+}
+
+/// The installed package compared with the registry target, said plainly (OV170-202).
+fn compared(
+    code: &'static str,
+    prefix: Option<&str>,
+    installed: &str,
+    target: &super::update_activation::CheckTarget,
+    changed_paths: Vec<String>,
+    evidence: Vec<Evidence>,
+) -> ActionResult {
+    let release = if target.test_channel {
+        "test release"
+    } else {
+        "stable release"
+    };
+    let comparison = if target.newer {
+        format!(
+            "installed Aigent Hive {installed} is older than the published {release} {}; run `{}` to update. No update was installed",
+            target.exact,
+            update_command(target)
+        )
+    } else {
+        format!(
+            "installed Aigent Hive {installed} is current (published {release} {}). No update was installed",
+            target.exact
+        )
+    };
+    let message = prefix.map_or(comparison.clone(), |prefix| {
+        format!("{prefix}; {comparison}")
+    });
+    outcome(
+        code,
+        &message,
+        Some(installed),
+        Some(&target.exact),
+        target.newer,
+        Some(update_command(target)),
+        changed_paths,
+        evidence,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -279,6 +338,7 @@ fn outcome(
     current: Option<&str>,
     latest: Option<&str>,
     update_available: bool,
+    command: Option<&str>,
     changed_paths: Vec<String>,
     evidence: Vec<Evidence>,
 ) -> ActionResult {
@@ -291,11 +351,12 @@ fn outcome(
         message: message.to_owned(),
         changed_paths,
         evidence,
-        next_action: update_available.then(|| "run hive update".to_owned()),
+        next_action: update_available.then(|| format!("run {}", command.unwrap_or("hive update"))),
         data: Some(json!({
             "current_version": current,
             "latest_version": latest,
             "update_available": update_available,
+            "update_command": command,
             "installed": false
         })),
     }
@@ -369,58 +430,206 @@ mod tests {
         );
     }
 
+    fn tags(latest: &str, test: Option<&str>) -> FakeClient {
+        let test = test.map_or_else(String::new, |test| format!(r#","test":"{test}""#));
+        FakeClient(Ok(format!(
+            r#"{{"dist-tags":{{"latest":"{latest}"{test}}},"versions":{{}}}}"#
+        )
+        .into_bytes()))
+    }
+
+    fn arguments(temporary: &tempfile::TempDir) -> Arguments {
+        Arguments {
+            user_root: temporary.path().to_path_buf(),
+        }
+    }
+
     #[test]
     fn offline_checks_do_not_record_success_and_retry_next_session() {
         let temporary = user_root(true);
-        let arguments = Arguments {
-            user_root: temporary.path().to_path_buf(),
-        };
-        let first =
-            check(&arguments, 100, &FakeClient(Err("offline".to_owned()))).expect("deferred check");
-        let current: SemVersion = env!("CARGO_PKG_VERSION")
-            .parse()
-            .expect("current product version");
-        let newer = SemVersion {
-            patch: current.patch.checked_add(1).expect("next patch version"),
-            ..current
-        };
-        let second = check(
+        let arguments = arguments(&temporary);
+        let first = check_installed(
             &arguments,
-            101,
-            &FakeClient(Ok(format!(
-                r#"{{"versions":{{"{current}":{{}},"{newer}":{{}}}}}}"#
-            )
-            .into_bytes())),
+            100,
+            &FakeClient(Err("offline".to_owned())),
+            "0.16.0",
         )
-        .expect("retried check");
+        .expect("deferred check");
+        let second = check_installed(&arguments, 101, &tags("0.16.1", None), "0.16.0")
+            .expect("retried check");
 
         assert_eq!(first.code, "hive.update-check-deferred");
         assert_eq!(first.changed_paths.len(), 0);
         assert_eq!(second.code, "hive.update-available");
         assert_eq!(second.changed_paths, [UPDATE_CHECK_STATE_RELATIVE]);
+        assert_eq!(second.next_action.as_deref(), Some("run hive update"));
     }
 
     #[test]
     fn successful_checks_throttle_for_24_hours_without_network() {
         let temporary = user_root(true);
-        let arguments = Arguments {
-            user_root: temporary.path().to_path_buf(),
-        };
-        check(
-            &arguments,
-            10,
-            &FakeClient(Ok(br#"{"versions":{"0.7.0":{}}}"#.to_vec())),
-        )
-        .expect("first check");
-        let throttled = check(
+        let arguments = arguments(&temporary);
+        check_installed(&arguments, 10, &tags("0.7.0", None), "0.7.0").expect("first check");
+        let throttled = check_installed(
             &arguments,
             10 + SUCCESS_THROTTLE_SECONDS - 1,
             &FakeClient(Err("must not be observed".to_owned())),
+            "0.7.0",
         )
         .expect("throttled check");
 
         assert_eq!(throttled.code, "hive.update-check-throttled");
         assert_eq!(throttled.changed_paths.len(), 0);
+    }
+
+    /// OV170-202: this PC ran 0.17.0-test.18 while npm `test` was 0.17.0-test.22, and the check
+    /// compared with the stable 0.16.1 and reported "0.17.0" without the test number.
+    #[test]
+    fn a_test_install_compares_with_the_test_tag_and_names_the_full_versions() {
+        let temporary = user_root(true);
+        let result = check_installed(
+            &arguments(&temporary),
+            100,
+            &tags("0.16.1", Some("0.17.0-test.22")),
+            "0.17.0-test.18",
+        )
+        .expect("test-channel check");
+        assert_eq!(result.code, "hive.update-available");
+        let data = result.data.as_ref().expect("data");
+        assert_eq!(data["current_version"], "0.17.0-test.18");
+        assert_eq!(data["latest_version"], "0.17.0-test.22");
+        assert_eq!(data["update_available"], true);
+        assert_eq!(data["update_command"], "hive update --channel test");
+        assert_eq!(
+            result.next_action.as_deref(),
+            Some("run hive update --channel test")
+        );
+        assert!(
+            result.message.contains(
+                "installed Aigent Hive 0.17.0-test.18 is older than the published test release 0.17.0-test.22"
+            ),
+            "{}",
+            result.message
+        );
+
+        // The throttled answer within 24 hours says the same, from the record alone.
+        let throttled = check_installed(
+            &arguments(&temporary),
+            200,
+            &FakeClient(Err("must not be observed".to_owned())),
+            "0.17.0-test.18",
+        )
+        .expect("throttled check");
+        assert_eq!(throttled.code, "hive.update-check-throttled");
+        assert!(
+            throttled
+                .message
+                .contains("is older than the published test release 0.17.0-test.22"),
+            "{}",
+            throttled.message
+        );
+        assert_eq!(
+            throttled.data.as_ref().expect("data")["update_available"],
+            true
+        );
+    }
+
+    #[test]
+    fn a_current_test_install_and_a_stable_install_report_current() {
+        let temporary = user_root(true);
+        let current = check_installed(
+            &arguments(&temporary),
+            100,
+            &tags("0.16.1", Some("0.17.0-test.22")),
+            "0.17.0-test.22",
+        )
+        .expect("current test install");
+        assert_eq!(current.code, "hive.update-check-current");
+        assert_eq!(
+            current.data.as_ref().expect("data")["current_version"],
+            "0.17.0-test.22"
+        );
+        assert!(current
+            .message
+            .contains("is current (published test release 0.17.0-test.22)"));
+
+        // A stable install never moves to the test channel.
+        let stable = user_root(true);
+        let result = check_installed(
+            &arguments(&stable),
+            100,
+            &tags("0.16.1", Some("0.17.0-test.22")),
+            "0.16.1",
+        )
+        .expect("stable install");
+        assert_eq!(result.code, "hive.update-check-current");
+        assert_eq!(
+            result.data.as_ref().expect("data")["latest_version"],
+            "0.16.1"
+        );
+    }
+
+    #[test]
+    fn a_test_install_is_told_about_a_newer_stable_release() {
+        let temporary = user_root(true);
+        let result = check_installed(
+            &arguments(&temporary),
+            100,
+            &tags("0.17.0", Some("0.17.0-test.23")),
+            "0.17.0-test.23",
+        )
+        .expect("stable after test");
+        assert_eq!(result.code, "hive.update-available");
+        assert_eq!(
+            result.data.as_ref().expect("data")["latest_version"],
+            "0.17.0"
+        );
+        assert_eq!(result.next_action.as_deref(), Some("run hive update"));
+    }
+
+    #[test]
+    fn a_record_from_another_install_or_the_old_format_is_never_reused() {
+        let temporary = user_root(true);
+        let state = temporary.path().join(UPDATE_CHECK_STATE_RELATIVE);
+        fs::create_dir_all(state.parent().expect("runtime")).expect("runtime folder");
+        fs::write(
+            &state,
+            br#"{"last_success_unix":90,"latest_version":"0.16.1","schema_version":1}"#,
+        )
+        .expect("old record");
+        let fresh = check_installed(
+            &arguments(&temporary),
+            100,
+            &tags("0.16.1", Some("0.17.0-test.22")),
+            "0.17.0-test.18",
+        )
+        .expect("old format refetches");
+        assert_eq!(fresh.code, "hive.update-available");
+
+        // After the next test install the record of test.18 is not reused.
+        let after_install = check_installed(
+            &arguments(&temporary),
+            101,
+            &tags("0.16.1", Some("0.17.0-test.22")),
+            "0.17.0-test.22",
+        )
+        .expect("new install refetches");
+        assert_eq!(after_install.code, "hive.update-check-current");
+    }
+
+    #[test]
+    fn the_compiled_package_version_is_reported_with_its_test_number() {
+        let temporary = user_root(true);
+        let result = check(
+            &arguments(&temporary),
+            100,
+            &FakeClient(Err("offline".to_owned())),
+        )
+        .expect("deferred check");
+        assert_eq!(
+            result.data.as_ref().expect("data")["current_version"],
+            INSTALLED_PACKAGE
+        );
     }
 
     #[test]
@@ -438,5 +647,31 @@ mod tests {
         assert_eq!(result.code, "hive.update-check-disabled");
         assert_eq!(result.changed_paths.len(), 0);
         assert!(!temporary.path().join(UPDATE_CHECK_STATE_RELATIVE).exists());
+    }
+
+    #[test]
+    fn parse_defaults_user_root_and_rejects_dot_hive_directory() {
+        let parsed = parse_arguments(&[
+            "--check".to_owned(),
+            "--output".to_owned(),
+            "json".to_owned(),
+        ])
+        .expect("update --check should default --user-root to home");
+        assert!(parsed.user_root.is_absolute());
+
+        let temporary = user_root(true);
+        let dot_hive = temporary.path().join(".hive");
+        let error = parse_arguments(&[
+            "--check".to_owned(),
+            "--user-root".to_owned(),
+            dot_hive.to_string_lossy().into_owned(),
+            "--output".to_owned(),
+            "json".to_owned(),
+        ])
+        .expect_err(".hive directory should be rejected as --user-root");
+        assert!(
+            error.contains("--user-root must be the user's home directory"),
+            "{error}"
+        );
     }
 }

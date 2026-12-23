@@ -42,43 +42,53 @@ fn result(
     }
 }
 
-pub(super) fn emit(json_output: bool, result: &ActionResult) -> ExitCode {
+pub(super) fn emit(json_output: bool, mut result: ActionResult) -> ExitCode {
+    help(&mut result);
     if !json_output {
-        crate::human_output::guidance(&guidance(result));
+        crate::human_output::guidance(&guidance(&result));
     }
-    crate::emit_action_result(result)
+    crate::emit_action_result(&result)
+}
+
+/// OV170-103 3.1 items 4, 5 and 8: every failed update names the help page. A link the newer
+/// program returned (already checked) wins; without a usable child result this program links
+/// the page for its own versions, code and operating system.
+fn help(result: &mut ActionResult) {
+    if result.exit_code == 0 {
+        return;
+    }
+    let data = result.data.get_or_insert_with(|| json!({}));
+    if !data.is_object() {
+        *data = json!({});
+    }
+    let child = data["completion"]["data"]["help_url"]
+        .as_str()
+        .filter(|url| crate::update_help::trusted_help_url(url))
+        .map(str::to_owned);
+    let url = child.unwrap_or_else(|| {
+        crate::update_help::help_url_here(
+            data["from_version"].as_str(),
+            data["requested_version"].as_str(),
+            result.code,
+            result.status,
+        )
+    });
+    data["help_url"] = json!(url);
+    data["help_fallback_url"] = json!(crate::update_help::fallback());
 }
 
 pub(super) fn error(json_output: bool, message: String) -> ExitCode {
     emit(
         json_output,
-        &result("error", "hive.update-failed", 2, message),
+        result("error", "hive.update-failed", 2, message),
     )
 }
 
 pub(super) fn needs_input(json_output: bool, message: &str) -> ExitCode {
     emit(
         json_output,
-        &result("needs-input", "hive.update-needs-input", 2, message.into()),
+        result("needs-input", "hive.update-needs-input", 2, message.into()),
     )
-}
-
-pub(super) fn cleanup_pending(language: Language, view: &Value, resume: String) -> ActionResult {
-    let mut result = result(
-        "pending",
-        "hive.update-cleanup-pending",
-        2,
-        match language {
-            Language::Ko => "이전 갱신의 옛 실행 파일이 아직 사용 중입니다. 사용이 끝난 뒤 같은 명령으로 재개할 수 있습니다.",
-            Language::En => "The previous program image is still in use. Run the same command after it exits.",
-        }
-        .into(),
-    );
-    result.data = Some(
-        json!({"cleanup":view,"resume_command":resume,"completion_verified":false,"model_calls":0}),
-    );
-    result.next_action = Some(resume);
-    result
 }
 
 pub(super) fn cleanup(
@@ -186,6 +196,10 @@ pub(super) fn finished(
         .and_then(|report| report.data.clone())
         .filter(serde_json::Value::is_object)
         .unwrap_or_else(|| json!({}));
+    // The pointer copy exists for older printers; this program prints `migration_guide` once.
+    if let Some(fields) = data.as_object_mut() {
+        fields.remove(crate::migration::LEGACY_PRINTER_KEY);
+    }
     data["interface_language"] = json!(if language == Language::Ko { "ko" } else { "en" });
     data["from_version"] = json!(core.from_version);
     data["to_version"] = json!(core.to_version);
@@ -227,6 +241,10 @@ pub(super) fn guidance(result: &ActionResult) -> Vec<String> {
     let mut lines = Vec::new();
     if let Some(line) = cleanup_guidance(data, ko) {
         lines.push(line);
+    }
+    // OV170-052: agents read this line; the guide itself is English for every language.
+    if data["migration_guide"].is_object() && result.exit_code == 0 {
+        lines.push(crate::migration::pointer_sentence(&data["migration_guide"]));
     }
     if let Some(core) = data["steps"]["core"].as_str() {
         let state = match (ko, core) {
@@ -286,10 +304,10 @@ pub(super) fn guidance(result: &ActionResult) -> Vec<String> {
             }
         };
         lines.push(if ko {
-            format!("전역 기본 보호: 작업 전 기준 {} · 재설정 {} · 0% {} · 작업 중 감시 {}. 세션·프로젝트별 예외는 별도입니다.",
-                flag(&preflight["threshold_enabled"]),flag(&preflight["reset_enabled"]),flag(&preflight["zero_quota_enabled"]),flag(&midway["enabled"]))
-        } else { format!("Global protection defaults: preflight threshold {} · reset {} · zero quota {} · monitoring {}. Session and project overrides are separate.",
-            flag(&preflight["threshold_enabled"]),flag(&preflight["reset_enabled"]),flag(&preflight["zero_quota_enabled"]),flag(&midway["enabled"])) });
+            format!("전역 기본 사용량 설정: 기준 아래에서 자동 작업 제한 {} · 작업 중 감시 {}. 세션·프로젝트별 예외는 별도입니다.",
+                flag(&preflight["threshold_enabled"]),flag(&midway["enabled"]))
+        } else { format!("Global usage defaults: hold automatic work at the threshold {} · monitoring {}. Session and project overrides are separate.",
+            flag(&preflight["threshold_enabled"]),flag(&midway["enabled"])) });
     }
     if let Some(state) = data["monitor_state"]["controller_state"].as_str() {
         let state = if ko {
@@ -306,6 +324,13 @@ pub(super) fn guidance(result: &ActionResult) -> Vec<String> {
             format!("확인한 감시 실행 상태: {state}")
         } else {
             format!("Observed monitor state: {state}")
+        });
+    }
+    if let (true, Some(url)) = (result.exit_code != 0, data["help_url"].as_str()) {
+        lines.push(if ko {
+            format!("도움말: {url}")
+        } else {
+            format!("Help: {url}")
         });
     }
     lines
@@ -353,6 +378,62 @@ mod tests {
         );
         assert_eq!(result.exit_code, 5);
         assert_eq!(result.message, "earlier setup failure");
+    }
+
+    #[test]
+    fn a_completed_update_from_an_older_install_names_the_migration_guide() {
+        let pointer = crate::migration::pointer(Some("0.16.1"), Some("codex")).unwrap();
+        let mut result = result("success", "hive.update-complete", 0, "done".into());
+        result.data = Some(json!({"interface_language":"ko","migration_guide":pointer}));
+        let lines = guidance(&result);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("hive migration guide --from 0.16.1")),
+            "{lines:?}"
+        );
+        result.exit_code = 2;
+        assert!(!guidance(&result)
+            .iter()
+            .any(|line| line.contains("migration guide")));
+    }
+
+    #[test]
+    fn this_program_names_the_migration_guide_once() {
+        let pointer = crate::migration::pointer(Some("0.16.1"), Some("claude")).unwrap();
+        let completion: Report = serde_json::from_value(json!({
+            "action":"UpdateHiveUser","status":"success","exit_code":0,
+            "code":"hive.user-update-complete","message":"done","next_action":null,
+            "data":{"interface_language":"ko","selected_hosts":["claude"],
+                "message":crate::migration::pointer_sentence(&pointer),"migration_guide":pointer}
+        }))
+        .unwrap();
+        let core = CoreUpdate {
+            from_version: Some("0.16.1".into()),
+            status: "verified",
+            ..CoreUpdate::default()
+        };
+        let result = finished(
+            Ok(FlowOutcome::Installed),
+            Some(&completion),
+            Language::Ko,
+            &core,
+        );
+        let data = result.data.as_ref().unwrap();
+        assert!(data.get(crate::migration::LEGACY_PRINTER_KEY).is_none());
+        assert!(data["migration_guide"].is_object());
+        let mut text = guidance(&result).join("\n");
+        text.push('\n');
+        text.push_str(&crate::human_output::render(
+            &serde_json::to_value(&result).unwrap(),
+            crate::user_setup::InterfaceLanguage::Ko,
+            "update",
+        ));
+        assert_eq!(
+            text.matches("hive migration guide --from 0.16.1").count(),
+            1,
+            "{text}"
+        );
     }
 
     #[test]

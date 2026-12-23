@@ -75,7 +75,7 @@ elif arguments == ["plugin", "list"]:
             "name": "aigent-hive",
             "source": "antigravity",
             "importedAt": "2026-07-27T00:00:00Z",
-            "components": ["skills"],
+            "components": ["skills", "hooks"],
         }]}))
     else:
         print("No imported plugins.")
@@ -670,7 +670,7 @@ else:
         )
         replacements = {
             "<project-root>": str(self.project),
-            "<user-root>": str(self.user_root),
+            "<home>": str(self.user_root),
             "<id>": "alpha",
             "<category>": "fact",
         }
@@ -694,7 +694,7 @@ else:
             "--scope auto --query <query>",
             {
                 "<current-project-root>": str(self.project),
-                "<user-root>": str(self.user_root),
+                "<home>": str(self.user_root),
                 "<query>": "deterministic",
             },
         )

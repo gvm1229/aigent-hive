@@ -15,8 +15,11 @@ from tests.conformance.support.harness import (
     ACTION_RESULT_SCHEMA,
     FIXTURE_ROOT,
     Phase1CliTestCase,
-    read_yaml,
+    delete_project_setting,
+    read_project_yaml,
     snapshot_tree,
+    write_project_setting,
+    write_project_yaml,
     write_yaml,
 )
 
@@ -457,12 +460,12 @@ class Phase1HookRevocation(Phase1CliTestCase):
         self,
     ) -> None:
         target = self.install_hooks()
-        ledger_path = target / ".hive/config/approved-hooks.yml"
-        ledger = read_yaml(ledger_path)
+        ledger_path = ".hive/config/approved-hooks.yml"
+        ledger = read_project_yaml(target, ledger_path)
         hooks = ledger["hooks"]
         self.assertIsInstance(hooks, list)
         hooks[0]["consent_digest"] = f"sha256:{'0' * 64}"
-        write_yaml(ledger_path, ledger)
+        write_project_yaml(target, ledger_path, ledger)
 
         self.assert_tamper_blocks_revocation(target)
 
@@ -528,13 +531,13 @@ class Phase1InstalledValidation(Phase1CliTestCase):
 
     def test_validate_rejects_missing_required_generated_file(self) -> None:
         target = self.install()
-        (target / ".hive/config/knowledge-scope.yml").unlink()
+        delete_project_setting(target, ".hive/config/knowledge-scope.yml")
 
         self.assert_validate_rejects_preserving_tree(target)
 
     def test_validate_rejects_missing_approved_hook_ledger(self) -> None:
         target = self.install(with_hooks=True)
-        (target / ".hive/config/approved-hooks.yml").unlink()
+        delete_project_setting(target, ".hive/config/approved-hooks.yml")
 
         self.assert_validate_rejects_preserving_tree(
             target,
@@ -572,8 +575,10 @@ class Phase1InstalledValidation(Phase1CliTestCase):
 
     def test_validate_rejects_corrupted_required_generated_file(self) -> None:
         target = self.install()
-        (target / ".hive/config/knowledge-scope.yml").write_bytes(
-            b"include: [tampered]\nexclude: []\n"
+        write_project_setting(
+            target,
+            ".hive/config/knowledge-scope.yml",
+            "include: [tampered]\nexclude: []\n",
         )
 
         self.assert_validate_rejects_preserving_tree(target)

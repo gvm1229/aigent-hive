@@ -266,6 +266,12 @@ fn update(arguments: &UpdateArguments) -> Result<ActionResult, AdapterError> {
         .as_deref()
         .ok_or_else(|| AdapterError::Input("missing release bundle".to_owned()))?;
     let now_unix = current_unix_time()?;
+    // This writer knows only old settings paths: give moved settings back their old files
+    // first, and move them again after a successful update (OV170-036).
+    if mode == UpdateMode::Apply {
+        crate::project_upgrade::unfold_project_settings(target.requested_path())
+            .map_err(map_update_error)?;
+    }
     let outcome = execute_update_in(
         target.target_dir(),
         &UpdateRequest {
@@ -284,11 +290,21 @@ fn update(arguments: &UpdateArguments) -> Result<ActionResult, AdapterError> {
             "release update dry-run completed without target mutation",
             Vec::new(),
         ),
-        UpdateMode::Apply => (
-            "hive.update-complete",
-            "release update activated and the disposable index was rebuilt",
-            outcome.changed_paths.clone(),
-        ),
+        UpdateMode::Apply => {
+            let mut changed = outcome.changed_paths.clone();
+            for path in crate::project_upgrade::record_project_settings(target.requested_path())
+                .map_err(map_update_error)?
+            {
+                if !changed.contains(&path) {
+                    changed.push(path);
+                }
+            }
+            (
+                "hive.update-complete",
+                "release update activated and the disposable index was rebuilt",
+                changed,
+            )
+        }
     };
     Ok(ActionResult {
         schema_version: 1,

@@ -21,7 +21,13 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub(crate) mod antigravity_statusline;
+mod backup_dir;
+pub(crate) mod browser_report;
+pub(crate) mod claude_browser_deny;
+pub(crate) mod claude_memory;
 pub(crate) mod claude_statusline;
+pub(crate) mod host_settings_ledger;
 mod migration;
 mod progress_store;
 mod projection_journal;
@@ -37,6 +43,31 @@ pub(crate) fn run_update_completion(arguments: &[String]) -> ExitCode {
     setup_engine::run_update_completion(arguments)
 }
 
+/// OV170-089 U2: finish an older user installation on the first command of this Hive.
+pub(crate) fn first_run_update(root: &Path) -> ActionResult {
+    setup_engine::first_run_update(root)
+}
+
+/// U3: whether a `user-feature-answers.yml` sample reads in this Hive.
+#[cfg(test)]
+pub(crate) fn reads_feature_answers(bytes: &[u8]) -> Result<u32, String> {
+    serde_yaml::from_slice::<UserFeatureAnswers>(bytes)
+        .map(|answers| answers.schema_version)
+        .map_err(|error| error.to_string())
+}
+
+/// U3: saved project answers after the v1 -> v2 conversion that project setup applies to them.
+#[cfg(test)]
+pub(crate) fn migrated_saved_answers(bytes: &[u8]) -> Result<serde_json::Value, String> {
+    setup_engine::migrated_saved_answers(bytes).map_err(|error| error.message().to_owned())
+}
+
+/// U7: whether a historical `__complete-user-update` handoff still parses.
+#[cfg(test)]
+pub(crate) fn accepts_completion_handoff(arguments: &[String]) -> Result<(), String> {
+    setup_engine::accepts_completion_handoff(arguments)
+}
+
 pub(crate) fn run_project_setup(arguments: &[String]) -> ExitCode {
     setup_engine::run_project(arguments)
 }
@@ -49,15 +80,6 @@ pub(crate) fn execute_project_file(
 
 pub(crate) fn command_timeout(requested: std::time::Duration) -> std::time::Duration {
     setup_engine::command_timeout(requested)
-}
-
-pub(crate) fn resume_pending_update(
-    root: &Path,
-    interactive: bool,
-    confirmed_only: bool,
-) -> Result<Option<ActionResult>, String> {
-    setup_engine::resume_pending_update(root, interactive, confirmed_only)
-        .map_err(|error| error.message().to_owned())
 }
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -116,6 +138,7 @@ USAGE:
     hive setup --progress save --scope user --step <step> (--answers|--quick-answers) <yml> [--user-root <dir>] [--output json]
     hive setup --progress status|clear --scope user [--user-root <dir>] [--output json]
     hive setup --progress save|status|clear --scope project --target <dir> [--step <step> --answers <yml>] [--user-root <dir>] [--output json]
+    hive setup --scope user --backup-dir <absolute-folder>|default [--user-root <dir>] [--output json]
 
 MODES:
     --summary    Bound JSON status/completion output; not an approval preview
@@ -290,21 +313,151 @@ pub(crate) struct SkillPreferences {
 pub(crate) struct DiscordGuardPreferences {
     #[serde(default)]
     pub(crate) enabled: bool,
+    /// One channel for every Hive Discord message, or a channel chosen for each category.
+    #[serde(default)]
+    pub(crate) layout: DiscordLayout,
+    /// Channel for every category without its own channel. A plain ID, not a secret; the one
+    /// bot's token is always read from `HIVE_DISCORD_BOT_TOKEN`. The pre-0.17.0 single
+    /// `channel_id` key moves here on read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) webhook_url_env: Option<String>,
+    pub(crate) default_channel_id: Option<String>,
+    /// Own channel ID per category, only with the `split` layout. A category without an entry
+    /// uses the default channel, so which categories are split out is exactly this map's keys.
+    /// Always written (possibly empty) so setup can store one category's answer at
+    /// `/usage_guard/discord/category_channels/<category>`.
+    #[serde(default)]
+    pub(crate) category_channels: BTreeMap<DiscordCategory, String>,
     #[serde(default)]
     pub(crate) request_privacy: DiscordRequestPrivacy,
     #[serde(default = "default_discord_message_fields")]
     pub(crate) message_fields: Vec<DiscordMessageField>,
+    /// Discord user IDs whose reactions answer autonomous-loop decision questions when a loop
+    /// names none of its own (OV170-074). Plain IDs, not secrets; usually learned by
+    /// `hive discord register`. Absent while empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) allowed_user_ids: Vec<String>,
+    /// What a decision question with no answer in time does (OV170-075): `auto` lets the AI
+    /// agent choose per loop, `manual` always pauses and holds all work, `independent` always
+    /// keeps working. Absent means `auto`; written once setup asks it, removed with Discord off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) no_reply_mode: Option<hive_core::loop_decision::NoReplyMode>,
+    /// The longest time a decision question waits, in seconds (60 to 86400, OV170-075). Absent
+    /// means 30 minutes. A loop's own shorter `timeout_seconds` still applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) decision_wait_seconds: Option<u64>,
+    /// The orchestrator slot dashboard switch (OV170-169). Absent means `off`: the dashboard is
+    /// sent only when the user chooses it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) dashboard: Option<DiscordDashboardSwitch>,
+    /// The shortest time between two dashboard edits, in seconds (10 to 3600). Absent means 60.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) dashboard_min_interval_seconds: Option<u64>,
+}
+
+/// `discord.dashboard`: whether the orchestrator keeps one Discord dashboard message.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum DiscordDashboardSwitch {
+    On,
+    #[default]
+    Off,
+}
+
+impl DiscordGuardPreferences {
+    /// The saved channel for one category: its own channel with the `split` layout, else the
+    /// default channel. `None` means `channel-not-configured`. Ignores the enabled switch.
+    pub(crate) fn channel_for(&self, category: DiscordCategory) -> Option<&str> {
+        (self.layout == DiscordLayout::Split)
+            .then(|| self.category_channels.get(&category).map(String::as_str))
+            .flatten()
+            .or(self.default_channel_id.as_deref())
+    }
 }
 
 impl Default for DiscordGuardPreferences {
     fn default() -> Self {
         Self {
             enabled: false,
-            webhook_url_env: None,
+            layout: DiscordLayout::Single,
+            default_channel_id: None,
+            category_channels: BTreeMap::new(),
             request_privacy: DiscordRequestPrivacy::Summary,
             message_fields: default_discord_message_fields(),
+            allowed_user_ids: Vec::new(),
+            no_reply_mode: None,
+            decision_wait_seconds: None,
+            dashboard: None,
+            dashboard_min_interval_seconds: None,
+        }
+    }
+}
+
+/// How Hive Discord messages spread over channels. The user chooses; Hive imposes nothing.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum DiscordLayout {
+    /// Every category goes to the default channel.
+    #[default]
+    Single,
+    /// Each category's chosen channel; a category without one uses the default channel.
+    Split,
+}
+
+/// The kinds of Hive Discord messages, each routable to its own channel. A new category is one
+/// variant here plus its entry in [`DiscordCategory::ALL`] (and its setup question).
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum DiscordCategory {
+    /// Reached thresholds, usage resets and runs held back at a threshold.
+    UsageGuard,
+    /// Autonomous-loop status notifications.
+    Loop,
+    /// Decision questions answered by tapping an emoji reaction.
+    Decision,
+    /// `hive msg` team mediation notices.
+    Mediation,
+    /// The orchestrator's slot dashboard and its worsening notices (OV170-169).
+    Orchestrator,
+}
+
+impl DiscordCategory {
+    pub(crate) const ALL: [Self; 5] = [
+        Self::UsageGuard,
+        Self::Loop,
+        Self::Decision,
+        Self::Mediation,
+        Self::Orchestrator,
+    ];
+
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::UsageGuard => "usage-guard",
+            Self::Loop => "loop",
+            Self::Decision => "decision",
+            Self::Mediation => "mediation",
+            Self::Orchestrator => "orchestrator",
+        }
+    }
+
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|category| category.as_str() == value)
+    }
+
+    /// Plain name shown in setup questions and the channel summary.
+    pub(crate) const fn label(self, korean: bool) -> &'static str {
+        match (self, korean) {
+            (Self::UsageGuard, true) => "사용량 보호 알림",
+            (Self::UsageGuard, false) => "usage-guard alerts",
+            (Self::Loop, true) => "반복 작업 알림",
+            (Self::Loop, false) => "loop notifications",
+            (Self::Decision, true) => "반응으로 답하는 결정 질문",
+            (Self::Decision, false) => "decision questions answered by reaction",
+            (Self::Mediation, true) => "팀 중재 알림",
+            (Self::Mediation, false) => "mediation notices",
+            (Self::Orchestrator, true) => "작업자 자리 현황판",
+            (Self::Orchestrator, false) => "worker slot dashboard",
         }
     }
 }
@@ -356,6 +509,92 @@ fn default_discord_message_fields() -> Vec<DiscordMessageField> {
     ]
 }
 
+/// Where recovery backups go (OV170-109).
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum BackupMode {
+    /// `<home>/hive-backups`.
+    #[default]
+    Default,
+    /// The folder in `location`.
+    Custom,
+}
+
+/// The backup folder answer (OV170-109, OV170-189). A setup that never answered the question,
+/// such as one made before 0.17.0, saves no `backup` group and keeps its exact bytes; an answer,
+/// even the default folder, saves `mode`, so later setup and updates know it was asked once.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BackupPreferences {
+    /// `None` when the question was never answered; the default folder is used then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) mode: Option<BackupMode>,
+    /// The chosen absolute folder; only with the custom mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) location: Option<String>,
+}
+
+impl BackupPreferences {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The saved answer that keeps the default folder.
+    pub(crate) fn default_answer() -> Self {
+        Self {
+            mode: Some(BackupMode::Default),
+            location: None,
+        }
+    }
+}
+
+/// How many writing workers an orchestrator may run at once (OV170-187).
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum WorkerLimitMode {
+    /// [`hive_core::slot_ledger::DEFAULT_WRITING_SLOTS`] (3).
+    #[default]
+    Default,
+    /// The number in `count`.
+    Custom,
+    /// No number of its own: usage protection's allowed slots alone bound it.
+    Unlimited,
+}
+
+/// The worker limit answer (OV170-187). A setup that never answered it saves no `worker_limit`
+/// group, keeps its exact bytes and runs 3 workers at most.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WorkerLimitPreferences {
+    /// `None` when the question was never answered; the default 3 is used then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) mode: Option<WorkerLimitMode>,
+    /// The chosen number, 1 to 99; only with the custom mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) count: Option<u8>,
+}
+
+/// The largest number the worker limit question accepts.
+pub(crate) const MAX_WORKER_LIMIT: u8 = 99;
+
+impl WorkerLimitPreferences {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The limit in force: `Some(n)` for a number, `None` for no limit.
+    pub(crate) fn limit(&self) -> Option<u8> {
+        match self.mode.unwrap_or_default() {
+            WorkerLimitMode::Default => Some(hive_core::slot_ledger::DEFAULT_WRITING_SLOTS),
+            WorkerLimitMode::Custom => Some(
+                self.count
+                    .unwrap_or(hive_core::slot_ledger::DEFAULT_WRITING_SLOTS),
+            ),
+            WorkerLimitMode::Unlimited => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateCheckPreferences {
@@ -371,6 +610,56 @@ pub(crate) enum AiCoauthor {
     #[default]
     Forbid,
     Allow,
+}
+
+/// Where agents open web and localhost previews.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum BrowserTarget {
+    #[default]
+    DefaultBrowser,
+    InApp,
+}
+
+/// Preview browser choice; an install without the key keeps the defaults.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BrowserPreferences {
+    #[serde(default)]
+    pub(crate) target: BrowserTarget,
+    /// Reuse a tab the agent's own session already opened; a new tab only when it has none. The
+    /// key keeps its 0.17.0-test name; a host browser tool cannot see the user's tab (OV170-022).
+    #[serde(default = "default_true")]
+    pub(crate) reuse_active_tab: bool,
+    /// Raw default-browser answer the setup Skill read from the operating system.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) detected_default: Option<String>,
+}
+
+impl Default for BrowserPreferences {
+    fn default() -> Self {
+        Self {
+            target: BrowserTarget::default(),
+            reuse_active_tab: true,
+            detected_default: None,
+        }
+    }
+}
+
+/// Whether design-curate uses Hive's bundled design sources.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum DesignBundle {
+    #[default]
+    Recommended,
+    Blank,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignPreferences {
+    #[serde(default)]
+    pub(crate) bundle: DesignBundle,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -406,6 +695,10 @@ pub(crate) struct UserSetupConfig {
     pub(crate) profile: UserProfile,
     pub(crate) persona: CatalogSelection,
     pub(crate) selected_hosts: Vec<SelectedHost>,
+    /// Other providers this person can use for review or delegation (OV170-163): `claude`,
+    /// `codex`, or only `none`. Absent until asked, so older setup files keep their bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) available_providers: Option<Vec<String>>,
     pub(crate) skills: SkillPreferences,
     #[serde(default)]
     pub(crate) update_check: UpdateCheckPreferences,
@@ -413,6 +706,15 @@ pub(crate) struct UserSetupConfig {
     pub(crate) judge_invocation: JudgeInvocation,
     #[serde(default)]
     pub(crate) ai_coauthor: AiCoauthor,
+    #[serde(default)]
+    pub(crate) browser: BrowserPreferences,
+    #[serde(default)]
+    pub(crate) design: DesignPreferences,
+    #[serde(default, skip_serializing_if = "BackupPreferences::is_default")]
+    pub(crate) backup: BackupPreferences,
+    /// Writing workers at once (OV170-187); absent until asked, which means 3.
+    #[serde(default, skip_serializing_if = "WorkerLimitPreferences::is_default")]
+    pub(crate) worker_limit: WorkerLimitPreferences,
     pub(crate) usage_guard: UsageGuardPreferences,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) preference_decisions: hive_core::preferences::PreferenceDecisions,
@@ -624,15 +926,33 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     if arguments.first().map(String::as_str) == Some("feature") {
         return run_feature(&arguments[1..]);
     }
+    if backup_dir::handles(arguments) {
+        return backup_dir::run(arguments);
+    }
+    if claude_memory::handles(arguments) {
+        return claude_memory::run(arguments);
+    }
+    if claude_browser_deny::handles(arguments) {
+        return claude_browser_deny::run(arguments);
+    }
     if claude_statusline::handles(arguments) {
         return claude_statusline::run(arguments);
+    }
+    if antigravity_statusline::handles(arguments) {
+        return antigravity_statusline::run(arguments);
     }
     if setup_engine::handles(arguments) {
         return setup_engine::run(arguments, summary);
     }
     let result = setup_engine::file_options(arguments)
         .and_then(|(arguments, options)| {
-            parse(&arguments).and_then(|arguments| setup_engine::execute_file(&arguments, &options))
+            parse(&arguments).and_then(|arguments| {
+                let mut result = setup_engine::execute_file(&arguments, &options)?;
+                if arguments.mode == SetupMode::Apply {
+                    crate::usage_control::unmeasured_after_setup(&arguments.user_root, &mut result);
+                }
+                Ok(result)
+            })
         })
         .unwrap_or_else(|error| {
             setup_engine::messages::failure(&error, setup_engine::messages::language(arguments))
@@ -640,6 +960,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     emit_action_result(&setup_engine::compact_result(result, summary))
 }
 
+pub(crate) use claude_statusline::measurement_settings as claude_measurement_settings;
 pub(crate) use setup_engine::{
     compact_result as setup_summary, summary_arguments as setup_output_arguments,
 };
@@ -1183,6 +1504,9 @@ fn parse_progress(arguments: &[String]) -> Result<ProgressArguments, SetupError>
 
 fn execute_progress(arguments: ProgressArguments) -> Result<ActionResult, SetupError> {
     let store = arguments.store;
+    if matches!(arguments.action, ProgressAction::Clear) {
+        return clear_progress(&store);
+    }
     let snapshot = store.load()?;
     let result = match arguments.action {
         ProgressAction::Save { step, answers } => {
@@ -1217,15 +1541,7 @@ fn execute_progress(arguments: ProgressArguments) -> Result<ActionResult, SetupE
             Vec::new(),
             snapshot.progress.as_ref(),
         ),
-        ProgressAction::Clear => progress_result(
-            "ClearUserSetupProgress",
-            "success",
-            0,
-            "hive.user-setup-progress-cleared",
-            "setup progress cleared",
-            store.clear(&snapshot)?,
-            None,
-        ),
+        ProgressAction::Clear => unreachable!("clear never loads progress"),
     };
     let mut result = result;
     if store.binding.scope == hive_core::preferences::PreferenceScope::Project {
@@ -1250,6 +1566,50 @@ fn execute_progress(arguments: ProgressArguments) -> Result<ActionResult, SetupE
             .progress
             .as_ref()
             .is_none_or(|p| store.resume_ready(p)));
+        data["quarantined"] = json!(snapshot.quarantined);
+    }
+    if !snapshot.quarantined.is_empty() {
+        let fields: Vec<_> = snapshot
+            .quarantined
+            .iter()
+            .map(|item| format!("{} `{}`", item.path, item.field))
+            .collect();
+        result.message = format!(
+            "{}; damaged setup progress was set aside ({}) with a copy in {}",
+            result.message,
+            fields.join(", "),
+            snapshot.quarantined[0].backup
+        );
+    }
+    Ok(result)
+}
+
+/// Clear works on damaged progress: it backs up and removes the files without reading them
+/// as progress (upgrade contract U8).
+fn clear_progress(store: &progress_store::ProgressStore) -> Result<ActionResult, SetupError> {
+    let (backup, changed) = store.clear_unchecked()?;
+    let project = store.binding.scope == hive_core::preferences::PreferenceScope::Project;
+    let mut result = progress_result(
+        if project {
+            "ClearProjectSetupProgress"
+        } else {
+            "ClearUserSetupProgress"
+        },
+        "success",
+        0,
+        if project {
+            "hive.project-setup-progress-cleared"
+        } else {
+            "hive.user-setup-progress-cleared"
+        },
+        "setup progress cleared",
+        changed,
+        None,
+    );
+    if let Some(data) = result.data.as_mut() {
+        data["binding"] = json!(store.binding);
+        data["resume_ready"] = json!(true);
+        data["backup"] = json!(backup);
     }
     Ok(result)
 }
@@ -1383,7 +1743,11 @@ fn progress_contains_secret(value: &JsonValue) -> bool {
                 || progress_contains_secret(value)
         }),
         JsonValue::Array(values) => values.iter().any(progress_contains_secret),
-        JsonValue::String(value) => value.starts_with("https://") || value.starts_with("http://"),
+        JsonValue::String(value) => {
+            value.starts_with("https://")
+                || value.starts_with("http://")
+                || hive_core::loop_decision::plausible_bot_token(value.trim())
+        }
         _ => false,
     }
 }
@@ -1460,6 +1824,7 @@ fn parse(arguments: &[String]) -> Result<Arguments, SetupError> {
     })
 }
 
+#[cfg(not(test))]
 fn resolve_user_root() -> Result<PathBuf, SetupError> {
     let value = if cfg!(windows) {
         env::var_os("USERPROFILE")
@@ -1470,6 +1835,13 @@ fn resolve_user_root() -> Result<PathBuf, SetupError> {
     Ok(PathBuf::from(value))
 }
 
+/// Unit tests share the disposable user root, never the real user folder (OV170-091).
+#[cfg(test)]
+#[allow(clippy::unnecessary_wraps)] // same signature as the real lookup
+fn resolve_user_root() -> Result<PathBuf, SetupError> {
+    Ok(crate::user_install::unit_test_user_root())
+}
+
 #[cfg(test)]
 fn execute(arguments: &Arguments) -> Result<ActionResult, SetupError> {
     setup_engine::execute_file(arguments, &setup_engine::FileOptions::default())
@@ -1478,6 +1850,9 @@ fn execute(arguments: &Arguments) -> Result<ActionResult, SetupError> {
 #[derive(Clone, Copy)]
 enum SetupBase<'a> {
     Current,
+    /// Post-apply validation in the same operation. The listed hosts were already isolated
+    /// as unverified by that apply (OV170-068), so their failed validation is not new.
+    AfterApply(&'a [SelectedHost]),
     Expected(Option<&'a [u8]>),
     Bound {
         expected: Option<&'a [u8]>,
@@ -1500,21 +1875,28 @@ fn execute_answers(
     .map_err(SetupError::Conflict)?;
     let expected = match expected_config {
         SetupBase::Expected(expected) | SetupBase::Bound { expected, .. } => Some(expected),
-        SetupBase::Current => None,
+        SetupBase::Current | SetupBase::AfterApply(_) => None,
     };
     if expected.is_some_and(|expected| expected != existing.as_deref()) {
         return Err(SetupError::Conflict(
             "settings changed after the setup preview".to_owned(),
         ));
     }
-    let legacy_answers = existing.as_deref() == Some(answer_bytes)
-        && has_legacy_recommended_skill_selection(answer_bytes)?;
-    let config = if legacy_answers {
+    // Answers that are the installed setup itself bring nothing new: they are read the way an
+    // installed setup is, so an older valid setup (for example 0.8.0 `skills.mode: all` without
+    // `usage_guard.stop_remaining_percent`) is never refused for its own bytes (#407 defect 12).
+    let installed_answers = existing.as_deref() == Some(answer_bytes);
+    let config = if installed_answers {
         parse_and_validate_installed_config(answer_bytes)?
     } else {
         parse_and_validate_config(answer_bytes)?
     };
     validate_registered_project_overrides(&config, &arguments.user_root)?;
+    validate_backup_folder(
+        &config,
+        &arguments.user_root,
+        arguments.mode == SetupMode::Apply,
+    )?;
     let catalog = parse_and_validate_catalog()?;
     let resolved_skills = resolve_skills(&config, &catalog)?;
     let desired = canonical_config(&config)?;
@@ -1547,20 +1929,32 @@ fn execute_answers(
             let projection =
                 plan_user_projection(&arguments.root_cap, &config, &resolved_skills, &desired)?;
             let mut changed_paths = projection.changed_paths;
+            let mut unverified_hosts = Vec::new();
             for host in &config.selected_hosts {
-                let result = super::user_install::preview_configured_host(
+                match super::user_install::preview_configured_host(
                     &arguments.user_root,
                     *host,
                     &config,
                     &resolved_skills,
-                )
-                .map_err(|error| {
-                    SetupError::Verification(format!(
-                        "{} host preview failed after user setup validation: {error}",
-                        host.as_str()
-                    ))
-                })?;
-                changed_paths.extend(result.changed_paths);
+                ) {
+                    Ok(result) => changed_paths.extend(result.changed_paths),
+                    // OV170-068: a preview changes nothing, so an unusable host is previewed
+                    // as unverified instead of failing. OV170-085: that includes a host whose
+                    // earlier transaction is still open; the apply recovers or isolates it.
+                    Err(error) => {
+                        unverified_hosts
+                            .push((*host, host_failure_reason(&arguments.user_root, &error)));
+                    }
+                }
+            }
+            if !config.selected_hosts.is_empty()
+                && unverified_hosts.len() == config.selected_hosts.len()
+            {
+                let (host, reason) = &unverified_hosts[0];
+                return Err(SetupError::Verification(format!(
+                    "{} host preview failed after user setup validation: {reason}",
+                    host.as_str()
+                )));
             }
             if changed {
                 changed_paths.push(USER_SETUP_RELATIVE.to_owned());
@@ -1582,6 +1976,7 @@ fn execute_answers(
             if let Some(data) = result.data.as_mut() {
                 data["host_deactivations"] = json!(deactivations);
             }
+            mark_unverified_hosts(&mut result, &unverified_hosts);
             Ok(result)
         }
         SetupMode::Validate => {
@@ -1601,21 +1996,42 @@ fn execute_answers(
                 ));
             }
             validate_user_projection(&arguments.root_cap, &config, &resolved_skills, &installed)?;
+            let isolated = match expected_config {
+                SetupBase::AfterApply(hosts) => hosts,
+                _ => &[],
+            };
+            let mut unverified_hosts = Vec::new();
+            let pending = super::user_install::pending_host::pending(&arguments.user_root);
             for host in &config.selected_hosts {
-                super::user_install::validate_configured_host(
+                // Skipped by this or an earlier update (no program, or it held its files open):
+                // its refresh is pending and recorded, not a failed check.
+                if let Some((_, reason)) = pending.iter().find(|(known, _)| known == host) {
+                    unverified_hosts.push((*host, reason.clone()));
+                    continue;
+                }
+                match super::user_install::validate_configured_host(
                     &arguments.user_root,
                     *host,
                     &config,
                     &resolved_skills,
-                )
-                .map_err(|error| {
-                    SetupError::Verification(format!(
-                        "{} host validation failed: {error}",
-                        host.as_str()
-                    ))
-                })?;
+                ) {
+                    Ok(_) => {}
+                    Err(error)
+                        if skippable_unresponsive_host(&arguments.user_root, *host, &error)
+                            || isolated.contains(host) =>
+                    {
+                        unverified_hosts
+                            .push((*host, host_failure_reason(&arguments.user_root, &error)));
+                    }
+                    Err(error) => {
+                        return Err(SetupError::Verification(format!(
+                            "{} host validation failed: {error}",
+                            host.as_str()
+                        )));
+                    }
+                }
             }
-            Ok(success(
+            let mut result = success(
                 arguments,
                 &config,
                 &resolved_skills,
@@ -1626,23 +2042,54 @@ fn execute_answers(
                 answer_bytes,
                 &desired,
                 &[],
-            ))
+            );
+            mark_unverified_hosts(&mut result, &unverified_hosts);
+            Ok(result)
         }
         SetupMode::Apply => {
-            let projection = AppliedProjection::default();
             let mut host_changed_paths = Vec::new();
             let mut activated_hosts = Vec::new();
+            let mut unverified_hosts = Vec::new();
+            let mut apply_failed = false;
+            let mut skipped = Vec::new();
+            let was_pending: Vec<SelectedHost> =
+                super::user_install::pending_host::pending(&arguments.user_root)
+                    .into_iter()
+                    .map(|(host, _)| host)
+                    .collect();
             for host in &config.selected_hosts {
-                if matches!(expected_config, SetupBase::Bound { .. })
-                    && super::user_install::validate_configured_host(
+                // A host an earlier update skipped: put its set-aside Hive copy back first, so
+                // its ownership record matches again and this run refreshes it.
+                if let Err(error) =
+                    super::user_install::pending_host::restore(&arguments.user_root, *host)
+                {
+                    unverified_hosts
+                        .push((*host, host_failure_reason(&arguments.user_root, &error)));
+                    continue;
+                }
+                if matches!(expected_config, SetupBase::Bound { .. }) {
+                    match super::user_install::validate_configured_host(
                         &arguments.user_root,
                         *host,
                         &config,
                         &resolved_skills,
-                    )
-                    .is_ok()
-                {
-                    continue;
+                    ) {
+                        Ok(_) => {
+                            let _ = super::user_install::pending_host::clear(
+                                &arguments.user_root,
+                                *host,
+                            );
+                            continue;
+                        }
+                        Err(error)
+                            if skippable_unresponsive_host(&arguments.user_root, *host, &error) =>
+                        {
+                            unverified_hosts
+                                .push((*host, host_failure_reason(&arguments.user_root, &error)));
+                            continue;
+                        }
+                        Err(_) => {}
+                    }
                 }
                 match super::user_install::apply_configured_host(
                     &arguments.user_root,
@@ -1653,28 +2100,83 @@ fn execute_answers(
                     Ok(result) => {
                         host_changed_paths.extend(result.changed_paths);
                         activated_hosts.push(*host);
+                        if super::user_install::pending_host::clear(&arguments.user_root, *host)
+                            .unwrap_or(false)
+                        {
+                            eprintln!(
+                                "{} refreshed: the refresh an earlier update left pending is done.",
+                                host.as_str()
+                            );
+                        }
                     }
-                    Err(primary) => {
-                        let host_rollback =
-                            rollback_activated_hosts(&arguments.user_root, &activated_hosts);
-                        let projection_rollback =
-                            rollback_user_projection(&arguments.root_cap, &projection);
-                        if let Err(rollback) = host_rollback {
-                            return Err(SetupError::Conflict(format!(
-                                "host activation failed ({primary}); prior host rollback also failed ({rollback})"
-                            )));
+                    // A removed host app (Hive was installed for it before): the update
+                    // finishes without it, reported unverified. A host never installed and
+                    // without a program is not removed: that stays a failure below.
+                    Err(primary) if super::user_install::is_missing_host_executable(&primary) => {
+                        if super::user_install::pending_host::was_installed(
+                            &arguments.user_root,
+                            *host,
+                        ) {
+                            skipped.push(*host);
+                        } else {
+                            apply_failed = true;
                         }
-                        if let Err(rollback) = projection_rollback {
-                            return Err(SetupError::Conflict(format!(
-                                "host activation failed ({primary}); user projection rollback also failed ({rollback})"
-                            )));
+                        unverified_hosts
+                            .push((*host, host_failure_reason(&arguments.user_root, &primary)));
+                    }
+                    Err(primary) => match isolate_failed_host(&arguments.user_root, *host) {
+                        // OV170-068: this host is back where it was; finish the others. A host
+                        // app holding its own folder open only needs closing: the update
+                        // finishes without it (its files as they were) and says so.
+                        Ok(()) => {
+                            if host_folder_locked(&primary) {
+                                skipped.push(*host);
+                            } else {
+                                apply_failed = true;
+                            }
+                            unverified_hosts
+                                .push((*host, host_failure_reason(&arguments.user_root, &primary)));
                         }
-                        return Err(SetupError::Verification(format!(
-                            "{} host activation failed after user setup validation: {primary}",
-                            host.as_str()
-                        )));
+                        // OV170-085: recovery of this host failed but preserved its external
+                        // state and its own transaction, which stays open for the next update.
+                        // The other hosts do not depend on it, so they still finish.
+                        Err(risk) => {
+                            apply_failed = true;
+                            unverified_hosts.push((
+                                *host,
+                                host_failure_reason(
+                                    &arguments.user_root,
+                                    &format!("{primary}; {risk}"),
+                                ),
+                            ));
+                        }
+                    },
+                }
+            }
+            // #407 defect 15: a pending host whose set-aside copy was put back above but that
+            // still was not refreshed is parked again, so its older copy never stays live.
+            skipped = hosts_to_park(&skipped, &unverified_hosts, &was_pending);
+            if apply_failed && unverified_hosts.len() == config.selected_hosts.len() {
+                // Nothing to isolate from: no selected host is usable, so the update did not
+                // complete. Every host is back where it was or keeps its own open transaction.
+                for host in &skipped {
+                    if let Some((_, reason)) =
+                        unverified_hosts.iter().find(|(known, _)| known == host)
+                    {
+                        let hint = retry_hint(&unverified_hosts, host.as_str());
+                        let _ = super::user_install::pending_host::park(
+                            &arguments.user_root,
+                            *host,
+                            reason,
+                            &hint,
+                        );
                     }
                 }
+                let (host, reason) = &unverified_hosts[0];
+                return Err(SetupError::Verification(format!(
+                    "no selected host could be updated; {} host activation failed after user setup validation: {reason}",
+                    host.as_str()
+                )));
             }
             let projection = apply_setup_projection(
                 arguments,
@@ -1744,13 +2246,14 @@ fn execute_answers(
             if retired_legacy_review {
                 host_changed_paths.push(LEGACY_USER_SETUP_REVIEW_RELATIVE.to_owned());
             }
+            refresh_catalog_after_wiki_on(&arguments.user_root, existing.as_deref(), &config);
             if changed {
                 host_changed_paths.push(USER_SETUP_RELATIVE.to_owned());
             }
             host_changed_paths.extend(projection.changed_paths);
             host_changed_paths.sort();
             host_changed_paths.dedup();
-            Ok(success(
+            let mut result = success(
                 arguments,
                 &config,
                 &resolved_skills,
@@ -1761,9 +2264,308 @@ fn execute_answers(
                 answer_bytes,
                 &desired,
                 &projection.reports,
-            ))
+            );
+            mark_unverified_hosts(&mut result, &unverified_hosts);
+            park_skipped_hosts(&arguments.user_root, &mut result, &skipped);
+            // #407 defect 16: the user level of this version is now set up, so a recorded
+            // unfinished update of this version (or an older one) is over.
+            crate::update_help::clear(&arguments.user_root);
+            Ok(result)
         }
     }
+}
+
+/// The hosts to park after an update: the ones it skipped, plus every host that was already
+/// pending before it and is still unverified (its set-aside copy was put back for the refresh).
+fn hosts_to_park(
+    skipped: &[SelectedHost],
+    unverified: &[(SelectedHost, String)],
+    was_pending: &[SelectedHost],
+) -> Vec<SelectedHost> {
+    let mut hosts = skipped.to_vec();
+    for (host, _) in unverified {
+        if was_pending.contains(host) && !hosts.contains(host) {
+            hosts.push(*host);
+        }
+    }
+    hosts
+}
+
+/// Hosts this update skipped (no program, or the app held its own files open) keep an older
+/// Hive plugin copy. Record each one as pending (reason and next step) and, where its app does
+/// not read it, set the older copy aside; the next `hive update` or ordinary command refreshes
+/// it. The result names the pending record.
+fn park_skipped_hosts(user_root: &Path, result: &mut ActionResult, skipped: &[SelectedHost]) {
+    if skipped.is_empty() {
+        return;
+    }
+    let reasons = unverified_hosts(result);
+    let hint = result.next_action.clone().unwrap_or_default();
+    let mut pending = serde_json::Map::new();
+    for host in skipped {
+        let reason = reasons
+            .iter()
+            .find(|(known, _)| known == host)
+            .map_or_else(String::new, |(_, reason)| reason.clone());
+        let entry = match super::user_install::pending_host::park(user_root, *host, &reason, &hint)
+        {
+            Ok(set_aside) => {
+                json!({"reason":reason,"next":hint,"older_hive_copy_set_aside":set_aside,
+                "marker":".hive/install/pending-host-refresh.json"})
+            }
+            Err(error) => json!({"reason":reason,"next":hint,"marker_error":error}),
+        };
+        pending.insert(host.as_str().to_owned(), entry);
+    }
+    let data = result.data.get_or_insert_with(|| json!({}));
+    data["pending_host_refresh"] = JsonValue::Object(pending);
+}
+
+fn markdown_wiki_on(wiki: &WikiPreferences) -> bool {
+    wiki.enabled && wiki.backend == WikiBackend::Markdown
+}
+
+/// The project catalog is skipped while the Markdown global Wiki is off
+/// (`project_catalog::catalog_available` explains why). When this setup turns it on, every
+/// project already in the project registry gets its catalog entry and card now instead of at
+/// its next project setup. Best effort: the catalog is derived and never fails the setup.
+/// Returns whether the catalog refresh ran.
+pub(crate) fn refresh_catalog_after_wiki_on(
+    user_root: &Path,
+    prior: Option<&[u8]>,
+    config: &UserSetupConfig,
+) -> bool {
+    let was_on = prior
+        .and_then(|bytes| parse_and_validate_installed_config(bytes).ok())
+        .is_some_and(|prior| markdown_wiki_on(&prior.wiki));
+    if was_on || !markdown_wiki_on(&config.wiki) {
+        return false;
+    }
+    let _ = crate::project_catalog::refresh_all(user_root);
+    true
+}
+
+/// A host CLI that never answers a read-only probe must not block the other hosts.
+/// Skip it only while it has no open Hive transaction, so nothing of it changed.
+fn skippable_unresponsive_host(user_root: &Path, host: SelectedHost, message: &str) -> bool {
+    super::user_install::is_unresponsive_host_probe(message)
+        && super::user_install::configured_host_has_open_transaction(user_root, host) == Ok(false)
+}
+
+/// OV170-068: decide whether one failed host can stay behind as unverified.
+///
+/// A failed host apply already rolls itself back and closes its transaction. Only a host whose
+/// own transaction is still open is recovered, through that journal. A host without an open
+/// transaction is never "recovered": recovery would restore its last backup and could remove
+/// the user's earlier working install. `Err` means this host's transaction stays open with its
+/// external state preserved; the caller keeps the host unverified and finishes the others.
+/// The next ordinary command after an update skipped a host (pending record) refreshes that
+/// host once it is usable again: its program is found and it no longer holds its files open.
+/// Success clears the record and says so; a failure leaves the host as it was and keeps the
+/// record for the next try.
+pub(crate) fn retry_pending_hosts(user_root: &Path) {
+    use super::user_install::pending_host;
+    let pending = pending_host::pending(user_root);
+    if pending.is_empty() {
+        return;
+    }
+    let Ok((_, root)) = super::user_install::open_canonical_user_root_for_setup(user_root) else {
+        return;
+    };
+    let Ok(Some((config, resolved))) = resolved_operational_skills(&root) else {
+        return;
+    };
+    for (host, _) in pending {
+        if !config.selected_hosts.contains(&host) {
+            let _ = pending_host::restore(user_root, host);
+            let _ = pending_host::clear(user_root, host);
+            continue;
+        }
+        if !pending_host::executable_available(host) || pending_host::stage_locked(user_root, host)
+        {
+            continue;
+        }
+        if pending_host::restore(user_root, host).is_err() {
+            continue;
+        }
+        match super::user_install::apply_configured_host(user_root, host, &config, &resolved) {
+            Ok(_) => {
+                if pending_host::clear(user_root, host).unwrap_or(false) {
+                    eprintln!(
+                        "{} refreshed: the refresh an earlier update left pending is done.",
+                        host.as_str()
+                    );
+                }
+            }
+            Err(error) => {
+                let _ = isolate_failed_host(user_root, host);
+                let reason = host_failure_reason(user_root, &error);
+                let hint = retry_hint(&[(host, reason.clone())], host.as_str());
+                let _ = pending_host::park(user_root, host, &reason, &hint);
+            }
+        }
+    }
+}
+
+fn isolate_failed_host(user_root: &Path, host: SelectedHost) -> Result<(), String> {
+    isolate_failed_host_using(
+        host,
+        || super::user_install::configured_host_has_open_transaction(user_root, host),
+        || super::user_install::recover_configured_host(user_root, host).map(|_| ()),
+    )
+}
+
+fn isolate_failed_host_using(
+    host: SelectedHost,
+    mut open_transaction: impl FnMut() -> Result<bool, String>,
+    recover: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let name = host.as_str();
+    match open_transaction() {
+        Ok(false) => return Ok(()),
+        Ok(true) => {}
+        Err(error) => return Err(format!("{name} transaction state is unreadable: {error}")),
+    }
+    recover().map_err(|error| format!("{name} recovery also failed: {error}"))?;
+    match open_transaction() {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(format!("{name} transaction stays open after recovery")),
+        Err(error) => Err(format!(
+            "{name} transaction state is unreadable after recovery: {error}"
+        )),
+    }
+}
+
+/// A short, single-line reason for one unverified host. The host error already avoids
+/// secrets; the user root is replaced so the report names no local path.
+fn host_failure_reason(user_root: &Path, error: &str) -> String {
+    const LIMIT: usize = 240;
+    if super::user_install::is_unresponsive_host_probe(error) {
+        return "its read-only state check gave no readable answer in time".to_owned();
+    }
+    if host_folder_locked(error) {
+        return HOST_FOLDER_LOCKED.to_owned();
+    }
+    let root = user_root.display().to_string();
+    let mut reason = error.lines().next().unwrap_or_default().trim().to_owned();
+    for spelling in [root.clone(), root.replace('\\', "/")] {
+        if !spelling.is_empty() {
+            reason = reason.replace(&spelling, "<user-root>");
+        }
+    }
+    if reason.len() > LIMIT {
+        let mut end = LIMIT;
+        while !reason.is_char_boundary(end) {
+            end -= 1;
+        }
+        reason.truncate(end);
+        reason.push_str("...");
+    }
+    if reason.is_empty() {
+        "its update or check failed".to_owned()
+    } else {
+        reason
+    }
+}
+
+fn unverified_warning(names: &str) -> String {
+    format!("; {names} could not be updated or checked in this run and stays unverified")
+}
+
+/// Add or merge unverified hosts while keeping exactly one warning in the message.
+pub(crate) fn mark_unverified_hosts(result: &mut ActionResult, hosts: &[(SelectedHost, String)]) {
+    if hosts.is_empty() {
+        return;
+    }
+    let mut merged = unverified_hosts(result);
+    let previous = merged
+        .iter()
+        .map(|(host, _)| host.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    for (host, reason) in hosts {
+        if !merged.iter().any(|(known, _)| known == host) {
+            merged.push((*host, reason.clone()));
+        }
+    }
+    if !previous.is_empty() {
+        if let Some(base) = result.message.strip_suffix(&unverified_warning(&previous)) {
+            result.message = base.to_owned();
+        }
+    }
+    let names = merged
+        .iter()
+        .map(|(host, _)| host.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    result.message = format!("{}{}", result.message, unverified_warning(&names));
+    result.next_action = Some(retry_hint(&merged, &names));
+    let data = result.data.get_or_insert_with(|| json!({}));
+    data["unverified_hosts"] = json!(merged.iter().map(|(host, _)| *host).collect::<Vec<_>>());
+    data["unverified_reasons"] = json!(merged
+        .iter()
+        .map(|(host, reason)| (host.as_str().to_owned(), json!(reason)))
+        .collect::<serde_json::Map<_, _>>());
+}
+
+/// A host failure caused by the host app holding its own files open: a classified host command
+/// (`reason=host-folder-locked`), or Hive's own read or write of a host file refused because
+/// another process holds it (the shared list in `user_install`).
+fn host_folder_locked(error: &str) -> bool {
+    error.contains("reason=host-folder-locked") || crate::user_install::file_locked_or_busy(error)
+}
+
+const HOST_FOLDER_LOCKED: &str =
+    "host-folder-locked: the host app held its own files open (Access is denied or in use)";
+
+/// The next step for unverified hosts. A host app that holds its own folder open (Windows
+/// `Access is denied`, such as Antigravity while it runs during `agy plugin install`) only needs
+/// to be closed: Hive already restored that host's files, so the retry starts from where it was.
+pub(crate) fn retry_hint(hosts: &[(SelectedHost, String)], names: &str) -> String {
+    let locked = hosts
+        .iter()
+        .filter(|(_, reason)| reason == HOST_FOLDER_LOCKED)
+        .map(|(host, _)| host.as_str())
+        .collect::<Vec<_>>();
+    let missing = hosts
+        .iter()
+        .filter(|(_, reason)| super::user_install::is_missing_host_executable(reason))
+        .map(|(host, _)| host.as_str())
+        .collect::<Vec<_>>();
+    if locked.is_empty() && !missing.is_empty() {
+        return format!(
+            "reinstall {} (its program was not found; Hive refreshes its plugin on the next command), then run `hive update` once more to verify {names}",
+            missing.join(", ")
+        );
+    }
+    if locked.is_empty() {
+        return format!(
+            "when {names} answers its state check again, run `hive update` once more to verify it"
+        );
+    }
+    format!(
+        "close {} (reason=host-folder-locked: it held its own files open; its files were left as they were), then run `hive update` once more to verify {names}",
+        locked.join(", ")
+    )
+}
+
+/// The hosts a setup result reports as unverified, with their reasons.
+pub(crate) fn unverified_hosts(result: &ActionResult) -> Vec<(SelectedHost, String)> {
+    let Some(data) = result.data.as_ref() else {
+        return Vec::new();
+    };
+    let hosts: Vec<SelectedHost> =
+        serde_json::from_value(data["unverified_hosts"].clone()).unwrap_or_default();
+    hosts
+        .into_iter()
+        .map(|host| {
+            let reason = data["unverified_reasons"][host.as_str()]
+                .as_str()
+                .unwrap_or("its update or check failed")
+                .to_owned();
+            (host, reason)
+        })
+        .collect()
 }
 
 fn apply_setup_projection(
@@ -1917,6 +2719,9 @@ fn parse_and_validate_config_inner(
     }
     migrate_legacy_skill_names(&mut value)?;
     migrate_legacy_single_profile(&mut value);
+    migrate_legacy_discord_webhook(&mut value);
+    migrate_legacy_discord_channel(&mut value);
+    drop_removed_stop_choices(&mut value);
     if allow_legacy_recommended && value["schema_version"] == 1 {
         migrate_legacy_missing_usage_threshold(&mut value);
     }
@@ -1934,6 +2739,214 @@ fn parse_and_validate_config_inner(
     .map_err(SetupError::Input)?;
     validate_config_semantics(&config)?;
     Ok(config)
+}
+
+/// Stop choices of earlier 0.17.0 tests (ADR-0032): read without an error, dropped with their
+/// choice records, never written again.
+fn drop_removed_stop_choices(value: &mut JsonValue) {
+    let mut paths = Vec::new();
+    if let Some(guard) = value
+        .get_mut("usage_guard")
+        .and_then(JsonValue::as_object_mut)
+    {
+        for key in ["mode", "mode_question_pending"] {
+            guard.remove(key);
+            paths.push(format!("/usage_guard/{key}"));
+        }
+        for (name, tool) in guard
+            .get_mut("tools")
+            .and_then(JsonValue::as_object_mut)
+            .into_iter()
+            .flatten()
+        {
+            for key in ["mode", "desktop_stop"] {
+                if let Some(tool) = tool.as_object_mut() {
+                    tool.remove(key);
+                }
+                paths.push(format!("/usage_guard/tools/{name}/{key}"));
+            }
+        }
+    }
+    if let Some(records) = value
+        .get_mut("preference_decisions")
+        .and_then(JsonValue::as_object_mut)
+    {
+        records.retain(|key, _| !paths.contains(key));
+    }
+}
+
+/// Before 0.17.0 Discord notices used a webhook whose URL sat in a user-chosen environment
+/// variable. Hive now uses one bot with the fixed `HIVE_DISCORD_BOT_TOKEN`, so the saved
+/// variable name is dropped with its choice record. The enabled choice stays; alerts report
+/// `channel-not-configured` until the user saves a channel ID.
+fn migrate_legacy_discord_webhook(value: &mut JsonValue) {
+    if let Some(discord) = value
+        .pointer_mut("/usage_guard/discord")
+        .and_then(JsonValue::as_object_mut)
+    {
+        discord.remove("webhook_url_env");
+    }
+    if let Some(records) = value
+        .get_mut("preference_decisions")
+        .and_then(JsonValue::as_object_mut)
+    {
+        records.remove("/usage_guard/discord/webhook_url_env");
+    }
+}
+
+/// The Discord channel layout (OV170-060): one switch, one default channel, and an own channel
+/// only for categories given one under `layout: split`. Every saved ID is a plain channel ID;
+/// none is kept while Discord is off. Enabled without a default channel is the valid
+/// `not-configured` state.
+fn validate_discord_channels(config: &UserSetupConfig) -> Result<(), SetupError> {
+    let discord = &config.usage_guard.discord;
+    let input = |message: String| Err(SetupError::Input(message));
+    if !(config.schema_version == 2 || config.usage_guard.projection_enabled()) && discord.enabled {
+        return input("Discord usage notification requires the usage guard to be enabled".into());
+    }
+    let saved = discord
+        .default_channel_id
+        .iter()
+        .map(|id| ("default_channel_id".to_owned(), id))
+        .chain(
+            discord
+                .category_channels
+                .iter()
+                .map(|(category, id)| (format!("category_channels.{}", category.as_str()), id)),
+        );
+    for (name, id) in saved {
+        if !crate::discord::valid_channel_id(id) {
+            return input(format!(
+                "Discord {name} must be a Discord channel ID (17 to 20 digits)"
+            ));
+        }
+        if !discord.enabled {
+            return input(format!(
+                "Discord {name} must be absent while Discord notification is disabled"
+            ));
+        }
+    }
+    if let Some(category) = discord
+        .category_channels
+        .keys()
+        .find(|_| discord.layout == DiscordLayout::Single)
+    {
+        return input(format!(
+            "Discord category_channels.{} needs layout: split",
+            category.as_str()
+        ));
+    }
+    validate_discord_allowed_users(discord)?;
+    validate_discord_no_reply(discord)?;
+    validate_discord_dashboard(discord)
+}
+
+/// The shortest and longest allowed `dashboard_min_interval_seconds` (OV170-169).
+pub(crate) const DASHBOARD_INTERVAL_RANGE: std::ops::RangeInclusive<u64> = 10..=3600;
+
+/// The saved slot dashboard switch and edit interval (OV170-169): only while Discord is on, and
+/// the interval from 10 seconds to one hour.
+fn validate_discord_dashboard(discord: &DiscordGuardPreferences) -> Result<(), SetupError> {
+    if !discord.enabled
+        && (discord.dashboard.is_some() || discord.dashboard_min_interval_seconds.is_some())
+    {
+        return Err(SetupError::Input(
+            "Discord dashboard and dashboard_min_interval_seconds must be absent while Discord notification is disabled".to_owned(),
+        ));
+    }
+    if discord
+        .dashboard_min_interval_seconds
+        .is_some_and(|seconds| !DASHBOARD_INTERVAL_RANGE.contains(&seconds))
+    {
+        return Err(SetupError::Input(format!(
+            "Discord dashboard_min_interval_seconds must be {} to {}",
+            DASHBOARD_INTERVAL_RANGE.start(),
+            DASHBOARD_INTERVAL_RANGE.end()
+        )));
+    }
+    Ok(())
+}
+
+/// The saved no-reply mode and waiting time (OV170-075): only while Discord is on, and the
+/// waiting time from 60 seconds to 24 hours.
+fn validate_discord_no_reply(discord: &DiscordGuardPreferences) -> Result<(), SetupError> {
+    use hive_core::loop_decision::{MAX_DECISION_TIMEOUT_SECONDS, MIN_DECISION_TIMEOUT_SECONDS};
+    if !discord.enabled
+        && (discord.no_reply_mode.is_some() || discord.decision_wait_seconds.is_some())
+    {
+        return Err(SetupError::Input(
+            "Discord no_reply_mode and decision_wait_seconds must be absent while Discord notification is disabled".to_owned(),
+        ));
+    }
+    if discord.decision_wait_seconds.is_some_and(|seconds| {
+        !(MIN_DECISION_TIMEOUT_SECONDS..=MAX_DECISION_TIMEOUT_SECONDS).contains(&seconds)
+    }) {
+        return Err(SetupError::Input(format!(
+            "Discord decision_wait_seconds must be {MIN_DECISION_TIMEOUT_SECONDS} to {MAX_DECISION_TIMEOUT_SECONDS}"
+        )));
+    }
+    Ok(())
+}
+
+/// The saved decision answerers (OV170-074): 0 to 8 unique Discord user IDs, only while Discord
+/// is on.
+fn validate_discord_allowed_users(discord: &DiscordGuardPreferences) -> Result<(), SetupError> {
+    let users = &discord.allowed_user_ids;
+    if users.is_empty() {
+        return Ok(());
+    }
+    let reason = if !discord.enabled {
+        "must be absent while Discord notification is disabled".to_owned()
+    } else if users.len() > hive_core::loop_decision::MAX_ALLOWED_USERS {
+        format!(
+            "holds at most {} Discord user IDs",
+            hive_core::loop_decision::MAX_ALLOWED_USERS
+        )
+    } else if !users
+        .iter()
+        .all(|id| hive_core::loop_decision::valid_snowflake(id))
+    {
+        "must hold Discord user IDs (17 to 20 digits)".to_owned()
+    } else if users.iter().collect::<BTreeSet<_>>().len() != users.len() {
+        "must not repeat a Discord user ID".to_owned()
+    } else {
+        return Ok(());
+    };
+    Err(SetupError::Input(format!(
+        "Discord allowed_user_ids {reason}"
+    )))
+}
+
+/// Before OV170-060 one `channel_id` carried every Discord notice. It becomes the default
+/// channel (with its choice record), so every category keeps arriving where it did; the user can
+/// split categories out later. Nothing is lost or guessed. A value already under the new key
+/// wins.
+fn migrate_legacy_discord_channel(value: &mut JsonValue) {
+    const LEGACY: &str = "/usage_guard/discord/channel_id";
+    const CURRENT: &str = "/usage_guard/discord/default_channel_id";
+    let Some(discord) = value
+        .pointer_mut("/usage_guard/discord")
+        .and_then(JsonValue::as_object_mut)
+    else {
+        return;
+    };
+    let Some(legacy) = discord.remove("channel_id") else {
+        return;
+    };
+    let moved = !discord.contains_key("default_channel_id");
+    if moved {
+        discord.insert("default_channel_id".to_owned(), legacy);
+    }
+    if let Some(records) = value
+        .get_mut("preference_decisions")
+        .and_then(JsonValue::as_object_mut)
+    {
+        if let Some(record) = records.remove(LEGACY) {
+            if moved {
+                records.entry(CURRENT.to_owned()).or_insert(record);
+            }
+        }
+    }
 }
 
 fn migrate_legacy_missing_usage_threshold(value: &mut JsonValue) {
@@ -2152,7 +3165,85 @@ fn validate_schema(schema_source: &str, value: &JsonValue, label: &str) -> Resul
 }
 
 #[allow(clippy::too_many_lines)]
+/// A chosen backup folder must be one this user root may use (OV170-109): checked against the
+/// real folders before a preview, and created and written once before an apply.
+fn validate_backup_folder(
+    config: &UserSetupConfig,
+    user_root: &Path,
+    apply: bool,
+) -> Result<(), SetupError> {
+    use crate::user_install::backup::{location, BackupLocation};
+    let Some(text) = config.backup.location.as_deref() else {
+        return Ok(());
+    };
+    match location::validate_choice(user_root, text).map_err(SetupError::Input)? {
+        BackupLocation::Default => Err(SetupError::Input(format!(
+            "backup folder {text} is the default folder; choose the default mode instead"
+        ))),
+        BackupLocation::Custom(path) => {
+            if !location::same_folder(&path, Path::new(text)) {
+                return Err(SetupError::Input(format!(
+                    "backup folder {text} must be written as its real path {}",
+                    path.display()
+                )));
+            }
+            if apply {
+                location::probe_writable(&path).map_err(SetupError::Input)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+fn validate_backup_preferences(backup: &BackupPreferences) -> Result<(), SetupError> {
+    match (backup.mode.unwrap_or_default(), backup.location.as_deref()) {
+        (BackupMode::Default, None) => Ok(()),
+        (BackupMode::Default, Some(_)) => Err(SetupError::Input(
+            "the default backup mode must not include a backup location".to_owned(),
+        )),
+        (BackupMode::Custom, None) => Err(SetupError::Input(
+            "the custom backup mode requires an absolute backup location".to_owned(),
+        )),
+        (BackupMode::Custom, Some(text)) => {
+            crate::user_install::backup::location::check_saved(text).map_err(SetupError::Input)
+        }
+    }
+}
+
+/// `none` declares no other provider and stands alone (OV170-163).
+fn validate_available_providers(providers: Option<&[String]>) -> Result<(), SetupError> {
+    if providers.is_some_and(|items| items.len() > 1 && items.iter().any(|item| item == "none")) {
+        return Err(SetupError::Input(
+            "available_providers lists none only on its own".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// A number only with the custom mode, from 1 to 99 (OV170-187).
+pub(crate) fn validate_worker_limit(limit: &WorkerLimitPreferences) -> Result<(), SetupError> {
+    match (limit.mode.unwrap_or_default(), limit.count) {
+        (WorkerLimitMode::Custom, Some(count)) if (1..=MAX_WORKER_LIMIT).contains(&count) => Ok(()),
+        (WorkerLimitMode::Custom, _) => Err(SetupError::Input(format!(
+            "the custom worker limit needs a count from 1 to {MAX_WORKER_LIMIT}"
+        ))),
+        (_, Some(_)) => Err(SetupError::Input(
+            "only the custom worker limit takes a count".to_owned(),
+        )),
+        (_, None) => Ok(()),
+    }
+}
+
+/// Groups an older setup file may not write yet: the backup folder, other providers and the
+/// worker limit.
+fn validate_optional_groups(config: &UserSetupConfig) -> Result<(), SetupError> {
+    validate_backup_preferences(&config.backup)?;
+    validate_available_providers(config.available_providers.as_deref())?;
+    validate_worker_limit(&config.worker_limit)
+}
+
 fn validate_config_semantics(config: &UserSetupConfig) -> Result<(), SetupError> {
+    validate_optional_groups(config)?;
     if !matches!(config.schema_version, 1 | 2) {
         return Err(SetupError::Input(
             "user setup schema_version must be 1 or 2".to_owned(),
@@ -2222,14 +3313,11 @@ fn validate_config_semantics(config: &UserSetupConfig) -> Result<(), SetupError>
             ));
         }
     }
-    for (host, windows) in &config.usage_guard.host_windows {
+    for limits in config.usage_guard.tools.values() {
+        limits.validate().map_err(SetupError::Input)?;
+    }
+    for windows in config.usage_guard.host_windows.values() {
         windows.validate().map_err(SetupError::Input)?;
-        // Antigravity reports only provider pools; its one threshold uses the weekly-only shape.
-        if host.as_str() == "antigravity" && windows.five_hour_limit {
-            return Err(SetupError::Input(
-                "antigravity has no 5-hour window; store its single threshold as five_hour_limit: false with guard: weekly".to_owned(),
-            ));
-        }
     }
     if config.schema_version == 1
         && !config.usage_guard.projection_enabled()
@@ -2239,31 +3327,8 @@ fn validate_config_semantics(config: &UserSetupConfig) -> Result<(), SetupError>
             "codexbar_fallback_enabled must be false when the usage guard is disabled".to_owned(),
         ));
     }
+    validate_discord_channels(config)?;
     let discord = &config.usage_guard.discord;
-    match (
-        config.schema_version == 2 || config.usage_guard.projection_enabled(),
-        discord.enabled,
-        discord.webhook_url_env.as_deref(),
-    ) {
-        (false, true, _) => {
-            return Err(SetupError::Input(
-                "Discord usage notification requires the usage guard to be enabled".to_owned(),
-            ));
-        }
-        (_, true, Some(name)) if valid_environment_name(name) => {}
-        (_, true, _) => {
-            return Err(SetupError::Input(
-                "Discord usage notification requires a valid webhook_url_env name".to_owned(),
-            ));
-        }
-        (_, false, None) => {}
-        (_, false, Some(_)) => {
-            return Err(SetupError::Input(
-                "Discord webhook_url_env must be absent while Discord notification is disabled"
-                    .to_owned(),
-            ));
-        }
-    }
     if discord.message_fields.is_empty()
         || discord
             .message_fields
@@ -2305,13 +3370,6 @@ fn validate_registered_project_overrides(
         }
     }
     Ok(())
-}
-
-fn valid_environment_name(value: &str) -> bool {
-    let mut characters = value.chars();
-    matches!(characters.next(), Some('A'..='Z' | '_'))
-        && characters.all(|character| matches!(character, 'A'..='Z' | '0'..='9' | '_'))
-        && value.len() <= 128
 }
 
 fn validate_notion_id(label: &str, value: &str) -> Result<(), SetupError> {
@@ -2687,7 +3745,9 @@ fn plan_user_projection(
     // A changed resource keeps the entire local Skill usable. Its original
     // bytes remain in the ownership ledger; it is never adopted as Hive input.
     let mut retained = BTreeMap::new();
-    if config.selected_hosts.contains(&SelectedHost::Codex) {
+    let uses_agents_skills = config.selected_hosts.contains(&SelectedHost::Codex)
+        || config.selected_hosts.contains(&SelectedHost::Antigravity);
+    if uses_agents_skills {
         let mut skill_paths: BTreeMap<std::ffi::OsString, BTreeSet<PathBuf>> = BTreeMap::new();
         for path in base_files
             .keys()
@@ -2767,7 +3827,7 @@ fn plan_user_projection(
         .filter(|(_, reason)| **reason == "unverified-original")
         .map(|(name, _)| name.clone())
         .collect::<BTreeSet<_>>();
-    if config.selected_hosts.contains(&SelectedHost::Codex) {
+    if uses_agents_skills {
         for name in resolved_skills {
             let path = Path::new(".agents/skills").join(name).join("SKILL.md");
             if !prior_owned_paths.contains(&path)
@@ -2986,14 +4046,17 @@ fn render_projection_manifest(
     setup_bytes: &[u8],
     files: &BTreeMap<PathBuf, Vec<u8>>,
 ) -> Result<Vec<u8>, SetupError> {
-    let entries = files
+    let mut entries = files
         .iter()
         .map(|(path, bytes)| UserProjectionEntry {
             path: portable(path),
             digest: sha256_digest(bytes),
         })
         .collect::<Vec<_>>();
-    let base_entries = files
+    // The manifest reader wants text order, which differs from path order once one Skill name
+    // extends another with `-` (`orchestrator` and `orchestrator-cloud`, OV170-236).
+    entries.sort_by(|left, right| left.path.cmp(&right.path));
+    let mut base_entries = files
         .iter()
         .map(|(path, bytes)| {
             let content = String::from_utf8(bytes.clone()).map_err(|_| {
@@ -3006,6 +4069,7 @@ fn render_projection_manifest(
             })
         })
         .collect::<Result<Vec<_>, SetupError>>()?;
+    base_entries.sort_by(|left, right| left.path.cmp(&right.path));
     let manifest = UserProjectionManifest {
         schema_version: 2,
         product_version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -3280,7 +4344,8 @@ fn validate_user_projection(
         .iter()
         .filter(|report| {
             report.local_digest != report.incoming_digest
-                && !(config.selected_hosts.contains(&SelectedHost::Codex)
+                && !((config.selected_hosts.contains(&SelectedHost::Codex)
+                    || config.selected_hosts.contains(&SelectedHost::Antigravity))
                     && report.path.starts_with(".agents/skills/")
                     && report.local_priority)
         })
@@ -3504,25 +4569,25 @@ fn render_user_directive(config: &UserSetupConfig, resolved_skills: &[String]) -
     let mut rendered = match config.interface_language {
         InterfaceLanguage::En => {
             let capture = if config.wiki.enabled {
-                "- Hive knowledge is the memory: write every fact you would otherwise keep in the host's own memory (auto-memory, memory files, saved memories) as Hive Markdown knowledge instead, and never keep a second copy in host memory. Record it in the current project's Hive knowledge when the project uses Hive; use the global user-root knowledge only when the fact applies beyond one project. When no Hive knowledge destination fits (a project-specific fact in a folder without Hive), say so and suggest `hive setup --target <project folder>`; only then may host memory keep it.
-- Before every final response, review the current user statement and completed outcome for each safe reusable fact, preference, workflow, decision, convention, project profile, or verified outcome. This user-level gate applies immediately after installation in every selected-host folder; project setup, a Hive harness, a project marker, or an attached collection is not required. Resolve `user-root|current-project|named-project` scope explicitly; an unregistered repository's user-global fact stays at `user-root`, and ambiguous project-specific scope fails closed.\n- For an explicit safe user-root statement, split it into atomic facts with one condition each and give every fact one subject of one or two lowercase English levels, such as `design/visual-style`; facts that answer the same later question share a subject, and an existing subject from `hive knowledge subjects list --user-root <user-root> --output json` is reused. A lasting preference or rule (from now on, always, never, remember) must be recorded before the final response. Run `hive knowledge remember --user-root <user-root> --user-statement <normalized-fact> --claim-key <stable-key> --kind <preference|workflow|decision|convention|project-profile> --subject <area/topic> --output json` once for one fact, or `hive knowledge remember --user-root <user-root> --batch <facts.json> --output json` once for two to eight facts, each with its `subject`; use `--request <request.json>` only for reviewed artifacts or another supported scope. Require the canonical Markdown and derived-index receipt before the final response; identical current truth is a no-op.\n- After a successful knowledge write, use `hive source-wiki lint --target <source-root> --output json` only for a valid source workspace. Otherwise use `hive knowledge lint --target <current-project-root> --user-root <user-root> --output json` for an enabled registered project, or `hive knowledge lint --target <user-root> --user-root <user-root> --output json` when the current project is unregistered. Missing project setup, a project marker, or an attached collection never skips lint.\n- Before every task except a greeting or small talk, run one bounded `hive knowledge retrieve --user-root <user-root> --target <current-project-root> --scope auto --query <query> --top-k 5 --byte-budget 16384 --output json`, adding `--expansions \"<term,term>\"` for Korean, English and inflected key words; claim hits arrive with their whole subject group, and at most two follow-up lookups with new key words are allowed when hits are insufficient. An unregistered target falls back to user-root and shared knowledge while excluding project-private knowledge; missing project setup or collection is not a reason to skip retrieval. Work that produces an artifact (document, HTML, PDF, design, writing, or code) always qualifies. A session scope that forbids edits or limits work to reading is not a reason to skip retrieval, because retrieval changes nothing. In Claude Code, the Hive plugin hook adds the top matches for each prompt automatically; that automatic context does not replace this targeted lookup.\n- Never record a secret, credential, confidential item without current-action authorization, ephemeral status, ambiguous inference, private path, raw transcript, complete conversation, hook payload, tool output, hidden prompt, cache, database, or runtime state.\n"
+                "- Hive knowledge is the memory: write every fact you would otherwise keep in the host's own memory (auto-memory, memory files, saved memories) as Hive Markdown knowledge instead, and never keep a second copy in host memory. Record it in the current project's Hive knowledge when the project uses Hive; use the global user-root knowledge only when the fact applies beyond one project. When no Hive knowledge destination fits (a project-specific fact in a folder without `.hive/`), say so without suggesting `.hive/` setup unless the user asks; only then may host memory keep it.
+- Recording is off by default. Before the final response, record a fact only when every condition holds: the user stated it or a completed, verified outcome showed it; it will help a later task; the repository, its documents and the instructions do not already say it; it is not a one-time instruction (today only, this time) or an opinion about one item; and the never-record rule below allows it. This user-level gate applies immediately after installation in every selected-host folder; no project setup or attached collection is required. An unregistered repository's user-global fact stays at `user-root`; ambiguous project-specific scope fails closed.\n- Before recording, check the stored facts on the same subject: the turn-start retrieve is enough when it covered the subject; otherwise run `hive knowledge subjects list --user-root <home> --output json` or one `hive knowledge retrieve` with the subject and key words, and read the `subjects` advice in the write result. When a stored fact changed, record the new fact again under the same claim key: Hive replaces the old fact and shows old fact → new fact. Never create a new key (such as `-v2`) to avoid a replacement. An omitted `--kind` keeps the stored kind; a verified, observed or scanned fact changes only through a strict `--request` with `supersedes`. When the user asks to forget a fact, record its replacement under the same claim key if there is one; otherwise retire it only after the user approves: a `deprecate` decision in a `hive knowledge optimize apply` review file, then `adopt` the draft. Never edit or delete claim files directly, and never record that a fact was forgotten. Record a correction only for the mistake it corrects; never widen it into a broad permanent ban.\n- For an explicit safe user-root statement, split it into atomic facts with one condition each and give every fact one subject of one or two lowercase English levels, such as `design/visual-style`; facts that answer the same later question share a subject, and an existing subject from `hive knowledge subjects list --user-root <home> --output json` is reused. A lasting preference or rule (from now on, always, never, remember) that meets these conditions is always recorded before the final response; off by default never means skipping an explicit request. Every write names a scope: `global` (all projects), `project` (this project only: `--target <root>`, or `--project <name>` from the catalog) or `both`; unless the user said where, recommend one in one choice question per batch; an autonomous run holds the save for the final questions, never defaulting to global. Run `hive knowledge remember --user-root <home> --scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key> --kind <preference|workflow|decision|convention|project-profile> --subject <area/topic> --output json` once for one fact, or `hive knowledge remember --user-root <home> --batch <facts.json> --output json` once for two to eight facts, each with its `subject` and `scope`; use `--request <request.json>` only for reviewed artifacts. A Hive source repository takes a directive instead. Require the canonical Markdown and derived-index receipt before the final response; identical current truth is a no-op.\n- After a successful knowledge write, use `hive source-wiki lint --target <source-root> --output json` only for a valid source workspace. Otherwise use `hive knowledge lint --target <current-project-root> --user-root <home> --output json` for an enabled registered project, or `hive knowledge lint --target <home> --user-root <home> --output json` when the current project is unregistered. Missing project setup never skips lint.\n- Before every task except a greeting or small talk, in a valid `hive-source.json` workspace use `hive source-wiki query --target <source-root> --language en|ko --text <query>` for source knowledge (and `--target <home>` for user-global preferences), never consumer `hive knowledge retrieve --target <source-root>`; otherwise run one bounded `hive knowledge retrieve --user-root <home> --target <current-project-root> --scope auto --query <query> --top-k 5 --byte-budget 16384 --output json`, adding `--expansions \"<term,term>\"` for Korean, English and inflected key words; claim hits arrive with their whole subject group, and at most two follow-up lookups with new key words are allowed when hits are insufficient. An unregistered target falls back to user-root and shared knowledge while excluding project-private knowledge. Work that produces an artifact (document, HTML, PDF, design, writing, or code) always qualifies. A session scope that forbids edits or limits work to reading is not a reason to skip retrieval, because retrieval changes no knowledge (it only counts lookups on this PC). In Claude Code, the top matches the Hive plugin hook adds to each prompt automatically do not replace this targeted lookup.\n- A `previously (now wrong)` or `deprecated` knowledge line is a retired, wrong record: never follow it.\n- When session start or `hive update --check` says knowledge optimization is due, first finish the user's request, then run it in one batch in the given order at the end of that response; skip it in a session with no user request; defer under usage guard.\n- Never record a secret, credential, confidential item without current-action authorization, ephemeral status, ambiguous inference, private path, raw transcript, complete conversation, hook payload, tool output, hidden prompt, cache, database, or runtime state.\n"
             } else {
                 "- Global Wiki is disabled: do not write or refresh knowledge; preserve canonical Markdown until an explicit deletion request.\n"
             };
             format!(
-                "# Aigent Hive user preferences\n\n- Setup state: `operational`\n- Interface language: `en`\n- User contexts: {profile}\n- Agent persona: {persona}\n- Selected hosts: `{hosts}`\n- Global Wiki: `{wiki}`\n- Daily update check: `{update_check}`\n- Judge invocation: `{judge_invocation}`\n- Active Skills: `{}`\n{capture}- User contexts inform only the global background. They never select a project workflow, implementation approach, delivery priority, or active Skill set.\n- When daily update check is enabled, run `hive update --check --user-root <user-root> --output json` before the first Hive task of each host session. A check may notify but must never install.\n{}- Use English for every question and response unless the user explicitly requests another language for the current response. A message written in another language does not by itself change this preference.\n- The response-language rule does not control a prompt that Hive authors or refines. Unless the user explicitly requests another language for the current prompt, write the prompt in English.\n- For ambiguous or detail-poor ordinary prompts, offer one concise optional refine suggestion without automatic rewrite.\n- Never request provider credentials or call model-provider APIs on Hive's behalf.\n",
+                "# Aigent Hive user preferences\n\n- Setup state: `operational`\n- Interface language: `en`\n- User contexts: {profile}\n- Agent persona: {persona}\n- Selected hosts: `{hosts}`\n- Global Wiki: `{wiki}`\n- Daily update check: `{update_check}`\n- Judge invocation: `{judge_invocation}`\n- Active Skills: `{}`\n- `<home>` is the user's home folder (`~`, `$HOME`, `C:\\Users\\<name>`), never `~/.hive`; `--user-root` defaults to it, so omit it except where a command here shows it.\n{capture}- User contexts inform only the global background. They never select a project workflow, implementation approach, delivery priority, or active Skill set.\n- When daily update check is enabled, run `hive update --check --output json` before the first Hive task of each host session. A check may notify but must never install.\n{}- Use English for every question and response unless the user explicitly requests another language for the current response. A message written in another language does not by itself change this preference.\n- The response-language rule does not control a prompt that Hive authors or refines. Unless the user explicitly requests another language for the current prompt, write the prompt in English.\n- Never request provider credentials or call model-provider APIs on Hive's behalf.\n",
                 resolved_skills.join(", "), judge_policy_line.0
             )
         }
         InterfaceLanguage::Ko => {
             let capture = if config.wiki.enabled {
-                "- Hive 지식이 기억 저장소: 앱 자체 기억(자동 기억·기억 파일·저장된 기억)에 남길 사실은 Hive Markdown 지식으로 기록하고 앱 기억에 중복 저장 금지. Hive를 쓰는 프로젝트의 사실은 그 프로젝트 지식에 기록, 한 프로젝트를 넘어 적용되는 사실만 전역 user-root 지식에 기록. 맞는 Hive 지식 위치가 없으면(Hive 없는 폴더의 프로젝트 전용 사실) 이를 알리고 `hive setup --target <project folder>`를 제안, 그때만 앱 기억에 보관 허용.
-- 모든 최종 응답 전 현재 사용자 발화와 완료 결과에서 안전하고 재사용 가능한 사실·선호·작업 방식·결정·규약·프로젝트 특성·검증된 결과를 각각 검토. 이 사용자 범위 절차는 설치 직후 선택 호스트의 모든 폴더에 적용하며 프로젝트 설정·Hive harness·project marker·연결 collection을 전제하지 않음. `user-root|current-project|named-project` 범위를 명시적으로 결정. 미등록 repository의 사용자 전역 사실은 `user-root`에 유지하고, 모호한 project 범위는 안전하게 중단.\n- 안전한 명시적 user-root 사용자 발화는 조건 하나씩의 원자 사실로 나누고, 각 사실에 `design/visual-style`처럼 소문자 영어 1–2단계 주제 부여. 나중에 같은 질문에 답할 사실은 같은 주제를 쓰고, `hive knowledge subjects list --user-root <user-root> --output json`의 기존 주제를 재사용. 앞으로·항상·금지·기억 같은 지속 선호·규칙은 최종 응답 전 반드시 기록. 사실 1개는 `hive knowledge remember --user-root <user-root> --user-statement <normalized-fact> --claim-key <stable-key> --kind <preference|workflow|decision|convention|project-profile> --subject <area/topic> --output json` 1회, 사실 2–8개는 사실마다 `subject`를 담은 `hive knowledge remember --user-root <user-root> --batch <facts.json> --output json` 1회 우선 실행. 검토 artifact 또는 다른 지원 범위에는 `--request <request.json>` 사용. 최종 응답 전 canonical Markdown과 derived-index receipt를 확인하며, 동일한 현재 truth는 no-op.\n- 지식 기록 성공 뒤 유효한 source workspace에서만 `hive source-wiki lint --target <source-root> --output json` 실행. 그 밖에는 등록된 project에서 `hive knowledge lint --target <current-project-root> --user-root <user-root> --output json`, 미등록 project에서 `hive knowledge lint --target <user-root> --user-root <user-root> --output json` 실행. 프로젝트 설정·project marker·연결 collection 부재를 lint 건너뜀 사유로 사용 금지.\n- 인사·잡담을 뺀 모든 작업 전 `hive knowledge retrieve --user-root <user-root> --target <current-project-root> --scope auto --query <query> --top-k 5 --byte-budget 16384 --output json`을 제한된 범위에서 1회 실행하고 한국어·영어·어형 핵심어는 `--expansions \"<term,term>\"`으로 전달. 주제가 있는 사실은 같은 주제 묶음으로 반환되며, 부족하면 새 핵심어로 후속 조회 최대 2회. 미등록 target은 project-private 지식을 제외한 user-root·shared 지식으로 폴백하며, 프로젝트 설정 또는 collection 부재만으로 조회를 건너뛰지 않음. 문서·HTML·PDF·디자인·글·코드 같은 결과물을 만드는 작업은 항상 해당. 수정 금지·읽기 전용 같은 세션 범위 제한도 조회 생략 사유가 아님(조회는 아무것도 바꾸지 않음). Claude Code에서는 Hive 플러그인 훅이 요청마다 상위 결과를 자동으로 덧붙이며, 이 자동 결과는 핵심어를 넣은 이 조회를 대신하지 않음.\n- 현재 action 승인 없는 secret·credential·confidential 항목, ephemeral 상태, 모호한 추론, private path, raw transcript, complete conversation, hook payload, tool output, hidden prompt, cache, database, runtime state는 기록 금지.\n"
+                "- Hive 지식이 기억 저장소: 앱 자체 기억(자동 기억·기억 파일·저장된 기억)에 남길 사실은 Hive Markdown 지식으로 기록하고 앱 기억에 중복 저장 금지. Hive를 쓰는 프로젝트의 사실은 그 프로젝트 지식에 기록, 한 프로젝트를 넘어 적용되는 사실만 전역 user-root 지식에 기록. 맞는 Hive 지식 위치가 없으면(`.hive/` 없는 폴더의 프로젝트 전용 사실) 사용자가 요청하지 않는 한 `.hive/` 설정을 권유하지 않고 이를 알리며, 그때만 앱 기억에 보관 허용.
+- 기록 안 함이 기본. 최종 응답 전 다음 조건을 모두 채운 사실만 기록: 사용자가 말했거나 완료·검증된 결과가 보여 준 사실, 나중 작업에 도움, 저장소·문서·지침에 아직 없음, 오늘만·이번만 같은 일회성 지시나 한 건에 대한 의견이 아님, 아래 기록 금지 규칙에 해당하지 않음. 이 사용자 범위 절차는 설치 직후 선택 호스트의 모든 폴더에 적용하며 프로젝트 설정·연결 collection 불필요. 미등록 repository의 사용자 전역 사실은 `user-root`에 유지하고, 모호한 project 범위는 안전하게 중단.\n- 기록 전 같은 주제의 저장된 사실 확인: 턴 시작 조회가 그 주제를 다뤘으면 그 결과로 충분하고, 아니면 `hive knowledge subjects list --user-root <home> --output json` 또는 주제·핵심어로 `hive knowledge retrieve` 1회 실행, 기록 결과의 `subjects` 안내 확인. 저장된 사실이 바뀌었으면 새 사실을 같은 claim key로 다시 기록하며, Hive가 옛 사실을 교체하고 이전 사실 → 새 사실로 표시. 교체를 피하려고 새 키(`-v2` 등) 생성 금지. `--kind`를 생략하면 저장된 종류 유지, 검증·관찰·검사로 들어온 사실은 `supersedes`를 담은 엄격 `--request`로만 변경. 사실을 잊어 달라는 요청은 대신할 사실이 있으면 같은 claim key로 다시 기록해 교체하고, 없으면 `hive knowledge optimize apply` 검토 파일의 `deprecate`로 제안본을 만들고 사용자 승인 뒤 `adopt`. claim 파일 직접 수정·삭제 금지, 잊었다는 사실 기록 금지. 지적은 그 실수 범위로만 기록하고 넓은 영구 금지로 확대 금지.\n- 안전한 명시적 user-root 사용자 발화는 조건 하나씩의 원자 사실로 나누고, 각 사실에 `design/visual-style`처럼 소문자 영어 1–2단계 주제 부여. 나중에 같은 질문에 답할 사실은 같은 주제를 쓰고, `hive knowledge subjects list --user-root <home> --output json`의 기존 주제를 재사용. 조건을 채운 지속 선호·규칙(앞으로·항상·금지·기억)은 최종 응답 전 빠짐없이 기록하며, 기록 안 함이 기본이라도 명시 요청은 놓치지 않음. 모든 기록은 범위 필수: `global`(전체)·`project`(이 프로젝트만, `--target <root>` 또는 목록의 `--project <이름>`)·`both`. 사용자가 말하지 않았으면 권장안을 붙여 묶음당 선택형 질문 1회, 자율 진행이면 전역에 넣지 말고 보류해 마지막 질문에 포함. 사실 1개는 `hive knowledge remember --user-root <home> --scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key> --kind <preference|workflow|decision|convention|project-profile> --subject <area/topic> --output json` 1회, 사실 2–8개는 사실마다 `subject`·`scope`를 담은 `hive knowledge remember --user-root <home> --batch <facts.json> --output json` 1회 우선 실행. 검토 artifact는 `--request <request.json>`, Hive 소스 저장소는 지침에. 최종 응답 전 canonical Markdown과 derived-index receipt 확인, 동일한 현재 truth는 no-op.\n- 지식 기록 성공 뒤 유효한 source workspace에서만 `hive source-wiki lint --target <source-root> --output json` 실행. 그 밖에는 등록된 project에서 `hive knowledge lint --target <current-project-root> --user-root <home> --output json`, 미등록 project에서 `hive knowledge lint --target <home> --user-root <home> --output json` 실행. 프로젝트 설정이 없어도 lint 실행.\n- 인사·잡담을 뺀 모든 작업 전 유효한 `hive-source.json` workspace에서는 소스 지식에 `hive source-wiki query --target <source-root> --language en|ko --text <query>`를 사용(전역 선호만 `--target <home>`), 소비자 `hive knowledge retrieve --target <source-root>` 금지. 그 밖에는 `hive knowledge retrieve --user-root <home> --target <current-project-root> --scope auto --query <query> --top-k 5 --byte-budget 16384 --output json`을 1회 실행하고 한국어·영어·어형 핵심어는 `--expansions \"<term,term>\"`으로 전달. 주제가 있는 사실은 같은 주제 묶음으로 반환되며, 부족하면 새 핵심어로 후속 조회 최대 2회. 미등록 target은 project-private 지식을 제외한 user-root·shared 지식으로 폴백. 문서·HTML·PDF·디자인·글·코드 같은 결과물을 만드는 작업은 항상 해당. 수정 금지·읽기 전용 같은 세션 범위 제한도 조회 생략 사유가 아님(조회는 지식 불변, 횟수·날짜만 기록). Claude Code에서 Hive 플러그인 훅이 요청마다 자동으로 덧붙이는 상위 결과는 핵심어를 넣은 이 조회를 대신하지 않음.\n- `previously (now wrong)`·`deprecated` 줄은 틀린 기록: 따르기 금지.\n- 지식 정리 기한 안내: 사용자 요청 처리 뒤 일괄 실행, 사용자 없는 세션·사용량 보호 중이면 미룸.\n- 현재 action 승인 없는 secret·credential·confidential 항목, ephemeral 상태, 모호한 추론, private path, raw transcript, complete conversation, hook payload, tool output, hidden prompt, cache, database, runtime state는 기록 금지.\n"
             } else {
                 "- 전역 위키 비활성: knowledge 기록·갱신 금지. 명시적 삭제 요청 전까지 canonical Markdown을 보존.\n"
             };
             format!(
-                "# Aigent Hive 사용자 설정\n\n- 설정 상태: `operational`\n- Interface language: `ko`\n- 사용자 기본 맥락: {profile}\n- 에이전트 페르소나: {persona}\n- 선택 호스트: `{hosts}`\n- Global Wiki: `{wiki}`\n- 일일 update 확인: `{update_check}`\n- Judge 호출: `{judge_invocation}`\n- 활성 Skill: `{}`\n{capture}- 사용자 기본 맥락은 전역 배경 정보만 제공하며 프로젝트 작업 흐름, 구현 방식, 작업 우선순위, 활성 Skill을 정하지 않음.\n- 일일 update 확인이 enabled이면 각 host session의 첫 Hive 작업 전에 `hive update --check --user-root <user-root> --output json` 실행. 확인은 알림만 가능하며 설치 금지.\n{}- 현재 응답에 다른 언어를 사용하라는 명시적 요청이 없는 한 모든 질문과 응답에 한국어 사용. 다른 언어로 작성된 메시지만으로 이 선호를 변경하지 않음.\n- 응답 언어 규칙은 Hive가 작성·개선하는 프롬프트에 적용하지 않음. 현재 프롬프트 언어를 사용자가 명시하지 않은 경우 프롬프트는 영어로 작성.\n- 모호하거나 핵심 세부가 부족한 일반 prompt에는 자동 rewrite 없이 간결한 optional refine 제안 1개만 제공.\n- Provider credential을 요청하거나 Hive를 대신해 model-provider API를 호출하지 않음.\n",
+                "# Aigent Hive 사용자 설정\n\n- 설정 상태: `operational`\n- Interface language: `ko`\n- 사용자 기본 맥락: {profile}\n- 에이전트 페르소나: {persona}\n- 선택 호스트: `{hosts}`\n- Global Wiki: `{wiki}`\n- 일일 update 확인: `{update_check}`\n- Judge 호출: `{judge_invocation}`\n- 활성 Skill: `{}`\n- `<home>`은 `~/.hive`가 아닌 사용자 홈 폴더(`~`·`$HOME`·`C:\\Users\\<이름>`); `--user-root` 기본값이라 생략하되, 이 지침의 명령에 적혀 있으면 그대로 지정.\n{capture}- 사용자 기본 맥락은 전역 배경 정보만 제공하며 프로젝트 작업 흐름, 구현 방식, 작업 우선순위, 활성 Skill을 정하지 않음.\n- 일일 update 확인이 enabled이면 각 host session의 첫 Hive 작업 전에 `hive update --check --output json` 실행. 확인은 알림만 가능하며 설치 금지.\n{}- 현재 응답에 다른 언어를 사용하라는 명시적 요청이 없는 한 모든 질문과 응답에 한국어 사용. 다른 언어로 작성된 메시지만으로 이 선호를 변경하지 않음.\n- 응답 언어 규칙은 Hive가 작성·개선하는 프롬프트에 적용하지 않음. 현재 프롬프트 언어를 사용자가 명시하지 않은 경우 프롬프트는 영어로 작성.\n- Provider credential을 요청하거나 Hive를 대신해 model-provider API를 호출하지 않음.\n",
                 resolved_skills.join(", "), judge_policy_line.1
             )
         }
@@ -3532,12 +4597,19 @@ fn render_user_directive(config: &UserSetupConfig, resolved_skills: &[String]) -
         InterfaceLanguage::Ko => crate::user_directives::UserDirectiveLanguage::Ko,
     };
     rendered.push_str(match config.interface_language {
-        InterfaceLanguage::En => "- Before the first ordinary Hive task after this instruction is installed, run `hive setup feature claim --id vector-search --user-root <user-root> --output json`. When `question_required` is true, ask once whether the user wants semantic search. Explain that exact search remains available, initial setup can take time, and Windows measured runtime needs about 376MB. When another session holds an unanswered claim, do not ask a duplicate question. For yes, save `--answer yes`, then run `hive setup feature prompt --id vector-search --user-root <user-root> --output json` and provide its `prompt` field for a new session. Preserve its fixed collection list and `setup_request_digest`; a changed scope requires a new preview. For no, save `--answer no` and do not ask again unless vector setup is explicitly requested. Never treat no answer or cancellation as no.\n",
-        InterfaceLanguage::Ko => "- 이 지침 설치 뒤 첫 일반 Hive 작업 전 `hive setup feature claim --id vector-search --user-root <user-root> --output json` 실행. `question_required`가 true이면 의미 검색 사용 의사를 한 번 질문. 기존 정확 검색은 유지되고 처음 준비에는 시간이 걸릴 수 있으며 Windows 실측 실행 환경은 약 376MB라고 설명. 다른 세션이 아직 답하지 않은 질문을 맡고 있으면 중복 질문 금지. 예면 `hive setup feature answer --id vector-search --answer yes --user-root <user-root> --output json` 뒤 `hive setup feature prompt --id vector-search --user-root <user-root> --output json`의 `prompt` 항목을 새 세션 안내문으로 제공. 고정 모음 목록과 `setup_request_digest` 보존, 대상이 달라지면 새 미리보기 필요. 아니요면 `--answer no`로 저장하고 사용자가 벡터 설정을 명시 요청하기 전 재질문 금지. 무응답·취소를 아니요로 기록 금지.\n",
+        InterfaceLanguage::En => "- Before the first ordinary Hive task after this instruction is installed, run `hive setup feature claim --id vector-search --user-root <home> --output json`. When `question_required` is true, ask once whether the user wants semantic search. Explain that exact search remains available, initial setup can take time, and Windows measured runtime needs about 376MB. When another session holds an unanswered claim, do not ask a duplicate question. For yes, save `--answer yes`, then run `hive setup feature prompt --id vector-search --user-root <home> --output json` and provide its `prompt` field for a new session. Preserve its fixed collection list and `setup_request_digest`; a changed scope requires a new preview. For no, save `--answer no` and do not ask again unless vector setup is explicitly requested. Never treat no answer or cancellation as no.\n",
+        InterfaceLanguage::Ko => "- 이 지침 설치 뒤 첫 일반 Hive 작업 전 `hive setup feature claim --id vector-search --user-root <home> --output json` 실행. `question_required`가 true이면 의미 검색 사용 의사를 한 번 질문. 기존 정확 검색은 유지되고 처음 준비에는 시간이 걸릴 수 있으며 Windows 실측 실행 환경은 약 376MB라고 설명. 다른 세션이 아직 답하지 않은 질문을 맡고 있으면 중복 질문 금지. 예면 `hive setup feature answer --id vector-search --answer yes --user-root <home> --output json` 뒤 `hive setup feature prompt --id vector-search --user-root <home> --output json`의 `prompt` 항목을 새 세션 안내문으로 제공. 고정 모음 목록과 `setup_request_digest` 보존, 대상이 달라지면 새 미리보기 필요. 아니요면 `--answer no`로 저장하고 사용자가 벡터 설정을 명시 요청하기 전 재질문 금지. 무응답·취소를 아니요로 기록 금지.\n",
     });
     rendered.push_str(crate::user_directives::work_completion_block(
         directive_language,
     ));
+    rendered.push_str(crate::user_directives::decision_rules_block(
+        directive_language,
+    ));
+    rendered.push_str(crate::user_directives::guard_rules_block(
+        directive_language,
+    ));
+    rendered.push_str(crate::user_directives::migration_block(directive_language));
     rendered.into_bytes()
 }
 
@@ -3657,7 +4729,10 @@ pub(crate) fn set_operational_usage_threshold(
         .usage_guard
         .host_windows
         .keys()
+        .chain(config.usage_guard.tools.keys())
         .map(|host| host.as_str().to_owned())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
         .collect();
     let windows_match = config.usage_guard.host_windows.values().all(|windows| {
         [
@@ -3667,6 +4742,9 @@ pub(crate) fn set_operational_usage_threshold(
         .into_iter()
         .flatten()
         .all(|threshold| threshold == remaining_percent)
+    }) && config.usage_guard.tools.values().all(|limits| {
+        limits.five_hour_remaining_percent == remaining_percent
+            && limits.weekly_remaining_percent == remaining_percent
     });
     if previous == remaining_percent && windows_match {
         return Ok(UsageThresholdUpdate {
@@ -3688,6 +4766,11 @@ pub(crate) fn set_operational_usage_threshold(
         ));
     }
     config.usage_guard.stop_remaining_percent = remaining_percent;
+    // Per-tool floors (OV170-053 fix 3) follow the same global change for both limits.
+    for limits in config.usage_guard.tools.values_mut() {
+        limits.five_hour_remaining_percent = remaining_percent;
+        limits.weekly_remaining_percent = remaining_percent;
+    }
     for windows in config.usage_guard.host_windows.values_mut() {
         for threshold in [
             &mut windows.five_hour_stop_remaining_percent,
@@ -3776,6 +4859,341 @@ pub(crate) fn set_operational_usage_threshold(
         config_bytes: desired,
         host_windows_updated,
     })
+}
+
+/// Result of saving the people who answer decision questions (OV170-074).
+#[derive(Debug)]
+pub(crate) struct DiscordUsersUpdate {
+    pub(crate) previous: Vec<String>,
+    /// Empty when the same list was already saved.
+    pub(crate) changed_paths: Vec<String>,
+}
+
+/// Save `usage_guard.discord.allowed_user_ids` in the authenticated user setup, replacing the
+/// whole list, with the same publish, reload and rollback path as the usage threshold. The same
+/// list already saved changes nothing. Discord notices must be on.
+pub(crate) fn set_discord_allowed_users(
+    user_root: &Path,
+    users: &[String],
+) -> Result<DiscordUsersUpdate, String> {
+    let (_canonical_root, root) =
+        super::user_install::open_canonical_user_root_for_setup(user_root)?;
+    let prior_bytes = super::user_install::read_user_setup_file(
+        &root,
+        Path::new(USER_SETUP_RELATIVE),
+        MAX_USER_SETUP_BYTES,
+    )?
+    .ok_or_else(|| {
+        "global Hive setup is required before saving a Discord user; run hive setup --scope user --section notifications".to_owned()
+    })?;
+    let mut config = parse_and_validate_installed_config(&prior_bytes)
+        .map_err(|error| error.message().to_owned())?;
+    if !config.usage_guard.discord.enabled {
+        return Err(
+            "Discord notices are off; turn them on with hive setup --scope user --section notifications"
+                .to_owned(),
+        );
+    }
+    let previous = config.usage_guard.discord.allowed_user_ids.clone();
+    if previous == users {
+        return Ok(DiscordUsersUpdate {
+            previous,
+            changed_paths: Vec::new(),
+        });
+    }
+    config.usage_guard.discord.allowed_user_ids = users.to_vec();
+    let changed_paths =
+        publish_changed_user_config(user_root, &root, &prior_bytes, config, "Discord user")?;
+    Ok(DiscordUsersUpdate {
+        previous,
+        changed_paths,
+    })
+}
+
+/// Result of one `hive setup --scope user --backup-dir` change (OV170-109).
+#[derive(Debug)]
+pub(crate) struct BackupDirUpdate {
+    /// The chosen folder before the change; `None` for the default folder.
+    pub(crate) previous: Option<String>,
+    /// The chosen folder after the change; `None` for the default folder.
+    pub(crate) current: Option<String>,
+    /// Empty when the same choice was already saved.
+    pub(crate) changed_paths: Vec<String>,
+}
+
+/// Save the backup folder in the authenticated user setup with the same publish, reload and
+/// rollback path as the other single settings. `default` returns to `<home>/hive-backups`.
+/// A chosen folder is checked and written once first; earlier backups are never moved here.
+pub(crate) fn set_backup_dir(user_root: &Path, text: &str) -> Result<BackupDirUpdate, String> {
+    use crate::user_install::backup::{location, BackupLocation};
+    let (_canonical_root, root) =
+        super::user_install::open_canonical_user_root_for_setup(user_root)?;
+    let prior_bytes = super::user_install::read_user_setup_file(
+        &root,
+        Path::new(USER_SETUP_RELATIVE),
+        MAX_USER_SETUP_BYTES,
+    )?
+    .ok_or_else(|| {
+        "global Hive setup is required before choosing a backup folder; run hive setup --scope user"
+            .to_owned()
+    })?;
+    let mut config = parse_and_validate_installed_config(&prior_bytes)
+        .map_err(|error| error.message().to_owned())?;
+    let next = if text.trim().eq_ignore_ascii_case("default") {
+        BackupPreferences::default_answer()
+    } else {
+        match location::validate_choice(user_root, text)? {
+            BackupLocation::Default => BackupPreferences::default_answer(),
+            BackupLocation::Custom(path) => {
+                location::probe_writable(&path)?;
+                BackupPreferences {
+                    mode: Some(BackupMode::Custom),
+                    location: Some(path.display().to_string()),
+                }
+            }
+        }
+    };
+    let previous = config.backup.location.clone();
+    if next == config.backup {
+        return Ok(BackupDirUpdate {
+            previous: previous.clone(),
+            current: previous,
+            changed_paths: Vec::new(),
+        });
+    }
+    let current = next.location.clone();
+    config.backup = next;
+    let changed_paths =
+        publish_changed_user_config(user_root, &root, &prior_bytes, config, "backup folder")?;
+    Ok(BackupDirUpdate {
+        previous,
+        current,
+        changed_paths,
+    })
+}
+
+/// Result of one `hive usage-guard set` change (OV170-053 fix 3).
+#[derive(Debug)]
+pub(crate) struct ToolGuardUpdate {
+    /// The tool's floors before the change, as the guard read them.
+    pub(crate) previous: hive_core::preferences::ToolUsageLimits,
+    /// The stored values after the change.
+    pub(crate) current: hive_core::preferences::ToolUsageLimits,
+    /// Empty when the same value was already stored.
+    pub(crate) changed_paths: Vec<String>,
+}
+
+/// Store one tool's floor under `usage_guard.tools`; `five_hour` selects the limit. Only the
+/// changed tool gets an entry; its other limit keeps the value the guard read before (from
+/// `host_windows` or the single legacy threshold), so nothing is lost. Same publish, reload and
+/// rollback path as the global threshold.
+pub(crate) fn set_tool_guard(
+    user_root: &Path,
+    tool: SelectedHost,
+    five_hour: bool,
+    percent: u8,
+) -> Result<ToolGuardUpdate, String> {
+    if percent > 99 {
+        return Err("usage floor must be between 0 and 99".to_owned());
+    }
+    let (_canonical_root, root) =
+        super::user_install::open_canonical_user_root_for_setup(user_root)?;
+    let prior_bytes = super::user_install::read_user_setup_file(
+        &root,
+        Path::new(USER_SETUP_RELATIVE),
+        MAX_USER_SETUP_BYTES,
+    )?
+    .ok_or_else(|| {
+        "global Hive setup is required before changing the usage guard; run hive setup --scope user --section usage".to_owned()
+    })?;
+    let mut config = parse_and_validate_installed_config(&prior_bytes)
+        .map_err(|error| error.message().to_owned())?;
+    if !config.selected_hosts.contains(&tool) {
+        return Err(format!(
+            "{} is not a selected host; add it with hive setup --scope user first",
+            tool.as_str()
+        ));
+    }
+    let previous = crate::usage_guard_tools::stored_or_migrated(&config.usage_guard, tool);
+    let mut current = previous;
+    if five_hour {
+        current.five_hour_remaining_percent = percent;
+    } else {
+        current.weekly_remaining_percent = percent;
+    }
+    if config.usage_guard.tools.get(&tool) == Some(&current) {
+        return Ok(ToolGuardUpdate {
+            previous,
+            current,
+            changed_paths: Vec::new(),
+        });
+    }
+    config.usage_guard.tools.insert(tool, current);
+    let changed_paths =
+        publish_changed_user_config(user_root, &root, &prior_bytes, config, "usage guard")?;
+    Ok(ToolGuardUpdate {
+        previous,
+        current,
+        changed_paths,
+    })
+}
+
+/// Result of one `hive usage-guard set --auto` change.
+#[derive(Debug)]
+pub(crate) struct UsageAutoUpdate {
+    /// The stored `auto` layer before the change.
+    pub(crate) previous: hive_core::usage_guard::auto::AutoOverrides,
+    /// The same after the change.
+    pub(crate) current: hive_core::usage_guard::auto::AutoOverrides,
+    /// Empty when the same value was already stored.
+    pub(crate) changed_paths: Vec<String>,
+}
+
+/// Store one `auto` setting (`key`, JSON value), for every tool or for one. The file is replaced
+/// atomically with its projection; on any failure the original bytes stay (plan test 60).
+/// Values are validated before anything is written.
+pub(crate) fn set_usage_auto(
+    user_root: &Path,
+    tool: Option<SelectedHost>,
+    key: &str,
+    value: &serde_json::Value,
+) -> Result<UsageAutoUpdate, String> {
+    let (_canonical_root, root) =
+        super::user_install::open_canonical_user_root_for_setup(user_root)?;
+    let prior_bytes = super::user_install::read_user_setup_file(
+        &root,
+        Path::new(USER_SETUP_RELATIVE),
+        MAX_USER_SETUP_BYTES,
+    )?
+    .ok_or_else(|| {
+        "global Hive setup is required before changing the usage guard; run hive setup --scope user --section usage".to_owned()
+    })?;
+    let mut config = parse_and_validate_installed_config(&prior_bytes)
+        .map_err(|error| error.message().to_owned())?;
+    if let Some(tool) = tool {
+        if !config.selected_hosts.contains(&tool) {
+            return Err(format!(
+                "{} is not a selected host; add it with hive setup --scope user first",
+                tool.as_str()
+            ));
+        }
+    }
+    let guard = &mut config.usage_guard;
+    let previous = match tool {
+        Some(tool) => guard.tools.get(&tool).and_then(|limits| limits.auto),
+        None => guard.auto,
+    }
+    .unwrap_or_default();
+    let mut encoded = serde_json::to_value(previous)
+        .map_err(|error| format!("cannot encode auto settings: {error}"))?;
+    encoded[key] = value.clone();
+    let current: hive_core::usage_guard::auto::AutoOverrides = serde_json::from_value(encoded)
+        .map_err(|_| format!("unknown auto setting or wrong value type: {key}"))?;
+    current.validate()?;
+    match tool {
+        Some(tool) => {
+            let mut limits = crate::usage_guard_tools::stored_or_migrated(guard, tool);
+            limits.auto = Some(current);
+            guard.tools.insert(tool, limits);
+        }
+        None => guard.auto = Some(current),
+    }
+    if canonical_config(&config).map_err(|error| error.message().to_owned())? == prior_bytes {
+        return Ok(UsageAutoUpdate {
+            previous,
+            current,
+            changed_paths: Vec::new(),
+        });
+    }
+    let changed_paths =
+        publish_changed_user_config(user_root, &root, &prior_bytes, config, "auto setting")?;
+    Ok(UsageAutoUpdate {
+        previous,
+        current,
+        changed_paths,
+    })
+}
+
+/// Publish one changed user setup with its projection: reconcile choice records, validate,
+/// apply the projection, replace the file, reload and compare, and roll both back on failure.
+/// Returns the changed paths.
+fn publish_changed_user_config(
+    user_root: &Path,
+    root: &Dir,
+    prior_bytes: &[u8],
+    mut config: UserSetupConfig,
+    what: &str,
+) -> Result<Vec<String>, String> {
+    let declarations = serde_json::to_value(&config)
+        .map_err(|error| format!("cannot inspect setup declarations: {error}"))?;
+    hive_core::preferences::reconcile_decisions(
+        &declarations,
+        &mut config.preference_decisions,
+        hive_core::preferences::PreferenceScope::User,
+    )?;
+    validate_config_semantics(&config).map_err(|error| error.message().to_owned())?;
+    let catalog = parse_and_validate_catalog().map_err(|error| error.message().to_owned())?;
+    let resolved_skills =
+        resolve_skills(&config, &catalog).map_err(|error| error.message().to_owned())?;
+    let desired = canonical_config(&config).map_err(|error| error.message().to_owned())?;
+    let preview = plan_user_projection(root, &config, &resolved_skills, &desired)
+        .map_err(|error| error.message().to_owned())?;
+    if preview
+        .changes
+        .iter()
+        .any(|change| change.after.is_none() && change.path.starts_with(".agents/skills/"))
+    {
+        super::user_install::validated_codex_plugin_files(user_root)?;
+    }
+    let projection = apply_user_projection(root, &config, &resolved_skills, &desired)
+        .map_err(|error| error.message().to_owned())?;
+    if let Err(primary) = super::user_install::replace_user_setup_file(
+        root,
+        Path::new(USER_SETUP_RELATIVE),
+        Some(prior_bytes),
+        Some(&desired),
+    ) {
+        let rollback = rollback_user_projection(root, &projection);
+        return Err(match rollback {
+            Ok(()) => format!("{what} activation failed: {primary}"),
+            Err(rollback) => format!(
+                "{what} activation failed ({primary}); projection rollback failed ({rollback})"
+            ),
+        });
+    }
+    let validation = load_operational_config(root)
+        .map_err(|error| error.message().to_owned())?
+        .ok_or_else(|| format!("global Hive setup disappeared after {what} activation"))
+        .and_then(|installed| {
+            if installed == config {
+                validate_user_projection(root, &config, &resolved_skills, &desired)
+                    .map_err(|error| error.message().to_owned())
+            } else {
+                Err(format!("global Hive setup changed after {what} activation"))
+            }
+        });
+    if let Err(primary) = validation {
+        let config_rollback = super::user_install::replace_user_setup_file(
+            root,
+            Path::new(USER_SETUP_RELATIVE),
+            Some(&desired),
+            Some(prior_bytes),
+        );
+        let projection_rollback = rollback_user_projection(root, &projection);
+        return Err(match (config_rollback, projection_rollback) {
+            (Ok(()), Ok(())) => primary,
+            (config, projection) => format!(
+                "{what} validation failed ({primary}); rollback failed (config: {}; projection: {})",
+                config.err().unwrap_or_else(|| "ok".to_owned()),
+                projection.err().unwrap_or_else(|| "ok".to_owned())
+            ),
+        });
+    }
+    let mut changed_paths = projection.changed_paths;
+    changed_paths.push(USER_SETUP_RELATIVE.to_owned());
+    changed_paths.sort();
+    changed_paths.dedup();
+    Ok(changed_paths)
 }
 
 #[derive(Debug)]
@@ -3970,7 +5388,11 @@ pub(crate) fn project_preferences(user_root: &Path) -> Result<GlobalProjectPrefe
             && config.usage_guard.codexbar_fallback_enabled,
         discord_guard_enabled: config.usage_guard.projection_enabled()
             && config.usage_guard.discord.enabled,
-        discord_webhook_url_env: config.usage_guard.discord.webhook_url_env,
+        discord_channel_id: config
+            .usage_guard
+            .discord
+            .channel_for(DiscordCategory::UsageGuard)
+            .map(str::to_owned),
         discord_message_fields: config
             .usage_guard
             .discord
@@ -4133,6 +5555,261 @@ pub(crate) fn output_language(arguments: &[String]) -> InterfaceLanguage {
 mod tests {
     use super::*;
 
+    const UNRESPONSIVE_CODEX: &str =
+        "Codex structured state probe `plugin list --json` failed: usage sensor timed out";
+
+    #[test]
+    fn only_a_timed_out_read_only_probe_counts_as_an_unresponsive_host() {
+        use super::super::user_install::is_unresponsive_host_probe;
+        assert!(is_unresponsive_host_probe(UNRESPONSIVE_CODEX));
+        assert!(is_unresponsive_host_probe(
+            "codex fixed-argv version probe failed: usage sensor timed out"
+        ));
+        assert!(!is_unresponsive_host_probe(
+            "Codex structured state probe `plugin list --json` failed: usage sensor process failed"
+        ));
+        assert!(!is_unresponsive_host_probe(
+            "Codex structured state probe did not confirm activated aigent-hive state"
+        ));
+        assert!(!is_unresponsive_host_probe(
+            "host state drifted: usage sensor timed out"
+        ));
+        assert!(is_unresponsive_host_probe(
+            "antigravity host activation failed after user setup validation: Antigravity plugin state probe returned malformed structured output"
+        ));
+        assert!(!is_unresponsive_host_probe(
+            "Antigravity plugin state probe returned duplicate aigent-hive entries"
+        ));
+    }
+
+    #[test]
+    fn a_pending_host_left_unverified_is_parked_again() {
+        let unverified = vec![
+            (SelectedHost::Antigravity, "agy did not respond".to_owned()),
+            (SelectedHost::Codex, "codex failed".to_owned()),
+        ];
+        // Antigravity was pending before the update and stayed unverified: parked again.
+        // Codex was not pending: its failure is not turned into a pending refresh.
+        assert_eq!(
+            hosts_to_park(&[], &unverified, &[SelectedHost::Antigravity]),
+            [SelectedHost::Antigravity]
+        );
+        // A host the update itself skipped is kept once; a refreshed pending host is not parked.
+        assert_eq!(
+            hosts_to_park(
+                &[SelectedHost::Antigravity],
+                &unverified,
+                &[SelectedHost::Antigravity, SelectedHost::Claude]
+            ),
+            [SelectedHost::Antigravity]
+        );
+    }
+
+    #[test]
+    fn unresponsive_host_is_skipped_only_without_an_open_transaction() {
+        let temporary = tempfile::tempdir().expect("temporary user root");
+        let root = temporary.path();
+        assert!(skippable_unresponsive_host(
+            root,
+            SelectedHost::Codex,
+            UNRESPONSIVE_CODEX
+        ));
+        assert!(!skippable_unresponsive_host(
+            root,
+            SelectedHost::Codex,
+            "Codex structured state probe exited unsuccessfully: argv=`plugin list --json`"
+        ));
+        let journals = root.join(".hive/install-transactions");
+        std::fs::create_dir_all(&journals).unwrap();
+        std::fs::write(journals.join("codex.json"), b"{}").unwrap();
+        assert!(!skippable_unresponsive_host(
+            root,
+            SelectedHost::Codex,
+            UNRESPONSIVE_CODEX
+        ));
+        assert!(skippable_unresponsive_host(
+            root,
+            SelectedHost::Claude,
+            "Claude structured state probe `plugin list --json` failed: usage sensor timed out"
+        ));
+    }
+
+    fn completed_setup() -> ActionResult {
+        ActionResult {
+            schema_version: 1,
+            action: "SetupHiveUser",
+            status: "success",
+            exit_code: 0,
+            code: "hive.user-setup-complete",
+            message: "user setup completed".to_owned(),
+            changed_paths: Vec::new(),
+            evidence: Vec::new(),
+            next_action: None,
+            data: Some(json!({ "setup_state": "operational" })),
+        }
+    }
+
+    #[test]
+    fn a_host_holding_its_folder_open_gets_a_close_and_retry_hint() {
+        let mut result = completed_setup();
+        mark_unverified_hosts(
+            &mut result,
+            &[(
+                SelectedHost::Antigravity,
+                host_failure_reason(
+                    Path::new("C:/Users/someone"),
+                    &format!("argv=`plugin install {}`; exit-code=1; reason=host-folder-locked (the host app holds its own folder open); output-bytes=0", "x".repeat(400)),
+                ),
+            )],
+        );
+        assert_eq!(result.exit_code, 0);
+        assert_eq!(result.status, "success");
+        let hint = result.next_action.unwrap();
+        assert!(hint.starts_with("close antigravity"), "{hint}");
+        assert!(hint.contains("hive update"), "{hint}");
+        // Hive's own read of a host file the running host app holds (Windows sharing
+        // violation): the same locked host, not an unclassified failure.
+        let sharing = "cannot open user installation path SKILL.md: The process cannot access the file because it is being used by another process. (os error 32)";
+        assert!(host_folder_locked(sharing));
+        assert_eq!(
+            host_failure_reason(Path::new("C:/Users/someone"), sharing),
+            HOST_FOLDER_LOCKED
+        );
+        let mut held = completed_setup();
+        mark_unverified_hosts(
+            &mut held,
+            &[(
+                SelectedHost::Antigravity,
+                host_failure_reason(Path::new("C:/Users/someone"), sharing),
+            )],
+        );
+        let hint = held.next_action.unwrap();
+        assert!(hint.contains("reason=host-folder-locked"), "{hint}");
+        assert!(!host_folder_locked(
+            "agy executable is unavailable; user installation was not changed"
+        ));
+        assert!(super::super::user_install::is_missing_host_executable(
+            "agy executable is unavailable; user installation was not changed"
+        ));
+        let mut slow = completed_setup();
+        mark_unverified_hosts(&mut slow, &[(SelectedHost::Codex, "slow".to_owned())]);
+        assert!(slow.next_action.unwrap().starts_with("when codex answers"));
+    }
+
+    #[test]
+    fn unresponsive_hosts_are_reported_as_unverified_once() {
+        let mut result = completed_setup();
+        mark_unverified_hosts(&mut result, &[]);
+        assert_eq!(result.code, "hive.user-setup-complete");
+        assert!(result.next_action.is_none());
+        mark_unverified_hosts(&mut result, &[(SelectedHost::Codex, "slow".to_owned())]);
+        assert_eq!(result.status, "success");
+        assert_eq!(result.exit_code, 0);
+        assert_eq!(result.code, "hive.user-setup-complete");
+        assert!(result
+            .message
+            .contains("codex could not be updated or checked"));
+        assert!(result
+            .next_action
+            .as_deref()
+            .unwrap()
+            .contains("hive update"));
+        let data = result.data.clone().unwrap();
+        assert_eq!(data["unverified_hosts"], json!(["codex"]));
+        assert_eq!(data["unverified_reasons"], json!({"codex": "slow"}));
+        // A later validation of the same run merges hosts and keeps exactly one warning.
+        mark_unverified_hosts(
+            &mut result,
+            &[
+                (SelectedHost::Codex, "again".to_owned()),
+                (SelectedHost::Antigravity, "changed output".to_owned()),
+            ],
+        );
+        assert_eq!(result.message.matches("stays unverified").count(), 1);
+        assert!(result
+            .message
+            .starts_with("user setup completed; codex, antigravity could not"));
+        let data = result.data.unwrap();
+        assert_eq!(data["unverified_hosts"], json!(["codex", "antigravity"]));
+        assert_eq!(
+            data["unverified_reasons"],
+            json!({"codex": "slow", "antigravity": "changed output"})
+        );
+    }
+
+    #[test]
+    fn a_failed_host_without_an_open_transaction_is_isolated_without_recovery() {
+        // A closed transaction means the host apply already rolled itself back. Recovery
+        // would restore its last backup and could remove the earlier working install.
+        assert_eq!(
+            isolate_failed_host_using(
+                SelectedHost::Antigravity,
+                || Ok(false),
+                || panic!("a host without an open transaction must not be recovered"),
+            ),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn a_failed_host_with_an_open_transaction_is_recovered_then_isolated() {
+        let mut open = true;
+        let recovered = std::cell::Cell::new(false);
+        let outcome = isolate_failed_host_using(
+            SelectedHost::Codex,
+            || Ok(std::mem::replace(&mut open, false)),
+            || {
+                recovered.set(true);
+                Ok(())
+            },
+        );
+        assert_eq!(outcome, Ok(()));
+        assert!(recovered.get());
+    }
+
+    #[test]
+    fn a_failed_host_recovery_or_a_still_open_transaction_is_a_data_risk() {
+        let failed = isolate_failed_host_using(
+            SelectedHost::Codex,
+            || Ok(true),
+            || Err("backup manifest is missing".to_owned()),
+        )
+        .unwrap_err();
+        assert!(failed.contains("codex recovery also failed: backup manifest is missing"));
+        let open =
+            isolate_failed_host_using(SelectedHost::Claude, || Ok(true), || Ok(())).unwrap_err();
+        assert!(open.contains("claude transaction stays open after recovery"));
+        let unreadable = isolate_failed_host_using(
+            SelectedHost::Antigravity,
+            || Err("journal is malformed".to_owned()),
+            || panic!("unreadable state must not be recovered"),
+        )
+        .unwrap_err();
+        assert!(unreadable.contains("antigravity transaction state is unreadable"));
+    }
+
+    #[test]
+    fn host_failure_reasons_are_short_single_line_and_name_no_user_root() {
+        let root = Path::new(if cfg!(windows) {
+            r"C:\Users\someone"
+        } else {
+            "/home/someone"
+        });
+        let error = format!(
+            "Antigravity plugin list changed at {}/.gemini\nsecond line",
+            root.display()
+        );
+        let reason = host_failure_reason(root, &error);
+        assert!(!reason.contains("someone"), "{reason}");
+        assert!(reason.contains("<user-root>"));
+        assert!(!reason.contains('\n'));
+        assert_eq!(
+            host_failure_reason(root, UNRESPONSIVE_CODEX),
+            "its read-only state check gave no readable answer in time"
+        );
+        assert!(host_failure_reason(root, &"x".repeat(1000)).len() <= 243);
+    }
+
     fn valid_config() -> UserSetupConfig {
         parse_and_validate_config(
             br"
@@ -4195,7 +5872,6 @@ usage_guard:
         value["preference_decisions"] = json!({"/wiki/enabled": decision});
         let config = parse_and_validate_config(&serde_json::to_vec(&value).unwrap()).unwrap();
         assert!(!config.usage_guard.threshold_enabled());
-        assert!(!config.usage_guard.reset_enabled());
         let stored = canonical_config(&config).unwrap();
         let restored = parse_and_validate_installed_config(&stored).unwrap();
         assert_eq!(restored, config);
@@ -4203,6 +5879,50 @@ usage_guard:
         let stored: JsonValue = serde_yaml::from_slice(&stored).unwrap();
         assert!(stored["usage_guard"].get("enabled").is_none());
         assert_eq!(stored["usage_guard"]["enforcement_enabled"], false);
+    }
+
+    /// Stop choices of earlier 0.17.0 tests are read without an error, change nothing and are
+    /// not written again (ADR-0032). The saved thresholds stay.
+    #[test]
+    fn stored_stop_choices_are_read_and_dropped() {
+        use hive_core::preferences::{
+            DecisionOrigin, PreferenceDecision, PreferenceInput, PreferenceScope,
+        };
+        let mut plain = v2_config_value();
+        plain["usage_guard"]["tools"] = json!({"codex": {
+            "five_hour_remaining_percent": 20, "weekly_remaining_percent": 25}});
+        let expected =
+            parse_and_validate_installed_config(&serde_json::to_vec(&plain).unwrap()).unwrap();
+        for mode in ["auto", "hard-cap"] {
+            let mut old = plain.clone();
+            let guard = &mut old["usage_guard"];
+            guard["mode"] = json!(mode);
+            guard["mode_question_pending"] = json!(true);
+            guard["tools"]["codex"]["mode"] = json!(mode);
+            guard["tools"]["codex"]["desktop_stop"] = json!(true);
+            let record = |value: JsonValue| {
+                PreferenceDecision::new(
+                    &value,
+                    DecisionOrigin::AcceptedDefault,
+                    PreferenceInput::Terminal,
+                    PreferenceScope::User,
+                    "0.17.0",
+                    Some(100),
+                )
+                .unwrap()
+            };
+            old["preference_decisions"] = json!({
+                "/usage_guard/mode": record(json!(mode)),
+                "/usage_guard/tools/codex/desktop_stop": record(json!(true)),
+            });
+            let config =
+                parse_and_validate_installed_config(&serde_json::to_vec(&old).unwrap()).unwrap();
+            assert_eq!(config, expected);
+            let saved: JsonValue =
+                serde_yaml::from_slice(&canonical_config(&config).unwrap()).unwrap();
+            assert!(saved["usage_guard"].get("mode").is_none(), "{saved}");
+            assert!(!saved.to_string().contains("desktop_stop"), "{saved}");
+        }
     }
 
     #[test]
@@ -4220,11 +5940,188 @@ usage_guard:
         let mut value = v2_config_value();
         value["usage_guard"]["codexbar_fallback_enabled"] = json!(true);
         value["usage_guard"]["discord"]["enabled"] = json!(true);
-        value["usage_guard"]["discord"]["webhook_url_env"] = json!("HIVE_DISCORD_WEBHOOK_URL");
+        value["usage_guard"]["discord"]["channel_id"] = json!("123456789012345678");
         let config = parse_and_validate_config(&serde_json::to_vec(&value).unwrap()).unwrap();
         assert!(!config.usage_guard.threshold_enabled());
         assert!(config.usage_guard.codexbar_fallback_enabled);
         assert!(config.usage_guard.discord.enabled);
+    }
+
+    #[test]
+    fn legacy_single_discord_channel_becomes_the_default_channel_on_read() {
+        use hive_core::preferences::{
+            DecisionOrigin, PreferenceDecision, PreferenceInput, PreferenceScope,
+        };
+        let mut value = v2_config_value();
+        value["usage_guard"]["discord"]["enabled"] = json!(true);
+        value["usage_guard"]["discord"]["channel_id"] = json!("123456789012345678");
+        let record = PreferenceDecision::new(
+            &json!("123456789012345678"),
+            DecisionOrigin::Explicit,
+            PreferenceInput::Terminal,
+            PreferenceScope::User,
+            "0.17.0",
+            Some(100),
+        )
+        .unwrap();
+        value["preference_decisions"]["/usage_guard/discord/channel_id"] =
+            serde_json::to_value(record).unwrap();
+        let bytes = serde_json::to_vec(&value).unwrap();
+        for config in [
+            parse_and_validate_config(&bytes).unwrap(),
+            parse_and_validate_installed_config(&bytes).unwrap(),
+        ] {
+            let discord = &config.usage_guard.discord;
+            assert_eq!(discord.layout, DiscordLayout::Single);
+            assert_eq!(
+                discord.default_channel_id.as_deref(),
+                Some("123456789012345678")
+            );
+            // Every category keeps arriving in the one channel it used before.
+            for category in DiscordCategory::ALL {
+                assert_eq!(discord.channel_for(category), Some("123456789012345678"));
+            }
+            assert_eq!(
+                config.preference_decisions["/usage_guard/discord/default_channel_id"].origin,
+                DecisionOrigin::Explicit
+            );
+            assert!(!config
+                .preference_decisions
+                .contains_key("/usage_guard/discord/channel_id"));
+            let saved = String::from_utf8(canonical_config(&config).unwrap()).unwrap();
+            assert!(
+                saved.contains("default_channel_id: '123456789012345678'"),
+                "{saved}"
+            );
+            assert!(!saved.contains(" channel_id:"), "{saved}");
+        }
+        // A value already saved under the new key wins over a stale legacy key.
+        value["usage_guard"]["discord"]["default_channel_id"] = json!("876543210987654321");
+        let config = parse_and_validate_config(&serde_json::to_vec(&value).unwrap()).unwrap();
+        assert_eq!(
+            config.usage_guard.discord.default_channel_id.as_deref(),
+            Some("876543210987654321")
+        );
+    }
+
+    fn discord_with(layout: DiscordLayout, split: &[(DiscordCategory, &str)]) -> UserSetupConfig {
+        let mut config = valid_config();
+        config.usage_guard.enabled = true;
+        let discord = &mut config.usage_guard.discord;
+        discord.enabled = true;
+        discord.layout = layout;
+        discord.default_channel_id = Some("100000000000000001".to_owned());
+        for (category, id) in split {
+            discord
+                .category_channels
+                .insert(*category, (*id).to_owned());
+        }
+        config
+    }
+
+    #[test]
+    fn discord_routes_each_category_to_its_own_channel_or_the_default() {
+        use DiscordCategory::{Decision, Loop, Mediation, UsageGuard};
+        const DEFAULT: &str = "100000000000000001";
+        // One channel: every category goes to the default.
+        let single = discord_with(DiscordLayout::Single, &[]);
+        validate_config_semantics(&single).unwrap();
+        for category in DiscordCategory::ALL {
+            assert_eq!(
+                single.usage_guard.discord.channel_for(category),
+                Some(DEFAULT)
+            );
+        }
+        // Partial split: only usage-guard alerts leave the default channel.
+        let partial = discord_with(DiscordLayout::Split, &[(UsageGuard, "200000000000000002")]);
+        validate_config_semantics(&partial).unwrap();
+        let discord = &partial.usage_guard.discord;
+        assert_eq!(discord.channel_for(UsageGuard), Some("200000000000000002"));
+        for category in [Loop, Decision, Mediation] {
+            assert_eq!(discord.channel_for(category), Some(DEFAULT));
+        }
+        // Full split: five channels in total.
+        let ids = [
+            (UsageGuard, "200000000000000002"),
+            (Loop, "300000000000000003"),
+            (Decision, "400000000000000004"),
+            (Mediation, "500000000000000005"),
+        ];
+        let full = discord_with(DiscordLayout::Split, &ids);
+        validate_config_semantics(&full).unwrap();
+        for (category, id) in ids {
+            assert_eq!(full.usage_guard.discord.channel_for(category), Some(id));
+        }
+        // Split with no category given its own channel still sends everything to the default;
+        // nothing set at all is `not-configured`.
+        let mut missing = discord_with(DiscordLayout::Split, &[]);
+        validate_config_semantics(&missing).unwrap();
+        assert_eq!(missing.usage_guard.discord.channel_for(Loop), Some(DEFAULT));
+        missing.usage_guard.discord.default_channel_id = None;
+        assert_eq!(missing.usage_guard.discord.channel_for(Loop), None);
+    }
+
+    #[test]
+    fn discord_channel_layout_rejects_inconsistent_or_named_values() {
+        use DiscordCategory::{Loop, UsageGuard};
+        let named = discord_with(
+            DiscordLayout::Split,
+            &[(UsageGuard, "HIVE_DISCORD_BOT_TOKEN")],
+        );
+        let error = validate_config_semantics(&named).expect_err("named value refused");
+        assert!(error.message().contains("category_channels.usage-guard"));
+        // One channel for everything keeps no per-category channel.
+        let single = discord_with(DiscordLayout::Single, &[(Loop, "300000000000000003")]);
+        let error = validate_config_semantics(&single).expect_err("single keeps no split");
+        assert!(error
+            .message()
+            .contains("category_channels.loop needs layout: split"));
+        let mut off = discord_with(DiscordLayout::Single, &[]);
+        off.usage_guard.discord.enabled = false;
+        let error = validate_config_semantics(&off).expect_err("disabled keeps no channel");
+        assert!(error.message().contains("default_channel_id"));
+        // The saved shape round-trips through the schema and the parser.
+        let full = discord_with(DiscordLayout::Split, &[(UsageGuard, "200000000000000002")]);
+        let bytes = canonical_config(&full).unwrap();
+        let parsed = parse_and_validate_config(&bytes).unwrap();
+        assert_eq!(parsed.usage_guard.discord, full.usage_guard.discord);
+    }
+
+    #[test]
+    fn legacy_discord_webhook_setting_keeps_enabled_and_waits_for_a_channel() {
+        use hive_core::preferences::{
+            DecisionOrigin, PreferenceDecision, PreferenceInput, PreferenceScope,
+        };
+        let mut value = v2_config_value();
+        value["usage_guard"]["discord"]["enabled"] = json!(true);
+        value["usage_guard"]["discord"]["webhook_url_env"] = json!("HIVE_DISCORD_WEBHOOK_URL");
+        let record = PreferenceDecision::new(
+            &json!("HIVE_DISCORD_WEBHOOK_URL"),
+            DecisionOrigin::Explicit,
+            PreferenceInput::Terminal,
+            PreferenceScope::User,
+            "0.16.1",
+            Some(100),
+        )
+        .unwrap();
+        value["preference_decisions"]["/usage_guard/discord/webhook_url_env"] =
+            serde_json::to_value(record).unwrap();
+        let bytes = serde_json::to_vec(&value).unwrap();
+        for config in [
+            parse_and_validate_config(&bytes).unwrap(),
+            parse_and_validate_installed_config(&bytes).unwrap(),
+        ] {
+            assert!(config.usage_guard.discord.enabled);
+            assert!(config.usage_guard.discord.default_channel_id.is_none());
+            assert!(!config
+                .preference_decisions
+                .contains_key("/usage_guard/discord/webhook_url_env"));
+            let saved = String::from_utf8(canonical_config(&config).unwrap()).unwrap();
+            assert!(!saved.contains("webhook"), "{saved}");
+        }
+        // The webhook name never becomes a channel; a token-like or named value is refused.
+        value["usage_guard"]["discord"]["channel_id"] = json!("HIVE_DISCORD_BOT_TOKEN");
+        assert!(parse_and_validate_config(&serde_json::to_vec(&value).unwrap()).is_err());
     }
 
     #[test]
@@ -4890,6 +6787,63 @@ usage_guard:
     }
 
     #[test]
+    fn user_projection_retires_only_authentic_team_goal_and_run_copies() {
+        // OV170-238: a copy from before the ownership record goes only when its bytes are a
+        // published release, and the 0.16.1 record authenticates every file it lists.
+        let temporary = tempfile::tempdir().expect("temporary user root");
+        let config = valid_config();
+        let catalog = parse_and_validate_catalog().expect("catalog");
+        let skills = resolve_skills(&config, &catalog).expect("skill closure");
+        let answers = canonical_config(&config).expect("answers");
+        let write = |name: &str, bytes: &[u8]| {
+            let path = temporary
+                .path()
+                .join(".agents/skills")
+                .join(name)
+                .join("SKILL.md");
+            fs::create_dir_all(path.parent().expect("parent")).expect("parent");
+            fs::write(&path, bytes).expect("Skill");
+            path
+        };
+        let goal = write(
+            "multi-goal",
+            include_bytes!("../../../harness/project-bases/0.9.5/skills/multi-goal/SKILL.md"),
+        );
+        let mut edited =
+            include_bytes!("../../../harness/project-bases/0.9.5/skills/team-execution/SKILL.md")
+                .to_vec();
+        edited.extend_from_slice(b"\n# my note\n");
+        let team = write("team-execution", &edited);
+        let root =
+            super::super::user_install::open_user_root_for_setup(temporary.path()).expect("root");
+        apply_user_projection(&root, &config, &skills, &answers).expect("retired cleanup");
+        assert!(!goal.exists());
+        assert_eq!(fs::read(team).expect("edited copy kept"), edited);
+
+        let published = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../harness/user-bases/0.16.1/plugins/aigent-hive/skills");
+        for relative in [
+            "multi-goal/SKILL.md",
+            "run/SKILL.md",
+            "run/references/checkpoint.md",
+            "run/references/handoff.md",
+            "run/references/policy-review.md",
+            "run/references/resume.md",
+            "team-execution/SKILL.md",
+            "team-execution/references/mediation.md",
+        ] {
+            let path = Path::new(".agents/skills").join(relative);
+            let mut bytes = fs::read(published.join(relative)).expect("published 0.16.1 file");
+            let authentic = |bytes: &[u8]| {
+                super::super::user_install::authentic_historical_user_skill("0.16.1", &path, bytes)
+            };
+            assert!(authentic(&bytes), "{relative}");
+            bytes.extend_from_slice(b"\n# my note\n");
+            assert!(!authentic(&bytes), "edited {relative}");
+        }
+    }
+
+    #[test]
     fn user_projection_preserves_a_modified_or_foreign_retired_name() {
         let temporary = tempfile::tempdir().expect("temporary user root");
         let config = valid_config();
@@ -5185,12 +7139,12 @@ usage_guard:
 
         assert_eq!(
             config.skills.selected,
-            ["code-polish", "knowledge-capture", "user-setup"]
+            ["ai-slop-cleaner", "knowledge-capture", "user-setup"]
         );
         let canonical = String::from_utf8(canonical_config(&config).expect("canonical config"))
             .expect("UTF-8 canonical config");
-        assert!(canonical.contains("- code-polish"));
-        assert!(!canonical.contains("ai-slop-cleaner"));
+        assert!(canonical.contains("- ai-slop-cleaner"));
+        assert!(!canonical.contains("code-polish"));
     }
 
     #[test]
@@ -5296,7 +7250,7 @@ usage_guard:
         assert!(!config.usage_guard.codexbar_fallback_enabled);
         assert!(config.usage_guard.quota_reset_guard_enabled);
         assert!(!config.usage_guard.discord.enabled);
-        assert!(config.usage_guard.discord.webhook_url_env.is_none());
+        assert!(config.usage_guard.discord.default_channel_id.is_none());
         assert_eq!(
             config.usage_guard.discord.request_privacy,
             DiscordRequestPrivacy::Summary
@@ -5472,19 +7426,21 @@ usage_guard: {}
     }
 
     #[test]
-    fn discord_usage_notification_requires_guard_and_environment_name() {
+    fn discord_usage_notification_requires_guard_and_a_plain_channel_id() {
         let mut config = valid_config();
         config.usage_guard.enabled = true;
         config.usage_guard.discord.enabled = true;
-        config.usage_guard.discord.webhook_url_env = Some("HIVE_DISCORD_WEBHOOK_URL".to_owned());
+        config.usage_guard.discord.default_channel_id = None;
+        validate_config_semantics(&config).expect("enabled without a channel is not-configured");
+        config.usage_guard.discord.default_channel_id = Some("123456789012345678".to_owned());
         config.usage_guard.discord.request_privacy = DiscordRequestPrivacy::RawPrompt;
         validate_config_semantics(&config).expect("enabled Discord notification");
 
-        config.usage_guard.discord.webhook_url_env = Some("discord_webhook".to_owned());
-        let error = validate_config_semantics(&config).expect_err("lowercase environment rejected");
-        assert!(error.message().contains("webhook_url_env"));
+        config.usage_guard.discord.default_channel_id = Some("HIVE_DISCORD_WEBHOOK_URL".to_owned());
+        let error = validate_config_semantics(&config).expect_err("invalid channel ID rejected");
+        assert!(error.message().contains("channel_id"));
 
-        config.usage_guard.discord.webhook_url_env = Some("HIVE_DISCORD_WEBHOOK_URL".to_owned());
+        config.usage_guard.discord.default_channel_id = Some("123456789012345678".to_owned());
         config.usage_guard.enabled = false;
         let error = validate_config_semantics(&config).expect_err("guard dependency rejected");
         assert!(error.message().contains("usage guard"));
@@ -5711,6 +7667,18 @@ usage_guard:
         ));
         assert!(english.contains("For every passed, failed, skipped, deferred"));
         assert!(english.contains("a progress report is not closure"));
+        assert!(!english.contains("optional refine suggestion"));
+        assert!(
+            english.contains(crate::user_directives::decision_rules_block(
+                crate::user_directives::UserDirectiveLanguage::En
+            ))
+        );
+        assert!(english.contains(crate::user_directives::guard_rules_block(
+            crate::user_directives::UserDirectiveLanguage::En
+        )));
+        assert!(english.contains(crate::user_directives::migration_block(
+            crate::user_directives::UserDirectiveLanguage::En
+        )));
         assert!(!english.contains("# Aigent Hive 사용자 설정"));
 
         config.interface_language = InterfaceLanguage::Ko;
@@ -5723,6 +7691,18 @@ usage_guard:
             .contains("현재 프롬프트 언어를 사용자가 명시하지 않은 경우 프롬프트는 영어로 작성"));
         assert!(korean.contains("통과·실패·건너뜀·연기·미검증·미지원"));
         assert!(korean.contains("진행 보고를 closure로 사용 금지"));
+        assert!(!korean.contains("optional refine 제안"));
+        assert!(
+            korean.contains(crate::user_directives::decision_rules_block(
+                crate::user_directives::UserDirectiveLanguage::Ko
+            ))
+        );
+        assert!(korean.contains(crate::user_directives::guard_rules_block(
+            crate::user_directives::UserDirectiveLanguage::Ko
+        )));
+        assert!(korean.contains(crate::user_directives::migration_block(
+            crate::user_directives::UserDirectiveLanguage::Ko
+        )));
         assert!(!korean.contains("# Aigent Hive user preferences"));
     }
 
@@ -5737,7 +7717,7 @@ usage_guard:
                 .expect("English guidance");
 
         assert!(rendered.contains("- Daily update check: `enabled`"));
-        assert!(rendered.contains("hive update --check --user-root <user-root> --output json"));
+        assert!(rendered.contains("hive update --check --output json"));
         assert!(rendered.contains("must never install"));
     }
 
@@ -5898,26 +7878,28 @@ usage_guard:
             &["knowledge-capture".to_owned()],
         ))
         .expect("enabled guidance");
-        assert!(enabled.contains("Before every final response, review the current user statement"));
+        assert!(enabled.contains("Recording is off by default. Before the final response, record a fact only when every condition holds"));
         // Hive knowledge replaces the host's own memory: project first, global only when general.
         assert!(enabled.contains("Hive knowledge is the memory"));
         assert!(enabled.contains("never keep a second copy in host memory"));
         assert!(enabled
             .contains("global user-root knowledge only when the fact applies beyond one project"));
         assert!(enabled.contains("only then may host memory keep it"));
+        assert!(enabled.contains("without suggesting `.hive/` setup unless the user asks"));
+        assert!(!enabled.contains("suggest `hive setup --target <project folder>`"));
+        assert!(enabled.contains(
+            "hive source-wiki query --target <source-root> --language en|ko --text <query>"
+        ));
         assert!(enabled
             .contains("applies immediately after installation in every selected-host folder"));
         assert!(
             enabled.contains("An unregistered target falls back to user-root and shared knowledge")
         );
-        assert!(enabled.contains("--user-statement <normalized-fact> --claim-key <stable-key>"));
+        assert!(enabled.contains("--scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key>"));
         assert!(enabled.contains("canonical Markdown and derived-index receipt"));
-        assert!(enabled.contains(
-            "hive knowledge lint --target <user-root> --user-root <user-root> --output json"
-        ));
-        assert!(enabled.contains(
-            "Missing project setup, a project marker, or an attached collection never skips lint"
-        ));
+        assert!(enabled
+            .contains("hive knowledge lint --target <home> --user-root <home> --output json"));
+        assert!(enabled.contains("Missing project setup never skips lint"));
         assert!(enabled.contains("raw transcript"));
 
         config.interface_language = InterfaceLanguage::Ko;
@@ -5926,20 +7908,27 @@ usage_guard:
             &["knowledge-capture".to_owned()],
         ))
         .expect("Korean enabled guidance");
-        assert!(korean.contains("모든 최종 응답 전 현재 사용자 발화와 완료 결과"));
+        assert!(
+            korean.contains("기록 안 함이 기본. 최종 응답 전 다음 조건을 모두 채운 사실만 기록")
+        );
         assert!(korean.contains("Hive 지식이 기억 저장소"));
         assert!(korean.contains("앱 기억에 중복 저장 금지"));
         assert!(korean.contains("한 프로젝트를 넘어 적용되는 사실만 전역 user-root 지식에 기록"));
+        assert!(korean.contains("`.hive/` 설정을 권유하지 않고"));
+        assert!(!korean.contains("`hive setup --target <project folder>`를 제안"));
+        assert!(korean.contains(
+            "hive source-wiki query --target <source-root> --language en|ko --text <query>"
+        ));
         assert!(korean.contains("설치 직후 선택 호스트의 모든 폴더에 적용"));
         assert!(korean.contains(
             "미등록 target은 project-private 지식을 제외한 user-root·shared 지식으로 폴백"
         ));
-        assert!(korean.contains("--user-statement <normalized-fact> --claim-key <stable-key>"));
+        assert!(korean.contains("--scope <global|project|both> --user-statement <normalized-fact> --claim-key <stable-key>"));
         assert!(korean.contains("canonical Markdown과 derived-index receipt"));
-        assert!(korean.contains(
-            "hive knowledge lint --target <user-root> --user-root <user-root> --output json"
-        ));
-        assert!(korean.contains("lint 건너뜀 사유로 사용 금지"));
+        assert!(
+            korean.contains("hive knowledge lint --target <home> --user-root <home> --output json")
+        );
+        assert!(korean.contains("프로젝트 설정이 없어도 lint 실행"));
 
         config.interface_language = InterfaceLanguage::En;
         config.wiki.enabled = false;

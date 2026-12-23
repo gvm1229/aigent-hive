@@ -6,13 +6,13 @@
 ## 항목
 
 - [x] [S140-001] 공통 질문 엔진·터미널/기계 입력 분리
-  - state: complete; evidence: repo:docs/research/cli-project-validation-0.14.0.md#sha256:08b1fb1500f31f7e75d15cfa1a6378ddf3b96b24375cff3a0632712032fccf80
+  - state: complete; evidence: repo:docs/research/cli-project-validation-0.14.0.md#sha256:a9f4037bdf2b376388a1e70e1dbb15acddaca22f7cf3290daa477089c3baabbc
 - [x] [S140-002] 한국어/영어 전역 초기 설정·재설정
-  - state: complete; evidence: repo:docs/research/cli-user-settings-0.14.0.md#sha256:029f15d8f36dbc94ad6e63444e3ba8ad22ae8ef1566a0f2a6080d77bb110f636
+  - state: complete; evidence: repo:docs/research/cli-user-settings-0.14.0.md#sha256:d801dafa224423f79b3352a6361e51eae439b5510b7c7f1c1cbd835d2cad3f6f
 - [x] [S140-003] AI 없는 프로젝트 설정·기능 확인·보존
-  - state: complete; evidence: repo:docs/research/cli-project-reconfiguration-0.14.0.md#sha256:caa6cfad253427edbf24f6203cdb4f41ff714aa3f1d3a4a107065ed43315ee1d
+  - state: complete; evidence: repo:docs/research/cli-project-reconfiguration-0.14.0.md#sha256:9eea752f3daeb24d55abe81fbce1316f480792583d2a8274b2f9a7d4a1aec1ca
 - [x] [S140-004] 얇은 AI 연결과 제한된 결과 반환
-  - state: complete; depends: S140-002,S140-003; evidence: repo:docs/research/cli-local-validation-0.14.0.md#sha256:54f0a6b1c84cf230acb0ddc021de81e6181cf93495463d5d3fec06c1d463437b
+  - state: complete; depends: S140-002,S140-003; evidence: repo:docs/research/cli-local-validation-0.14.0.md#sha256:100e6af5c9a3ef1674b98810d4e4c5ba1ac9892d4c7f06f5166e4dafb7139cca
 
 ## S140-001 — 공통 엔진
 
@@ -41,7 +41,7 @@
 
 ## S140-003 — 프로젝트 설정
 
-- `fdcf5176`: [최소 답안의 Windows 파일/Agent 적용·검증·재개](../../../tests/results/runs/20261026T054430-ffbbc9678d96.md), 전체 범위와 한계는 해당 근거
+- `fdcf5176`: 최소 답안의 Windows 파일/Agent 적용·검증·재개(`20261026T054430-ffbbc9678d96`, Git 이력), 전체 범위와 한계는 해당 근거
 
 
 - M03 실행: [파일 입력의 공통 적용·복구](../details/project-file-input-0.14.0.md). 기존 명령·오류 분류 유지와 공통 확정 처리 재사용

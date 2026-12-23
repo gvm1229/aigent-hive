@@ -82,7 +82,7 @@ regular Hive-owned claim·temporary path를 정리. `lint`·`query`는 missing·
 crash-interrupted index에서 implicit repair 없이 fail-closed. Consumer
 `.hive/knowledge/`, `omx_wiki/`와 `.omx/wiki/` 사용 금지.
 현재 source run orchestration: host-native prepare-only baseline. 후속 목표:
-Hive-native event·scheduler·receipt·cancel·team·multi-goal control과 host executor 분리.
+Hive-native event·scheduler·receipt·cancel·team·multi-goal control과 host worker 분리.
 신규 OMX·OMC dependency 없음, legacy pinned owner는 read-only provenance. Source Wiki는
 orchestration control과 독립이며 knowledge migration `0건`. 결정:
 [`ADR-0011`](../decisions/ADR-0011-source-wiki-independence.md)과
@@ -258,7 +258,7 @@ Current precedence:
 1. explicit direct/plain answer
 2. explicit Skill
 3. simple-question isolation gate
-4. Hive run data contract (`run`; `0.16.0` 이전 `run-checkpoint|run-resume|run-handoff`)
+4. Hive run data contract (`athena` 참조 파일; `0.17.0` 이전 `run`, `0.16.0` 이전 `run-checkpoint|run-resume|run-handoff`)
 5. approved Hive orchestration·task Skill candidate
 6. host-native direct capability
 7. legacy migration·recovery의 explicit foreign provenance reader

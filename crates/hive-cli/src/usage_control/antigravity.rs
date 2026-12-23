@@ -1,7 +1,8 @@
 //! Sanitized subscription quota callbacks. No model or provider calls.
 use super::{
-    bind_session, portable_relative_path, read_installed_config, ActionResult, AdapterError,
-    CaptureArguments, Evidence, ParsedBinding, PinnedTarget, SessionBinding, MAX_CAPTURE_BYTES,
+    bind_runtime_session, bind_session, portable_relative_path, read_effective_config,
+    read_installed_config, ActionResult, AdapterError, CaptureArguments, Evidence, ParsedBinding,
+    PinnedTarget, SessionBinding, CONFIG_PATH, MAX_CAPTURE_BYTES, MAX_CONFIG_BYTES,
     MAX_CONTROL_BYTES,
 };
 use crate::usage::{self, NormalizedSnapshot, NormalizedWindow, SensorError};
@@ -10,12 +11,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::io::{self, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MIN_VERSION: (u64, u64, u64) = (1, 1, 18);
-const MAX_VERSION: (u64, u64, u64) = (2, 0, 0);
-const POOLS: [&str; 2] = ["gemini-weekly", "3p-weekly"];
+const MAX_VERSION: (u64, u64, u64) = (3, 0, 0);
+const POOLS: [&str; 4] = ["gemini-5h", "3p-5h", "gemini-weekly", "3p-weekly"];
 const MAX_AGE: u64 = 120;
 
 #[derive(Deserialize)]
@@ -27,7 +28,8 @@ struct Input {
     email: String,
     #[serde(default)]
     workspace: Option<super::ClaudeWorkspace>,
-    quota: BTreeMap<String, Bucket>,
+    /// Unknown pools (for example `3p-5h` in 1.2.17) are kept as raw values and never read.
+    quota: BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -79,12 +81,17 @@ fn normalize(input: &Input, now: u64, millis: u128) -> Result<Capture, SensorErr
     {
         return Err(SensorError::MissingIdentity);
     }
-    if input.quota.len() != POOLS.len() || POOLS.iter().any(|id| !input.quota.contains_key(*id)) {
-        return Err(SensorError::WrongWindows);
-    }
+    // Unknown pools are ignored (OV170-027, 2026-11-30). A known pool the callback omits is a
+    // pool the plan does not include: 1.5.21 on a Starter plan reports only `gemini-weekly`, the
+    // same single row its own `/usage` shows (OV170-065, 2026-12-01).
     let mut pools = BTreeMap::new();
     let mut expires_at = now.saturating_add(MAX_AGE);
-    for (id, bucket) in &input.quota {
+    for id in POOLS {
+        let Some(raw) = input.quota.get(id) else {
+            continue;
+        };
+        let bucket: Bucket =
+            serde_json::from_value(raw.clone()).map_err(|_| SensorError::Malformed)?;
         if !bucket.remaining_fraction.is_finite()
             || !(0.0..=1.0).contains(&bucket.remaining_fraction)
         {
@@ -92,16 +99,27 @@ fn normalize(input: &Input, now: u64, millis: u128) -> Result<Capture, SensorErr
         }
         let resets_at = usage::parse_iso8601_z(&bucket.reset_time)?;
         if resets_at <= now {
+            // A full pool with a non-future reset (1.2.17 reports the Unix epoch) is a pool the
+            // plan does not use: exclude it. A used pool with a past reset stays `Stale`.
+            #[allow(clippy::float_cmp)]
+            if bucket.remaining_fraction == 1.0 {
+                continue;
+            }
             return Err(SensorError::Stale);
         }
         expires_at = expires_at.min(resets_at);
         pools.insert(
-            id.clone(),
+            (*id).to_owned(),
             StoredBucket {
                 remaining_percent: bucket.remaining_fraction * 100.0,
                 resets_at,
             },
         );
+    }
+    // Fail closed when every known pool is absent or unused: an empty capture would carry no quota
+    // window, and the usage guard must not read "no windows" as "nothing is limited".
+    if pools.is_empty() {
+        return Err(SensorError::WrongWindows);
     }
     Ok(Capture {
         schema_version: 1,
@@ -141,65 +159,84 @@ fn path(session_digest: &str) -> Result<PathBuf, AdapterError> {
     )))
 }
 
+fn capture_path_for(binding: &SessionBinding) -> Result<PathBuf, AdapterError> {
+    let relative = path(&binding.session_digest)?;
+    Ok(match binding.runtime_scope.as_deref() {
+        Some(scope) => Path::new(".hive/runtime/usage-guard/targets")
+            .join(scope.strip_prefix("sha256:").unwrap_or(scope))
+            .join("antigravity")
+            .join(relative.file_name().expect("capture file name")),
+        None => relative,
+    })
+}
+
 pub(super) fn capture(arguments: &CaptureArguments) -> Result<ActionResult, AdapterError> {
     let mut bytes = Vec::new();
     io::stdin()
         .take((MAX_CAPTURE_BYTES + 1) as u64)
         .read_to_end(&mut bytes)
         .map_err(|_| AdapterError::Input("cannot read Antigravity status input".to_owned()))?;
+    capture_bytes(arguments, arguments.user_root.as_deref(), &bytes)
+}
+
+pub(super) fn capture_bytes(
+    arguments: &CaptureArguments,
+    user_root: Option<&Path>,
+    bytes: &[u8],
+) -> Result<ActionResult, AdapterError> {
     if bytes.len() > MAX_CAPTURE_BYTES {
         return Err(AdapterError::Input(
             "Antigravity input exceeds 1 MiB".to_owned(),
         ));
     }
-    let input: Input = serde_json::from_value(
-        usage::parse_strict_native_json(&bytes)
-            .map_err(|_| AdapterError::Input("malformed Antigravity status input".to_owned()))?,
-    )
-    .map_err(|_| AdapterError::Input("missing Antigravity status fields".to_owned()))?;
-    let target_path = if arguments.target_from_stdin {
-        let workspace = input
-            .workspace
-            .as_ref()
-            .ok_or_else(|| AdapterError::Input("Antigravity workspace is absent".to_owned()))?;
-        let value = workspace
-            .project_dir
-            .as_ref()
-            .or(workspace.current_dir.as_ref())
-            .ok_or_else(|| {
-                AdapterError::Input("Antigravity workspace target is absent".to_owned())
-            })?;
-        if value.len() > 4096
-            || value.chars().any(char::is_control)
-            || !PathBuf::from(value).is_absolute()
-        {
-            return Err(AdapterError::Input(
-                "Antigravity target must be an absolute path".to_owned(),
-            ));
-        }
-        PathBuf::from(value)
-    } else {
-        arguments
-            .target
-            .clone()
-            .ok_or_else(|| AdapterError::Input("capture target is absent".to_owned()))?
-    };
-    let target = PinnedTarget::open(&target_path)?;
-    if read_installed_config(&target)?.primary_host != "antigravity" {
-        return Err(AdapterError::Safety(
-            "Antigravity capture requires an Antigravity-primary harness".to_owned(),
-        ));
+    let value = usage::parse_strict_native_json(bytes)
+        .map_err(|_| AdapterError::Input("malformed Antigravity status input".to_owned()))?;
+    if is_startup_callback(&value) {
+        return Ok(startup_skipped());
     }
+    let input: Input = serde_json::from_value(value)
+        .map_err(|_| AdapterError::Input("missing Antigravity status fields".to_owned()))?;
+    let tool_root = record_tool_reading(arguments, &input);
+    let target_path = capture_target_path(arguments, &input)?;
+    let inspected = PinnedTarget::open_usage(&target_path)?;
+    let Some((runtime, global_runtime)) =
+        capture_runtime(&inspected, &target_path, user_root, tool_root.as_deref())?
+    else {
+        return Ok(ActionResult {
+            schema_version: 1,
+            action: "CaptureUsage",
+            status: "success",
+            exit_code: 0,
+            code: "hive.usage-capture-not-configured",
+            message: "the status-line folder is not a Hive project; nothing was recorded"
+                .to_owned(),
+            changed_paths: Vec::new(),
+            evidence: Vec::new(),
+            next_action: None,
+            data: Some(json!({"host_scope": "antigravity", "raw_input_persisted": false})),
+        });
+    };
     let time = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| AdapterError::Input("invalid capture clock".to_owned()))?;
     let captured = normalize(&input, time.as_secs(), time.as_millis())
         .map_err(|error| AdapterError::Input(format!("Antigravity capture rejected: {error}")))?;
-    let relative = path(&captured.session_digest)?;
+    let binding = bind_runtime_session(
+        &ParsedBinding {
+            session_id: input.conversation_id.clone(),
+            process_id: 1,
+        },
+        "antigravity",
+        &inspected,
+        global_runtime,
+        Some(&runtime),
+    )?;
+    let relative = capture_path_for(&binding)?;
+    keep_seen_pools(&runtime, &relative, &input)?;
     let desired = serde_json::to_vec(&captured)
         .map_err(|_| AdapterError::Internal("cannot encode capture".to_owned()))?;
     let changed = super::publish_capture::<Capture>(
-        &target,
+        &runtime,
         &relative,
         &desired,
         captured.received_at_millis,
@@ -226,10 +263,165 @@ pub(super) fn capture(arguments: &CaptureArguments) -> Result<ActionResult, Adap
             digest: sha256_digest(&desired),
         }],
         next_action: None,
-        data: Some(
-            json!({"host_scope":"antigravity","quota_pools":POOLS,"raw_input_persisted":false,"periodic_observation_verified":false}),
-        ),
+        data: Some(json!({
+            "host_scope": "antigravity",
+            "quota_pools": captured.pools.keys().collect::<Vec<_>>(),
+            "runtime": if global_runtime { "user-root" } else { "project" },
+            "raw_input_persisted": false,
+            "periodic_observation_verified": false,
+        })),
     })
+}
+
+/// Where a capture is recorded: the global runtime for a Hive source workspace, the project
+/// for an installed harness, or nowhere (`None`) for an ordinary folder.
+fn capture_runtime(
+    inspected: &PinnedTarget,
+    target_path: &Path,
+    user_root: Option<&Path>,
+    tool_root: Option<&Path>,
+) -> Result<Option<(PinnedTarget, bool)>, AdapterError> {
+    let source_workspace = inspected
+        .read_optional(Path::new("hive-source.json"), 4096)?
+        .is_some();
+    let configured = inspected
+        .read_optional(Path::new(CONFIG_PATH), MAX_CONFIG_BYTES)?
+        .is_some();
+    let selected = if source_workspace {
+        let user_root = user_root.ok_or_else(|| {
+            AdapterError::Safety(
+                "Hive source usage capture requires the authenticated --user-root".to_owned(),
+            )
+        })?;
+        let config = read_effective_config(inspected, Some(user_root), Some("antigravity"))?;
+        if !config.target_class.uses_global_runtime() {
+            return Err(AdapterError::Safety(
+                "Hive source usage capture requires the global runtime".to_owned(),
+            ));
+        }
+        (PinnedTarget::open(user_root)?, true)
+    } else if configured {
+        let target = PinnedTarget::open(target_path)?;
+        // OV170-053 fix 5: any selected Antigravity host may record, not only an
+        // Antigravity-primary harness.
+        if read_installed_config(&target)?.primary_host != "antigravity"
+            && !super::host_selected(tool_root, "antigravity")
+        {
+            return Err(AdapterError::Safety(
+                "Antigravity capture requires Antigravity as a selected host of the global Hive setup"
+                    .to_owned(),
+            ));
+        }
+        (target, false)
+    } else {
+        // A globally wired status line also runs in ordinary folders; they have no usage controls.
+        return Ok(None);
+    };
+    Ok(Some(selected))
+}
+
+/// The capture target: the Antigravity workspace from the status-line input, or `--target`.
+fn capture_target_path(
+    arguments: &CaptureArguments,
+    input: &Input,
+) -> Result<PathBuf, AdapterError> {
+    if arguments.target_from_stdin {
+        let workspace = input
+            .workspace
+            .as_ref()
+            .ok_or_else(|| AdapterError::Input("Antigravity workspace is absent".to_owned()))?;
+        let value = workspace
+            .project_dir
+            .as_ref()
+            .or(workspace.current_dir.as_ref())
+            .ok_or_else(|| {
+                AdapterError::Input("Antigravity workspace target is absent".to_owned())
+            })?;
+        if value.len() > 4096
+            || value.chars().any(char::is_control)
+            || !PathBuf::from(value).is_absolute()
+        {
+            return Err(AdapterError::Input(
+                "Antigravity target must be an absolute path".to_owned(),
+            ));
+        }
+        Ok(PathBuf::from(value))
+    } else {
+        arguments
+            .target
+            .clone()
+            .ok_or_else(|| AdapterError::Input("capture target is absent".to_owned()))
+    }
+}
+
+/// OV170-053 fix 3: store the per-tool guard's user-level Antigravity reading and notify on a
+/// crossing. Returns the user root it used.
+fn record_tool_reading(arguments: &CaptureArguments, input: &Input) -> Option<PathBuf> {
+    let root = arguments
+        .user_root
+        .clone()
+        .or_else(|| crate::user_install::resolve_user_root_path().ok())?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+    if supported_version(&input.version) {
+        if let Some(reading) =
+            crate::usage_guard_tools::reading::from_antigravity_quota(&input.quota, now.as_secs())
+        {
+            crate::usage_guard_tools::record_reading_and_notify(&root, &reading);
+        }
+    }
+    Some(root)
+}
+
+fn keep_seen_pools(
+    target: &PinnedTarget,
+    relative: &std::path::Path,
+    input: &Input,
+) -> Result<(), AdapterError> {
+    let snapshot = target.snapshot_bounded(relative, MAX_CONTROL_BYTES)?;
+    if let Some(existing) = snapshot.bytes() {
+        let existing: Capture = serde_json::from_slice(existing)
+            .map_err(|_| AdapterError::Safety("existing usage capture is malformed".to_owned()))?;
+        if drops_a_seen_pool(&existing, input) {
+            return Err(AdapterError::Input(format!(
+                "Antigravity capture rejected: {}",
+                SensorError::WrongWindows
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// A pool this session already reported as used must keep appearing. A plan that lacks a pool
+/// never reports it, so one that vanishes mid-session (for example an exhausted third-party pool
+/// Antigravity starts hiding) must not lift the guard (OV170-065).
+fn drops_a_seen_pool(existing: &Capture, input: &Input) -> bool {
+    existing
+        .pools
+        .keys()
+        .any(|id| !input.quota.contains_key(id))
+}
+
+/// Antigravity calls the status line while a session is still starting, before it has loaded
+/// quota. Such a callback carries no measurement to record, so it is skipped quietly instead of
+/// failing every refresh (OV170-065).
+fn is_startup_callback(value: &serde_json::Value) -> bool {
+    value.get("product").and_then(serde_json::Value::as_str) == Some("antigravity")
+        && value.get("quota").is_none()
+}
+
+fn startup_skipped() -> ActionResult {
+    ActionResult {
+        schema_version: 1,
+        action: "CaptureUsage",
+        status: "success",
+        exit_code: 0,
+        code: "hive.usage-capture-not-ready",
+        message: "Antigravity has not loaded quota yet; nothing was recorded".to_owned(),
+        changed_paths: Vec::new(),
+        evidence: Vec::new(),
+        next_action: None,
+        data: Some(json!({"host_scope":"antigravity","raw_input_persisted":false})),
+    }
 }
 
 fn snapshot(
@@ -248,7 +440,8 @@ fn snapshot(
     {
         return Err(SensorError::AccountNotFound);
     }
-    if c.pools.len() != POOLS.len() || POOLS.iter().any(|id| !c.pools.contains_key(*id)) {
+    // Stored pools are the used known pools; unused pools were excluded at capture time.
+    if c.pools.is_empty() || c.pools.keys().any(|id| !POOLS.contains(&id.as_str())) {
         return Err(SensorError::WrongWindows);
     }
     let expected_expiry = c
@@ -266,7 +459,9 @@ fn snapshot(
     }
     let mut windows = Vec::new();
     for id in POOLS {
-        let pool = &c.pools[id];
+        let Some(pool) = c.pools.get(id) else {
+            continue;
+        };
         if !pool.remaining_percent.is_finite() || !(0.0..=100.0).contains(&pool.remaining_percent) {
             return Err(SensorError::Malformed);
         }
@@ -279,6 +474,7 @@ fn snapshot(
             window_minutes: None,
             remaining_percent: pool.remaining_percent,
             resets_at: pool.resets_at,
+            recovery_signal: None,
         });
     }
     Ok(NormalizedSnapshot {
@@ -290,6 +486,9 @@ fn snapshot(
         expires_at: c.expires_at,
         source_confidence: "local".to_owned(),
         windows,
+        recovery: None,
+        model_windows: Vec::new(),
+        model_windows_read: false,
     })
 }
 
@@ -299,7 +498,7 @@ pub(super) fn read(
     account: Option<&str>,
     sampled_at: SystemTime,
 ) -> Result<NormalizedSnapshot, SensorError> {
-    let relative = path(&binding.session_digest).map_err(|_| SensorError::FilesystemSafety)?;
+    let relative = capture_path_for(binding).map_err(|_| SensorError::FilesystemSafety)?;
     let bytes = target
         .read_optional(&relative, MAX_CONTROL_BYTES)
         .map_err(|_| SensorError::FilesystemSafety)?
@@ -325,17 +524,128 @@ mod tests {
     fn accepts_supported_version_range() {
         assert!(supported_version("1.1.18"));
         assert!(supported_version("1.2.17"));
+        assert!(supported_version("2.0.0"));
         assert!(!supported_version("1.1.17"));
-        assert!(!supported_version("2.0.0"));
+        assert!(!supported_version("3.0.0"));
         assert!(!supported_version("1.2"));
         assert!(!supported_version("01.2.17"));
     }
     #[test]
-    #[ignore = "needs local 1.2.17 fixture"]
     fn antigravity_accepts_real_1_2_17_callback() {
-        let mut callback = input();
-        callback.version = "1.2.17".to_owned();
-        normalize(&callback, 1_700_000_000, 1_700_000_000_000).expect("supported callback");
+        // Sanitized statusLine stdin captured from Antigravity CLI 1.2.17 on Windows 11 (OV170-027).
+        let callback: Input = serde_json::from_str(include_str!(
+            "../../../../tests/fixtures/usage-control/antigravity-1.2.17-callback.json"
+        ))
+        .unwrap();
+        assert_eq!(callback.version, "1.2.17");
+        let c = normalize(&callback, 1_796_031_400, 1_796_031_400_000).expect("supported callback");
+        assert_eq!(c.pools.keys().collect::<Vec<_>>(), ["gemini-weekly"]);
+        let s = snapshot(c, &binding(), None, 1_796_031_410).unwrap();
+        assert_eq!(s.windows.len(), 1);
+        assert_eq!(s.windows[0].quota_pool, Some("gemini-weekly"));
+    }
+    #[test]
+    fn a_pool_the_plan_lacks_is_left_out() {
+        let mut i = input();
+        i.quota.remove("3p-weekly");
+        let c = normalize(&i, 100, 100_000).expect("one known pool is enough");
+        assert_eq!(c.pools.keys().collect::<Vec<_>>(), ["gemini-weekly"]);
+    }
+    #[test]
+    fn a_pool_seen_in_this_session_cannot_vanish() {
+        let seen = normalize(&input(), 100, 100_000).unwrap();
+        let mut later = input();
+        later.quota.remove("3p-weekly");
+        assert!(drops_a_seen_pool(&seen, &later));
+        assert!(!drops_a_seen_pool(&seen, &input()));
+        let mut gemini_only = input();
+        gemini_only.quota.remove("3p-weekly");
+        let first = normalize(&gemini_only, 100, 100_000).unwrap();
+        assert!(!drops_a_seen_pool(&first, &input()));
+    }
+    #[test]
+    fn antigravity_accepts_real_1_5_21_callback() {
+        // Sanitized statusLine stdin captured from Antigravity CLI 1.5.21 on Windows 11 with a
+        // Starter plan: only `gemini-weekly`, as its own `/usage` shows (OV170-065).
+        let callback: Input = serde_json::from_str(include_str!(
+            "../../../../tests/fixtures/usage-control/antigravity-1.5.21-callback.json"
+        ))
+        .unwrap();
+        assert_eq!(callback.version, "1.5.21");
+        let c = normalize(&callback, 1_796_130_420, 1_796_130_420_000).expect("supported callback");
+        assert_eq!(c.pools.keys().collect::<Vec<_>>(), ["gemini-weekly"]);
+        let s = snapshot(c, &binding(), None, 1_796_130_430).unwrap();
+        assert_eq!(s.windows.len(), 1);
+        assert_eq!(s.windows[0].quota_pool, Some("gemini-weekly"));
+    }
+    #[test]
+    fn a_startup_callback_without_quota_is_skipped_quietly() {
+        assert!(is_startup_callback(
+            &json!({"product":"antigravity","version":"1.5.21"})
+        ));
+        assert!(!is_startup_callback(
+            &json!({"product":"antigravity","quota":{}})
+        ));
+        assert!(!is_startup_callback(&json!({"version":"1.5.21"})));
+        let skipped = startup_skipped();
+        assert_eq!(skipped.code, "hive.usage-capture-not-ready");
+        assert_eq!(skipped.exit_code, 0);
+        assert_eq!(skipped.changed_paths, Vec::<String>::new());
+    }
+    #[test]
+    fn ignores_unknown_extra_pool_and_captures_five_hour_pools() {
+        let mut i = input();
+        i.quota
+            .insert("unknown-pool".to_owned(), json!({"shape":"unknown"}));
+        i.quota.insert(
+            "gemini-5h".to_owned(),
+            json!({"remaining_fraction":0.5,"reset_time":"2030-01-01T00:00:00Z"}),
+        );
+        let c = normalize(&i, 100, 100_000).unwrap();
+        assert_eq!(c.pools.len(), 3);
+        assert!(c.pools.contains_key("gemini-5h"));
+        assert!(!c.pools.contains_key("unknown-pool"));
+    }
+    #[test]
+    fn excludes_unused_epoch_pool() {
+        let mut i = input();
+        i.quota.insert(
+            "3p-weekly".to_owned(),
+            json!({"remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"}),
+        );
+        let c = normalize(&i, 100, 100_000).unwrap();
+        assert_eq!(c.pools.keys().collect::<Vec<_>>(), ["gemini-weekly"]);
+        let s = snapshot(c, &binding(), None, 110).unwrap();
+        assert_eq!(s.windows.len(), 1);
+        // Every known pool unused: no quota window remains, so fail closed.
+        i.quota.insert(
+            "gemini-weekly".to_owned(),
+            json!({"remaining_fraction":1.0,"reset_time":"1970-01-01T00:00:00Z"}),
+        );
+        assert!(matches!(
+            normalize(&i, 100, 100_000),
+            Err(SensorError::WrongWindows)
+        ));
+    }
+    #[test]
+    fn used_pool_with_past_reset_stays_stale() {
+        let mut i = input();
+        i.quota.insert(
+            "3p-weekly".to_owned(),
+            json!({"remaining_fraction":0.99,"reset_time":"1970-01-01T00:00:00Z"}),
+        );
+        assert!(matches!(
+            normalize(&i, 100, 100_000),
+            Err(SensorError::Stale)
+        ));
+        i.quota.insert(
+            "3p-weekly".to_owned(),
+            json!({"remaining_fraction":"1","reset_time":"1970-01-01T00:00:00Z"}),
+        );
+        assert!(matches!(
+            normalize(&i, 100, 100_000),
+            Err(SensorError::Malformed)
+        ));
     }
     fn binding() -> SessionBinding {
         bind_session(
@@ -362,27 +672,28 @@ mod tests {
     fn rejects_missing_unknown_invalid_and_unqualified_input() {
         let mut i = input();
         i.quota.remove("3p-weekly");
-        assert!(normalize(&i, 100, 100_000).is_err());
+        i.quota.remove("gemini-weekly");
+        assert!(matches!(
+            normalize(&i, 100, 100_000),
+            Err(SensorError::WrongWindows)
+        ));
         let mut i = input();
         i.quota.insert(
             "other".to_owned(),
-            Bucket {
-                remaining_fraction: 0.5,
-                reset_time: "2030-01-01T00:00:00Z".to_owned(),
-            },
+            json!({"remaining_fraction":0.5,"reset_time":"2030-01-01T00:00:00Z"}),
         );
-        assert!(normalize(&i, 100, 100_000).is_err());
+        assert!(normalize(&i, 100, 100_000).is_ok());
         let mut i = input();
         i.version = "1.1.17".to_owned();
         assert!(matches!(
             normalize(&i, 100, 100_000),
             Err(SensorError::UnsupportedVersion)
         ));
-        for version in ["1.1.18", "1.2.17", "1.99.0"] {
+        for version in ["1.1.18", "1.2.17", "1.99.0", "2.0.0"] {
             i.version = version.to_owned();
             assert!(normalize(&i, 100, 100_000).is_ok(), "{version}");
         }
-        for version in ["2.0.0", "1.1", "1.2.0-preview"] {
+        for version in ["3.0.0", "1.1", "1.2.0-preview"] {
             i.version = version.to_owned();
             assert!(matches!(
                 normalize(&i, 100, 100_000),
@@ -390,7 +701,7 @@ mod tests {
             ));
         }
         let mut i = input();
-        i.quota.get_mut("gemini-weekly").unwrap().remaining_fraction = 1.01;
+        i.quota.get_mut("gemini-weekly").unwrap()["remaining_fraction"] = json!(1.01);
         assert!(normalize(&i, 100, 100_000).is_err());
         let mut i = input();
         i.session_id = Some("other".to_owned());

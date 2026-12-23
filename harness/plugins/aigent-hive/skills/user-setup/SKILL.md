@@ -11,21 +11,28 @@ Global setup never authorizes project inspection or setup.
 
 1. Use the CLI-selected default user root or the already identified explicit user root. Keep it
    consistent; do not guess another root from the current repository. Inspect once with
-   `hive setup --scope user --user-root <user-root> --show --summary --output json`.
+   `hive setup --scope user --user-root <home> --show --summary --output json`.
    For inspection-only requests, report this state without starting setup. For executable discovery
    problems only, read [workflow](references/workflow.md).
-2. Ask the needed choices in chat, one personal preference per message, starting with an unset
+2. Ask the needed choices in chat as choice questions (fixed rule, no setting turns it off), one
+   personal preference per message, starting with an unset
    interface language, then `selected_hosts` (offer the current host) and quick or custom setup.
    Use `--describe --question <question-id>` for exact options; skip saved choices. Always ask the
    interface language and `selected_hosts`; never invent them. Only after they are answered, an
    explicit "use defaults" keeps factory defaults for the remaining quick-setup choices; report each.
-   The terminal `hive setup --scope user --user-root <user-root>` is optional, only on request.
+   While no backup answer is saved (first setup, or the first run after updating a setup made
+   before 0.17.0), also ask `user-backup-mode` once, in quick setup too; never ask it again.
+   In custom setup or the apps group, ask `user-providers` (other providers for review or
+   delegation; separate from `selected_hosts`). Unanswered means none: work stays on this provider.
+   There also ask `user-worker-limit` (most workers an orchestrator runs at once: 3, a number
+   through `user-worker-limit-count`, or no limit). Unanswered means 3; updates never ask it.
+   The terminal `hive setup --scope user --user-root <home>` is optional, only on request.
    A hidden tool PTY is not a user terminal; never wait for hidden input.
 3. For a named setting, read only [reconfiguration](references/reconfiguration.md). Copy
    `answer_patch_template` from the status result without changing its `kind` or `schema_version`;
    fill only `answers` with the user's choices. Save the complete document as `<patch-file>`.
    For an authorized change, use the complete command:
-   `hive setup --scope user --user-root <user-root> --answers <patch-file> --input-channel agent --apply --summary --output json`.
+   `hive setup --scope user --user-root <home> --answers <patch-file> --input-channel agent --apply --summary --output json`.
    Keep the explicit `--apply` mode; use the full preview if separate consent is needed.
    The CLI does not read answer documents from stdin. Get any unknown field key from the CLI's
    relevant question section; never translate labels into guessed keys. Never regenerate the
@@ -38,6 +45,17 @@ Global setup never authorizes project inspection or setup.
    Use `--summary --output json` for file apply/validate results: status is at most 4KiB and
    completion at most 8KiB. An enabled saved flag is not proof of a running monitor. Pending or
    failed work stays incomplete. Read [recovery](references/recovery.md) only for that failure.
+6. When a setup result has `data.host_memory.question_pending: true`, ask once whether to turn
+   off Claude Code's own auto memory, as one self-contained choice question: "off" first and
+   marked recommended, then "keep", with the `reasons` in the interface language inside the
+   question. For off, run `hive setup --scope user --section tools --claude-memory-off preview`,
+   show the change with its `before_apply` advice (record memos to keep in Hive knowledge first),
+   and apply with its `--confirm` digest only after approval; for keep, run
+   `... --claude-memory-off decline`. Show the Codex and Antigravity lines as manual notes only.
+7. When a setup result has `data.knowledge_optimization.question_pending: true`, ask once how
+   often Hive knowledge cleanup is due, as one self-contained choice question: the recommended
+   `weekly` first, then `biweekly`, `monthly` and `off`, each with its `effect` in the interface
+   language. Run the chosen choice's `command` (`hive knowledge optimize schedule --period ...`).
 
 Do not keep a separate questionnaire, re-ask saved choices, repeatedly fetch a schema, or launch a
 Judge/subagent for ordinary setup. Explicit question explanations use
@@ -50,12 +68,14 @@ downloads, external delivery, hooks and monitor interruption retain separate exa
 Do not use a summary in place of a complete approval preview.
 
 Never call provider APIs, obtain credentials, read foreign runtime/session state or plugin caches,
-edit host-global configuration, install CodexBar without consent, or change host model/fast settings.
-Direct CLI setup makes zero provider-model calls. Optional AI explanations can use a light model
-at normal speed. For model-choice advice in Codex, suggest available Luna medium for quick or
-custom global setup. Evidence covers setup accuracy, not measured speed or cost savings. Do not
-extend that recommendation to custom project roles. On other hosts, discuss only their available
-light models; do not present Codex model names. Never change the user's model or speed settings.
+edit host-global configuration outside the CLI's consented preview-apply actions, install
+CodexBar without consent, or change host model/fast settings.
+Direct CLI setup makes zero provider-model calls. For optional AI explanations and model-choice
+advice, suggest the lowest-tier model available on the current host for quick or custom global
+setup, at medium effort and normal speed: for example Luna for GPT, Haiku for Claude or Flash for
+Gemini. The names are examples; name only models the current host offers. Evidence covers setup
+accuracy with Luna in Codex, not other models, measured speed or cost savings. Do not extend that
+recommendation to custom project roles. Never change the user's model or speed settings.
 
 When both scopes were requested, finish user setup and continue the named project through
 project-setup. Otherwise do not inspect or create a project harness, compaction hook, Git commit

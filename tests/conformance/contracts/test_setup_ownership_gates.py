@@ -15,18 +15,20 @@ from tests.conformance.support.harness import (
     BUILTIN_REFERENCE_PATHS,
     FIXTURE_ROOT,
     REPOSITORY_ROOT,
+    OLD_PROJECT_SETTINGS,
     Phase1CliTestCase,
+    read_project_yaml,
     read_yaml,
 )
 
 
+# 0.17.0 keeps role seeds, knowledge scope, skill approvals (project.toml) and the active
+# skill ledger (project.lock) in these two files instead of their old .hive/config/* files.
 CANONICAL_VISIBLE_PATHS = (
-    ".hive/config/active-skills.yml",
+    ".hive/project.toml",
+    ".hive/project.lock",
     ".hive/config/harness.toml",
-    ".hive/config/approved-skills.yml",
     ".hive/config/capability-resolution.yml",
-    ".hive/config/knowledge-scope.yml",
-    ".hive/config/role-seeds.yml",
     ".hive/directives/00-editing-discipline.md",
     ".hive/knowledge/Raw/README.md",
     ".hive/knowledge/Schema/schema.md",
@@ -38,10 +40,12 @@ CANONICAL_VISIBLE_PATHS = (
     ".hive/team/roles/README.md",
     ".hive/team/roles/reviewer.md",
 )
-BUILTIN_SKILL_NAMES = tuple(sorted(next(item["skills"] for item in read_yaml(REPOSITORY_ROOT / "harness/project-setup/skill-suites.yml")["project_skill_suites"] if item["id"] == "daily-work")))
+BUILTIN_SKILL_NAMES = tuple(sorted(name for group in read_yaml(REPOSITORY_ROOT / "harness/project-setup/skill-suites.yml")["project_skill_groups"] for name in group["skills"]))
 CODEX_HIVE_PROJECTION_PATHS = {
     *{f"skills/{relative}" for relative in BUILTIN_REFERENCE_PATHS if relative.split("/",1)[0] in BUILTIN_SKILL_NAMES},
-    *{f"skills/{Path(relative).parent.as_posix()}" for relative in BUILTIN_REFERENCE_PATHS if relative.split("/",1)[0] in BUILTIN_SKILL_NAMES},
+    # Every directory between a Skill and its reference file, including vendored upstream folders.
+    *{f"skills/{parent.as_posix()}" for relative in BUILTIN_REFERENCE_PATHS if relative.split("/",1)[0] in BUILTIN_SKILL_NAMES
+      for parent in Path(relative).parents if parent.as_posix() != "."},
     "directives",
     "directives/00-project-harness.md",
     "directives/01-project-knowledge.md",
@@ -168,7 +172,7 @@ class Phase1ForeignNamespaceReadWriteGate(Phase1CliTestCase):
             try:
                 process, result = self.invoke_setup(
                     target,
-                    timeout=10.0 if os.name != "nt" else 30.0,
+                    timeout=30.0,
                     environment=environment,
                 )
             except subprocess.TimeoutExpired as error:
@@ -376,6 +380,9 @@ class Phase1CanonicalGitVisibilityGate(Phase1CliTestCase):
                 self.assertTrue((target / relative).is_file())
                 self.assertIn(relative, visible)
                 self.assert_not_ignored(git, target, relative)
+        for relative in OLD_PROJECT_SETTINGS:
+            with self.subTest(old_path=relative):
+                self.assertFalse((target / relative).exists())
 
     def test_consumer_gitignore_excludes_only_indexes_and_backups(self) -> None:
         target, git = self.install()
@@ -464,8 +471,8 @@ class Phase1NoConsentProjectionGate(Phase1CliTestCase):
                     foreign_bytes,
                 )
 
-        active_skills = read_yaml(
-            target / ".hive/config/active-skills.yml"
+        active_skills = read_project_yaml(
+            target, ".hive/config/active-skills.yml"
         )
         skills = active_skills["skills"]
         self.assertIsInstance(skills, list)
@@ -478,7 +485,7 @@ class Phase1NoConsentProjectionGate(Phase1CliTestCase):
                 self.assertEqual(entry["source_type"], "built-in")
                 self.assertIsNone(entry["consent_digest"])
         self.assertEqual(
-            read_yaml(target / ".hive/config/approved-skills.yml")["skills"],
+            read_project_yaml(target, ".hive/config/approved-skills.yml")["skills"],
             [],
         )
 

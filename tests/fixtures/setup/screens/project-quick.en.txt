@@ -36,8 +36,9 @@ Checking the installed apps. This can take a moment.
 
 Project preview
   Write Hive files only in the selected target; preserve user files.
-  Language, documents, and response style inherit global settings; features use
-  the project default bundle. Current effective values follow.
+  Language, documents, and response style inherit global settings; every feature
+  is on, and features added later turn on by themselves. Current effective
+  values follow.
 
 General
   Language                  : English
@@ -51,14 +52,7 @@ General
   Remaining-quota threshold : 20
 
 Features
-  Feature bundle    : Individual, 27
-                      aither, amend-directive, apollon, artemis, athena,
-                      code-polish, demeter, eileithyia, hades, hephaistos,
-                      humanize-kor, judge, knowledge-capture, knowledge-manage,
-                      knowledge-recall, multi-goal, poseidon, product-update,
-                      project-refresh, prompt-refine, quick-answer,
-                      research-best-practices, run, ship, team-execution,
-                      usage-guard, verified-workflow
+  Feature bundle    : All
   Roles             : None
   Optional features : None
   Hooks             : None
@@ -74,7 +68,7 @@ Knowledge paths
   Confidential kinds      : None
 
 Change size
-  Changed file count : 101
+  Changed file count : 140
 
 ------------------------------------------------------------------------
 Apply these changes? [yes/no, default: no]

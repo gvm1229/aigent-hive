@@ -67,7 +67,7 @@ pub(super) fn collect<R: BufRead, W: Write>(
         .legacy_migration
         .as_ref()
         .expect("legacy collection");
-    let current = crate::usage_monitor::inspect_saved_choice(root)
+    let current = crate::usage_monitor::inspect_setup_choice(root)
         .map_err(|error| SetupError::Conflict(error.message().into()))?;
     if current != binding.monitor_choice {
         return Err(SetupError::Conflict(
@@ -361,7 +361,7 @@ pub(super) fn finish_monitor(
     root: &Path,
     answers: &[u8],
     progress: &SetupProgress,
-) -> Result<(), SetupError> {
+) -> Result<Option<serde_json::Value>, SetupError> {
     super::monitor_stop::verify_finished(root, progress)?;
     let Some(binding) = &progress.legacy_migration else {
         return super::monitor_start::finish(root, answers, progress);
@@ -386,9 +386,46 @@ pub(super) fn apply(
     expected: Option<&[u8]>,
     progress: &SetupProgress,
 ) -> Result<crate::ActionResult, SetupError> {
-    let applied = apply_settings(arguments, answers, expected, progress, None)?;
-    finish_monitor(&arguments.user_root, answers, progress)?;
+    let root = &arguments.user_root;
+    let mut applied = apply_settings(arguments, answers, expected, progress, None)
+        .inspect_err(|_| restore_monitor(root, answers, progress, true))?;
+    let unverified = finish_monitor(root, answers, progress)
+        .inspect_err(|_| restore_monitor(root, answers, progress, false))?;
+    super::monitor_start::report_unverified(&mut applied, unverified);
     Ok(applied)
+}
+
+/// OV170-068: a failure after this setup paused the usage monitor must not leave it off.
+///
+/// Best effort and silent: the original error stays the result, and the outcome is kept in
+/// the monitor stop journal for the failure report. Only a monitor that ran before this
+/// setup and that the confirmed answers still want is brought back. `try_new` is false when
+/// the new monitor's own start already failed.
+pub(super) fn restore_monitor(
+    root: &Path,
+    answers: &[u8],
+    progress: &SetupProgress,
+    try_new: bool,
+) {
+    let Some(binding) = &progress.legacy_migration else {
+        return;
+    };
+    if !binding.monitor_choice.configured || !binding.monitor_choice.enabled {
+        return;
+    }
+    let wanted = user_setup::parse_and_validate_config(answers).is_ok_and(|config| {
+        config
+            .usage_guard
+            .policy
+            .as_ref()
+            .is_some_and(|policy| policy.enforcement_enabled && policy.midway.enabled)
+    });
+    let _ = crate::usage_monitor::restore_after_failed_setup(
+        root,
+        &progress.operation_id,
+        wanted,
+        try_new,
+    );
 }
 
 pub(super) fn apply_settings(
@@ -403,7 +440,7 @@ pub(super) fn apply_settings(
     } else {
         checkpoint(arguments, answers, expected, progress)?
     };
-    let applied = user_setup::execute_answers(
+    let mut applied = user_setup::execute_answers(
         arguments,
         answers,
         user_setup::SetupBase::Bound {
@@ -420,7 +457,16 @@ pub(super) fn apply_settings(
             .try_clone()
             .map_err(|error| SetupError::Internal(error.to_string()))?,
     };
-    user_setup::execute_answers(&validation, answers, user_setup::SetupBase::Current)?;
+    let isolated = user_setup::unverified_hosts(&applied)
+        .into_iter()
+        .map(|(host, _)| host)
+        .collect::<Vec<_>>();
+    let validated = user_setup::execute_answers(
+        &validation,
+        answers,
+        user_setup::SetupBase::AfterApply(&isolated),
+    )?;
+    user_setup::mark_unverified_hosts(&mut applied, &user_setup::unverified_hosts(&validated));
     Ok(applied)
 }
 

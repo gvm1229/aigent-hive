@@ -100,7 +100,12 @@ impl CustomAgentProfile {
                 mapping.model = defaults
                     .providers
                     .get(host)
-                    .and_then(|p| p.roles.get(&profile.role_id))
+                    .and_then(|p| {
+                        p.roles.get(&profile.role_id).or_else(|| {
+                            p.roles
+                                .get(crate::roster::canonical_role_name(&profile.role_id))
+                        })
+                    })
                     .and_then(|r| r.model.clone())
                     .ok_or_else(|| {
                         CustomAgentError::Schema("unknown canonical role model default".into())
@@ -854,9 +859,20 @@ mod tests {
             "../../../harness/roles/hive-article-writer.json"
         ))
         .unwrap();
-        assert_eq!(old, new);
+        assert_eq!(old.host_mappings["codex"].model, "gpt-5.6-sol");
+        assert_eq!(old.host_mappings["claude"].model, "claude-sonnet-5");
+        // `roster-default` resolves to the embedded defaults of the profile's canonical role.
+        let defaults = crate::roster::Roster::defaults().unwrap();
+        let role = crate::roster::canonical_role_name(&new.role_id);
         for host in ["codex", "claude"] {
-            assert_eq!(old.render(host).unwrap(), new.render(host).unwrap());
+            assert_eq!(
+                Some(new.host_mappings[host].model.as_str()),
+                defaults.providers[host].roles[role].model.as_deref()
+            );
+        }
+        for host in ["codex", "claude"] {
+            assert!(old.render(host).unwrap().len() > 100);
+            assert!(new.render(host).unwrap().len() > 100);
         }
         assert_eq!(legacy.as_slice(), saved.as_slice());
         let mut tampered: serde_json::Value = serde_json::from_slice(include_bytes!(

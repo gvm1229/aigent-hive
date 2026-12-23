@@ -1,0 +1,133 @@
+{
+  "schema_version": 1,
+  "binary_version": "0.17.0-test.13",
+  "profile": "lifetime",
+  "note": "Written by scripts/make-knowledge-claim-corpus.py with the released binary; values are what the binary was asked to keep, not read back from the files.",
+  "claims": {
+    "build-tool": {
+      "claim_id": "claim-69f5eb57c324cd6d54ac579d275ec794312aa4e755c398a833b8383833c909ea",
+      "fact": "Use pnpm for every JavaScript build.",
+      "kind": "convention",
+      "subject": "build/tooling",
+      "state": "active"
+    },
+    "button-style": {
+      "claim_id": "claim-b37687c44eecaa324832ca51b94d911d705afac24fe05b8b16e7f4a56611e650",
+      "fact": "버튼은 채운 색 버튼을 쓴다.",
+      "kind": "preference",
+      "subject": "design/buttons",
+      "aliases": [
+        "filled button",
+        "버튼 색"
+      ],
+      "pin": true,
+      "state": "active"
+    },
+    "database-choice": {
+      "claim_id": "claim-4b65aee4ee0a0cda0181c1bca6b7d4f5b5efe8cf31349c3b22bd64a5e9185c18",
+      "fact": "The project database is PostgreSQL 16.",
+      "kind": "decision",
+      "subject": "architecture/database",
+      "state": "active"
+    },
+    "deploy-target": {
+      "claim_id": "claim-417acf550cb608d9065730eda04fa35294669f885d14a4eb5701bdc0fa5e8f96",
+      "fact": "Deploy to the staging cluster on Thursdays.",
+      "kind": "workflow",
+      "subject": "release/deploy",
+      "state": "active",
+      "supersedes": [
+        "claim-1fe30963730ae1d3643acb402ee21c32dc994053496938c415dd04c1ef2f3dfd"
+      ]
+    },
+    "deploy-target#old": {
+      "claim_id": "claim-1fe30963730ae1d3643acb402ee21c32dc994053496938c415dd04c1ef2f3dfd",
+      "fact": "Deploy to the staging cluster on Fridays.",
+      "kind": "workflow",
+      "subject": "release/deploy",
+      "state": "superseded",
+      "replacement": "claim-417acf550cb608d9065730eda04fa35294669f885d14a4eb5701bdc0fa5e8f96"
+    },
+    "editor-indent": {
+      "claim_id": "claim-344051bd7b74d978cbdea2f077ba2b5c99edd2520aba126749fb9e894391962d",
+      "fact": "Indent Rust with four spaces.",
+      "kind": "convention",
+      "subject": "style/rust",
+      "state": "active"
+    },
+    "editor-indent-ko": {
+      "claim_id": "claim-6d7360fa60525c15e91309f8b782f42f09ea3e7e918d61c90980ad43e83a3f39",
+      "fact": "파이썬 들여쓰기는 네 칸이다.",
+      "kind": "convention",
+      "subject": "style/python",
+      "state": "active"
+    },
+    "freeze-window": {
+      "claim_id": "claim-841a7436d9a05b957b7197af89e64eb231f096844271922e9db88f824791dd66",
+      "fact": "Do not merge anything until the release freeze ends.",
+      "kind": "workflow",
+      "subject": "release/freeze",
+      "expires_at": "2026-12-10",
+      "state": "deprecated"
+    },
+    "lint-command": {
+      "claim_id": "claim-5431dba6b79582dbbadbb0c175ab7772120816cefd0828f1a2331668ca208cc0",
+      "fact": "Run cargo clippy with warnings as errors.",
+      "kind": "workflow",
+      "subject": "build/lint",
+      "state": "deprecated",
+      "replaced_by": "claim-718df2558e85dd0b4ca43b4c759d210b6812ba89abf62be547a8e5478c70467a"
+    },
+    "lint-command-copy": {
+      "claim_id": "claim-718df2558e85dd0b4ca43b4c759d210b6812ba89abf62be547a8e5478c70467a",
+      "fact": "Run cargo clippy with warnings as errors.",
+      "kind": "workflow",
+      "subject": "build/lint",
+      "state": "active"
+    },
+    "node-version": {
+      "claim_id": "claim-2bd3e544814d44efbdc0a5ca3755d18715fbf50f04e508d4bcbb7368fdce69ea",
+      "fact": "The CI image uses Node.js 22.",
+      "kind": "decision",
+      "subject": "build/ci",
+      "review_after": "2099-06-30",
+      "state": "active"
+    },
+    "quote-style": {
+      "claim_id": "claim-83db3cc7f17544d24e4c8ff7c90dec44c38c199a801d7c31ebdd02c293c022ac",
+      "fact": "Strings in YAML use \"double quotes\": never 'single' ones, even for keys like a: b.",
+      "kind": "convention",
+      "subject": "style/yaml",
+      "state": "active"
+    },
+    "reply-language": {
+      "claim_id": "claim-b6dbbc0f40112f05793a008133ab53b4df3e0f3a63fbd39181e218407655cefe",
+      "fact": "모든 답변은 한국어로 쓴다.",
+      "kind": "preference",
+      "subject": "writing/language",
+      "state": "active"
+    },
+    "review-before-merge": {
+      "claim_id": "claim-ab756c43b81b420862c5687127ebc6d9eacc7de4c9c0f874389980e8ed9ba61d",
+      "fact": "Run the review session before any merge.",
+      "kind": "workflow",
+      "subject": null,
+      "state": "active"
+    },
+    "team-profile": {
+      "claim_id": "claim-bf26be8f034fa86fa5ffe7367181f4ae07894470f089965cb84867d75c2e2f26",
+      "fact": "The team ships a Rust command-line tool with a Python test harness.",
+      "kind": "project-profile",
+      "subject": null,
+      "state": "active"
+    },
+    "trial-flag": {
+      "claim_id": "claim-7260da9e5cc6cb9ee84b73c9bed65f4b3d680e271a79f3f91300481f82f477fe",
+      "fact": "Keep the trial feature flag on for the beta group.",
+      "kind": "decision",
+      "subject": "release/flags",
+      "expires_at": "2099-01-31",
+      "state": "active"
+    }
+  }
+}

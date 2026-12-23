@@ -140,7 +140,7 @@ API key 없음
 `compile()`
 status=INDETERMINATE
 {"state":"done"}
-docs/plans/PLAN.md
+docs/state/PLAN.md
 """
         self.assertEqual(MODULE.prose_findings("README.md", text), [])
 
@@ -326,6 +326,136 @@ API key를 요청하거나 저장하지 않음.
             drift = subprocess.run(base + ["--expect-inventory-from", str(audit)], check=False, capture_output=True, text=True)
             self.assertEqual(drift.returncode, 1)
             self.assertTrue(json.loads(drift.stdout)["inventory_drift"])
+
+
+class ChangedFilesModeTest(unittest.TestCase):
+    """`--changed` checks only files changed since the merge base, for the quick pre-push check."""
+
+    VIOLATION = "기능을 사용합니다.\n"
+
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name).resolve()
+        self.allowlist = self.root / "scripts/allowlist.json"
+        self.allowlist.parent.mkdir()
+        self.allowlist.write_text("[]\n", encoding="utf-8")
+        (self.root / "docs").mkdir()
+        # A violation that already exists on the base branch is outside the changed set.
+        (self.root / "docs/old.md").write_text(self.VIOLATION, encoding="utf-8")
+        (self.root / "docs/gone.md").write_text("간결한 설명\n", encoding="utf-8")
+        (self.root / "docs/kept.md").write_text("간결한 설명\n", encoding="utf-8")
+        self.git("init", "-q", "-b", "develop")
+        self.git("add", ".")
+        self.commit("base")
+        self.git("switch", "-q", "-c", "feature/work")
+
+    def git(self, *arguments: str) -> None:
+        subprocess.run(["git", *arguments], cwd=self.root, check=True, capture_output=True)
+
+    def commit(self, message: str) -> None:
+        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", message)
+
+    def run_changed(self, *extra: str) -> subprocess.CompletedProcess[str]:
+        command = [sys.executable, str(SCRIPT), "--changed", "--base", "develop", "--root", str(self.root),
+                   "--allowlist", str(self.allowlist), *extra]
+        return subprocess.run(command, check=False, capture_output=True, text=True, encoding="utf-8")
+
+    def test_only_changed_committed_uncommitted_and_untracked_files_are_checked(self) -> None:
+        (self.root / "docs/committed.md").write_text("간결한 설명\n", encoding="utf-8")
+        self.git("add", "docs/committed.md")
+        self.git("rm", "-q", "docs/gone.md")
+        self.commit("work")
+        (self.root / "docs/kept.md").write_text("간결한 설명 수정\n", encoding="utf-8")
+        (self.root / "docs/untracked.md").write_text("간결한 설명\n", encoding="utf-8")
+        (self.root / "docs/script.py").write_text("print('not a candidate')\n", encoding="utf-8")
+
+        result = self.run_changed()
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["mode"], "changed")
+        self.assertEqual(report["base"], "develop")
+        self.assertRegex(report["merge_base"], r"^[0-9a-f]{40}$")
+        self.assertEqual(
+            [item["path"] for item in report["files"]],
+            ["docs/committed.md", "docs/kept.md", "docs/untracked.md"],
+        )
+
+    def test_a_changed_violation_fails_and_an_unchanged_one_is_ignored(self) -> None:
+        self.assertEqual(self.run_changed().returncode, 0)
+        (self.root / "docs/new.md").write_text(self.VIOLATION, encoding="utf-8")
+
+        result = self.run_changed()
+
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual([item["path"] for item in json.loads(result.stdout)["findings"]], ["docs/new.md"])
+
+    def test_stale_allowlist_entries_are_judged_only_for_checked_paths(self) -> None:
+        line_digest = hashlib.sha256(self.VIOLATION.rstrip("\n").encode("utf-8")).hexdigest()
+        entry = {"path": "docs/old.md", "line": 1, "reason": "정확한 인용문 보존 필요", "text_sha256": line_digest}
+        stale = {"path": "docs/kept.md", "line": 1, "reason": "정확한 인용문 보존 필요", "text_sha256": "0" * 64}
+        self.allowlist.write_text(json.dumps([entry, stale]), encoding="utf-8")
+        self.git("add", ".")
+        self.commit("allowlist on base")
+        self.git("switch", "-q", "develop")
+        self.git("merge", "-q", "--ff-only", "feature/work")
+        self.git("switch", "-q", "feature/work")
+
+        self.assertEqual(self.run_changed().returncode, 0, "unchecked paths keep their entries unjudged")
+        (self.root / "docs/kept.md").write_text("간결한 설명 수정\n", encoding="utf-8")
+        result = self.run_changed()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(
+            json.loads(result.stdout)["failures"],
+            [{"path": "docs/kept.md", "reason": "stale-literal-allowlist-entry"}],
+        )
+
+    def test_a_changed_allowlist_checks_every_path_it_names(self) -> None:
+        line_digest = hashlib.sha256(self.VIOLATION.rstrip("\n").encode("utf-8")).hexdigest()
+        self.allowlist.write_text(json.dumps([
+            {"path": "docs/old.md", "line": 1, "reason": "정확한 인용문 보존 필요", "text_sha256": line_digest},
+            {"path": "docs/kept.md", "line": 1, "reason": "정확한 인용문 보존 필요", "text_sha256": "0" * 64},
+        ]), encoding="utf-8")
+
+        result = self.run_changed()
+
+        self.assertEqual(result.returncode, 1)
+        report = json.loads(result.stdout)
+        self.assertEqual({item["path"] for item in report["files"]}, {"docs/kept.md", "docs/old.md"})
+        self.assertEqual(report["finding_count"], 0)
+        self.assertEqual(report["failures"], [{"path": "docs/kept.md", "reason": "stale-literal-allowlist-entry"}])
+
+    def test_unknown_base_is_refused_and_all_only_options_are_rejected(self) -> None:
+        self.assertEqual(self.run_changed().returncode, 0)
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "--changed", "--base", "no-such-ref", "--root", str(self.root),
+             "--allowlist", str(self.allowlist)],
+            check=False, capture_output=True, text=True, encoding="utf-8",
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(json.loads(result.stdout)["status"], "invalid")
+        for arguments in (["--all", "--base", "develop"], ["--changed", "--expect-inventory-sha256", "0" * 64],
+                          ["--all", "--changed"], []):
+            refused = subprocess.run([sys.executable, str(SCRIPT), *arguments, "--root", str(self.root)],
+                                     check=False, capture_output=True, text=True)
+            self.assertEqual(refused.returncode, 2, arguments)
+
+    def test_only_exact_vendored_upstream_copies_are_skipped(self) -> None:
+        for relative in ("harness/upstream/im-not-ai/references/quick-rules.md",
+                         "harness/skills/humanize-kor/references/upstream/im-not-ai/references/quick-rules.md",
+                         "harness/template/.claude/skills/humanize-kor/references/upstream/im-not-ai/LICENSE.md"):
+            self.assertFalse(MODULE.included(relative), relative)
+        for relative in ("harness/upstream/THIRD_PARTY_NOTICES.md", "harness/skills/humanize-kor/SKILL.md",
+                         "harness/skills/ai-slop-cleaner/references/writing.md", "docs/upstream/notes.md"):
+            self.assertTrue(MODULE.included(relative), relative)
+
+    def test_included_matches_the_full_inventory_rules(self) -> None:
+        for relative in ("README.md", ".hidden/NOTE.txt", "docs/archive/README.md", "tests/results/runs/out.md"):
+            self.assertTrue(MODULE.included(relative), relative)
+        for relative in ("docs/archive/state/old.md", "tests/work/out.md", "target/x.md", "a/hive-workspace/b.md",
+                         ".agents/work/x.md", "src/main.rs"):
+            self.assertFalse(MODULE.included(relative), relative)
 
 
 if __name__ == "__main__":

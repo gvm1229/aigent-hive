@@ -42,8 +42,9 @@ pub(crate) trait Transport {
     ) -> (&'static str, &'static str);
 }
 
-/// The existing opt-in usage-guard Discord webhook, resolved from the project's effective
-/// configuration. Unconfigured or disabled means `skipped`.
+/// The one Hive Discord bot posting along the user's `mediation` route (OV170-060), resolved
+/// from the project's effective configuration: its own channel when split out, else the default
+/// channel. Unconfigured or disabled means `skipped` with no network call.
 pub(crate) struct DiscordTransport;
 
 impl Transport for DiscordTransport {
@@ -58,16 +59,16 @@ impl Transport for DiscordTransport {
         else {
             return ("skipped", "discord-config-unavailable");
         };
-        match crate::discord::notify_content(
-            config.discord_guard_enabled,
-            config.discord_webhook_url_env.as_deref(),
-            content,
-        ) {
+        let (enabled, channel) = config.discord_route(crate::discord::DiscordCategory::Mediation);
+        let outcome = crate::discord::notify_content(enabled, channel, content);
+        match outcome {
             O::Sent => ("sent", "sent"),
-            O::Disabled => ("skipped", "disabled"),
-            O::MissingWebhookEnvironment => ("skipped", "missing-webhook-environment"),
-            O::InvalidWebhookUrl => ("notify-failed", "invalid-webhook-url"),
-            O::DeliveryFailed => ("notify-failed", "delivery-failed"),
+            O::Disabled | O::ChannelNotConfigured | O::MissingBotToken => {
+                ("skipped", outcome.as_str())
+            }
+            O::InvalidChannelId | O::InvalidBotToken | O::DeliveryFailed => {
+                ("notify-failed", outcome.as_str())
+            }
         }
     }
 }
@@ -297,7 +298,7 @@ fn view(target: &PinnedTarget, id: &str, loaded: &Loaded, now: u64) -> Value {
         "state": state,
         "reason": reason,
         "requester_role": request.map(|r| r.requester_role.clone()),
-        "requester_god": request.and_then(|r| r.requester_god.clone()),
+        "requester_sub_function": request.and_then(|r| r.requester_sub_function.clone()),
         "question": request.filter(|_| delivered).map(|r| data_view(r.question.as_bytes(), true)),
         "options": request.map(|r| r.options.clone()),
         "recommended": request.and_then(|r| r.recommended.clone()),
@@ -484,7 +485,9 @@ fn request(arguments: &[String], transport: &mut dyn Transport) -> Result<Action
         decision_id: id.clone(),
         idempotency_digest,
         requester_role,
-        requester_god: hive_core::gods::find(from).map(|god| god.name.to_owned()),
+        requester_sub_function: hive_core::sub_functions::find(from)
+            .map(|sub_function| sub_function.name.to_owned()),
+        requester_sub_function_key: hive_core::sub_functions::RecordKey::Current,
         question,
         question_digest,
         options: choices,
@@ -871,7 +874,7 @@ fn decision_line(decision: &Value, ko: bool, out: &mut String) {
         "quarantined" => "격리, 답할 수 없음",
         _ => state,
     };
-    let requester = decision["requester_god"]
+    let requester = decision["requester_sub_function"]
         .as_str()
         .or(decision["requester_role"].as_str())
         .unwrap_or("-");

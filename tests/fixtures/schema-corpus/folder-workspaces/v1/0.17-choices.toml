@@ -1,0 +1,6 @@
+# Hive session workspace choices per folder (hive workspace set).
+schema_version = 1
+
+[folders]
+'{root}/notes' = "workspace"
+'{root}/repo' = "project"

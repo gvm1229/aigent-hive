@@ -9,10 +9,10 @@ summary: "Current documentation, future backlog, and frozen history have separat
 tags: [documentation, wiki]
 aliases: ["Source docs Wiki"]
 sources:
-  - "repo:docs/archive/README.md#sha256:4fa687e5a3603890bca9e557df8ad8e80de9f87eafa76d18e7bdf11c827eef6f"
+  - "repo:docs/archive/README.md#sha256:ada28270261ee0ba3e56d611b293154ff2554f7f51d51eb36ebc766e1ca8d408"
   - "repo:docs/decisions/ADR-0011-source-wiki-independence.md#sha256:c9e698b54b31db5561a9b3611164ebc2d851bd7fa92087161864ea2092801b93"
   - "repo:docs/decisions/ADR-0014-docs-wiki-architecture.md#sha256:ec0fe3e284ab7ea2effc9330f4a82918bc643c58aaae88866fc8af28e2be477f"
-  - "repo:docs/plans/README.md#sha256:c546623067ecf99a30b8e7aedd1b421487e7bd321f71b41f8ad3b4ef7b2e8851"
+  - "repo:docs/plans/README.md#sha256:92ade385fccf02a8a30cc13030131f65488bc06b1d503195f9c1cf4559817faf"
 links: [knowledge-preservation, knowledge-storage]
 reviewed_revision: "git:41f05a55741e319594e5f7ffe811e0e623ade499"
 status: active
@@ -27,5 +27,5 @@ the current CLI, Skills, tests, and index use `docs/facts/`.
 Automatic source-workspace lookup uses `hive source-wiki query` after detecting
 `hive-source.json`; consumer `hive knowledge retrieve` is limited to an attached external project.
 Current execution loads `PLAN.md`, `CURRENT.md`, and only the owning active fragment.
-Version-unbound candidates stay in `docs/plans/backlog/`; completed or superseded records stay in
+Version-unbound candidates stay in `docs/state/BACKLOG.md`; completed or superseded records stay in
 `docs/archive/` and are excluded from automatic task context and current-document checks.

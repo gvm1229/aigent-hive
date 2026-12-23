@@ -682,4 +682,144 @@ mod tests {
         ])
         .is_err());
     }
+
+    /// Answer files and agents give channel IDs directly; the channel list is only an
+    /// interactive aid. A category left out uses the default channel; names never pass.
+    #[test]
+    fn answers_file_takes_discord_channel_ids_directly_and_stays_strict() {
+        use crate::user_setup::DiscordCategory::{Decision, Loop, Mediation, UsageGuard};
+        let previous = parse(&input());
+        let supplied = json!({"usage_guard": {"discord": {"enabled": true, "layout": "split",
+            "default_channel_id": "100000000000000001",
+            "category_channels": {"usage-guard": "200000000000000002"}}}});
+        let merged = merge_answers_patch(&supplied, Some(&previous)).unwrap();
+        let mut config = user_setup::parse_and_validate_config(&merged).unwrap();
+        annotate(
+            &mut config,
+            &supplied,
+            Some(&previous),
+            &FileOptions {
+                channel: PreferenceInput::Agent,
+                ..FileOptions::default()
+            },
+            Some(7),
+        )
+        .unwrap();
+        let discord = &config.usage_guard.discord;
+        assert_eq!(discord.channel_for(UsageGuard), Some("200000000000000002"));
+        for category in [Loop, Decision, Mediation] {
+            assert_eq!(discord.channel_for(category), Some("100000000000000001"));
+        }
+        assert_eq!(
+            config.preference_decisions["/usage_guard/discord/category_channels/usage-guard"]
+                .input_channel,
+            PreferenceInput::Agent
+        );
+        for (patch, refusal) in [
+            (
+                json!({"category_channels": {"loop": "#loops"}}),
+                "category_channels.loop must be a Discord channel ID",
+            ),
+            (
+                json!({"layout": "single", "category_channels": {"loop": "300000000000000003"}}),
+                "needs layout: split",
+            ),
+        ] {
+            let mut bad = supplied.clone();
+            super::super::answer_patch::merge(&mut bad["usage_guard"]["discord"], &patch).unwrap();
+            let bytes = merge_answers_patch(&bad, Some(&previous)).unwrap();
+            let error = user_setup::parse_and_validate_config(&bytes).unwrap_err();
+            assert!(
+                error.message().contains(refusal) || error.message().contains("schema"),
+                "{}",
+                error.message()
+            );
+        }
+    }
+
+    /// Answer files give the decision answerers directly (OV170-074); bad, repeated or too
+    /// many IDs, and any ID while Discord is off, are refused.
+    #[test]
+    fn answers_file_takes_decision_answerers_directly_and_stays_strict() {
+        let previous = parse(&input());
+        let supplied = json!({"usage_guard": {"discord": {"enabled": true,
+            "default_channel_id": "100000000000000001",
+            "allowed_user_ids": ["111111111111111111", "222222222222222222"]}}});
+        let merged = merge_answers_patch(&supplied, Some(&previous)).unwrap();
+        let config = user_setup::parse_and_validate_config(&merged).unwrap();
+        assert_eq!(
+            config.usage_guard.discord.allowed_user_ids,
+            ["111111111111111111", "222222222222222222"]
+        );
+        let nine: Vec<String> = (0..9).map(|n| format!("11111111111111111{n}")).collect();
+        for (patch, refusal) in [
+            (json!({"allowed_user_ids": ["me"]}), "Discord user IDs"),
+            (
+                json!({"allowed_user_ids": ["111111111111111111", "111111111111111111"]}),
+                "repeat",
+            ),
+            (json!({"allowed_user_ids": nine}), "at most 8"),
+            (
+                json!({"enabled": false, "default_channel_id": null}),
+                "must be absent while Discord notification is disabled",
+            ),
+        ] {
+            let mut bad = supplied.clone();
+            super::super::answer_patch::merge(&mut bad["usage_guard"]["discord"], &patch).unwrap();
+            let bytes = merge_answers_patch(&bad, Some(&previous)).unwrap();
+            let error = user_setup::parse_and_validate_config(&bytes).unwrap_err();
+            assert!(
+                error.message().contains(refusal) || error.message().contains("schema"),
+                "{}",
+                error.message()
+            );
+        }
+    }
+
+    /// Answer files give the no-reply mode and the waiting time in seconds directly
+    /// (OV170-075); unknown modes, out-of-range times and either value with Discord off are
+    /// refused.
+    #[test]
+    fn answers_file_takes_the_no_reply_mode_and_waiting_time_and_stays_strict() {
+        let previous = parse(&input());
+        let supplied = json!({"usage_guard": {"discord": {"enabled": true,
+            "default_channel_id": "100000000000000001",
+            "no_reply_mode": "manual", "decision_wait_seconds": 3600}}});
+        let merged = merge_answers_patch(&supplied, Some(&previous)).unwrap();
+        let config = user_setup::parse_and_validate_config(&merged).unwrap();
+        assert_eq!(
+            config.usage_guard.discord.no_reply_mode,
+            Some(hive_core::loop_decision::NoReplyMode::Manual)
+        );
+        assert_eq!(config.usage_guard.discord.decision_wait_seconds, Some(3600));
+        // Absent values stay absent: auto and 30 minutes.
+        let plain = json!({"usage_guard": {"discord": {"enabled": true}}});
+        let config = user_setup::parse_and_validate_config(
+            &merge_answers_patch(&plain, Some(&previous)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(config.usage_guard.discord.no_reply_mode, None);
+        assert_eq!(config.usage_guard.discord.decision_wait_seconds, None);
+        for (patch, refusal) in [
+            (json!({"no_reply_mode": "sometimes"}), "no_reply_mode"),
+            (json!({"decision_wait_seconds": 59}), "60 to 86400"),
+            (json!({"decision_wait_seconds": 86_401}), "60 to 86400"),
+            (
+                json!({"enabled": false, "default_channel_id": null}),
+                "must be absent while Discord notification is disabled",
+            ),
+        ] {
+            let mut bad = supplied.clone();
+            super::super::answer_patch::merge(&mut bad["usage_guard"]["discord"], &patch).unwrap();
+            let bytes = merge_answers_patch(&bad, Some(&previous)).unwrap();
+            let error = user_setup::parse_and_validate_config(&bytes).unwrap_err();
+            assert!(
+                error.message().contains(refusal)
+                    || error.message().contains("schema")
+                    || error.message().contains("unknown variant"),
+                "{}",
+                error.message()
+            );
+        }
+    }
 }

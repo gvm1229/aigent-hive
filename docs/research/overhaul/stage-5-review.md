@@ -1,7 +1,7 @@
 # 단계 5 검토 — 0.15.3 기억 회수
 
 - 기준일: 2026-11-16, 대상: `feature/overhaul-5-0.15.3-memory`의 `origin/develop` 대비 전체
-- 검토자: Fable 5.2 일반 하위 에이전트, 기본 수준. 이 세션에 advisor 하위 에이전트 없음, [위임 지침](../../../.agents/directives/references/agent-delegation.md#stage-review-and-release)의 대체 경로
+- 검토자: Fable 5.2 일반 하위 에이전트, 기본 수준. 이 세션에 advisor 하위 에이전트 없음, [위임 지침](../../../.agents/directives/references/agent-delegation.md#review-and-release)의 대체 경로
 - 요청에 포함한 유지관리자 원문(2026-11-12): "This code base is yours. What it's for and how it's built are your call, and you'll keep building on it. If you think that editing something big would contribute to the goal, then you are free to point that out and delegate tasks."
 - 판정: 1차 REQUEST CHANGES, 수정 뒤 같은 검토자의 2차 재검토 APPROVE WITH FIXES. 2차 지적 반영 뒤 전체 시험으로 확인
 
@@ -45,7 +45,7 @@
 ## 큰 제안
 
 - P1 주제를 별도 파일로 분리: 미채택. 0.15.2는 `Claims/`만 읽어 별도 파일은 무시하지만, 색인 최신성 확인을 위해 생성 매니페스트가 그 파일을 덮어야 하고 0.15.2는 알 수 없는 매니페스트 항목을 거부. S1·S8은 사실 ID 분리와 제자리 주제 변경으로 해결, 하위 버전 거부는 COMPAT-03 고지
-- P2 그룹 구조 결과 계약(`groups`), P3 검토형 한·영 별칭 표, P4 60개 이상 사실·150개 이상 질의의 상시 무작위 평가, P5 주제 이름 변경·병합·제거: 채택 보류, 다음 기억 단계 계획 검토 시 항목화. [0.15.3 계획 후속 제안](../../plans/active/0.15.3-memory.md#후속-제안)에 기록
+- P2 그룹 구조 결과 계약(`groups`), P3 검토형 한·영 별칭 표, P4 60개 이상 사실·150개 이상 질의의 상시 무작위 평가, P5 주제 이름 변경·병합·제거: 채택 보류, 다음 기억 단계 계획 검토 시 항목화. [0.15.3 계획 후속 제안](../../archive/plans/0.15.3-memory.md#후속-제안)에 기록
 
 ## 검증
 

@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "package_version": "0.17.0-test.11",
+  "product_digest": "sha256:bc2dd8830b3d8714377958ccd82ea0f9cadbd5e00e238067cb8c3287b1f799dc",
+  "os": "Windows 11",
+  "date": "2026-12-03",
+  "fresh_install": {
+    "result": "pass",
+    "exit_code": 0,
+    "code": "hive.user-setup-complete",
+    "unverified_hosts": [],
+    "unverified_reasons": {}
+  },
+  "hosts": {
+    "claude": {
+      "version": "2.1.332 (Claude Code)",
+      "result": "pass"
+    },
+    "codex": {
+      "version": "codex-cli 0.171.0",
+      "result": "pass"
+    },
+    "antigravity": {
+      "version": "1.5.21",
+      "result": "pass"
+    }
+  },
+  "update_from_previous": {
+    "result": "pass",
+    "exit_code": 0,
+    "code": "hive.update-complete",
+    "unverified_hosts": [],
+    "unverified_reasons": {},
+    "from_package_version": "binary",
+    "previous_install": {
+      "result": "pass",
+      "code": "hive.user-setup-complete",
+      "hosts": [
+        "claude",
+        "codex",
+        "antigravity"
+      ]
+    }
+  },
+  "usage_monitor": {
+    "result": "pass",
+    "scope": "real-installation-read-only",
+    "state": "running",
+    "version": "0.17.0-test.11"
+  },
+  "claude_session": {
+    "result": "pass",
+    "note": "2026-12-03 maintainer confirmed in a new Claude Code session on the real install updated to the test.11 candidate: /skills and /hooks, plus the new setup steps and the Discord timeout notice. The follow-up notice line (PR #169) only changes"
+  }
+}

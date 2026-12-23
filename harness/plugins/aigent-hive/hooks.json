@@ -1,0 +1,72 @@
+{
+  "aigent-hive": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "hive project sync --hook antigravity --stdin-json",
+        "timeout": 60
+      },
+      {
+        "type": "command",
+        "command": "hive workspace hook session-start --host antigravity --stdin-json",
+        "timeout": 10
+      },
+      {
+        "type": "command",
+        "command": "hive knowledge rule-reminder --host antigravity --stdin-json",
+        "timeout": 10
+      },
+      {
+        "type": "command",
+        "command": "hive run auto-handoff hook --host antigravity --event SessionStart --stdin-json",
+        "timeout": 10
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "hive knowledge prompt-context --host antigravity --stdin-json",
+        "timeout": 10
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "hive workspace hook pre-tool --host antigravity --stdin-json",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "ask_question",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "hive knowledge rule-reminder --host antigravity --stdin-json",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "hive usage-guard hook --host antigravity --event PreToolUse --stdin-json",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "hive run auto-handoff hook --host antigravity --event Stop --stdin-json",
+        "timeout": 10
+      }
+    ]
+  }
+}

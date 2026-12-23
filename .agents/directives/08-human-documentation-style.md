@@ -1,8 +1,8 @@
 # 08. Human documentation
 
-Human project documents use concise Korean unless explicitly requested otherwise. AI directives
-remain English. English uses ASD-STE100 Simplified Technical English: direct, short sentences,
-clear pronouns, one idea each; no idioms or filler. Preserve requested/exact quotations.
+Human documents use concise Korean unless requested otherwise; AI directives use ASD-STE100
+Simplified Technical English (direct, short sentences, clear pronouns, one idea each; no idioms or
+filler). Preserve requested/exact quotations.
 
 ## Korean style
 
@@ -10,10 +10,10 @@ clear pronouns, one idea each; no idioms or filler. Preserve requested/exact quo
   Remove filler. No authored declarative/conversational endings, regardless of stem or tense.
 - Do not mechanically replace endings with attached ㅁ/음 forms. Rewrite the clause to a natural
   concise noun phrase; ordinary lexical nouns are not prohibited.
-- One base language. Preserve proper names, commands, identifiers, paths, schema keys, exact UI
-  text and terms without a clear Korean equivalent. Avoid mixed Korean-English compounds and
-  English used merely to look technical. Translate meaning rather than English word order.
-  Add English parentheticals only when the exact literal is needed for an action or distinction.
+- One base language: keep literals listed in `01` and terms without a clear Korean equivalent.
+  Avoid mixed Korean-English compounds and English used merely to look technical. Translate
+  meaning rather than English word order. Add English parentheticals only when the exact literal
+  is needed for an action or distinction.
 
 ## Exact bad and good examples
 
@@ -26,7 +26,7 @@ path, line, reason and exact-digest exception. Surrounding prose still follows t
 
 ## Reader-first explanation
 
-Apply [the explanation policy](01-behavior.md#explanation-policy). Prefer current truth over
+Write for the actual readers; define terms they may not know. Prefer current truth over
 chronology; teaching/handoffs favor clarity over extreme brevity. Preserve commands, identifiers,
 versions, digests, ownership, security invariants and literal bytes when rewriting. Review the full
 prose span; a remaining unapproved ending or stale exception is incomplete work.

@@ -7,7 +7,6 @@ use super::{
 };
 use crate::ActionResult;
 use cap_fs_ext::DirExt;
-use cap_fs_ext::MetadataExt;
 use cap_std::fs::Dir;
 use hive_core::sha256_digest;
 use serde::{Deserialize, Serialize};
@@ -62,10 +61,19 @@ struct Entry {
 #[serde(deny_unknown_fields)]
 struct Preview {
     root: PathBuf,
-    root_identity: (u64, u64),
+    /// Device and inode numbers written by 0.16 and earlier. Never written again (upgrade
+    /// contract U5); kept in place only so an old plan keeps its digest.
+    #[serde(
+        default,
+        rename = "root_identity",
+        skip_serializing_if = "Option::is_none"
+    )]
+    legacy_root_identity: Option<serde_json::Value>,
     entries: BTreeMap<String, Entry>,
     hosts: Vec<UserHost>,
     monitor: Value,
+    /// Host settings entries Hive added and uninstall reverts (OV170-043).
+    host_settings: Value,
     core: Value,
     native: Vec<deactivation::Plan>,
     preserved: Vec<String>,
@@ -138,13 +146,6 @@ pub(super) fn run(arguments: &[String]) -> ExitCode {
     emit_action_result(&result)
 }
 
-fn root_identity(root: &Dir) -> Result<(u64, u64), InstallError> {
-    let metadata = root
-        .dir_metadata()
-        .map_err(|e| InstallError::Conflict(e.to_string()))?;
-    Ok((MetadataExt::dev(&metadata), MetadataExt::ino(&metadata)))
-}
-
 fn entry(
     root: &Dir,
     path: &Path,
@@ -152,17 +153,7 @@ fn entry(
     entries: &mut BTreeMap<String, Entry>,
 ) -> Result<(), InstallError> {
     let name = portable(path);
-    // Live lock bytes are inaccessible on Windows and are never a deletion target.
-    // The tree reader has already rejected links and non-regular entries.
-    if matches!(
-        name.as_str(),
-        ".hive/runtime/usage-monitor/control.lock" | ".hive/runtime/usage-monitor/controller.lock"
-    ) {
-        return Ok(());
-    }
-    // A running monitor rewrites or removes its observations at any time, so they stay out of
-    // the confirmed inventory and its digest; apply removes them by name.
-    if MONITOR_VOLATILE.contains(&name.as_str()) {
+    if !inventoried(&name) {
         return Ok(());
     }
     if entries.len() >= 16_384 {
@@ -204,6 +195,22 @@ fn entry(
         },
     );
     Ok(())
+}
+
+/// Lock files of the usage monitor. The monitor holds a byte-range lock on them while it runs,
+/// and Windows then refuses every read from another process (os error 33). Uninstall previews
+/// while the monitor still runs, so it never reads them; they hold no bytes worth verifying.
+const MONITOR_LOCKS: [&str; 3] = [
+    ".hive/runtime/usage-monitor/control.lock",
+    ".hive/runtime/usage-monitor/controller.lock",
+    ".hive/runtime/usage-monitor/state.lock",
+];
+
+/// Whether an entry's bytes belong in the confirmed inventory and its digest.
+/// Live monitor locks and observations stay out: a running monitor locks, rewrites or removes
+/// them at any time. Apply removes the observations and the state lock by name.
+fn inventoried(name: &str) -> bool {
+    !MONITOR_LOCKS.contains(&name) && !MONITOR_VOLATILE.contains(&name)
 }
 
 /// Monitor observations that the running monitor may replace or remove at any time.
@@ -347,6 +354,8 @@ fn preview(arguments: &UserUninstallArguments, executable: &Path) -> Result<Prev
     }
     let monitor = crate::usage_monitor::inspect_saved_choice(&arguments.user_root)
         .map_err(|e| InstallError::Conflict(e.message().into()))?;
+    let host_settings = crate::user_setup::host_settings_ledger::uninstall_preview(root)
+        .map_err(InstallError::Conflict)?;
     let core = crate::update_activation::uninstall_owner_preview(executable)
         .unwrap_or_else(|reason| json!({"owner":"unverified","preserved":true,"reason":reason}));
     let selected = hosts
@@ -361,14 +370,27 @@ fn preview(arguments: &UserUninstallArguments, executable: &Path) -> Result<Prev
         deactivation::preview(&arguments.user_root, &selected).map_err(InstallError::Conflict)?;
     Ok(Preview {
         root: arguments.user_root.clone(),
-        root_identity: root_identity(root)?,
+        legacy_root_identity: None,
         entries,
         hosts,
         monitor: json!(monitor),
+        host_settings,
         core,
         native,
-        preserved: PRESERVED.iter().map(|s| (*s).to_owned()).collect(),
+        preserved: preserved(&arguments.user_root),
     })
+}
+
+/// What removal keeps. A backup folder the user chose (OV170-109) is named too; removal never
+/// enters it, wherever it is.
+fn preserved(user_root: &Path) -> Vec<String> {
+    let mut kept: Vec<String> = PRESERVED.iter().map(|s| (*s).to_owned()).collect();
+    if let Ok(location @ super::backup::BackupLocation::Custom(_)) =
+        super::backup::location::load_path(user_root)
+    {
+        kept.push(location.label());
+    }
+    kept
 }
 
 fn digest(preview: &Preview) -> Result<String, InstallError> {
@@ -426,6 +448,66 @@ fn report(
     })
 }
 
+/// The human listing of a removal plan: what goes, what stays, the monitor and the program.
+fn describe(plan: &Preview, ko: bool, writer: &mut impl Write) -> Result<(), InstallError> {
+    writeln!(writer, "{}", if ko { "제거 대상:" } else { "Remove:" })
+        .map_err(|e| InstallError::Internal(e.to_string()))?;
+    for (path, entry) in plan
+        .entries
+        .iter()
+        .filter(|(_, entry)| entry.kind != "preserved")
+    {
+        writeln!(writer, "  {path} ({})", entry.kind)
+            .map_err(|e| InstallError::Internal(e.to_string()))?;
+    }
+    for owner in crate::user_setup::host_settings_ledger::previewed_owners(&plan.host_settings) {
+        writeln!(
+            writer,
+            "  .claude/settings.json ({}: {owner})",
+            if ko {
+                "Hive 추가 설정 되돌림"
+            } else {
+                "revert Hive's entries"
+            }
+        )
+        .map_err(|e| InstallError::Internal(e.to_string()))?;
+    }
+    writeln!(
+        writer,
+        "{} {}",
+        if ko { "보존:" } else { "Preserve:" },
+        plan.preserved.join(", ")
+    )
+    .map_err(|e| InstallError::Internal(e.to_string()))?;
+    writeln!(
+        writer,
+        "{}",
+        match (ko, plan.monitor["configured"] == true) {
+            (true, true) => "먼저 이 사용자 폴더의 Hive 감시를 종료합니다.",
+            (true, false) => "등록된 감시가 없습니다.",
+            (false, true) => "Stop the owned Hive monitor before removal.",
+            (false, false) => "No monitor is registered.",
+        }
+    )
+    .map_err(|e| InstallError::Internal(e.to_string()))?;
+    writeln!(
+        writer,
+        "{} {}",
+        if ko {
+            "프로그램 본체:"
+        } else {
+            "Program:"
+        },
+        plan.core["executable"].as_str().unwrap_or(if ko {
+            "설치 주체 확인 못함. 본체 보존"
+        } else {
+            "owner unverified; program preserved"
+        })
+    )
+    .map_err(|e| InstallError::Internal(e.to_string()))?;
+    Ok(())
+}
+
 fn execute(
     request: &Request,
     interactive: bool,
@@ -458,49 +540,7 @@ fn execute(
                 _ => return report(&plan, "needs-input", "hive.uninstall-needs-input", 2, ko),
             }
         }
-        writeln!(writer, "{}", if ko { "제거 대상:" } else { "Remove:" })
-            .map_err(|e| InstallError::Internal(e.to_string()))?;
-        for (path, entry) in plan
-            .entries
-            .iter()
-            .filter(|(_, entry)| entry.kind != "preserved")
-        {
-            writeln!(writer, "  {path} ({})", entry.kind)
-                .map_err(|e| InstallError::Internal(e.to_string()))?;
-        }
-        writeln!(
-            writer,
-            "{} {}",
-            if ko { "보존:" } else { "Preserve:" },
-            PRESERVED.join(", ")
-        )
-        .map_err(|e| InstallError::Internal(e.to_string()))?;
-        writeln!(
-            writer,
-            "{}",
-            match (ko, plan.monitor["configured"] == true) {
-                (true, true) => "먼저 이 사용자 폴더의 Hive 감시를 종료합니다.",
-                (true, false) => "등록된 감시가 없습니다.",
-                (false, true) => "Stop the owned Hive monitor before removal.",
-                (false, false) => "No monitor is registered.",
-            }
-        )
-        .map_err(|e| InstallError::Internal(e.to_string()))?;
-        writeln!(
-            writer,
-            "{} {}",
-            if ko {
-                "프로그램 본체:"
-            } else {
-                "Program:"
-            },
-            plan.core["executable"].as_str().unwrap_or(if ko {
-                "설치 주체 확인 못함. 본체 보존"
-            } else {
-                "owner unverified; program preserved"
-            })
-        )
-        .map_err(|e| InstallError::Internal(e.to_string()))?;
+        describe(&plan, ko, writer)?;
     }
     if request.dry_run {
         return report(&plan, "success", "hive.uninstall-preview", 0, ko);
@@ -604,6 +644,117 @@ mod tests {
         let other = tempfile::tempdir().unwrap();
         assert!(verify(&request(other.path(), &[]).target, &absent, &plan).is_err());
         assert_eq!(fs::read(file).unwrap(), b"before");
+    }
+
+    #[test]
+    fn a_legacy_plan_with_a_device_identity_keeps_its_digest_and_new_plans_omit_it() {
+        let root = tempfile::tempdir().unwrap();
+        let req = request(root.path(), &["--dry-run"]);
+        let absent = root.path().join("no-program");
+        let plan = preview(&req.target, &absent).unwrap();
+        let fresh = serde_json::to_vec(&plan).unwrap();
+        assert!(!String::from_utf8_lossy(&fresh).contains("root_identity"));
+        // A 0.16 receipt stored device and inode numbers. It still parses, and writing it
+        // back yields the same bytes, so `preview_digest` keeps matching (upgrade contract U5).
+        let mut legacy = plan.clone();
+        legacy.legacy_root_identity = Some(json!([66_311, 4_194_305]));
+        let stored = serde_json::to_vec(&legacy).unwrap();
+        let parsed: Preview = serde_json::from_slice(&stored).unwrap();
+        assert_eq!(serde_json::to_vec(&parsed).unwrap(), stored);
+        assert_eq!(digest(&parsed).unwrap(), sha256_digest(&stored));
+        // A same-path check never compares the old identity.
+        verify(&req.target, &absent, &plan).unwrap();
+    }
+
+    #[test]
+    fn confirmed_uninstall_reverts_both_host_settings_owners_and_clears_the_ledger() {
+        let root = tempfile::tempdir().unwrap();
+        crate::user_setup::host_settings_ledger::seed_both_owners_for_test(root.path());
+        let ledger = root
+            .path()
+            .join(crate::user_setup::host_settings_ledger::LEDGER_PATH);
+        let preview = execute(
+            &request(root.path(), &["--dry-run", "--output", "json"]),
+            false,
+            &mut Cursor::new(""),
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let owners = &preview.data.as_ref().unwrap()["preview"]["host_settings"]["owners"];
+        assert_eq!(owners[0]["owner"], "claude-browser-deny");
+        assert_eq!(owners[1]["owner"], "claude-statusline");
+        assert!(ledger.exists());
+
+        let removed = execute(
+            &request(root.path(), &["--confirm", "--output", "json"]),
+            false,
+            &mut Cursor::new(""),
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let data = removed.data.unwrap();
+        assert_eq!(
+            data["host_settings"],
+            json!({"reverted": ["claude-browser-deny", "claude-statusline"], "left": []}),
+            "{data}"
+        );
+        assert_eq!(data["steps"]["host_settings"], "reverted");
+        let settings: Value =
+            serde_json::from_slice(&fs::read(root.path().join(".claude/settings.json")).unwrap())
+                .unwrap();
+        assert!(settings.get("statusLine").is_none(), "{settings}");
+        assert_eq!(settings["permissions"]["deny"], json!(["Bash(rm:*)"]));
+        assert_eq!(settings["model"], "opus");
+        assert!(!ledger.exists());
+    }
+
+    #[test]
+    fn inventory_skips_only_live_monitor_locks_and_observations() {
+        for name in MONITOR_LOCKS.iter().chain(MONITOR_VOLATILE.iter()) {
+            assert!(!inventoried(name), "{name}");
+        }
+        for name in [
+            ".hive/runtime/usage-monitor/program.bin",
+            ".hive/runtime/usage-monitor/config.json",
+            ".hive/runtime/usage-monitor/state.lock.bak",
+            ".hive/runtime/other/state.lock",
+            ".hive/index/hive.sqlite3",
+        ] {
+            assert!(inventoried(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn preview_never_reads_a_monitor_lock_held_by_a_running_monitor() {
+        let root = tempfile::tempdir().unwrap();
+        let monitor = root.path().join(".hive/runtime/usage-monitor");
+        fs::create_dir_all(&monitor).unwrap();
+        fs::write(monitor.join("program.bin"), b"monitor program").unwrap();
+        let mut held = Vec::new();
+        for name in ["state.lock", "control.lock", "controller.lock"] {
+            let file = fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(monitor.join(name))
+                .unwrap();
+            file.try_lock().unwrap();
+            held.push(file);
+        }
+        // Windows refuses reads of a byte-range locked file, as in the CI failure.
+        #[cfg(windows)]
+        assert!(fs::read(monitor.join("state.lock")).is_err());
+        let req = request(root.path(), &["--dry-run"]);
+        let absent = root.path().join("no-program");
+        let plan = preview(&req.target, &absent).unwrap();
+        assert!(plan
+            .entries
+            .contains_key(".hive/runtime/usage-monitor/program.bin"));
+        for lock in MONITOR_LOCKS {
+            assert!(!plan.entries.contains_key(lock), "{lock}");
+        }
+        verify(&req.target, &absent, &plan).unwrap();
+        drop(held);
     }
 
     #[test]

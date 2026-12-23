@@ -1,4 +1,6 @@
 //! A read-only v1 interpretation. Constructing a proposal never grants consent or writes it.
+//! Only [`review`], which starts progress that will be written, sets damaged derived monitor
+//! records aside (upgrade contract U4).
 use super::{SetupError, UserSetupConfig};
 use crate::usage_monitor::SavedMonitorChoice;
 use hive_core::preferences::{
@@ -57,11 +59,19 @@ pub(super) fn pending_questions(config: &UserSetupConfig) -> Vec<&'static str> {
 }
 
 pub(super) fn review(root: &Path, config: &UserSetupConfig) -> Result<Preview, SetupError> {
-    if let Some(preview) = inspect(root, config)? {
-        return Ok(preview);
-    }
-    let monitor_choice = crate::usage_monitor::inspect_saved_choice(root)
+    let (monitor_choice, set_aside) = crate::usage_monitor::inspect_saved_choice_or_reset(root)
         .map_err(|failure| SetupError::Verification(failure.message().into()))?;
+    if let Some(item) = set_aside.first() {
+        eprintln!(
+            "hive: damaged usage monitor records were set aside under .hive/quarantine \
+             (backup: {}); the monitor now reads as not configured. Turn it on again with \
+             `hive setup --scope user --section usage`.",
+            item.backup
+        );
+    }
+    if config.schema_version != 2 {
+        return prepare(config, monitor_choice);
+    }
     let source =
         serde_json::to_value(config).map_err(|error| SetupError::Internal(error.to_string()))?;
     let source_digest =

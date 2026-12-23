@@ -27,16 +27,17 @@ Use only for an installed consumer project.
 - Resolve the project and verified executable, inspect Git changes and Hive ownership, and
   preserve unrelated edits. Never select a different release or install it without authority.
 
-## First project Skill policy update
+## Project Skill choice
 
-- A missing project_skill_policy_version proposes daily-work as the new default, with 23 Skills
-  when Wiki is enabled. Explain the selected list, removals and plugin/local delivery in preview.
-- The user can accept the default or customize it. For a requested customization, use project-setup
-  to change only the Skill selection with the other validated preferences retained, then preview
-  again. Do not force the default or restart unrelated questions.
-- Policy 1 records the final choice. Later upgrades retain that choice, including an empty list.
-  Preserve modified and foreign Skills and explain remaining duplicates; global updates never
-  apply this transition across projects.
+- A project uses every project Skill except the ones its answers turn off. An update therefore adds
+  new Skills by itself and keeps exclusions. Name added and removed Skills in the preview. A stored
+  0.16 suite such as daily-work now means all Skills.
+- An individually chosen list, including an empty one, is the user's own: an update never adds a
+  Skill to it. When the release has Skills that list lacks, name them once in that update and ask
+  whether to keep the list or switch to all Skills with exclusions. Switch only on the user's
+  answer, through project-setup, changing only the Skill selection.
+- Preserve modified and foreign Skills and explain remaining duplicates. An empty or missing answer
+  keeps the list.
 
 ## Upgrade workflow
 
@@ -44,15 +45,15 @@ Resolve the authenticated user root from Hive setup; pass it to every command be
 An update automatically removes exact Hive-owned plugin-covered copies. Preserve modified
 Skills and their resources; report their paths and remaining duplicate discovery.
 
-1. Run `hive project upgrade --target <project-root> --user-root <user-root> --scan --output json`.
+1. Run `hive project upgrade --target <project-root> --user-root <home> --scan --output json`.
 2. Report installed, base, local, and incoming digests plus every applicable change, including retired Hive Skill removal only when ownership is authenticated.
-3. For preview, run `hive project upgrade --target <project-root> --user-root <user-root> --dry-run --output json`.
+3. For preview, run `hive project upgrade --target <project-root> --user-root <home> --dry-run --output json`.
 4. Apply only after the user requests the update:
-   `hive project upgrade --target <project-root> --user-root <user-root> --apply --output json`.
+   `hive project upgrade --target <project-root> --user-root <home> --apply --output json`.
 5. Validate with
-   `hive project upgrade --target <project-root> --user-root <user-root> --validate --output json`.
+   `hive project upgrade --target <project-root> --user-root <home> --validate --output json`.
 6. If an interrupted activation leaves an upgrade journal requiring recovery, run
-   `hive project upgrade --target <project-root> --user-root <user-root> --recover --output json`.
+   `hive project upgrade --target <project-root> --user-root <home> --recover --output json`.
    Inspect whether recovery rolled back or completed forward. This is not an undo command for
    a successful upgrade. Stop on an unauthenticated base or unresolved ownership conflict.
 

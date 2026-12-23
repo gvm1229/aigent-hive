@@ -47,7 +47,7 @@ the banner or summary.
   what the user gets, how to use it (a complete invocation or copyable host request), and the
   choices, costs and limits that affect use. A feature name or a few examples are not enough.
 - For a set, enumerate EVERY shipped member with its public name, Korean name when available,
-  plain-language role and invocation. The nine gods require all nine, not selected examples.
+  plain-language role and invocation. The nine sub-functions require all nine, not selected examples.
   Distinguish a new entry to existing functions from a new underlying ability.
 - Inventory the release's complete user-visible delta before drafting. Reconcile every item with
   the final copy; keep material disabled/unavailable functions visible beside the relevant benefit.

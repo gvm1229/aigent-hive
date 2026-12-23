@@ -45,7 +45,10 @@ class LegacyBridgeTransportTests(unittest.TestCase):
     def test_a_different_caller_cannot_select_an_arbitrary_parent(self):
         result = run_fixed_script(self.script, {"operation":"inspect", "caller_pid":1})
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout), {"event":"closed", "reason":"parent-or-console-unavailable"})
+        # `hive_parent` (678ac5df) tells the caller whether the helper saw a Hive parent before
+        # it failed; PID 1 is no Hive parent (`windows.rs` reads only `hive_parent == true`).
+        self.assertEqual(json.loads(result.stdout),
+                         {"event":"closed", "reason":"parent-or-console-unavailable", "hive_parent":False})
 
     def test_embedded_registry_keeps_its_exact_digest_and_rejects_changed_bytes(self):
         prefix = self.script.split("\ntry {\n", 1)[0]

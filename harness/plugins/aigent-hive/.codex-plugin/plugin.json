@@ -1,6 +1,6 @@
 {
   "name": "aigent-hive",
-  "version": "0.16.1",
+  "version": "0.17.0",
   "description": "Install and maintain project-local Aigent Hive harnesses without provider API credentials.",
   "author": {
     "name": "Hojin (Tom) Jeong",
@@ -11,6 +11,41 @@
   "license": "Apache-2.0",
   "keywords": ["agent-harness", "codex", "knowledge", "skills"],
   "skills": "./skills/",
+  "hooks": {
+    "hooks": {
+      "SessionStart": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "hive project sync --hook codex --stdin-json",
+              "timeout": 60
+            }
+          ]
+        },
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "hive run auto-handoff hook --host codex --event SessionStart --stdin-json",
+              "timeout": 10
+            }
+          ]
+        }
+      ],
+      "Stop": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "hive run auto-handoff hook --host codex --event Stop --stdin-json",
+              "timeout": 10
+            }
+          ]
+        }
+      ]
+    }
+  },
   "interface": {
     "displayName": "Aigent Hive",
     "shortDescription": "Initialize and upgrade local agent harnesses.",

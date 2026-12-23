@@ -1,6 +1,6 @@
 //! Quiesce the exact owned controller before changing configuration reader formats.
 use super::{
-    error, load, lock, monitor_root_path, monitor_task_name, now, task_launcher, task_request,
+    error, load, lock, monitor_root_path, monitor_task_name, now, owned_launcher, task_request,
     upgrade, write, Configuration, CONFIG,
 };
 use crate::run::{AdapterError, PinnedTarget};
@@ -17,6 +17,84 @@ fn selection_id() -> Result<String, AdapterError> {
     let mut bytes = [0_u8; 16];
     getrandom::fill(&mut bytes).map_err(|_| error("cannot identify monitor selection"))?;
     Ok(sha256_digest(&bytes))
+}
+
+/// A monitor that another setup operation turned off for its own run (OV170-249).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Pause {
+    /// The configuration is the one that operation saved.
+    Held,
+    /// A refresh without an operation then moved that stopped configuration to its own version.
+    Moved,
+}
+
+/// How the last setup stop in `disable.json` stands against the saved configuration. `None`
+/// when no setup operation owns the stop: a stop the user asked for has no operation id.
+pub(super) fn setup_pause(root: &PinnedTarget) -> Result<Option<Pause>, AdapterError> {
+    let Some(stopped) = load::<Value>(root, JOURNAL)? else {
+        return Ok(None);
+    };
+    let Some(bytes) = root.read_optional(std::path::Path::new(CONFIG), 65536)? else {
+        return Ok(None);
+    };
+    pause_of(root, &stopped, &bytes)
+}
+
+fn pause_of(
+    root: &PinnedTarget,
+    stopped: &Value,
+    bytes: &[u8],
+) -> Result<Option<Pause>, AdapterError> {
+    if stopped["operation"] != "disable" || !stopped["operation_id"].is_string() {
+        return Ok(None);
+    }
+    let digest = sha256_digest(bytes);
+    let current: Configuration =
+        serde_json::from_slice(bytes).map_err(|_| error("invalid monitor configuration"))?;
+    if current.enabled {
+        return Ok(None);
+    }
+    if stopped["after_digest"] == digest.as_str() {
+        return Ok(Some(Pause::Held));
+    }
+    let Some(moved) = load::<Value>(root, upgrade::JOURNAL)? else {
+        return Ok(None);
+    };
+    let Ok(from) = serde_json::from_value::<Configuration>(moved["from"].clone()) else {
+        return Ok(None);
+    };
+    let to = serde_json::to_value(&current).map_err(|_| error("invalid monitor configuration"))?;
+    Ok((moved["setup_operation"].is_null()
+        && moved["to"] == to
+        && !from.enabled
+        && stopped["after_digest"] == sha256_digest(&super::serialize(&from)?))
+    .then_some(Pause::Moved))
+}
+
+/// Whether an unfinished setup turned a monitor off that it still has to bring back, so no
+/// other command may change the saved copy. A setup that only confirmed an already stopped
+/// monitor has nothing to bring back.
+pub(super) fn paused_by_setup(root: &PinnedTarget) -> Result<bool, AdapterError> {
+    let Some(stopped) = load::<Value>(root, JOURNAL)? else {
+        return Ok(false);
+    };
+    if stopped["before_digest"] == "absent" || stopped["before_digest"] == stopped["after_digest"] {
+        return Ok(false);
+    }
+    Ok(setup_pause(root)?.is_some())
+}
+
+/// Whether the last setup turned a wanted monitor off, tried to bring it back and could not.
+/// The setup records that outcome only for a monitor the user had on and still wants.
+pub(super) fn left_off_by_failed_setup(root: &PinnedTarget) -> Result<bool, AdapterError> {
+    let Some(stopped) = load::<Value>(root, JOURNAL)? else {
+        return Ok(false);
+    };
+    Ok(stopped["phase"] == "complete"
+        && stopped["restore"]["attempted"] == true
+        && stopped["restore"]["restored"] == false
+        && stopped["restore"]["operation_id"] == stopped["operation_id"]
+        && setup_pause(root)?.is_some())
 }
 
 /// Missing configuration is distinct from malformed or unverifiable configuration.
@@ -56,7 +134,10 @@ fn authenticated_config(root: &PinnedTarget) -> Result<Option<Configuration>, Ad
         .strip_prefix("usage monitor run --user-root \"")
         .and_then(|text| text.strip_suffix("\" --output json"))
         .ok_or_else(|| error("invalid saved monitor arguments"))?;
-    if config.launcher.is_some() && config.launcher != task_launcher(&config.executable, root_text)
+    if config
+        .launcher
+        .as_ref()
+        .is_some_and(|launcher| !owned_launcher(launcher, &config.executable, root_text))
     {
         return Err(error("saved monitor launcher is not a Hive action"));
     }
@@ -197,11 +278,15 @@ fn quiesce_inner(
         if !prior.is_some_and(|journal| {
             operation_id.is_some_and(|id| journal["operation_id"] == id)
                 && journal["before_digest"] == expected_digest.unwrap_or_default()
-                && journal["after_digest"] == digest
+                && (journal["after_digest"] == digest
+                    || before.as_deref().is_some_and(|bytes| {
+                        matches!(pause_of(root, &journal, bytes), Ok(Some(Pause::Moved)))
+                    }))
         }) {
             return Err(error("monitor choice changed since setup preview"));
         }
     }
+    let set_aside = super::activation::set_aside_unreadable(root);
     let candidate = if before.is_none()
         && expected_digest.is_none()
         && (operation_id.is_none() || review.is_some())
@@ -230,7 +315,8 @@ fn quiesce_inner(
             root_identity,
             _control: control,
             _controller: controller,
-            result: json!({"enabled":false,"configured":false,"controller_stopped":null,"changed_paths":[JOURNAL]}),
+            result: json!({"enabled":false,"configured":false,"controller_stopped":null,
+                "quarantined":set_aside,"changed_paths":[JOURNAL]}),
         });
     };
     // Persist the requested stop before touching the scheduler. A retry must never re-enable it.
@@ -264,7 +350,7 @@ fn quiesce_inner(
             _control: control,
             _controller: controller,
             result: json!({"enabled":false,"configured":true,"controller_stopped":true,
-                "incident_preserved":true,"changed_paths":[CONFIG,JOURNAL]}),
+                "incident_preserved":true,"quarantined":set_aside,"changed_paths":[CONFIG,JOURNAL]}),
         })
     })();
     if let Err(failure) = &result {

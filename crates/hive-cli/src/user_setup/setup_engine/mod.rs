@@ -25,6 +25,9 @@ pub(in crate::user_setup) use file_input::FileOptions;
 pub(in crate::user_setup) use file_input::{execute as execute_file, file_options};
 pub(in crate::user_setup) use project::execute_file as execute_project_file;
 pub(in crate::user_setup) use project::run as run_project;
+mod discord_channels;
+mod discord_decision_user;
+mod discord_decision_wait;
 mod host_scope;
 mod host_windows;
 pub(in crate::user_setup) use host_scope::validate as validate_update_hosts;
@@ -36,10 +39,14 @@ mod terminal;
 mod update;
 mod update_summary;
 mod worker;
-pub(super) use interactive::resume_pending_update;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(super) use interactive::update_with_terminal;
 pub(super) use interactive::{handles, run};
+#[cfg(test)]
+pub(in crate::user_setup) use project::migrated_saved_answers;
+#[cfg(test)]
+pub(in crate::user_setup) use update::accepts_handoff as accepts_completion_handoff;
+pub(in crate::user_setup) use update::first_run as first_run_update;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(in crate::user_setup) use update::legacy_noninteractive as update_without_terminal;
 pub(in crate::user_setup) use update::run as run_update_completion;
@@ -47,6 +54,11 @@ pub(in crate::user_setup) use worker::command_timeout;
 pub(in crate::user_setup) use worker::run as run_apply_worker;
 
 pub(super) const QUESTIONS: &str = include_str!("../../../../../harness/setup/questions.yml");
+
+/// A per-app question generated from a template that the current catalog still has.
+pub(in crate::user_setup) fn expanded_question(id: &str) -> bool {
+    host_windows::instance(id).is_some()
+}
 
 pub(super) fn catalog() -> Result<QuestionCatalog, SetupError> {
     let catalog: QuestionCatalog = serde_yaml::from_str(QUESTIONS)
@@ -71,7 +83,7 @@ pub(in crate::user_setup) fn default_answers(language: Option<InterfaceLanguage>
     };
     let mut answers = json!({"schema_version":2,"wiki":{"enabled":true,"language":wiki_language,"backend":"markdown"},
         "profile":{"contexts":["non-developer"]},"persona":{"id":"balanced"},"selected_hosts":["codex"],
-        "skills":{"mode":"all"},"update_check":{"enabled":false},"judge_invocation":"explicit","ai_coauthor":"forbid","usage_guard":guard,"preference_decisions":{}});
+        "skills":{"mode":"all"},"update_check":{"enabled":false},"judge_invocation":"explicit","ai_coauthor":"forbid","browser":{"target":"default-browser","reuse_active_tab":true},"design":{"bundle":"recommended"},"usage_guard":guard,"preference_decisions":{}});
     if let Some(language) = language {
         answers["interface_language"] = json!(language);
     }

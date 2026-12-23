@@ -1,11 +1,15 @@
 mod completion;
 mod direct_replacement;
+mod launcher;
 mod output;
 #[cfg(debug_assertions)]
 pub(crate) mod qualification;
 mod removal;
+mod rescue;
+pub(crate) use direct_replacement::defer_after_handoff as defer_replacement_cleanup;
 pub(crate) use direct_replacement::run_scope as run_replacement_scope;
 pub(crate) use direct_replacement::run_worker as run_replacement_cleanup;
+pub(crate) use direct_replacement::sweep_retired_at as sweep_retired_replacements;
 pub(crate) use removal::remove_owned_core;
 
 use crate::usage::{CommandRunner, SystemCommandRunner};
@@ -128,6 +132,11 @@ trait ProjectionRefresher {
     fn requires_host_selection(&self) -> bool {
         true
     }
+    /// OV170-103 A1: the newly installed program reads, repairs and refreshes the saved user
+    /// state itself, so this (older) program never reads it after the install either.
+    fn completes_in_new_program(&self) -> bool {
+        false
+    }
     fn summary(&self, language: Language, hosts: &[String]) -> (Language, Vec<String>) {
         (language, hosts.to_vec())
     }
@@ -177,6 +186,9 @@ impl LiveProjectionRefresher {
 impl ProjectionRefresher for LiveProjectionRefresher {
     fn requires_host_selection(&self) -> bool {
         false
+    }
+    fn completes_in_new_program(&self) -> bool {
+        true
     }
     fn summary(&self, language: Language, hosts: &[String]) -> (Language, Vec<String>) {
         self.report.borrow().as_ref().map_or_else(
@@ -380,38 +392,22 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
             )
         }
     };
+    // Upgrade contract U1: before the newest program is downloaded and handed off, local
+    // state never stops the update. A record that cannot be finished or read is reported and
+    // left for the program that runs after the handoff. scripts/check-update-first.py keeps
+    // this part of `run` on an allow-list.
     if arguments.handoff_executable.is_none() {
-        match resume_direct_replacement(&current_executable, &user_root, interactive) {
-            Ok(Some(result)) => return output::emit(json_output, &result),
-            Ok(None) => {}
-            Err(message) => return output::error(json_output, message),
-        }
+        resume_direct_replacement(&current_executable);
     }
-    // Finish an approved interrupted setup before registry lookup or another binary install.
-    // Software --confirm never supplies answers to the setup engine.
-    match crate::user_setup::resume_pending_update(
-        &user_root,
-        interactive,
-        !interactive && !arguments.confirm,
-    ) {
-        Ok(Some(result)) => {
-            return output::emit(json_output, &result);
-        }
-        Ok(None) => {}
-        Err(message) => {
-            return output::error(json_output, message);
-        }
-    }
+    // An interrupted setup is finished after the handoff: the newest program's update
+    // completion (`__complete-user-update`) routes Applying or RecoverableFailure progress to
+    // recovery and asks for missing input there (U1). Software --confirm never supplies
+    // answers to the setup engine.
     if !interactive && !arguments.confirm {
         return output::needs_input(json_output,
             "Software update approval is required. Run in a terminal or pass --confirm; no update was installed.");
     }
-    let language = match selected_language(&user_root) {
-        Ok(language) => language,
-        Err(message) => {
-            return output::error(json_output, message);
-        }
-    };
+    let language = selected_language(&user_root);
     let executable = arguments
         .handoff_executable
         .as_deref()
@@ -499,7 +495,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
         }
     }
     supply_resume(&mut result, &user_root, &core_update);
-    output::emit(json_output, &result)
+    output::emit(json_output, result)
 }
 
 fn supply_resume(
@@ -514,37 +510,36 @@ fn supply_resume(
     }
 }
 
-fn resume_direct_replacement(
-    executable: &Path,
-    user_root: &Path,
-    interactive: bool,
-) -> Result<Option<crate::ActionResult>, String> {
-    let Some(view) = direct_replacement::finish(executable, None, false)? else {
-        return Ok(None);
-    };
-    let language = selected_language(user_root)?;
-    if view["state"] != "complete" {
-        return Ok(Some(output::cleanup_pending(
-            language,
-            &view,
-            crate::update_bridge::resume_command(user_root),
-        )));
+/// One line on stderr for state that the pre-handoff stage skipped (U1). JSON output on
+/// stdout is unchanged.
+fn pre_handoff_notice(what: &str, detail: &str) {
+    eprintln!("hive update: {what}; the update continues: {detail}");
+}
+
+/// Finish an earlier Windows direct replacement: remove the retired image and its record. A
+/// replacement that is still pending (the retired image is locked) or a record that cannot be
+/// read never blocks the update (U1, OV170-085 B6): it is retried after this update. Nothing
+/// else happens here (#407 defect 17): the approval gate and the registry check that follow
+/// still decide whether anything changes, and a finished replacement continues as an ordinary
+/// update (an unchanged program reconciles the user level there).
+fn resume_direct_replacement(executable: &Path) {
+    match direct_replacement::finish(executable, None, false) {
+        Ok(Some(view)) if view["state"] != "complete" => pre_handoff_notice(
+            "an earlier direct replacement is still pending",
+            view["state"].as_str().unwrap_or("pending"),
+        ),
+        Ok(_) => {}
+        Err(error) => pre_handoff_notice(
+            "an earlier direct replacement could not be finished",
+            &error,
+        ),
     }
-    let core = output::CoreUpdate {
-        status: "verified",
-        from_version: view["from_version"].as_str().map(str::to_owned),
-        to_version: view["to_version"].as_str().map(str::to_owned),
-        requested_version: view["to_version"].as_str().map(str::to_owned),
-    };
-    let refresher = LiveProjectionRefresher::new(interactive);
-    let outcome = refresher
-        .complete(executable, user_root)
-        .map(|()| FlowOutcome::Reconciled);
-    let mut result = output::finished(outcome, refresher.report.borrow().as_ref(), language, &core);
-    output::cleanup(&mut result, language, view, None);
-    result.data.as_mut().expect("completion data")["recovered"] = serde_json::json!(true);
-    supply_resume(&mut result, user_root, &core);
-    Ok(Some(result))
+}
+
+/// U7 contract check for the handoff result table (OV170-103).
+#[cfg(test)]
+pub(crate) fn accepted_by_older_parent(result: &crate::ActionResult) -> Result<(), String> {
+    completion::accepted_by_older_parent(result)
 }
 
 pub(crate) fn result_guidance(result: &crate::ActionResult) -> Vec<String> {
@@ -671,6 +666,17 @@ fn direct_replacement_required(
     let expected: SemVersion = env!("CARGO_PKG_VERSION")
         .parse()
         .map_err(|_| "invalid compiled version")?;
+    // #407 defect 13: an `npx` rescue replaces the global install, not the cache program it
+    // runs from, so the decision follows the rescue owner.
+    if rescue::in_npx_cache(executable) {
+        let target = target_package(&registry.fetch()?, channel)?;
+        let owner = rescue::global_owner(executable, &target);
+        return Ok(rescue_defers_loaded_image(
+            owner.as_ref(),
+            &target,
+            &expected,
+        ));
+    }
     let Ok(owner @ InstallOwner::Direct { .. }) = discover_owner(executable, expected) else {
         return Ok(false);
     };
@@ -678,6 +684,19 @@ fn direct_replacement_required(
     // Only an actual compatible replacement needs the installer's locked-image protocol.
     // The same cached metadata is used by the normal flow after this decision.
     Ok(target.product.major == expected.major && target > *owner.package_version())
+}
+
+/// The locked-image decision for an `npx` rescue (#407 defect 13). Only a direct install
+/// owner runs the Windows installer whose image another Hive process may hold; npm and an
+/// owner that could not be determined do not. The rescue always installs (the flow skips the
+/// "unchanged" check for it), so a compatible target is enough; another major is refused by
+/// the flow before any install.
+fn rescue_defers_loaded_image(
+    owner: Option<&InstallOwner>,
+    target: &PackageVersion,
+    expected: &SemVersion,
+) -> bool {
+    matches!(owner, Some(InstallOwner::Direct { .. })) && target.product.major == expected.major
 }
 
 pub(crate) fn wait_for_windows_direct_unlock(executable: &Path) -> Result<(), String> {
@@ -701,18 +720,33 @@ pub(crate) fn wait_for_windows_direct_unlock(executable: &Path) -> Result<(), St
     }
 }
 
-fn selected_language(user_root: &Path) -> Result<Language, String> {
-    let root = crate::user_install::open_user_root_for_setup(user_root)?;
-    let config = crate::user_setup::load_operational_config(&root)
-        .map_err(|error| error.message().to_owned())?;
-    Ok(
-        match config.map_or(crate::user_setup::InterfaceLanguage::En, |value| {
-            value.interface_language
-        }) {
-            crate::user_setup::InterfaceLanguage::En => Language::En,
-            crate::user_setup::InterfaceLanguage::Ko => Language::Ko,
-        },
-    )
+/// Display language only (U1 allows it). Settings are not validated here: any read or parse
+/// failure, or an unknown value, falls back to English, so broken settings never stop the
+/// update before the handoff.
+fn selected_language(user_root: &Path) -> Language {
+    let bytes = crate::user_install::open_user_root_for_setup(user_root)
+        .and_then(|root| {
+            crate::user_install::read_user_setup_file(
+                &root,
+                Path::new(".hive/config/user-setup.yml"),
+                crate::user_setup::MAX_USER_SETUP_BYTES,
+            )
+        })
+        .ok()
+        .flatten();
+    let language = bytes
+        .and_then(|bytes| serde_yaml::from_slice::<serde_yaml::Value>(&bytes).ok())
+        .and_then(|value| {
+            value
+                .get("interface_language")
+                .and_then(serde_yaml::Value::as_str)
+                .map(str::to_owned)
+        });
+    if language.as_deref() == Some("ko") {
+        Language::Ko
+    } else {
+        Language::En
+    }
 }
 
 #[cfg(test)]
@@ -788,10 +822,12 @@ fn update_flow_with_projection_channel(
             target.product
         ));
     }
-    let mut hosts = refresher.authenticated_hosts(context.user_root)?;
-    let bootstrap = hosts.is_empty();
-    if target <= *owner.package_version() {
+    // OV170-089 3.4: from an `npx` cache, the global install is the one to replace.
+    let rescue = rescue::global_owner(context.executable, &target);
+    if target <= *owner.package_version() && rescue.is_none() {
         core_update.status = "unchanged";
+        let mut hosts = refresher.authenticated_hosts(context.user_root)?;
+        let bootstrap = hosts.is_empty();
         if !bootstrap {
             refresher
                 .refresh_and_validate(context.executable, context.user_root, &hosts)
@@ -812,7 +848,9 @@ fn update_flow_with_projection_channel(
         write_bootstrapped(output, language, &hosts)?;
         return Ok(FlowOutcome::Reconciled);
     }
-    write_prompt(output, context.language, &owner, &target, &hosts)?;
+    // OV170-103 A1 (U1): no saved state is read before the install. A broken record never
+    // stops the new program from being installed; the saved hosts are read after it.
+    write_prompt(output, context.language, &owner, &target)?;
     if !selection.confirmed {
         let mut answer = String::new();
         let read = input
@@ -823,21 +861,37 @@ fn update_flow_with_projection_channel(
             return Ok(FlowOutcome::Declined);
         }
     }
-    if bootstrap && refresher.requires_host_selection() {
-        hosts = select_bootstrap_hosts(context.language, input, output)?;
-    }
     core_update.status = "unverified";
     core_update.to_version = None;
-    installer.install(&owner, &target)?;
-    let activated_owner = discover_owner(context.executable, target.product)?;
-    if activated_owner.label() != owner.label() || activated_owner.package_version() != &target {
+    // OV170-204: where the running program sat before the install. On Windows npm moves the
+    // locked old program aside, so its own path can lead to the old package afterwards.
+    let installed_from = context.executable.canonicalize().ok();
+    let installed_owner = rescue.as_ref().unwrap_or(&owner);
+    installer.install(installed_owner, &target)?;
+    let program = installed_program(context, installed_from.as_deref(), &owner, rescue.as_ref())?;
+    let activated_owner = discover_owner(&program, target.product)?;
+    if activated_owner.label() != installed_owner.label()
+        || activated_owner.package_version() != &target
+    {
         return Err("the install owner did not activate the exact requested package".to_owned());
     }
     core_update.status = "verified";
     core_update.to_version = Some(target.exact.clone());
+    if refresher.completes_in_new_program() {
+        return finish_in_new_program(context, &program, refresher, &target, output);
+    }
+    let mut hosts = refresher.authenticated_hosts(context.user_root).map_err(|error| {
+        format!(
+            "Aigent Hive binary update completed, but the saved user projection hosts could not be read: {error}"
+        )
+    })?;
+    let bootstrap = hosts.is_empty();
+    if bootstrap && refresher.requires_host_selection() {
+        hosts = select_bootstrap_hosts(context.language, input, output)?;
+    }
     if bootstrap {
         refresher
-            .bootstrap_and_validate(context.executable, context.user_root, &hosts)
+            .bootstrap_and_validate(&program, context.user_root, &hosts)
             .map_err(|error| {
                 format!(
                     "Aigent Hive binary update completed, but initial user projection bootstrap failed: {error}"
@@ -845,7 +899,7 @@ fn update_flow_with_projection_channel(
             })?;
     } else {
         refresher
-            .refresh_and_validate(context.executable, context.user_root, &hosts)
+            .refresh_and_validate(&program, context.user_root, &hosts)
             .map_err(|error| {
                 format!(
                     "Aigent Hive binary update completed, but the authenticated user projection refresh failed: {error}"
@@ -854,6 +908,51 @@ fn update_flow_with_projection_channel(
     }
     let (language, hosts) = refresher.summary(context.language, &hosts);
     write_installed(output, language, &target, &hosts)?;
+    Ok(FlowOutcome::Installed)
+}
+
+/// The program to check and hand off to after the install. The `npx` rescue uses the global
+/// install it replaced, never the cache program it runs from (#407 defect 13).
+fn installed_program(
+    context: &UpdateFlowContext<'_>,
+    installed_from: Option<&Path>,
+    owner: &InstallOwner,
+    rescue: Option<&InstallOwner>,
+) -> Result<PathBuf, String> {
+    match rescue {
+        Some(rescue_owner) => rescue::installed_program(rescue_owner).ok_or_else(|| {
+            format!(
+                "the {} install was updated from the npx cache, but its program was not found; open a new terminal and run `hive update`",
+                rescue_owner.label()
+            )
+        }),
+        None => Ok(launcher::activated_program(
+            context.executable,
+            installed_from,
+            owner,
+            false,
+        )),
+    }
+}
+
+/// OV170-103 A1: the newly installed program reads, repairs and refreshes the saved user state.
+/// `program` is the program the install activated, not the running one (OV170-204).
+fn finish_in_new_program(
+    context: &UpdateFlowContext<'_>,
+    program: &Path,
+    refresher: &impl ProjectionRefresher,
+    target: &PackageVersion,
+    output: &mut impl Write,
+) -> Result<FlowOutcome, String> {
+    refresher
+        .refresh_and_validate(program, context.user_root, &[])
+        .map_err(|error| {
+            format!(
+                "Aigent Hive binary update completed, but the new version could not finish the user settings update: {error}"
+            )
+        })?;
+    let (language, hosts) = refresher.summary(context.language, &[]);
+    write_installed(output, language, target, &hosts)?;
     Ok(FlowOutcome::Installed)
 }
 
@@ -879,6 +978,70 @@ fn target_package(bytes: &[u8], channel: UpdateChannel) -> Result<PackageVersion
         return Err("registry package version and embedded product version disagree".to_owned());
     }
     Ok(target)
+}
+
+/// What `hive update --check` compares the installed package with (OV170-202).
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) struct CheckTarget {
+    /// The exact npm package version, such as `0.17.0-test.22`.
+    pub(crate) exact: String,
+    /// The target is a numbered test release, installed with `hive update --channel test`.
+    pub(crate) test_channel: bool,
+    /// The target is newer than the installed package.
+    pub(crate) newer: bool,
+}
+
+/// A test install compares with the npm `test` dist-tag (or a newer stable `latest`); any other
+/// install compares with `latest`. These are the tags `hive update` itself installs.
+pub(crate) fn check_target(metadata: &[u8], installed: &str) -> Result<CheckTarget, String> {
+    #[derive(Deserialize)]
+    struct Tags {
+        #[serde(rename = "dist-tags")]
+        dist_tags: DistTags,
+    }
+    let tags: Tags = serde_json::from_slice(metadata)
+        .map_err(|error| format!("registry response has no readable dist-tags: {error}"))?;
+    let installed = installed_package_version(installed)?;
+    let latest = parse_package_version(&tags.dist_tags.latest)?;
+    let target = match (&installed.channel, tags.dist_tags.test.as_deref()) {
+        (PackageChannel::Test(_), Some(test)) => parse_package_version(test)?.max(latest),
+        _ => latest,
+    };
+    Ok(compare_check_target(target, &installed))
+}
+
+/// A target recorded by an earlier check, compared again without the network.
+pub(crate) fn recorded_check_target(
+    recorded: &str,
+    installed: &str,
+) -> Result<CheckTarget, String> {
+    let installed = installed_package_version(installed)?;
+    Ok(compare_check_target(
+        parse_package_version(recorded)?,
+        &installed,
+    ))
+}
+
+fn compare_check_target(target: PackageVersion, installed: &PackageVersion) -> CheckTarget {
+    CheckTarget {
+        newer: target > *installed,
+        test_channel: matches!(target.channel, PackageChannel::Test(_)),
+        exact: target.exact,
+    }
+}
+
+fn installed_package_version(installed: &str) -> Result<PackageVersion, String> {
+    match installed.strip_suffix("-dev") {
+        // A local developer build compares by its product version only.
+        Some(product) => Ok(PackageVersion {
+            product: product
+                .parse()
+                .map_err(|error| format!("installed product version is invalid: {error}"))?,
+            channel: PackageChannel::Stable,
+            exact: installed.to_owned(),
+        }),
+        None => parse_package_version(installed),
+    }
 }
 
 fn parse_package_version(value: &str) -> Result<PackageVersion, String> {
@@ -1155,7 +1318,7 @@ fn install_direct(
 fn validate_direct_installer(bytes: &[u8], target: &PackageVersion) -> Result<(), String> {
     let text =
         std::str::from_utf8(bytes).map_err(|_| "direct installer is not valid UTF-8".to_owned())?;
-    if text.lines().any(|line| line.contains("= \"__AIGENT_HIVE_")) {
+    if unresolved_release_marker(text) {
         return Err("direct installer contains unresolved release markers".to_owned());
     }
     let expected_product = if cfg!(windows) {
@@ -1172,6 +1335,30 @@ fn validate_direct_installer(bytes: &[u8], target: &PackageVersion) -> Result<()
         return Err("direct installer does not bind the exact requested release".to_owned());
     }
     Ok(())
+}
+
+/// A release marker `__AIGENT_HIVE_<NAME>__` the release renderer left in place, in any quoting
+/// (`'…'` in `install.sh`, `"…"` in `install.ps1`, bare in `install.cmd`). Only the optional
+/// signer identities may stay unset; the installers check those themselves (#407 defect 23).
+fn unresolved_release_marker(text: &str) -> bool {
+    const OPTIONAL: [&str; 2] = ["APPLE_TEAM_ID", "WINDOWS_CERTIFICATE_THUMBPRINT"];
+    const PREFIX: &str = "__AIGENT_HIVE_";
+    let mut rest = text;
+    while let Some(start) = rest.find(PREFIX) {
+        let after = &rest[start + PREFIX.len()..];
+        let name_len = after
+            .bytes()
+            .take_while(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || *byte == b'_')
+            .count();
+        let candidate = &after[..name_len];
+        if let Some(name) = candidate.strip_suffix("__") {
+            if !name.is_empty() && !OPTIONAL.contains(&name) {
+                return true;
+            }
+        }
+        rest = after;
+    }
+    false
 }
 
 fn accepted(language: Language, answer: &str) -> bool {
@@ -1191,7 +1378,6 @@ fn write_prompt(
     language: Language,
     owner: &InstallOwner,
     target: &PackageVersion,
-    hosts: &[String],
 ) -> Result<(), String> {
     let command = match owner {
         InstallOwner::Npm { .. } => format!("npm install -g aigent-hive@{}", target.exact),
@@ -1212,7 +1398,7 @@ fn write_prompt(
             target.exact,
             owner.label(),
             command,
-            projection_scope_message(Language::En, hosts),
+            projection_scope_message(Language::En),
         ),
         Language::Ko => write!(
             output,
@@ -1221,7 +1407,7 @@ fn write_prompt(
             target.exact,
             owner.label(),
             command,
-            projection_scope_message(Language::Ko, hosts),
+            projection_scope_message(Language::Ko),
         ),
     }
     .and_then(|()| output.flush())
@@ -1342,14 +1528,11 @@ fn write_installed(
         .map_err(|error| format!("cannot display update status: {error}"))
 }
 
-fn projection_scope_message(language: Language, hosts: &[String]) -> String {
-    if hosts.is_empty() {
-        return match language {
-            Language::En => "initial setup after update".to_owned(),
-            Language::Ko => "갱신 후 초기 설정".to_owned(),
-        };
+fn projection_scope_message(language: Language) -> &'static str {
+    match language {
+        Language::En => "the new version checks the saved settings after the install",
+        Language::Ko => "설치 뒤 새 버전이 저장된 설정 확인",
     }
-    hosts.join(", ")
 }
 
 #[cfg(test)]
@@ -1358,6 +1541,26 @@ mod tests {
     use std::cell::RefCell;
     use std::io::Cursor;
     use tempfile::tempdir;
+
+    /// Upgrade contract U1: the display language is read without validating settings, so
+    /// broken or newer settings never stop the update before the handoff.
+    #[test]
+    fn language_falls_back_without_validating_settings() {
+        let root = tempdir().unwrap();
+        assert!(matches!(selected_language(root.path()), Language::En));
+        let config = root.path().join(".hive/config/user-setup.yml");
+        fs::create_dir_all(config.parent().unwrap()).unwrap();
+        fs::write(
+            &config,
+            "interface_language: ko
+unknown_future_field: 1
+",
+        )
+        .unwrap();
+        assert!(matches!(selected_language(root.path()), Language::Ko));
+        fs::write(&config, "{{{ not yaml").unwrap();
+        assert!(matches!(selected_language(root.path()), Language::En));
+    }
 
     #[test]
     fn relative_user_root_is_resolved_from_current_directory() {
@@ -1870,7 +2073,9 @@ mod tests {
             )]
         );
         let text = String::from_utf8(output).expect("output");
-        assert!(text.contains("User projection refresh: claude, codex"));
+        assert!(text.contains(
+            "User projection refresh: the new version checks the saved settings after the install"
+        ));
         assert!(text.contains("User guidance updated and verified for: claude, codex"));
     }
 
@@ -1916,11 +2121,14 @@ mod tests {
     }
 
     #[test]
-    fn invalid_saved_projection_scope_blocks_the_binary_update_before_confirmation() {
+    fn invalid_saved_projection_scope_never_blocks_the_binary_install() {
         let current = package(1);
         let target = stable_package();
-        let (_root, binary) = fake_npm_install(&current);
-        let installer = FakeInstaller::default();
+        let (root, binary) = fake_npm_install(&current);
+        let installer = FakeInstaller {
+            calls: RefCell::new(Vec::new()),
+            manifest: Some(root.path().join("package.json")),
+        };
         let user_root = tempdir().expect("user root");
         let refresher = FakeProjectionRefresher {
             hosts: Err(
@@ -1944,11 +2152,80 @@ mod tests {
             &mut input,
             &mut output,
         )
-        .expect_err("invalid scope blocks update");
+        .expect_err("invalid scope is reported after the install");
 
+        assert!(error.contains("binary update completed"));
         assert!(error.contains("ownership manifest is malformed"));
-        assert_eq!(installer.calls.borrow().len(), 0);
+        assert_eq!(installer.calls.borrow().as_slice(), [target]);
         assert_eq!(refresher.calls.borrow().len(), 0);
+        assert!(String::from_utf8(output)
+            .expect("prompt output")
+            .contains("checks the saved settings after the install"));
+    }
+
+    /// OV170-103 A1: the live handoff never reads saved state in this (older) program, before
+    /// or after the install. The new program gets the whole user update.
+    struct NewProgramRefresher {
+        reads: RefCell<usize>,
+        completions: RefCell<usize>,
+    }
+
+    impl ProjectionRefresher for NewProgramRefresher {
+        fn requires_host_selection(&self) -> bool {
+            false
+        }
+        fn completes_in_new_program(&self) -> bool {
+            true
+        }
+        fn authenticated_hosts(&self, _user_root: &Path) -> Result<Vec<String>, String> {
+            *self.reads.borrow_mut() += 1;
+            Err("installed ownership manifest is malformed".to_owned())
+        }
+        fn refresh_and_validate(&self, _: &Path, _: &Path, hosts: &[String]) -> Result<(), String> {
+            assert_eq!(hosts.len(), 0);
+            *self.completions.borrow_mut() += 1;
+            Ok(())
+        }
+        fn bootstrap_and_validate(&self, _: &Path, _: &Path, _: &[String]) -> Result<(), String> {
+            unreachable!("the new program decides about the initial setup")
+        }
+    }
+
+    #[test]
+    fn broken_saved_state_is_left_to_the_new_program() {
+        let current = package(1);
+        let target = stable_package();
+        let (root, binary) = fake_npm_install(&current);
+        let installer = FakeInstaller {
+            calls: RefCell::new(Vec::new()),
+            manifest: Some(root.path().join("package.json")),
+        };
+        let user_root = tempdir().expect("user root");
+        let refresher = NewProgramRefresher {
+            reads: RefCell::new(0),
+            completions: RefCell::new(0),
+        };
+        let mut input = Cursor::new(b"y\n");
+        let mut output = Vec::new();
+
+        let outcome = update_flow_with_projection(
+            &UpdateFlowContext {
+                executable: &binary,
+                user_root: user_root.path(),
+                language: Language::En,
+            },
+            &metadata(&target),
+            &installer,
+            &refresher,
+            &mut input,
+            &mut output,
+        )
+        .expect("the new program finishes");
+
+        assert_eq!(outcome, FlowOutcome::Installed);
+        assert_eq!(installer.calls.borrow().as_slice(), [target]);
+        assert_eq!(*refresher.reads.borrow(), 0);
+        assert_eq!(*refresher.completions.borrow(), 1);
     }
 
     #[test]
@@ -2060,5 +2337,316 @@ mod tests {
             &FakeRegistry(b"invalid".to_vec())
         )
         .is_err());
+    }
+
+    /// OV170-204: npm on Windows cannot overwrite the running `hive.exe`. This fake first does
+    /// what Windows npm did to the old package (`retire`), then writes the new package where
+    /// the launcher (`aigent-hive/bin/hive.cjs`) looks.
+    struct LockedImageNpmInstaller<F: Fn()> {
+        live: PathBuf,
+        retire: F,
+    }
+
+    impl<F: Fn()> Installer for LockedImageNpmInstaller<F> {
+        fn install(&self, _owner: &InstallOwner, target: &PackageVersion) -> Result<(), String> {
+            (self.retire)();
+            write_npm_platform_package(&self.live, &target.exact);
+            Ok(())
+        }
+    }
+
+    fn npm_platform_folder(modules: &Path) -> PathBuf {
+        let (scope, platform) = platform_package_name()
+            .expect("supported test platform")
+            .split_once('/')
+            .expect("scoped platform package");
+        modules.join(scope).join(platform)
+    }
+
+    fn write_npm_platform_package(folder: &Path, package_version: &str) -> PathBuf {
+        let binary = folder
+            .join("bin")
+            .join(if cfg!(windows) { "hive.exe" } else { "hive" });
+        fs::create_dir_all(binary.parent().expect("bin parent")).expect("bin");
+        fs::write(&binary, package_version).expect("binary");
+        fs::write(
+            folder.join("package.json"),
+            format!(
+                r#"{{"name":"{}","version":"{}","aigentHive":{{"productVersion":"{}"}}}}"#,
+                platform_package_name().expect("supported test platform"),
+                package_version,
+                env!("CARGO_PKG_VERSION")
+            ),
+        )
+        .expect("manifest");
+        binary
+    }
+
+    fn locked_image_update(
+        running: &Path,
+        installer: &impl Installer,
+        refresher: &FakeProjectionRefresher,
+    ) -> Result<FlowOutcome, String> {
+        let user_root = tempdir().expect("user root");
+        update_flow_with_projection(
+            &UpdateFlowContext {
+                executable: running,
+                user_root: user_root.path(),
+                language: Language::En,
+            },
+            &metadata(&stable_package()),
+            installer,
+            refresher,
+            &mut Cursor::new(b"y\n"),
+            &mut Vec::new(),
+        )
+    }
+
+    fn assert_new_program_finished(refresher: &FakeProjectionRefresher, live: &Path) {
+        let calls = refresher.calls.borrow();
+        assert_eq!(
+            calls.len(),
+            1,
+            "the new program finishes the user level once"
+        );
+        assert_eq!(
+            calls[0].0.canonicalize().expect("handed-off program"),
+            live.join("bin")
+                .join(if cfg!(windows) { "hive.exe" } else { "hive" })
+                .canonicalize()
+                .expect("live program"),
+        );
+    }
+
+    /// The 0.17.0-test.18 → test.23 Windows report: npm installed the exact package and a new
+    /// `hive` ran it, but the old program checked the copy it was running from and stopped with
+    /// "the install owner did not activate the exact requested package".
+    #[test]
+    fn npm_update_checks_the_package_the_launcher_starts_not_the_locked_old_copy() {
+        let root = tempdir().expect("npm global root");
+        let modules = root.path().join("node_modules");
+        let running = write_npm_platform_package(&npm_platform_folder(&modules), &package(1));
+        let live = npm_platform_folder(&modules.join("aigent-hive/node_modules"));
+        let installer = LockedImageNpmInstaller {
+            live: live.clone(),
+            retire: || {},
+        };
+        let refresher = FakeProjectionRefresher::ready(&["codex"]);
+
+        let outcome = locked_image_update(&running, &installer, &refresher)
+            .expect("the launcher's package is the exact target");
+
+        assert_eq!(outcome, FlowOutcome::Installed);
+        let product: SemVersion = env!("CARGO_PKG_VERSION").parse().expect("product");
+        assert_eq!(
+            discover_owner(&running, product)
+                .expect("old copy")
+                .package_version()
+                .exact,
+            package(1),
+            "the running program's own package keeps the old version"
+        );
+        assert_new_program_finished(&refresher, &live);
+    }
+
+    /// The running program's path follows the package npm moved aside, as `/proc/self/exe`
+    /// does on Linux and a moved Windows image can. The install location is the path taken
+    /// before the install.
+    #[cfg(unix)]
+    #[test]
+    fn npm_update_checks_the_install_location_after_the_running_program_moved() {
+        let root = tempdir().expect("npm global root");
+        let modules = root.path().join("lib/node_modules");
+        let live = npm_platform_folder(&modules.join("aigent-hive/node_modules"));
+        let old_program = write_npm_platform_package(&live, &package(1));
+        let running = root.path().join("image/hive");
+        fs::create_dir_all(running.parent().expect("image folder")).expect("image folder");
+        std::os::unix::fs::symlink(&old_program, &running).expect("running image");
+        let retired = modules.join(".aigent-hive-retired");
+        let moved = npm_platform_folder(&retired.join("node_modules")).join("bin/hive");
+        let installer = LockedImageNpmInstaller {
+            live: live.clone(),
+            retire: || {
+                fs::rename(modules.join("aigent-hive"), &retired).expect("retire old package");
+                fs::remove_file(&running).expect("old image link");
+                std::os::unix::fs::symlink(&moved, &running).expect("moved image");
+            },
+        };
+        let refresher = FakeProjectionRefresher::ready(&["codex"]);
+
+        let outcome = locked_image_update(&running, &installer, &refresher)
+            .expect("the install location holds the exact target");
+
+        assert_eq!(outcome, FlowOutcome::Installed);
+        let product: SemVersion = env!("CARGO_PKG_VERSION").parse().expect("product");
+        assert_eq!(
+            discover_owner(&running, product)
+                .expect("moved old program")
+                .package_version()
+                .exact,
+            package(1),
+            "the running program's own path now leads to the retired package"
+        );
+        assert_new_program_finished(&refresher, &live);
+    }
+
+    // #407 결함 13 재현
+    /// The `npx` rescue installs into the global owner but then verifies the `_npx` cache
+    /// program it is running, so an install that never touched the global program still
+    /// reports `verified`.
+    #[test]
+    fn issue_407_defect_13_npx_rescue_verifies_the_global_install_not_the_cache() {
+        struct UntouchedGlobalInstaller(RefCell<Vec<&'static str>>);
+        impl Installer for UntouchedGlobalInstaller {
+            fn install(
+                &self,
+                owner: &InstallOwner,
+                _target: &PackageVersion,
+            ) -> Result<(), String> {
+                // The global install is left at its old version (or lands elsewhere).
+                self.0.borrow_mut().push(owner.label());
+                Ok(())
+            }
+        }
+        let target = stable_package();
+        let root = tempdir().expect("npx cache root");
+        let (scope, platform) = platform_package_name()
+            .expect("supported test platform")
+            .split_once('/')
+            .expect("scoped platform package");
+        let package_root = root
+            .path()
+            .join("_npx/1a2b/node_modules")
+            .join(scope)
+            .join(platform);
+        let binary = package_root
+            .join("bin")
+            .join(if cfg!(windows) { "hive.exe" } else { "hive" });
+        fs::create_dir_all(binary.parent().expect("bin")).expect("bin");
+        fs::write(&binary, b"npx cache hive").expect("binary");
+        fs::write(
+            package_root.join("package.json"),
+            format!(
+                r#"{{"name":"{}","version":"{target}","aigentHive":{{"productVersion":"{}"}}}}"#,
+                platform_package_name().expect("supported test platform"),
+                env!("CARGO_PKG_VERSION")
+            ),
+        )
+        .expect("manifest");
+        assert!(rescue::in_npx_cache(&binary));
+        let installer = UntouchedGlobalInstaller(RefCell::new(Vec::new()));
+        let refresher = FakeProjectionRefresher::ready(&["codex"]);
+        let user_root = tempdir().expect("user root");
+        let mut core = output::CoreUpdate::default();
+        let outcome = update_flow_with_projection_channel(
+            &UpdateFlowContext {
+                executable: &binary,
+                user_root: user_root.path(),
+                language: Language::En,
+            },
+            &metadata(&target),
+            &installer,
+            &refresher,
+            UpdateSelection {
+                channel: UpdateChannel::Stable,
+                confirmed: true,
+            },
+            &mut Cursor::new(Vec::new()),
+            &mut Vec::new(),
+            &mut core,
+        );
+        assert_eq!(
+            installer.0.borrow().len(),
+            1,
+            "the rescue owner was installed"
+        );
+        assert!(
+            outcome.is_err() && core.status != "verified",
+            "the untouched global install must not be reported as verified: {outcome:?}, status {}",
+            core.status
+        );
+    }
+
+    // #407 결함 13 재현
+    /// The Windows locked-image decision of an `npx` rescue follows the rescue owner, not the
+    /// cache program it runs from: a direct install defers a locked image, npm and an owner
+    /// that could not be determined do not, and a program outside the cache keeps its own
+    /// decision.
+    #[test]
+    fn issue_407_defect_13_npx_rescue_defers_the_locked_image_by_the_rescue_owner() {
+        let expected: SemVersion = env!("CARGO_PKG_VERSION").parse().expect("product");
+        let target = parse_package_version(&stable_package()).expect("target");
+        let direct = InstallOwner::Direct {
+            package_version: target.clone(),
+            prefix: PathBuf::from("direct"),
+        };
+        let npm = InstallOwner::Npm {
+            package_version: target.clone(),
+        };
+        assert!(rescue_defers_loaded_image(
+            Some(&direct),
+            &target,
+            &expected
+        ));
+        assert!(!rescue_defers_loaded_image(Some(&npm), &target, &expected));
+        assert!(!rescue_defers_loaded_image(None, &target, &expected));
+        let other_major =
+            parse_package_version(&format!("{}.0.0", expected.major + 1)).expect("other major");
+        assert!(!rescue_defers_loaded_image(
+            Some(&direct),
+            &other_major,
+            &expected
+        ));
+        // Not a rescue: the running program's own install decides, as before. A program
+        // outside any supported layout is not a direct install.
+        let root = tempdir().expect("not a rescue");
+        let binary = root.path().join("hive");
+        fs::write(&binary, b"loose hive").expect("binary");
+        assert!(!rescue::in_npx_cache(&binary));
+        assert!(!direct_replacement_required(
+            &binary,
+            UpdateChannel::Stable,
+            &metadata(&stable_package())
+        )
+        .unwrap());
+    }
+
+    #[test]
+    fn release_markers_are_found_in_any_quoting_but_optional_signers_may_stay() {
+        assert!(unresolved_release_marker("sha='__AIGENT_HIVE_SHA256_X__'"));
+        assert!(unresolved_release_marker(
+            "$Version = \"__AIGENT_HIVE_PRODUCT_VERSION__\""
+        ));
+        assert!(unresolved_release_marker(
+            "set \"V=__AIGENT_HIVE_PACKAGE_VERSION__\""
+        ));
+        assert!(!unresolved_release_marker(
+            "team='__AIGENT_HIVE_APPLE_TEAM_ID__'"
+        ));
+        assert!(!unresolved_release_marker(
+            "$T = \"__AIGENT_HIVE_WINDOWS_CERTIFICATE_THUMBPRINT__\""
+        ));
+        assert!(!unresolved_release_marker(
+            "  __AIGENT_HIVE_*) authorized_team_id= ;;"
+        ));
+        assert!(!unresolved_release_marker(
+            "if ($T -like \"__AIGENT_HIVE_*\") {"
+        ));
+        assert!(!unresolved_release_marker("sha='0123abcd'"));
+    }
+
+    // #407 결함 23
+    #[cfg(not(windows))]
+    #[test]
+    fn issue_407_defect_23_unresolved_shell_sha_placeholder_is_rejected() {
+        let product = env!("CARGO_PKG_VERSION");
+        let target = parse_package_version(product).expect("test package");
+        let installer = format!(
+            "#!/bin/sh\nembedded_product_version='{product}'\nembedded_package_version='{product}'\nsha_x86_64_linux_musl='__AIGENT_HIVE_SHA256_X86_64_UNKNOWN_LINUX_MUSL__'\n"
+        );
+        assert!(
+            validate_direct_installer(installer.as_bytes(), &target).is_err(),
+            "an unresolved shell SHA-256 marker must fail before `sh` runs the installer"
+        );
     }
 }

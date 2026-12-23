@@ -20,31 +20,78 @@ pub(in crate::user_setup) fn run(arguments: &[String]) -> ExitCode {
         writer: io::stderr().lock(),
         language: super::messages::language(arguments),
     };
-    let mut result = parse(arguments)
-        .and_then(|(root, request)| {
-            let mode = request
+    let parsed = parse(arguments);
+    let handoff = parsed
+        .as_ref()
+        .ok()
+        .map(|handoff| (handoff.root.clone(), handoff.protocol));
+    let mut result = parsed
+        .and_then(|handoff| {
+            let mode = handoff
+                .request
                 .resolve(io::stdin().is_terminal(), io::stderr().is_terminal())
                 .map_err(SetupError::Input)?;
-            crate::user_install::backup::before_update(&root).map_err(SetupError::Conflict)?;
-            complete(&root, mode, &mut terminal)
+            crate::user_install::backup::before_update(&handoff.root)
+                .map_err(SetupError::Conflict)?;
+            complete(&handoff.root, mode, &mut terminal)
         })
         .unwrap_or_else(|error| super::messages::failure(&error, terminal.language));
-    result.action = "UpdateHiveUser";
+    result.action = crate::user_install::HANDOFF_ACTION;
+    // OV170-103: a 0.17.0 or later parent prints the help link itself; an older one (0.14.0 to
+    // 0.16.1) prints the message, so the link goes there.
+    if let Some((root, protocol)) = handoff {
+        let delivery = if protocol {
+            crate::update_help::Delivery::Protocol
+        } else {
+            crate::update_help::Delivery::Message
+        };
+        crate::update_help::settle(&root, &mut result, None, delivery);
+    }
     crate::emit_action_result(&result)
 }
 
-fn parse(arguments: &[String]) -> Result<(PathBuf, InteractionRequest), SetupError> {
+/// U7: whether a historical `__complete-user-update` handoff still parses.
+#[cfg(test)]
+pub(in crate::user_setup) fn accepts_handoff(arguments: &[String]) -> Result<(), String> {
+    parse(arguments)
+        .map(|_| ())
+        .map_err(|error| error.message().to_owned())
+}
+
+/// One `__complete-user-update` handoff.
+struct Handoff {
+    root: PathBuf,
+    request: InteractionRequest,
+    /// The parent sent the handoff protocol number (0.17.0 and later).
+    protocol: bool,
+}
+
+/// U7 and OV170-103 3.1 item 8: the four historical arguments stay as they were. A later parent
+/// adds `--protocol <n>` and possibly options this build does not know yet; both are optional
+/// pairs, and an unknown `--option value` pair is ignored.
+fn parse(arguments: &[String]) -> Result<Handoff, SetupError> {
     let mut root = None;
     let mut mode = None;
-    if arguments.len() != 4 {
+    let mut protocol = None;
+    let (pairs, rest) = arguments.as_chunks::<2>();
+    if arguments.len() < 4 || !rest.is_empty() {
         return Err(SetupError::Input(
             "invalid update completion arguments".into(),
         ));
     }
-    for pair in arguments.as_chunks::<2>().0 {
+    for pair in pairs {
         match pair[0].as_str() {
             "--user-root" if root.is_none() => root = Some(PathBuf::from(&pair[1])),
             "--interaction" if mode.is_none() => mode = Some(pair[1].as_str()),
+            crate::update_help::PROTOCOL_OPTION if protocol.is_none() => {
+                protocol = Some(pair[1].as_str());
+            }
+            option
+                if option.starts_with("--")
+                    && !matches!(
+                        option,
+                        "--user-root" | "--interaction" | crate::update_help::PROTOCOL_OPTION
+                    ) => {}
             _ => {
                 return Err(SetupError::Input(
                     "unknown or duplicate update completion argument".into(),
@@ -66,7 +113,11 @@ fn parse(arguments: &[String]) -> Result<(PathBuf, InteractionRequest), SetupErr
         },
         _ => return Err(SetupError::Input("invalid update interaction mode".into())),
     };
-    Ok((root, request))
+    Ok(Handoff {
+        root,
+        request,
+        protocol: protocol.is_some(),
+    })
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -81,7 +132,7 @@ enum Route {
 fn route(
     config: Option<&UserSetupConfig>,
     phase: Option<ProgressPhase>,
-    transition: bool,
+    start_over: bool,
     mode: InteractionMode,
 ) -> Route {
     if mode == InteractionMode::NeedsInput {
@@ -95,25 +146,102 @@ fn route(
     }) {
         return Route::Recover;
     }
-    if phase.is_some_and(|phase| phase != ProgressPhase::Complete) {
-        if mode == InteractionMode::Terminal && (transition || config.is_none()) {
-            return Route::Questions;
-        }
-        return if config.is_some() {
-            Route::PreserveDraft
+    // OV170-089 3.3: an update asks no preference question. Saved settings keep their values,
+    // new preferences keep their defaults, and the questions wait for the next
+    // `hive setup --scope user`. Only a user root without any settings needs the setup itself.
+    if config.is_none() {
+        return if mode == InteractionMode::Terminal {
+            Route::Questions
         } else {
             Route::NeedsInput
         };
     }
-    if config.is_none_or(|config| !user_setup::migration::pending_questions(config).is_empty()) {
-        if mode == InteractionMode::Terminal {
-            return Route::Questions;
-        }
-        if config.is_none() {
-            return Route::NeedsInput;
-        }
+    if phase.is_some_and(|phase| phase != ProgressPhase::Complete) {
+        return Route::PreserveDraft;
+    }
+    // After another build's unfinished update was retired, the person chose to answer the
+    // setup questions again; the saved settings stay as they are until then.
+    if start_over {
+        return Route::Questions;
     }
     Route::ApplySaved
+}
+
+/// Whether this update asks the one-time backup question (OV170-189): only a saved setup that
+/// never answered it, and only on a terminal update that no older parent drives.
+fn asks_backup(config: &UserSetupConfig, mode: InteractionMode, legacy_parent: bool) -> bool {
+    config.backup.mode.is_none() && mode == InteractionMode::Terminal && !legacy_parent
+}
+
+/// OV170-189: a setup without a backup answer (made before 0.17.0) gets the backup question
+/// once, on its first update with a terminal; the answer joins the saved settings. Without a
+/// terminal the update does not wait: the default folder stays and the question waits for the
+/// next interactive setup or update.
+fn with_backup_answer<R: BufRead, W: Write>(
+    root: &Path,
+    saved: &UserSetupConfig,
+    mode: InteractionMode,
+    legacy_parent: Option<&LegacyCompletion<'_>>,
+    terminal: &mut Terminal<R, W>,
+) -> Result<Option<UserSetupConfig>, SetupError> {
+    if !asks_backup(saved, mode, legacy_parent.is_some()) {
+        return Ok(None);
+    }
+    Ok(ask_backup_once(root, terminal)?.map(|backup| {
+        let mut config = saved.clone();
+        config.backup = backup;
+        config
+    }))
+}
+
+/// Ask the backup folder questions once. `None` when the person stops (end of input or
+/// `:cancel`): nothing is saved, the default folder stays and the question is asked later.
+fn ask_backup_once<R: BufRead, W: Write>(
+    root: &Path,
+    terminal: &mut Terminal<R, W>,
+) -> Result<Option<user_setup::BackupPreferences>, SetupError> {
+    use crate::user_install::backup::{location, BackupLocation};
+    use hive_core::setup::AnswerInput;
+    let catalog = super::catalog()?;
+    let question = |id: &str| {
+        catalog
+            .questions
+            .iter()
+            .find(|question| question.id == id)
+            .ok_or_else(|| SetupError::Internal(format!("missing setup question {id}")))
+    };
+    terminal.say(
+        "이번 버전부터 Hive가 만드는 백업의 위치를 고를 수 있습니다. 이 질문은 한 번만 묻습니다.",
+        "From this version you can choose where Hive keeps its backups. This is asked only once.",
+    )?;
+    let AnswerInput::Answered { value, .. } = terminal.ask(question("user-backup-mode")?, None)?
+    else {
+        return Ok(None);
+    };
+    if value != "custom" {
+        return Ok(Some(user_setup::BackupPreferences::default_answer()));
+    }
+    let location_question = question("user-backup-location")?;
+    loop {
+        let AnswerInput::Answered { value, .. } = terminal.ask(location_question, None)? else {
+            return Ok(None);
+        };
+        let text = value.as_str().unwrap_or_default();
+        let checked = location::validate_choice(root, text).and_then(|choice| match choice {
+            BackupLocation::Default => Ok(user_setup::BackupPreferences::default_answer()),
+            BackupLocation::Custom(path) => {
+                location::probe_writable(&path)?;
+                Ok(user_setup::BackupPreferences {
+                    mode: Some(user_setup::BackupMode::Custom),
+                    location: Some(path.display().to_string()),
+                })
+            }
+        });
+        match checked {
+            Ok(backup) => return Ok(Some(backup)),
+            Err(reason) => terminal.say(&reason, &reason)?,
+        }
+    }
 }
 
 pub(super) fn complete<R: BufRead, W: Write>(
@@ -140,15 +268,41 @@ pub(in crate::user_setup) fn legacy_noninteractive(
         writer: io::sink(),
         language: super::messages::language_at(root, None),
     };
-    let mut result = complete_bound(
-        root,
-        InteractionMode::NonInteractive,
-        &mut terminal,
-        Some(&LegacyCompletion { budget, hosts }),
-    )
-    .unwrap_or_else(|failure| super::messages::failure(&failure, terminal.language));
+    // OV170-103 3.1 item 2: an older parent's non-interactive path starts only after a verified
+    // backup, like every other update completion. No backup, no start.
+    let mut result = crate::user_install::backup::before_update(root)
+        .map_err(SetupError::Conflict)
+        .and_then(|_| {
+            complete_bound(
+                root,
+                InteractionMode::NonInteractive,
+                &mut terminal,
+                Some(&LegacyCompletion { budget, hosts }),
+            )
+        })
+        .unwrap_or_else(|failure| super::messages::failure(&failure, terminal.language));
     if result.exit_code != 0 {
         result.next_action = Some(crate::update_bridge::resume_command(root));
+    }
+    result
+}
+
+/// OV170-089 U2: the first command of a newer Hive finishes the user-level update the same way
+/// a handoff does, without a terminal and without questions. A verified backup comes first.
+pub(in crate::user_setup) fn first_run(root: &Path) -> ActionResult {
+    let mut terminal = Terminal {
+        reader: io::empty(),
+        writer: io::sink(),
+        language: super::messages::language_at(root, None),
+    };
+    let mut result = crate::user_install::backup::before_update(root)
+        .map_err(SetupError::Conflict)
+        .and_then(|_| complete(root, InteractionMode::NonInteractive, &mut terminal))
+        .unwrap_or_else(|error| super::messages::failure(&error, terminal.language));
+    result.action = crate::user_install::HANDOFF_ACTION;
+    if result.exit_code == 0 {
+        // OV170-103: the update finished here, so a recorded unfinished update is over.
+        crate::update_help::clear(root);
     }
     result
 }
@@ -187,8 +341,9 @@ fn complete_bound<R: BufRead, W: Write>(
         store.recover_pending_state()?;
     }
     let mut snapshot = store.load()?;
+    let restart = restart_choice(&store, &snapshot, existing.is_some(), mode, terminal)?;
     if mode != InteractionMode::NeedsInput
-        && retire_stale_monitor_preview(
+        && retire_unresumable(
             &root,
             &cap,
             &store,
@@ -211,13 +366,11 @@ fn complete_bound<R: BufRead, W: Write>(
     let selected = route(
         config.as_ref(),
         snapshot.progress.as_ref().map(|progress| progress.phase),
-        snapshot
-            .progress
-            .as_ref()
-            .is_some_and(|progress| progress.legacy_migration.is_some()),
+        restart.questions,
         mode,
     );
     let before = super::update_summary::baseline(&root, config.as_ref());
+    let prior_version = crate::user_install::oldest_installed_product_version(&root);
     let application = match selected {
         Route::NeedsInput => Ok(interactive::pending(
             terminal.language,
@@ -239,24 +392,185 @@ fn complete_bound<R: BufRead, W: Write>(
             cap,
             existing.as_deref().expect("saved configuration"),
         ),
-        Route::ApplySaved => apply_saved(
-            &root,
-            cap,
-            &store,
-            &snapshot,
-            config.as_ref().expect("saved configuration"),
-            existing.as_deref(),
-            legacy_parent,
-        ),
+        Route::ApplySaved => {
+            let saved = config.as_ref().expect("saved configuration");
+            let answered = with_backup_answer(&root, saved, mode, legacy_parent, terminal)?;
+            let base = answered.as_ref().unwrap_or(saved);
+            let prior = existing.as_deref();
+            apply_saved(&root, cap, &store, &snapshot, base, prior, legacy_parent)
+        }
     };
     finish_result(
         &root,
-        selected,
-        mode,
+        (selected, restart.fresh),
         terminal,
-        before.as_ref(),
+        (before.as_ref(), prior_version.as_deref()),
         application,
     )
+}
+
+/// How the update restarts after an unfinished operation it cannot resume.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+struct Restart {
+    /// Ask the setup questions again instead of applying the saved settings.
+    questions: bool,
+    /// The operation's record is damaged or bound to another target (OV170-088), so nothing of
+    /// that operation is reused: it is set aside and this update starts fresh.
+    fresh: bool,
+}
+
+/// With saved settings and an unfinished operation (mid-apply or recoverable failure):
+/// - its record is damaged or bound to another target: start fresh. A terminal says so and
+///   asks the setup questions again; a machine run says so in its result.
+/// - another build left it (only answer, intent or migration digests differ): a terminal asks
+///   whether to continue with the saved settings or start over.
+fn restart_choice<R: BufRead, W: Write>(
+    store: &ProgressStore,
+    snapshot: &ProgressSnapshot,
+    saved: bool,
+    mode: InteractionMode,
+    terminal: &mut Terminal<R, W>,
+) -> Result<Restart, SetupError> {
+    let Some(progress) = snapshot.progress.as_ref().filter(|progress| {
+        saved
+            && mode != InteractionMode::NeedsInput
+            && matches!(
+                progress.phase,
+                ProgressPhase::Applying | ProgressPhase::RecoverableFailure
+            )
+    }) else {
+        return Ok(Restart::default());
+    };
+    let terminal_mode = mode == InteractionMode::Terminal;
+    if store.lifecycle_damaged(progress) {
+        if terminal_mode {
+            let (ko, en) = fresh_start_sentence();
+            terminal.say(ko, en)?;
+        }
+        return Ok(Restart {
+            questions: terminal_mode,
+            fresh: true,
+        });
+    }
+    Ok(Restart {
+        questions: terminal_mode
+            && store.lifecycle_from_other_build(progress)
+            && ask_start_over(terminal)?,
+        fresh: false,
+    })
+}
+
+fn fresh_start_sentence() -> (&'static str, &'static str) {
+    (
+        "끝나지 않은 설정 갱신의 기록이 손상됐거나 다른 위치의 것이라 그 작업의 답을 쓰지 않고 증거로 따로 보관했습니다. 이번 갱신은 처음부터 새로 시작합니다.",
+        "An unfinished settings update had a damaged record or one bound to another location, so its answers are not reused; it was kept aside as evidence. This update starts fresh.",
+    )
+}
+
+/// A fresh start is reported in the message (human output) and in `data` (JSON).
+fn with_fresh_start_notice(
+    mut result: ActionResult,
+    fresh: bool,
+    language: InterfaceLanguage,
+) -> ActionResult {
+    if !fresh {
+        return result;
+    }
+    let (ko, en) = fresh_start_sentence();
+    let sentence = if language == InterfaceLanguage::Ko {
+        ko
+    } else {
+        en
+    };
+    result.message = format!("{} {sentence}", result.message);
+    let data = result.data.get_or_insert_with(|| json!({}));
+    data["lifecycle_start_fresh"] = json!(true);
+    data["lifecycle_answers_reused"] = json!(false);
+    result
+}
+
+/// An earlier build left an unfinished update that this build cannot resume. Continuing (the
+/// default, also on empty input or end of input) applies the saved settings again; starting over
+/// asks the setup questions again. Either way the old operation is set aside as evidence.
+fn ask_start_over<R: BufRead, W: Write>(terminal: &mut Terminal<R, W>) -> Result<bool, SetupError> {
+    terminal.say(
+        "이전 빌드가 끝내지 못한 설정 갱신이 남아 있습니다. 이 빌드는 그 작업을 이어 갈 수 없어 기록을 따로 보관합니다.
+    1. 저장된 설정으로 계속 (권장)
+    2. 설정 질문부터 다시 시작
+선택 [1]:",
+        "An earlier build left a settings update unfinished. This build cannot resume it, so its record is kept aside.
+    1. Continue with the saved settings (recommended)
+    2. Start over from the setup questions
+Choice [1]:",
+    )?;
+    let mut line = String::new();
+    terminal
+        .reader
+        .read_line(&mut line)
+        .map_err(|error| SetupError::Internal(error.to_string()))?;
+    Ok(line.trim() == "2")
+}
+
+/// Retire interrupted progress that the current executable could never finish.
+fn retire_unresumable(
+    root: &Path,
+    cap: &cap_std::fs::Dir,
+    store: &ProgressStore,
+    snapshot: &ProgressSnapshot,
+    existing: Option<&[u8]>,
+    lease: bool,
+) -> Result<bool, SetupError> {
+    if retire_stale_monitor_preview(root, cap, store, snapshot, existing, lease)? {
+        return Ok(true);
+    }
+    // Only with valid saved settings: the fresh update applies them again.
+    if existing.is_none() {
+        return Ok(false);
+    }
+    retire_other_catalog_progress(cap, store, &store.load()?, lease)
+}
+
+/// An interrupted update recorded by an earlier product binds that product's question catalog.
+/// An operation another build left unfinished is retired the same way: that build computed its
+/// answer or intent digests differently, so this build can never resume it.
+/// The same holds when the operation's lifecycle record is damaged (OV170-088): it can never
+/// complete, so it is retired and the damaged record is quarantined as evidence.
+/// The new executable can neither resume it (`setup recovery inputs changed`) nor discard it (a
+/// confirmed setup must be resumed), so the user would be stuck forever. Retire it as a
+/// recoverable failure and keep the saved settings exactly as they are: they already passed
+/// validation, and the fresh update applies them again with the current catalog.
+fn retire_other_catalog_progress(
+    cap: &cap_std::fs::Dir,
+    store: &ProgressStore,
+    snapshot: &ProgressSnapshot,
+    lease: bool,
+) -> Result<bool, SetupError> {
+    let stale = |snapshot: &ProgressSnapshot| {
+        snapshot.progress.as_ref().is_some_and(|progress| {
+            matches!(
+                progress.phase,
+                ProgressPhase::Applying | ProgressPhase::RecoverableFailure
+            ) && (!store.questions_match(progress)
+                || store.lifecycle_damaged(progress)
+                || store.lifecycle_from_other_build(progress))
+        })
+    };
+    if !stale(snapshot) {
+        return Ok(false);
+    }
+    let _lease = if lease {
+        Some(crate::user_install::lock_user_setup(cap).map_err(SetupError::Conflict)?)
+    } else {
+        None
+    };
+    // Recheck under the lease: another process may have advanced the operation meanwhile.
+    let snapshot = store.load()?;
+    if !stale(&snapshot) {
+        return Ok(false);
+    }
+    store.record_retired_failure(snapshot.progress.as_ref().expect("stale progress"))?;
+    store.clear(&snapshot)?;
+    Ok(true)
 }
 
 /// An interrupted update that never checkpointed settings can bind a monitor choice that no
@@ -294,7 +608,7 @@ fn retire_stale_monitor_preview(
         |error: crate::run::AdapterError| SetupError::Conflict(error.message().into());
     if crate::usage_monitor::setup_stop_recorded(root, &progress.operation_id, &saved.config_digest)
         .map_err(monitor_error)?
-        || crate::usage_monitor::inspect_saved_choice(root).map_err(monitor_error)? == *saved
+        || crate::usage_monitor::inspect_setup_choice(root).map_err(monitor_error)? == *saved
     {
         return Ok(false);
     }
@@ -349,15 +663,14 @@ fn stale_monitor_candidate<'a>(
 
 fn finish_result<R: BufRead, W: Write>(
     root: &Path,
-    selected: Route,
-    mode: InteractionMode,
+    (selected, fresh): (Route, bool),
     terminal: &mut Terminal<R, W>,
-    before: Option<&serde_json::Value>,
+    (before, prior_version): (Option<&serde_json::Value>, Option<&str>),
     application: Result<ActionResult, SetupError>,
 ) -> Result<ActionResult, SetupError> {
     let mut result =
         application.unwrap_or_else(|error| super::messages::failure(&error, terminal.language));
-    result.action = "UpdateHiveUser";
+    result.action = crate::user_install::HANDOFF_ACTION;
     if result.exit_code != 0 {
         result.next_action = Some(crate::update_bridge::resume_command(root));
         super::update_summary::incomplete(root, &mut result);
@@ -369,9 +682,6 @@ fn finish_result<R: BufRead, W: Write>(
             .ok_or_else(|| SetupError::Verification("updated settings are missing".into()))?;
         terminal.language = saved.interface_language;
         let pending = user_setup::migration::pending_questions(&saved);
-        if selected == Route::Recover && mode == InteractionMode::Terminal && !pending.is_empty() {
-            return complete(root, mode, terminal);
-        }
         result.code = if pending.is_empty() {
             "hive.user-update-complete"
         } else {
@@ -379,13 +689,74 @@ fn finish_result<R: BufRead, W: Write>(
         };
         result.data.get_or_insert_with(|| json!({}))["settings_draft_preserved"] =
             json!(selected == Route::PreserveDraft);
-        super::update_summary::complete(root, before, &saved, &mut result)?;
+        super::update_summary::complete(root, before, prior_version, &saved, &mut result)?;
         result.message = match terminal.language {
             InterfaceLanguage::Ko => if pending.is_empty() {"사용자 설정과 지침 갱신·검증 완료"} else {"사용자 지침 갱신·검증 완료. 기존 보호 선택을 보존했으며 선택 질문은 보류했습니다."},
             InterfaceLanguage::En => if pending.is_empty() {"User settings and guidance updated and verified"} else {"User guidance updated and verified. Existing protection was preserved; optional questions remain."},
         }.into();
+        if saved.backup.mode.is_none() {
+            // OV170-189: no terminal answered the one-time backup question; it waits. Only a
+            // flag, so the machine result stays within its 8 KiB budget.
+            result.data.get_or_insert_with(|| json!({}))["backup_question_pending"] = json!(true);
+        }
+        rename_sub_function_settings(root, terminal.language, &mut result);
     }
-    Ok(result)
+    Ok(with_fresh_start_notice(result, fresh, terminal.language))
+}
+
+/// OV170-072: rename the user roster's old `[gods]` table to `[sub_functions]`, and list it in
+/// `data.renamed_settings`. A roster that cannot be renamed safely is left as it is, reported
+/// for a rename by hand.
+fn rename_sub_function_settings(
+    root: &Path,
+    language: InterfaceLanguage,
+    result: &mut ActionResult,
+) {
+    // The update itself already succeeded; a failed rename leaves the readable old names.
+    let entries = match crate::roster::rename_user_roster(root) {
+        Ok(entries) if entries.is_empty() => return,
+        Ok(entries) => entries,
+        Err(reason) => vec![json!({"path": ".hive/roster.toml", "from": "[gods]",
+            "to": "[sub_functions]", "status": "refused", "reason": reason})],
+    };
+    let renamed = entries.iter().any(|entry| entry["status"] == "renamed");
+    if renamed {
+        result.changed_paths.push(".hive/roster.toml".to_owned());
+    }
+    let pairs = entries
+        .iter()
+        .map(|entry| {
+            format!(
+                "{} → {}",
+                entry["from"].as_str().unwrap_or(""),
+                entry["to"].as_str().unwrap_or("")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let reason = entries
+        .first()
+        .and_then(|entry| entry["reason"].as_str())
+        .unwrap_or("");
+    let sentence = match (language, renamed) {
+        (InterfaceLanguage::Ko, true) => {
+            format!(" ~/.hive/roster.toml의 옛 이름을 바꿨습니다({pairs}).")
+        }
+        (InterfaceLanguage::En, true) => {
+            format!(" Renamed old names in ~/.hive/roster.toml ({pairs}).")
+        }
+        (InterfaceLanguage::Ko, false) => {
+            format!(
+                " ~/.hive/roster.toml은 옛 이름을 그대로 둡니다({pairs}). 직접 바꿔 주세요: {reason}"
+            )
+        }
+        (InterfaceLanguage::En, false) => format!(
+            " ~/.hive/roster.toml keeps its old names ({pairs}); rename them by hand: {reason}"
+        ),
+    };
+    result.message.push_str(&sentence);
+    let data = result.data.get_or_insert_with(|| json!({}));
+    data["renamed_settings"] = json!(entries);
 }
 
 fn apply_saved(
@@ -480,6 +851,147 @@ mod tests {
             "selected_hosts":["codex"],"skills":{"mode":"all"},"usage_guard":{"enabled":false,"stop_remaining_percent":5}})).unwrap()).unwrap()
     }
 
+    /// OV170-189 (d): a setup made before 0.17.0 has no backup answer. A terminal update asks
+    /// the backup question once; a machine update or an older parent's update never asks and
+    /// keeps the default folder. A setup that already answered is never asked.
+    #[test]
+    fn only_a_terminal_update_of_an_unanswered_setup_asks_the_backup_folder() {
+        let old = existing();
+        assert_eq!(old.backup, user_setup::BackupPreferences::default());
+        for mode in [InteractionMode::NonInteractive, InteractionMode::Terminal] {
+            assert_eq!(route(Some(&old), None, false, mode), Route::ApplySaved);
+        }
+        assert!(asks_backup(&old, InteractionMode::Terminal, false));
+        assert!(!asks_backup(&old, InteractionMode::Terminal, true));
+        assert!(!asks_backup(&old, InteractionMode::NonInteractive, false));
+        assert!(!asks_backup(&old, InteractionMode::NeedsInput, false));
+        // The unanswered setup is rewritten without a `backup` group: its bytes stay.
+        let saved = String::from_utf8(user_setup::canonical_config(&old).unwrap()).unwrap();
+        assert!(!saved.contains("backup"), "{saved}");
+        let mut answered = old.clone();
+        answered.backup = user_setup::BackupPreferences::default_answer();
+        assert!(!asks_backup(&answered, InteractionMode::Terminal, false));
+        answered.backup = user_setup::BackupPreferences {
+            mode: Some(user_setup::BackupMode::Custom),
+            location: Some("F:\\hive-backups".into()),
+        };
+        assert!(!asks_backup(&answered, InteractionMode::Terminal, false));
+    }
+
+    fn ask(root: &Path, input: &str) -> (Option<user_setup::BackupPreferences>, String) {
+        let mut terminal = Terminal {
+            reader: Cursor::new(input.as_bytes().to_vec()),
+            writer: Vec::new(),
+            language: InterfaceLanguage::En,
+        };
+        let answer = ask_backup_once(root, &mut terminal).unwrap();
+        (answer, String::from_utf8(terminal.writer).unwrap())
+    }
+
+    /// OV170-189 (b)(d): the update's one question saves the default answer too; stopping
+    /// saves nothing, so the question waits; a refused folder is asked again.
+    #[test]
+    fn the_update_backup_question_saves_an_answer_or_waits() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let (answer, screen) = ask(&root, "1\n");
+        assert_eq!(
+            answer,
+            Some(user_setup::BackupPreferences::default_answer())
+        );
+        assert_eq!(
+            screen.matches("Where should Hive keep the backups").count(),
+            1
+        );
+        assert!(screen.contains("This is asked"), "{screen}");
+        assert_eq!(
+            ask(&root, "\n").0,
+            Some(user_setup::BackupPreferences::default_answer())
+        );
+        assert_eq!(ask(&root, "").0, None);
+        assert_eq!(ask(&root, ":cancel\n").0, None);
+        assert_eq!(ask(&root, "2\n").0, None);
+        let other = tempfile::tempdir().unwrap();
+        let real = other.path().canonicalize().unwrap().display().to_string();
+        let folder = PathBuf::from(real.trim_start_matches(r"\\?\")).join("hive-backups");
+        let input = format!("2\nrelative\\folder\n{}\n", folder.display());
+        let (answer, screen) = ask(&root, &input);
+        assert_eq!(
+            answer,
+            Some(user_setup::BackupPreferences {
+                mode: Some(user_setup::BackupMode::Custom),
+                location: Some(folder.display().to_string()),
+            })
+        );
+        assert_eq!(screen.matches("Enter the full path").count(), 2, "{screen}");
+        assert!(folder.is_dir());
+    }
+
+    /// OV170-189 (d): a machine update (handoff, first run) of a setup without a backup answer
+    /// never reads input or shows the backup question, so it cannot wait for an answer.
+    #[test]
+    fn a_machine_update_never_waits_for_the_backup_question() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(user_setup::USER_SETUP_RELATIVE);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, user_setup::canonical_config(&existing()).unwrap()).unwrap();
+        let mut terminal = Terminal {
+            reader: Cursor::new(b"2\nF:\\hive-backups\n".to_vec()),
+            writer: Vec::new(),
+            language: InterfaceLanguage::En,
+        };
+        let _ = complete(root.path(), InteractionMode::NonInteractive, &mut terminal);
+        assert_eq!(terminal.reader.position(), 0);
+        let screen = String::from_utf8(terminal.writer).unwrap();
+        assert!(
+            !screen.contains("Where should Hive keep the backups"),
+            "{screen}"
+        );
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(!saved.contains("backup:"), "{saved}");
+    }
+
+    /// OV170-187: an update never asks the worker limit, answered or not; a saved answer stays
+    /// and a setup without one keeps its bytes (3 workers).
+    #[test]
+    fn an_update_never_asks_the_worker_limit() {
+        let mut answered = existing();
+        answered.backup = user_setup::BackupPreferences::default_answer();
+        let mut custom = answered.clone();
+        custom.worker_limit = user_setup::WorkerLimitPreferences {
+            mode: Some(user_setup::WorkerLimitMode::Custom),
+            count: Some(5),
+        };
+        for (saved, expected) in [(answered, None), (custom, Some(5))] {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join(user_setup::USER_SETUP_RELATIVE);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let bytes = user_setup::canonical_config(&saved).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            for mode in [InteractionMode::NonInteractive, InteractionMode::Terminal] {
+                let mut terminal = Terminal {
+                    reader: Cursor::new(b"3\n7\n".to_vec()),
+                    writer: Vec::new(),
+                    language: InterfaceLanguage::En,
+                };
+                let _ = complete(root.path(), mode, &mut terminal);
+                assert_eq!(terminal.reader.position(), 0);
+                let screen = String::from_utf8(terminal.writer).unwrap();
+                assert!(!screen.contains("How many workers"), "{screen}");
+            }
+            let reread =
+                user_setup::parse_and_validate_installed_config(&std::fs::read(&path).unwrap())
+                    .unwrap();
+            assert_eq!(reread.worker_limit.count, expected);
+            if expected.is_none() {
+                assert_eq!(reread.worker_limit.limit(), Some(3));
+                assert!(!String::from_utf8(std::fs::read(&path).unwrap())
+                    .unwrap()
+                    .contains("worker_limit"));
+            }
+        }
+    }
+
     #[test]
     fn machine_updates_preserve_existing_choices_and_unconfirmed_drafts() {
         let old = existing();
@@ -487,9 +999,10 @@ mod tests {
             route(Some(&old), None, false, InteractionMode::NonInteractive),
             Route::ApplySaved
         );
+        // OV170-089 3.3: a terminal update defers the questions too.
         assert_eq!(
             route(Some(&old), None, false, InteractionMode::Terminal),
-            Route::Questions
+            Route::ApplySaved
         );
         assert_eq!(
             route(
@@ -507,7 +1020,7 @@ mod tests {
                 true,
                 InteractionMode::Terminal
             ),
-            Route::Questions
+            Route::PreserveDraft
         );
         assert_eq!(
             route(
@@ -663,6 +1176,408 @@ mod tests {
     }
 
     #[test]
+    fn update_retires_progress_bound_to_an_earlier_question_catalog() {
+        let root = tempfile::tempdir().unwrap();
+        let config = existing();
+        let path = root.path().join(user_setup::USER_SETUP_RELATIVE);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let original = user_setup::canonical_config(&config).unwrap();
+        std::fs::write(&path, &original).unwrap();
+        // The earlier product saved progress and its lifecycle intent with its own catalog.
+        let earlier = ProgressStore::open(root.path(), None)
+            .unwrap()
+            .with_catalog_digest(hive_core::sha256_digest(b"earlier product catalog"));
+        let mut progress = legacy::transition_progress(root.path(), &earlier, &config).unwrap();
+        progress.phase = ProgressPhase::Applying;
+        progress
+            .answered_questions
+            .insert("usage-enforcement".into(), 1);
+        earlier.save(&earlier.load().unwrap(), &progress).unwrap();
+        earlier.record_applying(&progress).unwrap();
+
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let cap = crate::user_install::open_user_root_for_setup(root.path()).unwrap();
+        assert!(!store.questions_match(store.load().unwrap().progress.as_ref().unwrap()));
+
+        assert!(retire_other_catalog_progress(&cap, &store, &store.load().unwrap(), true).unwrap());
+
+        assert!(store.load().unwrap().progress.is_none());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        let receipt: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(root.path().join(format!(
+                ".hive/history/lifecycle/{}.json",
+                progress.operation_id
+            )))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(receipt["phase"], "recoverable-failure");
+        // Current-catalog progress is never retired by this rule.
+        let (current, _) = stale_legacy_progress(root.path(), |_| {});
+        assert!(
+            !retire_other_catalog_progress(&cap, &current, &current.load().unwrap(), true).unwrap()
+        );
+        assert!(current.load().unwrap().progress.is_some());
+    }
+
+    #[test]
+    fn update_retires_progress_whose_lifecycle_record_is_damaged() {
+        let root = tempfile::tempdir().unwrap();
+        let config = existing();
+        let path = root.path().join(user_setup::USER_SETUP_RELATIVE);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let original = user_setup::canonical_config(&config).unwrap();
+        std::fs::write(&path, &original).unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = legacy::transition_progress(root.path(), &store, &config).unwrap();
+        progress.phase = ProgressPhase::Applying;
+        store.save(&store.load().unwrap(), &progress).unwrap();
+        store.record_applying(&progress).unwrap();
+        let receipt = root.path().join(format!(
+            ".hive/history/lifecycle/{}.json",
+            progress.operation_id
+        ));
+        std::fs::write(&receipt, b"{damaged").unwrap();
+        let cap = crate::user_install::open_user_root_for_setup(root.path()).unwrap();
+
+        assert!(retire_other_catalog_progress(&cap, &store, &store.load().unwrap(), true).unwrap());
+
+        // The operation can never complete, so it is retired; settings stay exactly as saved
+        // and the damaged record is kept in quarantine (OV170-088, U4).
+        let snapshot = store.load().unwrap();
+        assert!(snapshot.progress.is_none());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        assert!(!receipt.exists());
+        let item = &snapshot.quarantined[0];
+        assert_eq!(item.field, "document");
+        assert_eq!(
+            std::fs::read(root.path().join(&item.moved_to)).unwrap(),
+            b"{damaged"
+        );
+    }
+
+    /// The PC state after a 0.17.0-test.14 update failed midway (an Antigravity plugin move was
+    /// denied), anonymized: progress mid-apply at `usage-enforcement` with saved answers, and a
+    /// `recoverable-failure` record without `package_version` whose intent digest that build
+    /// computed over its own `target_id` form (device-bound, before U5 re-binding). Returns the
+    /// store, the saved settings, the record path and the saved progress answers.
+    fn left_by_test_14(
+        root: &Path,
+        edit: impl FnOnce(&mut serde_json::Value),
+    ) -> (ProgressStore, Vec<u8>, PathBuf, serde_json::Value) {
+        let config = existing();
+        let path = root.join(user_setup::USER_SETUP_RELATIVE);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let original = user_setup::canonical_config(&config).unwrap();
+        std::fs::write(&path, &original).unwrap();
+        let store = ProgressStore::open(root, None).unwrap();
+        let mut progress = legacy::transition_progress(root, &store, &config).unwrap();
+        progress.phase = ProgressPhase::Applying;
+        progress.step = "usage-enforcement".into();
+        progress.setup_mode = Some("custom".into());
+        progress.answers["preference_decisions"] = json!({"/interface_language": {
+            "changed_in_version": "0.15.2", "decided_at": 1_794_741_780_u64,
+            "input_channel": "answers-file", "origin": "explicit", "policy_version": "0.15.2",
+            "question_id": null, "question_revision": null, "scope": "user",
+            "value_digest": hive_core::sha256_digest(b"ko")}});
+        store.save(&store.load().unwrap(), &progress).unwrap();
+        store.record_applying(&progress).unwrap();
+        let receipt_path = root.join(format!(
+            ".hive/history/lifecycle/{}.json",
+            progress.operation_id
+        ));
+        // test.14 stored and digested a target_id that test.15 re-binds on read.
+        let legacy_target = hive_core::sha256_digest(b"setup-target-v1:user:device:inode");
+        let mut earlier = serde_json::to_value(&progress).unwrap();
+        earlier["binding"]["target_id"] = json!(legacy_target);
+        earlier.as_object_mut().unwrap().remove("phase");
+        let progress_path = root.join(&store.relative);
+        let stored = std::fs::read_to_string(&progress_path).unwrap();
+        let current_target = progress.binding.target_id.clone();
+        assert!(stored.contains(&current_target));
+        std::fs::write(
+            &progress_path,
+            stored.replace(&current_target, &legacy_target),
+        )
+        .unwrap();
+        let mut receipt: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&receipt_path).unwrap()).unwrap();
+        receipt.as_object_mut().unwrap().remove("package_version");
+        receipt["binding"]["target_id"] = json!(legacy_target);
+        receipt["phase"] = json!("recoverable-failure");
+        receipt["intent_digest"] =
+            json!(hive_core::preferences::declaration_digest(&earlier).unwrap());
+        edit(&mut receipt);
+        std::fs::write(&receipt_path, serde_json::to_vec_pretty(&receipt).unwrap()).unwrap();
+        (store, original, receipt_path, progress.answers)
+    }
+
+    #[test]
+    fn update_retires_an_operation_another_build_left_in_recoverable_failure() {
+        let root = tempfile::tempdir().unwrap();
+        let (store, original, receipt_path, answers) = left_by_test_14(root.path(), |_| {});
+        let progress = store.load().unwrap().progress.unwrap();
+        assert_eq!(progress.answers, answers);
+        // Before the fix, resuming refused with an unnamed "lifecycle operation changed".
+        let refused = store.record_failure(&progress).unwrap_err();
+        assert!(refused.message().contains("`intent_digest`"), "{refused:?}");
+        assert!(store.lifecycle_from_other_build(&progress));
+        let receipt_bytes = std::fs::read(&receipt_path).unwrap();
+        let cap = crate::user_install::open_user_root_for_setup(root.path()).unwrap();
+
+        assert!(retire_other_catalog_progress(&cap, &store, &store.load().unwrap(), true).unwrap());
+
+        // The operation is set aside with its record kept as evidence; the saved settings stay
+        // exactly as they were and the update applies them again.
+        let snapshot = store.load().unwrap();
+        assert!(snapshot.progress.is_none());
+        assert_eq!(
+            std::fs::read(root.path().join(user_setup::USER_SETUP_RELATIVE)).unwrap(),
+            original
+        );
+        assert!(!receipt_path.exists());
+        let item = &snapshot.quarantined[0];
+        assert_eq!(item.field, "operation");
+        assert!(item.reason.contains("`intent_digest`"), "{}", item.reason);
+        assert_eq!(
+            std::fs::read(root.path().join(&item.moved_to)).unwrap(),
+            receipt_bytes
+        );
+        assert_eq!(
+            route(
+                Some(&existing()),
+                None,
+                false,
+                InteractionMode::NonInteractive
+            ),
+            Route::ApplySaved
+        );
+    }
+
+    #[test]
+    fn update_refuses_a_same_build_or_tampered_lifecycle_record_by_field() {
+        type Edit = fn(&mut serde_json::Value);
+        let cases: [(&str, Edit); 3] = [
+            // The record names this very build, so a digest change is not a build difference.
+            ("candidate_digest", |receipt| {
+                receipt["package_version"] = json!(env!("HIVE_PACKAGE_VERSION"));
+                receipt["candidate_digest"] = json!(hive_core::sha256_digest(b"other answers"));
+            }),
+            ("before_digest", |receipt| {
+                receipt["before_digest"] = json!(hive_core::sha256_digest(b"other settings"));
+            }),
+            ("catalog_digest", |receipt| {
+                receipt["catalog_digest"] = json!(hive_core::sha256_digest(b"other catalog"));
+            }),
+        ];
+        // A record bound to another target is not this target's record at all: OV170-088
+        // sets it aside and the update starts fresh
+        // (`a_record_bound_to_another_target_starts_fresh_without_its_answers`).
+        for (field, edit) in cases {
+            let root = tempfile::tempdir().unwrap();
+            let (store, original, receipt_path, _) = left_by_test_14(root.path(), edit);
+            let progress = store.load().unwrap().progress.unwrap();
+            assert!(!store.lifecycle_from_other_build(&progress), "{field}");
+            let cap = crate::user_install::open_user_root_for_setup(root.path()).unwrap();
+            assert!(
+                !retire_other_catalog_progress(&cap, &store, &store.load().unwrap(), true).unwrap(),
+                "{field}"
+            );
+            let refused = store.record_failure(&progress).unwrap_err();
+            let message = refused.message();
+            assert!(
+                message.contains(&format!("`{field}`")),
+                "{field}: {message}"
+            );
+            assert!(
+                !message.contains("lifecycle operation changed"),
+                "{message}"
+            );
+            assert!(receipt_path.exists(), "{field}");
+            assert!(store.load().unwrap().progress.is_some(), "{field}");
+            assert_eq!(
+                std::fs::read(root.path().join(user_setup::USER_SETUP_RELATIVE)).unwrap(),
+                original
+            );
+        }
+    }
+
+    #[test]
+    fn a_record_bound_to_another_target_starts_fresh_without_its_answers() {
+        let root = tempfile::tempdir().unwrap();
+        let (store, original, receipt_path, _) = left_by_test_14(root.path(), |receipt| {
+            receipt["binding"]["path_digest"] = json!(hive_core::sha256_digest(b"elsewhere"));
+        });
+        let snapshot = store.load().unwrap();
+        let progress = snapshot.progress.as_ref().unwrap();
+        assert!(store.lifecycle_damaged(progress));
+        assert!(!store.lifecycle_from_other_build(progress));
+        let mut machine = Terminal {
+            reader: Cursor::new(&b""[..]),
+            writer: Vec::new(),
+            language: InterfaceLanguage::En,
+        };
+        let restart = restart_choice(
+            &store,
+            &snapshot,
+            true,
+            InteractionMode::NonInteractive,
+            &mut machine,
+        )
+        .unwrap();
+        assert_eq!(
+            restart,
+            Restart {
+                questions: false,
+                fresh: true
+            }
+        );
+        assert_eq!(machine.writer, Vec::<u8>::new());
+        let mut person = Terminal {
+            reader: Cursor::new(&b"1\n"[..]),
+            writer: Vec::new(),
+            language: InterfaceLanguage::En,
+        };
+        let restart = restart_choice(
+            &store,
+            &snapshot,
+            true,
+            InteractionMode::Terminal,
+            &mut person,
+        )
+        .unwrap();
+        // The terminal offers only a fresh start: the setup questions, never the record's answers.
+        assert_eq!(
+            restart,
+            Restart {
+                questions: true,
+                fresh: true
+            }
+        );
+        assert_eq!(person.reader.position(), 0);
+        let shown = String::from_utf8(person.writer).unwrap().replace('\n', " ");
+        assert!(shown.contains("This update starts fresh"), "{shown}");
+        assert_eq!(
+            route(
+                Some(&existing()),
+                None,
+                restart.questions,
+                InteractionMode::Terminal
+            ),
+            Route::Questions
+        );
+
+        let cap = crate::user_install::open_user_root_for_setup(root.path()).unwrap();
+        assert!(retire_other_catalog_progress(&cap, &store, &snapshot, true).unwrap());
+        // The operation and its answers are gone; the record is kept aside as evidence.
+        let after = store.load().unwrap();
+        assert!(after.progress.is_none());
+        assert!(!receipt_path.exists());
+        assert!(!after.quarantined.is_empty());
+        assert_eq!(
+            std::fs::read(root.path().join(user_setup::USER_SETUP_RELATIVE)).unwrap(),
+            original
+        );
+        let result = with_fresh_start_notice(completed(), true, InterfaceLanguage::En);
+        assert!(
+            result.message.ends_with("This update starts fresh."),
+            "{}",
+            result.message
+        );
+        let data = result.data.unwrap();
+        assert_eq!(data["lifecycle_start_fresh"], true);
+        assert_eq!(data["lifecycle_answers_reused"], false);
+        let plain = with_fresh_start_notice(completed(), false, InterfaceLanguage::En);
+        assert_eq!(plain.message, "done");
+    }
+
+    /// After this build's own update failed (an Antigravity-only user whose plugin folder was
+    /// locked), the rerun resumes the recorded operation with its saved answers: no restart, no
+    /// retirement and no question, in a terminal too.
+    #[test]
+    fn rerun_after_a_locked_host_resumes_without_questions() {
+        let root = tempfile::tempdir().unwrap();
+        let (store, original) = stale_legacy_progress(root.path(), |_| {});
+        let progress = store.load().unwrap().progress.unwrap();
+        store.record_failure(&progress).unwrap();
+        let snapshot = store.load().unwrap();
+        let mut person = Terminal {
+            reader: Cursor::new(&b"2\n"[..]),
+            writer: Vec::new(),
+            language: InterfaceLanguage::En,
+        };
+        assert_eq!(
+            restart_choice(
+                &store,
+                &snapshot,
+                true,
+                InteractionMode::Terminal,
+                &mut person
+            )
+            .unwrap(),
+            Restart::default()
+        );
+        assert_eq!(person.reader.position(), 0);
+        assert_eq!(person.writer, Vec::<u8>::new());
+        let cap = crate::user_install::open_user_root_for_setup(root.path()).unwrap();
+        assert!(!retire_other_catalog_progress(&cap, &store, &snapshot, true).unwrap());
+        assert_eq!(
+            route(
+                Some(&existing()),
+                Some(ProgressPhase::Applying),
+                false,
+                InteractionMode::Terminal
+            ),
+            Route::Recover
+        );
+        assert_eq!(
+            store.load().unwrap().progress.unwrap().answers,
+            progress.answers
+        );
+        assert_eq!(
+            std::fs::read(root.path().join(user_setup::USER_SETUP_RELATIVE)).unwrap(),
+            original
+        );
+    }
+
+    fn completed() -> ActionResult {
+        ActionResult {
+            schema_version: 1,
+            action: "UpdateHiveUser",
+            status: "success",
+            exit_code: 0,
+            code: "hive.user-update-complete",
+            message: "done".into(),
+            changed_paths: Vec::new(),
+            evidence: Vec::new(),
+            next_action: None,
+            data: None,
+        }
+    }
+
+    #[test]
+    fn terminal_update_asks_to_continue_or_start_over_after_another_build() {
+        for (input, start_over) in [
+            (&b"\n"[..], false),
+            (b"1\n", false),
+            (b"2\n", true),
+            (b"", false),
+        ] {
+            let mut terminal = Terminal {
+                reader: Cursor::new(input),
+                writer: Vec::new(),
+                language: InterfaceLanguage::En,
+            };
+            assert_eq!(ask_start_over(&mut terminal).unwrap(), start_over);
+            let shown = String::from_utf8(terminal.writer).unwrap();
+            assert!(
+                shown.contains("Continue with the saved settings"),
+                "{shown}"
+            );
+        }
+    }
+
+    #[test]
     fn resumed_update_retires_stale_preview_started_by_an_earlier_product() {
         let root = tempfile::tempdir().unwrap();
         let (store, original) = stale_legacy_progress(root.path(), |_| {});
@@ -734,4 +1649,124 @@ mod tests {
             assert!(!root.path().join(".hive").exists());
         }
     }
+
+    // #407 결함 7 재현 (시작)
+    /// `.hive/runtime/usage-monitor/` is registered as derived (`StartEmpty`), so U4 asks a
+    /// damaged copy to be backed up, quarantined and started again. Today the saved-update
+    /// route (`apply_saved` -> `legacy::transition_progress` -> `migration::review` ->
+    /// `inspect_saved_choice`) returns `SetupError::Verification` instead.
+    #[test]
+    fn issue_407_defect_7_damaged_derived_monitor_state_does_not_block_an_update() {
+        assert!(matches!(
+            hive_core::state_registry::classify(".hive/runtime/usage-monitor/config.json")
+                .map(|entry| entry.class),
+            Some(hive_core::state_registry::StateClass::Derived)
+        ));
+        for (path, bytes) in [
+            (
+                ".hive/runtime/usage-monitor/config.json",
+                &b"{\"enabled\": tr"[..],
+            ),
+            (".hive/runtime/usage-monitor/state.json", &b"{}"[..]),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let file = root.path().join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, bytes).unwrap();
+            let review = user_setup::migration::review(root.path(), &existing());
+            assert!(review.is_ok(), "{path}: {:?}", review.err());
+            let review = review.unwrap();
+            assert!(!review.monitor_choice.configured, "{path}");
+            assert!(!file.exists(), "{path} was not set aside");
+            let moved = root
+                .path()
+                .join(".hive/quarantine")
+                .read_dir()
+                .unwrap()
+                .flatten()
+                .map(|day| {
+                    day.path()
+                        .join("runtime/usage-monitor")
+                        .join(file.file_name().unwrap())
+                })
+                .find(|moved| moved.exists())
+                .unwrap_or_else(|| panic!("{path} has no quarantined copy"));
+            assert_eq!(std::fs::read(moved).unwrap(), bytes, "{path}");
+        }
+    }
+    // #407 결함 7 재현 (끝)
+
+    // #407 결함 12 재현: an old parent's update with a draft left by the old
+    // `.hive/config/user-setup-progress.yml` ends in needs-input (exit 2).
+    #[test]
+    #[ignore = "#407 defect 12 reproduction"]
+    fn issue_407_defect_12_legacy_parent_with_an_old_progress_file_finishes() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(user_setup::USER_SETUP_RELATIVE);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, user_setup::canonical_config(&existing()).unwrap()).unwrap();
+        std::fs::write(
+            root.path().join(".hive/config/user-setup-progress.yml"),
+            b"schema_version: 1\nstep: profile\nanswers: {}\n",
+        )
+        .unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        assert_eq!(
+            store
+                .load()
+                .unwrap()
+                .progress
+                .map(|progress| progress.phase),
+            Some(ProgressPhase::AwaitingAnswers),
+            "precondition: the old file becomes an unconfirmed draft"
+        );
+        let budget = crate::update_bridge::LegacyBudget::testing();
+        let context = LegacyCompletion {
+            budget: &budget,
+            hosts: &["codex".into()],
+        };
+        let mut terminal = Terminal {
+            reader: Cursor::new(b""),
+            writer: Vec::new(),
+            language: InterfaceLanguage::En,
+        };
+        let result = complete_bound(
+            root.path(),
+            InteractionMode::NonInteractive,
+            &mut terminal,
+            Some(&context),
+        )
+        .unwrap();
+        assert_ne!(
+            (result.status, result.code),
+            ("needs-input", "hive.update-input-pending")
+        );
+    }
+
+    // #407 결함 12 재현: `preserve_draft` hands the saved v1 bytes to the strict parser, so a
+    // `skills.mode: all` setup without `usage_guard.stop_remaining_percent` (0.8.0) fails.
+    #[test]
+    fn issue_407_defect_12_preserve_draft_accepts_an_installed_v1_setup() {
+        let root = tempfile::tempdir().unwrap();
+        let bytes = b"schema_version: 1\ninterface_language: ko\nwiki:\n  language: ko\nprofile:\n  contexts: [non-developer]\npersona:\n  id: balanced\nselected_hosts: [codex]\nskills:\n  mode: all\nusage_guard:\n  enabled: false\n";
+        user_setup::parse_and_validate_installed_config(bytes)
+            .expect("precondition: the installed setup is valid");
+        let path = root.path().join(user_setup::USER_SETUP_RELATIVE);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+        let (root, cap) =
+            crate::user_install::open_canonical_user_root_for_setup(root.path()).unwrap();
+        // The setup itself must be accepted. Unit tests never find an installed host program
+        // (`usage::qualify_program`), so host activation then fails with the missing Codex;
+        // that is not the refusal this test guards. Only `SetupError::Input` is a refusal.
+        match preserve_draft(&root, cap, bytes) {
+            Ok(_) => {}
+            Err(SetupError::Input(message)) => panic!("the installed setup was refused: {message}"),
+            Err(other) => assert!(
+                other.message().contains("executable is unavailable"),
+                "{other:?}"
+            ),
+        }
+    }
+    // #407 결함 12 재현 끝
 }

@@ -7,12 +7,10 @@
 
 use super::{
     ensure_rag_registry, json, optional, parse_options, read_json_bounded,
-    require_shared_wiki_enabled, required, sha256_digest, success, KnowledgeResult, Path, PathBuf,
-    RagStore, WikiError, SHARED_INDEX_RELATIVE, USER_ROOT_COLLECTION_ID,
+    require_shared_wiki_enabled, required, sha256_digest, success, KnowledgeResult, Path, RagStore,
+    WikiError, SHARED_INDEX_RELATIVE, USER_ROOT_COLLECTION_ID,
 };
-use hive_wiki::rag::{
-    claim_digest, propose_subject, validate_subject, AssertionStatus, CanonicalClaim,
-};
+use hive_wiki::rag::{claim_digest, propose_subject, validate_subject, CanonicalClaim};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -94,7 +92,7 @@ fn proposals(claims: &[CanonicalClaim], collection_id: &str) -> Vec<SubjectPropo
         .iter()
         .filter(|claim| {
             claim.collection_id == collection_id
-                && claim.status != AssertionStatus::Superseded
+                && !hive_wiki::rag::is_retired(claim)
                 && claim.subject.is_none()
         })
         .map(|claim| SubjectProposal {
@@ -136,14 +134,15 @@ fn bounded(
 
 fn list(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
     let options = parse_options(arguments, &["--user-root", "--collection"])?;
-    let user_root = PathBuf::from(required(&options, "--user-root")?);
+    let user_root = super::resolve_user_root_option(&options)?;
     let collection_id = collection(&options)?;
     let (_store, claims, manifest_digest) = open_store(&user_root)?;
     let mut subjects = BTreeMap::<String, usize>::new();
     let mut without_subject = 0_usize;
-    for claim in claims.iter().filter(|claim| {
-        claim.collection_id == collection_id && claim.status != AssertionStatus::Superseded
-    }) {
+    for claim in claims
+        .iter()
+        .filter(|claim| claim.collection_id == collection_id && !hive_wiki::rag::is_retired(claim))
+    {
         match &claim.subject {
             Some(subject) => *subjects.entry(subject.clone()).or_default() += 1,
             None => without_subject += 1,
@@ -169,7 +168,7 @@ fn preview(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
         arguments,
         &["--user-root", "--collection", "--limit", "--offset"],
     )?;
-    let user_root = PathBuf::from(required(&options, "--user-root")?);
+    let user_root = super::resolve_user_root_option(&options)?;
     let collection_id = collection(&options)?;
     let limit = bounded(&options, "--limit", DEFAULT_PREVIEW_LIMIT, MAX_ASSIGNMENTS)?;
     let offset = bounded(&options, "--offset", 0, usize::MAX)?;
@@ -213,7 +212,7 @@ fn apply(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
                 .to_owned(),
         ));
     }
-    let user_root = PathBuf::from(required(&options, "--user-root")?);
+    let user_root = super::resolve_user_root_option(&options)?;
     let collection_id = collection(&options)?;
     let review = read_json_bounded::<SubjectReview>(
         Path::new(required(&options, "--review")?),
@@ -321,7 +320,7 @@ fn apply(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
         SHARED_INDEX_RELATIVE,
         &committed.manifest_digest,
         json!({"operation_id": operation_id, "assigned": pairs.len(), "store": committed,
-               "restore": format!("hive knowledge subjects restore --user-root <user-root> --operation {operation_id} --confirm-subject-restore yes --output json")}),
+               "restore": format!("hive knowledge subjects restore --user-root <home> --operation {operation_id} --confirm-subject-restore yes --output json")}),
     ))
 }
 
@@ -335,7 +334,7 @@ fn restore(arguments: &[String]) -> Result<KnowledgeResult, WikiError> {
             "subject restore requires --confirm-subject-restore yes".to_owned(),
         ));
     }
-    let user_root = PathBuf::from(required(&options, "--user-root")?);
+    let user_root = super::resolve_user_root_option(&options)?;
     let operation = required(&options, "--operation")?;
     if operation.len() != 24 || !operation.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(WikiError::InvalidInput(

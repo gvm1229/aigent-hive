@@ -34,12 +34,14 @@ CURRENT = {
     "demeter",
     "aither",
     "hades",
+    "aphrodite",
 
-    "quick-answer", "project-setup", "code-polish", "humanize-kor", "verified-workflow",
+    "quick-answer", "project-setup", "ai-slop-cleaner", "design-curate", "humanize-kor", "autonomous-workflow",
     "knowledge-manage", "knowledge-capture", "prompt-refine", "research-best-practices",
     "knowledge-recall", "usage-guard", "ship", "amend-directive", "user-setup",
-    "run", "project-transition", "product-update", "project-refresh", "judge",
-    "team-execution", "multi-goal", "custom-subagent-create",
+    "project-transition", "product-update", "project-refresh", "advisor",
+    "orchestrator", "orchestrator-cloud", "overclock", "wrap-up",
+        "custom-subagent-create",
 }
 
 
@@ -129,6 +131,41 @@ class Phase3SchemaContract(unittest.TestCase):
         logo = (plugin_root / expected_path.removeprefix("./")).read_bytes()
         self.assertEqual(logo[:8], b"\x89PNG\r\n\x1a\n")
         self.assertEqual(struct.unpack(">II", logo[16:24]), (512, 512))
+
+    def test_codex_plugin_declares_only_project_sync_and_automatic_handoff_hooks(self) -> None:
+        manifest = json.loads(
+            (
+                ROOT / "harness/plugins/aigent-hive/.codex-plugin/plugin.json"
+            ).read_text(encoding="utf-8")
+        )
+        events = manifest["hooks"]["hooks"]
+        self.assertEqual(set(events), {"SessionStart", "Stop"})
+        groups = events["SessionStart"]
+        self.assertEqual(len(groups), 2)
+        self.assertEqual(
+            groups[0]["hooks"],
+            [
+                {
+                    "type": "command",
+                    "command": "hive project sync --hook codex --stdin-json",
+                    "timeout": 60,
+                }
+            ],
+        )
+        # OV170-239: the automatic handoff at the start and the end of a session's work.
+        for event, group in (("SessionStart", groups[1]), ("Stop", events["Stop"][0])):
+            with self.subTest(event=event):
+                self.assertEqual(
+                    group["hooks"],
+                    [
+                        {
+                            "type": "command",
+                            "command": f"hive run auto-handoff hook --host codex --event {event} --stdin-json",
+                            "timeout": 10,
+                        }
+                    ],
+                )
+        self.assertEqual(len(events["Stop"]), 1)
 
     def test_current_catalog_is_machine_readable_and_exact(self) -> None:
         catalog = yaml.safe_load((SKILLS / "catalog.yml").read_text(encoding="utf-8"))
@@ -254,7 +291,7 @@ class Phase3SkillSourceContract(unittest.TestCase):
             normalized = " ".join(text.split())
             self.assertIn("hive knowledge lint --target", normalized)
             self.assertIn(
-                "hive knowledge lint --target <user-root> --user-root <user-root>",
+                "hive knowledge lint --target <home> --user-root <home>",
                 normalized,
             )
             self.assertIn("hive source-wiki lint", normalized)
@@ -270,7 +307,7 @@ class Phase3SkillSourceContract(unittest.TestCase):
                 path.relative_to(source_skills).as_posix()
                 for path in source_skills.rglob("SKILL.md")
             },
-            {"draft-devlog/SKILL.md", "update-summary/SKILL.md"},
+            {"autonomous-workflow/SKILL.md", "draft-devlog/SKILL.md", "orchestrator/SKILL.md", "update-summary/SKILL.md"},
         )
         agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
         ownership = (ROOT / "docs/architecture/agent-directive-ownership.md").read_text(encoding="utf-8")
@@ -278,7 +315,7 @@ class Phase3SkillSourceContract(unittest.TestCase):
         architecture=" ".join(directive_text(".agents/directives/02-architecture.md").split())
         self.assertIn("Source exceptions:",architecture)
         self.assertIn("neither ships. No general source Skill inventory",architecture)
-        for name in ["update-summary","draft-devlog"]:
+        for name in ["update-summary","draft-devlog","autonomous-workflow","orchestrator"]:
             self.assertIn(f".agents/skills/{name}/",architecture)
         self.assertIn("Source 규칙", ownership)
 
@@ -358,7 +395,7 @@ class Phase3SkillSourceContract(unittest.TestCase):
         )
         user_setup = (ROOT / "crates/hive-cli/src/user_setup.rs").read_text(encoding="utf-8")
         self.assertIn("00-project-harness.md", template)
-        for required in ("all todos", "awaiting-user-authority", "required Codex restart", "Stable tag"):
+        for required in ("all todos", "awaiting-user-authority", "Codex restart", "Stable tag"):
             self.assertIn(required, harness)
         for required in ("UserDirectiveLanguage::En", "UserDirectiveLanguage::Ko", "Codex restart", "Stable tag"):
             self.assertIn(required, common)
@@ -377,6 +414,21 @@ class Phase3SkillSourceContract(unittest.TestCase):
         self.assertEqual(process.returncode, 0, result)
         self.assertEqual(result["failure_count"], 0, result)
 
+    def test_upgrade_contract_static_checks_pass(self) -> None:
+        """Upgrade contract U1, U4 and U5 (OV170-088, OV170-090)."""
+        for script in ("check-state-registry.py", "check-volatile-identity.py", "check-update-first.py"):
+            with self.subTest(script=script):
+                process = subprocess.run(
+                    ["python", f"scripts/{script}"],
+                    cwd=ROOT,
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
+                result = json.loads(process.stdout)
+                self.assertEqual(process.returncode, 0, result)
+                self.assertEqual(result["status"], "valid", result)
+
     def test_global_setup_contract_uses_describe_progress_and_conditional_integrations(self) -> None:
         skill = (SKILLS / "user-setup/SKILL.md").read_text(encoding="utf-8")
         skill += "\n".join(path.read_text(encoding="utf-8") for path in
@@ -384,7 +436,7 @@ class Phase3SkillSourceContract(unittest.TestCase):
         normalized = " ".join(skill.split())
         for required in (
             "--show --summary --output json",
-            "hive setup --scope user --user-root <user-root>",
+            "hive setup --scope user --user-root <home>",
             "--describe --question <question-id> --output json",
             "--input-channel agent",
             "--resume --review",
@@ -413,7 +465,8 @@ class Phase3SkillSourceContract(unittest.TestCase):
         guide = ROOT / "harness/template/.hive/guides/discord-usage-notifications.html"
         self.assertTrue(guide.is_file())
         text = guide.read_text(encoding="utf-8")
-        self.assertIn("HIVE_DISCORD_WEBHOOK_URL", text)
+        self.assertIn("HIVE_DISCORD_BOT_TOKEN", text)
+        self.assertNotIn("webhook URL", text)
         self.assertIn("raw prompts", text)
 
     def test_rename_ledger_keeps_old_ids_out_of_live_products(self) -> None:

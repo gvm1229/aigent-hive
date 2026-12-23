@@ -36,44 +36,52 @@ pub const HOST_USAGE_SENSORS: &[HostUsageSensor] = &[
     HostUsageSensor {
         host: "antigravity",
         direction: UsageDirection::Remaining,
-        windows: &["weekly"],
-        version_range: ">=1.1.18 <2.0.0",
+        windows: &["five-hour", "weekly"],
+        version_range: ">=1.1.18 <3.0.0",
     },
 ];
 
-/// Response to unavailable usage before starting work.
+/// The older choice for unavailable usage before starting work.
+///
+/// Since 0.17.0 both values mean the same: a missing or invalid measurement warns and work the
+/// user asked for goes on. `block` is still read, so older settings stay valid and unchanged.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PreflightFailure {
     /// Explain the missing observation without blocking work.
     #[default]
     Warn,
-    /// Block work under the user's strict policy.
+    /// An older choice; it no longer blocks anything.
     Block,
 }
 
 /// Response to unavailable usage during monitored work.
+///
+/// Since 0.17.0 both values mean the same: a missing measurement or a monitor error never stops
+/// work and never sends a notice (OV170-251). `stop` is still read, so older settings stay valid
+/// and unchanged.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum MidwayFailure {
     /// Explain the missing observation without interrupting work.
     #[default]
     Warn,
-    /// Interrupt under the user's strict monitoring policy.
+    /// An older choice; it no longer interrupts anything.
     Stop,
 }
 
-/// Independently selected checks before dispatch.
+/// The checks before Hive starts automatic work. Only that work is limited: a request the user
+/// typed is never blocked, whatever is stored here.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PreflightPreferences {
-    /// Apply the selected remaining-quota floor.
+    /// Start no automatic work at or below the saved thresholds.
     pub threshold_enabled: bool,
-    /// Stop one request when a quota reset is observed.
+    /// An older choice, read and kept: a quota reset stops nothing.
     pub reset_enabled: bool,
-    /// Block on exhausted subscription quota.
+    /// An older choice, read and kept: a used-up limit always starts no automatic work.
     pub zero_quota_enabled: bool,
-    /// Policy for a missing or invalid observation.
+    /// An older choice, read and kept.
     pub observation_failure: PreflightFailure,
 }
 
@@ -85,13 +93,13 @@ pub struct PreflightPreferences {
 pub struct MidwayPreferences {
     /// The separately consented background monitor.
     pub enabled: bool,
-    /// Interrupt at the selected floor.
+    /// An older choice, read and kept; the monitor interrupts nothing.
     pub threshold_enabled: bool,
-    /// Interrupt on a confirmed reset.
+    /// An older choice, read and kept.
     pub reset_enabled: bool,
-    /// Interrupt on exhausted subscription quota.
+    /// An older choice, read and kept.
     pub zero_quota_enabled: bool,
-    /// Policy for an observation gap or monitor health failure.
+    /// An older choice, read and kept.
     pub observation_failure: MidwayFailure,
 }
 
@@ -239,6 +247,45 @@ impl HostUsageWindows {
                 "each guarded usage window needs one threshold from 0 to 99, and only guarded windows have one"
                     .into(),
             );
+        }
+        Ok(())
+    }
+}
+
+/// One tool's remaining-percent floors for its 5-hour and weekly limits (OV170-053 fix 3).
+///
+/// Both limits always have a floor: at or below it Hive sends a notice and starts no automatic
+/// work.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolUsageLimits {
+    /// Floor for the 5-hour limit, 0–99.
+    pub five_hour_remaining_percent: u8,
+    /// Floor for the weekly limit, 0–99.
+    pub weekly_remaining_percent: u8,
+    /// This tool's own `auto` settings over `usage_guard.auto`, such as its weekly floor.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::usage_guard::auto::AutoOverrides::is_absent",
+        deserialize_with = "crate::usage_guard::auto::AutoOverrides::read_layer"
+    )]
+    pub auto: Option<crate::usage_guard::auto::AutoOverrides>,
+}
+
+impl ToolUsageLimits {
+    /// Default floors: 20% left for both limits.
+    pub const DEFAULT_PERCENT: u8 = 20;
+
+    /// Reject values the setup questions and `hive usage-guard set` cannot produce.
+    ///
+    /// # Errors
+    /// Returns a message without echoing the stored values.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.five_hour_remaining_percent > 99 || self.weekly_remaining_percent > 99 {
+            return Err("each tool usage floor must be an integer from 0 to 99".into());
+        }
+        if let Some(auto) = &self.auto {
+            auto.validate()?;
         }
         Ok(())
     }

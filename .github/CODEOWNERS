@@ -1,0 +1,13 @@
+# Model table signing and publication (OV170-155): maintainer review required.
+# Effective only with the branch rule "Require review from Code Owners" on develop;
+# see docs/guides/model-table-signing.md.
+/.github/CODEOWNERS @gvm1229
+/.github/workflows/model-table-publish.yml @gvm1229
+/.github/workflows/model-table-check.yml @gvm1229
+/.github/workflows/model-table-renew.yml @gvm1229
+/scripts/model_table_publish.py @gvm1229
+/scripts/model_table_ed25519.py @gvm1229
+/scripts/model_table_new_keys.py @gvm1229
+/scripts/sync-role-models.py @gvm1229
+/harness/roles/model-tiers.toml @gvm1229
+/harness/model-table/ @gvm1229

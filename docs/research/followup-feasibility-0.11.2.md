@@ -17,8 +17,8 @@
 | 후속 3: Notion 정본 | 폐기 | [ADR-0025](../decisions/ADR-0025-0.11.2-scope.md) |
 | 후속 4: 작업 자동 분담 | 0.11.2 편입, 호스트 증명 기준 유지 | HCT112-004 |
 | 후속 5: 게시자 서명 | 외부 승인 대기 유지 | [서명 후속](../plans/backlog/platform-signing.md) |
-| 후속 6: 벡터 | 완료·종료, 엔진 비교 문서 보존 | [비교 참고](../plans/backlog/alternative-indexes.md) |
-| 후속 7: Obsidian | 기본 Markdown 사용 가능, 별도 플러그인 과제 종료 | [검토 결과](../plans/backlog/obsidian-integration.md) |
+| 후속 6: 벡터 | 완료·종료, 엔진 비교 문서 보존 | [비교 참고](../archive/plans/backlog/alternative-indexes.md) |
+| 후속 7: Obsidian | 기본 Markdown 사용 가능, 별도 플러그인 과제 종료 | [검토 결과](../archive/plans/backlog/obsidian-integration.md) |
 | 후속 8: Graphify 잔여 | 0.11.2 편입 | GPH112-001–003 |
 | 추가 2: Antigravity 사용량 | 공식 출력 발견, 구현·실제 수용 편입 | HCT112-001 |
 | 추가 3: 실제 호스트 범위 | Windows 우선 확장·한계 검증 편입 | HCT112-005 |

@@ -225,7 +225,7 @@ fn entries(
         "antigravity" => (
             "aigent-hive-policy",
             "PreInvocation",
-            "^(write_to_file|replace_file_content|multi_replace_file_content)$",
+            "^(write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content)$",
         ),
         _ => return Err("unsupported hook host".to_owned()),
     };

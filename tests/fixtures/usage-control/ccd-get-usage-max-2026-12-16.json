@@ -1,0 +1,70 @@
+{
+  "plan": {
+    "status": "ok",
+    "plan": "Max",
+    "windows": [
+      {
+        "label": "5-hour limit",
+        "percentUsed": 30,
+        "resetsAt": "2026-12-16T11:30:00.260Z",
+        "resetsIn": "2h 8m"
+      },
+      {
+        "label": "Weekly · all models",
+        "percentUsed": 37,
+        "resetsAt": "2026-12-20T06:00:00.260Z",
+        "resetsIn": "3d 20h"
+      },
+      {
+        "label": "Weekly · Fable",
+        "percentUsed": 17,
+        "resetsAt": "2026-12-20T06:00:00.260Z",
+        "resetsIn": "3d 20h"
+      }
+    ],
+    "extraUsage": {
+      "enabled": false,
+      "currency": "USD"
+    }
+  },
+  "context": {
+    "session": "self",
+    "status": "ok",
+    "tokensUsed": 97549,
+    "contextWindow": 400000,
+    "percentUsed": 24,
+    "autoCompactsAtPercent": 92,
+    "categories": [
+      {
+        "name": "Messages",
+        "tokens": 32914,
+        "percent": 8
+      },
+      {
+        "name": "System tools",
+        "tokens": 17921,
+        "percent": 4
+      },
+      {
+        "name": "MCP tools",
+        "tokens": 14478,
+        "percent": 4
+      },
+      {
+        "name": "System prompt",
+        "tokens": 10848,
+        "percent": 3
+      },
+      {
+        "name": "Skills",
+        "tokens": 9322,
+        "percent": 2
+      },
+      {
+        "name": "Memory files",
+        "tokens": 7701,
+        "percent": 2
+      }
+    ]
+  }
+}

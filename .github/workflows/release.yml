@@ -120,10 +120,59 @@ jobs:
           fi
           test -z "$PROMOTED_TEST_VERSION"
           test -z "$ACCEPTANCE_RUN_ID"
+          # The private candidate comes before the real-PC test that needs its artifacts;
+          # release-publish.yml requires the receipt before any test publication (OV170-068).
           python3 scripts/check-test-release-gate.py \
             --product-version "$PRODUCT_VERSION" \
             --package-version "$PACKAGE_VERSION" \
+            --candidate-build \
             --output json
+
+  real-host-clients:
+    # OV170-068: fake hosts never see real CLI changes (Codex hang, Antigravity 1.5 output).
+    # Install the current real host CLIs, never sign in, and require that a host problem ends
+    # as an unverified host instead of a failed install. Antigravity has no non-interactive
+    # CLI installer for CI runners, so it is reported as not installed here.
+    name: Real host CLI check (no sign-in)
+    needs: test-release-gate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: stable
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "24"
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+      - name: Install the current real host CLIs without credentials
+        run: |
+          npm install --global @anthropic-ai/claude-code @openai/codex
+          claude --version || true
+          codex --version || true
+      - name: Install the candidate into a throwaway root with the real host CLIs
+        run: |
+          cargo build --locked --bin hive
+          python scripts/qualify-real-host-clients.py \
+            --candidate target/debug/hive \
+            --work "$RUNNER_TEMP/real-host-clients" \
+            --hosts claude,codex,antigravity > real-host-clients.json
+          python - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          report = json.load(open("real-host-clients.json", encoding="utf-8"))
+          print("### Real host CLI check")
+          print(f"- fresh install: {report['fresh_install']['result']}")
+          for host, entry in report["hosts"].items():
+              print(f"- {host} ({entry.get('version')}): {entry['result']} {entry.get('reason', '')}")
+          EOF
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: real-host-clients-report
+          path: real-host-clients.json
+          if-no-files-found: warn
 
   predecessor-recovery:
     name: Every public stable predecessor recovery
@@ -174,8 +223,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Built on Intel: GitHub is short of Apple silicon runners. That runner cannot execute
+          # the result, so the maintainer's Mac runs it before stable (local-ci.md).
           - label: macOS arm64
-            runner: macos-15
+            runner: macos-15-intel
             target: aarch64-apple-darwin
             platform_package: darwin-arm64
           - label: macOS x86_64
@@ -245,11 +296,11 @@ jobs:
             AIGENT_HIVE_PACKAGE_RELEASE_DATE="$PACKAGE_RELEASE_DATE" \
             cargo build --release --locked --target "$TARGET" --bin hive
       - name: Qualify exact and grounded source graph questions
-        if: ${{ inputs.channel != 'stable' || inputs.promoted_test_version == '' }}
+        if: ${{ matrix.target != 'aarch64-apple-darwin' && (inputs.channel != 'stable' || inputs.promoted_test_version == '') }}
         run: |
           extra=()
           case "$TARGET" in
-            aarch64-apple-darwin|x86_64-unknown-linux-musl)
+            x86_64-unknown-linux-musl)
               extra+=(--require-graphify-preview)
               ;;
           esac
@@ -267,7 +318,7 @@ jobs:
           details=$(codesign --display --verbose=4 "$binary" 2>&1)
           grep -F "Signature=adhoc" <<<"$details"
           grep -F "TeamIdentifier=not set" <<<"$details"
-      - name: Verify native architecture and runtime
+      - name: Verify native architecture
         run: |
           binary="target/$TARGET/release/hive"
           file "$binary"
@@ -286,6 +337,10 @@ jobs:
               exit 4
               ;;
           esac
+      - name: Verify native runtime
+        if: ${{ matrix.target != 'aarch64-apple-darwin' }}
+        run: |
+          binary="target/$TARGET/release/hive"
           case "$PACKAGE_VERSION" in
             "$PRODUCT_VERSION")
               expected_version="AIgent Hive v$PRODUCT_VERSION (released $PACKAGE_RELEASE_DATE)"
@@ -305,6 +360,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Qualify every public stable predecessor
+        if: ${{ matrix.target != 'aarch64-apple-darwin' }}
         run: |
           python3 -m pip install --disable-pip-version-check PyYAML==6.0.2
           python3 scripts/qualify-project-predecessors.py \
@@ -518,9 +574,167 @@ jobs:
             project-predecessors-x86_64-pc-windows-msvc.json
           if-no-files-found: error
 
+  windows-candidate-check:
+    # 2026-12-18: the Windows candidate check that ran on the maintainer PC runs here. It installs
+    # the exact Windows npm platform package of this run, points USERPROFILE and CODEX_HOME at a
+    # new throwaway root, and runs the same qualify-real-host-clients.py checks with the current
+    # host CLIs. No secret, no sign-in and no real user installation. release-publish.yml requires
+    # the bound receipt before test publication.
+    name: Windows candidate check (throwaway user root)
+    if: ${{ inputs.channel == 'test' }}
+    needs: windows
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      PRODUCT_VERSION: ${{ inputs.product_version }}
+      PACKAGE_VERSION: ${{ inputs.package_version }}
+    permissions:
+      actions: read
+      attestations: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Enforce the exact candidate commit
+        shell: bash
+        env:
+          CANDIDATE_SHA: ${{ github.sha }}
+        run: |
+          test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
+          test "$GITHUB_REF" = "refs/heads/develop"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "24"
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: release-x86_64-pc-windows-msvc
+          path: candidate
+      - name: Verify the Windows candidate artifacts
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $archive = "candidate\aigent-hive-$env:PRODUCT_VERSION-x86_64-pc-windows-msvc.zip"
+          $npmArchive = "candidate\aigent-hive-win32-x64-$env:PACKAGE_VERSION.tgz"
+          $expected = ((Get-Content -LiteralPath "$archive.sha256" -Raw).Trim() -split '\s+')[0]
+          $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "the Windows archive checksum does not match" }
+          foreach ($subject in @($archive, $npmArchive)) {
+            gh attestation verify $subject --repo $env:GITHUB_REPOSITORY
+            if ($LASTEXITCODE -ne 0) { throw "attestation verification failed for $subject" }
+          }
+          $zip = Join-Path $env:RUNNER_TEMP "candidate-zip"
+          $npm = Join-Path $env:RUNNER_TEMP "candidate-npm"
+          Expand-Archive -LiteralPath $archive -DestinationPath $zip
+          New-Item -ItemType Directory -Path $npm | Out-Null
+          tar -xzf $npmArchive -C $npm
+          if ($LASTEXITCODE -ne 0) { throw "the npm platform package could not be read" }
+          $native = (Get-FileHash -LiteralPath (Join-Path $zip "hive.exe") -Algorithm SHA256).Hash
+          $packaged = (Get-FileHash -LiteralPath (Join-Path $npm "package\bin\hive.exe") -Algorithm SHA256).Hash
+          if ($native -ne $packaged) { throw "the zip and npm hive.exe differ" }
+      - name: Install the candidate npm platform package into a throwaway prefix
+        shell: pwsh
+        run: |
+          $prefix = Join-Path $env:RUNNER_TEMP "candidate-install"
+          $archive = Join-Path (Resolve-Path candidate) "aigent-hive-win32-x64-$env:PACKAGE_VERSION.tgz"
+          npm install --no-save --ignore-scripts --prefix $prefix $archive
+          if ($LASTEXITCODE -ne 0) { throw "the candidate npm platform package did not install" }
+          $binary = Join-Path $prefix "node_modules\@aigent-hive\win32-x64\bin\hive.exe"
+          if (-not (Test-Path -LiteralPath $binary)) { throw "the installed package has no hive.exe" }
+          & $binary --version
+      - name: Install the current real host CLIs without credentials
+        shell: pwsh
+        run: |
+          npm install --global @anthropic-ai/claude-code @openai/codex
+          if ($LASTEXITCODE -ne 0) { throw "the host CLIs did not install" }
+          claude --version
+          codex --version
+      - name: Try the Antigravity CLI (best effort)
+        # Antigravity has no npm or other non-interactive CLI installer that CI can rely on. When
+        # winget cannot provide it, the receipt keeps Antigravity unverified with a reason and the
+        # real-app check stays a local-task issue.
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+            Write-Output "winget is not available on this runner"
+            exit 0
+          }
+          winget install --exact --id Google.Antigravity --silent --disable-interactivity `
+            --accept-package-agreements --accept-source-agreements
+          $candidates = @(
+            (Join-Path $env:LOCALAPPDATA "Programs\Antigravity\bin"),
+            (Join-Path $env:ProgramFiles "Antigravity\bin")
+          )
+          foreach ($directory in $candidates) {
+            if (Test-Path -LiteralPath (Join-Path $directory "agy.cmd")) {
+              Add-Content -Path $env:GITHUB_PATH -Value $directory
+              & (Join-Path $directory "agy.cmd") --version
+              break
+            }
+          }
+      - name: Check the candidate in a throwaway user root
+        shell: pwsh
+        run: |
+          $binary = Join-Path $env:RUNNER_TEMP "candidate-install\node_modules\@aigent-hive\win32-x64\bin\hive.exe"
+          python scripts/qualify-real-host-clients.py `
+            --candidate $binary `
+            --work (Join-Path $env:RUNNER_TEMP "windows-candidate-check") `
+            --package-version $env:PACKAGE_VERSION `
+            --previous-from-npm `
+            --claude-session unverified `
+            --claude-session-note "A GitHub Actions runner has no signed-in Claude Code, so no new session was opened; the new-session check on the maintainer PC is a local-task issue." `
+            --candidate-run-id $env:GITHUB_RUN_ID `
+            --bind-artifact "candidate\aigent-hive-$env:PRODUCT_VERSION-x86_64-pc-windows-msvc.zip" `
+            --bind-artifact "candidate\aigent-hive-win32-x64-$env:PACKAGE_VERSION.tgz" `
+            --receipt windows-candidate-check.json
+          if ($LASTEXITCODE -ne 0) { throw "the candidate failed its fresh install" }
+      - name: Apply the publication receipt gate to this run
+        shell: bash
+        run: |
+          python scripts/check-test-release-gate.py \
+            --product-version "$PRODUCT_VERSION" \
+            --package-version "$PACKAGE_VERSION" \
+            --local-client-receipt-only \
+            --receipt-file windows-candidate-check.json \
+            --candidate-run-id "$GITHUB_RUN_ID" \
+            --candidate-dist candidate \
+            --output json
+      - name: Summarize the Windows candidate check
+        if: always()
+        shell: bash
+        run: |
+          test -f windows-candidate-check.json || exit 0
+          python - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          report = json.load(open("windows-candidate-check.json", encoding="utf-8"))
+          print("### Windows candidate check")
+          print(f"- {report['package_version']} on {report['os']}")
+          for step in ("fresh_install", "update_from_previous", "usage_monitor", "claude_session"):
+              entry = report.get(step, {})
+              print(f"- {step}: {entry.get('result')} {entry.get('reason', '')}")
+          for host, entry in report["hosts"].items():
+              print(f"- {host} ({entry.get('version')}): {entry['result']} {entry.get('reason', '')}")
+          EOF
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: windows-candidate-check
+          path: windows-candidate-check.json
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 90
+
   npm-umbrella:
     name: npm umbrella and direct installers
-    needs: [unix, windows]
+    needs: [unix, windows, real-host-clients]
     runs-on: ubuntu-24.04
     env:
       PRODUCT_VERSION: ${{ inputs.product_version }}

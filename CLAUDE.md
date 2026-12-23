@@ -1,4 +1,5 @@
 # Claude Code Entry Point
 
-Read and follow [`AGENTS.md`](AGENTS.md) as the canonical project contract.
-Do not treat this redirect as an independent instruction source.
+@AGENTS.md
+
+`AGENTS.md` above is the canonical project contract. This file adds no instructions of its own.

@@ -22,7 +22,7 @@
   - state: complete; evidence: repo:tests/results/legacy/11df02a60451ecd446fc.md#sha256:3b2b7eebd31e48614b0520e910de6666f37a6dfe0e95a3e26f969d839ab1426e
 
 - [x] [RQP-004] 후보·게시 전 실제 버전 문서와 출시 설명의 선행 검사
-  - state: complete; evidence: repo:tests/results/stable-preflight-20261005.md#sha256:5e9fde28c528f46616263060596caca63397aa2306c4ed552bc34db6aa664afe
+  - state: complete; evidence: repo:tests/results/stable-preflight-20261005.md#sha256:5219f150fc896d629432f2c32344cd1347ac1f0870502b40fce668f13d4a7942
 
 ## 구현과 검증
 
@@ -45,7 +45,7 @@
 - 검사: `test_public_test_acceptance.py`에서 실제 워크플로 명령을 실행, 중복 허용·필수 이름 누락·추가 유효 이름·필수 자료 만료·잘못된 JSON의 거절 확인
 - 범위: 출시 자동화만 변경, 수용한 제품 지문 불변. 공개 시험 재생성·이전 실패 자료 삭제 없음
 - 완료: Windows·Codex 관련 검사 17개와 실제 GitHub 산출물 목록 대조 통과, 제품 지문 불변 확인. 정확한 소스 CI와 main 승격 검사는 정식 게시 전 필수 단계
-- [관련 검사](../../../tests/results/runs/20261004T190420-234110b62b67.md)·[실제 네 산출물의 유효 이름 집합](../../../tests/results/legacy/11df02a60451ecd446fc.md), 필수 누락·추가·만료·잘못된 JSON 거절
+- 관련 검사(`20261004T190420-234110b62b67`, Git 이력)·[실제 네 산출물의 유효 이름 집합](../../../tests/results/legacy/11df02a60451ecd446fc.md), 필수 누락·추가·만료·잘못된 JSON 거절
 
 ## 게시 전 문서 검사 보강
 

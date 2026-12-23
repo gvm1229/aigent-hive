@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "worktree_idle_hours": 48,
+  "worktrees": [
+    {
+      "path": "{root}/wt",
+      "repository": "{root}/repo",
+      "branch": "agent/demo",
+      "base": "main",
+      "created_by": "claude",
+      "registered_unix": 1797784120,
+      "failure": null
+    }
+  ],
+  "scratch": [
+    {
+      "path": "{root}/scratch-item",
+      "plan_item": "OV170-999",
+      "registered_unix": 1797784120,
+      "closed_unix": 1797784126,
+      "failure": null
+    }
+  ]
+}

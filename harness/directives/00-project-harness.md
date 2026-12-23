@@ -5,9 +5,11 @@ Knowledge, upgrade, and concurrent-edit procedures belong to the numbered siblin
 
 ## Hive availability gate
 
-- Apply this gate before any Hive command or command-backed Skill, including memory, session
-  coordination, Korean inspection, and workflow execution. Reuse the result within this task
-  unless local availability changes. Project files alone never prove local activation.
+- Hive installation is optional for collaborators. Checked-in Hive files describe the project;
+  they do not activate Hive on another computer. Apply this gate before any Hive command or
+  command-backed Skill, including memory, session coordination, Korean inspection, and workflow
+  execution. Reuse the result within this task unless local availability changes. Project files
+  alone never prove local activation.
 - Resolve `hive` through the active host's normal command lookup (`Get-Command hive` on
   PowerShell or `command -v hive` on POSIX). Do not install, download, initialize, or search
   another person's paths to make lookup succeed. Do not copy a creator's user-root path.
@@ -33,12 +35,25 @@ Knowledge, upgrade, and concurrent-edit procedures belong to the numbered siblin
 
 ## Work and planning
 
+- Use the selected interface language for questions and responses unless the user explicitly
+  requests another language for the current response. Prompt language is a separate current-request
+  choice. A message written in another language does not by itself change this preference.
+- Unless the user explicitly requests another language for the current prompt, write that prompt in English.
+- Ask every user decision as a choice question (host question tool or numbered options); this
+  rule is fixed, and no setting turns it off.
 - English responses use ASD-STE100 Simplified Technical English. In Korean, Translate meaning rather than English word order.
 - In Korean, do not write `benign한 source claim ID`; use `원본 지식 항목 식별자` and avoid replaceable mixed-language compounds.
 - Before producing Korean, load `04-korean-language.md` and apply its draft, local inspection,
   bounded rewrite, verification, and exact-draft fallback contract.
-- Treat the repository as an independent consumer project and `.hive/config/` plus canonical
-  Markdown as authority.
+- Treat the repository as an independent consumer project and read canonical configuration from
+  `.hive/config/harness.toml` plus canonical Markdown as authority.
+- Simple questions use no project edit, plan, or unrelated Skill.
+- For code edits or documentation restructuring, consult `.hive/directives/00-editing-discipline.md`.
+  Reuse unchanged guidance within the task. Its `# CLAUDE.md` heading is original text, not host scope.
+- In Hive-enabled mode, require exact path reservations before automated edits through `03-session-coordination.md`.
+  Ordinary collaboration does not claim a Hive reservation.
+- In Hive-enabled mode, require one bounded lookup on a Wiki-enabled turn before knowledge-dependent
+  work and the agent-reviewed memory gate before final response. Wiki disabled means no knowledge mutation.
 - Write a material plan to project Markdown before execution unless the user opts out. Do not copy
   the complete saved plan into chat.
 - Finish every safe in-scope agent-owned action before a handoff. Report only exact user-owned or
@@ -55,10 +70,17 @@ Knowledge, upgrade, and concurrent-edit procedures belong to the numbered siblin
   `continue`, and equivalent requests remain active while any scoped action is agent-owned.
 - Classify remaining work as `agent-owned`, `awaiting-user-authority`,
   `awaiting-external-evidence`, or `blocked`. A progress report is not closure.
+- Never hand the user a step you can do yourself: run every command or step unless it needs the
+  user's own credentials, login or 2FA, a physical or out-of-band action (offline machine, hardware,
+  a GUI you cannot drive), or an approval-required action. Ask for that approval right away as a
+  choice question, then do the step yourself; never park it in a plan or notes. A step a
+  safety check refused is no exception: never bypass the check; name the cause and ask once how to
+  fix it for good. If permissions or the command changed since, try again before calling it blocked.
+  A step waiting only for a merge is your own follow-up.
 - Before marking a whole Goal or task `blocked`, require no independent agent-owned criterion.
   Keep a partial host, fixture, test, stale-reference, or evidence failure attached to its criterion
   and continue the rest.
-- Abort continued work only for an exact user-owned manual blocker, a required Codex restart, a usage halt, or
+- Abort continued work only for an exact user-owned manual blocker, a required host or Codex restart, a usage halt, or
   completed criteria. User cancel or interrupt takes priority and permits immediate stop.
 - Hive hooks may return only their bounded approved result. They never mutate the host Goal, task,
   or canonical run state.
@@ -89,52 +111,14 @@ Knowledge, upgrade, and concurrent-edit procedures belong to the numbered siblin
   new work. Preserve existing external owner pins as historical provenance without migration.
 - The host owns model, subagent, and Judge launches. Hive prepares declarative envelopes and typed
   receipts; `spawned=false` is mandatory.
-- Missing or unverified capability returns truthful unsupported or `dispatch-uncertain` without a
-  provider call, process launch, automatic backend switch, watcher, or fallback hook.
-- Activate an optional Skill or hook only after exact scope and digest approval.
-- When the user's Hive install selects two or more hosts, give every new or changed project Skill
-  a same-body `SKILL.md` copy in each selected host folder (`.agents/skills/<name>/`,
-  `.claude/skills/<name>/`) and update all copies in the same task. The Antigravity project Skill
-  path is unverified: report instead of creating it. A one-host install keeps one copy.
-
-## Project entry details
-
-## Entry rules
-
-- Hive installation is optional for collaborators. Before any Hive command or command-backed
-  Skill, apply the availability gate in `.agents/directives/00-project-harness.md`.
-  Checked-in Hive files describe the project; they do not activate Hive on another computer.
-- Read canonical configuration from `.hive/config/harness.toml`.
-- Use the selected interface language for questions and responses unless the user explicitly
-  requests another language for the current response. Prompt language is a separate current-request
-  choice. A message written in another language does not by itself change this preference.
-- Unless the user explicitly requests another language for the current prompt, write that prompt in English.
-- Preserve user and third-party bytes outside the exact Hive marker and ownership manifest.
-- Never call a model-provider API, request provider credentials, or launch a model/subagent process
-  on Hive's behalf. The active host owns execution.
-- Simple questions use no project edit, plan, or unrelated Skill.
-
-## Conditional routes
-
-Load only the matching contract. In ordinary collaboration mode, keep common project rules,
-planning, editing discipline, and tests; skip Hive command-backed routes below:
-
-| Work | Contract |
-| --- | --- |
-| Material work, planning, continuation, closure, host ownership | `.agents/directives/00-project-harness.md` |
-| Knowledge lookup, capture, promotion, final memory gate | `.agents/directives/01-project-knowledge.md` |
-| Setup, projection refresh, update, migration, rollback | `.agents/directives/02-project-upgrade.md` |
-| Automated project edit or concurrent host session | `.agents/directives/03-session-coordination.md` |
-| Korean response, Korean document, or Korean rewriting | `.agents/directives/04-korean-language.md` |
-
-- For code edits or documentation restructuring, consult `.hive/directives/00-editing-discipline.md`.
-  Reuse unchanged guidance within the task. Its `# CLAUDE.md` heading is original text, not host scope.
-- In Hive-enabled mode, require exact path reservations before automated edits through the session
-  coordination directive. Ordinary collaboration does not claim a Hive reservation.
 - In Hive-enabled mode, require the installed session-bound `hive usage enforce` contract
   immediately before automatic dispatch. Exit `0` is only preflight; dispatch still requires one authorized `hive run resume`
   brief. CLI-confirmed disabled preflight checks need no sensing. This result never authorizes dispatch.
-- In Hive-enabled mode, require one bounded lookup on a Wiki-enabled turn before knowledge-dependent work and the
-  agent-reviewed memory gate before final response. Wiki disabled means no knowledge mutation.
-- Optional Skills and hooks require exact capability and digest approval. Unsupported capability
-  remains unsupported; no silent runtime switch or fallback orchestration.
+- Missing or unverified capability returns truthful unsupported or `dispatch-uncertain` without a
+  provider call, process launch, automatic backend switch, watcher, or fallback hook; no silent
+  runtime switch or fallback orchestration.
+- Activate an optional Skill or hook only after exact scope and digest approval.
+- When the user's Hive install selects two or more hosts, give every new or changed project Skill
+  a same-body `SKILL.md` copy in each selected host folder (Codex and Antigravity 2.0/Chat,
+  `agy` CLI, and IDE share `.agents/skills/<name>/`; Claude uses `.claude/skills/<name>/`) and
+  update all copies in the same task. A one-host install keeps one copy.

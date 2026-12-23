@@ -1,0 +1,9 @@
+schema_version: 1
+collections:
+- collection_id: user-root
+  kind: user-root
+  state: attached
+  aliases:
+  - user-root
+  local_locator: {root}
+  default_visibility: shared

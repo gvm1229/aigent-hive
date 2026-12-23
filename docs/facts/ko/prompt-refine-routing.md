@@ -9,8 +9,9 @@ summary: "명시적 프롬프트 작성과 일반 작업의 조사·계속 진�
 tags: [prompt, routing, skill]
 aliases: ["Prompt approval gate"]
 sources:
-  - "repo:crates/hive-projection/src/lib.rs#sha256:b8167cf34fc47fdba704bc6b56a237ccb3a92161a3111b5690a2036826b93b9c"
-  - "repo:harness/skills/prompt-refine/SKILL.md#sha256:bbd9a76fed57e1276aa94266709d79f656eafebc98e58723c5f8286b979399ed"
+  - "repo:crates/hive-cli/src/user_directives.rs#sha256:f6c718e119b5589f14bf469db0d6ece92e0a58aa6a3395f2659ecff7ff9f0b7d"
+  - "repo:crates/hive-projection/src/lib.rs#sha256:eaed2b8cf3035bcd229e5c69fee2bd64bdc421be1133a209c341200a3f47e513"
+  - "repo:harness/skills/prompt-refine/SKILL.md#sha256:afadf3bbd2f51b79e49ac028fc0d72c88ee9187df31c263ffec120bdc6f5d475"
 links: [orchestration-ownership, skill-routing]
 reviewed_revision: "git:319ac812a6905a9810fdec56f81f0dc605b80895"
 status: active
@@ -23,6 +24,6 @@ status: active
 프로젝트 검사·쓰기·기억 저장·실제 작업 실행 제외.
 실행 권한: 같은 요청의 명시적 실행 지시 또는 정확한 후속 승인.
 
-모호한 일반 작업: `RunWork`와 호스트 기본 경로 유지, 개선 제안만 선택적으로 표시.
+모호한 일반 작업: `RunWork`와 호스트 기본 경로 유지, Skill 자동 활성화 없음. 옛 개선 제안 대신 받을 때 확인(OV170-076 S20)으로 의심·불명확한 뜻만 질문.
 승인된 조사 지속, 실질적 사용자 선택·새 권한만 질문.
 `0.10.2` 지침 감사로 이전 자동 개선 선택 정책 대체. 프롬프트 분류 hook 추가 없음.

@@ -134,7 +134,7 @@ function writeJson(destination, value) {
 function writePackageReadme(destination, packageName, productVersion, packageVersion) {
   fs.writeFileSync(
     path.join(destination, "README.md"),
-    `# ${packageName}\n\nAigent Hive ${productVersion} package ${packageVersion}. Install the CLI with \`npm install -g aigent-hive\`.\n`,
+    `# ${packageName}\n\n> Update stuck on an older Hive? Run \`npx -y aigent-hive@latest update --confirm\`; it replaces the global install.\n\nAigent Hive ${productVersion} package ${packageVersion}. Install the CLI with \`npm install -g aigent-hive\`.\n`,
     { encoding: "utf8", flag: "wx", mode: 0o644 },
   );
 }

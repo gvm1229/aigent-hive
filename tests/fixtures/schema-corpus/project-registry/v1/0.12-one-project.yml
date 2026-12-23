@@ -1,0 +1,7 @@
+schema_version: 1
+projects:
+- id: sample-project
+  root: "{root}/sample-project"
+  enabled: true
+  language: en
+  visibility: project-private

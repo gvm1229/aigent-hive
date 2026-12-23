@@ -13,7 +13,7 @@ activation logic in shell or host instructions.
 1. For a global Hive binary update, run only `hive update` in the user's interactive terminal.
    The CLI checks npm `latest` by default; `test` requires explicit `--channel test`. It authenticates the current npm or direct-install
    owner, shows the exact operation in the selected language, and requires explicit confirmation.
-   Do not quick-answer the confirmation on the user's behalf.
+   Do not answer the confirmation on the user's behalf.
 2. For a project harness update, run `hive update --help`. If unavailable, report the installed
    release as unsupported.
 3. Require a local extracted release bundle obtained through npm registry integrity or a verified
@@ -40,6 +40,20 @@ activation logic in shell or host instructions.
    ```text
    hive update --target <project-root> --recover --output json
    ```
+
+## After the update: migration guide
+
+1. Run `hive --version` before the update and keep the old version.
+2. After the global update, the user update, or a project upgrade succeeds, read the migration
+   guide of the new release: `hive migration guide --from <old-version>` (JSON:
+   `--output json`, field `data.guide.markdown`). A result field `migration_guide` or a line that
+   names `hive migration guide` means the same thing.
+3. Follow the guide step by step for the user installation and for every project with `.hive/`.
+   Verify with `hive project sync --target <project> --check` and `hive doctor`.
+4. Stop and ask the user at every approval point: the `hive update` confirmation,
+   `--approve-protected <digest>`, every `--confirm <digest>` preview, the browser and status-line
+   settings, a session workspace folder answer, and a raised `[hive] range`.
+   Never supply an approval yourself.
 
 ## Boundaries
 

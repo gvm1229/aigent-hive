@@ -1,0 +1,24 @@
+{
+  "method": "thread/tokenUsage/updated",
+  "params": {
+    "threadId": "thr_fixture_000180",
+    "turnId": "turn_fixture_000001",
+    "tokenUsage": {
+      "total": {
+        "totalTokens": 48210,
+        "inputTokens": 45100,
+        "cachedInputTokens": 30200,
+        "outputTokens": 3110,
+        "reasoningOutputTokens": 1400
+      },
+      "last": {
+        "totalTokens": 21480,
+        "inputTokens": 20750,
+        "cachedInputTokens": 18900,
+        "outputTokens": 730,
+        "reasoningOutputTokens": 320
+      },
+      "modelContextWindow": 258400
+    }
+  }
+}

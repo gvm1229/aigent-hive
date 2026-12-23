@@ -132,7 +132,7 @@ def main() -> None:
 
         # Simulate an authenticated local fallback for this exact build; no real user data.
         manifest_path = user / ".hive/install/user-projection.json"
-        manifest = json.loads(manifest_path.read_text())
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         stock = user / ".hive/marketplaces/codex/plugins/aigent-hive/skills/user-setup"
         for file in stock.rglob("*"):
             if not file.is_file():
@@ -155,14 +155,14 @@ def main() -> None:
         assert not result["changed_paths"]
         scenarios.append("user-update-automatic-cleanup-and-idempotence")
 
-        project_answers = yaml.safe_load((ROOT / "tests/fixtures/setup/answers-base.yml").read_text())
+        project_answers = yaml.safe_load((ROOT / "tests/fixtures/setup/answers-base.yml").read_text(encoding="utf-8"))
         project_answers.update(setup_mode="custom", interface_language="en", wiki={"enabled": False, "language": "both"},
                                persona={"id": "balanced"}, skills={"mode": "individual", "selected": ["prompt-refine", "project-setup", "usage-guard"]})
-        state = json.loads((user / "registration.json").read_text())
+        state = json.loads((user / "registration.json").read_text(encoding="utf-8"))
 
         def set_plugin(enabled: bool) -> None:
             state["enabled"] = enabled
-            (user / "registration.json").write_text(json.dumps(state))
+            (user / "registration.json").write_text(json.dumps(state), encoding="utf-8")
 
         def setup_project(name: str, compact: bool) -> tuple[Path, Path, tuple[str, ...]]:
             project = work / name

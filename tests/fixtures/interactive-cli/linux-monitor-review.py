@@ -7,7 +7,15 @@ from pathlib import Path
 import pty
 import select
 import subprocess
+import re
 import time
+
+ANSI = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+def at_input_marker(pending):
+    """True only when the last line is the bare `> ` input marker, not a "-> " split by a read."""
+    return ANSI.sub(b"", pending.rsplit(b"\n", 1)[-1]).lstrip(b"\r") == b"> "
 
 assert os.environ.get("HIVE_QUALIFICATION_CONTAINER") == "1"
 assert str(user).startswith("/tmp/hive-first-update/")
@@ -55,7 +63,7 @@ def prepare(language="ko"):
     intent = copy.deepcopy(pending)
     intent.pop("phase")
     receipt = {"schema_version": 1, "operation_id": pending["operation_id"], "operation": "setup",
-        "product_version": "0.16.1", "binding": pending["binding"], "before_digest": pending["base_config_digest"],
+        "product_version": "0.17.0", "binding": pending["binding"], "before_digest": pending["base_config_digest"],
         "before_mode": pending["base_config_mode"], "candidate_digest": digest(pending["answers"]),
         "intent_digest": digest(intent), "after_digest": None, "question_revision": pending["question_revision"],
         "catalog_digest": pending["catalog_digest"], "phase": "applying",
@@ -114,7 +122,7 @@ def review_terminal(replies, expected):
                     chunk = b""
                 output += chunk
                 pending += chunk
-                if pending.endswith(b"> ") and queue:
+                if at_input_marker(pending) and queue:
                     os.write(descriptor, queue.pop(0))
                     pending = b""
             done, raw = os.waitpid(pid, os.WNOHANG)

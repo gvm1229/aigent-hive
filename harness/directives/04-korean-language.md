@@ -9,7 +9,16 @@ command-backed rewriting. Keep the original draft when unsure; do not claim CLI 
 
 ## Automatic output path
 
-1. Draft in natural Korean. Keep English only for names, commands, identifiers, paths, schema keys,
+1. Draft in natural Korean, as a Korean writer would say it, using the `humanize-kor` principles
+   (based on `im-not-ai`) from the first sentence. When that Skill is installed, read its
+   `references/upstream/im-not-ai/references/quick-rules.md` once before long Korean prose. Always:
+   - Avoid translated phrasing: repeated `~에 대해`·`~를 통해`, `~에 의해` passives, double passives
+     (`~되어지다`), `~를 가지고 있다`, stacked particles (`~에서의`).
+   - Avoid stock AI phrases: `결론적으로`, `시사하는 바가 크다`, `주목할 점은`, `~할 때입니다`.
+   - Do not repeat the `A가 아니라 B` contrast, the same sentence ending or opening connectives.
+   - Prefer verbs to piled-up nouns (`-성`, `-적`, `-화`); use few dashes, bold and quote marks.
+   - Keep the strength of duties and guesses. Never add facts or metaphors to sound human.
+   Keep English only for names, commands, identifiers, paths, schema keys,
    exact UI text, and terms without a clear Korean equivalent.
 2. Protect facts, modality, numbers, dates, units, versions, names, quotations, links, Markdown,
    code, commands, paths, list structure, and attribution.
@@ -32,8 +41,10 @@ command-backed rewriting. Keep the original draft when unsure; do not claim CLI 
 - `verbatim`: inspect only. Do not rewrite.
 
 Codex uses this instruction and final self-review because no verified final-response replacement
-hook is available. Claude `Stop` hooks are diagnostic-only and return neutral allow without retry or re-invocation. Antigravity may use
-a consented bounded `AfterAgent` validation retry when fresh capability evidence supports it.
+hook is available. Claude `Stop` hooks are diagnostic-only and return neutral allow without retry or re-invocation. Antigravity uses
+this instruction and final self-review for final responses: while its plugin `hooks.json` includes non-reinvoking `SessionStart`,
+`PreInvocation`, and `PreToolUse` hooks, Hive never installs an automatic `Stop` retry or re-invocation hook for it because the maintainer
+keeps Antigravity human-run only (design decisions 6 and 21, kept on 2026-12-17).
 Unsupported host events remain instruction-only and must not be described as active hooks.
 
 ## Integrity boundary

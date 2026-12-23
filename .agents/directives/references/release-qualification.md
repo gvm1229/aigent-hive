@@ -20,11 +20,18 @@
   dispatch used a numbered test version.
 - Never publish or install a stable version as exploratory, regression, acceptance, performance,
   or final release testing. Stable publication is a terminal distribution action, not a test lane.
-- Before creating a stable candidate, reconcile every active plan item. Complete every item in the
-  release scope except a future-version candidate that the active plan explicitly defers by ID.
-- Publish a uniquely numbered public test version from the qualified `develop` commit before the
-  stable candidate. A local dev build, candidate artifact, CI result, or prior stable installation
-  does not replace the numbered public test.
+- Before a protected `main` stable candidate: reconcile active plans to zero incomplete in-scope
+  items (except a future-version candidate explicitly deferred by ID), and publish and accept a
+  uniquely numbered public test version from the qualified `develop` commit. A local build, candidate
+  artifact, CI result, or prior stable install never replaces that test. Stable publication cannot
+  create missing qualification evidence or be described as testing.
+- Order is real-client test, then publication (OV170-068). `Release candidate` job
+  `windows-candidate-check` runs `scripts/qualify-real-host-clients.py` on the run's Windows npm
+  package in a throwaway root with real host CLIs, no sign-in; publication needs its receipt
+  bound to run, commit and artifact digests. Older runs: committed
+  `docs/releases/local-client/<package-version>.json`. A host may end `unverified` only with a
+  reason the release notes repeat; fake-host CI never replaces this receipt. Maintainer-PC-only
+  work runs after publication, never as a pre-publication wait (2026-12-18).
 - Install the exact public test artifact on every required acceptance host and run the active
   plan's clean-install, upgrade, rollback, recovery, fresh-session, data-preservation, and
   performance checks. Bind the evidence to the test version, source commit, artifact digest,
@@ -32,25 +39,18 @@
 - Any product, packaging, installer, metadata, or acceptance fix invalidates earlier test evidence.
   Publish the next numbered test version and repeat affected acceptance checks; never repair the
   candidate by silently reusing a version or by testing through the stable channel.
-- Create the protected `main` stable candidate only after the latest numbered test is accepted and
-  the active plan reports zero incomplete in-scope items. Stable publication cannot create missing
-  qualification evidence or be described as testing.
+- Stable release needs the maintainer's explicit go in the current request, every time (2026-11-29;
+  overrides earlier overhaul pre-approvals). This covers the stable candidate, the `main` merge, the
+  stable tag, the npm `latest` publish and the subscriber notice. When everything is ready, report
+  that it is ready and stop; never release stable autonomously. Numbered tests are unaffected.
 - Keep the latest published numbered test installed on the maintainer PC at all times. A published
   test that is not yet verified there blocks stable. Before the stable candidate, that latest test
   must pass every local check in the active handoff on that PC, with a real host session where the
-  check names one. Only checks the maintainer explicitly excludes by name (for example, Codex
-  compatibility until told otherwise) may stay unverified; record each exclusion and its source.
+  check names one, including Codex checks where Hive supports Codex. Only checks the maintainer
+  explicitly excludes by name may stay unverified; record each exclusion and its source.
 
 Keep existing hostile and security tests. Until the first public release, do not add a new
 hostile edge-case implementation or test unless it directly protects installation, canonical
 data, credentials, external-path confinement, update rollback/recovery, or a regression found
 in the changed behavior. Record other hardening candidates for post-release review instead of
 expanding the active implementation.
-
-After every commit:
-
-```bash
-git log -1 --format=%B
-```
-
-Verify that the message has the intended scope and contains no co-author trailer.

@@ -1,4 +1,5 @@
 use super::{emit_action_result, ActionResult, Evidence};
+mod auto_handoff;
 pub(crate) mod policy_review;
 use crate::usage::{
     qualify_and_dispatch_snapshot, AutomaticDispatchError, SensorError, UsageGuardEvidence,
@@ -48,6 +49,8 @@ Inspect a durable run, or prepare one session-bound automatic authorization with
 USAGE:
     hive run resume --target <dir> --run <run-id> --capabilities <fresh-json> [--dispatch-intent manual|automatic] [--account-digest <sha256:...>] [--session-id <host-session-id> --process-id <positive-u32>] [--user-root <dir>] [--role <role-id> [--threshold <0..99>]] [--output json]
     Automatic preparation requires --session-id, --process-id, and --role. Manual inspection remains read-only.
+    hive run resume --target <dir> [--user-root <dir>] [--output json]
+    Without a run, read the handoff Hive saved automatically for ordinary work in this folder.
 ";
 const CLOSURE_USAGE: &str = "\
 Calculate whether one durable Hive run may finish without spawning or mutation.
@@ -457,6 +460,33 @@ impl PinnedTarget {
         remove_parent_file(&parent, &file_name, expected_bytes).map_err(|error| {
             AdapterError::Conflict(format!(
                 "runtime artifact changed during exact removal at {}: {error}",
+                relative.display()
+            ))
+        })
+    }
+
+    /// Exact removal of one file under `owned_root`: removed only while it holds `expected`.
+    pub(crate) fn remove_owned(
+        &self,
+        relative: &Path,
+        owned_root: &Path,
+        expected: &[u8],
+    ) -> Result<bool, AdapterError> {
+        self.verify_current()?;
+        validate_project_relative(relative)
+            .map_err(|error| AdapterError::Safety(error.to_string()))?;
+        if !relative.starts_with(owned_root) {
+            return Err(AdapterError::Safety(format!(
+                "removal escaped owned root {}",
+                owned_root.display()
+            )));
+        }
+        let Some((parent, file_name)) = self.parent_for(relative)? else {
+            return Ok(false);
+        };
+        remove_parent_file(&parent, &file_name, expected).map_err(|error| {
+            AdapterError::Conflict(format!(
+                "artifact changed during exact removal at {}: {error}",
                 relative.display()
             ))
         })
@@ -1360,6 +1390,12 @@ pub(crate) fn run_run(arguments: &[String]) -> ExitCode {
     {
         return policy_review::run(&arguments[1..]);
     }
+    if arguments
+        .first()
+        .is_some_and(|argument| argument == "auto-handoff")
+    {
+        return auto_handoff::run(&arguments[1..]);
+    }
     if arguments == ["checkpoint", "--help"] {
         print!("{CHECKPOINT_USAGE}");
         return ExitCode::SUCCESS;
@@ -1383,7 +1419,9 @@ pub(crate) fn run_run(arguments: &[String]) -> ExitCode {
         ),
         Some("resume") => (
             "ResumeWork",
-            parse_resume_arguments(&arguments[1..]).and_then(|parsed| resume(&parsed)),
+            auto_handoff::resume_ordinary(&arguments[1..]).unwrap_or_else(|| {
+                parse_resume_arguments(&arguments[1..]).and_then(|parsed| resume(&parsed))
+            }),
         ),
         Some("closure") => (
             "CheckRunClosure",
@@ -1466,7 +1504,14 @@ pub(crate) fn continuation(
         .ok_or_else(|| {
             AdapterError::Internal("continuation retry permission is missing".to_owned())
         })?;
-    let (mut decision, mut reason) = if expected_digest != Some(session_digest.as_str()) {
+    let antigravity_owner = envelope
+        .pointer("/outer_owner/host")
+        .and_then(Value::as_str)
+        .is_some_and(hive_core::automation_terms::is_terms_restricted);
+    let (mut decision, mut reason) = if antigravity_owner {
+        // Google's Antigravity terms: Hive never re-invokes Antigravity automatically.
+        ("allow", "terms-of-service")
+    } else if expected_digest != Some(session_digest.as_str()) {
         ("allow", "session-binding-mismatch")
     } else if ready_for_final || agent_owned.is_empty() {
         ("allow", "closure-ready")
@@ -1572,7 +1617,14 @@ fn continuation_adapter(owner: Option<&Value>) -> Value {
     }
     let task_kind = match binding.host {
         Host::Codex => "goal",
-        Host::Claude | Host::Antigravity => "task",
+        Host::Claude => "task",
+        Host::Antigravity => {
+            return json!({
+                "support": "unsupported",
+                "reason": "terms-of-service",
+                "message": hive_core::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL,
+            });
+        }
     };
     json!({
         "support": "requires-host-capability",
@@ -1689,14 +1741,17 @@ fn continuation_envelope(
     outer_owner: Option<&OwnerBinding>,
 ) -> Value {
     let continuation = status.status().continuation.as_ref();
-    let retry_permitted = continuation.is_some_and(|value| {
-        !value.cancel_requested
-            && value.attempts_used < value.max_retry_attempts
-            && !matches!(
-                status.status().state,
-                RunState::Cancelled | RunState::Succeeded
-            )
-    });
+    // Antigravity is never a continuation target (Google's Antigravity terms).
+    let antigravity_owner = outer_owner.is_some_and(|binding| binding.host == Host::Antigravity);
+    let retry_permitted = !antigravity_owner
+        && continuation.is_some_and(|value| {
+            !value.cancel_requested
+                && value.attempts_used < value.max_retry_attempts
+                && !matches!(
+                    status.status().state,
+                    RunState::Cancelled | RunState::Succeeded
+                )
+        });
     json!({
         "schema_version": 1,
         "run_id": run_id,
@@ -1704,7 +1759,9 @@ fn continuation_envelope(
         "outer_owner": outer_owner,
         "session_binding": {
             "binding_state": if continuation.is_some() { "recorded" } else { "awaiting-host-attestation" },
-            "host": outer_owner.map(|binding| binding.host),
+            "host": outer_owner
+                .map(|binding| binding.host)
+                .filter(|host| *host != Host::Antigravity),
             "session_id_digest": continuation.map(|value| &value.session_binding_digest),
         },
         "next_action": status.status().next_action,
@@ -1912,7 +1969,7 @@ pub(crate) fn required<'a>(
         .ok_or_else(|| AdapterError::Input(format!("missing required option {name}")))
 }
 
-fn optional<'a>(options: &[(&'a str, &'a str)], name: &str) -> Option<&'a str> {
+pub(crate) fn optional<'a>(options: &[(&'a str, &'a str)], name: &str) -> Option<&'a str> {
     options
         .iter()
         .find_map(|(option, value)| (*option == name).then_some(*value))
@@ -2153,6 +2210,9 @@ pub(crate) struct DispatchAuthorizationRecord {
     pub(crate) usage_evidence_digest: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) session_guard_digest: Option<String>,
+    /// The one-use automatic permit this authorization spent (OV170-172).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) usage_permit_id: Option<String>,
     pub(crate) state: String,
     pub(crate) record_digest: String,
 }
@@ -2494,9 +2554,11 @@ fn issue_dispatch_authorization(
     role_id: &str,
     brief_digest: &str,
     usage_evidence_digest: &str,
-    preflight: &crate::usage_control::DispatchPreflight,
+    authorization: &crate::usage_control::AutomaticAuthorization,
 ) -> Result<bool, AdapterError> {
-    crate::usage_control::verify_dispatch_preflight(preflight)?;
+    // OV170-172: recheck the measurement and spend the one-use permit right before publishing.
+    let permit = authorization.spend()?;
+    let preflight = &authorization.preflight;
     let mut record = DispatchAuthorizationRecord {
         schema_version: 2,
         authorization_id: authorization_id.to_owned(),
@@ -2506,6 +2568,7 @@ fn issue_dispatch_authorization(
         brief_digest: brief_digest.to_owned(),
         usage_evidence_digest: usage_evidence_digest.to_owned(),
         session_guard_digest: Some(preflight.binding_digest()),
+        usage_permit_id: Some(permit.permit_id),
         state: "issued".to_owned(),
         record_digest: String::new(),
     };
@@ -2604,6 +2667,11 @@ fn resume_inner(
                 }),
             );
         }
+        if capability.host == Host::Antigravity {
+            return Err(AdapterError::Unsupported(
+                hive_core::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL.to_owned(),
+            ));
+        }
         let requested_account_digest = arguments.account_digest.as_deref();
         let role_id = arguments
             .role_id
@@ -2690,14 +2758,19 @@ fn resume_inner(
                 Host::Antigravity => "antigravity",
             };
             let mut history = None;
-            let preflight = crate::usage_control::dispatch_preflight(
-                &arguments.target,
-                host_name,
-                session_id,
-                process_id,
-                arguments.user_root.as_deref(),
-                &arguments.run_id,
-                requested_account_digest,
+            let task_id = format!("{}:{role_id}", arguments.run_id);
+            let authorization = match crate::usage_control::authorize_automatic_dispatch(
+                &crate::usage_control::AutomaticRequest {
+                    target: &arguments.target,
+                    host: host_name,
+                    session_id,
+                    process_id,
+                    user_root: arguments.user_root.as_deref(),
+                    kind: crate::usage_control::AutomaticKind::RunResume,
+                    task_id: &task_id,
+                    run_id: Some(&arguments.run_id),
+                    account: requested_account_digest,
+                },
                 |snapshot| {
                     // Reject malformed/foreign history before shared enforcement can write runtime state.
                     if installed.policy_schema_version == 1 {
@@ -2705,7 +2778,29 @@ fn resume_inner(
                     }
                     Ok(())
                 },
-            )?;
+            ) {
+                Ok(authorization) => authorization,
+                Err(error) => {
+                    // A usage refusal keeps the recovery view of the run; other errors do not.
+                    let Some((code, reason)) = crate::usage_control::refusal_parts(&error) else {
+                        return Err(error);
+                    };
+                    let outcome = if code.starts_with("hive.usage-auto-") {
+                        "limited"
+                    } else {
+                        "unknown"
+                    };
+                    usage_failure = Some((code, reason));
+                    break 'dispatch (
+                        Vec::new(),
+                        json!({"dispatch_intent":"automatic","enforced":false,"outcome":outcome,
+                        "evidence_digest":null,"window":null,"configured_threshold_percent":configured_threshold,
+                        "history":"not_sampled","authorization_id":null,"role_id":role_id,"host_scope":installed.primary_host,
+                        "session_id_digest":sha256_digest(session_id.as_bytes()),"process_id":process_id}),
+                    );
+                }
+            };
+            let preflight = &authorization.preflight;
             runtime_changed_paths.extend(preflight.result.changed_paths.iter().cloned());
             let configured_threshold = preflight
                 .result
@@ -2734,11 +2829,6 @@ fn resume_inner(
                         runtime_changed_paths.push(portable_relative_path(path));
                     }
                 }
-                let outcome = match preflight.result.code {
-                    "hive.usage-limited" | "hive.usage-quota-exhausted" => "limited",
-                    "hive.usage-reset" => "reset",
-                    _ => "unknown",
-                };
                 let evidence_digest = preflight
                     .result
                     .data
@@ -2757,7 +2847,7 @@ fn resume_inner(
                 usage_failure = Some((preflight.result.code, preflight.result.message.clone()));
                 break 'dispatch (
                     Vec::new(),
-                    json!({"dispatch_intent":"automatic","enforced":false,"outcome":outcome,
+                    json!({"dispatch_intent":"automatic","enforced":false,"outcome":"unknown",
                     "evidence_digest":evidence_digest,"window":window,"configured_threshold_percent":configured_threshold,
                     "history":history_state,"authorization_id":null,"role_id":role_id,"host_scope":installed.primary_host,
                     "session_id_digest":sha256_digest(session_id.as_bytes()),"process_id":process_id,
@@ -2799,7 +2889,7 @@ fn resume_inner(
                     role_id,
                     &brief_digest,
                     &evidence_digest,
-                    &preflight,
+                    &authorization,
                 )? {
                     runtime_changed_paths.push(portable_relative_path(&authorization_path));
                 }
@@ -2838,6 +2928,17 @@ fn resume_inner(
                         "usage history was not validated before dispatch".to_owned(),
                     )
                 })?;
+            // A refilled limit starts a new history; it never holds the run back.
+            let previous_snapshots = if hive_core::usage_guard::detect_usage_reset(
+                &snapshot.core_snapshots(),
+                &previous_snapshots,
+            )
+            .is_some()
+            {
+                Vec::new()
+            } else {
+                previous_snapshots
+            };
             let dispatch_result = qualify_and_dispatch_snapshot(
                 snapshot,
                 usage_scope_digest,
@@ -2870,7 +2971,7 @@ fn resume_inner(
                         role_id,
                         &brief_digest,
                         &evidence.digest,
-                        &preflight,
+                        &authorization,
                     )? {
                         runtime_changed_paths.push(portable_relative_path(&authorization_path));
                     }
@@ -3378,12 +3479,8 @@ mod tests {
     }
 
     #[test]
-    fn continuation_adapter_maps_three_host_native_owners_without_mutation() {
-        for (host, task_kind) in [
-            ("codex", "goal"),
-            ("claude", "task"),
-            ("antigravity", "task"),
-        ] {
+    fn continuation_adapter_maps_host_native_owners_without_mutation() {
+        for (host, task_kind) in [("codex", "goal"), ("claude", "task")] {
             let owner = json!({
                 "host": host,
                 "host_version": "fixture",
@@ -3411,6 +3508,22 @@ mod tests {
         assert_eq!(
             continuation_adapter(Some(&external))["reason"],
             "external-owner"
+        );
+        let antigravity = json!({
+            "host": "antigravity",
+            "host_version": "fixture",
+            "surface": "cli",
+            "external_runtime": null,
+            "resolved_owner": "host-native",
+            "resolution_evidence_digest": format!("sha256:{}", "0".repeat(64)),
+            "subagent_support": "supported",
+        });
+        let refused = continuation_adapter(Some(&antigravity));
+        assert_eq!(refused["support"], "unsupported");
+        assert_eq!(refused["reason"], "terms-of-service");
+        assert_eq!(
+            refused["message"],
+            hive_core::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL
         );
     }
 
@@ -3776,10 +3889,45 @@ mod tests {
     }
 
     #[test]
-    fn both_explicit_guard_opt_outs_preserve_one_shot_authorization_without_sensors() {
+    fn automatic_dispatch_is_refused_for_antigravity_runs() {
+        let (_temp, target, capability) = setup_run();
+        fs::write(
+            &capability,
+            include_bytes!("../../../tests/fixtures/setup/capabilities-antigravity-absent.json"),
+        )
+        .expect("antigravity capability");
+        let request = write_checkpoint_request(&target, 0, "2026-07-24T00:00:00Z", &[], None);
+        checkpoint(&CheckpointArguments {
+            target: target.clone(),
+            request,
+            capabilities: capability.clone(),
+        })
+        .expect("checkpoint");
+        let arguments = ResumeArguments {
+            target,
+            run_id: "run-1".to_owned(),
+            capabilities: capability,
+            dispatch_intent: DispatchIntent::Automatic,
+            account_digest: None,
+            session_id: Some("fixture-session".to_owned()),
+            process_id: Some(4242),
+            user_root: None,
+            role_id: Some("reviewer".to_owned()),
+            threshold: None,
+        };
+        let Err(super::AdapterError::Unsupported(message)) = resume(&arguments) else {
+            panic!("automatic Antigravity dispatch must be refused");
+        };
+        assert_eq!(
+            message,
+            hive_core::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL
+        );
+    }
+
+    #[test]
+    fn a_switched_off_session_preserves_one_shot_authorization_without_sensors() {
         let (_temp, target, capability) = setup_run();
         write_usage_config(&target, false, false);
-        // Ordinary disable alone no longer bypasses the independent exhaustion safeguard.
         let session_digest = sha256_digest(b"codex\0fixture-session");
         let control_path = target
             .join(".hive/runtime/usage-guard/sessions")
@@ -3861,6 +4009,7 @@ mod tests {
             expires_at_unix_seconds: 200,
             resets_at_unix_seconds: 300,
             source_confidence: hive_core::usage_guard::SourceConfidence::High,
+            recovery_signal: None,
         };
         let (path, before, _, _) =
             super::read_usage_history(&pinned, &account).expect("empty history");

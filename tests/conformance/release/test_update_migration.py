@@ -202,13 +202,21 @@ class Phase6StaticContracts(unittest.TestCase):
         self.assertEqual(jobs["documentation"]["if"], "needs.changes.outputs.scope == 'documentation'")
         self.assertEqual(jobs["rust"]["runs-on"], "ubuntu-latest")
         self.assertEqual(jobs["conformance"]["runs-on"], "ubuntu-latest")
-        self.assertEqual(jobs["platform-smoke"]["strategy"]["matrix"]["os"], ["macos-latest", "windows-latest"])
+        self.assertEqual(jobs["platform-smoke"]["strategy"]["matrix"]["os"], ["windows-latest"])
         platform_commands = "\n".join(step.get("run", "") for step in jobs["platform-smoke"]["steps"])
         for crate in ("hive-core", "hive-render", "hive-update", "hive-cli"):
             self.assertIn(f"-p {crate}", platform_commands)
+        platform_runs = [step.get("run", "") for step in jobs["platform-smoke"]["steps"]]
+        workspace_tests = next(
+            index for index, run in enumerate(platform_runs) if run.endswith("--locked workspace")
+        )
+        monitor_smoke = next(
+            index for index, run in enumerate(platform_runs) if "windows-monitor-ci.py" in run
+        )
+        self.assertLess(workspace_tests, monitor_smoke)
         self.assertEqual(
             jobs["protected-merge-gate"]["needs"],
-            ["changes", "documentation", "rust", "conformance", "copier", "platform-smoke", "transfer-consume"],
+            ["changes", "documentation", "rust", "conformance", "conformance-windows", "copier", "platform-smoke", "transfer-consume"],
         )
         self.assertIn(
             'test "$DOCUMENTATION_RESULT" = success',
@@ -396,13 +404,24 @@ class Phase6StaticContracts(unittest.TestCase):
             {
                 "public-stable-docs",
                 "test-release-gate",
+                "real-host-clients",
                 "predecessor-recovery",
                 "unix",
                 "windows",
+                "windows-candidate-check",
                 "npm-umbrella",
                 "integrity-bundle",
             },
         )
+        # 2026-12-18: the Windows candidate check runs in the candidate run, for test channel
+        # candidates only, and test publication verifies its run-bound receipt.
+        windows_check = candidate_workflow["jobs"]["windows-candidate-check"]
+        self.assertEqual(windows_check["needs"], "windows")
+        self.assertEqual(windows_check["if"], "${{ inputs.channel == 'test' }}")
+        self.assertNotIn("secrets.", json.dumps(windows_check))
+        self.assertIn("--receipt-file", json.dumps(windows_check))
+        self.assertIn("--candidate-run-id \"$RUN_ID\"", publication)
+        self.assertIn("--candidate-dist dist", publication)
         self.assertEqual(set(publication_workflow["jobs"]), {"publish"})
         publication_triggers = publication_workflow.get(
             "on", publication_workflow.get(True)
@@ -489,7 +508,7 @@ class Phase6StaticContracts(unittest.TestCase):
         self.assertEqual(
             {(entry["runner"], entry["target"]) for entry in unix_matrix},
             {
-                ("macos-15", "aarch64-apple-darwin"),
+                ("macos-15-intel", "aarch64-apple-darwin"),
                 ("macos-15-intel", "x86_64-apple-darwin"),
                 ("ubuntu-24.04", "x86_64-unknown-linux-musl"),
                 ("ubuntu-24.04-arm", "aarch64-unknown-linux-musl"),
@@ -514,7 +533,6 @@ class Phase6StaticContracts(unittest.TestCase):
         )
         for required in (
             "Release candidate",
-            "macos-15",
             "macos-15-intel",
             "ubuntu-24.04",
             "ubuntu-24.04-arm",
@@ -1969,6 +1987,76 @@ try {
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_windows_installer_decodes_prior_test_build_version_and_restores_encoding(self) -> None:
+        # OV170-089: a direct install of a test build prints U+00B7 in --version.
+        # Under a CP437 caller the prior-ownership check refused its own install.
+        if sys.platform != "win32":
+            self.skipTest("native version decoding requires Windows PowerShell")
+        system = Path(os.environ["SystemRoot"])
+        shells = [system / "System32/WindowsPowerShell/v1.0/powershell.exe"]
+        if modern := shutil.which("pwsh.exe"):
+            shells.append(Path(modern))
+        with tempfile.TemporaryDirectory(prefix="hive-prior-version-") as temporary:
+            work = Path(temporary)
+            source, binary = work / "version.cs", work / "hive.exe"
+            source.write_text('''using System;
+using System.Text;
+public static class VersionFixture {
+    public static int Main() {
+        byte[] bytes=Encoding.UTF8.GetBytes(Environment.GetEnvironmentVariable("HIVE_TEST_VERSION")+"\\n");
+        Console.OpenStandardOutput().Write(bytes,0,bytes.Length);
+        return Int32.Parse(Environment.GetEnvironmentVariable("HIVE_TEST_EXIT"));
+    }
+}''', encoding="ascii")
+            compiler = system / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+            subprocess.run([str(compiler), "/nologo", "/target:exe", f"/out:{binary}", str(source)],
+                           capture_output=True, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+            script = work / "check.ps1"
+            script.write_text(r'''param([string]$Installer,[string]$Binary,[string]$Receipt)
+$ErrorActionPreference='Stop'
+$tokens=$null;$errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseFile($Installer,[ref]$tokens,[ref]$errors)
+if($errors.Count){throw 'installer syntax differs'}
+foreach($name in @('Test-HiveVersionOutput','Get-FileSha256','Get-ValidatedDirectReceipt','Assert-ExistingDirectInstall')){
+    $function=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
+    if($null -eq $function){throw "installer function missing: $name"}
+    Invoke-Expression $function.Extent.Text
+}
+$digest=Get-FileSha256 -Path $Binary
+@{schema_version=1;owner='direct';product='aigent-hive';version='0.17.0';package_version='0.17.0-test.20';artifact_sha256="sha256:$digest"} |
+    ConvertTo-Json -Compress | Set-Content -LiteralPath $Receipt -Encoding ascii
+foreach($case in @('valid','different-version','failed-command')) {
+    [Console]::OutputEncoding=[Text.Encoding]::GetEncoding(437)
+    $env:HIVE_TEST_VERSION='AIgent Hive v0.17.0-test #20 '+[char]0x00b7+' developer test build (released 2026-12-16)'
+    $env:HIVE_TEST_EXIT='0'
+    if($case -eq 'different-version'){$env:HIVE_TEST_VERSION='AIgent Hive v0.17.0-test #19 '+[char]0x00b7+' developer test build (released 2026-12-16)'}
+    if($case -eq 'failed-command'){$env:HIVE_TEST_EXIT='3'}
+    $accepted=$true
+    try {Assert-ExistingDirectInstall -Destination $Binary -ReceiptPath $Receipt} catch {
+        if($_.Exception.Message -ne 'existing hive binary is not owned by the direct installer'){throw}
+        $accepted=$false
+    }
+    if($accepted -ne ($case -eq 'valid')){throw ('wrong prior ownership result: '+$case)}
+    if([Console]::OutputEncoding.CodePage -ne 437){throw 'caller encoding was not restored'}
+}
+Write-Output 'prior test-build version accepted; mismatch and exit failure refused; encoding restored'
+''', encoding="ascii")
+            environment = {key: os.environ[key] for key in
+                           ("SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432")
+                           if key in os.environ}
+            for key in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "CODEX_HOME"):
+                environment[key] = str(work)
+            environment["PATH"] = str(system / "System32")
+            for shell in shells:
+                with self.subTest(shell=shell.name):
+                    result = subprocess.run([str(shell), "-NoProfile", "-NonInteractive", "-File", str(script),
+                                             "-Installer", str(ROOT / "scripts/install.ps1"), "-Binary", str(binary),
+                                             "-Receipt", str(work / "install-receipt.json")],
+                                            cwd=work, env=environment, input=b"", capture_output=True, timeout=30,
+                                            creationflags=subprocess.CREATE_NO_WINDOW)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertIn(b"encoding restored", result.stdout)
+
     def test_windows_installer_decodes_native_version_and_restores_encoding(self) -> None:
         if sys.platform != "win32":
             self.skipTest("native version decoding requires Windows PowerShell")
@@ -2374,6 +2462,64 @@ class Phase6CliContracts(unittest.TestCase):
         )
         self.assertEqual(process.returncode, 2)
         self.assertEqual(result["changed_paths"], [])
+
+
+class Issue407InstallShRepro(unittest.TestCase):
+    """Reproductions for #407 defects 22 and 24. Marked expectedFailure until fixed."""
+
+    # #407 결함 22: install.sh의 mktemp 이름(`.`으로 끝나는 접두사)도 CLEANUP_TARGETS에 있어야
+    # Hades가 macOS/Linux 잔여물을 정리함.
+    def test_issue_407_defect_22_install_sh_staging_names_have_cleanup_targets(self) -> None:
+        registry = (ROOT / "crates/hive-core/src/state_registry.rs").read_text(encoding="utf-8")
+        body = registry.split("pub const CLEANUP_TARGETS", 1)[1].split("];", 1)[0]
+        prefixes = re.findall(
+            r'target\(\s*Base::(?:InstallPrefix|TempDir)\s*,\s*(?:"[^"]*"|[A-Z_]+)\s*,\s*"([^"]+)"',
+            body,
+        )
+        self.assertTrue(prefixes)
+        installer = (ROOT / "scripts/install.sh").read_text(encoding="utf-8")
+        templates = re.findall(r'mktemp (?:-d )?"[^"]*/([^"/]+)"', installer)
+        self.assertEqual(len(templates), 3, templates)
+        uncovered = [
+            template
+            for template in templates
+            if not any(template.replace("XXXXXX", "a1B2c3").startswith(p) for p in prefixes)
+        ]
+        self.assertEqual(uncovered, [], f"cleanup prefixes: {prefixes}")
+
+    # #407 결함 24: setgid(2755) 부모 아래에서 `mkdir -m 0755`가 2755 폴더를 만들어도
+    # install.sh가 특수 비트를 지우고 755 검사를 통과해야 함(Linux 전용).
+    def test_issue_407_defect_24_prefix_under_setgid_parent_is_created(self) -> None:
+        if not sys.platform.startswith("linux"):
+            raise unittest.SkipTest("setgid directory inheritance is reproduced on Linux only")
+        source = (ROOT / "scripts/install.sh").read_text(encoding="utf-8")
+        functions = []
+        for name in ("directory_mode", "ensure_safe_directory_chain"):
+            match = re.search(rf"^{name}\(\) {{\n.*?^}}\n", source, re.MULTILINE | re.DOTALL)
+            self.assertIsNotNone(match, name)
+            functions.append(match.group(0))
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            shared = root / "shared"
+            shared.mkdir()
+            os.chmod(shared, 0o2755)
+            if not os.stat(shared).st_mode & stat.S_ISGID:
+                raise unittest.SkipTest("this file system does not keep the setgid bit")
+            script = root / "chain.sh"
+            script.write_text(
+                "operating_system=Linux\n"
+                + "".join(functions)
+                + 'ensure_safe_directory_chain "$1"\n',
+                encoding="utf-8",
+            )
+            process = subprocess.run(
+                ["sh", str(script), str(shared / "prefix" / "bin")],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(process.returncode, 0, process.stderr)
+            self.assertTrue((shared / "prefix" / "bin").is_dir())
 
 
 if __name__ == "__main__":

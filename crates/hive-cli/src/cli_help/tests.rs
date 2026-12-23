@@ -156,10 +156,14 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
     (&["user_setup.rs", "user_setup"], &["setup"], &[]),
     (&["user_install.rs", "user_install"], &["install", "uninstall", "update"],
      &["--json", "--version", "--full", "--purge", "--operation"]),
-    (&["update.rs", "update_activation.rs", "update_activation", "update_discovery.rs", "update_bridge"],
-     &["update", "release"], &["--global", "--prefix", "--ignore-scripts", "--interaction"]),
+    // update_help names the hidden handoff protocol option the 0.17 parent passes to its child.
+    (&["update.rs", "update_activation.rs", "update_activation", "update_discovery.rs", "update_bridge",
+       "update_help.rs", "update_help"],
+     &["update", "release"], &["--global", "--prefix", "--ignore-scripts", "--interaction", "--protocol"]),
     (&["usage_control.rs", "usage_control", "usage_install.rs", "usage_monitor.rs", "usage_monitor"],
-     &["usage"], &["--cask", "--incident", "--unknown"]),
+     &["usage"], &["--cask", "--confirm-session-interruption", "--headless", "--incident", "--unknown"]),
+    (&["usage_guard_tools.rs", "usage_guard_tools", "usage_notice.rs"], &["usage-guard"],
+     &["--desktop-stop", "--mode"]),
     (&["knowledge.rs", "knowledge", "knowledge_transfer.rs", "knowledge_scan.rs", "vector.rs",
        "vector_auth.rs", "vector_batch.rs", "vector_index.rs", "vector_query.rs"],
      &["knowledge", "source-wiki", "index"],
@@ -167,26 +171,48 @@ const SOURCES: &[(&[&str], &[&str], &[&str])] = &[
        "--short", "--show-toplevel", "--version"]),
     (&["source_wiki.rs"], &["source-wiki"], &["--other"]),
     (&["custom_agent_cli.rs"], &["agent"], &[]),
-    (&["discord.rs"], &["discord"], &[]),
+    // Removed options that are parsed only to refuse them with the fixed token name.
+    (&["discord.rs", "discord"], &["discord"], &["--token-env", "--webhook-env"]),
     (&["judge.rs"], &["judge"], &[]),
     (&["korean.rs"], &["korean"], &[]),
-    (&["loop_engineering.rs"], &["loop"], &[]),
+    (&["loop_engineering.rs", "autonomous_loop.rs", "autonomous_loop"], &["loop"], &[]),
     (&["orchestration.rs"], &["orchestration"], &[]),
     (&["policy.rs", "policy"], &["policy"], &[]),
-    (&["project_upgrade.rs", "project_upgrade"], &["project"], &[]),
+    (&["project_upgrade.rs", "project_upgrade", "project_catalog.rs", "project_catalog"], &["project"],
+     &["--absolute-git-dir", "--allow-empty", "--initial-branch=main", "--max-parents=0", "--porcelain",
+       "--quiet", "--show-toplevel", "--untracked-files=no"]),
     (&["report.rs"], &["report"], &[]),
     (&["role.rs"], &["role"], &[]),
-    (&["roster.rs"], &["roster"], &["--unknown"]),
-    (&["run.rs", "run"], &["run"], &[]),
-    (&["session.rs"], &["session"], &[]),
-    (&["storage.rs"], &["storage", "prune"], &[]),
+    (&["roster.rs", "roster_models.rs", "roster_models"], &["roster"], &["--unknown"]),
+    (&["design.rs"], &["design"], &[]),
+    (&["migration.rs", "agent_prompt.rs"], &["migration"], &["--to"]),
+    // First-run migration reads commands, never parses options of its own (OV170-089).
+    (&["upgrade.rs", "upgrade"], &[], &[]),
+    // auto_handoff.rs passes these to git.
+    (&["run.rs", "run"], &["run"], &["--branch", "--format=%h %s", "--git-common-dir", "--no-merges",
+       "--no-optional-locks", "--path-format=absolute", "--porcelain=v2", "--show-toplevel",
+       "--untracked-files=normal"]),
+    (&["session.rs", "session"], &["session"], &[]),
+    // The overclock tests drive `hive session slot` commands too.
+    (&["overclock.rs", "overclock_tests.rs"], &["overclock", "session"], &[]),
+    (&["storage.rs", "disk_space.rs"], &["storage", "prune"], &[]),
+    // The automatic cleanup reads --target from whichever ordinary command runs.
+    // Its lane worktree step passes these to git.
+    // Its agent worktree step passes these to git and gh.
+    (&["cleanup.rs", "cleanup"], &[], &["--ff-only", "--format=%(upstream:track)", "--format=%ct",
+        "--is-ancestor", "--porcelain", "--quiet", "--untracked-files=all", "--verify",
+        "--absolute-git-dir", "--head", "--json", "--limit", "--state"]),
+    // shell_targets.rs reads shell commands (git, curl, wget, cp) for the rule 1 hook.
+    (&["workspace.rs", "workspace"], &["workspace"], &["--git-path", "--show-prefix", "--branch",
+       "--depth", "--origin", "--output", "--output-document", "--target-directory"]),
     (&["summon.rs"], &["summon"], &[]),
     (&["msg.rs", "msg"], &["msg", "stop"], &[]),
     // The usage provider adapters call codexbar and host CLIs, not Hive parsers.
     (&["usage.rs", "usage"], &[], &["--all-accounts", "--format", "--json-only", "--provider",
        "--source", "--stdio", "--version"]),
-    (&["cli_help.rs", "cli_help", "display_options.rs", "gods.rs", "human_output.rs",
-       "human_output", "user_directives.rs"], &[], &[]),
+    (&["cli_help.rs", "cli_help", "display_options.rs", "sub_functions.rs", "human_output.rs",
+       "human_output", "user_directives.rs", "browser.rs", "notice.rs", "user_root_argument.rs"],
+     &[], &["--output"]),
 ];
 
 #[test]
@@ -426,7 +452,7 @@ fn every_old_usage_line_stays_reachable_from_some_help() {
     {
         let words: Vec<&str> = line.split_whitespace().collect();
         let family = words[1];
-        if family == "<god>" || line.ends_with("--help") {
+        if family == "<sub-function>" || line.ends_with("--help") {
             continue;
         }
         let arguments = vec![family.to_owned(), "--help".to_owned()];
@@ -503,4 +529,41 @@ fn retired_top_level_commands_point_to_hive_advanced() {
          Next: see hive advanced --help for options and examples.\n"
     );
     assert!(moved_command(&["usage".to_owned()]).is_none());
+}
+
+/// Every action a command's own help names (`hive <command> <action>`) passes the precheck, so
+/// a documented action is never refused as a typo of a similar one (`register` vs `registry`).
+#[test]
+fn every_action_a_command_help_names_passes_the_precheck() {
+    for command in COMMANDS
+        .iter()
+        .filter(|command| !command.subcommands.is_empty())
+    {
+        let request = vec![command.name.to_owned(), "--help".to_owned()];
+        let Some(text) = help_request(&request, InterfaceLanguage::En) else {
+            continue;
+        };
+        let prefix = format!("hive {} ", command.name);
+        for line in text.lines() {
+            let Some(rest) = line.trim().strip_prefix(&prefix) else {
+                continue;
+            };
+            let Some(action) = rest
+                .split_whitespace()
+                .next()
+                .map(|word| word.trim_end_matches([':', ',', '.']))
+            else {
+                continue;
+            };
+            if action.starts_with(['-', '<', '[', '(']) {
+                continue;
+            }
+            let arguments = vec![command.name.to_owned(), action.to_owned()];
+            assert!(
+                precheck(&arguments).is_none(),
+                "`hive {} {action}` is named in its help but refused",
+                command.name
+            );
+        }
+    }
 }

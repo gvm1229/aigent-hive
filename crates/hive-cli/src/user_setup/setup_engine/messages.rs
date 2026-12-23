@@ -29,14 +29,11 @@ fn stored(path: &Path, relative: &str) -> Option<InterfaceLanguage> {
 pub(in crate::user_setup) fn language_at(root: &Path, target: Option<&Path>) -> InterfaceLanguage {
     if target.is_none_or(|target| hive_core::ensure_consumer_target(target).is_ok()) {
         if let Ok(store) = user_setup::progress_store::ProgressStore::open(root, target) {
-            if let Ok(snapshot) = store.load() {
-                if let Some(language) = snapshot
-                    .progress
-                    .as_ref()
-                    .and_then(|progress| selected(&progress.answers["interface_language"]))
-                {
-                    return language;
-                }
+            if let Some(language) = store
+                .peek_answers()
+                .and_then(|answers| selected(&answers["interface_language"]))
+            {
+                return language;
             }
         }
         if let Some(language) = target.and_then(|target| stored(target, ".hive/setup-answers.yml"))

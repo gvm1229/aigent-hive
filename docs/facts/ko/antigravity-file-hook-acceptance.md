@@ -9,7 +9,7 @@ summary: "사용자 실행 보고와 독립 파일 대조로 한 쌍의 편집 �
 tags: [acceptance, antigravity, hooks]
 aliases: []
 sources:
-  - "repo:docs/research/antigravity-file-acceptance-2026-09-20.md#sha256:e4dc396b9f596c989eaf89428594313c3e29f1d3520d5227961e4b2c30cdacdd"
+  - "repo:docs/research/antigravity-file-acceptance-2026-09-20.md#sha256:6e59affddeb9cdbbbc5f7764c553c41f1ded9954075e1a6fd0a8a9c7956de718"
 links: [codex-file-hook-acceptance]
 reviewed_revision: "git:e40a543f196db5a42da09640069fceba65f10df2"
 status: active

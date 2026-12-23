@@ -373,7 +373,7 @@ pub(in crate::user_setup) fn execute(
             return validate_file(&options, answers, None, caps.path(), &global);
         }
     }
-    apply_file(
+    apply_recorded(
         arguments,
         &options,
         &global,
@@ -383,6 +383,31 @@ pub(in crate::user_setup) fn execute(
         caps.path(),
         &cap_bytes,
     )
+}
+
+/// Setup writes old settings paths: give moved settings back their old files first, then move
+/// them into project.toml/project.lock, creating the pair on a fresh setup (0.17.0 leaves no old
+/// layout). Records even after a failed apply (its rollback restored the old files); the apply's
+/// own error wins over a recording error.
+#[allow(clippy::too_many_arguments)]
+fn apply_recorded(
+    arguments: &crate::SetupArguments,
+    options: &Options,
+    global: &hive_render::GlobalProjectPreferences,
+    store: &ProgressStore,
+    snapshot: &mut user_setup::progress_store::ProgressSnapshot,
+    answers: Value,
+    caps: &Path,
+    cap_bytes: &[u8],
+) -> Result<SetupOutcome, RenderError> {
+    super::unfold_settings(options).map_err(as_render)?;
+    let outcome = apply_file(
+        arguments, options, global, store, snapshot, answers, caps, cap_bytes,
+    );
+    let recorded = super::record_settings(options, Ok(())).map_err(as_render);
+    let outcome = outcome?;
+    recorded?;
+    Ok(outcome)
 }
 
 #[allow(clippy::too_many_arguments)]

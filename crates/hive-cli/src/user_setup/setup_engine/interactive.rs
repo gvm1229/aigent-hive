@@ -1,4 +1,7 @@
-use super::{catalog, terminal::Terminal};
+use super::{
+    catalog,
+    terminal::{Reply, Terminal},
+};
 use crate::user_setup::{
     self,
     progress_store::{ProgressPhase, ProgressSnapshot, ProgressStore, SetupProgress},
@@ -9,6 +12,7 @@ use hive_core::preferences::{
 };
 use hive_core::setup::{AnswerInput, InteractionMode, InteractionRequest, Question};
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::io::{self, BufRead, IsTerminal, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -38,6 +42,7 @@ pub(in crate::user_setup) fn handles(arguments: &[String]) -> bool {
 
 // Independent CLI switches; parse rejects conflicting combinations before any write.
 #[allow(clippy::struct_excessive_bools)]
+#[derive(Clone)]
 struct Options {
     root: PathBuf,
     interaction: InteractionRequest,
@@ -49,6 +54,11 @@ struct Options {
     section: Option<String>,
     legacy_budget: Option<crate::update_bridge::LegacyBudget>,
     update_hosts: Vec<String>,
+    discard_pending: bool,
+    /// Lists the bot's Discord channels for the channel questions; tests pass a fake.
+    discord_channels: super::discord_channels::ChannelSource,
+    /// Registers who answers decision questions by reaction; tests pass a fake.
+    discord_register: super::discord_decision_user::Registrar,
 }
 
 fn parse(arguments: &[String]) -> Result<Options, SetupError> {
@@ -63,6 +73,9 @@ fn parse(arguments: &[String]) -> Result<Options, SetupError> {
         section: None,
         legacy_budget: None,
         update_hosts: Vec::new(),
+        discard_pending: false,
+        discord_channels: crate::discord::channels::list_channels,
+        discord_register: super::discord_decision_user::LIVE,
     };
     let mut seen = std::collections::BTreeSet::new();
     let mut scope = None;
@@ -79,6 +92,7 @@ fn parse(arguments: &[String]) -> Result<Options, SetupError> {
             "--review" => options.review = true,
             "--show" => options.show = true,
             "--dry-run" => options.dry_run = true,
+            "--discard-pending" => options.discard_pending = true,
             "--scope" | "--user-root" | "--output" | "--section" | "--review-answers" => {
                 let value = arguments
                     .get(index + 1)
@@ -107,6 +121,12 @@ fn parse(arguments: &[String]) -> Result<Options, SetupError> {
         || (options.resume && options.dry_run && !options.review)
         || (options.review && (!options.resume || options.show || options.section.is_some()))
         || (options.review_answers.is_some() && (!options.review || options.dry_run))
+        || (options.discard_pending
+            && (options.resume
+                || options.review
+                || options.show
+                || options.dry_run
+                || options.section.is_some()))
     {
         return Err(SetupError::Input(
             "choose user setup or a separate settings inspection".to_owned(),
@@ -135,9 +155,30 @@ pub(in crate::user_setup) fn run(arguments: &[String], summary: bool) -> ExitCod
                 .resolve(io::stdin().is_terminal(), io::stderr().is_terminal())
                 .map_err(SetupError::Input)?;
             let mut result = execute(&options, mode, &mut terminal)?;
-            // OV160-013 U4: the usage section offers the consented Claude status-line connection.
+            // OV160-013 U4: the usage section offers consented status-line connections.
             if options.section.as_deref() == Some("usage") && result.exit_code == 0 {
                 crate::user_setup::claude_statusline::offer(&options.root, &mut result);
+                crate::user_setup::antigravity_statusline::offer(&options.root, &mut result);
+            }
+            // OV170-240: where Claude usage cannot be measured at all, setup says so once.
+            if matches!(options.section.as_deref(), None | Some("usage"))
+                && !options.dry_run
+                && !options.show
+            {
+                crate::usage_control::unmeasured_after_setup(&options.root, &mut result);
+            }
+            // OV170-022: the tools section offers the consented Claude browser enforcement.
+            if options.section.as_deref() == Some("tools") && result.exit_code == 0 {
+                crate::user_setup::browser_report::report(&options.root, &mut result);
+                crate::user_setup::claude_browser_deny::offer(&options.root, &mut result);
+            }
+            // OV170-076 S19: full setup and the tools section ask the host-memory question.
+            if matches!(options.section.as_deref(), None | Some("tools")) && result.exit_code == 0 {
+                crate::user_setup::claude_memory::offer(&options.root, &mut result);
+            }
+            // OV170-076 S12 (decision 29): full setup and the wiki section ask the cleanup period.
+            if matches!(options.section.as_deref(), None | Some("wiki")) && result.exit_code == 0 {
+                crate::knowledge::optimization_offer(&options.root, &mut result.data);
             }
             Ok(result)
         })
@@ -148,69 +189,6 @@ pub(in crate::user_setup) fn run(arguments: &[String], summary: bool) -> ExitCod
         result
     };
     crate::emit_action_result(&result)
-}
-
-pub(in crate::user_setup) fn resume_pending_update(
-    root: &Path,
-    interactive: bool,
-    confirmed_only: bool,
-) -> Result<Option<crate::ActionResult>, SetupError> {
-    let store = ProgressStore::open(root, None)?;
-    let Some(progress) = store
-        .load()?
-        .progress
-        .filter(|progress| progress.phase != ProgressPhase::Complete)
-    else {
-        return Ok(None);
-    };
-    if !matches!(
-        progress.phase,
-        ProgressPhase::Applying | ProgressPhase::RecoverableFailure
-    ) && progress.legacy_migration.is_none()
-        && progress.base_config_digest != user_setup::progress_store::optional_digest(None)
-    {
-        // An unconfirmed personal reconfiguration must not block a software update.
-        return Ok(None);
-    }
-    if confirmed_only
-        && !matches!(
-            progress.phase,
-            ProgressPhase::Applying | ProgressPhase::RecoverableFailure
-        )
-    {
-        let mut result = pending(
-            super::messages::language_at(root, None),
-            "hive.update-input-pending",
-        );
-        result.action = "UpdateHiveUser";
-        result.next_action = Some(crate::update_bridge::resume_command(root));
-        return Ok(Some(result));
-    }
-    let mode = if interactive {
-        InteractionMode::Terminal
-    } else {
-        InteractionMode::NonInteractive
-    };
-    let mut terminal = Terminal {
-        reader: io::stdin().lock(),
-        writer: io::stderr().lock(),
-        language: InterfaceLanguage::En,
-    };
-    let mut result = super::update::complete(root, mode, &mut terminal)
-        .unwrap_or_else(|error| super::messages::failure(&error, terminal.language));
-    result.action = "UpdateHiveUser";
-    if result.exit_code != 0 {
-        result.next_action = Some(crate::update_bridge::resume_command(root));
-    }
-    let data = result.data.get_or_insert_with(|| json!({}));
-    if !data["steps"].is_object() {
-        data["steps"] = json!({});
-    }
-    data["steps"]["core"] = json!("not-run");
-    data["from_version"] = Value::Null;
-    data["to_version"] = json!(env!("CARGO_PKG_VERSION"));
-    data["resume_command"] = json!(result.next_action);
-    Ok(Some(result))
 }
 
 pub(super) fn execute_update<R: BufRead, W: Write>(
@@ -229,6 +207,9 @@ pub(super) fn execute_update<R: BufRead, W: Write>(
         section: None,
         legacy_budget: None,
         update_hosts: Vec::new(),
+        discard_pending: false,
+        discord_channels: crate::discord::channels::list_channels,
+        discord_register: super::discord_decision_user::LIVE,
     };
     execute(&options, mode, terminal)
 }
@@ -252,6 +233,9 @@ pub(in crate::user_setup) fn update_with_terminal<R: BufRead, W: Write>(
         section: None,
         legacy_budget: Some(budget),
         update_hosts: hosts.to_vec(),
+        discard_pending: false,
+        discord_channels: crate::discord::channels::list_channels,
+        discord_register: super::discord_decision_user::LIVE,
     };
     let mut terminal = Terminal {
         reader,
@@ -262,6 +246,7 @@ pub(in crate::user_setup) fn update_with_terminal<R: BufRead, W: Write>(
         .ok()
         .and_then(|cap| user_setup::load_operational_config(&cap).ok().flatten());
     let before = super::update_summary::baseline(root, saved.as_ref());
+    let prior_version = crate::user_install::oldest_installed_product_version(root);
     let mut result = execute(&options, InteractionMode::Terminal, &mut terminal)
         .unwrap_or_else(|failure| super::messages::failure(&failure, terminal.language));
     if result.exit_code == 0 {
@@ -270,7 +255,13 @@ pub(in crate::user_setup) fn update_with_terminal<R: BufRead, W: Write>(
                 .map_err(SetupError::Conflict)?;
             let saved = user_setup::load_operational_config(&cap)?
                 .ok_or_else(|| SetupError::Verification("updated settings are missing".into()))?;
-            super::update_summary::complete(root, before.as_ref(), &saved, &mut result)
+            super::update_summary::complete(
+                root,
+                before.as_ref(),
+                prior_version.as_deref(),
+                &saved,
+                &mut result,
+            )
         })();
         if let Err(error) = summary {
             result = super::messages::failure(&error, terminal.language);
@@ -340,19 +331,34 @@ fn route_pending_to_agent(
         "hive setup --scope user --resume --user-root '{quoted_root}'{}",
         if review { " --review" } else { "" }
     );
-    let agent = if review {
-        [
+    let mut agent = if review {
+        vec![
             format!("{terminal} --dry-run --output json"),
             format!("{terminal} --review-answers <answers-file> --output json"),
         ]
     } else {
-        [
+        vec![
             format!("hive setup --scope user --user-root '{quoted_root}' --show --summary --output json"),
             format!(
                 "hive setup --scope user --user-root '{quoted_root}' --answers <patch-file> --input-channel agent --dry-run --output json"
             ),
         ]
     };
+    let incompatible = result
+        .data
+        .as_ref()
+        .is_some_and(|data| data["pending_state"] == "incompatible");
+    if incompatible {
+        agent.push(format!(
+            "hive setup --scope user --user-root '{quoted_root}' --discard-pending --output json"
+        ));
+        result.message.clone_from(&(if language == InterfaceLanguage::En {
+            "The saved unfinished setup can no longer continue because the settings or questions changed after it started. It was never applied. Run --discard-pending to keep a copy and clear it (the settings file stays unchanged), or continue in a terminal to start again."
+        } else {
+            "저장된 미완료 설정은 그 뒤 설정이나 질문이 바뀌어 이어서 진행할 수 없습니다. 아직 적용하지 않은 답안입니다. --discard-pending으로 사본을 보관하고 정리하거나(설정 파일은 그대로), 터미널에서 다시 시작하세요."
+        })
+        .to_owned());
+    }
     result.next_action = Some(agent.join("\n"));
     if review {
         result.message.clone_from(&(if language == InterfaceLanguage::En {
@@ -416,9 +422,18 @@ fn execute_inner<R: BufRead, W: Write>(
         };
         super::host_scope::check_request(progress, &options.update_hosts)?;
     }
+    if options.discard_pending {
+        return discard_pending(&store, &snapshot, terminal.language);
+    }
     if let Some(result) =
         preliminary_result(options, mode, &store, &snapshot, config.as_ref(), terminal)?
     {
+        return Ok(result);
+    }
+    if !options.dry_run {
+        retire_incompatible_draft(&store, &mut snapshot, terminal)?;
+    }
+    if let Some(result) = offer_restart(options, mode, &store, &mut snapshot, terminal)? {
         return Ok(result);
     }
     refresh_questions(options, &store, &mut snapshot, terminal)?;
@@ -491,6 +506,157 @@ fn collect_conversation<R: BufRead, W: Write>(
     } else {
         collect(store, progress, &questions.questions, options, terminal)
     }
+}
+
+/// A terminal run tells the person that an unconfirmed draft can no longer continue, keeps a copy,
+/// and starts again from the saved settings. Nothing is applied and no consent is carried over.
+fn retire_incompatible_draft<R: BufRead, W: Write>(
+    store: &ProgressStore,
+    snapshot: &mut ProgressSnapshot,
+    terminal: &mut Terminal<R, W>,
+) -> Result<(), SetupError> {
+    let Some(progress) = snapshot.progress.as_ref() else {
+        return Ok(());
+    };
+    if !store.incompatible_draft(progress)? {
+        return Ok(());
+    }
+    let archive = store.abandon_draft(snapshot)?;
+    *snapshot = store.load()?;
+    terminal.say(
+        &format!("저장된 미완료 설정은 그 뒤 설정 파일이나 질문 목록이 바뀌어 이어서 진행할 수 없습니다. 아직 적용하지 않은 답안이므로 현재 설정 파일은 그대로 두고, 미완료 답안은 {archive}에 보관했습니다. 현재 설정에서 다시 시작합니다. 새 상시 감시는 다시 \"예\"라고 답하기 전에는 등록하지 않습니다."),
+        &format!("The saved unfinished setup can no longer continue because the settings file or the question list changed after it started. It was never applied, so the current settings file is unchanged and the unfinished answers were kept at {archive}. Setup starts again from the current settings. New monitoring is not registered unless you answer yes again."),
+    )
+}
+
+/// Explicitly retires an unconfirmed draft for a person or an AI agent. Confirmed operations
+/// carry recovery evidence and must be resumed instead.
+fn discard_pending(
+    store: &ProgressStore,
+    snapshot: &ProgressSnapshot,
+    language: InterfaceLanguage,
+) -> Result<crate::ActionResult, SetupError> {
+    let Some(progress) = snapshot
+        .progress
+        .as_ref()
+        .filter(|p| p.phase != ProgressPhase::Complete)
+    else {
+        return Ok(result(
+            "success",
+            0,
+            "hive.setup-nothing-pending",
+            language,
+            "보관할 미완료 설정이 없습니다. 설정 파일은 바뀌지 않았습니다.",
+            "No unfinished setup is pending. The settings file was not changed.",
+            None,
+            None,
+        ));
+    };
+    if !user_setup::progress_store::unconfirmed(progress) {
+        return Err(SetupError::Conflict(
+            "a confirmed or migrating setup must be resumed with --resume so recovery can finish; nothing was discarded".into(),
+        ));
+    }
+    let operation_id = progress.operation_id.clone();
+    let archive = store.abandon_draft(snapshot)?;
+    let mut done = result(
+        "success",
+        0,
+        "hive.setup-pending-discarded",
+        language,
+        "아직 적용하지 않은 미완료 설정을 보관하고 정리했습니다. 설정 파일은 바뀌지 않았고 상시 감시도 켜지지 않았습니다.",
+        "The unapplied unfinished setup was kept as a copy and cleared. The settings file was not changed and monitoring was not turned on.",
+        Some(json!({"operation_id":operation_id,"archived_draft":archive,"settings_changed":false})),
+        None,
+    );
+    done.changed_paths = vec![store.relative.to_string_lossy().replace('\\', "/")];
+    Ok(done)
+}
+
+/// Before a terminal run uses an unfinished draft, ask whether to continue it or start over.
+/// Returns a finished result when the run ends or continues here, `None` to go on.
+fn offer_restart<R: BufRead, W: Write>(
+    options: &Options,
+    mode: InteractionMode,
+    store: &ProgressStore,
+    snapshot: &mut ProgressSnapshot,
+    terminal: &mut Terminal<R, W>,
+) -> Result<Option<crate::ActionResult>, SetupError> {
+    // A person who left setup unfinished chooses to continue or start over; it never continues
+    // by itself. `--resume` already says "continue", and agents keep their pending result.
+    if mode == InteractionMode::Terminal && !options.resume && !options.dry_run {
+        if let Some(progress) = snapshot.progress.as_ref().filter(|progress| {
+            user_setup::progress_store::unconfirmed(progress) && store.resume_ready(progress)
+        }) {
+            terminal.language = match progress.answers["interface_language"].as_str() {
+                Some("en") => InterfaceLanguage::En,
+                Some("ko") => InterfaceLanguage::Ko,
+                _ => terminal.language,
+            };
+            match choose_resume(terminal)? {
+                None => return Ok(Some(pending(terminal.language, "hive.setup-input-pending"))),
+                Some(true) => {
+                    let resumed = Options {
+                        resume: true,
+                        ..options.clone()
+                    };
+                    return execute_inner(&resumed, mode, terminal).map(Some);
+                }
+                Some(false) => {
+                    let archive = store.abandon_draft(snapshot)?;
+                    *snapshot = store.load()?;
+                    terminal.say(
+                        &format!("끝내지 않은 설정 답안을 {archive}에 보관하고 처음부터 다시 시작합니다. 저장된 설정 값은 그대로이며 현재값으로 보여 줍니다."),
+                        &format!("The unfinished answers were kept at {archive}. Setup starts over; your saved settings are unchanged and shown as current values."),
+                    )?;
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Ask whether to continue an unfinished setup or start over. `Some(true)` continues,
+/// `Some(false)` starts over, `None` stops.
+fn choose_resume<R: BufRead, W: Write>(
+    terminal: &mut Terminal<R, W>,
+) -> Result<Option<bool>, SetupError> {
+    let text = |ko: &str, en: &str| hive_core::setup::LocalizedText {
+        ko: ko.to_owned(),
+        en: en.to_owned(),
+    };
+    let choice = |value: &str, ko: &str, en: &str| hive_core::setup::Choice {
+        value: value.to_owned(),
+        label: text(ko, en),
+    };
+    let question = Question {
+        id: "user-resume".to_owned(),
+        revision: 1,
+        section: "language".to_owned(),
+        scope: PreferenceScope::User,
+        key: "/setup_resume".to_owned(),
+        input: hive_core::setup::InputKind::Choice,
+        prompt: text(
+            "지난번에 끝내지 않은 설정이 있습니다. 어떻게 할까요?",
+            "You left a setup unfinished last time. What would you like to do?",
+        ),
+        help: text(
+            "처음부터 다시 하면 끝내지 않은 답안은 보관 뒤 정리됩니다. 저장된 설정 값은 어느 쪽이든 그대로입니다.",
+            "Starting over keeps a copy of the unfinished answers and clears them. Your saved settings stay unchanged either way.",
+        ),
+        options: vec![
+            choice("continue", "이어서 하기(권장)", "Continue where I left off (recommended)"),
+            choice("restart", "처음부터 다시", "Start over"),
+        ],
+        default: Some(json!("continue")),
+        minimum: None,
+        maximum: None,
+        when: Vec::new(),
+    };
+    Ok(match terminal.ask(&question, None)? {
+        AnswerInput::Answered { value, .. } => Some(value == json!("continue")),
+        AnswerInput::Interrupted => None,
+    })
 }
 
 fn refresh_questions<R: BufRead, W: Write>(
@@ -566,14 +732,17 @@ fn preliminary_result<R: BufRead, W: Write>(
         ));
     }
     if options.show {
-        return inspect_settings(
+        let mut shown = inspect_settings(
             &options.root,
             config,
             snapshot,
             terminal,
             options.interaction.json,
-        )
-        .map(Some);
+        )?;
+        if let (Some(state), Some(data)) = (pending_state(store, snapshot)?, shown.data.as_mut()) {
+            data["pending_state"] = json!(state);
+        }
+        return Ok(Some(shown));
     }
     let confirmed_resume = options.resume
         && snapshot.progress.as_ref().is_some_and(|p| {
@@ -583,9 +752,36 @@ fn preliminary_result<R: BufRead, W: Write>(
             )
         });
     if mode != InteractionMode::Terminal && !confirmed_resume {
-        return Ok(Some(pending(terminal.language, "hive.setup-needs-input")));
+        let mut result = pending(terminal.language, "hive.setup-needs-input");
+        if pending_state(store, snapshot)? == Some("incompatible") {
+            result.data = Some(json!({"pending_state":"incompatible"}));
+        }
+        return Ok(Some(result));
     }
     Ok(None)
+}
+
+/// How an unfinished operation can continue: `resumable` drafts continue with --resume,
+/// `confirmed` operations finish recovery with --resume, and `incompatible` drafts can only be
+/// retired with --discard-pending (a terminal run or an agent apply also retires them).
+fn pending_state(
+    store: &ProgressStore,
+    snapshot: &ProgressSnapshot,
+) -> Result<Option<&'static str>, SetupError> {
+    let Some(progress) = snapshot
+        .progress
+        .as_ref()
+        .filter(|p| p.phase != ProgressPhase::Complete)
+    else {
+        return Ok(None);
+    };
+    Ok(Some(if store.incompatible_draft(progress)? {
+        "incompatible"
+    } else if user_setup::progress_store::unconfirmed(progress) {
+        "resumable"
+    } else {
+        "confirmed"
+    }))
 }
 
 fn fresh_answers() -> Value {
@@ -599,39 +795,343 @@ fn collect<R: BufRead, W: Write>(
     options: &Options,
     terminal: &mut Terminal<R, W>,
 ) -> Result<bool, SetupError> {
-    let selected = |id: &str| {
-        questions
-            .iter()
-            .find(|q| q.id == id)
-            .ok_or_else(|| SetupError::Internal("missing setup question".to_owned()))
-    };
-    if !choose_section(store, progress, selected("user-section")?, terminal)? {
+    if !choose_section(
+        store,
+        progress,
+        selected(questions, "user-section")?,
+        terminal,
+    )? {
         return Ok(false);
     }
     let needs_language = progress.answers.get("interface_language").is_none()
         || (progress.selected_section.as_deref() == Some("language")
-            && !answered(progress, selected("user-language")?));
-    // Step numbers: questions asked so far and the total still planned with the current answers.
-    let mut asked = 0;
-    let planned = |progress: &Conversation, quick: bool, from: usize| {
-        super::host_windows::expand(questions, &progress.answers)
+            && !answered(progress, selected(questions, "user-language")?));
+    let mut walk = Walk {
+        store,
+        questions,
+        options,
+        asks_mode: progress.setup_mode.is_none() && progress.selected_section.is_none(),
+        history: Vec::new(),
+        revisit: BTreeSet::new(),
+        steps: Steps::default(),
+        index: 0,
+        review: false,
+    };
+    let mut at = if needs_language {
+        Some(Visit::Language)
+    } else {
+        after_language(progress, questions, terminal)?;
+        Some(Visit::Mode)
+    };
+    loop {
+        let flow = match at.take() {
+            Some(Visit::Language) => walk.language(progress, terminal)?,
+            Some(Visit::Mode) => match walk.mode(progress, terminal)? {
+                Some(flow) => flow,
+                None => continue,
+            },
+            Some(Visit::Question(id)) => {
+                walk.index = walk.position(progress, &id);
+                continue;
+            }
+            Some(Visit::Discord(id)) => {
+                walk.index = walk.position(progress, &id);
+                walk.review = true;
+                continue;
+            }
+            None => match walk.next(progress, terminal)? {
+                Some(flow) => flow,
+                None => return Ok(true),
+            },
+        };
+        match flow {
+            Flow::Stop => return Ok(false),
+            // Only screens after the first offer `<`, so there is always one to return to.
+            Flow::Back => at = walk.history.pop().map(|(visit, _)| visit),
+            Flow::Next if walk.history.last().map(|(visit, _)| visit) == Some(&Visit::Language) => {
+                at = Some(Visit::Mode);
+            }
+            Flow::Next => {}
+        }
+    }
+}
+
+fn selected<'a>(questions: &'a [Question], id: &str) -> Result<&'a Question, SetupError> {
+    questions
+        .iter()
+        .find(|q| q.id == id)
+        .ok_or_else(|| SetupError::Internal("missing setup question".to_owned()))
+}
+
+/// Where the user question loop is. History keeps the screens answered in this run so `<`
+/// returns to the one before.
+#[derive(Clone, Debug, PartialEq)]
+enum Visit {
+    Language,
+    Mode,
+    /// A catalog question by id, found again in the expanded list because host questions move.
+    Question(String),
+    /// The Discord channel unit entered at this question; returning to it opens its summary.
+    Discord(String),
+}
+
+/// What one question screen or question unit ended with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Flow {
+    Next,
+    Back,
+    Stop,
+}
+
+/// Step numbers shown as `[number/total]`. The total follows the answers, so when an answer
+/// adds or removes later questions the next screen first says why the total changed.
+#[derive(Default)]
+pub(super) struct Steps {
+    last_total: Option<usize>,
+}
+
+impl Steps {
+    pub(super) fn step<R: BufRead, W: Write>(
+        &mut self,
+        terminal: &mut Terminal<R, W>,
+        number: usize,
+        total: usize,
+    ) -> Result<Option<(usize, usize)>, SetupError> {
+        let total = total.max(number);
+        if let Some(last) = self.last_total.filter(|last| *last != total) {
+            terminal.say(
+                &format!("앞 답에 따라 전체 질문 수가 {last}개에서 {total}개로 바뀌었습니다."),
+                &format!("Your answers changed the number of questions from {last} to {total}."),
+            )?;
+        }
+        self.last_total = Some(total);
+        Ok(Some((number, total)))
+    }
+}
+
+/// One pass through the user questions with a way back.
+struct Walk<'a> {
+    store: &'a ProgressStore,
+    questions: &'a [Question],
+    options: &'a Options,
+    /// Whether this run asks how much to set up.
+    asks_mode: bool,
+    /// Screens answered in this run, newest last, with how many step numbers each used.
+    history: Vec<(Visit, usize)>,
+    /// Questions asked in this run: going back before one asks it again even on resume.
+    revisit: BTreeSet<String>,
+    steps: Steps,
+    /// Position in the expanded question list.
+    index: usize,
+    /// Returning to the Discord unit opens its summary first.
+    review: bool,
+}
+
+impl Walk<'_> {
+    /// Step numbers used by the screens answered in this run.
+    fn asked(&self) -> usize {
+        self.history.iter().map(|(_, count)| count).sum()
+    }
+
+    /// Whether the loop asks `question`: as planned, or again because this run already asked
+    /// it and the person went back before it.
+    fn asks(&self, progress: &Conversation, question: &Question, quick: bool) -> bool {
+        will_ask_user(progress, question, self.options, quick)
+            || (self.revisit.contains(&question.id)
+                && selected_question(progress, question, self.options, quick)
+                && question.applicable(&progress.answers))
+    }
+
+    /// Questions still planned from `from` on with the current answers.
+    fn planned(&self, progress: &Conversation, quick: bool, from: usize) -> usize {
+        super::host_windows::expand(self.questions, &progress.answers)
             .get(from..)
             .unwrap_or_default()
             .iter()
-            .filter(|q| will_ask_user(progress, q, options, quick))
+            .filter(|q| self.asks(progress, q, quick))
             .count()
-    };
-    if needs_language {
-        let quick = progress.setup_mode.as_deref() != Some("custom");
-        let step = Some((
-            1,
-            1 + usize::from(progress.setup_mode.is_none()) + planned(progress, quick, 0),
-        ));
-        if !ask(store, progress, selected("user-language")?, step, terminal)? {
-            return Ok(false);
-        }
-        asked += 1;
     }
+
+    /// Position of question `id` in the expanded list, or the end when it no longer exists.
+    fn position(&self, progress: &Conversation, id: &str) -> usize {
+        let expanded = super::host_windows::expand(self.questions, &progress.answers);
+        expanded
+            .iter()
+            .position(|q| q.id == id)
+            .unwrap_or(expanded.len())
+    }
+
+    fn language<R: BufRead, W: Write>(
+        &mut self,
+        progress: &mut Conversation,
+        terminal: &mut Terminal<R, W>,
+    ) -> Result<Flow, SetupError> {
+        let quick = progress.setup_mode.as_deref() != Some("custom");
+        let asked = self.asked();
+        let total =
+            1 + usize::from(progress.setup_mode.is_none()) + self.planned(progress, quick, 0);
+        let step = self.steps.step(terminal, asked + 1, total)?;
+        let question = selected(self.questions, "user-language")?;
+        let back = !self.history.is_empty();
+        let flow = ask_flow(self.store, progress, question, step, back, terminal)?;
+        if flow == Flow::Next {
+            self.history.push((Visit::Language, 1));
+            after_language(progress, self.questions, terminal)?;
+        }
+        Ok(flow)
+    }
+
+    /// Ask how much to set up; `None` when this run does not ask it.
+    fn mode<R: BufRead, W: Write>(
+        &mut self,
+        progress: &mut Conversation,
+        terminal: &mut Terminal<R, W>,
+    ) -> Result<Option<Flow>, SetupError> {
+        self.index = 0;
+        if !self.asks_mode {
+            if progress.setup_mode.is_none() {
+                progress.setup_mode = Some("custom".to_owned());
+                persist(self.store, progress)?;
+            }
+            return Ok(None);
+        }
+        "user-mode".clone_into(&mut progress.step);
+        persist(self.store, progress)?;
+        let asked = self.asked();
+        let total = asked + 1 + self.planned(progress, true, 0);
+        let step = self.steps.step(terminal, asked + 1, total)?;
+        let current = progress.setup_mode.clone().map(Value::String);
+        let question = selected(self.questions, "user-mode")?;
+        let back = !self.history.is_empty();
+        Ok(Some(
+            match terminal.ask_reply(question, current.as_ref(), step, back)? {
+                Reply::Answer { value, .. } => {
+                    progress.setup_mode = value.as_str().map(str::to_owned);
+                    persist(self.store, progress)?;
+                    self.history.push((Visit::Mode, 1));
+                    Flow::Next
+                }
+                Reply::Back => Flow::Back,
+                Reply::Stop => Flow::Stop,
+            },
+        ))
+    }
+
+    /// Ask the next planned question from `index`; `None` when none is left.
+    fn next<R: BufRead, W: Write>(
+        &mut self,
+        progress: &mut Conversation,
+        terminal: &mut Terminal<R, W>,
+    ) -> Result<Option<Flow>, SetupError> {
+        // Host questions depend on the selected hosts, so expand again after every answer.
+        let quick = progress.setup_mode.as_deref() == Some("expedited");
+        let Some((found, question)) =
+            super::host_windows::expand(self.questions, &progress.answers)
+                .into_iter()
+                .enumerate()
+                .skip(self.index)
+                .find(|(_, q)| self.asks(progress, q, quick))
+        else {
+            return Ok(None);
+        };
+        self.index = found;
+        self.revisit.insert(question.id.clone());
+        if super::discord_channels::in_block(&question.id) {
+            return self
+                .discord(progress, &question.id, quick, terminal)
+                .map(Some);
+        }
+        let asked = self.asked();
+        let total = asked + self.planned(progress, quick, self.index).max(1);
+        let step = self.steps.step(terminal, asked + 1, total)?;
+        let back = !self.history.is_empty();
+        let flow = if question.id == super::discord_decision_user::ID {
+            super::discord_decision_user::ask(
+                self.store,
+                progress,
+                &question,
+                self.options.discord_register,
+                step,
+                back,
+                terminal,
+            )?
+        } else if question.id == super::discord_decision_wait::ID {
+            super::discord_decision_wait::ask(
+                self.store, progress, &question, step, back, terminal,
+            )?
+        } else {
+            ask_flow(self.store, progress, &question, step, back, terminal)?
+        };
+        if flow == Flow::Next {
+            self.history.push((Visit::Question(question.id.clone()), 1));
+            self.index += 1;
+        }
+        Ok(Some(flow))
+    }
+
+    /// Ask the Discord channel unit and record it as one history entry.
+    fn discord<R: BufRead, W: Write>(
+        &mut self,
+        progress: &mut Conversation,
+        id: &str,
+        quick: bool,
+        terminal: &mut Terminal<R, W>,
+    ) -> Result<Flow, SetupError> {
+        let in_block = |q: &Question| super::discord_channels::in_block(&q.id);
+        let (questions, options) = (self.questions, self.options);
+        self.revisit.extend(
+            questions
+                .iter()
+                .filter(|q| in_block(q))
+                .map(|q| q.id.clone()),
+        );
+        let past = |progress: &Conversation| {
+            let expanded = super::host_windows::expand(questions, &progress.answers);
+            let at = expanded
+                .iter()
+                .rposition(in_block)
+                .map_or(expanded.len(), |last| last + 1);
+            (expanded, at)
+        };
+        // Questions planned after the unit.
+        let after = |progress: &Conversation| {
+            let (expanded, at) = past(progress);
+            expanded
+                .get(at..)
+                .unwrap_or_default()
+                .iter()
+                .filter(|q| will_ask_user(progress, q, options, quick))
+                .count()
+        };
+        let block = super::discord_channels::Block {
+            source: options.discord_channels,
+            asked: self.asked(),
+            after: &after,
+            review: std::mem::take(&mut self.review),
+            back: !self.history.is_empty(),
+        };
+        let (flow, count) = super::discord_channels::ask_block(
+            self.store,
+            progress,
+            questions,
+            &block,
+            &mut self.steps,
+            terminal,
+        )?;
+        if flow == Flow::Next {
+            self.history.push((Visit::Discord(id.to_owned()), count));
+            self.index = past(progress).1;
+        }
+        Ok(flow)
+    }
+}
+
+/// Work after the language is known: switch the terminal language and fill derived values.
+fn after_language<R: BufRead, W: Write>(
+    progress: &mut Conversation,
+    questions: &[Question],
+    terminal: &mut Terminal<R, W>,
+) -> Result<(), SetupError> {
     terminal.language = if progress.answers["interface_language"] == "ko" {
         InterfaceLanguage::Ko
     } else {
@@ -641,6 +1141,15 @@ fn collect<R: BufRead, W: Write>(
     if progress.fresh && progress.answers["preference_decisions"]["/wiki/language"].is_null() {
         progress.answers["wiki"]["language"] = progress.answers["interface_language"].clone();
     }
+    record_unanswered_origins(progress, questions)
+}
+
+/// Give every stored value without a choice record the origin it really has: a fresh setup's
+/// default, or an earlier value of unknown origin.
+fn record_unanswered_origins(
+    progress: &mut Conversation,
+    questions: &[Question],
+) -> Result<(), SetupError> {
     for question in super::host_windows::expand(questions, &progress.answers)
         .iter()
         .filter(|q| q.scope == PreferenceScope::User)
@@ -664,43 +1173,7 @@ fn collect<R: BufRead, W: Write>(
             }
         }
     }
-    if progress.setup_mode.is_none() {
-        if progress.selected_section.is_some() {
-            progress.setup_mode = Some("custom".to_owned());
-        } else {
-            "user-mode".clone_into(&mut progress.step);
-            persist(store, progress)?;
-            let step = Some((asked + 1, asked + 1 + planned(progress, true, 0)));
-            let answer = terminal.ask_step(selected("user-mode")?, None, step)?;
-            let AnswerInput::Answered { value, .. } = answer else {
-                return Ok(false);
-            };
-            asked += 1;
-            progress.setup_mode = value.as_str().map(str::to_owned);
-        }
-        persist(store, progress)?;
-    }
-    let quick = progress.setup_mode.as_deref() == Some("expedited");
-    // Host questions depend on the selected hosts, so expand again after every answer.
-    let mut index = 0;
-    while let Some(question) = super::host_windows::expand(questions, &progress.answers)
-        .get(index)
-        .cloned()
-    {
-        index += 1;
-        if !will_ask_user(progress, &question, options, quick) {
-            continue;
-        }
-        let step = Some((
-            asked + 1,
-            asked + planned(progress, quick, index - 1).max(1),
-        ));
-        if !ask(store, progress, &question, step, terminal)? {
-            return Ok(false);
-        }
-        asked += 1;
-    }
-    Ok(true)
+    Ok(())
 }
 
 /// Whether the user question loop still asks `question` with the current answers.
@@ -755,21 +1228,40 @@ fn choose_section<R: BufRead, W: Write>(
     Ok(true)
 }
 
-fn ask<R: BufRead, W: Write>(
+/// Mark `question` as the current step and create its answer's parent object.
+pub(super) fn begin(
+    store: &ProgressStore,
+    progress: &mut Conversation,
+    question: &Question,
+) -> Result<(), SetupError> {
+    progress.step.clone_from(&question.id);
+    super::host_windows::prepare(&mut progress.answers, question);
+    super::discord_channels::prepare(&mut progress.answers, question);
+    persist(store, progress)
+}
+
+/// Questions whose unanswered state already means the shown default: no other provider
+/// (OV170-163), the default backup folder (OV170-109) and 3 workers (OV170-187). Pressing Enter
+/// on them while nothing is stored keeps the key absent, so a review that changes nothing leaves
+/// the file unchanged.
+const ABSENT_MEANS_DEFAULT: [&str; 3] = ["user-providers", "user-backup-mode", "user-worker-limit"];
+
+/// Ask one question; with `back`, `<` returns [`Flow::Back`] and keeps the saved answer.
+pub(super) fn ask_flow<R: BufRead, W: Write>(
     store: &ProgressStore,
     progress: &mut Conversation,
     question: &Question,
     step: Option<(usize, usize)>,
+    back: bool,
     terminal: &mut Terminal<R, W>,
-) -> Result<bool, SetupError> {
-    progress.step.clone_from(&question.id);
-    super::host_windows::prepare(&mut progress.answers, question);
-    persist(store, progress)?;
+) -> Result<Flow, SetupError> {
+    begin(store, progress, question)?;
     let current = progress.answers.pointer(&question.key);
     let (value, origin) = loop {
-        let AnswerInput::Answered { value, origin } = terminal.ask_step(question, current, step)?
-        else {
-            return Ok(false);
+        let (value, origin) = match terminal.ask_reply(question, current, step, back)? {
+            Reply::Answer { value, origin } => (value, origin),
+            Reply::Back => return Ok(Flow::Back),
+            Reply::Stop => return Ok(Flow::Stop),
         };
         if question.id == "user-context-description"
             && value == json!(":clear")
@@ -802,32 +1294,44 @@ fn ask<R: BufRead, W: Write>(
             "The structure does not match this setting. Enter this answer again.",
         )?;
     };
-    if question.id == "user-context-description" && value.is_null() {
-        progress.answers["profile"]
-            .as_object_mut()
-            .expect("profile")
-            .remove("description");
+    if origin == DecisionOrigin::AcceptedDefault
+        && current.is_none()
+        && ABSENT_MEANS_DEFAULT.contains(&question.id.as_str())
+    {
+        return Ok(Flow::Next);
+    }
+    record(store, progress, question, value, origin)?;
+    Ok(Flow::Next)
+}
+
+/// Store one validated answer with its choice record and settle the answers it affects.
+/// `Value::Null` removes the stored value and records that it was cleared on purpose.
+pub(super) fn record(
+    store: &ProgressStore,
+    progress: &mut Conversation,
+    question: &Question,
+    value: Value,
+    origin: DecisionOrigin,
+) -> Result<(), SetupError> {
+    let value = super::discord_channels::normalize(&progress.answers, question, value);
+    if value.is_null() {
+        if let Some((parent, key)) = question.key.rsplit_once('/') {
+            if let Some(object) = progress
+                .answers
+                .pointer_mut(parent)
+                .and_then(Value::as_object_mut)
+            {
+                object.remove(key);
+            }
+        }
     } else {
         set_value(&mut progress.answers, &question.key, value.clone())?;
     }
-    if question.id == "discord-enabled" && value == json!(false) {
-        progress.answers["usage_guard"]["discord"]
-            .as_object_mut()
-            .expect("notification preferences")
-            .remove("webhook_url_env");
-        progress.answers["preference_decisions"]
-            .as_object_mut()
-            .expect("choice records")
-            .remove("/usage_guard/discord/webhook_url_env");
-        progress.answered_questions.remove("discord-environment");
-    }
+    let mut answered = std::mem::take(&mut progress.answered_questions);
+    super::discord_channels::settle(&mut progress.answers, &mut answered, question, &value);
+    progress.answered_questions = answered;
     if question.id == "user-wiki" && value == json!(false) {
         progress.index_rebuild_scope = None;
-    }
-    for key in super::host_windows::settle(&mut progress.answers, question)? {
-        if let Some(records) = progress.answers["preference_decisions"].as_object_mut() {
-            records.remove(&key);
-        }
     }
     let mut decision = PreferenceDecision::new(
         &value,
@@ -847,8 +1351,7 @@ fn ask<R: BufRead, W: Write>(
     progress
         .question_bindings
         .insert(question.id.clone(), question.into());
-    persist(store, progress)?;
-    Ok(true)
+    persist(store, progress)
 }
 
 pub(super) fn config_answer_valid(
@@ -929,12 +1432,16 @@ pub(super) fn answered(progress: &SetupProgress, question: &Question) -> bool {
             || cleared_description(&progress.answers, question))
 }
 
+/// An answer cleared on purpose: the description when a background is chosen, or a Discord
+/// category that uses the default channel, or a skipped decision answerer.
 fn cleared_description(answers: &Value, question: &Question) -> bool {
-    question.id == "user-context-description"
-        && answers.pointer(&question.key).is_none()
+    ((question.id == "user-context-description"
         && answers["profile"]["contexts"]
             .as_array()
-            .is_some_and(|items| !items.is_empty())
+            .is_some_and(|items| !items.is_empty()))
+        || super::discord_channels::category(&question.id).is_some()
+        || question.id == super::discord_decision_user::ID)
+        && answers.pointer(&question.key).is_none()
         && answers["preference_decisions"][&question.key]["value_digest"]
             == json!(
                 hive_core::preferences::declaration_digest(&Value::Null).expect("null fingerprint")
@@ -942,11 +1449,23 @@ fn cleared_description(answers: &Value, question: &Question) -> bool {
 }
 
 fn selected_question(
-    progress: &SetupProgress,
+    progress: &Conversation,
     question: &Question,
     options: &Options,
     quick: bool,
 ) -> bool {
+    // The backup folder is asked once per install, in quick and custom setup alike (OV170-189):
+    // at first install, or in the first run after an update that brought the question, while
+    // no answer is saved. Later it changes only when the person picks the backup group.
+    let backup = question.section == "backup";
+    if backup
+        && !progress.fresh
+        && progress.answers["backup"]["mode"].is_string()
+        && !progress.answered_questions.contains_key("user-backup-mode")
+        && progress.selected_section.as_deref() != Some("backup")
+    {
+        return false;
+    }
     if options.resume
         && progress.answered_questions.contains_key(&question.id)
         && !answered(progress, question)
@@ -958,11 +1477,36 @@ fn selected_question(
         .as_ref()
         .is_none_or(|section| &question.section == section)
         && (!quick
+            || backup
             || matches!(question.id.as_str(), "user-contexts" | "user-hosts")
             || (question.id == "user-context-description"
                 && progress.answers["profile"]["contexts"]
                     .as_array()
                     .is_some_and(Vec::is_empty)))
+}
+
+/// The default folder answer is saved too, so a later run knows it was asked (OV170-189); only
+/// a folder typed before switching back to the default is dropped. A setup without a `backup`
+/// group keeps none: indexing with `[]` here would insert `backup: null`.
+fn drop_unused_backup_location(answers: &mut Value) {
+    if let Some(backup) = answers.get_mut("backup").and_then(Value::as_object_mut) {
+        if backup.get("mode").and_then(Value::as_str) != Some("custom") {
+            backup.remove("location");
+        }
+    }
+}
+
+/// A worker count typed before switching away from the custom limit is dropped (OV170-187).
+/// A setup without a `worker_limit` group keeps none.
+fn drop_unused_worker_count(answers: &mut Value) {
+    if let Some(limit) = answers
+        .get_mut("worker_limit")
+        .and_then(Value::as_object_mut)
+    {
+        if limit.get("mode").and_then(Value::as_str) != Some("custom") {
+            limit.remove("count");
+        }
+    }
 }
 
 pub(super) fn set_value(
@@ -973,6 +1517,14 @@ pub(super) fn set_value(
     let (parent, key) = pointer
         .rsplit_once('/')
         .ok_or_else(|| SetupError::Internal("invalid preference pointer".to_owned()))?;
+    // An optional group that an existing setup does not write yet, such as `backup`, starts
+    // empty below the top level.
+    if let Some(name) = parent.strip_prefix('/').filter(|name| !name.contains('/')) {
+        if let Some(root) = document.as_object_mut() {
+            root.entry(name.to_owned())
+                .or_insert_with(|| Value::Object(serde_json::Map::new()));
+        }
+    }
     let object = document
         .pointer_mut(parent)
         .and_then(Value::as_object_mut)
@@ -1006,6 +1558,8 @@ fn preview_apply<R: BufRead, W: Write>(
             .expect("persona object")
             .remove("custom_description");
     }
+    drop_unused_backup_location(&mut progress.answers);
+    drop_unused_worker_count(&mut progress.answers);
     let bytes = serde_json::to_vec(&progress.answers)
         .map_err(|error| SetupError::Internal(error.to_string()))?;
     let mut input =
@@ -1079,20 +1633,50 @@ fn preview_apply<R: BufRead, W: Write>(
         super::legacy::apply(&args, &bytes, existing, &progress.record)
     };
     let applied = super::application::finish(store, &progress.record, application)?;
+    Ok(completed_result(
+        &progress.operation_id,
+        applied,
+        terminal.language,
+    ))
+}
+
+/// An unverified monitor keeps the success result but says so and names its retry command.
+fn completed_result(
+    operation_id: &str,
+    applied: crate::ActionResult,
+    language: InterfaceLanguage,
+) -> crate::ActionResult {
+    let unverified = applied
+        .data
+        .as_ref()
+        .map(|data| data["monitor_activation"].clone())
+        .filter(|report| report["runtime_verification"] == "unverified");
+    let (ko, en) = if unverified.is_some() {
+        (
+            "Hive 전역 설정 적용 완료. 사용량 감시 작동은 확인하지 못함, 다시 시도 명령 안내",
+            "Hive user setup applied; usage monitor unverified, retry command shown",
+        )
+    } else {
+        (
+            "Hive 전역 설정 적용·검증 완료",
+            "Hive user setup applied and verified",
+        )
+    };
     let mut completed = result(
         "success",
         0,
         "hive.user-setup-complete",
-        terminal.language,
-        "Hive 전역 설정 적용·검증 완료",
-        "Hive user setup applied and verified",
+        language,
+        ko,
+        en,
         Some(
-            json!({"operation_id":progress.operation_id,"changed_file_count":applied.changed_paths.len(),"model_calls":0}),
+            json!({"operation_id":operation_id,"changed_file_count":applied.changed_paths.len(),"model_calls":0}),
         ),
         None,
     );
     completed.changed_paths = applied.changed_paths;
-    Ok(completed)
+    super::monitor_start::report_unverified(&mut completed, unverified);
+    completed
 }
 
 fn record_bundle_acceptance(
@@ -1154,7 +1738,8 @@ pub(super) fn display_preview<R: BufRead, W: Write>(
             "일반",
             "General",
             &[
-                "language", "setup", "persona", "review", "profile", "hosts", "updates",
+                "language", "setup", "persona", "review", "tools", "backup", "profile", "hosts",
+                "updates",
             ],
         ),
         ("기능", "Features", &["skills"]),
@@ -1301,6 +1886,18 @@ pub(super) fn display_monitor<R: BufRead, W: Write>(
         &format!("확인한 감시 실행 상태: {state_ko}"),
         &format!("Observed monitor state: {state_en}"),
     )?;
+    if monitor["controller_state"] != "not-configured" {
+        terminal.say(
+            "사용량 보호 알림: Discord로만 전송, 창 없음",
+            "Usage-guard alerts: Discord only, no window",
+        )?;
+        if monitor["notice"]["undelivered"] == true {
+            terminal.say(
+                "Discord로 보내지 못한 사용량 보호 알림 있음. Discord 사용량 알림 설정 필요",
+                "A usage-guard alert did not reach Discord. Set up Discord usage notices",
+            )?;
+        }
+    }
     if monitor["controller_state"] == "running" {
         terminal.say(
             if monitor["monitoring_verified"] == true {
@@ -1397,6 +1994,35 @@ mod tests {
             .message
             .contains("--show --summary"));
     }
+
+    #[test]
+    fn an_unverified_monitor_keeps_the_terminal_setup_successful_with_its_retry() {
+        let retry = "hive usage monitor enable --user-root 'u' --confirm d --output json";
+        let mut applied = result(
+            "success",
+            0,
+            "hive.user-setup-complete",
+            InterfaceLanguage::En,
+            "",
+            "",
+            Some(
+                json!({"monitor_activation":{"runtime_verification":"unverified",
+                "retry_command":retry}}),
+            ),
+            None,
+        );
+        applied.changed_paths = vec![".hive/config/user-setup.yml".into()];
+        let completed = completed_result("op", applied, InterfaceLanguage::En);
+        assert_eq!((completed.status, completed.exit_code), ("success", 0));
+        assert_eq!(completed.code, "hive.user-setup-complete");
+        assert!(completed.message.contains("unverified"));
+        assert_eq!(completed.next_action.as_deref(), Some(retry));
+        assert_eq!(completed.changed_paths, [".hive/config/user-setup.yml"]);
+        let data = completed.data.unwrap();
+        assert_eq!(data["operation_id"], "op");
+        assert_eq!(data["monitor_activation"]["retry_command"], retry);
+    }
+    use crate::discord::bot::BotError;
     use std::io::Cursor;
 
     #[test]
@@ -1427,7 +2053,19 @@ mod tests {
                 let result = execute(&options(root.path()), mode, &mut terminal).unwrap();
                 assert_eq!(result.status, "needs-input");
                 assert_eq!(terminal.language, pending);
-                assert_eq!(terminal.writer, Vec::<u8>::new());
+                // An agent sees nothing; a person is asked, in the draft's language, whether to
+                // continue the unfinished setup before anything else.
+                let shown = String::from_utf8(terminal.writer).unwrap();
+                if mode == InteractionMode::NonInteractive {
+                    assert_eq!(shown, "");
+                } else {
+                    let asked = if pending == InterfaceLanguage::Ko {
+                        "지난번에 끝내지 않은 설정이 있습니다."
+                    } else {
+                        "You left a setup unfinished last time."
+                    };
+                    assert!(shown.contains(asked), "{shown}");
+                }
                 assert_eq!(std::fs::read(&file).unwrap(), before);
             }
         }
@@ -1458,7 +2096,10 @@ mod tests {
             reader: Cursor::new(b"{\"missing\":30}\n{\"known-project\":101}\n{\"known-project\":19}\n{\"known-project\":40}\n"),
             writer: Vec::new(), language: InterfaceLanguage::En,
         };
-        assert!(ask(&store, &mut progress, question, None, &mut terminal).unwrap());
+        assert_eq!(
+            ask_flow(&store, &mut progress, question, None, false, &mut terminal).unwrap(),
+            Flow::Next
+        );
         let config =
             user_setup::parse_and_validate_config(&serde_json::to_vec(&progress.answers).unwrap())
                 .unwrap();
@@ -1531,61 +2172,6 @@ mod tests {
         assert!(!root.path().join(".hive").exists());
     }
 
-    #[test]
-    fn update_resume_does_not_create_progress_or_consume_noninteractive_answers() {
-        let root = tempfile::tempdir().unwrap();
-        assert!(resume_pending_update(root.path(), false, true)
-            .unwrap()
-            .is_none());
-        assert!(!root.path().join(".hive").exists());
-        let store = ProgressStore::open(root.path(), None).unwrap();
-        let progress = store
-            .new_progress("user-language".into(), fresh_answers())
-            .unwrap();
-        store.save(&store.load().unwrap(), &progress).unwrap();
-        let before = std::fs::read(root.path().join(&store.relative)).unwrap();
-        let result = resume_pending_update(root.path(), false, false)
-            .unwrap()
-            .unwrap();
-        assert_eq!(result.action, "UpdateHiveUser");
-        assert_eq!(result.code, "hive.update-input-pending");
-        assert!(result
-            .next_action
-            .unwrap()
-            .starts_with("hive update --user-root"));
-        assert_eq!(
-            std::fs::read(root.path().join(&store.relative)).unwrap(),
-            before
-        );
-        assert!(!root.path().join(user_setup::USER_SETUP_RELATIVE).exists());
-        let unconfirmed = resume_pending_update(root.path(), false, true)
-            .unwrap()
-            .unwrap();
-        assert_eq!(unconfirmed.code, "hive.update-input-pending");
-        assert_eq!(
-            std::fs::read(root.path().join(&store.relative)).unwrap(),
-            before
-        );
-        assert!(!root.path().join(user_setup::USER_SETUP_RELATIVE).exists());
-    }
-
-    #[test]
-    fn optional_existing_setup_does_not_become_an_update_input_requirement() {
-        let root = tempfile::tempdir().unwrap();
-        let mut settings = fresh_answers();
-        settings["interface_language"] = json!("en");
-        let config = root.path().join(user_setup::USER_SETUP_RELATIVE);
-        std::fs::create_dir_all(config.parent().unwrap()).unwrap();
-        std::fs::write(&config, serde_json::to_vec(&settings).unwrap()).unwrap();
-        let store = ProgressStore::open(root.path(), None).unwrap();
-        let progress = store.new_progress("user-persona".into(), settings).unwrap();
-        store.save(&store.load().unwrap(), &progress).unwrap();
-        assert!(resume_pending_update(root.path(), false, true)
-            .unwrap()
-            .is_none());
-        assert_eq!(store.load().unwrap().progress.unwrap(), progress);
-    }
-
     fn options(root: &Path) -> Options {
         Options {
             root: root.to_owned(),
@@ -1598,6 +2184,9 @@ mod tests {
             section: None,
             legacy_budget: None,
             update_hosts: Vec::new(),
+            discard_pending: false,
+            discord_channels: super::super::discord_channels::no_channels,
+            discord_register: super::super::discord_decision_user::NO_TOKEN,
         }
     }
 
@@ -1620,7 +2209,7 @@ mod tests {
         progress.setup_mode = Some("custom".into());
         progress.selected_section = Some("notifications".into());
         let mut terminal = Terminal {
-            reader: Cursor::new(b"no\nyes\nHIVE_TEST_WEBHOOK\n2\n1,5\n"),
+            reader: Cursor::new(b"no\nyes\n1\n123456789012345678\n\n\n\n\n\n2\n1,5\n"),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -1637,6 +2226,32 @@ mod tests {
                 .unwrap();
         assert_eq!(config.usage_guard.popup_enabled, Some(false));
         assert!(config.usage_guard.discord.enabled);
+        // "One channel" asks only the default channel ID; no variable name is ever asked.
+        let discord = &config.usage_guard.discord;
+        assert_eq!(discord.layout, user_setup::DiscordLayout::Single);
+        assert_eq!(
+            discord.default_channel_id.as_deref(),
+            Some("123456789012345678")
+        );
+        assert!(discord.category_channels.is_empty());
+        let asked = String::from_utf8(terminal.writer.clone()).unwrap();
+        assert!(
+            asked.contains("All Hive Discord messages in one channel"),
+            "{asked}"
+        );
+        // Without a bot token the channel list falls back to typing the ID, in one line.
+        assert!(
+            asked.contains("HIVE_DISCORD_BOT_TOKEN is not set, so Hive cannot list"),
+            "{asked}"
+        );
+        assert!(asked.contains("default Discord channel"), "{asked}");
+        assert!(
+            asked.contains("all Hive Discord messages → channel ID 123456789012345678"),
+            "{asked}"
+        );
+        assert!(asked.contains("Copy Channel ID"), "{asked}");
+        assert!(asked.contains("HIVE_DISCORD_BOT_TOKEN"), "{asked}");
+        assert!(!asked.contains("environment variable name"), "{asked}");
         assert_eq!(
             config.usage_guard.discord.request_privacy,
             user_setup::DiscordRequestPrivacy::RawPrompt
@@ -1666,10 +2281,10 @@ mod tests {
         )
         .unwrap());
         assert!(progress.answers["usage_guard"]["discord"]
-            .get("webhook_url_env")
+            .get("default_channel_id")
             .is_none());
         assert!(progress.answers["preference_decisions"]
-            .get("/usage_guard/discord/webhook_url_env")
+            .get("/usage_guard/discord/default_channel_id")
             .is_none());
         assert!(!String::from_utf8(disable.writer)
             .unwrap()
@@ -1678,25 +2293,690 @@ mod tests {
             .unwrap();
     }
 
+    /// Run the notifications section with a fake registrar; returns the screen and answers.
+    fn decision_user(
+        registrar: super::super::discord_decision_user::Registrar,
+        input: &[u8],
+        language: InterfaceLanguage,
+    ) -> (String, Value) {
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = conversation(&store);
+        progress.answers = super::super::default_answers(Some(language));
+        progress.setup_mode = Some("custom".into());
+        progress.selected_section = Some("notifications".into());
+        let mut terminal = Terminal {
+            reader: Cursor::new(input.to_vec()),
+            writer: Vec::new(),
+            language,
+        };
+        let mut options = options(root.path());
+        options.discord_register = registrar;
+        assert!(collect(
+            &store,
+            &mut progress,
+            &catalog().unwrap().questions,
+            &options,
+            &mut terminal
+        )
+        .unwrap());
+        user_setup::parse_and_validate_config(&serde_json::to_vec(&progress.answers).unwrap())
+            .unwrap();
+        (
+            String::from_utf8(terminal.writer).unwrap(),
+            progress.answers.clone(),
+        )
+    }
+
+    const REGISTERED: &str = "111111111111111111";
+
+    const FAKE_BOT: super::super::discord_decision_user::Registrar =
+        super::super::discord_decision_user::Registrar {
+            ready: || Ok(()),
+            register: |channel, korean| {
+                assert_eq!(channel, "123456789012345678");
+                assert!(korean);
+                Ok(REGISTERED.to_owned())
+            },
+        };
+
     #[test]
-    fn usage_section_asks_each_selected_host_once_and_stores_its_windows() {
+    fn the_decision_answerer_is_registered_by_reaction_and_shown() {
+        // Popup off, Discord on, one channel by ID, confirm, register by reaction, privacy,
+        // fields.
+        let (screen, answers) = decision_user(
+            FAKE_BOT,
+            b"no\nyes\n1\n123456789012345678\n\n1\n\n\n\n1\n1\n",
+            InterfaceLanguage::Ko,
+        );
+        assert_eq!(
+            answers["usage_guard"]["discord"]["allowed_user_ids"],
+            json!([REGISTERED])
+        );
+        assert!(screen.contains("반응으로 등록(권장)"), "{screen}");
+        assert!(screen.contains("결정 질문에 답할 사람"), "{screen}");
+        assert!(
+            screen.contains("✅를 누른 사람: 사용자 ID 111111111111111111"),
+            "{screen}"
+        );
+        assert_eq!(
+            answers["preference_decisions"]["/usage_guard/discord/allowed_user_ids"]["question_id"],
+            "discord-decision-user"
+        );
+        // Enter on the next two screens keeps the recommended choices (OV170-075).
+        assert_eq!(answers["usage_guard"]["discord"]["no_reply_mode"], "auto");
+        assert_eq!(
+            answers["usage_guard"]["discord"]["decision_wait_seconds"],
+            1800
+        );
+        assert_eq!(
+            answers["preference_decisions"]["/usage_guard/discord/no_reply_mode"]["origin"],
+            "accepted-default"
+        );
+    }
+
+    #[test]
+    fn no_reply_and_waiting_time_offer_their_choices_a_way_back_and_typed_minutes() {
+        // Popup no, Discord on, one channel by ID, confirm, skip the answerer; "When nobody
+        // answers": manual; "Waiting time": `<` back, independent; "Enter minutes", `<` back to
+        // the choices, "Enter minutes" again, a bad value, 90 minutes; privacy, fields.
+        let (screen, answers) = decision_user(
+            super::super::discord_decision_user::NO_TOKEN,
+            b"no\nyes\n1\n123456789012345678\n\n\n2\n<\n3\n5\n<\n5\n0\n90\n\n1\n1\n",
+            InterfaceLanguage::Ko,
+        );
+        let discord = &answers["usage_guard"]["discord"];
+        assert_eq!(discord["no_reply_mode"], "independent");
+        assert_eq!(discord["decision_wait_seconds"], 5400);
+        for (key, id) in [
+            ("/usage_guard/discord/no_reply_mode", "discord-no-reply"),
+            (
+                "/usage_guard/discord/decision_wait_seconds",
+                "discord-decision-wait",
+            ),
+        ] {
+            assert_eq!(answers["preference_decisions"][key]["question_id"], id);
+            assert_eq!(answers["preference_decisions"][key]["origin"], "explicit");
+        }
+        for text in [
+            "] 답이 없을 때",
+            "1. 자동(권장) (기본값)",
+            "2. 직접 승인",
+            "3. 독립 작업",
+            "4. 이전 질문으로 돌아가기 (<)",
+            "] 기다리는 시간",
+            "1. 30분 (기본값)",
+            "2. 1시간",
+            "3. 4시간",
+            "4. 24시간",
+            "5. 직접 입력(분)",
+            "6. 이전 질문으로 돌아가기 (<)",
+            "1부터 1440 사이",
+            "<. 이전 질문으로 돌아가기",
+        ] {
+            assert!(screen.contains(text), "{text}\n{screen}");
+        }
+        // Going back from the waiting time reopened "When nobody answers".
+        assert_eq!(screen.matches("] 답이 없을 때").count(), 2, "{screen}");
+        assert!(screen.contains("백그라운드 에이전트"), "{screen}");
+        // The pre-save summary shows both answers in words.
+        let mut terminal = Terminal {
+            reader: Cursor::new(Vec::new()),
+            writer: Vec::new(),
+            language: InterfaceLanguage::Ko,
+        };
+        display_preview(&answers, &mut terminal).unwrap();
+        let preview = String::from_utf8(terminal.writer).unwrap();
+        assert!(preview.contains("답이 없을 때"), "{preview}");
+        assert!(preview.contains("독립 작업"), "{preview}");
+        assert!(preview.contains("기다리는 시간"), "{preview}");
+        assert!(preview.contains("1시간 30분"), "{preview}");
+        // With Discord off neither question is asked nor saved.
+        let (screen, answers) = decision_user(
+            super::super::discord_decision_user::NO_TOKEN,
+            b"no\nno\n",
+            InterfaceLanguage::En,
+        );
+        assert!(!screen.contains("When nobody answers"), "{screen}");
+        assert!(answers["usage_guard"]["discord"]
+            .get("no_reply_mode")
+            .is_none());
+        assert!(answers["usage_guard"]["discord"]
+            .get("decision_wait_seconds")
+            .is_none());
+    }
+
+    #[test]
+    fn without_a_token_the_answerer_is_typed_or_skipped_and_back_reopens_the_channels() {
+        // `<` returns to the Discord channel summary; confirm; type IDs (one bad try); then
+        // privacy and fields.
+        let (screen, answers) = decision_user(
+            super::super::discord_decision_user::NO_TOKEN,
+            b"no\nyes\n1\n123456789012345678\n\n<\n\n1\nabc\n111111111111111111, 222222222222222222\n\n\n\n1\n1\n",
+            InterfaceLanguage::En,
+        );
+        assert_eq!(
+            answers["usage_guard"]["discord"]["allowed_user_ids"],
+            json!([REGISTERED, "222222222222222222"])
+        );
+        assert!(
+            screen.contains("HIVE_DISCORD_BOT_TOKEN is not set, so registering by reaction"),
+            "{screen}"
+        );
+        assert!(!screen.contains("Register by reaction"), "{screen}");
+        assert!(
+            screen.contains("Go back to the previous question"),
+            "{screen}"
+        );
+        assert_eq!(
+            screen.matches("] Discord channel check").count(),
+            2,
+            "{screen}"
+        );
+        assert!(
+            screen.contains("The structure does not match this setting"),
+            "{screen}"
+        );
+        // Skipping saves nothing and still counts as answered.
+        let (_, skipped) = decision_user(
+            super::super::discord_decision_user::NO_TOKEN,
+            b"no\nyes\n1\n123456789012345678\n\n2\n\n\n\n1\n1\n",
+            InterfaceLanguage::En,
+        );
+        assert!(skipped["usage_guard"]["discord"]
+            .get("allowed_user_ids")
+            .is_none());
+        assert!(
+            skipped["preference_decisions"]["/usage_guard/discord/allowed_user_ids"].is_object()
+        );
+    }
+
+    #[test]
+    fn turning_discord_off_drops_the_saved_answerer() {
+        let mut answers = json!({"usage_guard": {"discord": {
+            "enabled": true, "allowed_user_ids": [REGISTERED], "no_reply_mode": "manual",
+            "decision_wait_seconds": 3600}},
+            "preference_decisions": {"/usage_guard/discord/allowed_user_ids": {},
+                "/usage_guard/discord/no_reply_mode": {},
+                "/usage_guard/discord/decision_wait_seconds": {}}});
+        let mut answered = std::collections::BTreeMap::from([
+            ("discord-decision-user".to_owned(), 1),
+            ("discord-no-reply".to_owned(), 1),
+            ("discord-decision-wait".to_owned(), 1),
+        ]);
+        let catalog = catalog().unwrap();
+        let enabled = catalog
+            .questions
+            .iter()
+            .find(|q| q.id == "discord-enabled")
+            .unwrap();
+        super::super::discord_channels::settle(&mut answers, &mut answered, enabled, &json!(false));
+        assert!(answers["usage_guard"]["discord"]
+            .get("allowed_user_ids")
+            .is_none());
+        assert!(answers["preference_decisions"]
+            .get("/usage_guard/discord/allowed_user_ids")
+            .is_none());
+        for key in ["no_reply_mode", "decision_wait_seconds"] {
+            assert!(
+                answers["usage_guard"]["discord"].get(key).is_none(),
+                "{key}"
+            );
+            assert!(answers["preference_decisions"]
+                .get(format!("/usage_guard/discord/{key}"))
+                .is_none());
+        }
+        assert!(answered.is_empty());
+    }
+
+    /// Run the notifications section with simulated input and a fake channel source. Returns
+    /// the screen text; `HIVE_SETUP_TRANSCRIPT_DIR` (tests only) also saves it for review.
+    fn notifications(
+        store: &ProgressStore,
+        progress: &mut Conversation,
+        root: &Path,
+        source: super::super::discord_channels::ChannelSource,
+        input: &str,
+    ) -> String {
+        let mut terminal = Terminal {
+            reader: Cursor::new(input.as_bytes().to_vec()),
+            writer: Vec::new(),
+            language: InterfaceLanguage::En,
+        };
+        let mut options = options(root);
+        options.discord_channels = source;
+        assert!(collect(
+            store,
+            progress,
+            &catalog().unwrap().questions,
+            &options,
+            &mut terminal
+        )
+        .unwrap());
+        String::from_utf8(terminal.writer).unwrap()
+    }
+
+    /// The bot sees five text channels in one server. It matches the channel source signature.
+    #[allow(clippy::unnecessary_wraps)]
+    fn five_channels() -> Result<Vec<crate::discord::channels::ListedChannel>, BotError> {
+        Ok([
+            ("100000000000000001", "sessions"),
+            ("200000000000000002", "usage-guard"),
+            ("300000000000000003", "loops"),
+            ("400000000000000004", "decisions"),
+            ("500000000000000005", "mediation"),
+        ]
+        .into_iter()
+        .map(|(id, name)| crate::discord::channels::ListedChannel {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            server: "Home".to_owned(),
+        })
+        .collect())
+    }
+
+    fn unreachable_discord() -> Result<Vec<crate::discord::channels::ListedChannel>, BotError> {
+        Err(BotError::Unavailable)
+    }
+
+    fn notification_progress(store: &ProgressStore) -> Conversation {
+        let mut progress = conversation(store);
+        progress.answers = super::super::default_answers(Some(InterfaceLanguage::En));
+        progress.setup_mode = Some("custom".into());
+        progress.selected_section = Some("notifications".into());
+        progress
+    }
+
+    fn saved_discord(progress: &Conversation) -> user_setup::DiscordGuardPreferences {
+        user_setup::parse_and_validate_config(&serde_json::to_vec(&progress.answers).unwrap())
+            .unwrap()
+            .usage_guard
+            .discord
+    }
+
+    fn save_transcript(name: &str, screen: &str) {
+        if let Some(dir) = std::env::var_os("HIVE_SETUP_TRANSCRIPT_DIR") {
+            std::fs::write(Path::new(&dir).join(format!("{name}.txt")), screen).unwrap();
+        }
+    }
+
+    const SESSIONS: &str = "100000000000000001";
+
+    #[test]
+    fn discord_single_channel_is_picked_by_name_from_the_bot_list() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = notification_progress(&store);
+        // Popup no, Discord yes, one channel, #sessions, confirm, privacy and fields.
+        let screen = notifications(
+            &store,
+            &mut progress,
+            root.path(),
+            five_channels,
+            "no\nyes\n1\n1\n\n\n\n\n\n1\n1\n",
+        );
+        save_transcript("single", &screen);
+        assert!(screen.contains("1. #sessions (Home)"), "{screen}");
+        assert!(screen.contains("6. Enter a channel ID"), "{screen}");
+        assert!(
+            screen.contains("all Hive Discord messages → #sessions"),
+            "{screen}"
+        );
+        let discord = saved_discord(&progress);
+        assert_eq!(discord.layout, user_setup::DiscordLayout::Single);
+        assert_eq!(discord.default_channel_id.as_deref(), Some(SESSIONS));
+        assert!(discord.category_channels.is_empty());
+    }
+
+    #[test]
+    fn discord_maintainer_layout_needs_one_pick_beyond_the_default() {
+        use user_setup::DiscordCategory::{Decision, Loop, Mediation, UsageGuard};
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = notification_progress(&store);
+        // Split, #sessions as default, #usage-guard for alerts, Enter keeps the default for
+        // the other three kinds, confirm the summary.
+        let screen = notifications(
+            &store,
+            &mut progress,
+            root.path(),
+            five_channels,
+            "no\nyes\n2\n1\n3\n\n\n\n\n\n\n\n\n\n1\n1\n",
+        );
+        save_transcript("split-maintainer", &screen);
+        assert!(
+            screen.contains("Choose a channel for each kind of message"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("1. Default (#sessions) (recommended) (current)"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("Choose the channel for decision questions answered by reaction."),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("usage-guard alerts → #usage-guard\n  everything else → #sessions"),
+            "{screen}"
+        );
+        let discord = saved_discord(&progress);
+        assert_eq!(discord.layout, user_setup::DiscordLayout::Split);
+        assert_eq!(discord.channel_for(UsageGuard), Some("200000000000000002"));
+        for category in [Loop, Decision, Mediation] {
+            assert_eq!(discord.channel_for(category), Some(SESSIONS));
+        }
+        // Only usage-guard alerts store a channel of their own; a default pick stores nothing
+        // and a resumed setup does not ask it again.
+        assert_eq!(discord.category_channels.len(), 1);
+        let catalog = catalog().unwrap();
+        let loop_question = catalog
+            .questions
+            .iter()
+            .find(|q| q.id == "discord-channel-loop")
+            .unwrap();
+        assert!(answered(&progress, loop_question));
+    }
+
+    #[test]
+    fn discord_split_can_use_four_channels_or_group_kinds_without_retyping_ids() {
+        use user_setup::DiscordCategory::{Decision, Loop, Mediation, UsageGuard};
+        // Choices in the category questions: 1 Default, 2 #sessions (already the default),
+        // 3 #usage-guard, 4 #loops, 5 #decisions, 6 #mediation, 7 Enter a channel ID.
+        for (name, picks, expected, summary) in [
+            (
+                "split-all-four",
+                "3\n4\n5\n6\n",
+                [
+                    "200000000000000002",
+                    "300000000000000003",
+                    "400000000000000004",
+                    "500000000000000005",
+                ],
+                "mediation notices → #mediation\n  everything else → #sessions\n    1. Yes",
+            ),
+            (
+                "split-2-1-1",
+                "3\n3\n5\n1\n",
+                [
+                    "200000000000000002",
+                    "200000000000000002",
+                    "400000000000000004",
+                    SESSIONS,
+                ],
+                "decision questions answered by reaction → #decisions\n  everything else → #sessions",
+            ),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let store = ProgressStore::open(root.path(), None).unwrap();
+            let mut progress = notification_progress(&store);
+            let screen = notifications(
+                &store,
+                &mut progress,
+                root.path(),
+                five_channels,
+                &format!("no\nyes\n2\n1\n{picks}\n\n\n\n\n\n1\n1\n"),
+            );
+            save_transcript(name, &screen);
+            assert!(screen.contains(summary), "{screen}");
+            let discord = saved_discord(&progress);
+            for (category, id) in [UsageGuard, Loop, Decision, Mediation].into_iter().zip(expected) {
+                assert_eq!(discord.channel_for(category), Some(id), "{name}");
+            }
+            // No ID was typed: every pick was a number.
+            assert!(!screen.contains("Enter the ID"), "{screen}");
+        }
+    }
+
+    #[test]
+    fn discord_listing_failure_falls_back_to_ids_without_blocking_setup() {
+        use user_setup::DiscordCategory::{Decision, Loop, UsageGuard};
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = notification_progress(&store);
+        // Split, type the default ID, usage-guard: "Enter a channel ID" then its ID, others
+        // keep the default, confirm.
+        let screen = notifications(
+            &store,
+            &mut progress,
+            root.path(),
+            unreachable_discord,
+            "no\nyes\n2\n100000000000000001\n2\n200000000000000002\n\n\n\n\n\n\n\n\n\n1\n1\n",
+        );
+        save_transcript("fallback", &screen);
+        assert_eq!(
+            screen
+                .matches("Hive could not reach Discord to list your channels")
+                .count(),
+            1,
+            "{screen}"
+        );
+        assert!(
+            screen.contains("1. Default (channel ID 100000000000000001) (recommended)"),
+            "{screen}"
+        );
+        assert!(screen.contains("2. Enter a channel ID"), "{screen}");
+        assert!(
+            screen.contains("usage-guard alerts → channel ID 200000000000000002"),
+            "{screen}"
+        );
+        let discord = saved_discord(&progress);
+        assert_eq!(discord.channel_for(UsageGuard), Some("200000000000000002"));
+        assert_eq!(discord.channel_for(Loop), Some(SESSIONS));
+        assert_eq!(discord.channel_for(Decision), Some(SESSIONS));
+    }
+
+    #[test]
+    fn discord_summary_can_go_back_and_one_channel_clears_every_split_answer() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = notification_progress(&store);
+        // Split with #usage-guard, reopen the layout from the summary, choose one channel,
+        // Enter keeps #sessions, confirm.
+        let screen = notifications(
+            &store,
+            &mut progress,
+            root.path(),
+            five_channels,
+            "no\nyes\n2\n1\n3\n\n\n\n\n2\n1\n\n\n\n\n\n\n1\n1\n",
+        );
+        save_transcript("summary-back", &screen);
+        assert_eq!(
+            screen.matches("Discord channel check").count(),
+            2,
+            "{screen}"
+        );
+        assert!(
+            screen.contains("2. Change: Discord channel layout"),
+            "{screen}"
+        );
+        // Listing happens once even when going back.
+        assert_eq!(
+            screen
+                .matches("Listing the Discord channels the Hive bot can see.")
+                .count(),
+            1
+        );
+        let discord = saved_discord(&progress);
+        assert_eq!(discord.layout, user_setup::DiscordLayout::Single);
+        assert!(discord.category_channels.is_empty());
+        assert!(progress.answers["preference_decisions"]
+            .get("/usage_guard/discord/category_channels/usage-guard")
+            .is_none());
+        assert!(progress.answers["preference_decisions"]
+            .get("/usage_guard/discord/category_channels/loop")
+            .is_none());
+    }
+
+    #[test]
+    fn discord_wrong_default_channel_can_be_changed_by_going_back() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = notification_progress(&store);
+        // Popup no, Discord yes, one channel, #usage-guard by mistake, `<` at the summary
+        // returns to the default channel, #sessions, confirm, privacy and fields.
+        let screen = notifications(
+            &store,
+            &mut progress,
+            root.path(),
+            five_channels,
+            "no\nyes\n1\n2\n<\n1\n\n\n\n\n\n1\n1\n",
+        );
+        save_transcript("back-default", &screen);
+        assert_eq!(
+            screen.matches("] Discord default channel").count(),
+            2,
+            "{screen}"
+        );
+        // Every screen after the first says how to go back; the first does not offer it.
+        let first = screen.split("[2/").next().unwrap();
+        assert!(!first.contains("<. Go back"), "{screen}");
+        assert!(screen.contains("    <. Go back to the previous question"));
+        let discord = saved_discord(&progress);
+        assert_eq!(discord.default_channel_id.as_deref(), Some(SESSIONS));
+    }
+
+    #[test]
+    fn going_back_from_split_to_one_channel_and_forward_again_asks_the_right_questions() {
+        use user_setup::DiscordCategory::{Loop, UsageGuard};
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = notification_progress(&store);
+        // Split, #sessions, then `<` twice from the first kind back to the layout, one channel,
+        // Enter keeps #sessions, confirm. At privacy `<` reopens the summary; change the
+        // layout to split, keep the default, #usage-guard for alerts, Enter for the rest.
+        let screen = notifications(
+            &store,
+            &mut progress,
+            root.path(),
+            five_channels,
+            "no\nyes\n2\n1\n<\n<\n1\n\n\n<\n2\n2\n\n3\n\n\n\n\n\n\n\n\n\n1\n1\n",
+        );
+        save_transcript("back-layout", &screen);
+        assert_eq!(
+            screen.matches("] Discord channel layout").count(),
+            3,
+            "{screen}"
+        );
+        // The total changes with the layout, and the screen says why.
+        assert!(
+            screen.contains("Your answers changed the number of questions from"),
+            "{screen}"
+        );
+        assert_eq!(
+            screen.matches("] Discord channel check").count(),
+            3,
+            "{screen}"
+        );
+        let discord = saved_discord(&progress);
+        assert_eq!(discord.layout, user_setup::DiscordLayout::Split);
+        assert_eq!(discord.channel_for(UsageGuard), Some("200000000000000002"));
+        assert_eq!(discord.channel_for(Loop), Some(SESSIONS));
+        assert_eq!(discord.category_channels.len(), 1);
+    }
+
+    #[test]
+    fn going_back_on_the_id_screen_returns_to_the_channel_list() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = notification_progress(&store);
+        // One channel, "Enter a channel ID", `<` back to the list, #sessions, confirm.
+        let screen = notifications(
+            &store,
+            &mut progress,
+            root.path(),
+            five_channels,
+            "no\nyes\n1\n6\n<\n1\n\n\n\n\n\n1\n1\n",
+        );
+        assert_eq!(
+            screen
+                .matches("Choose the default Discord channel.")
+                .count(),
+            2,
+            "{screen}"
+        );
+        assert_eq!(
+            saved_discord(&progress).default_channel_id.as_deref(),
+            Some(SESSIONS)
+        );
+    }
+
+    #[test]
+    fn going_back_reaches_the_mode_and_language_questions() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = conversation(&store);
+        // English, quick setup, then `<` twice from the backup folder question back to the
+        // language, Korean, quick setup, the default backup folder, a background and two apps.
+        let mut terminal = Terminal {
+            reader: Cursor::new(b"2\n\n<\n<\n1\n\n1\n1\n1 2\n\n".to_vec()),
+            writer: Vec::new(),
+            language: InterfaceLanguage::En,
+        };
+        assert!(collect(
+            &store,
+            &mut progress,
+            &catalog().unwrap().questions,
+            &options(root.path()),
+            &mut terminal
+        )
+        .unwrap());
+        let screen = String::from_utf8(terminal.writer).unwrap();
+        assert!(screen.contains("이전 질문으로 돌아가기 (<)"), "{screen}");
+        assert_eq!(progress.answers["interface_language"], json!("ko"));
+        assert_eq!(progress.setup_mode.as_deref(), Some("expedited"));
+        assert_eq!(
+            progress.answers["selected_hosts"],
+            json!(["codex", "claude"])
+        );
+    }
+
+    #[test]
+    fn going_back_on_resume_asks_an_answered_question_again() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = notification_progress(&store);
+        let mut options = options(root.path());
+        options.resume = true;
+        options.discord_channels = five_channels;
+        // On resume only unanswered questions are asked; `<` still reaches the one before.
+        let mut terminal = Terminal {
+            reader: Cursor::new(b"no\n<\nyes\nyes\n1\n1\n\n\n\n\n\n1\n1\n".to_vec()),
+            writer: Vec::new(),
+            language: InterfaceLanguage::En,
+        };
+        assert!(collect(
+            &store,
+            &mut progress,
+            &catalog().unwrap().questions,
+            &options,
+            &mut terminal
+        )
+        .unwrap());
+        assert_eq!(
+            progress.answers.pointer("/usage_guard/discord/enabled"),
+            Some(&json!(true))
+        );
+        assert_eq!(
+            saved_discord(&progress).default_channel_id.as_deref(),
+            Some(SESSIONS)
+        );
+    }
+
+    #[test]
+    fn usage_section_asks_each_selected_tool_once_and_stores_its_floors() {
         let cases: [(&[&str], &str, Value); 2] = [
             (
                 &["claude"],
-                "yes\n3\n30\n10\n",
-                json!({"claude":{"five_hour_limit":true,"guard":"both",
-                    "five_hour_stop_remaining_percent":30,"weekly_stop_remaining_percent":10}}),
+                "30\n10\n",
+                json!({"claude":{"five_hour_remaining_percent":30,"weekly_remaining_percent":10}}),
             ),
             (
                 &["codex", "claude", "antigravity"],
-                // Antigravity has only provider pools, so it gets one threshold question.
-                "no\n15\nyes\n1\n25\n5\n",
-                json!({"codex":{"five_hour_limit":false,"guard":"weekly",
-                        "weekly_stop_remaining_percent":15},
-                    "claude":{"five_hour_limit":true,"guard":"five-hour",
-                        "five_hour_stop_remaining_percent":25},
-                    "antigravity":{"five_hour_limit":false,"guard":"weekly",
-                        "weekly_stop_remaining_percent":5}}),
+                "15\n25\n25\n5\n7\n8\n",
+                json!({"codex":{"five_hour_remaining_percent":15,"weekly_remaining_percent":25},
+                    "claude":{"five_hour_remaining_percent":25,"weekly_remaining_percent":5},
+                    "antigravity":{"five_hour_remaining_percent":7,"weekly_remaining_percent":8}}),
             ),
         ];
         for (hosts, host_answers, expected) in cases {
@@ -1724,22 +3004,12 @@ mod tests {
             .unwrap());
             let screen = String::from_utf8(terminal.writer).unwrap();
             let heading = |host: &str| {
-                let label = super::super::host_windows::host_label(host);
-                if host == super::super::host_windows::PROVIDER_ONLY_HOST {
-                    format!("{label} · 잔여량 기준")
-                } else {
-                    format!("{label} · 5시간 한도 여부")
-                }
+                format!(
+                    "{} · 5시간 잔여량 기준",
+                    super::super::host_windows::host_label(host)
+                )
             };
-            let provider_only = hosts
-                .iter()
-                .filter(|host| **host == super::super::host_windows::PROVIDER_ONLY_HOST)
-                .count();
-            assert_eq!(
-                screen.matches("· 5시간 한도 여부").count(),
-                hosts.len() - provider_only
-            );
-            assert_eq!(screen.matches("· 잔여량 기준").count(), provider_only);
+            assert_eq!(screen.matches("· 5시간 잔여량 기준").count(), hosts.len());
             for (index, host) in hosts.iter().enumerate() {
                 assert_eq!(screen.matches(&heading(host)).count(), 1);
                 let position = screen.find(&heading(host)).expect("host heading");
@@ -1750,15 +3020,15 @@ mod tests {
             assert!(screen
                 .lines()
                 .all(|line| super::super::layout::width(line) <= 80));
-            assert_eq!(progress.answers["usage_guard"]["host_windows"], expected);
+            assert_eq!(progress.answers["usage_guard"]["tools"], expected);
             let config = user_setup::parse_and_validate_config(
                 &serde_json::to_vec(&progress.answers).unwrap(),
             )
             .unwrap();
-            assert_eq!(config.usage_guard.host_windows.len(), hosts.len());
+            assert_eq!(config.usage_guard.tools.len(), hosts.len());
             assert_eq!(
                 progress.answers["preference_decisions"]
-                    ["/usage_guard/host_windows/claude/five_hour_limit"]["origin"],
+                    ["/usage_guard/tools/claude/weekly_remaining_percent"]["origin"],
                 "explicit"
             );
         }
@@ -1845,7 +3115,7 @@ mod tests {
         progress.answers = super::super::default_answers(Some(InterfaceLanguage::En));
         progress.setup_mode = Some("expedited".into());
         let mut first = Terminal {
-            reader: Cursor::new(b"[]\n:clear\n"),
+            reader: Cursor::new(b"1\n[]\n:clear\n"),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -1866,7 +3136,7 @@ mod tests {
         let mut resume_options = options(root.path());
         resume_options.resume = true;
         let mut resumed = Terminal {
-            reader: Cursor::new(b"Local work\n1\n"),
+            reader: Cursor::new(b"Local work\n1\n\n"),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -1979,6 +3249,8 @@ mod tests {
         let screen = String::from_utf8(text.writer).unwrap();
         assert!(!screen.contains("Codex · Weekly threshold"));
         stored["usage_guard"]["enforcement_enabled"] = json!(true);
+        stored["usage_guard"]["tools"] = json!({
+            "codex":{"five_hour_remaining_percent":15,"weekly_remaining_percent":12}});
         let mut text = Terminal {
             reader: Cursor::new(b""),
             writer: Vec::new(),
@@ -1987,7 +3259,7 @@ mod tests {
         display_preview(&stored, &mut text).unwrap();
         let screen = String::from_utf8(text.writer).unwrap();
         assert!(screen.contains("Codex · Weekly threshold"), "{screen}");
-        assert!(screen.contains("Codex · 5-hour limit"));
+        assert!(screen.contains("Codex · 5-hour threshold"));
     }
 
     #[test]
@@ -2023,7 +3295,7 @@ mod tests {
         let store = ProgressStore::open(root.path(), None).unwrap();
         let mut progress = conversation(&store);
         let mut terminal = Terminal {
-            reader: Cursor::new("2\n\n1\n1\n".as_bytes()),
+            reader: Cursor::new("2\n\n1\n1\n1\n\n".as_bytes()),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -2060,7 +3332,7 @@ mod tests {
             let store = ProgressStore::open(root.path(), None).unwrap();
             let mut progress = conversation(&store);
             let mut terminal = Terminal {
-                reader: Cursor::new(format!("2\n\n1\n{hosts}\n").into_bytes()),
+                reader: Cursor::new(format!("2\n\n1\n1\n{hosts}\n\n").into_bytes()),
                 writer: Vec::new(),
                 language: InterfaceLanguage::En,
             };
@@ -2098,7 +3370,7 @@ mod tests {
         let store = ProgressStore::open(root.path(), None).unwrap();
         let mut progress = conversation(&store);
         let mut terminal = Terminal {
-            reader: Cursor::new("1\n\n1\n".as_bytes()),
+            reader: Cursor::new("1\n\n1\n1\n".as_bytes()),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -2114,7 +3386,7 @@ mod tests {
         let mut options = options(root.path());
         options.resume = true;
         let mut resumed = Terminal {
-            reader: Cursor::new("1\n".as_bytes()),
+            reader: Cursor::new("1\n\n".as_bytes()),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -2130,6 +3402,117 @@ mod tests {
         assert!(shown.contains("Hive를 사용할 앱"));
         assert!(!shown.contains("사용할 언어"));
         assert!(!shown.contains("배경이나 관심사"));
+    }
+
+    /// Start a fresh setup in English and stop at the setup-mode question.
+    fn leave_setup_unfinished(root: &Path) -> String {
+        let mut first = Terminal {
+            reader: Cursor::new(b"2\n".to_vec()),
+            writer: Vec::new(),
+            language: InterfaceLanguage::En,
+        };
+        let result = execute(&options(root), InteractionMode::Terminal, &mut first).unwrap();
+        assert_eq!(result.code, "hive.setup-input-pending");
+        let store = ProgressStore::open(root, None).unwrap();
+        store.load().unwrap().progress.unwrap().operation_id
+    }
+
+    fn run_again(root: &Path, input: &str) -> (crate::ActionResult, String) {
+        let mut again = Terminal {
+            reader: Cursor::new(input.as_bytes().to_vec()),
+            writer: Vec::new(),
+            language: InterfaceLanguage::Ko,
+        };
+        let result = execute(&options(root), InteractionMode::Terminal, &mut again).unwrap();
+        (result, String::from_utf8(again.writer).unwrap())
+    }
+
+    #[test]
+    fn an_unfinished_setup_asks_before_continuing() {
+        let root = tempfile::tempdir().unwrap();
+        let operation_id = leave_setup_unfinished(root.path());
+        // Continue: the answered language is not asked again; the setup-mode question is next.
+        let (result, screen) = run_again(root.path(), "1\n");
+        assert_eq!(result.code, "hive.setup-input-pending");
+        assert!(
+            screen.contains("You left a setup unfinished last time."),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("1. Continue where I left off (recommended) (default)"),
+            "{screen}"
+        );
+        assert!(screen.contains("2. Start over"), "{screen}");
+        let after = screen.split("Start over").nth(1).unwrap();
+        assert!(after.contains("[1/4] Setup mode"), "{screen}");
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        assert_eq!(
+            store.load().unwrap().progress.unwrap().operation_id,
+            operation_id
+        );
+        // Stopping at the choice keeps the draft as it was.
+        let (result, _) = run_again(root.path(), "");
+        assert_eq!(result.code, "hive.setup-input-pending");
+        assert_eq!(
+            store.load().unwrap().progress.unwrap().operation_id,
+            operation_id
+        );
+    }
+
+    #[test]
+    fn starting_over_keeps_a_copy_and_asks_from_the_first_question() {
+        let root = tempfile::tempdir().unwrap();
+        let operation_id = leave_setup_unfinished(root.path());
+        let (result, screen) = run_again(root.path(), "2\n");
+        assert_eq!(result.code, "hive.setup-input-pending");
+        assert!(screen.contains("Setup starts over"), "{screen}");
+        // The first question is asked again without a way back.
+        let after = screen.split("Setup starts over").nth(1).unwrap();
+        assert!(after.contains("[1/"), "{screen}");
+        assert!(
+            !after.contains("Go back to the previous question"),
+            "{screen}"
+        );
+        assert!(root
+            .path()
+            .join(format!(
+                ".hive/config/setup-progress/abandoned/{operation_id}.yml"
+            ))
+            .exists());
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        assert_ne!(
+            store.load().unwrap().progress.unwrap().operation_id,
+            operation_id
+        );
+    }
+
+    #[test]
+    fn agents_and_explicit_resume_never_see_the_continue_question() {
+        let root = tempfile::tempdir().unwrap();
+        let operation_id = leave_setup_unfinished(root.path());
+        let mut terminal = Terminal {
+            reader: Cursor::new(Vec::new()),
+            writer: Vec::new(),
+            language: InterfaceLanguage::En,
+        };
+        let result = execute(
+            &options(root.path()),
+            InteractionMode::NonInteractive,
+            &mut terminal,
+        )
+        .unwrap();
+        assert_eq!(result.code, "hive.setup-needs-input");
+        let mut resume = options(root.path());
+        resume.resume = true;
+        let result = execute(&resume, InteractionMode::Terminal, &mut terminal).unwrap();
+        assert_eq!(result.code, "hive.setup-input-pending");
+        let screen = String::from_utf8(terminal.writer).unwrap();
+        assert!(!screen.contains("unfinished last time"), "{screen}");
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        assert_eq!(
+            store.load().unwrap().progress.unwrap().operation_id,
+            operation_id
+        );
     }
 
     #[test]
@@ -2163,7 +3546,7 @@ mod tests {
         super::super::host_scope::bind(&mut progress.record, &["antigravity".into()], true, true)
             .unwrap();
         let mut terminal = Terminal {
-            reader: Cursor::new(b"1\n\n\n"),
+            reader: Cursor::new(b"1\n\n\n\n\n"),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -2189,7 +3572,7 @@ mod tests {
         let mut progress = conversation(&store);
         let questions = catalog().unwrap().questions;
         let mut initial = Terminal {
-            reader: Cursor::new(b"1\n\n1\n1\n"),
+            reader: Cursor::new(b"1\n\n1\n1\n1\n\n"),
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
@@ -2391,11 +3774,679 @@ mod tests {
             writer: Vec::new(),
             language: InterfaceLanguage::En,
         };
-        assert!(ask(&store, &mut progress, question, None, &mut terminal).unwrap());
+        assert_eq!(
+            ask_flow(&store, &mut progress, question, None, false, &mut terminal).unwrap(),
+            Flow::Next
+        );
         assert_eq!(progress.answers["skills"], json!({"mode":"all"}));
         assert_eq!(progress.answered_questions.len(), 1);
         assert!(String::from_utf8(terminal.writer)
             .unwrap()
             .contains("Enter this answer again"));
+    }
+
+    /// A draft interrupted at the monitor confirmation, made before the settings file changed.
+    fn stale_monitor_draft(root: &Path) -> (std::path::PathBuf, String) {
+        let store = ProgressStore::open(root, None).unwrap();
+        let answers = super::super::default_answers(Some(InterfaceLanguage::En));
+        let mut progress = store
+            .new_progress("user-monitor-activation".into(), answers.clone())
+            .unwrap();
+        progress.setup_mode = Some("custom".into());
+        progress.selected_section = Some("usage".into());
+        progress
+            .answered_questions
+            .insert("user-monitor-activation".into(), 1);
+        progress.phase = ProgressPhase::Previewed;
+        store.save(&store.load().unwrap(), &progress).unwrap();
+        // A later product step rewrote the saved settings while the draft waited.
+        let settings = root.join(user_setup::USER_SETUP_RELATIVE);
+        std::fs::write(&settings, serde_yaml::to_string(&answers).unwrap()).unwrap();
+        (settings, progress.operation_id)
+    }
+
+    #[test]
+    fn terminal_resume_retires_a_stale_monitor_draft_and_restarts_without_changing_settings() {
+        let root = tempfile::tempdir().unwrap();
+        let (settings, operation_id) = stale_monitor_draft(root.path());
+        let saved = std::fs::read(&settings).unwrap();
+        let mut options = options(root.path());
+        options.resume = true;
+        let mut terminal = Terminal {
+            reader: Cursor::new(b""),
+            writer: Vec::new(),
+            language: InterfaceLanguage::En,
+        };
+        let result = execute(&options, InteractionMode::Terminal, &mut terminal).unwrap();
+        let shown = String::from_utf8(terminal.writer).unwrap();
+        // Before the fix this returned hive.setup-resume-required without asking anything.
+        assert_eq!(result.code, "hive.setup-input-pending");
+        assert!(shown.contains("can no longer continue"), "{shown}");
+        assert!(shown.contains("New monitoring is not registered"));
+        assert_eq!(std::fs::read(&settings).unwrap(), saved);
+        let archive = root.path().join(format!(
+            ".hive/config/setup-progress/abandoned/{operation_id}.yml"
+        ));
+        let archived: SetupProgress =
+            serde_yaml::from_slice(&std::fs::read(archive).unwrap()).unwrap();
+        assert_eq!(archived.step, "user-monitor-activation");
+        assert_eq!(archived.phase, ProgressPhase::Previewed);
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let fresh = store.load().unwrap().progress.unwrap();
+        assert_ne!(fresh.operation_id, operation_id);
+        assert!(store.resume_ready(&fresh));
+        assert!(fresh.monitor_start.is_none());
+    }
+
+    #[test]
+    fn agents_see_an_incompatible_draft_and_can_discard_only_unconfirmed_drafts() {
+        let root = tempfile::tempdir().unwrap();
+        let (settings, operation_id) = stale_monitor_draft(root.path());
+        let saved = std::fs::read(&settings).unwrap();
+        let mut terminal = Terminal {
+            reader: Cursor::new(b""),
+            writer: Vec::new(),
+            language: InterfaceLanguage::En,
+        };
+        let mut resume = options(root.path());
+        resume.resume = true;
+        let result = execute(&resume, InteractionMode::NonInteractive, &mut terminal).unwrap();
+        assert_eq!(result.code, "hive.setup-needs-input");
+        let data = result.data.as_ref().unwrap();
+        assert_eq!(data["pending_state"], "incompatible");
+        assert!(data["agent_next_actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|action| action.as_str().unwrap().contains("--discard-pending")));
+        let mut show = options(root.path());
+        show.show = true;
+        show.interaction.json = true;
+        let shown = execute(&show, InteractionMode::NonInteractive, &mut terminal).unwrap();
+        assert_eq!(
+            shown.data.as_ref().unwrap()["pending_state"],
+            "incompatible"
+        );
+
+        let mut discard = options(root.path());
+        discard.discard_pending = true;
+        let result = execute(&discard, InteractionMode::NonInteractive, &mut terminal).unwrap();
+        assert_eq!(result.code, "hive.setup-pending-discarded");
+        assert_eq!(result.data.as_ref().unwrap()["operation_id"], operation_id);
+        assert_eq!(std::fs::read(&settings).unwrap(), saved);
+        assert_eq!(terminal.reader.position(), 0);
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        assert!(store.load().unwrap().progress.is_none());
+        let again = execute(&discard, InteractionMode::NonInteractive, &mut terminal).unwrap();
+        assert_eq!(again.code, "hive.setup-nothing-pending");
+
+        // A confirmed operation keeps its recovery evidence and must be resumed instead.
+        let mut confirmed = store
+            .new_progress("file-apply".into(), super::super::default_answers(None))
+            .unwrap();
+        confirmed.phase = ProgressPhase::Applying;
+        let bytes = serde_yaml::to_string(&confirmed).unwrap();
+        std::fs::write(root.path().join(&store.relative), &bytes).unwrap();
+        assert!(execute(&discard, InteractionMode::NonInteractive, &mut terminal).is_err());
+        assert_eq!(
+            std::fs::read_to_string(root.path().join(&store.relative)).unwrap(),
+            bytes
+        );
+    }
+
+    #[test]
+    fn discard_pending_is_a_separate_command() {
+        for extra in ["--resume", "--show", "--dry-run", "--review"] {
+            let arguments: Vec<String> = ["--scope", "user", "--discard-pending", extra]
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+            assert!(parse(&arguments).is_err(), "{extra}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod backup_answer_tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn a_backup_answer_starts_its_group_in_an_older_setup() {
+        // An existing setup file has no `backup` group; answering the new question adds it.
+        let mut answers = json!({"persona": {"id": "balanced"}});
+        set_value(&mut answers, "/backup/mode", json!("custom")).unwrap();
+        set_value(&mut answers, "/backup/location", json!("F:\\hive-backups")).unwrap();
+        assert_eq!(
+            answers["backup"],
+            json!({"mode": "custom", "location": "F:\\hive-backups"})
+        );
+        // Deeper missing groups are still refused.
+        assert!(set_value(&mut answers, "/a/b/c", json!(1)).is_err());
+        let questions = catalog().unwrap().questions;
+        let location = questions
+            .iter()
+            .find(|question| question.id == "user-backup-location")
+            .unwrap();
+        assert!(location.applicable(&answers));
+        assert!(!location.applicable(&json!({"backup": {"mode": "default"}})));
+        assert!(!location.applicable(&json!({})));
+    }
+
+    fn options(root: &Path) -> Options {
+        Options {
+            root: root.to_owned(),
+            interaction: InteractionRequest::default(),
+            resume: false,
+            review: false,
+            review_answers: None,
+            show: false,
+            dry_run: false,
+            section: None,
+            legacy_budget: None,
+            update_hosts: Vec::new(),
+            discard_pending: false,
+            discord_channels: super::super::discord_channels::no_channels,
+            discord_register: super::super::discord_decision_user::NO_TOKEN,
+        }
+    }
+
+    fn conversation(store: &ProgressStore, answers: Value, fresh: bool) -> Conversation {
+        Conversation {
+            record: store
+                .new_progress("user-language".to_owned(), answers)
+                .unwrap(),
+            snapshot: store.load().unwrap(),
+            fresh,
+        }
+    }
+
+    fn backup_mode() -> Question {
+        catalog()
+            .unwrap()
+            .questions
+            .into_iter()
+            .find(|question| question.id == "user-backup-mode")
+            .unwrap()
+    }
+
+    const PROMPT: &str = "Where should Hive keep the backups";
+
+    /// A run that never asked the backup folder (a first setup limited to another group, or a
+    /// setup made before 0.17.0) applies its answers without a `backup` group.
+    #[test]
+    fn a_setup_without_a_backup_group_keeps_none_before_applying() {
+        let mut answers = fresh_answers();
+        answers["interface_language"] = json!("en");
+        drop_unused_backup_location(&mut answers);
+        assert!(answers.get("backup").is_none(), "{answers}");
+        user_setup::parse_and_validate_config(&serde_json::to_vec(&answers).unwrap()).unwrap();
+        answers["backup"] = json!({"mode": "default", "location": "F:\\old"});
+        drop_unused_backup_location(&mut answers);
+        assert_eq!(answers["backup"], json!({"mode": "default"}));
+        answers["backup"] = json!({"mode": "custom", "location": "F:\\hive-backups"});
+        drop_unused_backup_location(&mut answers);
+        assert_eq!(answers["backup"]["location"], "F:\\hive-backups");
+    }
+
+    /// OV170-189 (a)(b): a first install asks the backup folder once in quick setup, which
+    /// skipped it before, and the default answer is saved instead of dropped.
+    #[test]
+    fn first_install_quick_setup_asks_once_and_saves_the_default_answer() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = conversation(&store, fresh_answers(), true);
+        // English, quick setup, default backup folder, a background, one app.
+        let mut terminal = Terminal {
+            reader: Cursor::new(b"2\n\n1\n1\n1\n\n".to_vec()),
+            writer: Vec::new(),
+            language: InterfaceLanguage::En,
+        };
+        assert!(collect(
+            &store,
+            &mut progress,
+            &catalog().unwrap().questions,
+            &options(root.path()),
+            &mut terminal
+        )
+        .unwrap());
+        assert_eq!(progress.setup_mode.as_deref(), Some("expedited"));
+        let screen = String::from_utf8(terminal.writer).unwrap();
+        assert_eq!(screen.matches(PROMPT).count(), 1, "{screen}");
+        assert_eq!(progress.answers["backup"], json!({"mode": "default"}));
+        let config =
+            user_setup::parse_and_validate_config(&serde_json::to_vec(&progress.answers).unwrap())
+                .unwrap();
+        assert_eq!(
+            config.backup,
+            user_setup::BackupPreferences::default_answer()
+        );
+        let saved = String::from_utf8(user_setup::canonical_config(&config).unwrap()).unwrap();
+        assert!(saved.contains("backup:\n  mode: default\n"), "{saved}");
+    }
+
+    /// OV170-189 (a): custom setup on a first install asks it too, once.
+    #[test]
+    fn first_install_custom_setup_asks_the_backup_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = conversation(&store, fresh_answers(), true);
+        progress.setup_mode = Some("custom".into());
+        let question = backup_mode();
+        assert!(will_ask_user(
+            &progress,
+            &question,
+            &options(root.path()),
+            false
+        ));
+        assert!(will_ask_user(
+            &progress,
+            &question,
+            &options(root.path()),
+            true
+        ));
+        // Once answered, resuming the same first install does not ask again.
+        progress.answers["backup"] = json!({"mode": "default"});
+        progress
+            .answered_questions
+            .insert(question.id.clone(), question.revision);
+        progress
+            .question_bindings
+            .insert(question.id.clone(), (&question).into());
+        let mut resume = options(root.path());
+        resume.resume = true;
+        assert!(!will_ask_user(&progress, &question, &resume, false));
+        assert!(!will_ask_user(&progress, &question, &resume, true));
+    }
+
+    /// OV170-189 (c): with a saved answer, quick and custom setup, a resumed run and an update
+    /// that asks the questions again never ask the backup folder. Only choosing the backup group
+    /// asks it.
+    #[test]
+    fn a_saved_answer_is_never_asked_again() {
+        let question = backup_mode();
+        let location = catalog()
+            .unwrap()
+            .questions
+            .into_iter()
+            .find(|question| question.id == "user-backup-location")
+            .unwrap();
+        let mut answered = fresh_answers();
+        answered["interface_language"] = json!("en");
+        let mut chosen = answered.clone();
+        chosen["backup"] = json!({"mode": "custom", "location": "F:\\hive-backups"});
+        answered["backup"] = json!({"mode": "default"});
+        for answers in [answered, chosen] {
+            let root = tempfile::tempdir().unwrap();
+            let store = ProgressStore::open(root.path(), None).unwrap();
+            let mut progress = conversation(&store, answers.clone(), false);
+            for (setup_mode, resume) in [
+                (None, false),
+                (Some("expedited"), false),
+                (Some("custom"), false),
+                (Some("custom"), true),
+            ] {
+                progress.setup_mode = setup_mode.map(str::to_owned);
+                let mut options = options(root.path());
+                options.resume = resume;
+                for quick in [true, false] {
+                    assert!(!will_ask_user(&progress, &question, &options, quick));
+                    assert!(!will_ask_user(&progress, &location, &options, quick));
+                }
+            }
+            // Reviewing all settings in custom setup skips it; the screen never shows it.
+            progress.setup_mode = None;
+            let mut terminal = Terminal {
+                reader: Cursor::new(b"all\n".to_vec()),
+                writer: Vec::new(),
+                language: InterfaceLanguage::En,
+            };
+            let _ = collect(
+                &store,
+                &mut progress,
+                &catalog().unwrap().questions,
+                &options(root.path()),
+                &mut terminal,
+            );
+            let screen = String::from_utf8(terminal.writer).unwrap();
+            assert!(!screen.contains(PROMPT), "{screen}");
+            assert_eq!(progress.answers.get("backup"), answers.get("backup"));
+            // The person picks the backup group on purpose: then it is asked.
+            progress.selected_section = Some("backup".into());
+            assert!(will_ask_user(
+                &progress,
+                &question,
+                &options(root.path()),
+                false
+            ));
+        }
+    }
+
+    /// OV170-189 (d): a setup made before 0.17.0 has no saved answer, so the first quick or
+    /// custom setup after the update asks it once; once saved, the next run does not.
+    #[test]
+    fn a_setup_without_an_answer_is_asked_once_after_the_update() {
+        let question = backup_mode();
+        let mut before_017 = fresh_answers();
+        before_017["interface_language"] = json!("en");
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = conversation(&store, before_017, false);
+        progress.setup_mode = Some("expedited".into());
+        assert!(will_ask_user(
+            &progress,
+            &question,
+            &options(root.path()),
+            true
+        ));
+        let mut terminal = Terminal {
+            reader: Cursor::new(b"1\n1\n1\n".to_vec()),
+            writer: Vec::new(),
+            language: InterfaceLanguage::En,
+        };
+        assert!(collect(
+            &store,
+            &mut progress,
+            &catalog().unwrap().questions,
+            &options(root.path()),
+            &mut terminal
+        )
+        .unwrap());
+        let screen = String::from_utf8(terminal.writer).unwrap();
+        assert_eq!(screen.matches(PROMPT).count(), 1, "{screen}");
+        assert_eq!(progress.answers["backup"], json!({"mode": "default"}));
+        // The same run still offers it when going back; a later run with the saved answer
+        // does not.
+        assert!(will_ask_user(
+            &progress,
+            &question,
+            &options(root.path()),
+            true
+        ));
+        let later = tempfile::tempdir().unwrap();
+        let later_store = ProgressStore::open(later.path(), None).unwrap();
+        let mut again = conversation(&later_store, progress.answers.clone(), false);
+        for setup_mode in ["expedited", "custom"] {
+            again.setup_mode = Some(setup_mode.into());
+            for quick in [true, false] {
+                assert!(!will_ask_user(
+                    &again,
+                    &question,
+                    &options(later.path()),
+                    quick
+                ));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod provider_answer_tests {
+    use super::*;
+
+    fn providers() -> Question {
+        catalog()
+            .unwrap()
+            .questions
+            .into_iter()
+            .find(|question| question.id == "user-providers")
+            .unwrap()
+    }
+
+    /// OV170-163: custom setup and the apps group ask which other providers this person can use;
+    /// quick setup does not, so nothing is declared and no other provider is ever called.
+    #[test]
+    fn custom_setup_and_the_apps_group_ask_the_other_providers() {
+        let question = providers();
+        assert_eq!(question.section, "hosts");
+        assert_eq!(question.key, "/available_providers");
+        let values: Vec<_> = question.options.iter().map(|o| o.value.as_str()).collect();
+        assert_eq!(values, ["claude", "codex", "none"]);
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = Conversation {
+            record: store
+                .new_progress("user-language".to_owned(), fresh_answers())
+                .unwrap(),
+            snapshot: store.load().unwrap(),
+            fresh: true,
+        };
+        let options = provider_test_options(root.path());
+        assert!(will_ask_user(&progress, &question, &options, false));
+        assert!(!will_ask_user(&progress, &question, &options, true));
+        progress.selected_section = Some("hosts".into());
+        assert!(will_ask_user(&progress, &question, &options, false));
+        progress.selected_section = Some("usage".into());
+        assert!(!will_ask_user(&progress, &question, &options, false));
+    }
+
+    /// The answer is saved in the user setup and read back; `none` stands alone.
+    #[test]
+    fn the_answer_is_saved_and_reused() {
+        let mut answers = fresh_answers();
+        answers["interface_language"] = json!("en");
+        let older =
+            user_setup::parse_and_validate_config(&serde_json::to_vec(&answers).unwrap()).unwrap();
+        assert_eq!(older.available_providers, None);
+        let saved = String::from_utf8(user_setup::canonical_config(&older).unwrap()).unwrap();
+        assert!(!saved.contains("available_providers"), "{saved}");
+
+        set_value(&mut answers, "/available_providers", json!(["codex"])).unwrap();
+        let config =
+            user_setup::parse_and_validate_config(&serde_json::to_vec(&answers).unwrap()).unwrap();
+        assert_eq!(config.available_providers, Some(vec!["codex".to_owned()]));
+        let saved = String::from_utf8(user_setup::canonical_config(&config).unwrap()).unwrap();
+        assert!(saved.contains("available_providers:\n- codex\n"), "{saved}");
+        let reread = user_setup::parse_and_validate_config(saved.as_bytes()).unwrap();
+        assert_eq!(reread.available_providers, config.available_providers);
+
+        for refused in [
+            json!(["none", "codex"]),
+            json!(["gemini"]),
+            json!(["antigravity"]),
+        ] {
+            answers["available_providers"] = refused.clone();
+            assert!(
+                user_setup::parse_and_validate_config(&serde_json::to_vec(&answers).unwrap())
+                    .is_err(),
+                "{refused}"
+            );
+        }
+    }
+
+    /// Pressing Enter on the shown default while nothing is stored keeps the key absent, so a
+    /// review that changes nothing leaves the file as it was; a typed `none` is still saved.
+    #[test]
+    fn enter_on_an_unset_default_keeps_the_key_absent() {
+        let catalog = catalog().unwrap();
+        for (id, key, typed, saved) in [
+            (
+                "user-providers",
+                "/available_providers",
+                "none",
+                json!(["none"]),
+            ),
+            (
+                "user-backup-mode",
+                "/backup/mode",
+                "custom",
+                json!("custom"),
+            ),
+        ] {
+            let question = catalog.questions.iter().find(|q| q.id == id).unwrap();
+            let root = tempfile::tempdir().unwrap();
+            let store = ProgressStore::open(root.path(), None).unwrap();
+            let mut progress = Conversation {
+                record: store
+                    .new_progress("user-language".to_owned(), fresh_answers())
+                    .unwrap(),
+                snapshot: store.load().unwrap(),
+                fresh: true,
+            };
+            assert!(progress.answers.pointer(key).is_none(), "{id}");
+            let mut terminal = Terminal {
+                reader: std::io::Cursor::new(b"\n".to_vec()),
+                writer: Vec::new(),
+                language: InterfaceLanguage::En,
+            };
+            assert_eq!(
+                ask_flow(&store, &mut progress, question, None, false, &mut terminal).unwrap(),
+                Flow::Next
+            );
+            assert!(progress.answers.pointer(key).is_none(), "{id}");
+
+            let mut terminal = Terminal {
+                reader: std::io::Cursor::new(format!("{typed}\n").into_bytes()),
+                writer: Vec::new(),
+                language: InterfaceLanguage::En,
+            };
+            assert_eq!(
+                ask_flow(&store, &mut progress, question, None, false, &mut terminal).unwrap(),
+                Flow::Next
+            );
+            assert_eq!(progress.answers.pointer(key), Some(&saved), "{id}");
+        }
+    }
+
+    fn provider_test_options(root: &Path) -> Options {
+        Options {
+            root: root.to_owned(),
+            interaction: InteractionRequest::default(),
+            resume: false,
+            review: false,
+            review_answers: None,
+            show: false,
+            dry_run: false,
+            section: None,
+            legacy_budget: None,
+            update_hosts: Vec::new(),
+            discard_pending: false,
+            discord_channels: super::super::discord_channels::no_channels,
+            discord_register: super::super::discord_decision_user::NO_TOKEN,
+        }
+    }
+}
+
+#[cfg(test)]
+mod worker_limit_answer_tests {
+    use super::*;
+
+    fn question(id: &str) -> Question {
+        catalog()
+            .unwrap()
+            .questions
+            .into_iter()
+            .find(|question| question.id == id)
+            .unwrap()
+    }
+
+    /// OV170-187: custom setup and the apps group ask the worker limit, quick setup does not;
+    /// the number is asked only for the custom choice.
+    #[test]
+    fn custom_setup_and_the_apps_group_ask_the_worker_limit() {
+        let mode = question("user-worker-limit");
+        assert_eq!(mode.section, "hosts");
+        assert_eq!(mode.key, "/worker_limit/mode");
+        let values: Vec<_> = mode.options.iter().map(|o| o.value.as_str()).collect();
+        assert_eq!(values, ["default", "custom", "unlimited"]);
+        let count = question("user-worker-limit-count");
+        assert_eq!(count.key, "/worker_limit/count");
+        assert!(count.applicable(&json!({"worker_limit": {"mode": "custom"}})));
+        assert!(!count.applicable(&json!({"worker_limit": {"mode": "unlimited"}})));
+        assert!(!count.applicable(&json!({})));
+        let root = tempfile::tempdir().unwrap();
+        let store = ProgressStore::open(root.path(), None).unwrap();
+        let mut progress = Conversation {
+            record: store
+                .new_progress("user-language".to_owned(), fresh_answers())
+                .unwrap(),
+            snapshot: store.load().unwrap(),
+            fresh: true,
+        };
+        let options = Options {
+            root: root.path().to_owned(),
+            interaction: InteractionRequest::default(),
+            resume: false,
+            review: false,
+            review_answers: None,
+            show: false,
+            dry_run: false,
+            section: None,
+            legacy_budget: None,
+            update_hosts: Vec::new(),
+            discard_pending: false,
+            discord_channels: super::super::discord_channels::no_channels,
+            discord_register: super::super::discord_decision_user::NO_TOKEN,
+        };
+        assert!(will_ask_user(&progress, &mode, &options, false));
+        assert!(!will_ask_user(&progress, &mode, &options, true));
+        progress.selected_section = Some("hosts".into());
+        assert!(will_ask_user(&progress, &mode, &options, false));
+        progress.selected_section = Some("usage".into());
+        assert!(!will_ask_user(&progress, &mode, &options, false));
+    }
+
+    /// The answer is saved in the user setup and read back; a setup without it keeps its bytes
+    /// and means 3; a count goes only with the custom choice.
+    #[test]
+    fn the_answer_is_saved_and_reused() {
+        let mut answers = fresh_answers();
+        answers["interface_language"] = json!("en");
+        let older =
+            user_setup::parse_and_validate_config(&serde_json::to_vec(&answers).unwrap()).unwrap();
+        assert_eq!(older.worker_limit.limit(), Some(3));
+        let saved = String::from_utf8(user_setup::canonical_config(&older).unwrap()).unwrap();
+        assert!(!saved.contains("worker_limit"), "{saved}");
+
+        for (group, limit, text) in [
+            (
+                json!({"mode": "custom", "count": 7}),
+                Some(7),
+                "worker_limit:\n  mode: custom\n  count: 7\n",
+            ),
+            (
+                json!({"mode": "unlimited"}),
+                None,
+                "worker_limit:\n  mode: unlimited\n",
+            ),
+            (
+                json!({"mode": "default"}),
+                Some(3),
+                "worker_limit:\n  mode: default\n",
+            ),
+        ] {
+            answers["worker_limit"] = group;
+            let config =
+                user_setup::parse_and_validate_config(&serde_json::to_vec(&answers).unwrap())
+                    .unwrap();
+            assert_eq!(config.worker_limit.limit(), limit);
+            let saved = String::from_utf8(user_setup::canonical_config(&config).unwrap()).unwrap();
+            assert!(saved.contains(text), "{saved}");
+            let reread = user_setup::parse_and_validate_config(saved.as_bytes()).unwrap();
+            assert_eq!(reread.worker_limit, config.worker_limit);
+        }
+
+        for refused in [
+            json!({"mode": "custom"}),
+            json!({"mode": "custom", "count": 0}),
+            json!({"mode": "custom", "count": 100}),
+            json!({"mode": "unlimited", "count": 3}),
+            json!({"mode": "many"}),
+            json!({"limit": 3}),
+        ] {
+            answers["worker_limit"] = refused.clone();
+            assert!(
+                user_setup::parse_and_validate_config(&serde_json::to_vec(&answers).unwrap())
+                    .is_err(),
+                "{refused}"
+            );
+        }
+
+        answers["worker_limit"] = json!({"mode": "unlimited", "count": 4});
+        drop_unused_worker_count(&mut answers);
+        assert_eq!(answers["worker_limit"], json!({"mode": "unlimited"}));
+        answers.as_object_mut().unwrap().remove("worker_limit");
+        drop_unused_worker_count(&mut answers);
+        assert!(answers.get("worker_limit").is_none());
     }
 }

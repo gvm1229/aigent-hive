@@ -11,9 +11,9 @@ Provider-neutral bilingual source Wiki and disposable SQLite index.
 USAGE:
     hive source-wiki lint --target <source-root> [--output json]
     hive source-wiki index --target <source-root> [--output json]
-    hive source-wiki query --target <source-root> --language en|ko (--text <query>|--tag <tag>) [--limit <1..100>] [--output json]
+    hive source-wiki query --target <source-root> --language <en|ko> (--text <text> | --tag <tag>) [--limit <1..100>] [--output json]
     hive source-wiki graph preview|enable|status|rebuild|disable|query|export --target <source-root> [--engine native-markdown|graphify-code] [--consent-digest <sha256:...>] [--input <graph.json> --receipt <receipt.json>] [--node-id <id>] [--text <query>] [--format json|html] [--output json]
-    hive source-wiki graph preview|enable|disable|status|prepare|apply|query --engine host-semantic --target <dir> --language en|ko --host codex|antigravity [--consent-digest <digest>] [--request-digest <digest> --input <result.json> --receipt <receipt.json>] [--node-id <id>] [--output json]
+    hive source-wiki graph preview|enable|disable|status|prepare|apply|query --engine host-semantic --target <dir> --language en|ko --host codex [--consent-digest <digest>] [--request-digest <digest> --input <result.json> --receipt <receipt.json>] [--node-id <id>] [--output json]
     hive source-wiki vector --help
 ";
 
@@ -34,8 +34,8 @@ struct QueryArguments {
 }
 
 pub(crate) fn run(arguments: &[String]) -> ExitCode {
-    if is_help(arguments) {
-        print!("{SOURCE_WIKI_USAGE}");
+    if let Some(usage) = usage_for_help(arguments) {
+        print!("{usage}");
         return ExitCode::SUCCESS;
     }
     if arguments.first().map(String::as_str) == Some("graph") {
@@ -329,6 +329,32 @@ fn is_help(arguments: &[String]) -> bool {
     matches!(arguments, [argument] if argument == "-h" || argument == "--help")
 }
 
+fn asks_subcommand_help(arguments: &[String]) -> bool {
+    let mut index = 0;
+    while index < arguments.len() {
+        let token = arguments[index].as_str();
+        if token == "-h" || token == "--help" {
+            return true;
+        }
+        index += if token.starts_with("--") { 2 } else { 1 };
+    }
+    false
+}
+
+fn usage_for_help(arguments: &[String]) -> Option<&'static str> {
+    if is_help(arguments) {
+        return Some(SOURCE_WIKI_USAGE);
+    }
+    if matches!(
+        arguments.first().map(String::as_str),
+        Some("lint" | "index" | "query")
+    ) && asks_subcommand_help(&arguments[1..])
+    {
+        return Some(SOURCE_WIKI_USAGE);
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -436,5 +462,32 @@ mod tests {
                 ".agents/work/source-wiki/index.sqlite3"
             ])
         );
+    }
+
+    #[test]
+    fn help_flag_returns_usage_and_success_for_top_level_and_subcommands() {
+        let expected_query = "--target <source-root> --language <en|ko> (--text <text> | --tag <tag>) [--limit <1..100>] [--output json]";
+        for argv in [
+            vec!["--help"],
+            vec!["-h"],
+            vec!["query", "--help"],
+            vec!["query", "-h"],
+            vec!["query", "--target", ".", "--help"],
+            vec!["lint", "--help"],
+            vec!["lint", "-h"],
+            vec!["index", "--help"],
+            vec!["index", "-h"],
+        ] {
+            let args = strings(&argv);
+            let usage =
+                usage_for_help(&args).unwrap_or_else(|| panic!("expected help for {argv:?}"));
+            assert!(usage.contains(expected_query), "{argv:?}");
+            assert_eq!(run(&args), ExitCode::SUCCESS, "{argv:?}");
+        }
+        assert!(
+            usage_for_help(&strings(&["query", "--text", "--help", "--output", "json"])).is_none()
+        );
+        assert!(usage_for_help(&strings(&["graph", "--help"])).is_none());
+        assert!(usage_for_help(&strings(&["vector", "--help"])).is_none());
     }
 }

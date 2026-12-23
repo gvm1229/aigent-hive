@@ -27,12 +27,14 @@ EXPECTED_SKILLS = frozenset(
         "demeter",
         "aither",
         "hades",
+        "aphrodite",
         "quick-answer",
         "project-setup",
-        "code-polish",
+        "ai-slop-cleaner",
+        "design-curate",
         "humanize-kor",
         "custom-subagent-create",
-        "verified-workflow",
+        "autonomous-workflow",
         "knowledge-manage",
         "knowledge-capture",
         "prompt-refine",
@@ -42,13 +44,14 @@ EXPECTED_SKILLS = frozenset(
         "ship",
         "amend-directive",
         "user-setup",
-        "run",
         "project-transition",
-        "multi-goal",
         "product-update",
         "project-refresh",
-        "judge",
-        "team-execution",
+        "advisor",
+        "orchestrator",
+        "orchestrator-cloud",
+        "overclock",
+        "wrap-up",
     }
 )
 
@@ -57,6 +60,13 @@ def skill_names(root: Path) -> set[str]:
     return {path.parent.name for path in root.glob("*/SKILL.md")}
 
 
+
+def upstream_source_path(source_root: Path, relative: Path) -> Path:
+    """The vendored source of a shipped upstream file; `UPSTREAM-SKILL.md` ships `SKILL.md`."""
+    if relative.name == "UPSTREAM-SKILL.md":
+        relative = relative.with_name("SKILL.md")
+    return source_root / relative
+
 class V09HiveSkillProjectionTests(unittest.TestCase):
     def test_current_product_inventory_is_exact_with_source_only_exceptions(self) -> None:
         self.assertEqual(skill_names(SKILL_ROOT), EXPECTED_SKILLS)
@@ -64,7 +74,8 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
         self.assertEqual(skill_names(TEMPLATE_ROOT), EXPECTED_SKILLS)
         self.assertEqual(skill_names(CLAUDE_TEMPLATE_ROOT), EXPECTED_SKILLS)
         self.assertEqual(
-            skill_names(SOURCE_SKILL_ROOT), {"draft-devlog", "update-summary"}
+            skill_names(SOURCE_SKILL_ROOT),
+            {"autonomous-workflow", "draft-devlog", "orchestrator", "update-summary"},
         )
         for name in ("draft-devlog", "update-summary"):
             source_skill = (SOURCE_SKILL_ROOT / name / "SKILL.md").read_text(
@@ -150,6 +161,22 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
         ):
             self.assertIn(expected, text)
 
+    def test_skills_check_before_reporting_a_missing_source(self) -> None:
+        """OV170-183 (decision 36): orchestrator and usage-guard name the paths checked before a "missing"."""
+        orchestrator = " ".join((SKILL_ROOT / "orchestrator/SKILL.md").read_text(encoding="utf-8").split())
+        self.assertIn("Before calling a source or capability missing, check host tools (deferred too), "
+                      "CLI help, hook and status-line fields and docs; name them.", orchestrator)
+        control = " ".join((SKILL_ROOT / "usage-guard/references/control.md").read_text(encoding="utf-8").split())
+        boundaries = control.split("## Boundaries detail", 1)[1]
+        self.assertIn("Before reporting that a usage source or capability is missing, check host tools", boundaries)
+        self.assertIn("report the result's `basis` as given.", boundaries)
+        for root in (ROOT / "harness/plugins/aigent-hive/skills",
+                     ROOT / "harness/template/.claude/skills",
+                     ROOT / "harness/template/.agents/skills"):
+            for relative in ("orchestrator/SKILL.md", "usage-guard/references/control.md"):
+                self.assertEqual((root / relative).read_bytes(), (SKILL_ROOT / relative).read_bytes(),
+                                 f"{root}/{relative}")
+
     def test_usage_guard_core_stays_short_and_names_its_detail_sections(self) -> None:
         # OV160-008: whitespace word count of the whole SKILL.md, as `wc -w` measures it.
         core = (SKILL_ROOT / "usage-guard/SKILL.md").read_text(encoding="utf-8")
@@ -212,16 +239,330 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
         self.assertIn("Antigravity context recovery is unavailable", recovery)
         self.assertIn("4,096 UTF-8 byte limit", recovery)
 
-    def test_verified_workflow_keeps_role_parity_on_one_strict_judge_path(self) -> None:
-        text = (SKILL_ROOT / "verified-workflow" / "SKILL.md").read_text(encoding="utf-8")
-        for route in (
-            "dependency edges",
-            "Lost\n   acknowledgement is `dispatch-uncertain`",
-            "A Judge node or\n   elevated risk uses the adversarial mode of `$aigent-hive:judge`",
-            "repeated failure fingerprints",
-            "independent verifier",
+    def test_autonomous_workflow_product_body_matches_the_source_project_copy(self) -> None:
+        source = (ROOT / ".agents/skills/autonomous-workflow/SKILL.md").read_bytes()
+        self.assertEqual((SKILL_ROOT / "autonomous-workflow" / "SKILL.md").read_bytes(), source)
+        for destination in (PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+            self.assertEqual((destination / "autonomous-workflow" / "SKILL.md").read_bytes(), source)
+        text = source.decode("utf-8")
+        for rule in ("Never stop midway to ask", "Ask once, at the end", "Approval-required actions stay"):
+            self.assertIn(rule, text)
+        flat = " ".join(text.split())
+        for rule in (
+            "Never wait without a wake-up.",
+            "start one background command that blocks until that job ends",
+            "Never end a turn that only says \"waiting\", and never poll.",
+            "rerun jobs the host cancelled for lack of capacity, start a new watch and wait again",
+            "end your turn with a short final report",
         ):
-            self.assertIn(route.casefold(), text.casefold())
+            self.assertIn(rule, flat)
+
+    def test_orchestrator_product_body_matches_the_source_copy_and_carries_worker_rules(self) -> None:
+        """OV170-158: one orchestrator body for the product and this source repository."""
+        source = (SOURCE_SKILL_ROOT / "orchestrator" / "SKILL.md").read_bytes()
+        self.assertEqual((SKILL_ROOT / "orchestrator" / "SKILL.md").read_bytes(), source)
+        for destination in (PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+            self.assertEqual((destination / "orchestrator" / "SKILL.md").read_bytes(), source)
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT):
+            self.assertEqual(
+                {path.relative_to(root / "orchestrator").as_posix() for path in (root / "orchestrator").rglob("*") if path.is_file()},
+                {"SKILL.md", "agents/openai.yaml"},
+            )
+        self.assertEqual([path.name for path in (CLAUDE_TEMPLATE_ROOT / "orchestrator").iterdir()], ["SKILL.md"])
+        flat = " ".join(source.decode("utf-8").split())
+        brief = flat.split("## 4. Brief", 1)[1].split("## 5.", 1)[0]
+        for rule in (
+            "Every brief also carries the wake rule",
+            "a background command that blocks until the job ends is armed",
+            "reruns jobs cancelled for lack of capacity",
+            "Every brief also carries the no-delegation rule",
+            "\"you are a worker; launch no workers\"",
+        ):
+            self.assertIn(rule, brief)
+        for rule in ("hive session slot", "hive roster models", "terms-unverified", "No Hive envelope, receipt or exactly-once claim"):
+            self.assertIn(rule, flat)
+        self.assertLessEqual(len(source.splitlines()), 120)
+
+    def test_orchestrator_keeps_workers_local_and_cloud_work_needs_orchestrator_cloud(self) -> None:
+        """OV170-236: orchestrator never starts cloud sessions; orchestrator-cloud is explicit-only."""
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT, SOURCE_SKILL_ROOT):
+            orchestrator = " ".join((root / "orchestrator" / "SKILL.md").read_text(encoding="utf-8").split())
+            for rule in (
+                "as local sessions on this computer",
+                "`start_session` with a local target",
+                "never a cloud session, cloud scheduled task or cloud-agent issue",
+                "the user calls `orchestrator-cloud` for those",
+                # OV170-262: the commanding session reports progress as a percentage.
+                "After each confirmed merge or finished task, wake-up turns too, report plan progress as "
+                '"63% (24/38)" and the biggest one left.',
+            ):
+                self.assertIn(rule, orchestrator)
+        body = (SKILL_ROOT / "orchestrator-cloud" / "SKILL.md").read_bytes()
+        for destination in (PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+            self.assertEqual((destination / "orchestrator-cloud" / "SKILL.md").read_bytes(), body)
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT):
+            self.assertEqual(
+                {path.relative_to(root / "orchestrator-cloud").as_posix() for path in (root / "orchestrator-cloud").rglob("*") if path.is_file()},
+                {"SKILL.md", "agents/openai.yaml"},
+            )
+        self.assertEqual([path.name for path in (CLAUDE_TEMPLATE_ROOT / "orchestrator-cloud").iterdir()], ["SKILL.md"])
+        metadata = (SKILL_ROOT / "orchestrator-cloud" / "agents" / "openai.yaml").read_bytes()
+        self.assertIn(b"allow_implicit_invocation: false", metadata)
+        for destination in (PLUGIN_ROOT, TEMPLATE_ROOT):
+            self.assertEqual((destination / "orchestrator-cloud" / "agents" / "openai.yaml").read_bytes(), metadata)
+        flat = " ".join(body.decode("utf-8").split())
+        for rule in (
+            "Use only when the user explicitly calls orchestrator-cloud or asks for cloud workers in the current message",
+            "never infer it from parallel work, speed, or a large backlog",
+            "follow every section there",
+            "`start_session` with `target: \"cloud\"`",
+            "Cloud and local workers share one slot record and one cap",
+            "Never fall back silently",
+            "Never run `hive overclock on`",
+        ):
+            self.assertIn(rule, flat)
+        self.assertLessEqual(len(body.splitlines()), 60)
+
+    def test_wrap_up_finishes_running_work_and_ends_with_one_verdict(self) -> None:
+        """OV170-253: one wrap-up body everywhere; it never cuts running work off or claims new authority."""
+        body = (SKILL_ROOT / "wrap-up" / "SKILL.md").read_bytes()
+        for destination in (PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+            self.assertEqual((destination / "wrap-up" / "SKILL.md").read_bytes(), body)
+        metadata = (SKILL_ROOT / "wrap-up" / "agents" / "openai.yaml").read_bytes()
+        for destination in (PLUGIN_ROOT, TEMPLATE_ROOT):
+            self.assertEqual((destination / "wrap-up" / "agents" / "openai.yaml").read_bytes(), metadata)
+        flat = " ".join(body.decode("utf-8").split())
+        for rule in (
+            "Finish what is already running; never cut it off",
+            "Calling this Skill grants no new authority",
+            "A usage halt outranks it",
+            "Start no new plan item, worker, loop pass or scheduled task",
+            "Never stop, kill or time out a running task to close sooner",
+            "only the user may choose to cut it off",
+            "Never discard, stash or overwrite changes",
+            "hive run auto-handoff save --target <folder>",
+            "Never write secrets, raw conversation or tool output into a handoff",
+            "**Safe to close:**",
+            "**Not safe to close yet:**",
+            # OV170-261: every wrap-up ends with a prompt the user sends to the new session.
+            "End every wrap-up with one copy-ready prompt in a fenced code block",
+            "It is the last item of the reply. Give it with either verdict",
+            "Write the prompt in English unless the user asks for another language",
+            "Tell the new session to check the recorded state first",
+            "The prompt grants no new authority",
+            "Include no secret and no raw conversation",
+        ):
+            self.assertIn(rule, flat)
+
+    def test_overclock_copies_match_and_only_an_explicit_request_turns_it_on(self) -> None:
+        """OV170-197 (OC-24): one overclock body in four places; agents never turn it on themselves."""
+        body = (SKILL_ROOT / "overclock" / "SKILL.md").read_bytes()
+        for destination in (PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+            self.assertEqual((destination / "overclock" / "SKILL.md").read_bytes(), body)
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT):
+            self.assertEqual(
+                {path.relative_to(root / "overclock").as_posix() for path in (root / "overclock").rglob("*") if path.is_file()},
+                {"SKILL.md", "agents/openai.yaml"},
+            )
+        self.assertEqual([path.name for path in (CLAUDE_TEMPLATE_ROOT / "overclock").iterdir()], ["SKILL.md"])
+        metadata = (SKILL_ROOT / "overclock" / "agents" / "openai.yaml").read_bytes()
+        self.assertIn(b"allow_implicit_invocation: false", metadata)
+        # Projects keep overclock explicit-only too (EXPLICIT_ONLY_SKILLS), so every copy matches.
+        for destination in (PLUGIN_ROOT, TEMPLATE_ROOT):
+            self.assertEqual((destination / "overclock" / "agents" / "openai.yaml").read_bytes(), metadata)
+        flat = " ".join(body.decode("utf-8").split())
+        for rule in (
+            "Use only when the user explicitly asks for overclock in the current message",
+            "never infer it from urgency, speed, or a large backlog",
+            "Never turn it on yourself, never renew an ended one",
+            "It never lifts the usage guard or the disk floor",
+            "Never retry with other options to get around a refusal",
+            "run `hive overclock renew` at least every 10 minutes",
+            "Antigravity does not start automatic workers yet",
+        ):
+            self.assertIn(rule, flat)
+        self.assertLessEqual(len(body.splitlines()), 40)
+        sentence = (
+            "Never run `hive overclock on`; only the overclock Skill does, at the user's explicit "
+            "request. While it is on, renew the lease as the overclock Skill says."
+        )
+        for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+            orchestrator = " ".join((root / "orchestrator" / "SKILL.md").read_text(encoding="utf-8").split())
+            self.assertIn(sentence, orchestrator)
+
+    def test_no_user_delegation_rule_reaches_every_guidance_surface(self) -> None:
+        """OV170-203: steps the agent can run are never handed to the user (PR #363's four git commands)."""
+
+        def flat(path: str) -> str:
+            return " ".join((ROOT / path).read_text(encoding="utf-8").split())
+
+        for path in (
+            "harness/skills/autonomous-workflow/SKILL.md",
+            "harness/plugins/aigent-hive/skills/autonomous-workflow/SKILL.md",
+            "harness/template/.agents/skills/autonomous-workflow/SKILL.md",
+            "harness/template/.claude/skills/autonomous-workflow/SKILL.md",
+            ".agents/skills/autonomous-workflow/SKILL.md",
+        ):
+            text = flat(path)
+            self.assertIn("the steps waiting on those answers, which you do yourself once answered.", text, path)
+            self.assertIn("Never end with steps for the user to run that you could run", text, path)
+            self.assertIn("do the step yourself once approved; never leave it in a plan or notes unasked.", text, path)
+            self.assertNotIn("list them at the end instead of doing them", text, path)
+        for path in ("harness/directives/00-project-harness.md", "harness/template/.agents/directives/00-project-harness.md"):
+            text = flat(path)
+            self.assertIn("Never hand the user a step you can do yourself", text, path)
+            self.assertIn("never park it in a plan or notes", text, path)
+            self.assertIn("A step waiting only for a merge is your own follow-up", text, path)
+            self.assertIn("A step a safety check refused is no exception: never bypass the check", text, path)
+            self.assertIn("try again before calling it blocked", text, path)
+        brief = flat(".agents/skills/orchestrator/SKILL.md").split("## 4. Brief", 1)[1].split("## 5.", 1)[0]
+        self.assertIn("Every brief also carries the no-delegation rule", brief)
+        self.assertIn("its report lists no commands for the user", brief)
+        workflow = flat(".agents/directives/references/development-workflow.md")
+        self.assertIn("Never hand the user a step you can run", workflow)
+        self.assertIn("A step a safety check refused is no exception: never bypass the check", workflow)
+        rust = (ROOT / "crates/hive-cli/src/user_directives.rs").read_text(encoding="utf-8")
+        english = [line for line in rust.splitlines() if line.startswith("- Never hand the user a step you can do yourself")]
+        korean = [line for line in rust.splitlines() if line.startswith("- 사용자에게 넘기기 과잉 금지")]
+        self.assertEqual((len(english), len(korean)), (1, 1))
+        for words in (("2FA", "2단계 인증"), ("GUI you cannot drive", "조작 못 하는 화면"),
+                      ("approval-required", "승인 필요"), ("choice question", "선택형 질문"),
+                      ("never park an approval", "묻어 두기 금지"),
+                      ("safety check refused is no exception: never bypass", "안전장치가 막은 단계도 예외 아님: 우회 금지"),
+                      ("try again before calling it blocked", "막혔다고 말하기 전 재시도"),
+                      ("your own follow-up after the merge", "병합 뒤 Agent의 후속 작업")):
+            self.assertIn(words[0], english[0])
+            self.assertIn(words[1], korean[0])
+
+    def test_wake_rule_reaches_the_source_orchestrator_brief_and_directive(self) -> None:
+        orchestrator = " ".join((ROOT / ".agents/skills/orchestrator/SKILL.md").read_text(encoding="utf-8").split())
+        brief = orchestrator.split("## 4. Brief", 1)[1].split("## 5.", 1)[0]
+        self.assertIn("Every brief also carries the wake rule", brief)
+        self.assertIn("a background command that blocks until the job ends is armed", brief)
+        self.assertIn("reruns jobs cancelled for lack of capacity", brief)
+        workflow = " ".join(
+            (ROOT / ".agents/directives/references/development-workflow.md").read_text(encoding="utf-8").split()
+        )
+        self.assertIn("unless a wake-up is armed", workflow)
+        self.assertIn("`gh pr checks <PR> --watch --interval 60; gh pr checks <PR>`", workflow)
+        self.assertIn('reruns macOS jobs cancelled with "job was not acquired by Runner"', workflow)
+        ledger = yaml.safe_load((SKILL_ROOT / "retired-names.yml").read_text(encoding="utf-8"))
+        self.assertEqual(ledger["retired_names"]["verified-workflow"], "autonomous-workflow")
+        self.assertFalse((SKILL_ROOT / "verified-workflow").exists())
+        for root in (PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+            self.assertFalse((root / "verified-workflow").exists())
+
+    def test_ai_slop_cleaner_has_target_checklists_and_exact_upstream_copies(self) -> None:
+        skill = SKILL_ROOT / "ai-slop-cleaner"
+        body = (skill / "SKILL.md").read_text(encoding="utf-8")
+        header = yaml.safe_load(body.split("---", 2)[1])
+        self.assertIn("code-polish", header["description"])
+        self.assertIn("say the new name `ai-slop-cleaner`", body)
+        for rule in ("Plan first; confirm before editing", "autonomous-workflow", "Review mode"):
+            self.assertIn(rule, body)
+        self.assertNotIn("http", body, "source links stay out of SKILL.md")
+        for name in ("code.md", "writing.md", "design.md", "hive-overrides.md"):
+            source = (skill / "references" / name).read_bytes()
+            for destination in (PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+                self.assertEqual((destination / "ai-slop-cleaner/references" / name).read_bytes(), source)
+        upstream = ROOT / "harness/upstream"
+        for vendored in ("omc-ai-slop-cleaner", "hallmark"):
+            projected = skill / "references/upstream" / vendored
+            self.assertTrue((projected / "LICENSE").is_file())
+            for path in projected.rglob("*"):
+                if path.is_file():
+                    relative = path.relative_to(projected)
+                    source = upstream_source_path(upstream / vendored, relative)
+                    self.assertEqual(path.read_bytes(), source.read_bytes(), str(relative))
+                    for destination in (PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+                        copy = destination / "ai-slop-cleaner/references/upstream" / vendored / relative
+                        self.assertEqual(copy.read_bytes(), path.read_bytes(), str(copy))
+        ledger = yaml.safe_load((SKILL_ROOT / "retired-names.yml").read_text(encoding="utf-8"))
+        self.assertEqual(ledger["retired_names"]["code-polish"], "ai-slop-cleaner")
+        self.assertEqual(ledger["retired_names"]["clean-ai-slop"], "ai-slop-cleaner")
+        self.assertNotIn("ai-slop-cleaner", ledger["retired_names"])
+        self.assertFalse((SKILL_ROOT / "code-polish").exists())
+
+    def test_design_curate_bundles_exact_sources_and_names_only_real_ones(self) -> None:
+        import json
+        skill = SKILL_ROOT / "design-curate"
+        body = (skill / "SKILL.md").read_text(encoding="utf-8")
+        self.assertNotIn("http", body, "source links stay out of SKILL.md")
+        lock = json.loads((ROOT / "harness/upstream/UPSTREAM.lock").read_text(encoding="utf-8"))
+        bundled = sorted(s["name"] for s in lock["sources"] if "design-curate" in s["used_by"])
+        self.assertEqual(bundled, ["frontend-design", "hallmark", "impeccable", "web-artifacts-builder"])
+        for name in bundled:
+            self.assertIn(f"`{name}`", body)
+            projected = skill / "references/upstream" / name
+            # OV170-079: the vendored Skill file ships renamed so hosts never list it as a Skill.
+            self.assertTrue((projected / "UPSTREAM-SKILL.md").is_file())
+            self.assertFalse((projected / "SKILL.md").exists())
+            licenses = [path.name for path in projected.iterdir() if path.name.startswith("LICENSE")]
+            self.assertTrue(licenses, name)
+            for path in projected.rglob("*"):
+                if path.is_file():
+                    relative = path.relative_to(projected)
+                    source = upstream_source_path(ROOT / "harness/upstream" / name, relative)
+                    self.assertEqual(path.read_bytes(), source.read_bytes())
+                    for destination in (PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+                        copy = destination / "design-curate/references/upstream" / name / relative
+                        self.assertEqual(copy.read_bytes(), path.read_bytes(), str(copy))
+        self.assertTrue((skill / "references/upstream/impeccable/NOTICE.md").is_file())
+        conflicts = (skill / "references/conflicts.md").read_text(encoding="utf-8")
+        cited = set()
+        for line in conflicts.splitlines()[2:]:
+            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+            if len(cells) == 5 and cells[0] not in ("Topic", "---"):
+                cited.update(name.strip() for name in cells[2].split(","))
+        self.assertTrue(cited)
+        self.assertLessEqual(cited, set(bundled), "conflict rulings may cite only bundled sources")
+        cases = json.loads((ROOT / "tests/fixtures/skills/invocation/design-curate.json").read_text(encoding="utf-8"))
+        description = yaml.safe_load(body.split("---", 2)[1])["description"].casefold()
+        for term in cases["trigger_terms"][:1]:
+            self.assertIn(term, description)
+        for case in cases["cases"]:
+            hit = any(term.casefold() in case["prompt"].casefold() for term in cases["trigger_terms"])
+            self.assertEqual(hit, case["invoke"], case["prompt"])
+
+    def test_humanize_kor_carries_the_exact_upstream_rulebook_and_guides_drafting(self) -> None:
+        # OV170-270: im-not-ai is vendored, refreshed weekly and used for every Korean text.
+        import json
+        lock = json.loads((ROOT / "harness/upstream/UPSTREAM.lock").read_text(encoding="utf-8"))
+        source = next(s for s in lock["sources"] if s["name"] == "im-not-ai")
+        self.assertEqual(source["repo"], "epoko77-ai/im-not-ai")
+        self.assertEqual(source["used_by"], ["humanize-kor"])
+        vendored = ROOT / "harness/upstream/im-not-ai"
+        for relative in ("LICENSE", "references/quick-rules.md"):
+            for skills in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+                copy = skills / "humanize-kor/references/upstream/im-not-ai" / relative
+                self.assertEqual(copy.read_bytes(), (vendored / relative).read_bytes(), str(copy))
+        body = (SKILL_ROOT / "humanize-kor/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("references/upstream/im-not-ai/references/quick-rules.md", body)
+        self.assertIn("the basis for all Korean writing under Hive", body)
+        directive = (ROOT / "harness/directives/04-korean-language.md").read_text(encoding="utf-8")
+        self.assertIn("references/upstream/im-not-ai/references/quick-rules.md", directive)
+
+    def test_visual_requests_default_to_aphrodite_design_curate_with_html_first(self) -> None:
+        # OV170-064: a visual PDF request must reach design-curate without naming Aphrodite and
+        # must build the HTML page before the PDF; the Aphrodite entry itself stays name-gated.
+        body = (SKILL_ROOT / "design-curate/SKILL.md").read_text(encoding="utf-8")
+        description = yaml.safe_load(body.split("---", 2)[1])["description"]
+        self.assertIn("even when the user does not name Aphrodite", description)
+        for kind in ("visual guide", "visual PDF", "designed document"):
+            self.assertIn(kind, description)
+        section = body.split("## Visual deliverables", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("Assume HTML", section)
+        self.assertIn("never author it directly", section)
+        self.assertIn("then convert that page to PDF", section)
+        self.assertLess(section.index("HTML page"), section.index("convert that page to PDF"))
+        self.assertIn("| Visual guide, visual PDF or designed document | `web-artifacts-builder` |", body)
+        for destination in (PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+            copy = (destination / "design-curate/SKILL.md").read_text(encoding="utf-8")
+            self.assertEqual(copy.split("---", 2)[2], body.split("---", 2)[2], str(destination))
+        entry = (SKILL_ROOT / "aphrodite/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("Use this entry only when the user names aphrodite", entry)
+        catalog = (SKILL_ROOT / "catalog.yml").read_text(encoding="utf-8")
+        self.assertIn("visual PDFs (HTML first)", catalog)
 
     def test_rename_ledger_is_stable_and_complete_for_the_last_public_inventory(self) -> None:
         ledger = yaml.safe_load((SKILL_ROOT / "retired-names.yml").read_text(encoding="utf-8"))
@@ -243,13 +584,14 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             "knowledge-promote": "knowledge-manage",
             "knowledge-transfer": "knowledge-manage",
             "knowledge-scan": "knowledge-capture",
-            "run-checkpoint": "run",
-            "run-handoff": "run",
-            "run-resume": "run",
-            "adversarial-judge": "judge",
-            "judge-evidence": "judge",
+            "adversarial-judge": "advisor",
+            "judge-evidence": "advisor",
         }
         events = {event["retired_name"]: event for event in ledger["lifecycle"]}
+        self.assertEqual(retired["judge"], "advisor")
+        self.assertEqual(events["judge"]["removed_in"], "0.17.0")
+        self.assertEqual(events["judge"]["replacement"], "advisor")
+        self.assertEqual(events["judge"]["transition_kind"], "rename")
         for old_name, current_name in merged.items():
             self.assertEqual(retired[old_name], current_name)
             self.assertEqual(events[old_name]["removed_in"], "0.16.0")
@@ -269,10 +611,41 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                 )
         for current_name in set(merged.values()):
             self.assertNotIn(current_name, retired)
+        # OV170-238: Skills the user never calls were retired into the Skill that owns the work.
+        for old_name, owner in {
+            "team-execution": "orchestrator", "multi-goal": "orchestrator", "run": "athena",
+        }.items():
+            self.assertEqual(retired[old_name], owner)
+            self.assertEqual(events[old_name]["removed_in"], "0.17.0")
+            self.assertEqual(events[old_name]["replacement"], owner)
+            for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+                self.assertFalse((root / old_name).exists())
+        for old_name in ("run-checkpoint", "run-handoff", "run-resume"):
+            self.assertEqual(retired[old_name], "athena")
         self.assertEqual(
             hashlib.sha256((SKILL_ROOT / "retired-names.yml").read_bytes()).hexdigest(),
             hashlib.sha256((SKILL_ROOT / "retired-names.yml").read_bytes()).hexdigest(),
         )
+
+    def test_retired_skill_procedures_moved_to_athena_and_poseidon(self) -> None:
+        """OV170-238: `hive run`, `hive role handoff`, `hive msg` and `hive stop` keep a procedure."""
+        moved = {
+            "athena": {"checkpoint.md": "hive run checkpoint", "handoff.md": "hive role handoff",
+                       "resume.md": "hive run resume", "policy-review.md": "hive run policy-review"},
+            "poseidon": {"mediation.md": "hive msg claim"},
+        }
+        for skill, references in moved.items():
+            for root in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+                body = (root / skill / "SKILL.md").read_text(encoding="utf-8")
+                folder = root / skill / "references"
+                self.assertEqual({path.name for path in folder.iterdir()}, set(references))
+                for name, command in references.items():
+                    self.assertIn(f"(references/{name})", body)
+                    self.assertIn(command, (folder / name).read_text(encoding="utf-8"))
+                    self.assertEqual((folder / name).read_bytes(),
+                                     (SKILL_ROOT / skill / "references" / name).read_bytes())
+        poseidon = (SKILL_ROOT / "poseidon/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("hive usage authorize --kind lane|retry|advisor", poseidon)
 
 
 if __name__ == "__main__":

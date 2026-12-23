@@ -75,7 +75,7 @@ impl Sandbox {
 /// Sandbox the role may use: judges and researchers never write.
 #[must_use]
 pub fn role_sandbox(role: &str) -> Sandbox {
-    if matches!(role, "hive-independent-judge" | "hive-research-specialist") {
+    if matches!(crate::roster::canonical_role_name(role), "advisor") {
         Sandbox::ReadOnly
     } else {
         Sandbox::WorkspaceWrite
@@ -227,10 +227,12 @@ const ESCALATING_TOKENS: &[&str] = &[
 const ALLOWED_CONFIG_KEYS: &[&str] = &["model_reasoning_effort", "forced_login_method"];
 
 /// Refuse a profile whose argv grants more than its role's policy. Codex must carry exactly one
-/// `--sandbox` equal to the role sandbox; Claude and Gemini profiles must stay non-executable.
+/// `--sandbox` equal to the role sandbox; Claude profiles must stay non-executable. Antigravity
+/// and Gemini are refused under Google's Antigravity terms.
 /// # Errors
 /// Names the first escalating argument.
 pub fn validate_worker_argv(role: &str, profile: &WorkerProfile) -> Result<(), String> {
+    crate::automation_terms::refuse_automated(&profile.provider)?;
     let argv = &profile.argv;
     if let Some(token) = argv.iter().find(|arg| {
         let flag = arg.split_once('=').map_or(arg.as_str(), |(flag, _)| flag);
@@ -259,7 +261,7 @@ pub fn validate_worker_argv(role: &str, profile: &WorkerProfile) -> Result<(), S
         }
     }
     match profile.provider.as_str() {
-        "claude" | "gemini" | "codex" if argv.is_empty() => Ok(()),
+        "claude" | "codex" if argv.is_empty() => Ok(()),
         "codex" => {
             if sandboxes == [role_sandbox(role).as_str()] {
                 Ok(())
@@ -270,10 +272,7 @@ pub fn validate_worker_argv(role: &str, profile: &WorkerProfile) -> Result<(), S
                 ))
             }
         }
-        "claude" | "gemini" => Err(format!(
-            "{} worker profiles are not executable; argv must stay empty",
-            profile.provider
-        )),
+        "claude" => Err("claude worker profiles are not executable; argv must stay empty".into()),
         _ => Err("unknown worker provider".into()),
     }
 }
@@ -722,14 +721,28 @@ pub fn host_cancel_support(provider: &str) -> (CancelSupport, &'static str) {
             "the host that ran `codex exec` owns that process and may end it with its own process control; Hive has not verified a cancel round trip",
         ),
         "claude" => (
-            CancelSupport::Unsupported,
-            "the interactive Claude host documents no cancel for a running turn or subagent that another process can request; Hive never sends keys",
+            CancelSupport::Unverified,
+            "the host ends Claude work with one of its official cancels and names it in the receipt's `route`: `desktop-stop-session` (the desktop app's `stop_session` tool, the same as pressing Stop in that session), `claude-stop` (`claude stop <id>` for a background session) or `print-sigint` (SIGINT to the `claude -p` process the host started); Hive itself sends no keys and kills no process",
         ),
-        "gemini" => (
+        "gemini" | "antigravity" => (
             CancelSupport::Unsupported,
-            "Gemini peer workers are unverified; no official cancel is known",
+            crate::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL,
         ),
         _ => (CancelSupport::Unsupported, "unknown provider"),
+    }
+}
+
+/// Claude's official cancels (Claude Code 2.1.337, checked 2026-12-16), named in a receipt's
+/// `route`: the desktop app's `stop_session` tool, `claude stop <id>` for a background session,
+/// and SIGINT to a `claude -p` process the host itself started.
+pub const CLAUDE_CANCEL_ROUTES: &[&str] = &["desktop-stop-session", "claude-stop", "print-sigint"];
+
+/// Official cancel routes a receipt from `host` must name; empty when the receipt names none.
+#[must_use]
+pub fn host_cancel_routes(host: &str) -> &'static [&'static str] {
+    match host {
+        "claude" => CLAUDE_CANCEL_ROUTES,
+        _ => &[],
     }
 }
 
@@ -749,6 +762,10 @@ pub struct CancelReceipt {
     /// recorded as a cancel.
     pub forced: bool,
     pub trust: String,
+    /// Which official cancel ended the work, required exactly when the host has named routes
+    /// (`host_cancel_routes`); absent for a host without them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<String>,
 }
 
 impl CancelReceipt {
@@ -769,7 +786,17 @@ impl CancelReceipt {
         {
             return Err("cancel receipt does not bind this message and claim".into());
         }
-        Ok(())
+        let routes = host_cancel_routes(&self.host);
+        match self.route.as_deref() {
+            None if routes.is_empty() => Ok(()),
+            Some(route) if routes.contains(&route) => Ok(()),
+            _ if routes.is_empty() => Err(format!("a {} cancel receipt names no route", self.host)),
+            _ => Err(format!(
+                "a {} cancel receipt must name its official route: {}",
+                self.host,
+                routes.join(", ")
+            )),
+        }
     }
 }
 
@@ -966,6 +993,7 @@ mod tests {
             return;
         }
         let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join(".gitconfig"), b"").unwrap();
         let remote = root.path().join("remote.git");
         let work = root.path().join("work");
         let git = |dir: &Path, args: &[&str], guarded: bool| {
@@ -974,6 +1002,11 @@ mod tests {
                 .current_dir(dir)
                 .args(args)
                 .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", root.path().join(".gitconfig"))
+                .env("GIT_AUTHOR_NAME", "Hive Fixture")
+                .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
+                .env("GIT_COMMITTER_NAME", "Hive Fixture")
+                .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
                 .env("HOME", root.path())
                 .env_remove("GIT_CONFIG_COUNT")
                 .env_remove("GIT_CONFIG_PARAMETERS");
@@ -1107,8 +1140,17 @@ mod tests {
         let mut wrong = clear;
         wrong.stop_digest = crate::sha256_digest(b"other");
         assert!(wrong.validate(&stop).is_err());
-        assert_eq!(host_cancel_support("claude").0, CancelSupport::Unsupported);
+        assert_eq!(host_cancel_support("claude").0, CancelSupport::Unverified);
+        assert_eq!(
+            host_cancel_routes("claude"),
+            ["desktop-stop-session", "claude-stop", "print-sigint"]
+        );
+        assert_eq!(host_cancel_routes("codex"), &[] as &[&str]);
         assert_eq!(host_cancel_support("gemini").0, CancelSupport::Unsupported);
+        assert_eq!(
+            host_cancel_support("antigravity").1,
+            crate::automation_terms::ANTIGRAVITY_AUTOMATION_REFUSAL
+        );
         assert_eq!(host_cancel_support("codex").0, CancelSupport::Unverified);
         for path in [
             stop_path(&stop.stop_id),

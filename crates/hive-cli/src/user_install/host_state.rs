@@ -143,7 +143,35 @@ pub(super) fn probe_antigravity_state(
             sanitized_command_diagnostic(&command, &output)
         )));
     }
+    if !antigravity_list_is_machine_readable(&output.stdout) {
+        // Antigravity 1.5 prints a human list by default; its `--json` form is the
+        // machine-readable one (OV170-067). 1.2 printed JSON without the flag.
+        let command = ["plugin", "list", "--json"];
+        let output = runner
+            .run(executable, &command, COMMAND_TIMEOUT, COMMAND_OUTPUT_LIMIT)
+            .map_err(|error| {
+                InstallError::Unsupported(format!(
+                    "Antigravity structured state probe `{}` failed: {error}",
+                    command.join(" ")
+                ))
+            })?;
+        if !output.success {
+            return Err(InstallError::Unsupported(format!(
+                "Antigravity structured state probe exited unsuccessfully: {}",
+                sanitized_command_diagnostic(&command, &output)
+            )));
+        }
+        return parse_antigravity_plugin_state(&output.stdout)
+            .map(|plugin| AntigravityHostState { plugin });
+    }
     parse_antigravity_plugin_state(&output.stdout).map(|plugin| AntigravityHostState { plugin })
+}
+
+pub(super) fn antigravity_list_is_machine_readable(bytes: &[u8]) -> bool {
+    std::str::from_utf8(bytes).is_ok_and(|text| {
+        text.trim() == "No imported plugins."
+            || serde_json::from_str::<serde_json::Value>(text).is_ok()
+    })
 }
 
 pub(super) fn parse_antigravity_plugin_state(
@@ -162,6 +190,9 @@ pub(super) fn parse_antigravity_plugin_state(
             "Antigravity plugin state probe returned malformed structured output".to_owned(),
         )
     })?;
+    if let Some(entries) = value.as_array() {
+        return parse_antigravity_installed_plugins(entries);
+    }
     let entries = value
         .get("imports")
         .and_then(serde_json::Value::as_array)
@@ -197,6 +228,7 @@ pub(super) fn parse_antigravity_plugin_state(
                 (Some(source), Some(_), Some(components)) => Ok(AntigravityPluginState {
                     source: source.to_owned(),
                     components,
+                    enabled: true,
                 }),
                 _ => Err(InstallError::Verification(
                     "Antigravity aigent-hive plugin state omitted required fields".to_owned(),
@@ -206,11 +238,110 @@ pub(super) fn parse_antigravity_plugin_state(
         .transpose()
 }
 
+/// Antigravity 1.5 `plugin list --json`: one object per installed plugin with `name`,
+/// `enabled`, `source` and component arrays such as `skills` (OV170-067).
+fn parse_antigravity_installed_plugins(
+    entries: &[serde_json::Value],
+) -> Result<Option<AntigravityPluginState>, InstallError> {
+    let mut matched = entries.iter().filter(|entry| {
+        entry.get("name").and_then(serde_json::Value::as_str) == Some("aigent-hive")
+    });
+    let first = matched.next();
+    if matched.next().is_some() {
+        return Err(InstallError::Verification(
+            "Antigravity plugin state probe returned duplicate aigent-hive entries".to_owned(),
+        ));
+    }
+    let Some(entry) = first else {
+        return Ok(None);
+    };
+    let source = entry.get("source").and_then(serde_json::Value::as_str);
+    let enabled = entry.get("enabled").and_then(serde_json::Value::as_bool);
+    let (Some(source), Some(enabled)) = (source, enabled) else {
+        return Err(InstallError::Verification(
+            "Antigravity aigent-hive plugin state omitted required fields".to_owned(),
+        ));
+    };
+    // Antigravity 1.5.21 still lists the components of a disabled plugin; the flag is kept
+    // apart so an update can keep the user's choice.
+    let components = ["skills", "agents", "hooks", "mcpServers"]
+        .into_iter()
+        .filter(|key| {
+            entry
+                .get(*key)
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|items| !items.is_empty())
+        })
+        .map(str::to_owned)
+        .collect();
+    Ok(Some(AntigravityPluginState {
+        source: source.to_owned(),
+        components,
+        enabled,
+    }))
+}
+
 pub(super) fn expected_antigravity_plugin_state() -> AntigravityPluginState {
     AntigravityPluginState {
         source: "antigravity".to_owned(),
-        components: vec!["skills".to_owned()],
+        components: vec!["skills".to_owned(), "hooks".to_owned()],
+        enabled: true,
     }
+}
+
+/// Plugin registrations earlier published releases wrote (`harness/setup/
+/// legacy-antigravity-plugin-shapes.json`). An update accepts them as Hive-owned prior state
+/// and re-registers the current shape; any other shape stays a conflict.
+const LEGACY_ANTIGRAVITY_PLUGIN_SHAPES: &str =
+    include_str!("../../../../harness/setup/legacy-antigravity-plugin-shapes.json");
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyAntigravityShapes {
+    schema_version: u32,
+    #[allow(dead_code)]
+    note: String,
+    shapes: Vec<LegacyAntigravityShape>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyAntigravityShape {
+    source: String,
+    components: Vec<String>,
+    #[allow(dead_code)]
+    written_by: String,
+}
+
+pub(super) fn legacy_antigravity_plugin_states() -> &'static [AntigravityPluginState] {
+    static STATES: std::sync::OnceLock<Vec<AntigravityPluginState>> = std::sync::OnceLock::new();
+    STATES.get_or_init(|| {
+        let registry: LegacyAntigravityShapes =
+            serde_json::from_str(LEGACY_ANTIGRAVITY_PLUGIN_SHAPES)
+                .expect("embedded legacy Antigravity plugin shapes");
+        assert_eq!(
+            registry.schema_version, 1,
+            "legacy Antigravity plugin shapes schema"
+        );
+        registry
+            .shapes
+            .into_iter()
+            .map(|shape| AntigravityPluginState {
+                source: shape.source,
+                components: shape.components,
+                enabled: true,
+            })
+            .collect()
+    })
+}
+
+/// The current registration or one an earlier published release wrote, compared as a set of
+/// components and whether or not the user turned the plugin off.
+pub(super) fn known_antigravity_plugin_state(state: &AntigravityPluginState) -> bool {
+    state.same_shape(&expected_antigravity_plugin_state())
+        || legacy_antigravity_plugin_states()
+            .iter()
+            .any(|legacy| state.same_shape(legacy))
 }
 
 pub(super) fn run_claude_probe(
@@ -693,7 +824,7 @@ pub(super) fn validate_claude_activation(
         marketplace.source == "directory" && marketplace.path == expected_path
     });
     let plugin_valid = state.plugin.as_ref().is_some_and(|plugin| {
-        plugin.version == env!("CARGO_PKG_VERSION") && plugin.enabled && plugin.scope == "user"
+        plugin.version == env!("HIVE_PACKAGE_VERSION") && plugin.enabled && plugin.scope == "user"
     });
     if marketplace_valid && plugin_valid {
         Ok(())
@@ -713,7 +844,7 @@ pub(super) fn validate_antigravity_prestate(
         return Ok(());
     }
     let plugin = state.and_then(|state| state.plugin.as_ref());
-    if plugin.is_some_and(|plugin| plugin != &expected_antigravity_plugin_state()) {
+    if plugin.is_some_and(|plugin| !known_antigravity_plugin_state(plugin)) {
         return Err(InstallError::Conflict(
             "Antigravity aigent-hive plugin has an unsupported native registration shape"
                 .to_owned(),
@@ -784,7 +915,12 @@ pub(super) fn validate_antigravity_activation(
         InstallError::Internal("qualified Antigravity executable is missing".to_owned())
     })?;
     let state = probe_antigravity_state(executable, runner)?;
-    if state.plugin.as_ref() != Some(&expected_antigravity_plugin_state()) {
+    // The enabled flag is the user's; the transaction compares it with the state before.
+    if !state
+        .plugin
+        .as_ref()
+        .is_some_and(|plugin| plugin.same_shape(&expected_antigravity_plugin_state()))
+    {
         return Err(InstallError::Verification(
             "Antigravity structured state probe did not confirm activated aigent-hive state"
                 .to_owned(),
@@ -826,6 +962,34 @@ pub(super) fn validate_antigravity_stage(
     Ok(())
 }
 
+/// Windows refuses to move a folder that a running app keeps open (`Access is denied`, or a
+/// sharing or lock violation). Closing the host app and retrying is the whole fix.
+fn host_folder_locked(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    ["access is denied", "(os error 5)"]
+        .iter()
+        .any(|marker| lower.contains(marker))
+        || file_locked_or_busy(text)
+}
+
+/// A file another process holds open or locked: Windows sharing or lock violation (os error 32
+/// or 33) and "resource busy" (os error 16, Node `EBUSY`). The one list for host command output
+/// and for Hive's own reads and writes of host files (#407 defect 14).
+pub(crate) fn file_locked_or_busy(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    [
+        "(os error 32)",
+        "(os error 33)",
+        "(os error 16)",
+        "being used by another process",
+        "another process has locked a portion",
+        "resource busy",
+        "ebusy",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+}
+
 pub(super) fn sanitized_command_diagnostic(command: &[&str], output: &CommandOutput) -> String {
     let invalid_marketplace_source = [output.stdout.as_slice(), output.stderr.as_slice()]
         .iter()
@@ -836,6 +1000,11 @@ pub(super) fn sanitized_command_diagnostic(command: &[&str], output: &CommandOut
         });
     let reason = if invalid_marketplace_source {
         "invalid-marketplace-source (host rejected the marketplace path format)"
+    } else if [output.stdout.as_slice(), output.stderr.as_slice()]
+        .iter()
+        .any(|bytes| host_folder_locked(&String::from_utf8_lossy(bytes)))
+    {
+        "host-folder-locked (the host app holds its own folder open)"
     } else {
         "unclassified"
     };
@@ -935,7 +1104,8 @@ pub(super) fn compensate_host_mutations(
     Ok(())
 }
 
-/// Codex cannot list (or remove) a registered marketplace whose manifest is gone. When a
+/// Codex cannot list a registered marketplace whose manifest is gone (codex-cli 0.178.0 still
+/// removes it by name, checked 2026-12-16). When a
 /// confirmed Hive marketplace registration outlived the Hive-created manifest, put back the
 /// exact recorded installed bytes so compensation can probe and remove the registration;
 /// the later file restore deletes them again.
@@ -1000,6 +1170,34 @@ pub(super) fn resolve_pending_host_transition(
         persist_backup(arguments, backup_relative, backup)?;
         return Ok(());
     }
+    // A refresh reinstalls the same Hive plugin, so its recorded before and after match
+    // and the observed state cannot tell whether it ran. While the host still shows that
+    // registered state, nothing needs compensation: the next update repeats the refresh.
+    if explicit_recovery
+        && pending.phase == HostTransitionPhase::Forward
+        && is_refresh(pending.mutation)
+        && pending.before == pending.after
+        && probe_host_snapshot(arguments.host, executable, runner)
+            .is_ok_and(|observed| observed == pending.before)
+    {
+        backup.pending_host_transition = None;
+        persist_backup(arguments, backup_relative, backup)?;
+        return Ok(());
+    }
+    // OV170-085: a compensation step starts from Hive's own confirmed state. When the host
+    // still shows exactly that state, the step did not take effect, so dropping the pending
+    // record lets reconciliation repeat it. Its target state is never adopted here: another
+    // actor could have produced it, so that case stays preserved for the user.
+    if explicit_recovery
+        && pending.phase == HostTransitionPhase::Compensation
+        && backup.host_owned_state.as_ref() == Some(&pending.before)
+        && probe_host_snapshot(arguments.host, executable, runner)
+            .is_ok_and(|observed| observed == pending.before)
+    {
+        backup.pending_host_transition = None;
+        persist_backup(arguments, backup_relative, backup)?;
+        return Ok(());
+    }
     if explicit_recovery && is_recoverable_dangling_codex_marketplace(arguments, backup)? {
         let probe_error = probe_host_snapshot(arguments.host, executable, runner)
             .err()
@@ -1047,6 +1245,16 @@ pub(super) fn resolve_pending_host_transition(
         "unresolved {:?} host transition {:?} cannot be attributed during recovery; external state was preserved",
         pending.phase, pending.mutation
     )))
+}
+
+fn is_refresh(mutation: HostMutation) -> bool {
+    matches!(
+        mutation,
+        HostMutation::CodexPluginRefreshed
+            | HostMutation::ClaudeMarketplaceRefreshed
+            | HostMutation::ClaudePluginRefreshed
+            | HostMutation::AntigravityPluginRefreshed
+    )
 }
 
 pub(super) fn is_recoverable_dangling_codex_marketplace(
@@ -1234,7 +1442,7 @@ pub(super) fn reconcile_claude_state(
         runner,
     };
     current = reconcile_claude_marketplace(&mut context, current, desired)?;
-    if current.plugin != desired.plugin {
+    if !same_claude_registration(current.plugin.as_ref(), desired.plugin.as_ref()) {
         if current.plugin.is_some() {
             let mut after = current.clone();
             after.plugin = None;
@@ -1254,7 +1462,12 @@ pub(super) fn reconcile_claude_state(
         }
         if let Some(plugin) = desired.plugin.as_ref() {
             let mut after = current.clone();
+            // Compensation runs before the file restore, so `install` registers the version
+            // the Hive marketplace on disk names now; `realign_claude_plugin_version` returns
+            // to the prior version after the restore (OV170-241).
             after.plugin = Some(ClaudePluginState {
+                version: claude_marketplace_file_version(arguments)?
+                    .unwrap_or_else(|| plugin.version.clone()),
                 enabled: true,
                 ..plugin.clone()
             });
@@ -1273,7 +1486,10 @@ pub(super) fn reconcile_claude_state(
             )?;
             if !plugin.enabled {
                 let mut after = current.clone();
-                after.plugin = Some(plugin.clone());
+                after.plugin = Some(ClaudePluginState {
+                    enabled: false,
+                    ..after.plugin.clone().unwrap_or_else(|| plugin.clone())
+                });
                 current = run_claude_reconciliation_step(
                     &mut context,
                     &[
@@ -1290,12 +1506,133 @@ pub(super) fn reconcile_claude_state(
             }
         }
     }
-    if current == *desired {
+    if current.marketplace == desired.marketplace
+        && same_claude_registration(current.plugin.as_ref(), desired.plugin.as_ref())
+    {
         Ok(())
     } else {
         Err(InstallError::Verification(format!(
             "Claude compensation did not restore the pre-mutation structured state for {}",
             arguments.host.as_str()
+        )))
+    }
+}
+
+/// The same Claude registration apart from its version (OV170-241). The version follows the
+/// Hive marketplace files, which the rollback restores only after host compensation.
+fn same_claude_registration(
+    current: Option<&ClaudePluginState>,
+    desired: Option<&ClaudePluginState>,
+) -> bool {
+    match (current, desired) {
+        (None, None) => true,
+        (Some(current), Some(desired)) => {
+            current.enabled == desired.enabled && current.scope == desired.scope
+        }
+        _ => false,
+    }
+}
+
+const CLAUDE_MARKETPLACE_MANIFEST: &str =
+    ".hive/marketplaces/claude/.claude-plugin/marketplace.json";
+
+/// The plugin version the Hive Claude marketplace on disk names, which `plugin install` and
+/// `plugin update` register; `None` when the file is absent or names no version.
+pub(super) fn claude_marketplace_file_version(
+    arguments: &UserArguments,
+) -> Result<Option<String>, InstallError> {
+    let Some(bytes) = read_optional_regular(
+        &arguments.root_cap,
+        Path::new(CLAUDE_MARKETPLACE_MANIFEST),
+        MAX_USER_FILE_BYTES,
+    )?
+    else {
+        return Ok(None);
+    };
+    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| {
+        InstallError::Verification("Hive Claude marketplace manifest is malformed JSON".to_owned())
+    })?;
+    Ok(value
+        .get("plugins")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|plugins| {
+            plugins.iter().find(|plugin| {
+                plugin.get("name").and_then(serde_json::Value::as_str) == Some("aigent-hive")
+            })
+        })
+        .and_then(|plugin| plugin.get("version"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned))
+}
+
+/// After the rollback restored the Hive marketplace files, register the Claude plugin version
+/// the transaction started from again (OV170-241). Compensation reinstalled from the newer
+/// files, and Claude Code reuses the cache folder still named after the earlier version, so
+/// `plugin update` brings back the exact earlier copy. Only Hive's own registration with the
+/// earlier enabled state and scope is touched; anything else stays as the user left it.
+pub(super) fn realign_claude_plugin_version(
+    arguments: &UserArguments,
+    backup: &UserBackupManifest,
+    executable: Option<&QualifiedExecutable>,
+    runner: &impl CommandRunner,
+) -> Result<(), InstallError> {
+    if arguments.host != UserHost::Claude {
+        return Ok(());
+    }
+    let Some(desired) = backup
+        .claude_state_before
+        .as_ref()
+        .and_then(|state| state.plugin.as_ref())
+    else {
+        return Ok(());
+    };
+    let Some(executable) = executable else {
+        return Ok(());
+    };
+    let observed = probe_claude_state(executable, runner)?;
+    let Some(current) = observed.plugin.as_ref() else {
+        return Ok(());
+    };
+    if current.version == desired.version || !same_claude_registration(Some(current), Some(desired))
+    {
+        return Ok(());
+    }
+    for command in [
+        &["plugin", "marketplace", "update", "aigent-hive"][..],
+        &[
+            "plugin",
+            "update",
+            "aigent-hive@aigent-hive",
+            "--scope",
+            "user",
+        ][..],
+    ] {
+        let output = runner
+            .run(executable, command, COMMAND_TIMEOUT, COMMAND_OUTPUT_LIMIT)
+            .map_err(|error| {
+                InstallError::Unsupported(format!(
+                    "Claude plugin version realignment `{}` failed: {error}",
+                    command.join(" ")
+                ))
+            })?;
+        if !output.success {
+            return Err(InstallError::Unsupported(format!(
+                "Claude plugin version realignment exited unsuccessfully: {}",
+                sanitized_command_diagnostic(command, &output)
+            )));
+        }
+    }
+    let realigned = probe_claude_state(executable, runner)?;
+    if realigned
+        .plugin
+        .as_ref()
+        .is_some_and(|plugin| plugin.version == desired.version)
+    {
+        Ok(())
+    } else {
+        Err(InstallError::Verification(format!(
+            "Claude plugin stayed at a newer version than {} after the rollback; run hive update again",
+            desired.version
         )))
     }
 }
@@ -1401,6 +1738,15 @@ pub(super) fn reconcile_antigravity_state(
             &after,
         )?;
     } else if desired.plugin.is_some() {
+        // OV170-115: Antigravity copies the plugin source at install time. Put the earlier
+        // source bytes back first, so the reinstall restores the earlier registration exactly
+        // (an older release's `["skills"]`, not the current `["skills", "hooks"]`).
+        super::restore_backup_files_under(
+            context.arguments,
+            context.backup_relative,
+            context.backup,
+            Path::new(super::ANTIGRAVITY_SOURCE_RELATIVE),
+        )?;
         let source_path = expected_antigravity_source_path(arguments)?;
         let validate_command = ["plugin", "validate", source_path.as_str()];
         let output = runner
@@ -1606,5 +1952,32 @@ pub(super) fn run_compensation_transition(
             context.arguments.host.as_str(),
             command.join(" ")
         ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // #407 결함 14
+    #[test]
+    fn lock_violation_and_busy_outputs_classify_as_host_folder_locked() {
+        for stderr in [
+            "Error: failed to rename plugin folder: The process cannot access the file because another process has locked a portion of the file. (os error 33)",
+            "Error: failed to rename plugin folder: Device or resource busy (os error 16)",
+        ] {
+            let output = CommandOutput {
+                stderr: stderr.as_bytes().to_vec(),
+                exit_code: Some(1),
+                success: false,
+                stdout: Vec::new(),
+            };
+            let diagnostic =
+                sanitized_command_diagnostic(&["plugin", "install", "source"], &output);
+            assert!(
+                diagnostic.contains("reason=host-folder-locked"),
+                "{stderr} -> {diagnostic}"
+            );
+        }
     }
 }

@@ -1330,6 +1330,27 @@ fn read_ledger(root: &Path) -> Result<OwnershipLedger, AgentCliError> {
     }
 }
 
+/// U3 corpus test entry: one stored custom agent profile, read as [`read_profiles`] reads each
+/// file ([`parse_profile_bytes`]); returns its `schema_version`.
+#[cfg(test)]
+pub(crate) fn reads_custom_agent_profile(bytes: &[u8]) -> Result<u32, String> {
+    parse_profile_bytes(bytes)
+        .map(|profile| profile.schema_version)
+        .map_err(|error| error.message().to_owned())
+}
+
+/// U3 corpus test entry: the ownership ledger under `root`, read by [`read_ledger`]; returns its
+/// `schema_version`.
+#[cfg(test)]
+pub(crate) fn reads_custom_agent_ledger(root: &Path) -> Result<u32, String> {
+    if !root.join(LEDGER_PATH).is_file() {
+        return Err(format!("{LEDGER_PATH} is missing"));
+    }
+    read_ledger(root)
+        .map(|ledger| ledger.schema_version)
+        .map_err(|error| error.message().to_owned())
+}
+
 fn read_profiles(
     root: &Path,
     expected_scope: AgentScope,
@@ -1986,7 +2007,7 @@ mod tests {
             "host": "codex",
             "role_id": profile.role_id,
             "scope": "project",
-            "model": "gpt-5.6-terra",
+            "model": profile.host_mappings["codex"].model,
             "effort": "max",
             "definition_digest": profile.definition_digest,
             "host_capability_digest": format!("sha256:{}", "a".repeat(64)),
@@ -2004,7 +2025,11 @@ mod tests {
             receipt: receipt_path.clone(),
         })
         .expect("attest");
-        assert_eq!(result.data.expect("data")["model"], "gpt-5.6-terra");
+        // The profile's `roster-default` model resolves from the embedded roster defaults.
+        assert_eq!(
+            result.data.expect("data")["model"],
+            profile.host_mappings["codex"].model
+        );
 
         let mut fallback = receipt;
         fallback["model"] = json!("gpt-5.6-luna");

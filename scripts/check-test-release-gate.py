@@ -27,6 +27,13 @@ PRODUCT_FILES = {
 PRODUCT_SCRIPT_PREFIXES = (
     "scripts/install.", "scripts/package-npm.", "scripts/render-installers.",
 )
+# OV170-068: the real-client receipt is evidence about the product, never part of it, so
+# committing it cannot change the digest it records.
+LOCAL_CLIENT_RECEIPTS = "docs/releases/local-client/"
+REQUIRED_HOSTS = ("claude", "codex", "antigravity")
+REQUIRED_PASS_STEPS = ("fresh_install", "update_from_previous")
+OPTIONAL_STEPS = ("usage_monitor", "claude_session")
+LOCAL_PATH = re.compile(r"(?i)([a-z]:[\\/]+users[\\/]|/home/|/users/)")
 
 
 class GateError(ValueError):
@@ -44,6 +51,8 @@ def git(*arguments: str) -> str:
 
 
 def is_product_path(path: str) -> bool:
+    if path.startswith(LOCAL_CLIENT_RECEIPTS):
+        return False
     return (
         path in PRODUCT_FILES
         or path.startswith(PRODUCT_PREFIXES)
@@ -127,7 +136,138 @@ def read_intent(product_version: str, package_version: str) -> tuple[str, str]:
     return ",".join(plan_ids), digest
 
 
-def verify(product_version: str, package_version: str, plan_ids: str | None, head: str) -> dict[str, object]:
+def has_reason(entry: object) -> bool:
+    return isinstance(entry, dict) and isinstance(entry.get("reason"), str) and bool(entry["reason"].strip())
+
+
+def verify_local_client_receipt(
+    head: str, product_version: str, package_version: str, digest: str
+) -> dict[str, object]:
+    """Publication order: a real-PC test of this exact candidate comes first (OV170-068).
+
+    This reads the receipt committed in the candidate. Candidate runs that carry the
+    `windows-candidate-check` artifact are checked with `verify_candidate_receipt` instead.
+    """
+    relative = f"{LOCAL_CLIENT_RECEIPTS}{package_version}.json"
+    try:
+        text = git("show", f"{head}:{relative}")
+    except GateError as error:
+        raise GateError(
+            f"local real-client receipt is missing: run scripts/qualify-real-host-clients.py and commit {relative}"
+        ) from error
+    return check_receipt_text(text, relative, head, product_version, package_version, digest)[0]
+
+
+def check_receipt_text(
+    text: str, relative: str, head: str, product_version: str, package_version: str, digest: str
+) -> tuple[dict[str, object], dict[str, object]]:
+    try:
+        receipt = json.loads(text)
+    except json.JSONDecodeError as error:
+        raise GateError("local real-client receipt is not JSON") from error
+    if not isinstance(receipt, dict) or receipt.get("schema_version") != 1:
+        raise GateError("local real-client receipt has an unsupported shape")
+    if receipt.get("package_version") != package_version:
+        raise GateError("local real-client receipt belongs to another package version")
+    if receipt.get("product_digest") != digest:
+        raise GateError("local real-client receipt was made for other product bytes")
+    for key in ("os", "date"):
+        if not isinstance(receipt.get(key), str) or not receipt[key]:
+            raise GateError(f"local real-client receipt lacks {key}")
+    if LOCAL_PATH.search(text):
+        raise GateError("local real-client receipt contains a local user path")
+    for step in REQUIRED_PASS_STEPS:
+        entry = receipt.get(step)
+        if not isinstance(entry, dict) or entry.get("result") != "pass":
+            raise GateError(f"local real-client step did not pass: {step}")
+    for step in OPTIONAL_STEPS:
+        entry = receipt.get(step)
+        if not isinstance(entry, dict) or entry.get("result") not in ("pass", "unverified"):
+            raise GateError(f"local real-client step failed or is missing: {step}")
+        if entry["result"] == "unverified" and not has_reason(entry):
+            raise GateError(f"local real-client step is unverified without a reason: {step}")
+    hosts = receipt.get("hosts")
+    if not isinstance(hosts, dict) or set(hosts) != set(REQUIRED_HOSTS):
+        raise GateError("local real-client receipt must name claude, codex and antigravity")
+    unverified = {}
+    for host in REQUIRED_HOSTS:
+        entry = hosts[host]
+        if not isinstance(entry, dict) or entry.get("result") not in ("pass", "unverified"):
+            raise GateError(f"local real-client host failed: {host}")
+        if entry["result"] == "unverified":
+            if not has_reason(entry):
+                raise GateError(f"local real-client host is unverified without a reason: {host}")
+            unverified[host] = entry["reason"]
+    if len(unverified) == len(REQUIRED_HOSTS):
+        raise GateError("local real-client receipt has no passing host")
+    if unverified:
+        notes_path = f"docs/releases/{product_version}.md"
+        try:
+            notes = git("show", f"{head}:{notes_path}")
+        except GateError as error:
+            raise GateError(f"release notes must name the unverified hosts: {notes_path} is missing") from error
+        missing = sorted(host for host in unverified if host not in notes.lower())
+        if missing:
+            raise GateError("release notes must name each unverified host and its reason: " + ",".join(missing))
+    return {"path": relative, "date": receipt["date"], "os": receipt["os"], "unverified_hosts": unverified}, receipt
+
+
+def candidate_artifact_names(product_version: str, package_version: str) -> tuple[str, str]:
+    return (f"aigent-hive-{product_version}-x86_64-pc-windows-msvc.zip",
+            f"aigent-hive-win32-x64-{package_version}.tgz")
+
+
+def file_digest(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return "sha256:" + digest.hexdigest()
+
+
+def verify_candidate_receipt(
+    path: Path, head: str, product_version: str, package_version: str, digest: str,
+    run_id: str, dist: Path,
+) -> dict[str, object]:
+    """The Windows candidate check of the `Release candidate` run (2026-12-18).
+
+    Same checks as a committed real-PC receipt, plus a binding to the exact candidate run,
+    source commit and Windows artifact bytes, so another candidate's receipt cannot pass.
+    """
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise GateError("Windows candidate check receipt is missing") from error
+    result, receipt = check_receipt_text(
+        text, path.name, head, product_version, package_version, digest
+    )
+    # OV170-252: the runner installs Claude Code itself, so an unverified Claude is a defect.
+    if receipt["hosts"]["claude"]["result"] != "pass":
+        raise GateError("Windows candidate check did not pass for claude: " + result["unverified_hosts"]["claude"])
+    candidate = receipt.get("candidate")
+    if not isinstance(candidate, dict):
+        raise GateError("Windows candidate check receipt is not bound to a candidate run")
+    if candidate.get("run_id") != run_id:
+        raise GateError("Windows candidate check receipt belongs to another candidate run")
+    if candidate.get("source_commit") != head:
+        raise GateError("Windows candidate check receipt was made from another commit")
+    artifacts = candidate.get("artifacts")
+    if not isinstance(artifacts, dict):
+        raise GateError("Windows candidate check receipt names no candidate artifacts")
+    for name in candidate_artifact_names(product_version, package_version):
+        recorded = artifacts.get(name)
+        if not isinstance(recorded, str):
+            raise GateError(f"Windows candidate check receipt did not check {name}")
+        try:
+            actual = file_digest(dist / name)
+        except OSError as error:
+            raise GateError(f"candidate artifact is missing: {name}") from error
+        if recorded != actual:
+            raise GateError(f"Windows candidate check receipt was made for other bytes: {name}")
+    return {**result, "candidate_run_id": run_id, "source_commit": head}
+
+
+def verify(product_version: str, package_version: str, plan_ids: str | None, head: str, candidate_build: bool = False) -> dict[str, object]:
     if STABLE.fullmatch(product_version) is None:
         raise GateError("product version must be stable X.Y.Z")
     if re.fullmatch(re.escape(product_version) + r"-test\.[1-9][0-9]*", package_version) is None:
@@ -172,6 +312,10 @@ def verify(product_version: str, package_version: str, plan_ids: str | None, hea
         raise GateError("numbered test refused because shipped product bytes did not change")
     if expected_digest is not None and current_digest != expected_digest:
         raise GateError("automatic test intent does not match the current product tree")
+    # A private candidate build comes before the real-PC test that needs its artifacts;
+    # publication always checks the receipt (OV170-068).
+    local_client = (None if candidate_build else
+                    verify_local_client_receipt(head, product_version, package_version, current_digest))
     return {
         "schema_version": 1,
         "status": "authorized",
@@ -184,6 +328,7 @@ def verify(product_version: str, package_version: str, plan_ids: str | None, hea
         "product_digest": current_digest,
         "product_paths": paths,
         "plan_ids": requested,
+        "local_client_receipt": local_client,
     }
 
 
@@ -193,10 +338,45 @@ def main() -> int:
     parser.add_argument("--package-version", required=True)
     parser.add_argument("--plan-ids")
     parser.add_argument("--head", default="HEAD")
+    parser.add_argument(
+        "--local-client-receipt-only", action="store_true",
+        help="only verify the committed real-PC receipt against the HEAD product digest",
+    )
+    parser.add_argument(
+        "--receipt-file", type=Path,
+        help="with --local-client-receipt-only: the windows-candidate-check receipt of the candidate run",
+    )
+    parser.add_argument("--candidate-run-id", help="with --receipt-file: the candidate run id")
+    parser.add_argument("--candidate-dist", type=Path, help="with --receipt-file: the candidate artifacts")
+    parser.add_argument(
+        "--candidate-build", action="store_true",
+        help="authorize only the private candidate build; publication still needs the receipt",
+    )
     parser.add_argument("--output", choices=("json",), default="json")
     args = parser.parse_args()
+    candidate_options = (args.receipt_file, args.candidate_run_id, args.candidate_dist)
+    if any(candidate_options) and not (all(candidate_options) and args.local_client_receipt_only):
+        parser.error("--receipt-file, --candidate-run-id and --candidate-dist go together "
+                     "with --local-client-receipt-only")
+    if args.candidate_run_id and re.fullmatch(r"[1-9][0-9]*", args.candidate_run_id) is None:
+        parser.error("--candidate-run-id must be a workflow run id")
     try:
-        result = verify(args.product_version, args.package_version, args.plan_ids, args.head)
+        if args.local_client_receipt_only:
+            head = git("rev-parse", "--verify", "--end-of-options", f"{args.head}^{{commit}}").strip()
+            if args.receipt_file:
+                receipt = verify_candidate_receipt(
+                    args.receipt_file, head, args.product_version, args.package_version,
+                    product_digest(head), args.candidate_run_id, args.candidate_dist,
+                )
+            else:
+                receipt = verify_local_client_receipt(
+                    head, args.product_version, args.package_version, product_digest(head)
+                )
+            print(json.dumps({"schema_version": 1, "status": "authorized", "package_version": args.package_version,
+                              "local_client_receipt": receipt}))
+            return 0
+        result = verify(args.product_version, args.package_version, args.plan_ids, args.head,
+                        candidate_build=args.candidate_build)
     except GateError as error:
         print(json.dumps({"schema_version": 1, "status": "refused", "message": str(error)}))
         return 1

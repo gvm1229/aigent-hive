@@ -75,6 +75,45 @@ fn main() {
         write!(digest, "{byte:02x}").expect("format policy digest");
     }
     println!("cargo:rustc-env=HIVE_NATIVE_POLICY_DIGEST={digest}");
+    write_model_table_trust_root(&manifest_dir);
+}
+
+/// Embed the model table trust root (OV170-156): `recovery-key.json`, `trust.json` and
+/// `trust.json.sig` from `harness/model-table/`. All three or none: before the maintainer
+/// creates the keys the build carries no root and `hive roster models` says so. A partial set
+/// fails the build instead of shipping a Hive that silently cannot verify tables.
+fn write_model_table_trust_root(manifest_dir: &Path) {
+    let dir = manifest_dir.join("../../harness/model-table");
+    let names = ["recovery-key.json", "trust.json", "trust.json.sig"];
+    println!("cargo:rerun-if-changed={}", dir.to_string_lossy());
+    let paths: Vec<PathBuf> = names.iter().map(|name| dir.join(name)).collect();
+    for path in &paths {
+        println!("cargo:rerun-if-changed={}", path.to_string_lossy());
+    }
+    let present = paths.iter().filter(|path| path.is_file()).count();
+    assert!(
+        present == 0 || present == names.len(),
+        "harness/model-table/ must hold all of recovery-key.json, trust.json and trust.json.sig, or none"
+    );
+    let body = if present == 0 {
+        "pub(crate) const MODEL_TABLE_TRUST_ROOT: Option<(&[u8], &[u8], &[u8])> = None;\n"
+            .to_owned()
+    } else {
+        let quoted: Vec<String> = paths
+            .iter()
+            .map(|path| {
+                let path = path.canonicalize().expect("trust root file resolves");
+                format!("include_bytes!({:?})", path.to_string_lossy())
+            })
+            .collect();
+        format!(
+            "pub(crate) const MODEL_TABLE_TRUST_ROOT: Option<(&[u8], &[u8], &[u8])> = Some(({}, {}, {}));\n",
+            quoted[0], quoted[1], quoted[2]
+        )
+    };
+    let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo provides OUT_DIR"))
+        .join("model_table_trust_root.rs");
+    fs::write(output, body).expect("write model table trust root");
 }
 
 fn write_historical_user_plugin_tables(manifest_dir: &Path) {
@@ -128,6 +167,46 @@ fn write_historical_user_plugin_tables(manifest_dir: &Path) {
                 path.to_string_lossy()
             )
             .expect("write content file");
+        }
+        generated.push_str("    ]),\n");
+        // OV170-114: the same release's generic `.agents/skills` projection wrote the Codex
+        // metadata archived in its project base, which can differ from the plugin base. Both
+        // are that release's own published bytes, so both count as Hive-owned originals.
+        let project_skills =
+            manifest_dir.join(format!("../../harness/project-bases/{version}/skills"));
+        if !project_skills.is_dir() {
+            continue;
+        }
+        println!(
+            "cargo:rerun-if-changed={}",
+            project_skills.to_string_lossy()
+        );
+        let mut project_files = Vec::new();
+        collect_files(&project_skills, &project_skills, &mut project_files);
+        project_files.sort_by(|left, right| left.0.cmp(&right.0));
+        let variants = project_files
+            .iter()
+            .filter(|(relative, digest)| {
+                relative.ends_with("/agents/openai.yaml")
+                    && files
+                        .iter()
+                        .find(|(path, _)| *path == format!("skills/{relative}"))
+                        .is_some_and(|(_, plugin_digest)| plugin_digest != digest)
+            })
+            .collect::<Vec<_>>();
+        if variants.is_empty() {
+            continue;
+        }
+        writeln!(generated, "    ({version:?}, &[").expect("write content variant release");
+        for (relative, _) in variants {
+            let path = project_skills.join(relative);
+            writeln!(
+                generated,
+                "        ({:?}, include_bytes!({:?}).as_slice()),",
+                format!("skills/{relative}"),
+                path.to_string_lossy()
+            )
+            .expect("write content variant file");
         }
         generated.push_str("    ]),\n");
     }

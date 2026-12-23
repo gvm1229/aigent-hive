@@ -16,8 +16,10 @@ from tests.conformance.support.harness import (
     FIXTURE_ROOT,
     FRESH_HOOK_CAPABILITIES_PATH,
     Phase1CliTestCase,
+    read_project_yaml,
     read_yaml,
     snapshot_tree,
+    write_project_yaml,
     write_yaml,
 )
 
@@ -502,12 +504,12 @@ class Phase1InstalledHookConformance(Phase1CliTestCase):
 
     def test_tampered_hook_ledger_non_stop_activation_is_zero(self) -> None:
         target = self.install_approved_hooks()
-        ledger_path = target / ".hive/config/approved-hooks.yml"
-        ledger = read_yaml(ledger_path)
+        ledger_path = ".hive/config/approved-hooks.yml"
+        ledger = read_project_yaml(target, ledger_path)
         hooks = ledger["hooks"]
         self.assertIsInstance(hooks, list)
         hooks[0]["consent_digest"] = f"sha256:{'8' * 64}"
-        write_yaml(ledger_path, ledger)
+        write_project_yaml(target, ledger_path, ledger)
         before = snapshot_tree(target)
 
         process, result = self.invoke_hook(

@@ -8,8 +8,11 @@ mod knowledge_lock;
 use knowledge_lock::CapabilityKnowledgeLock;
 pub mod graphify;
 pub mod notion;
+pub mod optimize;
 pub mod portable;
 pub mod rag;
+pub mod rule_check;
+pub mod rule_gate;
 pub mod scan;
 pub mod semantic_graph;
 pub mod shared;
@@ -2941,6 +2944,16 @@ fn parse_raw_locator(locator: &str) -> Option<(&str, &str)> {
     Some((path, fingerprint))
 }
 
+/// Refuse text that matches the canonical-claim secret patterns (tokens, keys, credential
+/// assignments). Derived summaries such as project cards pass through the same check.
+///
+/// # Errors
+///
+/// Returns an error naming the matched pattern class when the text looks like a credential.
+pub fn check_no_likely_credentials(bytes: &[u8]) -> Result<(), WikiError> {
+    reject_likely_credentials(bytes)
+}
+
 #[allow(clippy::too_many_lines)]
 fn reject_likely_credentials(bytes: &[u8]) -> Result<(), WikiError> {
     let text = String::from_utf8_lossy(bytes);
@@ -4629,7 +4642,7 @@ fn write_immutable(path: &Path, bytes: &[u8]) -> Result<bool, WikiError> {
     Ok(true)
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<bool, WikiError> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<bool, WikiError> {
     if fs::read(path).ok().as_deref() == Some(bytes) {
         return Ok(false);
     }

@@ -5,21 +5,21 @@ topic_slug: usage-guard-stop-layers
 language: ko
 counterpart: ../en/usage-guard-stop-layers.md
 title: "사용량 보호의 중단 계층"
-summary: "0.13.2 소스의 통신 호환 검사·현재 Windows의 초기화와 하한 중단 수용"
+summary: "0.17.0에서 세션 중단 제거, 0.13.2의 Windows 초기화·하한 중단 근거 보존"
 tags: [guard, history, usage]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/usage_monitor.rs#sha256:5dce6f068cc25d0cfb9fc416b81e1373a7440112365b7cb292b04adf2d6c408b"
-  - "repo:crates/hive-cli/src/usage_monitor/state.rs#sha256:6effcddaa5061365989f4ce449664b30f59bebc1eaf15f6fdf08f2d9e741a102"
-  - "repo:crates/hive-cli/src/usage_monitor/threshold.rs#sha256:4ede23854a3a77a60ac52d4f015b246e68273be35ee325ef10b20aaa3152e148"
-  - "repo:crates/hive-cli/src/user_directives.rs#sha256:2bfa879fe9bc0d682e6562c3d323d2400daf80478140a3a1d1fc5aa7b09621ed"
+  - "repo:crates/hive-cli/src/usage_monitor.rs#fn:controller_loop#sha256:0a3f704f9f28d054b55b05efc81766ed8247e686f3f2054b618c2516792b6aa4"
+  - "repo:crates/hive-cli/src/usage_monitor.rs#fn:monitor_status#sha256:94c8a3172cf1e094b0e17e6979f079464327ae6643e977c336349d6d2cc31ebc"
+  - "repo:crates/hive-cli/src/usage_monitor/state.rs#fn:observe_confirmed#sha256:0e27c3d8497d5cbdef2fbbe9ad91663a5a8303779cfaa5e3dea446784270d68d"
+  - "repo:crates/hive-cli/src/user_directives.rs#sha256:f6c718e119b5589f14bf469db0d6ece92e0a58aa6a3395f2659ecff7ff9f0b7d"
   - "repo:docs/archive/facts/usage-guard-before-0.13.2.md#sha256:2932a83938b49c193b67e38ba1400c25d3890070dba480674284dc9e2dee07fa"
   - "repo:docs/research/public-test-0.13.2.md#sha256:138f0f7939a701b13860e9aeaa3c32f85e2723387c4a183d40c5473e7d58435e"
   - "repo:docs/research/stable-release-0.13.1.md#sha256:8bb27b7af203a2a4c6a54dc39aa7fd978075e1fb373e6b6d9617e8550acaef4e"
-  - "repo:docs/research/usage-compatibility-0.13.2.md#sha256:44f1fb5716b0af3ab556a6d03c38c10d3422a1dc0b2489b79be106f43a62e862"
-  - "repo:docs/research/usage-guard-0.13.1.md#sha256:dfe5f7286915bdfb77cf392444bf70ae13fe2a1f54915ff915c73d5d1468937e"
-  - "repo:docs/research/usage-guard-stop-comparison.md#sha256:6819e9b5a746e525e045d0a9f0a1e38509f9d9ab04e19efc9944e269c35b3203"
-  - "repo:harness/skills/usage-guard/references/control.md#sha256:41d5e94d3a19590d65d4bd66cda74777509aa70a5debc128923f3806c7867edc"
+  - "repo:docs/research/usage-compatibility-0.13.2.md#sha256:c1a0af5322029735ffdd296e80f561ece89e43e938b94977201be71e29f9cb8b"
+  - "repo:docs/research/usage-guard-0.13.1.md#sha256:8a33172b706d4144f97f99041d55545c2bc7376aa509b49df6ba77fdc8bd1320"
+  - "repo:docs/research/usage-guard-stop-comparison.md#sha256:c6fe2a0cdc187b973d80bab3e91e0ac362496aefe9216ec57e53ada149cc9402"
+  - "repo:harness/skills/usage-guard/references/control.md#sha256:6ebc88c5fb6c652b322cf4dc73f65efd72b32c0763ff613b507f257797f2d708"
   - "repo:tests/results/public-test-0.13.2-test.2.json#sha256:7eb3e11914f44421bbaa13db06d2b3edfc2c791170586eee259355ec75587005"
   - "repo:tests/results/release-0.13.1-stable.md#sha256:a8c2566122cb825217755f8c9901570e63517e114fbe7a484a7ce6af229e1420"
   - "repo:tests/results/usage-compatibility-live-0.13.2.json#sha256:76abaa5e2595b9aeee3797fd612694112e9c8efbbcb43ccfaed49653907aeafc"
@@ -30,4 +30,4 @@ status: active
 
 # 사용량 보호의 중단 계층
 
-0.13.2-test.2의 앱 신원·응답 검사, 번호 제한 제거. Windows 11 x64·Codex26.1016.8120.0 개발 파일의 시험값 실제 중단:5%664ms·초기화1,078ms·0%1,161ms·새0%758ms. 앱 유지·일반 하한/초기화 뒤 직접 재개, 연결·관측·중단 별도. 공개 제어 코드 일치. 공개 파일의0.13.1 미완료 갱신 복구·자료 보존·정상4+4조회 확인. 승인 초기화 근거는 실제0→100·동일 감지·실제 중단 결합. 당시0.13.1 제어 실패, 수정본 자연 초기화·이번AI하위 작업·과금 종료 미검증. 일반 외부 명령 잔존, 과거 근거 보존.
+0.17.0에서 세션 중단 제거. 아래는 이전 근거. 0.13.2-test.2의 앱 신원·응답 검사, 번호 제한 제거. Windows 11 x64·Codex26.1016.8120.0 시험값 실제 중단: 5% 664ms·초기화 1,078ms·0% 1,161ms·새 0% 758ms. 앱 유지와 직접 재개 확인. 공개 파일의 0.13.1 미완료 갱신 복구·자료 보존·정상 4+4 조회 확인. 승인 초기화 근거는 실제 0→100·동일 감지·실제 중단 결합. 0.13.1 제어 실패, 자연 초기화·AI 하위 작업·과금 종료 미검증.

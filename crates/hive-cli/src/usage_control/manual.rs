@@ -75,7 +75,76 @@ fn parse(arguments: &[String]) -> Result<Options, AdapterError> {
 }
 
 pub(super) fn run(arguments: &[String]) -> Result<ActionResult, AdapterError> {
-    observe(&parse(arguments)?, SystemTime::now(), read)
+    let options = parse(arguments)?;
+    let root = options.root.clone();
+    observe(
+        &options,
+        SystemTime::now(),
+        move |host, fallback, account, now| {
+            if host == UsageHost::Antigravity {
+                return read_stored_antigravity(&root, now);
+            }
+            read(host, fallback, account, now)
+        },
+    )
+}
+
+fn read_stored_antigravity(
+    user_root: &Path,
+    now: SystemTime,
+) -> Result<NormalizedSnapshot, SensorError> {
+    let now_secs = now
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| SensorError::Unavailable)?
+        .as_secs();
+    let stored = crate::usage_guard_tools::reading::read(user_root, "antigravity")
+        .filter(|reading| !reading.stale(now_secs))
+        .ok_or(SensorError::Unavailable)?;
+    let mut windows = Vec::new();
+    for (limit, pool_name) in [
+        (
+            crate::usage_guard_tools::reading::Limit::FiveHour,
+            "antigravity-5h",
+        ),
+        (
+            crate::usage_guard_tools::reading::Limit::Weekly,
+            "antigravity-weekly",
+        ),
+    ] {
+        if let Some(entry) = stored.limit(limit) {
+            let resets_at = if entry.resets_at_unix_seconds > now_secs {
+                entry.resets_at_unix_seconds
+            } else {
+                now_secs.saturating_add(crate::usage_guard_tools::reading::STALE_AFTER_SECONDS)
+            };
+            windows.push(crate::usage::NormalizedWindow {
+                name: "provider",
+                quota_pool: Some(pool_name),
+                window_minutes: None,
+                remaining_percent: entry.remaining_percent,
+                resets_at,
+                recovery_signal: None,
+            });
+        }
+    }
+    if windows.is_empty() {
+        return Err(SensorError::Unavailable);
+    }
+    Ok(NormalizedSnapshot {
+        sensor_id: "antigravity-statusline".to_owned(),
+        sensor_version: "1.5.21".to_owned(),
+        provider: "antigravity".to_owned(),
+        account_digest: crate::sha256_digest(b"antigravity-local-reading"),
+        measured_at: stored.observed_at_unix_seconds,
+        expires_at: stored
+            .observed_at_unix_seconds
+            .saturating_add(crate::usage_guard_tools::reading::STALE_AFTER_SECONDS),
+        source_confidence: "local".to_owned(),
+        windows,
+        recovery: None,
+        model_windows: Vec::new(),
+        model_windows_read: false,
+    })
 }
 
 fn read(
@@ -282,7 +351,11 @@ mod tests {
                 window_minutes: Some(300),
                 remaining_percent: 0.0,
                 resets_at: 2000,
+                recovery_signal: None,
             }],
+            recovery: None,
+            model_windows: Vec::new(),
+            model_windows_read: false,
         }
     }
     #[test]

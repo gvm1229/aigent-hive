@@ -121,6 +121,10 @@ detection 조회 0건. 항상 exit `0`, `decision: allow`, `active: false`.
 `checkpoint-reminder` / `Stop` descriptor의 역사적 schema compatibility와 무관한
 neutral handler 동작 불변.
 
+이 금지는 동의로 설치하는 `hive hook` 대상. Hive 플러그인의 세션 작업 폴더 `Stop` 훅
+(`hive workspace hook stop`)은 아래 OV170-048·049 명시 예외로 1회 계속 허용(유지관리자 승인
+2026-11-29).
+
 ## 철회와 installed validation
 
 새 setup answer의 기존 hook 승인 제거:
@@ -158,12 +162,71 @@ Hook 금지 기능:
 명시 예외(0.16.0, OV160-027): Claude 플러그인 선언의 `UserPromptSubmit` 지식 조회 훅 1개.
 
 - 동작: 요청 글로 Hive 지식을 읽기 전용 조회(상위 5개, 4KiB), `additionalContext`로만 전달
+- 응답 언어 줄(0.17.0, OV170-242): 저장된 응답 언어와 "다른 언어 메시지로 바뀌지 않음"을 맨 앞 한 줄로 추가. 조회 결과가 없거나 Wiki가 꺼져도 출력, 사용자 설정이 없으면 출력 없음. `HIVE_RULE_REMINDER=off`로 이 줄만 끄기
 - 금지 유지: 요청 분류·문장 변경·차단·Skill 실행·기억 저장·요청 글 보관
 - 동의: 기본 활성. 갱신 안내에 고지, `HIVE_KNOWLEDGE_PROMPT_CONTEXT=off` 또는 플러그인 비활성화로 끄기
 - 근거: 지침만으로는 Agent의 작업 전 조회 누락을 막지 못한 실제 사례([OV160-027](../research/overhaul/OV160-027.md))
 - 계약 시험: 예외 파일 1개의 응답 형식과 금지 항목 고정
 
+명시 예외(0.17.0, OV170-031·080): Claude·Codex 플러그인 선언의 `SessionStart` 프로젝트 맞추기 훅 각 1개.
+
+- 동작: `.hive/`가 있는 프로젝트만 `hive project sync --hook claude`(Codex는 `--hook codex`) 실행. 범위 안 새 판이고 겹치는 수정이 없을 때만 인증된 기준 3자 비교로 Hive 파일과 `.hive/project.lock` 갱신. 한 줄 안내만 출력, 자동 커밋 없음
+- 건너뛰기: rebase·merge 도중, Hive 파일에 커밋하지 않은 수정이 있을 때, 겹치는 수정이 있을 때. 범위 밖·오래된 전역 Hive는 경고만
+- 금지 유지: `.hive/` 없는 폴더의 쓰기·질문·설치 권유, 요청 분류·문장 변경·차단·Skill 실행, 다른 에이전트 CLI 호출(Antigravity `agy` 포함)
+- 동의: 기본 활성. `HIVE_PROJECT_SYNC=off` 또는 플러그인 비활성화로 끄기
+- Codex 한 번 확인: Codex는 플러그인 훅을 처음 실행하기 전에 신뢰 여부 1회 확인. 승인해야 자동 맞추기가 돌고, 거절하면 `hive project sync --target <프로젝트>`를 손으로 실행
+- 근거: 전역 Hive만 업데이트하면 프로젝트가 따라오게 하라는 유지관리자 결정([0.17.0 계획](../plans/active/0.17.0-project-sync.md))
+- 계약 시험: `.hive/` 없는 폴더 쓰기 0건, 훅 명령 1개 고정
+
+명시 예외(0.17.0, OV170-048·049): Claude 플러그인 선언의 세션 작업 폴더 훅 4개(`SessionStart`, `PreToolUse`, `Stop`, `SessionEnd`).
+
+- 동작: `hive workspace hook <event>`. 세션 시작에 규칙 1 안내 또는 규칙 2 질문 안내를 `additionalContext`로 전달하고 폴더 바로 아래 이름 목록을 `~/.hive/runtime/workspace-sessions/<세션>.json`에 기록. `Write|Edit|NotebookEdit|Bash|PowerShell` 직전에는 사용자 폴더 세션의 사용자 폴더 바로 아래 새 항목만 거부(셸 명령은 명령 글자에서 만들어질 경로로 판단, OV170-087)
+- 턴 끝(`Stop`): 시작 목록에 없던 새 항목이 있을 때만 1회 계속시켜 사용자에게 알리고 옮길지 질문하게 함. 같은 항목 재알림 없음, `stop_hook_active`이면 동작 없음. `SessionEnd`는 그 세션 기록만 삭제
+- 승인: 세션 끝 질문용 1회 `Stop` 계속(`decision: block`)은 유지관리자 승인(2026-11-29) 예외([OV170-049](../research/overhaul/OV170-049.md)). 위 `Stop` 빠른 경로의 금지 결과는 이 1회 질문 외에 그대로 유지
+- 금지 유지: 항목 이동·삭제, `direct`·`project`·`.hive/` 프로젝트 폴더의 차단·안내·기록, 요청 분류·문장 변경·Skill 실행·다른 에이전트 CLI 호출
+- 동의: 기본 활성. `HIVE_WORKSPACE_GUARD=off` 또는 플러그인 비활성화로 끄기
+- 근거: 사용자 폴더 아래 작업 결과 누적 문제와 유지관리자 결정([0.17.0 세션 작업 폴더](../plans/active/0.17.0-home-workspace.md))
+- 계약 시험: 훅 명령 4개와 `PreToolUse` 대상 도구 고정, 이동·폴더 삭제 코드 0건
+
+명시 예외(0.17.0, OV170-076 S16): Claude 플러그인 선언의 규칙 상기 훅 2개(`PreToolUse` 대상 `AskUserQuestion`, `SessionStart` 대상 `startup|compact`).
+
+- 동작: `hive knowledge rule-reminder`. 질문 도구 호출 때와 압축 뒤 세션 시작 때 승인 경계·자기완결 질문 한 줄과 고정 규칙을 `additionalContext`로 추가. 압축 뒤에는 저장된 응답 언어 줄이 맨 앞(OV170-242)
+- 새 세션 시작(`startup`)에는 호스트 메모리 질문이 남아 있을 때만 한 번 안내(OV170-076 S19)
+- 쓰기: 호스트 메모리 안내를 보였다는 표시 1건(`.hive/state/host-memory.json`). 고정 규칙이 질문과 낱말 2개 이상 겹칠 때 하루 단위 횟수(`.hive/state/rule-reminder-counts.json`, S7). 질문 내용·대화 기록 미저장
+- 금지 유지: 차단·거부(`permissionDecision`)·입력 변경, 요청 분류, Skill 실행, 다른 에이전트 CLI 호출
+- 동의: 기본 활성. `HIVE_RULE_REMINDER=off` 또는 플러그인 비활성화로 끄기
+- 근거: 규칙 부패 대책의 결정 시점 상기([OV170-076](../research/overhaul/OV170-076.md) 결정 18)
+- 계약 시험: 훅 명령과 대상 고정, `PreToolUse` 첫 항목은 작업 폴더 훅
+
+명시 예외(0.17.0, OV170-053 수정 3): Claude 플러그인 선언의 사용량 보호 훅 2개(`UserPromptSubmit`, `PreToolUse` 대상 `*`).
+
+- 동작: `hive usage-guard hook --host claude --event <이벤트>`. 상태 줄이 남긴 Claude 사용량 기록이 15분 안이고 고른 한도의 잔여량이 하한 이하일 때만 도구 실행 거부(`permissionDecision: deny`)·요청 차단(`decision: block`)·`continue: false`로 턴 종료. 이유에 도구·한도·잔여량·기록 나이와 출처 표시
+- 막지 않는 경우: 기록 없음·15분 초과(사용량 미확인), 사용량 보호 비활성, Claude 미선택, 하한 위
+- 읽기 대상: 사용자 루트 사용량 기록 1개뿐. 요청 글·도구 입력 미저장, 자격 증명·토큰 읽기 없음
+- 금지 유지: 요청 분류·문장 변경·입력 변경·Skill 실행·다른 에이전트 CLI 호출
+- 동의: 차단 대상은 사용량 보호를 켠 사용자뿐. `HIVE_USAGE_GUARD_HOOK=off` 또는 플러그인 비활성화로 끄기
+- 근거: 고른 모든 도구를 사용량 하한에서 멈추라는 승인된 요구([OV170-053 수정 3](../research/overhaul/OV170-053-fix3.md))
+- 계약 시험: 훅 명령과 대상 고정, 끄기 스위치 존재, 외부 프로세스 실행·입력 변경 코드 0건
+
+명시 예외(0.17.0, OV170-239): Claude·Codex·Antigravity 플러그인 선언의 자동 인계 훅 각 2개(`SessionStart`, `Stop`).
+
+- 동작: `hive run auto-handoff hook --host <호스트> --event <이벤트>`. 답변 종료 때 Git 상태(브랜치·커밋·바뀐 파일)가 지난 기록과 다를 때만 `~/.hive/runtime/handoffs/`의 쪽지 1개 교체. 같은 호스트의 진행 중 run이 1개면 `HANDOFF.md` 표시 구간과 `STATUS.md` 순번·시각도 저장
+- 세션 시작: 저장된 쪽지를 지시가 아닌 자료로 전달(2,000자 이하). 14일 지난 쪽지 제외
+- 읽는 값: 훅 입력의 폴더·세션 ID·시작 이유. 대화 원문·마지막 답변·대화 기록 파일·도구 출력 읽기 없음
+- 금지 유지: `decision`·`continue`를 통한 계속 실행·차단, run 상태·통과 기준 변경, `.hive/` 생성, 요청 분류, Skill 실행, 다른 에이전트 CLI 호출. Antigravity `Stop`은 항상 `{}`
+- 실패: 종료 코드 0, 세션마다 한 줄 알림 1회
+- 동의: 기본 활성. `HIVE_AUTO_HANDOFF=off` 또는 플러그인 비활성화로 끄기. Codex는 새 훅 정의의 신뢰 확인 1회 필요
+- 근거: 사용자가 말하지 않아도 작업마다 인계하라는 유지관리자 요구([OV170-239](../research/overhaul/OV170-239.md))
+- 계약 시험: 훅 명령 고정, 계속 실행·대화 읽기 코드 0건
+
 다른 하네스와의 공존: Claude Code는 여러 플러그인의 훅을 함께 실행. Hive는 다른 하네스의 제거를 요구하지 않고, 다른 하네스의 설정·훅 변경 0건.
+
+명시 예외(Antigravity 호환성): Antigravity 플러그인 루트 `hooks.json`의 비재호출 훅(`SessionStart`, `PreInvocation`, `PreToolUse`, 기록 전용 `Stop`).
+
+- `SessionStart`: `hive project sync --hook antigravity --stdin-json`, `hive workspace hook session-start --host antigravity --stdin-json`, `hive knowledge rule-reminder --host antigravity --stdin-json`, 위 자동 인계 훅
+- `PreInvocation`: `hive knowledge prompt-context --host antigravity --stdin-json` (`invocationNum == 0`에만 조회), `hive usage-guard hook --host antigravity --event PreInvocation --stdin-json`
+- `PreToolUse`: `write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|run_command` 대상 `hive workspace hook pre-tool --host antigravity --stdin-json`, `ask_question` 대상 `hive knowledge rule-reminder --host antigravity --stdin-json`, `*` 대상 `hive usage-guard hook --host antigravity --event PreToolUse --stdin-json`
+- `OV170-028` 준수: Antigravity용 `Stop` 재호출·계속 훅과 제3자 자동 실행 훅 추가 금지. 모든 `PreToolUse` 파일·실행 검사는 통과 시에도 `"allow"` 대신 `"ask"`를 반환해 호스트 기본 권한 확인을 유지(`ask_question` 규칙 상기만 `"allow"` 반환)
 
 Wiki-enabled turn의 agent-reviewed memory gate: hook capability가 아닌 final response 전
 Skill·CLI 계약. Current authorized task와 reviewed artifact의 bounded semantic claim만

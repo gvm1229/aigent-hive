@@ -11,6 +11,8 @@ from pathlib import Path
 
 import yaml
 
+from scripts.source_section import PIN, pin_digest
+
 
 ROOT = Path(__file__).resolve().parents[3]
 DOCS = ROOT / "docs"
@@ -146,15 +148,15 @@ class DocsWikiConformance(unittest.TestCase):
                     values = frontmatter[field]
                     self.assertEqual(values, sorted(set(values)))
                 for source in frontmatter["sources"]:
-                    match = re.fullmatch(
-                        r"repo:([^#]+)#sha256:([0-9a-f]{64})", source
-                    )
+                    # Whole file, or one `fn:`/`heading:` section (OV170-229).
+                    match = PIN.fullmatch(source)
                     self.assertIsNotNone(match, source)
                     source_path = ROOT / match.group(1)
                     self.assertTrue(source_path.is_file(), source)
+                    # CRLF checkouts (`*.ps1 eol=crlf`) give the same digest as LF ones.
                     self.assertEqual(
-                        hashlib.sha256(source_path.read_bytes()).hexdigest(),
-                        match.group(2),
+                        pin_digest(source_path.read_bytes(), match.group(1), match.group(2)),
+                        match.group(3),
                     )
                 pages[(language, slug)] = (frontmatter, body)
 

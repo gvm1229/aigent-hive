@@ -5,7 +5,7 @@ description: "(artemis) Researches sources and diagnoses the cause of a problem 
 
 # Artemis
 
-<!-- Generated from harness/gods.toml by scripts/generate-gods.py. -->
+<!-- Generated from harness/subfunctions.toml by scripts/generate-subfunctions.py. -->
 
 Use this entry only when the user names artemis, 아르테미스. Generic task requests use the existing task-specific Skills.
 

@@ -24,6 +24,80 @@ pub const RAG_SCHEMA_VERSION: u32 = 6;
 pub const CLAIM_SCHEMA_VERSION: u32 = 1;
 /// Canonical claim Markdown schema for a claim that declares a subject.
 pub const CLAIM_SUBJECT_SCHEMA_VERSION: u32 = 2;
+/// Canonical claim Markdown schema for a claim that carries lifetime metadata (OV170-076 S7).
+/// Only claims that actually use it get this version, so older binaries keep reading the rest.
+pub const CLAIM_LIFETIME_SCHEMA_VERSION: u32 = 3;
+/// Most search aliases one claim may carry (decision 14).
+pub const MAX_CLAIM_ALIASES: usize = 3;
+/// Most pinned rules per collection and their combined bytes (decision 19).
+pub const MAX_PINNED_CLAIMS: usize = 5;
+/// Combined UTF-8 bytes of all pinned rule texts in one collection.
+pub const MAX_PINNED_BYTES: usize = 600;
+
+/// Optional lifetime and recall metadata of a claim (OV170-076 S7). It is a mutable label like
+/// the subject: it never changes the claim's identity digest.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ClaimLifetime {
+    /// RFC 3339 time the claim was recorded with this metadata.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recorded_at: Option<String>,
+    /// Date (YYYY-MM-DD) after which the fact should be confirmed again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_after: Option<String>,
+    /// Date (YYYY-MM-DD) after which a temporary instruction no longer applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
+    /// The user asked to always keep this rule in view.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
+    /// Search aliases, such as a loanword or the other language's word.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
+    /// RFC 3339 time the fact was last confirmed as still true (S9 reconfirm).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reconfirmed_at: Option<String>,
+    /// Deprecation mark (S9): the claim file and fact stay, retrieval no longer returns it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deprecated: Option<ClaimDeprecation>,
+}
+
+/// Why and when a claim was retired without a replacement claim being created (OV170-076 S9).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ClaimDeprecation {
+    /// RFC 3339 time of the deprecation.
+    pub at: String,
+    /// Short reason, such as "exact duplicate" or "ended on 2026-12-01".
+    pub reason: String,
+    /// The claim that now carries the fact, when one does (merge or replace).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaced_by: Option<String>,
+}
+
+impl ClaimLifetime {
+    /// Whether nothing beyond the record time is set.
+    #[must_use]
+    pub fn is_unused(&self) -> bool {
+        self.review_after.is_none()
+            && self.expires_at.is_none()
+            && !self.pinned
+            && self.aliases.is_empty()
+            && self.reconfirmed_at.is_none()
+            && self.deprecated.is_none()
+    }
+}
+
+/// Whether a claim no longer takes part in retrieval, rule checks or optimization: superseded
+/// by another claim, or deprecated (S9).
+#[must_use]
+pub fn is_retired(claim: &CanonicalClaim) -> bool {
+    claim.status == AssertionStatus::Superseded
+        || claim
+            .lifetime
+            .as_ref()
+            .is_some_and(|lifetime| lifetime.deprecated.is_some())
+}
 /// Maximum bytes in one subject segment.
 pub const MAX_SUBJECT_SEGMENT_BYTES: usize = 40;
 
@@ -388,6 +462,9 @@ pub struct CanonicalClaim {
     pub verified_at: Option<String>,
     /// Digest returned by [`claim_digest`].
     pub digest: String,
+    /// Optional lifetime metadata (S7), excluded from the digest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifetime: Option<ClaimLifetime>,
 }
 
 /// Complete canonical input for one disposable index generation.
@@ -511,6 +588,26 @@ impl FromStr for RetrievalScope {
             }
         }
     }
+}
+
+/// Optional relevance rules for automatic prompt context (OV170-076 S4b).
+///
+/// The default applies no rule, so every caller that does not opt in keeps its exact
+/// result. The prompt hook opts in to keep weakly related facts out of a prompt.
+#[derive(Debug, Clone, Default, Eq, PartialEq)]
+pub struct RelevancePolicy {
+    /// Lead hits must contain at least this many distinct meaningful query words; 0 is off.
+    /// A word and its Korean stem count as one word. A question with fewer meaningful words
+    /// than this needs all of them, and a question with none injects nothing.
+    pub min_matched_words: usize,
+    /// Maximum subject-group companions returned with one lead hit; `None` keeps the
+    /// built-in group limit. Companions are capped only: they are not matched against the
+    /// query, because they come with a lead hit that already passed.
+    pub max_group_companions: Option<usize>,
+    /// Last retrieval day per claim ID (OV170-076 S11). When given, subject-group companions
+    /// used more recently come first, so the companion cap keeps them; otherwise the newest
+    /// revision comes first as before.
+    pub companion_recency: Option<std::sync::Arc<BTreeMap<String, String>>>,
 }
 
 /// Bounded retrieval request. Query expansions must be supplied explicitly.
@@ -672,6 +769,10 @@ pub struct RetrievalResult {
     /// them; zero is omitted from serialized output.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub stale_hits_dropped: usize,
+    /// Near-duplicate claims folded into a newer one (S6), so nothing disappears silently;
+    /// empty is omitted from serialized output.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub collapsed_claim_ids: Vec<String>,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -898,9 +999,7 @@ pub(crate) fn canonical_partition_digest(
         chunks.extend(document_chunks(document));
     }
     for claim in snapshot.claims.iter().filter(|item| {
-        item.collection_id == id
-            && item.visibility == visibility
-            && item.status != AssertionStatus::Superseded
+        item.collection_id == id && item.visibility == visibility && !is_retired(item)
     }) {
         validate_claim(claim)?;
         chunks.extend(claim_chunks(claim));
@@ -1252,6 +1351,7 @@ pub fn fuse_semantic_results_with_policy(
         returned_bytes: 0,
         insufficient_budget: false,
         stale_hits_dropped: 0,
+        collapsed_claim_ids: Vec::new(),
     };
     for (mut hit, score, mask) in ordered {
         if result.hits.len() == request.top_k {
@@ -1377,6 +1477,9 @@ pub struct RememberRequest {
     /// RFC 3339 verification time, if declared.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verified_at: Option<String>,
+    /// Optional lifetime metadata (S7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifetime: Option<ClaimLifetime>,
 }
 
 /// Outcome class of a pure remember plan.
@@ -1547,6 +1650,8 @@ struct ClaimMarkdownEnvelope {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     verified_at: Option<String>,
     digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lifetime: Option<ClaimLifetime>,
 }
 
 /// Compute the canonical digest for a document's retrieval-bearing content.
@@ -1641,11 +1746,7 @@ pub fn claim_digest(claim: &CanonicalClaim) -> String {
 pub fn render_claim_markdown(claim: &CanonicalClaim) -> Result<String, RagError> {
     validate_claim(claim)?;
     let envelope = ClaimMarkdownEnvelope {
-        schema_version: if claim.subject.is_some() {
-            CLAIM_SUBJECT_SCHEMA_VERSION
-        } else {
-            CLAIM_SCHEMA_VERSION
-        },
+        schema_version: claim_schema_version(claim.subject.is_some(), claim.lifetime.is_some()),
         claim_id: claim.claim_id.clone(),
         claim_key: claim.claim_key.clone(),
         collection_id: claim.collection_id.clone(),
@@ -1663,6 +1764,7 @@ pub fn render_claim_markdown(claim: &CanonicalClaim) -> Result<String, RagError>
         observed_at: claim.observed_at.clone(),
         verified_at: claim.verified_at.clone(),
         digest: claim.digest.clone(),
+        lifetime: claim.lifetime.clone(),
     };
     let frontmatter = serde_yaml::to_string(&envelope)
         .map_err(|error| RagError::InvalidInput(format!("serialize claim Markdown: {error}")))?;
@@ -1689,11 +1791,8 @@ pub fn parse_claim_markdown(locator: &str, markdown: &str) -> Result<CanonicalCl
     })?;
     let envelope: ClaimMarkdownEnvelope = serde_yaml::from_str(frontmatter)
         .map_err(|error| RagError::InvalidInput(format!("parse claim frontmatter: {error}")))?;
-    let expected_schema = if envelope.subject.is_some() {
-        CLAIM_SUBJECT_SCHEMA_VERSION
-    } else {
-        CLAIM_SCHEMA_VERSION
-    };
+    let expected_schema =
+        claim_schema_version(envelope.subject.is_some(), envelope.lifetime.is_some());
     if envelope.schema_version != expected_schema {
         return Err(RagError::InvalidInput(format!(
             "unsupported claim schema_version {}",
@@ -1720,9 +1819,21 @@ pub fn parse_claim_markdown(locator: &str, markdown: &str) -> Result<CanonicalCl
         observed_at: envelope.observed_at,
         verified_at: envelope.verified_at,
         digest: envelope.digest,
+        lifetime: envelope.lifetime,
     };
     validate_claim(&claim)?;
     Ok(claim)
+}
+
+/// Schema version for a claim's optional parts: the lifetime version wins, then the subject.
+const fn claim_schema_version(subject: bool, lifetime: bool) -> u32 {
+    if lifetime {
+        CLAIM_LIFETIME_SCHEMA_VERSION
+    } else if subject {
+        CLAIM_SUBJECT_SCHEMA_VERSION
+    } else {
+        CLAIM_SCHEMA_VERSION
+    }
 }
 
 /// Build and serialize a disposable `SQLite` projection from canonical data.
@@ -1738,7 +1849,7 @@ pub fn build_rag_index(snapshot: &RagSnapshot) -> Result<RagIndexArtifact, RagEr
         chunks.extend(document_chunks(document));
     }
     for claim in &canonical.claims {
-        if claim.status != AssertionStatus::Superseded {
+        if !is_retired(claim) {
             chunks.extend(claim_chunks(claim));
         }
     }
@@ -1999,7 +2110,13 @@ impl PreparedRagIndex {
     /// or byte-budget constraints, or when the read-only `SQLite` query fails.
     pub fn retrieve(&self, request: &RetrievalRequest) -> Result<RetrievalResult, RagError> {
         validate_retrieval_request(request)?;
-        retrieve_from_connection(&self.connection, &self.manifest, &self.registry, request)
+        retrieve_from_connection(
+            &self.connection,
+            &self.manifest,
+            &self.registry,
+            request,
+            &RelevancePolicy::default(),
+        )
     }
 
     /// Read authorized partition metadata from this already authenticated generation.
@@ -2069,7 +2186,38 @@ pub fn retrieve_serialized(
     validate_serialized_index(sqlite_bytes, expected_manifest)?;
     let connection = deserialize_connection(sqlite_bytes)?;
     let canonical_registry = verify_retrieval_snapshot(&connection, expected_manifest, registry)?;
-    retrieve_from_connection(&connection, expected_manifest, &canonical_registry, request)
+    retrieve_from_connection(
+        &connection,
+        expected_manifest,
+        &canonical_registry,
+        request,
+        &RelevancePolicy::default(),
+    )
+}
+
+/// [`retrieve_serialized`] with explicit relevance rules for automatic prompt context.
+///
+/// # Errors
+///
+/// Returns the same errors as [`retrieve_serialized`].
+pub fn retrieve_serialized_with_policy(
+    sqlite_bytes: &[u8],
+    expected_manifest: &GenerationManifest,
+    registry: &CollectionRegistry,
+    request: &RetrievalRequest,
+    policy: &RelevancePolicy,
+) -> Result<RetrievalResult, RagError> {
+    validate_retrieval_request(request)?;
+    validate_serialized_index(sqlite_bytes, expected_manifest)?;
+    let connection = deserialize_connection(sqlite_bytes)?;
+    let canonical_registry = verify_retrieval_snapshot(&connection, expected_manifest, registry)?;
+    retrieve_from_connection(
+        &connection,
+        expected_manifest,
+        &canonical_registry,
+        request,
+        policy,
+    )
 }
 
 const SEMANTIC_COLUMNS: &str = "c.chunk_id, c.item_kind, c.item_id, c.collection_id,
@@ -2259,6 +2407,7 @@ fn semantic_matches_from_connection(
         returned_bytes,
         insufficient_budget,
         stale_hits_dropped: 0,
+        collapsed_claim_ids: Vec::new(),
     })
 }
 
@@ -2438,9 +2587,11 @@ fn retrieve_from_connection(
     expected_manifest: &GenerationManifest,
     canonical_registry: &CollectionRegistry,
     request: &RetrievalRequest,
+    policy: &RelevancePolicy,
 ) -> Result<RetrievalResult, RagError> {
     let resolved_scope = resolve_scope(canonical_registry, request)?;
     let fts_query = build_fts_query(&request.query, &request.query_expansions)?;
+    let word_groups = query_word_groups(&request.query, &request.query_expansions);
     let folded_query = folded_alias(&request.query);
     let mut statement = connection
         .prepare(
@@ -2506,7 +2657,26 @@ fn retrieve_from_connection(
             candidates.push(candidate);
         }
     }
-    candidates.sort_by(|left, right| compare_candidates(left, right, &folded_query));
+    // OV170-076 S6: newer revisions win ties, weak statuses yield at equal relevance, the
+    // preference bonus needs real relevance, and near duplicates collapse to the newest.
+    let revisions = claim_revisions(connection, &candidates)?;
+    let relevant = candidates
+        .iter()
+        .map(|candidate| {
+            let needed = PREFERENCE_BONUS_MIN_WORDS.min(word_groups.len());
+            (
+                candidate.chunk_id.clone(),
+                needed > 0 && matched_word_count(&word_groups, candidate) >= needed,
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    let order = RankContext {
+        folded_query: &folded_query,
+        revisions: &revisions,
+        relevant: &relevant,
+    };
+    candidates.sort_by(|left, right| order.compare(left, right));
+    let (candidates, collapsed_claim_ids) = collapse_near_duplicates(candidates, &revisions);
 
     // The top-k budget counts groups: an unsubjected hit is its own group, and a claim
     // hit with a subject brings every visible active claim of that subject with it.
@@ -2519,13 +2689,21 @@ fn retrieve_from_connection(
         if emitted.contains(&candidate.chunk_id) {
             continue;
         }
+        // A lead hit that shares too few meaningful words with the query is not offered. A
+        // question with fewer meaningful words than the minimum needs all of them.
+        let required = policy.min_matched_words.min(word_groups.len());
+        if policy.min_matched_words > 0
+            && (required == 0 || matched_word_count(&word_groups, &candidate) < required)
+        {
+            continue;
+        }
         if groups == request.top_k {
             insufficient_budget = true;
             break;
         }
         groups += 1;
         let matched_field = matched_field(&candidate, &folded_query);
-        let rank_score = candidate_score(&candidate, &folded_query);
+        let rank_score = order.score(&candidate);
         let subject = if candidate.item_kind == "claim" {
             claim_subject(connection, &candidate.item_id)?
         } else {
@@ -2542,15 +2720,28 @@ fn retrieve_from_connection(
             })?;
             // Filter by visibility first, then cap by claim, newest first.
             let mut member_claims = BTreeSet::new();
-            for member in subject_group_candidates(connection, &candidate.collection_id, subject)? {
+            let mut group =
+                subject_group_candidates(connection, &candidate.collection_id, subject)?;
+            if let Some(recency) = &policy.companion_recency {
+                // Stable: claims used on the same day (or never) keep the newest-revision order.
+                group.sort_by(|left, right| {
+                    recency.get(&right.item_id).cmp(&recency.get(&left.item_id))
+                });
+            }
+            for member in group {
+                // A folded near duplicate stays folded inside its subject group too.
                 if member.item_id == candidate.item_id
                     || emitted.contains(&member.chunk_id)
+                    || collapsed_claim_ids.contains(&member.item_id)
                     || !is_visible(&member, collection, &resolved_scope, request)
                 {
                     continue;
                 }
                 if !member_claims.contains(&member.item_id) {
-                    if member_claims.len() == MAX_SUBJECT_GROUP {
+                    let limit = policy
+                        .max_group_companions
+                        .map_or(MAX_SUBJECT_GROUP, |cap| cap.min(MAX_SUBJECT_GROUP));
+                    if member_claims.len() == limit {
                         truncated = true;
                         continue;
                     }
@@ -2615,6 +2806,7 @@ fn retrieve_from_connection(
         returned_bytes,
         insufficient_budget,
         stale_hits_dropped: 0,
+        collapsed_claim_ids,
     })
 }
 
@@ -2849,6 +3041,11 @@ pub fn plan_remember(
         observed_at: request.observed_at.clone(),
         verified_at: request.verified_at.clone(),
         digest: String::new(),
+        // An empty lifetime is a removal request; a new claim never stores it.
+        lifetime: request
+            .lifetime
+            .clone()
+            .filter(|lifetime| !lifetime.is_unused()),
     };
     // The subject is a mutable label: it never changes a claim's identity.
     let mut identity_seed = seed.clone();
@@ -2889,7 +3086,9 @@ pub fn plan_remember(
                 )));
             }
             // Same truth restated: no subject keeps the stored one, a new subject relabels it.
-            if seed.subject.is_none() || same.subject == seed.subject {
+            // Lifetime metadata works the same way (S7): none keeps it, new metadata relabels.
+            let lifetime_same = request.lifetime.is_none() || same.lifetime == seed.lifetime;
+            if (seed.subject.is_none() || same.subject == seed.subject) && lifetime_same {
                 return Ok(RememberPlan {
                     disposition: RememberDisposition::Noop,
                     new_claim: None,
@@ -2897,7 +3096,12 @@ pub fn plan_remember(
                 });
             }
             let mut relabeled = (*same).clone();
-            relabeled.subject.clone_from(&seed.subject);
+            if seed.subject.is_some() {
+                relabeled.subject.clone_from(&seed.subject);
+            }
+            if request.lifetime.is_some() {
+                relabeled.lifetime.clone_from(&seed.lifetime);
+            }
             relabeled.revision = revision;
             relabeled.digest = claim_digest(&relabeled);
             validate_claim(&relabeled)?;
@@ -3054,6 +3258,104 @@ pub fn plan_remember_batch(
     Ok(plans)
 }
 
+fn serde_label<T: Serialize>(value: &T) -> String {
+    serde_json::to_value(value)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// Turn a changed simple-path fact into a replacement of its key (OV170-076 S2).
+///
+/// Finds the active claims in the request's collection that share its current-truth key
+/// but state a different fact. When there are none, or the request already names
+/// `supersedes`, the request is left unchanged. Otherwise:
+///
+/// - an omitted kind (`kind_given == false`) takes the kind of the active claims under
+///   the key when they agree, also when the fact is unchanged;
+/// - every target must then have the request's kind and visibility, be `user-stated`
+///   and carry no scan metadata, or the call fails with a conflict that names the
+///   stored values, so a reviewed or differently classified truth is never replaced by
+///   one quick statement;
+/// - `supersedes` becomes the sorted target IDs;
+/// - an omitted subject takes the targets' subject when they agree.
+///
+/// # Errors
+///
+/// Returns [`RagError::Conflict`] when a target cannot be replaced automatically.
+pub fn resolve_same_key_replacement(
+    existing: &[CanonicalClaim],
+    request: &mut RememberRequest,
+    kind_given: bool,
+) -> Result<(), RagError> {
+    if !request.supersedes.is_empty() {
+        return Ok(());
+    }
+    let fact = request.normalized_fact.trim().to_owned();
+    let same_key = existing
+        .iter()
+        .filter(|claim| {
+            claim.collection_id == request.collection_id
+                && claim.status != AssertionStatus::Superseded
+                && claim.claim_key == request.claim_key
+        })
+        .collect::<Vec<_>>();
+    // An omitted kind follows the stored truth, so restating or changing a fact never
+    // fails only because the default kind differs.
+    if let Some(stored) = same_key.first() {
+        if !kind_given && same_key.iter().all(|claim| claim.kind == stored.kind) {
+            request.kind = stored.kind;
+        }
+    }
+    let targets = same_key
+        .into_iter()
+        .filter(|claim| claim.normalized_fact != fact)
+        .collect::<Vec<_>>();
+    let Some(first) = targets.first() else {
+        return Ok(());
+    };
+    for claim in &targets {
+        if claim.status != AssertionStatus::UserStated || claim.scan_metadata.is_some() {
+            return Err(RagError::Conflict(format!(
+                "current truth `{}` is held by `{}` claim `{}`; only user-stated claims are replaced automatically. Use a strict --request with supersedes",
+                request.claim_key,
+                serde_label(&claim.status),
+                claim.claim_id
+            )));
+        }
+        if claim.kind != request.kind || claim.visibility != request.visibility {
+            // Only a kind mismatch is fixed by restating with the stored kind; a different
+            // visibility needs an explicit strict request.
+            let remedy = if claim.kind == request.kind {
+                "Use a strict --request with supersedes".to_owned()
+            } else {
+                format!(
+                    "Record it again with the stored kind `{}` (--kind, or `kind` in a batch), or use a strict --request with supersedes",
+                    serde_label(&claim.kind)
+                )
+            };
+            return Err(RagError::Conflict(format!(
+                "current truth `{}` already has an active `{}` claim with `{}` visibility; this fact is `{}` with `{}` visibility. {remedy}",
+                request.claim_key,
+                serde_label(&claim.kind),
+                serde_label(&claim.visibility),
+                serde_label(&request.kind),
+                serde_label(&request.visibility),
+            )));
+        }
+    }
+    let mut ids = targets
+        .iter()
+        .map(|claim| claim.claim_id.clone())
+        .collect::<Vec<_>>();
+    ids.sort();
+    request.supersedes = ids;
+    if request.subject.is_none() && targets.iter().all(|claim| claim.subject == first.subject) {
+        request.subject.clone_from(&first.subject);
+    }
+    Ok(())
+}
+
 /// One existing subject offered while recording a fact.
 #[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -3108,9 +3410,11 @@ pub fn advise_subject(
     limit: usize,
 ) -> SubjectAdvice {
     let mut subjects: BTreeMap<&str, (usize, BTreeSet<String>)> = BTreeMap::new();
-    for claim in existing.iter().filter(|claim| {
-        claim.collection_id == collection_id && claim.status != AssertionStatus::Superseded
-    }) {
+    // Deprecated claims (S9) no longer count toward a subject.
+    for claim in existing
+        .iter()
+        .filter(|claim| claim.collection_id == collection_id && !is_retired(claim))
+    {
         if let Some(subject) = claim.subject.as_deref() {
             let entry = subjects.entry(subject).or_default();
             entry.0 += 1;
@@ -3194,9 +3498,7 @@ pub fn propose_subject(claim: &CanonicalClaim) -> Option<String> {
 pub fn current_truth(claims: &[CanonicalClaim], collection_id: &str) -> CurrentTruth {
     let mut active_claims = claims
         .iter()
-        .filter(|claim| {
-            claim.collection_id == collection_id && claim.status != AssertionStatus::Superseded
-        })
+        .filter(|claim| claim.collection_id == collection_id && !is_retired(claim))
         .cloned()
         .collect::<Vec<_>>();
     active_claims.sort_by(|left, right| {
@@ -4055,7 +4357,7 @@ fn claim_chunks(claim: &CanonicalClaim) -> Vec<IndexedChunk> {
                 visibility: claim.visibility,
                 language: RagLanguage::Und,
                 tags: claim_chunk_tags(claim),
-                aliases: claim.claim_key.clone(),
+                aliases: claim_chunk_aliases(claim),
                 claim_kind: Some(claim.kind),
                 assertion_status: Some(claim.status),
                 scan_metadata: claim.scan_metadata.clone(),
@@ -4064,6 +4366,16 @@ fn claim_chunks(claim: &CanonicalClaim) -> Vec<IndexedChunk> {
             }
         })
         .collect()
+}
+
+/// The claim key plus any search aliases (S7), as the searchable alias field.
+fn claim_chunk_aliases(claim: &CanonicalClaim) -> String {
+    let mut aliases = claim.claim_key.clone();
+    for alias in claim.lifetime.iter().flat_map(|lifetime| &lifetime.aliases) {
+        aliases.push(' ');
+        aliases.push_str(alias);
+    }
+    aliases
 }
 
 fn split_text_chunks(text: &str) -> Vec<String> {
@@ -4580,12 +4892,302 @@ fn partition_is_visible(
     }
 }
 
+/// Korean particles and verb or adjective endings removed from a query word (OV170-076 S4a).
+///
+/// A fixed grammatical list, matched longest first, so `글꼴이` also searches `글꼴` and
+/// `선호하는` also searches `선호`. It is deterministic and needs no model or index change.
+const KOREAN_ENDINGS: &[&str] = &[
+    // Stacked particles, plural and question endings: one removal covers them whole.
+    "으로는",
+    "으로도",
+    "까지도",
+    "부터도",
+    "에서만",
+    "이라도",
+    "인가요",
+    "하나요",
+    "할까요",
+    "했나요",
+    "되나요",
+    "입니까",
+    "합니까",
+    "하는지",
+    "에는",
+    "에도",
+    "에만",
+    "로는",
+    "로도",
+    "와도",
+    "과도",
+    "라도",
+    "들이",
+    "들을",
+    "들은",
+    "들의",
+    "들에",
+    "인지",
+    "한지",
+    "들",
+    "했습니다",
+    "에서부터",
+    "으로부터",
+    "해주세요",
+    "했었던",
+    "하였던",
+    "에게서",
+    "이라고",
+    "이라는",
+    "으로서",
+    "으로써",
+    "에서는",
+    "에서도",
+    "에게는",
+    "까지는",
+    "부터는",
+    "합니다",
+    "입니다",
+    "이에요",
+    "이었던",
+    "이랑",
+    "에서",
+    "에게",
+    "한테",
+    "까지",
+    "부터",
+    "처럼",
+    "보다",
+    "으로",
+    "이나",
+    "이든",
+    "라고",
+    "라는",
+    "과는",
+    "와는",
+    "해줘",
+    "해요",
+    "했던",
+    "했어",
+    "하는",
+    "하고",
+    "해서",
+    "하면",
+    "하게",
+    "하던",
+    "하지",
+    "하다",
+    "되는",
+    "되어",
+    "되면",
+    "이야",
+    "이다",
+    "였던",
+    "은",
+    "는",
+    "이",
+    "가",
+    "을",
+    "를",
+    "의",
+    "에",
+    "와",
+    "과",
+    "로",
+    "도",
+    "만",
+    "랑",
+    "할",
+    "한",
+    "해",
+    "된",
+    "인",
+    "야",
+    "요",
+];
+
+fn is_hangul(character: char) -> bool {
+    ('\u{ac00}'..='\u{d7a3}').contains(&character)
+}
+
+/// The stem of a Korean query word with one particle or ending removed, when at least two
+/// characters remain; `None` for any other word.
+pub(crate) fn korean_stem(token: &str) -> Option<String> {
+    if !token.chars().last().is_some_and(is_hangul) {
+        return None;
+    }
+    let ending = KOREAN_ENDINGS
+        .iter()
+        .filter(|ending| token.ends_with(**ending))
+        .max_by_key(|ending| ending.chars().count())?;
+    let stem = &token[..token.len() - ending.len()];
+    (stem.chars().count() >= 2).then(|| stem.to_owned())
+}
+
+/// Words too common in requests to show that a fact is related (OV170-076 S4b).
+/// A closed list of grammar and request words chosen without looking at the fixture, so the
+/// list is never tuned to particular benchmark questions.
+pub(crate) const RELEVANCE_STOPWORDS: &[&str] = &[
+    "at",
+    "by",
+    "from",
+    "as",
+    "if",
+    "not",
+    "no",
+    "but",
+    "so",
+    "was",
+    "were",
+    "has",
+    "have",
+    "had",
+    "will",
+    "would",
+    "could",
+    "there",
+    "their",
+    "they",
+    "them",
+    "us",
+    "about",
+    "into",
+    "than",
+    "then",
+    "all",
+    "any",
+    "some",
+    "please",
+    "이거",
+    "그거",
+    "이것",
+    "그것",
+    "무슨",
+    "어떤",
+    "어느",
+    "몇",
+    "왜",
+    "누가",
+    "좀",
+    "대해",
+    "관련",
+    "위해",
+    "싶어",
+    "알려줘",
+    "해야",
+    "a",
+    "an",
+    "and",
+    "are",
+    "be",
+    "can",
+    "do",
+    "does",
+    "for",
+    "how",
+    "i",
+    "in",
+    "is",
+    "it",
+    "me",
+    "my",
+    "of",
+    "on",
+    "or",
+    "our",
+    "should",
+    "the",
+    "this",
+    "that",
+    "to",
+    "we",
+    "what",
+    "when",
+    "where",
+    "which",
+    "who",
+    "why",
+    "with",
+    "you",
+    "your",
+    "내가",
+    "나는",
+    "제가",
+    "우리",
+    "뭐야",
+    "뭐였지",
+    "무엇",
+    "어떻게",
+    "어디",
+    "언제",
+    "알려",
+    "줘",
+    "해줘",
+    "주세요",
+];
+
+/// Whether a query word also matches longer stored words, as in the full-text query.
+fn prefix_eligible(token: &str) -> bool {
+    if token.is_ascii() {
+        token.len() >= 4
+    } else {
+        token.chars().count() >= 2
+    }
+}
+
+/// Meaningful query words, each with its Korean stem when one exists.
+fn query_word_groups(query: &str, expansions: &[String]) -> Vec<Vec<String>> {
+    let mut groups: Vec<Vec<String>> = Vec::new();
+    for value in std::iter::once(query).chain(expansions.iter().map(String::as_str)) {
+        for token in search_tokens(value) {
+            if groups.iter().any(|group| group[0] == token) {
+                continue;
+            }
+            let mut group = vec![token.clone()];
+            group.extend(korean_stem(&token));
+            // A word whose form or stem is a grammar or request word carries no topic.
+            if group
+                .iter()
+                .any(|form| RELEVANCE_STOPWORDS.contains(&form.as_str()))
+            {
+                continue;
+            }
+            groups.push(group);
+        }
+    }
+    groups
+}
+
+/// Distinct query word groups found in a candidate's title, text or aliases.
+fn matched_word_count(groups: &[Vec<String>], candidate: &Candidate) -> usize {
+    let words = search_tokens(&format!(
+        "{} {} {}",
+        candidate.title, candidate.text, candidate.aliases
+    ));
+    groups
+        .iter()
+        .filter(|group| {
+            group.iter().any(|form| {
+                words.iter().any(|word| {
+                    if prefix_eligible(form) {
+                        word.starts_with(form.as_str())
+                    } else {
+                        word == form
+                    }
+                })
+            })
+        })
+        .count()
+}
+
 fn build_fts_query(query: &str, expansions: &[String]) -> Result<String, RagError> {
     let mut tokens = Vec::new();
     for value in std::iter::once(query).chain(expansions.iter().map(String::as_str)) {
         for token in search_tokens(value) {
-            if !tokens.contains(&token) {
-                tokens.push(token);
+            // The stem joins the word itself: every earlier match stays, but ranks may move.
+            let stem = korean_stem(&token);
+            for candidate in std::iter::once(token).chain(stem) {
+                if !tokens.contains(&candidate) {
+                    tokens.push(candidate);
+                }
             }
         }
     }
@@ -4631,7 +5233,7 @@ fn build_wiki_fts_query(query: &str) -> Result<String, RagError> {
         .join(" AND "))
 }
 
-fn search_tokens(value: &str) -> Vec<String> {
+pub(crate) fn search_tokens(value: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut current = String::new();
     for character in value.chars().flat_map(char::to_lowercase) {
@@ -4757,20 +5359,133 @@ fn wiki_page_candidate_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Wik
     })
 }
 
-fn compare_candidates(left: &Candidate, right: &Candidate, folded_query: &str) -> Ordering {
-    let left_boost = candidate_boost(left, folded_query);
-    let right_boost = candidate_boost(right, folded_query);
-    right_boost
-        .cmp(&left_boost)
-        .then_with(|| {
-            left.rank
-                .partial_cmp(&right.rank)
-                .unwrap_or(Ordering::Equal)
-        })
-        .then_with(|| left.chunk_id.cmp(&right.chunk_id))
+/// Meaningful query words a preference must share before it gets its ranking bonus (S6).
+const PREFERENCE_BONUS_MIN_WORDS: usize = 2;
+
+/// Revision of each claim candidate, by claim ID; other items are absent.
+fn claim_revisions(
+    connection: &Connection,
+    candidates: &[Candidate],
+) -> Result<BTreeMap<String, i64>, RagError> {
+    let mut statement = connection
+        .prepare("SELECT revision FROM claims WHERE claim_id = ?1")
+        .map_err(sqlite_error)?;
+    let mut revisions = BTreeMap::new();
+    for candidate in candidates
+        .iter()
+        .filter(|candidate| candidate.item_kind == "claim")
+    {
+        if revisions.contains_key(&candidate.item_id) {
+            continue;
+        }
+        let revision = statement
+            .query_row([&candidate.item_id], |row| row.get::<_, i64>(0))
+            .optional()
+            .map_err(sqlite_error)?;
+        if let Some(revision) = revision {
+            revisions.insert(candidate.item_id.clone(), revision);
+        }
+    }
+    Ok(revisions)
 }
 
-fn candidate_boost(candidate: &Candidate, folded_query: &str) -> u8 {
+/// Ordering inputs that do not live on a candidate row.
+struct RankContext<'a> {
+    folded_query: &'a str,
+    revisions: &'a BTreeMap<String, i64>,
+    relevant: &'a BTreeMap<String, bool>,
+}
+
+impl RankContext<'_> {
+    fn boost(&self, candidate: &Candidate) -> u8 {
+        let relevant = self
+            .relevant
+            .get(&candidate.chunk_id)
+            .copied()
+            .unwrap_or(false);
+        candidate_boost(candidate, self.folded_query, relevant)
+    }
+
+    fn score(&self, candidate: &Candidate) -> f64 {
+        f64::from(self.boost(candidate)) * 1000.0 - candidate.rank
+    }
+
+    fn compare(&self, left: &Candidate, right: &Candidate) -> Ordering {
+        let revision = |candidate: &Candidate| self.revisions.get(&candidate.item_id).copied();
+        self.boost(right)
+            .cmp(&self.boost(left))
+            .then_with(|| {
+                left.rank
+                    .partial_cmp(&right.rank)
+                    .unwrap_or(Ordering::Equal)
+            })
+            .then_with(|| weak_status(left).cmp(&weak_status(right)))
+            .then_with(|| revision(right).cmp(&revision(left)))
+            .then_with(|| left.chunk_id.cmp(&right.chunk_id))
+    }
+}
+
+/// Conflicted or inferred claims yield to others at equal relevance (S6).
+fn weak_status(candidate: &Candidate) -> bool {
+    matches!(
+        candidate.assertion_status,
+        Some(AssertionStatus::Conflicted | AssertionStatus::Inferred)
+    )
+}
+
+/// Keep only the newest of near-duplicate claims in the same collection (S6). Order is kept;
+/// a dropped claim never displaces another. Facts with different numbers or negation are not
+/// duplicates and both stay.
+fn collapse_near_duplicates(
+    candidates: Vec<Candidate>,
+    revisions: &BTreeMap<String, i64>,
+) -> (Vec<Candidate>, Vec<String>) {
+    let revision = |candidate: &Candidate| revisions.get(&candidate.item_id).copied().unwrap_or(0);
+    let words = candidates
+        .iter()
+        .map(|candidate| crate::rule_gate::word_set(&candidate.text))
+        .collect::<Vec<_>>();
+    let dropped = candidates
+        .iter()
+        .enumerate()
+        .filter(|(_, candidate)| candidate.item_kind == "claim")
+        .filter(|(index, candidate)| {
+            candidates.iter().enumerate().any(|(other_index, other)| {
+                other_index != *index
+                    && other.item_kind == "claim"
+                    && other.item_id != candidate.item_id
+                    && other.collection_id == candidate.collection_id
+                    && (revision(other), std::cmp::Reverse(other_index))
+                        > (revision(candidate), std::cmp::Reverse(*index))
+                    && crate::rule_gate::near_duplicate_words(
+                        &words[other_index],
+                        &other.text,
+                        &words[*index],
+                        &candidate.text,
+                    )
+            })
+        })
+        .map(|(index, _)| index)
+        .collect::<BTreeSet<_>>();
+    let mut collapsed = Vec::new();
+    let kept = candidates
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, candidate)| {
+            if dropped.contains(&index) {
+                collapsed.push(candidate.item_id);
+                None
+            } else {
+                Some(candidate)
+            }
+        })
+        .collect();
+    collapsed.sort();
+    collapsed.dedup();
+    (kept, collapsed)
+}
+
+fn candidate_boost(candidate: &Candidate, folded_query: &str, relevant: bool) -> u8 {
     if candidate
         .aliases
         .split_whitespace()
@@ -4784,12 +5499,8 @@ fn candidate_boost(candidate: &Candidate, folded_query: &str) -> u8 {
     {
         2
     } else {
-        u8::from(candidate.claim_kind == Some(ClaimKind::Preference))
+        u8::from(relevant && candidate.claim_kind == Some(ClaimKind::Preference))
     }
-}
-
-fn candidate_score(candidate: &Candidate, folded_query: &str) -> f64 {
-    f64::from(candidate_boost(candidate, folded_query)) * 1000.0 - candidate.rank
 }
 
 fn matched_field(candidate: &Candidate, folded_query: &str) -> String {
@@ -4896,6 +5607,76 @@ fn validate_document(
     Ok(())
 }
 
+fn is_plain_date(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 10
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes
+            .iter()
+            .enumerate()
+            .all(|(index, byte)| index == 4 || index == 7 || byte.is_ascii_digit())
+        && (1..=12).contains(&value[5..7].parse::<u8>().unwrap_or(0))
+        && (1..=31).contains(&value[8..10].parse::<u8>().unwrap_or(0))
+}
+
+/// Validate S7 lifetime metadata: plain dates, bounded distinct aliases, a record time.
+///
+/// # Errors
+///
+/// Returns an error for a malformed date, too many aliases, or a duplicate or empty alias.
+pub fn validate_lifetime(lifetime: &ClaimLifetime) -> Result<(), RagError> {
+    for (name, value) in [
+        ("review_after", &lifetime.review_after),
+        ("expires_at", &lifetime.expires_at),
+    ] {
+        if let Some(value) = value {
+            if !is_plain_date(value) {
+                return Err(RagError::InvalidInput(format!(
+                    "{name} must be a date such as 2026-12-31"
+                )));
+            }
+        }
+    }
+    if let Some(recorded) = &lifetime.recorded_at {
+        validate_bounded_text("recorded_at", recorded, 64)?;
+    }
+    if let Some(reconfirmed) = &lifetime.reconfirmed_at {
+        validate_bounded_text("reconfirmed_at", reconfirmed, 64)?;
+    }
+    if let Some(deprecated) = &lifetime.deprecated {
+        validate_bounded_text("deprecated.at", &deprecated.at, 64)?;
+        validate_bounded_text("deprecated.reason", &deprecated.reason, 300)?;
+        if deprecated.reason.trim().is_empty() {
+            return Err(RagError::InvalidInput(
+                "a deprecation needs a reason".to_owned(),
+            ));
+        }
+        if let Some(replaced_by) = &deprecated.replaced_by {
+            validate_stable_id("deprecated.replaced_by", replaced_by, "claim-")?;
+        }
+    }
+    if lifetime.aliases.len() > MAX_CLAIM_ALIASES {
+        return Err(RagError::InvalidInput(format!(
+            "a fact takes at most {MAX_CLAIM_ALIASES} search aliases; keep only widely used synonyms"
+        )));
+    }
+    let mut seen = BTreeSet::new();
+    for alias in &lifetime.aliases {
+        if alias.trim().is_empty()
+            || alias.trim() != alias
+            || alias.chars().count() > 40
+            || alias.chars().any(char::is_control)
+            || !seen.insert(alias.to_lowercase())
+        {
+            return Err(RagError::InvalidInput(
+                "each alias must be distinct, trimmed and at most 40 characters".to_owned(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn validate_claim(claim: &CanonicalClaim) -> Result<(), RagError> {
     validate_stable_id("claim_id", &claim.claim_id, "claim-")?;
     validate_bounded_text("claim_key", &claim.claim_key, 256)?;
@@ -4917,6 +5698,9 @@ fn validate_claim(claim: &CanonicalClaim) -> Result<(), RagError> {
     }
     if let Some(subject) = &claim.subject {
         validate_subject(subject)?;
+    }
+    if let Some(lifetime) = &claim.lifetime {
+        validate_lifetime(lifetime)?;
     }
     validate_provenance(&claim.provenance)?;
     if let Some(metadata) = &claim.scan_metadata {
@@ -5326,6 +6110,7 @@ mod tests {
             insufficient_budget: false,
             stale_hits_dropped: 0,
             hits: vec![first.clone(), second],
+            collapsed_claim_ids: Vec::new(),
         };
         let mut low = first;
         low.score = 0.0;
@@ -5336,6 +6121,7 @@ mod tests {
             insufficient_budget: false,
             stale_hits_dropped: 0,
             hits: vec![extra, low],
+            collapsed_claim_ids: Vec::new(),
         };
         (request, lexical, semantic)
     }
@@ -5542,6 +6328,7 @@ mod tests {
             source_project_id: Some(format!("project-{alias}")),
             default_visibility: visibility,
             explicitly_detached: false,
+            extra_locators: Vec::new(),
         }
     }
 
@@ -5558,6 +6345,7 @@ mod tests {
                     source_project_id: None,
                     default_visibility: CollectionVisibility::Shared,
                     explicitly_detached: false,
+                    extra_locators: Vec::new(),
                 },
                 project_collection("alpha", CollectionState::Attached),
                 project_collection_with_visibility(
@@ -5624,6 +6412,434 @@ mod tests {
         }
     }
 
+    #[test]
+    fn lifetime_metadata_uses_schema_three_only_when_present_and_keeps_the_digest() {
+        let plain = claim(
+            "user-root",
+            "life",
+            "font.korean",
+            "Use Pretendard for Korean text",
+            RagVisibility::Shared,
+        );
+        let plain_markdown = render_claim_markdown(&plain).expect("plain");
+        assert!(plain_markdown.contains("schema_version: 1\n"));
+        let mut timed = plain.clone();
+        timed.lifetime = Some(ClaimLifetime {
+            recorded_at: Some("2026-12-04T00:00:00Z".to_owned()),
+            review_after: Some("2027-06-01".to_owned()),
+            expires_at: None,
+            pinned: true,
+            aliases: vec!["폰트".to_owned(), "font".to_owned()],
+            ..ClaimLifetime::default()
+        });
+        assert_eq!(
+            claim_digest(&timed),
+            plain.digest,
+            "lifetime is not identity"
+        );
+        let markdown = render_claim_markdown(&timed).expect("timed");
+        assert!(markdown.contains("schema_version: 3\n"));
+        let parsed = parse_claim_markdown(&timed.locator, &markdown).expect("round trip");
+        assert_eq!(parsed, timed);
+        // A smuggled lifetime under the old schema number is refused.
+        let smuggled = markdown.replacen("schema_version: 3\n", "schema_version: 1\n", 1);
+        assert!(parse_claim_markdown(&timed.locator, &smuggled).is_err());
+        let aliases = claim_chunks(&timed)[0].aliases.clone();
+        assert!(aliases.contains("폰트") && aliases.contains("font.korean"));
+        let mut bad = timed.clone();
+        bad.lifetime.as_mut().expect("lifetime").review_after = Some("June".to_owned());
+        assert!(render_claim_markdown(&bad).is_err());
+    }
+
+    #[test]
+    fn restating_a_fact_with_new_lifetime_relabels_it_in_place() {
+        let mut request = remember_request("user-root", "Use Pretendard for Korean text");
+        let first = plan_remember(&[], &request, 1)
+            .expect("insert")
+            .new_claim
+            .expect("claim");
+        request.lifetime = Some(ClaimLifetime {
+            aliases: vec!["폰트".to_owned()],
+            ..ClaimLifetime::default()
+        });
+        let plan = plan_remember(std::slice::from_ref(&first), &request, 2).expect("update");
+        assert_eq!(plan.disposition, RememberDisposition::Update);
+        let updated = plan.new_claim.expect("claim");
+        assert_eq!(updated.claim_id, first.claim_id);
+        assert_eq!(updated.lifetime.expect("lifetime").aliases, ["폰트"]);
+        request.lifetime = None;
+        let mut stored = first;
+        stored.lifetime = Some(ClaimLifetime {
+            pinned: true,
+            ..ClaimLifetime::default()
+        });
+        assert_eq!(
+            plan_remember(&[stored], &request, 3)
+                .expect("noop")
+                .disposition,
+            RememberDisposition::Noop,
+            "no lifetime keeps the stored one"
+        );
+    }
+
+    fn ranking_candidate(id: &str, text: &str, rank: f64) -> Candidate {
+        Candidate {
+            chunk_id: format!("chunk-{id}"),
+            item_kind: "claim".to_owned(),
+            item_id: format!("claim-{id}"),
+            collection_id: "user-root".to_owned(),
+            title: String::new(),
+            text: text.to_owned(),
+            locator: String::new(),
+            digest: String::new(),
+            visibility: RagVisibility::Shared,
+            language: RagLanguage::En,
+            tags: String::new(),
+            aliases: String::new(),
+            claim_kind: Some(ClaimKind::Convention),
+            assertion_status: Some(AssertionStatus::UserStated),
+            scan_metadata: None,
+            replacement: None,
+            rank,
+        }
+    }
+
+    #[test]
+    fn ranking_prefers_newer_revisions_and_strong_statuses_at_equal_relevance() {
+        let old = ranking_candidate("old", "Deploys run on Fridays", -1.0);
+        let new = ranking_candidate("new", "Deploys run on Mondays", -1.0);
+        let mut inferred = ranking_candidate("inferred", "Deploys run on Tuesdays", -1.0);
+        inferred.assertion_status = Some(AssertionStatus::Inferred);
+        let mut preference = ranking_candidate("pref", "Deploys run on Sundays", -0.5);
+        preference.claim_kind = Some(ClaimKind::Preference);
+        let revisions = [
+            ("claim-old", 1),
+            ("claim-new", 5),
+            ("claim-inferred", 9),
+            ("claim-pref", 1),
+        ]
+        .into_iter()
+        .map(|(id, revision)| (id.to_owned(), revision))
+        .collect::<BTreeMap<_, _>>();
+        let irrelevant = BTreeMap::new();
+        let order = RankContext {
+            folded_query: "deploys",
+            revisions: &revisions,
+            relevant: &irrelevant,
+        };
+        let mut sorted = [old, inferred, preference, new];
+        sorted.sort_by(|left, right| order.compare(left, right));
+        let ids = sorted
+            .iter()
+            .map(|c| c.item_id.as_str())
+            .collect::<Vec<_>>();
+        // Equal FTS rank: newer first, inferred after both. The irrelevant preference gets no
+        // bonus, so its weaker FTS rank keeps it last.
+        assert_eq!(
+            ids,
+            ["claim-new", "claim-old", "claim-inferred", "claim-pref"]
+        );
+        let relevant = [("chunk-pref".to_owned(), true)]
+            .into_iter()
+            .collect::<BTreeMap<_, _>>();
+        let order = RankContext {
+            folded_query: "deploys",
+            revisions: &revisions,
+            relevant: &relevant,
+        };
+        sorted.sort_by(|left, right| order.compare(left, right));
+        assert_eq!(
+            sorted[0].item_id, "claim-pref",
+            "a relevant preference keeps its bonus"
+        );
+    }
+
+    #[test]
+    fn near_duplicate_claims_collapse_to_the_newest_but_value_changes_stay() {
+        let first = ranking_candidate("a", "Use Pretendard for Korean body text in designs", -2.0);
+        let second = ranking_candidate(
+            "b",
+            "Use Pretendard for Korean body text in all designs",
+            -1.0,
+        );
+        let changed = ranking_candidate(
+            "c",
+            "Use Pretendard 16 for Korean body text in designs",
+            -1.0,
+        );
+        let revisions = [("claim-a", 1), ("claim-b", 3), ("claim-c", 2)]
+            .into_iter()
+            .map(|(id, revision)| (id.to_owned(), revision))
+            .collect::<BTreeMap<_, _>>();
+        let (kept, collapsed) = collapse_near_duplicates(vec![first, second, changed], &revisions);
+        let ids = kept.iter().map(|c| c.item_id.as_str()).collect::<Vec<_>>();
+        assert_eq!(ids, ["claim-b", "claim-c"]);
+        assert_eq!(
+            collapsed,
+            ["claim-a"],
+            "the folded claim is reported, not lost"
+        );
+    }
+
+    fn rule_claim(seed: &str, key: &str, fact: &str, subject: Option<&str>) -> CanonicalClaim {
+        let mut stored = claim("user-root", seed, key, fact, RagVisibility::Shared);
+        stored.kind = ClaimKind::Preference;
+        stored.subject = subject.map(str::to_owned);
+        stored.digest = claim_digest(&stored);
+        stored
+    }
+
+    fn rule_request(key: &str, fact: &str, subject: Option<&str>) -> RememberRequest {
+        let mut request = remember_request("user-root", fact);
+        request.claim_key = key.to_owned();
+        request.visibility = RagVisibility::Shared;
+        request.subject = subject.map(str::to_owned);
+        request
+    }
+
+    #[test]
+    fn similar_claims_flag_near_duplicates_and_value_differences() {
+        use crate::rule_gate::similar_claims;
+        let stored = vec![
+            rule_claim(
+                "a",
+                "font.korean",
+                "Use Pretendard for Korean body text in designs",
+                None,
+            ),
+            rule_claim(
+                "b",
+                "font.size",
+                "Use Pretendard 16 for Korean body text in designs",
+                None,
+            ),
+            rule_claim("c", "editor.theme", "The editor theme is dark", None),
+        ];
+        let same = similar_claims(
+            &stored,
+            "user-root",
+            "font.body",
+            "Use Pretendard for Korean body text in designs",
+        );
+        assert_eq!(same.len(), 2);
+        assert_eq!(same[0].claim_key, "font.korean");
+        assert!(!same[0].value_difference);
+        assert!(same[1].value_difference, "a number differs");
+        assert!(
+            similar_claims(
+                &stored,
+                "user-root",
+                "font.korean",
+                "Use Pretendard for Korean body text in designs"
+            )
+            .iter()
+            .all(|similar| similar.claim_key != "font.korean"),
+            "the same key is S2's job"
+        );
+        assert_eq!(
+            similar_claims(&stored, "user-root", "x", "Deploy on Fridays").len(),
+            0
+        );
+        assert_eq!(
+            similar_claims(
+                &stored,
+                "user-root",
+                "font.body",
+                "Use Pretendard for Korean body text in designs"
+            ),
+            same,
+            "deterministic"
+        );
+    }
+
+    #[test]
+    fn rule_gate_offers_same_subject_opposite_and_exception_candidates() {
+        use crate::rule_gate::{
+            coexistence_pair, rule_conflicts, rule_identity, RuleConflictReason,
+        };
+        let stored = vec![
+            rule_claim(
+                "r1",
+                "release.test",
+                "Numbered test releases always proceed without asking",
+                Some("release/approval"),
+            ),
+            rule_claim(
+                "r2",
+                "release.stable",
+                "Stable releases always need explicit approval",
+                Some("release/approval"),
+            ),
+            rule_claim(
+                "r3",
+                "font.korean",
+                "Always use Pretendard for Korean text",
+                Some("design/font"),
+            ),
+            rule_claim(
+                "r4",
+                "editor.note",
+                "The editor is VS Code",
+                Some("release/approval"),
+            ),
+        ];
+        let opposite = rule_request(
+            "release.test.ask",
+            "Numbered test releases never proceed without asking the user",
+            Some("release/approval"),
+        );
+        let conflicts = rule_conflicts(&stored, &opposite, &BTreeSet::new());
+        let keys = conflicts
+            .iter()
+            .map(|c| c.claim_key.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            keys,
+            ["release.test"],
+            "a shared subject alone never blocks; non-rule facts skipped"
+        );
+        assert!(conflicts[0].likely_conflict);
+        assert!(conflicts[0].reasons.contains(&RuleConflictReason::Opposite));
+        assert!(
+            conflicts[0]
+                .reasons
+                .contains(&RuleConflictReason::SameSubject),
+            "the shared subject is reported next to the wording reason"
+        );
+        assert_eq!(
+            conflicts[0].fact,
+            "Numbered test releases always proceed without asking"
+        );
+
+        let exception = rule_request(
+            "font.code",
+            "Never use Pretendard for code blocks; this is an exception to the Korean text rule",
+            Some("design/code"),
+        );
+        let found = rule_conflicts(&stored, &exception, &BTreeSet::new());
+        assert!(found.iter().any(|c| c.claim_key == "font.korean"
+            && c.reasons.contains(&RuleConflictReason::ExceptionOnly)));
+
+        // A plain fact, a non-rule kind, and a pair already kept both are never gated.
+        let fact = rule_request(
+            "release.note",
+            "Releases happen on Fridays",
+            Some("release/approval"),
+        );
+        assert_eq!(rule_conflicts(&stored, &fact, &BTreeSet::new()).len(), 0);
+        let mut profile = opposite.clone();
+        profile.kind = ClaimKind::ProjectProfile;
+        assert_eq!(rule_conflicts(&stored, &profile, &BTreeSet::new()).len(), 0);
+        let own = rule_identity(&opposite.claim_key, &opposite.normalized_fact);
+        let kept = [&stored[0], &stored[1]]
+            .iter()
+            .map(|claim| {
+                coexistence_pair(
+                    &own,
+                    &rule_identity(&claim.claim_key, &claim.normalized_fact),
+                )
+            })
+            .collect::<BTreeSet<_>>();
+        assert_eq!(rule_conflicts(&stored, &opposite, &kept).len(), 0);
+        // A changed text of a kept rule makes the pair unknown again.
+        let mut changed = stored.clone();
+        changed[0].normalized_fact =
+            "Numbered test releases always proceed without asking anyone".to_owned();
+        assert_eq!(rule_conflicts(&changed, &opposite, &kept).len(), 1);
+        assert!(crate::rule_gate::is_rule_record(
+            ClaimKind::Decision,
+            "Publishing requires approval"
+        ));
+    }
+
+    #[test]
+    fn rule_gate_leaves_a_mixed_language_pair_to_the_periodic_report() {
+        use crate::rule_gate::{is_rule_record, rule_conflicts};
+        let stored = vec![rule_claim(
+            "k1",
+            "autonomy.no-questions",
+            "사소한 질문으로 멈추지 않고 질문은 마지막에 모아서 묻기, 항상",
+            Some("workflow/questions"),
+        )];
+        let english = rule_request(
+            "intake.check",
+            "Always check a request first and ask when its meaning is doubtful",
+            Some("workflow/questions"),
+        );
+        // Decision 31: no shared wording, so recording does not block even on the same
+        // subject; the periodic rule check reports the subject group (`rule-group`, S15).
+        assert_eq!(rule_conflicts(&stored, &english, &BTreeSet::new()).len(), 0);
+        let groups = crate::rule_check::rule_findings(
+            &[
+                stored[0].clone(),
+                rule_claim(
+                    "k2",
+                    &english.claim_key,
+                    &english.normalized_fact,
+                    english.subject.as_deref(),
+                ),
+            ],
+            &[],
+            None,
+        );
+        assert!(groups.iter().any(|finding| finding.kind == "rule-group"));
+        assert!(!is_rule_record(
+            ClaimKind::Preference,
+            "Commonly used fonts"
+        ));
+        assert!(is_rule_record(
+            ClaimKind::Workflow,
+            "Only main and develop are protected"
+        ));
+    }
+
+    #[test]
+    fn rule_conflict_decisions_cover_every_candidate_and_replace_one() {
+        use crate::rule_gate::{
+            parse_rule_conflict_decision, resolve_rule_conflicts, RuleConflict,
+            RuleConflictDecision,
+        };
+        let candidate = |key: &str| RuleConflict {
+            claim_id: format!("claim-{key}"),
+            claim_key: key.to_owned(),
+            fact: String::new(),
+            subject: None,
+            reasons: Vec::new(),
+            likely_conflict: false,
+            overlap_permille: 0,
+        };
+        let two = [candidate("a"), candidate("b")];
+        let choices = |value: &str| match parse_rule_conflict_decision(value).expect(value) {
+            RuleConflictDecision::Choices(choices) => choices,
+            RuleConflictDecision::Cancel => panic!("cancel"),
+        };
+        assert_eq!(
+            parse_rule_conflict_decision("cancel"),
+            Ok(RuleConflictDecision::Cancel)
+        );
+        assert!(parse_rule_conflict_decision("cancel,keep-both").is_err());
+        assert!(parse_rule_conflict_decision("ignore").is_err());
+        assert!(parse_rule_conflict_decision("replace:").is_err());
+        let kept = resolve_rule_conflicts(&two, &choices("keep-both")).expect("keep both");
+        assert_eq!(kept.keep_both, ["a", "b"]);
+        assert!(
+            resolve_rule_conflicts(&two, &choices("replace")).is_err(),
+            "two replaces"
+        );
+        let mixed = resolve_rule_conflicts(&two, &choices("merge:b,keep-both:a")).expect("mixed");
+        assert_eq!(mixed.replace_key.as_deref(), Some("b"));
+        assert!(mixed.merged);
+        assert_eq!(mixed.keep_both, ["a"]);
+        assert!(
+            resolve_rule_conflicts(&two, &choices("replace:a")).is_err(),
+            "b undecided"
+        );
+        assert!(resolve_rule_conflicts(&two, &choices("replace:z,keep-both")).is_err());
+        let one = resolve_rule_conflicts(&[candidate("a")], &choices("replace")).expect("one");
+        assert_eq!(one.replace_key.as_deref(), Some("a"));
+        assert!(!one.merged);
+    }
+
     fn remember_request(collection_id: &str, fact: &str) -> RememberRequest {
         RememberRequest {
             collection_id: collection_id.to_owned(),
@@ -5641,6 +6857,7 @@ mod tests {
             expected_active_digest: None,
             observed_at: None,
             verified_at: None,
+            lifetime: None,
         }
     }
 
@@ -5671,6 +6888,7 @@ mod tests {
             observed_at: None,
             verified_at: None,
             digest: String::new(),
+            lifetime: None,
         };
         claim.digest = claim_digest(&claim);
         claim
@@ -6005,11 +7223,131 @@ mod tests {
     }
 
     #[test]
+    fn same_key_replacement_supersedes_only_a_compatible_divergent_truth() {
+        let collection = USER_ROOT_COLLECTION_ID;
+        let mut stored = remember_request(collection, "Use tabs.");
+        stored.subject = Some("tools/editor".to_owned());
+        let first = plan_remember(&[], &stored, 1)
+            .expect("insert")
+            .new_claim
+            .expect("claim");
+        let existing = vec![first.clone()];
+        let resolved = |request: &RememberRequest, kind_given: bool| {
+            let mut request = request.clone();
+            resolve_same_key_replacement(&existing, &mut request, kind_given).map(|()| request)
+        };
+        // Same fact: nothing to replace, the plan stays a no-op.
+        let same = resolved(&remember_request(collection, "Use tabs."), true).expect("same");
+        assert_eq!(same.supersedes, Vec::<String>::new());
+        // Restating without a kind follows the stored kind, so it stays a no-op.
+        let mut restated = remember_request(collection, "Use tabs.");
+        restated.kind = ClaimKind::Decision;
+        let restated = resolved(&restated, false).expect("restated");
+        assert_eq!(restated.kind, ClaimKind::Preference);
+        assert_eq!(
+            plan_remember(&existing, &restated, 2)
+                .expect("noop")
+                .disposition,
+            RememberDisposition::Noop
+        );
+        // Changed fact: the old claim is replaced and an omitted subject is inherited.
+        let changed =
+            resolved(&remember_request(collection, "Use spaces."), true).expect("changed");
+        assert_eq!(changed.supersedes, vec![first.claim_id.clone()]);
+        assert_eq!(changed.subject.as_deref(), Some("tools/editor"));
+        let plan = plan_remember(&existing, &changed, 2).expect("supersede");
+        assert_eq!(plan.disposition, RememberDisposition::Supersede);
+        let old = &plan.superseded_claims[0];
+        assert_eq!(old.status, AssertionStatus::Superseded);
+        assert_eq!(old.normalized_fact, "Use tabs.");
+        assert_eq!(
+            old.replacement.as_deref(),
+            plan.new_claim.as_ref().map(|claim| claim.claim_id.as_str())
+        );
+        // A subject given with the changed fact wins over the stored one.
+        let mut relabeled = remember_request(collection, "Use spaces.");
+        relabeled.subject = Some("tools/format".to_owned());
+        let relabeled = resolved(&relabeled, true).expect("relabeled");
+        assert_eq!(relabeled.subject.as_deref(), Some("tools/format"));
+        // An omitted kind takes the stored kind; a given different kind is refused by name.
+        let mut omitted = remember_request(collection, "Use spaces.");
+        omitted.kind = ClaimKind::Decision;
+        let omitted = resolved(&omitted, false).expect("kind inherited");
+        assert_eq!(omitted.kind, ClaimKind::Preference);
+        let mut other_kind = remember_request(collection, "Use spaces.");
+        other_kind.kind = ClaimKind::Decision;
+        let Err(RagError::Conflict(message)) = resolved(&other_kind, true) else {
+            panic!("a given different kind must be refused");
+        };
+        assert!(message.contains("`preference` claim"), "{message}");
+        assert!(message.contains("stored kind `preference`"), "{message}");
+        let mut other_visibility = remember_request(collection, "Use spaces.");
+        other_visibility.visibility = RagVisibility::Shared;
+        let Err(RagError::Conflict(message)) = resolved(&other_visibility, true) else {
+            panic!("a different visibility must be refused");
+        };
+        // The kind already matches, so restating with a kind is not offered as a fix.
+        assert!(!message.contains("stored kind"), "{message}");
+        assert!(
+            message.contains("Use a strict --request with supersedes"),
+            "{message}"
+        );
+        // A reviewed claim is never replaced by one quick statement.
+        let mut verified = first.clone();
+        verified.status = AssertionStatus::Verified;
+        let mut request = remember_request(collection, "Use spaces.");
+        let Err(RagError::Conflict(message)) =
+            resolve_same_key_replacement(&[verified], &mut request, true)
+        else {
+            panic!("a verified claim must not be replaced automatically");
+        };
+        assert!(message.contains("only user-stated claims"), "{message}");
+        // Another collection, a superseded claim or explicit supersedes are never touched.
+        let other = resolved(&remember_request("other", "Use spaces."), true).expect("other");
+        assert_eq!(other.supersedes, Vec::<String>::new());
+        let mut retired = first.clone();
+        retired.status = AssertionStatus::Superseded;
+        let mut request = remember_request(collection, "Use spaces.");
+        resolve_same_key_replacement(&[retired], &mut request, true).expect("retired");
+        assert_eq!(request.supersedes, Vec::<String>::new());
+        let mut explicit = remember_request(collection, "Use spaces.");
+        explicit.supersedes = vec!["claim-explicit".to_owned()];
+        let explicit = resolved(&explicit, true).expect("explicit");
+        assert_eq!(explicit.supersedes, vec!["claim-explicit".to_owned()]);
+        assert_eq!(explicit.subject, None);
+    }
+
+    #[test]
     fn fts_prefix_matching_skips_short_ascii_words() {
         let query = build_fts_query("do is font 남색 색", &[]).expect("query");
         assert_eq!(
             query,
             "\"do\" OR \"is\" OR \"font\"* OR \"남색\"* OR \"색\""
+        );
+    }
+
+    #[test]
+    fn korean_query_words_also_search_their_stem() {
+        assert_eq!(korean_stem("글꼴이").as_deref(), Some("글꼴"));
+        assert_eq!(korean_stem("선호하는").as_deref(), Some("선호"));
+        assert_eq!(korean_stem("학교에서는").as_deref(), Some("학교"));
+        assert_eq!(korean_stem("html에서").as_deref(), Some("html"));
+        assert_eq!(korean_stem("리눅스용으로는").as_deref(), Some("리눅스용"));
+        assert_eq!(korean_stem("파일들을").as_deref(), Some("파일"));
+        assert_eq!(korean_stem("배포하는지").as_deref(), Some("배포"));
+        // Accepted over-stripping of a final syllable in three-syllable nouns; the word itself
+        // is still searched, so this only adds a broader prefix.
+        assert_eq!(korean_stem("고양이").as_deref(), Some("고양"));
+        assert_eq!(korean_stem("디자인").as_deref(), Some("디자"));
+        // Fewer than two characters left, no ending, or not Korean: no stem.
+        assert_eq!(korean_stem("내가"), None);
+        assert_eq!(korean_stem("뭐야"), None);
+        assert_eq!(korean_stem("남색"), None);
+        assert_eq!(korean_stem("font"), None);
+        let query = build_fts_query("내가 선호하는 글꼴이 뭐야", &[]).expect("query");
+        assert_eq!(
+            query,
+            "\"내가\"* OR \"선호하는\"* OR \"선호\"* OR \"글꼴이\"* OR \"글꼴\"* OR \"뭐야\"*"
         );
     }
 

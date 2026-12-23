@@ -4,13 +4,25 @@ use crate::user_setup::InterfaceLanguage;
 use std::path::PathBuf;
 
 /// Athena reviews on Claude Fable 5.2 (high); Hephaistos builds on the default Codex profile.
-const ROSTER: &str = "[gods]\nathena = 'hive-independent-judge'\n\n[roles.hive-independent-judge]\nprovider = 'claude'\nmodel = 'claude-fable-5-2'\neffort = 'high'\n";
+const ROSTER: &str = "[sub_functions]\nathena = 'hive-independent-judge'\n\n[roles.hive-independent-judge]\nprovider = 'claude'\nmodel = 'claude-fable-5-2'\neffort = 'high'\n";
 
 /// The same roster without a reviewer provider, so selection falls to the selected hosts.
 fn roster_without_reviewer_provider() -> String {
     let roster = ROSTER.replace("provider = 'claude'\nmodel = 'claude-fable-5-2'\n", "");
     assert_ne!(roster, ROSTER);
     roster
+}
+
+/// `Codex <model> · <effort>` of a role in the embedded roster defaults, so these tests follow
+/// `harness/roles/defaults.toml` instead of naming models.
+fn codex_default(role: &str) -> String {
+    let defaults = hive_core::roster::Roster::defaults().unwrap();
+    let entry = &defaults.providers["codex"].roles[role];
+    format!(
+        "Codex {} · {}",
+        hive_core::flow::model_display_name(entry.model.as_deref().unwrap()),
+        entry.effort.as_deref().unwrap()
+    )
 }
 
 struct Fixture {
@@ -158,7 +170,7 @@ fn msg_flow_orders_steps_and_advances_only_after_ack() {
     assert_eq!(started["data"]["flow"]["source"], "hive-records");
     assert_eq!(step(&started, 0)["state"], "queued");
     assert_eq!(step(&started, 0)["kind"], "builder");
-    assert_eq!(step(&started, 0)["role"], "hive-routine-implementer");
+    assert_eq!(step(&started, 0)["role"], "worker");
     assert_eq!(step(&started, 1)["state"], "not-created");
     assert_eq!(step(&started, 2)["state"], "not-created");
     assert_eq!(f.messages(), 1);
@@ -170,7 +182,7 @@ fn msg_flow_orders_steps_and_advances_only_after_ack() {
     assert_eq!(f.messages(), 1);
     assert_eq!(
         step(&advanced, 0)["display"]["ko"],
-        "Hephaistos (Codex GPT-5.6 Luna · max) ▸ 작성 중"
+        format!("Hephaistos ({}) ▸ 작성 중", codex_default("worker"))
     );
     let acked = f.ack(&builder, "Changed parser.rs; tests pass.", "1020");
     assert_eq!(acked["code"], "hive.msg-acknowledged", "{acked}");
@@ -181,7 +193,7 @@ fn msg_flow_orders_steps_and_advances_only_after_ack() {
     let inbox = f.run(&["inbox", "--role", "athena", "--now", "1021"]);
     let message = &inbox["data"]["messages"][0];
     assert_eq!(message["id"], reviewer.as_str());
-    assert_eq!(message["sender"]["role"], "hive-routine-implementer");
+    assert_eq!(message["sender"]["role"], "worker");
     assert_eq!(message["recipient_task"], "task-9");
     let body = message["body"]["text"].as_str().unwrap();
     assert!(
@@ -189,9 +201,7 @@ fn msg_flow_orders_steps_and_advances_only_after_ack() {
         "{body}"
     );
     assert!(body.contains("| Changed parser.rs; tests pass."), "{body}");
-    assert!(body.contains(&format!(
-        "previous step: builder hive-routine-implementer message {builder}"
-    )));
+    assert!(body.contains(&format!("previous step: builder worker message {builder}")));
     assert_eq!(inbox["data"]["flows"][0]["flow_id"], flow.as_str());
     f.claim(&reviewer, "athena", "1030");
     let status = f.status(&flow, "1031");
@@ -204,7 +214,7 @@ fn msg_flow_orders_steps_and_advances_only_after_ack() {
         reviewing["display"]["en"],
         "Athena (Claude Fable 5.2 · high) ▸ reviewing"
     );
-    assert_eq!(reviewing["god_display"], "Athena");
+    assert_eq!(reviewing["sub_function_display"], "Athena");
     assert_eq!(reviewing["provider_display"], "Claude");
     assert_eq!(reviewing["model_display"], "Fable 5.2");
     assert_eq!(reviewing["effort"], "high");
@@ -217,11 +227,17 @@ fn msg_flow_orders_steps_and_advances_only_after_ack() {
         "{ko}"
     );
     assert!(
-        ko.contains("\n- Hephaistos (Codex GPT-5.6 Luna · max) ▸ 완료"),
+        ko.contains(&format!(
+            "\n- Hephaistos ({}) ▸ 완료",
+            codex_default("worker")
+        )),
         "{ko}"
     );
     assert!(
-        ko.contains("\n- Artemis (Codex GPT-5.6 Terra · high) ▸ 대기"),
+        ko.contains(&format!(
+            "\n- Artemis ({}) ▸ 대기",
+            codex_default("advisor")
+        )),
         "{ko}"
     );
     let en = crate::human_output::render(&status, InterfaceLanguage::En, "msg");
@@ -234,7 +250,7 @@ fn msg_flow_orders_steps_and_advances_only_after_ack() {
     f.claim(&advisor, "artemis", "1050");
     assert_eq!(
         step(&f.status(&flow, "1051"), 2)["display"]["ko"],
-        "Artemis (Codex GPT-5.6 Terra · high) ▸ 자문 중"
+        format!("Artemis ({}) ▸ 자문 중", codex_default("advisor"))
     );
     let done = f.ack(&advisor, "No further advice.", "1060");
     assert_eq!(done["data"]["flow"]["state"], "completed");
@@ -247,13 +263,15 @@ fn msg_flow_orders_steps_and_advances_only_after_ack() {
 #[test]
 fn reviewer_provider_uses_the_single_other_selected_host_and_keeps_it_for_later_steps() {
     let f = fixture();
+    // Antigravity is selected as a human host but is never a reviewer candidate.
     std::fs::write(
         f.home.join(".hive/config/user-setup.yml"),
         std::fs::read_to_string(f.home.join(".hive/config/user-setup.yml"))
             .unwrap()
-            .replace("- claude", "- antigravity"),
+            .replace("- claude", "- claude\n  - antigravity"),
     )
     .unwrap();
+    // A legacy Gemini provider table is ignored instead of failing the roster.
     std::fs::write(
         f.home.join(".hive/roster.toml"),
         format!(
@@ -264,39 +282,48 @@ fn reviewer_provider_uses_the_single_other_selected_host_and_keeps_it_for_later_
     .unwrap();
     let started = f.start(&["--advisor", "artemis"]);
     assert_eq!(started["code"], "hive.msg-flow-started", "{started}");
-    assert_eq!(step(&started, 1)["provider"], "gemini");
+    assert_eq!(step(&started, 1)["provider"], "claude");
     let builder = id(&started, 0);
     f.claim(&builder, "hephaistos", "1010");
     let acked_builder = f.ack(&builder, "builder result", "1020");
     let reviewer = id(&acked_builder, 1);
     f.claim(&reviewer, "athena", "1030");
     let acked_reviewer = f.ack(&reviewer, "review result", "1040");
-    assert_eq!(step(&acked_reviewer, 1)["provider"], "gemini");
+    assert_eq!(step(&acked_reviewer, 1)["provider"], "claude");
     let advisor = id(&acked_reviewer, 2);
     let inbox = f.run(&["inbox", "--role", "artemis", "--now", "1041"]);
     assert_eq!(inbox["data"]["messages"][0]["id"], advisor);
-    assert_eq!(inbox["data"]["messages"][0]["sender"]["provider"], "gemini");
+    assert_eq!(inbox["data"]["messages"][0]["sender"]["provider"], "claude");
 }
 
 #[test]
-fn ambiguous_reviewer_provider_returns_explicit_next_action() {
+fn missing_other_provider_keeps_a_same_provider_reviewer_without_refusal() {
+    // Decision 20 (OV170-159): no other usable provider means a same-provider reviewer in a
+    // fresh context, never a stop. Antigravity is selected but is never a reviewer candidate.
     let f = fixture();
     let path = f.home.join(".hive/config/user-setup.yml");
     let config = std::fs::read_to_string(&path)
         .unwrap()
-        .replace("- claude", "- claude\n  - antigravity");
+        .replace("- claude", "- antigravity");
     std::fs::write(path, config).unwrap();
     std::fs::write(
         f.home.join(".hive/roster.toml"),
         roster_without_reviewer_provider(),
     )
     .unwrap();
-    let result = f.start(&[]);
-    assert_eq!(result["code"], "hive.msg-flow-same-provider");
-    assert_eq!(result["exit_code"], 3);
-    let next = result["next_action"].as_str().unwrap();
-    assert!(next.contains("--reviewer-provider claude"));
-    assert!(next.contains("--reviewer-provider gemini"));
+    let started = f.start(&[]);
+    assert_eq!(started["code"], "hive.msg-flow-started", "{started}");
+    assert_eq!(started["exit_code"], 0);
+    assert_eq!(step(&started, 0)["provider"], "codex");
+    assert_eq!(step(&started, 1)["provider"], "codex");
+    assert_eq!(
+        started["data"]["flow"]["reviewer_independence"],
+        "same-provider-fresh-context"
+    );
+    assert!(started["data"]["flow"].get("allow_same_provider").is_none());
+    let text = started.to_string();
+    assert!(!text.contains("msg-flow-same-provider"), "{text}");
+    assert!(!text.contains("antigravity"), "{text}");
 }
 
 #[test]
@@ -377,7 +404,7 @@ fn msg_flow_lost_receipt_blocks_until_one_explicit_requeue() {
     assert_eq!(blocked["data"]["flow"]["state"], "blocked");
     assert_eq!(
         step(&blocked, 0)["display"]["ko"],
-        "Hephaistos (Codex GPT-5.6 Luna · max) ▸ 확인 불가"
+        format!("Hephaistos ({}) ▸ 확인 불가", codex_default("worker"))
     );
     let digest = step(&blocked, 0)["envelope_digest"]
         .as_str()
@@ -447,7 +474,7 @@ fn msg_flow_quarantined_step_stops_the_flow() {
     let builder = id(&started, 0);
     let body = f
         .target
-        .join(".hive/mediation/inbox/hive-routine-implementer")
+        .join(".hive/mediation/inbox/worker")
         .join(format!("{builder}.body"));
     std::fs::write(&body, "tampered").unwrap();
     let stopped = f.status(&flow, "1010");
@@ -455,7 +482,7 @@ fn msg_flow_quarantined_step_stops_the_flow() {
     assert_eq!(stopped["data"]["flow"]["state"], "stopped");
     assert_eq!(
         step(&stopped, 0)["display"]["ko"],
-        "Hephaistos (Codex GPT-5.6 Luna · max) ▸ 격리"
+        format!("Hephaistos ({}) ▸ 격리", codex_default("worker"))
     );
     let refused = f.run(&[
         "flow",
@@ -479,7 +506,7 @@ fn msg_flow_quarantined_step_stops_the_flow() {
 }
 
 #[test]
-fn msg_flow_uses_the_single_other_selected_provider_or_allows_same_provider_explicitly() {
+fn msg_flow_prefers_the_other_selected_provider_for_the_reviewer() {
     let f = fixture();
     let brief = f.target.parent().unwrap().join("brief.md");
     let arguments = [
@@ -497,19 +524,16 @@ fn msg_flow_uses_the_single_other_selected_provider_or_allows_same_provider_expl
     let automatic = f.run(&arguments);
     assert_eq!(automatic["code"], "hive.msg-flow-started", "{automatic}");
     assert_eq!(step(&automatic, 1)["provider"], "claude");
-    std::fs::remove_dir_all(f.target.join(".hive/mediation")).unwrap();
-    let mut allowed = arguments.to_vec();
-    allowed.push("--allow-same-provider");
-    let started = f.run(&allowed);
-    assert_eq!(started["code"], "hive.msg-flow-started", "{started}");
-    assert_eq!(started["data"]["flow"]["allow_same_provider"], true);
-    assert_eq!(step(&started, 1)["provider"], "codex");
+    assert_eq!(
+        automatic["data"]["flow"]["reviewer_independence"],
+        "cross-provider"
+    );
     let escape = f.run(&["flow", "status", "--flow", "../x"]);
     assert_eq!(escape["code"], "hive.msg-path-refused", "{escape}");
 }
 
 #[test]
-fn msg_flow_status_uses_recorded_profiles_and_marks_gemini_unverified() {
+fn msg_flow_status_uses_recorded_profiles_and_refuses_gemini_reviewers() {
     let f = fixture();
     let started = f.start(&[]);
     let flow = flow_id(&started);
@@ -525,34 +549,108 @@ fn msg_flow_status_uses_recorded_profiles_and_marks_gemini_unverified() {
     );
     assert_eq!(step(&status, 1)["roster_changed"], true);
     let g = fixture();
+    let brief = g.target.parent().unwrap().join("brief.md");
+    for provider in ["gemini", "antigravity"] {
+        let refused = g.run(&[
+            "flow",
+            "start",
+            "--builder",
+            "hephaistos",
+            "--reviewer",
+            "artemis",
+            "--reviewer-provider",
+            provider,
+            "--task",
+            "task-9",
+            "--file",
+            brief.to_str().unwrap(),
+            "--now",
+            "1000",
+        ]);
+        assert_ne!(refused["code"], "hive.msg-flow-started", "{refused}");
+        assert!(
+            refused.to_string().contains("Antigravity terms"),
+            "{refused}"
+        );
+    }
+    assert_eq!(g.messages(), 0);
+}
+
+/// OV170-172, design row "`hive msg` 흐름의 다음 단계 대기열": in a Hive project with usage
+/// protection, creating a step is automatic work (kind `lane`). Without a host session, or
+/// with one that has no measurement, nothing is queued; a measured session queues the step and
+/// spends one permit.
+#[test]
+fn msg_flow_steps_pass_the_automatic_usage_check() {
+    let f = fixture();
+    std::fs::create_dir_all(f.target.join(".hive/config")).unwrap();
     std::fs::write(
-        g.home.join(".hive/roster.toml"),
-        "[roles.hive-research-specialist]\nprovider = 'gemini'\nmodel = 'gemini-3-pro-preview'\neffort = 'high'\n",
+        f.target.join(".hive/config/harness.toml"),
+        crate::usage_control::test_installed_config("claude", true, false),
     )
     .unwrap();
-    let brief = g.target.parent().unwrap().join("brief.md");
-    let started = g.run(&[
-        "flow",
-        "start",
-        "--builder",
-        "hephaistos",
-        "--reviewer",
-        "artemis",
-        "--reviewer-provider",
-        "gemini",
-        "--task",
-        "task-9",
-        "--file",
-        brief.to_str().unwrap(),
-        "--now",
-        "1000",
-    ]);
-    assert_eq!(started["code"], "hive.msg-flow-started", "{started}");
-    let gemini = step(&started, 1);
-    assert_eq!(gemini["verified"], false);
-    assert_eq!(gemini["host_mode"], "peer-worker-unverified");
+    let setup = f.home.join(".hive/config/user-setup.yml");
+    let text = std::fs::read_to_string(&setup)
+        .unwrap()
+        .replace("  enabled: false\n", "  enabled: true\n");
+    std::fs::write(&setup, text).unwrap();
+    let session = crate::usage_control::TEST_SESSION;
+    let unbound = f.start(&[]);
     assert_eq!(
-        gemini["display"]["ko"],
-        "Artemis (Gemini gemini-3-pro-preview · high) ▸ 대기 [미검증]"
+        unbound["code"], "hive.msg-flow-usage-session-required",
+        "{unbound}"
     );
+    assert_eq!(f.messages(), 0);
+    let unmeasured = f.start(&["--session-id", session, "--process-id", "1"]);
+    assert_eq!(
+        unmeasured["code"], "hive.usage-relay-required",
+        "{unmeasured}"
+    );
+    assert_eq!(f.messages(), 0);
+    assert!(
+        !f.target.join(".hive/mediation/flows").exists(),
+        "a refused start writes nothing"
+    );
+    crate::usage_control::write_test_capture(
+        &f.target,
+        &[("session", 300, 80.0, 60), ("weekly", 10_080, 80.0, 120)],
+    );
+    let started = f.start(&["--session-id", session, "--process-id", "1"]);
+    assert_eq!(started["code"], "hive.msg-flow-started", "{started}");
+    assert_eq!(f.messages(), 1);
+    let permits = std::fs::read_dir(f.target.join(".hive/runtime/usage-permits"))
+        .unwrap()
+        .map(|entry| {
+            serde_json::from_slice::<Value>(&std::fs::read(entry.unwrap().path()).unwrap()).unwrap()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(permits.len(), 1);
+    assert_eq!(permits[0]["kind"], "lane");
+    assert_eq!(permits[0]["state"], "consumed");
+    // The next step after an acknowledgement without a session stays unqueued, and the flow
+    // records why; `msg flow advance` with the session queues it.
+    let builder = id(&started, 0);
+    f.claim(&builder, "hephaistos", "1010");
+    let acked = f.ack(&builder, "Changed parser.rs; tests pass.", "1020");
+    assert_eq!(acked["code"], "hive.msg-acknowledged", "{acked}");
+    assert_eq!(
+        acked["data"]["flow_error"]["code"],
+        "hive.msg-flow-usage-session-required"
+    );
+    assert_eq!(f.messages(), 1);
+    let flow = flow_id(&started);
+    let advanced = f.run(&[
+        "flow",
+        "advance",
+        "--flow",
+        &flow,
+        "--session-id",
+        session,
+        "--process-id",
+        "1",
+        "--now",
+        "1021",
+    ]);
+    assert_eq!(advanced["code"], "hive.msg-flow-advanced", "{advanced}");
+    assert_eq!(f.messages(), 2);
 }
