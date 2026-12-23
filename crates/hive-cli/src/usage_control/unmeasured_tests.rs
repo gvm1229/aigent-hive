@@ -8,8 +8,8 @@ use std::fs;
 
 const LINE: &str = "이 화면에서는 사용량을 잴 수 없어 자동 작업을 멈추지 않음";
 
-fn korean_fixture(mode: Option<&str>) -> Fixture {
-    let fixture = fixture(mode, None);
+fn korean_fixture() -> Fixture {
+    let fixture = fixture(None);
     let path = fixture.user.path().join(".hive/config/user-setup.yml");
     let text = fs::read_to_string(&path).unwrap();
     let text = text.replace("interface_language: en", "interface_language: ko");
@@ -53,13 +53,13 @@ fn notice(result: &ActionResult) -> Option<&str> {
 
 #[test]
 fn setup_says_it_once_only_where_nothing_can_measure() {
-    let old = korean_fixture(Some("auto"));
+    let old = korean_fixture();
     let line = setup(&old, Some("2.1.286")).expect("an old version cannot measure");
     assert!(line.starts_with(LINE), "{line}");
     assert!(line.contains("claude update"), "{line}");
     assert_eq!(setup(&old, Some("2.1.286")), None, "only once");
 
-    let blocked = korean_fixture(Some("auto"));
+    let blocked = korean_fixture();
     settings(&blocked, r#"{"disableAllHooks": true}"#);
     let line = setup(&blocked, Some("2.1.354")).expect("hooks and status line are blocked");
     assert!(line.starts_with(LINE), "{line}");
@@ -69,7 +69,7 @@ fn setup_says_it_once_only_where_nothing_can_measure() {
 
 #[test]
 fn setup_stays_quiet_where_something_measures_or_nothing_is_known() {
-    let current = korean_fixture(Some("auto"));
+    let current = korean_fixture();
     assert_eq!(setup(&current, Some("2.1.287")), None);
     assert_eq!(
         setup(&current, None),
@@ -86,22 +86,18 @@ fn setup_stays_quiet_where_something_measures_or_nothing_is_known() {
         "the status line measures"
     );
     // Another screen, such as the desktop app, measured lately.
-    let desktop = korean_fixture(Some("auto"));
+    let desktop = korean_fixture();
     stored_reading(&desktop, 3_600);
     assert_eq!(setup(&desktop, Some("2.1.200")), None);
-    // `hard-cap` and a setup still waiting for the mode question say nothing.
-    for mode in [Some("hard-cap"), None] {
-        assert_eq!(setup(&korean_fixture(mode), Some("2.1.200")), None);
-    }
     // None of these spent the one notice.
-    assert!(setup(&korean_fixture(Some("auto")), Some("2.1.200")).is_some());
+    assert!(setup(&korean_fixture(), Some("2.1.200")).is_some());
     fs::remove_file(current.user.path().join(".claude/settings.json")).unwrap();
     assert!(setup(&current, Some("2.1.200")).is_some());
 }
 
 #[test]
 fn first_use_says_it_once_and_work_continues() {
-    let fixture = korean_fixture(Some("auto"));
+    let fixture = korean_fixture();
     let first = enforce_from(&fixture, Some(SESSION));
     assert_eq!(first.exit_code, 0, "{}", first.message);
     let line = notice(&first).expect("shown at first use");
@@ -114,7 +110,7 @@ fn first_use_says_it_once_and_work_continues() {
 
 #[test]
 fn first_use_stays_quiet_without_proof_that_nothing_measures() {
-    let fixture = korean_fixture(Some("auto"));
+    let fixture = korean_fixture();
     // Outside this session's own shell a missing value proves nothing.
     for caller in [None, Some("another-session")] {
         assert!(
@@ -126,17 +122,10 @@ fn first_use_stays_quiet_without_proof_that_nothing_measures() {
     stored_reading(&fixture, 3_600);
     assert!(notice(&enforce_from(&fixture, Some(SESSION))).is_none());
     // The plugin or the status line gave this session a value.
-    let measured = korean_fixture(Some("auto"));
+    let measured = korean_fixture();
     capture(
         measured.project.path(),
         &[("session", 300, 80.0, 60), ("weekly", 10_080, 80.0, 120)],
     );
     assert!(notice(&enforce_from(&measured, Some(SESSION))).is_none());
-    for mode in [Some("hard-cap"), None] {
-        let fixture = korean_fixture(mode);
-        assert!(
-            notice(&enforce_from(&fixture, Some(SESSION))).is_none(),
-            "{mode:?}"
-        );
-    }
 }

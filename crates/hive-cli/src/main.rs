@@ -325,10 +325,6 @@ fn main() -> ExitCode {
     if arguments == ["__usage-observation-supervisor"] {
         return usage_monitor::run_supervisor();
     }
-    #[cfg(debug_assertions)]
-    if arguments.first().map(String::as_str) == Some("__usage-monitor-qualification") {
-        return usage_monitor::run_qualification(&arguments[1..]);
-    }
     // OV170-089 U2: the first command of this Hive finishes an older installation.
     upgrade::first_run::before_command(&arguments);
     // Hades removes what Hive left behind; the command's result names every removed item.

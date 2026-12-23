@@ -2759,7 +2759,7 @@ fn resume_inner(
             };
             let mut history = None;
             let task_id = format!("{}:{role_id}", arguments.run_id);
-            let authorization = crate::usage_control::authorize_automatic_dispatch(
+            let authorization = match crate::usage_control::authorize_automatic_dispatch(
                 &crate::usage_control::AutomaticRequest {
                     target: &arguments.target,
                     host: host_name,
@@ -2778,7 +2778,28 @@ fn resume_inner(
                     }
                     Ok(())
                 },
-            )?;
+            ) {
+                Ok(authorization) => authorization,
+                Err(error) => {
+                    // A usage refusal keeps the recovery view of the run; other errors do not.
+                    let Some((code, reason)) = crate::usage_control::refusal_parts(&error) else {
+                        return Err(error);
+                    };
+                    let outcome = if code.starts_with("hive.usage-auto-") {
+                        "limited"
+                    } else {
+                        "unknown"
+                    };
+                    usage_failure = Some((code, reason));
+                    break 'dispatch (
+                        Vec::new(),
+                        json!({"dispatch_intent":"automatic","enforced":false,"outcome":outcome,
+                        "evidence_digest":null,"window":null,"configured_threshold_percent":configured_threshold,
+                        "history":"not_sampled","authorization_id":null,"role_id":role_id,"host_scope":installed.primary_host,
+                        "session_id_digest":sha256_digest(session_id.as_bytes()),"process_id":process_id}),
+                    );
+                }
+            };
             let preflight = &authorization.preflight;
             runtime_changed_paths.extend(preflight.result.changed_paths.iter().cloned());
             let configured_threshold = preflight
@@ -2808,11 +2829,6 @@ fn resume_inner(
                         runtime_changed_paths.push(portable_relative_path(path));
                     }
                 }
-                let outcome = match preflight.result.code {
-                    "hive.usage-limited" | "hive.usage-quota-exhausted" => "limited",
-                    "hive.usage-reset" => "reset",
-                    _ => "unknown",
-                };
                 let evidence_digest = preflight
                     .result
                     .data
@@ -2831,7 +2847,7 @@ fn resume_inner(
                 usage_failure = Some((preflight.result.code, preflight.result.message.clone()));
                 break 'dispatch (
                     Vec::new(),
-                    json!({"dispatch_intent":"automatic","enforced":false,"outcome":outcome,
+                    json!({"dispatch_intent":"automatic","enforced":false,"outcome":"unknown",
                     "evidence_digest":evidence_digest,"window":window,"configured_threshold_percent":configured_threshold,
                     "history":history_state,"authorization_id":null,"role_id":role_id,"host_scope":installed.primary_host,
                     "session_id_digest":sha256_digest(session_id.as_bytes()),"process_id":process_id,
@@ -2912,6 +2928,17 @@ fn resume_inner(
                         "usage history was not validated before dispatch".to_owned(),
                     )
                 })?;
+            // A refilled limit starts a new history; it never holds the run back.
+            let previous_snapshots = if hive_core::usage_guard::detect_usage_reset(
+                &snapshot.core_snapshots(),
+                &previous_snapshots,
+            )
+            .is_some()
+            {
+                Vec::new()
+            } else {
+                previous_snapshots
+            };
             let dispatch_result = qualify_and_dispatch_snapshot(
                 snapshot,
                 usage_scope_digest,
@@ -3898,10 +3925,9 @@ mod tests {
     }
 
     #[test]
-    fn both_explicit_guard_opt_outs_preserve_one_shot_authorization_without_sensors() {
+    fn a_switched_off_session_preserves_one_shot_authorization_without_sensors() {
         let (_temp, target, capability) = setup_run();
         write_usage_config(&target, false, false);
-        // Ordinary disable alone no longer bypasses the independent exhaustion safeguard.
         let session_digest = sha256_digest(b"codex\0fixture-session");
         let control_path = target
             .join(".hive/runtime/usage-guard/sessions")

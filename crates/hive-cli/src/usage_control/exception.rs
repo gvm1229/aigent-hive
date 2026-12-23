@@ -217,7 +217,6 @@ impl Caller<'_> {
             self.process_id,
             Some(&self.user_root),
             None,
-            None,
             |_| Ok(()),
         )
     }
@@ -231,7 +230,7 @@ fn hours(user_root: &Path) -> u8 {
 }
 
 fn max_slots(config: &InstalledUsageConfig) -> u8 {
-    config.mode_view.settings.unknown_pace_slots.min(MAX_SLOTS)
+    config.auto_view.settings.unknown_pace_slots.min(MAX_SLOTS)
 }
 
 pub(crate) fn report_label(interface_language: &str) -> &'static str {
@@ -333,8 +332,7 @@ pub(super) enum Gate {
     Pass { max_slots: u8, label: &'static str },
 }
 
-/// The exception step of the automatic check (design order: after the mode rules). Called
-/// only once a mode was chosen or for a path that is new in 0.17.0.
+/// The exception step of the automatic check.
 pub(super) fn gate(
     request: &AutomaticRequest<'_>,
     preflight: &DispatchPreflight,

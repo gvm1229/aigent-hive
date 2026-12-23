@@ -2112,31 +2112,16 @@ pub(super) fn session_line(target: &Path, result: &ProjectResult) -> Option<Stri
     }
 }
 
-/// A usage-guard notice Discord did not receive, named once per project (OV170-053).
-///
-/// Hive no longer opens a window for the usage guard; without Discord the notice waits in the
-/// user's monitor state and this hook line tells the session about it.
-fn usage_guard_line(target: &Path) -> Option<String> {
+/// A usage monitor that is not running or cannot measure, named at every session start until it
+/// works again (#484, OV170-230).
+fn usage_monitor_line() -> Option<String> {
     let user_root = crate::user_install::resolve_user_root_path().ok()?;
     let ko = crate::human_output::language() == crate::user_setup::InterfaceLanguage::Ko;
-    // A stopped monitor is named at every session start until it runs again (#484, OV170-230).
-    let stopped = crate::usage_monitor::stopped_monitor_line(&user_root, ko);
-    let undelivered =
-        crate::usage_monitor::undelivered_notice_line(&user_root, ko).and_then(|(key, line)| {
-            if shown_notices(target).contains(&key) {
-                return None;
-            }
-            remember_notice(target, &key);
-            Some(line)
-        });
-    match (stopped, undelivered) {
-        (Some(stopped), Some(undelivered)) => Some(format!("{stopped}\n{undelivered}")),
-        (stopped, undelivered) => stopped.or(undelivered),
-    }
+    crate::usage_monitor::stopped_monitor_line(&user_root, ko)
 }
 
 fn hook_line(target: &Path, result: &ProjectResult) -> Option<String> {
-    match (session_line(target, result), usage_guard_line(target)) {
+    match (session_line(target, result), usage_monitor_line()) {
         (Some(project), Some(usage)) => Some(format!("{project}\n{usage}")),
         (project, usage) => project.or(usage),
     }

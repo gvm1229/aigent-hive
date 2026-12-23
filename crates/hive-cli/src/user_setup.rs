@@ -33,7 +33,7 @@ mod progress_store;
 mod projection_journal;
 mod setup_engine;
 mod usage_preferences;
-pub(crate) use usage_preferences::{ModeSource, UsageGuardPreferences};
+pub(crate) use usage_preferences::UsageGuardPreferences;
 
 pub(crate) fn run_apply_worker() -> ExitCode {
     setup_engine::run_apply_worker()
@@ -408,7 +408,7 @@ pub(crate) enum DiscordLayout {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum DiscordCategory {
-    /// Usage-guard halt notices, missing-measurement warnings and usage-monitor alerts.
+    /// Reached thresholds, usage resets and runs held back at a threshold.
     UsageGuard,
     /// Autonomous-loop status notifications.
     Loop,
@@ -3278,8 +3278,8 @@ fn validate_config_semantics(config: &UserSetupConfig) -> Result<(), SetupError>
             ));
         }
     }
-    for (tool, limits) in &config.usage_guard.tools {
-        limits.validate(tool.as_str()).map_err(SetupError::Input)?;
+    for limits in config.usage_guard.tools.values() {
+        limits.validate().map_err(SetupError::Input)?;
     }
     for windows in config.usage_guard.host_windows.values() {
         windows.validate().map_err(SetupError::Input)?;
@@ -4940,7 +4940,7 @@ pub(crate) fn set_backup_dir(user_root: &Path, text: &str) -> Result<BackupDirUp
 /// Result of one `hive usage-guard set` change (OV170-053 fix 3).
 #[derive(Debug)]
 pub(crate) struct ToolGuardUpdate {
-    /// The tool's floors and desktop-stop choice before the change, as the guard read them.
+    /// The tool's floors before the change, as the guard read them.
     pub(crate) previous: hive_core::preferences::ToolUsageLimits,
     /// The stored values after the change.
     pub(crate) current: hive_core::preferences::ToolUsageLimits,
@@ -4948,31 +4948,18 @@ pub(crate) struct ToolGuardUpdate {
     pub(crate) changed_paths: Vec<String>,
 }
 
-/// One change for `hive usage-guard set`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ToolGuardChange {
-    /// Set one limit's floor; `true` is the 5-hour limit, `false` the weekly limit.
-    Threshold { five_hour: bool, percent: u8 },
-    /// Turn the Codex Desktop stop over `codex-ipc` on or off.
-    DesktopStop(bool),
-}
-
-/// Store one tool's floor or the Codex desktop-stop choice under `usage_guard.tools`. Only the
+/// Store one tool's floor under `usage_guard.tools`; `five_hour` selects the limit. Only the
 /// changed tool gets an entry; its other limit keeps the value the guard read before (from
 /// `host_windows` or the single legacy threshold), so nothing is lost. Same publish, reload and
 /// rollback path as the global threshold.
 pub(crate) fn set_tool_guard(
     user_root: &Path,
     tool: SelectedHost,
-    change: ToolGuardChange,
+    five_hour: bool,
+    percent: u8,
 ) -> Result<ToolGuardUpdate, String> {
-    if let ToolGuardChange::Threshold { percent, .. } = change {
-        if percent > 99 {
-            return Err("usage floor must be between 0 and 99".to_owned());
-        }
-    }
-    if matches!(change, ToolGuardChange::DesktopStop(_)) && tool != SelectedHost::Codex {
-        return Err("--desktop-stop is available only for --tool codex".to_owned());
+    if percent > 99 {
+        return Err("usage floor must be between 0 and 99".to_owned());
     }
     let (_canonical_root, root) =
         super::user_install::open_canonical_user_root_for_setup(user_root)?;
@@ -4994,16 +4981,10 @@ pub(crate) fn set_tool_guard(
     }
     let previous = crate::usage_guard_tools::stored_or_migrated(&config.usage_guard, tool);
     let mut current = previous;
-    match change {
-        ToolGuardChange::Threshold {
-            five_hour: true,
-            percent,
-        } => current.five_hour_remaining_percent = percent,
-        ToolGuardChange::Threshold {
-            five_hour: false,
-            percent,
-        } => current.weekly_remaining_percent = percent,
-        ToolGuardChange::DesktopStop(on) => current.desktop_stop = on,
+    if five_hour {
+        current.five_hour_remaining_percent = percent;
+    } else {
+        current.weekly_remaining_percent = percent;
     }
     if config.usage_guard.tools.get(&tool) == Some(&current) {
         return Ok(ToolGuardUpdate {
@@ -5022,64 +5003,26 @@ pub(crate) fn set_tool_guard(
     })
 }
 
-/// One change for `hive usage-guard set --mode` or `--auto` (OV170-165).
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum UsageModeChange {
-    /// Choose the protection mode, for every tool or for one.
-    Mode(hive_core::usage_guard::auto::GuardMode),
-    /// Store one `auto` setting (`key`, JSON value), for every tool or for one.
-    Auto {
-        key: String,
-        value: serde_json::Value,
-    },
-}
-
-/// Result of one usage mode change.
+/// Result of one `hive usage-guard set --auto` change.
 #[derive(Debug)]
-pub(crate) struct UsageModeUpdate {
-    /// The mode and its origin for the tool (or `claude` as the global view) before.
-    pub(crate) previous: serde_json::Value,
+pub(crate) struct UsageAutoUpdate {
+    /// The stored `auto` layer before the change.
+    pub(crate) previous: hive_core::usage_guard::auto::AutoOverrides,
     /// The same after the change.
-    pub(crate) current: serde_json::Value,
+    pub(crate) current: hive_core::usage_guard::auto::AutoOverrides,
     /// Empty when the same value was already stored.
     pub(crate) changed_paths: Vec<String>,
 }
 
-fn mode_summary(guard: &UsageGuardPreferences, tool: Option<SelectedHost>) -> serde_json::Value {
-    let (mode, source) = match tool {
-        Some(tool) => guard.effective_mode(tool.as_str()),
-        None => guard.mode.map_or(
-            (
-                hive_core::usage_guard::auto::GuardMode::HardCap,
-                ModeSource::PendingQuestion,
-            ),
-            |mode| (mode, ModeSource::User),
-        ),
-    };
-    let auto = match tool {
-        Some(tool) => guard
-            .tools
-            .get(&tool)
-            .and_then(|limits| limits.auto)
-            .unwrap_or_default(),
-        None => guard.auto.unwrap_or_default(),
-    };
-    serde_json::json!({
-        "mode": mode.as_str(),
-        "mode_source": source.as_str(),
-        "auto": auto,
-        "mode_question_pending": guard.mode_question_pending,
-    })
-}
-
-/// Store a usage protection mode or one `auto` setting. Saving the global mode answers the
-/// pending mode question. The file is replaced atomically with its projection; on any failure
-/// the original bytes stay (plan test 60). Values are validated before anything is written.
-pub(crate) fn set_usage_mode(
+/// Store one `auto` setting (`key`, JSON value), for every tool or for one. The file is replaced
+/// atomically with its projection; on any failure the original bytes stay (plan test 60).
+/// Values are validated before anything is written.
+pub(crate) fn set_usage_auto(
     user_root: &Path,
     tool: Option<SelectedHost>,
-    change: &UsageModeChange,
-) -> Result<UsageModeUpdate, String> {
+    key: &str,
+    value: &serde_json::Value,
+) -> Result<UsageAutoUpdate, String> {
     let (_canonical_root, root) =
         super::user_install::open_canonical_user_root_for_setup(user_root)?;
     let prior_bytes = super::user_install::read_user_setup_file(
@@ -5100,54 +5043,36 @@ pub(crate) fn set_usage_mode(
             ));
         }
     }
-    let previous = mode_summary(&config.usage_guard, tool);
     let guard = &mut config.usage_guard;
-    match (change, tool) {
-        (UsageModeChange::Mode(mode), None) => {
-            guard.mode = Some(*mode);
-            guard.mode_question_pending = false;
-        }
-        (UsageModeChange::Mode(mode), Some(tool)) => {
+    let previous = match tool {
+        Some(tool) => guard.tools.get(&tool).and_then(|limits| limits.auto),
+        None => guard.auto,
+    }
+    .unwrap_or_default();
+    let mut encoded = serde_json::to_value(previous)
+        .map_err(|error| format!("cannot encode auto settings: {error}"))?;
+    encoded[key] = value.clone();
+    let current: hive_core::usage_guard::auto::AutoOverrides = serde_json::from_value(encoded)
+        .map_err(|_| format!("unknown auto setting or wrong value type: {key}"))?;
+    current.validate()?;
+    match tool {
+        Some(tool) => {
             let mut limits = crate::usage_guard_tools::stored_or_migrated(guard, tool);
-            limits.mode = Some(*mode);
+            limits.auto = Some(current);
             guard.tools.insert(tool, limits);
         }
-        (UsageModeChange::Auto { key, value }, tool) => {
-            let mut layer = match tool {
-                Some(tool) => guard
-                    .tools
-                    .get(&tool)
-                    .and_then(|limits| limits.auto)
-                    .unwrap_or_default(),
-                None => guard.auto.unwrap_or_default(),
-            };
-            let mut encoded = serde_json::to_value(layer)
-                .map_err(|error| format!("cannot encode auto settings: {error}"))?;
-            encoded[key.as_str()] = value.clone();
-            layer = serde_json::from_value(encoded)
-                .map_err(|_| format!("unknown auto setting or wrong value type: {key}"))?;
-            layer.validate()?;
-            match tool {
-                Some(tool) => {
-                    let mut limits = crate::usage_guard_tools::stored_or_migrated(guard, tool);
-                    limits.auto = Some(layer);
-                    guard.tools.insert(tool, limits);
-                }
-                None => guard.auto = Some(layer),
-            }
-        }
+        None => guard.auto = Some(current),
     }
-    let current = mode_summary(&config.usage_guard, tool);
     if canonical_config(&config).map_err(|error| error.message().to_owned())? == prior_bytes {
-        return Ok(UsageModeUpdate {
+        return Ok(UsageAutoUpdate {
             previous,
             current,
             changed_paths: Vec::new(),
         });
     }
     let changed_paths =
-        publish_changed_user_config(user_root, &root, &prior_bytes, config, "usage mode")?;
-    Ok(UsageModeUpdate {
+        publish_changed_user_config(user_root, &root, &prior_bytes, config, "auto setting")?;
+    Ok(UsageAutoUpdate {
         previous,
         current,
         changed_paths,
@@ -5912,7 +5837,6 @@ usage_guard:
         value["preference_decisions"] = json!({"/wiki/enabled": decision});
         let config = parse_and_validate_config(&serde_json::to_vec(&value).unwrap()).unwrap();
         assert!(!config.usage_guard.threshold_enabled());
-        assert!(!config.usage_guard.reset_enabled());
         let stored = canonical_config(&config).unwrap();
         let restored = parse_and_validate_installed_config(&stored).unwrap();
         assert_eq!(restored, config);

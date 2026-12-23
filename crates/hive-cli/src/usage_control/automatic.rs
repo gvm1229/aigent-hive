@@ -7,12 +7,12 @@
 //! once; a changed policy, a passed minute, another session or a second use is refused.
 //!
 //! Rules on top of `hive usage enforce` (decision 32, design 7th round):
-//! - `hive.usage-observation-warning` is never an automatic pass once a mode is chosen. Before
-//!   the mode question is answered, only the paths that existed before 0.17.0 (`run-resume`,
-//!   `loop-iteration`, `lane`) keep warn-and-continue; every new path is refused.
+//! - Without a measurement (`hive.usage-observation-warning`) a run resume, a loop and a lane
+//!   warn and go on, as in every stable release; every other kind is refused, and so is every
+//!   kind when the measurement is damaged.
 //! - A Claude session whose only measurement is a relay needs one from the last 120 seconds
 //!   (`hive.usage-relay-required`); another session's relay is refused.
-//! - `auto` with zero allowed slots starts nothing.
+//! - `auto` with zero allowed slots, or a limit at or below the user's threshold, starts nothing.
 //! - `hive.usage-session-bypassed` and `hive.usage-disabled` stay passes because the user chose
 //!   them; the permit records the code so reports can show it.
 //! - An account with nothing to measure is refused (`hive.usage-structurally-unavailable`)
@@ -29,7 +29,6 @@ use super::{
 };
 use crate::run::{FileSnapshot, PinnedTarget};
 use crate::usage;
-use crate::user_setup::ModeSource;
 use hive_core::sha256_digest;
 use hive_core::usage_guard::relay::MeasurementTrust;
 use serde::{Deserialize, Serialize};
@@ -44,7 +43,7 @@ const PERMITS: &str = ".hive/runtime/usage-permits";
 const MAX_PERMIT_BYTES: usize = 8 * 1024;
 const MAX_TASK_ID_BYTES: usize = 256;
 /// Permits this long past expiry are removed when a new one is issued; they can never be
-/// spent. They mark a session as automatic for the live monitor until then.
+/// spent.
 const PRUNE_AFTER_SECONDS: u64 = 12 * 3_600;
 
 pub(crate) const AUTHORIZED: &str = "hive.usage-automatic-authorized";
@@ -110,9 +109,8 @@ impl AutomaticKind {
         Self::ALL.into_iter().find(|kind| kind.as_str() == value)
     }
 
-    /// Paths that existed before 0.17.0. While the mode question waits they keep the old
-    /// warn-and-continue for a missing measurement (design "이전 대기 중 유지되는 동작").
-    const fn existed_before_modes(self) -> bool {
+    /// Whether an absent or old measurement only warns for this kind (OV160-013 U1).
+    const fn goes_on_unmeasured(self) -> bool {
         matches!(self, Self::RunResume | Self::LoopIteration | Self::Lane)
     }
 }
@@ -127,7 +125,7 @@ pub(crate) struct AutomaticRequest<'a> {
     pub(crate) user_root: Option<&'a Path>,
     pub(crate) kind: AutomaticKind,
     pub(crate) task_id: &'a str,
-    /// The run whose `PLAN.md` names a halt notice; only `hive run resume` has one.
+    /// The run whose `PLAN.md` describes it in a held-back notice; only `hive run resume` has one.
     pub(crate) run_id: Option<&'a str>,
     pub(crate) account: Option<&'a str>,
 }
@@ -145,10 +143,10 @@ pub(crate) struct PermitRecord {
     pub(crate) process_id: u32,
     pub(crate) policy_digest: String,
     pub(crate) measurement_digest: String,
-    /// The session-guard digest of the same check (policy, control and halt records).
+    /// The session-guard digest of the same check (policy and control records).
     pub(crate) session_guard_digest: String,
     pub(crate) usage_code: String,
-    /// What `auto` allows; `None` in `hard-cap` and when the user switched protection off.
+    /// What `auto` allows; `None` when the user switched protection off.
     pub(crate) allowed_slots: Option<u8>,
     pub(crate) measurement_trust: Option<String>,
     pub(crate) issued_at_unix_millis: u64,
@@ -163,7 +161,7 @@ pub(crate) struct PermitRecord {
 }
 
 /// The answer of [`authorize_automatic_dispatch`]: the usage check and, when it passed, the
-/// permit. A blocked check (limit reached, halted) has no permit and is reported as before.
+/// permit. A blocked check (the policy changed meanwhile) has no permit.
 pub(crate) struct AutomaticAuthorization {
     pub(crate) preflight: DispatchPreflight,
     pub(crate) permit: Option<PermitRecord>,
@@ -247,14 +245,6 @@ fn session_digest(host: &str, session_id: &str, process_id: u32) -> String {
         host,
     )
     .session_digest
-}
-
-fn mode_chosen(result: &ActionResult) -> bool {
-    result
-        .data
-        .as_ref()
-        .and_then(|data| data["mode_source"].as_str())
-        .is_some_and(|source| source != ModeSource::PendingQuestion.as_str())
 }
 
 fn refusal(code: &str, reason: impl std::fmt::Display) -> AdapterError {
@@ -376,7 +366,6 @@ fn judge(
         request.session_id,
         request.process_id,
         request.user_root,
-        request.run_id,
         request.account,
         validate_observation,
     )?;
@@ -390,14 +379,8 @@ fn judge(
         task_id: request.task_id.to_owned(),
     };
     let result = &preflight.result;
-    let strict = mode_chosen(result) || !request.kind.existed_before_modes();
     // OV170-173: nothing to measure needs the user's exception; a measurement ends it.
-    let structural = if strict {
-        exception::gate(request, &preflight)?
-    } else {
-        exception::Gate::Usual
-    };
-    if let exception::Gate::Pass { max_slots, label } = structural {
+    if let exception::Gate::Pass { max_slots, label } = exception::gate(request, &preflight)? {
         return Ok(Judged {
             preflight,
             owner,
@@ -406,13 +389,14 @@ fn judge(
             },
         });
     }
-    // A missing, old or foreign relay may also have halted the session; name the relay rule.
-    if strict
-        && matches!(
-            result.code,
-            "hive.usage-allowed" | "hive.usage-observation-warning" | "hive.usage-unknown"
-        )
-    {
+    // Behind a missing measurement may be a missing, old or foreign relay; name that rule.
+    let unmeasured = result.code == "hive.usage-observation-warning";
+    let goes_on = result.data.as_ref().is_some_and(|data| {
+        // A damaged or foreign measurement is not a missing one.
+        data["guard_enabled"] == false
+            || (request.kind.goes_on_unmeasured() && data["missing_measurement"] == true)
+    });
+    if result.code == "hive.usage-allowed" || (unmeasured && !goes_on) {
         relay_refusal(request, preflight.observed())?;
     }
     if result.exit_code != 0 {
@@ -434,10 +418,19 @@ fn judge(
             "automatic dispatch requires configured current usage protection".to_owned(),
         ));
     }
-    if result.code == "hive.usage-observation-warning" && strict {
+    if unmeasured && !goes_on {
         return Err(unknown_refusal(result));
     }
-    if let Some(reason) = auto_mode::automatic_refusal(result) {
+    if let Some(reason) = auto_mode::automatic_refusal(result).filter(|_| !unmeasured) {
+        if let Some(run_id) = request.run_id {
+            super::notify_held_run(
+                request.target,
+                request.user_root,
+                request.host,
+                run_id,
+                &preflight,
+            )?;
+        }
         return Err(AdapterError::Safety(reason));
     }
     Ok(Judged {
@@ -454,7 +447,7 @@ pub(crate) struct UsageView {
     /// `Some((code, reason))` when new automatic work must not start: the disk floor (its own
     /// codes) or any usage refusal.
     pub(crate) stop: Option<(String, String)>,
-    /// The `auto` state, such as `normal` or `small-only`; `None` outside `auto`.
+    /// The `auto` state, such as `normal` or `small-only`; `None` without one.
     pub(crate) state: Option<String>,
     /// The slots usage protection allows without overclock.
     pub(crate) slots: Option<u8>,
@@ -785,33 +778,6 @@ pub(super) fn consume_at(
     }
 }
 
-/// Whether this session was given an automatic permit in the last 12 hours, so the live
-/// monitor may interrupt it in `auto` (design: "실행 중 감시의 중단 요청").
-pub(crate) fn session_ran_automatic(target: &PinnedTarget, session_digest: &str, now: u64) -> bool {
-    let Ok(entries) = target.requested_path().join(PERMITS).read_dir() else {
-        return false;
-    };
-    entries.flatten().take(256).any(|entry| {
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else {
-            return false;
-        };
-        target
-            .read_optional(&Path::new(PERMITS).join(name), MAX_PERMIT_BYTES)
-            .ok()
-            .flatten()
-            .and_then(|bytes| serde_json::from_slice::<PermitRecord>(&bytes).ok())
-            .is_some_and(|record| {
-                record.session_id_digest == session_digest
-                    && record.kind != AutomaticKind::Subagent.as_str()
-                    && record
-                        .expires_at_unix_seconds
-                        .saturating_add(PRUNE_AFTER_SECONDS)
-                        >= now
-            })
-    })
-}
-
 /// The hook's way to honor a permit (OV170-172): a Claude `PreToolUse` hook knows the host
 /// session and its folder, not the process. It spends one current `subagent` permit of this
 /// session under the current policy, issued for the project that holds `cwd`. Any failure
@@ -974,6 +940,7 @@ fn known_code(code: &str) -> Option<&'static str> {
         relay::SESSION_MISMATCH,
         "hive.usage-auto-wait-reset",
         "hive.usage-auto-weekly-floor",
+        "hive.usage-auto-threshold",
         "hive.usage-auto-exhausted",
         PERMIT_UNKNOWN,
         PERMIT_USED,

@@ -334,10 +334,10 @@ fn slots_total_three_across_worktrees() {
 }
 
 /// Rewrite the fixture's user setup with another usage mode and an optional worker limit.
-pub(in crate::session) fn user_setup(repo: &Repo, mode: &str, worker_limit: &str) {
+pub(in crate::session) fn user_setup(repo: &Repo, worker_limit: &str) {
     fs::write(
         repo.home.join(".hive/config/user-setup.yml"),
-        format!("schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\nprofile:\n  id: web-developer\npersona:\n  id: balanced\nselected_hosts:\n  - claude\nskills:\n  mode: individual\n  selected:\n    - user-setup\n{worker_limit}usage_guard:\n  enabled: true\n  mode: {mode}\n  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n"),
+        format!("schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\nprofile:\n  id: web-developer\npersona:\n  id: balanced\nselected_hosts:\n  - claude\nskills:\n  mode: individual\n  selected:\n    - user-setup\n{worker_limit}usage_guard:\n  enabled: true\n  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n"),
     )
     .unwrap();
 }
@@ -359,7 +359,7 @@ fn claim_until_refused(repo: &Repo, most: usize) -> Vec<String> {
 #[test]
 fn the_worker_limit_setting_bounds_the_claims() {
     let repo = repo();
-    user_setup(&repo, "auto", "worker_limit:\n  mode: custom\n  count: 2\n");
+    user_setup(&repo, "worker_limit:\n  mode: custom\n  count: 2\n");
     repo.takeover(TEST_SESSION, 0, false);
     let codes = claim_until_refused(&repo, 5);
     assert_eq!(
@@ -385,51 +385,12 @@ fn usage_protection_allowed_slots_cap_a_larger_setting() {
         "worker_limit:\n  mode: unlimited\n",
     ] {
         let repo = repo();
-        user_setup(&repo, "auto", setting);
+        user_setup(&repo, setting);
         repo.takeover(TEST_SESSION, 0, false);
         let codes = claim_until_refused(&repo, 6);
         assert_eq!(codes.len(), 4, "{setting}: {codes:?}");
         assert_eq!(codes[3], "hive.slot-usage-limit", "{setting}: {codes:?}");
     }
-}
-
-/// OV170-187: `hard-cap` gives no `auto` number and keeps its fixed 3 (design test 18): a
-/// larger setting or "no limit" stops there, a smaller setting stops earlier.
-#[test]
-fn hard_cap_keeps_its_fixed_three_under_any_setting() {
-    for (setting, codes) in [
-        (
-            "worker_limit:\n  mode: custom\n  count: 4\n",
-            &["hive.slot-claimed"; 3][..],
-        ),
-        (
-            "worker_limit:\n  mode: unlimited\n",
-            &["hive.slot-claimed"; 3][..],
-        ),
-        (
-            "worker_limit:\n  mode: custom\n  count: 2\n",
-            &["hive.slot-claimed"; 2][..],
-        ),
-    ] {
-        let repo = repo();
-        user_setup(&repo, "hard-cap", setting);
-        repo.takeover(TEST_SESSION, 0, false);
-        let got = claim_until_refused(&repo, 6);
-        assert_eq!(&got[..got.len() - 1], codes, "{setting}: {got:?}");
-        let last = got.last().unwrap();
-        let expected = if codes.len() == 2 {
-            "hive.slot-full"
-        } else {
-            "hive.slot-usage-limit"
-        };
-        assert_eq!(last, expected, "{setting}: {got:?}");
-    }
-    let repo = repo();
-    user_setup(&repo, "hard-cap", "worker_limit:\n  mode: unlimited\n");
-    let home = repo.home.to_str().unwrap();
-    let status = run_at("status", &repo.main, &["--user-root", home], *START);
-    assert_eq!(status["data"]["worker_limit"]["setting"], "unlimited");
-    assert_eq!(status["data"]["capacity"], u8::MAX);
 }
 
 /// OV170-187: a setup without the answer keeps 3; a project can lower the user's limit but
@@ -443,7 +404,7 @@ fn an_older_setup_keeps_three_and_a_project_only_lowers_it() {
     assert_eq!(codes[3], "hive.slot-full");
 
     let repo = self::repo();
-    user_setup(&repo, "auto", "worker_limit:\n  mode: custom\n  count: 3\n");
+    user_setup(&repo, "worker_limit:\n  mode: custom\n  count: 3\n");
     let answers = repo.main.join(".hive/setup-answers.yml");
     fs::write(&answers, "worker_limit:\n  mode: unlimited\n").unwrap();
     repo.takeover(TEST_SESSION, 0, false);
@@ -1169,10 +1130,10 @@ fn context_readings_never_create_a_hive_project() {
 /// The short limit is low and resets in two hours at a matching pace: `small-only`, 2 slots.
 const SMALL_ONLY_TWO: &[(&str, u32, f64, u64)] =
     &[("session", 300, 35.0, 120), ("weekly", 10_080, 80.0, 120)];
-/// The short limit runs out before its reset: `small-only`, 1 slot. 20% left is also the
-/// `hard-cap` stop point, which `auto` never applies.
+/// The short limit runs out before its reset: `small-only`, 1 slot. 25% left is still
+/// above the saved 20% threshold.
 const SMALL_ONLY_ONE: &[(&str, u32, f64, u64)] =
-    &[("session", 300, 20.0, 200), ("weekly", 10_080, 80.0, 120)];
+    &[("session", 300, 25.0, 200), ("weekly", 10_080, 80.0, 120)];
 
 fn small(repo: &Repo, task: &str, more: &[&str]) -> Value {
     let mut extra = vec!["--size", "small"];
@@ -1238,7 +1199,7 @@ fn thirteen_a_third_claim_is_refused_when_two_slots_are_allowed() {
 fn fourteen_running_workers_keep_their_slots_when_the_allowed_number_drops() {
     let repo = repo();
     // A worker limit above 3, so only usage protection holds the claims back.
-    user_setup(&repo, "auto", "worker_limit:\n  mode: custom\n  count: 5\n");
+    user_setup(&repo, "worker_limit:\n  mode: custom\n  count: 5\n");
     repo.takeover(TEST_SESSION, 0, false);
     let mut tickets = Vec::new();
     for task in ["r-1", "r-2", "r-3"] {
@@ -1353,36 +1314,6 @@ fn sixteen_tier_bias_lowers_easy_tasks_and_defers_hard_ones() {
     );
 }
 
-/// Test 18: `hard-cap` gives no `auto` bundle, so size, tier and per-model limits are not
-/// applied and the fixed 3 holds (the slot count itself is in
-/// `hard_cap_keeps_its_fixed_three_under_any_setting`).
-#[test]
-fn eighteen_hard_cap_applies_no_auto_size_tier_or_model_limit() {
-    let repo = repo();
-    user_setup(&repo, "hard-cap", "");
-    write_test_capture(&repo.main, SMALL_ONLY_TWO);
-    repo.takeover(TEST_SESSION, 0, false);
-    for task in ["h-1", "h-2", "h-3"] {
-        let claimed = repo.claim_from(
-            &repo.main,
-            1,
-            task,
-            &[
-                "--hard",
-                "--difficulty",
-                "standard",
-                "--model",
-                "claude-model-a",
-            ],
-        );
-        assert_eq!(code(&claimed), "hive.slot-claimed", "{claimed}");
-        assert_eq!(claimed["data"]["difficulty"], "standard");
-        assert_eq!(claimed["data"]["report"], Value::Null);
-    }
-    let fourth = repo.claim(1, "h-4");
-    assert_eq!(code(&fourth), "hive.slot-full", "{fourth}");
-}
-
 /// Tests 24 and 65: in the terminal (status line only) no Claude model's own limit can be read,
 /// so a model family holds at most 2 of the 3 slots, whatever alias names it; the third goes to
 /// another tier's model.
@@ -1460,7 +1391,7 @@ fn twenty_five_a_tight_model_limit_defers_that_model_only() {
 #[test]
 fn seventy_a_relayed_session_claims_three_slots_like_a_local_one() {
     let repo = repo();
-    user_setup(&repo, "auto", "worker_limit:\n  mode: custom\n  count: 5\n");
+    user_setup(&repo, "worker_limit:\n  mode: custom\n  count: 5\n");
     repo.takeover(TEST_SESSION, 0, false);
     forget_local_measurement(&repo);
     let relayed = crate::usage_control::relay_answer_for_test(
@@ -1483,7 +1414,7 @@ fn seventy_a_relayed_session_claims_three_slots_like_a_local_one() {
         ]
     );
     let repo = self::repo();
-    user_setup(&repo, "auto", "worker_limit:\n  mode: custom\n  count: 5\n");
+    user_setup(&repo, "worker_limit:\n  mode: custom\n  count: 5\n");
     repo.takeover(TEST_SESSION, 0, false);
     // Ninety percent left on both limits, as the relay said, measured by the status line.
     write_test_capture(

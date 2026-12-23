@@ -11,7 +11,6 @@ pub(super) fn trace(config: &InstalledUsageConfig) -> Result<EnforcementTrace, A
         normalized: None,
         policy_digest: effective_policy_digest(config)?,
         control_digest: "not-required".to_owned(),
-        halt_digest: "not-required".to_owned(),
         auto: None,
         observed: None,
     })
@@ -51,8 +50,7 @@ pub(super) fn result(
         next_action: None,
         data: Some(
             json!({"policy_schema_version":2,"policy_evaluated":true,"enforcement_enabled":!config.enforcement_disabled(),"enforced":false,
-            "observation_required":false,"guard_enabled":false,"zero_quota_guard_enabled":false,
-            "quota_reset_guard_enabled":false,
+            "observation_required":false,"guard_enabled":false,
             "host_scope":binding.host_scope,"session_id_digest":binding.session_digest,"process_id":binding.process_id,
             "threshold_remaining_percent":config.threshold,"global_threshold_remaining_percent":config.global_threshold,
             "project_threshold_remaining_percent":config.project_threshold,"scope":"automatic-dispatch-preflight",
