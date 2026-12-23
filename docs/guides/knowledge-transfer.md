@@ -37,7 +37,7 @@ hive knowledge transfer import --apply --bundle ./knowledge.hivekb --expected-sh
 
 1. 파일 무결성·모음·충돌 경로 검토
 2. `conflict_paths`가 있으면 현재 자료 유지와 충돌 항목 제외, 또는 취소 선택
-   - 폐기·재확인 표시만 다른 지식은 충돌이 아닌 수명 갱신(`lifetime_updated_paths`)으로 반영. 이 컴퓨터에서 폐기한 지식은 되살리지 않음
+   - 폐기·재확인 표시만 다른 지식은 충돌이 아닌 수명 갱신(`lifetime_updated_paths`)으로 반영. 이 컴퓨터의 폐기 표시는 그대로 유지
 3. 제외 선택에만 적용 명령에 `--exclude-conflicts` 추가
 4. 파일·대상 원문이 바뀌면 적용 거부, 새 미리보기 검토
 5. `transfer.complete=true` 확인과 대표 지식의 FTS 조회
