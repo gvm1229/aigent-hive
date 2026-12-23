@@ -115,6 +115,16 @@ class SyncUpstreamContract(unittest.TestCase):
         lock = json.loads((self.root / "harness/upstream/UPSTREAM.lock").read_text(encoding="utf-8"))
         self.assertEqual(lock["sources"][0]["commit"], second)
 
+    def test_a_projected_rulebook_change_is_flagged_for_review(self) -> None:
+        """OV170-270: a Markdown file the lock ships inside a Hive Skill counts as an instruction."""
+        self.publish("acme/rules", {"LICENSE": b"MIT License\n", "skills/demo/references/rules.md": b"v1\n",
+                                    "skills/demo/references/notes.md": b"notes\n"})
+        source = self.source("rules", "acme/rules")
+        source["projection"] = {"design-curate": ["LICENSE", "references/rules.md"]}
+        self.write_lock(source)
+        entry = sync_upstream.sync(self.root, check=True)["sources"][0]
+        self.assertEqual(entry["instruction_changes"], ["references/rules.md"])
+
     def test_only_allowlisted_files_are_vendored_and_instruction_changes_stand_out(self) -> None:
         """OV170-044: no unlimited import; instruction and script changes are named first."""
         self.publish("acme/demo", {"LICENSE": b"MIT License\n", "skills/demo/SKILL.md": b"# Demo\n",
@@ -166,7 +176,7 @@ class SyncUpstreamContract(unittest.TestCase):
         self.assertEqual(sync_upstream.verify(ROOT), [])
         lock = sync_upstream.load_lock(ROOT)
         names = {source["name"] for source in lock["sources"]}
-        self.assertEqual(names, {"omc-ai-slop-cleaner", "hallmark", "frontend-design",
+        self.assertEqual(names, {"im-not-ai", "omc-ai-slop-cleaner", "hallmark", "frontend-design",
                                  "web-artifacts-builder", "impeccable"})
         for source in lock["sources"]:
             self.assertRegex(source["commit"], r"^[0-9a-f]{40}$")

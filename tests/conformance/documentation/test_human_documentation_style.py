@@ -441,6 +441,15 @@ class ChangedFilesModeTest(unittest.TestCase):
                                      check=False, capture_output=True, text=True)
             self.assertEqual(refused.returncode, 2, arguments)
 
+    def test_only_exact_vendored_upstream_copies_are_skipped(self) -> None:
+        for relative in ("harness/upstream/im-not-ai/references/quick-rules.md",
+                         "harness/skills/humanize-kor/references/upstream/im-not-ai/references/quick-rules.md",
+                         "harness/template/.claude/skills/humanize-kor/references/upstream/im-not-ai/LICENSE.md"):
+            self.assertFalse(MODULE.included(relative), relative)
+        for relative in ("harness/upstream/THIRD_PARTY_NOTICES.md", "harness/skills/humanize-kor/SKILL.md",
+                         "harness/skills/ai-slop-cleaner/references/writing.md", "docs/upstream/notes.md"):
+            self.assertTrue(MODULE.included(relative), relative)
+
     def test_included_matches_the_full_inventory_rules(self) -> None:
         for relative in ("README.md", ".hidden/NOTE.txt", "docs/archive/README.md", "tests/results/runs/out.md"):
             self.assertTrue(MODULE.included(relative), relative)
