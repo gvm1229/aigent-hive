@@ -21,4 +21,6 @@ pub const UPSTREAM_RESOURCES: &[(&str, &str, &[u8])] = &[
     ("design-curate", "references/upstream/impeccable/reference/shape.md", include_bytes!("../../../harness/skills/design-curate/references/upstream/impeccable/reference/shape.md")),
     ("design-curate", "references/upstream/web-artifacts-builder/LICENSE.txt", include_bytes!("../../../harness/skills/design-curate/references/upstream/web-artifacts-builder/LICENSE.txt")),
     ("design-curate", "references/upstream/web-artifacts-builder/UPSTREAM-SKILL.md", include_bytes!("../../../harness/skills/design-curate/references/upstream/web-artifacts-builder/UPSTREAM-SKILL.md")),
+    ("humanize-kor", "references/upstream/im-not-ai/LICENSE", include_bytes!("../../../harness/skills/humanize-kor/references/upstream/im-not-ai/LICENSE")),
+    ("humanize-kor", "references/upstream/im-not-ai/references/quick-rules.md", include_bytes!("../../../harness/skills/humanize-kor/references/upstream/im-not-ai/references/quick-rules.md")),
 ];
