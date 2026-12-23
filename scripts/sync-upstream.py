@@ -9,7 +9,8 @@ One unreachable or vanished source is skipped with a reason; the other sources s
 
 Only allowlisted file types are vendored (OV170-044). A file of another type, or one over the size
 limit, is left out and reported, unless the same path is already vendored and so was reviewed
-before. Changes to agent instructions (SKILL.md, AGENTS.md and similar) and to scripts are listed
+before. Changes to agent instructions (SKILL.md, AGENTS.md and similar, and every Markdown file the
+lock projects into a Hive Skill) and to scripts are listed
 separately in the pull request body so a reviewer reads them first.
 
 Hive-owned overrides, conflict rulings and user preferences live outside `harness/upstream/`, so a
@@ -21,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import fnmatch
 import hashlib
 import json
 import os
@@ -223,7 +225,11 @@ def sync(root: Path, *, check: bool, only: set[str] | None = None, today: str | 
             changed_any = True
             entry["conflict_topics"] = conflict_topics(root, source["name"])
             touched = changes["added"] + changes["modified"]
-            entry["instruction_changes"] = [name for name in touched if is_instruction(name)]
+            shipped = {pattern for patterns in source.get("projection", {}).values() for pattern in patterns}
+            entry["instruction_changes"] = [
+                name for name in touched
+                if is_instruction(name) or (name.endswith(".md")
+                                            and any(fnmatch.fnmatchcase(name, pattern) for pattern in shipped))]
             entry["script_changes"] = [name for name in touched if is_script(name)]
         if not check and (changed or commit != source["commit"]):
             replace_tree(destination, files)
