@@ -483,6 +483,24 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
             hit = any(term.casefold() in case["prompt"].casefold() for term in cases["trigger_terms"])
             self.assertEqual(hit, case["invoke"], case["prompt"])
 
+    def test_humanize_kor_carries_the_exact_upstream_rulebook_and_guides_drafting(self) -> None:
+        # OV170-254: im-not-ai is vendored, refreshed weekly and used for every Korean text.
+        import json
+        lock = json.loads((ROOT / "harness/upstream/UPSTREAM.lock").read_text(encoding="utf-8"))
+        source = next(s for s in lock["sources"] if s["name"] == "im-not-ai")
+        self.assertEqual(source["repo"], "epoko77-ai/im-not-ai")
+        self.assertEqual(source["used_by"], ["humanize-kor"])
+        vendored = ROOT / "harness/upstream/im-not-ai"
+        for relative in ("LICENSE", "references/quick-rules.md"):
+            for skills in (SKILL_ROOT, PLUGIN_ROOT, TEMPLATE_ROOT, CLAUDE_TEMPLATE_ROOT):
+                copy = skills / "humanize-kor/references/upstream/im-not-ai" / relative
+                self.assertEqual(copy.read_bytes(), (vendored / relative).read_bytes(), str(copy))
+        body = (SKILL_ROOT / "humanize-kor/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("references/upstream/im-not-ai/references/quick-rules.md", body)
+        self.assertIn("the basis for all Korean writing under Hive", body)
+        directive = (ROOT / "harness/directives/04-korean-language.md").read_text(encoding="utf-8")
+        self.assertIn("references/upstream/im-not-ai/references/quick-rules.md", directive)
+
     def test_visual_requests_default_to_aphrodite_design_curate_with_html_first(self) -> None:
         # OV170-064: a visual PDF request must reach design-curate without naming Aphrodite and
         # must build the HTML page before the PDF; the Aphrodite entry itself stays name-gated.
