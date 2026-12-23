@@ -68,6 +68,15 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "hive session title-hook --stdin-json 2>/dev/null || true",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "PreToolUse": [

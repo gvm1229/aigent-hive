@@ -42,6 +42,16 @@ The hook comes with the plugin; it does not change `~/.claude/settings.json`. It
 by default. To stop it, set `HIVE_KNOWLEDGE_PROMPT_CONTEXT=off` or disable the plugin.
 It runs next to other plugins' hooks; Hive does not ask you to remove other harnesses.
 
+## Session title mark (Claude Code)
+
+The Claude Code manifest registers `hive session title-hook --stdin-json` for `UserPromptSubmit`.
+When your message starts with `/aigent-hive:orchestrator` or `/orchestrator`, it puts
+`[orchestrator] ` before the session title. Claude Code tells the hook only a title that you or a
+hook set; without one, the title becomes the first line of your request (up to 60 characters) or
+the folder name. It changes nothing else, stores nothing, and any failure leaves the title as it is.
+The Claude desktop app keeps its own title, so there the `orchestrator` Skill asks the session to
+rename itself with the app's tool. Codex and Antigravity hooks cannot set a session name.
+
 ## Antigravity plugin hooks (Antigravity 2.0/Chat, `agy` CLI, Antigravity IDE)
 
 The Antigravity plugin root `hooks.json` registers non-reinvoking lifecycle hooks:
