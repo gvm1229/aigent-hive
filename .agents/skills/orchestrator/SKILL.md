@@ -36,11 +36,11 @@ wake-up turns too, report plan progress as "63% (24/38)" and the biggest one lef
   or `trivial`. Run `hive roster models --host <host> --role <role> --difficulty <level> --target
   <project> --user-root <home> --output json` and pass its model and effort to the launch call.
   Never write a model name in a brief; never pick a model missing from the answer or the host list.
-  Reason: names change outside releases. A refusal launches nothing for that role. When `claim`
-  answers a lighter `difficulty` (usage protection, within `[model_policy]`), rerun `roster models`
-  with it and record the new model with `update --model`. No command or no model parameter: inherit
-  the session model only when `--session-model` passes, and report "no model table". Workers use the
-  host's own provider; another provider only through a bridge the user declared and Hive checked.
+  A refusal launches nothing for that role. When `claim` answers a lighter `difficulty` (usage
+  protection, within `[model_policy]`), rerun `roster models` with it and record the new model with
+  `update --model`. No command or no model parameter: inherit the session model only when
+  `--session-model` passes, and report "no model table". Workers use the host's own provider;
+  another provider only through a bridge the user declared and Hive checked.
 
 ## 4. Brief
 
@@ -66,23 +66,24 @@ question at once, and a step waiting only for a merge is the worker's or your ow
 
 - Start: `status`, then `takeover`. Replace a previous owner (`--previous-owner-ended`) only once
   the host session list shows it ended, or the user moved command here and it confirmed it stopped
-  commanding; then send its workers their new tickets. Refused takeover: work alone.
-  Refused ticket or newer generation: stop commanding at once.
+  commanding; then send its workers their new tickets. Refused takeover: work alone. Refused ticket
+  or newer generation: stop commanding at once.
 - Other sessions: at start and each loop pass, compare `status` with host sessions, `git worktree
   list` and PRs. Message each live session of this project outside the record: you coordinate now;
   ask its task, branch and files. Agree scopes so no two edit the same files; merges and new tasks
   go through you. It keeps its work, and its user's words win: never stop, archive or edit it. If it
-  refuses, is silent or cannot be messaged, keep workers off its files and tell the user.
+  refuses, is silent or unreachable, keep workers off its files and tell the user. Between passes
+  keep a background `hive session slot watch` armed: it looks every 60 seconds without model use and
+  ends on a new one; act, then rearm. If background ends cannot wake you, run `--once` each pass.
 - Writing slots: the user's worker cap (default 3), lowered by the project and by usage protection
   now; `claim` enforces both. Read-only helpers: up to 2 more, uncounted. Never run `hive overclock
   on`; only the overclock Skill does, at the user's explicit request. While it is on, renew the
   lease as the overclock Skill says.
 - Fill a slot only when an unblocked task remains, it does not heavily rewrite the same core logic
   as a running task (other overlap is settled at merge), the run budget is left, and the drive keeps
-  at least 10% of its size free. If free space or usage cannot be measured, start nothing new and
-  say why (`hive.disk-floor`, `hive.disk-unmeasured`). The Hive Claude plugin measures usage by
-  itself, in the desktop app too: just `claim`. On `hive.usage-relay-required`, do what the
-  refusal's `next_action` says and claim again within 120 seconds.
+  at least 10% free. If free space or usage cannot be measured, start nothing and say why
+  (`hive.disk-floor`, `hive.disk-unmeasured`). The Hive Claude plugin measures usage itself: just
+  `claim`. On `hive.usage-relay-required`, follow its `next_action` and claim again within 120 s.
 - Launch: `claim --task <id> --size large|small --difficulty <level> --model <id>` returns a ticket;
   size is the brief's scope, and `--hard` marks a task you judge hard or raised a tier. Record the
   worktree in your session record; launch with the ticket in the brief; then `confirm-launch`. Move
@@ -112,7 +113,7 @@ its PR merging before the next. Feature PRs write only their own record files.
 ## 7. Other Skills, loops and boundaries
 
 - `autonomous-workflow`: deferred questions go in each worker's report; ask them once at the end.
-- `hive loop`: one loop pass is one slot batch; the smaller budget wins.
+- `hive loop`: one pass is one slot batch; the smaller budget wins.
 - `hive msg flow` (`poseidon` mediation): a flow owns its workers and steps; open no slot for them.
 - No provider API calls or credentials. No Hive envelope, receipt or exactly-once claim.
   Approval-gated steps stay gated. Before calling a source or capability missing, check host tools
