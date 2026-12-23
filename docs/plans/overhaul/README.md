@@ -63,7 +63,7 @@
 2026-11-19 확대: 관리자 대화형 확인(호스트 Skill·앱 표시·터미널 화면)도 에이전트가 화면 조작·`codex exec`·가상 터미널로 대리 수행이 기본. 사람 개입 최소, 대리 확인은 증거에 범위·한계 명시. 수행 불가 항목만 미검증 기록 뒤 진행
 
 - 단계별 브랜치·타 단계 구현 금지. 단계 3 왕복 검증 우선
-- 새 단계: 이전 develop 병합 확인 → `git switch develop` → `git pull --ff-only` → `python scripts/branch-policy.py create <단계 브랜치>` → 현재 위치 갱신
+- 새 단계: 이전 develop 병합 확인 → `git switch develop` → `git pull --ff-only` → `python scripts/branch-name.py create <단계 브랜치>` → 현재 위치 갱신
 - 작업·체크는 같은 브랜치. 전환 전 미완료 작업 커밋·깨끗한 작업 트리
 - 병합 직전 Fable 5.2 advisor의 단계 전체 읽기 전용 검토. 부재 시 일반 Fable 기본 수준 대체, 이상 수정·확인 후 병합. [검토자 소유권 지침](../../../.agents/directives/references/agent-delegation.md#review-and-release)의 관리자 원문을 모든 검토 요청에 포함
 - 제품 목적·구조·큰 변경·위임 제안도 검토 근거 기록. 수용 제안은 계획·새 항목 연결, 누락 금지

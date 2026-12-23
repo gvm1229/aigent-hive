@@ -64,6 +64,7 @@ PLATFORM_SCRIPTS = frozenset({
 LINUX_ONLY_SCRIPT_PATTERNS = (
     "scripts/accept-*.py",
     "scripts/benchmark-*.py",
+    "scripts/branch-name.py",
     "scripts/branch-policy.py",
     "scripts/build-*.py",
     "scripts/check-*.py",
