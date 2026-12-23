@@ -14,13 +14,15 @@ and the usage decision; it delivers no run and claims no receipt or exactly-once
 Work alone when your session record or brief says you are a worker: a worker that launches workers
 breaks the slot cap and the single merge queue. When another live session commands, ask the user
 once whether command moves here; if not, work alone. This Skill is the default for a commanding
-session with two or more independent tasks, when host policy allows it and the host can launch
-workers; one task stays one agent. With no launch tool, or when policy blocks it, work alone and say
-why; never use a hidden fallback: it skips usage and permission checks. Codex commands only when the
-host reports subagent support. Antigravity works alone and reports `terms-unverified` until its
-terms and features are checked. Workers are local only (Claude Code desktop `start_session` with a
-local target, Codex subagents): never a cloud session, cloud scheduled task or cloud-agent issue;
-the user calls `orchestrator-cloud` for those.
+session with two or more independent tasks, where the host and its policy allow workers; one task
+stays one agent. With no launch tool, or when policy blocks it, work alone and say why; no hidden
+fallback: it skips usage and permission checks. Codex commands only when the host reports subagent
+support. Antigravity works alone and reports `terms-unverified` until its terms and features are
+checked. Workers are local only (Claude Code desktop `start_session` with a local target, Codex
+subagents): never a cloud session, cloud scheduled task or cloud-agent issue; the user calls
+`orchestrator-cloud` for those. If the app can rename sessions
+(`mcp__ccd_session_mgmt__set_session_title`, `session_id: "self"`), put `[orchestrator] ` before
+your own title once; leave it if already there. Codex and Antigravity titles stay unchanged.
 
 ## 2. What you do yourself
 
@@ -48,12 +50,11 @@ Task ID, goal, file scope, size (files, check time), done criteria, check comman
 ledger generation, "open the PR, report once, then stop", "you are a worker; launch no workers", and
 the project's token-budget and isolation rules: own worktree, branch and build output folder.
 
-Every brief also carries the wake rule: never end a turn while CI or another long job still runs
-unless a background command that blocks until the job ends is armed, so its end wakes the worker. On
-wake the worker fixes failures in a new commit, reruns jobs cancelled for lack of capacity, arms a
-new watch, and when done reports once by ending its turn. A turn ended on "waiting" is never woken.
-Before reporting it runs `hive run auto-handoff save --target <worktree> --task <id> --pull-request
-<number> --next <step>`.
+Every brief also carries the wake rule: never end a turn while CI or another long job runs unless a
+background command that blocks until the job ends is armed, so its end wakes it. On wake it fixes
+failures in a new commit, reruns jobs cancelled for lack of capacity, arms a new watch, then reports
+once by ending its turn. A turn ended on "waiting" is never woken. Before reporting it runs `hive
+run auto-handoff save --target <worktree> --task <id> --pull-request <number> --next <step>`.
 
 Every brief also carries the no-delegation rule: the worker runs every step it can itself and its
 report lists no commands for the user. Only steps needing the user's own login or 2FA, or a physical
@@ -75,10 +76,9 @@ question at once, and a step waiting only for a merge is the worker's or your ow
   refuses, is silent or unreachable, keep workers off its files and tell the user. Between passes
   keep a background `hive session slot watch` armed: it looks every 60 seconds without model use and
   ends on a new one; act, then rearm. If background ends cannot wake you, run `--once` each pass.
-- Writing slots: the user's worker cap (default 3), lowered by the project and by usage protection
-  now; `claim` enforces both. Read-only helpers: up to 2 more, uncounted. Never run `hive overclock
-  on`; only the overclock Skill does, at the user's explicit request. While it is on, renew the
-  lease as the overclock Skill says.
+- Writing slots: `claim` enforces the user's cap (default 3), cut by project and usage protection.
+  Plus up to 2 uncounted read-only helpers. Never run `hive overclock on`; only the overclock Skill
+  does, at the user's explicit request. While it is on, renew the lease as the overclock Skill says.
 - Fill a slot only when an unblocked task remains, it does not heavily rewrite the same core logic
   as a running task (other overlap is settled at merge), the run budget is left, and the drive keeps
   at least 10% free. If free space or usage cannot be measured, start nothing and say why
