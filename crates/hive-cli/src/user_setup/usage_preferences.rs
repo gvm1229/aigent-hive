@@ -8,7 +8,6 @@ use hive_core::preferences::{
 use hive_core::usage_guard::auto::{
     AutoOverrides, AutoSettings, FloorSource, WeeklyFloor, DEFAULT_AUTO_SETTINGS,
 };
-use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
 
@@ -71,11 +70,6 @@ struct WirePreferences {
     relayed_max_slots: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     structural_exception_hours: Option<u8>,
-    /// The stop choice of earlier 0.17.0 tests, read and dropped.
-    #[serde(default, rename = "mode", skip_serializing)]
-    _mode: Option<IgnoredAny>,
-    #[serde(default, rename = "mode_question_pending", skip_serializing)]
-    _mode_question_pending: Option<IgnoredAny>,
     #[serde(
         default,
         skip_serializing_if = "AutoOverrides::is_absent",
@@ -174,8 +168,6 @@ impl Serialize for UsageGuardPreferences {
             midway: self.policy.as_ref().map(|policy| policy.midway.clone()),
             relayed_max_slots: self.relayed_max_slots,
             structural_exception_hours: self.structural_exception_hours,
-            _mode: None,
-            _mode_question_pending: None,
             auto: self.auto,
         }
         .serialize(serializer)
@@ -396,28 +388,6 @@ mod tests {
         assert!(saved["tools"]["codex"].get("auto").is_none(), "{saved}");
         assert_eq!(guard.auto, None);
         assert_eq!(guard.tools[&SelectedHost::Codex].auto, None);
-    }
-
-    /// Stop choices of earlier 0.17.0 tests are read without an error, change nothing and are
-    /// not written again (ADR-0032). The saved thresholds stay.
-    #[test]
-    fn stored_stop_choices_are_read_and_ignored() {
-        let plain = json!({"enabled": true, "stop_remaining_percent": 30,
-            "tools": {"codex": {"five_hour_remaining_percent": 20, "weekly_remaining_percent": 25}}});
-        let expected: UsageGuardPreferences = serde_json::from_value(plain.clone()).unwrap();
-        for mode in ["auto", "hard-cap"] {
-            let mut old = plain.clone();
-            old["mode"] = json!(mode);
-            old["mode_question_pending"] = json!(true);
-            old["tools"]["codex"]["mode"] = json!(mode);
-            old["tools"]["codex"]["desktop_stop"] = json!(true);
-            let guard: UsageGuardPreferences = serde_json::from_value(old).unwrap();
-            assert_eq!(guard, expected);
-            let saved = serde_json::to_string(&guard).unwrap();
-            for removed in ["mode", "desktop_stop"] {
-                assert!(!saved.contains(&format!("\"{removed}")), "{saved}");
-            }
-        }
     }
 
     /// OV170-165 test 11: a stored value out of range, not a number or an unknown key is an

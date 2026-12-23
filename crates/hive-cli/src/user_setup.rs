@@ -2721,6 +2721,7 @@ fn parse_and_validate_config_inner(
     migrate_legacy_single_profile(&mut value);
     migrate_legacy_discord_webhook(&mut value);
     migrate_legacy_discord_channel(&mut value);
+    drop_removed_stop_choices(&mut value);
     if allow_legacy_recommended && value["schema_version"] == 1 {
         migrate_legacy_missing_usage_threshold(&mut value);
     }
@@ -2738,6 +2739,40 @@ fn parse_and_validate_config_inner(
     .map_err(SetupError::Input)?;
     validate_config_semantics(&config)?;
     Ok(config)
+}
+
+/// Stop choices of earlier 0.17.0 tests (ADR-0032): read without an error, dropped with their
+/// choice records, never written again.
+fn drop_removed_stop_choices(value: &mut JsonValue) {
+    let mut paths = Vec::new();
+    if let Some(guard) = value
+        .get_mut("usage_guard")
+        .and_then(JsonValue::as_object_mut)
+    {
+        for key in ["mode", "mode_question_pending"] {
+            guard.remove(key);
+            paths.push(format!("/usage_guard/{key}"));
+        }
+        for (name, tool) in guard
+            .get_mut("tools")
+            .and_then(JsonValue::as_object_mut)
+            .into_iter()
+            .flatten()
+        {
+            for key in ["mode", "desktop_stop"] {
+                if let Some(tool) = tool.as_object_mut() {
+                    tool.remove(key);
+                }
+                paths.push(format!("/usage_guard/tools/{name}/{key}"));
+            }
+        }
+    }
+    if let Some(records) = value
+        .get_mut("preference_decisions")
+        .and_then(JsonValue::as_object_mut)
+    {
+        records.retain(|key, _| !paths.contains(key));
+    }
 }
 
 /// Before 0.17.0 Discord notices used a webhook whose URL sat in a user-chosen environment
@@ -5844,6 +5879,50 @@ usage_guard:
         let stored: JsonValue = serde_yaml::from_slice(&stored).unwrap();
         assert!(stored["usage_guard"].get("enabled").is_none());
         assert_eq!(stored["usage_guard"]["enforcement_enabled"], false);
+    }
+
+    /// Stop choices of earlier 0.17.0 tests are read without an error, change nothing and are
+    /// not written again (ADR-0032). The saved thresholds stay.
+    #[test]
+    fn stored_stop_choices_are_read_and_dropped() {
+        use hive_core::preferences::{
+            DecisionOrigin, PreferenceDecision, PreferenceInput, PreferenceScope,
+        };
+        let mut plain = v2_config_value();
+        plain["usage_guard"]["tools"] = json!({"codex": {
+            "five_hour_remaining_percent": 20, "weekly_remaining_percent": 25}});
+        let expected =
+            parse_and_validate_installed_config(&serde_json::to_vec(&plain).unwrap()).unwrap();
+        for mode in ["auto", "hard-cap"] {
+            let mut old = plain.clone();
+            let guard = &mut old["usage_guard"];
+            guard["mode"] = json!(mode);
+            guard["mode_question_pending"] = json!(true);
+            guard["tools"]["codex"]["mode"] = json!(mode);
+            guard["tools"]["codex"]["desktop_stop"] = json!(true);
+            let record = |value: JsonValue| {
+                PreferenceDecision::new(
+                    &value,
+                    DecisionOrigin::AcceptedDefault,
+                    PreferenceInput::Terminal,
+                    PreferenceScope::User,
+                    "0.17.0",
+                    Some(100),
+                )
+                .unwrap()
+            };
+            old["preference_decisions"] = json!({
+                "/usage_guard/mode": record(json!(mode)),
+                "/usage_guard/tools/codex/desktop_stop": record(json!(true)),
+            });
+            let config =
+                parse_and_validate_installed_config(&serde_json::to_vec(&old).unwrap()).unwrap();
+            assert_eq!(config, expected);
+            let saved: JsonValue =
+                serde_yaml::from_slice(&canonical_config(&config).unwrap()).unwrap();
+            assert!(saved["usage_guard"].get("mode").is_none(), "{saved}");
+            assert!(!saved.to_string().contains("desktop_stop"), "{saved}");
+        }
     }
 
     #[test]

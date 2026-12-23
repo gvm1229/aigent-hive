@@ -7,9 +7,9 @@
 //! once; a changed policy, a passed minute, another session or a second use is refused.
 //!
 //! Rules on top of `hive usage enforce` (decision 32, design 7th round):
-//! - Without a measurement (`hive.usage-observation-warning`) a run resume, a loop and a lane
-//!   warn and go on, as in every stable release; every other kind is refused, and so is every
-//!   kind when the measurement is damaged.
+//! - Without a measurement (`hive.usage-observation-warning`) a run resume and a loop warn and
+//!   go on, as in every stable release; every other kind is refused, and so is every kind when
+//!   the measurement is damaged.
 //! - A Claude session whose only measurement is a relay needs one from the last 120 seconds
 //!   (`hive.usage-relay-required`); another session's relay is refused.
 //! - `auto` with zero allowed slots, or a limit at or below the user's threshold, starts nothing.
@@ -111,7 +111,7 @@ impl AutomaticKind {
 
     /// Whether an absent or old measurement only warns for this kind (OV160-013 U1).
     const fn goes_on_unmeasured(self) -> bool {
-        matches!(self, Self::RunResume | Self::LoopIteration | Self::Lane)
+        matches!(self, Self::RunResume | Self::LoopIteration)
     }
 }
 

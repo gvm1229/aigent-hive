@@ -19,6 +19,7 @@
     "session-bound-policy-review-notice",
     "signed-offline-update",
     "token-counter-diagnostics",
+    "windows-codex-session-interruption",
     "zero-quota-dispatch-guard"
   ],
   "migrations": [

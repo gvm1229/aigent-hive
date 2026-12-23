@@ -81,7 +81,7 @@ fn set_stop_percent(fixture: &Fixture, percent: u8) {
 }
 
 /// Plan test 49 and UM-3: without a measurement a typed request only warns, and so do a run
-/// resume, a loop and a lane (OV160-013 U1). Every other automatic kind is refused by this one
+/// resume and a loop (OV160-013 U1). Every other automatic kind is refused by this one
 /// function without a permit; a Claude session's fix is a fresh relay.
 #[test]
 fn forty_nine_a_missing_measurement_warns_old_paths_and_refuses_the_others() {
@@ -101,7 +101,7 @@ fn forty_nine_a_missing_measurement_warns_old_paths_and_refuses_the_others() {
             assert_eq!(refusal_code(answer), relay::RELAY_REQUIRED, "{kind:?}");
         }
     }
-    assert_eq!((issued, permits(&fixture)), (3, 3));
+    assert_eq!((issued, permits(&fixture)), (2, 2));
 }
 
 /// UM-2: every automatic kind is refused at a threshold, and none gets a permit.

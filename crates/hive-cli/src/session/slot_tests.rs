@@ -52,7 +52,7 @@ pub(in crate::session) fn repo() -> Repo {
     fs::create_dir_all(home.join(".hive/config")).unwrap();
     fs::write(
         home.join(".hive/config/user-setup.yml"),
-        "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\nprofile:\n  id: web-developer\npersona:\n  id: balanced\nselected_hosts:\n  - claude\nskills:\n  mode: individual\n  selected:\n    - user-setup\nusage_guard:\n  enabled: true\n  mode: auto\n  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n",
+        "schema_version: 1\ninterface_language: en\nwiki:\n  enabled: true\n  language: both\nprofile:\n  id: web-developer\npersona:\n  id: balanced\nselected_hosts:\n  - claude\nskills:\n  mode: individual\n  selected:\n    - user-setup\nusage_guard:\n  enabled: true\n  stop_remaining_percent: 20\n  codexbar_fallback_enabled: false\n",
     )
     .unwrap();
     Repo {
@@ -333,7 +333,7 @@ fn slots_total_three_across_worktrees() {
     assert_eq!(code(&second), "hive.slot-full", "{second}");
 }
 
-/// Rewrite the fixture's user setup with another usage mode and an optional worker limit.
+/// Rewrite the fixture's user setup with an optional worker limit.
 pub(in crate::session) fn user_setup(repo: &Repo, worker_limit: &str) {
     fs::write(
         repo.home.join(".hive/config/user-setup.yml"),

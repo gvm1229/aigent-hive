@@ -257,43 +257,19 @@ impl HostUsageWindows {
 /// Both limits always have a floor: at or below it Hive sends a notice and starts no automatic
 /// work.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(from = "StoredToolUsageLimits")]
+#[serde(deny_unknown_fields)]
 pub struct ToolUsageLimits {
     /// Floor for the 5-hour limit, 0–99.
     pub five_hour_remaining_percent: u8,
     /// Floor for the weekly limit, 0–99.
     pub weekly_remaining_percent: u8,
     /// This tool's own `auto` settings over `usage_guard.auto`, such as its weekly floor.
-    #[serde(skip_serializing_if = "crate::usage_guard::auto::AutoOverrides::is_absent")]
-    pub auto: Option<crate::usage_guard::auto::AutoOverrides>,
-}
-
-/// The stored shape of [`ToolUsageLimits`]. The stop choices of earlier 0.17.0 tests are read
-/// and dropped.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StoredToolUsageLimits {
-    five_hour_remaining_percent: u8,
-    weekly_remaining_percent: u8,
-    #[serde(default, rename = "desktop_stop")]
-    _desktop_stop: serde::de::IgnoredAny,
-    #[serde(default, rename = "mode")]
-    _mode: serde::de::IgnoredAny,
     #[serde(
         default,
+        skip_serializing_if = "crate::usage_guard::auto::AutoOverrides::is_absent",
         deserialize_with = "crate::usage_guard::auto::AutoOverrides::read_layer"
     )]
-    auto: Option<crate::usage_guard::auto::AutoOverrides>,
-}
-
-impl From<StoredToolUsageLimits> for ToolUsageLimits {
-    fn from(stored: StoredToolUsageLimits) -> Self {
-        Self {
-            five_hour_remaining_percent: stored.five_hour_remaining_percent,
-            weekly_remaining_percent: stored.weekly_remaining_percent,
-            auto: stored.auto,
-        }
-    }
+    pub auto: Option<crate::usage_guard::auto::AutoOverrides>,
 }
 
 impl ToolUsageLimits {
