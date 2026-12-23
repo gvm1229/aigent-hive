@@ -155,10 +155,10 @@
 
 ## 다시 할 일로 올리지 않을 항목
 
-- [벡터 검색](../../../plans/backlog/alternative-indexes.md): sqlite-vec·MiniLM 구현 완료, 엔진 비교는 참고 자료
+- [벡터 검색](../../../archive/plans/backlog/alternative-indexes.md): sqlite-vec·MiniLM 구현 완료, 엔진 비교는 참고 자료
 - Markdown·코드 관계 추출·제한된 호스트 의미 추출·정본 저장 보존: 기존 완료 구현 재사용, 남은 GPH112-003의 실제 규모 수용만 별도
-- [Notion 정본](../../../plans/backlog/notion-wiki-backend.md): 사용자 결정으로 폐기
-- [Obsidian 전용 플러그인](../../../plans/backlog/obsidian-integration.md): 후보 종료, 기본 Markdown 사용 유지
+- [Notion 정본](../../../archive/plans/backlog/notion-wiki-backend.md): 사용자 결정으로 폐기
+- [Obsidian 전용 플러그인](../../../archive/plans/backlog/obsidian-integration.md): 후보 종료, 기본 Markdown 사용 유지
 - 계획 생성·완료율 정합화, Codex 문맥 복구: 현재 소유 문서의 완료 상태 보존
 - HTML 디자인 안내의 빈 체크박스·`EXAMPLE-001`: 안내·양식의 기준. 실제 미완료 제품 기준으로 집계 제외
 - 과거 문서의 버전·실패·보류 문구: 현재 소유 문서와 최종 근거를 우선, 이미 완료한 작업의 중복 편입 제외

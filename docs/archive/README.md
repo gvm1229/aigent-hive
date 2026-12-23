@@ -18,6 +18,6 @@
 | `plans/foundations/` | 완료된 기반·phase·stage·계약 계획 |
 | `plans/releases/` | version별 완료 계획·출시 실행 기록 |
 
-현재 작업: [`../plans/PLAN.md`](../plans/PLAN.md)
+현재 작업: [`../state/PLAN.md`](../state/PLAN.md)
 
-버전 미지정 후보: [`../plans/backlog/README.md`](../plans/backlog/README.md)
+버전 미지정 후보: [`../state/BACKLOG.md`](../state/BACKLOG.md)

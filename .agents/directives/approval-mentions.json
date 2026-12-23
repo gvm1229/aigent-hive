@@ -32,6 +32,10 @@
     },
     {
       "path": "AGENTS.md",
+      "text": "- A blocked, silent or faulty check stops that step: fix the check first or ask; never skip it or rely"
+    },
+    {
+      "path": "AGENTS.md",
       "text": "are authorized nonshipping source Skills; no separate tracked Skill inventory, and"
     },
     {

@@ -71,7 +71,7 @@ usage_control::set_threshold
 
 ## 수정과 버전
 
-[수정 후보](../../plans/backlog/usage-threshold-provenance.md): 숫자 변경 후 기존 공통 확인 기록 정규화를 후보에 적용하고, 값·기록·투영을 함께 게시. 정상 재읽기 검사·되돌림·동시 변경 검사 유지.
+[수정 후보](../../archive/plans/backlog/usage-threshold-provenance.md): 숫자 변경 후 기존 공통 확인 기록 정규화를 후보에 적용하고, 값·기록·투영을 함께 게시. 정상 재읽기 검사·되돌림·동시 변경 검사 유지.
 
 [버전 규칙](../../decisions/ADR-0006-version-lifecycle.md)의 호환 오류 수정은 다음 패치 번호. 현재0.14.0에서 이 결함만 고치는 후보는0.14.1. 읽기 전용 추가 옵션은 별도 기능 버전 검토, 공통 연결 수정도 별도 승인 범위. 버전 확정·제품 구현·태그·게시·실제 설치 승인 없음.
 

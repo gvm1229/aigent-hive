@@ -89,7 +89,7 @@
 
 ## 6. 실행 방법
 
-- 밤 실행(`schedule`, 매일 18:17 UTC = 한국 03:17, [계획](../plans/ci-update-matrix-nightly.md))
+- 밤 실행(`schedule`, 매일 18:17 UTC = 한국 03:17, [계획](../archive/plans/ci-update-matrix-nightly.md))
   - 범위: `nightly` 단계, `public-test`. 후보는 계획 작업이 `npm view aigent-hive dist-tags.test`로 읽은 번호 시험판
   - 조용한 건너뜀(칸 0개, 성공 종료, 요약에 이유): `test` 태그가 번호 시험판(`X.Y.Z-test.N`)이 아님, 또는 그 버전에 `update-matrix-nightly-<버전>` 표시 묶음이 이미 있음
   - 표시 묶음: 판정을 낸 `nightly`·`public-test` 실행(밤 실행·수동 시작·push 요청, 통과·실패 모두)의 업로드, 90일 보관. 같은 시험판의 밤 재실행은 판정 한 번 뒤 중단. 표시 조회 실패 때는 건너뜀 없이 실행

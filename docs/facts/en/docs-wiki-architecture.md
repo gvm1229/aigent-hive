@@ -27,5 +27,5 @@ the current CLI, Skills, tests, and index use `docs/facts/`.
 Automatic source-workspace lookup uses `hive source-wiki query` after detecting
 `hive-source.json`; consumer `hive knowledge retrieve` is limited to an attached external project.
 Current execution loads `PLAN.md`, `CURRENT.md`, and only the owning active fragment.
-Version-unbound candidates stay in `docs/plans/backlog/`; completed or superseded records stay in
+Version-unbound candidates stay in `docs/state/BACKLOG.md`; completed or superseded records stay in
 `docs/archive/` and are excluded from automatic task context and current-document checks.

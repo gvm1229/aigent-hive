@@ -2,7 +2,7 @@
 
 > 작성일: 2026-12-23
 > 구분: 문서 정비(0.17.0 완료 기준 밖, `PLAN.md` Active fragments 미등록)
-> 상태: 계획만 작성, 정비 시작 전
+> 상태: BLR-001–004 구현, PR 검토 대기
 > 기준: `develop` 35ab75ebd
 
 ## 쉬운 요약
@@ -79,6 +79,17 @@
 | 호스트 지침 파일의 길이·중복과 체크아웃 최신성 알림 | [OV170-076](../research/overhaul/OV170-076.md) |
 | 세션 잠금 소유자 확인 강화 | [0.16.1 검토](../research/overhaul/OV161-review.md) |
 | `knowledge_lock`의 Windows 간헐 실패 | [OV142-005](../research/overhaul/OV142-005.md) |
+
+## BLR-001 결과(2026-12-23)
+
+- 보관 8개: 모두 확정. `graphify-knowledge-graph`·`host-work-delegation`·`periodic-usage-interruption`의 남은 일은 `0.12.0-deferred-host-acceptance.md`가 정본이므로 대체 정본을 그 파일로 정정
+- 유지 6개: 모두 유지. `deferred-os-checks.md`에는 제거할 끝난 줄 없음
+- `steering-0.12.1.md`: 두 행동 모두 제품 지침에 부재, 후보로 유지
+- `monitor-upgrade-recovery.md`: 다른 원인으로 재발 뒤 갱신 성공. 실제 작업 스케줄러 복구 확인 한 건으로 축소, `조사 필요`
+- 새 후보: 자율 루프 5건 중 CRLF 비교는 OV170-081에서 해결되어 제외. 나머지 네 건은 따로 등록. 동결 판 자료 분리는 재작성 줄에 합침. `knowledge_lock`은 이후 수정이 있어 `조사 필요`
+- 추가 등록: Discord 알림 언어, 고정 규칙 알림의 차단 전환, 0.16.1 소유자 제안, 작업 폴더 안 위치
+- CI 계획 3개: 병합과 완료 조건 확인 뒤 보관. `main` 병합 뒤에만 확인할 수 있는 두 동작은 한 줄로 등록
+- 한계: 코드와 문서 읽기로 판정, 제품 동작 재현 없음
 
 ## 새 목록 형식
 

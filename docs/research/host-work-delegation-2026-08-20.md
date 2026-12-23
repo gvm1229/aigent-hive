@@ -133,4 +133,4 @@ Version 결손:
 - Antigravity 공식 기능: `partial` — native lifecycle 지원, tier-only model 계약
 - Antigravity 현재 환경: `unsupported` — CLI 미설치
 - `0.10.0` 실제 활성화: 금지 유지
-- 다음 경로: [`host-work-delegation.md`](../plans/backlog/host-work-delegation.md)
+- 다음 경로: [`host-work-delegation.md`](../archive/plans/backlog/host-work-delegation.md)

@@ -2,7 +2,7 @@
 
 ## 정본
 
-- `docs/plans/PLAN.md`: 목표 버전과 `Active fragments` 표의 등록 문서만 현재 범위
+- `docs/state/PLAN.md`: 목표 버전과 `Active fragments` 표의 등록 문서만 현재 범위
 - 상세 계획: 항목 ID·상태·의존성·완료 근거의 유일한 소유 위치
 - 과거 완료 문서·보관 자료·미등록 파일: 현재 집계와 출시 허가에서 제외
 - 파서: `scripts/plan_state.py`, 검사·생성 명령: `scripts/check-plan-state.py`

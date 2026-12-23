@@ -1,6 +1,9 @@
 # 04. Plans, knowledge and closure
 
-Canonical active plans: docs/plans/PLAN.md (goals, completion index, links/order; no checkboxes),
+`docs/state/` holds the four at-a-glance files, names in capitals (maintainer, 2026-12-23): `CURRENT.md`
+(status), `PLAN.md` (plan), `HANDOFF.md` (next session), `BACKLOG.md` (the only list of postponed work).
+
+Canonical active plans: docs/state/PLAN.md (goals, completion index, links/order; no checkboxes),
 concern-owned fragments (unique criterion IDs), docs/state/CURRENT.md (evidence, blockers, unrun
 checks, next work). Plan fragments stay below 32KiB; root `PLAN.md` and `CURRENT.md` stay below
 8KiB. Archive chronology; backlog/archive do not count toward completion. Count each acceptance

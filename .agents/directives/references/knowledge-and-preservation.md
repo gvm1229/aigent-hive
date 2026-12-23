@@ -4,11 +4,11 @@
 
 | Content | Location |
 | --- | --- |
-| Active plan index | `docs/plans/PLAN.md` |
+| Active plan index | `docs/state/PLAN.md` |
 | Active checklists | `docs/plans/active/` |
-| Version-unbound candidates | `docs/plans/backlog/` |
+| Version-unbound candidates | `docs/state/BACKLOG.md`; long details in `docs/plans/backlog/` |
 | Completed or superseded history | `docs/archive/` |
-| Current handoff | `docs/state/CURRENT.md` |
+| Current state; next-session handoff | `docs/state/CURRENT.md`; `docs/state/HANDOFF.md` |
 | Decisions, research, architecture, guides | matching `docs/` directory |
 | Atomic source facts | `docs/facts/en/`, `docs/facts/ko/` |
 

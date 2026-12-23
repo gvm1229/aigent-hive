@@ -61,7 +61,7 @@ S 번호: [파일·함수·줄 근거](source-map.md). R 번호: [재현·변경
 
 2026-11-04 정정: 읽기 전용은 명시적으로 고른 프로젝트에만 적용하는 추가 옵션. 기존 읽기·쓰기 기능·기본값·저장·승격·권한·연결 수명 동작 유지. [보존 회귀 C1–C5](../../plans/details/project-local-global-readonly/compatibility.md) 필수.
 
-D1·D2와 기존 공유 수집의 준비 순서 수정은 [별도 작업](../../plans/backlog/knowledge-attachment-consistency.md). 새 기능에 묶거나 선행 조건으로 요구하지 않는 경계. 새 옵션은 기존 공유 경로를 유지한 채 전용 저장·읽기 경로부터 추가.
+D1·D2와 기존 공유 수집의 준비 순서 수정은 [별도 작업](../../archive/plans/backlog/knowledge-attachment-consistency.md). 새 기능에 묶거나 선행 조건으로 요구하지 않는 경계. 새 옵션은 기존 공유 경로를 유지한 채 전용 저장·읽기 경로부터 추가.
 
 요청 기능의 최소 완성 단위: 중앙 경로·권한 검사 → 프로젝트 저장소 → 무쓰기 전역 읽기와 통합 조회 → 명시적 이전 → 설정·도움말·스킬·회귀 수용. [계획과 승인 경계](../../plans/backlog/project-local-global-readonly.md), [설계·단계](../../plans/details/project-local-global-readonly/design.md), [수용·이전](../../plans/details/project-local-global-readonly/acceptance.md) 참조.
 

@@ -28,12 +28,14 @@ local harness. Agent directives are English; human documentation is concise Kore
   underspecified. This check wins over no-question workflows. Every question
   is self-contained: what is decided, why, what each choice does; never only a number, file or
   earlier message to look up (such as "decision 25").
-- Use [PLAN](docs/plans/PLAN.md)'s active version and next numbered public test for product work,
+- Use [PLAN](docs/state/PLAN.md)'s active version and next numbered public test for product work,
   unless the current user names another.
   Never invent a later destination.
 - Before each push run `python scripts/dev-check.py quick`.
   Before branch creation/rename run `python scripts/branch-policy.py check <name>`.
   Only main, develop or approved work-class prefixes; never agent-name prefixes (codex/).
+- A blocked, silent or faulty check stops that step: fix the check first or ask; never skip it or rely
+  on a later one (maintainer, 2026-12-23).
 
 ## Read by phase
 

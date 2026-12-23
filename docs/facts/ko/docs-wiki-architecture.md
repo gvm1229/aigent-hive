@@ -27,5 +27,5 @@ index: `docs/facts/` 사용.
 Source workspace 자동 조회: `hive-source.json` 확인 뒤 `hive source-wiki query` 사용.
 Consumer `hive knowledge retrieve`: 등록된 외부 project 전용.
 현재 작업 확인: `PLAN.md`·`CURRENT.md`·소유 active fragment만 사용.
-버전 미정 후보: `docs/plans/backlog/`. 완료·대체 기록: `docs/archive/`.
+버전 미정 후보: `docs/state/BACKLOG.md`. 완료·대체 기록: `docs/archive/`.
 Archive: 자동 작업 문맥과 현재 문서 검사에서 제외.
