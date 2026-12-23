@@ -9,8 +9,8 @@ summary: "0.10.0의 Hive-native Markdown 관계 graph·선택형 Graphify full-r
 tags: [graphify, knowledge, security, v0-10]
 aliases: ["Graphify 도입", "knowledge graph 판정"]
 sources:
-  - "repo:docs/archive/plans/knowledge-relationship-graph-0.10.0.md#sha256:f6efdd74ccfa6e9bbe2b675dde40b3c70b7dfa1b3f36cb0833c5bc65f0c52b90"
   - "repo:docs/archive/plans/backlog/graphify-knowledge-graph.md#sha256:59f0ad7c79e74760ff1c2940f373c861139ef64b96f11e152609bf965b6a8b7b"
+  - "repo:docs/archive/plans/knowledge-relationship-graph-0.10.0.md#sha256:f6efdd74ccfa6e9bbe2b675dde40b3c70b7dfa1b3f36cb0833c5bc65f0c52b90"
   - "repo:docs/research/ai-learning-hive-application-candidates-2026-08-21.md#sha256:14eb21209b147e7ca9947eae8afb09c059d53aedf353c1802620bf8bf4cc0038"
   - "repo:docs/research/graphify-0.10-feasibility.md#sha256:35263777b532e3d1d4ad8c0e8702ec298cc39331d99a2892deef22229e59c6f7"
 links: [global-knowledge-rag, knowledge-storage, shared-index]

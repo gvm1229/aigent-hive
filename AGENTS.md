@@ -28,7 +28,7 @@ local harness. Agent directives are English; human documentation is concise Kore
   is self-contained: what is decided, why, what each choice does; never only a number, file or
   earlier message to look up.
 - Use [PLAN](docs/state/PLAN.md)'s active version and next numbered public test for product work,
-  unless the user names another; never invent a later one.
+  unless the current user names another. Never invent a later destination.
 - Before each push run `python scripts/dev-check.py quick`.
   Before branch creation/rename run `python scripts/branch-policy.py check <name>`.
   Only main, develop or approved work-class prefixes; never agent-name prefixes (codex/).
@@ -37,7 +37,7 @@ local harness. Agent directives are English; human documentation is concise Kore
 ## Read by phase
 
 First source action: [installed usage guard](.agents/directives/07-installed-usage-guard.md) (before edits, delegation or automatic dispatch).
-Then read only matching rows. Linked references are conditional, not recursive.
+Then read only matching rows; linked references are conditional.
 Bare directive filenames refer to `.agents/directives/`; other unlinked paths are repo-relative.
 
 | When | Owner |
