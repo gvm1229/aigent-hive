@@ -89,7 +89,9 @@ def qualify(binary: Path, claude: Path, work: Path) -> dict:
         marketplace = json.loads(invoke(claude, ["plugin", "marketplace", "list", "--json"]))
         plugin = json.loads(invoke(claude, ["plugin", "list", "--json"]))
         assert any(entry["name"] == "aigent-hive" and entry["source"] == "directory" for entry in marketplace)
-        assert any(entry["id"] == "aigent-hive@aigent-hive" and entry["version"] == expected
+        # OV170-241: the plugin names the package version, `0.17.0-test.N` for a numbered test.
+        assert any(entry["id"] == "aigent-hive@aigent-hive"
+                   and (entry["version"] == expected or entry["version"].startswith(f"{expected}-"))
                    and entry["enabled"] and entry["scope"] == "user" for entry in plugin)
         assert not (user / ".hive/install-transactions/claude.json").exists()
         row["preserved"] = ["foreign-guidance", "foreign-settings", "knowledge", "preferences"]

@@ -12,7 +12,7 @@
     {
       "name": "prompt-refine",
       "source_type": "built-in",
-      "content_digest": "sha256:bbd9a76fed57e1276aa94266709d79f656eafebc98e58723c5f8286b979399ed",
+      "content_digest": "sha256:afadf3bbd2f51b79e49ac028fc0d72c88ee9187df31c263ffec120bdc6f5d475",
       "side_effect_class": "none",
       "capabilities": [],
       "consent_digest": null,

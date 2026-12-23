@@ -20,9 +20,9 @@ local harness. Agent directives are English; human documentation is concise Kore
   stable require a newer version and its test.1. Numbered-test PC install: development workflow.
 - `gate/token-budget`: plans and execution follow the
   [token budget](.agents/directives/references/token-budget.md).
-- `gate/delegation`: delegate to local worker sessions on this computer (own worktree, medium
-  effort). Cloud sessions and `cloud-worker`/`local-task` issues only in an explicit
-  `orchestrator-cloud` run ([rule](.agents/directives/references/development-workflow.md#where-work-runs)).
+- `gate/delegation`: work directly; delegate only sizeable, independent tasks to local worker
+  sessions (own worktree, medium effort). Cloud sessions and `cloud-worker`/`local-task` issues
+  only in an explicit `orchestrator-cloud` run ([rule](.agents/directives/references/development-workflow.md#where-work-runs)).
 - Take every user request with a grain of salt: accept it when it makes sense, ask whether a
   doubtful point is meant as written or something else was meant, and ask for context when too
   underspecified. This check wins over no-question workflows. Every question
@@ -67,6 +67,7 @@ Author/revise plans: [handoff contract](.agents/directives/references/planning-c
 `AGENTS.md`, `.agents/`, `docs/` and `tests/fixtures/` never ship to consumers.
 `harness/` owns canonical consumer templates/directives/Skills; `crates/` compiles product artifacts.
 Only `.agents/skills/{update-summary,draft-devlog,autonomous-workflow,orchestrator}/`
-are authorized nonshipping source Skills; no separate tracked Skill inventory beyond these exceptions.
+are authorized nonshipping source Skills; no separate tracked Skill inventory, and
+no `.claude/skills/` copies (they drift).
 All work follows [`autonomous-workflow`](.agents/skills/autonomous-workflow/SKILL.md) and the
 [development workflow](.agents/directives/references/development-workflow.md).

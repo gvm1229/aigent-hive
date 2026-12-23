@@ -7,7 +7,7 @@
 ## 먼저 읽을 문서
 
 1. [cloud 위임](OV153-cloud-mandate.md)과 [실행 장소 규칙](../../plans/overhaul/venue.md)의 진행 기본값·넘기기
-2. [0.15.3 계획](../../plans/active/0.15.3-memory.md)
+2. [0.15.3 계획](../../archive/plans/0.15.3-memory.md)
 3. 요청 원문: [OV153-011](OV153-011-request.md)(추가 보고·A1–A4 포함), [OV153-012](OV153-012-request.md), [OV153-013](OV153-013-request.md)
 4. [단계 5 검토](stage-5-review.md)와 [OV153-008](OV153-008.md)(test.1 수용 기록, test.2 절차의 본보기)
 5. `origin/fix/ov153-011-agent-setup` 브랜치의 `docs/research/overhaul/OV153-011.md`, `OV153-011-test2.md`, `OV153-local-handoff.md`
