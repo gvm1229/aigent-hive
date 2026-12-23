@@ -302,6 +302,9 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                 "Agree scopes so no two edit the same files; merges and new tasks go through you",
                 "its user's words win: never stop, archive or edit it",
                 "keep workers off its files and tell the user",
+                # OV170-266: a background command, not the model, looks for new sessions.
+                "keep a background `hive session slot watch` armed: it looks every 60 seconds without model use",
+                "run `--once` each pass",
             ):
                 self.assertIn(rule, orchestrator)
         body = (SKILL_ROOT / "orchestrator-cloud" / "SKILL.md").read_bytes()
