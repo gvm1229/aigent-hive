@@ -266,6 +266,26 @@ hive usage monitor disable --user-root <user-root>
 - 세션 시작 안내의 반복: 도구마다 판정이 바뀐 때만 다시 표시. 기록 `.hive/runtime/usage-guard/tools/recommendations.json`
 - 추천 없음: 측정값 없음, 15분이 지난 값, 초기화 시각 미상 또는 경과, 있어야 할 한도의 값 누락
 
+### 마무리 알림(OV170-258)
+
+한도를 다 쓰기 전에 Hive가 AI 에이전트에게 작업을 줄이고 마무리해 달라고 부탁하는 글. 앱의 공식 훅으로 글만 전달하며 도구와 요청은 그대로 동작. **부탁이며 보장이 아님.** AI 에이전트가 따르지 않을 수 있고, 실제 앱에서의 효과는 세 앱 모두 아직 미확인.
+
+| 단계 | 때(기본값) | 부탁 | 반복 |
+| --- | --- | --- | --- |
+| 1 줄이기 | 남은 20% | 새 큰 작업과 하위 에이전트 시작 자제, 지금 작업 끝내기 | 세션당 한 번 |
+| 2 마무리 | 남은 3% | 새 단계 없이 저장과 인계 기록 뒤 턴 종료, 초기화 시각 안내 | 작업이 이어지면 10분마다 |
+| 3 유료 사용 | 포함된 한도를 다 쓴 뒤에도 작업이 이어질 때 | 멈추고 유료 사용 가능성을 알린 뒤 계속할지 질문 | 작업이 이어지면 10분마다 |
+
+- 확실한 방법: 돈이 나가지 않게 하려면 계정의 유료 사용 끄기. Claude는 Settings > Usage에서 끄기와 월 한도 설정([공식 안내](https://support.claude.com/en/articles/12429409-extra-usage-for-paid-claude-plans)). Codex는 ChatGPT의 Settings > Usage에서 자동 충전을 끄면 새 구매만 중단되고 이미 가진 크레딧은 계속 쓰일 수 있음([공식 안내](https://help.openai.com/en/articles/12642688-using-credits-for-flexible-usage-in-chatgpt-freegopluspro-sora)). Antigravity는 Settings > Usage의 Enable AI credit overages 끄기([공식 안내](https://antigravity.google/docs/plans))
+- 사용자의 말 우선: 세션에서 계속하라고 말하면 계속. 이때 에이전트가 `hive usage monitor continue --session <id>`를 실행해 그 세션의 초기화 전까지 같은 알림 중단. 1·2단계에서 계속하라고 한 경우 3단계의 유료 사용 질문은 한도를 다 쓴 뒤 따로 전달
+- 하위 에이전트: 결과만 돌려주고 끝내 달라는 부탁으로 변경
+- 쓰는 값: 15분 이내 측정값, 또는 초기화 전의 다 쓴 값. 값이 없거나 오래되면 알림 0건
+- 유료 사용 표시: 유료 사용이 켜졌다고 확인된 때만 "쓰이는 중", 모르면 "쓰일 수 있음". 꺼졌다고 확인되면 3단계 대신 2단계
+- 앱: 지금은 Claude Code만. Codex와 Antigravity는 훅 등록 전이라 전달 0건
+- 바꾸기: `hive setup --scope user --section usage`. 저장 위치 `usage_guard.wrap_up_reminder`(`early_enabled`, `paid_enabled`, `slow_down_remaining_percent`, `wrap_up_remaining_percent`, `apps`)
+- 끄기: 설정 질문, 또는 환경 변수 `HIVE_WRAP_UP_REMINDER=off`. 사용량 모니터 전체를 끄면 함께 꺼짐
+- 확인: `hive usage-guard status`와 `hive usage monitor status`에 켜짐 여부 표시
+
 ### 모델별 한도의 판정(OV170-168)
 
 일부 요금제는 계정 전체 한도 말고 특정 모델만의 한도도 둠. `auto`는 그 한도를 모델 계열마다 판정해 자동 작업의 단계(모델) 선택과 자리 예약에 씀. 직접 시킨 일에는 적용 없음.
