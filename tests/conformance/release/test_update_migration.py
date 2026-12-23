@@ -202,7 +202,7 @@ class Phase6StaticContracts(unittest.TestCase):
         self.assertEqual(jobs["documentation"]["if"], "needs.changes.outputs.scope == 'documentation'")
         self.assertEqual(jobs["rust"]["runs-on"], "ubuntu-latest")
         self.assertEqual(jobs["conformance"]["runs-on"], "ubuntu-latest")
-        self.assertEqual(jobs["platform-smoke"]["strategy"]["matrix"]["os"], ["macos-latest", "windows-latest"])
+        self.assertEqual(jobs["platform-smoke"]["strategy"]["matrix"]["os"], ["windows-latest"])
         platform_commands = "\n".join(step.get("run", "") for step in jobs["platform-smoke"]["steps"])
         for crate in ("hive-core", "hive-render", "hive-update", "hive-cli"):
             self.assertIn(f"-p {crate}", platform_commands)

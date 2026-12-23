@@ -15,7 +15,7 @@ REQUIRED = {
         "Moving only the npm dist-tag is not a promotion",
         "50% of the 1 MiB limit",
         "dedicated test root",
-        "macOS CI jobs replace",
+        "macOS is checked on the maintainer's Mac before a stable release",
         "date-only display bug",
         "only finished, verified user features",
         "never promotes source-private claims",
