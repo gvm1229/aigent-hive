@@ -10,6 +10,7 @@ pub(crate) mod review;
 mod sensor;
 mod state;
 mod status;
+mod stored;
 mod threshold;
 mod transition;
 pub(crate) use transition::StoppedReader;
@@ -601,7 +602,8 @@ fn monitor_status(root: &PinnedTarget) -> Result<Value, AdapterError> {
         "disable":load::<Value>(root, transition::JOURNAL)?,
         "usage_guard_notice":alert::status(&state),
         "scope":alert::MONITOR_SCOPE,"resume_lock":false,"server_billing_interruption_verified":false,
-        "usage_windows":codex_usage_windows(root)}),
+        "usage_windows":codex_usage_windows(root),
+        "providers":stored::report(root.requested_path())}),
     )
 }
 
@@ -1115,7 +1117,8 @@ fn controller_scoped(
     {
         return Err(error("monitor executable or configuration changed"));
     }
-    let Some((initial, identity)) = startup_checks(root, &config, qualification.is_some())? else {
+    let qualifying = qualification.is_some();
+    let Some((initial, identity)) = startup_checks(root, &config, qualifying)? else {
         return Ok(json!({"stopped":true,"reason":"disabled-during-startup"}));
     };
     let pid = std::process::id();
@@ -1128,6 +1131,8 @@ fn controller_scoped(
     let active = initial["app_count"].as_u64().is_none_or(|count| count > 0);
     let desktop = desktop::Desktop::start_scoped(qualification);
     desktop.set_enabled(preferences::load(root)?.desktop_stop);
+    // Claude Code and Antigravity: the last values they handed over (OV170-251).
+    let _stored = (!qualifying).then(|| stored::watch(root.requested_path()));
     // The first reading of this process only re-baselines (OV170-053 follow-up).
     let mut rebaseline = true;
     let mut fault_notice = None;

@@ -275,6 +275,37 @@ where
     Some(outcome)
 }
 
+/// Judge a value that is already stored, without writing it again (OV170-251). It shares the
+/// notice record with [`record_with`], so one crossing sends one notice.
+pub(crate) fn notify_stored_with<S>(
+    user_root: &Path,
+    stored: &ToolReading,
+    now: u64,
+    send: S,
+) -> Option<NotificationOutcome>
+where
+    S: FnOnce(bool, Option<&str>, &str) -> NotificationOutcome,
+{
+    let config = load_config(user_root)?;
+    let tool = super::parse_tool(&stored.tool)?;
+    if !config.selected_hosts.contains(&tool) {
+        return None;
+    }
+    notify_from_config(&config, user_root, tool, stored, now, send)
+}
+
+/// The monitor's production path for a stored value.
+pub(crate) fn notify_stored(
+    user_root: &Path,
+    stored: &ToolReading,
+    now: u64,
+) -> Option<NotificationOutcome> {
+    if crate::display_options::quiet() {
+        return None;
+    }
+    notify_stored_with(user_root, stored, now, production_send)
+}
+
 /// Production path: store the reading and send through the one Hive Discord bot.
 pub(crate) fn record_reading_and_notify(user_root: &Path, stored: &ToolReading) {
     if crate::display_options::quiet() {
