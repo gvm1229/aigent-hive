@@ -335,7 +335,8 @@ fn described(
     let values = json!({"interface_language":effective["interface_language"],
         "wiki":{"enabled":effective["wiki_enabled"],"language":effective["wiki_language"]},
         "persona":{"id":effective["persona_id"],"custom_description":effective["persona_custom_description"]},
-        "skills":{"mode":"individual","selected":effective["selected_project_skills"]},
+        "skills":stored.and_then(|answers| answers.get("skills")).cloned()
+            .unwrap_or_else(|| json!({"mode":"all"})),
         "usage_stop_remaining_percent":effective["usage_stop_remaining_percent"]});
     for entry in questions.as_array_mut().expect("questions") {
         let key = entry["question"]["key"]

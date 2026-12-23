@@ -27,16 +27,17 @@ Use only for an installed consumer project.
 - Resolve the project and verified executable, inspect Git changes and Hive ownership, and
   preserve unrelated edits. Never select a different release or install it without authority.
 
-## First project Skill policy update
+## Project Skill choice
 
-- A missing project_skill_policy_version proposes daily-work as the new default, with 23 Skills
-  when Wiki is enabled. Explain the selected list, removals and plugin/local delivery in preview.
-- The user can accept the default or customize it. For a requested customization, use project-setup
-  to change only the Skill selection with the other validated preferences retained, then preview
-  again. Do not force the default or restart unrelated questions.
-- Policy 1 records the final choice. Later upgrades retain that choice, including an empty list.
-  Preserve modified and foreign Skills and explain remaining duplicates; global updates never
-  apply this transition across projects.
+- A project uses every project Skill except the ones its answers turn off. An update therefore adds
+  new Skills by itself and keeps exclusions. Name added and removed Skills in the preview. A stored
+  0.16 suite such as daily-work now means all Skills.
+- An individually chosen list, including an empty one, is the user's own: an update never adds a
+  Skill to it. When the release has Skills that list lacks, name them once in that update and ask
+  whether to keep the list or switch to all Skills with exclusions. Switch only on the user's
+  answer, through project-setup, changing only the Skill selection.
+- Preserve modified and foreign Skills and explain remaining duplicates. An empty or missing answer
+  keeps the list.
 
 ## Upgrade workflow
 

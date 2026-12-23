@@ -40,7 +40,7 @@ CANONICAL_VISIBLE_PATHS = (
     ".hive/team/roles/README.md",
     ".hive/team/roles/reviewer.md",
 )
-BUILTIN_SKILL_NAMES = tuple(sorted(next(item["skills"] for item in read_yaml(REPOSITORY_ROOT / "harness/project-setup/skill-suites.yml")["project_skill_suites"] if item["id"] == "daily-work")))
+BUILTIN_SKILL_NAMES = tuple(sorted(name for group in read_yaml(REPOSITORY_ROOT / "harness/project-setup/skill-suites.yml")["project_skill_groups"] for name in group["skills"]))
 CODEX_HIVE_PROJECTION_PATHS = {
     *{f"skills/{relative}" for relative in BUILTIN_REFERENCE_PATHS if relative.split("/",1)[0] in BUILTIN_SKILL_NAMES},
     # Every directory between a Skill and its reference file, including vendored upstream folders.
