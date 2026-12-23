@@ -307,7 +307,6 @@ pub(super) fn question_title(id: &str, korean: bool) -> &'static str {
         "usage-midway-threshold" => ("실행 중 기준 이하", "During work: threshold"),
         "usage-midway-reset" => ("실행 중 기간 초기화", "During work: period reset"),
         "usage-midway-zero-quota" => ("실행 중 0%", "During work: zero quota"),
-        "usage-midway-failure" => ("실행 중 조회 실패", "During work: failed check"),
         "codexbar-fallback" => ("CodexBar 대체 조회", "CodexBar fallback"),
         "discord-enabled" => ("Discord 알림", "Discord notices"),
         "discord-layout" => ("Discord 채널 배치", "Discord channel layout"),

@@ -2261,39 +2261,9 @@ fn enforce_captured_inner(
             &config,
             arguments.account_digest.as_deref(),
         );
-        let warning = observation_warning::describe(
-            &mut result,
-            &config,
-            &observation,
-            failure.as_ref(),
-            shown,
-        );
-        if notices::claim_discord_failure(
-            arguments.user_root.as_deref(),
-            runtime,
-            &config,
-            arguments.account_digest.as_deref(),
-        ) {
-            let windows = warning.missing_windows;
-            let (enabled, channel) = config.discord_route(DiscordCategory::UsageGuard);
-            let outcome = crate::discord::notify_content(
-                enabled,
-                channel,
-                &crate::discord::observation_warning_content(
-                    &crate::discord::UsageObservationWarning {
-                        project_name: &config.project_name,
-                        host_scope: &config.primary_host,
-                        missing_windows: &windows,
-                        cause: warning.cause,
-                        capture_reason: failure.as_ref().map(|failure| failure.reason.as_str()),
-                        interface_language: &config.interface_language,
-                    },
-                ),
-            );
-            if let Some(data) = result.data.as_mut() {
-                data["discord_notification"] = json!({ "outcome": outcome.as_str(), "outbound_only": true, "kind": "observation-warning" });
-            }
-        }
+        // The result names the cause and the fix. A failed measurement is never sent to Discord
+        // (maintainer, 2026-12-23, OV170-251).
+        observation_warning::describe(&mut result, &config, &observation, failure.as_ref(), shown);
         return Ok(result);
     }
     if observation.decision != Some("usage-unknown") {
@@ -2669,9 +2639,14 @@ fn record_discord_notification(
     config: &InstalledUsageConfig,
     marker: &HaltMarker,
 ) {
-    let (enabled, channel) = config.discord_route(DiscordCategory::UsageGuard);
-    let outcome =
-        crate::discord::notify_usage_halt(enabled, channel, &halt_notification(config, marker));
+    // Only a measured value is announced; a failed measurement stays in this result (OV170-251).
+    let outcome = if marker.remaining_percent.is_some() {
+        let (enabled, channel) = config.discord_route(DiscordCategory::UsageGuard);
+        crate::discord::notify_usage_halt(enabled, channel, &halt_notification(config, marker))
+            .as_str()
+    } else {
+        "not-sent-unmeasured"
+    };
     if let Some(data) = result
         .data
         .as_mut()
@@ -2679,7 +2654,7 @@ fn record_discord_notification(
     {
         data.insert(
             "discord_notification".to_owned(),
-            json!({ "outcome": outcome.as_str(), "outbound_only": true }),
+            json!({ "outcome": outcome, "outbound_only": true }),
         );
     }
 }
@@ -7005,7 +6980,7 @@ usage_guard:
         assert!(screen.contains("사용한 양(%): 3"), "{screen}");
         assert!(!screen.contains("남은 사용량"), "{screen}");
 
-        // 97% used is 3% remaining: work stops and Discord says 97% used.
+        // 97% used is 3% remaining: work stops and Discord names what is left, as for every host.
         capture_from(
             user.path(),
             &status_line_input("direction", source.path(), Some((97.0, 97.0))),
@@ -7024,8 +6999,7 @@ usage_guard:
         let mut config = parse_installed_config(installed_config("claude", true, false)).unwrap();
         config.interface_language = "ko".to_owned();
         let notice = crate::discord::halt_content(&super::halt_notification(&config, &marker));
-        assert!(notice.contains("사용한 양: 97.00%"), "{notice}");
-        assert!(!notice.contains("남은 사용량"), "{notice}");
+        assert!(notice.contains("사용량이 3% 남았습니다"), "{notice}");
     }
 
     /// OV170-180 (design test 78): the status line's `context_window` is kept for its session

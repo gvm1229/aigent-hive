@@ -67,7 +67,7 @@ pub(super) fn collect<R: BufRead, W: Write>(
         .legacy_migration
         .as_ref()
         .expect("legacy collection");
-    let current = crate::usage_monitor::inspect_saved_choice(root)
+    let current = crate::usage_monitor::inspect_setup_choice(root)
         .map_err(|error| SetupError::Conflict(error.message().into()))?;
     if current != binding.monitor_choice {
         return Err(SetupError::Conflict(
