@@ -292,9 +292,9 @@ class V09HiveSkillProjectionTests(unittest.TestCase):
                 "`start_session` with a local target",
                 "never a cloud session, cloud scheduled task or cloud-agent issue",
                 "the user calls `orchestrator-cloud` for those",
-                # OV170-262: the commanding session reports progress as a percentage.
-                "After each confirmed merge or finished task, wake-up turns too, report plan progress as "
-                '"63% (24/38)" and the biggest one left.',
+                # OV170-262, amended 2026-12-24: every turn ends with progress as a percentage.
+                "End every turn, wake-up turns and turns with no merge too, by reporting plan progress as "
+                '"63% (24/38)" and the biggest item left.',
                 # OV170-265: the commanding session coordinates every other live session of the project.
                 "When another live session commands, ask the user once whether command moves here; if not, work alone",
                 "it confirmed it stopped commanding; then send its workers their new tickets",

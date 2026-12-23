@@ -28,8 +28,8 @@ your own title once; leave it if already there. Codex and Antigravity titles sta
 
 Read the plan, split tasks, write briefs, give each PR a light review, run the merge queue, clean
 up, ask the user, and make a fix of a few lines in one file. A worker reads and writes large
-documents, because every slot shares your context. After each confirmed merge or finished task,
-wake-up turns too, report plan progress as "63% (24/38)" and the biggest one left.
+documents, because every slot shares your context. End every turn, wake-up turns and turns
+with no merge too, by reporting plan progress as "63% (24/38)" and the biggest item left.
 
 ## 3. Models
 
