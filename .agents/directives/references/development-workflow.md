@@ -288,7 +288,8 @@ this section says how.
 
 - No standing pre-approval exists for the subscriber notice. Show its draft together with the
   stable-go question; the stable go under `gate/release-approval` covers the notice.
-- Stable readiness includes Codex checks wherever Hive supports Codex as a host.
+- Stable readiness includes checks on each host that Hive supports
+  ([host coverage](product-rules.md#host-coverage)).
 - One recorded `main` exception: on 2026-12-18 the maintainer approved taking only `.gitignore`
   and `.claude/settings.json`, copied whole from `develop`, to `main` in one commit. It is not a
   precedent. Before any `develop → main` merge, read the

@@ -28,15 +28,11 @@
     },
     {
       "path": "AGENTS.md",
-      "text": "Only main, develop or approved work-class prefixes; never agent-name prefixes (codex/)."
-    },
-    {
-      "path": "AGENTS.md",
       "text": "- A blocked, silent or faulty check stops that step: fix it first or ask; never skip it."
     },
     {
       "path": "AGENTS.md",
-      "text": "are authorized nonshipping source Skills; no separate tracked Skill inventory, and"
+      "text": "are authorized nonshipping source Skills;"
     },
     {
       "path": ".agents/directives/00-editing-discipline.md",
