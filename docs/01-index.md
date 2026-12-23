@@ -383,7 +383,7 @@ Fact별 catalog는 migration 완료 뒤 이 section과 [Fact 안내](facts/READM
 - [Aigent Hive v0.14.0 업데이트 내역:](releases/0.14.0.subscriber.ko.md)
 - [0.14.0 정식 배포 근거](research/stable-release-0.14.0.md)
 
-- [0.14.2 큰 파일 정리 결정](decisions/monitor-cleanup-0.14.2.md)·[활성 항목](plans/active/overhaul-0.14.2.md)
+- [0.14.2 큰 파일 정리 결정](decisions/monitor-cleanup-0.14.2.md)·[활성 항목](archive/plans/overhaul-0.14.2.md)
 - [OV142-001 버전 전환 근거](research/overhaul/OV142-001.md)
 - [OV142-002 큰 파일 삭제 근거](research/overhaul/OV142-002.md)
 - [OV142-003 정리 회귀와 이전판 자료 근거](research/overhaul/OV142-003.md)
