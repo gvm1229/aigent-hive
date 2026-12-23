@@ -10,7 +10,7 @@ tags: [github-actions, policy, security]
 aliases: ["Allow GitHub Actions to create and approve pull requests", "can_approve_pull_request_reviews"]
 sources:
   - "repo:.agents/directives/05-security-safety.md#sha256:a516e965e83fa9a53e3d6e2927006b0232ab876d763ef9b11fae256aec231e2b"
-  - "repo:docs/decisions/actions-pr-permission-off.md#sha256:8bb4e577018bc8718121bfb3e03e8e0b09b041ee96ff09ee6bd5c9ad0c8c5696"
+  - "repo:docs/decisions/actions-pr-permission-off.md#sha256:311cd3b367b195bc862bf84dd6d12babd28ec52240e9159651febbd43182282f"
 links: [branch-naming-policy]
 reviewed_revision: "git:cd1a5d62ec91299d22428de20083a18287f4ce57"
 status: active
