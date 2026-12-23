@@ -1,6 +1,6 @@
 interface:
   display_name: "Wrap up session"
-  short_description: "(wrap-up) Let running work finish, keep every result, and write a handoff for the next session."
-  default_prompt: "Use $aigent-hive:wrap-up: start nothing new, let running work finish, save every result, write the handoff, and tell me whether this session is safe to close."
+  short_description: "(wrap-up) Let running work finish, keep every result, and give a handoff and a prompt for the next session."
+  default_prompt: "Use $aigent-hive:wrap-up: start nothing new, let running work finish, save every result, write the handoff, tell me whether this session is safe to close, and end with a prompt I can send to the new session."
 policy:
   allow_implicit_invocation: true
