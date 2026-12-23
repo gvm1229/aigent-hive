@@ -31,7 +31,7 @@
 - [usage_monitor.rs](../../crates/hive-cli/src/usage_monitor.rs)의 `sensor_worker`와 격리 조회 작업은 기존 사용량 모듈의 `MonitorSensor`·`core_snapshots` 사용. 별도 모델 호출로 사용량을 추정하는 새 구현 없음
 - [state.rs](../../crates/hive-cli/src/usage_monitor/state.rs)는 공통 `UsageSnapshot`·`detect_usage_reset` 사용. 초기화 판정은 기존 초기화 보호에서 계승,0.7~0.9에 이미 같은 초기화 판정이 있었다는 주장 제외
 - 추가한 부분: 앱과 독립된 수명·조회 실패 시한, 기존 앱 연결 인증, 실제 대화·실행 식별, 직접 취소 요청, 결과 확인, 사건별 중복 억제, 별도 이유 알림
-- [desktop.ps1](../../crates/hive-cli/src/usage_monitor/desktop.ps1)의 직접 요청과 [실제 중단 확인](session-stop-0.12.1.md). 앱 종료·재개 잠금 없이 한 차례 처리
+- desktop.ps1(0.17.0에서 제거)의 직접 요청과 [실제 중단 확인](session-stop-0.12.1.md). 앱 종료·재개 잠금 없이 한 차례 처리
 - 공개0.13.0의 사건 조건은 초기화와 관측 공백, 일반 하한은 사전 검사만 적용. 후속 승인한 개발0.13.1은 공통 하한 정책을 같은 직접 취소 경로에 연결, 실제 앱 수용은 별도
 
 ## 난항의 원인과 설명 책임

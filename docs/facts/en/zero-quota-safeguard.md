@@ -5,18 +5,14 @@ topic_slug: zero-quota-safeguard
 language: en
 counterpart: ../ko/zero-quota-safeguard.md
 title: "Legacy Zero Quota Safeguard"
-summary: "Legacy exhaustion protection is preserved by migration; new 0.14.0 v2 policies default off."
+summary: "0.17.0 removed exhaustion stops; earlier choices are read without effect and earlier evidence is kept."
 tags: [exhaustion, session, usage, v0-12-0]
 aliases: []
 sources:
-  - "repo:crates/hive-cli/src/usage_control.rs#fn:control_session#sha256:d0dfa7afd90b9cd4dbc87bd0c429d21cad12fbf0c6b228b8a1f61dc63a63ad53"
-  - "repo:crates/hive-cli/src/usage_control.rs#fn:effective_zero_quota_enabled#sha256:da8f2c23948e9575327b7acc705f1fa8c16d712a49f17f937693603c0c228ac8"
-  - "repo:crates/hive-cli/src/usage_control.rs#fn:enforce_captured_inner#sha256:2e786a83778de1a87ab0277e8076e220056891e38235f1c55473739431df91e5"
-  - "repo:crates/hive-cli/src/usage_control.rs#fn:evaluate_host_decision#sha256:feb1a58dd0580ce33c1dbf8c01e93a2e738ea2c7febc1c4989790a5a602e1984"
+  - "repo:crates/hive-cli/src/usage_control.rs#fn:control_session#sha256:b72336c482fb8493e1f0d2a42fe307924543c76f1bcbd17c31e7c1797ab99864"
+  - "repo:crates/hive-cli/src/usage_control.rs#fn:enforce_captured_inner#sha256:fdf9a1e086ed1bdd0baebfe5645cf72323af8ae90385bac456024c03ef72efe0"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:f6c718e119b5589f14bf469db0d6ece92e0a58aa6a3395f2659ecff7ff9f0b7d"
-  - "repo:crates/hive-core/src/preferences.rs#sha256:06da1ef36620f900443e20dd1c71175d9667b1cc8b38f52f1e762243357d8129"
-  - "repo:crates/hive-core/src/usage_guard.rs#fn:evaluate_all_windows#sha256:d34db66d5e5e9c93493a998f921eb37d75058277fc065d68b3de2cf52b4bd652"
-  - "repo:crates/hive-core/src/usage_guard.rs#fn:evaluate_zero_quota#sha256:a2887daf36e5d6364397ae14853ce3028e0eaf8e8fc8490397ffa533b26a5416"
+  - "repo:crates/hive-core/src/preferences.rs#sha256:5d6906b407dfb17bab2214734cb0139e9ddd1685080d4fea4790c05cc3a542bf"
   - "repo:crates/hive-core/src/usage_guard.rs#fn:validate_snapshot#sha256:8aa41dc320939f19cfb74491cb323ba1de9803bf790cad2972ef68052631d397"
   - "repo:docs/archive/facts/usage-guard-before-0.13.2.md#sha256:2932a83938b49c193b67e38ba1400c25d3890070dba480674284dc9e2dee07fa"
   - "repo:docs/archive/plans/usage-defaults-0.14.0.md#sha256:3f64e2281b9184166dc381fb32fd27322bbcfc2dfa6aa093fb070a25a9cbc8dd"
@@ -32,4 +28,4 @@ status: active
 
 # Legacy Zero Quota Safeguard
 
-0.13.2 accepts 0-99% floors. Zero remains enabled: positive quota permits work; any exhausted window/pool blocks regardless of credits or ordinary disable. Missing, stale or invalid usage blocks. Opt-out needs separate exact host/session/process consent. Fresh positive usage permits rechecking; reset acknowledgement cannot clear exhaustion. Zero receipts are turn-bound; new turns stop again. Observed exhaustion forbids checkpoint, knowledge, lint, Git, cleanup and handoff tools. 0.13.2 Windows controlled stops passed; billing prevention and natural-reset interruption remain unverified. Prior evidence is archived. New 0.14.0 v2 protection defaults off; legacy mappings preserve existing choices.
+0.17.0 removed this safeguard: at 0% requested work goes on and only new automatic work is refused. Earlier choices are read without effect. In 0.13.2 any exhausted window or pool blocked work regardless of credits, and so did missing, stale or invalid usage; opting out needed separate host/session/process consent. 0.13.2 Windows controlled stops passed; billing prevention and natural-reset interruption were never verified. 0.14.0 v2 protection defaulted off. Prior evidence is archived.
