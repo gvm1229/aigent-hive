@@ -49,7 +49,9 @@ pub(crate) fn machine_protocol(arguments: &[String]) -> bool {
             | (Some("policy" | "workspace"), Some("hook"))
             | (Some("usage"), Some("capture" | "statusline"))
             | (Some("discord"), Some("inbound"))
-    )
+    ) || (first == Some("usage")
+        && second == Some("monitor")
+        && arguments.get(2).map(String::as_str) == Some("remind"))
 }
 
 /// Scans, validations, previews and dry runs list paths that would change, not paths that did.

@@ -16,6 +16,16 @@ VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
 STATES = ("complete", "agent-owned", "awaiting-user-authority", "awaiting-external-evidence", "blocked", "reopened")
 WAITING = {"awaiting-user-authority", "awaiting-external-evidence", "blocked"}
 SCOPES = ("product", "source", "release")
+HOSTS = ("Claude", "Codex", "Antigravity")
+HOST_STATE = re.compile(r"supported; evidence: .*\[[^]]+\]\([^)\s]+\).*"
+                        r"|(?:unverified|unsupported); reason: \S.*?; fallback: \S.*")
+# Product fragments registered before the host coverage rule (2026-12-24). Never add an entry;
+# remove one when its fragment is archived or gains its host lines.
+HOSTLESS_FRAGMENTS = frozenset(f"docs/plans/active/0.17.0-{name}.md" for name in (
+    "autonomous-loop", "home-workspace", "loop-resume-rename", "model-table", "orchestrator-skill",
+    "prerelease-fixes", "prerelease-fixes-2", "project-sync", "rule-scope", "skills-browser",
+    "subfunctions-realign", "update-help", "update-path-audit", "usage-auto", "usage-monitor",
+))
 START = "<!-- HIVE:PLAN-STATE:START -->"
 END = "<!-- HIVE:PLAN-STATE:END -->"
 MAX_PLAN_BYTES = 8192
@@ -108,6 +118,19 @@ def field(text: str, name: str) -> str:
     return values[0]
 
 
+def check_hosts(text: str, relative: str, scope: str) -> None:
+    """Require one valid support state per host; the evidence itself still needs review."""
+    found = re.findall(r"^> Host ([^:\r\n]+):[ \t]*(.*?)\s*$", text, re.M)
+    if not found and (scope != "product" or relative in HOSTLESS_FRAGMENTS):
+        return
+    if sorted(name for name, _ in found) != sorted(HOSTS):
+        raise PlanError(f"expected exactly one 'Host' line each for {', '.join(HOSTS)}: {relative}")
+    for name, value in found:
+        if not HOST_STATE.fullmatch(value):
+            raise PlanError(f"Host {name} needs 'supported; evidence: <link>' or "
+                            f"'unverified|unsupported; reason: ...; fallback: ...': {relative}")
+
+
 def evidence_input(root: Path, locator: str, inputs: dict[Path, bytes]) -> None:
     match = re.fullmatch(r"repo:([^#]+)#sha256:([0-9a-f]{64})", locator)
     if match is None or not match[1].startswith(("docs/", "tests/results/")):
@@ -182,6 +205,7 @@ def load_plan(root: Path) -> Plan:
         scope = field(fragment, "Scope")
         if scope not in SCOPES:
             raise PlanError(f"unsupported fragment scope: {scope}")
+        check_hosts(fragment, relative, scope)
         lines = fragment.splitlines()
         count = 0
         metadata_lines = set()
