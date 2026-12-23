@@ -15,6 +15,8 @@
     "entry_count",
     "added_count",
     "unchanged_count",
+    "lifetime_updated_count",
+    "lifetime_updated_paths",
     "conflict_paths",
     "target_state_digest",
     "detached_collection_ids",
@@ -49,6 +51,18 @@
     "entry_count": { "type": "integer", "minimum": 0, "maximum": 10000 },
     "added_count": { "type": "integer", "minimum": 0, "maximum": 10000 },
     "unchanged_count": { "type": "integer", "minimum": 0, "maximum": 10000 },
+    "lifetime_updated_count": {
+      "description": "Claims already present with the same content whose lifetime metadata, such as a deprecation, the bundle updates.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10000
+    },
+    "lifetime_updated_paths": {
+      "type": "array",
+      "maxItems": 10000,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/portable_path" }
+    },
     "conflict_paths": {
       "type": "array",
       "maxItems": 10000,
@@ -89,7 +103,7 @@
     "rollback": { "$ref": "#/$defs/rollback" },
     "collection_tables": { "$ref": "#/$defs/collection_tables" }
   },
-  "x-countInvariant": "added_count + unchanged_count + conflict_paths.length = entry_count",
+  "x-countInvariant": "added_count + unchanged_count + lifetime_updated_count + conflict_paths.length = entry_count",
   "allOf": [
     {
       "if": { "properties": { "mode": { "const": "dry-run" } }, "required": ["mode"] },
@@ -110,6 +124,7 @@
       "then": {
         "properties": {
           "added_count": { "const": 0 },
+          "lifetime_updated_count": { "const": 0 },
           "canonical_mutation": { "const": false },
           "transfer_preview_digest": { "$ref": "#/$defs/sha256" },
           "rollback": { "$ref": "#/$defs/no_rollback" }
@@ -133,12 +148,15 @@
       "then": {
         "properties": {
           "mode": { "enum": ["apply", "apply-excluding-conflicts"] },
-          "added_count": { "minimum": 1 },
           "changed_paths": { "minItems": 1 },
           "canonical_mutation": { "const": true },
           "transfer_preview_digest": false,
           "rollback": { "$ref": "#/$defs/no_rollback" }
-        }
+        },
+        "anyOf": [
+          { "properties": { "added_count": { "minimum": 1 } } },
+          { "properties": { "lifetime_updated_count": { "minimum": 1 } } }
+        ]
       }
     }
   ],

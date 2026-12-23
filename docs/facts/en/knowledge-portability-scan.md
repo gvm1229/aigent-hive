@@ -9,7 +9,7 @@ summary: "v0.9 implements checksummed canonical bundles, normalized collections,
 tags: [collection, knowledge, portability, scan, v0-9]
 aliases: ["Directory knowledge scan", "Hive knowledge bundle"]
 sources:
-  - "repo:crates/hive-wiki/tests/knowledge_bundle_qualification.rs#sha256:5ab4962fcae05cc6e4020bb292889824e905b98ce7851214d8978bde7008f9f4"
+  - "repo:crates/hive-wiki/tests/knowledge_bundle_qualification.rs#sha256:57705f995d78f9d2b3a26c86535a8949acd654731ae1b3a938d529e685f35178"
   - "repo:crates/hive-wiki/tests/knowledge_retrieval_qualification.rs#sha256:31a85c7efc1b2e8b6b1d35be2530d221d53b8a3482b9689ec0db930ff6ace132"
   - "repo:docs/archive/plans/releases/0.9.0/v0.9.0-knowledge-portability-scan.md#sha256:976150863fbb552b17b456b5bdaf4f6ce2780dcd7ed9af45ebcf565aae709e05"
   - "repo:docs/decisions/ADR-0016-global-knowledge-rag.md#sha256:fcbeb8013ecc51ea78bb0087d0172372840585b7878f3f72c3fdf0b74b805080"
