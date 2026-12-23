@@ -12581,7 +12581,7 @@ mod tests {
         assert!(korean.contains("명시적 요청이 없는 한 모든 질문과 응답에 한국어 사용"));
         assert!(korean.contains("다른 언어로 작성된 메시지만으로 이 선호를 변경하지 않음"));
         assert!(korean.contains("대체 가능한 일반 영어 단어의 한영 혼용 금지"));
-        // OV170-254: natural Korean rules reach every Korean reply, not only selected rewrites.
+        // OV170-258: natural Korean rules reach every Korean reply, not only selected rewrites.
         assert!(korean.contains("모든 한국어는 첫 문장부터 `aigent-hive:humanize-kor`"));
         assert!(!english.contains("humanize-kor"));
         assert!(korean.contains("다섯 살 아이도 배경지식 없이 이해할 쉬운 말"));

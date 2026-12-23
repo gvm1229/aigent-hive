@@ -116,7 +116,7 @@ class SyncUpstreamContract(unittest.TestCase):
         self.assertEqual(lock["sources"][0]["commit"], second)
 
     def test_a_projected_rulebook_change_is_flagged_for_review(self) -> None:
-        """OV170-254: a Markdown file the lock ships inside a Hive Skill counts as an instruction."""
+        """OV170-258: a Markdown file the lock ships inside a Hive Skill counts as an instruction."""
         self.publish("acme/rules", {"LICENSE": b"MIT License\n", "skills/demo/references/rules.md": b"v1\n",
                                     "skills/demo/references/notes.md": b"notes\n"})
         source = self.source("rules", "acme/rules")

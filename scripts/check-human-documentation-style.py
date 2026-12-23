@@ -101,7 +101,7 @@ def is_candidate(name: str) -> bool:
 
 
 EXCLUDED_DIRECTORIES = {".agents/work", ".omx", "target", "tests/work", "hive-workspace"}
-# Third-party text kept byte-for-byte (OV170-254): editing it for style would break the exact copy.
+# Third-party text kept byte-for-byte (OV170-258): editing it for style would break the exact copy.
 # Hive's own files beside these folders, such as THIRD_PARTY_NOTICES.md, stay checked.
 VENDORED_UPSTREAM = re.compile(
     r"harness/(?:upstream/[^/]+"

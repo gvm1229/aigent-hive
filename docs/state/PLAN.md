@@ -45,7 +45,8 @@
 | orchestrator 제품 Skill·자율 루프·출시 자격 | 18 | 4 | 81.8% |
 | 서명된 모델 표 | 3 | 2 | 60.0% |
 | 사용량 보호 auto 방식 | 14 | 10 | 58.3% |
-| **현재 범위 합계** | **163** | **40** | **80.3%** |
+| 사용량 모니터 전환 | 0 | 4 | 0.0% |
+| **현재 범위 합계** | **163** | **44** | **78.7%** |
 <!-- HIVE:PLAN-STATE:END -->
 
 ## Active fragments
@@ -53,7 +54,7 @@
 | Fragment | Checklist | 범위 |
 | --- | --- | --- |
 | [0.17.0-autonomous-loop.md](../plans/active/0.17.0-autonomous-loop.md) | `OV170-001–014`·`OV170-024–027`, `OV170-053` | 자율 루프와 넘어온 항목 |
-| [0.17.0-subfunctions-realign.md](../plans/active/0.17.0-subfunctions-realign.md) | `OV170-015–019`, `OV170-064` | 하위 기능 역할 재배치 |
+| [0.17.0-subfunctions-realign.md](../plans/active/0.17.0-subfunctions-realign.md) | `OV170-015–019`, `OV170-064`, `OV170-258` | 하위 기능 역할 재배치 |
 | [0.17.0-skills-browser.md](../plans/active/0.17.0-skills-browser.md) | `OV170-020–023` | 자율 진행·정리 Skill·브라우저 |
 | [0.17.0-project-sync.md](../plans/active/0.17.0-project-sync.md) | `OV170-029–033`, `OV170-036`, `OV170-052` | 전역 업데이트로 프로젝트 맞추기 |
 | [0.17.0-home-workspace.md](../plans/active/0.17.0-home-workspace.md) | `OV170-046–051` | 세션 작업 폴더 |
@@ -67,6 +68,7 @@
 | [0.17.0-orchestrator-skill.md](../plans/active/0.17.0-orchestrator-skill.md) | `OV170-153`, `OV170-157–164`, `OV170-174`, `OV170-183–184`, `OV170-187–188`, `OV170-191–194`, `OV170-197`, `OV170-244,247` | orchestrator 제품 Skill·자율 루프·출시 자격 |
 | [0.17.0-model-table.md](../plans/active/0.17.0-model-table.md) | `OV170-154–156`, `OV170-243` | 서명된 모델 표 |
 | [0.17.0-usage-auto.md](../plans/active/0.17.0-usage-auto.md) | `OV170-165–173`, `OV170-175–181`, `OV170-185–186`, `OV170-240,245–246,249–251` | 사용량 보호 auto 방식 |
+| [0.17.0-usage-monitor.md](../plans/active/0.17.0-usage-monitor.md) | `OV170-254–257` | 사용량 모니터 전환 |
 
 ## 이전 근거
 
