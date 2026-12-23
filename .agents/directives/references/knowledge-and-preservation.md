@@ -4,15 +4,11 @@
 
 | Content | Location |
 | --- | --- |
-| Active plan index | `docs/plans/PLAN.md` |
+| Status, plan index, handoff, postponed work | `docs/state/` (04) |
 | Active checklists | `docs/plans/active/` |
-| Version-unbound candidates | `docs/plans/backlog/` |
 | Completed or superseded history | `docs/archive/` |
-| Current handoff | `docs/state/CURRENT.md` |
 | Decisions, research, architecture, guides | matching `docs/` directory |
 | Atomic source facts | `docs/facts/en/`, `docs/facts/ko/` |
-
-Chat history, runtime scratch state, issue drafts, and SQLite are not durable project memory.
 
 ## User and source fact gates
 

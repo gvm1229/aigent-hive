@@ -1,6 +1,6 @@
 # 기존 읽기·쓰기 기능 보존 회귀
 
-[설계](design.md) · [수용](acceptance.md) · [별도 공통 연결 작업](../../backlog/knowledge-attachment-consistency.md)
+[설계](design.md) · [수용](acceptance.md) · [별도 공통 연결 작업](../../../archive/plans/backlog/knowledge-attachment-consistency.md)
 
 ## 필수 계약
 

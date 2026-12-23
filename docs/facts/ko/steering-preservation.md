@@ -10,7 +10,7 @@ tags: [agent, directives]
 aliases: []
 sources:
   - "repo:.agents/directives/references/follow-up-instructions.md#sha256:e06c604bfc0f46b38c7affdc30c5a56e71945c340618f7167a96ad69f40c7ea9"
-  - "repo:docs/plans/backlog/steering-0.12.1.md#sha256:301c9de3ece93637685e511b27daad7e3f8cc5946c6ecfe5f4829daf28a29adb"
+  - "repo:docs/plans/backlog/steering-0.12.1.md#sha256:9d48484ab8651755010120fbf7b6c630ffb1acb8af567ef592bc3fa929ab46c7"
   - "repo:docs/research/steering-preservation-0.12.1.md#sha256:f1fa4fce858882e1aff4221b5bb5a8f86c14c1354ac71eb05f939eee8cc91069"
 links: [agent-autonomous-continuation]
 reviewed_revision: "git:7673c0ca72551d413d7f9e41f00d88c3f388b027"

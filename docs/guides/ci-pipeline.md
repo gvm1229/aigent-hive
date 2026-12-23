@@ -1,6 +1,6 @@
 # CI 구성과 속도
 
-`.github/workflows/ci.yml`의 작업 구성, 변경 분류, 시간 측정 근거. 결정 기록: [CI 시간 단축 계획](../plans/ci-speed-up.md).
+`.github/workflows/ci.yml`의 작업 구성, 변경 분류, 시간 측정 근거. 결정 기록: [CI 시간 단축 계획](../archive/plans/ci-speed-up.md).
 
 ## 변경 분류
 
@@ -10,13 +10,13 @@
 | --- | --- |
 | `scope=documentation` | 빌드가 읽지 않는 사람용 문서만 변경. 문서 lane만 실행 |
 | `scope=product` | 그 밖의 변경. Linux Rust·적합성·Copier 실행 |
-| `platform=full` | Windows·macOS 작업 실행(`Conformance (Windows …)`, `Platform smoke`, `Transfer …`) |
+| `platform=full` | Windows 작업과 운영체제 간 이전 실행(`Conformance (Windows …)`, `Platform smoke`, `Transfer …`) |
 | `platform=skip` | 모든 제품 경로가 분류기의 Linux 전용 목록에 속할 때만 생략 |
 
 - push(main·develop): 항상 `product`·`full`
 - 제품 Markdown: `harness/`·`crates/`·`vendor/`·`tests/fixtures/`·`schemas/`·`packaging/` 아래 파일과 crate가 `include_str!`·`include_bytes!`로 읽는 파일
-- Linux 전용 목록: `.agents/`·`docs/`·`website/`, `ci.yml` 밖의 작업 파일, 검사·출시용 스크립트, Windows·macOS에서 실행하지 않는 Python 적합성 시험
-- 목록 밖 새 경로: 항상 `full`. 새 스크립트·시험을 Windows·macOS에서 실행하지 않는다면 목록 추가와 `tests/conformance/release/test_ci_pipeline.py` 시험 추가 필요
+- Linux 전용 목록: `.agents/`·`docs/`·`website/`, `ci.yml` 밖의 작업 파일, 검사·출시용 스크립트, Windows CI와 맥 검사에서 실행하지 않는 Python 적합성 시험
+- 목록 밖 새 경로: 항상 `full`. 새 스크립트·시험을 Windows CI에서 실행하지 않는다면 목록 추가와 `tests/conformance/release/test_ci_pipeline.py` 시험 추가 필요
 
 ## 병합 관문
 
@@ -24,8 +24,20 @@
 
 - `documentation`: 문서 lane 성공 필요
 - `product`: Rust·Linux 적합성·Copier 성공 필요
-- `full`: Windows·macOS 작업 성공 필요
-- `skip`: Windows·macOS 작업 결과가 모두 `skipped`일 때만 통과. 생략 대상 작업의 실행·실패·취소는 관문 실패
+- `full`: Windows 작업 성공 필요
+- `skip`: Windows 작업 결과가 모두 `skipped`일 때만 통과. 생략 대상 작업의 실행·실패·취소는 관문 실패
+
+## macOS 검사
+
+GitHub의 Apple 실리콘 실행기 부족으로 몇 시간씩 대기한 뒤 2026-12-23에 일상 CI에서 제외. 병합에 맥 결과 불필요.
+
+| 검사 | 실행 장소 | 시점 |
+| --- | --- | --- |
+| 단위 시험, 정적 분석, 갱신 계약, 운영체제 간 이전 | 유지관리자의 맥, `python3 scripts/mac-local-checks.py` | 유지관리자가 맥 세션을 연 때 |
+| 설정 화면, 옛 판 갱신, 삭제 | GitHub, `macos-hosted-checks.yml` | 정식판 전 |
+
+- 설정 화면·옛 판 갱신·삭제 시험은 사용자 설치를 바꾸므로 일회용 GitHub 컴퓨터에서만 실행
+- 규칙과 정식판 조건: [로컬 검사 지침](../../.agents/directives/references/local-ci.md)
 
 ## 속도 요인
 
@@ -48,4 +60,4 @@
 | 같은 시험, 로컬 4코어 nextest | 17.8분 | 4.5분 |
 | 가장 느린 시험 `activation_phase_recovery_preserves_one_registration_and_start` | 943초 | 164초 |
 
-CI 작업별 시간: PR 설명과 [계획](../plans/ci-speed-up.md)의 결과 절.
+CI 작업별 시간: PR 설명과 [계획](../archive/plans/ci-speed-up.md)의 결과 절.

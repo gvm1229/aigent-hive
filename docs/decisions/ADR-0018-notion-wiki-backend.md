@@ -110,6 +110,6 @@
 - Existing Markdown-mode portability·무네트워크 rebuild 보존
 - Source Wiki·run·role·plan의 tracked Markdown authority 불변
 - `0.9.0` 공개 범위: Markdown Wiki만
-- 세부 후보: [`notion-wiki-backend.md`](../plans/backlog/notion-wiki-backend.md)
+- 세부 후보: [`notion-wiki-backend.md`](../archive/plans/backlog/notion-wiki-backend.md)
 - Discord 완료 기록: [`discord-onboarding-v09.md`](../archive/plans/releases/0.9.0/discord-onboarding-v09.md)
 - 근거: [`discord-notion-host-integrations.md`](../research/discord-notion-host-integrations.md)

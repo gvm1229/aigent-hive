@@ -4,7 +4,7 @@
 > 대상: 이 파일만 받고 시작하는 새 세션
 > 기준: `develop` `c27446f81` 이후. 이 Mac 설치판 `0.17.0-test.26`, 공개 안정판 `0.16.1`
 
-이 파일과 저장소 지침(`AGENTS.md`, `.agents/directives/`)이 어긋나면 지침 우선, 어긋난 점은 유지관리자에게 보고. 진행률은 [CURRENT](CURRENT.md)의 `HIVE:PLAN-STATE`, 항목별 내용은 [활성 계획](../plans/PLAN.md)이 정본.
+이 파일과 저장소 지침(`AGENTS.md`, `.agents/directives/`)이 어긋나면 지침 우선, 어긋난 점은 유지관리자에게 보고. 진행률은 [CURRENT](CURRENT.md)의 `HIVE:PLAN-STATE`, 항목별 내용은 [활성 계획](PLAN.md)이 정본.
 
 ## 1. 목표와 유지관리자 결정
 
@@ -17,7 +17,7 @@
 | 작업자 수 | 평소 3명. overclock은 유지관리자가 새로 요청할 때만 켬(지금 꺼짐). 작업자 모델 `claude-opus-5-6`, 노력 `medium` |
 | 문서 PR | 문서만 바꾸는 PR은 로컬 검사 통과 뒤 CI를 기다리지 않고 바로 병합(2026-12-23) |
 | 구조 변경 | 0.17.0에 큰 변경 허용(2026-12-21). 사용자가 바뀐 모습을 한 번만 겪게 하려는 목적 |
-| 로컬 CI | GitHub 실행기를 못 받아 취소된 작업만, 운영체제가 맞는 컴퓨터에서 대신 실행([규칙](../../.agents/directives/references/local-ci.md)) |
+| 로컬 작업 | `local-windows`와 `local-mac`으로 구분. 맥 검사는 GitHub 대신 유지관리자가 연 맥 세션에서 `scripts/mac-local-checks.py`로 실행([규칙](../../.agents/directives/references/local-ci.md)) |
 | 사용량 D4 | Claude 구독 로그인 토큰을 Anthropic 앱 밖에서 쓰는 모든 것 금지 |
 | 사용량 D6(2026-12-23) | 사용량을 잴 수 없는 환경에서도 자동 작업자 시작 통과, 한 번 알림. 구현 전(OV170-246) |
 | 사용량 D7(2026-12-23) | `hard-cap`에서 선을 넘으면 초기화까지 직접 시킨 일도 정지, 새 측정값이 선 안쪽이면 해제. 구현됨(#556) |
@@ -80,7 +80,7 @@ hive usage-guard set --mode auto --tool claude
 ### 4.5 나머지와 정식판 준비
 
 - OV170-201: 새 신뢰 파일 3개가 `develop`에 있음. 계획의 확인 단계를 실행해 완료 처리
-- 남은 `agent-owned`·`awaiting-external-evidence` 항목은 [CURRENT](CURRENT.md) 목록대로. Windows PC 확인은 `local-task` 이슈에 정리
+- 남은 `agent-owned`·`awaiting-external-evidence` 항목은 [CURRENT](CURRENT.md) 목록대로. Windows PC 확인은 `local-windows` 이슈에 정리
 - [업데이트 경로 감사](../plans/active/0.17.0-update-path-audit.md)의 정식판 전 필수 결함
 - `release-publish.yml`의 npm 대기 6분이 짧았던 문제
 - `main` 병합 뒤: 모델 표 동기화 workflow 1회 실행과 `hive roster models --refresh` 확인(OV170-243), 실행기 부족 자동 재시도(`ci-runner-retry.yml`) 작동 확인

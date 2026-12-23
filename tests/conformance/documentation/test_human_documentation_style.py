@@ -140,7 +140,7 @@ API key 없음
 `compile()`
 status=INDETERMINATE
 {"state":"done"}
-docs/plans/PLAN.md
+docs/state/PLAN.md
 """
         self.assertEqual(MODULE.prose_findings("README.md", text), [])
 

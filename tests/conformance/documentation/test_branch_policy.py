@@ -194,6 +194,35 @@ class BranchPolicyTest(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(POLICY.PolicyError):
                 POLICY.validate(name, self.repo)
 
+    def test_every_check_says_whether_it_passed_or_failed(self):
+        def run(*arguments, body=""):
+            with mock.patch.object(sys, "stdin", io.StringIO(body)), \
+                    contextlib.redirect_stdout(io.StringIO()) as out, \
+                    contextlib.redirect_stderr(io.StringIO()) as err:
+                code = POLICY.main(["--repo", str(self.repo), *arguments])
+            return code, out.getvalue() + err.getvalue()
+
+        def pr(head):
+            return ("pr", "--head", head, "--base", "develop",
+                    "--head-repo", "owner/repo", "--base-repo", "owner/repo")
+
+        message = self.repo / "message.txt"
+        message.write_text("fix: one\n", encoding="utf-8")
+        for arguments in (("check", "docs/topic", "fix/topic"), pr("docs/topic"), ("text", "--stdin"),
+                          ("commits", "HEAD..HEAD"), ("commit-msg", str(message)),
+                          ("pre-push",), ("ruleset", "--check")):
+            with self.subTest(arguments=arguments):
+                code, output = run(*arguments)
+                self.assertEqual(code, 0, output)
+                self.assertIn("branch-policy: PASS", output)
+        self.assertIn("docs/topic", run("check", "docs/topic")[1])
+        for arguments in (("check", "chore/topic"), pr("chore/topic")):
+            with self.subTest(arguments=arguments):
+                code, output = run(*arguments)
+                self.assertEqual(code, 1)
+                self.assertIn("branch-policy: FAIL", output)
+                self.assertNotIn("PASS", output)
+
     def test_creation_wrapper_rejects_before_mutation(self):
         before = self.refs()
         result = subprocess.run([sys.executable, str(SCRIPT), "--repo", str(self.repo),

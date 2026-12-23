@@ -146,7 +146,7 @@ def metadata(line: str) -> dict[str, str]:
 def load_plan(root: Path) -> Plan:
     root = root.absolute()
     inputs = {}
-    text = read(root, "docs/plans/PLAN.md", inputs)
+    text = read(root, "docs/state/PLAN.md", inputs)
     version = field(text, "Product version")
     if not VERSION.fullmatch(version):
         raise PlanError("invalid product version in plan")
@@ -165,9 +165,9 @@ def load_plan(root: Path) -> Plan:
             if columns[0] not in ("Fragment", "---"):
                 raise PlanError("unlinked fragment row")
             continue
-        if len(columns) != 3 or len(links) != 1 or not re.fullmatch(r"active/[a-z0-9][a-z0-9.-]*\.md", links[0]):
+        if len(columns) != 3 or len(links) != 1 or not re.fullmatch(r"\.\./plans/active/[a-z0-9][a-z0-9.-]*\.md", links[0]):
             raise PlanError("invalid active fragment registration")
-        relative = "docs/plans/" + links[0]
+        relative = "docs/" + links[0].removeprefix("../")
         if relative in [path for path, _ in groups]:
             raise PlanError("duplicate active fragment registration")
         groups.append((relative, columns[2]))
@@ -292,7 +292,7 @@ def replace_section(original: bytes, body: str) -> bytes:
 
 def render(plan: Plan, *, write: bool = False) -> list[str]:
     bodies = summaries(plan)
-    paths = ("docs/plans/PLAN.md", "docs/state/CURRENT.md")
+    paths = ("docs/state/PLAN.md", "docs/state/CURRENT.md")
     changes = []
     for relative, body in zip(paths, bodies):
         read(plan.root, relative, plan.inputs)

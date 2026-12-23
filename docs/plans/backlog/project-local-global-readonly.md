@@ -11,7 +11,7 @@
 - 미래 제품 버전: 미정. 정식 `0.14.0` 수정이나 새 시험판 번호 임의 배정 금지
 - 결과 위치: [진단](../../research/project-local-global-readonly-0.14.0/README.md)
 - 구현 후보: [설계](../details/project-local-global-readonly/design.md), [단계](../details/project-local-global-readonly/steps.md), [수용·이전](../details/project-local-global-readonly/acceptance.md)
-- 분리 항목: [공통 연결 상태](knowledge-attachment-consistency.md), [임계값 확인 기록 오류](usage-threshold-provenance.md). 읽기 전용 기능의 선행 조건에서 제외
+- 분리 항목: [공통 연결 상태](../../archive/plans/backlog/knowledge-attachment-consistency.md), [임계값 확인 기록 오류](../../archive/plans/backlog/usage-threshold-provenance.md). 읽기 전용 기능의 선행 조건에서 제외
 
 ## 2026-11-04 수정 범위
 

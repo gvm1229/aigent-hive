@@ -1,20 +1,23 @@
 """CI pipeline helpers: change classification, runner-loss retry and Windows test shards."""
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 
 
-def load(name: str):
-    path = ROOT / "scripts/ci" / name
+def load(name: str, folder: str = "scripts/ci"):
+    path = ROOT / folder / name
     spec = importlib.util.spec_from_file_location(name.replace("-", "_").removesuffix(".py"), path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -23,6 +26,7 @@ def load(name: str):
 
 CLASSIFY = load("classify-changes.py")
 RETRY = load("retry-runner-loss.py")
+MAC = load("mac-local-checks.py", "scripts")
 
 
 class ChangeClassification(unittest.TestCase):
@@ -222,26 +226,56 @@ class WorkflowShape(unittest.TestCase):
         self.assertFalse(job["strategy"]["fail-fast"])
         self.assertIn("--shard ${{ matrix.shard }}/${{ matrix.total }}", str(job["steps"]))
 
-    def test_upgrade_contract_conformance_runs_on_windows_and_macos(self) -> None:
-        modules = ("tests.conformance.contracts.test_upgrade_contract",
-                   "tests.conformance.contracts.test_static_contracts")
+    def test_upgrade_contract_conformance_runs_on_windows_and_the_mac(self) -> None:
         windows = str(self.workflow["jobs"]["conformance-windows"]["steps"])
-        smoke = self.workflow["jobs"]["platform-smoke"]
-        self.assertIn("macos-latest", smoke["strategy"]["matrix"]["os"])
-        steps = smoke["steps"]
-        build = next(index for index, step in enumerate(steps)
-                     if "cargo build -p hive-cli" in str(step.get("run", "")))
-        macos = [(index, step) for index, step in enumerate(steps)
-                 if all(module in str(step.get("run", "")) for module in modules)]
-        self.assertEqual(len(macos), 1)
-        index, step = macos[0]
-        self.assertGreater(index, build)
-        self.assertEqual(step["if"], "runner.os == 'macOS'")
-        self.assertEqual(step["env"]["HIVE_BIN"], "${{ github.workspace }}/target/debug/hive")
-        for module in modules:
+        mac = dict(MAC.steps())["contracts"]
+        for module in ("tests.conformance.contracts.test_upgrade_contract",
+                       "tests.conformance.contracts.test_static_contracts"):
             with self.subTest(module=module):
                 self.assertIn(module, windows)
+                self.assertIn(module, mac)
                 self.assertIn(module.replace(".", "/") + ".py", CLASSIFY.PLATFORM_TEST_MODULES)
+
+    def test_everyday_ci_never_waits_for_a_mac(self) -> None:
+        for job_id, job in self.workflow["jobs"].items():
+            with self.subTest(job=job_id):
+                self.assertNotIn("macos-", str([job["runs-on"], job.get("strategy")]))
+                self.assertNotIn("macOS", str([step.get("if", "") for step in job["steps"]]))
+
+    def test_every_former_macos_check_still_has_an_owner(self) -> None:
+        mac = " ".join(" ".join(command) for _, command in MAC.steps())
+        for kept in ("update_bridge", "clippy", "--locked workspace", "produce --multi",
+                     "consume --multi", "--require-cross-os"):
+            with self.subTest(kept=kept):
+                self.assertIn(kept, mac)
+        path = ROOT / ".github/workflows/macos-hosted-checks.yml"
+        hosted = yaml.safe_load(path.read_text(encoding="utf-8"))
+        runs = " ".join(str(step.get("run", "")) for step in hosted["jobs"]["macos"]["steps"])
+        for kept in ("qualify-interactive-cli.py", "posix-legacy-ci.py npm-retired direct",
+                     "--legacy-version 0.13.2-test.1 direct", "native-core-removal.py npm"):
+            with self.subTest(kept=kept):
+                self.assertIn(kept, runs)
+        for script in ("qualify-interactive-cli.py", "posix-legacy-ci.py", "native-core-removal.py"):
+            with self.subTest(refused=script):
+                self.assertNotIn(script, mac)
+
+    def test_mac_checks_refuse_other_systems_and_say_so(self) -> None:
+        for arguments in ([], ["--only", "no-such-step"]):
+            with self.subTest(arguments=arguments), \
+                    mock.patch.object(MAC.platform, "system", return_value="Linux"), \
+                    contextlib.redirect_stdout(io.StringIO()) as printed:
+                self.assertEqual(MAC.main(arguments), 2)
+                self.assertIn("mac-local-checks: FAIL", printed.getvalue())
+
+    def test_a_check_that_did_not_run_is_never_a_pass(self) -> None:
+        clean = {"rev-parse": "a" * 40, "status": ""}
+        with mock.patch.object(MAC.platform, "system", return_value="Darwin"), \
+                mock.patch.object(MAC, "output", side_effect=lambda *command: clean[command[1]]), \
+                mock.patch.object(MAC, "fetch_windows_transfer", return_value="no archive"), \
+                contextlib.redirect_stdout(io.StringIO()) as printed:
+            self.assertEqual(MAC.main(["--only", "transfer-from-windows"]), 1)
+        self.assertIn("NOT RUN transfer-from-windows (no archive)", printed.getvalue())
+        self.assertIn("**FAIL**", printed.getvalue())
 
     def test_rust_caches_are_saved_only_by_branch_pushes(self) -> None:
         caches = [step for job in self.workflow["jobs"].values() for step in job.get("steps", [])

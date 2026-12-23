@@ -248,6 +248,7 @@ def main() -> int:
         json.dumps(report, ensure_ascii=True, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
+    print(f"project-base-coverage: PASS {len(sources)} sources over {len(coverage)} routes: {arguments.output}")
     return 0
 
 

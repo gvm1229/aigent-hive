@@ -23,6 +23,7 @@ class AutomaticTestReleaseGate(unittest.TestCase):
         subprocess.run(["git", "config", "user.name", "Test"], cwd=self.root, check=True)
         (self.root / "crates/app").mkdir(parents=True)
         (self.root / "docs/plans/active").mkdir(parents=True)
+        (self.root / "docs/state").mkdir(parents=True)
         (self.root / "crates/app/main.rs").write_text("fn main() {}\n", encoding="utf-8")
         self.make_plan()
         subprocess.run(["git", "add", "."], cwd=self.root, check=True)
@@ -51,10 +52,10 @@ class AutomaticTestReleaseGate(unittest.TestCase):
         evidence = self.root / "docs/evidence.md"
         evidence.write_text("Reviewed synthetic fixture evidence\n", encoding="utf-8")
         digest = hashlib.sha256(evidence.read_bytes()).hexdigest()
-        (self.root / "docs/plans/PLAN.md").write_text(
+        (self.root / "docs/state/PLAN.md").write_text(
             f"> Product version: {version}\n\n## Active fragments\n\n"
             "| Fragment | Checklist | 범위 |\n| --- | --- | --- |\n"
-            "| [work](active/work.md) | APP10-* | Product |\n", encoding="utf-8")
+            "| [work](../plans/active/work.md) | APP10-* | Product |\n", encoding="utf-8")
         (self.root / "docs/plans/active/work.md").write_text(
             f"> Plan version: {version}\n> Scope: {scope}\n\n"
             "- [x] [APP10-001] done\n"

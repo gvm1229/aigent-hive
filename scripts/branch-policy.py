@@ -277,6 +277,11 @@ def validate_push(lines: str, repo: Path) -> None:
         check_commits(revisions, repo)
 
 
+def hook_passed(checked: str) -> None:
+    """Report a passing hook on stderr, so `git push --porcelain` output stays parseable."""
+    print(f"branch-policy: PASS {checked}", file=sys.stderr)
+
+
 def ruleset() -> dict:
     # This repository rejects branch_name_pattern (HTTP 422). Restrict every
     # non-allowlisted ref instead; Git itself already validates ref syntax.
@@ -507,6 +512,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "check":
             for name in args.names:
                 validate(name, args.repo)
+                print(f"branch-policy: PASS branch name allowed: {name}")
         elif args.command == "current":
             print(current(args.repo))
         elif args.command == "create":
@@ -514,20 +520,25 @@ def main(argv: list[str] | None = None) -> int:
             if args.name in DEFAULTS:
                 raise PolicyError("use Git directly for explicitly authorized bootstrap")
             git(args.repo, "switch", "-c", args.name)
+            print(f"branch-policy: PASS created branch: {args.name}")
         elif args.command == "rename":
             validate(args.new, args.repo)
             if args.old in DEFAULTS or args.new in DEFAULTS:
                 raise PolicyError("renaming main/develop is outside the work-branch helper")
             git(args.repo, "branch", "-m", "--", args.old, args.new)
+            print(f"branch-policy: PASS renamed branch: {args.old} -> {args.new}")
         elif args.command == "reference-transaction":
+            # The only quiet command: Git runs it several times for every ref update, fetches too.
             validate_transaction(sys.stdin.read(), args.state, args.repo)
         elif args.command == "pre-push":
             validate_push(sys.stdin.read(), args.repo)
+            hook_passed("branch names and commits in this push")
         elif args.command == "pr":
             validate_pr(args.head, args.base, args.head_repo, args.base_repo, args.repo)
+            print(f"branch-policy: PASS pull request branches allowed: {args.head} -> {args.base}")
         elif args.command == "commits":
             count = check_commits(args.revisions, args.repo)
-            print(f"branch-policy: {count} commits with the maintainer identity "
+            print(f"branch-policy: PASS {count} commits with the maintainer identity "
                   "and no AI authorship marker, AI co-author or session link")
         elif args.command == "text":
             body = sys.stdin.read()
@@ -537,13 +548,16 @@ def main(argv: list[str] | None = None) -> int:
                     "AI authorship marker, AI co-author or session link is prohibited:\n"
                     + "\n".join(found)
                 )
+            print("branch-policy: PASS text has no AI authorship marker, AI co-author or session link")
         elif args.command == "install-hooks":
             result = install_hooks(args.repo, args.apply, args.set_identity)
             print(json.dumps({"apply": args.apply, **result}))
         elif args.command == "pre-commit":
             pre_commit(args.repo)
+            hook_passed("branch name, author and committer")
         elif args.command == "commit-msg":
             commit_message(args.path)
+            hook_passed("commit message")
         elif args.command == "hooks-status":
             problems = hooks_status(args.repo)
             if problems:
@@ -551,16 +565,17 @@ def main(argv: list[str] | None = None) -> int:
                     "commit policy hooks are not active:\n" + "\n".join(problems)
                     + "\ninstall them: python3 scripts/branch-policy.py install-hooks --apply --set-identity"
                 )
-            print("branch-policy: hooks installed and current, user.useConfigOnly=true")
+            print("branch-policy: PASS hooks installed and current, user.useConfigOnly=true")
         elif args.command == "ruleset":
             expected = ruleset_text()
             if args.check:
                 if RULESET_PATH.read_text(encoding="utf-8") != expected:
                     raise PolicyError("generated branch ruleset is stale")
+                print("branch-policy: PASS generated branch ruleset is current")
             else:
                 print(expected, end="")
     except (PolicyError, OSError, subprocess.SubprocessError) as error:
-        print(f"branch-policy: {error}", file=sys.stderr)
+        print(f"branch-policy: FAIL {error}", file=sys.stderr)
         return 1
     return 0
 
