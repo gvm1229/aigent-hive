@@ -151,6 +151,8 @@ USAGE:
     hive usage check --account-digest <sha256:...> [--threshold <0..99>] [--output json]
     hive usage probe-native --host codex|claude|antigravity [--output json]
     hive usage monitor preview|enable|disable|status --user-root <dir> [--output json]
+    hive usage monitor continue --session <id> [--user-root <dir>] [--output json]
+    hive usage monitor remind --host claude|codex|antigravity --event <event> --stdin-json [--user-root <dir>]
     hive storage [--user-root <dir>] [--output json]
     hive storage backup list [--user-root <dir>] [--output json]
     hive storage backup restore --id <backup> [--path <file>] [--confirm <sha256>] [--user-root <dir>] [--output json]

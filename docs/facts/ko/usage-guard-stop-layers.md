@@ -10,7 +10,7 @@ tags: [guard, history, usage]
 aliases: []
 sources:
   - "repo:crates/hive-cli/src/usage_monitor.rs#fn:controller_loop#sha256:0a3f704f9f28d054b55b05efc81766ed8247e686f3f2054b618c2516792b6aa4"
-  - "repo:crates/hive-cli/src/usage_monitor.rs#fn:monitor_status#sha256:94c8a3172cf1e094b0e17e6979f079464327ae6643e977c336349d6d2cc31ebc"
+  - "repo:crates/hive-cli/src/usage_monitor.rs#fn:monitor_status#sha256:84dde6135e3d156d223e53e0be095d055cb50336632c96e621bdae371255e024"
   - "repo:crates/hive-cli/src/usage_monitor/state.rs#fn:observe_confirmed#sha256:0e27c3d8497d5cbdef2fbbe9ad91663a5a8303779cfaa5e3dea446784270d68d"
   - "repo:crates/hive-cli/src/user_directives.rs#sha256:f6c718e119b5589f14bf469db0d6ece92e0a58aa6a3395f2659ecff7ff9f0b7d"
   - "repo:docs/archive/facts/usage-guard-before-0.13.2.md#sha256:2932a83938b49c193b67e38ba1400c25d3890070dba480674284dc9e2dee07fa"

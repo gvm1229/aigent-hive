@@ -76,6 +76,20 @@ one window only grows. A missing reading, or one above the floor and older than 
 means "usage unknown" and never blocks. It stores no prompt or tool input and
 reads no credential. To stop it, set `HIVE_USAGE_GUARD_HOOK=off` or disable the plugin.
 
+## Wrap-up reminder (Claude Code)
+
+The Claude Code manifest registers one `PostToolBatch` hook:
+`hive usage monitor remind --host claude --event PostToolBatch --stdin-json`. When a stored usage
+reading reaches a stage the user chose (by default 20% left, 3% left, and used up while work goes
+on), it adds one text for the agent: slow down, save and end the turn, or stop and ask about paid
+usage. It is a request, not a guarantee, and its effect in real sessions is not confirmed yet. The
+hook only adds text: tools, prompts and turns keep working, and any failure answers `{}`. A
+missing or old reading adds nothing. When the user says to go on,
+`hive usage monitor continue --session <id>` keeps the session quiet until its limit resets.
+The sure way to spend nothing is to turn off paid usage in the account (Claude: Settings > Usage).
+Change it with `hive setup --scope user --section usage`; to stop it, set
+`HIVE_WRAP_UP_REMINDER=off`. Codex and Antigravity do not have this hook yet.
+
 ## Message hook setup
 
 `hive msg hooks apply` changes only the current project's hook file after the preview digest is
