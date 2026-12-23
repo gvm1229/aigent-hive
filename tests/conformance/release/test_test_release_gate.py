@@ -344,7 +344,14 @@ class AutomaticTestReleaseGate(unittest.TestCase):
             (lambda r: r["candidate"]["artifacts"].update({zip_name: "sha256:" + "0" * 64}), "other bytes"),
             (lambda r: r.update(product_digest="sha256:" + "0" * 64), "other product bytes"),
             (lambda r: r["fresh_install"].update(result="fail"), "did not pass: fresh_install"),
+            # OV170-252: named in the notes with its reason, and still refused.
+            (lambda r: r["hosts"]["claude"].update(result="unverified", reason="probe failed"),
+             "did not pass for claude: probe failed"),
         ]
+        self.commit("docs/releases/0.10.1.md", "# Notes\n\n- Codex and Claude stay unverified\n")
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.root, check=True,
+                              capture_output=True, text=True).stdout.strip()
+        original["candidate"]["source_commit"] = head
         for change, message in cases:
             with self.subTest(message=message):
                 receipt = json.loads(json.dumps(original))
