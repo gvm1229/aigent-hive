@@ -13,8 +13,8 @@ sources:
   - "repo:crates/hive-cli/src/usage_control.rs#fn:parse_host_threshold#sha256:924ec42b09792e4988ce28614f336052d7729cd279575d35da8f32244448748b"
   - "repo:crates/hive-cli/src/usage_control.rs#fn:set_host_threshold#sha256:1917914bf14c7a3b540f99f901be842cb753c56189b49f2e3b29dfd672e84e33"
   - "repo:crates/hive-cli/src/usage_control/antigravity.rs#sha256:3af94ab965f864e54be8ba22a675049d101bac5c327d1765130052dd7db4eab5"
-  - "repo:crates/hive-cli/src/user_setup/setup_engine/host_windows.rs#sha256:abb4f33fd2f59b37dff1ccb65648442c64049fe381447a54fa3bbc0578048486"
-  - "repo:crates/hive-core/src/preferences.rs#sha256:06da1ef36620f900443e20dd1c71175d9667b1cc8b38f52f1e762243357d8129"
+  - "repo:crates/hive-cli/src/user_setup/setup_engine/host_windows.rs#sha256:26c5b2ad08bd92fcdb92a9090059002b52e5eccfaa65e5b2c96574ae59868f65"
+  - "repo:crates/hive-core/src/preferences.rs#sha256:5d6906b407dfb17bab2214734cb0139e9ddd1685080d4fea4790c05cc3a542bf"
 links: [usage-guard-thresholds, usage-sensor-policy]
 reviewed_revision: "git:9c19940d54e90822e384a95b9482071620324e98"
 status: active

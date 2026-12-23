@@ -592,7 +592,7 @@ fn msg_flow_steps_pass_the_automatic_usage_check() {
     let setup = f.home.join(".hive/config/user-setup.yml");
     let text = std::fs::read_to_string(&setup)
         .unwrap()
-        .replace("  enabled: false\n", "  enabled: true\n  mode: auto\n");
+        .replace("  enabled: false\n", "  enabled: true\n");
     std::fs::write(&setup, text).unwrap();
     let session = crate::usage_control::TEST_SESSION;
     let unbound = f.start(&[]);

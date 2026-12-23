@@ -1,7 +1,7 @@
 //! Deterministic activation; an uncertain native call is reconciled by its exact owned task.
 use super::super::{
     configuration, error, load, lock, now, platform, prepare_activation, preview, preview_bound,
-    require_app_safe_control, require_desktop_inspection, serialize, task_request,
+    require_desktop_inspection, require_supported_os, serialize, task_request,
     usage_policy_disabled, AdapterError, Configuration, MonitorState, PinnedTarget, CONFIG, STATE,
 };
 use super::{
@@ -19,7 +19,7 @@ pub(in crate::usage_monitor) fn enable(
     root: &PinnedTarget,
     approval: &str,
 ) -> Result<Value, AdapterError> {
-    require_app_safe_control()?;
+    require_supported_os()?;
     if usage_policy_disabled(root)? {
         return Err(error(
             "enable usage enforcement and select midway monitoring in setup first",
