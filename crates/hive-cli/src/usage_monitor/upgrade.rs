@@ -2218,7 +2218,6 @@ mod tests {
         assert!(!from.enabled);
         let mut to = configuration(root.requested_path()).unwrap();
         to.enabled = false;
-        stage(root, &to).unwrap();
         write(
             root,
             JOURNAL,

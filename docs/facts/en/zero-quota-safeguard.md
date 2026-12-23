@@ -13,7 +13,7 @@ sources:
   - "repo:crates/hive-cli/src/usage_control.rs#fn:effective_zero_quota_enabled#sha256:da8f2c23948e9575327b7acc705f1fa8c16d712a49f17f937693603c0c228ac8"
   - "repo:crates/hive-cli/src/usage_control.rs#fn:enforce_captured_inner#sha256:2e786a83778de1a87ab0277e8076e220056891e38235f1c55473739431df91e5"
   - "repo:crates/hive-cli/src/usage_control.rs#fn:evaluate_host_decision#sha256:feb1a58dd0580ce33c1dbf8c01e93a2e738ea2c7febc1c4989790a5a602e1984"
-  - "repo:crates/hive-cli/src/user_directives.rs#sha256:7105037fe778192405a5476d87e26926bf0a4a4464640a42f862c43e5fb84dd6"
+  - "repo:crates/hive-cli/src/user_directives.rs#sha256:f6c718e119b5589f14bf469db0d6ece92e0a58aa6a3395f2659ecff7ff9f0b7d"
   - "repo:crates/hive-core/src/preferences.rs#sha256:06da1ef36620f900443e20dd1c71175d9667b1cc8b38f52f1e762243357d8129"
   - "repo:crates/hive-core/src/usage_guard.rs#fn:evaluate_all_windows#sha256:d34db66d5e5e9c93493a998f921eb37d75058277fc065d68b3de2cf52b4bd652"
   - "repo:crates/hive-core/src/usage_guard.rs#fn:evaluate_zero_quota#sha256:a2887daf36e5d6364397ae14853ce3028e0eaf8e8fc8490397ffa533b26a5416"
