@@ -45,8 +45,8 @@
 | orchestrator 제품 Skill·자율 루프·출시 자격 | 18 | 4 | 81.8% |
 | 서명된 모델 표 | 3 | 2 | 60.0% |
 | 사용량 보호 auto 방식 | 14 | 10 | 58.3% |
-| 사용량 모니터 전환 | 0 | 4 | 0.0% |
-| **현재 범위 합계** | **164** | **43** | **79.2%** |
+| 사용량 모니터 전환 | 0 | 5 | 0.0% |
+| **현재 범위 합계** | **164** | **44** | **78.8%** |
 <!-- HIVE:PLAN-STATE:END -->
 
 ## Active fragments
@@ -68,7 +68,7 @@
 | [0.17.0-orchestrator-skill.md](../plans/active/0.17.0-orchestrator-skill.md) | `OV170-153`, `OV170-157–164`, `OV170-174`, `OV170-183–184`, `OV170-187–188`, `OV170-191–194`, `OV170-197`, `OV170-244,247` | orchestrator 제품 Skill·자율 루프·출시 자격 |
 | [0.17.0-model-table.md](../plans/active/0.17.0-model-table.md) | `OV170-154–156`, `OV170-243` | 서명된 모델 표 |
 | [0.17.0-usage-auto.md](../plans/active/0.17.0-usage-auto.md) | `OV170-165–173`, `OV170-175–181`, `OV170-185–186`, `OV170-240,245–246,249–251` | 사용량 보호 auto 방식 |
-| [0.17.0-usage-monitor.md](../plans/active/0.17.0-usage-monitor.md) | `OV170-254–257` | 사용량 모니터 전환 |
+| [0.17.0-usage-monitor.md](../plans/active/0.17.0-usage-monitor.md) | `OV170-254–258` | 사용량 모니터 전환 |
 
 ## 이전 근거
 
