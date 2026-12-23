@@ -28,6 +28,8 @@ pub(crate) use manual::command as manual_usage_command;
 mod token_accounting;
 mod unmeasured;
 pub(crate) use unmeasured::after_setup as unmeasured_after_setup;
+#[cfg(test)]
+pub(crate) use unmeasured::{from_shell, ClaudeShell};
 
 use super::{emit_action_result, ActionResult, Evidence};
 use crate::run::{portable_relative_path, AdapterError, FileSnapshot, PinnedTarget};
@@ -1788,12 +1790,7 @@ fn enforce(arguments: &EnforceArguments) -> Result<ActionResult, AdapterError> {
     if result.code == "hive.usage-disabled" {
         return Ok(result);
     }
-    unmeasured::first_use(
-        arguments.user_root.as_deref(),
-        &arguments.binding.session_id,
-        unmeasured::calling_session().as_deref(),
-        &mut result,
-    );
+    unmeasured::first_use(arguments.user_root.as_deref(), &mut result);
     Ok(result)
 }
 
@@ -1811,6 +1808,12 @@ fn enforce_captured(
             &context,
             trace.observed.as_ref(),
             crate::usage_guard_tools::now(),
+        );
+        unmeasured::open_slots(
+            arguments.user_root.as_deref(),
+            &arguments.binding.session_id,
+            &context.view,
+            &mut result,
         );
     }
     Ok(result)

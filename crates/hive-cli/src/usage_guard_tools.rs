@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub(crate) use hook::judge_stored;
 pub(crate) use notice::{notify_passed_resets, notify_stored, record_reading_and_notify};
 #[cfg(test)]
 pub(crate) use notice::{
